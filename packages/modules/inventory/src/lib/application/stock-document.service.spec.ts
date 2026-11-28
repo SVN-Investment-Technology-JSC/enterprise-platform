@@ -12,6 +12,7 @@ import type {
   IdempotentDocumentRef,
   NewStockDocumentInput,
   PostOptions,
+  ReturnDraftContext,
   StockDocumentChange,
   StockDocumentStore,
 } from './stock-document-store.port.js';
@@ -37,6 +38,12 @@ class FakeStockDocumentStore implements StockDocumentStore {
 
   async findByIdempotencyPrefixes(): Promise<IdempotentDocumentRef[]> {
     return [];
+  }
+
+  lastChange?: StockDocumentChange;
+
+  async listBySources(_tenantId: string, sourceType: string, sourceIds: readonly string[]): Promise<StockDocument[]> {
+    return [...this.documents.values()].filter((document) => document.sourceType === sourceType && sourceIds.includes(document.sourceId ?? ''));
   }
 
   async create(_tenantId: string, input: NewStockDocumentInput): Promise<StockDocument> {
@@ -80,6 +87,7 @@ class FakeStockDocumentStore implements StockDocumentStore {
     const current = this.documents.get(key);
     if (!current) throw new Error('not found');
     const change = decide(current);
+    this.lastChange = change;
     let next: StockDocument;
     if (change.kind === 'update') next = { ...current, status: 'DRAFT', note: change.patch.note };
     else if (change.kind === 'post') {
@@ -103,6 +111,40 @@ class FakeStockDocumentStore implements StockDocumentStore {
     const posted: StockDocument = { ...document, status: 'POSTED' };
     this.documents.set(document.id, posted);
     return { document: posted, transactions: [] };
+  }
+
+  /** Phiếu nhập trả theo khoá chống lặp (như cột `idempotency_key`, `request_hash`). */
+  readonly returnKeys = new Map<string, { id: string; hash: string }>();
+  reversedByCode: string | null = null;
+
+  async createReturnDraft(
+    tenantId: string,
+    originalKey: string,
+    replay: { readonly idempotencyKey: string; readonly requestHash: string },
+    build: (original: StockDocument, context: ReturnDraftContext) => NewStockDocumentInput,
+  ): Promise<StockDocument> {
+    const original = this.documents.get(originalKey);
+    if (!original) throw Object.assign(new Error('not found'), { statusCode: 404, code: 'STOCK_DOCUMENT_NOT_FOUND' });
+    const existing = this.returnKeys.get(replay.idempotencyKey);
+    if (existing) {
+      if (existing.hash !== replay.requestHash) throw Object.assign(new Error('conflict'), { statusCode: 409, code: 'DOCUMENT_IDEMPOTENCY_CONFLICT' });
+      return this.documents.get(existing.id) as StockDocument;
+    }
+    const lineIds = new Set(original.lines.map((line) => line.id));
+    const returned = [...this.documents.values()]
+      .filter((document) => document.docType === 'RECEIPT_SALES_RETURN' && document.status !== 'CANCELLED')
+      .flatMap((document) => document.lines)
+      .filter((line) => line.sourceLineId && lineIds.has(line.sourceLineId))
+      .map((line) => ({ sourceLineId: line.sourceLineId as string, quantity: line.quantity, serials: line.serials ?? [] }));
+    const input = build(original, { reversedByCode: this.reversedByCode, returned });
+    const created = await this.create(tenantId, input);
+    const withSources: StockDocument = {
+      ...created,
+      lines: created.lines.map((line, index) => ({ ...line, sourceLineId: input.lines[index]?.sourceLineId, serials: input.lines[index]?.serials ? [...(input.lines[index].serials ?? [])] : undefined })),
+    };
+    this.documents.set(created.id, withSources);
+    this.returnKeys.set(replay.idempotencyKey, { id: created.id, hash: replay.requestHash });
+    return withSources;
   }
 
   async reverse(
@@ -512,6 +554,184 @@ describe('StockDocumentService', () => {
         sourceLineId: sourceId,
       });
       expect(lotLine.lot?.lotNo).toMatch(/^TH-[0-9A-F]{10}-2$/);
+    });
+
+    it('huỷ yêu cầu xuất Nháp đúng nguồn; gọi lại khi đã huỷ trả lại, không đổi gì', async () => {
+      const created = await service.createIssueRequest(clerk, issueRequest);
+      const crmUser = '9a0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e22';
+      const result = await service.cancelIssueRequest(clerk, created.documentId, {
+        sourceType: 'crm_delivery',
+        sourceId: sourceId.toUpperCase(),
+        reason: ' Đơn bán đã huỷ ',
+        actorUserId: crmUser,
+      });
+      expect(result).toMatchObject({ documentId: created.documentId, status: 'CANCELLED' });
+      // Người huỷ là người dùng Bán hàng gửi kèm; sự kiện huỷ ghi đúng người đó.
+      expect(store.lastChange).toEqual({ kind: 'transition', to: 'CANCELLED', actorId: crmUser, reason: 'Đơn bán đã huỷ', eventActorId: crmUser, bySource: true });
+      store.lastChange = undefined;
+      const again = await service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_delivery', sourceId });
+      expect(again.status).toBe('CANCELLED');
+      expect(store.lastChange).toBeUndefined();
+    });
+
+    it('không gửi người làm: huỷ bằng tài khoản dịch vụ, sự kiện không ghi người làm', async () => {
+      const created = await service.createIssueRequest(clerk, issueRequest);
+      await service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_delivery', sourceId, actorUserId: 'system' });
+      expect(store.lastChange).toMatchObject({ actorId: 'clerk', eventActorId: null });
+    });
+
+    it('huỷ yêu cầu xuất: sai nguồn là không tìm thấy; đã ghi sổ, đang duyệt thì 409; cần quyền ghi kho', async () => {
+      const created = await service.createIssueRequest(clerk, issueRequest);
+      const other = '1d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e33';
+      expect(await rejection(service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_delivery', sourceId: other }))).toMatchObject({
+        statusCode: 404,
+      });
+      expect(await rejection(service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_warranty', sourceId }))).toMatchObject({
+        statusCode: 404,
+      });
+      expect(await rejection(service.cancelIssueRequest(clerk, created.documentId, { sourceType: '', sourceId }))).toMatchObject({ statusCode: 400 });
+      store.documents.set(created.documentId, { ...(store.documents.get(created.documentId) as StockDocument), status: 'POSTED' });
+      expect(await rejection(service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_delivery', sourceId }))).toMatchObject({
+        statusCode: 409,
+        code: 'ISSUE_REQUEST_POSTED',
+      });
+      store.documents.set(created.documentId, { ...(store.documents.get(created.documentId) as StockDocument), status: 'REJECTED' });
+      expect(await service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_delivery', sourceId })).toMatchObject({ status: 'CANCELLED' });
+      expect(
+        await rejection(service.cancelIssueRequest(actor('viewer', { canWriteTransactions: false }), created.documentId, { sourceType: 'crm_delivery', sourceId })),
+      ).toMatchObject({ statusCode: 403 });
+    });
+
+    it.each(['PENDING', 'APPROVED'] as const)('huỷ yêu cầu xuất đang %s ở Kho (chưa ghi sổ): huỷ được, ghi trạng thái trước khi huỷ', async (status) => {
+      const created = await service.createIssueRequest(clerk, issueRequest);
+      store.documents.set(created.documentId, { ...(store.documents.get(created.documentId) as StockDocument), status });
+      const result = await service.cancelIssueRequest(clerk, created.documentId, { sourceType: 'crm_delivery', sourceId, reason: 'Đơn huỷ' });
+      expect(result.status).toBe('CANCELLED');
+      expect(store.lastChange).toMatchObject({ kind: 'transition', to: 'CANCELLED', bySource: true });
+    });
+
+    describe('nhập trả theo chứng từ xuất đã ghi sổ', () => {
+      const crmUser = '9a0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e22';
+      const returnRequest = { idempotencyKey: 'crm-delivery-return:d1', sourceType: 'crm_delivery', sourceId, reason: 'Đơn bán huỷ', actorUserId: crmUser };
+      const postedIssue = async () => {
+        const created = await service.createIssueRequest(clerk, issueRequest);
+        store.documents.set(created.documentId, {
+          ...(store.documents.get(created.documentId) as StockDocument),
+          code: 'PX-9',
+          status: 'POSTED',
+          lines: [
+            { id: 'out-1', lineNo: 1, materialId: 'm1', materialCode: 'QA-KHO-CAP', materialName: 'Cáp', quantity: 5, direction: 'OUT', unitCost: 10, costAmount: 50, lotNo: 'L01' },
+            { id: 'out-2', lineNo: 2, materialId: 'm2', materialCode: 'QA-KHO-MAY', materialName: 'Máy', quantity: 2, direction: 'OUT', unitCost: 100, costAmount: 200, serials: ['SN1', 'SN2'] },
+          ],
+        });
+        return created.documentId;
+      };
+
+      it('tạo phiếu nhập trả NHÁP cùng kho, cùng nguồn, dòng tham chiếu dòng xuất gốc, đủ số và serial, lô gốc', async () => {
+        const id = await postedIssue();
+        const result = await service.createIssueReturn(clerk, id, returnRequest);
+        expect(result).toMatchObject({ docType: 'RECEIPT_SALES_RETURN', status: 'DRAFT' });
+        const input = store.created.at(-1) as NewStockDocumentInput;
+        expect(input).toMatchObject({
+          docType: 'RECEIPT_SALES_RETURN',
+          warehouseCode: 'QA-KHO',
+          sourceType: 'crm_delivery',
+          sourceId,
+          idempotencyKey: 'crm-delivery-return:d1',
+          note: 'Nhập trả theo chứng từ PX-9: Đơn bán huỷ',
+          createdBy: crmUser,
+        });
+        expect(input.lines).toEqual([
+          expect.objectContaining({ materialCode: 'QA-KHO-CAP', quantity: 5, direction: 'IN', sourceLineId: 'out-1', lot: { lotNo: 'L01' }, serials: undefined }),
+          expect.objectContaining({ materialCode: 'QA-KHO-MAY', quantity: 2, direction: 'IN', sourceLineId: 'out-2', serials: ['SN1', 'SN2'], lot: undefined }),
+        ]);
+      });
+
+      it('gọi lại cùng khoá cùng nội dung trả phiếu đã tạo; khác nội dung 409', async () => {
+        const id = await postedIssue();
+        const first = await service.createIssueReturn(clerk, id, returnRequest);
+        const again = await service.createIssueReturn(clerk, id, returnRequest);
+        expect(again.documentId).toBe(first.documentId);
+        expect(store.created.filter((input) => input.docType === 'RECEIPT_SALES_RETURN')).toHaveLength(1);
+        expect(await rejection(service.createIssueReturn(clerk, id, { ...returnRequest, reason: 'Lý do khác' }))).toMatchObject({ statusCode: 409 });
+      });
+
+      it('chỉ trả phần còn lại sau các phiếu nhập trả chưa huỷ; hết thì 409 NOTHING_TO_RETURN', async () => {
+        const id = await postedIssue();
+        const first = await service.createIssueReturn(clerk, id, returnRequest);
+        // Thủ kho sửa phiếu đầu còn trả 2 cáp và 1 máy (SN1).
+        const draft = store.documents.get(first.documentId) as StockDocument;
+        store.documents.set(first.documentId, {
+          ...draft,
+          status: 'POSTED',
+          lines: [
+            { ...draft.lines[0], quantity: 2 },
+            { ...draft.lines[1], quantity: 1, serials: ['SN1'] },
+          ],
+        });
+        await service.createIssueReturn(clerk, id, { ...returnRequest, idempotencyKey: 'crm-delivery-return:d1:2' });
+        const second = store.created.at(-1) as NewStockDocumentInput;
+        expect(second.lines).toEqual([
+          expect.objectContaining({ sourceLineId: 'out-1', quantity: 3 }),
+          expect.objectContaining({ sourceLineId: 'out-2', quantity: 1, serials: ['SN2'] }),
+        ]);
+        expect(await rejection(service.createIssueReturn(clerk, id, { ...returnRequest, idempotencyKey: 'crm-delivery-return:d1:3' }))).toMatchObject({
+          statusCode: 409,
+          code: 'NOTHING_TO_RETURN',
+        });
+        // Phiếu bị huỷ thì phần của nó trả lại được.
+        const secondId = [...store.documents.values()].filter((document) => document.docType === 'RECEIPT_SALES_RETURN').at(-1)?.id as string;
+        store.documents.set(secondId, { ...(store.documents.get(secondId) as StockDocument), status: 'CANCELLED' });
+        expect(await service.createIssueReturn(clerk, id, { ...returnRequest, idempotencyKey: 'crm-delivery-return:d1:3' })).toMatchObject({ status: 'DRAFT' });
+      });
+
+      it('chứng từ chưa ghi sổ 409 ISSUE_REQUEST_NOT_POSTED; đã bị đảo 409 STOCK_DOCUMENT_ALREADY_REVERSED; sai nguồn 404; cần quyền ghi kho', async () => {
+        const draft = await service.createIssueRequest(clerk, issueRequest);
+        expect(await rejection(service.createIssueReturn(clerk, draft.documentId, returnRequest))).toMatchObject({ statusCode: 409, code: 'ISSUE_REQUEST_NOT_POSTED' });
+        const id = await postedIssue();
+        expect(await rejection(service.createIssueReturn(clerk, id, { ...returnRequest, sourceId: '1d0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e33' }))).toMatchObject({
+          statusCode: 404,
+        });
+        expect(await rejection(service.createIssueReturn(clerk, id, { ...returnRequest, idempotencyKey: ' ' }))).toMatchObject({ statusCode: 400 });
+        expect(
+          await rejection(service.createIssueReturn(actor('viewer', { canWriteTransactions: false }), id, returnRequest)),
+        ).toMatchObject({ statusCode: 403 });
+        store.reversedByCode = 'PX-9-D';
+        expect(await rejection(service.createIssueReturn(clerk, id, returnRequest))).toMatchObject({ statusCode: 409, code: 'STOCK_DOCUMENT_ALREADY_REVERSED' });
+      });
+
+      it('trạng thái theo nguồn: phiếu nhập trả kèm chứng từ xuất gốc (returnsDocumentId), dòng có sourceLineId', async () => {
+        const id = await postedIssue();
+        const created = await service.createIssueReturn(clerk, id, returnRequest);
+        const statuses = await service.issueRequestStatuses(clerk, { sourceType: 'crm_delivery', sourceIds: sourceId });
+        expect(statuses.find((entry) => entry.documentId === created.documentId)).toMatchObject({ docType: 'RECEIPT_SALES_RETURN', returnsDocumentId: id });
+        expect(statuses.find((entry) => entry.documentId === id)).toMatchObject({ docType: 'ISSUE_SALES', returnsDocumentId: null });
+      });
+    });
+
+    it('trạng thái chứng từ theo nguồn: dòng đã ghi sổ theo hình dạng sự kiện xuất kho, giới hạn 100 nguồn', async () => {
+      const created = await service.createIssueRequest(clerk, issueRequest);
+      store.documents.set(created.documentId, {
+        ...(store.documents.get(created.documentId) as StockDocument),
+        status: 'POSTED',
+        postedBy: 'clerk',
+        postedAt: '2026-10-28T02:00:00.000Z',
+        lines: [{ id: 'line-1', lineNo: 1, materialId: 'm1', materialCode: 'QA-KHO-CAP', materialName: 'Cáp', quantity: 3, direction: 'OUT', unitCost: 10, costAmount: 30, serials: ['S1'], reservationId: 'r1' }],
+      });
+      const statuses = await service.issueRequestStatuses(clerk, { sourceType: 'crm_delivery', sourceIds: `${sourceId},khong-hop-le` });
+      expect(statuses).toEqual([
+        expect.objectContaining({
+          documentId: created.documentId,
+          status: 'POSTED',
+          sourceId,
+          postedAt: '2026-10-28T02:00:00.000Z',
+          actorUserId: 'clerk',
+          lines: [expect.objectContaining({ materialId: 'm1', quantity: 3, costAmount: 30, serials: ['S1'], reservationId: 'r1', direction: 'OUT' })],
+        }),
+      ]);
+      expect(await service.issueRequestStatuses(clerk, { sourceType: 'crm_delivery', sourceIds: '' })).toEqual([]);
+      const many = Array.from({ length: 101 }, (_, index) => `8d0f6c1e-2b8e-4f55-9d64-${String(index).padStart(12, '0')}`).join(',');
+      expect(await rejection(service.issueRequestStatuses(clerk, { sourceType: 'crm_delivery', sourceIds: many }))).toMatchObject({ statusCode: 400 });
     });
 
     it('dòng xuất gốc chỉ dùng cho nhập trả hàng bán', async () => {

@@ -1,22 +1,42 @@
 'use client';
 
 /**
- * Bảng dòng hàng ở cột trái màn báo giá (phase 3, plan 9.4 theo BG.pdf trang 4; task P3C4-04): nút + mở
- * `MaterialPicker`; bấm đúp sửa dòng; chuột phải (hoặc `Shift+F10`, phím menu) mở menu Thêm / Hiệu chỉnh / Chèn / Xoá;
- * `Enter` sửa, `Delete` xoá (có hỏi), mũi tên lên xuống chọn dòng. Báo giá không còn Nháp: chỉ xem.
- * Bảng chỉ phát sự kiện; gọi API vẫn do `QuoteEditor` làm như trước.
+ * Bảng dòng hàng ở cột trái màn báo giá (phase 3, plan 9.4 theo BG.pdf trang 4; task P3C4-04). Dựng trên `DataTable`
+ * của bộ UI: sắp xếp mọi cột tại chỗ (mặc định theo số dòng), kéo mép tiêu đề để co giãn cột, chữ tự xuống dòng.
+ *
+ * Thao tác: nút "Thêm dòng" mở `MaterialPicker`; bấm đúp sửa dòng; chuột phải (hoặc `Shift+F10`, phím menu) mở menu
+ * Thêm / Hiệu chỉnh / Chèn / Xoá; `Enter` sửa, `Delete` xoá (có hỏi), mũi tên lên xuống chọn dòng; nút Sửa, Xoá ở cuối
+ * dòng. Báo giá không còn Nháp: chỉ xem. Bảng chỉ phát sự kiện; gọi API vẫn do `QuoteEditor` làm.
  */
 import { PRICE_SOURCE_LABELS, type QuoteLine } from '@enterprise-platform/contracts-crm';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { Eye, ListPlus, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { CrmDialog, StatusPill } from '../components/crm-ui';
 import { formatPercent } from '../pricing/pricing.model';
-import local from '../pricing/pricing.module.scss';
-import { formatMoney } from '../sales.model';
 import salesStyles from '../sales.module.scss';
+import {
+  Card,
+  CodeCell,
+  DataTable,
+  Dash,
+  IconAction,
+  MoneyCell,
+  NUMERIC_COLUMN,
+  actionsColumn,
+  type DataColumn,
+  type SortState,
+} from '../ui';
 import styles from './quote-workspace.module.scss';
 
 const quantityText = (value: number | null) => (value === null ? '' : value.toLocaleString('vi-VN', { maximumFractionDigits: 3 }));
@@ -24,6 +44,8 @@ const quantityText = (value: number | null) => (value === null ? '' : value.toLo
 export const LINES_LOCKED_TEXT = 'Lưu báo giá để thêm dòng hàng';
 /** Nhãn ở cột VAT khi dòng có thuế suất sửa tay. */
 export const VAT_OVERRIDDEN_TAG = 'Sửa tay';
+/** Tên bảng (khoá nhớ độ rộng cột đã kéo). */
+export const QUOTE_LINES_TABLE_ID = 'crm.quote.lines';
 
 /** Thao tác trên một dòng; bảng chỉ báo, màn cha làm. */
 export type QuoteLineCommand = 'add' | 'edit' | 'insert' | 'remove' | 'view';
@@ -31,6 +53,16 @@ export type QuoteLineCommand = 'add' | 'edit' | 'insert' | 'remove' | 'view';
 /** Mục của menu chuột phải theo quyền sửa (plan 9.4: không còn Nháp thì chỉ còn mục xem). */
 export function lineMenuItems(editable: boolean): QuoteLineCommand[] {
   return editable ? ['add', 'edit', 'insert', 'remove'] : ['view'];
+}
+
+/** Tên đọc màn hình của một hàng (cũng là cách tìm hàng trong spec). */
+export function lineRowLabel(line: Pick<QuoteLine, 'lineNo' | 'materialCode' | 'materialName'>): string {
+  return `Dòng ${line.lineNo}: ${line.materialCode} ${line.materialName}`;
+}
+
+/** Chữ cột "Nguồn giá": "Bảng giá BG-105", "Hợp đồng HĐ-01", "Nhập tay". */
+export function priceSourceText(line: Pick<QuoteLine, 'priceSource' | 'priceReferenceCode'>): string {
+  return `${PRICE_SOURCE_LABELS[line.priceSource]}${line.priceReferenceCode ? ` ${line.priceReferenceCode}` : ''}`;
 }
 
 const MENU_LABELS: Readonly<Record<QuoteLineCommand, string>> = {
@@ -52,125 +84,137 @@ const MENU_ICONS: Readonly<Record<QuoteLineCommand, ReactNode>> = {
 /** Cột chỉ hiện với người được xem giá vốn (`crm.quote.cost.read`); không có quyền thì API trả 0, không phải số thật. */
 const COST_COLUMN_KEYS: ReadonlySet<string> = new Set(['cost', 'margin']);
 
-/** Cột bảng dòng hàng (giữ nguyên cột của màn báo giá phase 2; giá vốn, biên chỉ ở cột trái, không vào xem trước). */
+/** Cột bảng dòng hàng (giá vốn, biên chỉ ở cột trái, không vào xem trước). */
 function lineColumns(
   editable: boolean,
   costHidden: boolean,
   onEdit: (line: QuoteLine) => void,
+  onView: (line: QuoteLine) => void,
   onRemove: (line: QuoteLine) => void,
-): ColumnsType<QuoteLine> {
-  const columns: ColumnsType<QuoteLine> = [
-    // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng) mà không xuống dòng.
-    { title: '#', dataIndex: 'lineNo', width: 56, align: 'right', onCell: () => ({ style: { whiteSpace: 'nowrap' } }) },
+): DataColumn<QuoteLine>[] {
+  const columns: DataColumn<QuoteLine>[] = [
+    // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng).
+    { title: '#', dataIndex: 'lineNo', width: 64, minWidth: 52, ...NUMERIC_COLUMN },
     {
       title: 'Mặt hàng',
       key: 'material',
-      width: 240,
+      width: 260,
+      minWidth: 140,
+      sortValue: (row) => row.materialName,
       render: (_: unknown, row) => (
-        <span>
-          <span className={salesStyles.mono}>{row.materialCode}</span> {row.materialName}
-          {row.materialKind === 'SERVICE' ? (
-            <>
-              {' '}
-              <StatusPill tone="neutral">Dịch vụ</StatusPill>
-            </>
-          ) : null}
+        <span className={styles.lineMaterial}>
+          <span className={styles.lineMaterialName}>{row.materialName}</span>
+          <span className={styles.lineMaterialSub}>
+            <CodeCell value={row.materialCode} />
+            {row.materialKind === 'SERVICE' ? <StatusPill tone="neutral">Dịch vụ</StatusPill> : null}
+          </span>
         </span>
       ),
     },
-    { title: 'SL', key: 'quantity', width: 100, align: 'right', render: (_: unknown, row) => `${quantityText(row.quantity)} ${row.unit}` },
+    {
+      title: 'Số lượng',
+      dataIndex: 'quantity',
+      width: 120,
+      ...NUMERIC_COLUMN,
+      render: (_: unknown, row) => (
+        <span className={styles.num}>
+          {quantityText(row.quantity)} <span className={styles.unit}>{row.unit}</span>
+        </span>
+      ),
+    },
     {
       title: 'Tồn khả dụng',
-      key: 'stock',
-      width: 110,
-      align: 'right',
+      dataIndex: 'availableStock',
+      width: 120,
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => (row.materialKind === 'SERVICE' ? null : row.availableStock),
       render: (_: unknown, row) =>
         row.materialKind === 'SERVICE' ? (
           <span className={salesStyles.muted}>Không quản lý</span>
         ) : row.availableStock === null ? (
           <span className={salesStyles.muted}>Không rõ</span>
         ) : (
-          <span className={row.availableStock < row.quantity ? salesStyles.overdue : undefined}>{quantityText(row.availableStock)}</span>
+          <span className={row.availableStock < row.quantity ? `${styles.num} ${styles.danger}` : styles.num}>{quantityText(row.availableStock)}</span>
         ),
     },
-    { title: 'Đơn giá gốc', dataIndex: 'listPrice', width: 120, align: 'right', render: (value: number) => formatMoney(value) },
-    {
-      title: 'Nguồn giá',
-      key: 'source',
-      width: 150,
-      render: (_: unknown, row) => `${PRICE_SOURCE_LABELS[row.priceSource]}${row.priceReferenceCode ? ` ${row.priceReferenceCode}` : ''}`,
-    },
+    { title: 'Đơn giá gốc', dataIndex: 'listPrice', width: 130, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
+    { title: 'Nguồn giá', key: 'priceSource', width: 160, sortValue: priceSourceText, render: (_: unknown, row) => priceSourceText(row) },
     {
       title: 'Chính sách đã áp',
       key: 'policies',
-      width: 200,
+      width: 190,
+      sortValue: (row) => row.appliedPolicies.map((policy) => policy.code).join(', '),
       render: (_: unknown, row) =>
         row.appliedPolicies.length ? (
-          row.appliedPolicies.map((policy) => (
-            <span key={policy.policyId} className={local.policyTag}>
-              {policy.code}: {formatPercent(policy.percent)}
-            </span>
-          ))
+          <span className={styles.tagList}>
+            {row.appliedPolicies.map((policy) => (
+              <span key={policy.policyId} className={styles.tag}>
+                {policy.code}: {formatPercent(policy.percent)}
+              </span>
+            ))}
+          </span>
         ) : (
           <span className={salesStyles.muted}>Không có</span>
         ),
     },
     {
       title: 'Chiết khấu',
-      key: 'discount',
-      width: 150,
-      align: 'right',
+      dataIndex: 'discountPercent',
+      width: 140,
+      ...NUMERIC_COLUMN,
       render: (_: unknown, row) => (
-        <span className={salesStyles.cellWithPill}>
-          {formatPercent(row.discountPercent)}
+        <span className={styles.cellPills}>
+          <span className={styles.num}>{formatPercent(row.discountPercent)}</span>
           {row.cappedAt !== null ? <StatusPill tone="warning">Chạm trần</StatusPill> : null}
           {row.overridden ? <StatusPill tone="warning">Ghi đè</StatusPill> : null}
         </span>
       ),
     },
-    { title: 'Đơn giá sau CK', dataIndex: 'unitPrice', width: 130, align: 'right', render: (value: number) => formatMoney(value) },
-    { title: 'Thành tiền', dataIndex: 'lineAmount', width: 130, align: 'right', render: (value: number) => formatMoney(value) },
+    { title: 'Đơn giá sau CK', dataIndex: 'unitPrice', width: 140, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
+    { title: 'Thành tiền', dataIndex: 'lineAmount', width: 150, ...NUMERIC_COLUMN, render: (value: number) => <strong><MoneyCell value={value} /></strong> },
     {
       title: 'VAT',
-      key: 'vat',
-      width: 120,
-      align: 'right',
-      render: (_: unknown, row) =>
-        row.overrideVatRate != null ? (
-          <span className={salesStyles.cellWithPill}>
-            {`${formatMoney(row.vatAmount)} (${formatPercent(row.vatRate)})`}
-            <StatusPill tone="info">{VAT_OVERRIDDEN_TAG}</StatusPill>
+      dataIndex: 'vatAmount',
+      width: 150,
+      ...NUMERIC_COLUMN,
+      render: (_: unknown, row) => (
+        <span className={styles.cellPills}>
+          <span className={styles.num}>
+            <MoneyCell value={row.vatAmount} /> <span className={styles.unit}>({formatPercent(row.vatRate)})</span>
           </span>
-        ) : (
-          `${formatMoney(row.vatAmount)} (${formatPercent(row.vatRate)})`
-        ),
+          {row.overrideVatRate != null ? <StatusPill tone="info">{VAT_OVERRIDDEN_TAG}</StatusPill> : null}
+        </span>
+      ),
     },
     {
       title: 'Giá vốn ước tính',
       key: 'cost',
-      width: 140,
-      align: 'right',
+      dataIndex: 'estCost',
+      width: 150,
+      ...NUMERIC_COLUMN,
       render: (_: unknown, row) =>
-        row.estUnitCost === null && row.materialKind !== 'SERVICE' ? <span className={salesStyles.muted}>Chưa có</span> : formatMoney(row.estCost),
+        row.estUnitCost === null && row.materialKind !== 'SERVICE' ? <span className={salesStyles.muted}>Chưa có</span> : <MoneyCell value={row.estCost} />,
     },
-    { title: 'Biên', key: 'margin', dataIndex: 'margin', width: 90, align: 'right', render: (value: number | null) => (value === null ? '' : formatPercent(value)) },
     {
-      title: '',
-      key: 'actions',
-      width: 120,
-      fixed: 'right',
-      render: (_: unknown, row) =>
-        editable ? (
-          <span className={salesStyles.rowActions}>
-            <button type="button" className={salesStyles.rowAction} onClick={() => onEdit(row)}>
-              Sửa
-            </button>
-            <button type="button" className={salesStyles.rowActionDanger} onClick={() => onRemove(row)}>
-              Bỏ
-            </button>
-          </span>
-        ) : null,
+      title: 'Biên',
+      key: 'margin',
+      dataIndex: 'margin',
+      width: 90,
+      ...NUMERIC_COLUMN,
+      render: (value: number | null) => (value === null ? <Dash /> : <span className={styles.num}>{formatPercent(value)}</span>),
     },
+    actionsColumn<QuoteLine>(
+      (row) =>
+        editable ? (
+          <>
+            <IconAction label={`Sửa dòng ${row.lineNo}`} icon={<Pencil size={15} />} onClick={() => onEdit(row)} />
+            <IconAction label={`Xoá dòng ${row.lineNo}`} icon={<Trash2 size={15} />} danger onClick={() => onRemove(row)} />
+          </>
+        ) : (
+          <IconAction label={`Xem dòng ${row.lineNo}`} icon={<Eye size={15} />} onClick={() => onView(row)} />
+        ),
+      editable ? 84 : 56,
+    ),
   ];
   return costHidden ? columns.filter((column) => !COST_COLUMN_KEYS.has(String(column.key))) : columns;
 }
@@ -200,7 +244,7 @@ function LineContextMenu({
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const close = () => closeRef.current();
-    const onPointer = (event: MouseEvent) => {
+    const onPointer = (event: globalThis.MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) close();
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -252,6 +296,18 @@ function LineContextMenu({
   );
 }
 
+const ROW_SELECTOR = 'tr[data-row-key]';
+const CONTROL_SELECTOR = 'button, a, input, textarea, label, [role="button"], [role="menuitem"]';
+
+/** Hàng của bảng chứa phần tử vừa thao tác; bấm vào nút, ô nhập trong hàng thì không tính. */
+function rowOf(target: EventTarget | null, wrap: HTMLElement | null, ignoreControls: boolean): HTMLElement | undefined {
+  const element = target as HTMLElement | null;
+  const row = element?.closest?.<HTMLElement>(ROW_SELECTOR);
+  if (!row || !wrap?.contains(row)) return undefined;
+  if (ignoreControls && element?.closest(CONTROL_SELECTOR) && element.closest(CONTROL_SELECTOR) !== row) return undefined;
+  return row;
+}
+
 export function QuoteLinesTable({
   title,
   lines,
@@ -262,6 +318,7 @@ export function QuoteLinesTable({
   emptyText,
   costHidden = false,
   discount,
+  extra,
   onAdd,
   onInsert,
   onEdit,
@@ -275,16 +332,18 @@ export function QuoteLinesTable({
   /** Báo giá còn Nháp và người xem được sửa. */
   editable: boolean;
   busy?: boolean;
-  /** Báo giá chưa có bản ghi (màn lập mới): khoá bảng kèm câu này; nút + vẫn bấm được. */
+  /** Báo giá chưa có bản ghi (màn lập mới): khoá bảng kèm câu này; nút thêm vẫn bấm được. */
   lockedText?: string;
-  /** Chưa thêm dòng được (chưa chọn bảng giá): nút + và mục Thêm, Chèn khoá, hiện câu nhắc này. */
+  /** Chưa thêm dòng được (chưa chọn bảng giá): nút thêm và mục Thêm, Chèn khoá, hiện câu nhắc này. */
   addBlockedText?: string;
   emptyText?: string;
   /** Người xem không có quyền xem giá vốn (`version.costHidden`): ẩn cột giá vốn, biên. */
   costHidden?: boolean;
   /** Nút Chiết khấu tổng đơn; chỉ có khi sửa được. `enabled` theo chế độ chiết khấu của mẫu. */
   discount?: { readonly enabled: boolean; readonly hint?: string; readonly onOpen: () => void };
-  /** Mở chọn mặt hàng, thêm cuối; `search` là chữ tìm sẵn (menu, nút + gửi chuỗi rỗng). */
+  /** Nút phụ ở đầu thẻ (ví dụ "Tính lại giá"). */
+  extra?: ReactNode;
+  /** Mở chọn mặt hàng, thêm cuối; `search` là chữ tìm sẵn (menu, nút thêm gửi chuỗi rỗng). */
   onAdd: (search: string) => void;
   /** Mở chọn mặt hàng, chèn ngay trên dòng này (`beforeLineNo`). */
   onInsert: (line: QuoteLine) => void;
@@ -302,21 +361,31 @@ export function QuoteLinesTable({
   const [menu, setMenu] = useState<MenuState>();
   const [removing, setRemoving] = useState<QuoteLine>();
   const [removeBusy, setRemoveBusy] = useState(false);
+  const [sort, setSort] = useState<SortState | undefined>({ key: 'lineNo', direction: 'asc' });
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canAdd = editable || Boolean(lockedText);
   const addBlocked = Boolean(addBlockedText);
   const menuItems = lineMenuItems(editable).filter((command) => !addBlocked || (command !== 'add' && command !== 'insert'));
+  const byId = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
 
-  const focusRow = (id: string) =>
-    Array.from(wrapRef.current?.querySelectorAll<HTMLElement>('tr[data-row-key]') ?? [])
-      .find((row) => row.dataset.rowKey === id)
-      ?.focus();
+  const rows = () => Array.from(wrapRef.current?.querySelectorAll<HTMLElement>(ROW_SELECTOR) ?? []);
+  const focusRow = (id: string) => rows().find((row) => row.dataset.rowKey === id)?.focus();
+
+  // `DataTable` chưa nhận thuộc tính riêng cho từng hàng: gắn tên đọc màn hình và trạng thái chọn sau mỗi lần dựng.
+  useLayoutEffect(() => {
+    for (const row of rows()) {
+      const line = row.dataset.rowKey ? byId.get(row.dataset.rowKey) : undefined;
+      if (!line) continue;
+      row.setAttribute('aria-label', lineRowLabel(line));
+      row.setAttribute('aria-selected', String(line.id === selectedId));
+    }
+  });
+
   const closeMenu = () => {
     const line = menu?.line;
     setMenu(undefined);
     if (line) focusRow(line.id);
   };
-  // Tìm mặt hàng nằm trong hộp chọn mở bằng nút +.
   const add = () => {
     if (!canAdd || busy || addBlocked) return;
     onAdd('');
@@ -334,12 +403,31 @@ export function QuoteLinesTable({
     setSelectedId(line.id);
     setMenu({ line, x, y });
   };
+  const lineAt = (row: HTMLElement | undefined) => (row?.dataset.rowKey ? byId.get(row.dataset.rowKey) : undefined);
 
-  const onRowKey = (event: KeyboardEvent<HTMLElement>, line: QuoteLine, index: number) => {
-    if (event.target !== event.currentTarget) return;
+  const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const line = lineAt(rowOf(event.target, wrapRef.current, true));
+    if (line) open(line);
+  };
+  const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const line = lineAt(rowOf(event.target, wrapRef.current, false));
+    if (!line) return;
+    event.preventDefault();
+    openMenuAt(line, event.clientX, event.clientY);
+  };
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const row = event.target as HTMLElement;
+    if (row.matches?.(ROW_SELECTOR) && row.dataset.rowKey) setSelectedId(row.dataset.rowKey);
+  };
+  // Phím chỉ tính khi con trỏ đang ở chính hàng (không phải ô nhập, nút trong hàng).
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const row = event.target as HTMLElement;
+    if (!row.matches?.(ROW_SELECTOR)) return;
+    const line = lineAt(row);
+    if (!line) return;
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault();
-      const rect = event.currentTarget.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
       openMenuAt(line, rect.left + 24, rect.top + rect.height);
     } else if (event.key === 'Enter') {
       event.preventDefault();
@@ -349,10 +437,12 @@ export function QuoteLinesTable({
       setRemoving(line);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      const next = lines[index + (event.key === 'ArrowDown' ? 1 : -1)];
-      if (next) {
-        setSelectedId(next.id);
-        focusRow(next.id);
+      // Theo thứ tự đang hiện (đã sắp xếp), không theo thứ tự dữ liệu.
+      const shown = rows();
+      const next = shown[shown.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
+      if (next?.dataset.rowKey) {
+        setSelectedId(next.dataset.rowKey);
+        next.focus();
       }
     }
   };
@@ -375,38 +465,45 @@ export function QuoteLinesTable({
     }
   }
 
+  const headActions = (
+    <>
+      {extra}
+      {discount && editable ? (
+        <button
+          type="button"
+          className={salesStyles.buttonGhost}
+          disabled={busy || !discount.enabled}
+          title={discount.enabled ? undefined : discount.hint}
+          aria-describedby={discount.enabled ? undefined : 'quote-discount-hint'}
+          onClick={discount.onOpen}
+        >
+          Sửa % chiết khấu
+        </button>
+      ) : null}
+      {canAdd ? (
+        <button
+          type="button"
+          className={salesStyles.buttonPrimary}
+          aria-label="Thêm dòng hàng"
+          title={addBlockedText ?? 'Thêm dòng hàng'}
+          aria-describedby={addBlocked ? 'quote-lines-blocked' : undefined}
+          disabled={busy || addBlocked}
+          onClick={add}
+        >
+          <Plus size={15} aria-hidden="true" /> Thêm dòng
+        </button>
+      ) : null}
+    </>
+  );
+
   return (
-    <section className={salesStyles.tableCard} aria-label="Dòng báo giá">
-      <div className={styles.linesHead}>
-        <h3 className={styles.linesTitle}>{title}</h3>
-        {canAdd ? (
-          <>
-            <button
-              type="button"
-              className={salesStyles.buttonPrimary}
-              aria-label="Thêm dòng hàng"
-              title={addBlockedText ?? 'Thêm dòng hàng'}
-              aria-describedby={addBlocked ? 'quote-lines-blocked' : undefined}
-              disabled={busy || addBlocked}
-              onClick={add}
-            >
-              <Plus size={14} />
-            </button>
-          </>
-        ) : null}
-        {discount && editable ? (
-          <button
-            type="button"
-            className={salesStyles.buttonGhost}
-            disabled={busy || !discount.enabled}
-            title={discount.enabled ? undefined : discount.hint}
-            aria-describedby={discount.enabled ? undefined : 'quote-discount-hint'}
-            onClick={discount.onOpen}
-          >
-            Sửa % chiết khấu
-          </button>
-        ) : null}
-      </div>
+    <Card
+      aria-label="Dòng báo giá"
+      title={title}
+      subtitle={lockedText ? undefined : `${lines.length} dòng${editable ? ' · bấm đúp hoặc Enter để sửa, chuột phải để chèn, xoá' : ''}`}
+      extra={headActions}
+      className={styles.linesCard}
+    >
       {note}
       {addBlockedText ? (
         <p id="quote-lines-blocked" className={styles.locked} role="note">
@@ -414,38 +511,37 @@ export function QuoteLinesTable({
         </p>
       ) : null}
       {discount && editable && !discount.enabled && discount.hint ? (
-        <p id="quote-discount-hint" className={salesStyles.muted}>
+        <p id="quote-discount-hint" className={styles.hint}>
           {discount.hint}
         </p>
       ) : null}
       {lockedText ? (
         <p className={styles.locked} role="note">
-          {lockedText}
+          <Lock size={14} aria-hidden="true" /> {lockedText}
         </p>
       ) : (
-        <div ref={wrapRef}>
-          <Table<QuoteLine>
-            size="small"
+        <div
+          ref={wrapRef}
+          className={styles.linesTable}
+          role="presentation"
+          onDoubleClick={onDoubleClick}
+          onContextMenu={onContextMenu}
+          onFocus={onFocus}
+          onKeyDown={onKeyDown}
+        >
+          <DataTable<QuoteLine>
+            tableId={QUOTE_LINES_TABLE_ID}
+            aria-label="Bảng dòng hàng"
             rowKey="id"
-            columns={lineColumns(editable, costHidden, onEdit, setRemoving)}
-            dataSource={[...lines]}
-            pagination={false}
-            scroll={{ x: 1900 }}
-            rowClassName={(row) => (row.id === selectedId ? styles.rowSelected : '')}
-            locale={{ emptyText: emptyText ?? 'Không có dòng nào.' }}
-            onRow={(row, index) => ({
-              tabIndex: 0,
-              'aria-selected': row.id === selectedId,
-              'aria-label': `Dòng ${row.lineNo}: ${row.materialCode} ${row.materialName}`,
-              onClick: () => setSelectedId(row.id),
-              onFocus: () => setSelectedId(row.id),
-              onDoubleClick: () => open(row),
-              onContextMenu: (event) => {
-                event.preventDefault();
-                openMenuAt(row, event.clientX, event.clientY);
-              },
-              onKeyDown: (event) => onRowKey(event, row, index ?? 0),
-            })}
+            columns={lineColumns(editable, costHidden, onEdit, onView, setRemoving)}
+            rows={lines}
+            clientSort
+            sort={sort}
+            onSortChange={setSort}
+            activeRowKey={selectedId}
+            onRowClick={(row) => setSelectedId(row.id)}
+            noun="dòng"
+            empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục.' : undefined }}
           />
         </div>
       )}
@@ -465,6 +561,6 @@ export function QuoteLinesTable({
           <p className={salesStyles.muted}>Dòng bị xoá khỏi phiên bản này; số thứ tự các dòng sau được đánh lại.</p>
         </CrmDialog>
       ) : null}
-    </section>
+    </Card>
   );
 }

@@ -1,17 +1,18 @@
 'use client';
 
 import type { CrmCatalogMaterial, PriceListDetail, PriceListItem } from '@enterprise-platform/contracts-crm';
-import { toast } from '@enterprise-platform/shared-ui';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { X } from 'lucide-react';
-import { useState } from 'react';
+import { toast, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { PackageSearch, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { CatalogPager, CatalogSearchBar, catalogKindLabel, useCatalogSearch } from '../components/catalog-search';
 import { errorMessage, setManualPrice, setPriceListVatRate, updatePriceListItem, upsertPriceListItems } from '../crm-api';
 import styles from '../sales.module.scss';
-import { formatMoney } from '../sales.model';
-import { buildPriceListItems, formatPercent, newPriceRow, parseNumber, parseUnitPrice, parseVatRate, priceText, type PriceRowDraft } from './pricing.model';
+import { CodeCell, DataTable, FormSection, IconAction, InfoItem, InfoList, MoneyCell, NUMERIC_COLUMN, TextCell, type DataColumn } from '../ui';
+import local from './pricing.module.scss';
+import { buildPriceListItems, formatPercent, newPriceRow, parseInputNumber, parseUnitPrice, parseVatRate, priceText, type PriceRowDraft } from './pricing.model';
+
+type DraftRow = PriceRowDraft & { readonly id: string };
 
 /**
  * Thêm dòng giá: chọn một hoặc nhiều mặt hàng từ danh mục Kho (id, mã, tên, đơn vị lấy theo Kho,
@@ -47,57 +48,41 @@ export function AddPriceItemsDialog({
   const patch = (id: string, change: Partial<Pick<PriceRowDraft, 'unit' | 'price' | 'vat'>>) =>
     touch(rows.map((row) => (row.material.id === id ? { ...row, ...change } : row)));
 
-  const catalogColumns: ColumnsType<CrmCatalogMaterial> = [
-    { title: 'Mã', dataIndex: 'code', width: 150, render: (value: string) => <span className={styles.mono}>{value}</span> },
-    { title: 'Tên', dataIndex: 'name', ellipsis: true },
-    { title: 'Nhóm', dataIndex: 'kind', width: 100, render: (value: string | null) => catalogKindLabel(value) },
-    { title: 'Phân loại', dataIndex: 'tradeCategory', width: 140, ellipsis: true, render: (value: string | null | undefined) => value ?? '—' },
-    { title: 'ĐVT', dataIndex: 'unit', width: 90 },
-    {
-      title: 'Giá vốn bình quân',
-      dataIndex: 'avgCost',
-      width: 150,
-      align: 'right',
-      render: (value: number | null) => (value === null ? '—' : formatMoney(value)),
-    },
-    {
-      title: 'Giá bán đề xuất (Kho)',
-      dataIndex: 'salePrice',
-      width: 150,
-      align: 'right',
-      render: (value: number | null | undefined) => (value === null || value === undefined ? '—' : formatMoney(value)),
-    },
+  const catalogColumns: DataColumn<CrmCatalogMaterial>[] = [
+    { title: 'Mã', dataIndex: 'code', width: 140, render: (value: string) => <CodeCell value={value} /> },
+    { title: 'Tên', dataIndex: 'name', width: 260 },
+    { title: 'Nhóm', dataIndex: 'kind', width: 100, sortValue: (row) => catalogKindLabel(row.kind), render: (value: string | null) => catalogKindLabel(value) },
+    { title: 'Phân loại', dataIndex: 'tradeCategory', width: 140, render: (value: string | null | undefined) => <TextCell value={value} /> },
+    { title: 'ĐVT', dataIndex: 'unit', width: 90, render: (value: string | null) => <TextCell value={value} /> },
+    { title: 'Giá vốn bình quân', dataIndex: 'avgCost', width: 150, ...NUMERIC_COLUMN, render: (value: number | null) => <MoneyCell value={value} /> },
+    { title: 'Giá bán đề xuất (Kho)', dataIndex: 'salePrice', width: 160, ...NUMERIC_COLUMN, render: (value: number | null | undefined) => <MoneyCell value={value} /> },
   ];
 
-  const rowColumns: ColumnsType<PriceRowDraft> = [
-    { title: 'Mã', key: 'code', width: 130, render: (_: unknown, row) => <span className={styles.mono}>{row.material.code}</span> },
-    { title: 'Tên mặt hàng', key: 'name', ellipsis: true, render: (_: unknown, row) => row.material.name },
-    { title: 'Nhóm', key: 'kind', width: 100, render: (_: unknown, row) => catalogKindLabel(row.material.kind) },
-    {
-      title: 'Phân loại',
-      key: 'tradeCategory',
-      width: 140,
-      ellipsis: true,
-      render: (_: unknown, row) => row.material.tradeCategory ?? '—',
-    },
+  const draftRows = useMemo<DraftRow[]>(() => rows.map((row) => ({ ...row, id: row.material.id })), [rows]);
+  const rowColumns: DataColumn<DraftRow>[] = [
+    { title: 'Mã', key: 'code', width: 130, sortValue: (row) => row.material.code, render: (_: unknown, row) => <CodeCell value={row.material.code} /> },
+    { title: 'Tên mặt hàng', key: 'name', width: 220, sortValue: (row) => row.material.name, render: (_: unknown, row) => row.material.name },
+    { title: 'Nhóm', key: 'kind', width: 100, sortValue: (row) => catalogKindLabel(row.material.kind), render: (_: unknown, row) => catalogKindLabel(row.material.kind) },
     {
       title: 'Giá vốn bình quân',
       key: 'avgCost',
-      width: 150,
-      align: 'right',
-      render: (_: unknown, row) => (row.material.avgCost == null ? '—' : formatMoney(row.material.avgCost)),
+      width: 140,
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => row.material.avgCost ?? null,
+      render: (_: unknown, row) => <MoneyCell value={row.material.avgCost} />,
     },
     {
       title: 'Giá bán đề xuất (Kho)',
       key: 'salePrice',
       width: 150,
-      align: 'right',
-      render: (_: unknown, row) => (row.material.salePrice == null ? '—' : formatMoney(row.material.salePrice)),
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => row.material.salePrice ?? null,
+      render: (_: unknown, row) => <MoneyCell value={row.material.salePrice} />,
     },
     {
       title: 'ĐVT',
-      key: 'unit',
-      width: 90,
+      dataIndex: 'unit',
+      width: 100,
       render: (_: unknown, row) =>
         row.material.unit?.trim() ? (
           row.material.unit
@@ -114,48 +99,49 @@ export function AddPriceItemsDialog({
     },
     {
       title: 'Đơn giá (VND)',
-      key: 'price',
+      dataIndex: 'price',
       width: 150,
+      sortValue: (row) => parseInputNumber(row.price) ?? null,
       render: (_: unknown, row) => (
-        <input
+        <VnNumberInput
           className={styles.input}
-          inputMode="decimal"
+          maxDecimals={2}
           aria-label={`Đơn giá ${row.material.code}`}
           aria-invalid={invalidIds.includes(row.material.id) || undefined}
           value={row.price}
-          onChange={(event) => patch(row.material.id, { price: event.target.value })}
+          onChange={(value) => patch(row.material.id, { price: value })}
         />
       ),
     },
     {
       title: 'Thuế suất (%)',
-      key: 'vat',
-      width: 110,
+      dataIndex: 'vat',
+      width: 120,
+      sortValue: (row) => parseInputNumber(row.vat) ?? null,
       render: (_: unknown, row) => (
-        <input
+        <VnNumberInput
           className={styles.input}
-          inputMode="decimal"
+          maxDecimals={2}
           aria-label={`Thuế suất ${row.material.code}`}
           aria-invalid={invalidIds.includes(row.material.id) || undefined}
           value={row.vat}
-          onChange={(event) => patch(row.material.id, { vat: event.target.value })}
+          placeholder="Bắt buộc"
+          onChange={(value) => patch(row.material.id, { vat: value })}
         />
       ),
     },
     {
+      key: '__actions',
       title: '',
-      key: 'remove',
-      width: 44,
-      render: (_: unknown, row) => (
-        <button type="button" className={styles.iconButton} aria-label={`Bỏ ${row.material.code}`} onClick={() => remove([row.material.id])}>
-          <X size={14} />
-        </button>
-      ),
+      width: 52,
+      align: 'right',
+      sortKey: false,
+      render: (_: unknown, row) => <IconAction label={`Bỏ ${row.material.code}`} icon={<X size={15} />} onClick={() => remove([row.material.id])} />,
     },
   ];
 
   async function submit() {
-    const built = buildPriceListItems(rows);
+    const built = buildPriceListItems(rows, parseInputNumber);
     if (!built.ok) {
       setInvalidIds(built.invalidIds);
       return setError(built.error);
@@ -177,47 +163,63 @@ export function AddPriceItemsDialog({
       open
       extraWide
       title="Thêm dòng giá"
+      subtitle="Chọn mặt hàng từ danh mục Kho, rồi nhập đơn giá và thuế suất cho từng dòng."
       submitLabel={rows.length ? `Lưu ${rows.length} dòng giá` : 'Lưu'}
+      dirty={rows.length > 0}
+      submitDisabled={!rows.length}
       submitting={saving}
       error={error ?? catalog.error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <CatalogSearchBar catalog={catalog} />
-      <Table<CrmCatalogMaterial>
-        size="small"
-        rowKey="id"
-        loading={catalog.loading}
-        columns={catalogColumns}
-        dataSource={[...catalog.items]}
-        pagination={false}
-        scroll={{ y: 240 }}
-        rowSelection={{
-          type: 'checkbox',
-          selectedRowKeys: rows.map((row) => row.material.id),
-          onSelect: (record, selected) => (selected ? add([record]) : remove([record.id])),
-          onSelectAll: (selected, _selectedRows, changed) => (selected ? add(changed) : remove(changed.map((material) => material.id))),
-        }}
-        onRow={(row) => ({
-          onClick: () => (rows.some((entry) => entry.material.id === row.id) ? remove([row.id]) : add([row])),
-        })}
-        locale={{ emptyText: catalog.loading ? 'Đang tải…' : 'Không có mặt hàng nào.' }}
-      />
-      <CatalogPager catalog={catalog} />
-      {rows.length ? (
-        <>
-          <h4 className={styles.muted}>Mặt hàng đã chọn ({rows.length})</h4>
-          <Table<PriceRowDraft>
-            size="small"
-            rowKey={(row) => row.material.id}
-            columns={rowColumns}
-            dataSource={[...rows]}
-            pagination={false}
-            scroll={{ y: 280 }}
+      <FormSection title="1. Chọn mặt hàng" hint="Bấm một dòng hoặc ô tích để chọn, bấm lại để bỏ." columns={1}>
+        <CatalogSearchBar catalog={catalog} />
+        <div className={local.pickerTable}>
+          <DataTable<CrmCatalogMaterial>
+            tableId="crm.settings.price-item-catalog"
+            aria-label="Danh mục mặt hàng Kho"
+            rowKey="id"
+            columns={catalogColumns}
+            rows={catalog.items}
+            loading={catalog.loading}
+            clientSort
+            scrollY={240}
+            noun="mặt hàng"
+            empty={{ title: 'Không có mặt hàng nào', description: 'Thử tìm bằng mã hoặc tên khác.', icon: <PackageSearch size={22} /> }}
+            rowSelection={{
+              type: 'checkbox',
+              selectedRowKeys: rows.map((row) => row.material.id),
+              onSelect: (record, selected) => (selected ? add([record]) : remove([record.id])),
+              onSelectAll: (selected, _selectedRows, changed) => (selected ? add(changed) : remove(changed.map((material) => material.id))),
+            }}
+            onRowClick={(row) => (rows.some((entry) => entry.material.id === row.id) ? remove([row.id]) : add([row]))}
           />
-        </>
-      ) : null}
+        </div>
+        <CatalogPager catalog={catalog} />
+      </FormSection>
+      <FormSection title={`2. Nhập giá (${rows.length} mặt hàng)`} hint="Đơn giá điền sẵn giá bán đề xuất của Kho nếu có. Thuế suất bắt buộc." columns={1}>
+        {rows.length ? (
+          <div className={local.pickerTable}>
+            <DataTable<DraftRow> tableId="crm.settings.price-item-drafts" aria-label="Mặt hàng đã chọn" rowKey="id" columns={rowColumns} rows={draftRows} clientSort scrollY={280} noun="mặt hàng" />
+          </div>
+        ) : (
+          <p className={styles.muted}>Chưa chọn mặt hàng nào.</p>
+        )}
+      </FormSection>
     </CrmDialog>
+  );
+}
+
+function ItemSummary({ item }: { item: PriceListItem }) {
+  return (
+    <InfoList columns={2}>
+      <InfoItem label="Mặt hàng">
+        <span className={styles.mono}>{item.materialCode}</span> {item.materialName}
+      </InfoItem>
+      <InfoItem label="Đơn vị tính">{item.unit}</InfoItem>
+      <InfoItem label="Đơn giá hiện tại">{priceText(item.price)}</InfoItem>
+      <InfoItem label="Thuế suất hiện tại">{formatPercent(item.vatRate)}</InfoItem>
+    </InfoList>
   );
 }
 
@@ -233,16 +235,20 @@ export function EditPriceItemDialog({
   onClose: () => void;
   onSaved: (detail: PriceListDetail) => void;
 }) {
-  const [price, setPrice] = useState(item.price === null ? '' : String(item.price));
-  const [vat, setVat] = useState(String(item.vatRate));
+  const initialPrice = item.price === null ? '' : String(item.price);
+  const initialVat = String(item.vatRate);
+  const [price, setPrice] = useState(initialPrice);
+  const [vat, setVat] = useState(initialVat);
+  const [errors, setErrors] = useState<{ price?: string; vat?: string }>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
 
   async function submit() {
-    const parsedPrice = parseNumber(price);
-    const parsedVat = parseNumber(vat);
-    if (parsedPrice === undefined || parsedPrice < 0) return setError('Đơn giá phải là số không âm.');
-    if (parsedVat === undefined || parsedVat < 0 || parsedVat > 100) return setError('Thuế suất phải là số từ 0 đến 100.');
+    const parsedPrice = parseInputNumber(price);
+    const parsedVat = parseInputNumber(vat);
+    if (parsedPrice === undefined || parsedPrice < 0) return setErrors({ price: 'Đơn giá phải là số không âm.' });
+    if (parsedVat === undefined || parsedVat < 0 || parsedVat > 100) return setErrors({ vat: 'Thuế suất phải là số từ 0 đến 100.' });
+    setErrors({});
     setSubmitting(true);
     setError(undefined);
     try {
@@ -267,19 +273,21 @@ export function EditPriceItemDialog({
       open
       title="Sửa dòng giá"
       subtitle={`${item.materialCode} · ${item.materialName} (${item.unit})`}
+      dirty={price !== initialPrice || vat !== initialVat}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
-        <Field label="Đơn giá (VND)" required>
-          <input className={styles.input} inputMode="decimal" value={price} autoFocus onChange={(event) => setPrice(event.target.value)} />
+      <ItemSummary item={item} />
+      <FormSection>
+        <Field label="Đơn giá (VND)" required error={errors.price}>
+          <VnNumberInput className={styles.input} maxDecimals={2} value={price} aria-invalid={errors.price ? true : undefined} onChange={setPrice} />
         </Field>
-        <Field label="Thuế suất (%)" required hint="Từ 0 đến 100">
-          <input className={styles.input} inputMode="decimal" value={vat} onChange={(event) => setVat(event.target.value)} />
+        <Field label="Thuế suất (%)" required hint="Từ 0 đến 100" error={errors.vat}>
+          <VnNumberInput className={styles.input} maxDecimals={2} value={vat} aria-invalid={errors.vat ? true : undefined} onChange={setVat} />
         </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }
@@ -296,13 +304,14 @@ export function ManualPriceDialog({
   onClose: () => void;
   onSaved: (detail: PriceListDetail) => void;
 }) {
-  const [price, setPrice] = useState(item.price === null ? '' : String(item.price));
+  const initial = item.price === null ? '' : String(item.price);
+  const [price, setPrice] = useState(initial);
   const [fieldError, setFieldError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
 
   async function submit() {
-    const parsed = parseUnitPrice(price);
+    const parsed = parseUnitPrice(price, parseInputNumber);
     if (!parsed.ok) return setFieldError(parsed.error);
     setFieldError(undefined);
     setSubmitting(true);
@@ -322,23 +331,17 @@ export function ManualPriceDialog({
       open
       title="Nhập giá tay"
       subtitle={`${item.materialCode} · ${item.materialName} (${item.unit}). Giá hiện tại: ${priceText(item.price)}.`}
+      dirty={price !== initial}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
+      <FormSection columns={1}>
         <Field label="Đơn giá (VND)" required error={fieldError} hint="Giá tay giữ nguyên khi đồng bộ Kho hoặc đổi tỷ lệ">
-          <input
-            className={styles.input}
-            inputMode="decimal"
-            value={price}
-            autoFocus
-            aria-invalid={fieldError ? true : undefined}
-            onChange={(event) => setPrice(event.target.value)}
-          />
+          <VnNumberInput className={styles.input} maxDecimals={2} value={price} aria-invalid={fieldError ? true : undefined} onChange={setPrice} />
         </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }
@@ -355,13 +358,14 @@ export function VatRateDialog({
   onClose: () => void;
   onSaved: (detail: PriceListDetail) => void;
 }) {
-  const [vat, setVat] = useState(String(item.vatRate).replace('.', ','));
+  const initial = String(item.vatRate);
+  const [vat, setVat] = useState(initial);
   const [fieldError, setFieldError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
 
   async function submit() {
-    const parsed = parseVatRate(vat);
+    const parsed = parseVatRate(vat, parseInputNumber);
     if (!parsed.ok) return setFieldError(parsed.error);
     setFieldError(undefined);
     setSubmitting(true);
@@ -381,23 +385,17 @@ export function VatRateDialog({
       open
       title="Nhập thuế suất tay"
       subtitle={`${item.materialCode} · ${item.materialName} (${item.unit}). Thuế suất hiện tại: ${formatPercent(item.vatRate)}.`}
+      dirty={vat !== initial}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
-        <Field label="Thuế suất (%)" required error={fieldError} hint="Giữ nguyên khi đồng bộ Kho">
-          <input
-            className={styles.input}
-            inputMode="decimal"
-            value={vat}
-            autoFocus
-            aria-invalid={fieldError ? true : undefined}
-            onChange={(event) => setVat(event.target.value)}
-          />
+      <FormSection columns={1}>
+        <Field label="Thuế suất (%)" required error={fieldError} hint="Từ 0 đến 100, tối đa 2 chữ số thập phân; giữ nguyên khi đồng bộ Kho">
+          <VnNumberInput className={styles.input} maxDecimals={2} value={vat} aria-invalid={fieldError ? true : undefined} onChange={setVat} />
         </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }

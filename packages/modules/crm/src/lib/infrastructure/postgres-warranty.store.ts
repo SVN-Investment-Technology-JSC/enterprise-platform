@@ -14,6 +14,7 @@ import {
   type WarrantySettings,
   type WarrantySource,
   type WarrantyStatus,
+  type WarrantyCaseSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import {
@@ -31,7 +32,7 @@ import { computeWarranty } from '../domain/warranty-period.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { readHistory } from './postgres-contract.store.js';
-import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 
 /** Khoá cấu hình kho cách ly, kho lỗi (giá trị `{ "code": "..." }`). */
 export const WARRANTY_QUARANTINE_SETTING_KEY = 'warranty.quarantineWarehouseCode';
@@ -203,6 +204,28 @@ const CASE_COLUMNS = `w.id, w.code, w.customer_id, c.code AS customer_code, c.na
 const CASE_FROM = `FROM crm_schema.warranty_cases w
   JOIN crm_schema.customers c ON c.id = w.customer_id
   LEFT JOIN crm_schema.sales_orders so ON so.id = w.order_id`;
+
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const WARRANTY_CASE_SORT_COLUMNS: Record<WarrantyCaseSortKey, string> = {
+  id: 'w.id',
+  code: textSort('w.code'),
+  customerId: 'w.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  orderId: 'w.order_id',
+  orderCode: textSort('so.code'),
+  cause: textSort('w.cause'),
+  status: textSort('w.status'),
+  chargeable: 'w.chargeable',
+  lineCount: '(SELECT count(*) FROM crm_schema.warranty_case_lines x WHERE x.case_id = w.id)',
+  serials: textSort(
+    '(SELECT x.serial FROM crm_schema.warranty_case_lines x WHERE x.case_id = w.id AND x.serial IS NOT NULL ORDER BY x.line_no LIMIT 1)',
+  ),
+  ownerUserId: 'w.owner_user_id',
+  assigneeUserId: 'w.assignee_user_id',
+  createdAt: 'w.created_at',
+  updatedAt: 'w.updated_at',
+};
 
 function toSummary(row: CaseRow): WarrantyCaseSummary {
   return {
@@ -566,6 +589,7 @@ export class PostgresWarrantyStore implements WarrantyStore {
         orderBy: 'w.updated_at DESC, w.id DESC',
         atColumn: 'w.updated_at',
         idColumn: 'w.id',
+        sortColumns: WARRANTY_CASE_SORT_COLUMNS,
       },
       filter,
       toSummary,

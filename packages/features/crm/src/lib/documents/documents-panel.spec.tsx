@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { CRM_NO_CAPABILITIES, type CrmCapabilities, type CrmDocument } from '@enterprise-platform/contracts-crm';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as api from '../crm-api';
 import { CrmDataProvider } from '../crm-context';
 import { DocumentsPanel } from './documents-panel';
@@ -74,36 +74,60 @@ describe('DocumentsPanel', () => {
   it('hiện trạng thái rỗng tiếng Việt và ẩn nút tải lên khi chỉ có quyền đọc', async () => {
     mocked.listDocuments.mockResolvedValue([]);
     renderPanel({});
-    expect(await screen.findByText('Chưa có tài liệu nào.')).toBeTruthy();
+    expect(await screen.findByText('Chưa có tài liệu nào')).toBeTruthy();
     expect(screen.queryByText('Tải tài liệu lên')).toBeNull();
+    expect(screen.queryByText(/kéo thả tệp/)).toBeNull();
   });
 
-  it('hiện nút tải lên khi có quyền ghi tài liệu', async () => {
+  it('hiện nút tải lên và gợi ý kéo thả khi có quyền ghi tài liệu', async () => {
     mocked.listDocuments.mockResolvedValue([]);
     renderPanel({ canWriteDocument: true });
-    expect(await screen.findByText(/Chưa có tài liệu nào\. Bấm/)).toBeTruthy();
-    expect(screen.getByText('Tải tài liệu lên')).toBeTruthy();
+    expect(await screen.findByText(/kéo thả tệp vào đây/)).toBeTruthy();
+    expect(screen.getAllByText('Tải tài liệu lên').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Thư mục mới/ })).toBeTruthy();
   });
 
   it('nút Xoá chỉ hiện khi có quyền xoá riêng', async () => {
     mocked.listDocuments.mockResolvedValue([doc()]);
     renderPanel({ canWriteDocument: true });
     await screen.findByText('Hợp đồng khung');
-    expect(screen.queryByText('Xoá')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xoá' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Khoá' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Xem trước' })).toBeTruthy();
+  });
+
+  it('có quyền xoá thì hiện nút Xoá', async () => {
+    mocked.listDocuments.mockResolvedValue([doc()]);
+    renderPanel({ canWriteDocument: true, canDeleteDocument: true });
+    await screen.findByText('Hợp đồng khung');
+    expect(screen.getByRole('button', { name: 'Xoá' })).toBeTruthy();
   });
 
   it('tài liệu bị khoá bởi người khác không có nút Khoá hay Xoá', async () => {
     mocked.listDocuments.mockResolvedValue([doc({ lockedByUserId: 'u2' })]);
     renderPanel({ canWriteDocument: true, canDeleteDocument: true });
     await screen.findByText('Hợp đồng khung');
-    expect(screen.queryByText('Xoá')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xoá' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Khoá' })).toBeNull();
     expect(screen.getByText(/Đang khoá/)).toBeTruthy();
   });
 
-  it('báo lỗi tiếng Việt khi tải danh sách thất bại', async () => {
+  it('ô tìm lọc tại chỗ không dấu, không gọi lại API', async () => {
+    mocked.listDocuments.mockResolvedValue([doc(), doc({ id: 'd2', name: 'Bản vẽ mặt bằng', fileName: 'ban-ve.png' })]);
+    renderPanel({});
+    await screen.findByText('Hợp đồng khung');
+    const calls = mocked.listDocuments.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Tìm tài liệu'), { target: { value: 'ban ve' } });
+    expect(screen.queryByText('Hợp đồng khung')).toBeNull();
+    expect(screen.getByText('Bản vẽ mặt bằng')).toBeTruthy();
+    expect(mocked.listDocuments.mock.calls.length).toBe(calls);
+  });
+
+  it('báo lỗi tiếng Việt kèm nút Thử lại khi tải danh sách thất bại', async () => {
     mocked.listDocuments.mockRejectedValue({ message: 'Bạn không có quyền xem tài liệu.' });
     renderPanel({});
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Bạn không có quyền xem tài liệu.'));
+    expect(await screen.findByText('Bạn không có quyền xem tài liệu.')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Bạn không có quyền xem tài liệu.'));
+    expect(screen.getByRole('button', { name: /Thử lại/ })).toBeTruthy();
   });
 });

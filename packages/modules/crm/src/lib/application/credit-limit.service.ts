@@ -54,6 +54,14 @@ export class CreditLimitService implements CreditLimitCheck {
 }
 
 /**
+ * Ai ra quyết định trực tiếp (trong Bán hàng) được với yêu cầu duyệt vượt hạn mức: người thấy toàn bộ dữ liệu Bán
+ * hàng (quản lý kinh doanh). Yêu cầu đi Quy trình thì chỉ Quy trình quyết. Dùng chung cho `decide` và "Việc cần xử lý".
+ */
+export function canDecideOrderCreditDirect(actor: CrmActor): boolean {
+  return crmSeesEverything(actor);
+}
+
+/**
  * Quyết định yêu cầu duyệt vượt hạn mức (D5). Duyệt trực tiếp: người thấy toàn
  * bộ dữ liệu Bán hàng (quản lý kinh doanh); đơn đi duyệt qua Quy trình thì chỉ
  * Quy trình quyết. Duyệt xong mới giữ hàng; không giữ được hàng (thiếu tồn, hợp
@@ -67,7 +75,7 @@ export class CreditApprovalService {
   ) {}
 
   async decide(actor: CrmActor, orderId: string, approve: boolean, request: CreditDecisionRequest): Promise<SalesOrderDetail> {
-    if (!crmSeesEverything(actor)) throw new CrmForbiddenError('Chỉ quản lý kinh doanh mới được duyệt vượt hạn mức công nợ.');
+    if (!canDecideOrderCreditDirect(actor)) throw new CrmForbiddenError('Chỉ quản lý kinh doanh mới được duyệt vượt hạn mức công nợ.');
     if (!isUuid(orderId)) throw new CrmNotFoundError('Không tìm thấy đơn bán.');
     const order = await this.orders.get(actor, orderId);
     const pending = await this.store.latestRequest(actor.tenantId, orderId);

@@ -36,6 +36,17 @@ export function parseNumber(text: string): number | undefined {
   return Number(normalized);
 }
 
+/**
+ * Giá trị của ô số `VnNumberInput` (dạng chuẩn `1250.5`, dấu chấm là thập phân) thành số. Chuỗi không ở dạng chuẩn
+ * (dán, gõ tay kiểu `1.250,5`) thì đọc như `parseNumber`. Rỗng hoặc sai trả `undefined`.
+ */
+export function parseInputNumber(text: string): number | undefined {
+  const value = text.trim();
+  if (!value) return undefined;
+  if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+  return parseNumber(value);
+}
+
 const money = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 4 });
 
@@ -85,9 +96,15 @@ function hasAtMostTwoDecimals(value: number): boolean {
 
 export type ParsedNumber = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string };
 
+/**
+ * Cách đọc chữ thành số của các hàm kiểm dưới: mặc định `parseNumber` (chữ gõ tay kiểu Việt Nam); giá trị của ô
+ * `VnNumberInput` (dạng chuẩn `1.234` là một phẩy hai ba bốn) phải đọc bằng `parseInputNumber`.
+ */
+export type NumberReader = (text: string) => number | undefined;
+
 /** Tỷ lệ giá so với bảng mặc định (%): 0,01 đến 1000, tối đa 2 chữ số thập phân; nhận dấu phẩy thập phân. */
-export function parseRatioPercent(text: string): ParsedNumber {
-  const value = parseNumber(text);
+export function parseRatioPercent(text: string, read: NumberReader = parseNumber): ParsedNumber {
+  const value = read(text);
   if (value === undefined) return { ok: false, error: 'Tỷ lệ phải là số, ví dụ 105 hoặc 105,5.' };
   if (value < PRICE_LIST_RATIO_MIN || value > PRICE_LIST_RATIO_MAX) {
     return { ok: false, error: `Tỷ lệ phải từ ${formatPercent(PRICE_LIST_RATIO_MIN)} đến ${formatPercent(PRICE_LIST_RATIO_MAX)}.` };
@@ -97,8 +114,8 @@ export function parseRatioPercent(text: string): ParsedNumber {
 }
 
 /** Thuế suất (%): 0 đến 100, tối đa 2 chữ số thập phân; nhận dấu phẩy thập phân. */
-export function parseVatRate(text: string): ParsedNumber {
-  const value = parseNumber(text);
+export function parseVatRate(text: string, read: NumberReader = parseNumber): ParsedNumber {
+  const value = read(text);
   if (value === undefined) return { ok: false, error: 'Thuế suất phải là số, ví dụ 8 hoặc 8,5.' };
   if (value < 0 || value > 100) return { ok: false, error: 'Thuế suất phải từ 0 đến 100.' };
   if (!hasAtMostTwoDecimals(value)) return { ok: false, error: 'Thuế suất chỉ được tối đa 2 chữ số thập phân.' };
@@ -106,8 +123,8 @@ export function parseVatRate(text: string): ParsedNumber {
 }
 
 /** Đơn giá nhập tay: số không âm, tối đa 2 chữ số thập phân. */
-export function parseUnitPrice(text: string): ParsedNumber {
-  const value = parseNumber(text);
+export function parseUnitPrice(text: string, read: NumberReader = parseNumber): ParsedNumber {
+  const value = read(text);
   if (value === undefined || value < 0) return { ok: false, error: 'Đơn giá phải là số không âm.' };
   if (!hasAtMostTwoDecimals(value)) return { ok: false, error: 'Đơn giá chỉ được tối đa 2 chữ số thập phân.' };
   return { ok: true, value };
@@ -296,7 +313,7 @@ export type BuiltPriceItems =
  * Kiểm các dòng đã chọn và dựng yêu cầu lưu. Id, mã, tên lấy từ danh mục Kho nên người dùng không gõ;
  * đơn giá và thuế suất là số không âm, cho phép số thập phân; thuế suất tối đa 100.
  */
-export function buildPriceListItems(rows: readonly PriceRowDraft[]): BuiltPriceItems {
+export function buildPriceListItems(rows: readonly PriceRowDraft[], read: NumberReader = parseNumber): BuiltPriceItems {
   if (!rows.length) return { ok: false, error: 'Vui lòng chọn ít nhất một mặt hàng.', invalidIds: [] };
   const items: SavePriceListItemRequest[] = [];
   const invalid = new Set<string>();
@@ -308,8 +325,8 @@ export function buildPriceListItems(rows: readonly PriceRowDraft[]): BuiltPriceI
   for (const row of rows) {
     const code = row.material.code;
     const unit = row.unit.trim();
-    const price = parseNumber(row.price);
-    const vatRate = parseNumber(row.vat);
+    const price = read(row.price);
+    const vatRate = read(row.vat);
     if (!unit) fail(row.material.id, `${code}: vui lòng nhập đơn vị tính.`);
     else if (price === undefined || price < 0) fail(row.material.id, `${code}: đơn giá phải là số không âm.`);
     else if (vatRate === undefined || vatRate < 0 || vatRate > 100) fail(row.material.id, `${code}: thuế suất phải là số từ 0 đến 100.`);

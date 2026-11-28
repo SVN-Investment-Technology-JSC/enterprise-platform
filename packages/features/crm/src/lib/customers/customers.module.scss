@@ -1,0 +1,60 @@
+.note {
+  margin: 0;
+  color: var(--ep-text, #18181b);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.matchList {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.nameCell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.contactCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.contactLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.link {
+  color: var(--ep-link, #1d4ed8);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.linkIcon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.asideButton {
+  align-self: flex-start;
+}
+
+.tabPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}

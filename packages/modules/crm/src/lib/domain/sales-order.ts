@@ -16,7 +16,8 @@ import { CrmConflictError } from './crm.error.js';
  * - Đã xác nhận → Đang giao (tạo yêu cầu xuất);
  * - Đang giao ↔ Đã giao một phần; cả hai → Đã giao đủ (Kho ghi sổ xuất);
  * - Đã giao đủ → Hoàn tất (còn phải thu bằng 0, hoặc đóng tay có lý do);
- * - các trạng thái chưa giao đủ → Huỷ (có lý do; nhả phần giữ còn lại).
+ * - mọi trạng thái trừ Hoàn tất → Huỷ (có lý do; nhả phần giữ còn lại; hàng đã xuất được nhập trả, cần quản lý kinh
+ *   doanh xác nhận).
  *
  * Ngoài bảng trên, chứng từ đảo của Kho (huỷ tác dụng một chứng từ xuất) cho
  * hệ thống lùi Đã giao đủ về Đã giao một phần hoặc Đang giao
@@ -32,7 +33,7 @@ export function canOrderTransition(from: SalesOrderStatus, to: SalesOrderStatus)
 
 export function assertOrderTransition(from: SalesOrderStatus, to: SalesOrderStatus): void {
   if (canOrderTransition(from, to)) return;
-  if (to === 'CANCELLED' && (from === 'DELIVERED' || from === 'DONE')) {
+  if (to === 'CANCELLED' && from === 'DONE') {
     throw new CrmConflictError(
       'ORDER_NOT_CANCELLABLE',
       `Đơn đã ở trạng thái "${SALES_ORDER_STATUS_LABELS[from]}", không huỷ được.`,
@@ -59,6 +60,14 @@ export function canRequestIssue(status: SalesOrderStatus): boolean {
   return status === 'CONFIRMED' || status === 'DELIVERING' || status === 'PARTIAL';
 }
 
+/**
+ * Khoá chống lặp của yêu cầu nhập trả một đợt giao (Kho lập phiếu nhập trả nháp theo chứng từ xuất của đợt):
+ * `crm-delivery-return:<id>` lần đầu; yêu cầu lại (phần còn lại, hoặc Kho đã huỷ phiếu trước) thêm số lần.
+ */
+export function deliveryReturnIdempotencyKey(deliveryId: string, attempt = 1): string {
+  return attempt <= 1 ? `crm-delivery-return:${deliveryId}` : `crm-delivery-return:${deliveryId}:${attempt}`;
+}
+
 /** Mã đơn dạng `DH<yy><5 chữ số>`. */
 export function formatOrderCode(year: number, sequence: number): string {
   return `DH${String(year % 100).padStart(2, '0')}${String(sequence).padStart(5, '0')}`;
@@ -78,9 +87,13 @@ export function reservationIdempotencyKey(kind: 'crm-order' | 'crm-contract', id
   return attempt <= 1 ? `${kind}:${id}` : `${kind}:${id}:${attempt}`;
 }
 
-/** Khoá chống lặp của yêu cầu xuất kho cho một đợt giao. */
-export function issueRequestIdempotencyKey(deliveryId: string): string {
-  return `crm-delivery:${deliveryId}`;
+/**
+ * Khoá chống lặp của yêu cầu xuất kho cho một đợt giao: `crm-delivery:<id>` cho lần đầu (gọi lại sau lỗi trả đúng
+ * chứng từ đã tạo); yêu cầu trước đã bị huỷ (Kho huỷ chứng từ, người bán rút yêu cầu) thì thêm số lần để Kho tạo
+ * chứng từ mới thay vì trả chứng từ đã huỷ.
+ */
+export function issueRequestIdempotencyKey(deliveryId: string, attempt = 1): string {
+  return attempt <= 1 ? `crm-delivery:${deliveryId}` : `crm-delivery:${deliveryId}:${attempt}`;
 }
 
 function addDays(date: string, days: number): string {

@@ -11,10 +11,11 @@ import {
   type FinanceVoucherSourceStatus,
 } from '@enterprise-platform/contracts-finance';
 import type { FinanceActor } from '../domain/finance.access.js';
-import { FINANCE_SYSTEM_ACTOR_ID } from '../domain/procedure-attributes.js';
+import { FINANCE_EXTERNAL_SOURCE_LABELS, FINANCE_SYSTEM_ACTOR_ID, externalSourceCreatorName } from '../domain/procedure-attributes.js';
 import { conflict, invalid, notFound } from '../domain/finance.error.js';
 import { isValidDate, type NormalizedVoucher } from '../domain/voucher.rules.js';
 import { iso, num, todayVn, type Db } from './finance.database.js';
+import { notificationFacts, notifyExternalSourceRequested } from './finance-notification-events.js';
 import { addEvent, allocationColumns, createVoucher, type ResolvedWorkspaceLinks, type Row } from './vouchers.store.js';
 import { closeWithoutPosting } from './voucher-workflow.js';
 
@@ -24,13 +25,18 @@ import { closeWithoutPosting } from './voucher-workflow.js';
  * Cùng cơ chế với phiếu từ bước Tài chính của quy trình (`approval_mode = 'INHERITED'`, bảng `voucher_sources`): phiếu là nháp,
  * số tiền, nội dung, đối tượng và ngày lấy từ nguồn nên bị khoá; kế toán chọn tài khoản rồi ghi sổ hoặc trả lại. Khác ở chỗ không có
  * hồ sơ quy trình (`instance_id` NULL), nên không hỏi Procedure ai được thao tác: người có quyền duyệt phiếu thu là được, trừ người
- * lập khi cài đặt không cho tự duyệt.
+ * đề nghị khi cài đặt không cho tự duyệt.
+ *
+ * Hai vai tách riêng: "Người lập" của Tài chính là hệ thống (`created_by` = tài khoản hệ thống, tên "Tự động từ CRM"); người thu bên
+ * CRM là "Người đề nghị", lưu ở `voucher_sources.snapshot.requestedBy/requestedByName`. Người đề nghị không có quyền Tài chính nên
+ * không thấy phiếu nhờ quy tắc người lập; họ theo dõi tiến độ ở lần thu bên CRM. Phiếu tạo trước khi tách hai vai không có
+ * `snapshot.requestedBy`: người lập cũ chính là người đề nghị (`sourceRequester`).
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Nhãn phân hệ nguồn trong nhật ký phiếu. */
-const SOURCE_MODULE_LABELS: Readonly<Record<FinanceExternalSourceModule, string>> = { crm: 'CRM' };
+const SOURCE_MODULE_LABELS: Readonly<Record<FinanceExternalSourceModule, string>> = { crm: FINANCE_EXTERNAL_SOURCE_LABELS['crm'] ?? 'CRM' };
 
 /** Yêu cầu đã kiểm và chuẩn hoá. */
 export interface ExternalSourceRequest {
@@ -181,6 +187,11 @@ const snapshotOf = (request: ExternalSourceRequest) =>
     workItemId: null,
     description: request.description,
     requestedAt: new Date().toISOString(),
+    // Người đề nghị bên nguồn (khác "Người lập" là hệ thống) và bản ghi nguồn, để hiển thị và áp quy tắc không tự ghi sổ.
+    sourceModule: request.sourceModule,
+    sourceCode: request.sourceCode,
+    requestedBy: request.initiatedBy,
+    requestedByName: request.initiatedByName,
   });
 
 export type ExternalSourceOutcome = 'created' | 'replayed' | 'reopened';
@@ -225,10 +236,11 @@ export async function applyExternalSourceRequest(
   if (byRef) return { voucherId: await reopenReturned(db, tenantId, byRef, request, plan), outcome: 'reopened' };
 
   const label = SOURCE_MODULE_LABELS[request.sourceModule];
+  // Phiếu do hệ thống lập theo đề nghị của phân hệ nguồn; người đề nghị nằm ở `snapshot`.
   const creator: FinanceActor = {
     tenantId,
-    userId: request.initiatedBy,
-    displayName: request.initiatedByName ?? `Người ghi nhận (${label})`,
+    userId: FINANCE_SYSTEM_ACTOR_ID,
+    displayName: externalSourceCreatorName(request.sourceModule),
     permissions: [],
   };
   await db.query('SAVEPOINT finance_external_source');
@@ -237,7 +249,7 @@ export async function applyExternalSourceRequest(
     await db.query(`UPDATE finance_schema.vouchers SET approval_mode='INHERITED' WHERE tenant_id=$1 AND id=$2`, [tenantId, voucherId]);
     await db.query(`UPDATE finance_schema.voucher_events SET note=$2 WHERE voucher_id=$1 AND action='CREATED'`, [
       voucherId,
-      `Tạo từ ${request.sourceCode} của ${label}`,
+      `Tạo từ ${request.sourceCode} của ${label}${request.initiatedByName ? ` theo đề nghị của ${request.initiatedByName}` : ''}`,
     ]);
     if (plan.allocationNote) await addEvent(db, tenantId, voucherId, 'UPDATED', null, plan.allocationNote);
     await db.query(
@@ -251,6 +263,7 @@ export async function applyExternalSourceRequest(
       ],
     );
     await db.query('RELEASE SAVEPOINT finance_external_source');
+    await notifyRequested(db, tenantId, voucherId, request, false);
     return { voucherId, outcome: 'created' };
   } catch (error) {
     if ((error as { code?: string }).code !== UNIQUE_VIOLATION) throw error;
@@ -258,6 +271,19 @@ export async function applyExternalSourceRequest(
     await db.query('ROLLBACK TO SAVEPOINT finance_external_source');
     throw idempotencyConflict();
   }
+}
+
+/** Báo người có quyền duyệt phiếu thu (cùng giao dịch với phiếu): phiếu từ nguồn vừa tạo hoặc vừa được gửi lại. */
+async function notifyRequested(db: Db, tenantId: string, voucherId: string, request: ExternalSourceRequest, resent: boolean): Promise<void> {
+  const row = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2`, [tenantId, voucherId])).rows[0] as Row | undefined;
+  if (!row) return;
+  await notifyExternalSourceRequested(db, notificationFacts(tenantId, row), {
+    requesterUserId: request.initiatedBy,
+    requesterName: request.initiatedByName,
+    sourceCode: request.sourceCode,
+    sourceLabel: SOURCE_MODULE_LABELS[request.sourceModule],
+    resent,
+  });
 }
 
 const idempotencyConflict = () => conflict('FINANCE_IDEMPOTENCY_CONFLICT', 'Khoá chống lặp đã được dùng cho một yêu cầu khác.');
@@ -302,8 +328,11 @@ async function reopenReturned(db: Db, tenantId: string, source: Row, request: Ex
     voucherId,
     'UPDATED',
     null,
-    `${request.sourceCode} được gửi lại từ ${SOURCE_MODULE_LABELS[request.sourceModule]}; cập nhật theo nguồn.${plan.allocationNote ? ` ${plan.allocationNote}` : ''}`,
+    `${request.sourceCode} được gửi lại từ ${SOURCE_MODULE_LABELS[request.sourceModule]}${
+      request.initiatedByName ? ` (${request.initiatedByName})` : ''
+    }; cập nhật theo nguồn.${plan.allocationNote ? ` ${plan.allocationNote}` : ''}`,
   );
+  await notifyRequested(db, tenantId, voucherId, request, true);
   return voucherId;
 }
 
@@ -366,7 +395,11 @@ export async function cancelExternalSource(
   if (voucher.status === 'DRAFT') {
     const label = SOURCE_MODULE_LABELS[sourceModule as FinanceExternalSourceModule];
     const note = `${String(source.instance_code)} đã bị huỷ bên ${label}${reason?.trim() ? `: ${reason.trim()}` : ''}`.slice(0, 2000);
-    await closeWithoutPosting(db, tenantId, voucherId, 'CANCELLED', { userId: FINANCE_SYSTEM_ACTOR_ID, displayName: label }, note);
+    // Huỷ theo bên nguồn: không báo người đề nghị "Phiếu đã bị huỷ" (chính họ vừa huỷ lần thu bên CRM).
+    await closeWithoutPosting(db, tenantId, voucherId, 'CANCELLED', { userId: FINANCE_SYSTEM_ACTOR_ID, displayName: label }, note, {
+      sourceModule,
+      sourceRef,
+    });
     await db.query(
       `UPDATE finance_schema.voucher_sources SET status='CLOSED', handling_by=NULL, handling_by_name=NULL, handling_since=NULL, updated_at=now()
         WHERE tenant_id=$1 AND voucher_id=$2`,

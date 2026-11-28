@@ -2,11 +2,14 @@ import { CRM_NO_CAPABILITIES, type SalesDashboard } from '@enterprise-platform/c
 import {
   ATTENTION_VIEWS,
   bucketLabel,
+  chartTicks,
   dashboardCards,
   dashboardQuery,
   formatDelta,
   formatRate,
+  formatAxisMoney,
   formatVndCompact,
+  showBucketLabel,
 } from './dashboard.model';
 
 const EMPTY_LIST = { total: 0, items: [] };
@@ -110,5 +113,20 @@ describe('dashboard.model', () => {
       from: '2026-01-01',
       to: '2026-01-31',
     });
+  });
+
+  it('vạch chia trục dọc tròn số, phủ được giá trị lớn nhất', () => {
+    expect(chartTicks(1_250_000_000)).toEqual([0, 500_000_000, 1_000_000_000, 1_500_000_000]);
+    expect(chartTicks(90)).toEqual([0, 25, 50, 75, 100]);
+    expect(chartTicks(3, 4, true)).toEqual([0, 1, 2, 3]);
+    expect(chartTicks(0)).toEqual([0, 1]);
+    expect(chartTicks(Number.NaN)).toEqual([0, 1]);
+    expect(formatAxisMoney(0)).toBe('0');
+    expect(formatAxisMoney(500_000_000)).toBe('500 triệu');
+  });
+
+  it('nhãn trục ngang thưa bớt khi nhiều mốc', () => {
+    expect(Array.from({ length: 6 }, (_, index) => showBucketLabel(index, 6))).toEqual([true, true, true, true, true, true]);
+    expect(Array.from({ length: 31 }, (_, index) => showBucketLabel(index, 31)).filter(Boolean)).toHaveLength(11);
   });
 });

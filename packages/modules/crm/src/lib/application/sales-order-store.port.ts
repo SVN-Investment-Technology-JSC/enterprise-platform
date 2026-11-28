@@ -36,6 +36,8 @@ export interface SalesOrderFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 
@@ -96,6 +98,13 @@ export interface NewOrderRecord extends OrderHeaderRecord {
   readonly lines: readonly OrderLineRecord[];
 }
 
+/** Một đợt của yêu cầu xuất toàn bộ: đợt có sẵn (`deliveryId`) bị tách, hoặc đợt mới. */
+export interface IssuePlanGroupRecord extends DeliveryRecord {
+  readonly deliveryId: string | null;
+  /** Đợt có sẵn không đổi gì (chỉ gửi Kho): store không ghi lại. */
+  readonly changed: boolean;
+}
+
 export interface DeliveryRecord {
   readonly plannedDate: string;
   readonly warehouseCode: string | null;
@@ -153,8 +162,22 @@ export interface SalesOrderStore {
   confirm(tenantId: string, id: string, revision: number, from: SalesOrderStatus, confirmation: OrderConfirmation, actorId: string): Promise<void>;
   /** Chuyển không kèm tác động phụ: sang Chờ duyệt hạn mức, đóng tay sang Hoàn tất. */
   transition(tenantId: string, id: string, revision: number, transition: OrderTransition, actorId: string): Promise<void>;
-  /** Huỷ: đợt chưa xuất chuyển Đã huỷ, xếp lệnh nhả phần giữ riêng của đơn (không đụng phần đã xuất). */
+  /**
+   * Huỷ: đợt chưa xuất chuyển Đã huỷ (đợt đã yêu cầu xuất thì xếp lệnh huỷ chứng từ ở Kho), xếp lệnh nhả phần giữ riêng
+   * của đơn; đợt đã xuất kho còn hàng ở phía khách thì xếp lệnh yêu cầu Kho lập phiếu nhập trả nháp.
+   */
   cancel(tenantId: string, id: string, revision: number, from: SalesOrderStatus, reason: string, actorId: string): Promise<void>;
+  /**
+   * Yêu cầu nhập trả lại cho một đợt của đơn đã huỷ (phần còn lại, hoặc sau khi Kho huỷ phiếu nhập trả): so `revision`,
+   * xếp lệnh với lần yêu cầu mới. Đợt đang chờ nhập trả: 409 `RETURN_NOT_REQUESTABLE`.
+   */
+  requestDeliveryReturn(
+    tenantId: string,
+    orderId: string,
+    revision: number,
+    deliveryId: string,
+    input: { readonly reason: string | null; readonly actorId: string },
+  ): Promise<void>;
   reserveAttempt(tenantId: string, id: string): Promise<number>;
   bumpReserveAttempt(tenantId: string, id: string): Promise<void>;
   /** Số lượng phần giữ của hợp đồng các đơn khác (chưa huỷ) đang dùng, theo mặt hàng. */
@@ -176,11 +199,39 @@ export interface SalesOrderStore {
   markDeliveryRequested(
     tenantId: string,
     orderId: string,
-    revision: number,
+    /** `null`: không so `revision` (bước sau của yêu cầu xuất toàn bộ, đã khoá trạng thái đợt Kế hoạch). */
+    revision: number | null,
     deliveryId: string,
     document: { readonly documentId: string; readonly documentCode: string } | null,
     actorId: string,
   ): Promise<void>;
+  /**
+   * Yêu cầu xuất toàn bộ: ghi các đợt đã chia theo kho trong một transaction (so `revision`): đợt có sẵn bị tách thì
+   * ghi lại kho và dòng (đợt phải còn Kế hoạch), đợt mới thì thêm. Trả id đợt theo đúng thứ tự `groups`.
+   */
+  applyIssuePlan(
+    tenantId: string,
+    orderId: string,
+    revision: number,
+    groups: readonly IssuePlanGroupRecord[],
+    actorId: string,
+  ): Promise<string[]>;
+  /**
+   * Lần yêu cầu xuất kế tiếp của từng đợt (1 + số chứng từ xuất đã bị huỷ của đợt), để khoá chống lặp gửi Kho đổi
+   * sau mỗi lần huỷ. Đợt chưa từng bị huỷ không có trong map (lần 1).
+   */
+  issueAttempts(tenantId: string, orderId: string): Promise<ReadonlyMap<string, number>>;
+  /**
+   * Người bán rút yêu cầu xuất (Kho đã huỷ chứng từ): đợt Đã yêu cầu xuất của đúng chứng từ đó về Kế hoạch, bỏ mã
+   * chứng từ, ghi nhật ký, tính lại trạng thái đơn. Đợt không còn khớp (đã xuất, đã về Kế hoạch) thì `false`.
+   */
+  revertIssueRequest(
+    tenantId: string,
+    orderId: string,
+    deliveryId: string,
+    documentId: string,
+    input: { readonly actorId: string; readonly reason: string | null },
+  ): Promise<boolean>;
   /** Job: báo giao trễ một lần cho mỗi đợt quá ngày dự kiến. Trả số đợt đã báo. */
   notifyLateDeliveries(tenantId: string, today: string, limit: number): Promise<number>;
 }

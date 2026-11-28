@@ -21,6 +21,7 @@ import type {
   IdempotentDocumentRef,
   NewStockDocumentInput,
   PostOptions,
+  ReturnDraftContext,
   StockDocumentChange,
   StockDocumentLineDraft,
   StockDocumentPatch,
@@ -51,8 +52,9 @@ import {
   requiresSerialsAtPosting,
   stockEventKind,
 } from '../domain/stock-document-policy.js';
+import { assertReturnWithinIssued, type IssuedSourceLine } from '../domain/sales-return-policy.js';
 import { lowStockNotificationEvent } from './inventory-notification-events.js';
-import { stockDocumentPostedEvent } from './inventory-stock-events.js';
+import { stockDocumentCancelledEvent, stockDocumentPostedEvent } from './inventory-stock-events.js';
 import { mapTransaction, writeInventoryOutbox } from './postgres-inventory-store.js';
 import { StockDocumentTracking } from './postgres-stock-tracking.js';
 
@@ -376,6 +378,25 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
     }));
   }
 
+  async listBySources(tenantId: string, sourceType: string, sourceIds: readonly string[]): Promise<StockDocument[]> {
+    const ids = [...new Set(sourceIds.map((value) => value.trim().toLowerCase()).filter((value) => UUID_PATTERN.test(value)))];
+    if (!ids.length) return [];
+    const pool = await this.poolFor(tenantId);
+    const found = await pool.query<Row>(
+      `SELECT id FROM inventory_schema.stock_documents
+        WHERE source_type = $1 AND source_id = ANY($2::uuid[])
+        ORDER BY created_at DESC, id DESC
+        LIMIT 500`,
+      [sourceType, ids],
+    );
+    const documents: StockDocument[] = [];
+    for (const row of found.rows) {
+      const document = await this.load(pool, str(row.id), false);
+      if (document) documents.push(document);
+    }
+    return documents;
+  }
+
   async create(tenantId: string, input: NewStockDocumentInput): Promise<StockDocument> {
     const pool = await this.poolFor(tenantId);
     return inTransaction(pool, async (client) => {
@@ -401,14 +422,27 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
         await this.applyPatch(client, current, change.patch);
       } else if (change.kind === 'transition') {
         const [byColumn, atColumn] = TRANSITION_COLUMNS[change.to];
-        await client.query(
+        const updated = await client.query<Row>(
           `UPDATE inventory_schema.stock_documents
               SET status = $2::varchar, ${byColumn} = $3, ${atColumn} = now(),
                   reject_reason = CASE WHEN $2::varchar = 'REJECTED' THEN $4 ELSE reject_reason END,
                   updated_at = now()
-            WHERE id = $1`,
+            WHERE id = $1
+          RETURNING ${atColumn} AS changed_at`,
           [current.id, change.to, change.actorId, change.reason ?? null],
         );
+        if (change.to === 'CANCELLED') {
+          // Chứng từ có nguồn (yêu cầu xuất của đơn bán, bảo hành...) bị huỷ: báo phân hệ nguồn trong cùng transaction.
+          const cancelled = stockDocumentCancelledEvent({
+            document: current,
+            previousStatus: current.status,
+            cancelledAt: iso(updated.rows[0]?.changed_at ?? new Date()),
+            reason: change.reason?.trim() || null,
+            actorUserId: change.eventActorId === undefined ? change.actorId : change.eventActorId,
+            cancelledBySource: change.bySource === true,
+          });
+          if (cancelled) await writeInventoryOutbox(client as PoolClient, tenantId, cancelled);
+        }
       } else {
         transactions = await this.postLocked(client, tenantId, current, change.actorId);
       }
@@ -456,6 +490,46 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
     });
   }
 
+  async createReturnDraft(
+    tenantId: string,
+    originalKey: string,
+    replay: { readonly idempotencyKey: string; readonly requestHash: string },
+    build: (original: StockDocument, context: ReturnDraftContext) => NewStockDocumentInput,
+  ): Promise<StockDocument> {
+    const pool = await this.poolFor(tenantId);
+    return inTransaction(pool, async (client) => {
+      // Khoá chứng từ gốc trước: hai yêu cầu nhập trả cùng lúc chạy tuần tự, bên sau thấy phiếu của bên trước.
+      const original = await this.load(client, originalKey, true);
+      if (!original) throw new StockDocumentNotFoundError(originalKey);
+      const existing = await client.query<Row>(
+        `SELECT id, request_hash FROM inventory_schema.stock_documents WHERE idempotency_key = $1`,
+        [replay.idempotencyKey],
+      );
+      if (existing.rows[0]) {
+        const id = this.replayed(existing.rows[0], replay);
+        const document = await this.load(client, id, false);
+        if (!document) throw new StockDocumentNotFoundError(id);
+        return document;
+      }
+      const reversal = await client.query<Row>(
+        `SELECT code FROM inventory_schema.stock_documents WHERE reverses_document_id = $1 LIMIT 1`,
+        [original.id],
+      );
+      const input = build(original, {
+        reversedByCode: reversal.rows[0] ? str(reversal.rows[0].code) : null,
+        returned: await this.returnedUsage(
+          client,
+          original.lines.map((line) => line.id),
+          ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'POSTED'],
+        ),
+      });
+      const id = await this.insertDocument(client, input);
+      const document = await this.load(client, id, false);
+      if (!document) throw new StockDocumentNotFoundError(id);
+      return document;
+    });
+  }
+
   async reverse(
     tenantId: string,
     key: string,
@@ -477,6 +551,26 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
           `Chứng từ ${original.code} đã được đảo bằng chứng từ ${str(existing.rows[0].code)}.`,
           409,
         );
+      }
+      // Chứng từ xuất đã có phiếu nhập trả (chưa huỷ, chưa bị đảo): đảo nữa thì hàng về kho hai lần.
+      if (original.docType.startsWith('ISSUE_')) {
+        const returns = await client.query<Row>(
+          `SELECT DISTINCT d.code
+             FROM inventory_schema.stock_document_lines l
+             JOIN inventory_schema.stock_documents d ON d.id = l.document_id
+            WHERE l.source_line_id = ANY($1::uuid[]) AND d.doc_type = 'RECEIPT_SALES_RETURN' AND d.status <> 'CANCELLED'
+              AND NOT EXISTS (SELECT 1 FROM inventory_schema.stock_documents x WHERE x.reverses_document_id = d.id)
+            ORDER BY d.code
+            LIMIT 5`,
+          [original.lines.map((line) => line.id)],
+        );
+        if (returns.rows.length) {
+          throw new InventoryError(
+            'STOCK_DOCUMENT_HAS_RETURNS',
+            `Chứng từ ${original.code} đã có phiếu nhập trả ${returns.rows.map((row) => str(row.code)).join(', ')}; huỷ hoặc đảo phiếu nhập trả trước khi đảo chứng từ xuất.`,
+            409,
+          );
+        }
       }
 
       // Điều chuyển đảo bằng cách đổi chiều kho; loại khác giữ kho, lật chiều từng dòng.
@@ -708,7 +802,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
   }
 
   /** Gọi lại cùng khoá: API nội bộ (có dấu nội dung) khác dấu thì 409. */
-  private replayed(row: Row, input: NewStockDocumentInput): string {
+  private replayed(row: Row, input: Pick<NewStockDocumentInput, 'idempotencyKey' | 'requestHash'>): string {
     if (input.requestHash && opt(row.request_hash) !== input.requestHash) {
       throw new DocumentIdempotencyConflictError(String(input.idempotencyKey));
     }
@@ -1024,6 +1118,8 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
 
     const movements = this.movements(document);
     const sourceLineCosts = await this.sourceLineCosts(client, movements);
+    // Nhập trả hàng bán: tổng nhập trả của mỗi dòng xuất gốc không vượt số đã xuất, chứng từ gốc chưa bị đảo.
+    const returnsDocumentId = await this.assertReturnsWithinIssued(client, document, movements);
     // Khoá giữ hàng trước dòng tồn, cùng thứ tự với nhả hàng và job hết hạn.
     const reservationItems = await this.lockReservations(client, document, movements);
     // Serial rồi lô: khoá, kiểm và tính phần không Đạt của từng movement.
@@ -1256,6 +1352,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
           lineCosts,
           qualityStatus: options.inboundQuality ?? 'PASSED',
           actorUserId: postedBy,
+          returnsDocumentId,
         }),
       );
     }
@@ -1328,6 +1425,100 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       costs.set(str(row.id), num(row.unit_cost));
     }
     return costs;
+  }
+
+  /**
+   * Phần đã nhập trả của các dòng xuất gốc: cộng các dòng nhập trả (chiều IN) tham chiếu chúng, của phiếu nhập trả ở
+   * các trạng thái `statuses` và chưa bị đảo; `excludeDocumentId` bỏ chính phiếu đang ghi sổ.
+   */
+  private async returnedUsage(
+    client: Queryable,
+    sourceLineIds: readonly string[],
+    statuses: readonly string[],
+    excludeDocumentId?: string,
+  ): Promise<{ sourceLineId: string; quantity: number; serials: string[] }[]> {
+    if (!sourceLineIds.length) return [];
+    const result = await client.query<Row>(
+      `SELECT l.source_line_id, l.quantity, l.serial_numbers
+         FROM inventory_schema.stock_document_lines l
+         JOIN inventory_schema.stock_documents d ON d.id = l.document_id
+        WHERE l.source_line_id = ANY($1::uuid[]) AND l.direction = 'IN'
+          AND d.doc_type = 'RECEIPT_SALES_RETURN' AND d.status = ANY($2::text[])
+          AND ($3::uuid IS NULL OR d.id <> $3::uuid)
+          AND NOT EXISTS (SELECT 1 FROM inventory_schema.stock_documents x WHERE x.reverses_document_id = d.id)`,
+      [[...sourceLineIds], [...statuses], excludeDocumentId ?? null],
+    );
+    return result.rows.map((row) => ({
+      sourceLineId: str(row.source_line_id),
+      quantity: num(row.quantity),
+      serials: Array.isArray(row.serial_numbers) ? row.serial_numbers.map(str) : [],
+    }));
+  }
+
+  /**
+   * Ghi sổ phiếu nhập trả hàng bán: khoá các chứng từ xuất gốc mà dòng tham chiếu (thứ tự id), chặn khi chứng từ gốc
+   * đã bị đảo (409 `STOCK_DOCUMENT_ALREADY_REVERSED`) hoặc tổng nhập trả đã ghi sổ cộng phiếu này vượt số đã xuất của
+   * dòng gốc (409 `RETURN_EXCEEDS_ISSUED`). Trả id chứng từ xuất gốc của dòng đầu (cho `inventory.stock.returned`);
+   * chứng từ khác, chứng từ đảo, phiếu không tham chiếu dòng gốc thì null.
+   */
+  private async assertReturnsWithinIssued(
+    client: Queryable,
+    document: StockDocument,
+    movements: readonly Movement[],
+  ): Promise<string | null> {
+    if (document.docType !== 'RECEIPT_SALES_RETURN' || document.reversesDocumentId) return null;
+    const returning = new Map<string, number>();
+    for (const movement of movements) {
+      if (!movement.sourceLineId || movement.delta <= 0) continue;
+      returning.set(movement.sourceLineId, round3((returning.get(movement.sourceLineId) ?? 0) + movement.delta));
+    }
+    if (!returning.size) return null;
+    const lineIds = [...returning.keys()];
+    const found = await client.query<Row>(
+      `SELECT l.id, l.document_id, l.line_no, l.quantity, d.code, m.code AS material_code
+         FROM inventory_schema.stock_document_lines l
+         JOIN inventory_schema.stock_documents d ON d.id = l.document_id
+         JOIN inventory_schema.materials m ON m.id = l.material_id
+        WHERE l.id = ANY($1::uuid[])`,
+      [lineIds],
+    );
+    const documentIds = [...new Set(found.rows.map((row) => str(row.document_id)))].sort();
+    if (documentIds.length) {
+      await client.query(
+        `SELECT id FROM inventory_schema.stock_documents WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+        [documentIds],
+      );
+      const reversed = await client.query<Row>(
+        `SELECT o.code AS original_code, r.code AS reversal_code
+           FROM inventory_schema.stock_documents r
+           JOIN inventory_schema.stock_documents o ON o.id = r.reverses_document_id
+          WHERE r.reverses_document_id = ANY($1::uuid[])
+          LIMIT 1`,
+        [documentIds],
+      );
+      if (reversed.rows[0]) {
+        throw new InventoryError(
+          'STOCK_DOCUMENT_ALREADY_REVERSED',
+          `Chứng từ xuất ${str(reversed.rows[0].original_code)} đã được đảo bằng chứng từ ${str(reversed.rows[0].reversal_code)}; không nhập trả theo nó được.`,
+          409,
+        );
+      }
+    }
+    const sources: IssuedSourceLine[] = found.rows.map((row) => ({
+      lineId: str(row.id),
+      documentCode: str(row.code),
+      lineNo: num(row.line_no),
+      materialCode: str(row.material_code),
+      quantity: num(row.quantity),
+    }));
+    const already = new Map<string, number>();
+    for (const entry of await this.returnedUsage(client, lineIds, ['POSTED'], document.id)) {
+      already.set(entry.sourceLineId, round3((already.get(entry.sourceLineId) ?? 0) + entry.quantity));
+    }
+    assertReturnWithinIssued(sources, already, returning);
+    const first = movements.find((movement) => movement.sourceLineId)?.sourceLineId;
+    const row = found.rows.find((candidate) => str(candidate.id) === first);
+    return row ? str(row.document_id) : null;
   }
 
   /**

@@ -1,62 +1,42 @@
 'use client';
 
-import {
-  QUOTE_STATUS_LABELS,
-  type OpportunityDetail,
-  type OpportunityStagePlan,
-  type QuoteSummary,
-  type StageRequirementCheck,
-} from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import type { OpportunityDetail, StageRef, StageRequirementCheck } from '@enterprise-platform/contracts-crm';
+import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Drawer } from 'antd';
-import { useEffect, useState } from 'react';
-import { ActivityPanel } from '../activities/activity-panel';
-import { DocumentsPanel } from '../documents';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { useEffect, useMemo, useState } from 'react';
+import { CrmDialog, Field } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
-import {
-  changeOpportunityStage,
-  createOpportunity,
-  errorMessage,
-  getOpportunity,
-  getStagePlan,
-  getStageRequirements,
-  listCustomers,
-  listQuotes,
-  updateOpportunity,
-} from '../crm-api';
-import { peopleOptions, useCanWrite, useCrm } from '../crm-context';
-import { QUOTE_STATUS_TONE } from '../quotes/quote.model';
-import { CreateQuoteDialog } from '../quotes/quotes-page';
-import {
-  buildSkipStages,
-  canEditStageAssignee,
-  canLeaveCurrentStage,
-  defaultPipeline,
-  describeStageError,
-  formatMoney,
-  personName,
-  skippableStartStages,
-  stageLabelByCode,
-  stageNeedsReason,
-  stageOptions,
-  stageTone,
-} from '../sales.model';
+import { changeOpportunityStage, createOpportunity, errorMessage, getStageRequirements, listCustomers, updateOpportunity } from '../crm-api';
+import { useCrm } from '../crm-context';
+import { buildSkipStages, defaultPipeline, describeStageError, skippableStartStages } from '../sales.model';
 import styles from '../sales.module.scss';
-import { CompetitorPanel } from './competitor-panel';
-import { CareSuggestionDialog } from './care-suggestion-dialog';
-import { shouldOfferCareFollowUp } from './care-suggestion.model';
-import { EstimatePanel } from './estimate-panel';
-import { OpportunityPromotionsPanel } from './opportunity-promotions-panel';
-import { StagePlanPanel } from './stage-plan';
-import { TenderPanel } from '../tender/tender-panel';
-import { isTenderPipeline } from '../tender/tender.model';
+import { Callout, FormSection, PersonSelect, useFormState } from '../ui';
+import view from './opportunities.module.scss';
+import { amountOrNull, splitRequirementChecks } from './opportunity-view.model';
 import { usePipelines } from './use-pipelines';
 
-const digits = (value: string) => value.replace(/[^\d]/g, '');
+interface OpportunityFormValues extends Record<string, unknown> {
+  readonly customerId: string;
+  readonly pipelineId: string;
+  readonly name: string;
+  readonly probability: string;
+  readonly expectedValue: string;
+  readonly expectedCloseDate: string;
+  readonly budget: string;
+  readonly need: string;
+  readonly ownerUserId: string;
+  /** Mã giai đoạn bỏ qua lúc tạo → lý do. */
+  readonly skipped: Readonly<Record<string, string>>;
+}
 
-/** Thêm hoặc sửa cơ hội. Thêm từ trang khách thì khách đã chọn sẵn. */
+type FieldErrors = Partial<Record<'customerId' | 'name' | 'probability', string>>;
+
+const amountText = (value: number | null | undefined) => (value === null || value === undefined ? '' : String(value));
+
+/**
+ * Thêm hoặc sửa dự án bán hàng (ngăn kéo bên phải, chia nhóm). Thêm từ trang khách thì khách đã chọn sẵn. Lúc tạo
+ * chọn được luồng và bỏ qua các giai đoạn cho phép bỏ qua (mỗi giai đoạn cần lý do).
+ */
 export function OpportunityFormDialog({
   opportunity,
   customer,
@@ -68,58 +48,75 @@ export function OpportunityFormDialog({
   onClose: () => void;
   onSaved: (opportunity: OpportunityDetail) => void;
 }) {
-  const { people } = useCrm();
+  const { people, currentUserId } = useCrm();
   const { pipelines } = usePipelines();
-  const [pipelineId, setPipelineId] = useState('');
-  const [skipped, setSkipped] = useState<Record<string, string>>({});
-  const [customerId, setCustomerId] = useState(opportunity?.customerId ?? customer?.id ?? '');
+  const form = useFormState<OpportunityFormValues>({
+    customerId: opportunity?.customerId ?? customer?.id ?? '',
+    pipelineId: '',
+    name: opportunity?.name ?? '',
+    probability: String(opportunity?.probability ?? 10),
+    expectedValue: amountText(opportunity?.expectedValue),
+    expectedCloseDate: opportunity?.expectedCloseDate ?? '',
+    budget: amountText(opportunity?.budget),
+    need: opportunity?.need ?? '',
+    ownerUserId: opportunity?.ownerUserId ?? '',
+    skipped: {},
+  });
+  const { values, set } = form;
   const [customerSearch, setCustomerSearch] = useState('');
-  const [customerOptions, setCustomerOptions] = useState(
-    customer ? [{ value: customer.id, label: customer.name, badge: customer.code }] : [],
-  );
-  const [name, setName] = useState(opportunity?.name ?? '');
-  const [probability, setProbability] = useState(String(opportunity?.probability ?? 10));
-  const [expectedValue, setExpectedValue] = useState(opportunity?.expectedValue?.toString() ?? '');
-  const [expectedCloseDate, setExpectedCloseDate] = useState(opportunity?.expectedCloseDate ?? '');
-  const [budget, setBudget] = useState(opportunity?.budget?.toString() ?? '');
-  const [need, setNeed] = useState(opportunity?.need ?? '');
-  const [ownerUserId, setOwnerUserId] = useState(opportunity?.ownerUserId ?? '');
+  const [customerOptions, setCustomerOptions] = useState(customer ? [{ value: customer.id, label: customer.name }] : []);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const query = useDebounced(customerSearch, 300);
+  const fixedCustomer = Boolean(opportunity || customer);
 
   // Tìm khách trong phạm vi khi chưa cố định khách.
   useEffect(() => {
-    if (opportunity || customer) return;
+    if (fixedCustomer) return;
     listCustomers({ q: query || undefined, limit: 20 })
-      .then((page) => setCustomerOptions(page.items.map((item) => ({ value: item.id, label: item.name, badge: item.code }))))
+      .then((page) => setCustomerOptions(page.items.map((item) => ({ value: item.id, label: item.name, description: item.taxCode ? `MST ${item.taxCode}` : undefined }))))
       .catch(() => undefined);
-  }, [query, opportunity, customer]);
+  }, [query, fixedCustomer]);
+
+  const activePipelines = pipelines.filter((item) => item.active);
+  const selectedPipeline = pipelines.find((item) => item.id === (values.pipelineId || defaultPipeline(pipelines)?.id));
+  const skippable = opportunity ? [] : skippableStartStages(selectedPipeline);
+
+  const clearError = (key: keyof FieldErrors) => setFieldErrors((current) => (current[key] ? { ...current, [key]: undefined } : current));
 
   async function submit() {
-    if (!customerId) return setError('Vui lòng chọn khách hàng.');
-    if (!name.trim()) return setError('Vui lòng nhập tên dự án bán hàng.');
-    const percent = Number(probability || 0);
-    if (!Number.isInteger(percent) || percent < 0 || percent > 100) return setError('Xác suất phải là số nguyên từ 0 đến 100.');
-    const selectedPipeline = pipelines.find((item) => item.id === (pipelineId || defaultPipeline(pipelines)?.id));
-    const skip = opportunity ? { skipStages: [] } : buildSkipStages(selectedPipeline, skipped);
+    const errors: FieldErrors = {};
+    if (!values.customerId) errors.customerId = 'Vui lòng chọn khách hàng.';
+    if (!values.name.trim()) errors.name = 'Vui lòng nhập tên dự án bán hàng.';
+    const percent = Number(values.probability || 0);
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) errors.probability = 'Xác suất phải là số nguyên từ 0 đến 100.';
+    setFieldErrors(errors);
+    // Lỗi từng ô hiện ngay dưới ô; khung chỉ báo chung để người dùng biết vì sao chưa lưu.
+    if (errors.customerId || errors.name || errors.probability) return setError('Vui lòng kiểm tra lại các ô được đánh dấu.');
+    const skip = opportunity ? { skipStages: [] } : buildSkipStages(selectedPipeline, values.skipped);
     // Kiểm xong mới bật "Đang lưu", nếu không nút kẹt khi thiếu lý do bỏ qua.
     if (skip.error) return setError(skip.error);
     setSubmitting(true);
     setError(undefined);
     const fields = {
-      name: name.trim(),
+      name: values.name.trim(),
       probability: percent,
-      expectedValue: expectedValue ? Number(expectedValue) : null,
-      expectedCloseDate: expectedCloseDate || null,
-      budget: budget ? Number(budget) : null,
-      need: need.trim() || null,
-      ownerUserId: ownerUserId || null,
+      expectedValue: amountOrNull(values.expectedValue),
+      expectedCloseDate: values.expectedCloseDate || null,
+      budget: amountOrNull(values.budget),
+      need: values.need.trim() || null,
+      ownerUserId: values.ownerUserId || null,
     };
     try {
       const saved = opportunity
         ? await updateOpportunity(opportunity.id, { ...fields, version: opportunity.version })
-        : await createOpportunity({ ...fields, customerId, pipelineId: pipelineId || null, ...(skip.skipStages.length ? { skipStages: skip.skipStages } : {}) });
+        : await createOpportunity({
+            ...fields,
+            customerId: values.customerId,
+            pipelineId: values.pipelineId || null,
+            ...(skip.skipStages.length ? { skipStages: skip.skipStages } : {}),
+          });
       toast.success('Đã lưu dự án bán hàng.');
       onSaved(saved);
     } catch (cause) {
@@ -129,101 +126,159 @@ export function OpportunityFormDialog({
     }
   }
 
+  const toggleSkip = (code: string, checked: boolean) => {
+    const next = { ...values.skipped };
+    if (checked) next[code] = '';
+    else delete next[code];
+    set('skipped', next);
+  };
+
   return (
     <CrmDialog
       open
+      drawer
       wide
       title={opportunity ? 'Sửa dự án bán hàng' : 'Thêm dự án bán hàng'}
+      subtitle={opportunity ? opportunity.customerName : 'Dự án vào giai đoạn đầu của luồng bán hàng đã chọn.'}
+      submitLabel={opportunity ? 'Lưu thay đổi' : 'Tạo dự án'}
       submitting={submitting}
+      dirty={form.dirty}
       error={error}
+      footerStart={<span className={view.muted}>Các trường có * là bắt buộc</span>}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
-        <Field label="Khách hàng" required wide>
-          {opportunity || customer ? (
-            <input className={styles.input} value={opportunity ? `${opportunity.customerCode} - ${opportunity.customerName}` : `${customer?.code} - ${customer?.name}`} disabled />
+      <FormSection title="Khách hàng và luồng">
+        <Field label="Khách hàng" required wide error={fieldErrors.customerId}>
+          {fixedCustomer ? (
+            <input
+              className={styles.input}
+              value={opportunity ? opportunity.customerName : (customer?.name ?? '')}
+              disabled
+            />
           ) : (
-            <span onInput={(event) => setCustomerSearch((event.target as HTMLInputElement).value ?? '')}>
-              <SearchableSelect options={customerOptions} value={customerId} placeholder="Tìm khách theo mã, tên, MST" emptyText="Không tìm thấy khách hàng" onChange={setCustomerId} />
-            </span>
+            <SearchableSelect
+              options={customerOptions}
+              value={values.customerId}
+              placeholder="Tìm khách theo mã, tên, mã số thuế"
+              emptyText="Không tìm thấy khách hàng"
+              onSearchChange={setCustomerSearch}
+              onChange={(value) => {
+                set('customerId', value);
+                clearError('customerId');
+              }}
+            />
           )}
         </Field>
-        {!opportunity && pipelines.filter((item) => item.active).length > 1 ? (
-          <Field label="Luồng bán hàng" wide>
+        {!opportunity && activePipelines.length > 1 ? (
+          <Field label="Luồng bán hàng" wide hint="Luồng quyết định các giai đoạn và điều kiện chuyển giai đoạn của dự án.">
             <SearchableSelect
-              options={pipelines.filter((item) => item.active).map((item) => ({ value: item.id, label: item.name }))}
-              value={pipelineId || defaultPipeline(pipelines)?.id || ''}
+              options={activePipelines.map((item) => ({
+                value: item.id,
+                label: item.name,
+                description: `${item.stages.filter((stage) => stage.active).length} giai đoạn`,
+              }))}
+              value={values.pipelineId || defaultPipeline(pipelines)?.id || ''}
               placeholder="Chọn luồng bán hàng"
-              onChange={(value) => {
-                setPipelineId(value);
-                setSkipped({});
-              }}
+              onChange={(value) => form.patch({ pipelineId: value, skipped: {} })}
             />
           </Field>
         ) : null}
-        <Field label="Tên dự án bán hàng" required wide>
-          <input className={styles.input} value={name} maxLength={300} autoFocus onChange={(event) => setName(event.target.value)} />
-        </Field>
-        <Field label="Xác suất thắng (%)">
-          <input className={styles.input} inputMode="numeric" value={probability} maxLength={3} onChange={(event) => setProbability(digits(event.target.value))} />
+      </FormSection>
+
+      <FormSection title="Thông tin dự án">
+        <Field label="Tên dự án bán hàng" required wide error={fieldErrors.name}>
+          <input
+            className={styles.input}
+            value={values.name}
+            maxLength={300}
+            placeholder="Ví dụ: Cung cấp máy phát điện nhà máy A"
+            onChange={(event) => {
+              set('name', event.target.value);
+              clearError('name');
+            }}
+          />
         </Field>
         <Field label="Giá trị dự kiến (đồng)">
-          <input className={styles.input} inputMode="numeric" value={expectedValue} onChange={(event) => setExpectedValue(digits(event.target.value))} />
+          <VnNumberInput className={styles.input} maxDecimals={0} value={values.expectedValue} placeholder="0" onChange={(value) => set('expectedValue', value)} />
+        </Field>
+        <Field label="Xác suất thắng (%)" error={fieldErrors.probability} hint="Số nguyên từ 0 đến 100.">
+          <VnNumberInput
+            className={styles.input}
+            maxDecimals={0}
+            maxLength={3}
+            value={values.probability}
+            onChange={(value) => {
+              set('probability', value);
+              clearError('probability');
+            }}
+          />
         </Field>
         <Field label="Ngày chốt dự kiến">
-          <DatePickerInput value={expectedCloseDate || undefined} onChange={setExpectedCloseDate} height={38} aria-label="Ngày chốt dự kiến" />
+          <DatePickerInput value={values.expectedCloseDate || undefined} onChange={(value) => set('expectedCloseDate', value)} height={38} aria-label="Ngày chốt dự kiến" />
         </Field>
         <Field label="Ngân sách khách (đồng)">
-          <input className={styles.input} inputMode="numeric" value={budget} onChange={(event) => setBudget(digits(event.target.value))} />
+          <VnNumberInput className={styles.input} maxDecimals={0} value={values.budget} placeholder="0" onChange={(value) => set('budget', value)} />
         </Field>
-        <Field label="Người phụ trách" hint={opportunity ? undefined : 'Mặc định là bạn'}>
-          <SearchableSelect options={peopleOptions(people)} value={ownerUserId} placeholder="Chọn người phụ trách" clearable onChange={setOwnerUserId} />
+        <Field label="Người phụ trách" hint={opportunity ? undefined : 'Để trống thì bạn là người phụ trách.'} wide>
+          <PersonSelect
+            people={people}
+            currentUserId={currentUserId}
+            value={values.ownerUserId}
+            placeholder="Chọn người phụ trách"
+            aria-label="Người phụ trách"
+            onChange={(value) => set('ownerUserId', value)}
+          />
         </Field>
-        {!opportunity && skippableStartStages(pipelines.find((item) => item.id === (pipelineId || defaultPipeline(pipelines)?.id))).length ? (
-          <Field label="Bỏ qua giai đoạn" hint="Phải ghi lý do" wide>
-            {skippableStartStages(pipelines.find((item) => item.id === (pipelineId || defaultPipeline(pipelines)?.id))).map((stage) => (
-              <div key={stage.id}>
-                <label className={styles.checkbox}>
-                  <input
-                    type="checkbox"
-                    checked={stage.code in skipped}
-                    onChange={(event) =>
-                      setSkipped((current) => {
-                        const next = { ...current };
-                        if (event.target.checked) next[stage.code] = '';
-                        else delete next[stage.code];
-                        return next;
-                      })
-                    }
-                  />
-                  Bỏ qua {stage.name}
-                </label>
-                {stage.code in skipped ? (
-                  <input
-                    className={styles.input}
-                    value={skipped[stage.code]}
-                    maxLength={2000}
-                    placeholder={`Lý do bỏ qua ${stage.name}`}
-                    aria-label={`Lý do bỏ qua ${stage.name}`}
-                    onChange={(event) => setSkipped((current) => ({ ...current, [stage.code]: event.target.value }))}
-                  />
-                ) : null}
-              </div>
-            ))}
-          </Field>
-        ) : null}
+      </FormSection>
+
+      {skippable.length ? (
+        <FormSection title="Bỏ qua giai đoạn" hint="Chọn giai đoạn không cần làm với dự án này. Mỗi giai đoạn bỏ qua phải ghi lý do." columns={1}>
+          <div className={view.skipList}>
+            {skippable.map((stage) => {
+              const checked = stage.code in values.skipped;
+              return (
+                <div key={stage.id} className={view.skipItem}>
+                  <label className={view.checkbox}>
+                    <input type="checkbox" checked={checked} onChange={(event) => toggleSkip(stage.code, event.target.checked)} />
+                    Bỏ qua {stage.name}
+                  </label>
+                  {checked ? (
+                    <input
+                      className={styles.input}
+                      value={values.skipped[stage.code]}
+                      maxLength={2000}
+                      placeholder={`Lý do bỏ qua ${stage.name}`}
+                      aria-label={`Lý do bỏ qua ${stage.name}`}
+                      onChange={(event) => set('skipped', { ...values.skipped, [stage.code]: event.target.value })}
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </FormSection>
+      ) : null}
+
+      <FormSection title="Nhu cầu của khách" columns={1}>
         <Field label="Nhu cầu" wide>
-          <textarea className={styles.textarea} rows={3} value={need} maxLength={4000} onChange={(event) => setNeed(event.target.value)} />
+          <textarea
+            className={styles.textarea}
+            rows={4}
+            value={values.need}
+            maxLength={4000}
+            placeholder="Khách cần gì, quy mô, yêu cầu kỹ thuật, thời gian…"
+            onChange={(event) => set('need', event.target.value)}
+          />
         </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }
 
 /**
- * Hộp nhập lý do khi chuyển dự án bán hàng sang giai đoạn bắt buộc lý do
- * (Thua, hoặc giai đoạn có điều kiện lý do). `stage` để hiện tên giai đoạn đích.
+ * Hộp nhập lý do khi chuyển dự án bán hàng sang giai đoạn bắt buộc lý do (Thua, hoặc giai đoạn có điều kiện lý do),
+ * dùng khi kéo thả trên kanban. `stage` để hiện tên giai đoạn đích.
  */
 export function LostReasonDialog({
   name,
@@ -251,320 +306,161 @@ export function LostReasonDialog({
     }
   }
   return (
-    <CrmDialog open danger={lost} title={lost ? 'Chuyển dự án bán hàng sang Thua' : `Chuyển dự án bán hàng sang ${stage?.name}`} subtitle={name} submitLabel={lost ? 'Xác nhận thua' : 'Xác nhận chuyển'} submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
+    <CrmDialog
+      open
+      danger={lost}
+      title={lost ? 'Chuyển dự án bán hàng sang Thua' : `Chuyển dự án bán hàng sang ${stage?.name}`}
+      subtitle={name}
+      submitLabel={lost ? 'Xác nhận thua' : 'Xác nhận chuyển'}
+      submitting={submitting}
+      dirty={reason.trim() !== ''}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
       <Field label={lost ? 'Lý do thua' : 'Lý do chuyển giai đoạn'} required>
-        <textarea className={styles.textarea} rows={4} value={reason} maxLength={2000} autoFocus onChange={(event) => setReason(event.target.value)} />
+        <textarea className={styles.textarea} rows={4} value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
       </Field>
     </CrmDialog>
   );
 }
 
+const SEMANTIC_HINT: Readonly<Record<StageRef['semantic'], string>> = {
+  OPEN: 'Giai đoạn tiếp theo',
+  WON: 'Kết thúc: thắng',
+  LOST: 'Kết thúc: thua',
+};
+
 /**
- * Ngăn chi tiết cơ hội: thông tin, nút chuyển giai đoạn hợp lệ, lịch sử giai
- * đoạn (người, thời điểm, lý do) và hoạt động của cơ hội.
+ * Chuyển giai đoạn từ trang chi tiết: chọn giai đoạn đích (chỉ các bước chuyển hợp lệ của luồng), xem ngay điều kiện
+ * còn thiếu, ghi lý do khi giai đoạn bắt buộc. Thiếu điều kiện bắt buộc thì khoá nút chuyển (server vẫn kiểm lại).
  */
-export function OpportunityDrawer({
-  opportunityId,
+export function StageMoveDialog({
+  opportunity,
   onClose,
-  onChanged,
-  onOpenCustomer,
-  onOpenQuote,
-  onOpenContract,
+  onMoved,
 }: {
-  opportunityId: string;
+  opportunity: Pick<OpportunityDetail, 'id' | 'name' | 'version' | 'nextStages' | 'stageInfo'>;
   onClose: () => void;
-  onChanged: () => void;
-  onOpenCustomer: (id: string) => void;
-  onOpenQuote: (id: string) => void;
-  onOpenContract?: (id: string) => void;
+  onMoved: (next: OpportunityDetail) => void;
 }) {
-  const { people, capabilities, currentUserId } = useCrm();
-  const canWrite = useCanWrite();
-  const { pipelines } = usePipelines();
-  const [detail, setDetail] = useState<OpportunityDetail>();
-  const [plan, setPlan] = useState<OpportunityStagePlan>();
-  const [error, setError] = useState<string>();
-  const [editing, setEditing] = useState(false);
-  const [losing, setLosing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState('');
+  const targets = opportunity.nextStages;
+  const [target, setTarget] = useState(targets.length === 1 ? targets[0].code : '');
   const [checks, setChecks] = useState<readonly StageRequirementCheck[]>([]);
-  const [moveError, setMoveError] = useState<string>();
-  /** Dự án vừa Thua ở luồng bật gợi ý: hiện hộp thoại tạo lịch chăm sóc lại (P2F-01). */
-  const [careFor, setCareFor] = useState<Pick<OpportunityDetail, 'id' | 'name' | 'ownerUserId'>>();
-
-  useEffect(() => {
-    setDetail(undefined);
-    getOpportunity(opportunityId)
-      .then(setDetail)
-      .catch((cause) => setError(errorMessage(cause, 'Không tải được dự án bán hàng.')));
-  }, [opportunityId]);
-
-  // Kế hoạch giai đoạn: tải lại khi dự án đổi giai đoạn (version đổi).
-  useEffect(() => {
-    if (!detail) return;
-    let alive = true;
-    getStagePlan(detail.id)
-      .then((next) => alive && setPlan(next))
-      .catch(() => alive && setPlan(undefined));
-    return () => {
-      alive = false;
-    };
-  }, [detail?.id, detail?.version]);
+  const [checking, setChecking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string>();
+  const targetStage = targets.find((stage) => stage.code === target);
+  const split = useMemo(() => splitRequirementChecks(targetStage?.semantic, checks), [targetStage?.semantic, checks]);
 
   // Điều kiện của giai đoạn đích đang chọn: hiện trước khi bấm chuyển.
   useEffect(() => {
     setChecks([]);
-    setMoveError(undefined);
-    if (!detail || !target) return;
+    setError(undefined);
+    if (!target) return undefined;
     let alive = true;
-    getStageRequirements(detail.id, target)
+    setChecking(true);
+    getStageRequirements(opportunity.id, target)
       .then((next) => alive && setChecks(next))
-      .catch(() => alive && setChecks([]));
+      .catch(() => alive && setChecks([]))
+      .finally(() => alive && setChecking(false));
     return () => {
       alive = false;
     };
-  }, [detail?.id, detail?.version, target]);
+  }, [opportunity.id, opportunity.version, target]);
 
-  async function move(stage: string, reason?: string, askReason = false) {
-    if (!detail) return;
-    setBusy(true);
-    setMoveError(undefined);
+  async function submit() {
+    if (!targetStage) return setError('Vui lòng chọn giai đoạn cần chuyển tới.');
+    if (split.needsReason && !reason.trim()) {
+      return setError(targetStage.semantic === 'LOST' ? 'Phải ghi lý do thua.' : 'Phải ghi lý do chuyển giai đoạn.');
+    }
+    setSubmitting(true);
+    setError(undefined);
     try {
-      const next = await changeOpportunityStage(detail.id, { stage, reason, version: detail.version });
-      setDetail(next);
-      setLosing(false);
-      setTarget('');
-      onChanged();
-      if (shouldOfferCareFollowUp(next)) setCareFor({ id: next.id, name: next.name, ownerUserId: next.ownerUserId });
+      const next = await changeOpportunityStage(opportunity.id, {
+        stage: targetStage.code,
+        reason: split.needsReason ? reason.trim() : undefined,
+        version: opportunity.version,
+      });
+      onMoved(next);
     } catch (cause) {
-      if (askReason) throw cause;
-      setMoveError(describeStageError(cause, 'Không chuyển được giai đoạn.'));
-    } finally {
-      setBusy(false);
+      setError(describeStageError(cause, 'Không chuyển được giai đoạn.'));
+      setSubmitting(false);
     }
   }
 
-  const targets = detail?.nextStages ?? [];
-  const targetStage = targets.find((stage) => stage.code === target);
-  
-  const open = detail ? detail.stageInfo.semantic === 'OPEN' : false;
-  // Ẩn nút chuyển giai đoạn với người không phải chủ, không đảm nhận giai đoạn hiện tại, không có crm.manage (server vẫn trả 403).
-  const canLeave = detail ? canLeaveCurrentStage(capabilities, currentUserId, detail, plan?.items) : false;
-  const canEditPlan = detail ? canEditStageAssignee(capabilities, currentUserId, detail) : false;
-  const blocking = checks.filter((check) => check.required && check.met === false);
-  const hints = checks.filter((check) => !check.required && check.met === false);
-
+  const lost = targetStage?.semantic === 'LOST';
   return (
-    <Drawer open size={720} title={detail ? detail.name : 'Dự án bán hàng'} onClose={onClose} destroyOnHidden>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      {detail ? (
-        <div className={styles.drawerBody}>
-          <dl className={styles.facts}>
-            <dt>Khách hàng</dt>
-            <dd>
-              <button type="button" className={styles.linkButton} onClick={() => onOpenCustomer(detail.customerId)}>
-                {detail.customerCode} - {detail.customerName}
-              </button>
-            </dd>
-            <dt>Giai đoạn</dt>
-            <dd>
-              <StatusPill tone={stageTone(detail.stageInfo.semantic)}>{detail.stageInfo.name}</StatusPill>
-            </dd>
-            <dt>Luồng</dt>
-            <dd>{detail.pipeline.name}
-            </dd>
-            <dt>Xác suất</dt>
-            <dd>{detail.probability}%</dd>
-            <dt>Giá trị dự kiến</dt>
-            <dd>{formatMoney(detail.expectedValue)}</dd>
-            <dt>Ngày chốt dự kiến</dt>
-            <dd>{detail.expectedCloseDate ? detail.expectedCloseDate.split('-').reverse().join('/') : ''}</dd>
-            <dt>Người phụ trách</dt>
-            <dd>{personName(people, detail.ownerUserId)}</dd>
-            {detail.need ? (
-              <>
-                <dt>Nhu cầu</dt>
-                <dd>{detail.need}</dd>
-              </>
-            ) : null}
-            {detail.lostReason ? (
-              <>
-                <dt>Lý do thua</dt>
-                <dd>{detail.lostReason}</dd>
-              </>
-            ) : null}
-          </dl>
-          {canWrite && (canLeave || open) ? (
-            <div className={styles.toolbar}>
-              {targets.length && canLeave ? (
-                <>
-                  <SearchableSelect
-                    className={styles.filter}
-                    options={stageOptions(targets)}
-                    value={target}
-                    placeholder="Chọn giai đoạn tiếp theo"
-                    onChange={setTarget}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy || !targetStage}
-                    className={targetStage?.semantic === 'LOST' ? styles.buttonDangerGhost : styles.buttonGhost}
-                    onClick={() => {
-                      if (!targetStage) return;
-                      if (stageNeedsReason({ semantic: targetStage.semantic, requirements: checks.map((check) => ({ ...check, sortOrder: 0 })) })) setLosing(true);
-                      else void move(targetStage.code);
-                    }}
-                  >
-                    Chuyển giai đoạn
-                  </button>
-                </>
-              ) : null}
-              {open ? (
-                <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
-                  Sửa
+    <CrmDialog
+      open
+      wide
+      danger={lost}
+      title="Chuyển giai đoạn"
+      subtitle={`${opportunity.name} · đang ở ${opportunity.stageInfo.name}`}
+      submitLabel={targetStage ? (lost ? 'Xác nhận thua' : `Chuyển sang ${targetStage.name}`) : 'Chuyển giai đoạn'}
+      submitting={submitting}
+      submitDisabled={!targetStage || checking || split.blocking.length > 0}
+      dirty={reason.trim() !== ''}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      <FormSection title="Giai đoạn đích" columns={1}>
+        {targets.length ? (
+          <div className={view.targetList} role="radiogroup" aria-label="Giai đoạn đích">
+            {targets.map((stage) => {
+              const active = stage.code === target;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={active ? `${view.targetActive} ${stage.semantic === 'LOST' ? view.targetActive_LOST : ''}` : view.target}
+                  onClick={() => setTarget(stage.code)}
+                >
+                  {stage.name}
+                  <span className={view.targetSub}>{SEMANTIC_HINT[stage.semantic]}</span>
                 </button>
-              ) : null}
-            </div>
-          ) : null}
-          {moveError ? <p className={styles.alert}>{moveError}</p> : null}
-          {blocking.length ? (
-            <div className={styles.alert}>
-              <strong>Chưa đủ điều kiện chuyển sang {targetStage?.name}:</strong>
-              <ul>
-                {blocking.map((check) => (
+              );
+            })}
+          </div>
+        ) : (
+          <p className={view.muted}>Giai đoạn hiện tại không có bước chuyển tiếp theo.</p>
+        )}
+      </FormSection>
+      {targetStage ? (
+        <>
+          {checking ? <p className={view.muted}>Đang kiểm điều kiện chuyển giai đoạn…</p> : null}
+          {split.blocking.length ? (
+            <Callout tone="danger" title={`Chưa đủ điều kiện chuyển sang ${targetStage.name}`} role="alert">
+              <ul className={view.checkList}>
+                {split.blocking.map((check) => (
                   <li key={`${check.kind}:${check.ref}`}>{check.message}</li>
                 ))}
               </ul>
-            </div>
+            </Callout>
           ) : null}
-          {hints.length ? (
-            <div className={styles.muted}>
-              <strong>Nên có:</strong>
-              <ul>
-                {hints.map((check) => (
+          {split.hints.length ? (
+            <Callout tone="info" title="Nên có trước khi chuyển">
+              <ul className={view.checkList}>
+                {split.hints.map((check) => (
                   <li key={`${check.kind}:${check.ref}`}>{check.message}</li>
                 ))}
               </ul>
-            </div>
+            </Callout>
           ) : null}
-          <StagePlanPanel opportunity={detail} plan={plan} canEdit={canWrite && canEditPlan} canSkip={canWrite && canLeave} onPlan={(next) => {
-            setPlan(next);
-            getOpportunity(detail.id).then(setDetail).catch(() => undefined);
-          }} />
-          {isTenderPipeline(pipelines.find((item) => item.id === detail.pipeline.id)) ? (
-            <TenderPanel
-              opportunity={detail}
-              onOpenContract={onOpenContract}
-              onChanged={() => {
-                getOpportunity(detail.id).then(setDetail).catch(() => undefined);
-                onChanged();
-              }}
-            />
+          {!checking && !split.blocking.length && !split.hints.length ? (
+            <Callout tone="success">Đã đủ điều kiện chuyển sang {targetStage.name}.</Callout>
           ) : null}
-          <EstimatePanel opportunity={detail} canEdit={canWrite && open} onSaved={(saved) => { setDetail({ ...saved, latestBusinessPlan: detail.latestBusinessPlan }); onChanged(); }} />
-          <CompetitorPanel opportunity={detail} canEdit={canWrite && open} onSaved={(saved) => { setDetail(saved); onChanged(); }} />
-          <OpportunityPromotionsPanel opportunityId={detail.id} canEdit={canWrite && open} />
-          <OpportunityQuotes opportunity={detail} refresh={detail.version} onOpenQuote={onOpenQuote} />
-          <h4 className={styles.sectionTitle}>Lịch sử giai đoạn</h4>
-          <ol className={styles.timeline}>
-            {detail.history.map((entry) => (
-              <li key={entry.id} className={styles.timelineItem}>
-                <div>
-                  <div className={styles.timelineTitle}>
-                    {entry.kind === 'SKIP'
-                      ? `Bỏ qua giai đoạn ${entry.toStageName ?? stageLabelByCode(entry.toStage)}`
-                      : `${entry.fromStage ? `${entry.fromStageName ?? stageLabelByCode(entry.fromStage)} → ` : 'Tạo ở '}${entry.toStageName ?? stageLabelByCode(entry.toStage)}`}
-                  </div>
-                  {entry.reason ? <div className={styles.muted}>Lý do: {entry.reason}</div> : null}
-                  <div className={styles.timelineMeta}>
-                    {formatDateTime(entry.at)} · {personName(people, entry.actorId)}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-          <h4 className={styles.sectionTitle}>Hoạt động</h4>
-          <ActivityPanel scope={{ opportunityId: detail.id }} />
-          <DocumentsPanel entityType="opportunity" entityId={detail.id} showTitle />
-        </div>
+          {split.needsReason ? (
+            <Field label={lost ? 'Lý do thua' : 'Lý do chuyển giai đoạn'} required>
+              <textarea className={styles.textarea} rows={4} value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
+            </Field>
+          ) : null}
+        </>
       ) : null}
-      {editing && detail ? (
-        <OpportunityFormDialog
-          opportunity={detail}
-          onClose={() => setEditing(false)}
-          onSaved={(saved) => {
-            setDetail(saved);
-            setEditing(false);
-            onChanged();
-          }}
-        />
-      ) : null}
-      {losing && detail ? (
-        <LostReasonDialog name={detail.name} stage={targetStage} onClose={() => setLosing(false)} onConfirm={(reason) => move(target, reason, true)} />
-      ) : null}
-      {careFor ? <CareSuggestionDialog opportunity={careFor} onClose={() => setCareFor(undefined)} /> : null}
-    </Drawer>
-  );
-}
-
-/**
- * Báo giá của cơ hội (mới nhất trước) và nút lập báo giá. Sang giai đoạn Báo giá
- * server tự tạo nháp; sang Thắng cần một báo giá Khách chấp nhận.
- */
-function OpportunityQuotes({
-  opportunity,
-  refresh,
-  onOpenQuote,
-}: {
-  opportunity: OpportunityDetail;
-  refresh: number;
-  onOpenQuote: (id: string) => void;
-}) {
-  const { capabilities } = useCrm();
-  const canWriteQuote = capabilities.isTenantAdmin || capabilities.canWriteQuote;
-  const [quotes, setQuotes] = useState<readonly QuoteSummary[]>([]);
-  const [creating, setCreating] = useState(false);
-
-  useEffect(() => {
-    listQuotes({ opportunityId: opportunity.id, limit: 20 })
-      .then((page) => setQuotes(page.items))
-      .catch(() => setQuotes([]));
-  }, [opportunity.id, refresh]);
-
-  const open = opportunity.stageInfo.semantic === 'OPEN';
-  const needsAcceptedQuote = opportunity.nextStages.some((stage) => stage.semantic === 'WON');
-  return (
-    <>
-      <h4 className={styles.sectionTitle}>Báo giá</h4>
-      {quotes.length ? (
-        <ul className={styles.timeline}>
-          {quotes.map((quote) => (
-            <li key={quote.id} className={styles.timelineItem}>
-              <button type="button" className={styles.linkButton} onClick={() => onOpenQuote(quote.id)}>
-                {quote.code} v{quote.currentVersion}
-              </button>{' '}
-              <StatusPill tone={QUOTE_STATUS_TONE[quote.status]}>{QUOTE_STATUS_LABELS[quote.status]}</StatusPill>{' '}
-              <span className={styles.muted}>{formatMoney(quote.totalAmount)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className={styles.muted}>Chưa có báo giá.</p>
-      )}
-      {needsAcceptedQuote && !quotes.some((quote) => quote.status === 'ACCEPTED') ? (
-        <p className={styles.muted}>Cần một báo giá được khách chấp nhận trước khi chuyển sang giai đoạn Thắng.</p>
-      ) : null}
-      {open && canWriteQuote ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonGhost} onClick={() => setCreating(true)}>
-            Lập báo giá
-          </button>
-        </div>
-      ) : null}
-      {creating ? (
-        <CreateQuoteDialog opportunityId={opportunity.id} onClose={() => setCreating(false)} onCreated={onOpenQuote} />
-      ) : null}
-    </>
+    </CrmDialog>
   );
 }

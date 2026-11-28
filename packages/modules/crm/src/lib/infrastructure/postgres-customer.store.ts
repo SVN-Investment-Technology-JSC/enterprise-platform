@@ -5,6 +5,7 @@ import type {
   CustomerKind,
   CustomerSummary,
   TaxCodeMatch,
+  CustomerSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type { CrmCustomerReference } from '@enterprise-platform/contracts-integration';
@@ -29,6 +30,7 @@ import {
   toIso,
   toNumber,
   pagedList,
+  textSort,
 } from './sql-helpers.js';
 
 interface CustomerRow {
@@ -81,6 +83,23 @@ const CUSTOMER_FROM = `
   LEFT JOIN crm_schema.customer_kinds ck ON ck.code = c.kind
   LEFT JOIN crm_schema.customer_contacts pc ON pc.customer_id = c.id AND pc.is_primary`;
 
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const CUSTOMER_SORT_COLUMNS: Record<CustomerSortKey, string> = {
+  id: 'c.id',
+  code: textSort('c.code'),
+  name: textSort('c.name'),
+  taxCode: textSort('c.tax_code'),
+  province: textSort('c.province'),
+  region: textSort('c.region'),
+  kind: textSort('c.kind'),
+  kindName: textSort('ck.name'),
+  groupId: 'c.group_id',
+  groupName: textSort('g.name'),
+  ownerUserId: 'c.owner_user_id',
+  primaryContactName: textSort('pc.full_name'),
+  updatedAt: 'c.updated_at',
+};
+
 /** Số lần thử lấy số kế tiếp khi mã sinh ra đã bị ai đó nhập tay. */
 const CODE_GENERATION_ATTEMPTS = 50;
 
@@ -120,6 +139,7 @@ export class PostgresCustomerStore implements CustomerStore {
         orderBy: 'c.updated_at DESC, c.id DESC',
         atColumn: 'c.updated_at',
         idColumn: 'c.id',
+        sortColumns: CUSTOMER_SORT_COLUMNS,
       },
       filter,
       toSummary,

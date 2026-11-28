@@ -416,11 +416,13 @@ export interface OpportunityListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `OPPORTUNITY_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 
 /** Dự án bán hàng theo khách (`GET /v1/opportunities/by-customer`): cùng bộ lọc với danh sách, phân trang theo số trang. */
-export interface OpportunityByCustomerQuery extends Omit<OpportunityListQuery, 'cursor' | 'customerId'> {
+export interface OpportunityByCustomerQuery extends Omit<OpportunityListQuery, 'cursor' | 'customerId' | 'sort'> {
   /** Trang cần xem, bắt đầu từ 1. */
   readonly page?: number;
 }
@@ -526,6 +528,8 @@ export interface LeadListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `LEAD_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 
@@ -617,6 +621,8 @@ export interface ActivityListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `ACTIVITY_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 

@@ -16,6 +16,17 @@ export interface PickedMaterial {
   readonly overrideVat?: string;
 }
 
+/**
+ * Số lượng từ ô `VnNumberInput` (giá trị chuẩn `1.234` là một phẩy hai ba bốn, không có ngăn nghìn); chữ kiểu khác
+ * (`1.000`, `2,5` gõ tay ở chỗ cũ) thì đọc như `parseNumber`. Cần riêng vì số lượng có tới 3 chữ số thập phân, trùng
+ * dạng với nhóm nghìn.
+ */
+export function parseQuantity(text: string): number | undefined {
+  const value = text.trim();
+  if (/^-?\d+(\.\d{1,3})?$/.test(value)) return Number(value);
+  return parseNumber(value);
+}
+
 /** Tập đã chọn theo id mặt hàng; Map giữ thứ tự chọn. */
 export type PickedMap = ReadonlyMap<string, PickedMaterial>;
 
@@ -84,7 +95,7 @@ export function buildLines(picked: PickedMap, options: { readonly taxByOrder?: b
   const invalidIds: string[] = [];
   let error = '';
   for (const [id, entry] of picked) {
-    const quantity = parseNumber(entry.quantity);
+    const quantity = parseQuantity(entry.quantity);
     const priceText = entry.overridePrice?.trim() ?? '';
     const overrideUnitPrice = priceText ? parseNumber(priceText) : undefined;
     const vatText = options.taxByOrder ? '' : (entry.overrideVat?.trim() ?? '');

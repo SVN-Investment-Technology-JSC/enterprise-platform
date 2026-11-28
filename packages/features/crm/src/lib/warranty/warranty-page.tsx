@@ -12,11 +12,9 @@ import {
   type WarrantyStatus,
 } from '@enterprise-platform/contracts-crm';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { Plus, Search, Settings } from 'lucide-react';
+import { Plus, ScanSearch, Search, Settings, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { CrmDialog, Field, ListPager, rowOpener, StatusPill } from '../components/crm-ui';
+import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
 import {
@@ -28,11 +26,33 @@ import {
   lookupWarranty,
   saveWarrantySettings,
 } from '../crm-api';
-import { labelOptions, peopleOptions, useCrm } from '../crm-context';
+import { labelOptions, useCrm } from '../crm-context';
 import { formatDay, warehouseOptions } from '../fulfillment.model';
 import { personName } from '../sales.model';
 import styles from '../sales.module.scss';
-import { WARRANTY_STATUS_TONE, coverageLabel } from './warranty.model';
+import {
+  Callout,
+  Card,
+  DataTable,
+  DateCell,
+  FilterBar,
+  FilterItem,
+  FormSection,
+  InfoItem,
+  InfoList,
+  LoadingState,
+  NUMERIC_COLUMN,
+  PageHeader,
+  PersonChip,
+  PersonSelect,
+  PrimaryCell,
+  SearchInput,
+  toSortParam,
+  type DataColumn,
+  type SortState,
+} from '../ui';
+import local from '../orders/fulfillment.module.scss';
+import { WARRANTY_STATUS_TONE, coverageLabel, parseSerials } from './warranty.model';
 
 /** Được tiếp nhận, xử lý bảo hành (`crm.warranty.write`). */
 export function useCanWriteWarranty(): boolean {
@@ -41,90 +61,141 @@ export function useCanWriteWarranty(): boolean {
 }
 
 /**
- * Bảo hành, đổi trả (T6-08): tra cứu hạn bảo hành theo serial, tiếp nhận yêu
- * cầu, danh sách yêu cầu trong phạm vi dữ liệu. Chi tiết (kiểm định, hướng xử
- * lý, chứng từ) ở `WarrantyDetail`.
+ * Bảo hành, đổi trả (T6-08): tra cứu hạn bảo hành theo serial, tiếp nhận yêu cầu, danh sách yêu cầu trong phạm vi dữ
+ * liệu (sắp xếp mọi cột ở server). Chi tiết (kiểm định, hướng xử lý, chứng từ) ở `WarrantyDetail`.
  */
 export function WarrantyPage({ onOpen }: { onOpen: (id: string) => void }) {
   const { people, capabilities } = useCrm();
   const canWrite = useCanWriteWarranty();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [sort, setSort] = useState<SortState>();
+  const [pageSize, setPageSize] = useState(CRM_LIST_PAGE_SIZE);
   const [intake, setIntake] = useState<{ serials: string[] } | null>(null);
   const [configuring, setConfiguring] = useState(false);
   const q = useDebounced(search.trim(), 350);
-  const list = usePagedList(JSON.stringify({ q, status }), CRM_LIST_PAGE_SIZE, (page) =>
-    listWarrantyCases({ q, status: (status || undefined) as WarrantyStatus | undefined, page, limit: CRM_LIST_PAGE_SIZE }),
-  );
+  const query = { q, status: (status || undefined) as WarrantyStatus | undefined, sort: toSortParam(sort) };
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listWarrantyCases({ ...query, page, limit: pageSize }));
 
-  const columns = useMemo<ColumnsType<WarrantyCaseSummary>>(
+  const columns = useMemo<DataColumn<WarrantyCaseSummary>[]>(
     () => [
+      // Không có cột mã yêu cầu: ô chính là khách hàng, dòng phụ là nguyên nhân (ô tìm kiếm vẫn tìm theo mã).
       {
-        title: 'Mã',
-        dataIndex: 'code',
-        width: 160,
+        title: 'Khách hàng',
+        dataIndex: 'customerName',
+        width: 280,
         render: (value: string, row) => (
-          <span className={styles.cellWithPill}>
-            <span className={styles.mono}>{value}</span>
-            {row.chargeable ? <StatusPill tone="warning">Có phí</StatusPill> : null}
-          </span>
+          <PrimaryCell
+            title={
+              <span className={local.inline}>
+                {value}
+                {row.chargeable ? <StatusPill tone="warning">Có phí</StatusPill> : null}
+              </span>
+            }
+            sub={WARRANTY_CAUSE_LABELS[row.cause]}
+          />
         ),
       },
-      { title: 'Khách hàng', key: 'customer', ellipsis: true, render: (_: unknown, row) => `${row.customerCode} - ${row.customerName}` },
-      { title: 'Serial', key: 'serials', width: 200, ellipsis: true, render: (_: unknown, row) => row.serials.join(', ') || `${row.lineCount} dòng` },
-      { title: 'Đơn', dataIndex: 'orderCode', width: 130, render: (value: string | null) => value ?? '' },
-      { title: 'Nguyên nhân', dataIndex: 'cause', width: 160, render: (value: WarrantyCause) => WARRANTY_CAUSE_LABELS[value] },
+      {
+        title: 'Serial',
+        dataIndex: 'serials',
+        width: 220,
+        render: (_: unknown, row) => (row.serials.length ? <span className={local.serials}>{row.serials.join(', ')}</span> : <span className={local.sub}>{row.lineCount} dòng không serial</span>),
+      },
+      { title: 'Số dòng', dataIndex: 'lineCount', width: 90, ...NUMERIC_COLUMN },
       {
         title: 'Trạng thái',
         dataIndex: 'status',
         width: 150,
         render: (value: WarrantyStatus) => <StatusPill tone={WARRANTY_STATUS_TONE[value]}>{WARRANTY_STATUS_LABELS[value]}</StatusPill>,
       },
-      { title: 'Người xử lý', dataIndex: 'assigneeUserId', width: 160, ellipsis: true, render: (value: string | null) => (value ? personName(people, value) : '') },
-      { title: 'Tiếp nhận', dataIndex: 'createdAt', width: 110, render: (value: string) => formatDay(value.slice(0, 10)) },
+      {
+        title: 'Người xử lý',
+        dataIndex: 'assigneeUserId',
+        width: 190,
+        render: (value: string | null) => <PersonChip name={value ? personName(people, value) : undefined} userId={value} />,
+      },
+      {
+        title: 'Phụ trách đơn',
+        dataIndex: 'ownerUserId',
+        width: 190,
+        render: (value: string) => <PersonChip name={value ? personName(people, value) : undefined} userId={value} />,
+      },
+      { title: 'Tiếp nhận', dataIndex: 'createdAt', width: 140, render: (value: string) => <DateCell value={value} withTime /> },
     ],
-    [people, onOpen],
+    [people],
   );
+
+  const filtered = Boolean(search || status);
+  const resetFilters = () => {
+    setSearch('');
+    setStatus('');
+  };
+  const intakeButton = canWrite ? (
+    <button type="button" className={styles.buttonPrimary} onClick={() => setIntake({ serials: [] })}>
+      <Plus size={15} /> Tiếp nhận yêu cầu
+    </button>
+  ) : null;
 
   return (
     <div className={styles.page}>
+      <PageHeader
+        title="Bảo hành, đổi trả"
+        count={list.loading && !list.items.length ? undefined : list.total}
+        description="Tra cứu hạn bảo hành theo serial, tiếp nhận và theo dõi yêu cầu bảo hành. Bấm một dòng để mở yêu cầu."
+        actions={
+          <>
+            {capabilities.isTenantAdmin || capabilities.canManage ? (
+              <button type="button" className={styles.buttonGhost} onClick={() => setConfiguring(true)}>
+                <Settings size={14} /> Kho bảo hành
+              </button>
+            ) : null}
+            {intakeButton}
+          </>
+        }
+      />
       <SerialLookup canWrite={canWrite} onOpen={onOpen} onIntake={(serials) => setIntake({ serials })} />
-      <section className={styles.tableCard} aria-label="Yêu cầu bảo hành">
-        <div className={styles.toolbar}>
-          {canWrite ? (
-            <button type="button" className={styles.buttonPrimary} onClick={() => setIntake({ serials: [] })}>
-              <Plus size={14} /> Tiếp nhận yêu cầu
-            </button>
-          ) : null}
-          <input
-            className={`${styles.input} ${styles.search}`}
-            type="search"
-            placeholder="Tìm theo mã yêu cầu, serial, tên khách…"
-            value={search}
-            maxLength={100}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <SearchableSelect className={styles.filter} options={labelOptions(WARRANTY_STATUS_LABELS)} value={status} placeholder="Mọi trạng thái" clearable onChange={setStatus} />
-          {capabilities.isTenantAdmin || capabilities.canManage ? (
-            <button type="button" className={styles.buttonGhost} onClick={() => setConfiguring(true)}>
-              <Settings size={14} /> Kho bảo hành
-            </button>
-          ) : null}
-        </div>
-        {list.error ? <p className={styles.alert}>{list.error}</p> : null}
-        <Table<WarrantyCaseSummary>
-          size="small"
+      <Card flush aria-label="Yêu cầu bảo hành">
+        <FilterBar active={filtered} onReset={resetFilters}>
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã yêu cầu, serial, tên khách…" aria-label="Tìm yêu cầu bảo hành" />
+          <FilterItem wide>
+            <SearchableSelect options={labelOptions(WARRANTY_STATUS_LABELS)} value={status} placeholder="Mọi trạng thái" clearable onChange={setStatus} />
+          </FilterItem>
+        </FilterBar>
+        <DataTable<WarrantyCaseSummary>
+          tableId="crm.warranty.cases"
+          aria-label="Bảng yêu cầu bảo hành"
           rowKey="id"
-          loading={list.loading}
           columns={columns}
-          dataSource={[...list.items]}
-          pagination={false}
-          scroll={{ x: 1250 }}
-          onRow={(row) => rowOpener(() => onOpen(row.id))}
-          locale={{ emptyText: list.loading ? 'Đang tải…' : 'Chưa có yêu cầu bảo hành nào.' }}
+          rows={list.items}
+          loading={list.loading}
+          error={list.error}
+          onRetry={list.reload}
+          sort={sort}
+          onSortChange={setSort}
+          onRowClick={(row) => onOpen(row.id)}
+          noun="yêu cầu"
+          empty={
+            filtered
+              ? {
+                  title: 'Không có yêu cầu phù hợp bộ lọc',
+                  description: 'Thử bỏ bớt điều kiện lọc hoặc tìm bằng từ khác.',
+                  action: (
+                    <button type="button" className={styles.buttonGhost} onClick={resetFilters}>
+                      Xoá bộ lọc
+                    </button>
+                  ),
+                }
+              : {
+                  title: 'Chưa có yêu cầu bảo hành nào',
+                  description: canWrite ? 'Tra cứu serial ở trên hoặc tiếp nhận yêu cầu mới.' : undefined,
+                  icon: <ShieldCheck size={22} />,
+                  action: intakeButton ?? undefined,
+                }
+          }
+          pagination={{ page: list.page, total: list.total, pageSize, onChange: list.goTo, onPageSizeChange: setPageSize }}
         />
-        <ListPager page={list.page} total={list.total} pageSize={list.pageSize} loading={list.loading} noun="yêu cầu" onChange={list.goTo} />
-      </section>
+      </Card>
       {intake ? (
         <IntakeDialog
           initialSerials={intake.serials}
@@ -151,7 +222,7 @@ function SerialLookup({
   onIntake: (serials: string[]) => void;
 }) {
   const [serial, setSerial] = useState('');
-  const [result, setResult] = useState<WarrantyLookupItem>();
+  const [result, setResult] = useState<WarrantyLookupItem | null>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
 
@@ -162,7 +233,7 @@ function SerialLookup({
     setError(undefined);
     try {
       const [first] = await lookupWarranty({ serial: value });
-      setResult(first);
+      setResult(first ?? null);
     } catch (cause) {
       setResult(undefined);
       setError(errorMessage(cause, 'Không tra cứu được serial.'));
@@ -172,59 +243,71 @@ function SerialLookup({
   }
 
   return (
-    <section className={styles.panel} aria-label="Tra cứu bảo hành theo serial">
-      <h3 className={styles.sectionTitle}>Tra cứu hạn bảo hành</h3>
+    <Card title="Tra cứu hạn bảo hành" subtitle="Nhập số serial để xem đơn, khách, ngày giao và hạn bảo hành còn lại." icon={<ScanSearch size={15} />}>
       <form
-        className={styles.toolbar}
+        className={local.allocationBar}
         onSubmit={(event) => {
           event.preventDefault();
           void lookup();
         }}
       >
-        <input
-          className={`${styles.input} ${styles.search}`}
-          placeholder="Nhập số serial, ví dụ SN031"
-          value={serial}
-          maxLength={100}
-          onChange={(event) => setSerial(event.target.value)}
-          aria-label="Số serial"
-        />
+        <div className={local.toolsField}>
+          <input
+            className={styles.input}
+            placeholder="Nhập số serial, ví dụ SN031"
+            value={serial}
+            maxLength={100}
+            onChange={(event) => {
+              setSerial(event.target.value);
+              if (error) setError(undefined);
+            }}
+            aria-label="Số serial"
+          />
+        </div>
         <button type="submit" className={styles.buttonGhost} disabled={loading}>
           <Search size={14} /> {loading ? 'Đang tra…' : 'Tra cứu'}
         </button>
       </form>
-      {error ? <p className={styles.alert}>{error}</p> : null}
+      {error ? (
+        <Callout tone="danger" role="alert">
+          {error}
+        </Callout>
+      ) : null}
+      {result === null ? <Callout tone="info">Không tìm thấy serial này trong các lần giao hàng.</Callout> : null}
       {result ? (
-        <dl className={styles.facts}>
-          <dt>Serial</dt>
-          <dd>
-            <span className={styles.mono}>{result.serial}</span> · {result.materialCode} {result.materialName}
-          </dd>
-          <dt>Khách hàng</dt>
-          <dd>
-            {result.customerCode} - {result.customerName}
-          </dd>
-          <dt>Đơn, đợt giao</dt>
-          <dd>
-            {result.orderCode ?? ''}
-            {result.deliveryCode ? ` · ${result.deliveryCode}` : ''}
-            {result.contractCode ? ` · Hợp đồng ${result.contractCode}` : ''}
-            {result.replacementOf ? ` · Hàng thay thế của ${result.replacementOf.serial ?? ''} (${result.replacementOf.caseCode})` : ''}
-          </dd>
-          <dt>Ngày giao</dt>
-          <dd>{formatDay(result.coverage.deliveredOn) || 'Chưa rõ'}</dd>
-          <dt>Hạn bảo hành</dt>
-          <dd>
-            <span className={styles.cellWithPill}>
-              <StatusPill tone={result.coverage.expired ? 'danger' : 'success'}>{coverageLabel(result.coverage)}</StatusPill>
-              <span className={styles.muted}>
+        <InfoList columns={3}>
+          <InfoItem label="Serial">
+            <span className={local.stack}>
+              <span className={styles.mono}>{result.serial}</span>
+              <span className={local.sub}>
+                {result.materialCode} {result.materialName}
+              </span>
+            </span>
+          </InfoItem>
+          <InfoItem label="Khách hàng">{result.customerName}</InfoItem>
+          <InfoItem label="Đơn, đợt giao">
+            {[
+              result.orderCode,
+              result.deliveryCode,
+              result.contractCode ? `Hợp đồng ${result.contractCode}` : null,
+              result.replacementOf ? `Hàng thay thế của ${result.replacementOf.serial ?? ''} (${result.replacementOf.caseCode})` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined}
+          </InfoItem>
+          <InfoItem label="Ngày giao">{formatDay(result.coverage.deliveredOn) || 'Chưa rõ'}</InfoItem>
+          <InfoItem label="Hạn bảo hành">
+            <span className={local.stack}>
+              <span>
+                <StatusPill tone={result.coverage.expired ? 'danger' : 'success'}>{coverageLabel(result.coverage)}</StatusPill>
+              </span>
+              <span className={local.sub}>
                 {WARRANTY_SOURCE_LABELS[result.coverage.source]}
                 {result.coverage.months ? `, ${result.coverage.months} tháng` : ''}
               </span>
             </span>
-          </dd>
-          <dt>Yêu cầu</dt>
-          <dd>
+          </InfoItem>
+          <InfoItem label="Yêu cầu">
             {result.openCaseId ? (
               <button type="button" className={styles.linkButton} onClick={() => onOpen(result.openCaseId as string)}>
                 Đang có yêu cầu bảo hành mở
@@ -234,12 +317,12 @@ function SerialLookup({
                 <Plus size={14} /> {result.coverage.expired ? 'Tiếp nhận (có phí)' : 'Tiếp nhận yêu cầu'}
               </button>
             ) : (
-              <span className={styles.muted}>Chưa có yêu cầu mở</span>
+              <span className={local.sub}>Chưa có yêu cầu mở</span>
             )}
-          </dd>
-        </dl>
+          </InfoItem>
+        </InfoList>
       ) : null}
-    </section>
+    </Card>
   );
 }
 
@@ -253,22 +336,24 @@ function IntakeDialog({
   onClose: () => void;
   onCreated: (id: string) => void;
 }) {
-  const { people } = useCrm();
+  const { people, currentUserId } = useCrm();
   const [cause, setCause] = useState('');
   const [serials, setSerials] = useState(initialSerials.join('\n'));
   const [description, setDescription] = useState('');
   const [assigneeUserId, setAssigneeUserId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<{ cause?: string; serials?: string }>({});
+  const parsed = parseSerials(serials);
+  const dirty = Boolean(cause || description.trim() || assigneeUserId || serials !== initialSerials.join('\n'));
 
   async function save() {
-    const lines = serials
-      .split(/[\n,;]+/)
-      .map((value) => value.trim())
-      .filter(Boolean)
-      .map((serial) => ({ serial }));
-    if (!cause) return setError('Vui lòng chọn nguyên nhân bảo hành, đổi trả.');
-    if (!lines.length) return setError('Vui lòng nhập ít nhất một serial.');
+    const errors = {
+      cause: cause ? undefined : 'Vui lòng chọn nguyên nhân bảo hành, đổi trả.',
+      serials: parsed.length ? undefined : 'Vui lòng nhập ít nhất một serial.',
+    };
+    setFieldErrors(errors);
+    if (errors.cause || errors.serials) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -276,7 +361,7 @@ function IntakeDialog({
         cause: cause as WarrantyCause,
         description: description.trim() || null,
         assigneeUserId: assigneeUserId || null,
-        lines,
+        lines: parsed.map((serial) => ({ serial })),
       });
       toast.success(`Đã tiếp nhận yêu cầu ${created.code}${created.chargeable ? ' (có phí)' : ''}.`);
       onCreated(created.id);
@@ -288,31 +373,60 @@ function IntakeDialog({
   }
 
   return (
-    <CrmDialog open title="Tiếp nhận yêu cầu bảo hành" submitLabel="Tiếp nhận" submitting={saving} error={error} onClose={onClose} onSubmit={() => void save()}>
-      <div className={styles.fieldGrid}>
-        <Field label="Nguyên nhân" required>
-          <SearchableSelect options={labelOptions(WARRANTY_CAUSE_LABELS)} value={cause} placeholder="Chọn nguyên nhân" onChange={setCause} />
+    <CrmDialog
+      open
+      wide
+      title="Tiếp nhận yêu cầu bảo hành"
+      subtitle="Hạn bảo hành và phí tính theo từng serial; mọi serial phải cùng một khách."
+      submitLabel="Tiếp nhận"
+      submitting={saving}
+      dirty={dirty}
+      error={error}
+      footerStart="Các trường có * là bắt buộc"
+      onClose={onClose}
+      onSubmit={() => void save()}
+    >
+      <FormSection>
+        <Field label="Nguyên nhân" required error={fieldErrors.cause}>
+          <SearchableSelect
+            options={labelOptions(WARRANTY_CAUSE_LABELS)}
+            value={cause}
+            placeholder="Chọn nguyên nhân"
+            onChange={(value) => {
+              setCause(value);
+              setFieldErrors((current) => ({ ...current, cause: undefined }));
+            }}
+          />
         </Field>
-        <Field label="Người xử lý">
-          <SearchableSelect options={peopleOptions(people)} value={assigneeUserId} placeholder="Bạn" clearable onChange={setAssigneeUserId} />
+        <Field label="Người xử lý" hint="Bỏ trống: chính bạn">
+          <PersonSelect people={people} currentUserId={currentUserId} value={assigneeUserId} placeholder="Chính bạn" onChange={setAssigneeUserId} aria-label="Người xử lý" />
         </Field>
-        <Field label="Serial" required hint="Mỗi dòng một serial, cùng một khách" wide>
-          <textarea className={styles.textarea} rows={4} maxLength={5000} value={serials} onChange={(event) => setSerials(event.target.value)} />
+        <Field label="Serial" required wide error={fieldErrors.serials} hint={parsed.length ? `${parsed.length} serial · mỗi dòng một serial` : 'Mỗi dòng một serial, cùng một khách'}>
+          <textarea
+            className={styles.textarea}
+            rows={5}
+            maxLength={5000}
+            value={serials}
+            onChange={(event) => {
+              setSerials(event.target.value);
+              setFieldErrors((current) => ({ ...current, serials: undefined }));
+            }}
+          />
         </Field>
         <Field label="Mô tả lỗi, yêu cầu của khách" wide>
           <textarea className={styles.textarea} rows={3} maxLength={4000} value={description} onChange={(event) => setDescription(event.target.value)} />
         </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }
 
 /**
- * Kho cách ly nhận hàng bảo hành, kho lỗi nhận hàng kiểm định Lỗi, kho nhập lại
- * hàng Đạt (`crm.manage`). Chọn từ danh mục kho của Kho; không có kho mặc định,
- * chưa chọn thì nhận hàng, chuyển kho bảo hành bị chặn.
+ * Kho cách ly nhận hàng bảo hành, kho lỗi nhận hàng kiểm định Lỗi, kho nhập lại hàng Đạt (`crm.manage`). Chọn từ danh
+ * mục kho của Kho; không có kho mặc định, chưa chọn thì nhận hàng, chuyển kho bảo hành bị chặn.
  */
 function WarrantySettingsDialog({ onClose }: { onClose: () => void }) {
+  const [initial, setInitial] = useState<{ quarantine: string; defect: string; restock: string }>();
   const [quarantine, setQuarantine] = useState('');
   const [defect, setDefect] = useState('');
   const [restock, setRestock] = useState('');
@@ -320,16 +434,22 @@ function WarrantySettingsDialog({ onClose }: { onClose: () => void }) {
   const [warehouseError, setWarehouseError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<{ quarantine?: string; defect?: string }>({});
+  const dirty = Boolean(initial) && JSON.stringify({ quarantine, defect, restock }) !== JSON.stringify(initial);
 
   useEffect(() => {
     loadWarrantySettings()
       .then((settings) => {
-        setQuarantine(settings.quarantineWarehouseCode ?? '');
-        setDefect(settings.defectWarehouseCode ?? '');
-        setRestock(settings.restockWarehouseCode ?? '');
-        const current = [settings.quarantineWarehouseCode, settings.defectWarehouseCode, settings.restockWarehouseCode].filter(
-          (code): code is string => !!code,
-        );
+        const loaded = {
+          quarantine: settings.quarantineWarehouseCode ?? '',
+          defect: settings.defectWarehouseCode ?? '',
+          restock: settings.restockWarehouseCode ?? '',
+        };
+        setInitial(loaded);
+        setQuarantine(loaded.quarantine);
+        setDefect(loaded.defect);
+        setRestock(loaded.restock);
+        const current = [settings.quarantineWarehouseCode, settings.defectWarehouseCode, settings.restockWarehouseCode].filter((code): code is string => !!code);
         return loadWarehouses(current)
           .then(setWarehouses)
           .catch((cause) => setWarehouseError(errorMessage(cause, 'Không tải được danh sách kho.')));
@@ -338,7 +458,9 @@ function WarrantySettingsDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   async function save() {
-    if (!quarantine || !defect) return setError('Vui lòng chọn kho cách ly và kho hàng lỗi.');
+    const errors = { quarantine: quarantine ? undefined : 'Vui lòng chọn kho cách ly.', defect: defect ? undefined : 'Vui lòng chọn kho hàng lỗi.' };
+    setFieldErrors(errors);
+    if (errors.quarantine || errors.defect) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -369,19 +491,39 @@ function WarrantySettingsDialog({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <CrmDialog open title="Kho bảo hành" submitting={saving} error={error} onClose={onClose} onSubmit={() => void save()}>
-      {warehouseError ? <p className={styles.alert}>{warehouseError}</p> : null}
-      <div className={styles.fieldGrid}>
-        <Field label="Kho cách ly" required>
-          {select(quarantine, setQuarantine, 'Chọn kho cách ly')}
-        </Field>
-        <Field label="Kho hàng lỗi" required>
-          {select(defect, setDefect, 'Chọn kho hàng lỗi')}
-        </Field>
-        <Field label="Kho nhập lại hàng Đạt" hint="Dùng khi không biết kho đã xuất serial, dòng hàng">
-          {select(restock, setRestock, 'Chọn kho nhập lại', true)}
-        </Field>
-      </div>
+    <CrmDialog
+      open
+      title="Kho bảo hành"
+      subtitle="Kho của phân hệ Kho dùng khi nhận hàng bảo hành và xử lý sau kiểm định."
+      submitting={saving}
+      submitDisabled={!initial}
+      dirty={dirty}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void save()}
+    >
+      {warehouseError ? <Callout tone="warning">{warehouseError}</Callout> : null}
+      {initial ? (
+        <FormSection columns={1}>
+          <Field label="Kho cách ly" required hint="Nhận hàng khách gửi bảo hành trước khi kiểm định" error={fieldErrors.quarantine}>
+            {select(quarantine, (value) => {
+              setQuarantine(value);
+              setFieldErrors((current) => ({ ...current, quarantine: undefined }));
+            }, 'Chọn kho cách ly')}
+          </Field>
+          <Field label="Kho hàng lỗi" required hint="Nhận hàng kiểm định Lỗi" error={fieldErrors.defect}>
+            {select(defect, (value) => {
+              setDefect(value);
+              setFieldErrors((current) => ({ ...current, defect: undefined }));
+            }, 'Chọn kho hàng lỗi')}
+          </Field>
+          <Field label="Kho nhập lại hàng Đạt" hint="Dùng khi không biết kho đã xuất serial, dòng hàng">
+            {select(restock, setRestock, 'Chọn kho nhập lại', true)}
+          </Field>
+        </FormSection>
+      ) : error ? null : (
+        <LoadingState lines={3} label="Đang tải cấu hình" />
+      )}
     </CrmDialog>
   );
 }

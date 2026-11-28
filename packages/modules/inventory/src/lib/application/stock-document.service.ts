@@ -4,10 +4,14 @@ import {
   STOCK_DOCUMENT_STATUSES,
   STOCK_DOCUMENT_TYPES,
   type CreateStockDocumentRequest,
+  type InternalCancelIssueRequest,
   type InternalIssueRequest,
+  type InternalIssueRequestStatus,
+  type InternalIssueReturnRequest,
   type InternalReturnReceiptRequest,
   type InternalStockDocumentRequest,
   type InternalStockDocumentResult,
+  type InventoryStockEventLine,
   type PostedStockDocument,
   type RejectStockDocumentRequest,
   type StockDocument,
@@ -18,6 +22,7 @@ import {
   type UpdateStockDocumentRequest,
 } from '@enterprise-platform/contracts-inventory';
 import { InventoryError, StockDocumentNotFoundError } from '../domain/inventory.error.js';
+import { remainingReturnLines } from '../domain/sales-return-policy.js';
 import {
   assertSerialsUniqueAcrossLines,
   normalizeLineSerials,
@@ -256,6 +261,181 @@ export class StockDocumentService {
   }
 
   /**
+   * Phân hệ nguồn huỷ yêu cầu xuất nó đã tạo (đơn bán huỷ, người bán rút yêu cầu): chứng từ xuất đúng nguồn mà Kho chưa
+   * ghi sổ (Nháp, Chờ duyệt, Đã duyệt, Từ chối). Giữ hàng ở Kho chỉ bị trừ lúc ghi sổ nên huỷ không phải nhả gì. Đã
+   * huỷ thì trả lại như cũ (gọi lại an toàn); đã ghi sổ thì 409 `ISSUE_REQUEST_POSTED` để bên gọi nhập trả. Huỷ phát
+   * `inventory.stock-document.cancelled` (kèm trạng thái trước khi huỷ) trong cùng transaction (store).
+   */
+  async cancelIssueRequest(
+    actor: InventoryActor,
+    key: string,
+    input: InternalCancelIssueRequest,
+  ): Promise<InternalStockDocumentResult> {
+    requireStockWriter(actor);
+    const sourceType = input?.sourceType?.trim();
+    const sourceId = input?.sourceId?.trim().toLowerCase();
+    if (!sourceType || !sourceId || !UUID_PATTERN.test(sourceId)) {
+      throw new InventoryError('VALIDATION', 'Thiếu nguồn của yêu cầu xuất (sourceType, sourceId).');
+    }
+    const reason = input.reason?.trim().slice(0, 500) || undefined;
+    const requested = input.actorUserId?.trim();
+    const actorUserId = requested && UUID_PATTERN.test(requested) ? requested.toLowerCase() : null;
+    const check = (document: StockDocument) => {
+      if (!isIssueType(document.docType) || document.sourceType !== sourceType || document.sourceId?.toLowerCase() !== sourceId) {
+        throw new StockDocumentNotFoundError(key);
+      }
+    };
+    const existing = await this.documents.get(actor.tenantId, key);
+    if (!existing) throw new StockDocumentNotFoundError(key);
+    check(existing);
+    if (existing.status === 'CANCELLED') return internalResult(existing);
+    try {
+      const result = await this.documents.change(actor.tenantId, existing.id, (current) => {
+        check(current);
+        assertIssueRequestCancellable(current);
+        return {
+          kind: 'transition',
+          to: 'CANCELLED',
+          actorId: actorUserId ?? actor.userId,
+          reason,
+          eventActorId: actorUserId,
+          bySource: true,
+        };
+      });
+      return internalResult(result.document);
+    } catch (error) {
+      // Hai lời gọi huỷ cùng lúc: lời gọi sau thấy chứng từ đã huỷ dưới khoá thì trả lại kết quả đã huỷ.
+      if (error instanceof InventoryError && error.code === 'ISSUE_REQUEST_ALREADY_CANCELLED') {
+        const reloaded = await this.documents.get(actor.tenantId, existing.id);
+        if (reloaded) return internalResult(reloaded);
+      }
+      throw error;
+    }
+  }
+
+  /** Chứng từ của các nguồn để phân hệ nguồn đối soát (tối đa 100 nguồn mỗi lần). */
+  async issueRequestStatuses(
+    actor: InventoryActor,
+    query: { readonly sourceType?: unknown; readonly sourceIds?: unknown },
+  ): Promise<InternalIssueRequestStatus[]> {
+    const sourceType = typeof query?.sourceType === 'string' ? query.sourceType.trim() : '';
+    if (!sourceType) throw new InventoryError('VALIDATION', 'Thiếu loại nguồn (sourceType).');
+    const raw = Array.isArray(query?.sourceIds) ? query.sourceIds.join(',') : String(query?.sourceIds ?? '');
+    const sourceIds = [...new Set(raw.split(',').map((value) => value.trim().toLowerCase()).filter((value) => UUID_PATTERN.test(value)))];
+    if (sourceIds.length > 100) throw new InventoryError('VALIDATION', 'Mỗi lần hỏi tối đa 100 nguồn.');
+    if (!sourceIds.length) return [];
+    const documents = await this.documents.listBySources(actor.tenantId, sourceType, sourceIds);
+    // Phiếu nhập trả: chứng từ xuất gốc là chứng từ (cùng nguồn) chứa dòng mà phiếu tham chiếu.
+    const documentOfLine = new Map<string, string>();
+    for (const document of documents) for (const line of document.lines) documentOfLine.set(line.id, document.id);
+    const returnsOf = (document: StockDocument): string | null => {
+      if (document.docType !== 'RECEIPT_SALES_RETURN') return null;
+      const sourceLineId = document.lines.find((line) => line.sourceLineId)?.sourceLineId;
+      return sourceLineId ? (documentOfLine.get(sourceLineId) ?? null) : null;
+    };
+    return documents.map((document) => ({
+      documentId: document.id,
+      documentCode: document.code,
+      docType: document.docType,
+      status: document.status,
+      sourceType: document.sourceType ?? null,
+      sourceId: document.sourceId ?? null,
+      warehouseCode: document.warehouseCode,
+      reversesDocumentId: document.reversesDocumentId ?? null,
+      returnsDocumentId: returnsOf(document),
+      postedAt: document.postedAt ?? null,
+      cancelledAt: document.cancelledAt ?? null,
+      actorUserId: (document.status === 'CANCELLED' ? document.cancelledBy : document.postedBy) ?? null,
+      lines: document.status === 'POSTED' ? stockEventLines(document) : [],
+    }));
+  }
+
+  /**
+   * Phân hệ nguồn yêu cầu nhập trả phần còn lại của một chứng từ xuất đã ghi sổ (đơn bán huỷ sau khi đã xuất): phiếu
+   * nhập trả hàng bán NHÁP cùng kho, cùng nguồn; mỗi dòng tham chiếu dòng xuất gốc (giá vốn lấy theo dòng gốc), số
+   * lượng và serial chưa trả, lô gốc. Hàng nhận về giữ chất lượng như lúc xuất (Đạt). Thủ kho sửa số lượng, kho nhận
+   * rồi ghi sổ như phiếu nhập trả thường, không qua duyệt. Cùng khoá cùng nội dung trả phiếu đã tạo; khác nội dung 409.
+   */
+  async createIssueReturn(
+    actor: InventoryActor,
+    key: string,
+    input: InternalIssueReturnRequest,
+  ): Promise<InternalStockDocumentResult> {
+    requireStockWriter(actor);
+    const idempotencyKey = input?.idempotencyKey?.trim();
+    if (!idempotencyKey) throw new InventoryError('VALIDATION', 'Thiếu khoá chống lặp (idempotencyKey).');
+    if (idempotencyKey.length > 200) throw new InventoryError('VALIDATION', 'Khoá chống lặp dài tối đa 200 ký tự.');
+    const sourceType = input.sourceType?.trim();
+    const sourceId = input.sourceId?.trim().toLowerCase();
+    if (!sourceType || !sourceId || !UUID_PATTERN.test(sourceId)) {
+      throw new InventoryError('VALIDATION', 'Thiếu nguồn của chứng từ xuất (sourceType, sourceId).');
+    }
+    const reason = input.reason?.trim().slice(0, 500) || null;
+    const requested = input.actorUserId?.trim();
+    const actorUserId = requested && UUID_PATTERN.test(requested) ? requested.toLowerCase() : null;
+    const documentDate = normalizeDate(input.documentDate ?? undefined);
+    const requestHash = internalRequestHash(['ISSUE_RETURN', key.trim().toLowerCase(), sourceType, sourceId, documentDate ?? null, reason]);
+    const document = await this.documents.createReturnDraft(
+      actor.tenantId,
+      key,
+      { idempotencyKey, requestHash },
+      (original, context) => {
+        if (!isIssueType(original.docType) || original.sourceType !== sourceType || original.sourceId?.toLowerCase() !== sourceId) {
+          throw new StockDocumentNotFoundError(key);
+        }
+        if (original.status !== 'POSTED') {
+          throw new InventoryError(
+            'ISSUE_REQUEST_NOT_POSTED',
+            `Chứng từ ${original.code} chưa ghi sổ xuất; huỷ yêu cầu xuất thay vì nhập trả.`,
+            409,
+          );
+        }
+        if (original.reversesDocumentId) {
+          throw new InventoryError('NOTHING_TO_RETURN', `Chứng từ ${original.code} là chứng từ đảo, không nhập trả theo nó được.`, 409);
+        }
+        if (context.reversedByCode) {
+          throw new InventoryError(
+            'STOCK_DOCUMENT_ALREADY_REVERSED',
+            `Chứng từ ${original.code} đã được đảo bằng chứng từ ${context.reversedByCode}; hàng đã về kho, không cần nhập trả.`,
+            409,
+          );
+        }
+        const lines = remainingReturnLines(original.lines, context.returned);
+        if (!lines.length) {
+          throw new InventoryError(
+            'NOTHING_TO_RETURN',
+            `Chứng từ ${original.code} đã có phiếu nhập trả cho toàn bộ số đã xuất.`,
+            409,
+          );
+        }
+        const note = [`Nhập trả theo chứng từ ${original.code}`, reason].filter(Boolean).join(': ');
+        return {
+          docType: 'RECEIPT_SALES_RETURN',
+          warehouseCode: original.warehouseCode,
+          sourceType: original.sourceType,
+          sourceId: original.sourceId,
+          idempotencyKey,
+          requestHash,
+          documentDate,
+          note: note.slice(0, 1000),
+          createdBy: actorUserId ?? actor.userId,
+          lines: lines.map((line) => ({
+            materialCode: line.materialCode,
+            quantity: line.quantity,
+            direction: 'IN' as const,
+            unitCost: 0,
+            serials: line.serials.length ? line.serials : undefined,
+            lot: !line.serials.length && line.lotNo ? { lotNo: line.lotNo } : undefined,
+            sourceLineId: line.sourceLineId,
+            note: `Dòng ${line.lineNo} của ${original.code}`,
+          })),
+        };
+      },
+    );
+    return internalResult(document);
+  }
+
+  /**
    * Nhập trả hàng bán vào kho cách ly (T1-26): tạo và ghi sổ ngay chứng từ
    * RECEIPT_SALES_RETURN. Hàng nhận về Chờ kiểm định, không tính khả dụng:
    * serial nhận trạng thái Chờ kiểm định; dòng không serial vào một lô mới riêng
@@ -366,6 +546,24 @@ export class StockDocumentService {
   }
 }
 
+/**
+ * Yêu cầu xuất huỷ được từ phân hệ nguồn: mọi trạng thái chưa ghi sổ (Nháp, Chờ duyệt, Đã duyệt, Từ chối). Từ chối →
+ * Huỷ không có trong sơ đồ của màn Kho nhưng nguồn tự rút yêu cầu thì được.
+ */
+const SOURCE_CANCELLABLE_STATUSES: ReadonlySet<StockDocument['status']> = new Set(['DRAFT', 'PENDING', 'APPROVED', 'REJECTED']);
+
+function assertIssueRequestCancellable(document: Pick<StockDocument, 'code' | 'status'>): void {
+  if (SOURCE_CANCELLABLE_STATUSES.has(document.status)) return;
+  if (document.status === 'CANCELLED') {
+    throw new InventoryError('ISSUE_REQUEST_ALREADY_CANCELLED', `Chứng từ ${document.code} đã huỷ.`, 409);
+  }
+  throw new InventoryError(
+    'ISSUE_REQUEST_POSTED',
+    `Kho đã ghi sổ xuất chứng từ ${document.code}; không huỷ được yêu cầu xuất, cần nhập trả.`,
+    409,
+  );
+}
+
 function requireStockWriter(actor: InventoryActor): void {
   if (!(actor.canWriteTransactions ?? actor.canManage)) {
     throw new InventoryError('ACCESS_DENIED', 'Bạn không có quyền ghi phát sinh tồn kho.', 403);
@@ -435,6 +633,25 @@ function normalizeInternalHeader(input: {
     documentDate: normalizeDate(input.documentDate),
     note: input.note?.trim() || undefined,
   };
+}
+
+/** Dòng của chứng từ đã ghi sổ theo hình dạng của `inventory.stock.issued` (giá vốn đã chốt lúc ghi sổ). */
+function stockEventLines(document: StockDocument): InventoryStockEventLine[] {
+  return document.lines.map((line) => ({
+    lineId: line.id,
+    lineNo: line.lineNo,
+    materialId: line.materialId,
+    materialCode: line.materialCode,
+    direction: line.direction,
+    quantity: line.quantity,
+    unitCost: line.unitCost,
+    costAmount: line.costAmount ?? 0,
+    lotId: line.lotId ?? null,
+    lotNo: line.lotNo ?? null,
+    serials: line.serials ?? [],
+    reservationId: line.reservationId ?? null,
+    sourceLineId: line.sourceLineId ?? null,
+  }));
 }
 
 function internalRequestHash(parts: unknown): string {

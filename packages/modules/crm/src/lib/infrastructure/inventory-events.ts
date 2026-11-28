@@ -1,8 +1,10 @@
 import {
   CRM_CONTRACT_RESERVATION_LOST,
+  CRM_DELIVERY_ISSUED,
   CRM_ORDER_RESERVATION_LOST,
   contractDeepLink,
   salesOrderDeepLink,
+  type CrmDeliveryIssuedPayload,
   type CrmReservationLostPayload,
 } from '@enterprise-platform/contracts-crm';
 import {
@@ -16,6 +18,12 @@ import { isUuid } from '../domain/fields.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { writeCrmOutbox } from './crm-outbox.js';
+import {
+  DELIVERY_RETURNED_ACTION,
+  markDeliveryReturnCancelled,
+  markDeliveryReturned,
+  requestDeliveryReturn,
+} from './delivery-returns.js';
 import { CONTRACT_AUDIT_ENTITY } from './postgres-contract.store.js';
 import { deliveredSnapshot, recognizeOrderDelivery, vietnamDateOf } from './receivable-recognition.js';
 import { recordSalesFacts, salesFactSnapshot } from './sales-facts.js';
@@ -23,6 +31,7 @@ import {
   lockOrder,
   markServiceLinesDelivered,
   refreshOrderProgress,
+  revertDeliveryRequest,
   SALES_ORDER_AUDIT_ENTITY,
 } from './postgres-sales-order.store.js';
 
@@ -33,6 +42,25 @@ import {
 export const INVENTORY_STOCK_ISSUED = 'inventory.stock.issued';
 export const INVENTORY_RESERVATION_EXPIRED = 'inventory.reservation.expired';
 export const INVENTORY_RESERVATION_RELEASED = 'inventory.reservation.released';
+/** Kho huỷ chứng từ có nguồn (thủ kho huỷ yêu cầu xuất nháp, hoặc Bán hàng huỷ qua API nội bộ). */
+export const INVENTORY_STOCK_DOCUMENT_CANCELLED = 'inventory.stock-document.cancelled';
+
+/** Nhật ký: Kho xuất cho đơn hoặc đợt đã huỷ, không ghi công nợ, doanh số (metadata `documentId`). */
+export const ISSUED_UNACCOUNTED_ACTION = 'issued-unaccounted';
+
+/** Phần payload `inventory.stock-document.cancelled` Bán hàng đọc. */
+export interface StockDocumentCancelledPayload {
+  readonly documentId?: string;
+  readonly documentCode?: string;
+  /** Loại chứng từ: phiếu nhập trả (RECEIPT_SALES_RETURN) đi nhánh nhập trả. */
+  readonly docType?: string | null;
+  readonly sourceType?: string | null;
+  readonly sourceId?: string | null;
+  readonly reason?: string | null;
+  readonly actorUserId?: string | null;
+  /** Bán hàng tự huỷ qua API nội bộ (rút yêu cầu, huỷ đơn): không báo "Kho đã huỷ". */
+  readonly cancelledBySource?: boolean;
+}
 
 /** Phần payload `inventory.stock.issued` Bán hàng đọc. */
 export interface StockIssuedPayload {
@@ -83,11 +111,30 @@ interface WorkingLine {
   serials: string[];
 }
 
-/** Chứng từ đảo đến trước chứng từ gốc: để consumer thử lại sau. */
+/** Chứng từ đảo (hoặc phiếu nhập trả) đến trước chứng từ xuất gốc: để consumer thử lại sau. */
 export class ReversalBeforeOriginalError extends Error {
   constructor(documentId: string) {
     super(`Reversal of ${documentId} arrived before the original issue was applied.`);
   }
+}
+
+/**
+ * Ba cách một chứng từ Kho tác động lên đợt giao: xuất (`issue`, cộng số đã giao), chứng từ đảo của chứng từ xuất
+ * (`reversal`, trừ, dịch vụ cũng bỏ ghi nhận khi đảo hết), phiếu nhập trả hàng bán (`return`, trừ, dịch vụ đã giao giữ
+ * nguyên, quyết định 4).
+ */
+type DeliveryDocumentMode = 'issue' | 'reversal' | 'return';
+
+interface DeliveryDocumentInput {
+  readonly mode: DeliveryDocumentMode;
+  readonly deliveryId: string;
+  readonly documentId: string;
+  readonly documentCode: string | null;
+  /** Chứng từ xuất gốc (đảo, nhập trả); nhập trả không có thì lấy chứng từ xuất của đợt. */
+  readonly originalId: string | null;
+  readonly postedAt: string | undefined;
+  readonly actorId: string | null;
+  readonly lines: NonNullable<StockIssuedPayload['lines']>;
 }
 
 /**
@@ -106,15 +153,67 @@ export async function applyStockIssued(
   balances: OrderBalanceReader,
 ): Promise<'applied' | 'ignored'> {
   if (payload.sourceType !== CRM_DELIVERY_SOURCE_TYPE || !isUuid(payload.sourceId) || !isUuid(payload.documentId)) return 'ignored';
-  const deliveryId = payload.sourceId;
-  const documentId = payload.documentId;
   const reversesId = isUuid(payload.reversesDocumentId) ? payload.reversesDocumentId : null;
-  const actorId = eventActorId(payload);
+  return applyDeliveryDocument(database, tenantId, balances, {
+    mode: reversesId ? 'reversal' : 'issue',
+    deliveryId: payload.sourceId,
+    documentId: payload.documentId,
+    documentCode: payload.documentCode ?? null,
+    originalId: reversesId,
+    postedAt: payload.postedAt,
+    actorId: eventActorId(payload),
+    lines: payload.lines ?? [],
+  });
+}
+
+/** Phần payload `inventory.stock.returned` Bán hàng đọc cho đợt giao. */
+export interface StockReturnedPayload extends StockIssuedPayload {
+  readonly docType?: string | null;
+  /** Chứng từ xuất gốc mà phiếu nhập trả tham chiếu (Kho mới có); không có thì chứng từ xuất của đợt. */
+  readonly returnsDocumentId?: string | null;
+}
+
+/**
+ * Kho ghi sổ phiếu nhập trả hàng bán của một đợt giao (đơn huỷ sau khi đã xuất): trừ số đã giao, serial, giá vốn như
+ * chứng từ đảo; ghi dòng doanh số âm và bút đảo công nợ (`stock_issue_reversal`, nguồn là phiếu nhập trả) trừ khi
+ * chứng từ gốc đã không ghi công nợ; dịch vụ đã giao giữ nguyên. Trả hết thì đợt Đã nhập trả (REVERSED), trả một phần
+ * thì đợt còn Đã xuất kho để yêu cầu nhập trả phần còn lại. Đơn giữ trạng thái (đã huỷ). Mỗi phiếu áp một lần; phiếu đến
+ * trước chứng từ xuất gốc thì ném lỗi tạm để thử lại. Phiếu đảo của phiếu nhập trả: chỉ ghi nhật ký cần xử lý tay.
+ */
+export async function applyStockReturned(
+  database: CrmDatabase,
+  tenantId: string,
+  payload: StockReturnedPayload,
+  balances: OrderBalanceReader,
+): Promise<'applied' | 'ignored'> {
+  if (payload.sourceType !== CRM_DELIVERY_SOURCE_TYPE || !isUuid(payload.sourceId) || !isUuid(payload.documentId)) return 'ignored';
+  if (payload.docType && payload.docType !== 'RECEIPT_SALES_RETURN') return 'ignored';
+  if (isUuid(payload.reversesDocumentId)) return applyReturnReversed(database, tenantId, payload);
+  return applyDeliveryDocument(database, tenantId, balances, {
+    mode: 'return',
+    deliveryId: payload.sourceId,
+    documentId: payload.documentId,
+    documentCode: payload.documentCode ?? null,
+    originalId: isUuid(payload.returnsDocumentId) ? payload.returnsDocumentId.toLowerCase() : null,
+    postedAt: payload.postedAt,
+    actorId: eventActorId(payload),
+    lines: payload.lines ?? [],
+  });
+}
+
+/** Lõi chung của xuất, đảo, nhập trả trên một đợt giao (khoá đơn rồi đợt, chống áp trùng theo chứng từ). */
+async function applyDeliveryDocument(
+  database: CrmDatabase,
+  tenantId: string,
+  balances: OrderBalanceReader,
+  input: DeliveryDocumentInput,
+): Promise<'applied' | 'ignored'> {
+  const { mode, deliveryId, documentId, actorId } = input;
   return database.transaction(tenantId, async (client) => {
     const found = await client.query<{ order_id: string }>(`SELECT order_id FROM crm_schema.delivery_plans WHERE id = $1`, [deliveryId]);
     const orderId = found.rows[0]?.order_id;
     if (!orderId) return 'ignored';
-    await lockOrder(client, orderId, null);
+    const order = await lockOrder(client, orderId, null);
     const deliveredBefore = await deliveredSnapshot(client, orderId);
     const factsBefore = await salesFactSnapshot(client, orderId);
     const delivery = (
@@ -123,15 +222,24 @@ export async function applyStockIssued(
         [deliveryId],
       )
     ).rows[0];
-    if (reversesId) {
+    let originalId = input.originalId;
+    if (mode === 'return' && !originalId) {
+      const own = await client.query<{ issue_document_id: string | null }>(
+        `SELECT issue_document_id FROM crm_schema.delivery_plans WHERE id = $1`,
+        [deliveryId],
+      );
+      originalId = own.rows[0]?.issue_document_id ?? null;
+      if (!originalId) return 'ignored';
+    }
+    if (originalId) {
       const original = await client.query(
         `SELECT 1 FROM crm_schema.delivery_issue_documents WHERE document_id = $1 AND delivery_id = $2`,
-        [reversesId, deliveryId],
+        [originalId, deliveryId],
       );
       if (!original.rows.length) {
         const seen = await client.query(`SELECT 1 FROM crm_schema.delivery_issue_documents WHERE document_id = $1`, [documentId]);
         if (seen.rows.length) return 'ignored';
-        throw new ReversalBeforeOriginalError(reversesId);
+        throw new ReversalBeforeOriginalError(originalId);
       }
     }
     const claimed = await client.query(
@@ -139,11 +247,18 @@ export async function applyStockIssued(
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (document_id) DO NOTHING
        RETURNING document_id`,
-      [documentId, deliveryId, (payload.documentCode ?? '').slice(0, 100) || documentId, reversesId],
+      [documentId, deliveryId, (input.documentCode ?? '').slice(0, 100) || documentId, originalId],
     );
     if (!claimed.rows.length) return 'ignored';
+    // Kho ghi sổ xuất cho đơn đã huỷ (lệnh huỷ chứng từ chưa tới Kho kịp) hoặc đợt đã bỏ: hàng đã rời kho nên vẫn ghi
+    // số đã giao, serial, giá vốn để khớp với Kho, nhưng không ghi nợ, không tính doanh số, không đổi trạng thái đơn;
+    // yêu cầu Kho lập phiếu nhập trả nháp và báo người phụ trách. Chứng từ đảo, phiếu nhập trả của chứng từ như vậy
+    // cũng không ghi công nợ.
+    const unaccounted = originalId
+      ? await issuedUnaccounted(client, orderId, originalId)
+      : order.status === 'CANCELLED' || delivery?.status === 'CANCELLED';
     // Khoá hợp đồng trước dòng đơn (cùng thứ tự với huỷ hợp đồng nhả phần giữ).
-    if (!reversesId) await recordContractReservationIssue(client, payload.lines ?? [], actorId);
+    if (mode === 'issue') await recordContractReservationIssue(client, input.lines, actorId);
 
     const targets = (
       await client.query<{ id: string; order_line_id: string; material_id: string; planned_quantity: string; delivered_quantity: string; serials: string[] | null }>(
@@ -166,11 +281,12 @@ export async function applyStockIssued(
     let quantityTotal = 0;
     let costTotal = 0;
     const unmatched: string[] = [];
-    for (const raw of payload.lines ?? []) {
+    for (const raw of input.lines) {
       const materialId = String(raw.materialId ?? '').toLowerCase();
       const quantity = Math.abs(Number(raw.quantity ?? 0));
       if (!isUuid(materialId) || !Number.isFinite(quantity) || quantity <= 0) continue;
-      const reverse = !!reversesId || raw.direction === 'IN';
+      // Đảo và nhập trả luôn trừ; dòng nhập trong chứng từ xuất (điều chỉnh) cũng trừ.
+      const reverse = mode !== 'issue' || raw.direction === 'IN';
       const allocations = allocateIssuedLine(
         working,
         {
@@ -215,65 +331,318 @@ export async function applyStockIssued(
       }
     }
     // Dòng đơn dùng phần giữ (của hợp đồng hoặc của chính đơn) đã xuất đủ: phần giữ
-    // của dòng sang Đã xuất đủ (T8-09, T8-12). Chứng từ đảo không trả lại (Kho cũng
-    // không trả phần giữ khi đảo).
-    if (!reversesId) await completeReservationLines(client, orderId);
+    // của dòng sang Đã xuất đủ (T8-09, T8-12). Chứng từ đảo, nhập trả không trả lại
+    // (Kho cũng không trả phần giữ khi đảo).
+    if (mode === 'issue') await completeReservationLines(client, orderId);
     await client.query(
       `UPDATE crm_schema.delivery_issue_documents SET quantity = $2, cost_amount = $3 WHERE document_id = $1`,
       [documentId, quantityTotal, costTotal],
     );
 
-    const reversal = !!reversesId;
-    if (!reversal) {
+    const returnedAll = working.every((line) => line.deliveredQuantity <= 0);
+    if (mode === 'issue') {
       await client.query(
         `UPDATE crm_schema.delivery_plans
             SET status = 'ISSUED', issued_at = COALESCE($2::timestamptz, now()),
                 issue_document_id = COALESCE(issue_document_id, $3::uuid), issue_document_code = COALESCE(issue_document_code, $4),
                 updated_at = now()
           WHERE id = $1`,
-        [deliveryId, isoOrNull(payload.postedAt), documentId, payload.documentCode ?? null],
+        [deliveryId, isoOrNull(input.postedAt), documentId, input.documentCode],
       );
-      if (delivery?.status !== 'ISSUED') await markServiceLinesDelivered(client, deliveryId, 1);
-    } else if (working.every((line) => line.deliveredQuantity <= 0)) {
+      if (delivery?.status !== 'ISSUED' && !unaccounted) await markServiceLinesDelivered(client, deliveryId, 1);
+    } else if (mode === 'reversal' && returnedAll) {
       await client.query(`UPDATE crm_schema.delivery_plans SET status = 'REVERSED', updated_at = now() WHERE id = $1`, [deliveryId]);
       await markServiceLinesDelivered(client, deliveryId, -1);
+    } else if (mode === 'return') {
+      // Trả hết hàng kho: đợt Đã nhập trả (REVERSED); dịch vụ đã giao giữ nguyên ghi nhận và công nợ (quyết định 4).
+      if (returnedAll) await client.query(`UPDATE crm_schema.delivery_plans SET status = 'REVERSED', updated_at = now() WHERE id = $1`, [deliveryId]);
+      await writeAuditLog(client, {
+        entityType: SALES_ORDER_AUDIT_ENTITY,
+        entityId: orderId,
+        action: DELIVERY_RETURNED_ACTION,
+        actorId,
+        reason: `Kho đã ghi sổ phiếu nhập trả ${input.documentCode ?? ''} của đợt ${delivery?.code ?? ''}: trả ${Math.abs(quantityTotal)}${returnedAll ? ', đã trả hết hàng của đợt' : ', còn hàng chưa trả'}${unaccounted ? '; chứng từ xuất gốc không ghi công nợ nên không ghi bút đảo' : ''}.`,
+        metadata: {
+          code: order.code,
+          deliveryId,
+          deliveryCode: delivery?.code ?? null,
+          documentId,
+          documentCode: input.documentCode,
+          originalDocumentId: originalId,
+          quantity: quantityTotal,
+          ...(unmatched.length ? { unmatchedMaterials: unmatched } : {}),
+        },
+      });
+      await markDeliveryReturned(client, tenantId, {
+        deliveryId,
+        documentId,
+        documentCode: input.documentCode,
+        quantity: Math.abs(quantityTotal),
+        fullyReturned: returnedAll,
+        actorId,
+      });
     }
-    // Dòng giao cho báo cáo doanh thu (T7-01): chứng từ đảo ghi dòng âm.
+    if (unaccounted) {
+      if (mode !== 'return') {
+        await writeAuditLog(client, {
+          entityType: SALES_ORDER_AUDIT_ENTITY,
+          entityId: orderId,
+          action: mode === 'reversal' ? 'reverse-delivery' : ISSUED_UNACCOUNTED_ACTION,
+          actorId,
+          reason:
+            mode === 'reversal'
+              ? `Kho đảo chứng từ ${input.documentCode ?? ''} của chứng từ xuất không ghi công nợ; không ghi lại công nợ, doanh số.`
+              : `Kho đã ghi sổ xuất chứng từ ${input.documentCode ?? ''} cho ${order.status === 'CANCELLED' ? 'đơn đã huỷ' : 'đợt giao đã bỏ'}; không ghi công nợ, doanh số. Đã yêu cầu Kho lập phiếu nhập trả nháp.`,
+          metadata: {
+            code: order.code,
+            deliveryId,
+            deliveryCode: delivery?.code ?? null,
+            documentId,
+            documentCode: input.documentCode,
+            quantity: quantityTotal,
+          },
+        });
+      }
+      if (mode === 'issue') {
+        // Hàng đã rời kho cho đơn hay đợt đã huỷ: yêu cầu Kho lập phiếu nhập trả nháp (lệnh gửi sau commit).
+        await requestDeliveryReturn(client, {
+          deliveryId,
+          documentId,
+          reason: `Kho xuất chứng từ ${input.documentCode ?? ''} cho ${order.status === 'CANCELLED' ? `đơn đã huỷ ${order.code}` : `đợt đã bỏ của đơn ${order.code}`}.`,
+          actorId: null,
+        });
+        await writeDeliveryIssued(client, tenantId, {
+          orderId,
+          orderCode: order.code,
+          ownerUserId: order.ownerUserId,
+          deliveryId,
+          deliveryCode: delivery?.code ?? '',
+          documentId,
+          documentCode: input.documentCode,
+          actorId,
+          attention: true,
+        });
+      }
+      await client.query(`UPDATE crm_schema.sales_orders SET revision = revision + 1, updated_at = now() WHERE id = $1`, [orderId]);
+      return 'applied';
+    }
+    // Dòng giao cho báo cáo doanh thu (T7-01): chứng từ đảo, nhập trả ghi dòng âm.
     await recordSalesFacts(client, {
       orderId,
       deliveryId,
       before: factsBefore,
       sourceType: 'stock_issue',
       documentId,
-      documentCode: payload.documentCode ?? null,
-      reversesDocumentId: reversesId,
-      deliveredAt: isoOrNull(payload.postedAt),
-      deliveredDate: vietnamDateOf(payload.postedAt),
+      documentCode: input.documentCode,
+      reversesDocumentId: originalId,
+      deliveredAt: isoOrNull(input.postedAt),
+      deliveredDate: vietnamDateOf(input.postedAt),
     });
-    // Ghi nợ theo phần vừa giao (D3, T5-04) trước khi xét tự Hoàn tất.
+    // Ghi nợ theo phần vừa giao (D3, T5-04) trước khi xét tự Hoàn tất; đảo, nhập trả ghi bút đảo vào khoản nợ gốc.
     await recognizeOrderDelivery(client, {
       orderId,
       deliveryId,
       before: deliveredBefore,
       sourceType: 'stock_issue',
       sourceId: documentId,
-      reversesSourceId: reversesId,
-      documentCode: payload.documentCode ?? null,
-      date: vietnamDateOf(payload.postedAt),
+      reversesSourceId: originalId,
+      documentCode: input.documentCode,
+      date: vietnamDateOf(input.postedAt),
       actorId,
     });
     await refreshOrderProgress(client, tenantId, orderId, balances, {
-      action: reversal ? 'reverse-delivery' : 'deliver',
+      action: mode === 'issue' ? 'deliver' : mode === 'reversal' ? 'reverse-delivery' : DELIVERY_RETURNED_ACTION,
       actorId,
       metadata: {
         deliveryCode: delivery?.code ?? null,
-        documentCode: payload.documentCode ?? null,
+        documentCode: input.documentCode,
         quantity: quantityTotal,
         ...(unmatched.length ? { unmatchedMaterials: unmatched } : {}),
       },
     });
+    // Đợt vừa sang Đã xuất kho: báo người phụ trách đơn (thông báo có link mở đơn).
+    if (mode === 'issue' && delivery?.status !== 'ISSUED') {
+      await writeDeliveryIssued(client, tenantId, {
+        orderId,
+        orderCode: order.code,
+        ownerUserId: order.ownerUserId,
+        deliveryId,
+        deliveryCode: delivery?.code ?? '',
+        documentId,
+        documentCode: input.documentCode,
+        actorId,
+        attention: false,
+      });
+    }
     await client.query(`UPDATE crm_schema.sales_orders SET revision = revision + 1, updated_at = now() WHERE id = $1`, [orderId]);
     return 'applied';
+  });
+}
+
+/**
+ * Kho đảo một phiếu nhập trả đã ghi sổ của đợt (hàng lại ra phía khách): không tự cộng lại số đã giao, công nợ; ghi
+ * nhật ký cần xử lý tay (một lần mỗi phiếu đảo) và báo người phụ trách.
+ */
+async function applyReturnReversed(database: CrmDatabase, tenantId: string, payload: StockReturnedPayload): Promise<'applied' | 'ignored'> {
+  const deliveryId = payload.sourceId as string;
+  const documentId = payload.documentId as string;
+  return database.transaction(tenantId, async (client) => {
+    const found = await client.query<{ order_id: string }>(`SELECT order_id FROM crm_schema.delivery_plans WHERE id = $1`, [deliveryId]);
+    const orderId = found.rows[0]?.order_id;
+    if (!orderId) return 'ignored';
+    const order = await lockOrder(client, orderId, null);
+    const claimed = await client.query(
+      `INSERT INTO crm_schema.delivery_issue_documents (document_id, delivery_id, document_code, reverses_document_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (document_id) DO NOTHING
+       RETURNING document_id`,
+      [documentId, deliveryId, (payload.documentCode ?? '').slice(0, 100) || documentId, payload.reversesDocumentId],
+    );
+    if (!claimed.rows.length) return 'ignored';
+    const delivery = (await client.query<{ code: string }>(`SELECT code FROM crm_schema.delivery_plans WHERE id = $1`, [deliveryId])).rows[0];
+    await writeAuditLog(client, {
+      entityType: SALES_ORDER_AUDIT_ENTITY,
+      entityId: orderId,
+      action: 'return-reversed',
+      actorId: eventActorId(payload),
+      reason: `Kho đã đảo phiếu nhập trả bằng chứng từ ${payload.documentCode ?? ''} của đợt ${delivery?.code ?? ''}; Bán hàng không tự ghi lại số đã giao, công nợ. Cần xử lý tay.`,
+      metadata: { code: order.code, deliveryId, deliveryCode: delivery?.code ?? null, documentId, documentCode: payload.documentCode ?? null, reversesDocumentId: payload.reversesDocumentId },
+    });
+    await writeDeliveryIssued(client, tenantId, {
+      orderId,
+      orderCode: order.code,
+      ownerUserId: order.ownerUserId,
+      deliveryId,
+      deliveryCode: delivery?.code ?? '',
+      documentId,
+      documentCode: payload.documentCode ?? null,
+      actorId: eventActorId(payload),
+      attention: true,
+      title: 'Kho đã đảo phiếu nhập trả',
+      summary: `Kho đã đảo phiếu nhập trả của đợt ${delivery?.code ?? ''} (đơn ${order.code}) bằng chứng từ ${payload.documentCode ?? ''}; hàng lại ở phía khách. Bán hàng không tự ghi lại số đã giao, công nợ: cần xử lý tay.`,
+    });
+    await client.query(`UPDATE crm_schema.sales_orders SET revision = revision + 1, updated_at = now() WHERE id = $1`, [orderId]);
+    return 'applied';
+  });
+}
+
+/** Chứng từ xuất gốc đã được áp mà không ghi công nợ (Kho xuất cho đơn hoặc đợt đã huỷ). */
+async function issuedUnaccounted(client: CrmSqlClient, orderId: string, documentId: string): Promise<boolean> {
+  const result = await client.query(
+    `SELECT 1 FROM crm_schema.audit_log
+      WHERE entity_type = $1 AND entity_id = $2 AND action = $3 AND metadata->>'documentId' = $4
+      LIMIT 1`,
+    [SALES_ORDER_AUDIT_ENTITY, orderId, ISSUED_UNACCOUNTED_ACTION, documentId],
+  );
+  return result.rows.length > 0;
+}
+
+/** `crm.delivery.issued` qua outbox, trong transaction áp chứng từ. */
+async function writeDeliveryIssued(
+  client: CrmSqlClient,
+  tenantId: string,
+  input: {
+    readonly orderId: string;
+    readonly orderCode: string;
+    readonly ownerUserId: string;
+    readonly deliveryId: string;
+    readonly deliveryCode: string;
+    readonly documentId: string;
+    readonly documentCode: string | null;
+    readonly actorId: string | null;
+    readonly attention: boolean;
+    /** Thay tiêu đề, nội dung mặc định (phiếu nhập trả bị Kho đảo). */
+    readonly title?: string;
+    readonly summary?: string;
+  },
+): Promise<void> {
+  const document = input.documentCode ? ` (chứng từ ${input.documentCode})` : '';
+  const payload: CrmDeliveryIssuedPayload = {
+    orderId: input.orderId,
+    orderCode: input.orderCode,
+    deliveryId: input.deliveryId,
+    deliveryCode: input.deliveryCode,
+    documentId: input.documentId,
+    documentCode: input.documentCode,
+    attention: input.attention,
+    ownerUserId: input.ownerUserId,
+    actorUserId: input.actorId,
+    recipientUserIds: [input.ownerUserId],
+    title: input.title ?? (input.attention ? 'Kho đã xuất hàng của đơn đã huỷ' : 'Kho đã xuất đợt giao'),
+    summary:
+      input.summary ??
+      (input.attention
+        ? `Kho đã ghi sổ xuất đợt ${input.deliveryCode}${document} dù đơn ${input.orderCode} hoặc đợt đã huỷ; không ghi công nợ. Hệ thống đã tạo phiếu nhập trả nháp ở Kho, chờ thủ kho ghi sổ.`
+        : `Kho đã xuất đợt ${input.deliveryCode}${document} của đơn ${input.orderCode}.`),
+    deepLink: salesOrderDeepLink(input.orderId),
+  };
+  await writeCrmOutbox(client, tenantId, { type: CRM_DELIVERY_ISSUED, aggregateType: 'crm-delivery', aggregateId: input.deliveryId, payload });
+}
+
+/**
+ * Kho huỷ chứng từ xuất nháp của một đợt giao (thủ kho bấm Huỷ, hoặc Bán hàng huỷ qua API nội bộ): đợt Đã yêu cầu
+ * xuất của đúng chứng từ đó về Kế hoạch để người bán sửa hoặc yêu cầu xuất lại; nhật ký "Kho đã huỷ yêu cầu xuất",
+ * báo người phụ trách đơn. Nhận trùng, chứng từ cũ (đợt đã sang chứng từ khác), đợt đã xuất, đợt đã huỷ theo đơn:
+ * bỏ qua. Khoá đơn rồi đợt như `applyStockIssued`, nên huỷ và xuất của cùng đợt đến cùng lúc vẫn tuần tự; Kho không
+ * cho một chứng từ vừa ghi sổ vừa huỷ. Không tăng `revision` của đơn: chỉ trạng thái đợt đổi, người đang mở đơn vẫn
+ * thao tác tiếp được (service đọc lại đơn trước mỗi thao tác).
+ */
+export async function applyIssueRequestCancelled(
+  database: CrmDatabase,
+  tenantId: string,
+  payload: StockDocumentCancelledPayload,
+): Promise<'applied' | 'ignored'> {
+  if (payload.sourceType !== CRM_DELIVERY_SOURCE_TYPE || !isUuid(payload.sourceId) || !isUuid(payload.documentId)) return 'ignored';
+  const deliveryId = payload.sourceId;
+  const documentId = payload.documentId;
+  if (payload.docType === 'RECEIPT_SALES_RETURN') return applyReturnCancelled(database, tenantId, payload);
+  return database.transaction(tenantId, async (client) => {
+    const found = await client.query<{ order_id: string }>(`SELECT order_id FROM crm_schema.delivery_plans WHERE id = $1`, [deliveryId]);
+    const orderId = found.rows[0]?.order_id;
+    if (!orderId) return 'ignored';
+    await lockOrder(client, orderId, null);
+    const note = payload.reason?.trim();
+    // Bán hàng tự rút yêu cầu nhưng sự kiện đến trước khi service ghi xong: ghi là người bán rút, không báo "Kho đã huỷ".
+    const bySales = payload.cancelledBySource === true;
+    const reverted = await revertDeliveryRequest(client, tenantId, {
+      orderId,
+      deliveryId,
+      documentId,
+      by: bySales ? 'SALES' : 'INVENTORY',
+      actorId: eventActorId(payload),
+      reason: note ? `${bySales ? 'Rút yêu cầu xuất' : 'Kho đã huỷ chứng từ xuất'} ${payload.documentCode ?? ''}: ${note.slice(0, 500)}` : null,
+    });
+    return reverted ? 'applied' : 'ignored';
+  });
+}
+
+/**
+ * Thủ kho huỷ phiếu nhập trả nháp của một đợt (`inventory.stock-document.cancelled`, loại RECEIPT_SALES_RETURN): đợt
+ * đang chờ đúng phiếu đó sang Kho huỷ phiếu nhập trả, báo người phụ trách; số đã giao, công nợ giữ nguyên. Phiếu cũ,
+ * nhận trùng: bỏ qua.
+ */
+export async function applyReturnCancelled(
+  database: CrmDatabase,
+  tenantId: string,
+  payload: StockDocumentCancelledPayload,
+): Promise<'applied' | 'ignored'> {
+  if (payload.sourceType !== CRM_DELIVERY_SOURCE_TYPE || !isUuid(payload.sourceId) || !isUuid(payload.documentId)) return 'ignored';
+  const deliveryId = payload.sourceId;
+  const documentId = payload.documentId;
+  return database.transaction(tenantId, async (client) => {
+    const found = await client.query<{ order_id: string }>(`SELECT order_id FROM crm_schema.delivery_plans WHERE id = $1`, [deliveryId]);
+    const orderId = found.rows[0]?.order_id;
+    if (!orderId) return 'ignored';
+    await lockOrder(client, orderId, null);
+    const cancelled = await markDeliveryReturnCancelled(client, tenantId, {
+      deliveryId,
+      documentId,
+      documentCode: payload.documentCode ?? null,
+      actorId: eventActorId(payload),
+      reason: payload.reason?.trim() || null,
+    });
+    // Không tăng `revision` (như huỷ yêu cầu xuất): chỉ trạng thái nhập trả của đợt đổi.
+    return cancelled ? 'applied' : 'ignored';
   });
 }
 

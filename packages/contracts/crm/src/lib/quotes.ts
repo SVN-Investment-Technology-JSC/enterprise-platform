@@ -342,6 +342,8 @@ export interface QuoteListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `QUOTE_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
   /** Chỉ báo giá đang chờ chính người xem duyệt (báo giá hoặc PAKD trình riêng), plan mục 17.4. */
   readonly awaitingMyApproval?: boolean;

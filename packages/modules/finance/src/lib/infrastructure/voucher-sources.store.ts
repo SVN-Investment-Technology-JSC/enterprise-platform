@@ -34,6 +34,7 @@ import {
   postReversal,
   reversalBlocker,
   sourceEventFields,
+  sourceRequester,
   submitErrors,
   type Decider,
 } from './voucher-workflow.js';
@@ -265,7 +266,13 @@ export function activeHandler(source: Row, now: Date = new Date()): { userId: st
 }
 
 export function mapSource(source: Row, canAct: boolean | null, canActReason: string | null, now: Date = new Date()): FinanceVoucherSource {
-  const snapshot = (source.snapshot ?? {}) as { values?: FinanceStepVoucherRequestedValues; projectId?: string; workItemId?: string };
+  const snapshot = (source.snapshot ?? {}) as {
+    values?: FinanceStepVoucherRequestedValues;
+    projectId?: string;
+    workItemId?: string;
+    requestedBy?: string;
+    requestedByName?: string;
+  };
   const handler = activeHandler(source, now);
   return {
     ...sourceEventFields(source),
@@ -295,6 +302,8 @@ export function mapSource(source: Row, canAct: boolean | null, canActReason: str
     canActReason,
     reversalReason: optStr(source.reversal_reason),
     reversalError: optStr(source.reversal_error),
+    requestedBy: optStr(snapshot.requestedBy),
+    requestedByName: optStr(snapshot.requestedByName),
   };
 }
 
@@ -608,7 +617,8 @@ export async function cancelSourcedVoucher(
       ...sourceEventFields(source),
     });
   }
-  await deleteVoucherRow(db, tenantId, row, actor, reason);
+  // Nguồn CRM: không báo người đề nghị "Phiếu đã bị huỷ" qua Tài chính; CRM báo họ lần thu bị trả lại (sự kiện returned ở trên).
+  await deleteVoucherRow(db, tenantId, row, actor, reason, isProcedureSource(source) ? undefined : sourceEventFields(source));
   return { id: voucherId, code: String(row.code), deleted: true };
 }
 
@@ -647,8 +657,9 @@ export async function postSourcedVoucher(
   const { row, source } = await lockSourced(db, tenantId, actor, voucherId, action, true);
   const procedureSource = isProcedureSource(source);
   // Nguồn Quy trình: hồ sơ đã được duyệt ở quy trình. Nguồn khác chưa qua ai duyệt, nên áp quy tắc không tự duyệt như phiếu thường.
-  if (!procedureSource && row.created_by === actor.userId && !(await loadSettings(db, tenantId)).allowSelfApproval)
-    throw forbidden('Không được tự duyệt phiếu do mình lập.');
+  // Người không được tự ghi sổ là người đề nghị (người thu bên CRM), không phải người lập: phiếu mới do hệ thống lập.
+  if (!procedureSource && sourceRequester(source, row)?.userId === actor.userId && !(await loadSettings(db, tenantId)).allowSelfApproval)
+    throw forbidden('Không được tự ghi sổ phiếu do mình đề nghị.');
   const errors = await submitErrors(db, tenantId, await loadVoucherRecord(db, tenantId, voucherId));
   if (errors.length) throw invalidMany('FINANCE_POST_INVALID', errors);
   const fields = sourceEventFields(source);
@@ -712,7 +723,8 @@ export async function returnSourcedVoucher(
 export async function openSourceCandidates(db: Db, tenantId: string, kind: FinanceVoucherKind, limit: number): Promise<Row[]> {
   return (
     await db.query(
-      `SELECT s.voucher_id, s.instance_id, s.step_instance_id, s.activation, s.assignee_ids, s.assignee_subjects, s.source_module, v.created_by
+      `SELECT s.voucher_id, s.instance_id, s.step_instance_id, s.activation, s.assignee_ids, s.assignee_subjects, s.source_module, s.snapshot,
+              v.created_by, v.created_by_name
          FROM finance_schema.voucher_sources s JOIN finance_schema.vouchers v ON v.id = s.voucher_id
         WHERE s.tenant_id=$1 AND v.kind=$2 AND s.status='OPEN' AND v.status='DRAFT'
         ORDER BY s.updated_at DESC LIMIT $3`,

@@ -16,6 +16,7 @@ import type {
   QuoteType,
   UpdateQuoteVersionRequest,
 } from '@enterprise-platform/contracts-crm';
+import { ClipboardCheck, Save, SendHorizontal } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CrmDialog } from '../components/crm-ui';
 import salesStyles from '../sales.module.scss';
@@ -124,26 +125,6 @@ export function QuoteWorkspace({
   );
 }
 
-/** Khối thu gọn được ở cột trái (PAKD, khuyến mãi, tài liệu, liên quan, lịch sử). `id` để mở và cuộn tới từ chỗ khác. */
-export function WorkspaceSection({
-  id,
-  title,
-  defaultOpen = false,
-  children,
-}: {
-  id?: string;
-  title: string;
-  defaultOpen?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <details id={id} className={styles.section} open={defaultOpen || undefined}>
-      <summary className={styles.sectionSummary}>{title}</summary>
-      {children}
-    </details>
-  );
-}
-
 /**
  * Bốn nút dưới xem trước (plan 9.4). Nút chỉ hiện với người được lập, sửa báo giá; bật tắt theo `can*` do màn gọi tính
  * từ `quoteActions` như trước. Huỷ khi có thay đổi chưa lưu thì hỏi lại.
@@ -189,14 +170,26 @@ export function QuoteActionBar({
       >
         Huỷ
       </button>
-      <button type="button" className={salesStyles.buttonGhost} disabled={busy || !canSave} onClick={onSave}>
-        Lưu
+      <button type="button" className={salesStyles.buttonGhost} disabled={busy || !canSave} title={canSave ? 'Lưu các thay đổi' : 'Chưa có thay đổi để lưu'} onClick={onSave}>
+        <Save size={15} aria-hidden="true" /> Lưu
       </button>
-      <button type="button" className={salesStyles.buttonPrimary} disabled={busy || !canSubmit} title={canSubmit ? undefined : submitHint} onClick={onSubmit}>
-        Trình duyệt
+      <button
+        type="button"
+        className={salesStyles.buttonPrimary}
+        disabled={busy || !canSubmit}
+        title={canSubmit ? 'Lưu (nếu có thay đổi) rồi gửi duyệt' : submitHint}
+        onClick={onSubmit}
+      >
+        <ClipboardCheck size={15} aria-hidden="true" /> Trình duyệt
       </button>
-      <button type="button" className={salesStyles.buttonPrimary} disabled={busy || !canSend} onClick={onSend}>
-        Báo giá
+      <button
+        type="button"
+        className={salesStyles.buttonPrimary}
+        disabled={busy || !canSend}
+        title={canSend ? 'Lưu (nếu có thay đổi) rồi đánh dấu đã gửi báo giá cho khách' : undefined}
+        onClick={onSend}
+      >
+        <SendHorizontal size={15} aria-hidden="true" /> Báo giá
       </button>
       {confirming ? (
         <CrmDialog

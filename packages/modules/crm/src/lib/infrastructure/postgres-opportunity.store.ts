@@ -14,6 +14,7 @@ import {
   type OpportunitySummary,
   type Pipeline,
   type StageSemantic,
+  type OpportunitySortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type {
@@ -33,7 +34,7 @@ import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import { writeCrmOutbox } from './crm-outbox.js';
 import { declineQuotesForLostOpportunity, ensureDraftQuoteForOpportunity } from './postgres-quote.store.js';
 import type { CrmDatabase } from './crm.database.js';
-import { SqlConditions, cursorAt, nameSearchCondition, toIso, toNumber , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, nameSearchCondition, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 
 interface OpportunityRow {
   id: string;
@@ -121,6 +122,24 @@ const OPPORTUNITY_FROM = `
   JOIN crm_schema.pipelines p ON p.id = o.pipeline_id
   JOIN crm_schema.pipeline_stages s ON s.id = o.stage_id`;
 
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const OPPORTUNITY_SORT_COLUMNS: Record<OpportunitySortKey, string> = {
+  id: 'o.id',
+  name: textSort('o.name'),
+  customerId: 'o.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  stage: 's.sort_order',
+  pipeline: textSort('p.name'),
+  stageInfo: textSort('s.name'),
+  probability: 'o.probability',
+  expectedValue: 'o.expected_value',
+  expectedCloseDate: 'o.expected_close_date',
+  ownerUserId: 'o.owner_user_id',
+  version: 'o.version',
+  updatedAt: 'o.updated_at',
+};
+
 /** Bộ lọc chung của danh sách dự án và danh sách theo khách. Mỗi lần gọi trả một bộ điều kiện mới (mảng tham số riêng). */
 function listConditions(
   scope: CrmDataScope,
@@ -163,6 +182,7 @@ export class PostgresOpportunityStore implements OpportunityStore {
         orderBy: 'o.updated_at DESC, o.id DESC',
         atColumn: 'o.updated_at',
         idColumn: 'o.id',
+        sortColumns: OPPORTUNITY_SORT_COLUMNS,
       },
       filter,
       toSummary,

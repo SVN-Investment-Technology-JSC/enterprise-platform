@@ -94,6 +94,9 @@ import type {
   CreateSalesOrderRequest,
   CrmMaterialStock,
   CrmWarehouseOption,
+  RequestIssueAllRequest,
+  RequestIssueAllResult,
+  CancelSalesOrderRequest,
   SalesOrderActionRequest,
   SalesOrderDetail,
   SalesOrderListQuery,
@@ -498,14 +501,23 @@ export const updateOrder = (id: string, body: UpdateSalesOrderRequest) =>
 export const saveOrderInfoNote = (id: string, body: SaveOrderInfoNoteRequest) =>
   send<SalesOrderDetail>('PUT', `/orders/${encodeURIComponent(id)}/info-note`, body);
 export type OrderAction = 'confirm' | 'cancel' | 'close';
-export const orderAction = (id: string, action: OrderAction, body: SalesOrderActionRequest) =>
+/** `cancel` nhận thêm `confirmReturn` (đơn có hàng đã xuất, xem `CancelSalesOrderRequest`). */
+export const orderAction = (id: string, action: OrderAction, body: CancelSalesOrderRequest) =>
   send<SalesOrderDetail>('POST', `/orders/${encodeURIComponent(id)}/${action}`, body);
 export const saveDelivery = (orderId: string, deliveryId: string | null, body: SaveDeliveryPlanRequest) =>
   deliveryId
     ? send<SalesOrderDetail>('PATCH', `/orders/${encodeURIComponent(orderId)}/deliveries/${encodeURIComponent(deliveryId)}`, body)
     : send<SalesOrderDetail>('POST', `/orders/${encodeURIComponent(orderId)}/deliveries`, body);
-export const deliveryAction = (orderId: string, deliveryId: string, action: 'request-issue' | 'cancel', body: SalesOrderActionRequest) =>
+export const deliveryAction = (
+  orderId: string,
+  deliveryId: string,
+  action: 'request-issue' | 'cancel' | 'cancel-issue' | 'request-return',
+  body: SalesOrderActionRequest,
+) =>
   send<SalesOrderDetail>('POST', `/orders/${encodeURIComponent(orderId)}/deliveries/${encodeURIComponent(deliveryId)}/${action}`, body);
+/** Yêu cầu xuất kho toàn bộ phần còn lại, mỗi kho một đợt; đợt gửi lỗi nằm trong `failed`. */
+export const requestIssueAll = (orderId: string, body: RequestIssueAllRequest) =>
+  send<RequestIssueAllResult>('POST', `/orders/${encodeURIComponent(orderId)}/request-issue-all`, body);
 export const loadMaterialStock = (materialIds: readonly string[]) =>
   request<CrmMaterialStock[]>(`/catalog/stock${toQuery({ materialIds: materialIds.join(',') })}`, { cache: 'no-store' });
 /** Kho của phân hệ Kho để chọn kho xuất (T4-19); `codes` lấy thêm kho đang chọn. */

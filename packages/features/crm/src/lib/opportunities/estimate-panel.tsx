@@ -1,16 +1,21 @@
 'use client';
 
 import { BUSINESS_PLAN_STATUS_LABELS, type OpportunityDetail } from '@enterprise-platform/contracts-crm';
+import { VnNumberInput } from '@enterprise-platform/shared-ui';
+import { Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { errorMessage, updateOpportunity } from '../crm-api';
 import { formatMoney } from '../sales.model';
 import styles from '../sales.module.scss';
-import { digitsOnly, parseEstimateInput, summarizeEstimate, compareEstimateWithPlan, planFiguresOf } from './estimate.model';
+import { Callout, Card, InfoItem, InfoList } from '../ui';
+import { compareEstimateWithPlan, parseEstimateInput, planFiguresOf, summarizeEstimate } from './estimate.model';
+
+const amountText = (value: number | null) => (value === null ? '' : String(value));
 
 /**
- * Khối "Dự toán" trong ngăn chi tiết dự án: tổng giá trị dự toán và giá vốn dự kiến. File dự toán đính ở khối
- * "Tài liệu" bên dưới bằng loại tài liệu "Dự toán" (mã ESTIMATE). `plan` là số liệu PAKD khi đã có để đối chiếu.
+ * Khối "Dự toán" trên trang dự án: tổng giá trị dự toán, giá vốn dự kiến, lợi nhuận, và đối chiếu với phương án kinh
+ * doanh (PAKD) mới nhất khi đã có. File dự toán đính ở tab Tài liệu với loại tài liệu "Dự toán" (mã ESTIMATE).
  */
 export function EstimatePanel({
   opportunity,
@@ -22,20 +27,68 @@ export function EstimatePanel({
   onSaved: (saved: OpportunityDetail) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [total, setTotal] = useState('');
-  const [cost, setCost] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string>();
   const summary = summarizeEstimate(opportunity.estimateTotalValue, opportunity.estimateCostValue);
   const businessPlan = opportunity.latestBusinessPlan ?? null;
   const comparison = compareEstimateWithPlan(opportunity.estimateTotalValue, opportunity.estimateCostValue, planFiguresOf(businessPlan));
 
-  function open() {
-    setTotal(opportunity.estimateTotalValue?.toString() ?? '');
-    setCost(opportunity.estimateCostValue?.toString() ?? '');
-    setError(undefined);
-    setEditing(true);
-  }
+  return (
+    <Card
+      title="Dự toán"
+      subtitle="File dự toán đính ở tab Tài liệu, loại tài liệu Dự toán."
+      extra={
+        canEdit ? (
+          <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
+            <Pencil size={14} /> Sửa dự toán
+          </button>
+        ) : null
+      }
+    >
+      <InfoList columns={3}>
+        <InfoItem label="Tổng giá trị dự toán">{formatMoney(opportunity.estimateTotalValue) || 'Chưa nhập'}</InfoItem>
+        <InfoItem label="Giá vốn dự kiến">{formatMoney(opportunity.estimateCostValue) || 'Chưa nhập'}</InfoItem>
+        <InfoItem label="Lợi nhuận dự kiến">
+          {summary ? `${formatMoney(summary.profit)}${summary.marginPercent === null ? '' : ` (${summary.marginPercent}%)`}` : null}
+        </InfoItem>
+      </InfoList>
+      {businessPlan ? (
+        <InfoList columns={3}>
+          <InfoItem label="PAKD đối chiếu">
+            {businessPlan.quoteCode} · phiên bản {businessPlan.versionNo} · {BUSINESS_PLAN_STATUS_LABELS[businessPlan.status]}
+          </InfoItem>
+          <InfoItem label="Doanh thu theo PAKD">{formatMoney(businessPlan.revenue)}</InfoItem>
+          {businessPlan.costVisible && businessPlan.totalCost !== null ? <InfoItem label="Tổng chi phí theo PAKD">{formatMoney(businessPlan.totalCost)}</InfoItem> : null}
+        </InfoList>
+      ) : null}
+      <Callout tone={comparison.status === 'DIFFERENT' ? 'warning' : comparison.status === 'MATCH' ? 'success' : 'info'} title={comparison.message}>
+        {comparison.status === 'DIFFERENT' ? (
+          <span>
+            {comparison.totalDelta !== null ? `Tổng giá trị lệch ${formatMoney(comparison.totalDelta)}. ` : ''}
+            {comparison.costDelta !== null ? `Giá vốn lệch ${formatMoney(comparison.costDelta)}.` : ''}
+          </span>
+        ) : null}
+      </Callout>
+      {editing ? (
+        <EstimateDialog
+          opportunity={opportunity}
+          onClose={() => setEditing(false)}
+          onSaved={(saved) => {
+            onSaved(saved);
+            setEditing(false);
+          }}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
+function EstimateDialog({ opportunity, onClose, onSaved }: { opportunity: OpportunityDetail; onClose: () => void; onSaved: (saved: OpportunityDetail) => void }) {
+  const initialTotal = amountText(opportunity.estimateTotalValue);
+  const initialCost = amountText(opportunity.estimateCostValue);
+  const [total, setTotal] = useState(initialTotal);
+  const [cost, setCost] = useState(initialCost);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string>();
+  const preview = summarizeEstimate(total ? Number(total) : null, cost ? Number(cost) : null);
 
   async function submit() {
     const parsed = parseEstimateInput({ total, cost });
@@ -50,70 +103,37 @@ export function EstimatePanel({
         estimateCostValue: parsed.cost,
       });
       onSaved(saved);
-      setEditing(false);
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được dự toán.'));
-    } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <>
-      <h4 className={styles.sectionTitle}>Dự toán</h4>
-      <dl className={styles.facts}>
-        <dt>Tổng giá trị dự toán</dt>
-        <dd>{formatMoney(opportunity.estimateTotalValue) || 'Chưa nhập'}</dd>
-        <dt>Giá vốn dự kiến</dt>
-        <dd>{formatMoney(opportunity.estimateCostValue) || 'Chưa nhập'}</dd>
-        {summary ? (
-          <>
-            <dt>Lợi nhuận dự kiến</dt>
-            <dd>
-              {formatMoney(summary.profit)}
-              {summary.marginPercent === null ? '' : ` (${summary.marginPercent}%)`}
-            </dd>
-          </>
-        ) : null}
-      </dl>
-      {businessPlan ? (
-        <dl className={styles.facts}>
-          <dt>PAKD đối chiếu</dt>
-          <dd>
-            {businessPlan.quoteCode} · phiên bản {businessPlan.versionNo} · {BUSINESS_PLAN_STATUS_LABELS[businessPlan.status]}
-          </dd>
-          <dt>Doanh thu theo PAKD</dt>
-          <dd>{formatMoney(businessPlan.revenue)}</dd>
-          {businessPlan.costVisible && businessPlan.totalCost !== null ? (
-            <>
-              <dt>Tổng chi phí theo PAKD</dt>
-              <dd>{formatMoney(businessPlan.totalCost)}</dd>
-            </>
-          ) : null}
-        </dl>
-      ) : null}
-      <p className={styles.muted}>{comparison.message}</p>
-      {comparison.status === 'DIFFERENT' ? (
-        <p className={styles.alert}>
-          {comparison.totalDelta !== null ? `Tổng giá trị lệch ${formatMoney(comparison.totalDelta)}. ` : ''}
-          {comparison.costDelta !== null ? `Giá vốn lệch ${formatMoney(comparison.costDelta)}.` : ''}
-        </p>
-      ) : null}
-      {canEdit ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonGhost} onClick={open}>
-            Sửa dự toán
-          </button>
-        </div>
-      ) : null}
-      <CrmDialog open={editing} title="Dự toán của dự án" submitting={submitting} error={error} onClose={() => setEditing(false)} onSubmit={submit}>
-        <Field label="Tổng giá trị dự toán (đồng)">
-          <input className={styles.input} inputMode="numeric" value={total} onChange={(event) => setTotal(digitsOnly(event.target.value))} />
+    <CrmDialog
+      open
+      title="Dự toán của dự án"
+      subtitle="Để trống một ô là xoá giá trị đó."
+      submitting={submitting}
+      dirty={total !== initialTotal || cost !== initialCost}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      <div className={styles.fieldGrid}>
+        <Field label="Tổng giá trị dự toán (đồng)" wide>
+          <VnNumberInput className={styles.input} maxDecimals={0} value={total} placeholder="0" onChange={setTotal} />
         </Field>
-        <Field label="Giá vốn dự kiến của dự toán (đồng)">
-          <input className={styles.input} inputMode="numeric" value={cost} onChange={(event) => setCost(digitsOnly(event.target.value))} />
+        <Field label="Giá vốn dự kiến của dự toán (đồng)" wide>
+          <VnNumberInput className={styles.input} maxDecimals={0} value={cost} placeholder="0" onChange={setCost} />
         </Field>
-      </CrmDialog>
-    </>
+      </div>
+      {preview ? (
+        <Callout tone={preview.profit < 0 ? 'warning' : 'info'}>
+          Lợi nhuận dự kiến: <strong>{formatMoney(preview.profit)}</strong>
+          {preview.marginPercent === null ? '' : ` (${preview.marginPercent}%)`}
+        </Callout>
+      ) : null}
+    </CrmDialog>
   );
 }

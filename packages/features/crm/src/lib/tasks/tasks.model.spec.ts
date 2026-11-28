@@ -1,5 +1,12 @@
 import {
   CRM_TASKS_PATH,
+  filterTasks,
+  isQuoteTask,
+  recordTarget,
+  taskFilterOptions,
+  taskHeading,
+  taskSubLine,
+  taskTitle,
   approvalModeText,
   awaitingNoticeText,
   crmReturnPath,
@@ -9,6 +16,8 @@ import {
   quoteSub,
   taskActionLabel,
   taskQuoteLabel,
+  taskRowId,
+  taskSortValue,
   taskTarget,
 } from './tasks.model';
 import { fixtureTask } from './tasks.fixtures';
@@ -91,5 +100,114 @@ describe('chữ hiển thị (TC-TSK-13)', () => {
     expect(taskQuoteLabel(fixtureTask({ quoteName: null }))).toBe('BG2600001 (v2)');
     expect(awaitingNoticeText(DIRECT)).toBe('Báo giá này đang chờ bạn duyệt.');
     expect(awaitingNoticeText({ ...DIRECT, subject: 'BUSINESS_PLAN' })).toBe('Phương án kinh doanh của báo giá này đang chờ bạn duyệt.');
+  });
+});
+
+describe('sắp xếp bảng việc', () => {
+  const nameOf = (id: string | null) => (id === 'u9' ? 'Lê Văn C' : '');
+  it('taskSortValue đọc đúng giá trị từng cột; tên người lấy từ server, thiếu thì từ danh bạ', () => {
+    const task = fixtureTask({ ownerName: null, ownerUserId: 'u9', waitingOn: undefined, reasons: [] });
+    expect(taskSortValue(task, 'quoteCode', nameOf)).toBe('BG2600001');
+    expect(taskSortValue(task, 'kind', nameOf)).toBe('Duyệt báo giá');
+    expect(taskSortValue(task, 'totalAmount', nameOf)).toBe(125000000);
+    expect(taskSortValue(task, 'approval', nameOf)).toBe('Qua Quy trình HS-0007');
+    expect(taskSortValue(task, 'owner', nameOf)).toBe('Lê Văn C');
+    expect(taskSortValue(task, 'actor', nameOf)).toBe('Nguyễn Văn An');
+    expect(taskSortValue(task, 'waitingOn', nameOf)).toBeNull();
+    expect(taskSortValue(task, 'reasons', nameOf)).toBeNull();
+    expect(taskSortValue(task, 'khác', nameOf)).toBeUndefined();
+  });
+
+  it('taskRowId phân biệt loại việc và phiên bản', () => {
+    expect(taskRowId(fixtureTask())).toBe('QUOTE_APPROVAL:q1:2');
+    expect(taskRowId(fixtureTask({ kind: 'BUSINESS_PLAN_APPROVAL' }))).not.toBe(taskRowId(fixtureTask()));
+  });
+});
+
+describe('việc ngoài báo giá (vượt hạn mức, điều chỉnh công nợ, phương án thầu)', () => {
+  const credit = fixtureTask({
+    kind: 'ORDER_CREDIT_APPROVAL',
+    quoteId: '',
+    quoteCode: '',
+    quoteName: null,
+    versionNo: 0,
+    subjectType: 'ORDER_CREDIT',
+    subjectId: 'o1',
+    subjectCode: 'DB01',
+    orderId: 'o1',
+    approval: { ...DIRECT, subject: 'ORDER_CREDIT' },
+  });
+  const adjustment = fixtureTask({
+    kind: 'ADJUSTMENT_PENDING',
+    quoteId: '',
+    subjectType: 'ADJUSTMENT',
+    subjectId: 'a1',
+    subjectCode: 'DC01',
+    orderCode: 'DB02',
+    adjustmentDirection: 'INCREASE',
+    customerId: 'c7',
+  });
+  // Máy chủ cũ không có subjectType: suy từ kind.
+  const tender = fixtureTask({ kind: 'TENDER_PLAN_APPROVAL', quoteId: '', subjectId: 'opp1', opportunityId: 'opp1', subjectTitle: 'Gói thầu A', subjectCode: 'GT-1' });
+
+  it('nơi mở: đơn bán, sổ công nợ của khách, cơ hội; báo giá như cũ', () => {
+    expect(recordTarget(credit)).toEqual({ kind: 'order', orderId: 'o1' });
+    expect(recordTarget(adjustment)).toEqual({ kind: 'receivables', customerId: 'c7' });
+    expect(recordTarget(tender)).toEqual({ kind: 'opportunity', opportunityId: 'opp1' });
+    expect(recordTarget(fixtureTask())).toEqual({ kind: 'quote', sub: 'q1?from=tasks' });
+    // Việc đi Quy trình: taskTarget sang Quy trình, nút Mở vẫn mở chứng từ.
+    expect(taskTarget({ ...credit, approval: { subject: 'ORDER_CREDIT', mode: 'PROCEDURE', procedureInstanceId: 'i9', procedureInstanceCode: null } }).kind).toBe('procedure');
+    expect(taskActionLabel(adjustment)).toBe('Mở');
+  });
+
+  it('tên dễ đọc, dòng phụ có mã; tiêu đề khối duyệt', () => {
+    expect(taskTitle(fixtureTask())).toBe('Báo giá bơm');
+    expect(taskSubLine(fixtureTask())).toBe('Báo giá BG2600001 · v2');
+    expect(taskTitle(credit)).toBe('Công ty A');
+    expect(taskSubLine(credit)).toBe('Đơn bán DB01');
+    expect(taskHeading(credit)).toBe('Đơn bán DB01 vượt hạn mức công nợ');
+    expect(taskSubLine(adjustment)).toBe('Tăng công nợ · DC01 · đơn DB02');
+    expect(taskTitle(tender)).toBe('Gói thầu A');
+    expect(taskHeading(tender)).toBe('Phương án chào thầu Gói thầu A');
+  });
+
+  it('bộ lọc theo loại có số đếm; việc báo giá nhận ra cả khi thiếu subjectType', () => {
+    const tasks = [fixtureTask(), credit, adjustment, tender];
+    expect(taskFilterOptions(tasks).map((option) => [option.value, option.count])).toEqual([
+      ['ALL', 4],
+      ['QUOTE', 1],
+      ['BUSINESS_PLAN', 0],
+      ['ORDER_CREDIT', 1],
+      ['ADJUSTMENT', 1],
+      ['TENDER_PLAN', 1],
+      ['RECEIPT', 0],
+    ]);
+    expect(filterTasks(tasks, 'TENDER_PLAN')).toEqual([tender]);
+    expect(filterTasks(tasks, 'ALL')).toBe(tasks);
+    expect(isQuoteTask(fixtureTask())).toBe(true);
+    expect(isQuoteTask(credit)).toBe(false);
+    expect(taskRowId(credit)).toBe('ORDER_CREDIT_APPROVAL:o1:0');
+  });
+
+  it('lần thu bị trả lại: mở thẳng lần thu trong sổ công nợ của khách, nút "Mở"', () => {
+    const receipt = fixtureTask({
+      kind: 'RECEIPT_RETURNED',
+      quoteId: '',
+      quoteCode: '',
+      quoteName: null,
+      versionNo: 0,
+      subjectType: 'RECEIPT',
+      subjectId: 'r1',
+      subjectCode: 'TT-0001',
+      customerId: 'c7',
+      approval: null,
+    });
+    expect(recordTarget(receipt)).toEqual({ kind: 'receipt', customerId: 'c7', receiptId: 'r1' });
+    expect(taskTarget(receipt)).toEqual({ kind: 'receipt', customerId: 'c7', receiptId: 'r1' });
+    expect(taskActionLabel(receipt)).toBe('Mở');
+    expect(taskSubLine(receipt)).toBe('Lần thu tiền TT-0001');
+    expect(taskHeading(receipt)).toBe('Lần thu TT-0001');
+    expect(taskTitle(receipt)).toBe('Công ty A');
+    expect(taskRowId(receipt)).toBe('RECEIPT_RETURNED:r1:0');
   });
 });

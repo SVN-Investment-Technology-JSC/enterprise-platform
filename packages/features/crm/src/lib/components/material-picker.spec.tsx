@@ -58,13 +58,24 @@ describe('MaterialPickerDialog: đơn giá ghi đè (dòng đơn bán)', () => {
     await waitFor(() => expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ unitPrice: null })));
   });
 
-  it('đơn giá ghi đè âm hoặc không phải số: báo lỗi, không gửi', async () => {
+  it('ô đơn giá ghi đè chỉ nhận số và tự chèn dấu chấm ngăn nghìn khi gõ', async () => {
     const onPick = jest.fn().mockResolvedValue(undefined);
     render(<MaterialPickerDialog title="Thêm dòng đơn" withOverridePrice onClose={jest.fn()} onPick={onPick} />);
     fireEvent.click(screen.getByText('3333'));
-    fireEvent.change(screen.getByLabelText('Đơn giá ghi đè'), { target: { value: 'abc' } });
+    const input = screen.getByLabelText('Đơn giá ghi đè') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'abc' } });
+    expect(input.value).toBe('');
+    fireEvent.change(input, { target: { value: '1250000' } });
+    expect(input.value).toBe('1.250.000');
     fireEvent.click(screen.getByRole('button', { name: 'Thêm dòng' }));
-    expect(await screen.findByText('Đơn giá ghi đè phải là số không âm.')).toBeTruthy();
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ unitPrice: 1250000 })));
+  });
+
+  it('chưa chọn mặt hàng: báo lỗi, không gửi', async () => {
+    const onPick = jest.fn().mockResolvedValue(undefined);
+    render(<MaterialPickerDialog title="Thêm dòng đơn" onClose={jest.fn()} onPick={onPick} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm dòng' }));
+    expect(await screen.findByText('Vui lòng chọn một mặt hàng trong bảng.')).toBeTruthy();
     expect(onPick).not.toHaveBeenCalled();
   });
 

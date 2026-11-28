@@ -198,8 +198,6 @@ integration('Bán hàng GĐ E: chào thầu (PostgreSQL)', () => {
       new PendingCatalogReader(),
       scopes,
       {} as never,
-      {} as never,
-      {} as never,
     );
     customerId = (await new CustomerService(customerStore, scopes).create(ql, { name: 'Khách thầu', ownerUserId: NV1 })).id;
     tenderPipelineId = (await query<{ id: string }>(`SELECT id FROM crm_schema.pipelines WHERE code = 'TENDER_STANDARD'`))[0].id;

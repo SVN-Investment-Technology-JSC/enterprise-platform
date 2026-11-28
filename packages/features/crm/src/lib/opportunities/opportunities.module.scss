@@ -1,0 +1,495 @@
+// Dự án bán hàng: thanh chọn cách xem, kanban, khối trên trang chi tiết. Màu, bo góc theo biến `--ep-*` của khung
+// sáng như bộ thành phần `ui/kit.module.scss`.
+
+@mixin scroll-reveal {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  &::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: transparent;
+  }
+
+  &:hover {
+    scrollbar-color: #cbd5e1 transparent;
+
+    &::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+
+      &:hover {
+        background: #94a3b8;
+      }
+    }
+  }
+}
+
+// --- Chọn cách xem (Theo khách hàng / Dạng bảng / Kanban) ---------------------------
+
+.viewSwitch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius, 8px);
+  background: var(--ep-surface-soft, #f8fafc);
+}
+
+.viewOption,
+.viewOptionActive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ep-text-sub, #475569);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ep-text, #18181b);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+  }
+}
+
+.viewOptionActive {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 10%);
+  color: #1d4ed8;
+
+  &:hover {
+    color: #1d4ed8;
+  }
+}
+
+// --- Kanban ----------------------------------------------------------------------
+
+.board {
+  @include scroll-reveal;
+
+  display: grid;
+  grid-auto-columns: minmax(256px, 1fr);
+  grid-auto-flow: column;
+  gap: 12px;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.boardHint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 10px 12px 0;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-top: 3px solid #93c5fd;
+  border-radius: var(--ep-radius-lg, 12px);
+  background: var(--ep-surface-soft, #f8fafc);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    opacity 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.column_WON {
+  border-top-color: #34d399;
+}
+
+.column_LOST {
+  border-top-color: #f87171;
+}
+
+.columnDroppable {
+  border-color: #93c5fd;
+  border-style: dashed;
+}
+
+.columnBlocked {
+  opacity: 0.5;
+}
+
+.columnOver {
+  border-color: #2563eb;
+  border-style: solid;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+}
+
+.columnHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 8px;
+}
+
+.columnTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ep-text, #18181b);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.columnCount {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 7%);
+  color: var(--ep-text-sub, #475569);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.columnValue {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cards {
+  @include scroll-reveal;
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+  max-height: calc(100vh - 300px);
+  padding: 0 8px 10px;
+  overflow-y: auto;
+}
+
+.columnEmpty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 80px;
+  border: 1px dashed var(--ep-border-strong, #d5dbe3);
+  border-radius: var(--ep-radius, 8px);
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.columnMore {
+  margin: 2px 4px 0;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  text-align: center;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius, 8px);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+
+  &[draggable='true'] {
+    cursor: grab;
+  }
+
+  &:hover,
+  &:focus-visible {
+    border-color: #93c5fd;
+    box-shadow: 0 4px 12px rgb(15 23 42 / 8%);
+    outline: none;
+  }
+}
+
+.cardDragging {
+  opacity: 0.45;
+}
+
+.cardName {
+  color: var(--ep-text, #18181b);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cardCustomer {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.cardRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cardValue {
+  color: var(--ep-text, #18181b);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cardDate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cardDateOverdue {
+  color: var(--ep-danger, #b91c1c);
+  font-weight: 600;
+}
+
+.probability {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ep-text-sub, #475569);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.probabilityTrack {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 8%);
+}
+
+.probabilityFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2563eb;
+}
+
+// --- Trang chi tiết --------------------------------------------------------------
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+
+  @media (max-width: 1100px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ep-link, #1d4ed8);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.preLine {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 13px;
+}
+
+.checkList {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.inlineForm {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.2fr) minmax(180px, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ep-border, #e6e9ee);
+  background: var(--ep-surface-soft, #f8fafc);
+
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.skipList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skipItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius, 8px);
+  background: #ffffff;
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+
+  input {
+    width: 16px;
+    height: 16px;
+    accent-color: #2563eb;
+  }
+}
+
+.targetList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.target,
+.targetActive {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ep-border-strong, #d5dbe3);
+  border-radius: var(--ep-radius, 8px);
+  background: #ffffff;
+  color: var(--ep-text, #18181b);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: #93c5fd;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+  }
+}
+
+.targetActive {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+}
+
+.targetActive_LOST {
+  border-color: #dc2626;
+  background: #fef2f2;
+  box-shadow: 0 0 0 2px rgb(220 38 38 / 12%);
+}
+
+.targetSub {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cardNotice {
+  padding: 12px 16px 0;
+}
+
+.cardNotice:last-child {
+  padding-bottom: 12px;
+}
+
+// Ô giai đoạn trong danh sách: nhãn giai đoạn và xác suất cạnh nhau.
+.stageCell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+// Giao nhanh một người cho nhiều giai đoạn (đầu bảng kế hoạch giai đoạn).
+.bulkAssign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ep-border, #e6e9ee);
+  background: var(--ep-surface-soft, #f8fafc);
+}
+
+.bulkAssignLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ep-text, #18181b);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.bulkAssignPerson {
+  flex: 0 1 300px;
+  min-width: 220px;
+}
+
+.bulkAssignCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ep-text-sub, #475569);
+  font-size: 13px;
+  cursor: pointer;
+}

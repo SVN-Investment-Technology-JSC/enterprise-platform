@@ -1,7 +1,7 @@
 'use client';
 
 import { ORDER_INFO_NOTE_MAX, type SalesOrderDetail } from '@enterprise-platform/contracts-crm';
-import { formatDateTime } from '@enterprise-platform/shared-ui';
+import { NotebookPen } from 'lucide-react';
 import { useState } from 'react';
 import { parseNoteInput } from '../care-notes.model';
 import { CrmDialog, Field } from '../components/crm-ui';
@@ -9,8 +9,10 @@ import { errorMessage, saveOrderInfoNote } from '../crm-api';
 import { useCrm } from '../crm-context';
 import { personName } from '../sales.model';
 import styles from '../sales.module.scss';
+import { Card, PersonChip, formatDisplayDate } from '../ui';
+import local from './fulfillment.module.scss';
 
-/** Khối "Ghi chú thông tin đơn hàng" ở chi tiết đơn bán: hiện người ghi và thời điểm (P2F-03). */
+/** Thẻ "Ghi chú thông tin đơn hàng" ở cột tóm tắt của chi tiết đơn bán: hiện người ghi và thời điểm (P2F-03). */
 export function OrderInfoNote({
   order,
   canEdit,
@@ -49,26 +51,40 @@ export function OrderInfoNote({
   }
 
   return (
-    <>
-      <h4 className={styles.sectionTitle}>Ghi chú thông tin đơn hàng</h4>
-      <p style={{ whiteSpace: 'pre-wrap' }}>{order.infoNote ?? 'Chưa có ghi chú.'}</p>
-      {order.infoNote && order.infoNotedAt ? (
-        <p className={styles.muted}>
-          {order.infoNotedBy ? personName(people, order.infoNotedBy) : 'Hệ thống'} · {formatDateTime(order.infoNotedAt)}
-        </p>
-      ) : null}
-      {editable ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonGhost} onClick={open}>
-            {order.infoNote ? 'Sửa ghi chú' : 'Thêm ghi chú'}
+    <Card
+      title="Ghi chú thông tin đơn hàng"
+      icon={<NotebookPen size={15} />}
+      extra={
+        editable ? (
+          <button type="button" className={styles.linkButton} onClick={open}>
+            {order.infoNote ? 'Sửa' : 'Thêm ghi chú'}
           </button>
-        </div>
+        ) : undefined
+      }
+    >
+      {order.infoNote ? <p className={local.prewrap}>{order.infoNote}</p> : <p className={local.sub}>Chưa có ghi chú.</p>}
+      {order.infoNote && order.infoNotedAt ? (
+        <PersonChip
+          name={order.infoNotedBy ? personName(people, order.infoNotedBy) : 'Hệ thống'}
+          userId={order.infoNotedBy}
+          sub={formatDisplayDate(order.infoNotedAt, true)}
+          size={22}
+        />
       ) : null}
-      <CrmDialog open={editing} title="Ghi chú thông tin đơn hàng" submitting={submitting} error={error} onClose={() => setEditing(false)} onSubmit={submit}>
-        <Field label="Ghi chú" wide hint={`Tối đa ${ORDER_INFO_NOTE_MAX} ký tự`}>
+      <CrmDialog
+        open={editing}
+        title="Ghi chú thông tin đơn hàng"
+        subtitle={`Đơn ${order.code}`}
+        submitting={submitting}
+        dirty={text !== (order.infoNote ?? '')}
+        error={error}
+        onClose={() => setEditing(false)}
+        onSubmit={submit}
+      >
+        <Field label="Ghi chú" wide hint={`${text.length.toLocaleString('vi-VN')} / ${ORDER_INFO_NOTE_MAX.toLocaleString('vi-VN')} ký tự`}>
           <textarea className={styles.textarea} rows={6} maxLength={ORDER_INFO_NOTE_MAX} value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
       </CrmDialog>
-    </>
+    </Card>
   );
 }

@@ -8,6 +8,7 @@ import type {
   WarrantyStatus,
 } from '@enterprise-platform/contracts-crm';
 import { formatDay } from '../fulfillment.model';
+import type { StepItem } from '../ui';
 
 /**
  * Logic thuần của màn bảo hành (không React): nhãn, màu trạng thái, nút nào
@@ -102,3 +103,42 @@ export const SERIAL_MOVEMENT_LABELS: Readonly<Record<string, string>> = {
   REVERSAL: 'Đảo chứng từ',
   QUALITY_CHANGE: 'Đổi trạng thái chất lượng',
 };
+
+const WARRANTY_FLOW: readonly { readonly id: WarrantyStatus; readonly label: string }[] = [
+  { id: 'RECEIVED', label: 'Tiếp nhận' },
+  { id: 'AWAITING_GOODS', label: 'Chờ nhận hàng' },
+  { id: 'INSPECTING', label: 'Kiểm định' },
+  { id: 'RESOLVING', label: 'Xử lý' },
+  { id: 'RESOLVED', label: 'Đã xử lý' },
+  { id: 'CLOSED', label: 'Đã đóng' },
+];
+
+/**
+ * Các bước của yêu cầu bảo hành: Tiếp nhận → Chờ nhận hàng → Kiểm định → Xử lý → Đã xử lý → Đã đóng. Yêu cầu bị từ
+ * chối đi nhánh ngắn: Tiếp nhận → Từ chối (đỏ) → Đã đóng.
+ */
+export function warrantySteps(detail: Pick<WarrantyCaseDetail, 'status' | 'rejectReason' | 'history'>): StepItem[] {
+  const rejected = detail.status === 'REJECTED' || (detail.status === 'CLOSED' && (Boolean(detail.rejectReason) || detail.history.some((entry) => entry.toStatus === 'REJECTED')));
+  if (rejected) {
+    return [
+      { id: 'RECEIVED', label: 'Tiếp nhận', state: 'done' },
+      { id: 'REJECTED', label: 'Từ chối', state: 'rejected' },
+      { id: 'CLOSED', label: 'Đã đóng', state: detail.status === 'CLOSED' ? 'done' : 'pending' },
+    ];
+  }
+  const current = Math.max(0, WARRANTY_FLOW.findIndex((stage) => stage.id === detail.status));
+  const closed = detail.status === 'CLOSED';
+  return WARRANTY_FLOW.map((stage, index) => ({
+    id: stage.id,
+    label: stage.label,
+    state: index < current || closed ? 'done' : index === current ? 'current' : 'pending',
+  }));
+}
+
+/** Serial nhập trong ô nhiều dòng: tách theo xuống dòng, dấu phẩy, chấm phẩy; bỏ ô trống. */
+export function parseSerials(text: string): string[] {
+  return text
+    .split(/[\n,;]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+}

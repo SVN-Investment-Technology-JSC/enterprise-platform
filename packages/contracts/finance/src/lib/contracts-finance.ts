@@ -373,6 +373,8 @@ export interface FinanceVoucherSummary {
   officialCode: string | null;
   /** Mã hồ sơ quy trình đã tạo ra phiếu (INHERITED); null với phiếu thường. */
   sourceCode: string | null;
+  /** Phiếu có nguồn ngoài Quy trình (CRM): người đề nghị bên nguồn; "Người lập" là hệ thống ("Tự động từ CRM"). */
+  requestedByName?: string | null;
   /**
    * Trường bắt buộc còn thiếu để duyệt ghi sổ (`financeMissingFields`), chỉ tính cho phiếu thu/chi chưa ghi sổ; rỗng khi đã đủ.
    * Vắng ở dữ liệu cũ hoặc nơi không tính (bảng điều khiển).

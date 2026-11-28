@@ -11,10 +11,10 @@ import {
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
-import { Popconfirm, SearchableSelect, toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, VnNumberInput, toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link2, Plus, Trash2, UserMinus } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Field } from '../components/crm-ui';
 import {
   addQuoteFollower,
@@ -34,9 +34,10 @@ import {
   removeQuoteFollower,
   removeQuoteLink,
 } from '../crm-api';
-import { peopleOptions, useCrm } from '../crm-context';
-import { personName } from '../sales.model';
+import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { EmptyState, IconAction, PersonById, PersonSelect } from '../ui';
+import local from './quote-workspace.module.scss';
 import {
   activeFields,
   hasLink,
@@ -94,6 +95,7 @@ export function GeneralFields({
   generateCode,
   nameError,
   showTemplate = true,
+  before,
 }: {
   value: GeneralState;
   onChange: (next: GeneralState) => void;
@@ -106,6 +108,8 @@ export function GeneralFields({
   nameError?: string;
   /** `false` ở màn báo giá 2 cột: ô chọn mẫu nằm ở đầu khung xem trước (`TemplatePicker`), cạnh nút Xuất. */
   showTemplate?: boolean;
+  /** Ô đặt đầu lưới (ví dụ Bảng giá ở màn báo giá). */
+  before?: ReactNode;
 }) {
   const [generating, setGenerating] = useState(false);
   // Giá trị mới nhất: "Sinh lại" chờ API, trong lúc đó người dùng có thể gõ ô khác; ghép mã vào giá trị cũ lúc bấm sẽ làm
@@ -128,11 +132,12 @@ export function GeneralFields({
 
   return (
     <div className={styles.fieldGrid}>
+      {before}
       <Field
         label="Mã báo giá"
         hint={generateCode ? 'Bỏ trống: tự sinh khi lập' : 'Chỉ sửa được khi báo giá còn Nháp.'}
       >
-        <span className={styles.rowActions}>
+        <span className={local.inputWithButton}>
           <input
             className={styles.input}
             value={value.code}
@@ -239,7 +244,7 @@ export function OrderAmountField({
 }) {
   if (!allowed) {
     return (
-      <div className={styles.muted} data-testid={`order-${label}-locked`}>
+      <div className={local.lockedField} data-testid={`order-${label}-locked`}>
         <strong>{label} tổng đơn:</strong> {lineHint}
       </div>
     );
@@ -247,24 +252,24 @@ export function OrderAmountField({
   const locked = lockedOrderField(value);
   return (
     <div className={styles.fieldGrid}>
-      <Field label={`${label} tổng đơn (%)`}>
-        <input
+      <Field label={`${label} tổng đơn (%)`} hint={locked === 'percent' ? 'Đang nhập theo số tiền' : undefined}>
+        <VnNumberInput
           className={styles.input}
-          inputMode="decimal"
+          maxDecimals={2}
           value={value.percent}
           disabled={locked === 'percent'}
           aria-label={`${label} tổng đơn theo phần trăm`}
-          onChange={(event) => onChange(setOrderAmountField(value, 'percent', event.target.value))}
+          onChange={(text) => onChange(setOrderAmountField(value, 'percent', text))}
         />
       </Field>
-      <Field label={`${label} tổng đơn (VND)`}>
-        <input
+      <Field label={`${label} tổng đơn (VND)`} hint={locked === 'amount' ? 'Đang nhập theo phần trăm' : undefined}>
+        <VnNumberInput
           className={styles.input}
-          inputMode="decimal"
+          maxDecimals={0}
           value={value.amount}
           disabled={locked === 'amount'}
           aria-label={`${label} tổng đơn theo số tiền`}
-          onChange={(event) => onChange(setOrderAmountField(value, 'amount', event.target.value))}
+          onChange={(text) => onChange(setOrderAmountField(value, 'amount', text))}
         />
       </Field>
     </div>
@@ -275,40 +280,46 @@ export function OrderAmountField({
 export function FeesEditor({ rows, onChange }: { rows: readonly FeeRow[]; onChange: (next: FeeRow[]) => void }) {
   const patch = (key: string, change: Partial<FeeRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...change } : row)));
   return (
-    <div>
-      <div className={styles.sectionTitle}>Phí trên cả hợp đồng</div>
-      {rows.length ? null : <p className={styles.muted}>Chưa có khoản phí nào.</p>}
+    <div className={local.fees}>
+      {rows.length ? (
+        <div className={local.feeHead} aria-hidden="true">
+          <span>Loại phí</span>
+          <span>Số tiền (VND)</span>
+          <span />
+        </div>
+      ) : (
+        <p className={local.hint}>Chưa có khoản phí nào.</p>
+      )}
       {rows.map((row, index) => (
-        <div key={row.key} className={styles.fieldGrid}>
-          <Field label={`Khoản phí ${index + 1}`}>
-            <input
-              className={styles.input}
-              value={row.feeType}
-              maxLength={200}
-              placeholder="Loại phí"
-              aria-label={`Loại phí ${index + 1}`}
-              onChange={(event) => patch(row.key, { feeType: event.target.value })}
-            />
-          </Field>
-          <Field label="Số tiền (VND)">
-            <span className={styles.rowActions}>
-              <input
-                className={styles.input}
-                inputMode="decimal"
-                value={row.amount}
-                aria-label={`Số tiền phí ${index + 1}`}
-                onChange={(event) => patch(row.key, { amount: event.target.value })}
-              />
-              <button type="button" className={styles.rowActionDanger} onClick={() => onChange(rows.filter((item) => item.key !== row.key))}>
-                Xoá
-              </button>
-            </span>
-          </Field>
+        <div key={row.key} className={local.feeRow}>
+          <input
+            className={styles.input}
+            value={row.feeType}
+            maxLength={200}
+            placeholder="Loại phí"
+            aria-label={`Loại phí ${index + 1}`}
+            onChange={(event) => patch(row.key, { feeType: event.target.value })}
+          />
+          <VnNumberInput
+            className={styles.input}
+            maxDecimals={0}
+            value={row.amount}
+            aria-label={`Số tiền phí ${index + 1}`}
+            onChange={(amount) => patch(row.key, { amount })}
+          />
+          <IconAction
+            label={`Xoá khoản phí ${index + 1}`}
+            icon={<Trash2 size={15} />}
+            danger
+            onClick={() => onChange(rows.filter((item) => item.key !== row.key))}
+          />
         </div>
       ))}
-      <button type="button" className={styles.buttonGhost} onClick={() => onChange([...rows, newFeeRow()])}>
-        <Plus size={14} /> Thêm khoản phí
-      </button>
+      <div>
+        <button type="button" className={styles.buttonGhost} onClick={() => onChange([...rows, newFeeRow()])}>
+          <Plus size={14} /> Thêm khoản phí
+        </button>
+      </div>
     </div>
   );
 }
@@ -327,7 +338,7 @@ export function CustomFieldsEditor({
   onChange: (next: CustomFieldTexts) => void;
 }) {
   const fields = activeFields(definitions);
-  if (!fields.length) return <p className={styles.muted}>Chưa có trường tuỳ biến nào.</p>;
+  if (!fields.length) return <p className={local.hint}>Chưa có trường tuỳ biến nào.</p>;
   const set = (id: string, text: string) => onChange({ ...texts, [id]: text });
   return (
     <div className={styles.fieldGrid}>
@@ -356,10 +367,20 @@ export function CustomFieldsEditor({
               />
             ) : field.fieldType === 'DATE' ? (
               <DatePickerInput value={text || undefined} onChange={(next) => set(field.id, next)} height={38} aria-label={field.name} />
+            ) : field.fieldType === 'NUMBER' ? (
+              <VnNumberInput
+                className={styles.input}
+                maxDecimals={4}
+                allowNegative
+                value={text}
+                maxLength={30}
+                aria-label={field.name}
+                aria-invalid={error ? true : undefined}
+                onChange={(next) => set(field.id, next)}
+              />
             ) : (
               <input
                 className={styles.input}
-                inputMode={field.fieldType === 'NUMBER' ? 'decimal' : undefined}
                 value={text}
                 maxLength={30}
                 aria-label={field.name}
@@ -376,7 +397,7 @@ export function CustomFieldsEditor({
 
 /** Người theo dõi: thêm, bỏ ngay (mỗi thao tác là một lần gọi API). */
 export function FollowersPanel({ quoteId, editable }: { quoteId: string; editable: boolean }) {
-  const { people } = useCrm();
+  const { people, currentUserId } = useCrm();
   const [followers, setFollowers] = useState<readonly QuoteFollower[]>([]);
   const [picked, setPicked] = useState('');
   const [error, setError] = useState<string>();
@@ -416,29 +437,29 @@ export function FollowersPanel({ quoteId, editable }: { quoteId: string; editabl
   }
 
   return (
-    <div>
+    <div className={local.stack}>
       {error ? <p className={styles.alert}>{error}</p> : null}
       {followers.length ? (
-        <ul>
+        <ul className={local.itemList}>
           {followers.map((item) => (
-            <li key={item.userId}>
-              {personName(people, item.userId)}{' '}
+            <li key={item.userId} className={local.item}>
+              <PersonById people={people} userId={item.userId} />
               {editable ? (
-                <button type="button" className={styles.rowActionDanger} onClick={() => void remove(item.userId)}>
-                  Bỏ theo dõi
-                </button>
+                <IconAction label="Bỏ theo dõi" icon={<UserMinus size={15} />} danger onClick={() => void remove(item.userId)} />
               ) : null}
             </li>
           ))}
         </ul>
       ) : (
-        <p className={styles.muted}>Chưa có người theo dõi.</p>
+        <EmptyState compact title="Chưa có người theo dõi" description={editable ? 'Người theo dõi nhận thông báo khi báo giá đổi trạng thái.' : undefined} />
       )}
       {editable ? (
-        <SearchableSelect
-          options={peopleOptions(people).filter((option) => !taken.has(option.value))}
+        <PersonSelect
+          people={people.filter((person) => !taken.has(person.userId))}
+          currentUserId={currentUserId}
           value={picked}
           placeholder="Thêm người theo dõi"
+          aria-label="Thêm người theo dõi"
           onChange={(next) => {
             setPicked(next);
             void add(next);
@@ -519,58 +540,60 @@ export function LinksPanel({ quoteId, editable }: { quoteId: string; editable: b
   }
 
   return (
-    <div>
+    <div className={local.stack}>
       {error ? <p className={styles.alert}>{error}</p> : null}
       {links.length ? (
-        <ul>
+        <ul className={local.itemList}>
           {links.map((link) => (
-            <li key={link.id}>
-              {QUOTE_LINK_TARGET_LABELS[link.targetType]}: {link.targetLabel}{' '}
+            <li key={link.id} className={local.item}>
+              <span className={local.itemMain}>
+                <Link2 size={15} aria-hidden="true" className={local.itemIcon} />
+                <span>
+                  <span className={local.itemTitle}>{link.targetLabel}</span>
+                  <span className={local.itemSub}>{QUOTE_LINK_TARGET_LABELS[link.targetType]}</span>
+                </span>
+              </span>
               {editable ? (
-                <Popconfirm
-                  title="Bỏ liên kết này?"
-                  okText="Bỏ"
-                  cancelText="Huỷ"
-                  okType="danger"
-                  onConfirm={() =>
-                    removeQuoteLink(quoteId, link.id)
-                      .then(() => reload())
-                      .then(() => undefined)
-                      .catch((cause) => {
-                        toast.error(quoteFormErrorMessage(cause, 'Không bỏ được liên kết.'));
-                      })
-                  }
-                >
-                  <button type="button" className={styles.rowActionDanger}>
-                    Bỏ
-                  </button>
-                </Popconfirm>
+                <IconAction
+                  label="Bỏ liên kết"
+                  icon={<Trash2 size={15} />}
+                  danger
+                  confirm={{
+                    title: 'Bỏ liên kết này?',
+                    okText: 'Bỏ',
+                    onConfirm: () =>
+                      removeQuoteLink(quoteId, link.id)
+                        .then(() => reload())
+                        .then(() => undefined)
+                        .catch((cause) => {
+                          toast.error(quoteFormErrorMessage(cause, 'Không bỏ được liên kết.'));
+                        }),
+                  }}
+                />
               ) : null}
             </li>
           ))}
         </ul>
       ) : (
-        <p className={styles.muted}>Chưa liên kết với đối tượng nào.</p>
+        <EmptyState compact title="Chưa liên kết với đối tượng nào" />
       )}
       {editable ? (
-        <div className={styles.fieldGrid}>
+        <div className={local.linkForm}>
           <Field label="Loại đối tượng">
             <SearchableSelect options={targetOptions} value={type ?? ''} placeholder="Chọn loại" onChange={(next) => setType((next || undefined) as QuoteLinkTargetType | undefined)} />
           </Field>
           <Field label="Đối tượng">
-            <span className={styles.rowActions}>
-              <SearchableSelect
-                options={[...options]}
-                value={target}
-                placeholder={loading ? 'Đang tải…' : 'Tìm và chọn đối tượng'}
-                disabled={!type}
-                onChange={setTarget}
-              />
-              <button type="button" className={styles.buttonGhost} disabled={!type || !target} onClick={() => void add()}>
-                Thêm
-              </button>
-            </span>
+            <SearchableSelect
+              options={[...options]}
+              value={target}
+              placeholder={loading ? 'Đang tải…' : 'Tìm và chọn đối tượng'}
+              disabled={!type}
+              onChange={setTarget}
+            />
           </Field>
+          <button type="button" className={styles.buttonGhost} disabled={!type || !target} onClick={() => void add()}>
+            <Plus size={14} /> Thêm liên kết
+          </button>
         </div>
       ) : null}
     </div>

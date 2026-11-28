@@ -67,3 +67,11 @@ export function signed(value: number, format: (value: number) => string): string
   if (value === 0) return format(0);
   return `${value > 0 ? '+' : '-'}${format(Math.abs(value))}`;
 }
+
+/** Trạng thái báo giá còn đang mở (chưa kết thúc), để báo hạn hiệu lực đã qua. */
+const OPEN_STATUSES: readonly QuoteStatus[] = ['DRAFT', 'PENDING', 'APPROVED', 'SENT'];
+
+/** Báo giá còn mở mà hạn hiệu lực (`YYYY-MM-DD`) đã qua ngày `today`: tô đỏ ngày ở danh sách. */
+export function isQuoteExpired(quote: { readonly status: QuoteStatus; readonly validUntil: string | null }, today: string): boolean {
+  return Boolean(quote.validUntil && OPEN_STATUSES.includes(quote.status) && quote.validUntil < today);
+}

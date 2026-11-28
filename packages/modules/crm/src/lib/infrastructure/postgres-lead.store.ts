@@ -1,4 +1,4 @@
-import type { CrmPage, Lead, LeadStatus } from '@enterprise-platform/contracts-crm';
+import type { CrmPage, Lead, LeadStatus, LeadSortKey } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type {
   LeadConversionOutcome,
@@ -12,7 +12,7 @@ import { writeAuditLog } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { insertContact, insertCustomer } from './postgres-customer.store.js';
 import { insertOpportunity } from './postgres-opportunity.store.js';
-import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toIso , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toIso , pagedList, textSort} from './sql-helpers.js';
 
 interface LeadRow {
   id: string;
@@ -39,6 +39,27 @@ const LEAD_COLUMNS = `
   l.id, l.name, l.contact_name, l.tax_code, l.phone, l.email, l.source, l.need, l.note, l.owner_user_id,
   l.status, l.converted_customer_id, l.converted_opportunity_id, l.converted_at, l.version, l.created_at,
   l.updated_at, ${cursorAt('l.updated_at')} AS cursor_at`;
+
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const LEAD_SORT_COLUMNS: Record<LeadSortKey, string> = {
+  id: 'l.id',
+  name: textSort('l.name'),
+  contactName: textSort('l.contact_name'),
+  taxCode: textSort('l.tax_code'),
+  phone: textSort('l.phone'),
+  email: textSort('l.email'),
+  source: textSort('l.source'),
+  need: textSort('l.need'),
+  note: textSort('l.note'),
+  ownerUserId: 'l.owner_user_id',
+  status: textSort('l.status'),
+  convertedCustomerId: 'l.converted_customer_id',
+  convertedOpportunityId: 'l.converted_opportunity_id',
+  convertedAt: 'l.converted_at',
+  version: 'l.version',
+  createdAt: 'l.created_at',
+  updatedAt: 'l.updated_at',
+};
 
 export class PostgresLeadStore implements LeadStore {
   constructor(private readonly database: CrmDatabase) {}
@@ -70,6 +91,7 @@ export class PostgresLeadStore implements LeadStore {
         orderBy: 'l.updated_at DESC, l.id DESC',
         atColumn: 'l.updated_at',
         idColumn: 'l.id',
+        sortColumns: LEAD_SORT_COLUMNS,
       },
       filter,
       toLead,

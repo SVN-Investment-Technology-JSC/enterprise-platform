@@ -14,6 +14,8 @@ import { Field } from '../components/crm-ui';
 import { createSalesOrganization, errorMessage } from '../crm-api';
 import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { InfoItem, InfoList } from '../ui';
+import local from './quote-workspace.module.scss';
 import {
   EMPTY_SELLER_TEXTS,
   MANUAL_ORGANIZATION,
@@ -162,40 +164,45 @@ export function QuoteSellerSection({
 
   const filled = SELLER_FIELDS.filter((field) => value.seller[field].trim());
   const facts = (
-    <dl className={styles.facts}>
+    <InfoList columns={2}>
       {filled.map((field) => (
-        <FactRow key={field} label={sellerFieldLabel(field)} value={value.seller[field]} />
+        <InfoItem key={field} label={sellerFieldLabel(field)} wide={field === 'name' || field === 'address'}>
+          {value.seller[field]}
+        </InfoItem>
       ))}
-    </dl>
+    </InfoList>
   );
 
   const header = (
-    <button type="button" className={styles.detailsToggle} aria-expanded={open} onClick={() => setExpanded(!open)}>
+    <button type="button" className={local.detailsToggle} aria-expanded={open} onClick={() => setExpanded(!open)}>
       {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
       <span>{SELLER_SECTION_TITLE}</span>
-      {open ? null : <span className={styles.muted}>{selectedName ?? NO_ORGANIZATION_TEXT}</span>}
+      {open ? null : <span className={local.detailsSummary}>{selectedName ?? NO_ORGANIZATION_TEXT}</span>}
     </button>
   );
 
   if (!editable) {
     return (
-      <section className={styles.panel} aria-label={SELLER_SECTION_TITLE}>
+      <section className={local.sellerCard} aria-label={SELLER_SECTION_TITLE}>
         {header}
         {open ? (
-          <dl className={styles.facts}>
-            <dt>Tổ chức</dt>
-            <dd>{selectedName ?? <span className={styles.muted}>{NO_ORGANIZATION_TEXT}</span>}</dd>
+          <InfoList columns={2}>
+            <InfoItem label="Tổ chức" wide>
+              {selectedName ?? <span className={styles.muted}>{NO_ORGANIZATION_TEXT}</span>}
+            </InfoItem>
             {filled.map((field) => (
-              <FactRow key={field} label={sellerFieldLabel(field)} value={value.seller[field]} />
+              <InfoItem key={field} label={sellerFieldLabel(field)} wide={field === 'name' || field === 'address'}>
+                {value.seller[field]}
+              </InfoItem>
             ))}
-          </dl>
+          </InfoList>
         ) : null}
       </section>
     );
   }
 
   return (
-    <section className={styles.panel} aria-label={SELLER_SECTION_TITLE}>
+    <section className={local.sellerCard} aria-label={SELLER_SECTION_TITLE}>
       {header}
       {open ? (
         <>
@@ -207,7 +214,7 @@ export function QuoteSellerSection({
             {manual && showMore ? SELLER_EXTRA_FIELDS.map((field) => input(field)) : null}
           </div>
           {manual ? (
-            <div className={styles.toolbar}>
+            <div className={local.actionsRow}>
               <button type="button" className={styles.linkButton} aria-expanded={showMore} onClick={() => setMoreOpen(!showMore)}>
                 {showMore ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
                 {showMore ? ' Ẩn thông tin thêm' : ' Thêm thông tin'}
@@ -226,7 +233,7 @@ export function QuoteSellerSection({
           ) : value.organizationId ? (
             <>
               {facts}
-              <div className={styles.toolbar}>
+              <div className={local.actionsRow}>
                 <button
                   type="button"
                   className={styles.buttonGhost}
@@ -241,14 +248,5 @@ export function QuoteSellerSection({
         </>
       ) : null}
     </section>
-  );
-}
-
-function FactRow({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </>
   );
 }

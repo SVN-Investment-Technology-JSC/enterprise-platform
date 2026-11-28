@@ -1,13 +1,17 @@
 import {
+  CRM_DELIVERY_ISSUE_CANCELLED,
   CRM_DELIVERY_LATE,
   SALES_ORDER_STATUS_LABELS,
   salesOrderDeepLink,
   type AppliedDiscountPolicy,
+  type CrmDeliveryIssueCancelledPayload,
   type CrmDeliveryLatePayload,
+  type DeliveryIssueCancel,
   type CrmPage,
   type CrmReservationStatus,
   type DeliveryLine,
   type DeliveryPlan,
+  type DeliveryReturnStatus,
   type DeliveryStatus,
   type PriceSource,
   type PricingStatus,
@@ -17,11 +21,13 @@ import {
   type SalesOrderSource,
   type SalesOrderStatus,
   type SalesOrderSummary,
+  type SalesOrderSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type { OrderBalanceReader } from '../application/fulfillment.port.js';
 import type {
   DeliveryRecord,
+  IssuePlanGroupRecord,
   NewOrderRecord,
   OrderConfirmation,
   OrderHeaderRecord,
@@ -36,12 +42,13 @@ import { formatDeliveryCode, formatOrderCode, isDeliveryLate, orderStatusAfterDe
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { writeCrmOutbox } from './crm-outbox.js';
-import { enqueueReservationRelease } from './integration-requests.js';
+import { requestDeliveryReturn } from './delivery-returns.js';
+import { enqueueIssueRequestCancel, enqueueReservationRelease } from './integration-requests.js';
 import { cancelPendingCreditRequests, PostgresCreditStore } from './postgres-credit.store.js';
 import { deliveredSnapshot, recognizeOrderDelivery, vietnamDateOf } from './receivable-recognition.js';
 import { recordSalesFacts, salesFactSnapshot } from './sales-facts.js';
 import { readHistory } from './postgres-contract.store.js';
-import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 
 /** Thực thể ghi vào `audit_log`. */
 export const SALES_ORDER_AUDIT_ENTITY = 'sales_order';
@@ -71,6 +78,7 @@ interface HeadRow {
   total_amount: string;
   owner_user_id: string;
   late: boolean;
+  any_delivered: boolean;
   warehouse_code: string | null;
   delivery_address: string | null;
   note: string | null;
@@ -105,6 +113,7 @@ const headColumns = (today: string) => `
   o.expected_delivery_date::text AS expected_delivery_date, o.total_amount, o.owner_user_id,
   EXISTS (SELECT 1 FROM crm_schema.delivery_plans d
            WHERE d.order_id = o.id AND d.status IN ('PLANNED', 'REQUESTED') AND d.planned_date < ${today}::date) AS late,
+  EXISTS (SELECT 1 FROM crm_schema.sales_order_lines dl WHERE dl.order_id = o.id AND dl.delivered_quantity > 0) AS any_delivered,
   o.warehouse_code, o.delivery_address, o.note, o.info_note, o.info_noted_by, o.info_noted_at, o.price_date::text AS price_date,
   o.price_list_id, pl.code AS price_list_code, pl.name AS price_list_name, pl.status AS price_list_status, o.shipping_amount, o.shipping_vat_rate,
   o.gross_amount, o.discount_amount, o.net_amount, o.vat_amount, o.revision, o.reservation_expires_at, o.cancel_reason,
@@ -117,6 +126,33 @@ const HEAD_FROM = `
   LEFT JOIN crm_schema.contracts k ON k.id = o.contract_id
   LEFT JOIN crm_schema.quotes q ON q.id = o.quote_id
   LEFT JOIN crm_schema.price_lists pl ON pl.id = o.price_list_id`;
+
+/**
+ * Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang); `today` là tham số ngày hôm nay như ở `headColumns`.
+ * `late` cùng cách tính với `toSummary` (đơn Đã huỷ, Hoàn tất không tính trễ).
+ */
+const salesOrderSortColumns = (today: string): Record<SalesOrderSortKey, string> => ({
+  id: 'o.id',
+  code: textSort('o.code'),
+  source: textSort('o.source'),
+  customerId: 'o.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  contractId: 'o.contract_id',
+  contractCode: textSort('k.code'),
+  quoteId: 'o.quote_id',
+  quoteCode: textSort('q.code'),
+  status: textSort('o.status'),
+  orderDate: 'o.order_date',
+  expectedDeliveryDate: 'o.expected_delivery_date',
+  totalAmount: 'o.total_amount',
+  ownerUserId: 'o.owner_user_id',
+  late: `(o.status NOT IN ('CANCELLED', 'DONE') AND EXISTS (SELECT 1 FROM crm_schema.delivery_plans d
+           WHERE d.order_id = o.id AND d.status IN ('PLANNED', 'REQUESTED') AND d.planned_date < ${today}::date))`,
+  outstanding: '(SELECT COALESCE(sum(e.amount), 0) FROM crm_schema.receivable_entries e WHERE e.order_id = o.id)',
+  anyDelivered: `EXISTS (SELECT 1 FROM crm_schema.sales_order_lines dl WHERE dl.order_id = o.id AND dl.delivered_quantity > 0)`,
+  updatedAt: 'o.updated_at',
+});
 
 export class PostgresSalesOrderStore implements SalesOrderStore {
   constructor(
@@ -157,6 +193,7 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
         orderBy: 'o.updated_at DESC, o.id DESC',
         atColumn: 'o.updated_at',
         idColumn: 'o.id',
+        sortColumns: salesOrderSortColumns(today),
       },
       filter,
       toSummary,
@@ -171,11 +208,12 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
     where.scope(scope, 'o.owner_user_id');
     const head = (await pool.query<HeadRow>(`SELECT ${headColumns(todayParam)} ${HEAD_FROM} ${where.where()}`, where.params)).rows[0];
     if (!head) return undefined;
-    const [lines, deliveries, deliveryLines, history, receivable, creditRequest] = await Promise.all([
+    const [lines, deliveries, deliveryLines, history, receivable, creditRequest, issueCancels] = await Promise.all([
       pool.query<LineRow>(`SELECT * FROM crm_schema.sales_order_lines WHERE order_id = $1 ORDER BY line_no`, [id]),
       pool.query<DeliveryRow>(
         `SELECT id, code, seq, planned_date::text AS planned_date, warehouse_code, address, note, status, issue_document_id,
-                issue_document_code, requested_at, issued_at
+                issue_document_code, requested_at, issued_at, return_status, return_document_id, return_document_code,
+                return_requested_at
            FROM crm_schema.delivery_plans WHERE order_id = $1 ORDER BY seq`,
         [id],
       ),
@@ -195,9 +233,12 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
         [id],
       ),
       new PostgresCreditStore(this.database).latestRequest(tenantId, id),
+      lastIssueCancels(pool, id),
     ]);
     const balance = receivable.rows[0];
-    const plans = deliveries.rows.map((row) => toDelivery(row, deliveryLines.rows.filter((line) => line.delivery_id === row.id), today));
+    const plans = deliveries.rows.map((row) =>
+      toDelivery(row, deliveryLines.rows.filter((line) => line.delivery_id === row.id), today, issueCancels.get(row.id) ?? null),
+    );
     const planned = new Map<string, number>();
     for (const plan of plans) {
       for (const line of plan.lines) {
@@ -390,6 +431,38 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
           WHERE id = $1`,
         [id, reason, actorId],
       );
+      // Đợt đã yêu cầu xuất: xếp lệnh huỷ chứng từ xuất nháp ở Kho (cùng transaction, job gửi và thử lại). Kho đã ghi sổ
+      // trước khi lệnh tới thì sự kiện xuất kho đến sau sẽ thấy đơn đã huỷ và không ghi công nợ (`applyStockIssued`).
+      const requested = await client.query<{ id: string; issue_document_id: string }>(
+        `SELECT id, issue_document_id FROM crm_schema.delivery_plans
+          WHERE order_id = $1 AND status = 'REQUESTED' AND issue_document_id IS NOT NULL
+          FOR UPDATE`,
+        [id],
+      );
+      for (const row of requested.rows) {
+        await enqueueIssueRequestCancel(client, {
+          documentId: row.issue_document_id,
+          deliveryId: row.id,
+          reason: `Huỷ đơn ${locked.code}: ${reason}`,
+          actorUserId: actorId,
+        });
+      }
+      // Đợt đã xuất kho còn hàng ở phía khách: yêu cầu Kho lập phiếu nhập trả nháp theo chứng từ xuất của đợt (service
+      // đã kiểm quyền quản lý và xác nhận). Đợt đang chờ nhập trả (Kho xuất cho đợt đã huỷ) không yêu cầu lại.
+      const issued = await client.query<{ delivery_id: string }>(
+        `SELECT d.id AS delivery_id FROM crm_schema.delivery_plans d
+          WHERE d.order_id = $1 AND d.status = 'ISSUED' AND d.issue_document_id IS NOT NULL
+            AND d.return_status IS DISTINCT FROM 'REQUESTED'
+            AND EXISTS (SELECT 1 FROM crm_schema.delivery_lines dl JOIN crm_schema.sales_order_lines l ON l.id = dl.order_line_id
+                         WHERE dl.delivery_id = d.id AND l.material_kind <> 'SERVICE' AND dl.delivered_quantity > 0)
+          ORDER BY d.seq`,
+        [id],
+      );
+      const returns: string[] = [];
+      for (const row of issued.rows) {
+        const queued = await requestDeliveryReturn(client, { deliveryId: row.delivery_id, reason: `Huỷ đơn ${locked.code}: ${reason}`, actorId });
+        if (queued) returns.push(row.delivery_id);
+      }
       await client.query(
         `UPDATE crm_schema.delivery_plans SET status = 'CANCELLED', updated_at = now()
           WHERE order_id = $1 AND status IN ('PLANNED', 'REQUESTED')`,
@@ -417,8 +490,32 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
         action: 'cancel',
         actorId,
         reason,
-        metadata: { code: locked.code, releasedReservations: own.rows.map((row) => row.reservation_code) },
+        metadata: {
+          code: locked.code,
+          releasedReservations: own.rows.map((row) => row.reservation_code),
+          ...(requested.rows.length ? { cancelledIssueDocuments: requested.rows.map((row) => row.issue_document_id) } : {}),
+          ...(returns.length ? { returnDeliveries: returns } : {}),
+        },
       });
+    });
+  }
+
+  requestDeliveryReturn(
+    tenantId: string,
+    orderId: string,
+    revision: number,
+    deliveryId: string,
+    input: { readonly reason: string | null; readonly actorId: string },
+  ): Promise<void> {
+    return this.database.transaction(tenantId, async (client) => {
+      const locked = await lockOrder(client, orderId, revision, ['CANCELLED']);
+      const queued = await requestDeliveryReturn(client, {
+        deliveryId,
+        reason: input.reason ? `Yêu cầu nhập trả (đơn ${locked.code}): ${input.reason}` : `Yêu cầu nhập trả phần còn lại (đơn ${locked.code}).`,
+        actorId: input.actorId,
+      });
+      if (!queued) throw new CrmConflictError('RETURN_NOT_REQUESTABLE', 'Đợt đang chờ Kho nhập trả hoặc chưa có chứng từ xuất.');
+      await bumpRevision(client, orderId, input.actorId);
     });
   }
 
@@ -492,7 +589,7 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
   markDeliveryRequested(
     tenantId: string,
     orderId: string,
-    revision: number,
+    revision: number | null,
     deliveryId: string,
     document: { readonly documentId: string; readonly documentCode: string } | null,
     actorId: string,
@@ -554,6 +651,86 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
         });
       }
       await bumpRevision(client, orderId, actorId);
+    });
+  }
+
+  applyIssuePlan(
+    tenantId: string,
+    orderId: string,
+    revision: number,
+    groups: readonly IssuePlanGroupRecord[],
+    actorId: string,
+  ): Promise<string[]> {
+    return this.database.transaction(tenantId, async (client) => {
+      const locked = await lockOrder(client, orderId, revision, ['CONFIRMED', 'DELIVERING', 'PARTIAL']);
+      const ids: string[] = [];
+      let written = false;
+      for (const group of groups) {
+        if (group.deliveryId && !group.changed) {
+          ids.push(group.deliveryId);
+          continue;
+        }
+        written = true;
+        if (group.deliveryId) {
+          // Tách đợt có sẵn theo kho: đợt phải còn Kế hoạch (người khác vừa yêu cầu xuất thì lệch).
+          const updated = await client.query(
+            `UPDATE crm_schema.delivery_plans SET warehouse_code = $3, updated_at = now()
+              WHERE id = $1 AND order_id = $2 AND status = 'PLANNED'`,
+            [group.deliveryId, orderId, group.warehouseCode],
+          );
+          if (!updated.rowCount) throw new CrmConflictError('DELIVERY_LOCKED', 'Đợt giao vừa được yêu cầu xuất kho; vui lòng tải lại.');
+          await client.query(`DELETE FROM crm_schema.delivery_lines WHERE delivery_id = $1`, [group.deliveryId]);
+          await insertDeliveryLines(client, group.deliveryId, group);
+          ids.push(group.deliveryId);
+        } else {
+          ids.push(await insertDelivery(client, orderId, locked.code, group, actorId));
+        }
+      }
+      if (written) {
+        await writeAuditLog(client, {
+          entityType: SALES_ORDER_AUDIT_ENTITY,
+          entityId: orderId,
+          action: 'plan-issue-all',
+          actorId,
+          metadata: { code: locked.code, deliveries: ids.length },
+        });
+      }
+      await bumpRevision(client, orderId, actorId);
+      return ids;
+    });
+  }
+
+  async issueAttempts(tenantId: string, orderId: string): Promise<ReadonlyMap<string, number>> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ delivery_id: string; cancelled: string }>(
+      `SELECT metadata->>'deliveryId' AS delivery_id, count(DISTINCT metadata->>'documentId') AS cancelled
+         FROM crm_schema.audit_log
+        WHERE entity_type = $1 AND entity_id = $2 AND action = $3 AND metadata ? 'deliveryId'
+        GROUP BY 1`,
+      [SALES_ORDER_AUDIT_ENTITY, orderId, ISSUE_CANCELLED_ACTION],
+    );
+    return new Map(result.rows.map((row) => [row.delivery_id, num(row.cancelled) + 1]));
+  }
+
+  revertIssueRequest(
+    tenantId: string,
+    orderId: string,
+    deliveryId: string,
+    documentId: string,
+    input: { readonly actorId: string; readonly reason: string | null },
+  ): Promise<boolean> {
+    return this.database.transaction(tenantId, async (client) => {
+      await lockOrder(client, orderId, null);
+      const reverted = await revertDeliveryRequest(client, tenantId, {
+        orderId,
+        deliveryId,
+        documentId,
+        by: 'SALES',
+        actorId: input.actorId,
+        reason: input.reason,
+      });
+      if (reverted) await bumpRevision(client, orderId, input.actorId);
+      return reverted;
     });
   }
 
@@ -812,6 +989,145 @@ export async function markServiceLinesDelivered(client: CrmSqlClient, deliveryId
   }
 }
 
+/** Nhật ký "yêu cầu xuất bị huỷ" của đợt (metadata `deliveryId`, `documentId`, `by`). */
+export const ISSUE_CANCELLED_ACTION = 'issue-cancelled';
+
+/**
+ * Đợt Đã yêu cầu xuất của đúng chứng từ `documentId` về Kế hoạch (Kho đã huỷ chứng từ nháp): bỏ mã chứng từ, giữ số
+ * lượng đợt để người bán sửa hoặc yêu cầu xuất lại (khoá chống lặp mới, xem `issueAttempts`); ghi nhật ký đơn; đơn
+ * hết yêu cầu xuất đang chờ thì lùi trạng thái (Đã xác nhận, hoặc Đã giao một phần). `by = INVENTORY` (thủ kho huỷ,
+ * đối soát) còn báo người phụ trách đơn qua outbox. Không tăng `revision`: bên gọi quyết định. Đợt không còn khớp
+ * (đã xuất, đã về Kế hoạch, đã sang chứng từ khác, đã huỷ theo đơn) thì không làm gì, trả `false`.
+ * Gọi trong transaction đã khoá đơn.
+ */
+export async function revertDeliveryRequest(
+  client: CrmSqlClient,
+  tenantId: string,
+  input: {
+    readonly orderId: string;
+    readonly deliveryId: string;
+    readonly documentId: string;
+    readonly by: DeliveryIssueCancel['by'];
+    readonly actorId: string | null;
+    readonly reason: string | null;
+  },
+): Promise<boolean> {
+  const delivery = (
+    await client.query<{ code: string; status: string; issue_document_id: string | null; issue_document_code: string | null }>(
+      `SELECT code, status, issue_document_id, issue_document_code FROM crm_schema.delivery_plans
+        WHERE id = $1 AND order_id = $2 FOR UPDATE`,
+      [input.deliveryId, input.orderId],
+    )
+  ).rows[0];
+  if (!delivery || delivery.status !== 'REQUESTED' || delivery.issue_document_id?.toLowerCase() !== input.documentId.toLowerCase()) {
+    return false;
+  }
+  await client.query(
+    `UPDATE crm_schema.delivery_plans
+        SET status = 'PLANNED', issue_document_id = NULL, issue_document_code = NULL, requested_at = NULL, requested_by = NULL,
+            updated_at = now()
+      WHERE id = $1`,
+    [input.deliveryId],
+  );
+  const order = (
+    await client.query<{ code: string; status: SalesOrderStatus; owner_user_id: string }>(
+      `SELECT code, status, owner_user_id FROM crm_schema.sales_orders WHERE id = $1`,
+      [input.orderId],
+    )
+  ).rows[0];
+  if (!order) return true;
+  const documentCode = delivery.issue_document_code;
+  const metadata = {
+    code: order.code,
+    deliveryId: input.deliveryId,
+    deliveryCode: delivery.code,
+    documentId: input.documentId,
+    documentCode,
+    by: input.by,
+  };
+  const next = await orderProgressStatus(client, input.orderId, order.status);
+  const reason =
+    input.reason ??
+    (input.by === 'INVENTORY'
+      ? `Kho đã huỷ chứng từ xuất ${documentCode ?? ''} của đợt ${delivery.code}; đợt về Kế hoạch.`
+      : `Đã rút yêu cầu xuất ${documentCode ?? ''} của đợt ${delivery.code}; đợt về Kế hoạch.`);
+  if (next !== order.status) {
+    await setStatus(client, input.orderId, order.status, next, ISSUE_CANCELLED_ACTION, input.actorId, reason, metadata);
+  } else {
+    await writeAuditLog(client, {
+      entityType: SALES_ORDER_AUDIT_ENTITY,
+      entityId: input.orderId,
+      action: ISSUE_CANCELLED_ACTION,
+      actorId: input.actorId,
+      reason,
+      metadata,
+    });
+  }
+  if (input.by === 'INVENTORY') {
+    const payload: CrmDeliveryIssueCancelledPayload = {
+      orderId: input.orderId,
+      orderCode: order.code,
+      deliveryId: input.deliveryId,
+      deliveryCode: delivery.code,
+      documentId: input.documentId,
+      documentCode,
+      ownerUserId: order.owner_user_id,
+      actorUserId: input.actorId,
+      recipientUserIds: [order.owner_user_id],
+      summary: `Kho đã huỷ yêu cầu xuất ${documentCode ?? ''} của đợt ${delivery.code} (đơn ${order.code}); đợt về Kế hoạch, cần yêu cầu xuất lại.`,
+      deepLink: salesOrderDeepLink(input.orderId),
+    };
+    await writeCrmOutbox(client, tenantId, {
+      type: CRM_DELIVERY_ISSUE_CANCELLED,
+      aggregateType: 'crm-delivery',
+      aggregateId: input.deliveryId,
+      payload,
+    });
+  }
+  return true;
+}
+
+/** Lần huỷ yêu cầu xuất gần nhất của từng đợt của đơn (đọc từ nhật ký). */
+async function lastIssueCancels(client: CrmSqlClient, orderId: string): Promise<Map<string, DeliveryIssueCancel>> {
+  const result = await client.query<{ delivery_id: string; at: Date; actor_id: string | null; reason: string | null; document_code: string | null; by: string | null }>(
+    `SELECT DISTINCT ON (metadata->>'deliveryId') metadata->>'deliveryId' AS delivery_id, at, actor_id, reason,
+            metadata->>'documentCode' AS document_code, metadata->>'by' AS by
+       FROM crm_schema.audit_log
+      WHERE entity_type = $1 AND entity_id = $2 AND action = $3 AND metadata ? 'deliveryId'
+      ORDER BY metadata->>'deliveryId', at DESC, id DESC`,
+    [SALES_ORDER_AUDIT_ENTITY, orderId, ISSUE_CANCELLED_ACTION],
+  );
+  return new Map(
+    result.rows.map((row) => [
+      row.delivery_id,
+      {
+        at: toIso(row.at) ?? '',
+        documentCode: row.document_code,
+        by: row.by === 'SALES' ? 'SALES' : 'INVENTORY',
+        actorId: row.actor_id,
+        reason: row.reason,
+      },
+    ]),
+  );
+}
+
+/** Trạng thái đơn nên có theo tiến độ giao hiện tại (đơn đang khoá); không đổi thì trả `current`. */
+export async function orderProgressStatus(client: CrmSqlClient, orderId: string, current: SalesOrderStatus): Promise<SalesOrderStatus> {
+  const progress = await client.query<{ all_delivered: boolean; any_delivered: boolean; open_requests: boolean }>(
+    `SELECT COALESCE(bool_and(delivered_quantity >= quantity), false) AS all_delivered,
+            COALESCE(bool_or(delivered_quantity > 0), false) AS any_delivered,
+            EXISTS (SELECT 1 FROM crm_schema.delivery_plans WHERE order_id = $1 AND status = 'REQUESTED') AS open_requests
+       FROM crm_schema.sales_order_lines WHERE order_id = $1`,
+    [orderId],
+  );
+  const row = progress.rows[0];
+  return orderStatusAfterDelivery(current, {
+    allDelivered: row?.all_delivered ?? false,
+    anyDelivered: row?.any_delivered ?? false,
+    openRequests: row?.open_requests ?? false,
+  });
+}
+
 /**
  * Tính lại trạng thái đơn sau khi số đã giao đổi (T4-12, T4-13): giao đủ thì
  * Đã giao đủ, có phần đã giao thì Đã giao một phần; chứng từ đảo thì lùi lại.
@@ -831,19 +1147,7 @@ export async function refreshOrderProgress(
   );
   const current = order.rows[0]?.status;
   if (!current) return 'CANCELLED';
-  const progress = await client.query<{ all_delivered: boolean; any_delivered: boolean; open_requests: boolean }>(
-    `SELECT COALESCE(bool_and(delivered_quantity >= quantity), false) AS all_delivered,
-            COALESCE(bool_or(delivered_quantity > 0), false) AS any_delivered,
-            EXISTS (SELECT 1 FROM crm_schema.delivery_plans WHERE order_id = $1 AND status = 'REQUESTED') AS open_requests
-       FROM crm_schema.sales_order_lines WHERE order_id = $1`,
-    [orderId],
-  );
-  const row = progress.rows[0];
-  const next = orderStatusAfterDelivery(current, {
-    allDelivered: row.all_delivered,
-    anyDelivered: row.any_delivered,
-    openRequests: row.open_requests,
-  });
+  const next = await orderProgressStatus(client, orderId, current);
   const metadata = { code: order.rows[0].code, ...options.metadata };
   if (next !== current) await setStatus(client, orderId, current, next, options.action, options.actorId, null, metadata);
   if (next === 'DELIVERED') {
@@ -929,6 +1233,10 @@ interface DeliveryRow {
   issue_document_code: string | null;
   requested_at: Date | null;
   issued_at: Date | null;
+  return_status: DeliveryReturnStatus | null;
+  return_document_id: string | null;
+  return_document_code: string | null;
+  return_requested_at: Date | null;
 }
 
 interface DeliveryLineRow {
@@ -966,6 +1274,7 @@ function toSummary(row: HeadRow): SalesOrderSummary {
     ownerUserId: row.owner_user_id,
     late: row.late && !['CANCELLED', 'DONE'].includes(row.status),
     outstanding: num(row.outstanding),
+    anyDelivered: row.any_delivered === true,
     updatedAt: toIso(row.updated_at) ?? '',
   };
 }
@@ -1011,7 +1320,7 @@ function toLine(row: LineRow, plannedQuantity: number): SalesOrderLine {
   };
 }
 
-function toDelivery(row: DeliveryRow, lines: readonly DeliveryLineRow[], today: string): DeliveryPlan {
+function toDelivery(row: DeliveryRow, lines: readonly DeliveryLineRow[], today: string, lastIssueCancel: DeliveryIssueCancel | null): DeliveryPlan {
   const plannedDate = toDateOnly(row.planned_date) ?? '';
   return {
     id: row.id,
@@ -1027,6 +1336,11 @@ function toDelivery(row: DeliveryRow, lines: readonly DeliveryLineRow[], today: 
     requestedAt: toIso(row.requested_at),
     issuedAt: toIso(row.issued_at),
     late: isDeliveryLate({ status: row.status, plannedDate }, today),
+    lastIssueCancel,
+    returnStatus: row.return_status ?? null,
+    returnDocumentId: row.return_document_id ?? null,
+    returnDocumentCode: row.return_document_code ?? null,
+    returnRequestedAt: toIso(row.return_requested_at ?? null),
     lines: lines.map(
       (line): DeliveryLine => ({
         id: line.id,

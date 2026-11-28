@@ -131,7 +131,7 @@ describe('ReceivableAdjustmentService', () => {
       message: 'Người lập điều chỉnh không được tự duyệt.',
     });
     await service.approve(actor({ userId: 'ql-1', canReadAll: true }), ADJUSTMENT, { revision: 1 });
-    expect(store.approveAdjustment).toHaveBeenCalledWith(TENANT, ADJUSTMENT, 1, 'ql-1', expect.any(String));
+    expect(store.approveAdjustment).toHaveBeenCalledWith(TENANT, ADJUSTMENT, 1, 'ql-1', expect.any(String), 'Kế toán');
   });
 
   it('cổng cho bảo hành: mặc định giảm trừ, idempotent theo nguồn', async () => {

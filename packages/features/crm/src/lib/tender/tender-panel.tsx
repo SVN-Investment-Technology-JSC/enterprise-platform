@@ -8,16 +8,37 @@ import {
   type TenderPartner,
   type TenderProfile,
 } from '@enterprise-platform/contracts-crm';
-import { Popconfirm, formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import { FileSignature, Gavel, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { StatusPill } from '../components/crm-ui';
 import { ContractFormDialog } from '../contracts/contracts-page';
 import { deleteTenderPartner, getTender, tenderPlanAction, type TenderPlanAction } from '../crm-api';
 import { useCrm } from '../crm-context';
 import { formatMoney, personName } from '../sales.model';
 import styles from '../sales.module.scss';
+import {
+  ApprovalPanel,
+  Callout,
+  Card,
+  DataTable,
+  EmptyState,
+  FlowList,
+  IconAction,
+  InfoItem,
+  InfoList,
+  LoadingState,
+  PersonChip,
+  PrimaryCell,
+  Steps,
+  TextCell,
+  actionsColumn,
+  type DataColumn,
+  type FlowEntry,
+} from '../ui';
 import { PartnerDialog, ResultDialog, TenderFormDialog } from './tender-dialogs';
 import { TENDER_PLAN_STATUS_TONE, isTenderConflict, tenderActions, tenderErrorMessage } from './tender.model';
+import { roundTitle, tenderSteps } from './tender-view.model';
 
 const DONE: Record<TenderPlanAction, string> = {
   submit: 'Đã trình duyệt phương án chào thầu.',
@@ -26,23 +47,34 @@ const DONE: Record<TenderPlanAction, string> = {
 };
 
 /**
- * Khối "Hồ sơ thầu" trong ngăn chi tiết dự án luồng Chào thầu: thông tin gói thầu, liên danh, duyệt phương án
- * (các vòng), kết quả Trúng/Trượt và hợp đồng từ kết quả trúng. `version` của hồ sơ chống ghi đè: 409 thì tải lại.
+ * Hồ sơ thầu của dự án luồng Chào thầu: khối duyệt phương án (đang chờ duyệt hoặc vừa bị từ chối) ở đầu, các bước (hồ
+ * sơ, duyệt phương án, kết quả), thông tin gói thầu, liên danh, các vòng duyệt, kết quả Trúng/Trượt và hợp đồng từ kết
+ * quả trúng. `version` của hồ sơ chống ghi đè:
+ * 409 thì tải lại.
  */
 export function TenderPanel({
   opportunity,
   onChanged,
   onOpenContract,
+  part = 'full',
+  onProfile,
 }: {
   opportunity: OpportunityDetail;
   onChanged: () => void;
   onOpenContract?: (id: string) => void;
+  /**
+   * `approval`: chỉ khối duyệt phương án (đặt dưới đầu trang dự án, cùng vị trí với mọi khối duyệt khác của CRM);
+   * `body`: hồ sơ thầu không kèm khối duyệt (tab Hồ sơ thầu); `full`: cả hai.
+   */
+  part?: 'full' | 'approval' | 'body';
+  /** Báo sau mỗi thao tác làm đổi hồ sơ (để phần còn lại trên trang tải lại). */
+  onProfile?: () => void;
 }) {
   const { capabilities, people, currentUserId } = useCrm();
   const [profile, setProfile] = useState<TenderProfile | null | undefined>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<'form' | 'result' | 'reject' | 'contract'>();
+  const [dialog, setDialog] = useState<'form' | 'result' | 'contract'>();
   const [partner, setPartner] = useState<TenderPartner | 'new'>();
 
   const reload = useCallback(async () => {
@@ -59,10 +91,11 @@ export function TenderPanel({
     void reload();
   }, [reload]);
 
-  /** Nhận hồ sơ mới từ server sau một thao tác; `changed` báo cho ngăn chi tiết tải lại (giai đoạn có thể đổi). */
+  /** Nhận hồ sơ mới từ server sau một thao tác; `changed` báo cho trang chi tiết tải lại (giai đoạn có thể đổi). */
   const adopt = (next: TenderProfile, changed = false) => {
     setProfile(next);
     setError(undefined);
+    onProfile?.();
     if (changed) onChanged();
   };
 
@@ -84,22 +117,63 @@ export function TenderPanel({
     }
   }
 
-  if (profile === undefined && !error) return null;
+  const id = opportunity.id;
+  const actions = profile ? tenderActions(profile, capabilities, currentUserId) : [];
+  const can = (action: (typeof actions)[number]) => actions.includes(action);
+  const canPartners = can('partners');
+
+  // Dựng lại mỗi lần vẽ: cột phụ thuộc quyền, trạng thái bận và hàm thao tác của lần vẽ này.
+  const partnerColumns: DataColumn<TenderPartner>[] = (() => {
+    const all: DataColumn<TenderPartner>[] = [
+      { title: 'Đối tác', dataIndex: 'name', width: 280, render: (value: string) => <PrimaryCell title={value} /> },
+      { title: 'Phạm vi đảm nhận', dataIndex: 'scope', width: 360, render: (value: string | null) => <TextCell value={value} /> },
+    ];
+    if (canPartners) {
+      all.push(
+        actionsColumn<TenderPartner>(
+          (row) => (
+            <>
+              <IconAction label="Sửa đối tác" icon={<Pencil size={15} />} disabled={busy} onClick={() => setPartner(row)} />
+              <IconAction
+                label="Xoá đối tác"
+                danger
+                disabled={busy}
+                icon={<Trash2 size={15} />}
+                confirm={{
+                  title: 'Xoá đối tác này khỏi liên danh?',
+                  okText: 'Xoá',
+                  onConfirm: () => runAction(() => deleteTenderPartner(id, row.id), 'Đã xoá đối tác.').then(() => undefined),
+                }}
+              />
+            </>
+          ),
+          88,
+        ),
+      );
+    }
+    return all;
+  })();
+
+  if (part === 'approval' && !profile) return null;
+  if (profile === undefined && !error) return <LoadingState lines={4} label="Đang tải hồ sơ thầu" />;
   const canCreate = capabilities.isTenantAdmin || capabilities.canWriteOpportunity;
 
   if (!profile) {
     return (
-      <section className={styles.panel} aria-label="Hồ sơ thầu">
-        <h4 className={styles.sectionTitle}>Hồ sơ thầu</h4>
-        {error ? <p className={styles.alert}>{error}</p> : null}
-        <p className={styles.muted}>Dự án này chưa có hồ sơ thầu.</p>
-        {canCreate && opportunity.stageInfo.semantic === 'OPEN' ? (
-          <div className={styles.toolbar}>
-            <button type="button" className={styles.buttonPrimary} onClick={() => setDialog('form')}>
-              Tạo hồ sơ thầu
-            </button>
-          </div>
-        ) : null}
+      <Card title="Hồ sơ thầu" icon={<Gavel size={16} />}>
+        {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
+        <EmptyState
+          title="Dự án này chưa có hồ sơ thầu"
+          description="Hồ sơ thầu gồm thông tin gói thầu, liên danh, phương án chào thầu cần duyệt và kết quả thầu."
+          icon={<Gavel size={22} />}
+          action={
+            canCreate && opportunity.stageInfo.semantic === 'OPEN' ? (
+              <button type="button" className={styles.buttonPrimary} onClick={() => setDialog('form')}>
+                <Plus size={14} /> Tạo hồ sơ thầu
+              </button>
+            ) : undefined
+          }
+        />
         {dialog === 'form' ? (
           <TenderFormDialog
             opportunityId={opportunity.id}
@@ -110,215 +184,218 @@ export function TenderPanel({
             }}
           />
         ) : null}
-      </section>
+      </Card>
     );
   }
 
-  const actions = tenderActions(profile, capabilities, currentUserId);
-  const can = (action: (typeof actions)[number]) => actions.includes(action);
   const plan = profile.plan;
-  const id = opportunity.id;
+  const rounds: FlowEntry[] = profile.rounds.map((round) => {
+    const head = roundTitle(round);
+    const decided = round.decidedAt
+      ? ` · Quyết định ${formatDateTime(round.decidedAt)}${round.decidedBy ? ` bởi ${personName(people, round.decidedBy)}` : ''}`
+      : '';
+    return {
+      id: round.id,
+      title: head.title,
+      tone: head.tone,
+      meta: `Trình ${formatDateTime(round.submittedAt)} bởi ${personName(people, round.submittedBy)}${decided}`,
+      note: round.reason ? `Lý do: ${round.reason}` : undefined,
+    };
+  });
+  /** Duyệt, từ chối từ khối duyệt; lỗi ném ra câu cho người dùng để khối giữ ý kiến đang nhập và báo ngay dưới nút. */
+  async function decide(action: 'approve' | 'reject', comment: string): Promise<void> {
+    if (!profile) return;
+    setBusy(true);
+    try {
+      const body = action === 'reject' || comment ? { version: profile.version, reason: comment } : { version: profile.version };
+      adopt(await tenderPlanAction(id, action, body));
+      toast.success(DONE[action]);
+    } catch (cause) {
+      if (isTenderConflict(cause)) await reload();
+      throw new Error(tenderErrorMessage(cause, 'Không thực hiện được thao tác.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const canDecide = can('approve');
+  const approval =
+    plan.status === 'PENDING' || (plan.status === 'REJECTED' && plan.decisionReason) ? (
+      <ApprovalPanel
+        subject={`Phương án chào thầu vòng ${plan.roundNo || 1}`}
+        state={plan.status === 'PENDING' ? 'pending' : 'rejected'}
+        canDecide={canDecide}
+        submitted={
+          plan.submittedBy || plan.submittedAt
+            ? [plan.submittedBy ? personName(people, plan.submittedBy) : '', plan.submittedAt ? formatDateTime(plan.submittedAt) : ''].filter(Boolean).join(' · ')
+            : undefined
+        }
+        waitingOn={
+          plan.via === 'PROCEDURE'
+            ? `Quy trình${plan.procedureInstanceCode ? ` (hồ sơ ${plan.procedureInstanceCode})` : ''}`
+            : 'Người có quyền duyệt báo giá'
+        }
+        reasons={
+          plan.status === 'REJECTED' && plan.decisionReason
+            ? [`${plan.decidedBy ? personName(people, plan.decidedBy) : 'Người duyệt'}: ${plan.decisionReason}`]
+            : []
+        }
+        facts={[
+          { label: 'Gói thầu', value: profile.packageName },
+          { label: 'Bên mời thầu', value: profile.inviterName },
+          { label: 'Liên danh', value: profile.hasJointVenture ? `${profile.partners.length} đối tác` : 'Không' },
+        ]}
+        approveLabel="Duyệt phương án"
+        rejectLabel="Từ chối phương án"
+        onApprove={canDecide ? (comment) => decide('approve', comment) : undefined}
+        onReject={can('reject') ? (comment) => decide('reject', comment) : undefined}
+      />
+    ) : null;
+  if (part === 'approval') return approval;
+  const deadlinePassed = !!profile.submissionDeadline && !profile.submittedAt && Date.parse(profile.submissionDeadline) < Date.now();
 
   return (
-    <section className={styles.panel} aria-label="Hồ sơ thầu">
-      <div className={styles.detailHead}>
-        <h4 className={styles.sectionTitle}>Hồ sơ thầu</h4>
-        {profile.result ? (
-          <StatusPill tone={profile.result === 'WON' ? 'success' : 'danger'}>{TENDER_RESULT_LABELS[profile.result]}</StatusPill>
-        ) : null}
-      </div>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      <dl className={styles.facts}>
-        <dt>Tên gói thầu</dt>
-        <dd>{profile.packageName}</dd>
-        <dt>Bên mời thầu</dt>
-        <dd>{profile.inviterName}</dd>
-        <dt>Mã gói thầu</dt>
-        <dd>{profile.packageCode ?? ''}</dd>
-        <dt>Hạn nộp</dt>
-        <dd>{profile.submissionDeadline ? formatDateTime(profile.submissionDeadline) : ''}</dd>
-        <dt>Hình thức nộp</dt>
-        <dd>{profile.submissionMethod ? TENDER_SUBMISSION_METHOD_LABELS[profile.submissionMethod] : ''}</dd>
-        <dt>Người nộp</dt>
-        <dd>{profile.submitterUserId ? personName(people, profile.submitterUserId) : ''}</dd>
-        <dt>Đã nộp lúc</dt>
-        <dd>{profile.submittedAt ? formatDateTime(profile.submittedAt) : ''}</dd>
-        <dt>Liên danh</dt>
-        <dd>{profile.hasJointVenture ? 'Có' : 'Không'}</dd>
-        <dt>Kịch bản chọn</dt>
-        <dd style={{ whiteSpace: 'pre-wrap' }}>{profile.scenario ?? ''}</dd>
-      </dl>
-      {can('edit') ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonGhost} onClick={() => setDialog('form')}>
-            Sửa hồ sơ thầu
-          </button>
-        </div>
+    <section aria-label="Hồ sơ thầu" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {error ? (
+        <Callout tone="danger" role="alert">
+          {error}
+        </Callout>
       ) : null}
+      {part === 'full' ? approval : null}
+      <Card aria-label="Tiến độ hồ sơ thầu">
+        <Steps steps={tenderSteps(profile)} aria-label="Tiến độ hồ sơ thầu" />
+      </Card>
+
+      <Card
+        title="Thông tin gói thầu"
+        icon={<Gavel size={16} />}
+        extra={
+          <>
+            {profile.result ? <StatusPill tone={profile.result === 'WON' ? 'success' : 'danger'}>{TENDER_RESULT_LABELS[profile.result]}</StatusPill> : null}
+            {can('edit') ? (
+              <button type="button" className={styles.buttonGhost} onClick={() => setDialog('form')}>
+                <Pencil size={14} /> Sửa hồ sơ thầu
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <InfoList columns={3}>
+          <InfoItem label="Tên gói thầu">{profile.packageName}</InfoItem>
+          <InfoItem label="Bên mời thầu">{profile.inviterName}</InfoItem>
+          <InfoItem label="Mã gói thầu">{profile.packageCode}</InfoItem>
+          <InfoItem label="Hạn nộp">
+            {profile.submissionDeadline ? (
+              <span className={deadlinePassed ? styles.fieldError : undefined}>
+                {formatDateTime(profile.submissionDeadline)}
+                {deadlinePassed ? ' (đã qua)' : ''}
+              </span>
+            ) : null}
+          </InfoItem>
+          <InfoItem label="Hình thức nộp">{profile.submissionMethod ? TENDER_SUBMISSION_METHOD_LABELS[profile.submissionMethod] : null}</InfoItem>
+          <InfoItem label="Người nộp">
+            {profile.submitterUserId ? <PersonChip name={personName(people, profile.submitterUserId)} userId={profile.submitterUserId} /> : null}
+          </InfoItem>
+          <InfoItem label="Đã nộp lúc">{profile.submittedAt ? formatDateTime(profile.submittedAt) : null}</InfoItem>
+          <InfoItem label="Liên danh">{profile.hasJointVenture ? 'Có' : 'Không'}</InfoItem>
+          <InfoItem label="Kịch bản chọn" wide>
+            {profile.scenario ? <span style={{ whiteSpace: 'pre-wrap' }}>{profile.scenario}</span> : null}
+          </InfoItem>
+        </InfoList>
+      </Card>
 
       {profile.hasJointVenture ? (
-        <>
-          <h4 className={styles.sectionTitle}>Đối tác liên danh</h4>
-          {profile.partners.length ? (
-            <ul className={styles.timeline}>
-              {profile.partners.map((item) => (
-                <li key={item.id} className={styles.timelineItem}>
-                  <div>
-                    <div className={styles.timelineTitle}>{item.name}</div>
-                    {item.scope ? <div className={styles.muted}>Phạm vi: {item.scope}</div> : null}
-                  </div>
-                  {can('partners') ? (
-                    <div className={styles.rowActions}>
-                      <button type="button" className={styles.rowAction} onClick={() => setPartner(item)}>
-                        Sửa
-                      </button>
-                      <Popconfirm
-                        title="Xoá đối tác này khỏi liên danh?"
-                        okText="Xoá"
-                        cancelText="Huỷ"
-                        onConfirm={() => runAction(() => deleteTenderPartner(id, item.id), 'Đã xoá đối tác.').then(() => undefined)}
-                      >
-                        <button type="button" className={styles.rowActionDanger} disabled={busy}>
-                          Xoá
-                        </button>
-                      </Popconfirm>
-                    </div>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.muted}>Chưa có đối tác. Cần ít nhất một đối tác trước khi trình duyệt phương án.</p>
-          )}
-          {can('partners') ? (
-            <div className={styles.toolbar}>
+        <Card
+          flush
+          title="Đối tác liên danh"
+          subtitle={profile.partners.length ? `${profile.partners.length} đối tác` : undefined}
+          extra={
+            canPartners ? (
               <button type="button" className={styles.buttonGhost} onClick={() => setPartner('new')}>
-                Thêm đối tác
+                <Plus size={14} /> Thêm đối tác
               </button>
-            </div>
-          ) : null}
-        </>
+            ) : null
+          }
+        >
+          <DataTable<TenderPartner>
+            tableId="crm.tender.partners"
+            aria-label="Bảng đối tác liên danh"
+            rowKey="id"
+            columns={partnerColumns}
+            rows={profile.partners}
+            clientSort
+            noun="đối tác"
+            empty={{ title: 'Chưa có đối tác', description: 'Cần ít nhất một đối tác trước khi trình duyệt phương án.' }}
+          />
+        </Card>
       ) : null}
 
-      <h4 className={styles.sectionTitle}>Duyệt phương án chào thầu</h4>
-      <p>
-        <StatusPill tone={TENDER_PLAN_STATUS_TONE[plan.status]}>{TENDER_PLAN_STATUS_LABELS[plan.status]}</StatusPill>{' '}
-        <span className={styles.muted}>Vòng {plan.roundNo || 1}</span>
-      </p>
-      {plan.status === 'REJECTED' && plan.decisionReason ? (
-        <p className={styles.warning} role="status">
-          Bị từ chối{plan.decidedBy ? ` bởi ${personName(people, plan.decidedBy)}` : ''}: {plan.decisionReason}
-        </p>
-      ) : null}
-      {profile.planLocked ? (
-        <p className={styles.muted}>Phương án đang chờ duyệt nên khoá sửa kịch bản, liên danh và đối tác.</p>
-      ) : null}
-      {plan.status === 'APPROVED' ? (
-        <p className={styles.muted}>Sửa kịch bản, liên danh hoặc đối tác sẽ đưa phương án về trạng thái đang soạn để duyệt lại.</p>
-      ) : null}
-      {plan.procedureInstanceCode ? <p className={styles.muted}>Hồ sơ Quy trình: {plan.procedureInstanceCode}</p> : null}
-      {actions.some((item) => item === 'submit' || item === 'approve' || item === 'reject') ? (
-        <div className={styles.toolbar}>
-          {can('submit') ? (
-            <button
-              type="button"
-              className={styles.buttonPrimary}
-              disabled={busy}
-              onClick={() => void runAction(() => tenderPlanAction(id, 'submit', { version: profile.version }), DONE.submit)}
-            >
-              Trình duyệt phương án
-            </button>
-          ) : null}
-          {can('approve') ? (
-            <Popconfirm
-              title="Duyệt phương án chào thầu?"
-              okText="Duyệt"
-              cancelText="Huỷ"
-              onConfirm={() => runAction(() => tenderPlanAction(id, 'approve', { version: profile.version }), DONE.approve).then(() => undefined)}
-            >
-              <button type="button" className={styles.buttonPrimary} disabled={busy}>
-                Duyệt phương án
+      <Card
+        title="Duyệt phương án chào thầu"
+        subtitle={`Vòng ${plan.roundNo || 1}`}
+        extra={<StatusPill tone={TENDER_PLAN_STATUS_TONE[plan.status]}>{TENDER_PLAN_STATUS_LABELS[plan.status]}</StatusPill>}
+      >
+        {profile.planLocked ? <Callout tone="warning">Phương án đang chờ duyệt nên khoá sửa kịch bản, liên danh và đối tác.</Callout> : null}
+        {plan.status === 'APPROVED' ? (
+          <Callout tone="info">Sửa kịch bản, liên danh hoặc đối tác sẽ đưa phương án về trạng thái đang soạn để duyệt lại.</Callout>
+        ) : null}
+        {plan.procedureInstanceCode ? <p className={styles.muted}>Hồ sơ Quy trình: {plan.procedureInstanceCode}</p> : null}
+        {can('submit') ? (
+          <div className={styles.toolbar}>
+            {can('submit') ? (
+              <button
+                type="button"
+                className={styles.buttonPrimary}
+                disabled={busy}
+                onClick={() => void runAction(() => tenderPlanAction(id, 'submit', { version: profile.version }), DONE.submit)}
+              >
+                <Send size={14} /> Trình duyệt phương án
               </button>
-            </Popconfirm>
-          ) : null}
-          {can('reject') ? (
-            <button type="button" className={styles.buttonDangerGhost} disabled={busy} onClick={() => setDialog('reject')}>
-              Từ chối phương án
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      {profile.rounds.length ? (
-        <ol className={styles.timeline}>
-          {profile.rounds.map((round) => (
-            <li key={round.id} className={styles.timelineItem}>
-              <div>
-                <div className={styles.timelineTitle}>
-                  Vòng {round.roundNo}:{' '}
-                  {round.decision === 'APPROVED' ? 'Đã duyệt' : round.decision === 'REJECTED' ? 'Bị từ chối' : 'Chờ duyệt'}
-                  {round.via === 'PROCEDURE' ? ' (qua Quy trình)' : ''}
-                </div>
-                {round.reason ? <div className={styles.muted}>Lý do: {round.reason}</div> : null}
-                <div className={styles.timelineMeta}>
-                  Trình {formatDateTime(round.submittedAt)} bởi {personName(people, round.submittedBy)}
-                  {round.decidedAt ? ` · Quyết định ${formatDateTime(round.decidedAt)}${round.decidedBy ? ` bởi ${personName(people, round.decidedBy)}` : ''}` : ''}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ol>
-      ) : null}
+            ) : null}
+          </div>
+        ) : null}
+        {rounds.length ? <FlowList entries={rounds} aria-label="Các vòng duyệt phương án" /> : <p className={styles.muted}>Chưa trình duyệt vòng nào.</p>}
+      </Card>
 
-      <h4 className={styles.sectionTitle}>Kết quả thầu</h4>
-      {profile.result ? (
-        <dl className={styles.facts}>
-          <dt>Kết quả</dt>
-          <dd>{TENDER_RESULT_LABELS[profile.result]}</dd>
-          {profile.winningPrice !== null ? (
-            <>
-              <dt>Giá trúng thầu</dt>
-              <dd>{formatMoney(profile.winningPrice)}</dd>
-            </>
-          ) : null}
-          {profile.winnerName ? (
-            <>
-              <dt>Đơn vị trúng thầu</dt>
-              <dd>{profile.winnerName}</dd>
-            </>
-          ) : null}
-          {profile.lostReason ? (
-            <>
-              <dt>Lý do trượt</dt>
-              <dd>{profile.lostReason}</dd>
-            </>
-          ) : null}
-          {profile.resultRecordedAt ? (
-            <>
-              <dt>Ghi nhận</dt>
-              <dd>
+      <Card
+        title="Kết quả thầu"
+        extra={
+          <>
+            {can('result') ? (
+              <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setDialog('result')}>
+                Ghi kết quả thầu
+              </button>
+            ) : null}
+            {profile.result === 'WON' && profile.contractDraft ? (
+              <button type="button" className={styles.buttonPrimary} onClick={() => setDialog('contract')}>
+                <FileSignature size={14} /> Tạo hợp đồng từ kết quả trúng
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        {profile.result ? (
+          <InfoList columns={3}>
+            <InfoItem label="Kết quả">
+              <StatusPill tone={profile.result === 'WON' ? 'success' : 'danger'}>{TENDER_RESULT_LABELS[profile.result]}</StatusPill>
+            </InfoItem>
+            {profile.winningPrice !== null ? <InfoItem label="Giá trúng thầu">{formatMoney(profile.winningPrice)}</InfoItem> : null}
+            {profile.winnerName ? <InfoItem label="Đơn vị trúng thầu">{profile.winnerName}</InfoItem> : null}
+            {profile.lostReason ? (
+              <InfoItem label="Lý do trượt" wide>
+                {profile.lostReason}
+              </InfoItem>
+            ) : null}
+            {profile.resultRecordedAt ? (
+              <InfoItem label="Ghi nhận">
                 {formatDateTime(profile.resultRecordedAt)}
                 {profile.resultRecordedBy ? ` · ${personName(people, profile.resultRecordedBy)}` : ''}
-              </dd>
-            </>
-          ) : null}
-        </dl>
-      ) : (
-        <p className={styles.muted}>Chưa có kết quả. Trúng cần phương án đã duyệt.</p>
-      )}
-      {can('result') ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setDialog('result')}>
-            Ghi kết quả thầu
-          </button>
-        </div>
-      ) : null}
-      {profile.result === 'WON' && profile.contractDraft ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonPrimary} onClick={() => setDialog('contract')}>
-            Tạo hợp đồng từ kết quả trúng
-          </button>
-        </div>
-      ) : null}
+              </InfoItem>
+            ) : null}
+          </InfoList>
+        ) : (
+          <p className={styles.muted}>Chưa có kết quả. Trúng cần phương án đã duyệt.</p>
+        )}
+      </Card>
 
       {dialog === 'form' ? (
         <TenderFormDialog
@@ -355,15 +432,6 @@ export function TenderPanel({
           onConflict={reload}
         />
       ) : null}
-      {dialog === 'reject' ? (
-        <RejectDialog
-          onClose={() => setDialog(undefined)}
-          onConfirm={async (reason) => {
-            const done = await runAction(() => tenderPlanAction(id, 'reject', { version: profile.version, reason }), DONE.reject);
-            if (done) setDialog(undefined);
-          }}
-        />
-      ) : null}
       {dialog === 'contract' && profile.contractDraft ? (
         <ContractFormDialog
           draft={profile.contractDraft}
@@ -375,35 +443,5 @@ export function TenderPanel({
         />
       ) : null}
     </section>
-  );
-}
-
-function RejectDialog({ onClose, onConfirm }: { onClose: () => void; onConfirm: (reason: string) => Promise<void> }) {
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string>();
-  const [submitting, setSubmitting] = useState(false);
-  return (
-    <CrmDialog
-      open
-      danger
-      title="Từ chối phương án chào thầu"
-      submitLabel="Từ chối"
-      submitting={submitting}
-      error={error}
-      onClose={onClose}
-      onSubmit={async () => {
-        if (!reason.trim()) return setError('Vui lòng nhập lý do từ chối.');
-        setSubmitting(true);
-        try {
-          await onConfirm(reason.trim());
-        } finally {
-          setSubmitting(false);
-        }
-      }}
-    >
-      <Field label="Lý do từ chối" required wide>
-        <textarea className={styles.textarea} rows={4} value={reason} maxLength={2000} autoFocus onChange={(event) => setReason(event.target.value)} />
-      </Field>
-    </CrmDialog>
   );
 }

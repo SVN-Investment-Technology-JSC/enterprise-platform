@@ -971,7 +971,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
   }),
   // Tài chính. Phiếu duyệt trực tiếp: báo người có quyền duyệt đúng loại phiếu (quyền đi cùng sự kiện, quản trị tenant luôn
-  // được tính). Phiếu duyệt qua quy trình đã được báo bằng `procedure.assignment.created`, không phát sự kiện này.
+  // được tính). Phiếu duyệt qua quy trình đã được báo bằng `procedure.assignment.created`, không phát sự kiện này. Phiếu thu
+  // tự động từ lần thu của CRM (mới tạo hoặc gửi lại) cũng dùng sự kiện này, kèm tiêu đề riêng; người đề nghị không tự nhận.
   directPolicy({
     eventType: 'finance.approval.requested',
     module: 'finance',
@@ -980,7 +981,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     recipients: { kind: 'permissions-in-payload', field: 'approvalPermissions' },
     actorField: 'actorUserId',
     template: ({ payload, event }) => ({
-      title: 'Có phiếu cần phê duyệt',
+      title: text(payload, 'title', 'Có phiếu cần phê duyệt'),
       body: text(payload, 'summary', 'Một phiếu tài chính đang chờ bạn xử lý.'),
       deepLink: text(payload, 'deepLink', '/modules/finance'),
       sourceType: 'finance_approval',
@@ -1235,6 +1236,80 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       }),
     }),
   ),
+  // Kho đã xuất một đợt giao (đợt sang Đã xuất kho), hoặc Kho xuất cho đơn/đợt đã huỷ (`attention`, cần xử lý tay):
+  // báo người phụ trách đơn. Mỗi chứng từ xuất một thông báo.
+  directPolicy({
+    eventType: 'crm.delivery.issued',
+    module: 'crm',
+    category: 'result',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload }) => ({
+      title: text(payload, 'title', payload.attention === true ? 'Kho đã xuất hàng của đơn đã huỷ' : 'Kho đã xuất đợt giao'),
+      body: text(payload, 'summary', 'Kho đã xuất một đợt giao của đơn bán.'),
+      deepLink: text(payload, 'deepLink', '/modules/crm#orders'),
+      sourceType: 'crm_delivery',
+      sourceId: `${id(payload, 'deliveryId')}:crm.delivery.issued:${text(payload, 'documentId', '')}`,
+    }),
+  }),
+  // Thủ kho huỷ yêu cầu xuất nháp của đợt giao: đợt về Kế hoạch, người phụ trách đơn cần yêu cầu xuất lại.
+  directPolicy({
+    eventType: 'crm.delivery.issue-cancelled',
+    module: 'crm',
+    category: 'result',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload }) => ({
+      title: 'Kho đã huỷ yêu cầu xuất',
+      body: text(payload, 'summary', 'Kho đã huỷ yêu cầu xuất của một đợt giao.'),
+      deepLink: text(payload, 'deepLink', '/modules/crm#orders'),
+      sourceType: 'crm_delivery',
+      sourceId: `${id(payload, 'deliveryId')}:crm.delivery.issue-cancelled:${text(payload, 'documentId', '')}`,
+    }),
+  }),
+  // Nhập trả hàng của đợt đã xuất khi đơn bán bị huỷ: Kho đã lập phiếu nhập trả nháp, Kho đã ghi sổ phiếu, thủ kho huỷ
+  // phiếu. Báo người phụ trách đơn (người nhận ghi sẵn trong payload); mỗi phiếu nhập trả một thông báo cho mỗi loại.
+  ...(
+    [
+      ['crm.delivery.return-requested', 'Đã yêu cầu Kho nhập trả hàng', 'Đã yêu cầu Kho nhập trả hàng của một đợt giao.'],
+      ['crm.delivery.returned', 'Kho đã nhập trả hàng', 'Kho đã nhập trả hàng của một đợt giao.'],
+      ['crm.delivery.return-cancelled', 'Kho đã huỷ phiếu nhập trả', 'Kho đã huỷ phiếu nhập trả của một đợt giao.'],
+    ] as const
+  ).map(([eventType, title, fallback]) =>
+    directPolicy({
+      eventType,
+      module: 'crm',
+      category: 'result',
+      priority: 'actionable',
+      recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+      actorField: 'actorUserId',
+      template: ({ payload }) => ({
+        title,
+        body: text(payload, 'summary', fallback),
+        deepLink: text(payload, 'deepLink', '/modules/crm#orders'),
+        sourceType: 'crm_delivery',
+        sourceId: `${id(payload, 'deliveryId')}:${eventType}:${text(payload, 'returnDocumentId', '')}`,
+      }),
+    }),
+  ),
+  // Phiếu nhập trả nháp từ đơn bán đã huỷ: báo thủ kho (mọi người có quyền ghi phiếu Kho), mở màn Kho để ghi sổ khi hàng về.
+  directPolicy({
+    eventType: 'crm.delivery.return-pending-warehouse',
+    module: 'inventory',
+    category: 'task',
+    priority: 'actionable',
+    recipients: { kind: 'permission', permission: 'inventory.transaction.write' },
+    actorField: 'actorUserId',
+    template: ({ payload }) => ({
+      title: 'Có phiếu nhập trả hàng bán chờ ghi sổ',
+      body: text(payload, 'summary', 'Có phiếu nhập trả hàng của đơn bán đã huỷ chờ ghi sổ khi hàng về kho.'),
+      deepLink: text(payload, 'deepLink', '/modules/inventory#issue-requests'),
+      sourceType: 'crm_delivery',
+      sourceId: `${id(payload, 'deliveryId')}:crm.delivery.return-pending-warehouse:${text(payload, 'returnDocumentId', '')}`,
+    }),
+  }),
   // Duyệt vượt hạn mức qua Quy trình lỗi vĩnh viễn: yêu cầu chuyển sang duyệt trực tiếp trong Bán hàng, báo người lập đơn.
   directPolicy({
     eventType: 'crm.order.credit-approval-redirected',
@@ -1272,6 +1347,72 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: text(payload, 'deepLink', '/modules/crm#receivables'),
         sourceType: 'crm_receivable',
         sourceId: `${id(payload, idField)}:${eventType}:${String(payload[keyField] ?? '')}`,
+      }),
+    }),
+  ),
+  // Lần thu công nợ (Bán hàng) theo kết quả phiếu thu bên Tài chính: đã ghi sổ, bị trả lại (cần sửa và gửi lại), phiếu bị
+  // đảo, Tài chính từ chối tạo phiếu. Người nhận ghi sẵn trong payload: người thu và người phụ trách khách, trừ người thao
+  // tác. Người thu không có quyền Tài chính nên đường dẫn mở thẳng lần thu trong CRM. Mỗi lần đổi trạng thái một thông báo.
+  ...(
+    [
+      ['crm.receipt.posted', 'informational', 'Lần thu đã được ghi sổ'],
+      ['crm.receipt.returned', 'actionable', 'Lần thu bị trả lại, cần sửa'],
+      ['crm.receipt.reversed', 'actionable', 'Phiếu thu của lần thu đã bị đảo'],
+      ['crm.receipt.voucher-failed', 'actionable', 'Tài chính từ chối tạo phiếu thu'],
+    ] as const
+  ).map(([eventType, priority, title]) =>
+    directPolicy({
+      eventType,
+      module: 'crm',
+      category: 'result',
+      priority,
+      recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+      actorField: 'actorUserId',
+      template: ({ payload, event }) => ({
+        title,
+        body: text(payload, 'summary', 'Lần thu tiền có cập nhật từ Tài chính.'),
+        deepLink: text(payload, 'deepLink', '/modules/crm#receivables'),
+        sourceType: 'crm_receipt',
+        sourceId: `${id(payload, 'receiptId')}:${eventType}:${event.id}`,
+      }),
+    }),
+  ),
+  // Điều chỉnh công nợ: chờ duyệt báo người giữ quyền duyệt (quản lý bán hàng, quyền đi cùng sự kiện), trừ người lập; đã duyệt
+  // hoặc đã huỷ báo người lập và người phụ trách khách (`recipientUserIds`), trừ người thao tác.
+  directPolicy({
+    eventType: 'crm.receivable-adjustment.approval-requested',
+    module: 'crm',
+    category: 'approval',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'approvalPermissions' },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Điều chỉnh công nợ cần duyệt',
+      body: text(payload, 'summary', 'Có điều chỉnh công nợ đang chờ bạn duyệt.'),
+      deepLink: text(payload, 'deepLink', '/modules/crm#tasks'),
+      sourceType: 'crm_receivable_adjustment',
+      sourceId: `${id(payload, 'adjustmentId')}:crm.receivable-adjustment.approval-requested:${event.id}`,
+    }),
+  }),
+  ...(
+    [
+      ['crm.receivable-adjustment.approved', 'informational', 'Điều chỉnh công nợ đã được duyệt'],
+      ['crm.receivable-adjustment.cancelled', 'informational', 'Điều chỉnh công nợ đã bị huỷ'],
+    ] as const
+  ).map(([eventType, priority, title]) =>
+    directPolicy({
+      eventType,
+      module: 'crm',
+      category: 'result',
+      priority,
+      recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+      actorField: 'actorUserId',
+      template: ({ payload, event }) => ({
+        title,
+        body: text(payload, 'summary', 'Điều chỉnh công nợ có cập nhật mới.'),
+        deepLink: text(payload, 'deepLink', '/modules/crm#receivables'),
+        sourceType: 'crm_receivable_adjustment',
+        sourceId: `${id(payload, 'adjustmentId')}:${eventType}:${event.id}`,
       }),
     }),
   ),

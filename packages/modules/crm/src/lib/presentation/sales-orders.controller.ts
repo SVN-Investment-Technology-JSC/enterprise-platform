@@ -1,9 +1,12 @@
 import type {
+  CancelSalesOrderRequest,
   ConvertQuoteResult,
   CreateSalesOrderRequest,
   CrmMaterialStock,
   CrmPage,
   CrmWarehouseOption,
+  RequestIssueAllRequest,
+  RequestIssueAllResult,
   SalesOrderActionRequest,
   SalesOrderDetail,
   SalesOrderListQuery,
@@ -95,7 +98,10 @@ export class SalesOrdersController {
     return runCrm(() => this.orders.saveDelivery(crmActor(request), id, deliveryId, body(payload)));
   }
 
-  /** `request-issue` (yêu cầu xuất kho), `cancel` (bỏ đợt chưa yêu cầu xuất). */
+  /**
+   * `request-issue` (yêu cầu xuất kho), `cancel` (bỏ đợt chưa yêu cầu xuất), `cancel-issue` (rút yêu cầu xuất Kho chưa
+   * ghi sổ, đợt về Kế hoạch), `request-return` (đơn đã huỷ: yêu cầu Kho nhập trả lại phần còn lại; quản lý kinh doanh).
+   */
   @Post('orders/:id/deliveries/:deliveryId/:action')
   deliveryAction(
     @Req() request: CrmRequest,
@@ -108,17 +114,32 @@ export class SalesOrdersController {
       const actor = crmActor(request);
       if (action === 'request-issue') return this.orders.requestIssue(actor, id, deliveryId, body(payload));
       if (action === 'cancel') return this.orders.cancelDelivery(actor, id, deliveryId, body(payload));
+      if (action === 'cancel-issue') return this.orders.cancelIssueRequest(actor, id, deliveryId, body(payload));
+      if (action === 'request-return') return this.orders.requestDeliveryReturn(actor, id, deliveryId, body(payload));
       return Promise.reject(new CrmNotFoundError());
     });
   }
 
-  /** `confirm`, `cancel`, `close`. */
+  /**
+   * Yêu cầu xuất kho toàn bộ phần còn lại, mỗi kho một đợt (`crm.order.write`). Đợt gửi lỗi nằm trong `failed`, gọi
+   * lại để gửi lại.
+   */
+  @Post('orders/:id/request-issue-all')
+  requestIssueAll(
+    @Req() request: CrmRequest,
+    @Param('id') id: string,
+    @Body() payload: Payload<RequestIssueAllRequest>,
+  ): Promise<RequestIssueAllResult> {
+    return runCrm(() => this.orders.requestIssueAll(crmActor(request), id, body(payload)));
+  }
+
+  /** `confirm`, `cancel` (đơn có hàng đã xuất: quản lý kinh doanh, `confirmReturn`), `close`. */
   @Post('orders/:id/:action')
   act(
     @Req() request: CrmRequest,
     @Param('id') id: string,
     @Param('action') action: string,
-    @Body() payload: Payload<SalesOrderActionRequest>,
+    @Body() payload: Payload<CancelSalesOrderRequest>,
   ): Promise<SalesOrderDetail> {
     return runCrm(() => {
       const actor = crmActor(request);

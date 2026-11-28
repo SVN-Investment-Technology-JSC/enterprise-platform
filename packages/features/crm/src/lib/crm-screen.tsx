@@ -1,6 +1,6 @@
 'use client';
 
-import { CRM_NO_CAPABILITIES, type CrmStatus, type CrmTaskList } from '@enterprise-platform/contracts-crm';
+import { CRM_NO_CAPABILITIES, parseReceivableRoute, receiptRouteSub, type CrmStatus, type CrmTaskList } from '@enterprise-platform/contracts-crm';
 import { ModuleShell, useHashView, type ModuleNavItem } from '@enterprise-platform/feature-module-shell';
 import {
   CalendarClock,
@@ -41,7 +41,7 @@ import { CrmInventoryButton, CrmSectionSwitcher } from './crm-sidebar';
 import styles from './crm.module.scss';
 import { ActivityPanel } from './activities/activity-panel';
 import { CrmAntdProvider } from './components/crm-ui';
-import { CrmDataProvider, peopleOptions, useCrm } from './crm-context';
+import { CrmDataProvider } from './crm-context';
 import { CrmDashboard } from './dashboard/dashboard-page';
 import { CustomerDetail } from './customers/customer-detail';
 import { CustomerList } from './customers/customer-list';
@@ -61,7 +61,8 @@ import { WarrantyPage } from './warranty/warranty-page';
 import { ReportsPage } from './reports/reports-page';
 import { PriceListSyncBanner } from './pricing/price-list-sync-banner';
 import salesStyles from './sales.module.scss';
-import { AppIcon, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { AppIcon } from '@enterprise-platform/shared-ui';
+import { PageHeader } from './ui';
 import { TasksPage } from './tasks/tasks-page';
 import { parseQuoteSub } from './tasks/tasks.model';
 
@@ -202,7 +203,12 @@ export function CrmScreen() {
         <CrmDashboard capabilities={capabilities} navigate={navigate} />
       ) : status.tablesReady ? (
         <CrmAntdProvider>
-          <CrmDataProvider capabilities={capabilities} currentUserId={status.userId}>
+          <CrmDataProvider
+            capabilities={capabilities}
+            currentUserId={status.userId}
+            canAccessInventory={inventoryButtonState(status) === 'enabled'}
+            canViewFinanceVouchers={status.canViewFinanceVouchers === true}
+          >
             <SalesView page={current} sub={sub} navigate={navigate} replace={replaceHash} onTasksLoaded={onTasksLoaded} />
           </CrmDataProvider>
         </CrmAntdProvider>
@@ -309,7 +315,16 @@ function SalesView({
       );
     }
     case 'tasks':
-      return <TasksPage onOpenQuote={openQuote} onLoaded={onTasksLoaded} />;
+      return (
+        <TasksPage
+          onOpenQuote={openQuote}
+          onOpenOrder={openOrder}
+          onOpenReceivables={(customerId) => navigate('receivables', customerId)}
+          onOpenReceipt={(customerId, receiptId) => navigate('receivables', receiptRouteSub(customerId, receiptId))}
+          onOpenOpportunity={openOpportunity}
+          onLoaded={onTasksLoaded}
+        />
+      );
     case 'contracts':
       return sub ? (
         <ContractDetail
@@ -337,11 +352,15 @@ function SalesView({
       ) : (
         <OrdersPage onOpen={openOrder} />
       );
-    case 'receivables':
-      return sub ? (
+    case 'receivables': {
+      // `#receivables/<khách>?receipt=<lần thu>` (thông báo lần thu, Việc cần xử lý): mở sổ của khách kèm hộp lần thu.
+      const route = parseReceivableRoute(sub);
+      return route ? (
         <CustomerLedger
-          key={sub}
-          customerId={sub}
+          key={route.customerId}
+          customerId={route.customerId}
+          openReceiptId={route.receiptId}
+          onReceiptClosed={route.receiptId ? () => replace('receivables', route.customerId) : undefined}
           onBack={() => navigate('receivables')}
           onOpenCustomer={openCustomer}
           onOpenOrder={openOrder}
@@ -349,6 +368,7 @@ function SalesView({
       ) : (
         <ReceivablesPage onOpenCustomer={(customerId) => navigate('receivables', customerId)} />
       );
+    }
     case 'warranty':
       return sub ? (
         <WarrantyDetail
@@ -380,29 +400,20 @@ function SalesView({
   }
 }
 
-/** Hoạt động trong phạm vi dữ liệu, mặc định đang mở; lọc theo người được giao. */
+/**
+ * Hoạt động trong phạm vi dữ liệu, mặc định đang mở; lọc trạng thái, người được giao ngay trên thanh lọc của bảng.
+ * Hoạt động được thêm từ hồ sơ khách hàng hoặc dự án bán hàng nên trang không có nút thêm.
+ */
 function ActivitiesPage({ focusId }: { focusId?: string }) {
-  const { people } = useCrm();
-  const [assigneeUserId, setAssigneeUserId] = useState('');
+  const [total, setTotal] = useState<number>();
   return (
     <div className={salesStyles.page}>
-      <div className={salesStyles.toolbar}>
-        <SearchableSelect
-          className={salesStyles.filter}
-          options={peopleOptions(people)}
-          value={assigneeUserId}
-          placeholder="Mọi người được giao"
-          clearable
-          onChange={setAssigneeUserId}
-        />
-      </div>
-      <ActivityPanel
-        key={assigneeUserId}
-        scope={assigneeUserId ? { assigneeUserId } : {}}
-        focusId={focusId}
-        showTarget
-        defaultStatus="OPEN"
+      <PageHeader
+        title="Hoạt động"
+        count={total}
+        description="Cuộc gọi, buổi gặp, email và việc cần làm với khách hàng. Bấm một dòng để xem, sửa hoặc ghi kết quả."
       />
+      <ActivityPanel scope={{}} focusId={focusId} showTarget assigneeFilter defaultStatus="OPEN" onTotalChange={setTotal} />
     </div>
   );
 }

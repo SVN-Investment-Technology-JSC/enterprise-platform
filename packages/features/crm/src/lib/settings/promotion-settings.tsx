@@ -8,49 +8,64 @@ import {
   type PromotionDiscountType,
   type PromotionKind,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { Plus } from 'lucide-react';
+import { SearchableSelect, toast, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
+import { Gift, Pencil, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CrmDialog, Field } from '../components/crm-ui';
-import {
-  createPromotionCatalog,
-  errorMessage,
-  listPromotionCatalog,
-  updatePromotionCatalog,
-} from '../crm-api';
+import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { createPromotionCatalog, errorMessage, listPromotionCatalog, updatePromotionCatalog } from '../crm-api';
 import {
   EMPTY_PROMOTION_FORM,
   PROMOTION_DISCOUNT_LABELS,
+  PROMOTION_NOT_DEDUCTED_NOTE,
   promotionFormError,
   promotionFormToRequest,
   promotionStateLabel,
   promotionToForm,
-  promotionValidityLabel,
   promotionValueLabel,
   todayIso,
   type PromotionFormValues,
 } from '../promotions.model';
 import styles from '../sales.module.scss';
+import {
+  actionsColumn,
+  Card,
+  ChipGroup,
+  CodeCell,
+  DataTable,
+  FieldGroup,
+  FilterBar,
+  FilterItem,
+  FormSection,
+  IconAction,
+  NUMERIC_COLUMN,
+  PrimaryCell,
+  SearchInput,
+  useFormState,
+  type DataColumn,
+} from '../ui';
+import { ActiveSwitch, SettingsHeader } from './settings-kit';
+import { filterBySearch, validityText } from './settings.model';
 
-const kindOptions = PROMOTION_KINDS.map((kind) => ({
-  value: kind,
-  label: PROMOTION_KIND_LABELS[kind],
-}));
-const discountOptions = PROMOTION_DISCOUNT_TYPES.map((type) => ({
-  value: type,
-  label: PROMOTION_DISCOUNT_LABELS[type],
-}));
+const kindOptions = PROMOTION_KINDS.map((kind) => ({ value: kind, label: PROMOTION_KIND_LABELS[kind] }));
+const discountOptions = PROMOTION_DISCOUNT_TYPES.map((type) => ({ value: type, label: PROMOTION_DISCOUNT_LABELS[type] }));
+
+type StateFilter = 'all' | 'effective' | 'off';
+
+function stateTone(row: PromotionCatalogItem): 'success' | 'warning' | 'neutral' {
+  return row.effective ? 'success' : row.active ? 'warning' : 'neutral';
+}
 
 /** Danh mục "Khuyến mãi và chiết khấu" của Cài đặt (`crm.manage`); server kiểm quyền lại. */
 export function PromotionSettings() {
   const [items, setItems] = useState<PromotionCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
-  const [editing, setEditing] = useState<PromotionCatalogItem | 'new' | null>(
-    null,
-  );
+  const [editing, setEditing] = useState<PromotionCatalogItem | 'new' | null>(null);
+  const [busyId, setBusyId] = useState<string>();
+  const [search, setSearch] = useState('');
+  const [kind, setKind] = useState('');
+  const [state, setState] = useState<StateFilter>('all');
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -59,118 +74,135 @@ export function PromotionSettings() {
         setItems(rows);
         setError(undefined);
       })
-      .catch((cause) =>
-        setError(errorMessage(cause, 'Không tải được danh mục khuyến mãi.')),
-      )
+      .catch((cause) => setError(errorMessage(cause, 'Không tải được danh mục khuyến mãi.')))
       .finally(() => setLoading(false));
   }, []);
   useEffect(reload, [reload]);
 
   const toggle = useCallback(
     async (row: PromotionCatalogItem) => {
+      setBusyId(row.id);
       try {
         await updatePromotionCatalog(row.id, { active: !row.active });
-        toast.success(
-          row.active ? 'Đã tắt khuyến mãi.' : 'Đã bật lại khuyến mãi.',
-        );
+        toast.success(row.active ? 'Đã tắt khuyến mãi.' : 'Đã bật lại khuyến mãi.');
         reload();
       } catch (cause) {
         toast.error(errorMessage(cause, 'Không cập nhật được khuyến mãi.'));
+      } finally {
+        setBusyId(undefined);
       }
     },
     [reload],
   );
 
   const today = todayIso();
-  const columns = useMemo<ColumnsType<PromotionCatalogItem>>(
+  const columns = useMemo<DataColumn<PromotionCatalogItem>[]>(
     () => [
-      {
-        title: 'Mã',
-        dataIndex: 'code',
-        width: 150,
-        render: (value: string) => <span className={styles.mono}>{value}</span>,
-      },
-      { title: 'Tên', dataIndex: 'name', ellipsis: true },
+      { title: 'Mã', dataIndex: 'code', width: 150, render: (value: string) => <CodeCell value={value} /> },
+      { title: 'Tên', dataIndex: 'name', width: 280, render: (value: string, row) => <PrimaryCell title={value} sub={row.description ?? undefined} /> },
       {
         title: 'Loại',
         dataIndex: 'kind',
         width: 190,
+        sortValue: (row) => PROMOTION_KIND_LABELS[row.kind],
         render: (value: PromotionKind) => PROMOTION_KIND_LABELS[value],
       },
       {
         title: 'Mức giảm',
         key: 'value',
-        width: 150,
-        align: 'right',
+        width: 140,
+        ...NUMERIC_COLUMN,
+        sortValue: (row) => (row.discountType === 'NONE' ? -1 : row.value),
         render: (_: unknown, row) => promotionValueLabel(row),
       },
       {
         title: 'Hiệu lực',
         key: 'validity',
-        width: 190,
-        render: (_: unknown, row) => promotionValidityLabel(row),
+        width: 200,
+        sortValue: (row) => row.validFrom ?? '',
+        render: (_: unknown, row) => validityText(row.validFrom, row.validTo),
       },
       {
         title: 'Trạng thái',
         key: 'state',
-        width: 140,
-        render: (_: unknown, row) => (
-          <span
-            className={`${styles.pill} ${row.effective ? styles.pill_success : row.active ? styles.pill_warning : styles.pill_neutral}`}
-          >
-            {promotionStateLabel(row, today)}
-          </span>
-        ),
+        width: 150,
+        sortValue: (row) => promotionStateLabel(row, today),
+        render: (_: unknown, row) => <StatusPill tone={stateTone(row)}>{promotionStateLabel(row, today)}</StatusPill>,
       },
       {
-        title: '',
-        key: 'actions',
-        width: 130,
-        render: (_: unknown, row) => (
-          <span className={styles.rowActions}>
-            <button
-              type="button"
-              className={styles.rowAction}
-              onClick={() => setEditing(row)}
-            >
-              Sửa
-            </button>
-            <button
-              type="button"
-              className={row.active ? styles.rowActionDanger : styles.rowAction}
-              onClick={() => void toggle(row)}
-            >
-              {row.active ? 'Tắt' : 'Bật'}
-            </button>
-          </span>
+        title: 'Sử dụng',
+        dataIndex: 'active',
+        width: 120,
+        render: (active: boolean, row) => (
+          <ActiveSwitch checked={active} label={`Dùng khuyến mãi ${row.code}`} onText="Bật" offText="Tắt" busy={busyId === row.id} onChange={() => void toggle(row)} />
         ),
       },
+      actionsColumn<PromotionCatalogItem>((row) => <IconAction label={`Sửa khuyến mãi ${row.code}`} icon={<Pencil size={15} />} onClick={() => setEditing(row)} />, 56),
     ],
-    [today, toggle],
+    [busyId, today, toggle],
+  );
+
+  const rows = useMemo(
+    () =>
+      filterBySearch(items, search, (row) => [row.code, row.name, row.description])
+        .filter((row) => !kind || row.kind === kind)
+        .filter((row) => state === 'all' || (state === 'effective' ? row.effective : !row.effective)),
+    [items, search, kind, state],
+  );
+  const effectiveCount = items.filter((row) => row.effective).length;
+  const filtered = Boolean(search || kind) || state !== 'all';
+  const add = (
+    <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
+      <Plus size={15} /> Thêm khuyến mãi
+    </button>
   );
 
   return (
-    <section className={styles.tableCard} aria-label="Khuyến mãi và chiết khấu">
-      <div className={styles.toolbar}>
-        <h2 className={styles.title}>Khuyến mãi và chiết khấu</h2>
-        <button
-          type="button"
-          className={styles.buttonPrimary}
-          onClick={() => setEditing('new')}
+    <>
+      <SettingsHeader tab="promotions" count={loading && !items.length ? undefined : items.length} actions={add} />
+      <Card flush aria-label="Khuyến mãi và chiết khấu">
+        <FilterBar
+          active={filtered}
+          onReset={() => {
+            setSearch('');
+            setKind('');
+            setState('all');
+          }}
         >
-          <Plus size={14} /> Thêm khuyến mãi
-        </button>
-      </div>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      <Table<PromotionCatalogItem>
-        size="small"
-        rowKey="id"
-        loading={loading}
-        columns={columns}
-        dataSource={items}
-        pagination={false}
-        locale={{ emptyText: 'Chưa có khuyến mãi nào trong danh mục.' }}
-      />
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã, tên…" aria-label="Tìm khuyến mãi" />
+          <FilterItem wide>
+            <SearchableSelect options={kindOptions} value={kind} placeholder="Mọi loại" clearable onChange={setKind} />
+          </FilterItem>
+          <ChipGroup<StateFilter>
+            aria-label="Lọc theo hiệu lực"
+            value={state}
+            onChange={setState}
+            options={[
+              { value: 'all', label: 'Tất cả', count: items.length },
+              { value: 'effective', label: 'Đang hiệu lực', count: effectiveCount },
+              { value: 'off', label: 'Ngừng hoặc hết hạn', count: items.length - effectiveCount },
+            ]}
+          />
+        </FilterBar>
+        <DataTable<PromotionCatalogItem>
+          tableId="crm.settings.promotions"
+          aria-label="Bảng khuyến mãi"
+          rowKey="id"
+          columns={columns}
+          rows={rows}
+          loading={loading}
+          error={error}
+          onRetry={reload}
+          clientSort
+          noun="khuyến mãi"
+          onRowClick={(row) => setEditing(row)}
+          empty={
+            filtered
+              ? { title: 'Không có khuyến mãi phù hợp bộ lọc', description: 'Thử bỏ bớt điều kiện lọc.' }
+              : { title: 'Chưa có khuyến mãi nào trong danh mục', description: PROMOTION_NOT_DEDUCTED_NOTE, icon: <Gift size={22} />, action: add }
+          }
+        />
+      </Card>
       {editing ? (
         <PromotionDialog
           row={editing === 'new' ? undefined : editing}
@@ -181,34 +213,24 @@ export function PromotionSettings() {
           }}
         />
       ) : null}
-    </section>
+    </>
   );
 }
 
-function PromotionDialog({
-  row,
-  onClose,
-  onSaved,
-}: {
-  row?: PromotionCatalogItem;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [form, setForm] = useState<PromotionFormValues>(
-    row ? promotionToForm(row) : EMPTY_PROMOTION_FORM,
-  );
+function PromotionDialog({ row, onClose, onSaved }: { row?: PromotionCatalogItem; onClose: () => void; onSaved: () => void }) {
+  // Lập mới: hiệu lực từ hôm nay (sửa lại nếu cần); sửa thì giữ ngày đã lưu.
+  const form = useFormState<PromotionFormValues>(row ? promotionToForm(row) : { ...EMPTY_PROMOTION_FORM, validFrom: todayIso() });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
-  const patch = (next: Partial<PromotionFormValues>) =>
-    setForm((current) => ({ ...current, ...next }));
+  const { values } = form;
 
   async function submit() {
-    const invalid = promotionFormError(form);
+    const invalid = promotionFormError(values);
     if (invalid) return setError(invalid);
     setSubmitting(true);
     setError(undefined);
     try {
-      const body = promotionFormToRequest(form);
+      const body = promotionFormToRequest(values);
       if (row) await updatePromotionCatalog(row.id, body);
       else await createPromotionCatalog(body);
       toast.success('Đã lưu khuyến mãi.');
@@ -219,95 +241,67 @@ function PromotionDialog({
     }
   }
 
+  const percent = values.discountType === 'PERCENT';
   return (
     <CrmDialog
       open
+      wide
       title={row ? 'Sửa khuyến mãi' : 'Thêm khuyến mãi'}
+      subtitle={PROMOTION_NOT_DEDUCTED_NOTE}
+      dirty={form.dirty}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
-        <Field label="Loại" required>
-          <SearchableSelect
-            options={kindOptions}
-            value={form.kind}
-            onChange={(next) => next && patch({ kind: next as PromotionKind })}
-          />
+      <FormSection title="Thông tin">
+        <FieldGroup label="Loại" required wide>
+          <ChipGroup<PromotionKind> aria-label="Loại khuyến mãi" options={kindOptions} value={values.kind} onChange={(next) => form.set('kind', next)} />
+        </FieldGroup>
+        <Field label="Mã" required hint="Tự viết hoa khi lưu">
+          <input aria-label="Mã" className={styles.input} value={values.code} maxLength={40} onChange={(event) => form.set('code', event.target.value)} />
         </Field>
-        <Field label="Mã" required>
-          <input
-            aria-label="Mã"
-            className={styles.input}
-            value={form.code}
-            maxLength={40}
-            onChange={(event) => patch({ code: event.target.value })}
-          />
-        </Field>
-        <Field label="Tên" required wide>
-          <input
-            aria-label="Tên"
-            className={styles.input}
-            value={form.name}
-            maxLength={200}
-            onChange={(event) => patch({ name: event.target.value })}
-          />
-        </Field>
-        <Field label="Cách giảm" required>
-          <SearchableSelect
-            options={discountOptions}
-            value={form.discountType}
-            onChange={(next) =>
-              next && patch({ discountType: next as PromotionDiscountType })
-            }
-          />
-        </Field>
-        <Field
-          label={
-            form.discountType === 'PERCENT' ? 'Giá trị (%)' : 'Giá trị (đồng)'
-          }
-          hint={form.discountType === 'NONE' ? 'Không áp dụng' : undefined}
-        >
-          <input
-            aria-label="Giá trị"
-            className={styles.input}
-            inputMode="decimal"
-            value={form.discountType === 'NONE' ? '' : form.value}
-            disabled={form.discountType === 'NONE'}
-            onChange={(event) =>
-              patch({ value: event.target.value.replace(/[^\d.]/g, '') })
-            }
-          />
-        </Field>
-        <Field label="Hiệu lực từ ngày">
-          <input
-            aria-label="Hiệu lực từ ngày"
-            type="date"
-            className={styles.input}
-            value={form.validFrom}
-            onChange={(event) => patch({ validFrom: event.target.value })}
-          />
-        </Field>
-        <Field label="Hiệu lực đến ngày">
-          <input
-            aria-label="Hiệu lực đến ngày"
-            type="date"
-            className={styles.input}
-            value={form.validTo}
-            onChange={(event) => patch({ validTo: event.target.value })}
-          />
+        <Field label="Tên" required>
+          <input aria-label="Tên" className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
         <Field label="Mô tả" wide>
-          <textarea
-            className={styles.textarea}
-            rows={2}
-            value={form.description}
-            maxLength={1000}
-            onChange={(event) => patch({ description: event.target.value })}
+          <textarea className={styles.textarea} rows={2} value={values.description} maxLength={1000} onChange={(event) => form.set('description', event.target.value)} />
+        </Field>
+      </FormSection>
+      <FormSection title="Mức giảm">
+        <FieldGroup label="Cách giảm" required wide>
+          <ChipGroup<PromotionDiscountType>
+            aria-label="Cách giảm"
+            options={discountOptions}
+            value={values.discountType}
+            onChange={(next) => form.set('discountType', next)}
+          />
+        </FieldGroup>
+        <Field label={percent ? 'Giá trị (%)' : 'Giá trị (đồng)'} hint={values.discountType === 'NONE' ? 'Không áp dụng' : percent ? 'Từ 0 đến 100' : undefined}>
+          <VnNumberInput
+            aria-label="Giá trị"
+            className={styles.input}
+            maxDecimals={percent ? 2 : 0}
+            value={values.discountType === 'NONE' ? '' : values.value}
+            disabled={values.discountType === 'NONE'}
+            onChange={(value) => form.set('value', value)}
           />
         </Field>
-      </div>
+      </FormSection>
+      <FormSection title="Hiệu lực" hint="Bỏ trống là không giới hạn.">
+        <Field label="Hiệu lực từ ngày">
+          <DatePickerInput value={values.validFrom || undefined} onChange={(value) => form.set('validFrom', value)} height={38} aria-label="Hiệu lực từ ngày" />
+        </Field>
+        <Field label="Hiệu lực đến ngày">
+          <DatePickerInput
+            value={values.validTo || undefined}
+            min={values.validFrom || undefined}
+            onChange={(value) => form.set('validTo', value)}
+            height={38}
+            aria-label="Hiệu lực đến ngày"
+          />
+        </Field>
+      </FormSection>
     </CrmDialog>
   );
 }

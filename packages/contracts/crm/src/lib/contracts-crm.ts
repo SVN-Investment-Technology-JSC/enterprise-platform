@@ -79,4 +79,9 @@ export interface CrmStatus {
   readonly inventoryEntitled: boolean;
   /** Người dùng có quyền vào Kho (`inventory.read`). Chỉ để ẩn hiện nút; Kho vẫn tự kiểm quyền. */
   readonly canAccessInventory: boolean;
+  /**
+   * Người dùng xem được phiếu thu Tài chính lập từ CRM (`finance.read` hoặc `finance.receipt.approve`, quản trị tenant có
+   * cả hai): chỉ để hiện nút "Xem phiếu thu" ở lần thu; Tài chính vẫn tự kiểm quyền khi đọc phiếu. Lỗi đọc thì `false`.
+   */
+  readonly canViewFinanceVouchers: boolean;
 }

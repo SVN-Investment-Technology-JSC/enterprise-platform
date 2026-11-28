@@ -1,13 +1,14 @@
 'use client';
 
 import type { OpportunityDetail } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { createActivity, errorMessage } from '../crm-api';
-import { peopleOptions, useCrm } from '../crm-context';
+import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { PersonSelect } from '../ui';
 import {
   buildCareActivityRequest,
   defaultCareDate,
@@ -26,11 +27,19 @@ export function CareSuggestionDialog({
   opportunity: Pick<OpportunityDetail, 'id' | 'name' | 'ownerUserId'>;
   onClose: () => void;
 }) {
-  const { people } = useCrm();
-  const [assigneeUserId, setAssigneeUserId] = useState(opportunity.ownerUserId);
-  const [date, setDate] = useState(() => defaultCareDate());
-  const [subject, setSubject] = useState(() => defaultCareSubject(opportunity.name));
-  const [description, setDescription] = useState(() => defaultCareDescription());
+  const { people, currentUserId } = useCrm();
+  const [initial] = useState(() => ({
+    assigneeUserId: opportunity.ownerUserId,
+    date: defaultCareDate(),
+    subject: defaultCareSubject(opportunity.name),
+    description: defaultCareDescription(),
+  }));
+  const [assigneeUserId, setAssigneeUserId] = useState(initial.assigneeUserId);
+  const [date, setDate] = useState(initial.date);
+  const [subject, setSubject] = useState(initial.subject);
+  const [description, setDescription] = useState(initial.description);
+  const dirty =
+    assigneeUserId !== initial.assigneeUserId || date !== initial.date || subject !== initial.subject || description !== initial.description;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -57,13 +66,22 @@ export function CareSuggestionDialog({
       submitLabel="Tạo lịch"
       cancelLabel="Bỏ qua"
       submitting={submitting}
+      dirty={dirty}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
       <div className={styles.fieldGrid}>
         <Field label="Người phụ trách" required>
-          <SearchableSelect options={peopleOptions(people)} value={assigneeUserId} placeholder="Chọn người" onChange={setAssigneeUserId} />
+          <PersonSelect
+            people={people}
+            currentUserId={currentUserId}
+            value={assigneeUserId}
+            placeholder="Chọn người"
+            clearable={false}
+            aria-label="Người phụ trách chăm sóc"
+            onChange={setAssigneeUserId}
+          />
         </Field>
         <Field label="Ngày chăm sóc" required>
           <DatePickerInput value={date || undefined} onChange={setDate} height={38} aria-label="Ngày chăm sóc" />

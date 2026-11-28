@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+import type { CrmTask } from '@enterprise-platform/contracts-crm';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { fixtureTask, fixtureTaskList } from './tasks.fixtures';
 import { ReasonsCell, TasksPage } from './tasks-page';
@@ -8,57 +9,32 @@ import { AwaitingApprovalBlock } from './awaiting-approval-block';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 
-jest.mock('antd', () => ({
-  Table: ({
-    columns,
-    dataSource,
-    rowKey,
-    onRow,
-    locale,
-    pagination,
-  }: {
-    columns: { key?: string; title?: string; render?: (value: unknown, row: unknown, index: number) => unknown }[];
-    dataSource: Record<string, unknown>[];
-    rowKey: (row: unknown) => string;
-    onRow?: (row: unknown, index: number) => Record<string, unknown>;
-    locale?: { emptyText?: string };
-    pagination?: false | { pageSize?: number; hideOnSinglePage?: boolean };
-  }) => (
-    <table data-page-size={pagination ? pagination.pageSize : 'none'} data-hide-single={pagination ? String(pagination.hideOnSinglePage) : ''}>
-      <thead>
-        <tr>
-          {columns.map((column) => (
-            <th key={column.key}>{column.title}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {dataSource.length ? (
-          dataSource.map((row, index) => (
-            <tr key={rowKey(row)} data-testid="task-row" {...(onRow?.(row, index) ?? {})}>
-              {columns.map((column) => (
-                <td key={column.key}>{column.render?.(undefined, row, index) as never}</td>
-              ))}
-            </tr>
-          ))
-        ) : (
-          <tr>
-            <td>{locale?.emptyText}</td>
-          </tr>
-        )}
-      </tbody>
-    </table>
-  ),
-}));
+jest.mock('antd', () => ({ Table: jest.requireActual('./table.fixtures').FixtureTable }));
 
 jest.mock('@enterprise-platform/shared-ui', () => ({
   formatDateTime: (value: string) => (value ? `lúc ${value}` : ''),
+  SearchableSelect: () => null,
 }));
 
 const mockGetMyTasks = jest.fn();
+const mockQuoteAction = jest.fn();
+const mockGetQuote = jest.fn();
+const mockBusinessPlanAction = jest.fn();
+const mockDecideOrderCredit = jest.fn();
+const mockAdjustmentAction = jest.fn();
+const mockTenderPlanAction = jest.fn();
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
   getMyTasks: (...args: unknown[]) => mockGetMyTasks(...args),
+  quoteAction: (...args: unknown[]) => mockQuoteAction(...args),
+  getQuote: (...args: unknown[]) => mockGetQuote(...args),
+  businessPlanAction: (...args: unknown[]) => mockBusinessPlanAction(...args),
+  getBusinessPlan: jest.fn(),
+  decideOrderCredit: (...args: unknown[]) => mockDecideOrderCredit(...args),
+  adjustmentAction: (...args: unknown[]) => mockAdjustmentAction(...args),
+  listAdjustments: jest.fn(),
+  tenderPlanAction: (...args: unknown[]) => mockTenderPlanAction(...args),
+  getTender: jest.fn(),
 }));
 
 jest.mock('../crm-context', () => ({
@@ -67,137 +43,302 @@ jest.mock('../crm-context', () => ({
 
 const DIRECT = { subject: 'QUOTE', mode: 'DIRECT', procedureInstanceId: null, procedureInstanceCode: null } as const;
 
+const directQuote = (patch: Partial<CrmTask> = {}) => fixtureTask({ approval: DIRECT, revision: 7, ...patch });
+const credit = (patch: Partial<CrmTask> = {}) =>
+  fixtureTask({
+    kind: 'ORDER_CREDIT_APPROVAL',
+    quoteId: '',
+    quoteCode: '',
+    quoteName: null,
+    versionNo: 0,
+    marginPercent: null,
+    subjectType: 'ORDER_CREDIT',
+    subjectId: 'o1',
+    subjectCode: 'DB2600001',
+    orderId: 'o1',
+    amount: 50000000,
+    totalAmount: 50000000,
+    balance: 90000000,
+    creditLimit: 100000000,
+    reasons: ['Vượt hạn mức 40.000.000'],
+    approval: { ...DIRECT, subject: 'ORDER_CREDIT' },
+    ...patch,
+  });
+const adjustment = (patch: Partial<CrmTask> = {}) =>
+  credit({
+    kind: 'ADJUSTMENT_APPROVAL',
+    subjectType: 'ADJUSTMENT',
+    subjectId: 'adj1',
+    subjectCode: 'DC2600001',
+    orderId: null,
+    customerId: 'c9',
+    revision: 3,
+    adjustmentDirection: 'DECREASE',
+    reasons: ['Trả hàng lỗi'],
+    approval: { ...DIRECT, subject: 'ADJUSTMENT' },
+    ...patch,
+  });
+const tender = (patch: Partial<CrmTask> = {}) =>
+  credit({
+    kind: 'TENDER_PLAN_APPROVAL',
+    subjectType: 'TENDER_PLAN',
+    subjectId: 'opp1',
+    subjectCode: null,
+    subjectTitle: 'Gói thầu trạm bơm',
+    orderId: null,
+    opportunityId: 'opp1',
+    revision: 4,
+    reasons: [],
+    approval: { ...DIRECT, subject: 'TENDER_PLAN' },
+    ...patch,
+  });
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
 
-function table(name: string) {
-  return screen.getByRole('region', { name });
-}
-const headers = (region: HTMLElement) => within(region).getAllByRole('columnheader').map((cell) => cell.textContent);
+const panel = (name: RegExp) => screen.getByRole('region', { name });
+const tab = (name: RegExp) => screen.getByRole('tab', { name });
+const headers = () => screen.getAllByRole('columnheader').map((cell) => cell.textContent);
 
-describe('Trang Việc cần xử lý (TC-TSK-13)', () => {
-  it('hai bảng có mã, khách, tổng tiền, biên, lý do, cách duyệt; báo số việc ra ngoài', async () => {
+describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => {
+  it('ba tab có số đếm, mở sẵn Chờ tôi duyệt; mỗi việc một khối duyệt, báo số việc ra ngoài', async () => {
     const list = fixtureTaskList({
-      awaitingMe: [fixtureTask(), fixtureTask({ kind: 'BUSINESS_PLAN_APPROVAL', quoteId: 'q2', quoteCode: 'BG2600002', approval: { ...DIRECT, subject: 'BUSINESS_PLAN' } })],
-      mine: [fixtureTask({ kind: 'QUOTE_REJECTED', quoteId: 'q3', quoteCode: 'BG2600003', approval: null, reasons: ['Giá quá thấp'], marginPercent: null, ownerName: null, ownerUserId: 'u2' })],
+      awaitingMe: [directQuote(), credit()],
+      mine: [fixtureTask({ kind: 'QUOTE_REJECTED', quoteId: 'q3', approval: null })],
+      waiting: [],
     });
     mockGetMyTasks.mockResolvedValue(list);
     const loaded = jest.fn();
-    render(<TasksPage onOpenQuote={jest.fn()} onOpenProcedure={jest.fn()} onLoaded={loaded} />);
+    render(<TasksPage onOpenQuote={jest.fn()} onLoaded={loaded} />);
 
-    await screen.findByText('Chờ tôi duyệt (2)');
+    expect(await screen.findByRole('region', { name: /Chờ bạn duyệt: Báo giá Báo giá bơm \(v2\)/ })).toBeTruthy();
     expect(loaded).toHaveBeenCalledWith(list);
-    const awaiting = table('Chờ tôi duyệt');
-    expect(headers(awaiting)).toEqual(['Mã', 'Khách hàng', 'Việc', 'Phiên bản', 'Tổng cộng', 'Biên', 'Cách duyệt', 'Người trình', 'Lúc trình', 'Lý do cần duyệt']);
-    const [first, second] = within(awaiting).getAllByTestId('task-row');
-    expect(first.textContent).toContain('Duyệt báo giá');
-    expect(first.textContent).toContain('BG2600001');
-    expect(first.textContent).toContain('v2');
-    expect(within(first).getByTitle('BG2600001 - Báo giá bơm (v2)')).toBeTruthy();
-    expect(first.textContent).toContain('Công ty A');
-    expect(first.textContent).toContain('Nguyễn Văn An');
-    expect(first.textContent).toContain('lúc 2026-11-09T03:05:00.000Z');
-    expect(first.textContent).toMatch(/125\.000\.000/);
-    expect(first.textContent).toContain('Biên lợi nhuận dưới ngưỡng');
-    expect(first.textContent).toContain('Qua Quy trình HS-0007');
-    expect(first.getAttribute('title')).toBe('Duyệt trên Quy trình');
-    expect(within(first).queryByRole('button')).toBeNull();
-    expect(second.textContent).toContain('Duyệt phương án kinh doanh');
-    expect(second.textContent).toContain('Trực tiếp');
+    expect(tab(/Chờ tôi duyệt/).getAttribute('aria-selected')).toBe('true');
+    expect(tab(/Chờ tôi duyệt/).textContent).toContain('2');
+    expect(tab(/Việc của tôi/).textContent).toContain('1');
+    expect(tab(/Đang chờ người khác duyệt/).textContent).toContain('0');
+    const order = panel(/Đơn bán DB2600001 vượt hạn mức công nợ/);
+    expect(order.textContent).toContain('Vượt hạn mức 40.000.000');
+    expect(order.textContent).toContain('Dư nợ');
+    expect(order.textContent).toContain('Hạn mức');
+    expect(order.textContent).toContain('Nguyễn Văn An · lúc 2026-11-09T03:05:00.000Z');
+    // Chờ tôi duyệt không phải bảng: không có cột mã.
+    expect(screen.queryByRole('columnheader')).toBeNull();
+  });
 
-    // Bảng Việc của tôi: người phụ trách, không có cột Biên (mọi dòng rỗng), không có Cách duyệt.
-    const mine = table('Việc của tôi');
-    expect(headers(mine)).toEqual(['Mã', 'Khách hàng', 'Việc', 'Phiên bản', 'Tổng cộng', 'Người phụ trách', 'Lúc có kết quả', 'Lý do']);
-    const row = within(mine).getByTestId('task-row');
+  it('Chờ tôi duyệt trống: mở tab đầu tiên có việc; trống hết thì câu trống gọn', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ waiting: [fixtureTask({ kind: 'QUOTE_PENDING', waitingOn: 'Trưởng nhóm' })] }));
+    const { unmount } = render(<TasksPage onOpenQuote={jest.fn()} />);
+    await waitFor(() => expect(tab(/Đang chờ người khác duyệt/).getAttribute('aria-selected')).toBe('true'));
+    unmount();
+
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList());
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    expect(await screen.findByText('Không có việc nào đang chờ bạn duyệt.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalledTimes(3));
+  });
+
+  it('lọc theo loại việc trong tab đang mở, có số đếm; đổi tab thì về Tất cả', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [directQuote(), credit(), adjustment(), tender()] }));
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    await screen.findByRole('region', { name: /Đơn bán DB2600001/ });
+    const chips = within(screen.getByRole('radiogroup', { name: 'Loại việc' }));
+    expect(chips.getAllByRole('radio').map((chip) => chip.textContent)).toEqual([
+      'Tất cả4',
+      'Báo giá1',
+      'Phương án kinh doanh0',
+      'Vượt hạn mức1',
+      'Điều chỉnh công nợ1',
+      'Phương án thầu1',
+      'Lần thu tiền0',
+    ]);
+    fireEvent.click(chips.getByRole('radio', { name: /Điều chỉnh công nợ/ }));
+    expect(within(screen.getByRole('list', { name: 'Việc chờ tôi duyệt' })).getAllByRole('region')).toHaveLength(1);
+    expect(panel(/Giảm trừ công nợ DC2600001/)).toBeTruthy();
+    fireEvent.click(chips.getByRole('radio', { name: /Phương án kinh doanh/ }));
+    expect(screen.getByText('Không có việc nào thuộc loại này đang chờ bạn duyệt.')).toBeTruthy();
+    fireEvent.click(tab(/Việc của tôi/));
+    expect(within(screen.getByRole('radiogroup', { name: 'Loại việc' })).getByRole('radio', { name: /Tất cả/ }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('duyệt báo giá trực tiếp: gửi revision của việc, việc biến mất, số đếm và thanh bên cập nhật', async () => {
+    const quote = directQuote();
+    mockGetMyTasks.mockResolvedValueOnce(fixtureTaskList({ awaitingMe: [quote, credit()] })).mockResolvedValue(fixtureTaskList({ awaitingMe: [credit()] }));
+    mockQuoteAction.mockResolvedValue({});
+    const loaded = jest.fn();
+    render(<TasksPage onOpenQuote={jest.fn()} onLoaded={loaded} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    fireEvent.change(within(region).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Đồng ý' } });
+    fireEvent.click(within(region).getByRole('button', { name: /Duyệt/ }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /Báo giá Báo giá bơm/ })).toBeNull());
+    expect(mockQuoteAction).toHaveBeenCalledWith('q1', 2, 'approve', { revision: 7, reason: 'Đồng ý' });
+    await waitFor(() => expect(loaded).toHaveBeenLastCalledWith(fixtureTaskList({ awaitingMe: [credit()] })));
+    expect(tab(/Chờ tôi duyệt/).textContent).toContain('1');
+  });
+
+  it('thiếu revision: đọc báo giá để lấy rồi mới duyệt', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [directQuote({ revision: undefined })] }));
+    mockGetQuote.mockResolvedValue({ version: { revision: 11 } });
+    mockQuoteAction.mockResolvedValue({});
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    fireEvent.click(within(region).getByRole('button', { name: /Duyệt/ }));
+    await waitFor(() => expect(mockQuoteAction).toHaveBeenCalledWith('q1', 2, 'approve', { revision: 11, reason: null }));
+    expect(mockGetQuote).toHaveBeenCalledWith('q1', 2);
+  });
+
+  it('từ chối cần lý do; vượt hạn mức, điều chỉnh (huỷ), phương án thầu gọi đúng API', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [credit(), adjustment(), tender()] }));
+    mockDecideOrderCredit.mockResolvedValue({});
+    mockAdjustmentAction.mockResolvedValue({});
+    mockTenderPlanAction.mockResolvedValue({});
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+
+    const order = await screen.findByRole('region', { name: /Đơn bán DB2600001/ });
+    fireEvent.click(within(order).getByRole('button', { name: /Từ chối/ }));
+    expect(within(order).getByRole('alert').textContent).toContain('Ghi lý do từ chối');
+    expect(mockDecideOrderCredit).not.toHaveBeenCalled();
+    fireEvent.change(within(order).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Khách nợ lâu' } });
+    fireEvent.click(within(order).getByRole('button', { name: /Từ chối/ }));
+    await waitFor(() => expect(mockDecideOrderCredit).toHaveBeenCalledWith('o1', 'reject', { reason: 'Khách nợ lâu' }));
+
+    const adjust = panel(/Giảm trừ công nợ DC2600001/);
+    fireEvent.change(within(adjust).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Sai số tiền' } });
+    fireEvent.click(within(adjust).getByRole('button', { name: /Huỷ điều chỉnh/ }));
+    await waitFor(() => expect(mockAdjustmentAction).toHaveBeenCalledWith('adj1', 'cancel', { revision: 3, reason: 'Sai số tiền' }));
+
+    const plan = panel(/Phương án chào thầu Gói thầu trạm bơm/);
+    expect(within(plan).getByRole('button', { name: /Trả về sửa/ })).toBeTruthy();
+    fireEvent.click(within(plan).getByRole('button', { name: /Duyệt/ }));
+    await waitFor(() => expect(mockTenderPlanAction).toHaveBeenCalledWith('opp1', 'approve', { version: 4, reason: null }));
+  });
+
+  it('lỗi khi duyệt: báo lỗi trong khối, việc vẫn còn', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [credit()] }));
+    mockDecideOrderCredit.mockRejectedValue({ message: 'Đơn không có yêu cầu duyệt vượt hạn mức đang chờ.' });
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const order = await screen.findByRole('region', { name: /Đơn bán DB2600001/ });
+    fireEvent.click(within(order).getByRole('button', { name: /Duyệt/ }));
+    expect((await within(order).findByRole('alert')).textContent).toContain('Đơn không có yêu cầu duyệt vượt hạn mức đang chờ.');
+    expect(panel(/Đơn bán DB2600001/)).toBeTruthy();
+  });
+
+  it('qua Quy trình: nút "Duyệt trên Quy trình" sang hồ sơ, quay về Việc cần xử lý; không có ô duyệt tại chỗ', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [fixtureTask()] }));
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    const link = within(region).getByRole('link', { name: /Duyệt trên Quy trình/ });
+    expect(link.getAttribute('href')).toBe(`/modules/procedure?returnTo=${encodeURIComponent('/modules/crm#tasks')}#workspace/inst-1`);
+    expect(within(region).queryByRole('textbox')).toBeNull();
+  });
+
+  it('nút Mở: báo giá kèm quay về, đơn bán, sổ công nợ của khách, cơ hội', async () => {
+    mockGetMyTasks.mockResolvedValue(
+      fixtureTaskList({ awaitingMe: [directQuote({ kind: 'BUSINESS_PLAN_APPROVAL', approval: { ...DIRECT, subject: 'BUSINESS_PLAN' } }), credit(), adjustment(), tender()] }),
+    );
+    const openers = { onOpenQuote: jest.fn(), onOpenOrder: jest.fn(), onOpenReceivables: jest.fn(), onOpenOpportunity: jest.fn() };
+    render(<TasksPage {...openers} />);
+    const open = async (name: RegExp) => fireEvent.click(within(await screen.findByRole('region', { name })).getByRole('button', { name: 'Mở' }));
+    await open(/Phương án kinh doanh của báo giá/);
+    expect(openers.onOpenQuote).toHaveBeenCalledWith('q1?panel=business-plan&from=tasks');
+    await open(/Đơn bán DB2600001/);
+    expect(openers.onOpenOrder).toHaveBeenCalledWith('o1');
+    await open(/Giảm trừ công nợ/);
+    expect(openers.onOpenReceivables).toHaveBeenCalledWith('c9');
+    await open(/Phương án chào thầu/);
+    expect(openers.onOpenOpportunity).toHaveBeenCalledWith('opp1');
+  });
+
+  it('Việc của tôi: bảng gọn, cột đầu là tên (mã và phiên bản ở dòng phụ), bấm dòng mở báo giá', async () => {
+    const onOpenQuote = jest.fn();
+    mockGetMyTasks.mockResolvedValue(
+      fixtureTaskList({
+        mine: [fixtureTask({ kind: 'QUOTE_REJECTED', quoteId: 'q3', quoteCode: 'BG2600003', approval: null, reasons: ['Giá quá thấp'], actorName: null, actorUserId: 'u2' })],
+      }),
+    );
+    render(<TasksPage onOpenQuote={onOpenQuote} />);
+    await waitFor(() => expect(tab(/Việc của tôi/).getAttribute('aria-selected')).toBe('true'));
+    expect(headers()).toEqual(['Nội dung', 'Khách hàng', 'Việc', 'Giá trị', 'Người duyệt', 'Lúc có kết quả', 'Lý do', 'Thao tác']);
+    const row = screen.getByTestId('table-row');
+    expect(row.textContent).toContain('Báo giá bơm');
+    expect(row.textContent).toContain('Báo giá BG2600003 · v2');
     expect(row.textContent).toContain('Báo giá bị từ chối duyệt');
     expect(row.textContent).toContain('Trần Thị Bình');
     expect(row.textContent).toContain('Giá quá thấp');
-  });
-
-  it('không có việc: câu trống tiếng Việt ở cả hai bảng; Làm mới tải lại', async () => {
-    mockGetMyTasks.mockResolvedValue(fixtureTaskList());
-    render(<TasksPage onOpenQuote={jest.fn()} />);
-    await screen.findByText('Không có báo giá hay phương án kinh doanh nào đang chờ bạn duyệt.');
-    expect(screen.getByText('Không có báo giá nào của bạn cần xử lý.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalledTimes(2));
-  });
-
-  it('Đang chờ duyệt: cột Đang chờ (bước, người duyệt); bấm mở báo giá trong CRM, không sang Quy trình', async () => {
-    const onOpenQuote = jest.fn();
-    const onOpenProcedure = jest.fn();
-    mockGetMyTasks.mockResolvedValue(
-      fixtureTaskList({ waiting: [fixtureTask({ kind: 'QUOTE_PENDING', quoteId: 'q7', waitingOn: 'Trưởng nhóm duyệt · Trần Văn B' })] }),
-    );
-    render(<TasksPage onOpenQuote={onOpenQuote} onOpenProcedure={onOpenProcedure} />);
-    await screen.findByText('Đang chờ duyệt (1)');
-    const waiting = table('Đang chờ duyệt');
-    expect(headers(waiting)).toEqual(['Mã', 'Khách hàng', 'Việc', 'Phiên bản', 'Tổng cộng', 'Biên', 'Đang chờ', 'Người trình', 'Lúc trình', 'Lý do cần duyệt']);
-    const row = within(waiting).getByTestId('task-row');
-    expect(row.textContent).toContain('Báo giá đang chờ duyệt');
-    expect(row.textContent).toContain('Trưởng nhóm duyệt · Trần Văn B');
     fireEvent.click(row);
-    expect(onOpenQuote).toHaveBeenCalledWith('q7?from=tasks');
-    expect(onOpenProcedure).not.toHaveBeenCalled();
+    expect(onOpenQuote).toHaveBeenCalledWith('q3?from=tasks');
   });
 
-  it('mỗi bảng phân trang riêng như danh sách báo giá, 15 việc một trang; đủ một trang thì không có thanh phân trang', async () => {
-    const many = (kind: Parameters<typeof fixtureTask>[0] extends infer P ? (P extends { kind?: infer K } ? K : never) : never, prefix: string, count: number) =>
-      Array.from({ length: count }, (_, index) => fixtureTask({ kind, quoteId: `${prefix}${index}`, quoteCode: `${prefix.toUpperCase()}${index}` }));
+  it('Việc của tôi: lần thu bị trả lại cần sửa, kèm lý do và kế toán trả lại; Mở thẳng lần thu trong sổ công nợ', async () => {
+    const onOpenReceipt = jest.fn();
     mockGetMyTasks.mockResolvedValue(
-      fixtureTaskList({ awaitingMe: many('QUOTE_APPROVAL', 'a', 20), mine: many('QUOTE_REJECTED', 'm', 5), waiting: many('QUOTE_PENDING', 'w', 31) }),
+      fixtureTaskList({
+        mine: [
+          fixtureTask({
+            kind: 'RECEIPT_RETURNED',
+            quoteId: '',
+            quoteCode: '',
+            quoteName: null,
+            versionNo: 0,
+            marginPercent: null,
+            subjectType: 'RECEIPT',
+            subjectId: 'r1',
+            subjectCode: 'TT-0001',
+            customerId: 'c9',
+            customerName: 'Công ty B',
+            amount: 5000000,
+            totalAmount: 5000000,
+            actorUserId: 'kt1',
+            actorName: 'Kế toán Lan',
+            reasons: ['Sai số tài khoản'],
+            approval: null,
+          }),
+        ],
+      }),
     );
-    render(<TasksPage onOpenQuote={jest.fn()} />);
-    await screen.findByText('Chờ tôi duyệt (20)');
-    expect(within(table('Chờ tôi duyệt')).getAllByTestId('task-row')).toHaveLength(15);
-    expect(within(table('Việc của tôi')).getAllByTestId('task-row')).toHaveLength(5);
-    expect(within(table('Việc của tôi')).queryByRole('navigation', { name: 'Phân trang' })).toBeNull();
-    const waiting = table('Đang chờ duyệt');
-    expect(within(waiting).getByText('31 việc · 3 trang')).toBeTruthy();
-    fireEvent.click(within(waiting).getByRole('button', { name: '3' }));
-    expect(within(waiting).getAllByTestId('task-row')).toHaveLength(1);
-    // Đổi trang bảng này không đổi trang bảng khác.
-    expect(within(table('Chờ tôi duyệt')).getAllByTestId('task-row')).toHaveLength(15);
+    render(<TasksPage onOpenQuote={jest.fn()} onOpenReceipt={onOpenReceipt} />);
+    await waitFor(() => expect(tab(/Việc của tôi/).getAttribute('aria-selected')).toBe('true'));
+    const row = screen.getByTestId('table-row');
+    expect(row.textContent).toContain('Lần thu tiền TT-0001');
+    expect(row.textContent).toContain('Lần thu bị trả lại cần sửa');
+    expect(row.textContent).toContain('Kế toán Lan');
+    expect(row.textContent).toContain('Sai số tài khoản');
+    fireEvent.click(within(row).getByRole('button', { name: 'Mở' }));
+    expect(onOpenReceipt).toHaveBeenCalledWith('c9', 'r1');
+  });
+
+  it('Đang chờ người khác duyệt: cột Đang chờ, mọi loại việc; 15 việc một trang', async () => {
+    const waiting = [
+      fixtureTask({ kind: 'QUOTE_PENDING', quoteId: 'q7', waitingOn: 'Trưởng nhóm duyệt · Trần Văn B' }),
+      credit({ kind: 'ORDER_CREDIT_PENDING', waitingOn: 'Quản lý kinh doanh' }),
+      ...Array.from({ length: 18 }, (_, index) => fixtureTask({ kind: 'QUOTE_PENDING', quoteId: `w${index}` })),
+    ];
+    const onOpenOrder = jest.fn();
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ waiting }));
+    render(<TasksPage onOpenQuote={jest.fn()} onOpenOrder={onOpenOrder} />);
+    await waitFor(() => expect(tab(/Đang chờ người khác duyệt/).getAttribute('aria-selected')).toBe('true'));
+    expect(headers()).toEqual(['Nội dung', 'Khách hàng', 'Việc', 'Giá trị', 'Đang chờ', 'Người trình', 'Lúc trình', 'Lý do cần duyệt', 'Thao tác']);
+    const rows = screen.getAllByTestId('table-row');
+    expect(rows).toHaveLength(15);
+    expect(rows[0].textContent).toContain('Trưởng nhóm duyệt · Trần Văn B');
+    expect(rows[1].textContent).toContain('Đơn vượt hạn mức đang chờ duyệt');
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Mở' }));
+    expect(onOpenOrder).toHaveBeenCalledWith('o1');
   });
 
   it('lỗi tải: báo lỗi, không vỡ trang', async () => {
     mockGetMyTasks.mockRejectedValue({ statusCode: 500 });
     render(<TasksPage onOpenQuote={jest.fn()} />);
-    expect((await screen.findByRole('alert')).textContent).toBe('Không tải được việc cần xử lý.');
-  });
-});
-
-describe('Bấm việc (TC-TSK-14, TC-TSK-15)', () => {
-  it('qua Quy trình: sang hồ sơ kèm returnTo về Việc cần xử lý; trực tiếp và việc của tôi: mở báo giá có nút quay về', async () => {
-    mockGetMyTasks.mockResolvedValue(
-      fixtureTaskList({
-        awaitingMe: [fixtureTask(), fixtureTask({ kind: 'BUSINESS_PLAN_APPROVAL', quoteId: 'q2', approval: { ...DIRECT, subject: 'BUSINESS_PLAN' } })],
-        mine: [fixtureTask({ kind: 'QUOTE_READY_TO_SEND', quoteId: 'q3', approval: null })],
-      }),
-    );
-    const openQuote = jest.fn();
-    const openProcedure = jest.fn();
-    render(<TasksPage onOpenQuote={openQuote} onOpenProcedure={openProcedure} />);
-    await screen.findByText('Chờ tôi duyệt (2)');
-    const [procedureRow, planRow] = within(table('Chờ tôi duyệt')).getAllByTestId('task-row');
-
-    fireEvent.click(procedureRow);
-    expect(openProcedure).toHaveBeenCalledWith(`/modules/procedure?returnTo=${encodeURIComponent('/modules/crm#tasks')}#workspace/inst-1`);
-    expect(openProcedure).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(planRow);
-    expect(openQuote).toHaveBeenLastCalledWith('q2?panel=business-plan&from=tasks');
-    fireEvent.click(within(table('Việc của tôi')).getByTestId('task-row'));
-    expect(openQuote).toHaveBeenLastCalledWith('q3?from=tasks');
-    expect(openQuote).toHaveBeenCalledTimes(2);
+    expect((await screen.findByRole('alert')).textContent).toContain('Không tải được việc cần xử lý.');
   });
 });
 
 describe('Khối Cần tôi duyệt ở danh sách báo giá (TC-TSK-16)', () => {
-  it('có việc: hiện số, mở rộng thì liệt kê, bấm mở đúng nơi và quay về danh sách báo giá', async () => {
+  it('có việc: hiện số (chỉ báo giá, PAKD), mở rộng thì liệt kê, bấm mở đúng nơi và quay về danh sách báo giá', async () => {
     mockGetMyTasks.mockResolvedValue(
-      fixtureTaskList({ awaitingMe: [fixtureTask(), fixtureTask({ quoteId: 'q2', quoteCode: 'BG2600002', approval: DIRECT })] }),
+      fixtureTaskList({ awaitingMe: [fixtureTask(), fixtureTask({ quoteId: 'q2', quoteCode: 'BG2600002', approval: DIRECT }), credit()] }),
     );
     const openQuote = jest.fn();
     const openProcedure = jest.fn();
@@ -211,8 +352,8 @@ describe('Khối Cần tôi duyệt ở danh sách báo giá (TC-TSK-16)', () =>
     expect(openQuote).toHaveBeenCalledWith('q2');
   });
 
-  it('không có việc hoặc lỗi tải: ẩn khối', async () => {
-    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ mine: [fixtureTask({ approval: null, kind: 'QUOTE_REJECTED' })] }));
+  it('không có việc của báo giá hoặc lỗi tải: ẩn khối', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ mine: [fixtureTask({ approval: null, kind: 'QUOTE_REJECTED' })], awaitingMe: [credit()] }));
     const { container, unmount } = render(<AwaitingApprovalBlock onOpenQuote={jest.fn()} />);
     await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalled());
     expect(container.textContent).toBe('');
@@ -234,4 +375,3 @@ describe('ReasonsCell', () => {
     expect(single.container.textContent).toBe('Giá quá thấp');
   });
 });
-

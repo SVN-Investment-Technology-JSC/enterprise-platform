@@ -2,6 +2,7 @@ import {
   CONTRACT_TYPE_LABELS,
   CONTRACT_TYPES,
   DEFAULT_CUSTOMER_KIND,
+  defaultContractTitle,
   type ContractQuotePreview,
   type ContractType,
   type CreateCustomerRequest,
@@ -22,6 +23,7 @@ import type {
   LinkableFormValues,
   LinkableKind,
 } from '@enterprise-platform/contracts-integration';
+import { vietnamToday } from '../application/pricing.service.js';
 import { CRM_LINKABLE_KINDS } from './linkable.mapper.js';
 
 /**
@@ -146,7 +148,12 @@ export const CONTRACT_QUOTE_FIELD = 'quoteId';
  * Ô "Báo giá" (không bắt buộc) như form gốc: tìm chỉ báo giá gắn được theo khách đang chọn (`filters`), chọn xong thì
  * xem trước dòng hàng sẽ nhận (`create-preview`, `contractQuotePreview`) và điền khách nếu còn trống.
  */
-export function contractCreateForm(options: { readonly people: readonly CrmPerson[] }): LinkableCreateForm {
+export function contractCreateForm(options: {
+  readonly people: readonly CrmPerson[];
+  /** Ngày điền sẵn cho ngày ký, hiệu lực từ (`yyyy-mm-dd`, giờ Việt Nam); mặc định hôm nay. */
+  readonly today?: string;
+}): LinkableCreateForm {
+  const today = options.today ?? vietnamToday(new Date());
   return {
     kind: CRM_LINKABLE_KINDS.contract,
     title: 'Lập hợp đồng',
@@ -187,8 +194,8 @@ export function contractCreateForm(options: { readonly people: readonly CrmPerso
         preview: true,
       },
       { key: 'title', label: 'Tên hợp đồng', type: 'text', maxLength: 300, required: true },
-      { key: 'signedDate', label: 'Ngày ký', type: 'date' },
-      { key: 'validFrom', label: 'Hiệu lực từ', type: 'date', required: true },
+      { key: 'signedDate', label: 'Ngày ký', type: 'date', defaultValue: today },
+      { key: 'validFrom', label: 'Hiệu lực từ', type: 'date', required: true, defaultValue: today },
       { key: 'validTo', label: 'Hiệu lực đến', type: 'date' },
       {
         key: 'value',
@@ -353,7 +360,7 @@ export function contractQuotePreview(preview: ContractQuotePreview): LinkableCre
     })),
     fill: {
       customerId: { value: preview.customerId, label: `${preview.customerCode} — ${preview.customerName}` },
-      title: { value: `Hợp đồng theo báo giá ${preview.quoteCode}` },
+      title: { value: defaultContractTitle({ quoteName: preview.quoteName, customerName: preview.customerName, quoteCode: preview.quoteCode }) },
     },
   };
 }

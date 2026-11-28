@@ -1,13 +1,12 @@
 'use client';
 
 import type { CrmCatalogMaterial } from '@enterprise-platform/contracts-crm';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { VnNumberInput } from '@enterprise-platform/shared-ui';
 import { useState } from 'react';
 import { formatQuantity } from '../fulfillment.model';
-import { formatPercent, parseNumber, parseVatRate } from '../pricing/pricing.model';
-import { formatMoney } from '../sales.model';
+import { formatPercent, parseInputNumber, parseVatRate } from '../pricing/pricing.model';
 import styles from '../sales.module.scss';
+import { CodeCell, DataTable, FormSection, MoneyCell, PrimaryCell, TextCell, type DataColumn } from '../ui';
 import { CatalogPager, CatalogSearchBar, useCatalogSearch } from './catalog-search';
 import { CrmDialog, Field } from './crm-ui';
 
@@ -42,56 +41,61 @@ export function MaterialPickerDialog({
    * bảng giá.
    */
   withOverridePrice?: boolean;
+  /** Số lượng không bắt buộc (dòng hợp đồng: mặt hàng + giá khung, số lượng nếu có). */
   quantityOptional?: boolean;
   onClose: () => void;
   onPick: (picked: PickedMaterial) => Promise<void>;
 }) {
   const catalog = useCatalogSearch();
+  const initialQuantity = quantityOptional ? '' : '1';
   const [selected, setSelected] = useState<CrmCatalogMaterial>();
-  const [quantity, setQuantity] = useState(quantityOptional ? '' : '1');
+  const [quantity, setQuantity] = useState(initialQuantity);
   const [price, setPrice] = useState('');
   const [overridePrice, setOverridePrice] = useState('');
   const [vat, setVat] = useState('10');
   const [overrideVat, setOverrideVat] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const dirty = Boolean(selected) || quantity !== initialQuantity || Boolean(price || overridePrice || overrideVat) || vat !== '10';
 
-  const columns: ColumnsType<CrmCatalogMaterial> = [
-    { title: 'Mã', dataIndex: 'code', width: 130, render: (value: string) => <span className={styles.mono}>{value}</span> },
-    { title: 'Tên', dataIndex: 'name', ellipsis: true },
-    { title: 'ĐVT', dataIndex: 'unit', width: 70 },
+  const columns: DataColumn<CrmCatalogMaterial>[] = [
+    { title: 'Mã', dataIndex: 'code', width: 120, render: (value: string) => <CodeCell value={value} /> },
+    { title: 'Tên mặt hàng', dataIndex: 'name', width: 260, render: (value: string) => <PrimaryCell title={value} /> },
+    { title: 'ĐVT', dataIndex: 'unit', width: 80, render: (value: string | null) => <TextCell value={value} /> },
     {
       title: 'Tồn khả dụng',
       dataIndex: 'totalAvailable',
-      width: 110,
+      width: 120,
       align: 'right',
+      sortValue: (row) => (row.kind === 'SERVICE' ? null : (row.totalAvailable ?? 0)),
       render: (value: number | null, row) => (row.kind === 'SERVICE' ? <span className={styles.muted}>Dịch vụ</span> : formatQuantity(value ?? 0)),
     },
-    { title: 'Giá vốn bình quân', dataIndex: 'avgCost', width: 150, align: 'right', render: (value: number | null) => (value === null ? '' : formatMoney(value)) },
-    { title: 'Giá bán đề xuất (Kho)', dataIndex: 'salePrice', width: 150, align: 'right', render: (value: number | null | undefined) => (value === null || value === undefined ? '' : formatMoney(value)) },
+    { title: 'Giá vốn bình quân', dataIndex: 'avgCost', width: 150, align: 'right', render: (value: number | null) => <MoneyCell value={value} /> },
+    { title: 'Giá bán đề xuất (Kho)', dataIndex: 'salePrice', width: 160, align: 'right', render: (value: number | null | undefined) => <MoneyCell value={value} /> },
   ];
 
   async function save() {
-    if (!selected) return setError('Vui lòng chọn một mặt hàng.');
-    const amount = quantity.trim() ? parseNumber(quantity) : undefined;
+    if (!selected) return setError('Vui lòng chọn một mặt hàng trong bảng.');
+    const amount = quantity.trim() ? parseInputNumber(quantity) : undefined;
     if (!quantityOptional || quantity.trim()) {
       if (amount === undefined || amount <= 0) return setError('Số lượng phải lớn hơn 0.');
     }
-    const unitPrice = withPrice ? parseNumber(price) : undefined;
+    const unitPrice = withPrice ? parseInputNumber(price) : undefined;
     if (withPrice && (unitPrice === undefined || unitPrice < 0)) return setError('Vui lòng nhập giá khung không âm.');
-    const override = withOverridePrice && overridePrice.trim() ? parseNumber(overridePrice) : undefined;
+    const override = withOverridePrice && overridePrice.trim() ? parseInputNumber(overridePrice) : undefined;
     if (withOverridePrice && overridePrice.trim() && (override === undefined || override < 0)) {
       return setError('Đơn giá ghi đè phải là số không âm.');
     }
     const parsedVat = withOverridePrice && overrideVat.trim() ? parseVatRate(overrideVat) : undefined;
     if (parsedVat && !parsedVat.ok) return setError(parsedVat.error);
+    setError(undefined);
     setSaving(true);
     try {
       await onPick({
         material: selected,
         quantity: amount ?? null,
         unitPrice: unitPrice ?? override ?? null,
-        vatRate: withPrice ? (parseNumber(vat) ?? null) : null,
+        vatRate: withPrice ? (parseInputNumber(vat) ?? null) : null,
         overrideVatRate: parsedVat?.ok ? parsedVat.value : null,
       });
     } finally {
@@ -100,63 +104,77 @@ export function MaterialPickerDialog({
   }
 
   return (
-    <CrmDialog open wide title={title} submitLabel="Thêm dòng" submitting={saving} error={error ?? catalog.error} onClose={onClose} onSubmit={() => void save()}>
+    <CrmDialog
+      open
+      extraWide
+      title={title}
+      subtitle={quantityOptional ? 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập giá.' : 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập số lượng.'}
+      submitLabel="Thêm dòng"
+      submitting={saving}
+      dirty={dirty}
+      error={error ?? catalog.error}
+      footerStart={selected ? <span>Đã chọn: <strong>{selected.code}</strong> · {selected.name}</span> : 'Chưa chọn mặt hàng'}
+      onClose={onClose}
+      onSubmit={() => void save()}
+    >
       <CatalogSearchBar catalog={catalog} />
-      <Table<CrmCatalogMaterial>
-        size="small"
+      <DataTable<CrmCatalogMaterial>
+        tableId="crm.material-picker"
+        aria-label="Danh mục mặt hàng"
         rowKey="id"
-        loading={catalog.loading}
         columns={columns}
-        dataSource={[...catalog.items]}
-        pagination={false}
-        scroll={{ y: 260 }}
+        rows={catalog.items}
+        loading={catalog.loading}
+        clientSort
+        scrollY={280}
+        activeRowKey={selected?.id}
         rowSelection={{ type: 'radio', selectedRowKeys: selected ? [selected.id] : [], onChange: (_keys, rows) => setSelected(rows[0]) }}
-        onRow={(row) => ({ onClick: () => setSelected(row) })}
-        locale={{ emptyText: catalog.loading ? 'Đang tải…' : 'Không có mặt hàng nào.' }}
+        onRowClick={setSelected}
+        empty={{ title: 'Không có mặt hàng phù hợp', description: 'Thử tìm bằng mã hoặc tên khác.' }}
       />
       <CatalogPager catalog={catalog} />
-      <div className={styles.fieldGrid}>
+      <FormSection title="Số lượng và giá" columns={withPrice || withOverridePrice ? 3 : 1}>
         <Field
           label="Số lượng"
           required={!quantityOptional}
-          hint={quantityOptional ? 'Bỏ trống với hợp đồng khung (chỉ chốt giá)' : selected?.unit ? `Đơn vị: ${selected.unit}` : undefined}
+          hint={
+            quantityOptional
+              ? `Không bắt buộc: bỏ trống là chỉ chốt giá${selected?.unit ? ` (đơn vị: ${selected.unit})` : ''}`
+              : selected?.unit
+                ? `Đơn vị: ${selected.unit}`
+                : undefined
+          }
         >
-          <input className={styles.input} inputMode="decimal" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+          <VnNumberInput className={styles.input} aria-label="Số lượng" maxDecimals={3} value={quantity} onChange={setQuantity} />
         </Field>
         {withPrice ? (
           <>
             <Field label="Giá khung trước VAT (VND)" required>
-              <input className={styles.input} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
+              <VnNumberInput className={styles.input} maxDecimals={2} value={price} onChange={setPrice} />
             </Field>
             <Field label="Thuế suất (%)">
-              <input className={styles.input} inputMode="decimal" value={vat} onChange={(event) => setVat(event.target.value)} />
+              <VnNumberInput className={styles.input} maxDecimals={2} value={vat} onChange={setVat} />
             </Field>
           </>
         ) : null}
         {withOverridePrice ? (
           <Field label="Đơn giá ghi đè (VND)" hint="Bỏ trống: theo giá hợp đồng hoặc bảng giá">
-            <input
-              className={styles.input}
-              inputMode="decimal"
-              aria-label="Đơn giá ghi đè"
-              value={overridePrice}
-              onChange={(event) => setOverridePrice(event.target.value)}
-            />
+            <VnNumberInput className={styles.input} maxDecimals={2} aria-label="Đơn giá ghi đè" value={overridePrice} onChange={setOverridePrice} />
           </Field>
         ) : null}
         {withOverridePrice ? (
           <Field label="Thuế suất (%)" hint="Bỏ trống: theo bảng giá hoặc hợp đồng">
-            <input
+            <VnNumberInput
               className={styles.input}
-              inputMode="decimal"
+              maxDecimals={2}
               aria-label="Thuế suất"
               placeholder={selected && selected.vatRate !== undefined ? `Kho: ${formatPercent(selected.vatRate ?? 10)}` : 'Theo bảng giá'}
               value={overrideVat}
-              onChange={(event) => setOverrideVat(event.target.value)}
+              onChange={setOverrideVat}
             />
           </Field>
         ) : null}
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }

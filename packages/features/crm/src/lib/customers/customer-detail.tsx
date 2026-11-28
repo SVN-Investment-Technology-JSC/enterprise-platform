@@ -6,13 +6,11 @@ import {
   type CustomerDetail as CustomerDetailData,
   type OpportunitySummary,
 } from '@enterprise-platform/contracts-crm';
-import { Popconfirm, formatDate, toast } from '@enterprise-platform/shared-ui';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { toast } from '@enterprise-platform/shared-ui';
+import { Building2, Mail, MapPin, Pencil, Phone, Plus, Receipt, Star, Target, Trash2, UserRound, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityPanel } from '../activities/activity-panel';
-import { CrmDialog, Field, ListPager, rowOpener, StatusPill } from '../components/crm-ui';
+import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import { usePagedList } from '../components/use-paged-list';
 import {
   addContact,
@@ -28,23 +26,48 @@ import { DocumentsPanel } from '../documents';
 import { formatMoney, personName, stageTone } from '../sales.model';
 import styles from '../sales.module.scss';
 import { OpportunityFormDialog } from '../opportunities/opportunity-dialogs';
+import {
+  Card,
+  DataTable,
+  DateCell,
+  DetailHeader,
+  DetailLayout,
+  DetailPage,
+  EmptyState,
+  ErrorState,
+  FormSection,
+  IconAction,
+  InfoItem,
+  InfoList,
+  LoadingState,
+  MetaItem,
+  MoneyCell,
+  NumberCell,
+  PersonChip,
+  PrimaryCell,
+  TabBar,
+  TextCell,
+  actionsColumn,
+  formatDisplayDate,
+  toSortParam,
+  type DataColumn,
+  type SortState,
+  type TabItem,
+} from '../ui';
 import { CustomerFormDialog } from './customer-form';
 import { kindTone } from './customer-list';
+import { primaryContactOf } from './customer.model';
 import { CustomerTimeline } from './customer-timeline';
+import local from './customers.module.scss';
 import { ProfileNotePanel } from './profile-note-panel';
 
 type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'timeline';
 
-const TABS: readonly { id: Tab; label: string }[] = [
-  { id: 'info', label: 'Thông tin' },
-  { id: 'contacts', label: 'Người liên hệ' },
-  { id: 'opportunities', label: 'Dự án bán hàng' },
-  { id: 'activities', label: 'Hoạt động' },
-  { id: 'documents', label: 'Tài liệu' },
-  { id: 'timeline', label: 'Dòng thời gian' },
-];
-
-/** Hồ sơ khách hàng: thông tin, người liên hệ, cơ hội, hoạt động, dòng thời gian. */
+/**
+ * Hồ sơ khách hàng: đầu trang (mã, phân loại, tên, MST, địa bàn, liên hệ nhanh), các tab có số đếm (thông tin, người
+ * liên hệ, dự án bán hàng, hoạt động, tài liệu, dòng thời gian) và cột tóm tắt bên phải (người phụ trách, liên hệ
+ * chính, ngày tạo).
+ */
 export function CustomerDetail({
   customerId,
   onBack,
@@ -62,14 +85,28 @@ export function CustomerDetail({
   onOpenOrder?: (id: string) => void;
   onOpenWarranty?: (id: string) => void;
 }) {
-  const { people } = useCrm();
   const canWrite = useCanWrite();
   const [customer, setCustomer] = useState<CustomerDetailData>();
   const [error, setError] = useState<string>();
   const [tab, setTab] = useState<Tab>('info');
   const [editing, setEditing] = useState(false);
+  const [creatingOpportunity, setCreatingOpportunity] = useState(false);
+  const [activityCount, setActivityCount] = useState<number>();
+  const [documentCount, setDocumentCount] = useState<number>();
+
+  // Danh sách dự án tải ngay khi mở hồ sơ để tab có số đếm; sắp xếp mọi cột ở server.
+  const [opportunitySort, setOpportunitySort] = useState<SortState>();
+  const [opportunityPageSize, setOpportunityPageSize] = useState(CRM_LIST_PAGE_SIZE);
+  const [opportunityRefresh, setOpportunityRefresh] = useState(0);
+  const opportunityQuery = { customerId, sort: toSortParam(opportunitySort) };
+  const opportunities = usePagedList(
+    JSON.stringify({ ...opportunityQuery, pageSize: opportunityPageSize, refresh: opportunityRefresh }),
+    opportunityPageSize,
+    (page) => listOpportunities({ ...opportunityQuery, page, limit: opportunityPageSize }),
+  );
 
   const load = useCallback(() => {
+    setError(undefined);
     getCustomer(customerId)
       .then((next) => {
         setCustomer(next);
@@ -80,91 +117,114 @@ export function CustomerDetail({
 
   useEffect(() => load(), [load]);
 
-  if (error) {
+  if (!customer) {
     return (
-      <div className={styles.page}>
-        <button type="button" className={styles.buttonGhost} onClick={onBack}>
-          <ArrowLeft size={14} /> Danh sách khách hàng
-        </button>
-        <p className={styles.alert}>{error}</p>
-      </div>
+      <DetailPage>
+        <DetailHeader backLabel="Khách hàng" onBack={onBack} title={error ? 'Không mở được khách hàng' : 'Đang tải hồ sơ khách hàng…'} />
+        <Card>{error ? <ErrorState message={error} onRetry={load} /> : <LoadingState lines={6} />}</Card>
+      </DetailPage>
     );
   }
-  if (!customer) return <p className={styles.muted}>Đang tải…</p>;
+
+  const opportunityCount = opportunities.loading && !opportunities.items.length ? undefined : opportunities.total;
+  const tabs: TabItem<Tab>[] = [
+    { id: 'info', label: 'Thông tin' },
+    { id: 'contacts', label: 'Người liên hệ', count: customer.contacts.length },
+    { id: 'opportunities', label: 'Dự án bán hàng', count: opportunityCount },
+    { id: 'activities', label: 'Hoạt động', count: activityCount },
+    { id: 'documents', label: 'Tài liệu', count: documentCount },
+    { id: 'timeline', label: 'Dòng thời gian' },
+  ];
+  const place = [customer.province, customer.region].filter(Boolean).join(' · ');
+
+  const main = (
+    <>
+      <TabBar aria-label="Hồ sơ khách hàng" tabs={tabs} value={tab} onChange={setTab} />
+      <div role="tabpanel" aria-label={tabs.find((item) => item.id === tab)?.label} className={local.tabPanel}>
+        {tab === 'info' ? <InfoTab customer={customer} canWrite={canWrite} onSaved={setCustomer} /> : null}
+        {tab === 'contacts' ? <ContactsTab customer={customer} onChanged={setCustomer} /> : null}
+        {tab === 'opportunities' ? (
+          <OpportunitiesTab
+            list={opportunities}
+            sort={opportunitySort}
+            onSortChange={setOpportunitySort}
+            pageSize={opportunityPageSize}
+            onPageSizeChange={setOpportunityPageSize}
+            onOpen={onOpenOpportunity}
+            onCreate={canWrite ? () => setCreatingOpportunity(true) : undefined}
+          />
+        ) : null}
+        {tab === 'activities' ? <ActivityPanel scope={{ customerId: customer.id }} onTotalChange={setActivityCount} /> : null}
+        {tab === 'documents' ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
+        {tab === 'timeline' ? (
+          <CustomerTimeline
+            customerId={customer.id}
+            onOpenOpportunity={onOpenOpportunity}
+            onOpenQuote={onOpenQuote}
+            onOpenContract={onOpenContract}
+            onOpenOrder={onOpenOrder}
+            onOpenWarranty={onOpenWarranty}
+          />
+        ) : null}
+      </div>
+    </>
+  );
 
   return (
-    <div className={styles.page}>
-      <header className={styles.detailHead}>
-        <button type="button" className={styles.iconButton} aria-label="Danh sách khách hàng" onClick={onBack}>
-          <ArrowLeft size={16} />
-        </button>
-        <div className={styles.detailTitle}>
-          <span className={styles.mono}>{customer.code}</span>
-          <h2>{customer.name}</h2>
-          <StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>
-        </div>
-        {canWrite ? (
-          <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
-            Sửa
-          </button>
-        ) : null}
-      </header>
-      <nav className={styles.tabs} role="tablist" aria-label="Hồ sơ khách hàng">
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            className={tab === item.id ? styles.tabActive : styles.tab}
-            onClick={() => setTab(item.id)}
-          >
-            {item.label}
-            {item.id === 'contacts' ? ` (${customer.contacts.length})` : ''}
-          </button>
-        ))}
-      </nav>
-      {tab === 'info' ? (
-        <section className={styles.panel}>
-          <dl className={styles.facts}>
-            <dt>Mã số thuế</dt>
-            <dd className={styles.mono}>{customer.taxCode ?? ''}</dd>
-            <dt>Nhóm</dt>
-            <dd>{customer.groupName ?? ''}</dd>
-            <dt>Người phụ trách</dt>
-            <dd>{personName(people, customer.ownerUserId)}</dd>
-            <dt>Địa chỉ</dt>
-            <dd>{customer.address ?? ''}</dd>
-            <dt>Tỉnh/thành, khu vực</dt>
-            <dd>{[customer.province, customer.region].filter(Boolean).join(' · ')}</dd>
-            <dt>Ngành</dt>
-            <dd>{customer.industry ?? ''}</dd>
-            <dt>Điện thoại, email</dt>
-            <dd>{[customer.phone, customer.email].filter(Boolean).join(' · ')}</dd>
-            <dt>Hạn mức tín dụng</dt>
-            <dd>{formatMoney(customer.creditLimit)}</dd>
-            <dt>Thời hạn thanh toán</dt>
-            <dd>{customer.paymentTermDays === null ? '' : `${customer.paymentTermDays} ngày`}</dd>
-            <dt>Ghi chú</dt>
-            <dd>{customer.note ?? ''}</dd>
-            <dt>Ngày tạo</dt>
-            <dd>{formatDate(customer.createdAt)}</dd>
-          </dl>
-          <ProfileNotePanel customer={customer} canEdit={canWrite} onSaved={setCustomer} />
-        </section>
-      ) : null}
-      {tab === 'contacts' ? <ContactsTab customer={customer} onChanged={setCustomer} /> : null}
-      {tab === 'opportunities' ? <CustomerOpportunities customer={customer} onOpen={onOpenOpportunity} /> : null}
-      {tab === 'activities' ? <ActivityPanel scope={{ customerId: customer.id }} /> : null}
-      {tab === 'documents' ? <DocumentsPanel entityType="customer" entityId={customer.id} /> : null}
-      {tab === 'timeline' ? <CustomerTimeline
-          customerId={customer.id}
-          onOpenOpportunity={onOpenOpportunity}
-          onOpenQuote={onOpenQuote}
-          onOpenContract={onOpenContract}
-          onOpenOrder={onOpenOrder}
-          onOpenWarranty={onOpenWarranty}
-        /> : null}
+    <DetailPage>
+      <DetailHeader
+        backLabel="Khách hàng"
+        onBack={onBack}
+        code={customer.code}
+        status={<StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>}
+        title={customer.name}
+        meta={
+          <>
+            {customer.taxCode ? (
+              <MetaItem icon={<Receipt size={14} />} title="Mã số thuế">
+                MST <span className={styles.mono}>{customer.taxCode}</span>
+              </MetaItem>
+            ) : null}
+            {customer.groupName ? (
+              <MetaItem icon={<Building2 size={14} />} title="Nhóm khách hàng">
+                {customer.groupName}
+              </MetaItem>
+            ) : null}
+            {place ? (
+              <MetaItem icon={<MapPin size={14} />} title="Tỉnh/thành, khu vực">
+                {place}
+              </MetaItem>
+            ) : null}
+            {customer.phone ? (
+              <MetaItem icon={<Phone size={14} />} title="Điện thoại">
+                <a className={local.link} href={`tel:${customer.phone}`}>
+                  {customer.phone}
+                </a>
+              </MetaItem>
+            ) : null}
+            {customer.email ? (
+              <MetaItem icon={<Mail size={14} />} title="Email">
+                <a className={local.link} href={`mailto:${customer.email}`}>
+                  {customer.email}
+                </a>
+              </MetaItem>
+            ) : null}
+          </>
+        }
+        actions={
+          canWrite ? (
+            <>
+              <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
+                <Pencil size={14} /> Sửa thông tin
+              </button>
+              <button type="button" className={styles.buttonPrimary} onClick={() => setCreatingOpportunity(true)}>
+                <Plus size={15} /> Thêm dự án bán hàng
+              </button>
+            </>
+          ) : null
+        }
+      />
+      <DetailLayout main={main} aside={<CustomerAside customer={customer} onShowContacts={() => setTab('contacts')} />} />
       {editing ? (
         <CustomerFormDialog
           customer={customer}
@@ -175,7 +235,124 @@ export function CustomerDetail({
           }}
         />
       ) : null}
-    </div>
+      {creatingOpportunity ? (
+        <OpportunityFormDialog
+          customer={customer}
+          onClose={() => setCreatingOpportunity(false)}
+          onSaved={() => {
+            setCreatingOpportunity(false);
+            setOpportunityRefresh((value) => value + 1);
+            setTab('opportunities');
+          }}
+        />
+      ) : null}
+    </DetailPage>
+  );
+
+}
+
+function CustomerAside({ customer: data, onShowContacts }: { customer: CustomerDetailData; onShowContacts: () => void }) {
+  const { people } = useCrm();
+  const primary = primaryContactOf(data.contacts);
+  return (
+    <>
+      <Card title="Người phụ trách">
+        <PersonChip name={data.ownerUserId ? personName(people, data.ownerUserId) : undefined} userId={data.ownerUserId} size={32} sub="Phụ trách khách hàng" />
+      </Card>
+      <Card
+        title="Liên hệ chính"
+        extra={
+          data.contacts.length ? (
+            <button type="button" className={styles.linkButton} onClick={onShowContacts}>
+              Xem cả {data.contacts.length}
+            </button>
+          ) : null
+        }
+      >
+        {primary ? (
+          <div className={local.contactCard}>
+            <PersonChip name={primary.fullName} userId={primary.id} size={32} sub={primary.title ?? undefined} />
+            <div className={local.contactLinks}>
+              {primary.phone ? (
+                <a className={`${local.link} ${local.linkIcon}`} href={`tel:${primary.phone}`}>
+                  <Phone size={13} /> {primary.phone}
+                </a>
+              ) : null}
+              {primary.email ? (
+                <a className={`${local.link} ${local.linkIcon}`} href={`mailto:${primary.email}`}>
+                  <Mail size={13} /> {primary.email}
+                </a>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <EmptyState
+            compact
+            icon={<UserRound size={20} />}
+            title="Chưa có người liên hệ"
+            action={
+              <button type="button" className={styles.buttonGhost} onClick={onShowContacts}>
+                Mở tab Người liên hệ
+              </button>
+            }
+          />
+        )}
+      </Card>
+      <Card title="Hồ sơ">
+        <InfoList columns={1}>
+          <InfoItem label="Hạn mức tín dụng">{data.creditLimit === null ? null : formatMoney(data.creditLimit)}</InfoItem>
+          <InfoItem label="Thời hạn thanh toán">{data.paymentTermDays === null ? null : `${data.paymentTermDays} ngày`}</InfoItem>
+          <InfoItem label="Ngày tạo">{formatDisplayDate(data.createdAt, true)}</InfoItem>
+          <InfoItem label="Cập nhật lần cuối">{formatDisplayDate(data.updatedAt, true)}</InfoItem>
+        </InfoList>
+      </Card>
+    </>
+  );
+}
+
+function InfoTab({ customer, canWrite, onSaved }: { customer: CustomerDetailData; canWrite: boolean; onSaved: (customer: CustomerDetailData) => void }) {
+  return (
+    <>
+      <Card title="Thông tin chung" icon={<Building2 size={16} />}>
+        <InfoList columns={2}>
+          <InfoItem label="Mã số thuế">{customer.taxCode ? <span className={styles.mono}>{customer.taxCode}</span> : null}</InfoItem>
+          <InfoItem label="Phân loại">
+            <StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>
+          </InfoItem>
+          <InfoItem label="Nhóm">{customer.groupName}</InfoItem>
+          <InfoItem label="Ngành">{customer.industry}</InfoItem>
+          <InfoItem label="Tỉnh/thành">{customer.province}</InfoItem>
+          <InfoItem label="Khu vực">{customer.region}</InfoItem>
+          <InfoItem label="Điện thoại">
+            {customer.phone ? (
+              <a className={local.link} href={`tel:${customer.phone}`}>
+                {customer.phone}
+              </a>
+            ) : null}
+          </InfoItem>
+          <InfoItem label="Email">
+            {customer.email ? (
+              <a className={local.link} href={`mailto:${customer.email}`}>
+                {customer.email}
+              </a>
+            ) : null}
+          </InfoItem>
+          <InfoItem label="Địa chỉ" wide>
+            {customer.address}
+          </InfoItem>
+          <InfoItem label="Ghi chú" wide>
+            {customer.note ? <span className={local.note}>{customer.note}</span> : null}
+          </InfoItem>
+        </InfoList>
+      </Card>
+      <Card title="Điều khoản thương mại" subtitle="Mặc định khi lập báo giá, hợp đồng và theo dõi công nợ.">
+        <InfoList columns={2}>
+          <InfoItem label="Hạn mức tín dụng">{customer.creditLimit === null ? null : formatMoney(customer.creditLimit)}</InfoItem>
+          <InfoItem label="Thời hạn thanh toán">{customer.paymentTermDays === null ? null : `${customer.paymentTermDays} ngày`}</InfoItem>
+        </InfoList>
+      </Card>
+      <ProfileNotePanel customer={customer} canEdit={canWrite} onSaved={onSaved} />
+    </>
   );
 }
 
@@ -195,72 +372,113 @@ function ContactsTab({ customer, onChanged }: { customer: CustomerDetailData; on
     [onChanged],
   );
 
-  const columns = useMemo<ColumnsType<CustomerContact>>(
+  const columns = useMemo<DataColumn<CustomerContact>[]>(
     () => [
       {
         title: 'Họ tên',
         dataIndex: 'fullName',
+        width: 240,
         render: (value: string, row) => (
-          <span className={styles.cellWithPill}>
-            {value}
+          <span className={local.nameCell}>
+            <PrimaryCell title={value} />
             {row.isPrimary ? <StatusPill tone="success">Liên hệ chính</StatusPill> : null}
           </span>
         ),
       },
-      { title: 'Chức vụ', dataIndex: 'title', width: 160 },
-      { title: 'Điện thoại', dataIndex: 'phone', width: 140 },
-      { title: 'Email', dataIndex: 'email', width: 200, ellipsis: true },
+      { title: 'Chức vụ', dataIndex: 'title', width: 170, render: (value: string | null) => <TextCell value={value} /> },
       {
-        title: '',
-        key: 'actions',
-        width: 230,
-        render: (_: unknown, row) =>
-          canWrite ? (
-            <span className={styles.rowActions}>
-              {!row.isPrimary ? (
-                <button type="button" className={styles.rowAction} onClick={() => void run(() => setPrimaryContact(customer.id, row.id), 'Đã đổi người liên hệ chính.')}>
-                  Đặt làm chính
-                </button>
-              ) : null}
-              <button type="button" className={styles.rowAction} onClick={() => setEditing(row)}>
-                Sửa
-              </button>
-              <Popconfirm
-                title="Xoá người liên hệ này?"
-                description={row.isPrimary ? 'Người liên hệ cũ nhất còn lại sẽ thành người liên hệ chính.' : undefined}
-                okText="Xoá"
-                cancelText="Huỷ"
-                okType="danger"
-                onConfirm={() => run(() => deleteContact(customer.id, row.id), 'Đã xoá người liên hệ.')}
-              >
-                <button type="button" className={styles.rowActionDanger}>
-                  Xoá
-                </button>
-              </Popconfirm>
-            </span>
-          ) : null,
+        title: 'Điện thoại',
+        dataIndex: 'phone',
+        width: 150,
+        render: (value: string | null) =>
+          value ? (
+            <a className={local.link} href={`tel:${value}`}>
+              {value}
+            </a>
+          ) : (
+            <TextCell value={null} />
+          ),
       },
+      {
+        title: 'Email',
+        dataIndex: 'email',
+        width: 230,
+        render: (value: string | null) =>
+          value ? (
+            <a className={local.link} href={`mailto:${value}`}>
+              {value}
+            </a>
+          ) : (
+            <TextCell value={null} />
+          ),
+      },
+      { title: 'Ghi chú', dataIndex: 'note', width: 260, render: (value: string | null) => <TextCell value={value} /> },
+      ...(canWrite
+        ? [
+            actionsColumn<CustomerContact>(
+              (row) => (
+                <>
+                  {!row.isPrimary ? (
+                    <IconAction
+                      label="Đặt làm liên hệ chính"
+                      icon={<Star size={15} />}
+                      onClick={() => void run(() => setPrimaryContact(customer.id, row.id), 'Đã đổi người liên hệ chính.')}
+                    />
+                  ) : null}
+                  <IconAction label="Sửa" icon={<Pencil size={15} />} onClick={() => setEditing(row)} />
+                  <IconAction
+                    danger
+                    label="Xoá"
+                    icon={<Trash2 size={15} />}
+                    confirm={{
+                      title: 'Xoá người liên hệ này?',
+                      description: row.isPrimary ? 'Người liên hệ cũ nhất còn lại sẽ thành người liên hệ chính.' : undefined,
+                      onConfirm: () => run(() => deleteContact(customer.id, row.id), 'Đã xoá người liên hệ.'),
+                    }}
+                  />
+                </>
+              ),
+              116,
+            ),
+          ]
+        : []),
     ],
     [canWrite, customer.id, run],
   );
 
   return (
-    <section className={styles.tableCard}>
-      {canWrite ? (
-        <div className={styles.toolbar}>
+    <Card
+      flush
+      title="Người liên hệ"
+      subtitle="Người liên hệ chính được dùng mặc định trên báo giá, hợp đồng."
+      icon={<Users size={16} />}
+      extra={
+        canWrite ? (
           <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
-            <Plus size={14} /> Thêm người liên hệ
+            <Plus size={15} /> Thêm người liên hệ
           </button>
-        </div>
-      ) : null}
-      <Table<CustomerContact>
-        size="small"
+        ) : null
+      }
+    >
+      <DataTable<CustomerContact>
+        tableId="crm.customer.contacts"
+        aria-label="Bảng người liên hệ"
         rowKey="id"
         columns={columns}
-        dataSource={[...customer.contacts]}
-        pagination={false}
-        scroll={{ x: 900 }}
-        locale={{ emptyText: 'Chưa có người liên hệ.' }}
+        rows={customer.contacts}
+        clientSort
+        onRowClick={canWrite ? (row) => setEditing(row) : undefined}
+        noun="người liên hệ"
+        empty={{
+          title: 'Chưa có người liên hệ',
+          description: canWrite ? 'Thêm người làm việc trực tiếp với bạn: người mua hàng, kế toán, giám đốc.' : undefined,
+          icon: <UserRound size={22} />,
+          action: canWrite ? (
+            <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
+              <Plus size={15} /> Thêm người liên hệ
+            </button>
+          ) : undefined,
+        }}
       />
       {editing ? (
         <ContactDialog
@@ -275,8 +493,17 @@ function ContactsTab({ customer, onChanged }: { customer: CustomerDetailData; on
           }}
         />
       ) : null}
-    </section>
+    </Card>
   );
+}
+
+interface ContactBody {
+  fullName: string;
+  title: string | null;
+  phone: string | null;
+  email: string | null;
+  note: string | null;
+  isPrimary: boolean;
 }
 
 function ContactDialog({
@@ -288,55 +515,84 @@ function ContactDialog({
   contact?: CustomerContact;
   first: boolean;
   onClose: () => void;
-  onSubmit: (body: { fullName: string; title: string | null; phone: string | null; email: string | null; note: string | null; isPrimary: boolean }) => Promise<void>;
+  onSubmit: (body: ContactBody) => Promise<void>;
 }) {
-  const [fullName, setFullName] = useState(contact?.fullName ?? '');
-  const [title, setTitle] = useState(contact?.title ?? '');
-  const [phone, setPhone] = useState(contact?.phone ?? '');
-  const [email, setEmail] = useState(contact?.email ?? '');
-  const [note, setNote] = useState(contact?.note ?? '');
-  const [isPrimary, setIsPrimary] = useState(contact?.isPrimary ?? first);
+  const [initial] = useState(() => ({
+    fullName: contact?.fullName ?? '',
+    title: contact?.title ?? '',
+    phone: contact?.phone ?? '',
+    email: contact?.email ?? '',
+    note: contact?.note ?? '',
+    isPrimary: contact?.isPrimary ?? first,
+  }));
+  const [form, setForm] = useState(initial);
   const [submitting, setSubmitting] = useState(false);
+  const [nameError, setNameError] = useState<string>();
   const [error, setError] = useState<string>();
+  const set = <K extends keyof typeof initial>(key: K, value: (typeof initial)[K]) => setForm((current) => ({ ...current, [key]: value }));
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+
   async function submit() {
-    if (!fullName.trim()) return setError('Vui lòng nhập họ tên người liên hệ.');
+    if (!form.fullName.trim()) {
+      setNameError('Vui lòng nhập họ tên người liên hệ.');
+      return;
+    }
+    setNameError(undefined);
     setSubmitting(true);
     setError(undefined);
     try {
       await onSubmit({
-        fullName: fullName.trim(),
-        title: title.trim() || null,
-        phone: phone.trim() || null,
-        email: email.trim() || null,
-        note: note.trim() || null,
-        isPrimary,
+        fullName: form.fullName.trim(),
+        title: form.title.trim() || null,
+        phone: form.phone.trim() || null,
+        email: form.email.trim() || null,
+        note: form.note.trim() || null,
+        isPrimary: form.isPrimary,
       });
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được người liên hệ.'));
       setSubmitting(false);
     }
   }
+
   return (
-    <CrmDialog open title={contact ? 'Sửa người liên hệ' : 'Thêm người liên hệ'} submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
-      <div className={styles.fieldGrid}>
-        <Field label="Họ tên" required>
-          <input className={styles.input} value={fullName} maxLength={200} autoFocus onChange={(event) => setFullName(event.target.value)} />
+    <CrmDialog
+      open
+      wide
+      title={contact ? 'Sửa người liên hệ' : 'Thêm người liên hệ'}
+      submitting={submitting}
+      dirty={dirty}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      <FormSection>
+        <Field label="Họ tên" required error={nameError}>
+          <input
+            className={styles.input}
+            value={form.fullName}
+            maxLength={200}
+            onChange={(event) => {
+              set('fullName', event.target.value);
+              if (nameError && event.target.value.trim()) setNameError(undefined);
+            }}
+          />
         </Field>
         <Field label="Chức vụ">
-          <input className={styles.input} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} />
+          <input className={styles.input} value={form.title} maxLength={200} placeholder="Ví dụ: Trưởng phòng vật tư" onChange={(event) => set('title', event.target.value)} />
         </Field>
         <Field label="Điện thoại">
-          <input className={styles.input} value={phone} maxLength={50} onChange={(event) => setPhone(event.target.value)} />
+          <input className={styles.input} type="tel" value={form.phone} maxLength={50} onChange={(event) => set('phone', event.target.value)} />
         </Field>
         <Field label="Email">
-          <input className={styles.input} type="email" value={email} maxLength={200} onChange={(event) => setEmail(event.target.value)} />
+          <input className={styles.input} type="email" value={form.email} maxLength={200} onChange={(event) => set('email', event.target.value)} />
         </Field>
         <Field label="Ghi chú" wide>
-          <textarea className={styles.textarea} rows={2} value={note} maxLength={1000} onChange={(event) => setNote(event.target.value)} />
+          <textarea className={styles.textarea} rows={2} value={form.note} maxLength={1000} onChange={(event) => set('note', event.target.value)} />
         </Field>
-      </div>
+      </FormSection>
       <label className={styles.checkbox}>
-        <input type="checkbox" checked={isPrimary} disabled={contact?.isPrimary || first} onChange={(event) => setIsPrimary(event.target.checked)} />
+        <input type="checkbox" checked={form.isPrimary} disabled={contact?.isPrimary || first} onChange={(event) => set('isPrimary', event.target.checked)} />
         Người liên hệ chính
         {first ? <span className={styles.fieldHint}> (người liên hệ đầu tiên luôn là người chính)</span> : null}
       </label>
@@ -344,57 +600,85 @@ function ContactDialog({
   );
 }
 
-function CustomerOpportunities({ customer, onOpen }: { customer: CustomerDetailData; onOpen: (id: string) => void }) {
+function OpportunitiesTab({
+  list,
+  sort,
+  onSortChange,
+  pageSize,
+  onPageSizeChange,
+  onOpen,
+  onCreate,
+}: {
+  list: ReturnType<typeof usePagedList<OpportunitySummary>>;
+  sort: SortState | undefined;
+  onSortChange: (sort: SortState | undefined) => void;
+  pageSize: number;
+  onPageSizeChange: (pageSize: number) => void;
+  onOpen: (id: string) => void;
+  onCreate?: () => void;
+}) {
   const { people } = useCrm();
-  const canWrite = useCanWrite();
-  const [creating, setCreating] = useState(false);
-  const [refresh, setRefresh] = useState(0);
-  const list = usePagedList(`${customer.id}:${refresh}`, CRM_LIST_PAGE_SIZE, (page) => listOpportunities({ customerId: customer.id, page, limit: CRM_LIST_PAGE_SIZE }));
-  const columns = useMemo<ColumnsType<OpportunitySummary>>(
+  const columns = useMemo<DataColumn<OpportunitySummary>[]>(
     () => [
-      { title: 'Dự án bán hàng', dataIndex: 'name', ellipsis: true },
+      { title: 'Dự án bán hàng', dataIndex: 'name', width: 300, render: (value: string) => <PrimaryCell title={value} /> },
       {
         title: 'Giai đoạn',
-        key: 'stage',
-        width: 150,
+        dataIndex: 'stageInfo',
+        width: 170,
         render: (_: unknown, row) => <StatusPill tone={stageTone(row.stageInfo.semantic)}>{row.stageInfo.name}</StatusPill>,
       },
-      { title: 'Giá trị dự kiến', dataIndex: 'expectedValue', width: 150, align: 'right', render: (value: number | null) => formatMoney(value) },
-      { title: 'Người phụ trách', dataIndex: 'ownerUserId', width: 160, render: (value: string) => personName(people, value) },
+      { title: 'Xác suất', dataIndex: 'probability', width: 100, align: 'right', render: (value: number) => <NumberCell value={value} suffix="%" /> },
+      { title: 'Giá trị dự kiến', dataIndex: 'expectedValue', width: 160, align: 'right', render: (value: number | null) => <MoneyCell value={value} /> },
+      { title: 'Ngày chốt dự kiến', dataIndex: 'expectedCloseDate', width: 150, render: (value: string | null) => <DateCell value={value} /> },
+      {
+        title: 'Người phụ trách',
+        dataIndex: 'ownerUserId',
+        width: 190,
+        render: (value: string) => <PersonChip name={value ? personName(people, value) : undefined} userId={value} />,
+      },
+      { title: 'Cập nhật', dataIndex: 'updatedAt', width: 140, render: (value: string) => <DateCell value={value} withTime /> },
     ],
-    [people, onOpen],
+    [people],
   );
   return (
-    <section className={styles.tableCard}>
-      {canWrite ? (
-        <div className={styles.toolbar}>
-          <button type="button" className={styles.buttonPrimary} onClick={() => setCreating(true)}>
-            <Plus size={14} /> Thêm dự án bán hàng
+    <Card
+      flush
+      title="Dự án bán hàng"
+      subtitle="Bấm một dòng để mở dự án."
+      icon={<Target size={16} />}
+      extra={
+        onCreate ? (
+          <button type="button" className={styles.buttonPrimary} onClick={onCreate}>
+            <Plus size={15} /> Thêm dự án bán hàng
           </button>
-        </div>
-      ) : null}
-      {list.error ? <p className={styles.alert}>{list.error}</p> : null}
-      <Table<OpportunitySummary>
-        size="small"
+        ) : null
+      }
+    >
+      <DataTable<OpportunitySummary>
+        tableId="crm.customer.opportunities"
+        aria-label="Bảng dự án bán hàng của khách"
         rowKey="id"
-        loading={list.loading}
         columns={columns}
-        dataSource={[...list.items]}
-        pagination={false}
-        onRow={(row) => rowOpener(() => onOpen(row.id))}
-        locale={{ emptyText: list.loading ? 'Đang tải…' : 'Chưa có dự án bán hàng nào.' }}
+        rows={list.items}
+        loading={list.loading}
+        error={list.error}
+        onRetry={list.reload}
+        sort={sort}
+        onSortChange={onSortChange}
+        onRowClick={(row) => onOpen(row.id)}
+        noun="dự án bán hàng"
+        empty={{
+          title: 'Chưa có dự án bán hàng nào',
+          description: onCreate ? 'Tạo dự án để theo dõi cơ hội, báo giá và hợp đồng với khách này.' : undefined,
+          icon: <Target size={22} />,
+          action: onCreate ? (
+            <button type="button" className={styles.buttonPrimary} onClick={onCreate}>
+              <Plus size={15} /> Thêm dự án bán hàng
+            </button>
+          ) : undefined,
+        }}
+        pagination={{ page: list.page, total: list.total, pageSize, onChange: list.goTo, onPageSizeChange }}
       />
-      <ListPager page={list.page} total={list.total} pageSize={list.pageSize} loading={list.loading} noun="dự án bán hàng" onChange={list.goTo} />
-      {creating ? (
-        <OpportunityFormDialog
-          customer={customer}
-          onClose={() => setCreating(false)}
-          onSaved={() => {
-            setCreating(false);
-            setRefresh((value) => value + 1);
-          }}
-        />
-      ) : null}
-    </section>
+    </Card>
   );
 }

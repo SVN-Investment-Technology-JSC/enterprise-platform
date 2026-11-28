@@ -10,7 +10,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import { CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalEnum, optionalId, optionalText, requiredText, requiredVersion } from '../domain/fields.js';
-import { decodeCursor, pageLimit, pageNumber } from '../domain/pagination.js';
+import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { positiveAmount } from '../domain/receivables.js';
 import { crmSeesEverything, type CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
@@ -40,6 +40,16 @@ export interface CreateAdjustmentCommand {
   readonly direction?: AdjustmentDirection;
 }
 
+/** Người duyệt điều chỉnh công nợ: quản lý bán hàng (thấy toàn bộ dữ liệu Bán hàng). */
+export function isAdjustmentApprover(actor: CrmActor): boolean {
+  return crmSeesEverything(actor);
+}
+
+/** Duyệt được điều chỉnh do `createdBy` lập: quản lý bán hàng và không phải người lập (AR-05). Dùng chung cho `approve` và "Việc cần xử lý". */
+export function canApproveAdjustment(actor: CrmActor, createdBy: string | null): boolean {
+  return isAdjustmentApprover(actor) && createdBy !== actor.userId;
+}
+
 /**
  * Chứng từ điều chỉnh công nợ (AR-05, T5-08): giảm trừ (trả hàng, chiết khấu
  * thanh toán, xoá nợ) hoặc tăng nợ, có lý do; người duyệt là quản lý bán hàng
@@ -60,6 +70,7 @@ export class ReceivableAdjustmentService {
       status: optionalEnum(query?.status, ADJUSTMENT_STATUSES, 'trạng thái'),
       cursor: decodeCursor(query?.cursor),
       page: pageNumber(query?.page),
+      sort: sortParam(query?.sort),
       limit: pageLimit(query?.limit),
     });
   }
@@ -96,6 +107,7 @@ export class ReceivableAdjustmentService {
         sourceId: null,
       },
       actor.userId,
+      actor.displayName,
     );
     return this.get(actor, created.id);
   }
@@ -131,12 +143,12 @@ export class ReceivableAdjustmentService {
 
   /** Duyệt: quản lý bán hàng, không phải người lập (AR-05). */
   async approve(actor: CrmActor, id: string, request: AdjustmentActionRequest): Promise<ReceivableAdjustment> {
-    if (!crmSeesEverything(actor)) throw new CrmForbiddenError('Chỉ quản lý bán hàng mới được duyệt điều chỉnh công nợ.');
+    if (!isAdjustmentApprover(actor)) throw new CrmForbiddenError('Chỉ quản lý bán hàng mới được duyệt điều chỉnh công nợ.');
     const current = await this.get(actor, id);
-    if (current.createdBy === actor.userId) {
+    if (!canApproveAdjustment(actor, current.createdBy)) {
       throw new CrmForbiddenError('Người lập điều chỉnh không được tự duyệt.');
     }
-    await this.store.approveAdjustment(actor.tenantId, id, requiredVersion(request?.revision), actor.userId, vietnamToday(this.now()));
+    await this.store.approveAdjustment(actor.tenantId, id, requiredVersion(request?.revision), actor.userId, vietnamToday(this.now()), actor.displayName);
     return this.get(actor, id);
   }
 
@@ -148,7 +160,7 @@ export class ReceivableAdjustmentService {
     }
     const reason = optionalText(request?.reason, 2000, 'lý do');
     if (!reason) throw new CrmValidationError('REASON_REQUIRED', 'Phải ghi lý do huỷ điều chỉnh.');
-    await this.store.cancelAdjustment(actor.tenantId, id, requiredVersion(request?.revision), reason, actor.userId);
+    await this.store.cancelAdjustment(actor.tenantId, id, requiredVersion(request?.revision), reason, actor.userId, actor.displayName);
     return this.get(actor, id);
   }
 }

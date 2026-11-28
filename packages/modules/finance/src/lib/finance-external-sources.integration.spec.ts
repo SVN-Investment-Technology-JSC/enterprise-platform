@@ -7,6 +7,7 @@ import type { CreateFinanceVoucherSourceRequest, FinanceStepVoucherRequestedPayl
 import type { Pool } from 'pg';
 import { FinanceApplication } from './application/finance.application.js';
 import type { FinanceActor } from './domain/finance.access.js';
+import { FINANCE_SYSTEM_ACTOR_ID } from './domain/procedure-attributes.js';
 import { FakeFinanceStorage, TestFinanceDatabase, dropTestDatabase } from './finance-test-support.js';
 import { todayVn } from './infrastructure/finance.database.js';
 import { receiveFinanceProcedureEvent } from './infrastructure/procedure-events.js';
@@ -158,7 +159,9 @@ integration('Tài chính: phiếu thu có nguồn Bán hàng qua API nội bộ 
       kind: 'RECEIPT',
       status: 'DRAFT',
       approvalMode: 'INHERITED',
-      createdBy: collector.userId,
+      // Người lập là hệ thống; người ghi nhận bên CRM là người đề nghị.
+      createdBy: FINANCE_SYSTEM_ACTOR_ID,
+      createdByName: 'Tự động từ CRM',
       content: input.content,
       counterpartyName: 'Công ty ABC',
       voucherDate: '2026-01-05',
@@ -168,6 +171,8 @@ integration('Tài chính: phiếu thu có nguồn Bán hàng qua API nội bộ 
       sourceModule: 'crm',
       sourceRef: input.sourceRef,
       instanceId: null,
+      requestedBy: collector.userId,
+      requestedByName: collector.displayName,
       canAct: true,
       lockedFields: ['amount', 'content', 'counterpartyName', 'voucherDate'],
     });
@@ -213,7 +218,7 @@ integration('Tài chính: phiếu thu có nguồn Bán hàng qua API nội bộ 
     const created = await readyVoucher();
     const own = await app.voucher(collector, created.voucherId);
     expect(own.permissions.sourced.canPost).toBe(false);
-    expect(own.source).toMatchObject({ canAct: false, canActReason: 'Không được tự duyệt phiếu do mình lập.' });
+    expect(own.source).toMatchObject({ canAct: false, canActReason: 'Không được tự ghi sổ phiếu do mình đề nghị.' });
     await app.takeOverSourced(collector, created.voucherId);
     await rejects(app.postSourced(collector, created.voucherId, {}), 'FINANCE_FORBIDDEN');
 
@@ -241,7 +246,13 @@ integration('Tài chính: phiếu thu có nguồn Bán hàng qua API nội bộ 
       sourceRef: created.sourceRef,
     });
     const statusChanged = events.find((e) => e.event_type === 'finance.voucher.status-changed');
-    expect(statusChanged?.payload.payload).toMatchObject({ status: 'APPROVED', sourceModule: 'crm', sourceRef: created.sourceRef });
+    // Người ghi nhận bên CRM không nhận thông báo của Tài chính (CRM báo họ bằng crm.receipt.posted).
+    expect(statusChanged?.payload.payload).toMatchObject({ status: 'APPROVED', sourceModule: 'crm', sourceRef: created.sourceRef, requesterUserId: null });
+    // Phiếu vào hàng chờ đã báo người duyệt phiếu thu, cùng giao dịch tạo phiếu; người đề nghị không tự nhận.
+    expect(events.find((e) => e.event_type === 'finance.approval.requested')?.payload.payload).toMatchObject({
+      approvalPermissions: ['finance.receipt.approve', 'finance.manage'],
+      actorUserId: collector.userId,
+    });
     expect(await app.externalVoucherSourceState(tenantId, 'crm', created.sourceRef)).toMatchObject({
       status: 'APPROVED',
       sourceStatus: 'POSTED',

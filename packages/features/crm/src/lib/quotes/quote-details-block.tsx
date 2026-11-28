@@ -6,15 +6,17 @@
  * tiêu đề; nhập trực tiếp, lưu chung với các thay đổi khác bằng nút Lưu. Báo giá không còn sửa được thì chỉ xem.
  */
 import type { CustomFieldDefinition, QuoteAdjustmentMode, QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { VnNumberInput } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { Fragment } from 'react';
 import { Field } from '../components/crm-ui';
 import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
 import styles from '../sales.module.scss';
+import { FormSection, InfoItem, InfoList } from '../ui';
 import { CustomFieldsEditor, FeesEditor, OrderAmountField } from './quote-form-parts';
 import { activeFields, type QuoteDetailsState } from './quote-form-edit.model';
+import local from './quote-workspace.module.scss';
 
 export const QUOTE_DETAILS_TITLE = 'Cập nhật thông tin báo giá';
 /** Neo của ô chiết khấu tổng đơn (nút "Sửa % chiết khấu" cuộn tới đây). */
@@ -45,77 +47,82 @@ export function QuoteDetailsBlock({
   version: QuoteVersion;
 }) {
   const set = (patch: Partial<QuoteDetailsState>) => onChange({ ...value, ...patch });
+  const filledFees = version.form.fees.length;
   return (
-    <section className={styles.detailsBlock} aria-label={QUOTE_DETAILS_TITLE}>
-      <button type="button" className={styles.detailsToggle} aria-expanded={open} onClick={onToggle}>
+    <section className={local.detailsBlock} aria-label={QUOTE_DETAILS_TITLE}>
+      <button type="button" className={local.detailsToggle} aria-expanded={open} onClick={onToggle}>
         {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
         <span>{QUOTE_DETAILS_TITLE}</span>
+        <span className={local.detailsSummary}>
+          {open ? null : `Vận chuyển, chiết khấu và thuế tổng đơn, ${filledFees ? `${filledFees} khoản phí` : 'phí'}, ghi chú, trường tuỳ biến`}
+        </span>
       </button>
       {!open ? null : editable ? (
-        <div className={styles.detailsBody}>
-          <h4 className={styles.sectionTitle}>Nội dung báo giá</h4>
-          <div className={styles.fieldGrid}>
-            <Field label="Ngày tính giá">
+        <div className={local.detailsBody}>
+          <FormSection title="Giá và vận chuyển">
+            <Field label="Ngày tính giá" hint="Bỏ trống: tính theo hôm nay">
               <DatePickerInput value={value.priceDate || undefined} onChange={(next) => set({ priceDate: next })} height={38} placeholder="Hôm nay" aria-label="Ngày tính giá" />
             </Field>
             <Field label="Phí vận chuyển thu khách (VND)">
-              <input className={styles.input} inputMode="decimal" value={value.shipping} onChange={(event) => set({ shipping: event.target.value })} />
+              <VnNumberInput className={styles.input} maxDecimals={0} value={value.shipping} onChange={(shipping) => set({ shipping })} />
             </Field>
             <Field label="Thuế suất vận chuyển (%)">
-              <input className={styles.input} inputMode="decimal" value={value.shippingVat} onChange={(event) => set({ shippingVat: event.target.value })} />
+              <VnNumberInput className={styles.input} maxDecimals={2} value={value.shippingVat} onChange={(shippingVat) => set({ shippingVat })} />
             </Field>
             <Field label="Chi phí vận chuyển bên bán chịu (VND)" hint="Bỏ trống: bằng phí thu khách">
-              <input className={styles.input} inputMode="decimal" value={value.shippingCost} onChange={(event) => set({ shippingCost: event.target.value })} />
+              <VnNumberInput className={styles.input} maxDecimals={0} value={value.shippingCost} onChange={(shippingCost) => set({ shippingCost })} />
             </Field>
-          </div>
-          <div id={ORDER_DISCOUNT_ANCHOR}>
+          </FormSection>
+          <FormSection title="Chiết khấu và thuế tổng đơn" hint="Nhập theo phần trăm hoặc số tiền; nhập một ô thì ô kia khoá." columns={1}>
+            <div id={ORDER_DISCOUNT_ANCHOR}>
+              <OrderAmountField
+                label="Chiết khấu"
+                value={value.discount}
+                allowed={modes.discount === 'ORDER'}
+                lineHint="mẫu báo giá này tính chiết khấu theo dòng."
+                onChange={(discount) => set({ discount })}
+              />
+            </div>
             <OrderAmountField
-              label="Chiết khấu"
-              value={value.discount}
-              allowed={modes.discount === 'ORDER'}
-              lineHint="mẫu báo giá này tính chiết khấu theo dòng."
-              onChange={(discount) => set({ discount })}
+              label="Thuế"
+              value={value.tax}
+              allowed={modes.tax === 'ORDER'}
+              lineHint="mẫu báo giá này tính thuế theo dòng."
+              onChange={(tax) => set({ tax })}
             />
-          </div>
-          <OrderAmountField
-            label="Thuế"
-            value={value.tax}
-            allowed={modes.tax === 'ORDER'}
-            lineHint="mẫu báo giá này tính thuế theo dòng."
-            onChange={(tax) => set({ tax })}
-          />
-          <FeesEditor rows={value.fees} onChange={(fees) => set({ fees })} />
-          <Field label="Ghi chú" wide>
-            <textarea className={styles.textarea} rows={3} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
-          </Field>
-          <h4 className={styles.sectionTitle}>Trường tuỳ biến</h4>
-          <CustomFieldsEditor definitions={fields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} />
-          <p className={styles.muted}>Bấm Lưu ở thanh dưới để lưu.</p>
+          </FormSection>
+          <FormSection title="Phí trên cả hợp đồng" columns={1}>
+            <FeesEditor rows={value.fees} onChange={(fees) => set({ fees })} />
+          </FormSection>
+          <FormSection title="Nội dung in kèm" columns={1}>
+            <Field label="Ghi chú" hint="In ở mục Ghi chú của báo giá." wide>
+              <textarea className={styles.textarea} rows={3} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
+            </Field>
+            <CustomFieldsEditor definitions={fields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} />
+          </FormSection>
+          <p className={local.hint}>Bấm Lưu ở thanh thao tác để lưu các thay đổi.</p>
         </div>
       ) : (
-        <div className={styles.detailsBody}>
-          <dl className={styles.facts}>
-            <dt>Ngày tính giá</dt>
-            <dd>{version.priceDate ? version.priceDate.split('-').reverse().join('/') : 'Theo ngày lập'}</dd>
-            <dt>Phí vận chuyển</dt>
-            <dd>{version.shipping.amount ? `${formatMoney(version.shipping.amount)} (VAT ${formatPercent(version.shipping.vatRate)})` : 'Không có'}</dd>
+        <div className={local.detailsBody}>
+          <InfoList columns={2}>
+            <InfoItem label="Ngày tính giá">{version.priceDate ? version.priceDate.split('-').reverse().join('/') : 'Theo ngày lập'}</InfoItem>
+            <InfoItem label="Phí vận chuyển">
+              {version.shipping.amount ? `${formatMoney(version.shipping.amount)} (VAT ${formatPercent(version.shipping.vatRate)})` : 'Không có'}
+            </InfoItem>
             {version.form.fees.map((fee, index) => (
-              <Fragment key={`${fee.feeType}-${index}`}>
-                <dt>{fee.feeType || `Khoản phí ${index + 1}`}</dt>
-                <dd>{formatMoney(fee.amount)}</dd>
-              </Fragment>
+              <InfoItem key={`${fee.feeType}-${index}`} label={fee.feeType || `Khoản phí ${index + 1}`}>
+                {formatMoney(fee.amount)}
+              </InfoItem>
             ))}
-            <dt>Ghi chú</dt>
-            <dd style={{ whiteSpace: 'pre-wrap' }}>{version.note || <span className={styles.muted}>Chưa có ghi chú.</span>}</dd>
+            <InfoItem label="Ghi chú" wide>
+              {version.note ? <span className={local.preWrap}>{version.note}</span> : null}
+            </InfoItem>
             {activeFields(fields).map((field) => (
-              <Fragment key={field.id}>
-                <dt>{field.name}</dt>
-                <dd style={{ whiteSpace: 'pre-wrap' }}>
-                  {version.form.customFields[field.id] === undefined ? <span className={styles.muted}>Chưa nhập</span> : String(version.form.customFields[field.id])}
-                </dd>
-              </Fragment>
+              <InfoItem key={field.id} label={field.name}>
+                {version.form.customFields[field.id] === undefined ? null : <span className={local.preWrap}>{String(version.form.customFields[field.id])}</span>}
+              </InfoItem>
             ))}
-          </dl>
+          </InfoList>
         </div>
       )}
     </section>

@@ -53,6 +53,8 @@ import {
 import { CrmDatabase } from './infrastructure/crm.database.js';
 import { INVENTORY_ACCESS_READER, type InventoryAccessReader } from './application/inventory-access.port.js';
 import { HttpInventoryAccess } from './infrastructure/http-inventory-access.js';
+import { FINANCE_ACCESS_READER } from './application/finance-access.port.js';
+import { HttpFinanceAccess } from './infrastructure/http-finance-access.js';
 import { HttpOrganizationScope } from './infrastructure/http-organization-scope.js';
 import { PostgresActivityStore, PostgresTimelineStore } from './infrastructure/postgres-activity.store.js';
 import { PostgresCustomerStore } from './infrastructure/postgres-customer.store.js';
@@ -280,6 +282,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     },
     { provide: CRM_DIAGNOSTICS, useExisting: CrmDatabase },
     { provide: INVENTORY_ACCESS_READER, useFactory: () => new HttpInventoryAccess() },
+    { provide: FINANCE_ACCESS_READER, useFactory: () => new HttpFinanceAccess() },
     {
       // Một thực thể cho cả app: bản sao 60 giây của cơ cấu tổ chức nằm trong nó.
       provide: HttpOrganizationScope,
@@ -602,21 +605,10 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         customers: CustomerStore,
         catalog: CatalogReader,
         scopes: CrmDataScopeService,
-        inventory: InventoryClient,
-        settings: SalesSettingsStore,
         dispatcher: IntegrationDispatcher,
         quotes: QuoteStore,
-      ) => new ContractService(contracts, customers, catalog, scopes, inventory, settings, dispatcher, undefined, quotes),
-      inject: [
-        CRM_CONTRACT_STORE,
-        CRM_CUSTOMER_STORE,
-        CRM_CATALOG_READER,
-        CrmDataScopeService,
-        CRM_INVENTORY_CLIENT,
-        CRM_SALES_SETTINGS_STORE,
-        CRM_INTEGRATION_DISPATCHER,
-        CRM_QUOTE_STORE,
-      ],
+      ) => new ContractService(contracts, customers, catalog, scopes, dispatcher, undefined, quotes),
+      inject: [CRM_CONTRACT_STORE, CRM_CUSTOMER_STORE, CRM_CATALOG_READER, CrmDataScopeService, CRM_INTEGRATION_DISPATCHER, CRM_QUOTE_STORE],
     },
     {
       provide: SalesOrderService,

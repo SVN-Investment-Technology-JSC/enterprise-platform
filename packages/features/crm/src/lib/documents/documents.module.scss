@@ -1,12 +1,97 @@
 .dropZone {
+  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 12px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 14px;
+  border: 1.5px dashed var(--ep-border-strong, #cbd5e1);
+  border-radius: 10px;
   background: #f8fafc;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.dropZoneOver {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.dropZoneError {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+/* Ô chọn tệp gốc ẩn khỏi mắt nhưng vẫn bấm được qua nút và vẫn đọc được bằng trình đọc màn hình. */
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.dropButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 14px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ep-text, #18181b);
+  font: inherit;
+  font-size: 14px;
+  text-align: center;
+  cursor: pointer;
+
+  svg {
+    color: #2563eb;
+  }
+
+  &:focus-visible {
+    border-radius: 8px;
+    outline: 2px solid #2563eb;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+}
+
+.picked {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pickedIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 8px;
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.pickedText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .progressTrack {
@@ -24,35 +109,127 @@
   transition: width 0.15s ease;
 }
 
-.versionList {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+.fileName {
+  overflow-wrap: anywhere;
 }
 
-.versionItem {
+.versionNo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+/* Cả danh sách nhận kéo thả: viền xanh khi đang kéo tệp vào. */
+.panelDrop {
+  position: relative;
+}
+
+.dropOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
+  justify-content: center;
+  border: 2px dashed #2563eb;
+  border-radius: inherit;
+  background: rgb(239 246 255 / 88%);
+  color: #1d4ed8;
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+}
 
-  & + & {
-    border-top: 1px solid #e5e7eb;
+.docName {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.docNameText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.docFile {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.fileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.docIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.docIcon_pdf {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.docIcon_image {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.docIcon_text,
+.docIcon_other {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.docIcon_video,
+.docIcon_audio {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.docLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ep-link, #1d4ed8);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:disabled {
+    color: var(--ep-text, #18181b);
+    cursor: default;
+    text-decoration: none;
   }
 }
 
-.fileName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.emptyBlock {
-  padding: 24px 12px;
-  text-align: center;
+.detailActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

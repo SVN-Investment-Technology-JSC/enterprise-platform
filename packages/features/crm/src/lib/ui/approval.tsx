@@ -1,0 +1,170 @@
+'use client';
+
+import { CheckCircle2, Clock, ExternalLink, ShieldCheck, XCircle } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import buttons from '../sales.module.scss';
+import styles from './approval.module.scss';
+
+export type ApprovalState = 'pending' | 'approved' | 'rejected';
+
+export interface ApprovalPanelProps {
+  /** Việc cần duyệt: "Báo giá BG-0012 v2", "Vượt hạn mức tín dụng", "Phương án thầu". */
+  readonly subject: string;
+  readonly state: ApprovalState;
+  /** Người xem có quyền ra quyết định ngay ở đây. */
+  readonly canDecide: boolean;
+  /** Ai trình, lúc nào ("Nguyễn Văn A · 12/11/2026 09:30"). */
+  readonly submitted?: ReactNode;
+  /** Đang chờ ai (khi người xem không duyệt được): "Trưởng phòng kinh doanh". */
+  readonly waitingOn?: ReactNode;
+  /** Lý do cần duyệt hoặc lý do bị từ chối. */
+  readonly reasons?: readonly ReactNode[];
+  /** Số liệu chính để quyết: tổng tiền, biên lợi nhuận, dư nợ... (nhãn: giá trị). */
+  readonly facts?: readonly { readonly label: string; readonly value: ReactNode }[];
+  /** Duyệt qua Quy trình: không duyệt tại đây, có nút mở hồ sơ Quy trình. */
+  readonly procedureHref?: string;
+  /** Nhãn hai nút; mặc định "Duyệt" / "Từ chối". */
+  readonly approveLabel?: string;
+  readonly rejectLabel?: string;
+  /** Ý kiến khi duyệt có bắt buộc không (mặc định không). Từ chối luôn bắt buộc lý do. */
+  readonly commentRequiredOnApprove?: boolean;
+  readonly onApprove?: (comment: string) => Promise<void> | void;
+  readonly onReject?: (reason: string) => Promise<void> | void;
+  /** Nút phụ cạnh hai nút quyết (ví dụ "Xem phương án kinh doanh"). */
+  readonly extra?: ReactNode;
+  /** Gọn một dòng (dùng trong danh sách Chờ duyệt). */
+  readonly compact?: boolean;
+}
+
+const STATE_TEXT: Record<ApprovalState, string> = {
+  pending: 'Đang chờ duyệt',
+  approved: 'Đã duyệt',
+  rejected: 'Bị từ chối',
+};
+
+/**
+ * Khối duyệt dùng chung cho mọi loại duyệt của CRM (báo giá, phương án kinh doanh, phương án thầu, vượt hạn mức,
+ * điều chỉnh công nợ): cùng vị trí (ngay dưới đầu trang chi tiết), cùng bố cục, cùng hai nút Duyệt / Từ chối đặt cạnh
+ * nhau và một ô ý kiến. Từ chối bắt buộc ghi lý do. Người không có quyền chỉ thấy đang chờ ai.
+ */
+export function ApprovalPanel({
+  subject,
+  state,
+  canDecide,
+  submitted,
+  waitingOn,
+  reasons = [],
+  facts = [],
+  procedureHref,
+  approveLabel = 'Duyệt',
+  rejectLabel = 'Từ chối',
+  commentRequiredOnApprove = false,
+  onApprove,
+  onReject,
+  extra,
+  compact = false,
+}: ApprovalPanelProps) {
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState<'approve' | 'reject'>();
+  const [error, setError] = useState<string>();
+  const decidable = state === 'pending' && canDecide && !procedureHref && Boolean(onApprove || onReject);
+  // Đến lượt người xem duyệt: duyệt ngay tại đây, hoặc (duyệt qua Quy trình) mở hồ sơ Quy trình để duyệt.
+  const mine = state === 'pending' && canDecide && (decidable || Boolean(procedureHref));
+
+  async function run(kind: 'approve' | 'reject') {
+    const text = comment.trim();
+    if (kind === 'reject' && !text) return setError('Ghi lý do từ chối để người trình biết cần sửa gì.');
+    if (kind === 'approve' && commentRequiredOnApprove && !text) return setError('Ghi ý kiến duyệt.');
+    setError(undefined);
+    setBusy(kind);
+    try {
+      if (kind === 'approve') await onApprove?.(text);
+      else await onReject?.(text);
+      setComment('');
+    } catch (cause) {
+      setError((cause as { message?: string } | null)?.message || 'Không thực hiện được. Thử lại sau.');
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  const icon =
+    state === 'approved' ? <CheckCircle2 size={18} /> : state === 'rejected' ? <XCircle size={18} /> : mine ? <ShieldCheck size={18} /> : <Clock size={18} />;
+  const heading =
+    state !== 'pending' ? `${subject}: ${STATE_TEXT[state].toLowerCase()}` : mine ? `Chờ bạn duyệt: ${subject}` : `${subject}: đang chờ duyệt`;
+
+  return (
+    <section className={`${styles.panel} ${styles[`panel_${mine ? 'mine' : state}`]} ${compact ? styles.compact : ''}`} aria-label={heading}>
+      <div className={styles.head}>
+        <span className={styles.icon} aria-hidden>
+          {icon}
+        </span>
+        <div className={styles.headText}>
+          <h2 className={styles.title}>{heading}</h2>
+          <p className={styles.meta}>
+            {submitted ? <span>Trình: {submitted}</span> : null}
+            {state === 'pending' && (!mine || procedureHref) && waitingOn ? <span>Đang chờ: {waitingOn}</span> : null}
+          </p>
+        </div>
+        {facts.length ? (
+          <dl className={styles.facts}>
+            {facts.map((fact) => (
+              <div key={fact.label} className={styles.fact}>
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </div>
+      {reasons.length ? (
+        <ul className={styles.reasons} aria-label={state === 'rejected' ? 'Lý do từ chối' : 'Lý do cần duyệt'}>
+          {reasons.map((reason, index) => (
+            <li key={index}>{reason}</li>
+          ))}
+        </ul>
+      ) : null}
+      {decidable ? (
+        <div className={styles.decide}>
+          <textarea
+            className={`${buttons.textarea} ${styles.comment}`}
+            rows={compact ? 1 : 2}
+            maxLength={1000}
+            placeholder="Ý kiến (bắt buộc khi từ chối)"
+            aria-label="Ý kiến duyệt"
+            value={comment}
+            disabled={Boolean(busy)}
+            onChange={(event) => setComment(event.target.value)}
+          />
+          <div className={styles.actions}>
+            {extra}
+            {onReject ? (
+              <button type="button" className={buttons.buttonDangerGhost} disabled={Boolean(busy)} onClick={() => void run('reject')}>
+                <XCircle size={15} /> {busy === 'reject' ? 'Đang gửi…' : rejectLabel}
+              </button>
+            ) : null}
+            {onApprove ? (
+              <button type="button" className={styles.approveButton} disabled={Boolean(busy)} onClick={() => void run('approve')}>
+                <CheckCircle2 size={15} /> {busy === 'approve' ? 'Đang duyệt…' : approveLabel}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : procedureHref && state === 'pending' ? (
+        <div className={styles.actions}>
+          {extra}
+          <a className={buttons.buttonPrimary} href={procedureHref}>
+            <ExternalLink size={15} /> {canDecide ? 'Duyệt trên Quy trình' : 'Xem hồ sơ Quy trình'}
+          </a>
+        </div>
+      ) : extra ? (
+        <div className={styles.actions}>{extra}</div>
+      ) : null}
+      {error ? (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}

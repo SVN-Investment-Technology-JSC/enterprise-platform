@@ -120,6 +120,7 @@ import {
   isProcedureSource,
   rejectVoucher,
   reverseVoucher,
+  sourceRequester,
   submitErrors,
   submitVoucher,
 } from '../infrastructure/voucher-workflow.js';
@@ -163,6 +164,8 @@ function requireKindAccess(actor: FinanceActor, kind: FinanceVoucherKind): void 
 
 /** Lý do người duyệt không "Duyệt ghi sổ" được phiếu do chính mình lập. */
 const SELF_APPROVAL_REASON = 'Không được tự duyệt phiếu do mình lập (cài đặt Tài chính chưa cho phép tự duyệt).';
+/** Phiếu nguồn CRM: người đề nghị (người thu tiền) không tự ghi sổ phiếu của mình. */
+const SELF_REQUEST_REASON = 'Không được tự ghi sổ phiếu do mình đề nghị (cài đặt Tài chính chưa cho phép tự duyệt).';
 
 /** Số phiếu đang chờ tối đa được hỏi Procedure cho bộ lọc "Chờ tôi ghi sổ" (mới nhất trước). */
 const TO_POST_CANDIDATE_LIMIT = 50;
@@ -356,8 +359,9 @@ export class FinanceApplication {
     const settings = await loadSettings(pool, actor.tenantId);
     const checks = await Promise.all(
       candidates.map(async (row) => {
-        // Nguồn ngoài Quy trình (Bán hàng): mọi người duyệt phiếu thu đều ghi sổ được, trừ người lập khi không cho tự duyệt.
-        if (!isProcedureSource(row)) return row.created_by !== actor.userId || settings.allowSelfApproval ? String(row.voucher_id) : null;
+        // Nguồn ngoài Quy trình (Bán hàng): mọi người duyệt phiếu thu đều ghi sổ được, trừ người đề nghị khi không cho tự duyệt.
+        if (!isProcedureSource(row))
+          return sourceRequester(row, row)?.userId !== actor.userId || settings.allowSelfApproval ? String(row.voucher_id) : null;
         const direct = ((row.assignee_ids as string[] | null) ?? []).includes(actor.userId);
         if (direct) return String(row.voucher_id);
         const subjects = (row.assignee_subjects as unknown[] | null) ?? [];
@@ -434,13 +438,19 @@ export class FinanceApplication {
           : procedureSource
             ? await this.stepDecision(actor, sourceRow)
             : { canAct: true, reason: null };
-        // Nguồn ngoài Quy trình chưa qua ai duyệt: người lập không tự ghi sổ khi cài đặt không cho tự duyệt (vẫn trả lại được).
-        const selfBlocked = !procedureSource && summary.createdBy === actor.userId && !settings.allowSelfApproval;
-        source = mapSource(
-          sourceRow,
-          selfBlocked && decision.canAct ? false : decision.canAct,
-          selfBlocked && decision.canAct ? 'Không được tự duyệt phiếu do mình lập.' : decision.reason,
-        );
+        // Nguồn ngoài Quy trình chưa qua ai duyệt: người đề nghị (người thu bên CRM; phiếu cũ: người lập) không tự ghi sổ khi cài
+        // đặt không cho tự duyệt (vẫn trả lại được).
+        const requester = sourceRequester(sourceRow, row);
+        const selfBlocked = !procedureSource && requester?.userId === actor.userId && !settings.allowSelfApproval;
+        source = {
+          ...mapSource(
+            sourceRow,
+            selfBlocked && decision.canAct ? false : decision.canAct,
+            selfBlocked && decision.canAct ? 'Không được tự ghi sổ phiếu do mình đề nghị.' : decision.reason,
+          ),
+          requestedBy: requester?.userId ?? null,
+          requestedByName: requester?.name ?? null,
+        };
         const handler = activeHandler(sourceRow);
         const heldByOther = Boolean(handler && handler.userId !== actor.userId);
         const act = decision.canAct === true;
@@ -463,7 +473,7 @@ export class FinanceApplication {
         if (waiting) {
           if (!act) permissions.approveBlockedReason = decision.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.';
           else if (heldByOther) permissions.approveBlockedReason = `${handler?.name ?? 'Người khác'} đang xử lý phiếu này; dùng "Nhận xử lý thay" nếu cần.`;
-          else if (selfBlocked) permissions.approveBlockedReason = SELF_APPROVAL_REASON;
+          else if (selfBlocked) permissions.approveBlockedReason = SELF_REQUEST_REASON;
           else {
             const errors = await submitErrors(db, actor.tenantId, record);
             const allocation = sourcedAllocationProblem(row, sourceRow);
@@ -639,10 +649,12 @@ export class FinanceApplication {
     const found = new Map(
       (
         (
-          await pool.query(`SELECT id, code, kind, approval_mode, created_by FROM finance_schema.vouchers WHERE tenant_id=$1 AND id = ANY($2::uuid[])`, [
-            actor.tenantId,
-            ids,
-          ])
+          await pool.query(
+            `SELECT v.id, v.code, v.kind, v.approval_mode, v.created_by,
+                    (SELECT s.source_module FROM finance_schema.voucher_sources s WHERE s.voucher_id = v.id) AS source_module_ref
+               FROM finance_schema.vouchers v WHERE v.tenant_id=$1 AND v.id = ANY($2::uuid[])`,
+            [actor.tenantId, ids],
+          )
         ).rows as BulkRow[]
       ).map((row) => [String(row.id), row]),
     );

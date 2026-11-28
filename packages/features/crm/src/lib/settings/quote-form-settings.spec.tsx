@@ -6,8 +6,26 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QuoteFormSettings } from './quote-form-settings';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
-jest.mock('../components/crm-ui', () => ({ CrmDialog: () => null, Field: ({ children }: { children: unknown }) => children }));
-jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() } }));
+jest.mock('../components/crm-ui', () => ({
+  CrmDialog: () => null,
+  Field: ({ children }: { children: unknown }) => children,
+  StatusPill: ({ children }: { children: unknown }) => <span>{children as never}</span>,
+}));
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  SearchableSelect: () => null,
+  Popconfirm: ({ children }: { children: unknown }) => children,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
+  toast: { success: jest.fn(), error: jest.fn() },
+}));
 
 let mockCapabilities: CrmCapabilities = CRM_NO_CAPABILITIES;
 jest.mock('../crm-context', () => ({ useCrm: () => ({ capabilities: mockCapabilities }) }));
@@ -86,7 +104,8 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
   it('TC-DS-01, TC-DS-17: cột "Bố cục" ghi "Đã thiết kế" hoặc "Mặc định"', async () => {
     mockCapabilities = { ...CRM_NO_CAPABILITIES, canManage: true };
     const section = await renderTemplates();
-    expect(within(section).getByRole('columnheader', { name: 'Bố cục' })).toBeTruthy();
+    // Tiêu đề cột có thêm mũi tên sắp xếp và tay kéo độ rộng nên tên truy cập dài hơn chữ "Bố cục".
+    expect(within(section).getByRole('columnheader', { name: /Bố cục/ })).toBeTruthy();
     const designed = within(section).getByText('Báo giá thiết bị').closest('tr') as HTMLElement;
     const plain = within(section).getByText('Báo giá dịch vụ').closest('tr') as HTMLElement;
     expect(within(designed).getByText('Đã thiết kế')).toBeTruthy();

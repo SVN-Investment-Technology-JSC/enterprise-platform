@@ -1,94 +1,172 @@
-// Màn Báo cáo Bán hàng: thẻ tổng, thanh so sánh đơn giản (không dùng thư viện biểu đồ).
+// Màn Báo cáo Bán hàng. Khung trang, thẻ, bảng, thẻ chỉ số lấy từ bộ thành phần `ui/`; file này chỉ giữ phần riêng:
+// thanh so sánh trong ô, phễu chuyển đổi, dòng tổng cộng ở chân bảng (không dùng thư viện biểu đồ).
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+.tabs > * {
+  padding: 0 8px;
 }
 
-.date {
-  flex: 0 0 150px;
+// Thanh lọc là phần cuối của thẻ: bỏ viền dưới để không chồng lên viền thẻ.
+.filters > * {
+  border-bottom: 0;
+  border-radius: 0 0 var(--ep-radius-lg, 12px) var(--ep-radius-lg, 12px);
 }
 
-.stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-}
-
-.stat {
+.panel {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--ep-border, #eef0f3);
-  border-radius: var(--ep-radius, 8px);
-  background: var(--ep-bg, #f6f7f9);
-
-  span {
-    color: var(--ep-text-muted, #6b7280);
-    font-size: 12.5px;
-  }
-
-  strong {
-    color: var(--ep-text, #18181b);
-    font-size: 16px;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.barCell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 14px;
   min-width: 0;
 }
 
-.barTrack {
-  flex: 1 1 auto;
-  height: 8px;
-  overflow: hidden;
-  border-radius: 9999px;
-  background: #eef2f7;
+.tabDescription {
+  margin: 0 0 -4px;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 13px;
 }
 
-.bar {
-  height: 100%;
-  border-radius: 9999px;
-  background: #2563eb;
-}
-
-.funnel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.funnelRow {
-  display: grid;
-  grid-template-columns: 110px 1fr 220px;
+.dateRange {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  font-size: 13.5px;
+  gap: 6px;
 }
 
-.funnelBar {
-  height: 22px;
-  border-radius: 6px;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 22px;
-  padding-left: 8px;
-  white-space: nowrap;
+.date {
+  width: 150px;
+}
+
+.dateDash {
+  color: var(--ep-text-muted, #64748b);
+}
+
+.groupBy {
+  width: 180px;
 }
 
 .number {
   font-variant-numeric: tabular-nums;
 }
 
-.negative {
-  color: #c0392b;
+.daysLate {
+  color: #b91c1c;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------ Thanh so sánh trong ô */
+
+.barCell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.barTrack {
+  flex: 1 1 auto;
+  max-width: 120px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: #eef2f7;
+}
+
+.bar {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: #3b82f6;
+}
+
+/* ------------------------------------------------------------ Phễu */
+
+.funnel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.funnelRow {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) 210px;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+
+  @media (width <= 720px) {
+    grid-template-columns: 80px minmax(0, 1fr);
+
+    .funnelNote {
+      grid-column: 2;
+    }
+  }
+}
+
+.funnelLabel {
+  font-weight: 600;
+}
+
+.funnelTrack {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  border-radius: 6px;
+  background: #f1f5f9;
+}
+
+.funnelBar {
+  height: 100%;
+  border-radius: 6px;
+}
+
+.funnelCount {
+  position: absolute;
+  left: 10px;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 3px rgb(255 255 255 / 90%);
+}
+
+.funnelNote {
+  display: flex;
+  flex-direction: column;
+  color: var(--ep-text-sub, #475569);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+
+  small {
+    color: var(--ep-text-muted, #64748b);
+    font-size: 12px;
+  }
+}
+
+.stepCell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.stepPercent {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------ Dòng tổng cộng */
+
+.summaryRow > td {
+  padding: 10px 12px !important;
+  border-top: 1px solid var(--ep-border-strong, #d5dbe3);
+  background: var(--ep-surface-soft, #f8fafc) !important;
+  color: var(--ep-text, #18181b);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
 }

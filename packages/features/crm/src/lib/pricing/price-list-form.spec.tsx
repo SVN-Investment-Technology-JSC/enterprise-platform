@@ -3,6 +3,7 @@
  */
 import type { PriceListDetail, PriceListSummary } from '@enterprise-platform/contracts-crm';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { todayLocalIso } from '../components/dates';
 import { PriceListDialog, RATIO_CHANGE_CONFIRM } from './price-lists-page';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -13,6 +14,16 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     <div data-select-value={value}>{options.map((option) => option.label).join(', ')}</div>
   ),
   Popconfirm: () => null,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
@@ -95,12 +106,13 @@ describe('Hộp tạo, sửa bảng giá (C3)', () => {
     expect(mockApi.createPriceList).not.toHaveBeenCalled();
   });
 
-  it('C3.4: thiếu mã, tên, ngày bắt đầu; ngày kết thúc trước ngày bắt đầu: lỗi tại ô', () => {
+  it('C3.4: thiếu mã, tên; ngày bắt đầu điền sẵn hôm nay; ngày kết thúc trước ngày bắt đầu: lỗi tại ô', () => {
     render(<PriceListDialog onClose={jest.fn()} onSaved={jest.fn()} />);
+    expect(field(/Hiệu lực từ ngày/).value).toBe(todayLocalIso());
     save();
     expect(field(/Mã bảng giá/).closest('label')?.textContent).toContain('Vui lòng nhập mã bảng giá.');
     expect(field(/Tên bảng giá/).closest('label')?.textContent).toContain('Vui lòng nhập tên bảng giá.');
-    expect(field(/Hiệu lực từ ngày/).closest('label')?.textContent).toContain('Vui lòng chọn ngày bắt đầu hiệu lực.');
+    expect(field(/Hiệu lực từ ngày/).closest('label')?.textContent).not.toContain('Vui lòng chọn ngày bắt đầu hiệu lực.');
     fillNew();
     fireEvent.change(field(/Hiệu lực đến ngày/), { target: { value: '2025-12-31' } });
     save();

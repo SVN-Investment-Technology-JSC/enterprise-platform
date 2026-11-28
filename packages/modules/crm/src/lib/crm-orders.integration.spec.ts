@@ -25,7 +25,7 @@ import { QuoteConversionService } from './application/quote-conversion.service.j
 import { QuoteService } from './application/quote.service.js';
 import { SalesOrderService } from './application/sales-order.service.js';
 import { vietnamToday } from './application/pricing.service.js';
-import { createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
+import { confirmContractWithLegacyReservation, createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
 import { seedPriceList } from './crm-test-price-lists.js';
 import { CrmError } from './domain/crm.error.js';
 import { PostgresIntegrationRequests } from './infrastructure/integration-requests.js';
@@ -111,6 +111,15 @@ class FakeInventory implements InventoryClient {
     this.issues.set(input.idempotencyKey, created);
     return { documentId: created.documentId, documentCode: created.documentCode, status: 'DRAFT' };
   }
+  async cancelIssueRequest(_tenantId: string, input: { readonly documentId: string }) {
+    return { documentId: input.documentId, documentCode: 'PX', status: 'CANCELLED' };
+  }
+  async createIssueReturn(_tenantId: string, input: { readonly idempotencyKey: string }) {
+    return { documentId: randomUUID(), documentCode: `PN-${input.idempotencyKey.slice(-6)}`, status: 'DRAFT' };
+  }
+  async issueRequestStatuses() {
+    return [];
+  }
 }
 
 const noProcedure: ProcedureClient = {
@@ -174,7 +183,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
       { snapshot: async () => ({ positions: [], assignments: [] }) },
     );
     conversion = new QuoteConversionService(new PostgresQuoteConversionStore(handle.database), quoteStore, scopes);
-    contracts = new ContractService(contractStore, customerStore, catalog, scopes, inventory, settings, dispatcher);
+    contracts = new ContractService(contractStore, customerStore, catalog, scopes, dispatcher);
     orders = new SalesOrderService(
       orderStore,
       contractStore,
@@ -259,16 +268,18 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect(contract).toMatchObject({ type: 'SALE', status: 'DRAFT', value: quote.version.totals.totalAmount, quoteCode: quote.code });
     expect((await quotes.get(nv, quote.id)).convertedAt).not.toBeNull();
 
-    // Đơn từ hợp đồng Nháp chưa xác nhận được; xác nhận hợp đồng (giữ hàng) rồi đơn dùng phần giữ của hợp đồng.
+    // Đơn từ hợp đồng Nháp chưa xác nhận được; xác nhận hợp đồng (không giữ hàng) rồi đơn tự giữ hàng ở kho của đơn.
     await expect(orders.confirm(nv, order.id, { revision: order.revision })).rejects.toMatchObject({ code: 'CONTRACT_NOT_ACTIVE' });
     inventory.available.set('KHO-Q|QA-KHO-CAP', 10);
-    const withWarehouse = await contracts.update(nv, contract.id, { revision: contract.revision, warehouseCode: 'KHO-Q' });
-    const active = await contracts.confirm(nv, contract.id, { revision: withWarehouse.revision });
-    expect(active).toMatchObject({ status: 'ACTIVE', reservation: { status: 'HELD' } });
+    // Dòng hợp đồng lập từ báo giá giữ theo báo giá.
+    await expect(contracts.update(nv, contract.id, { revision: contract.revision, lines: [] })).rejects.toMatchObject({ code: 'CONTRACT_LINES_FROM_QUOTE' });
+    const active = await contracts.confirm(nv, contract.id, { revision: contract.revision });
+    expect(active).toMatchObject({ status: 'ACTIVE', reservation: null });
+    expect(inventory.available.get('KHO-Q|QA-KHO-CAP')).toBe(10);
     const sameWarehouse = await orders.update(nv, order.id, { revision: order.revision, warehouseCode: 'KHO-Q' });
     const confirmed = await orders.confirm(nv, order.id, { revision: sameWarehouse.revision });
     expect(confirmed.status).toBe('CONFIRMED');
-    expect(confirmed.lines[0]).toMatchObject({ reservationSource: 'CONTRACT', reservationCode: active.reservation?.reservationCode, reservedQuantity: 10 });
+    expect(confirmed.lines[0]).toMatchObject({ reservationSource: 'ORDER', reservedQuantity: 10 });
     expect(inventory.available.get('KHO-Q|QA-KHO-CAP')).toBe(0);
 
     // TC-CUS-10 (phần GĐ4): dòng thời gian khách có báo giá, hợp đồng, đơn.
@@ -438,7 +449,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect(audit.rows.every((row) => row.actor_id === TK)).toBe(true);
   });
 
-  it('TC-SM-09: huỷ đơn đã giao một phần nhả phần giữ còn lại, không đụng phần đã xuất', async () => {
+  it('TC-SM-09: huỷ đơn đã giao một phần nhả phần giữ còn lại; phần đã xuất cần quản lý xác nhận và được yêu cầu nhập trả', async () => {
     inventory.available.set('KHO-1|QA-KHO-CAP', 100);
     const draft = await directOrder(10);
     let order = await orders.confirm(nv, draft.id, { revision: draft.revision });
@@ -460,9 +471,17 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     order = await orders.get(nv, order.id);
     const code = order.lines[0].reservationCode as string;
     const releasedBefore = inventory.released.length;
-    const cancelled = await orders.cancel(nv, order.id, { revision: order.revision, reason: 'Khách dừng phần còn lại' });
+    // Đơn có hàng đã xuất: người ghi đơn thường không huỷ được; quản lý phải xác nhận nhập trả.
+    await expect(orders.cancel(nv, order.id, { revision: order.revision, reason: 'Khách dừng phần còn lại' })).rejects.toMatchObject({ statusCode: 403 });
+    const manager = actor(NV, { canReadAll: true });
+    await expect(orders.cancel(manager, order.id, { revision: order.revision, reason: 'Khách dừng phần còn lại' })).rejects.toMatchObject({
+      code: 'RETURN_CONFIRMATION_REQUIRED',
+    });
+    const cancelled = await orders.cancel(manager, order.id, { revision: order.revision, reason: 'Khách dừng phần còn lại', confirmReturn: true });
     expect(cancelled).toMatchObject({ status: 'CANCELLED', cancelReason: 'Khách dừng phần còn lại' });
     expect(cancelled.lines[0]).toMatchObject({ deliveredQuantity: 4, reservationStatus: 'RELEASED', reservedQuantity: 0 });
+    // Kho (giả) đã lập phiếu nhập trả nháp theo chứng từ xuất của đợt; số đã giao chỉ giảm khi Kho ghi sổ phiếu.
+    expect(cancelled.deliveries[0]).toMatchObject({ status: 'ISSUED', returnStatus: 'REQUESTED', returnDocumentCode: expect.stringMatching(/^PN-/) });
     expect(inventory.released.slice(releasedBefore)).toEqual([code]);
     expect(
       (await handle.pool.query(`SELECT status FROM crm_schema.integration_requests WHERE idempotency_key = $1`, [`crm-release:${code}`])).rows,
@@ -517,7 +536,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect((await orders.list(nv, { late: 'true' })).items.map((item) => item.id)).not.toContain(order.id);
   });
 
-  it('TC-CON-01..05, TC-CON-07/08: hợp đồng, đợt thanh toán, xác nhận giữ hàng tất cả hoặc không', async () => {
+  it('TC-CON-01..05: hợp đồng, đợt thanh toán; xác nhận không giữ hàng, đơn từ hợp đồng tự giữ; hợp đồng cũ huỷ thì nhả phần giữ', async () => {
     inventory.available.set('KHO-H|QA-KHO-CAP', 5);
     const draft = await contracts.create(nv, {
       type: 'SALE',
@@ -551,17 +570,20 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     });
     expect(withTerms.paymentTerms.map((term) => term.amount)).toEqual([30_000_000, 50_000_000, 20_000_000]);
 
-    // Thiếu 5 cái: không giữ dòng nào, hợp đồng vẫn Nháp.
-    await expect(contracts.confirm(nv, draft.id, { revision: withTerms.revision })).rejects.toMatchObject({
+    // Tồn chỉ 5 cái vẫn xác nhận được: hợp đồng là giấy tờ, không giữ hàng ở Kho.
+    const active = await contracts.confirm(nv, draft.id, { revision: withTerms.revision });
+    expect(active).toMatchObject({ status: 'ACTIVE', reservation: null });
+    expect([...inventory.reservations.keys()]).not.toContain(`crm-contract:${draft.id}`);
+    // Đơn từ hợp đồng tự giữ hàng khi xác nhận: thiếu tồn thì đơn báo thiếu như đơn trực tiếp.
+    const contractOrder = await orders.create(nv, { contractId: draft.id, priceListId, warehouseCode: 'KHO-H', lines: [{ materialId: CAP, quantity: 10 }] });
+    await expect(orders.confirm(nv, contractOrder.id, { revision: contractOrder.revision })).rejects.toMatchObject({
       statusCode: 409,
       details: { shortages: [expect.objectContaining({ lineNo: 1, requested: 10, available: 5 })] },
     });
-    expect((await contracts.get(nv, draft.id)).status).toBe('DRAFT');
     inventory.available.set('KHO-H|QA-KHO-CAP', 15);
-    const active = await contracts.confirm(nv, draft.id, { revision: withTerms.revision });
-    expect(active).toMatchObject({ status: 'ACTIVE', reservation: { status: 'HELD' } });
-    const reserved = [...inventory.reservations.entries()].find(([key]) => key === `crm-contract:${draft.id}`)?.[1];
-    expect(reserved?.lines).toEqual([{ materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-H', quantity: 10 }]);
+    const ownReserved = await orders.confirm(nv, contractOrder.id, { revision: contractOrder.revision });
+    expect(ownReserved.lines[0]).toMatchObject({ reservationSource: 'ORDER', reservedQuantity: 10 });
+    await orders.cancel(nv, contractOrder.id, { revision: ownReserved.revision, reason: 'Thử' });
     // Cùng transaction xác nhận: đợt "khi ký" đến hạn (GĐ5, T5-05) nên nhật ký có thêm một mục cùng thời điểm.
     expect(active.history.map((entry) => [entry.action, entry.toStatus])).toEqual(
       expect.arrayContaining([
@@ -573,16 +595,32 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect(active.history).toHaveLength(3);
     expect(active.paymentTerms.map((term) => term.status)).toEqual(['DUE', 'PENDING', 'PENDING']);
 
-    // Huỷ hợp đồng chưa giao: nhả phần giữ.
+    // Huỷ hợp đồng chưa giao (không có phần giữ).
     const cancelled = await contracts.cancel(nv, draft.id, { revision: active.revision, reason: 'Khách huỷ' });
-    expect(cancelled).toMatchObject({ status: 'CANCELLED', reservation: { status: 'RELEASED' } });
+    expect(cancelled).toMatchObject({ status: 'CANCELLED', reservation: null });
     // Huỷ hợp đồng: khoản phải thu của đợt đã đến hạn được đảo, nợ về 0.
     const balance = await handle.pool.query<{ total: string }>(
       `SELECT COALESCE(sum(amount), 0) AS total FROM crm_schema.receivable_entries WHERE contract_id = $1`,
       [draft.id],
     );
     expect(Number(balance.rows[0].total)).toBe(0);
-    expect(inventory.released).toContain(active.reservation?.reservationCode);
+
+    // Hợp đồng cũ đang giữ hàng (xác nhận theo cách cũ): huỷ thì vẫn nhả phần giữ.
+    const legacyDraft = await contracts.create(nv, {
+      type: 'SALE',
+      customerId,
+      title: 'Hợp đồng cũ giữ hàng',
+      validFrom: today,
+      validTo: addDays(60),
+      value: 4_500_000,
+      warehouseCode: 'KHO-H',
+      lines: [{ materialId: CAP, quantity: 5, unitPrice: 900_000 }],
+    });
+    const legacy = await confirmContractWithLegacyReservation(handle.database, inventory, tenantId, legacyDraft, NV, () => contracts.get(nv, legacyDraft.id));
+    expect(legacy).toMatchObject({ status: 'ACTIVE', reservation: { status: 'HELD' } });
+    const legacyCancelled = await contracts.cancel(nv, legacy.id, { revision: legacy.revision, reason: 'Khách huỷ' });
+    expect(legacyCancelled).toMatchObject({ status: 'CANCELLED', reservation: { status: 'RELEASED' } });
+    expect(inventory.released).toContain(legacy.reservation?.reservationCode);
   });
 
   it('TC-CON-02/03: hợp đồng khung sinh nhiều đơn với giá khung; hết hạn thì không tạo đơn', async () => {
@@ -611,7 +649,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect((await contracts.get(nv, active.id)).status).toBe('EXPIRED');
     await expect(orders.create(nv, { contractId: frame.id })).rejects.toMatchObject({ statusCode: 409, message: 'Hợp đồng đã hết hiệu lực.' });
   });
-  it('phần giữ của hợp đồng: Kho xuất đủ theo phần giữ thì hợp đồng và dòng đơn hiện Đã xuất đủ; Kho nhả thì Đã nhả', async () => {
+  it('phần giữ của hợp đồng cũ: Kho xuất đủ theo phần giữ thì hợp đồng và dòng đơn hiện Đã xuất đủ; Kho nhả thì Đã nhả', async () => {
     inventory.available.set('KHO-R|QA-KHO-CAP', 20);
     const draft = await contracts.create(nv, {
       type: 'SALE',
@@ -623,7 +661,8 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
       warehouseCode: 'KHO-R',
       lines: [{ materialId: CAP, quantity: 10, unitPrice: 900_000 }],
     });
-    const active = await contracts.confirm(nv, draft.id, { revision: draft.revision });
+    // Hợp đồng cũ: xác nhận theo cách cũ (giữ hàng ở Kho); đơn lập từ hợp đồng dùng phần giữ đó.
+    const active = await confirmContractWithLegacyReservation(handle.database, inventory, tenantId, draft, NV, () => contracts.get(nv, draft.id));
     const reservation = active.reservation;
     expect(reservation).toMatchObject({ status: 'HELD' });
     let order = await orders.create(nv, { contractId: draft.id, priceListId, lines: [{ materialId: CAP, quantity: 10 }] });
@@ -685,7 +724,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
       warehouseCode: 'KHO-R',
       lines: [{ materialId: CAP, quantity: 2, unitPrice: 900_000 }],
     });
-    const otherActive = await contracts.confirm(nv, other.id, { revision: other.revision });
+    const otherActive = await confirmContractWithLegacyReservation(handle.database, inventory, tenantId, other, NV, () => contracts.get(nv, other.id));
     let otherOrder = await orders.create(nv, { contractId: other.id, priceListId, lines: [{ materialId: CAP, quantity: 2 }] });
     otherOrder = await orders.confirm(nv, otherOrder.id, { revision: otherOrder.revision });
     const released = { reservationCode: otherActive.reservation?.reservationCode, sourceType: 'crm_contract', sourceId: other.id, actorUserId: TK };

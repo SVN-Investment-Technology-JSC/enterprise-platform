@@ -150,6 +150,94 @@ export function receivableDeepLink(customerId: string): string {
   return `/modules/crm#receivables/${encodeURIComponent(customerId)}`;
 }
 
+/** Tham số trong hash sổ công nợ để mở thẳng một lần thu: `#receivables/<khách>?receipt=<lần thu>`. */
+export const RECEIPT_DEEP_LINK_PARAM = 'receipt';
+
+/** Đoạn hash sau `receivables/` để mở sổ công nợ của khách kèm hộp chi tiết một lần thu. */
+export function receiptRouteSub(customerId: string, receiptId: string): string {
+  return `${encodeURIComponent(customerId)}?${RECEIPT_DEEP_LINK_PARAM}=${encodeURIComponent(receiptId)}`;
+}
+
+/** Đường dẫn mở sổ công nợ của khách và hộp chi tiết của một lần thu (thông báo lần thu, Việc cần xử lý). */
+export function receiptDeepLink(customerId: string, receiptId: string): string {
+  return `/modules/crm#receivables/${receiptRouteSub(customerId, receiptId)}`;
+}
+
+/** Tách đoạn hash sau `receivables/`: id khách và id lần thu cần mở (nếu có). */
+export function parseReceivableRoute(sub: string | undefined): { customerId: string; receiptId?: string } | undefined {
+  if (!sub) return undefined;
+  const [head, query = ''] = sub.split('?');
+  if (!head) return undefined;
+  let customerId: string;
+  try {
+    customerId = decodeURIComponent(head);
+  } catch {
+    return undefined;
+  }
+  const receiptId = new URLSearchParams(query).get(RECEIPT_DEEP_LINK_PARAM)?.trim();
+  return receiptId ? { customerId, receiptId } : { customerId };
+}
+
+/**
+ * Sự kiện outbox của lần thu (skill `erp-events`), phát trong cùng transaction khi Bán hàng áp kết quả phiếu thu Tài chính
+ * (ghi sổ, trả lại, đảo) hoặc khi Tài chính từ chối tạo phiếu (dữ liệu sai). Người nhận: người thu và người phụ trách khách,
+ * trừ người thao tác. Người thu không có quyền Tài chính nên theo dõi tiến độ ở đây, không qua thông báo của Tài chính.
+ */
+export const CRM_RECEIPT_POSTED = 'crm.receipt.posted';
+export const CRM_RECEIPT_RETURNED = 'crm.receipt.returned';
+export const CRM_RECEIPT_REVERSED = 'crm.receipt.reversed';
+export const CRM_RECEIPT_VOUCHER_FAILED = 'crm.receipt.voucher-failed';
+
+export interface CrmReceiptEventPayload {
+  readonly receiptId: string;
+  readonly receiptCode: string;
+  readonly customerId: string;
+  readonly customerCode: string;
+  readonly amount: number;
+  readonly voucherId: string | null;
+  readonly voucherCode: string | null;
+  /** Lý do trả lại, lý do đảo, hoặc lỗi Tài chính trả về khi từ chối tạo phiếu. */
+  readonly reason: string | null;
+  /** Kế toán ghi sổ / trả lại / đảo; null khi hệ thống (Tài chính từ chối dữ liệu). */
+  readonly actorUserId: string | null;
+  readonly actorName: string | null;
+  readonly recipientUserIds: readonly string[];
+  readonly summary: string;
+  readonly deepLink: string;
+}
+
+/**
+ * Sự kiện của điều chỉnh công nợ: lập (chờ duyệt, báo người duyệt được theo quyền), duyệt và huỷ (báo người lập và người
+ * phụ trách khách, trừ người thao tác).
+ */
+export const CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED = 'crm.receivable-adjustment.approval-requested';
+export const CRM_RECEIVABLE_ADJUSTMENT_APPROVED = 'crm.receivable-adjustment.approved';
+export const CRM_RECEIVABLE_ADJUSTMENT_CANCELLED = 'crm.receivable-adjustment.cancelled';
+
+/** Quyền của người duyệt điều chỉnh công nợ (quản lý bán hàng: thấy toàn bộ dữ liệu Bán hàng), giải lúc gửi thông báo. */
+export const CRM_ADJUSTMENT_APPROVER_PERMISSIONS = ['crm.manage', 'crm.read.all'] as const;
+
+export interface CrmReceivableAdjustmentEventPayload {
+  readonly adjustmentId: string;
+  readonly adjustmentCode: string;
+  readonly customerId: string;
+  readonly customerCode: string;
+  readonly direction: AdjustmentDirection;
+  readonly amount: number;
+  /** Lý do điều chỉnh. */
+  readonly reason: string;
+  /** Lý do huỷ (chỉ sự kiện huỷ). */
+  readonly cancelReason: string | null;
+  readonly actorUserId: string | null;
+  readonly actorName: string | null;
+  /** Sự kiện chờ duyệt: quyền của người duyệt (`CRM_ADJUSTMENT_APPROVER_PERMISSIONS`). */
+  readonly approvalPermissions?: readonly string[];
+  /** Sự kiện duyệt, huỷ: người lập và người phụ trách khách. */
+  readonly recipientUserIds?: readonly string[];
+  readonly summary: string;
+  readonly deepLink: string;
+}
+
 // ---------------------------------------------------------------------------
 // Dữ liệu
 // ---------------------------------------------------------------------------
@@ -296,6 +384,8 @@ export interface ReceiptListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `RECEIPT_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 
@@ -366,6 +456,8 @@ export interface AdjustmentListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `RECEIVABLE_ADJUSTMENT_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 

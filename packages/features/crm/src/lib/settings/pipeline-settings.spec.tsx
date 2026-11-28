@@ -3,14 +3,28 @@
  */
 import type { AdminPipeline } from '@enterprise-platform/contracts-crm';
 import { render, screen } from '@testing-library/react';
-import { PipelineSettings } from './pipeline-settings';
+import { PipelineSettings, stageStepState } from './pipeline-settings';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 jest.mock('./pipeline-settings.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
-jest.mock('../components/crm-ui', () => ({ CrmDialog: () => null, Field: ({ children }: { children: unknown }) => children }));
+jest.mock('../components/crm-ui', () => ({
+  CrmDialog: () => null,
+  Field: ({ children }: { children: unknown }) => children,
+  StatusPill: ({ children }: { children: unknown }) => <span>{children as never}</span>,
+}));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   Popconfirm: ({ children }: { children: unknown }) => children,
   SearchableSelect: () => null,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 
@@ -39,8 +53,18 @@ describe('PipelineSettings', () => {
     expect(screen.getByRole('button', { name: 'Tắt luồng' })).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Đặt làm mặc định' })).toHaveProperty('disabled', true);
     expect(screen.getAllByText(/Luồng mặc định không tắt hoặc xoá được/).length).toBeGreaterThan(0);
-    const deletes = screen.getAllByRole('button', { name: 'Xoá' });
+    const deletes = screen.getAllByRole('button', { name: /^Xoá giai đoạn/ });
     expect(deletes[0]).toHaveProperty('disabled', true);
     expect(deletes[1]).toHaveProperty('disabled', false);
+  });
+});
+
+describe('stageStepState (thanh xem trước luồng)', () => {
+  it('đã tắt gạch ngang; đang chọn là hiện tại; Thắng xanh, Thua đỏ, còn lại chờ', () => {
+    expect(stageStepState({ semantic: 'WON', active: false }, true)).toBe('skipped');
+    expect(stageStepState({ semantic: 'OPEN', active: true }, true)).toBe('current');
+    expect(stageStepState({ semantic: 'WON', active: true }, false)).toBe('done');
+    expect(stageStepState({ semantic: 'LOST', active: true }, false)).toBe('rejected');
+    expect(stageStepState({ semantic: 'OPEN', active: true }, false)).toBe('pending');
   });
 });

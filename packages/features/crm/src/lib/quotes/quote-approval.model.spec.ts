@@ -1,0 +1,134 @@
+import { QUOTE_STATUS_LABELS, type QuoteHistoryEntry, type QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { approvalFlowEntries, formatDay, historyFlowEntry, procedureStatusText, quoteProgressSteps } from './quote-approval.model';
+
+const nameOf = (userId: string | null | undefined) => (userId === 'u1' ? 'Nguyễn Văn An' : userId === 'u2' ? 'Trần Thị Bình' : 'Người dùng khác');
+const at = (value: string) => `lúc ${value}`;
+
+type StepVersion = Parameters<typeof quoteProgressSteps>[0];
+const version = (patch: Partial<QuoteVersion> = {}): StepVersion => ({
+  status: 'DRAFT',
+  requiresApproval: false,
+  submittedAt: null,
+  submittedBy: null,
+  approvedAt: null,
+  approvedBy: null,
+  rejectedAt: null,
+  rejectedBy: null,
+  sentAt: null,
+  respondedAt: null,
+  createdAt: '2026-11-01',
+  ...patch,
+});
+const states = (steps: ReturnType<typeof quoteProgressSteps>) => steps.map((step) => step.state);
+
+describe('quoteProgressSteps', () => {
+  it('Nháp: bước đầu đang làm; báo trước cần duyệt hay không theo approvalCheck', () => {
+    expect(states(quoteProgressSteps(version(), nameOf))).toEqual(['current', 'pending', 'pending', 'pending']);
+    expect(quoteProgressSteps(version(), nameOf, [{ code: 'DISCOUNT', message: 'x' }])[1].sub).toBe('Cần duyệt (1 lý do)');
+    expect(quoteProgressSteps(version(), nameOf, [])[1].sub).toBe('Không cần duyệt');
+  });
+
+  it('Chờ duyệt, bị từ chối: bước duyệt hiện người và ngày từ chối, các bước sau bỏ qua', () => {
+    expect(states(quoteProgressSteps(version({ status: 'PENDING', submittedBy: 'u1', submittedAt: '2026-11-02' }), nameOf))).toEqual([
+      'done',
+      'current',
+      'pending',
+      'pending',
+    ]);
+    const rejected = quoteProgressSteps(version({ status: 'REJECTED', rejectedBy: 'u2', rejectedAt: '2026-11-03' }), nameOf);
+    expect(states(rejected)).toEqual(['done', 'rejected', 'skipped', 'skipped']);
+    expect(rejected[1]).toMatchObject({ label: 'Từ chối duyệt', sub: 'Trần Thị Bình · 03/11/2026' });
+  });
+
+  it('Đã duyệt: duyệt thẳng thì ghi rõ; đã gửi chờ khách; khách chấp nhận hoặc từ chối', () => {
+    const approved = quoteProgressSteps(version({ status: 'APPROVED', approvedAt: '2026-11-04', approvedBy: 'u2' }), nameOf);
+    expect(states(approved)).toEqual(['done', 'done', 'current', 'pending']);
+    expect(approved[1].sub).toBe('Không vượt ngưỡng, duyệt thẳng');
+    const needed = quoteProgressSteps(version({ status: 'APPROVED', requiresApproval: true, approvedAt: '2026-11-04', approvedBy: 'u2' }), nameOf);
+    expect(needed[1].sub).toBe('Trần Thị Bình · 04/11/2026');
+    expect(states(quoteProgressSteps(version({ status: 'SENT', approvedAt: '2026-11-04', sentAt: '2026-11-05' }), nameOf))).toEqual([
+      'done',
+      'done',
+      'done',
+      'current',
+    ]);
+    const accepted = quoteProgressSteps(version({ status: 'ACCEPTED', approvedAt: '2026-11-04', sentAt: '2026-11-05', respondedAt: '2026-11-06' }), nameOf);
+    expect(accepted[3]).toMatchObject({ label: 'Khách chấp nhận', state: 'done', sub: '06/11/2026' });
+    expect(quoteProgressSteps(version({ status: 'DECLINED', approvedAt: '2026-11-04', sentAt: '2026-11-05' }), nameOf)[3]).toMatchObject({
+      label: 'Khách từ chối',
+      state: 'rejected',
+    });
+  });
+
+  it('Hết hiệu lực, bị thay thế: bước đã qua giữ theo mốc thời gian, bước còn lại bỏ qua', () => {
+    const expired = quoteProgressSteps(version({ status: 'EXPIRED', approvedAt: '2026-11-04' }), nameOf);
+    expect(states(expired)).toEqual(['done', 'done', 'skipped', 'skipped']);
+    expect(expired[3].label).toBe(QUOTE_STATUS_LABELS.EXPIRED);
+    expect(states(quoteProgressSteps(version({ status: 'SUPERSEDED', approvedAt: '2026-11-04', sentAt: '2026-11-05' }), nameOf))).toEqual([
+      'done',
+      'done',
+      'done',
+      'skipped',
+    ]);
+  });
+});
+
+const entry = (patch: Partial<QuoteHistoryEntry>): QuoteHistoryEntry => ({
+  id: 'h1',
+  at: '2026-11-02T01:00:00Z',
+  action: 'submit',
+  fromStatus: 'DRAFT',
+  toStatus: 'PENDING',
+  actorId: 'u1',
+  reason: null,
+  versionNo: 1,
+  ...patch,
+});
+
+describe('approvalFlowEntries, historyFlowEntry', () => {
+  const history = [
+    entry({ id: 'h0', action: 'create', toStatus: 'DRAFT' }),
+    entry({ id: 'h1' }),
+    entry({ id: 'h2', action: 'reject', toStatus: 'REJECTED', actorId: 'u2', reason: 'Chiết khấu quá cao' }),
+  ];
+
+  it('chỉ lấy gửi duyệt, duyệt, từ chối; mới nhất ở trên; kèm người, thời điểm, ý kiến', () => {
+    const entries = approvalFlowEntries({ history, procedure: null, version: { status: 'REJECTED', versionNo: 1 } }, nameOf, at);
+    expect(entries.map((item) => item.id)).toEqual(['h2', 'h1']);
+    expect(entries[0]).toMatchObject({ tone: 'rejected', note: 'Chiết khấu quá cao', meta: 'Trần Thị Bình · lúc 2026-11-02T01:00:00Z' });
+    expect(entries[0].title).toBe(`Từ chối duyệt · phiên bản 1: ${QUOTE_STATUS_LABELS.REJECTED}`);
+  });
+
+  it('đang chờ duyệt thì có mục "Đang chờ duyệt" ở đầu, nói rõ duyệt qua Quy trình hay trực tiếp', () => {
+    const direct = approvalFlowEntries({ history, procedure: null, version: { status: 'PENDING', versionNo: 2 } }, nameOf, at);
+    expect(direct[0]).toMatchObject({ id: 'waiting', tone: 'warning', title: 'Đang chờ duyệt · phiên bản 2' });
+    expect(direct[0].meta).toContain('trực tiếp');
+    const link = { id: 'l1', status: 'RUNNING' as const, instanceId: 'i1', instanceCode: 'HS-01', result: null, lastError: null, attempts: 1 };
+    expect(approvalFlowEntries({ history, procedure: link, version: { status: 'PENDING', versionNo: 2 } }, nameOf, at)[0].meta).toBe(
+      'Duyệt qua Quy trình (hồ sơ HS-01)',
+    );
+  });
+
+  it('nhật ký: thao tác không rõ tên giữ mã; không có người là Hệ thống', () => {
+    expect(historyFlowEntry(entry({ action: 'custom', actorId: null, versionNo: null }), nameOf, at)).toMatchObject({
+      title: 'custom',
+      meta: 'Hệ thống · lúc 2026-11-02T01:00:00Z',
+      tone: 'done',
+    });
+  });
+});
+
+describe('procedureStatusText, formatDay', () => {
+  it('câu tình trạng hồ sơ Quy trình', () => {
+    expect(procedureStatusText(null)).toBeUndefined();
+    const base = { id: 'l1', instanceId: null, instanceCode: null, result: null, lastError: null, attempts: 1 };
+    expect(procedureStatusText({ ...base, status: 'START_PENDING' })).toBe('Duyệt qua Quy trình: đang tạo hồ sơ.');
+    expect(procedureStatusText({ ...base, status: 'FAILED', lastError: 'timeout' })).toBe('Duyệt qua Quy trình: chưa tạo được hồ sơ, hệ thống đang thử lại (timeout).');
+    expect(procedureStatusText({ ...base, status: 'RUNNING', instanceCode: 'HS-02' })).toBe('Duyệt qua Quy trình (hồ sơ HS-02): đang chờ người duyệt trên Quy trình.');
+  });
+
+  it('ngày thuần không lệch múi giờ; rỗng là rỗng', () => {
+    expect(formatDay('2026-12-01')).toBe('01/12/2026');
+    expect(formatDay(null)).toBe('');
+  });
+});

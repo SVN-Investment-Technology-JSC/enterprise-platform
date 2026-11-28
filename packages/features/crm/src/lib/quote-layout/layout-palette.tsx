@@ -8,6 +8,7 @@ import { QUOTE_LAYOUT_BLOCK_TYPES, type QuoteLayoutBlockType } from '@enterprise
 import {
   Building2,
   FileSignature,
+  GripVertical,
   Heading,
   Image as ImageIcon,
   ListChecks,
@@ -39,7 +40,8 @@ export const PALETTE_DESCRIPTIONS: Readonly<Record<QuoteLayoutBlockType, string>
   divider: 'Đường kẻ ngang',
 };
 
-const ICONS: Readonly<Record<QuoteLayoutBlockType, ReactNode>> = {
+/** Biểu tượng của từng loại khối, dùng ở thư viện và đầu vùng thuộc tính. */
+export const BLOCK_ICONS: Readonly<Record<QuoteLayoutBlockType, ReactNode>> = {
   companyHeader: <Building2 size={16} aria-hidden="true" />,
   title: <Heading size={16} aria-hidden="true" />,
   fieldGrid: <TableProperties size={16} aria-hidden="true" />,
@@ -53,19 +55,12 @@ const ICONS: Readonly<Record<QuoteLayoutBlockType, ReactNode>> = {
   divider: <Minus size={16} aria-hidden="true" />,
 };
 
-/** Thứ tự hiện trong thư viện: theo thứ tự thường gặp trên một bản báo giá. */
-const ORDER: readonly QuoteLayoutBlockType[] = [
-  'companyHeader',
-  'title',
-  'fieldGrid',
-  'text',
-  'lineTable',
-  'totals',
-  'terms',
-  'signature',
-  'image',
-  'spacer',
-  'divider',
+/** Nhóm và thứ tự hiện trong thư viện: theo thứ tự thường gặp trên một bản báo giá, từ đầu trang xuống chân trang. */
+export const PALETTE_GROUPS: readonly { readonly title: string; readonly types: readonly QuoteLayoutBlockType[] }[] = [
+  { title: 'Đầu trang', types: ['companyHeader', 'title'] },
+  { title: 'Thông tin, nội dung', types: ['fieldGrid', 'text', 'terms'] },
+  { title: 'Hàng hoá, tổng tiền', types: ['lineTable', 'totals'] },
+  { title: 'Chữ ký, ảnh, trình bày', types: ['signature', 'image', 'spacer', 'divider'] },
 ];
 
 export interface LayoutPaletteProps {
@@ -75,7 +70,6 @@ export interface LayoutPaletteProps {
 }
 
 export function LayoutPalette({ onAdd, onDragStart, onDragEnd }: LayoutPaletteProps) {
-  const types = ORDER.filter((type) => QUOTE_LAYOUT_BLOCK_TYPES.includes(type));
   const start = (type: QuoteLayoutBlockType) => (event: DragEvent<HTMLButtonElement>) => {
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData(PALETTE_DRAG_TYPE, type);
@@ -84,28 +78,44 @@ export function LayoutPalette({ onAdd, onDragStart, onDragEnd }: LayoutPalettePr
   };
   return (
     <nav className={styles.palette} aria-label="Thư viện khối">
-      <h2 className={styles.paneTitle}>Thư viện khối</h2>
-      <ul className={styles.paletteList}>
-        {types.map((type) => (
-          <li key={type}>
-            <button
-              type="button"
-              className={styles.paletteItem}
-              draggable
-              aria-label={`Thêm khối ${QUOTE_LAYOUT_BLOCK_LABELS[type]}`}
-              onClick={() => onAdd(type)}
-              onDragStart={start(type)}
-              onDragEnd={onDragEnd}
-            >
-              <span className={styles.paletteIcon}>{ICONS[type]}</span>
-              <span className={styles.paletteText}>
-                <strong>{QUOTE_LAYOUT_BLOCK_LABELS[type]}</strong>
-                <span>{PALETTE_DESCRIPTIONS[type]}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div className={styles.paneHead}>
+        <h2 className={styles.paneTitle}>Thư viện khối</h2>
+        <p className={styles.paneHint}>Kéo khối vào trang, hoặc bấm để thêm ngay dưới khối đang chọn.</p>
+      </div>
+      {PALETTE_GROUPS.map((group) => {
+        const types = group.types.filter((type) => QUOTE_LAYOUT_BLOCK_TYPES.includes(type));
+        if (!types.length) return null;
+        return (
+          <section key={group.title} className={styles.paletteGroup} aria-label={group.title}>
+            <h3 className={styles.paletteGroupTitle}>{group.title}</h3>
+            <ul className={styles.paletteList}>
+              {types.map((type) => (
+                <li key={type}>
+                  <button
+                    type="button"
+                    className={styles.paletteItem}
+                    draggable
+                    aria-label={`Thêm khối ${QUOTE_LAYOUT_BLOCK_LABELS[type]}`}
+                    title={PALETTE_DESCRIPTIONS[type]}
+                    onClick={() => onAdd(type)}
+                    onDragStart={start(type)}
+                    onDragEnd={onDragEnd}
+                  >
+                    <span className={styles.paletteIcon}>{BLOCK_ICONS[type]}</span>
+                    <span className={styles.paletteText}>
+                      <strong>{QUOTE_LAYOUT_BLOCK_LABELS[type]}</strong>
+                      <span>{PALETTE_DESCRIPTIONS[type]}</span>
+                    </span>
+                    <span className={styles.paletteGrip} aria-hidden="true">
+                      <GripVertical size={14} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </nav>
   );
 }

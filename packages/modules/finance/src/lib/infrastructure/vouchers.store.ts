@@ -30,6 +30,7 @@ import {
 import type { QueryResultRow } from 'pg';
 import { approvableKinds, canReadAll, type FinanceActor } from '../domain/finance.access.js';
 import { conflict, invalid, notFound } from '../domain/finance.error.js';
+import { FINANCE_SYSTEM_ACTOR_ID, externalSourceCreatorName } from '../domain/procedure-attributes.js';
 import { isValidDate, type NormalizedVoucher } from '../domain/voucher.rules.js';
 import { notificationFacts, notifyApprovalRequested } from './finance-notification-events.js';
 import { dateOnly, iso, num, optStr, type Db } from './finance.database.js';
@@ -40,6 +41,7 @@ export type Row = QueryResultRow & Record<string, unknown>;
 export const VOUCHER_SELECT = `
   SELECT v.*, r.name AS reason_name, a.name AS account_name, d.name AS dest_account_name,
          g.name AS group_name, src.instance_code AS source_instance_code,
+         src.source_module AS source_module_ref, src.snapshot->>'requestedByName' AS source_requested_by_name,
          a.account_type AS account_type_ref, r.require_project AS reason_require_project
     FROM finance_schema.vouchers v
     LEFT JOIN finance_schema.reasons r ON r.id = v.reason_id
@@ -47,6 +49,23 @@ export const VOUCHER_SELECT = `
     LEFT JOIN finance_schema.accounts d ON d.id = v.dest_account_id
     LEFT JOIN finance_schema.counterparty_groups g ON g.id = v.counterparty_group_id
     LEFT JOIN finance_schema.voucher_sources src ON src.voucher_id = v.id`;
+
+/** Mã phân hệ nguồn ngoài Quy trình của dòng đọc bằng `VOUCHER_SELECT` (hoặc có cột `source_module_ref`); null nếu không có. */
+export function externalSourceModuleOf(row: Row): string | null {
+  const sourceModule = optStr(row.source_module_ref);
+  return sourceModule && sourceModule !== 'procedure-engine' ? sourceModule : null;
+}
+
+/**
+ * Điều kiện SQL "người xem là người lập" (`?` là id người xem) cho bộ lọc phạm vi xem và "Phiếu của tôi". Phiếu có nguồn ngoài Quy
+ * trình (CRM) không tính theo người lập: phiếu mới do hệ thống lập; phiếu cũ ghi người thu bên CRM là người lập, người đó theo dõi
+ * ở CRM chứ không được thấy phiếu trong Tài chính nhờ quy tắc này.
+ */
+export const OWNER_SQL = `(v.created_by = ? AND NOT EXISTS (SELECT 1 FROM finance_schema.voucher_sources xs WHERE xs.voucher_id = v.id AND xs.source_module <> 'procedure-engine'))`;
+
+/** "Người lập" hiển thị ở danh sách, sổ, dự án: phiếu nguồn CRM (kể cả phiếu cũ) là "Tự động từ CRM". */
+export const CREATED_BY_NAME_SQL = `COALESCE((SELECT '${externalSourceCreatorName('crm')}'::text FROM finance_schema.voucher_sources xs
+  WHERE xs.voucher_id = v.id AND xs.source_module = 'crm'), v.created_by_name)`;
 
 /** Hạch toán lưu trên dòng phiếu; null khi chưa hạch toán. */
 export function mapAllocation(row: Row): FinanceAllocation | null {
@@ -65,6 +84,8 @@ export function mapAllocation(row: Row): FinanceAllocation | null {
 }
 
 export function mapSummary(row: Row): FinanceVoucherSummary {
+  // Phiếu nguồn ngoài Quy trình: "Người lập" là hệ thống, người thu bên nguồn là người đề nghị (phiếu cũ: người lập cũ).
+  const external = externalSourceModuleOf(row);
   return {
     id: String(row.id),
     kind: row.kind as FinanceVoucherKind,
@@ -82,8 +103,8 @@ export function mapSummary(row: Row): FinanceVoucherSummary {
     counterpartyName: optStr(row.counterparty_name),
     totalAmount: num(row.total_amount),
     status: row.status as FinanceVoucherStatus,
-    createdBy: String(row.created_by),
-    createdByName: optStr(row.created_by_name),
+    createdBy: external ? FINANCE_SYSTEM_ACTOR_ID : String(row.created_by),
+    createdByName: external ? externalSourceCreatorName(external) : optStr(row.created_by_name),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     submittedAt: row.submitted_at ? iso(row.submitted_at) : null,
@@ -93,6 +114,9 @@ export function mapSummary(row: Row): FinanceVoucherSummary {
     draftCode: optStr(row.draft_code),
     officialCode: optStr(row.official_code),
     sourceCode: optStr(row.source_instance_code),
+    ...(external
+      ? { requestedByName: optStr(row.source_requested_by_name) ?? (String(row.created_by) === FINANCE_SYSTEM_ACTOR_ID ? null : optStr(row.created_by_name)) }
+      : {}),
   };
 }
 
@@ -470,11 +494,14 @@ export function taxAmountOf(row: Row): number {
   return row.tax_included ? financeIncludedTax(num(row.total_amount), num(row.tax_rate)) : 0;
 }
 
-/** Người xem có được thấy phiếu này không: chủ phiếu, người đọc toàn bộ, hoặc người duyệt loại phiếu đó. */
+/**
+ * Người xem có được thấy phiếu này không: chủ phiếu, người đọc toàn bộ, hoặc người duyệt loại phiếu đó. Phiếu có nguồn ngoài Quy
+ * trình (CRM, dòng có `source_module_ref`) không tính chủ phiếu: người đề nghị theo dõi ở CRM (xem `OWNER_SQL`).
+ */
 export function canViewVoucher(actor: FinanceActor, row: Row): boolean {
   return (
     canReadAll(actor) ||
-    row.created_by === actor.userId ||
+    (row.created_by === actor.userId && !externalSourceModuleOf(row)) ||
     approvableKinds(actor).includes(row.kind as FinanceVoucherKind)
   );
 }
@@ -502,8 +529,8 @@ export async function listVouchers(
   };
 
   // Phạm vi xem: người đọc toàn bộ hoặc duyệt loại này thấy hết; còn lại chỉ phiếu của mình.
-  if (!canReadAll(actor) && !approvableKinds(actor).includes(query.kind)) add('v.created_by = ?', actor.userId);
-  if (query.scope === 'mine') add('v.created_by = ?', actor.userId);
+  if (!canReadAll(actor) && !approvableKinds(actor).includes(query.kind)) add(OWNER_SQL, actor.userId);
+  if (query.scope === 'mine') add(OWNER_SQL, actor.userId);
   if (query.scope === 'to-approve') {
     where.push(`v.status = 'PENDING'`);
     if (!approvableKinds(actor).includes(query.kind)) where.push('FALSE');
@@ -538,7 +565,8 @@ export async function listVouchers(
     const p = `$${params.length}`;
     where.push(
       `(v.code ILIKE ${p} OR v.draft_code ILIKE ${p} OR v.official_code ILIKE ${p} OR v.content ILIKE ${p} OR v.counterparty_name ILIKE ${p} OR v.created_by_name ILIKE ${p} OR r.name ILIKE ${p}
-        OR EXISTS (SELECT 1 FROM finance_schema.voucher_sources s WHERE s.voucher_id = v.id AND s.instance_code ILIKE ${p}))`,
+        OR EXISTS (SELECT 1 FROM finance_schema.voucher_sources s WHERE s.voucher_id = v.id
+                    AND (s.instance_code ILIKE ${p} OR s.snapshot->>'requestedByName' ILIKE ${p})))`,
     );
   }
   const base = where.join(' AND ');
@@ -658,8 +686,8 @@ export async function listProjectVouchers(db: Db, tenantId: string, projectId: s
   const rows = (
     await db.query(
       `SELECT * FROM (
-         SELECT v.id, v.kind, v.code, v.voucher_date, v.posting_date, v.created_at, v.content, v.status, v.total_amount, v.created_by_name,
-                v.alloc_work_item_id, v.alloc_work_item_code, v.alloc_work_item_title, r.name AS reason_name,
+         SELECT v.id, v.kind, v.code, v.voucher_date, v.posting_date, v.created_at, v.content, v.status, v.total_amount,
+                ${CREATED_BY_NAME_SQL} AS created_by_name, v.alloc_work_item_id, v.alloc_work_item_code, v.alloc_work_item_title, r.name AS reason_name,
                 (v.alloc_project_id = $2::uuid) AS is_allocation,
                 -- Dòng tiền luỹ kế: chỉ phiếu ĐÃ GHI SỔ hạch toán cho dự án; cộng dồn theo thứ tự ghi sổ trên TOÀN BỘ phiếu của dự án
                 -- (cửa sổ tính trước LIMIT) nên không lệch khi danh sách bị cắt. Phiếu chờ/chỉ liên quan không có số.

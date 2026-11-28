@@ -30,6 +30,20 @@ describe('filterQuoteVariables', () => {
     expect(groups.at(-1)?.items).toEqual([{ key: `custom.${PAY.id}`, label: 'Điều khoản thanh toán' }]);
   });
 
+  it('mũi tên xuống từ ô tìm tới biến đầu tiên, mũi tên lên quay về ô tìm', () => {
+    render(<VariablePicker onPick={jest.fn()} onClose={jest.fn()} />);
+    const search = screen.getByLabelText('Tìm biến');
+    search.focus();
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    const first = screen.getAllByRole('button')[0];
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getAllByRole('button')[1]);
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' });
+    fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(search);
+  });
+
   it('TC-DS-15: tìm theo nhãn tiếng Việt, có dấu hoặc không dấu', () => {
     for (const query of ['tên khách', 'ten khach', 'TEN KHACH']) {
       const groups = filterQuoteVariables(query);

@@ -64,6 +64,15 @@ class FakeInventory implements InventoryClient {
     this.issues.set(input.idempotencyKey, existing);
     return { ...existing, status: 'DRAFT' };
   }
+  async cancelIssueRequest(_tenantId: string, input: { readonly documentId: string }) {
+    return { documentId: input.documentId, documentCode: 'PX', status: 'CANCELLED' };
+  }
+  async createIssueReturn(_tenantId: string, input: { readonly idempotencyKey: string }) {
+    return { documentId: randomUUID(), documentCode: `PN-${input.idempotencyKey.slice(-6)}`, status: 'DRAFT' };
+  }
+  async issueRequestStatuses() {
+    return [];
+  }
 }
 
 const NO_FINANCE: FinanceClient = {

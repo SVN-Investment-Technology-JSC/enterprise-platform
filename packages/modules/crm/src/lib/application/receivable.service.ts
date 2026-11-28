@@ -18,7 +18,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import { CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, normalizeSearch, optionalDate, optionalEnum, optionalId, optionalText, requiredVersion } from '../domain/fields.js';
-import { decodeCursor, pageLimit, pageNumber } from '../domain/pagination.js';
+import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { normalizeAllocations, positiveAmount } from '../domain/receivables.js';
 import { requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
@@ -83,6 +83,7 @@ export class ReceivableService {
       status: optionalEnum(query?.status, RECEIPT_STATUSES, 'trạng thái'),
       cursor: decodeCursor(query?.cursor),
       page: pageNumber(query?.page),
+      sort: sortParam(query?.sort),
       limit: pageLimit(query?.limit),
     });
   }

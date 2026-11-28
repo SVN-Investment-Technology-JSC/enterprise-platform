@@ -14,7 +14,7 @@ import { OrderDetail } from './order-detail';
 import { CreateOrderDialog } from './orders-page';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
-jest.mock('antd', () => ({ Table: () => null }));
+jest.mock('antd', () => ({ Table: () => null, Dropdown: ({ children }: { children: ReactNode }) => <>{children}</> }));
 
 const mockToast = { success: jest.fn(), error: jest.fn() };
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -38,6 +38,9 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     </div>
   ),
   Popconfirm: ({ children }: { children: ReactNode }) => <>{children}</>,
+  VnNumberInput: ({ value, onChange, 'aria-label': label }: { value: string; onChange: (value: string) => void; 'aria-label'?: string }) => (
+    <input aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} />
+  ),
   formatDateTime: (value: string) => value,
   toast: { success: (...args: unknown[]) => mockToast.success(...args), error: (...args: unknown[]) => mockToast.error(...args) },
 }));
@@ -61,7 +64,7 @@ jest.mock('../components/material-picker', () => ({
   ),
 }));
 jest.mock('../documents', () => ({ DocumentsPanel: () => null }));
-jest.mock('../receivables/order-receivable-panel', () => ({ OrderReceivablePanel: () => null }));
+jest.mock('../receivables/order-receivable-panel', () => ({ OrderCreditCallout: () => null, OrderReceivableCard: () => null }));
 jest.mock('./order-info-note', () => ({ OrderInfoNote: () => null }));
 
 const mockApi = {

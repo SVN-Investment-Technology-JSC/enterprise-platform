@@ -101,7 +101,16 @@ export function VariablePicker({ customFields = [], onPick, onClose }: VariableP
         if (event.key === 'Escape') {
           event.stopPropagation();
           onClose();
+          return;
         }
+        // Mũi tên lên, xuống đi giữa ô tìm và các biến; Enter trên một biến thì chèn biến đó.
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const stops = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('input, [data-variable-item]') ?? []);
+        if (stops.length < 2) return;
+        event.preventDefault();
+        const index = stops.indexOf(document.activeElement as HTMLElement);
+        const next = event.key === 'ArrowDown' ? Math.min(stops.length - 1, index + 1) : Math.max(0, index - 1);
+        stops[next]?.focus();
       }}
     >
       <label className={styles.variableSearch} htmlFor={searchId}>
@@ -128,7 +137,7 @@ export function VariablePicker({ customFields = [], onPick, onClose }: VariableP
           <div key={group.id} role="group" aria-label={group.label}>
             <div className={styles.variableGroupLabel}>{group.label}</div>
             {group.items.map((item) => (
-              <button key={item.key} type="button" className={styles.variableItem} onClick={() => onPick(item.key)}>
+              <button key={item.key} type="button" className={styles.variableItem} data-variable-item="" onClick={() => onPick(item.key)}>
                 <span>{item.label}</span>
                 <code>{variableToken(item.key)}</code>
               </button>

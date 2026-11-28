@@ -1,12 +1,12 @@
 'use client';
 
 import {
-  QUOTE_ADJUSTMENT_MODE_LABELS,
-  CUSTOM_FIELD_TYPES,
   CUSTOM_FIELD_TYPE_LABELS,
+  CUSTOM_FIELD_TYPES,
+  QUOTE_ADJUSTMENT_MODE_LABELS,
   QUOTE_CODE_PATTERN_HELP,
-  QUOTE_LINE_PICKER_COLUMNS,
   QUOTE_LINE_PICKER_COLUMN_LABELS,
+  QUOTE_LINE_PICKER_COLUMNS,
   type CustomFieldDefinition,
   type CustomFieldType,
   type QuoteAdjustmentMode,
@@ -15,13 +15,10 @@ import {
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { CrmDialog, Field } from '../components/crm-ui';
-import { useCrm } from '../crm-context';
+import { SearchableSelect, toast, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { Columns3, FileStack, Hash, LayoutTemplate, ListPlus, Pencil, Plus, Star } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import {
   createCustomField,
   createQuoteTemplate,
@@ -38,8 +35,26 @@ import {
   updateQuoteTemplate,
   updateQuoteType,
 } from '../crm-api';
+import { useCrm } from '../crm-context';
 import { LayoutDesigner } from '../quote-layout/layout-designer';
 import styles from '../sales.module.scss';
+import {
+  actionsColumn,
+  Card,
+  ChipGroup,
+  DataTable,
+  ErrorState,
+  FieldGroup,
+  FormSection,
+  IconAction,
+  LoadingState,
+  NUMERIC_COLUMN,
+  NumberCell,
+  PrimaryCell,
+  TabBar,
+  useFormState,
+  type DataColumn,
+} from '../ui';
 import {
   ADJUSTMENT_MODE_HELP,
   QUOTE_CODE_TOKENS,
@@ -51,31 +66,56 @@ import {
   quoteFormNameError,
   sortQuoteForms,
 } from './quote-form.model';
+import { ActiveSwitch, SettingsFormCard, SettingsHeader, SwitchField, useSettingsGuard } from './settings-kit';
+import local from './settings.module.scss';
 
-/** Mẫu báo giá, loại báo giá và mã báo giá. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
+type Section = 'templates' | 'types' | 'code' | 'columns' | 'fields';
+
+const SECTIONS: readonly { id: Section; label: string }[] = [
+  { id: 'templates', label: 'Mẫu báo giá' },
+  { id: 'types', label: 'Loại báo giá' },
+  { id: 'code', label: 'Mã báo giá' },
+  { id: 'columns', label: 'Cột khi thêm dòng' },
+  { id: 'fields', label: 'Trường tuỳ biến' },
+];
+
+/** Mẫu báo giá, loại báo giá, mã báo giá, cột chọn hàng, trường tuỳ biến. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
 export function QuoteFormSettings() {
+  const [section, setSection] = useState<Section>('templates');
+  const guard = useSettingsGuard();
   return (
     <>
-      <QuoteTemplates />
-      <QuoteTypes />
-      <QuoteCodePanel />
-      <QuoteLinePickerPanel />
-      <QuoteCustomFields />
+      <SettingsHeader tab="quote-forms" />
+      <TabBar<Section> aria-label="Phần cấu hình báo giá" tabs={SECTIONS} value={section} onChange={(next) => next !== section && guard(() => setSection(next))} />
+      <div role="tabpanel" aria-label={SECTIONS.find((item) => item.id === section)?.label} className={local.content}>
+        {section === 'templates' ? (
+          <QuoteTemplates />
+        ) : section === 'types' ? (
+          <QuoteTypes />
+        ) : section === 'code' ? (
+          <QuoteCodePanel />
+        ) : section === 'columns' ? (
+          <QuoteLinePickerPanel />
+        ) : (
+          <QuoteCustomFields />
+        )}
+      </div>
     </>
   );
 }
 
-const statusPill = (active: boolean) => (
-  <span
-    className={`${styles.pill} ${active ? styles.pill_success : styles.pill_neutral}`}
-  >
-    {active ? 'Đang dùng' : 'Đã tắt'}
-  </span>
-);
-const defaultPill = (isDefault: boolean) =>
-  isDefault ? (
-    <span className={`${styles.pill} ${styles.pill_success}`}>Mặc định</span>
-  ) : null;
+const defaultPill = (isDefault: boolean) => (isDefault ? <StatusPill tone="success">Mặc định</StatusPill> : null);
+
+function NameCell({ name, isDefault, sub }: { name: string; isDefault: boolean; sub?: string | null }) {
+  return (
+    <span className={local.cellStack}>
+      <PrimaryCell title={name} sub={sub ?? undefined} />
+      {defaultPill(isDefault)}
+    </span>
+  );
+}
+
+// --- Mẫu báo giá ---------------------------------------------------------------------------
 
 function QuoteTemplates() {
   const [items, setItems] = useState<QuoteTemplate[]>([]);
@@ -83,6 +123,7 @@ function QuoteTemplates() {
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<QuoteTemplate | 'new' | null>(null);
   const [designing, setDesigning] = useState<QuoteTemplate | null>(null);
+  const [busyId, setBusyId] = useState<string>();
   const { capabilities } = useCrm();
   // Trình thiết kế bố cục chỉ cho `crm.manage`; server kiểm quyền lại khi lưu.
   const canDesign = capabilities.isTenantAdmin || capabilities.canManage;
@@ -94,149 +135,115 @@ function QuoteTemplates() {
         setItems(sortQuoteForms(rows));
         setError(undefined);
       })
-      .catch((cause) =>
-        setError(errorMessage(cause, 'Không tải được mẫu báo giá.')),
-      )
+      .catch((cause) => setError(errorMessage(cause, 'Không tải được mẫu báo giá.')))
       .finally(() => setLoading(false));
   }, []);
   useEffect(reload, [reload]);
 
-  async function patch(
-    row: QuoteTemplate,
-    change: { active?: boolean; isDefault?: boolean },
-    done: string,
-  ) {
-    try {
-      await updateQuoteTemplate(row.id, {
-        name: row.name,
-        discountMode: row.discountMode,
-        taxMode: row.taxMode,
-        description: row.description,
-        sortOrder: row.sortOrder,
-        active: row.active,
-        isDefault: row.isDefault,
-        ...change,
-      });
-      toast.success(done);
-      reload();
-    } catch (cause) {
-      toast.error(errorMessage(cause, 'Không cập nhật được mẫu báo giá.'));
-    }
-  }
+  const patch = useCallback(
+    async (row: QuoteTemplate, change: { active?: boolean; isDefault?: boolean }, done: string) => {
+      setBusyId(row.id);
+      try {
+        await updateQuoteTemplate(row.id, {
+          name: row.name,
+          discountMode: row.discountMode,
+          taxMode: row.taxMode,
+          description: row.description,
+          sortOrder: row.sortOrder,
+          active: row.active,
+          isDefault: row.isDefault,
+          ...change,
+        });
+        toast.success(done);
+        reload();
+      } catch (cause) {
+        toast.error(errorMessage(cause, 'Không cập nhật được mẫu báo giá.'));
+      } finally {
+        setBusyId(undefined);
+      }
+    },
+    [reload],
+  );
 
-  const columns: ColumnsType<QuoteTemplate> = [
-    {
-      title: 'Tên mẫu',
-      dataIndex: 'name',
-      render: (value: string, row) => (
-        <span>
-          {value} {defaultPill(row.isDefault)}
-        </span>
+  const columns = useMemo<DataColumn<QuoteTemplate>[]>(
+    () => [
+      { title: 'Tên mẫu', dataIndex: 'name', width: 280, render: (value: string, row) => <NameCell name={value} isDefault={row.isDefault} sub={row.description} /> },
+      {
+        title: 'Chiết khấu',
+        dataIndex: 'discountMode',
+        width: 140,
+        sortValue: (row) => QUOTE_ADJUSTMENT_MODE_LABELS[row.discountMode],
+        render: (mode: QuoteAdjustmentMode) => QUOTE_ADJUSTMENT_MODE_LABELS[mode],
+      },
+      {
+        title: 'Thuế',
+        dataIndex: 'taxMode',
+        width: 140,
+        sortValue: (row) => QUOTE_ADJUSTMENT_MODE_LABELS[row.taxMode],
+        render: (mode: QuoteAdjustmentMode) => QUOTE_ADJUSTMENT_MODE_LABELS[mode],
+      },
+      {
+        title: 'Bố cục',
+        dataIndex: 'hasLayout',
+        width: 130,
+        render: (hasLayout: boolean) => <StatusPill tone={hasLayout ? 'info' : 'neutral'}>{hasLayout ? 'Đã thiết kế' : 'Mặc định'}</StatusPill>,
+      },
+      { title: 'Thứ tự', dataIndex: 'sortOrder', width: 90, ...NUMERIC_COLUMN, render: (value: number) => <NumberCell value={value} /> },
+      {
+        title: 'Trạng thái',
+        dataIndex: 'active',
+        width: 150,
+        render: (active: boolean, row) => (
+          <ActiveSwitch
+            checked={active}
+            label={`Dùng mẫu ${row.name}`}
+            busy={busyId === row.id}
+            onChange={() => void patch(row, { active: !row.active }, row.active ? 'Đã tắt mẫu báo giá.' : 'Đã bật lại mẫu báo giá.')}
+          />
+        ),
+      },
+      actionsColumn<QuoteTemplate>(
+        (row) => (
+          <>
+            <IconAction label="Sửa" icon={<Pencil size={15} />} onClick={() => setEditing(row)} />
+            {canDesign ? <IconAction label="Thiết kế bố cục" icon={<LayoutTemplate size={15} />} onClick={() => setDesigning(row)} /> : null}
+            {!row.isDefault && row.active ? (
+              <IconAction label="Đặt mặc định" icon={<Star size={15} />} disabled={busyId === row.id} onClick={() => void patch(row, { isDefault: true }, 'Đã đặt mẫu mặc định.')} />
+            ) : null}
+          </>
+        ),
+        canDesign ? 112 : 84,
       ),
-    },
-    {
-      title: 'Chiết khấu',
-      dataIndex: 'discountMode',
-      width: 140,
-      render: (mode: QuoteAdjustmentMode) => QUOTE_ADJUSTMENT_MODE_LABELS[mode],
-    },
-    {
-      title: 'Thuế',
-      dataIndex: 'taxMode',
-      width: 140,
-      render: (mode: QuoteAdjustmentMode) => QUOTE_ADJUSTMENT_MODE_LABELS[mode],
-    },
-    { title: 'Mô tả', dataIndex: 'description', ellipsis: true },
-    {
-      title: 'Bố cục',
-      dataIndex: 'hasLayout',
-      width: 120,
-      render: (hasLayout: boolean) => (
-        <span
-          className={`${styles.pill} ${hasLayout ? styles.pill_success : styles.pill_neutral}`}
-        >
-          {hasLayout ? 'Đã thiết kế' : 'Mặc định'}
-        </span>
-      ),
-    },
-    {
-      title: 'Trạng thái',
-      dataIndex: 'active',
-      width: 110,
-      render: statusPill,
-    },
-    {
-      title: '',
-      key: 'actions',
-      width: canDesign ? 340 : 220,
-      render: (_: unknown, row) => (
-        <span className={styles.rowActions}>
-          <button
-            type="button"
-            className={styles.rowAction}
-            onClick={() => setEditing(row)}
-          >
-            Sửa
-          </button>
-          {canDesign ? (
-            <button
-              type="button"
-              className={styles.rowAction}
-              onClick={() => setDesigning(row)}
-            >
-              Thiết kế bố cục
-            </button>
-          ) : null}
-          {!row.isDefault && row.active ? (
-            <button
-              type="button"
-              className={styles.rowAction}
-              onClick={() =>
-                void patch(row, { isDefault: true }, 'Đã đặt mẫu mặc định.')
-              }
-            >
-              Đặt mặc định
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={row.active ? styles.rowActionDanger : styles.rowAction}
-            onClick={() =>
-              void patch(
-                row,
-                { active: !row.active },
-                row.active ? 'Đã tắt mẫu báo giá.' : 'Đã bật lại mẫu báo giá.',
-              )
-            }
-          >
-            {row.active ? 'Tắt' : 'Bật'}
-          </button>
-        </span>
-      ),
-    },
-  ];
+    ],
+    [busyId, canDesign, patch],
+  );
 
   return (
-    <section className={styles.tableCard} aria-label="Mẫu báo giá">
-      <div className={styles.toolbar}>
-        <h2 className={styles.title}>Mẫu báo giá</h2>
-        <button
-          type="button"
-          className={styles.buttonPrimary}
-          onClick={() => setEditing('new')}
-        >
+    <Card
+      flush
+      title="Mẫu báo giá"
+      subtitle="Mẫu quyết định cách tính chiết khấu, thuế và bố cục khi in báo giá."
+      icon={<FileStack size={16} aria-hidden />}
+      aria-label="Mẫu báo giá"
+      extra={
+        <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
           <Plus size={14} /> Thêm mẫu
         </button>
-      </div>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      <Table<QuoteTemplate>
-        size="small"
+      }
+    >
+      <DataTable<QuoteTemplate>
+        tableId="crm.settings.quote-templates"
+        aria-label="Bảng mẫu báo giá"
         rowKey="id"
-        loading={loading}
         columns={columns}
-        dataSource={items}
-        pagination={false}
-        locale={{ emptyText: 'Chưa có mẫu báo giá nào.' }}
+        rows={items}
+        loading={loading}
+        error={error}
+        onRetry={reload}
+        clientSort
+        noun="mẫu"
+        onRowClick={(row) => setEditing(row)}
+        empty={{ title: 'Chưa có mẫu báo giá nào', description: 'Thêm mẫu đầu tiên để lập báo giá.', icon: <FileStack size={22} /> }}
       />
       {editing ? (
         <TemplateDialog
@@ -248,52 +255,45 @@ function QuoteTemplates() {
           }}
         />
       ) : null}
-      {designing && canDesign ? (
-        <LayoutDesigner
-          template={designing}
-          onClose={() => setDesigning(null)}
-          onSaved={reload}
-        />
-      ) : null}
-    </section>
+      {designing && canDesign ? <LayoutDesigner template={designing} onClose={() => setDesigning(null)} onSaved={reload} /> : null}
+    </Card>
   );
 }
 
-function TemplateDialog({
-  row,
-  onClose,
-  onSaved,
-}: {
-  row?: QuoteTemplate;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [name, setName] = useState(row?.name ?? '');
-  const [discountMode, setDiscountMode] = useState<QuoteAdjustmentMode>(
-    row?.discountMode ?? 'LINE',
+function AdjustmentChoice({ label, value, onChange }: { label: string; value: QuoteAdjustmentMode; onChange: (value: QuoteAdjustmentMode) => void }) {
+  return (
+    <FieldGroup label={label} hint={ADJUSTMENT_MODE_HELP[value]}>
+      <ChipGroup<QuoteAdjustmentMode> aria-label={label} options={adjustmentModeOptions} value={value} onChange={onChange} />
+    </FieldGroup>
   );
-  const [taxMode, setTaxMode] = useState<QuoteAdjustmentMode>(
-    row?.taxMode ?? 'LINE',
-  );
-  const [description, setDescription] = useState(row?.description ?? '');
-  const [sortOrder, setSortOrder] = useState(row ? String(row.sortOrder) : '');
-  const [isDefault, setIsDefault] = useState(row?.isDefault ?? false);
+}
+
+function TemplateDialog({ row, onClose, onSaved }: { row?: QuoteTemplate; onClose: () => void; onSaved: () => void }) {
+  const form = useFormState({
+    name: row?.name ?? '',
+    discountMode: (row?.discountMode ?? 'LINE') as QuoteAdjustmentMode,
+    taxMode: (row?.taxMode ?? 'LINE') as QuoteAdjustmentMode,
+    description: row?.description ?? '',
+    sortOrder: row ? String(row.sortOrder) : '',
+    isDefault: row?.isDefault ?? false,
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
+  const { values } = form;
 
   async function submit() {
-    const invalid = quoteFormNameError(name, sortOrder, 'mẫu');
+    const invalid = quoteFormNameError(values.name, values.sortOrder, 'mẫu');
     if (invalid) return setError(invalid);
     setSubmitting(true);
     setError(undefined);
     const body = {
-      name: name.trim(),
-      discountMode,
-      taxMode,
-      description: description.trim() || null,
-      sortOrder: sortOrder.trim() === '' ? undefined : Number(sortOrder),
+      name: values.name.trim(),
+      discountMode: values.discountMode,
+      taxMode: values.taxMode,
+      description: values.description.trim() || null,
+      sortOrder: values.sortOrder.trim() === '' ? undefined : Number(values.sortOrder),
       active: row?.active ?? true,
-      isDefault,
+      isDefault: values.isDefault,
     };
     try {
       if (row) await updateQuoteTemplate(row.id, body);
@@ -309,83 +309,48 @@ function TemplateDialog({
   return (
     <CrmDialog
       open
+      wide
       title={row ? 'Sửa mẫu báo giá' : 'Thêm mẫu báo giá'}
+      subtitle="Bố cục in sửa ở nút Thiết kế bố cục trong bảng."
+      dirty={form.dirty}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
+      <FormSection title="Thông tin">
         <Field label="Tên mẫu" required wide>
-          <input
-            className={styles.input}
-            value={name}
-            maxLength={200}
-            autoFocus
-            onChange={(event) => setName(event.target.value)}
-          />
+          <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
-        <Field
-          label="Chế độ chiết khấu"
-          hint={ADJUSTMENT_MODE_HELP[discountMode]}
-        >
-          <SearchableSelect
-            options={adjustmentModeOptions}
-            value={discountMode}
-            onChange={(value) =>
-              setDiscountMode((value || 'LINE') as QuoteAdjustmentMode)
-            }
-          />
-        </Field>
-        <Field label="Chế độ thuế" hint={ADJUSTMENT_MODE_HELP[taxMode]}>
-          <SearchableSelect
-            options={adjustmentModeOptions}
-            value={taxMode}
-            onChange={(value) =>
-              setTaxMode((value || 'LINE') as QuoteAdjustmentMode)
-            }
-          />
-        </Field>
-        <Field label="Thứ tự hiển thị">
-          <input
-            className={styles.input}
-            inputMode="numeric"
-            value={sortOrder}
-            maxLength={6}
-            onChange={(event) =>
-              setSortOrder(event.target.value.replace(/[^\d]/g, ''))
-            }
-          />
-        </Field>
-        <Field label="Mẫu mặc định">
-          <label>
-            <input
-              type="checkbox"
-              checked={isDefault}
-              onChange={(event) => setIsDefault(event.target.checked)}
-            />{' '}
-            Đặt làm mặc định
-          </label>
+        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
         <Field label="Mô tả" wide>
-          <textarea
-            className={styles.textarea}
-            rows={2}
-            value={description}
-            maxLength={1000}
-            onChange={(event) => setDescription(event.target.value)}
-          />
+          <textarea className={styles.textarea} rows={2} value={values.description} maxLength={1000} onChange={(event) => form.set('description', event.target.value)} />
         </Field>
-      </div>
+      </FormSection>
+      <FormSection title="Cách tính">
+        <AdjustmentChoice label="Chế độ chiết khấu" value={values.discountMode} onChange={(value) => form.set('discountMode', value)} />
+        <AdjustmentChoice label="Chế độ thuế" value={values.taxMode} onChange={(value) => form.set('taxMode', value)} />
+        <SwitchField
+          checked={values.isDefault}
+          label="Mẫu mặc định"
+          hint="Chọn sẵn khi lập báo giá mới."
+          onChange={(value) => form.set('isDefault', value)}
+        />
+      </FormSection>
     </CrmDialog>
   );
 }
+
+// --- Loại báo giá --------------------------------------------------------------------------
 
 function QuoteTypes() {
   const [items, setItems] = useState<QuoteType[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<QuoteType | 'new' | null>(null);
+  const [busyId, setBusyId] = useState<string>();
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -394,117 +359,92 @@ function QuoteTypes() {
         setItems(sortQuoteForms(rows));
         setError(undefined);
       })
-      .catch((cause) =>
-        setError(errorMessage(cause, 'Không tải được loại báo giá.')),
-      )
+      .catch((cause) => setError(errorMessage(cause, 'Không tải được loại báo giá.')))
       .finally(() => setLoading(false));
   }, []);
   useEffect(reload, [reload]);
 
-  async function patch(
-    row: QuoteType,
-    change: { active?: boolean; isDefault?: boolean },
-    done: string,
-  ) {
-    try {
-      await updateQuoteType(row.id, {
-        name: row.name,
-        description: row.description,
-        sortOrder: row.sortOrder,
-        active: row.active,
-        isDefault: row.isDefault,
-        ...change,
-      });
-      toast.success(done);
-      reload();
-    } catch (cause) {
-      toast.error(errorMessage(cause, 'Không cập nhật được loại báo giá.'));
-    }
-  }
+  const patch = useCallback(
+    async (row: QuoteType, change: { active?: boolean; isDefault?: boolean }, done: string) => {
+      setBusyId(row.id);
+      try {
+        await updateQuoteType(row.id, {
+          name: row.name,
+          description: row.description,
+          sortOrder: row.sortOrder,
+          active: row.active,
+          isDefault: row.isDefault,
+          ...change,
+        });
+        toast.success(done);
+        reload();
+      } catch (cause) {
+        toast.error(errorMessage(cause, 'Không cập nhật được loại báo giá.'));
+      } finally {
+        setBusyId(undefined);
+      }
+    },
+    [reload],
+  );
 
-  const columns: ColumnsType<QuoteType> = [
-    {
-      title: 'Tên loại',
-      dataIndex: 'name',
-      render: (value: string, row) => (
-        <span>
-          {value} {defaultPill(row.isDefault)}
-        </span>
+  const columns = useMemo<DataColumn<QuoteType>[]>(
+    () => [
+      { title: 'Tên loại', dataIndex: 'name', width: 300, render: (value: string, row) => <NameCell name={value} isDefault={row.isDefault} sub={row.description} /> },
+      { title: 'Thứ tự', dataIndex: 'sortOrder', width: 90, ...NUMERIC_COLUMN, render: (value: number) => <NumberCell value={value} /> },
+      {
+        title: 'Trạng thái',
+        dataIndex: 'active',
+        width: 150,
+        render: (active: boolean, row) => (
+          <ActiveSwitch
+            checked={active}
+            label={`Dùng loại ${row.name}`}
+            busy={busyId === row.id}
+            onChange={() => void patch(row, { active: !row.active }, row.active ? 'Đã tắt loại báo giá.' : 'Đã bật lại loại báo giá.')}
+          />
+        ),
+      },
+      actionsColumn<QuoteType>(
+        (row) => (
+          <>
+            <IconAction label="Sửa" icon={<Pencil size={15} />} onClick={() => setEditing(row)} />
+            {!row.isDefault && row.active ? (
+              <IconAction label="Đặt mặc định" icon={<Star size={15} />} disabled={busyId === row.id} onClick={() => void patch(row, { isDefault: true }, 'Đã đặt loại mặc định.')} />
+            ) : null}
+          </>
+        ),
+        84,
       ),
-    },
-    { title: 'Mô tả', dataIndex: 'description', ellipsis: true },
-    { title: 'Thứ tự', dataIndex: 'sortOrder', width: 90, align: 'right' },
-    {
-      title: 'Trạng thái',
-      dataIndex: 'active',
-      width: 110,
-      render: statusPill,
-    },
-    {
-      title: '',
-      key: 'actions',
-      width: 220,
-      render: (_: unknown, row) => (
-        <span className={styles.rowActions}>
-          <button
-            type="button"
-            className={styles.rowAction}
-            onClick={() => setEditing(row)}
-          >
-            Sửa
-          </button>
-          {!row.isDefault && row.active ? (
-            <button
-              type="button"
-              className={styles.rowAction}
-              onClick={() =>
-                void patch(row, { isDefault: true }, 'Đã đặt loại mặc định.')
-              }
-            >
-              Đặt mặc định
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={row.active ? styles.rowActionDanger : styles.rowAction}
-            onClick={() =>
-              void patch(
-                row,
-                { active: !row.active },
-                row.active
-                  ? 'Đã tắt loại báo giá.'
-                  : 'Đã bật lại loại báo giá.',
-              )
-            }
-          >
-            {row.active ? 'Tắt' : 'Bật'}
-          </button>
-        </span>
-      ),
-    },
-  ];
+    ],
+    [busyId, patch],
+  );
 
   return (
-    <section className={styles.tableCard} aria-label="Loại báo giá">
-      <div className={styles.toolbar}>
-        <h2 className={styles.title}>Loại báo giá</h2>
-        <button
-          type="button"
-          className={styles.buttonPrimary}
-          onClick={() => setEditing('new')}
-        >
+    <Card
+      flush
+      title="Loại báo giá"
+      subtitle="Phân loại báo giá để lọc, báo cáo (ví dụ: thiết bị, dịch vụ, bảo trì)."
+      icon={<ListPlus size={16} aria-hidden />}
+      aria-label="Loại báo giá"
+      extra={
+        <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
           <Plus size={14} /> Thêm loại
         </button>
-      </div>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      <Table<QuoteType>
-        size="small"
+      }
+    >
+      <DataTable<QuoteType>
+        tableId="crm.settings.quote-types"
+        aria-label="Bảng loại báo giá"
         rowKey="id"
-        loading={loading}
         columns={columns}
-        dataSource={items}
-        pagination={false}
-        locale={{ emptyText: 'Chưa có loại báo giá nào.' }}
+        rows={items}
+        loading={loading}
+        error={error}
+        onRetry={reload}
+        clientSort
+        noun="loại"
+        onRowClick={(row) => setEditing(row)}
+        empty={{ title: 'Chưa có loại báo giá nào', icon: <ListPlus size={22} /> }}
       />
       {editing ? (
         <TypeDialog
@@ -516,37 +456,32 @@ function QuoteTypes() {
           }}
         />
       ) : null}
-    </section>
+    </Card>
   );
 }
 
-function TypeDialog({
-  row,
-  onClose,
-  onSaved,
-}: {
-  row?: QuoteType;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [name, setName] = useState(row?.name ?? '');
-  const [description, setDescription] = useState(row?.description ?? '');
-  const [sortOrder, setSortOrder] = useState(row ? String(row.sortOrder) : '');
-  const [isDefault, setIsDefault] = useState(row?.isDefault ?? false);
+function TypeDialog({ row, onClose, onSaved }: { row?: QuoteType; onClose: () => void; onSaved: () => void }) {
+  const form = useFormState({
+    name: row?.name ?? '',
+    description: row?.description ?? '',
+    sortOrder: row ? String(row.sortOrder) : '',
+    isDefault: row?.isDefault ?? false,
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
+  const { values } = form;
 
   async function submit() {
-    const invalid = quoteFormNameError(name, sortOrder, 'loại');
+    const invalid = quoteFormNameError(values.name, values.sortOrder, 'loại');
     if (invalid) return setError(invalid);
     setSubmitting(true);
     setError(undefined);
     const body = {
-      name: name.trim(),
-      description: description.trim() || null,
-      sortOrder: sortOrder.trim() === '' ? undefined : Number(sortOrder),
+      name: values.name.trim(),
+      description: values.description.trim() || null,
+      sortOrder: values.sortOrder.trim() === '' ? undefined : Number(values.sortOrder),
       active: row?.active ?? true,
-      isDefault,
+      isDefault: values.isDefault,
     };
     try {
       if (row) await updateQuoteType(row.id, body);
@@ -563,85 +498,58 @@ function TypeDialog({
     <CrmDialog
       open
       title={row ? 'Sửa loại báo giá' : 'Thêm loại báo giá'}
+      dirty={form.dirty}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
+      <FormSection>
         <Field label="Tên loại" required>
-          <input
-            className={styles.input}
-            value={name}
-            maxLength={200}
-            autoFocus
-            onChange={(event) => setName(event.target.value)}
-          />
+          <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
-        <Field label="Thứ tự hiển thị">
-          <input
-            className={styles.input}
-            inputMode="numeric"
-            value={sortOrder}
-            maxLength={6}
-            onChange={(event) =>
-              setSortOrder(event.target.value.replace(/[^\d]/g, ''))
-            }
-          />
-        </Field>
-        <Field label="Loại mặc định">
-          <label>
-            <input
-              type="checkbox"
-              checked={isDefault}
-              onChange={(event) => setIsDefault(event.target.checked)}
-            />{' '}
-            Đặt làm mặc định
-          </label>
+        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
         <Field label="Mô tả" wide>
-          <textarea
-            className={styles.textarea}
-            rows={2}
-            value={description}
-            maxLength={1000}
-            onChange={(event) => setDescription(event.target.value)}
-          />
+          <textarea className={styles.textarea} rows={2} value={values.description} maxLength={1000} onChange={(event) => form.set('description', event.target.value)} />
         </Field>
-      </div>
+        <SwitchField checked={values.isDefault} label="Loại mặc định" hint="Chọn sẵn khi lập báo giá mới." onChange={(value) => form.set('isDefault', value)} />
+      </FormSection>
     </CrmDialog>
   );
 }
 
+// --- Mã báo giá ------------------------------------------------------------------------------
+
 function QuoteCodePanel() {
   const [settings, setSettings] = useState<QuoteCodeSettings>();
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const [pattern, setPattern] = useState('');
-  const [showHelp, setShowHelp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
+    setLoadError(undefined);
     loadQuoteCodeSettings()
       .then((value) => {
         setSettings(value);
         setPattern(value.pattern ?? '');
       })
-      .catch((cause) =>
-        setError(errorMessage(cause, 'Không tải được cấu hình mã báo giá.')),
-      );
-  }, []);
+      .catch((cause) => setLoadError(errorMessage(cause, 'Không tải được cấu hình mã báo giá.')));
+  }, [attempt]);
 
   const invalid = quoteCodePatternError(pattern);
   const preview = previewQuoteCode(pattern);
+  const dirty = Boolean(settings) && pattern.trim() !== (settings?.pattern ?? '');
 
   async function save() {
     if (invalid) return setError(invalid);
     setSaving(true);
     setError(undefined);
     try {
-      const value = await saveQuoteCodeSettings({
-        pattern: pattern.trim() || null,
-      });
+      const value = await saveQuoteCodeSettings({ pattern: pattern.trim() || null });
       setSettings(value);
       setPattern(value.pattern ?? '');
       toast.success('Đã lưu mẫu mã báo giá.');
@@ -652,101 +560,93 @@ function QuoteCodePanel() {
     }
   }
 
+  if (!settings) {
+    return (
+      <Card title="Mã báo giá" icon={<Hash size={16} aria-hidden />}>
+        {loadError ? <ErrorState compact message={loadError} onRetry={() => setAttempt((value) => value + 1)} /> : <LoadingState lines={3} />}
+      </Card>
+    );
+  }
   return (
-    <section className={styles.panel} aria-label="Mã báo giá">
-      <h2 className={styles.title}>Mã báo giá</h2>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      {settings ? (
-        <form
-          className={styles.fieldGrid}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <Field
-            label="Mẫu mã"
-            wide
-            hint="Để trống: dùng mã mặc định"
-          >
-            <input
-              className={styles.input}
-              value={pattern}
-              maxLength={60}
-              onChange={(event) => setPattern(event.target.value)}
-            />
-          </Field>
-          <Field label="Xem trước (số thứ tự minh hoạ)">
-            <input
-              className={`${styles.input} ${styles.mono}`}
-              readOnly
-              value={invalid ? invalid : (preview ?? settings.example)}
-              aria-invalid={!!invalid}
-            />
-          </Field>
-          <Field label="Mã sinh ra nếu tạo ngay" hint="Chỉ xem, chưa chiếm số">
-            <input
-              className={`${styles.input} ${styles.mono}`}
-              readOnly
-              value={settings.next}
-            />
-          </Field>
-          <div className={styles.formActions}>
-            <button
-              type="button"
-              className={styles.buttonGhost}
-              onClick={() => setShowHelp((value) => !value)}
-            >
-              {showHelp ? 'Ẩn hướng dẫn token' : 'Hướng dẫn token'}
+    <SettingsFormCard
+      title="Mã báo giá"
+      subtitle="Mã cấp cho báo giá mới; báo giá đã có giữ mã cũ."
+      icon={<Hash size={16} aria-hidden />}
+      dirty={dirty}
+      saving={saving}
+      submitDisabled={Boolean(invalid)}
+      error={error}
+      submitLabel="Lưu mẫu mã"
+      onSubmit={() => void save()}
+      onReset={() => {
+        setPattern(settings.pattern ?? '');
+        setError(undefined);
+      }}
+    >
+      <FormSection title="Mẫu mã" hint={QUOTE_CODE_PATTERN_HELP}>
+        <Field label="Mẫu mã" wide hint="Để trống: dùng mã mặc định" error={invalid}>
+          <input
+            className={`${styles.input} ${styles.mono}`}
+            value={pattern}
+            maxLength={60}
+            placeholder="Ví dụ: BG{yy}{mm}-{seq:4}"
+            aria-invalid={invalid ? true : undefined}
+            onChange={(event) => setPattern(event.target.value)}
+          />
+        </Field>
+        <div className={local.tokens} aria-label="Chèn token vào mẫu mã">
+          {QUOTE_CODE_TOKENS.map((item) => (
+            <button key={item.token} type="button" className={local.token} title={`Chèn ${item.token}`} onClick={() => setPattern((current) => `${current}${item.token}`)}>
+              <span className={local.tokenCode}>{item.token}</span>
+              <span className={local.tokenMeaning}>{item.meaning}</span>
             </button>
-            <button
-              type="submit"
-              className={styles.buttonPrimary}
-              disabled={saving || !!invalid}
-            >
-              {saving ? 'Đang lưu…' : 'Lưu mẫu mã'}
-            </button>
-          </div>
-          {showHelp ? (
-            <div style={{ gridColumn: '1 / -1' }}>
-              <p className={styles.muted}>{QUOTE_CODE_PATTERN_HELP}</p>
-              <ul>
-                {QUOTE_CODE_TOKENS.map((item) => (
-                  <li key={item.token}>
-                    <span className={styles.mono}>{item.token}</span>:{' '}
-                    {item.meaning}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </form>
-      ) : null}
-    </section>
+          ))}
+        </div>
+        <div className={local.previewRow}>
+          Xem trước (số thứ tự minh hoạ):
+          <span className={invalid ? `${local.codePreview} ${local.codePreviewInvalid}` : local.codePreview}>{invalid ? 'Mẫu mã chưa hợp lệ' : (preview ?? settings.example)}</span>
+        </div>
+        <div className={local.previewRow}>
+          Mã sinh ra nếu tạo ngay (chỉ xem, chưa chiếm số): <span className={local.codePreview}>{settings.next}</span>
+        </div>
+      </FormSection>
+    </SettingsFormCard>
   );
 }
 
+// --- Cột khi thêm dòng báo giá ------------------------------------------------------------
+
 /** Cột của hộp thoại "Thêm dòng báo giá": quản trị chọn cột thông tin hiện; cột Mã và Số lượng luôn hiện. */
 function QuoteLinePickerPanel() {
+  const [saved, setSaved] = useState<readonly QuoteLinePickerColumn[]>();
   const [columns, setColumns] = useState<readonly QuoteLinePickerColumn[]>();
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
+    setLoadError(undefined);
     loadQuoteLinePickerSettings()
-      .then((value) => setColumns(value.columns))
-      .catch((cause) => setError(errorMessage(cause, 'Không tải được cấu hình cột.')));
-  }, []);
+      .then((value) => {
+        setSaved(value.columns);
+        setColumns(value.columns);
+      })
+      .catch((cause) => setLoadError(errorMessage(cause, 'Không tải được cấu hình cột.')));
+  }, [attempt]);
 
   const toggle = (column: QuoteLinePickerColumn, on: boolean) =>
     setColumns((current) => QUOTE_LINE_PICKER_COLUMNS.filter((key) => (key === column ? on : (current ?? []).includes(key))));
+  const dirty = Boolean(columns && saved) && JSON.stringify(columns) !== JSON.stringify(saved);
 
   async function save() {
     if (!columns) return;
     setSaving(true);
     setError(undefined);
     try {
-      setColumns((await saveQuoteLinePickerSettings({ columns })).columns);
+      const next = (await saveQuoteLinePickerSettings({ columns })).columns;
+      setSaved(next);
+      setColumns(next);
       toast.success('Đã lưu cột hộp thoại thêm dòng báo giá.');
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được cấu hình cột.'));
@@ -755,40 +655,52 @@ function QuoteLinePickerPanel() {
     }
   }
 
+  const title = 'Cột khi thêm dòng báo giá';
+  if (!columns) {
+    return (
+      <Card title={title} icon={<Columns3 size={16} aria-hidden />}>
+        {loadError ? <ErrorState compact message={loadError} onRetry={() => setAttempt((value) => value + 1)} /> : <LoadingState lines={3} />}
+      </Card>
+    );
+  }
   return (
-    <section className={styles.panel} aria-label="Cột khi thêm dòng báo giá">
-      <h2 className={styles.title}>Cột khi thêm dòng báo giá</h2>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      {columns ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <div className={styles.toolbar}>
-            {QUOTE_LINE_PICKER_COLUMNS.map((column) => (
-              <label key={column} className={styles.checkbox}>
-                <input type="checkbox" checked={columns.includes(column)} onChange={(event) => toggle(column, event.target.checked)} />
+    <SettingsFormCard
+      title={title}
+      subtitle="Chọn cột thông tin hiện trong hộp thoại chọn hàng của báo giá."
+      icon={<Columns3 size={16} aria-hidden />}
+      dirty={dirty}
+      saving={saving}
+      error={error}
+      submitLabel="Lưu cột"
+      onSubmit={() => void save()}
+      onReset={() => setColumns(saved)}
+    >
+      <FormSection hint={`Đang hiện ${columns.length + 2} cột. Cột Mã và Số lượng luôn hiện.`}>
+        <div className={local.optionGrid}>
+          <span className={`${local.optionTileOn} ${local.optionTileLocked}`}>
+            <input type="checkbox" checked disabled aria-label="Mã (luôn hiện)" /> Mã (luôn hiện)
+          </span>
+          <span className={`${local.optionTileOn} ${local.optionTileLocked}`}>
+            <input type="checkbox" checked disabled aria-label="Số lượng (luôn hiện)" /> Số lượng (luôn hiện)
+          </span>
+          {QUOTE_LINE_PICKER_COLUMNS.map((column) => {
+            const on = columns.includes(column);
+            return (
+              <label key={column} className={on ? local.optionTileOn : local.optionTile}>
+                <input type="checkbox" checked={on} onChange={(event) => toggle(column, event.target.checked)} />
                 {QUOTE_LINE_PICKER_COLUMN_LABELS[column]}
               </label>
-            ))}
-          </div>
-          <div className={styles.formActions}>
-            <button type="submit" className={styles.buttonPrimary} disabled={saving}>
-              {saving ? 'Đang lưu…' : 'Lưu cột'}
-            </button>
-          </div>
-        </form>
-      ) : null}
-    </section>
+            );
+          })}
+        </div>
+      </FormSection>
+    </SettingsFormCard>
   );
 }
 
-const fieldTypeOptions = CUSTOM_FIELD_TYPES.map((type) => ({
-  value: type,
-  label: CUSTOM_FIELD_TYPE_LABELS[type],
-}));
+// --- Trường tuỳ biến -------------------------------------------------------------------------
+
+const fieldTypeOptions = CUSTOM_FIELD_TYPES.map((type) => ({ value: type, label: CUSTOM_FIELD_TYPE_LABELS[type] }));
 
 /** Trường tuỳ biến của báo giá: thêm, sửa, tắt; kiểu, lựa chọn, bắt buộc, thứ tự (P2I-06). */
 function QuoteCustomFields() {
@@ -796,6 +708,7 @@ function QuoteCustomFields() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<CustomFieldDefinition | 'new' | null>(null);
+  const [busyId, setBusyId] = useState<string>();
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -809,79 +722,102 @@ function QuoteCustomFields() {
   }, []);
   useEffect(reload, [reload]);
 
-  async function toggle(row: CustomFieldDefinition) {
-    try {
-      await updateCustomField(row.id, {
-        name: row.name,
-        fieldType: row.fieldType,
-        options: row.options,
-        required: row.required,
-        sortOrder: row.sortOrder,
-        active: !row.active,
-      });
-      toast.success(row.active ? 'Đã tắt trường.' : 'Đã bật trường.');
-      reload();
-    } catch (cause) {
-      toast.error(errorMessage(cause, 'Không cập nhật được trường tuỳ biến.'));
-    }
-  }
+  const toggle = useCallback(
+    async (row: CustomFieldDefinition) => {
+      setBusyId(row.id);
+      try {
+        await updateCustomField(row.id, {
+          name: row.name,
+          fieldType: row.fieldType,
+          options: row.options,
+          required: row.required,
+          sortOrder: row.sortOrder,
+          active: !row.active,
+        });
+        toast.success(row.active ? 'Đã tắt trường.' : 'Đã bật trường.');
+        reload();
+      } catch (cause) {
+        toast.error(errorMessage(cause, 'Không cập nhật được trường tuỳ biến.'));
+      } finally {
+        setBusyId(undefined);
+      }
+    },
+    [reload],
+  );
 
-  const columns: ColumnsType<CustomFieldDefinition> = [
-    { title: 'Tên trường', dataIndex: 'name' },
-    {
-      title: 'Kiểu',
-      dataIndex: 'fieldType',
-      width: 130,
-      render: (value: CustomFieldType) => CUSTOM_FIELD_TYPE_LABELS[value],
-    },
-    {
-      title: 'Lựa chọn',
-      dataIndex: 'options',
-      ellipsis: true,
-      render: (value: readonly string[]) => value.join(', '),
-    },
-    {
-      title: 'Bắt buộc',
-      dataIndex: 'required',
-      width: 100,
-      render: (value: boolean) => (value ? 'Có' : 'Không'),
-    },
-    { title: 'Thứ tự', dataIndex: 'sortOrder', width: 90, align: 'right' },
-    { title: 'Trạng thái', dataIndex: 'active', width: 110, render: statusPill },
-    {
-      title: '',
-      key: 'actions',
-      width: 140,
-      render: (_: unknown, row) => (
-        <span className={styles.rowActions}>
-          <button type="button" className={styles.rowAction} onClick={() => setEditing(row)}>
-            Sửa
-          </button>
-          <button type="button" className={styles.rowAction} onClick={() => void toggle(row)}>
-            {row.active ? 'Tắt' : 'Bật'}
-          </button>
-        </span>
-      ),
-    },
-  ];
+  const columns = useMemo<DataColumn<CustomFieldDefinition>[]>(
+    () => [
+      { title: 'Tên trường', dataIndex: 'name', width: 240, render: (value: string) => <PrimaryCell title={value} /> },
+      {
+        title: 'Kiểu',
+        dataIndex: 'fieldType',
+        width: 140,
+        sortValue: (row) => CUSTOM_FIELD_TYPE_LABELS[row.fieldType],
+        render: (value: CustomFieldType) => CUSTOM_FIELD_TYPE_LABELS[value],
+      },
+      {
+        title: 'Lựa chọn',
+        dataIndex: 'options',
+        width: 280,
+        sortValue: (row) => row.options.join(', '),
+        render: (value: readonly string[]) =>
+          value.length ? (
+            <span className={local.cellStack}>
+              {value.slice(0, 6).map((option) => (
+                <StatusPill key={option} tone="neutral">
+                  {option}
+                </StatusPill>
+              ))}
+              {value.length > 6 ? <span className={styles.muted}>+{value.length - 6}</span> : null}
+            </span>
+          ) : (
+            <span className={styles.muted}>—</span>
+          ),
+      },
+      {
+        title: 'Bắt buộc',
+        dataIndex: 'required',
+        width: 110,
+        render: (value: boolean) => (value ? <StatusPill tone="warning">Bắt buộc</StatusPill> : <span className={styles.muted}>Không</span>),
+      },
+      { title: 'Thứ tự', dataIndex: 'sortOrder', width: 90, ...NUMERIC_COLUMN, render: (value: number) => <NumberCell value={value} /> },
+      {
+        title: 'Trạng thái',
+        dataIndex: 'active',
+        width: 150,
+        render: (active: boolean, row) => <ActiveSwitch checked={active} label={`Dùng trường ${row.name}`} busy={busyId === row.id} onChange={() => void toggle(row)} />,
+      },
+      actionsColumn<CustomFieldDefinition>((row) => <IconAction label={`Sửa trường ${row.name}`} icon={<Pencil size={15} />} onClick={() => setEditing(row)} />, 56),
+    ],
+    [busyId, toggle],
+  );
 
   return (
-    <section className={styles.tableCard} aria-label="Trường tuỳ biến của báo giá">
-      <div className={styles.toolbar}>
-        <h3 className={styles.sectionTitle}>Trường tuỳ biến của báo giá</h3>
+    <Card
+      flush
+      title="Trường tuỳ biến của báo giá"
+      subtitle="Thông tin riêng của công ty nhập thêm trên mỗi báo giá."
+      icon={<ListPlus size={16} aria-hidden />}
+      aria-label="Trường tuỳ biến của báo giá"
+      extra={
         <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
           <Plus size={14} /> Thêm trường
         </button>
-      </div>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      <Table<CustomFieldDefinition>
-        size="small"
+      }
+    >
+      <DataTable<CustomFieldDefinition>
+        tableId="crm.settings.quote-custom-fields"
+        aria-label="Bảng trường tuỳ biến"
         rowKey="id"
-        loading={loading}
         columns={columns}
-        dataSource={items}
-        pagination={false}
-        locale={{ emptyText: 'Chưa có trường tuỳ biến nào.' }}
+        rows={items}
+        loading={loading}
+        error={error}
+        onRetry={reload}
+        clientSort
+        noun="trường"
+        onRowClick={(row) => setEditing(row)}
+        empty={{ title: 'Chưa có trường tuỳ biến nào', description: 'Thêm trường khi báo giá cần ghi thêm thông tin riêng.', icon: <ListPlus size={22} /> }}
       />
       {editing ? (
         <CustomFieldDialog
@@ -893,38 +829,34 @@ function QuoteCustomFields() {
           }}
         />
       ) : null}
-    </section>
+    </Card>
   );
 }
 
-function CustomFieldDialog({
-  row,
-  onClose,
-  onSaved,
-}: {
-  row?: CustomFieldDefinition;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [name, setName] = useState(row?.name ?? '');
-  const [fieldType, setFieldType] = useState<CustomFieldType>(row?.fieldType ?? 'TEXT');
-  const [optionsText, setOptionsText] = useState(row?.options.join('\n') ?? '');
-  const [required, setRequired] = useState(row?.required ?? false);
-  const [sortOrder, setSortOrder] = useState(row ? String(row.sortOrder) : '');
+function CustomFieldDialog({ row, onClose, onSaved }: { row?: CustomFieldDefinition; onClose: () => void; onSaved: () => void }) {
+  const form = useFormState({
+    name: row?.name ?? '',
+    fieldType: (row?.fieldType ?? 'TEXT') as CustomFieldType,
+    optionsText: row?.options.join('\n') ?? '',
+    required: row?.required ?? false,
+    sortOrder: row ? String(row.sortOrder) : '',
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
+  const { values } = form;
+  const options = parseFieldOptions(values.optionsText);
 
   async function submit() {
-    const invalid = customFieldError({ name, fieldType, optionsText, sortOrder });
+    const invalid = customFieldError(values);
     if (invalid) return setError(invalid);
     setSubmitting(true);
     setError(undefined);
     const body = {
-      name: name.trim(),
-      fieldType,
-      options: fieldType === 'SELECT' ? parseFieldOptions(optionsText) : [],
-      required,
-      sortOrder: sortOrder.trim() === '' ? undefined : Number(sortOrder),
+      name: values.name.trim(),
+      fieldType: values.fieldType,
+      options: values.fieldType === 'SELECT' ? parseFieldOptions(values.optionsText) : [],
+      required: values.required,
+      sortOrder: values.sortOrder.trim() === '' ? undefined : Number(values.sortOrder),
       active: row?.active ?? true,
     };
     try {
@@ -942,59 +874,34 @@ function CustomFieldDialog({
     <CrmDialog
       open
       title={row ? 'Sửa trường tuỳ biến' : 'Thêm trường tuỳ biến'}
+      dirty={form.dirty}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
+      <FormSection>
         <Field label="Tên trường" required>
-          <input
-            className={styles.input}
-            value={name}
-            maxLength={200}
-            autoFocus
-            onChange={(event) => setName(event.target.value)}
-          />
+          <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
         <Field label="Kiểu dữ liệu" required>
-          <SearchableSelect
-            options={fieldTypeOptions}
-            value={fieldType}
-            clearable={false}
-            onChange={(next) => setFieldType(next as CustomFieldType)}
-          />
+          <SearchableSelect options={fieldTypeOptions} value={values.fieldType} clearable={false} onChange={(next) => next && form.set('fieldType', next as CustomFieldType)} />
         </Field>
-        {fieldType === 'SELECT' ? (
-          <Field label="Các lựa chọn" required wide hint="Mỗi dòng một lựa chọn.">
-            <textarea
-              className={styles.textarea}
-              rows={4}
-              value={optionsText}
-              onChange={(event) => setOptionsText(event.target.value)}
-            />
+        {values.fieldType === 'SELECT' ? (
+          <Field label="Các lựa chọn" required wide hint={`Mỗi dòng một lựa chọn; đang có ${options.length}.`}>
+            <textarea className={styles.textarea} rows={5} value={values.optionsText} onChange={(event) => form.set('optionsText', event.target.value)} />
           </Field>
         ) : null}
-        <Field label="Thứ tự hiển thị">
-          <input
-            className={styles.input}
-            inputMode="numeric"
-            value={sortOrder}
-            maxLength={6}
-            onChange={(event) => setSortOrder(event.target.value.replace(/[^\d]/g, ''))}
-          />
+        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
-        <Field label="Bắt buộc">
-          <label>
-            <input
-              type="checkbox"
-              checked={required}
-              onChange={(event) => setRequired(event.target.checked)}
-            />{' '}
-            Bắt buộc nhập khi cập nhật báo giá
-          </label>
-        </Field>
-      </div>
+        <SwitchField
+          checked={values.required}
+          label="Bắt buộc nhập"
+          hint="Phải điền trường này khi cập nhật báo giá."
+          onChange={(value) => form.set('required', value)}
+        />
+      </FormSection>
     </CrmDialog>
   );
 }

@@ -66,4 +66,68 @@ describe('HttpInventoryClient (giữ hàng, yêu cầu xuất qua API nội bộ
     expect(fetchMock.mock.calls[0][0]).toBe('http://inv/v1/internal/issue-requests');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ docType: 'ISSUE_SALES', sourceType: 'crm_delivery' });
   });
+
+  it('huỷ yêu cầu xuất: gửi nguồn và người làm tới đúng chứng từ; Kho đã ghi sổ thì giữ mã lỗi 409 của Kho', async () => {
+    const fetchMock = reply(200, { documentId: 'd1', documentCode: 'PX001', status: 'CANCELLED' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const client = new HttpInventoryClient('http://inv', () => 'token');
+    const result = await client.cancelIssueRequest('t1', { documentId: 'd1', sourceId: 'dl', reason: 'Huỷ đơn', actorUserId: 'u1' });
+    expect(result).toEqual({ documentId: 'd1', documentCode: 'PX001', status: 'CANCELLED' });
+    expect(fetchMock.mock.calls[0][0]).toBe('http://inv/v1/internal/issue-requests/d1/cancel');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ sourceType: 'crm_delivery', sourceId: 'dl', reason: 'Huỷ đơn', actorUserId: 'u1' });
+    global.fetch = reply(409, { code: 'ISSUE_REQUEST_POSTED', message: 'Kho đã ghi sổ xuất chứng từ PX001.' }) as unknown as typeof fetch;
+    await expect(client.cancelIssueRequest('t1', { documentId: 'd1', sourceId: 'dl', reason: null, actorUserId: null })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'ISSUE_REQUEST_POSTED',
+    });
+  });
+
+  it('yêu cầu nhập trả: gửi khoá, nguồn, người làm tới đúng chứng từ xuất; giữ mã lỗi 409 của Kho', async () => {
+    const fetchMock = reply(200, { documentId: 'r1', documentCode: 'PN001', status: 'DRAFT' });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const client = new HttpInventoryClient('http://inv', () => 'token');
+    const input = { documentId: 'd1', sourceId: 'dl', idempotencyKey: 'crm-delivery-return:dl', reason: 'Huỷ đơn', actorUserId: 'u1' };
+    expect(await client.createIssueReturn('t1', input)).toEqual({ documentId: 'r1', documentCode: 'PN001', status: 'DRAFT' });
+    expect(fetchMock.mock.calls[0][0]).toBe('http://inv/v1/internal/issue-requests/d1/return');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      idempotencyKey: 'crm-delivery-return:dl',
+      sourceType: 'crm_delivery',
+      sourceId: 'dl',
+      reason: 'Huỷ đơn',
+      actorUserId: 'u1',
+    });
+    global.fetch = reply(409, { code: 'NOTHING_TO_RETURN', message: 'Đã trả hết.' }) as unknown as typeof fetch;
+    await expect(client.createIssueReturn('t1', input)).rejects.toMatchObject({ statusCode: 409, code: 'NOTHING_TO_RETURN' });
+  });
+
+  it('trạng thái chứng từ theo đợt: GET có nguồn crm_delivery, đọc dòng đã ghi sổ', async () => {
+    const fetchMock = reply(200, [
+      {
+        documentId: 'd1',
+        documentCode: 'PX001',
+        status: 'POSTED',
+        sourceId: 'dl',
+        reversesDocumentId: null,
+        postedAt: '2026-10-28T02:00:00.000Z',
+        actorUserId: 'u1',
+        lines: [{ materialId: 'm1', materialCode: 'CAP', quantity: 4, costAmount: 40, serials: ['S1'], direction: 'OUT', reservationId: 'r1' }],
+      },
+      { bad: true },
+    ]);
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const statuses = await new HttpInventoryClient('http://inv', () => 'token').issueRequestStatuses('t1', ['dl', 'd2']);
+    expect(fetchMock.mock.calls[0][0]).toBe('http://inv/v1/internal/issue-requests?sourceType=crm_delivery&sourceIds=dl%2Cd2');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'GET' });
+    expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
+    expect(statuses).toEqual([
+      expect.objectContaining({
+        documentId: 'd1',
+        status: 'POSTED',
+        docType: null,
+        returnsDocumentId: null,
+        lines: [{ materialId: 'm1', materialCode: 'CAP', quantity: 4, costAmount: 40, serials: ['S1'], direction: 'OUT', reservationId: 'r1', sourceLineId: null }],
+      }),
+    ]);
+    expect(await new HttpInventoryClient('http://inv', () => 'token').issueRequestStatuses('t1', [])).toEqual([]);
+  });
 });

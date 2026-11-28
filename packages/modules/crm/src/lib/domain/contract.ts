@@ -10,9 +10,10 @@ import { roundVnd } from './pricing-engine.js';
 /**
  * Máy trạng thái hợp đồng (mục 5.3 kế hoạch):
  *
- * - Nháp → Hiệu lực (xác nhận: đợt thanh toán hợp lệ, giữ đủ hàng) hoặc Đã huỷ;
+ * - Nháp → Hiệu lực (xác nhận: đợt thanh toán hợp lệ; không giữ hàng, việc đó của
+ *   đơn bán) hoặc Đã huỷ;
  * - Hiệu lực → Hoàn thành (giao và thu đủ), Hết hạn (job theo ngày), Đã huỷ
- *   (chưa có đơn đã giao; nhả mọi phần giữ);
+ *   (chưa có đơn đã giao; nhả phần giữ của hợp đồng cũ nếu còn);
  * - Hoàn thành, Hết hạn → Đã thanh lý (pháp chế xác nhận);
  * - Đã thanh lý, Đã huỷ là trạng thái cuối.
  *
@@ -73,7 +74,10 @@ export function assertContractUsableForOrder(
   }
 }
 
-/** Dòng hợp đồng cần giữ hàng khi xác nhận: hàng tồn kho có số lượng; dịch vụ bỏ qua (CON-05). */
+/**
+ * Dòng hợp đồng từng được giữ hàng khi xác nhận (cách cũ): hàng tồn kho có số lượng; dịch vụ bỏ qua (CON-05). Xác
+ * nhận hợp đồng nay không giữ hàng; chỉ còn dùng để dựng hợp đồng cũ đang giữ trong kiểm thử.
+ */
 export function reservableContractLines<T extends { materialKind: string; quantity: number | null }>(lines: readonly T[]): T[] {
   return lines.filter((line) => line.materialKind !== 'SERVICE' && line.quantity !== null && line.quantity > 0);
 }

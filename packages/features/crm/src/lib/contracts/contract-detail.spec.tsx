@@ -1,0 +1,147 @@
+/**
+ * @jest-environment jsdom
+ */
+import { CRM_NO_CAPABILITIES, type ContractDetail as ContractDetailData, type ContractLine } from '@enterprise-platform/contracts-crm';
+import { render, screen, within } from '@testing-library/react';
+import { CrmDataProvider } from '../crm-context';
+import * as api from '../crm-api';
+import { ContractDetail } from './contract-detail';
+
+jest.mock('../crm-api', () => ({
+  getContract: jest.fn(),
+  updateContract: jest.fn(),
+  contractAction: jest.fn(),
+  savePaymentTerms: jest.fn(),
+  triggerPaymentTerm: jest.fn(),
+  listCustomers: jest.fn(),
+  listQuotes: jest.fn(),
+  errorMessage: (cause: { message?: string }, fallback: string) => cause?.message || fallback,
+  listGroups: jest.fn().mockResolvedValue([]),
+  listKinds: jest.fn().mockResolvedValue([]),
+  listPeople: jest.fn().mockResolvedValue([]),
+}));
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  ...jest.requireActual('@enterprise-platform/shared-ui'),
+  toast: { success: jest.fn(), error: jest.fn() },
+}));
+
+const mocked = api as jest.Mocked<typeof api>;
+
+const line = (extra: Partial<ContractLine>): ContractLine => ({
+  id: 'l-1',
+  lineNo: 1,
+  materialId: 'm-1',
+  materialCode: 'QA-KHO-CAP',
+  materialName: 'Cáp đồng',
+  unit: 'Cái',
+  materialKind: 'STOCK',
+  quantity: 10,
+  unitPrice: 1_000_000,
+  vatRate: 8,
+  discountPercent: 0,
+  lineAmount: 10_000_000,
+  note: null,
+  ...extra,
+});
+
+function contract(extra: Partial<ContractDetailData> = {}): ContractDetailData {
+  return {
+    id: 'k-1',
+    code: 'HD2600010',
+    type: 'SALE',
+    title: 'Hợp đồng Cáp đồng dự án A',
+    customerId: 'c-1',
+    customerCode: 'KH001',
+    customerName: 'Công ty A',
+    status: 'DRAFT',
+    validFrom: '2026-11-01',
+    validTo: null,
+    value: 11_880_000,
+    ownerUserId: 'u-1',
+    quoteId: null,
+    quoteCode: null,
+    quoteName: null,
+    updatedAt: '',
+    signedDate: null,
+    warrantyMonths: null,
+    warehouseCode: null,
+    note: null,
+    revision: 2,
+    lines: [line({})],
+    paymentTerms: [],
+    reservation: null,
+    orders: [{ id: 'o-1', code: 'DH2600001', status: 'DRAFT', totalAmount: 4_000_000, orderDate: '2026-11-02' }],
+    history: [],
+    createdAt: '',
+    ...extra,
+  };
+}
+
+function renderDetail(detail: ContractDetailData) {
+  mocked.getContract.mockResolvedValue(detail);
+  render(
+    <CrmDataProvider capabilities={{ ...CRM_NO_CAPABILITIES, canWriteContract: true }}>
+      <ContractDetail contractId={detail.id} onBack={jest.fn()} onOpenCustomer={jest.fn()} onOpenOrder={jest.fn()} onOpenQuote={jest.fn()} />
+    </CrmDataProvider>,
+  );
+}
+
+describe('Chi tiết hợp đồng', () => {
+  // antd Table cần ResizeObserver, matchMedia và getComputedStyle một tham số; jsdom thiếu.
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = jest.fn();
+    globalThis.ResizeObserver = class {
+      observe = jest.fn();
+      unobserve = jest.fn();
+      disconnect = jest.fn();
+    } as unknown as typeof ResizeObserver;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+    })) as unknown as typeof window.matchMedia;
+    const original = window.getComputedStyle.bind(window);
+    window.getComputedStyle = ((element: Element) => original(element)) as typeof window.getComputedStyle;
+  });
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('hợp đồng lập từ báo giá: mặt hàng chỉ xem, theo báo giá đã chốt, có số lượng đã báo', async () => {
+    renderDetail(contract({ quoteId: 'q-1', quoteCode: 'BG2600029', quoteName: 'Cáp đồng dự án A' }));
+    const panel = await screen.findByRole('tabpanel', { name: 'Mặt hàng & giá khung' });
+    expect(within(panel).getByText(/Mặt hàng theo báo giá Cáp đồng dự án A đã chốt với khách\./)).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Mở báo giá gốc' })).toBeTruthy();
+    expect(within(panel).queryByRole('button', { name: /Thêm dòng/ })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Bỏ dòng' })).toBeNull();
+    expect(within(panel).getByText('10 Cái')).toBeTruthy();
+    // Sửa thông tin hợp đồng Nháp vẫn được.
+    expect(screen.getByRole('button', { name: 'Sửa thông tin' })).toBeTruthy();
+  });
+
+  it('hợp đồng lập riêng: thêm, bỏ dòng được; số lượng trống hiện gạch; không có kho giữ hàng', async () => {
+    renderDetail(contract({ lines: [line({ quantity: null, lineAmount: null })] }));
+    const panel = await screen.findByRole('tabpanel', { name: 'Mặt hàng & giá khung' });
+    expect(within(panel).getByRole('button', { name: /Thêm dòng/ })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Bỏ dòng' })).toBeTruthy();
+    expect(within(panel).getByText(/Số lượng không bắt buộc/)).toBeTruthy();
+    expect(screen.queryByText(/Kho giữ hàng/)).toBeNull();
+    expect(screen.queryByText(/giữ ở Kho khi xác nhận/)).toBeNull();
+  });
+
+  it('thẻ thông tin và tóm tắt giá trị: đã lên đơn, còn lại, thanh toán theo từng đơn xuất kho', async () => {
+    renderDetail(contract({ signedDate: '2026-11-03', warrantyMonths: 12 }));
+    const info = await screen.findByRole('region', { name: 'Thông tin hợp đồng' });
+    expect(within(info).getByText('Hợp đồng mua bán')).toBeTruthy();
+    expect(within(info).getByText('03/11/2026')).toBeTruthy();
+    expect(within(info).getByText('12 tháng')).toBeTruthy();
+    expect(within(info).getByText('Lập riêng')).toBeTruthy();
+    const totals = screen.getByLabelText('Tóm tắt giá trị hợp đồng');
+    expect(within(totals).getByText('Đã lên đơn bán (1)')).toBeTruthy();
+    expect(within(totals).getByText('Còn lại chưa lên đơn')).toBeTruthy();
+    expect(within(totals).getByText('theo từng đơn xuất kho')).toBeTruthy();
+    expect(screen.queryByText(/Tổng các đợt thanh toán/)).toBeNull();
+  });
+});

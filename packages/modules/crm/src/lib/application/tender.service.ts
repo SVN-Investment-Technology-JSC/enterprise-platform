@@ -36,6 +36,24 @@ import type { TenderProfileRecord, TenderStore } from './tender-store.port.js';
 
 const NOT_FOUND = 'Không tìm thấy cơ hội.';
 
+/** Người duyệt phương án chào thầu: có `crm.quote.approve` (quản trị tenant có sẵn). */
+export function isTenderPlanApprover(actor: CrmActor): boolean {
+  return actor.canApproveQuote;
+}
+
+/**
+ * Duyệt trực tiếp được phương án do `submittedBy` trình: người duyệt và không tự duyệt phương án mình trình. Phương án
+ * đang đi Quy trình (`tenderPlanViaProcedure`) thì chỉ Quy trình quyết. Dùng chung cho `decide` và "Việc cần xử lý".
+ */
+export function canDecideTenderPlanDirect(actor: CrmActor, submittedBy: string | null): boolean {
+  return isTenderPlanApprover(actor) && submittedBy !== actor.userId;
+}
+
+/** Vòng duyệt đang chờ Quy trình: có liên kết chưa đóng, trừ liên kết lỗi chưa tạo được phiên (khi đó duyệt tay). */
+export function tenderPlanViaProcedure(link: { readonly status: string; readonly instanceId: string | null } | null | undefined): boolean {
+  return !!link && !(link.status === 'FAILED' && !link.instanceId) && link.status !== 'CLOSED';
+}
+
 /** Phần `OpportunityService` mà hồ sơ thầu dùng để đổi giai đoạn (cổng hẹp). */
 export interface TenderStageChanger {
   changeStage(
@@ -233,19 +251,19 @@ export class TenderService {
     request: TenderDecisionRequest,
     decision: 'APPROVED' | 'REJECTED',
   ): Promise<TenderProfile> {
-    if (!actor.canApproveQuote) throw new CrmForbiddenError('Bạn không có quyền duyệt phương án chào thầu.');
+    if (!isTenderPlanApprover(actor)) throw new CrmForbiddenError('Bạn không có quyền duyệt phương án chào thầu.');
     const { opportunity, profile } = await this.requireProfile(actor, opportunityId);
     const expected = requiredVersion(request?.version);
     if (expected !== profile.version) throw this.stale();
     if (profile.planStatus !== 'PENDING') {
       throw new CrmConflictError('PLAN_NOT_PENDING', 'Phương án chào thầu không ở trạng thái chờ duyệt.');
     }
-    if (profile.planSubmittedBy === actor.userId) {
+    if (!canDecideTenderPlanDirect(actor, profile.planSubmittedBy)) {
       throw new CrmForbiddenError('Không được tự duyệt phương án chào thầu do mình trình.');
     }
     // Đang duyệt qua Quy trình: kết quả đến từ Quy trình. Chỉ duyệt tay khi Quy trình không tạo được phiên.
     const link = await this.store.currentRoundLink(actor.tenantId, profile.id);
-    if (link && !(link.status === 'FAILED' && !link.instanceId) && link.status !== 'CLOSED') {
+    if (tenderPlanViaProcedure(link)) {
       throw new CrmConflictError('PLAN_IN_PROCEDURE', 'Phương án đang được duyệt qua Quy trình; vui lòng thao tác trên hồ sơ Quy trình.');
     }
     const reason = optionalText(request?.reason, 2000, 'lý do');

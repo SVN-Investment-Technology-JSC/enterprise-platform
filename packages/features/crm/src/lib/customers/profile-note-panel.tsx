@@ -1,13 +1,16 @@
 'use client';
 
 import { CUSTOMER_PROFILE_NOTE_MAX, type CustomerDetail } from '@enterprise-platform/contracts-crm';
+import { NotebookPen, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { parseNoteInput } from '../care-notes.model';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { errorMessage, saveCustomerProfile } from '../crm-api';
 import styles from '../sales.module.scss';
+import { Card, EmptyState } from '../ui';
+import local from './customers.module.scss';
 
-/** Khối ghi chú tự do "Chân dung khách hàng" ở tab Thông tin của hồ sơ khách (P2F-03). */
+/** Thẻ "Chân dung khách hàng" (ghi chú tự do) ở tab Thông tin của hồ sơ khách (P2F-03). */
 export function ProfileNotePanel({
   customer,
   canEdit,
@@ -44,21 +47,49 @@ export function ProfileNotePanel({
   }
 
   return (
-    <div>
-      <h4 className={styles.sectionTitle}>Chân dung khách hàng</h4>
-      <p style={{ whiteSpace: 'pre-wrap' }}>{customer.profileNote ?? 'Chưa có ghi chú.'}</p>
-      {canEdit ? (
-        <div className={styles.toolbar}>
+    <Card
+      title="Chân dung khách hàng"
+      subtitle="Thói quen mua, người quyết định, điều cần lưu ý khi làm việc."
+      icon={<NotebookPen size={16} />}
+      extra={
+        canEdit && customer.profileNote ? (
           <button type="button" className={styles.buttonGhost} onClick={open}>
-            Sửa chân dung
+            <Pencil size={14} /> Sửa chân dung
           </button>
-        </div>
-      ) : null}
-      <CrmDialog open={editing} title="Chân dung khách hàng" submitting={submitting} error={error} onClose={() => setEditing(false)} onSubmit={submit}>
-        <Field label="Ghi chú tự do" wide hint={`Tối đa ${CUSTOMER_PROFILE_NOTE_MAX} ký tự`}>
-          <textarea className={styles.textarea} rows={8} maxLength={CUSTOMER_PROFILE_NOTE_MAX} value={text} onChange={(event) => setText(event.target.value)} />
+        ) : null
+      }
+    >
+      {customer.profileNote ? (
+        <p className={local.note}>{customer.profileNote}</p>
+      ) : (
+        <EmptyState
+          compact
+          title="Chưa có ghi chú"
+          description={canEdit ? 'Ghi lại những gì cả nhóm cần biết về khách hàng này.' : undefined}
+          action={
+            canEdit ? (
+              <button type="button" className={styles.buttonGhost} onClick={open}>
+                <Pencil size={14} /> Viết chân dung
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+      <CrmDialog
+        open={editing}
+        wide
+        title="Chân dung khách hàng"
+        subtitle={customer.name}
+        submitting={submitting}
+        dirty={text !== (customer.profileNote ?? '')}
+        error={error}
+        onClose={() => setEditing(false)}
+        onSubmit={() => void submit()}
+      >
+        <Field label="Ghi chú tự do" wide hint={`${text.length.toLocaleString('vi-VN')} / ${CUSTOMER_PROFILE_NOTE_MAX.toLocaleString('vi-VN')} ký tự`}>
+          <textarea className={styles.textarea} rows={10} maxLength={CUSTOMER_PROFILE_NOTE_MAX} value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
       </CrmDialog>
-    </div>
+    </Card>
   );
 }

@@ -19,6 +19,9 @@ import {
   snapshotLabel,
 } from '../promotions.model';
 import styles from '../sales.module.scss';
+import { EmptyState, IconAction } from '../ui';
+import local from './quote-workspace.module.scss';
+import { Gift, X } from 'lucide-react';
 
 /**
  * Khuyến mãi của báo giá: chọn nhiều từ tập của dự án, lưu một lần (PUT thay toàn bộ) kèm `revision`.
@@ -111,36 +114,42 @@ export function QuotePromotionsPanel({
   }
 
   return (
-    <section className={styles.panel} aria-label="Khuyến mãi">
-      <h3 className={styles.sectionTitle}>Khuyến mãi</h3>
-      <p className={styles.muted}>{PROMOTION_NOT_DEDUCTED_NOTE}</p>
+    <section className={local.block} aria-label="Khuyến mãi">
+      <div className={local.blockHead}>
+        <div>
+          <h3 className={local.blockTitle}>Khuyến mãi</h3>
+          <p className={local.hint}>{PROMOTION_NOT_DEDUCTED_NOTE}</p>
+        </div>
+      </div>
       {!opportunityId ? (
-        <p className={styles.muted}>{QUOTE_PROMOTIONS_NO_PROJECT}</p>
+        <p className={local.hint}>{QUOTE_PROMOTIONS_NO_PROJECT}</p>
       ) : null}
       {error ? <p className={styles.alert}>{error}</p> : null}
       {editable && opportunityId ? (
         <>
           {chosen.length ? (
-            <ul aria-label="Khuyến mãi đã chọn">
+            <ul className={local.itemList} aria-label="Khuyến mãi đã chọn">
               {chosen.map((id) => (
-                <li key={id}>
-                  {labelOf.get(id) ?? id}{' '}
-                  <button
-                    type="button"
-                    className={styles.rowActionDanger}
+                <li key={id} className={local.item}>
+                  <span className={local.itemMain}>
+                    <Gift size={15} aria-hidden="true" className={local.itemIcon} />
+                    <span className={local.itemTitle}>{labelOf.get(id) ?? id}</span>
+                  </span>
+                  <IconAction
+                    label="Bỏ chọn"
+                    icon={<X size={15} />}
+                    danger
                     onClick={() =>
                       setChosen((current) =>
                         current.filter((item) => item !== id),
                       )
                     }
-                  >
-                    Bỏ chọn
-                  </button>
+                  />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className={styles.muted}>Chưa chọn khuyến mãi nào.</p>
+            <EmptyState compact title="Chưa chọn khuyến mãi nào" icon={<Gift size={20} />} />
           )}
           <SearchableSelect
             options={options}
@@ -155,23 +164,31 @@ export function QuotePromotionsPanel({
               setPicker('');
             }}
           />
-          <button
-            type="button"
-            className={styles.buttonGhost}
-            disabled={!dirty || saving}
-            onClick={() => void save()}
-          >
-            Lưu khuyến mãi
-          </button>
+          <div className={local.actionsRow}>
+            <button
+              type="button"
+              className={styles.buttonPrimary}
+              disabled={!dirty || saving}
+              onClick={() => void save()}
+            >
+              Lưu khuyến mãi
+            </button>
+            {dirty ? <span className={local.unsaved}>Có thay đổi chưa lưu</span> : null}
+          </div>
         </>
       ) : applied.length ? (
-        <ul aria-label="Khuyến mãi đã áp">
+        <ul className={local.itemList} aria-label="Khuyến mãi đã áp">
           {applied.map((item) => (
-            <li key={item.catalogId}>{snapshotLabel(item)}</li>
+            <li key={item.catalogId} className={local.item}>
+              <span className={local.itemMain}>
+                <Gift size={15} aria-hidden="true" className={local.itemIcon} />
+                <span className={local.itemTitle}>{snapshotLabel(item)}</span>
+              </span>
+            </li>
           ))}
         </ul>
       ) : opportunityId ? (
-        <p className={styles.muted}>Phiên bản này không có khuyến mãi.</p>
+        <EmptyState compact title="Phiên bản này không có khuyến mãi" icon={<Gift size={20} />} />
       ) : null}
     </section>
   );

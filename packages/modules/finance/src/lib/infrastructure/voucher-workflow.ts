@@ -288,6 +288,8 @@ export async function closeWithoutPosting(
   status: 'REJECTED' | 'CANCELLED',
   decider: Decider,
   note: string | null,
+  /** Trường nguồn thêm vào sự kiện (phiếu có nguồn ngoài Quy trình: không báo người đề nghị qua Tài chính). */
+  eventExtra?: Readonly<Record<string, unknown>>,
 ): Promise<void> {
   const row = (
     await db.query(
@@ -297,7 +299,7 @@ export async function closeWithoutPosting(
     )
   ).rows[0] as Row | undefined;
   await addEvent(db, tenantId, voucherId, status === 'REJECTED' ? 'REJECTED' : 'CANCELLED', decider, note);
-  if (row) await notifyOutcome(db, notificationFacts(tenantId, row), status, decider.userId, decider.displayName, note);
+  if (row) await notifyOutcome(db, notificationFacts(tenantId, row), status, decider.userId, decider.displayName, note, eventExtra);
 }
 
 /** Từ chối: người lập có thể sửa và gửi lại. Bắt buộc có lý do. */
@@ -328,11 +330,27 @@ export const DEFAULT_CANCEL_NOTE = 'Huỷ phiếu';
  * (CANCELLED, người thao tác, lý do) ghi vào outbox trong cùng giao dịch — chính sự kiện "Phiếu đã bị huỷ" vẫn báo cho người lập.
  * Sổ cái chỉ được thêm: phiếu còn bút toán thì không xoá được (người gọi đảo bút toán thay vì xoá).
  */
-export async function deleteVoucherRow(db: Db, tenantId: string, row: Row, decider: Decider, note: string | null): Promise<void> {
+export async function deleteVoucherRow(
+  db: Db,
+  tenantId: string,
+  row: Row,
+  decider: Decider,
+  note: string | null,
+  /** Trường nguồn thêm vào sự kiện (phiếu có nguồn ngoài Quy trình: không báo người đề nghị qua Tài chính). */
+  eventExtra?: Readonly<Record<string, unknown>>,
+): Promise<void> {
   const id = String(row.id);
   const ledger = await db.query(`SELECT 1 FROM finance_schema.ledger_entries WHERE voucher_id=$1 LIMIT 1`, [id]);
   if (ledger.rows.length) throw conflict('FINANCE_VOUCHER_POSTED', 'Phiếu đã có bút toán trên sổ cái; không xoá được, chỉ đảo bút toán được.');
-  await notifyOutcome(db, notificationFacts(tenantId, row), 'CANCELLED', decider.userId, decider.displayName, `${note?.trim() || DEFAULT_CANCEL_NOTE} (đã xoá phiếu)`);
+  await notifyOutcome(
+    db,
+    notificationFacts(tenantId, row),
+    'CANCELLED',
+    decider.userId,
+    decider.displayName,
+    `${note?.trim() || DEFAULT_CANCEL_NOTE} (đã xoá phiếu)`,
+    eventExtra,
+  );
   await db.query(`DELETE FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
 }
 
@@ -404,6 +422,19 @@ export async function reverseVoucher(db: Db, tenantId: string, actor: FinanceAct
 /** Nguồn Quy trình (mặc định cho dòng tạo trước khi có cột `source_module`). */
 export function isProcedureSource(source: Row): boolean {
   return (optStr(source.source_module) ?? FINANCE_SOURCE_MODULE_PROCEDURE) === FINANCE_SOURCE_MODULE_PROCEDURE;
+}
+
+/**
+ * Người đề nghị của phiếu có nguồn ngoài Quy trình (người thu bên CRM). Phiếu mới do hệ thống lập (`created_by` là tài khoản hệ thống
+ * của Tài chính), người đề nghị nằm ở `snapshot.requestedBy`; phiếu tạo trước thay đổi này không có trường đó, khi ấy người lập
+ * (`created_by`) chính là người đề nghị. Nguồn Quy trình trả null (người khởi tạo hồ sơ vẫn là người lập như trước).
+ */
+export function sourceRequester(source: Row, voucher: Row): { userId: string; name: string | null } | null {
+  if (isProcedureSource(source)) return null;
+  const snapshot = (source.snapshot ?? {}) as { requestedBy?: unknown; requestedByName?: unknown };
+  if (typeof snapshot.requestedBy === 'string' && snapshot.requestedBy)
+    return { userId: snapshot.requestedBy, name: typeof snapshot.requestedByName === 'string' ? snapshot.requestedByName : null };
+  return { userId: String(voucher.created_by), name: optStr(voucher.created_by_name) };
 }
 
 /** Trường nguồn đưa vào sự kiện của phiếu có nguồn. */

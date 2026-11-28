@@ -4,6 +4,7 @@ import type {
   ActivityType,
   CrmPage,
   CustomerTimelineEntry,
+  ActivitySortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type {
@@ -15,7 +16,7 @@ import type {
 import type { KeysetCursor } from '../domain/pagination.js';
 import { CrmStaleVersionError } from '../domain/crm.error.js';
 import type { CrmDatabase } from './crm.database.js';
-import { SqlConditions, cursorAt, keysetPage, toIso , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, keysetPage, toIso , pagedList, textSort} from './sql-helpers.js';
 
 interface ActivityRow {
   id: string;
@@ -47,6 +48,27 @@ const ACTIVITY_FROM = `
   FROM crm_schema.activities a
   LEFT JOIN crm_schema.customers c ON c.id = a.customer_id
   LEFT JOIN crm_schema.opportunities o ON o.id = a.opportunity_id`;
+
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const ACTIVITY_SORT_COLUMNS: Record<ActivitySortKey, string> = {
+  id: 'a.id',
+  type: textSort('a.type'),
+  subject: textSort('a.subject'),
+  description: textSort('a.description'),
+  customerId: 'a.customer_id',
+  customerName: textSort('c.name'),
+  opportunityId: 'a.opportunity_id',
+  opportunityName: textSort('o.name'),
+  assigneeUserId: 'a.assignee_user_id',
+  dueAt: 'a.due_at',
+  status: textSort('a.status'),
+  result: textSort('a.result'),
+  completedAt: 'a.completed_at',
+  completedBy: 'a.completed_by',
+  version: 'a.version',
+  createdAt: 'a.created_at',
+  createdBy: 'a.created_by',
+};
 
 /**
  * Phạm vi của một hoạt động: người được giao trong phạm vi; hoặc hoạt động
@@ -84,6 +106,7 @@ export class PostgresActivityStore implements ActivityStore {
         orderBy: 'a.created_at DESC, a.id DESC',
         atColumn: 'a.created_at',
         idColumn: 'a.id',
+        sortColumns: ACTIVITY_SORT_COLUMNS,
       },
       filter,
       toActivity,

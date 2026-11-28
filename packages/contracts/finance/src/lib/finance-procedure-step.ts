@@ -197,6 +197,12 @@ export interface FinanceVoucherSource {
   /** Hồ sơ đã bị huỷ hiệu lực mà chưa đảo được phiếu: lý do huỷ hiệu lực và lỗi của lần đảo gần nhất. */
   reversalReason: string | null;
   reversalError: string | null;
+  /**
+   * Người đề nghị bên phân hệ nguồn (người thu tiền bên CRM), khác "Người lập" của Tài chính (phiếu nguồn CRM do hệ thống lập).
+   * Phiếu tạo trước khi tách hai vai thì lấy theo người lập. null với nguồn Quy trình.
+   */
+  requestedBy?: string | null;
+  requestedByName?: string | null;
 }
 
 /** Thao tác trên phiếu có nguồn. */

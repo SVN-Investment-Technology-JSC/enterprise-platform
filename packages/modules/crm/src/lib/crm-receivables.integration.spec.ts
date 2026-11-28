@@ -20,7 +20,7 @@ import { ReceivableAdjustmentService } from './application/receivable-adjustment
 import type { FinanceClient, FinanceReceiptVoucherRequest, FinanceVoucherState } from './application/receivable-store.port.js';
 import { ReceivableService } from './application/receivable.service.js';
 import { SalesOrderService } from './application/sales-order.service.js';
-import { createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
+import { confirmContractWithLegacyReservation, createCrmTestDatabase, crmIntegrationEnabled, type CrmTestDatabaseHandle } from './crm-test-support.js';
 import { seedPriceList } from './crm-test-price-lists.js';
 import { CrmError } from './domain/crm.error.js';
 import { addDays } from './domain/receivables.js';
@@ -79,6 +79,15 @@ class FakeInventory implements InventoryClient {
     const existing = this.issues.get(input.idempotencyKey) ?? { documentId: randomUUID(), documentCode: `PX${this.issues.size + 1}` };
     this.issues.set(input.idempotencyKey, existing);
     return { ...existing, status: 'DRAFT' };
+  }
+  async cancelIssueRequest(_tenantId: string, input: { readonly documentId: string }) {
+    return { documentId: input.documentId, documentCode: 'PX', status: 'CANCELLED' };
+  }
+  async createIssueReturn(_tenantId: string, input: { readonly idempotencyKey: string }) {
+    return { documentId: randomUUID(), documentCode: `PN-${input.idempotencyKey.slice(-6)}`, status: 'DRAFT' };
+  }
+  async issueRequestStatuses() {
+    return [];
   }
 }
 
@@ -168,7 +177,7 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       new CreditLimitService(creditStore, { start: async (_tenant, linkId) => void procedureStarts.push(linkId) }),
       dispatcher,
     );
-    contracts = new ContractService(contractStore, customerStore, catalog, scopes, inventory, settings, dispatcher);
+    contracts = new ContractService(contractStore, customerStore, catalog, scopes, dispatcher);
     receivables = new ReceivableService(receivableStore, scopes, dispatcher);
     adjustments = new ReceivableAdjustmentService(receivableStore, scopes);
     credit = new CreditApprovalService(creditStore, orders);
@@ -756,7 +765,7 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
     }
   });
 
-  it('TC-CON-07/09 (T4-17, T4-18): giữ hàng tới hết ngày kết thúc; hết hạn thì nhả phần còn lại qua lệnh gửi Kho, báo người phụ trách một lần', async () => {
+  it('TC-CON-07/09 (T4-17, T4-18), hợp đồng cũ đã giữ hàng: giữ tới hết ngày kết thúc; hết hạn thì nhả phần còn lại qua lệnh gửi Kho, báo người phụ trách một lần', async () => {
     const customerId = await newCustomer();
     const validTo = addDays(today, 10);
     const draft = await contracts.create(nv, {
@@ -769,7 +778,8 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       warehouseCode: 'KHO-1',
       lines: [{ materialId: CAP, quantity: 3, unitPrice: 1_000_000 }],
     });
-    const active = await contracts.confirm(nv, draft.id, { revision: draft.revision });
+    // Xác nhận hợp đồng nay không giữ hàng; dựng phần giữ của hợp đồng cũ để kiểm job hết hạn vẫn nhả đúng.
+    const active = await confirmContractWithLegacyReservation(handle.database, inventory, tenantId, draft, NV, () => contracts.get(nv, draft.id));
     const code = active.reservation?.reservationCode as string;
     expect(inventory.reservations.get(`crm-contract:${draft.id}`)?.expiresAt).toBe(new Date(Date.parse(`${addDays(validTo, 1)}T00:00:00+07:00`) - 1000).toISOString());
 

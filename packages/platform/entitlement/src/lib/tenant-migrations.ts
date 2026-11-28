@@ -171,6 +171,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0038-customer-price-list', path: 'tenant/crm/0038-customer-price-list.sql' },
     { version: '0039-price-list-default-sync', path: 'tenant/crm/0039-price-list-default-sync.sql' },
     { version: '0040-vat-overrides', path: 'tenant/crm/0040-vat-overrides.sql' },
+    { version: '0041-delivery-returns', path: 'tenant/crm/0041-delivery-returns.sql' },
   ],
   finance: [
     { version: '0001-finance', path: 'tenant/finance/0001-finance.sql' },
