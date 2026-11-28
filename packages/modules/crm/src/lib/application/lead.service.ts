@@ -21,7 +21,7 @@ import {
   requiredText,
   requiredVersion,
 } from '../domain/fields.js';
-import { decodeCursor, pageLimit, pageNumber } from '../domain/pagination.js';
+import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { normalizeTaxCode } from '../domain/tax-code.js';
 import { assertOwnerInScope, requireSalesWriter } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
@@ -53,6 +53,7 @@ export class LeadService {
       ownerUserId: optionalId(query.ownerUserId, 'người phụ trách') ?? undefined,
       cursor: decodeCursor(query.cursor),
       page: pageNumber(query.page),
+      sort: sortParam(query.sort),
       limit: pageLimit(query.limit),
     });
   }

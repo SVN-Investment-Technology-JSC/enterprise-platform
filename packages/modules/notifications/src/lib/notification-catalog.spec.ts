@@ -500,6 +500,34 @@ describe('finance notifications', () => {
     expect(toApprovers?.template.body).toContain('Số dư không đủ');
   });
 
+  it('phiếu thu tự động từ CRM chờ ghi sổ: báo người duyệt phiếu thu, dùng tiêu đề riêng, không báo người đề nghị', async () => {
+    const usersWithPermission = jest.fn(async (permission: string) =>
+      permission === 'finance.receipt.approve' ? ['accountant', 'collector'] : ['finance-admin'],
+    );
+    const resolved = await registry.resolve(
+      event('finance.approval.requested', {
+        voucherId: 'voucher-1',
+        approvalPermissions: ['finance.receipt.approve', 'finance.manage'],
+        title: 'Phiếu thu từ CRM chờ ghi sổ',
+        summary: 'Phiếu thu PT_1 (5.000.000 đ) từ lần thu RC-1 của CRM do An đề nghị đang chờ ghi sổ: Thu tiền',
+        deepLink: '/modules/finance/receipts/voucher-1',
+        actorUserId: 'collector',
+      }),
+      directory({ usersWithPermission }),
+    );
+    expect([...(resolved?.recipients ?? [])].sort()).toEqual(['accountant', 'finance-admin']);
+    expect(resolved?.template.title).toBe('Phiếu thu từ CRM chờ ghi sổ');
+    expect(resolved?.template.deepLink).toBe('/modules/finance/receipts/voucher-1');
+  });
+
+  it('phiếu nguồn CRM đổi trạng thái không có người nhận (Tài chính để trống người lập)', async () => {
+    const resolved = await registry.resolve(
+      event('finance.voucher.status-changed', { voucherId: 'v', status: 'REVERSED', requesterUserId: null, actorUserId: 'accountant', sourceModule: 'crm' }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual([]);
+  });
+
   it('thông báo tài chính được đăng ký để worker nhận sự kiện từ hàng đợi', () => {
     const types = new Set(DEFAULT_NOTIFICATION_POLICIES.map((policy) => policy.eventType));
     for (const type of ['finance.approval.requested', 'finance.voucher.status-changed', 'finance.voucher.needs-attention', 'finance.voucher.needs-attention-approvers'])
@@ -853,6 +881,43 @@ describe('hợp đồng, đơn bán Bán hàng', () => {
   });
 
   it.each([
+    [
+      'crm.delivery.issued',
+      { deliveryId: 'd-1', documentId: 'doc-1', attention: false, title: 'Kho đã xuất đợt giao' },
+      'Kho đã xuất đợt giao',
+      'd-1:crm.delivery.issued:doc-1',
+    ],
+    [
+      'crm.delivery.issued',
+      { deliveryId: 'd-1', documentId: 'doc-2', attention: true },
+      'Kho đã xuất hàng của đơn đã huỷ',
+      'd-1:crm.delivery.issued:doc-2',
+    ],
+    ['crm.delivery.issue-cancelled', { deliveryId: 'd-1', documentId: 'doc-1' }, 'Kho đã huỷ yêu cầu xuất', 'd-1:crm.delivery.issue-cancelled:doc-1'],
+    [
+      'crm.delivery.return-requested',
+      { deliveryId: 'd-1', returnDocumentId: 'pn-1' },
+      'Đã yêu cầu Kho nhập trả hàng',
+      'd-1:crm.delivery.return-requested:pn-1',
+    ],
+    ['crm.delivery.returned', { deliveryId: 'd-1', returnDocumentId: 'pn-1' }, 'Kho đã nhập trả hàng', 'd-1:crm.delivery.returned:pn-1'],
+    [
+      'crm.delivery.return-cancelled',
+      { deliveryId: 'd-1', returnDocumentId: 'pn-1' },
+      'Kho đã huỷ phiếu nhập trả',
+      'd-1:crm.delivery.return-cancelled:pn-1',
+    ],
+  ])('%s báo người phụ trách đơn, mở đúng đơn', async (type, extra, title, sourceId) => {
+    const resolved = await registry.resolve(
+      event(type, { ...extra, recipientUserIds: ['user-owner'], actorUserId: 'user-kho', summary: 'Nội dung.', deepLink: '/modules/crm#orders/o-1' }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['user-owner']);
+    expect(resolved?.policy.module).toBe('crm');
+    expect(resolved?.template).toMatchObject({ title, body: 'Nội dung.', deepLink: '/modules/crm#orders/o-1', sourceType: 'crm_delivery', sourceId });
+  });
+
+  it.each([
     ['crm.receivable.overdue', { entryId: 'e-1', customerId: 'c-1', dueDate: '2026-10-01' }, 'Khoản phải thu quá hạn', 'e-1:crm.receivable.overdue:2026-10-01'],
     ['crm.customer.credit-exceeded', { customerId: 'c-1', creditLimit: 100 }, 'Khách hàng vượt hạn mức công nợ', 'c-1:crm.customer.credit-exceeded:100'],
   ])('%s báo người phụ trách khách và kế toán công nợ, mở sổ công nợ', async (type, extra, title, sourceId) => {
@@ -947,5 +1012,89 @@ describe('Văn thư', () => {
     expect(resolved?.template.title).toBe(title);
     expect(resolved?.template.body).toBe('41/CVĐ · Yêu cầu giải trình (hạn 19/11/2026 00:00)');
     expect(resolved?.template.deepLink).toBe('/modules/correspondence#letters/letter-1');
+  });
+});
+
+describe('lần thu và điều chỉnh công nợ Bán hàng', () => {
+  it.each([
+    ['crm.receipt.posted', 'Lần thu đã được ghi sổ', 'informational'],
+    ['crm.receipt.returned', 'Lần thu bị trả lại, cần sửa', 'actionable'],
+    ['crm.receipt.reversed', 'Phiếu thu của lần thu đã bị đảo', 'actionable'],
+    ['crm.receipt.voucher-failed', 'Tài chính từ chối tạo phiếu thu', 'actionable'],
+  ])('%s báo người thu và người phụ trách khách, không báo kế toán vừa thao tác, mở thẳng lần thu', async (type, title, priority) => {
+    const deepLink = '/modules/crm#receivables/c-1?receipt=r-1';
+    const resolved = await registry.resolve(
+      event(type, {
+        receiptId: 'r-1',
+        recipientUserIds: ['collector', 'owner', 'accountant'],
+        actorUserId: 'accountant',
+        summary: 'Kế toán đã trả lại lần thu RC-1.',
+        deepLink,
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['collector', 'owner']);
+    expect(resolved?.policy.module).toBe('crm');
+    expect(resolved?.policy.priority).toBe(priority);
+    expect(resolved?.template).toMatchObject({ title, deepLink, sourceType: 'crm_receipt', sourceId: `r-1:${type}:10000000-0000-4000-8000-000000000001` });
+  });
+
+  it('mỗi lần trả lại là một thông báo riêng (khoá nguồn gồm id sự kiện)', async () => {
+    const make = (id: string) =>
+      registry.resolve({ ...event('crm.receipt.returned', { receiptId: 'r-1', recipientUserIds: ['collector'], summary: 'x' }), id }, directory());
+    expect((await make('10000000-0000-4000-8000-0000000000c1'))?.template.sourceId).not.toBe(
+      (await make('10000000-0000-4000-8000-0000000000c2'))?.template.sourceId,
+    );
+  });
+
+  it('điều chỉnh chờ duyệt báo người giữ quyền duyệt, trừ người lập; mở Việc cần xử lý', async () => {
+    const usersWithPermission = jest.fn(async (permission: string) => (permission === 'crm.manage' ? ['manager', 'creator'] : ['director']));
+    const resolved = await registry.resolve(
+      event('crm.receivable-adjustment.approval-requested', {
+        adjustmentId: 'a-1',
+        approvalPermissions: ['crm.manage', 'crm.read.all'],
+        actorUserId: 'creator',
+        summary: 'An đề nghị giảm trừ công nợ 100.000 đ.',
+        deepLink: '/modules/crm#tasks',
+      }),
+      directory({ usersWithPermission }),
+    );
+    expect(usersWithPermission).toHaveBeenCalledWith('crm.manage');
+    expect(usersWithPermission).toHaveBeenCalledWith('crm.read.all');
+    expect([...(resolved?.recipients ?? [])].sort()).toEqual(['director', 'manager']);
+    expect(resolved?.policy.priority).toBe('actionable');
+    expect(resolved?.template).toMatchObject({ title: 'Điều chỉnh công nợ cần duyệt', deepLink: '/modules/crm#tasks', sourceType: 'crm_receivable_adjustment' });
+  });
+
+  it.each([
+    ['crm.receivable-adjustment.approved', 'Điều chỉnh công nợ đã được duyệt'],
+    ['crm.receivable-adjustment.cancelled', 'Điều chỉnh công nợ đã bị huỷ'],
+  ])('%s báo người lập và người phụ trách khách, trừ người thao tác', async (type, title) => {
+    const resolved = await registry.resolve(
+      event(type, {
+        adjustmentId: 'a-1',
+        recipientUserIds: ['creator', 'owner'],
+        actorUserId: 'owner',
+        summary: 'Đã huỷ. Lý do huỷ: nhập nhầm',
+        deepLink: '/modules/crm#receivables/c-1',
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['creator']);
+    expect(resolved?.template).toMatchObject({ title, body: 'Đã huỷ. Lý do huỷ: nhập nhầm', sourceType: 'crm_receivable_adjustment' });
+  });
+
+  it('các loại mới đều có trong danh mục để notification-worker đăng ký hàng đợi', () => {
+    const types = new Set(DEFAULT_NOTIFICATION_POLICIES.map((policy) => policy.eventType));
+    for (const type of [
+      'crm.receipt.posted',
+      'crm.receipt.returned',
+      'crm.receipt.reversed',
+      'crm.receipt.voucher-failed',
+      'crm.receivable-adjustment.approval-requested',
+      'crm.receivable-adjustment.approved',
+      'crm.receivable-adjustment.cancelled',
+    ])
+      expect(types.has(type)).toBe(true);
   });
 });

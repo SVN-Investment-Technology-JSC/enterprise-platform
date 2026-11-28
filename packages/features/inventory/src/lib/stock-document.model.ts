@@ -57,6 +57,26 @@ export const STOCK_DOCUMENT_STATUS_BADGE: Readonly<
  * Nguồn phát sinh của chứng từ. Không ghi nguồn nghĩa là người dùng tự lập
  * (Thủ công). Mã so không phân biệt hoa thường; mã chưa có nhãn hiện nguyên văn.
  */
+/**
+ * Dòng phụ của cột "Nguồn" trong danh sách yêu cầu xuất: ghi chú phân hệ nguồn gửi kèm (ví dụ "Giao hàng đơn
+ * DH2600001, đợt DH2600001-01") dễ đọc hơn mảnh mã nguồn; không có ghi chú thì 8 ký tự đầu của mã nguồn.
+ */
+export function issueSourceText(document: { readonly note?: string | null; readonly sourceId?: string | null }): string {
+  const note = document.note?.trim();
+  if (note) return note;
+  return document.sourceId ? document.sourceId.slice(0, 8) : '';
+}
+
+/**
+ * Phiếu nhập trả nháp do Bán hàng yêu cầu khi huỷ đơn đã xuất (nguồn `crm_delivery`, loại RECEIPT_SALES_RETURN):
+ * mã chứng từ xuất gốc đọc từ ghi chú "Nhập trả theo chứng từ <mã>" Kho ghi lúc lập phiếu; không có thì rỗng.
+ */
+export function salesReturnOriginalCode(document: { readonly docType: string; readonly note?: string | null }): string | null {
+  if (document.docType !== 'RECEIPT_SALES_RETURN') return null;
+  const match = /Nhập trả theo chứng từ ([^\s:]+)/.exec(document.note ?? '');
+  return match ? match[1] : null;
+}
+
 export function sourceTypeLabel(value?: string | null): string {
   const code = value?.trim();
   if (!code) return 'Thủ công';

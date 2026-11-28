@@ -8,15 +8,21 @@ import { HttpInventoryClient } from './http-inventory-client.js';
 import { HttpProcedureClient } from './http-procedure-client.js';
 import { PostgresIntegrationRequests } from './integration-requests.js';
 import {
+  applyIssueRequestCancelled,
   applyReservationExpired,
   applyReservationReleased,
   applyStockIssued,
+  applyStockReturned,
   INVENTORY_RESERVATION_EXPIRED,
   INVENTORY_RESERVATION_RELEASED,
+  INVENTORY_STOCK_DOCUMENT_CANCELLED,
   INVENTORY_STOCK_ISSUED,
   type ReservationExpiredPayload,
+  type StockDocumentCancelledPayload,
   type StockIssuedPayload,
+  type StockReturnedPayload,
 } from './inventory-events.js';
+import { reconcileIssueRequests } from './issue-reconciliation.js';
 import { PostgresContractStore } from './postgres-contract.store.js';
 import { applyWarrantyIssued, applyWarrantyReturned, INVENTORY_STOCK_RETURNED, type WarrantyStockEventPayload } from './warranty-events.js';
 import { PostgresQuoteStore } from './postgres-quote.store.js';
@@ -65,7 +71,9 @@ export const CRM_INTEGRATION_BINDINGS: readonly string[] = [
   INVENTORY_RESERVATION_EXPIRED,
   // Phần giữ bị nhả ở Kho: hợp đồng, dòng đơn sang Đã nhả.
   INVENTORY_RESERVATION_RELEASED,
-  // Bảo hành (T6-04): nhập trả vào kho cách ly đã ghi sổ.
+  // Kho huỷ chứng từ xuất nháp của đợt giao: đợt về Kế hoạch.
+  INVENTORY_STOCK_DOCUMENT_CANCELLED,
+  // Bảo hành (T6-04): nhập trả vào kho cách ly đã ghi sổ; đơn bán huỷ: phiếu nhập trả của đợt giao đã ghi sổ.
   INVENTORY_STOCK_RETURNED,
   // Công nợ (T5-07): phiếu thu nguồn Bán hàng được ghi sổ, trả lại, đảo.
   ...CRM_RECEIVABLE_BINDINGS,
@@ -77,6 +85,8 @@ export const CRM_INTEGRATION_BINDINGS: readonly string[] = [
  */
 const QUOTE_EXPIRY_INTERVAL_MS = 60_000;
 const PROCEDURE_SYNC_INTERVAL_MS = 15_000;
+/** Đối soát yêu cầu xuất kho chờ lâu với Kho (lỡ sự kiện xuất kho hay huỷ chứng từ). */
+const ISSUE_RECONCILE_INTERVAL_MS = 15 * 60_000;
 /** Số bản ghi tối đa mỗi lượt của job theo ngày (lượt sau làm tiếp). */
 const QUOTE_EXPIRY_BATCH = 200;
 
@@ -173,6 +183,22 @@ export function createCrmIntegrationEvents(
         await applyStockIssued(database, tenantId, event, balances);
         return;
       }
+      if (type === INVENTORY_STOCK_RETURNED) {
+        const event = (payload ?? {}) as StockReturnedPayload;
+        // Phiếu nhập trả của đợt giao (đơn huỷ sau khi đã xuất); nguồn khác bỏ qua nhanh.
+        if (event.sourceType !== 'crm_delivery') return;
+        if (!(await salesTablesReady(database, tenantId))) return;
+        await applyStockReturned(database, tenantId, event, balances);
+        return;
+      }
+      if (type === INVENTORY_STOCK_DOCUMENT_CANCELLED) {
+        const event = (payload ?? {}) as StockDocumentCancelledPayload;
+        // Chứng từ của nguồn khác (bảo hành, quy trình...): bỏ qua nhanh.
+        if (event.sourceType !== 'crm_delivery') return;
+        if (!(await salesTablesReady(database, tenantId))) return;
+        await applyIssueRequestCancelled(database, tenantId, event);
+        return;
+      }
       if (type === INVENTORY_RESERVATION_EXPIRED) {
         const event = (payload ?? {}) as ReservationExpiredPayload;
         if (event.sourceType !== 'crm_order' && event.sourceType !== 'crm_contract') return;
@@ -225,18 +251,24 @@ export function createCrmJobs(
   let approvals: CreditApprovalService | undefined;
   const creditApprovals = () => (approvals ??= createCreditApprovals(database, { inventory, finance, procedures }));
   const now = options.now ?? (() => new Date());
-  const lastRun = new Map<string, { expiry: number; sync: number }>();
+  const balances = new PostgresReceivableStore(database);
+  const lastRun = new Map<string, { expiry: number; sync: number; reconcile: number }>();
   return {
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
     run: async (tenantId) => {
       const at = now().getTime();
-      const last = lastRun.get(tenantId) ?? { expiry: 0, sync: 0 };
+      const last = lastRun.get(tenantId) ?? { expiry: 0, sync: 0, reconcile: 0 };
       const dueExpiry = at - last.expiry >= QUOTE_EXPIRY_INTERVAL_MS;
       const dueSync = at - last.sync >= PROCEDURE_SYNC_INTERVAL_MS;
+      const dueReconcile = at - last.reconcile >= ISSUE_RECONCILE_INTERVAL_MS;
       if (!dueExpiry && !dueSync) return;
       if (!(await quoteTablesReady(database, tenantId))) return;
       // Đặt mốc trước khi chạy để một lần lỗi không làm tick gọi lại liên tục.
-      lastRun.set(tenantId, { expiry: dueExpiry ? at : last.expiry, sync: dueSync ? at : last.sync });
+      lastRun.set(tenantId, {
+        expiry: dueExpiry ? at : last.expiry,
+        sync: dueSync ? at : last.sync,
+        reconcile: dueExpiry && dueReconcile ? at : last.reconcile,
+      });
       const today = vietnamToday(now());
       if (dueExpiry) await quotes.expireDue(tenantId, today, QUOTE_EXPIRY_BATCH);
       if (dueSync) await links.sync(tenantId);
@@ -251,6 +283,8 @@ export function createCrmJobs(
         await runReceivableJobs(database, creditApprovals, tenantId, today);
         // Nhắc hạn nộp thầu: trước hạn và quá hạn, một lần cho mỗi hạn (P2E-05).
         if (await tenderReminderReady(database, tenantId)) await notifyTenderDeadlines(tenderReminders, tenantId, now(), QUOTE_EXPIRY_BATCH);
+        // Đợt chờ Kho xuất quá lâu: hỏi Kho trạng thái chứng từ (lỡ sự kiện); Kho lỗi thì lượt sau hỏi lại.
+        if (dueReconcile) await reconcileIssueRequests(database, inventory, tenantId, balances).catch(() => undefined);
       }
       if (dueSync) await requests.dispatch(tenantId);
     },

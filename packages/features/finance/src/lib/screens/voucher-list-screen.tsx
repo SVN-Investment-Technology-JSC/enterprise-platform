@@ -392,10 +392,14 @@ export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }
     project: text(undefined, (row) => (row.allocation ? financeAllocationLabel(row.allocation) : '')),
     'created-by': {
       dataIndex: 'createdByName',
-      render: (name: string | null) => (
-        <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap" title={name ?? undefined}>
-          <Avatar name={name} className="size-5 text-[10px]" />
-          <span className="min-w-0 truncate">{name ?? ''}</span>
+      // Phiếu thu tự động từ CRM: người lập là hệ thống, kèm người đề nghị (người thu bên CRM) ngay bên dưới.
+      render: (name: string | null, row) => (
+        <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap" title={row.requestedByName ? `${name ?? ''} · Đề nghị: ${row.requestedByName}` : (name ?? undefined)}>
+          <Avatar name={row.requestedByName ?? name} className="size-5 text-[10px]" />
+          <span className="flex min-w-0 flex-col">
+            <span className="min-w-0 truncate">{name ?? ''}</span>
+            {row.requestedByName ? <span className="min-w-0 truncate text-xs text-slate-500">Đề nghị: {row.requestedByName}</span> : null}
+          </span>
         </span>
       ),
     },

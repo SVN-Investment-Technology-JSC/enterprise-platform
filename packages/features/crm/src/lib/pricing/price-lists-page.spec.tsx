@@ -63,6 +63,16 @@ jest.mock('antd', () => ({
 const mockToast = { success: jest.fn(), error: jest.fn() };
 jest.mock('@enterprise-platform/shared-ui', () => ({
   SearchableSelect: ({ value }: { value: string }) => <div data-select-value={value} />,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
   Popconfirm: ({ children, onConfirm, okText }: { children: ReactNode; onConfirm: () => void; okText: string }) => (
     <>
       {children}
@@ -302,7 +312,8 @@ describe('Trang bảng giá (C2)', () => {
     fireEvent.change(input, { target: { value: '-1' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    fireEvent.change(input, { target: { value: '15.000' } });
+    // Ô số trả dạng chuẩn: gõ 15000 (hiện 15.000) thì giá trị là "15000".
+    fireEvent.change(input, { target: { value: '15000' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
     await waitFor(() => expect(mockApi.setManualPrice).toHaveBeenCalledWith('105', '1', 15_000));
     await waitFor(() => expect(itemRow('M1').textContent).toContain('Giá tay'));

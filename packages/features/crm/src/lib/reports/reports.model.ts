@@ -4,6 +4,7 @@ import {
   SALES_REPORT_DIMENSION_LABELS,
   type ConversionReport,
   type ReceivableReport,
+  type SalesAlertKind,
   type SalesAlertList,
   type SalesReport,
   type SalesReportDimension,
@@ -224,4 +225,18 @@ export function receivableSheets(report: ReceivableReport, personName: (userId: 
 /** Tên file xuất: chỉ chữ không dấu, số, gạch ngang. */
 export function exportFileName(prefix: string, today: string): string {
   return `${prefix}-${today}.xlsx`;
+}
+
+/** Cột "Số ngày" của cảnh báo: báo giá đã chờ, hợp đồng còn lại, đơn trễ. */
+export function alertDaysText(kind: SalesAlertKind, days: number): string {
+  if (kind === 'QUOTE_PENDING') return `Chờ ${days} ngày`;
+  if (kind === 'CONTRACT_EXPIRING') return days <= 0 ? 'Hết hạn hôm nay' : `Còn ${days} ngày`;
+  return `Trễ ${days} ngày`;
+}
+
+/** Số cảnh báo theo loại (từ danh sách chưa lọc loại), cho số đếm trên nút lọc. */
+export function alertCounts(items: readonly { readonly kind: SalesAlertKind }[]): Record<SalesAlertKind, number> {
+  const counts: Record<SalesAlertKind, number> = { QUOTE_PENDING: 0, CONTRACT_EXPIRING: 0, DELIVERY_LATE: 0 };
+  for (const item of items) counts[item.kind] += 1;
+  return counts;
 }

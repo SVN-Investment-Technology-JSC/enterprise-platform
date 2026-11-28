@@ -2,10 +2,9 @@
 
 import { ConfigProvider } from 'antd';
 import viVN from 'antd/locale/vi_VN';
-import { X } from 'lucide-react';
-import { useEffect, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import styles from '../sales.module.scss';
+import { FormDialog, FormDrawer } from '../ui/form-dialog';
 import { pageCountOf, pageItems } from './pagination.model';
 
 /** Bảng antd theo token của khung sáng (cùng cấu hình với Tài chính). */
@@ -31,24 +30,30 @@ export interface CrmDialogProps {
   readonly submitLabel?: string;
   /** Nhãn nút đóng (mặc định "Huỷ"). */
   readonly cancelLabel?: string;
-  /** Ẩn nút đóng ở chân hộp (hộp chỉ xem: nút chính đã là "Đóng"). */
+  /** Hộp chỉ xem (không có ô nhập, nút chính là "Đóng"): đóng được bằng nền và Esc. */
   readonly hideCancel?: boolean;
   readonly submitting?: boolean;
   readonly danger?: boolean;
   readonly wide?: boolean;
   /** Rộng hơn `wide` (tới 1080px) cho hộp có bảng nhiều cột. */
   readonly extraWide?: boolean;
+  /** Mở dạng ngăn kéo bên phải (form nhiều trường) thay cho hộp giữa màn hình. */
+  readonly drawer?: boolean;
+  /** Form đã khác giá trị ban đầu: đóng phải xác nhận, Esc không đóng (ui-design 4.4). */
+  readonly dirty?: boolean;
+  readonly submitDisabled?: boolean;
   readonly error?: string;
   /** Nội dung chèn trên hàng nút (cảnh báo cần xác nhận...). */
   readonly notice?: ReactNode;
+  readonly footerStart?: ReactNode;
   readonly onClose: () => void;
   readonly onSubmit: () => void;
   readonly children: ReactNode;
 }
 
 /**
- * Hộp thoại form (Minimal Popup Form của ui-design): portal vào `body`, đóng
- * bằng Esc, nút X, bấm nền; nút chính xanh, nút Huỷ viền.
+ * Hộp thoại form của CRM, dựng trên `FormDialog` / `FormDrawer` (`ui/form-dialog`): bấm nền không đóng, form đã sửa
+ * thì nút Huỷ và X hỏi lại, Esc không đóng. Hộp chỉ xem (`hideCancel`) vẫn đóng bằng nền, Esc.
  */
 export function CrmDialog({
   open,
@@ -61,71 +66,53 @@ export function CrmDialog({
   danger = false,
   wide = false,
   extraWide = false,
+  drawer = false,
+  dirty = false,
+  submitDisabled,
   error,
   notice,
+  footerStart,
   onClose,
   onSubmit,
   children,
 }: CrmDialogProps) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, submitting, onClose]);
-  if (!open || !mounted) return null;
-  return createPortal(
-    <div className={styles.overlay} role="presentation" onMouseDown={() => !submitting && onClose()}>
-      <div
-        className={extraWide ? `${styles.dialog} ${styles.dialogExtraWide}` : wide ? `${styles.dialog} ${styles.dialogWide}` : styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onMouseDown={(event) => event.stopPropagation()}
+  if (!open) return null;
+  if (hideCancel) {
+    // Hộp chỉ xem: nút chính ("Đóng", "Đã hiểu") gọi onSubmit; không có nút Huỷ.
+    return (
+      <FormDialog
+        readOnly
+        size={extraWide ? 'xl' : wide ? 'lg' : 'md'}
+        title={title}
+        subtitle={subtitle}
+        cancelLabel={submitLabel}
+        error={error}
+        notice={notice}
+        footerStart={footerStart}
+        onClose={onSubmit}
       >
-        <header className={styles.dialogHead}>
-          <div>
-            <h3>{title}</h3>
-            {subtitle ? <p className={styles.muted}>{subtitle}</p> : null}
-          </div>
-          <button type="button" className={styles.iconButton} aria-label="Đóng" onClick={onClose} disabled={submitting}>
-            <X size={16} />
-          </button>
-        </header>
-        <form
-          className={styles.dialogBody}
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!submitting) onSubmit();
-          }}
-        >
-          {children}
-          {notice}
-          {error ? (
-            <p role="alert" className={styles.alert}>
-              {error}
-            </p>
-          ) : null}
-          <div className={styles.dialogFoot}>
-            {hideCancel ? null : (
-              <button type="button" className={styles.buttonGhost} onClick={onClose} disabled={submitting}>
-                {cancelLabel}
-              </button>
-            )}
-            <button type="submit" className={danger ? styles.buttonDanger : styles.buttonPrimary} disabled={submitting}>
-              {submitting ? 'Đang lưu…' : submitLabel}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>,
-    document.body,
-  );
+        {children}
+      </FormDialog>
+    );
+  }
+  const common = {
+    title,
+    subtitle,
+    submitLabel,
+    submittingLabel: danger ? 'Đang xử lý…' : 'Đang lưu…',
+    cancelLabel,
+    submitting,
+    submitDisabled,
+    danger,
+    dirty,
+    error,
+    notice,
+    footerStart,
+    onClose,
+    onSubmit,
+    children,
+  };
+  return drawer ? <FormDrawer size={wide || extraWide ? 'lg' : 'md'} {...common} /> : <FormDialog size={extraWide ? 'xl' : wide ? 'lg' : 'md'} {...common} />;
 }
 
 export function Field({

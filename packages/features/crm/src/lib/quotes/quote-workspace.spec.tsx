@@ -56,6 +56,25 @@ jest.mock('./quote-workspace.module.scss', () => ({ __esModule: true, default: n
 jest.mock('../quote-layout/quote-layout.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 
 jest.mock('antd', () => ({
+  // Menu "Thêm thao tác": hiện luôn các mục thành nút để spec bấm thẳng.
+  Dropdown: ({
+    children,
+    menu,
+  }: {
+    children: ReactNode;
+    menu: { items: ({ key: string; label?: ReactNode; type?: string } | null)[]; onClick: (info: { key: string; domEvent: { stopPropagation: () => void } }) => void };
+  }) => (
+    <>
+      {children}
+      {menu.items.map((item) =>
+        item && item.type !== 'divider' ? (
+          <button key={item.key} type="button" onClick={() => menu.onClick({ key: item.key, domEvent: { stopPropagation: () => undefined } })}>
+            {item.label}
+          </button>
+        ) : null,
+      )}
+    </>
+  ),
   Table: ({
     columns,
     dataSource,
@@ -116,6 +135,8 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     </div>
   ),
   Popconfirm: ({ children }: { children: ReactNode }) => <>{children}</>,
+  // Ô số thật: gõ "12.500" ra giá trị chuẩn 12500, "8,5" ra 8.5.
+  VnNumberInput: jest.requireActual('@enterprise-platform/shared-ui').VnNumberInput,
   formatDateTime: (value: string) => value,
   toast: { success: (...args: unknown[]) => mockToast.success(...args), error: (...args: unknown[]) => mockToast.error(...args) },
 }));
@@ -532,17 +553,23 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     expect(screen.queryByRole('button', { name: 'Xoá báo giá' })).toBeNull();
   });
 
-  it('TC-QW-01: trái có Thông tin chung, Dòng hàng, khối thu gọn; phải có Xem trước và 4 nút', async () => {
+  it('TC-QW-01: trái có Thông tin chung, Dòng hàng, các tab thông tin thêm; phải có Xem trước và 4 nút', async () => {
     renderEditor(fixtureDetail());
     await screen.findByText('Thông tin chung');
     const left = screen.getByTestId('quote-workspace-left');
     expect(within(left).getByRole('region', { name: 'Dòng báo giá' })).toBeTruthy();
-    expect(['Phương án kinh doanh (PAKD)', 'Khuyến mãi', 'Tài liệu', 'Liên quan', 'Lịch sử'].every((name) =>
-      Array.from(left.querySelectorAll('summary')).some((summary) => summary.textContent === name),
-    )).toBe(true);
+    const tabs = within(within(left).getByRole('tablist', { name: 'Thông tin thêm của báo giá' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual(['Phương án kinh doanh', 'Khuyến mãi', 'Tài liệu', 'Liên quan', 'Lịch sử']);
+    // Tab mặc định là PAKD; đổi tab thì khung nội dung đổi theo.
+    expect(within(left).getByRole('tabpanel').getAttribute('aria-label')).toBe('Phương án kinh doanh');
+    fireEvent.click(within(left).getByRole('tab', { name: /^Lịch sử/ }));
+    expect(within(left).getByRole('tabpanel').getAttribute('aria-label')).toBe('Lịch sử');
+    expect(within(left).getByRole('region', { name: 'Lịch sử duyệt' })).toBeTruthy();
+    // Đầu trang: mã, trạng thái, thanh tiến độ 4 bước.
+    expect(screen.getByRole('list', { name: 'Tiến độ phiên bản 1' }).querySelectorAll('li')).toHaveLength(4);
     const right = screen.getByTestId('quote-workspace-right');
     expect(within(right).getByRole('region', { name: 'Xem trước báo giá' })).toBeTruthy();
-    expect(within(right).getAllByRole('button').map((item) => item.textContent)).toEqual(expect.arrayContaining(['Huỷ', 'Lưu', 'Trình duyệt', 'Báo giá']));
+    expect(within(right).getAllByRole('button').map((item) => item.textContent?.trim())).toEqual(expect.arrayContaining(['Huỷ', 'Lưu', 'Trình duyệt', 'Báo giá']));
     await waitFor(() => expect(title()).toContain('TIÊU ĐỀ t1'));
     expect(mockExportMenu).toHaveBeenLastCalledWith(expect.objectContaining({ fileName: 'BG2600001_v1' }));
     // Không lộ giá vốn, lợi nhuận trong xem trước.
@@ -781,12 +808,13 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     expect(mockApi.searchCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: null }));
   });
 
-  it('TC-QW-18: báo giá đã gửi bấm đúp mở dòng chỉ đọc', async () => {
+  it('TC-QW-18: báo giá đã gửi bấm đúp mở dòng chỉ đọc: chỉ có thông tin, không có ô nhập', async () => {
     renderEditor(fixtureDetail(sent({ versionNo: 1 })));
     await screen.findByText('Thông tin chung');
     fireEvent.doubleClick(screen.getByRole('row', { name: /^Dòng 1:/ }));
     const dialog = screen.getByRole('dialog', { name: 'Dòng 1: VT-01' });
-    expect((within(dialog).getAllByRole('textbox')[0] as HTMLInputElement).disabled).toBe(true);
+    expect(within(dialog).queryAllByRole('textbox')).toHaveLength(0);
+    expect(within(dialog).getByText('Đơn giá gốc')).toBeTruthy();
   });
 
   it('TC-QW-09: nút Chiết khấu mở phần chiết khấu tổng đơn khi mẫu theo tổng đơn', async () => {
@@ -1423,46 +1451,78 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
     window.location.hash = '';
   });
 
-  it('TC-TSK-17: báo giá chờ chính người xem duyệt qua Quy trình: dòng thông báo kèm nút Duyệt trên Quy trình, quay về đúng màn', async () => {
+  const approvalPanel = () => screen.findByRole('region', { name: /Báo giá phiên bản 1/ });
+
+  it('TC-TSK-17: báo giá chờ chính người xem duyệt qua Quy trình: khối duyệt dưới đầu trang kèm nút Duyệt trên Quy trình, quay về đúng màn', async () => {
     window.location.hash = '#quotes/q1';
     renderEditor(fixtureDetail(fixtureVersion({ status: 'PENDING' }), { awaitingMyApproval: procedureTarget }));
-    const notice = await screen.findByRole('status', { name: 'Đang chờ bạn duyệt' });
-    const left = screen.getByTestId('quote-workspace-left');
-    // Ở đầu cột trái, trên Tổ chức báo giá.
-    expect(left.firstElementChild).toBe(notice);
-    expect(notice.textContent).toContain('Báo giá này đang chờ bạn duyệt.');
-    expect(notice.textContent).toContain('HS-0007');
-    const link = within(notice).getByRole('link', { name: 'Duyệt trên Quy trình' });
+    const panel = await approvalPanel();
+    // Dưới đầu trang, không nằm trong cột nhập liệu.
+    expect(screen.getByTestId('quote-workspace-left').contains(panel)).toBe(false);
+    expect(panel.textContent).toContain('HS-0007');
+    const link = within(panel).getByRole('link', { name: 'Duyệt trên Quy trình' });
     expect(link.getAttribute('href')).toBe(`/modules/procedure?returnTo=${encodeURIComponent('/modules/crm#quotes/q1')}#workspace/inst-1`);
+    expect(within(panel).queryByRole('button', { name: /Duyệt báo giá/ })).toBeNull();
   });
 
-  it('TC-TSK-17: người khác (không chờ mình duyệt) không thấy dòng thông báo', async () => {
+  it('TC-TSK-17: người khác (không chờ mình duyệt) chỉ thấy đang chờ duyệt, không có nút quyết định', async () => {
     renderEditor(fixtureDetail(fixtureVersion({ status: 'PENDING' }), { awaitingMyApproval: null }));
-    await screen.findByText('Thông tin chung');
-    expect(screen.queryByText(/đang chờ bạn duyệt/)).toBeNull();
+    const panel = await approvalPanel();
+    expect(panel.textContent).toContain('đang chờ duyệt');
+    expect(panel.textContent).toContain('Người có quyền duyệt báo giá');
+    expect(screen.queryByText(/Chờ bạn duyệt/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Duyệt trên Quy trình' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Duyệt báo giá/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Từ chối duyệt/ })).toBeNull();
   });
 
-  it('duyệt trực tiếp: chỉ tới nút Duyệt; PAKD trình riêng thì câu PAKD và nút mở khối PAKD', async () => {
-    const { unmount } = renderEditor(
-      fixtureDetail(fixtureVersion({ status: 'PENDING' }), { awaitingMyApproval: { ...procedureTarget, mode: 'DIRECT', procedureInstanceId: null, procedureInstanceCode: null } }),
+  it('duyệt trực tiếp: Duyệt và Từ chối duyệt cạnh nhau ở khối duyệt, không ở thanh nút đầu trang; từ chối bắt buộc lý do', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canApproveQuote: true } as CrmCapabilities };
+    mockApi.quoteAction.mockResolvedValue(fixtureDetail(fixtureVersion({ status: 'REJECTED', decisionReason: 'Giá thấp quá' })));
+    renderEditor(
+      fixtureDetail(fixtureVersion({ status: 'PENDING', approvalReasons: [{ code: 'DISCOUNT', message: 'Chiết khấu vượt 10%' }] }), {
+        awaitingMyApproval: { ...procedureTarget, mode: 'DIRECT', procedureInstanceId: null, procedureInstanceCode: null },
+      }),
     );
-    const notice = await screen.findByRole('status', { name: 'Đang chờ bạn duyệt' });
-    expect(notice.textContent).toContain('Dùng nút Duyệt hoặc Từ chối duyệt');
-    expect(within(notice).queryByRole('link')).toBeNull();
-    unmount();
+    const panel = await approvalPanel();
+    expect(panel.textContent).toContain('Chờ bạn duyệt');
+    expect(within(panel).getByRole('list', { name: 'Lý do cần duyệt' }).textContent).toContain('Chiết khấu vượt 10%');
+    expect(within(panel).queryByRole('link')).toBeNull();
+    // Mỗi nút chỉ có một chỗ.
+    expect(screen.getAllByRole('button', { name: /Duyệt báo giá/ })).toHaveLength(1);
+    fireEvent.click(within(panel).getByRole('button', { name: /Từ chối duyệt/ }));
+    expect(within(panel).getByRole('alert').textContent).toContain('lý do');
+    expect(mockApi.quoteAction).not.toHaveBeenCalled();
+    fireEvent.change(within(panel).getByRole('textbox', { name: 'Ý kiến duyệt' }), { target: { value: 'Giá thấp quá' } });
+    fireEvent.click(within(panel).getByRole('button', { name: /Từ chối duyệt/ }));
+    await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'reject', { revision: 3, reason: 'Giá thấp quá' }));
+    // Sau khi từ chối: khối duyệt hiện lý do từ chối cho người lập.
+    const rejected = await screen.findByRole('region', { name: /bị từ chối/ });
+    expect(rejected.textContent).toContain('Giá thấp quá');
+  });
 
+  it('duyệt trực tiếp: Duyệt không cần ý kiến, gửi đúng revision', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canApproveQuote: true } as CrmCapabilities };
+    mockApi.quoteAction.mockResolvedValue(fixtureDetail(fixtureVersion({ status: 'APPROVED' })));
+    renderEditor(fixtureDetail(fixtureVersion({ status: 'PENDING' })));
+    const panel = await approvalPanel();
+    fireEvent.click(within(panel).getByRole('button', { name: /Duyệt báo giá/ }));
+    await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'approve', { revision: 3, reason: undefined }));
+    expect(mockToast.success).toHaveBeenCalledWith('Đã duyệt báo giá.');
+  });
+
+  it('PAKD trình riêng chờ mình duyệt: khối duyệt PAKD có nút mở khối PAKD', async () => {
     renderEditor(
       fixtureDetail(fixtureVersion(), {
         awaitingMyApproval: { subject: 'BUSINESS_PLAN', mode: 'DIRECT', procedureInstanceId: null, procedureInstanceCode: null },
       }),
     );
-    const planNotice = await screen.findByRole('status', { name: 'Đang chờ bạn duyệt' });
-    expect(planNotice.textContent).toContain('Phương án kinh doanh của báo giá này đang chờ bạn duyệt.');
-    const section = document.getElementById('quote-section-business-plan') as HTMLDetailsElement;
-    expect(section.open).toBe(false);
-    fireEvent.click(within(planNotice).getByRole('button', { name: 'Mở khối PAKD' }));
-    expect(section.open).toBe(true);
+    const planPanel = await screen.findByRole('region', { name: /Phương án kinh doanh: đang chờ/ });
+    fireEvent.click(screen.getByRole('tab', { name: /^Lịch sử/ }));
+    expect(document.getElementById('quote-section-business-plan')).toBeNull();
+    fireEvent.click(within(planPanel).getByRole('button', { name: 'Mở Phương án kinh doanh' }));
+    expect(screen.getByRole('tab', { name: 'Phương án kinh doanh' }).getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('quote-section-business-plan')).toBeTruthy();
   });
 
   it('TC-TSK-15: mở từ việc PAKD thì khối PAKD mở sẵn và có nút quay về Việc cần xử lý', async () => {
@@ -1472,15 +1532,15 @@ describe('Việc cần xử lý trên màn báo giá (P3C7-06)', () => {
       <QuoteEditor quoteId="q1" openPanel="business-plan" onBack={jest.fn()} onBackToTasks={back} onOpenCustomer={jest.fn()} onOpenOpportunity={jest.fn()} />,
     );
     await screen.findByText('Thông tin chung');
-    expect((document.getElementById('quote-section-business-plan') as HTMLDetailsElement).open).toBe(true);
+    expect(screen.getByRole('tab', { name: 'Phương án kinh doanh' }).getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('quote-section-business-plan')).toBeTruthy();
     fireEvent.click(button('Quay lại Việc cần xử lý'));
     expect(back).toHaveBeenCalled();
   });
 
-  it('mở bình thường: khối PAKD thu gọn, không có nút quay về Việc cần xử lý', async () => {
+  it('mở bình thường: không có nút quay về Việc cần xử lý', async () => {
     renderEditor(fixtureDetail());
     await screen.findByText('Thông tin chung');
-    expect((document.getElementById('quote-section-business-plan') as HTMLDetailsElement).open).toBe(false);
     expect(screen.queryByRole('button', { name: 'Quay lại Việc cần xử lý' })).toBeNull();
   });
 });
@@ -1496,9 +1556,9 @@ describe('Danh sách báo giá: Cần tôi duyệt (TC-TSK-16)', () => {
     await waitFor(() => expect(mockApi.listQuotes).toHaveBeenCalled());
     expect(mockApi.listQuotes.mock.calls[0][0].awaitingMyApproval).toBeUndefined();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Cần tôi duyệt' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Cần tôi duyệt' }));
     await waitFor(() => expect(mockApi.listQuotes).toHaveBeenLastCalledWith(expect.objectContaining({ awaitingMyApproval: true, page: 1 })));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Cần tôi duyệt' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Tất cả báo giá' }));
     await waitFor(() => expect(mockApi.listQuotes.mock.calls.at(-1)?.[0].awaitingMyApproval).toBeUndefined());
   });
 
@@ -1507,9 +1567,9 @@ describe('Danh sách báo giá: Cần tôi duyệt (TC-TSK-16)', () => {
     mockApi.listQuotes.mockResolvedValue({ items: [], total: 0 });
     render(<QuotesPage onOpen={jest.fn()} onCreate={jest.fn()} />);
     await waitFor(() => expect(mockApi.getMyTasks).toHaveBeenCalled());
-    await screen.findByText('Chưa có báo giá nào.');
+    await screen.findByText('Chưa có báo giá nào');
     expect(screen.queryByText(/Cần tôi duyệt \(/)).toBeNull();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Cần tôi duyệt' }));
-    expect(await screen.findByText('Không có báo giá nào đang chờ bạn duyệt.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Cần tôi duyệt' }));
+    expect(await screen.findByText('Không có báo giá nào đang chờ bạn duyệt')).toBeTruthy();
   });
 });

@@ -2,25 +2,25 @@
 
 import {
   PRICE_SOURCE_LABELS,
-  type CustomerSummary,
   type PricedLine,
   type PriceListItem,
   type PricingResult,
   type QuotePreviewLine,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, VnNumberInput, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { Download, Plus, X } from 'lucide-react';
+import { Calculator, Download, ListOrdered, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Field, StatusPill } from '../components/crm-ui';
-import { errorMessage, getPriceList, listCustomers, previewQuote } from '../crm-api';
+import { errorMessage, getPriceList, previewQuote } from '../crm-api';
 import { groupOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { SettingsHeader } from '../settings/settings-kit';
+import { Callout, Card, DataTable, FormSection, IconAction, MoneyCell, NUMERIC_COLUMN, type DataColumn } from '../ui';
 import local from './pricing.module.scss';
 import { NO_PRICE_LISTS_TEXT, PICK_PRICE_LIST_FIRST, PriceListSelect, priceListOptions, todayInVietnam, usePriceLists } from './price-list-select';
-import { buildPricingSheet, formatMoney, formatPercent, parseNumber, parseVatRate } from './pricing.model';
+import { useCustomerOptions } from './pricing-options';
+import { buildPricingSheet, formatMoney, formatPercent, parseInputNumber, parseVatRate } from './pricing.model';
 
 interface LineDraft {
   readonly key: number;
@@ -48,7 +48,6 @@ function emptyLine(): LineDraft {
 export function QuotePreviewPanel() {
   const { groups } = useCrm();
   const [materials, setMaterials] = useState<Material[]>([]);
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
   const [customerId, setCustomerId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [priceListId, setPriceListId] = useState('');
@@ -60,12 +59,7 @@ export function QuotePreviewPanel() {
   const [result, setResult] = useState<PricingResult>();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    listCustomers({ limit: 100 })
-      .then((page) => setCustomers(page.items))
-      .catch(() => undefined);
-  }, []);
+  const customers = useCustomerOptions();
 
   // Mặt hàng lấy theo dòng của bảng giá đã chọn (dòng chưa có giá vẫn chọn được, nhập đơn giá ghi đè).
   useEffect(() => {
@@ -101,7 +95,6 @@ export function QuotePreviewPanel() {
       })),
     [materials],
   );
-  const customerOptions = customers.map((customer) => ({ value: customer.id, label: customer.name, badge: customer.code }));
 
   // Giá gốc hiển thị: kết quả tính gần nhất nếu đúng mặt hàng (đã xét ngày, nhóm khách), chưa có thì giá trong bảng giá.
   const listPriceOf = (line: LineDraft, index: number): number | undefined => {
@@ -111,8 +104,7 @@ export function QuotePreviewPanel() {
     return materials.find((entry) => entry.materialId === line.materialId && entry.unit === line.unit)?.price ?? undefined;
   };
 
-  const update = (key: number, patch: Partial<LineDraft>) =>
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  const update = (key: number, patch: Partial<LineDraft>) => setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
 
   async function run() {
     setError(undefined);
@@ -121,22 +113,20 @@ export function QuotePreviewPanel() {
     for (const [index, line] of lines.entries()) {
       const material = materials.find((entry) => entry.materialId === line.materialId && entry.unit === line.unit);
       if (!line.materialId) return setError(`Dòng ${index + 1}: vui lòng chọn mặt hàng.`);
-      const vat = line.overrideVatRate.trim() ? parseVatRate(line.overrideVatRate) : undefined;
+      const vat = line.overrideVatRate.trim() ? parseVatRate(line.overrideVatRate, parseInputNumber) : undefined;
       if (vat && !vat.ok) return setError(`Dòng ${index + 1}: ${vat.error}`);
       payload.push({
         materialId: line.materialId,
         materialCode: material?.materialCode,
         materialName: material?.materialName,
         unit: line.unit,
-        quantity: parseNumber(line.quantity) ?? Number.NaN,
-        overrideUnitPrice: line.overrideUnitPrice.trim() ? (parseNumber(line.overrideUnitPrice) ?? Number.NaN) : null,
-        overrideDiscountPercent: line.overrideDiscountPercent.trim()
-          ? (parseNumber(line.overrideDiscountPercent) ?? Number.NaN)
-          : null,
+        quantity: parseInputNumber(line.quantity) ?? Number.NaN,
+        overrideUnitPrice: line.overrideUnitPrice.trim() ? (parseInputNumber(line.overrideUnitPrice) ?? Number.NaN) : null,
+        overrideDiscountPercent: line.overrideDiscountPercent.trim() ? (parseInputNumber(line.overrideDiscountPercent) ?? Number.NaN) : null,
         overrideVatRate: vat?.ok ? vat.value : null,
       });
     }
-    const shippingAmount = shipping.trim() ? parseNumber(shipping) : undefined;
+    const shippingAmount = shipping.trim() ? parseInputNumber(shipping) : undefined;
     setRunning(true);
     try {
       setResult(
@@ -146,7 +136,7 @@ export function QuotePreviewPanel() {
           priceListId,
           date: date || null,
           lines: payload,
-          shipping: shippingAmount === undefined ? null : { amount: shippingAmount, vatRate: parseNumber(shippingVat) ?? null },
+          shipping: shippingAmount === undefined ? null : { amount: shippingAmount, vatRate: parseInputNumber(shippingVat) ?? null },
         }),
       );
     } catch (cause) {
@@ -158,22 +148,28 @@ export function QuotePreviewPanel() {
   }
 
   return (
-    <div className={styles.page}>
-      <section className={styles.panel} aria-label="Thử tính giá">
-        <h2 className={styles.title}>Thử tính giá</h2>
-        <div className={styles.fieldGrid}>
-          <label className={local.inlineField}>
-            Khách hàng
+    <>
+      <SettingsHeader
+        tab="quote-preview"
+        description="Chọn bảng giá, khách hoặc nhóm khách và vài mặt hàng để xem chính sách nào áp, chiết khấu, thuế, tổng tiền ra sao. Không lưu gì."
+      />
+      <Card title="Điều kiện tính giá" icon={<Calculator size={16} aria-hidden />} aria-label="Thử tính giá">
+        <FormSection columns={4}>
+          <Field label="Bảng giá" required hint={noPriceLists ? NO_PRICE_LISTS_TEXT : priceListId ? undefined : PICK_PRICE_LIST_FIRST}>
+            <PriceListSelect lists={priceLists} date={priceDate} value={priceListId} onChange={setPriceListId} />
+          </Field>
+          <Field label="Khách hàng" hint="Nhóm khách lấy theo hồ sơ">
             <SearchableSelect
-              options={customerOptions}
+              options={customers.options}
               value={customerId}
-              placeholder="Chọn khách (nhóm lấy theo hồ sơ)"
+              placeholder="Tìm khách theo tên, mã"
+              emptyText="Không tìm thấy khách hàng"
               clearable
+              onSearchChange={customers.onSearchChange}
               onChange={setCustomerId}
             />
-          </label>
-          <label className={local.inlineField}>
-            Hoặc nhóm khách hàng
+          </Field>
+          <Field label="Hoặc nhóm khách hàng" hint={customerId ? 'Đã chọn khách: nhóm theo hồ sơ khách' : undefined}>
             <SearchableSelect
               options={groupOptions(groups)}
               value={customerId ? '' : groupId}
@@ -182,96 +178,110 @@ export function QuotePreviewPanel() {
               clearable
               onChange={setGroupId}
             />
-          </label>
-          <Field label="Bảng giá" required hint={noPriceLists ? NO_PRICE_LISTS_TEXT : priceListId ? undefined : PICK_PRICE_LIST_FIRST}>
-            <PriceListSelect lists={priceLists} date={priceDate} value={priceListId} onChange={setPriceListId} />
           </Field>
-          <label className={local.inlineField}>
-            Ngày tính giá
+          <Field label="Ngày tính giá" hint="Bỏ trống là hôm nay">
             <DatePickerInput value={date || undefined} onChange={setDate} height={38} placeholder="Hôm nay" aria-label="Ngày tính giá" />
-          </label>
-          <span className={local.capForm}>
-            <label className={local.inlineField}>
-              Phí vận chuyển (VND)
-              <input className={styles.input} inputMode="decimal" value={shipping} onChange={(event) => setShipping(event.target.value)} />
-            </label>
-            <label className={local.inlineField}>
-              Thuế suất vận chuyển (%)
-              <input className={`${styles.input} ${local.capInput}`} inputMode="decimal" value={shippingVat} onChange={(event) => setShippingVat(event.target.value)} />
-            </label>
-          </span>
-        </div>
+          </Field>
+          <Field label="Phí vận chuyển (VND)">
+            <VnNumberInput className={styles.input} maxDecimals={0} value={shipping} placeholder="Không có" onChange={setShipping} />
+          </Field>
+          <Field label="Thuế suất vận chuyển (%)">
+            <VnNumberInput className={styles.input} maxDecimals={2} value={shippingVat} onChange={setShippingVat} />
+          </Field>
+        </FormSection>
+      </Card>
 
-        <h3 className={styles.sectionTitle}>Dòng hàng</h3>
-        <div className={local.previewLines}>
-          {lines.map((line, index) => (
-            <div key={line.key} className={local.previewLine}>
-              <label className={local.inlineField}>
-                Mặt hàng
-                <SearchableSelect
-                  options={materialOptions}
-                  value={line.materialId ? `${line.materialId}|${line.unit}` : ''}
-                  placeholder={priceListId ? 'Chọn mặt hàng trong bảng giá' : PICK_PRICE_LIST_FIRST}
-                  emptyText="Chưa có mặt hàng nào trong bảng giá"
-                  disabled={!priceListId}
-                  onChange={(value) => {
-                    const [materialId = '', unit = ''] = value.split('|');
-                    update(line.key, { materialId, unit });
-                  }}
-                />
-              </label>
-              <label className={local.inlineField}>
-                Số lượng
-                <input className={styles.input} inputMode="decimal" value={line.quantity} onChange={(event) => update(line.key, { quantity: event.target.value })} />
-              </label>
-              <label className={local.inlineField}>
-                Đơn vị tính
-                <input className={styles.input} value={line.unit} onChange={(event) => update(line.key, { unit: event.target.value })} />
-              </label>
-              <label className={local.inlineField}>
-                Giá trước chiết khấu
-                <input
-                  className={styles.input}
-                  readOnly
-                  aria-label="Giá trước chiết khấu (giá gốc)"
-                  placeholder="Chọn mặt hàng"
-                  value={formatMoney(listPriceOf(line, index))}
-                />
-              </label>
-              <label className={local.inlineField}>
-                Ghi đè đơn giá
-                <input className={styles.input} inputMode="decimal" value={line.overrideUnitPrice} onChange={(event) => update(line.key, { overrideUnitPrice: event.target.value })} />
-              </label>
-              <label className={local.inlineField}>
-                Ghi đè CK (%)
-                <input className={styles.input} inputMode="decimal" value={line.overrideDiscountPercent} onChange={(event) => update(line.key, { overrideDiscountPercent: event.target.value })} />
-              </label>
-              <label className={local.inlineField}>
-                Ghi đè VAT (%)
-                <input
-                  className={styles.input}
-                  inputMode="decimal"
-                  placeholder="Theo bảng giá"
-                  value={line.overrideVatRate}
-                  onChange={(event) => update(line.key, { overrideVatRate: event.target.value })}
-                />
-              </label>
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label="Bỏ dòng"
-                disabled={lines.length === 1}
-                onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          ))}
-        </div>
-        <span className={styles.toolbar}>
+      <Card
+        title="Dòng hàng"
+        subtitle="Mặt hàng chọn trong bảng giá đã chọn; ô ghi đè bỏ trống là theo bảng giá và chính sách."
+        icon={<ListOrdered size={16} aria-hidden />}
+        aria-label="Dòng hàng thử tính"
+        extra={
           <button type="button" className={styles.buttonGhost} onClick={() => setLines((current) => [...current, emptyLine()])}>
             <Plus size={14} /> Thêm dòng
           </button>
+        }
+      >
+        <div className={local.lineGrid} role="list" aria-label="Các dòng hàng">
+          <div className={local.lineHead} aria-hidden>
+            <span>#</span>
+            <span>Mặt hàng</span>
+            <span>Số lượng</span>
+            <span>Đơn vị tính</span>
+            <span>Giá trước chiết khấu</span>
+            <span>Ghi đè đơn giá</span>
+            <span>Ghi đè CK (%)</span>
+            <span>Ghi đè VAT (%)</span>
+            <span />
+          </div>
+          {lines.map((line, index) => (
+            <div key={line.key} className={local.line} role="listitem">
+              <span className={local.lineIndex}>{index + 1}</span>
+              <SearchableSelect
+                options={materialOptions}
+                value={line.materialId ? `${line.materialId}|${line.unit}` : ''}
+                placeholder={priceListId ? 'Chọn mặt hàng trong bảng giá' : PICK_PRICE_LIST_FIRST}
+                emptyText="Chưa có mặt hàng nào trong bảng giá"
+                disabled={!priceListId}
+                name={`Mặt hàng dòng ${index + 1}`}
+                onChange={(value) => {
+                  const [materialId = '', unit = ''] = value.split('|');
+                  update(line.key, { materialId, unit });
+                }}
+              />
+              <VnNumberInput className={styles.input} maxDecimals={3} aria-label="Số lượng" value={line.quantity} onChange={(value) => update(line.key, { quantity: value })} />
+              <input className={styles.input} aria-label="Đơn vị tính" value={line.unit} onChange={(event) => update(line.key, { unit: event.target.value })} />
+              <input
+                className={`${styles.input} ${local.readonlyInput}`}
+                readOnly
+                tabIndex={-1}
+                aria-label="Giá trước chiết khấu (giá gốc)"
+                placeholder="Chọn mặt hàng"
+                value={formatMoney(listPriceOf(line, index))}
+              />
+              <VnNumberInput
+                className={styles.input}
+                maxDecimals={2}
+                aria-label="Ghi đè đơn giá"
+                placeholder="Theo bảng giá"
+                value={line.overrideUnitPrice}
+                onChange={(value) => update(line.key, { overrideUnitPrice: value })}
+              />
+              <VnNumberInput
+                className={styles.input}
+                maxDecimals={2}
+                aria-label="Ghi đè CK (%)"
+                placeholder="Theo chính sách"
+                value={line.overrideDiscountPercent}
+                onChange={(value) => update(line.key, { overrideDiscountPercent: value })}
+              />
+              <VnNumberInput
+                className={styles.input}
+                maxDecimals={2}
+                aria-label="Ghi đè VAT (%)"
+                placeholder="Theo bảng giá"
+                value={line.overrideVatRate}
+                onChange={(value) => update(line.key, { overrideVatRate: value })}
+              />
+              <IconAction
+                label={`Bỏ dòng ${index + 1}`}
+                icon={<Trash2 size={15} />}
+                danger
+                disabled={lines.length === 1}
+                onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}
+              />
+            </div>
+          ))}
+        </div>
+        {error ? (
+          <Callout tone="danger" role="alert">
+            {error}
+          </Callout>
+        ) : null}
+        <div className={local.runBar}>
+          <span className={styles.muted}>
+            {lines.length} dòng · ngày tính giá {priceDate.split('-').reverse().join('/')}
+          </span>
           <button
             type="button"
             className={styles.buttonPrimary}
@@ -279,13 +289,12 @@ export function QuotePreviewPanel() {
             title={priceListId ? undefined : PICK_PRICE_LIST_FIRST}
             onClick={() => void run()}
           >
-            {running ? 'Đang tính…' : 'Tính giá'}
+            <Calculator size={15} aria-hidden /> {running ? 'Đang tính…' : 'Tính giá'}
           </button>
-        </span>
-        {error ? <p role="alert" className={styles.alert}>{error}</p> : null}
-      </section>
+        </div>
+      </Card>
       {result ? <PreviewResult result={result} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -298,29 +307,34 @@ async function exportSheet(result: PricingResult): Promise<void> {
 }
 
 function PreviewResult({ result }: { result: PricingResult }) {
-  const columns = useMemo<ColumnsType<PricedLine>>(
+  const columns = useMemo<DataColumn<PricedLine>[]>(
     () => [
+      { title: '#', dataIndex: 'index', width: 56, ...NUMERIC_COLUMN, render: (value: number) => value + 1 },
       {
         title: 'Mặt hàng',
         key: 'material',
         width: 260,
+        sortValue: (row) => row.materialCode ?? row.materialName ?? '',
         render: (_: unknown, row) => (
           <span>
             <span className={styles.mono}>{row.materialCode ?? ''}</span> {row.materialName ?? ''}
           </span>
         ),
       },
-      { title: 'SL', dataIndex: 'quantity', width: 70, align: 'right', render: (value: number, row) => `${formatMoney(value)} ${row.unit}` },
-      { title: 'Giá trước CK (giá gốc)', dataIndex: 'listPrice', width: 150, align: 'right', render: (value: number) => formatMoney(value) },
+      { title: 'SL', dataIndex: 'quantity', width: 110, ...NUMERIC_COLUMN, render: (value: number, row) => `${formatMoney(value)} ${row.unit}` },
+      { title: 'Giá trước CK (giá gốc)', dataIndex: 'listPrice', width: 160, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
       {
         title: 'Nguồn giá',
         key: 'source',
-        width: 150,
+        width: 160,
+        sortValue: (row) => PRICE_SOURCE_LABELS[row.priceSource],
         render: (_: unknown, row) => `${PRICE_SOURCE_LABELS[row.priceSource]}${row.priceReferenceCode ? ` ${row.priceReferenceCode}` : ''}`,
       },
       {
         title: 'Chính sách đã áp',
         key: 'policies',
+        width: 220,
+        sortValue: (row) => row.appliedPolicies.map((policy) => policy.code).join(', '),
         render: (_: unknown, row) =>
           row.appliedPolicies.length ? (
             row.appliedPolicies.map((policy) => (
@@ -335,9 +349,9 @@ function PreviewResult({ result }: { result: PricingResult }) {
       },
       {
         title: 'Chiết khấu',
-        key: 'discount',
-        width: 150,
-        align: 'right',
+        dataIndex: 'discountPercent',
+        width: 160,
+        ...NUMERIC_COLUMN,
         render: (_: unknown, row) => (
           <span className={styles.cellWithPill}>
             {formatPercent(row.discountPercent)}
@@ -346,13 +360,13 @@ function PreviewResult({ result }: { result: PricingResult }) {
           </span>
         ),
       },
-      { title: 'Đơn giá sau CK', dataIndex: 'unitPriceAfterDiscount', width: 130, align: 'right', render: (value: number) => formatMoney(value) },
-      { title: 'Thành tiền', dataIndex: 'lineAmount', width: 130, align: 'right', render: (value: number) => formatMoney(value) },
+      { title: 'Đơn giá sau CK', dataIndex: 'unitPriceAfterDiscount', width: 140, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
+      { title: 'Thành tiền', dataIndex: 'lineAmount', width: 140, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
       {
         title: 'VAT',
-        key: 'vat',
-        width: 150,
-        align: 'right',
+        dataIndex: 'vatAmount',
+        width: 170,
+        ...NUMERIC_COLUMN,
         render: (_: unknown, row) => (
           <span className={styles.cellWithPill}>
             {`${formatMoney(row.vatAmount)} (${formatPercent(row.vatRate)})`}
@@ -360,39 +374,44 @@ function PreviewResult({ result }: { result: PricingResult }) {
           </span>
         ),
       },
-      { title: 'Cộng', dataIndex: 'lineTotal', width: 130, align: 'right', render: (value: number) => formatMoney(value) },
+      { title: 'Cộng', dataIndex: 'lineTotal', width: 140, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
     ],
     [],
   );
   const totals = result.totals;
   return (
-    <section className={styles.tableCard} aria-label="Kết quả tính giá">
-      <h2 className={styles.title}>Kết quả ngày {result.date.split('-').reverse().join('/')}</h2>
-      <p className={styles.muted}>Trần tổng chiết khấu: {formatPercent(result.discountCapPercent)}.</p>
-      <Table<PricedLine> size="small" rowKey="index" columns={columns} dataSource={[...result.lines]} pagination={false} scroll={{ x: 1200 }} />
-      <dl className={local.totals}>
-        <dt>Tiền hàng theo giá gốc</dt>
-        <dd>{formatMoney(totals.grossAmount)}</dd>
-        <dt>Chiết khấu</dt>
-        <dd>{formatMoney(totals.discountAmount)}</dd>
-        <dt>Tiền hàng sau chiết khấu</dt>
-        <dd>{formatMoney(totals.netAmount)}</dd>
-        {result.shipping ? (
-          <>
-            <dt>Phí vận chuyển (VAT {formatPercent(result.shipping.vatRate)})</dt>
-            <dd>{formatMoney(result.shipping.amount)}</dd>
-          </>
-        ) : null}
-        <dt>Tiền thuế VAT</dt>
-        <dd>{formatMoney(totals.vatAmount)}</dd>
-        <dt className={local.grandTotal}>Tổng cộng</dt>
-        <dd className={local.grandTotal}>{formatMoney(totals.totalAmount)}</dd>
-      </dl>
-      <div className={local.exportBar}>
+    <Card
+      flush
+      title={`Kết quả ngày ${result.date.split('-').reverse().join('/')}`}
+      subtitle={`Trần tổng chiết khấu: ${formatPercent(result.discountCapPercent)}.`}
+      aria-label="Kết quả tính giá"
+      extra={
         <button type="button" className={styles.buttonGhost} onClick={() => void exportSheet(result)}>
           <Download size={14} /> Xuất bảng tính giá
         </button>
+      }
+    >
+      <DataTable<PricedLine> tableId="crm.settings.quote-preview-result" aria-label="Bảng kết quả tính giá" rowKey="index" columns={columns} rows={result.lines} clientSort noun="dòng" />
+      <div className={local.totalsBox}>
+        <dl className={local.totals}>
+          <dt>Tiền hàng theo giá gốc</dt>
+          <dd>{formatMoney(totals.grossAmount)}</dd>
+          <dt>Chiết khấu</dt>
+          <dd>{formatMoney(totals.discountAmount)}</dd>
+          <dt>Tiền hàng sau chiết khấu</dt>
+          <dd>{formatMoney(totals.netAmount)}</dd>
+          {result.shipping ? (
+            <>
+              <dt>Phí vận chuyển (VAT {formatPercent(result.shipping.vatRate)})</dt>
+              <dd>{formatMoney(result.shipping.amount)}</dd>
+            </>
+          ) : null}
+          <dt>Tiền thuế VAT</dt>
+          <dd>{formatMoney(totals.vatAmount)}</dd>
+          <dt className={local.grandTotal}>Tổng cộng</dt>
+          <dd className={local.grandTotal}>{formatMoney(totals.totalAmount)}</dd>
+        </dl>
       </div>
-    </section>
+    </Card>
   );
 }

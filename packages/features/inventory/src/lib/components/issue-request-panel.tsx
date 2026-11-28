@@ -28,6 +28,8 @@ import {
   draftLineToInput,
   issueLineProgress,
   issueReadiness,
+  issueSourceText,
+  salesReturnOriginalCode,
   sourceTypeLabel,
   splitLineByLots,
   validateDraft,
@@ -67,6 +69,8 @@ export function IssueRequestPanel({
   const [sourceType, setSourceType] = useState('');
   const [warehouseCode, setWarehouseCode] = useState('');
   const [documents, setDocuments] = useState<StockDocument[]>([]);
+  /** Phiếu nhập trả nháp Bán hàng yêu cầu khi huỷ đơn đã xuất (sửa, ghi sổ trên màn chứng từ). */
+  const [returnDrafts, setReturnDrafts] = useState<StockDocument[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -76,7 +80,7 @@ export function IssueRequestPanel({
     setLoading(true);
     setError(undefined);
     try {
-      const [page, reservationRows] = await Promise.all([
+      const [page, reservationRows, returns] = await Promise.all([
         loadStockDocuments({
           docTypes: docType ? [docType as StockDocumentType] : ISSUE_REQUEST_TYPES,
           status: 'DRAFT',
@@ -84,9 +88,14 @@ export function IssueRequestPanel({
           limit: 200,
         }),
         loadReservations(),
+        // Danh sách phụ: lỗi thì bỏ qua, không chặn yêu cầu xuất.
+        loadStockDocuments({ docType: 'RECEIPT_SALES_RETURN', status: 'DRAFT', sourceType: 'crm_delivery', warehouseCode: warehouseCode || undefined, limit: 100 }).catch(
+          () => ({ items: [] as StockDocument[] }),
+        ),
       ]);
       setDocuments([...page.items]);
       setReservations(reservationRows);
+      setReturnDrafts([...returns.items]);
     } catch (cause) {
       setError(errorMessage(cause, 'Không tải được yêu cầu xuất.'));
     } finally {
@@ -130,7 +139,10 @@ export function IssueRequestPanel({
       render: (_value, document) => (
         <>
           {sourceTypeLabel(document.sourceType)}
-          {document.sourceId ? <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">{document.sourceId.slice(0, 8)}</span> : null}
+          {/* Ghi chú của phân hệ nguồn ("Giao hàng đơn DH…, đợt DH…-01") dễ đọc hơn mảnh mã nguồn. */}
+          {document.note || document.sourceId ? (
+            <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">{issueSourceText(document)}</span>
+          ) : null}
         </>
       ),
     },
@@ -189,6 +201,28 @@ export function IssueRequestPanel({
           onRow={(document) => ({ onClick: () => setSelectedId(document.id), style: { cursor: 'pointer' } })}
           locale={{ emptyText: 'Không có yêu cầu xuất nào đang chờ.' }}
         />
+        {returnDrafts.length ? (
+          <div className="mt-4 border-t border-slate-200 pt-3" aria-label="Phiếu nhập trả chờ ghi sổ">
+            <h3 className="m-0 text-sm font-bold text-slate-900">Phiếu nhập trả từ đơn bán đã huỷ</h3>
+            <p className="my-1 text-[13px] text-slate-500">
+              Hàng đã xuất của đơn bị huỷ. Mở phiếu để sửa số lượng (trả một phần) hoặc kho nhận rồi ghi sổ; Bán hàng nhận số đã trả.
+            </p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {returnDrafts.map((document) => {
+                const original = salesReturnOriginalCode(document);
+                return (
+                  <li key={document.id} className="text-[13px]">
+                    <a className="font-bold text-blue-600" href={`#stock/movements/${encodeURIComponent(document.id)}`}>
+                      {document.code}
+                    </a>{' '}
+                    · kho {document.warehouseCode} · {formatNumber(document.lines.reduce((sum, line) => sum + line.quantity, 0))}
+                    {original ? ` · theo chứng từ xuất ${original}` : ''}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-[clamp(1rem,2vw,1.5rem)] shadow-sm">

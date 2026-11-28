@@ -167,3 +167,36 @@ describe('Hồ sơ khách không còn bảng giá (C5.5)', () => {
     expect(mocked.listPriceLists).not.toHaveBeenCalled();
   });
 });
+
+describe('Ngăn kéo khách hàng theo chuẩn form mới', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('hạn mức gõ 10000 hiện 10.000 ngay và gửi số 10000; thời hạn thanh toán gửi số', async () => {
+    mocked.createCustomer.mockResolvedValue({ id: 'c-new', code: 'KH1' } as never);
+    renderForm(admin);
+    fireEvent.change(screen.getByLabelText(/Tên khách hàng/), { target: { value: 'Khách A' } });
+    const credit = screen.getByLabelText(/Hạn mức tín dụng/) as HTMLInputElement;
+    fireEvent.change(credit, { target: { value: '10000' } });
+    expect(credit.value).toBe('10.000');
+    fireEvent.change(screen.getByLabelText(/Thời hạn thanh toán/), { target: { value: '30' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Lưu' }).at(-1) as HTMLElement);
+    await waitFor(() => expect(mocked.createCustomer).toHaveBeenCalledWith(expect.objectContaining({ creditLimit: 10000, paymentTermDays: 30 })));
+  });
+
+  it('thiếu tên thì báo ngay dưới ô, không gọi API', async () => {
+    renderForm(admin);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Lưu' }).at(-1) as HTMLElement);
+    expect(await screen.findByText('Vui lòng nhập tên khách hàng.')).toBeTruthy();
+    expect(mocked.createCustomer).not.toHaveBeenCalled();
+  });
+
+  it('chưa nhập gì thì Huỷ đóng ngay; đã nhập thì hỏi lại trước khi bỏ', async () => {
+    const { onClose } = renderForm(admin);
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText(/Tên khách hàng/), { target: { value: 'Khách A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
+    expect(await screen.findByText('Đóng và bỏ thay đổi?')).toBeTruthy();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

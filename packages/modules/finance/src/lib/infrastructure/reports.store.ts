@@ -15,7 +15,7 @@ import { canReadAll, approvableKinds, canSeeBalances, type FinanceActor } from '
 import { invalid } from '../domain/finance.error.js';
 import { isValidDate } from '../domain/voucher.rules.js';
 import { listAccounts } from './accounts.store.js';
-import { mapSummary, VOUCHER_SELECT } from './vouchers.store.js';
+import { CREATED_BY_NAME_SQL, mapSummary, OWNER_SQL, VOUCHER_SELECT } from './vouchers.store.js';
 import { dateOnly, iso, num, optStr, todayVn, type Db } from './finance.database.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -220,7 +220,7 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
     await db.query(
       `SELECT * FROM (
          SELECT l.id, l.seq, l.voucher_id, l.account_id, l.posted_date, l.amount, l.is_reversal, v.code AS voucher_code, v.kind AS voucher_kind,
-                v.content, v.created_by_name, v.created_at, a.name AS account_name,
+                v.content, ${CREATED_BY_NAME_SQL} AS created_by_name, v.created_at, a.name AS account_name,
                 $5::numeric + SUM(l.amount) OVER (ORDER BY l.posted_date, l.seq) AS balance_after
            ${joined} JOIN finance_schema.accounts a ON a.id = l.account_id
           WHERE ${scope} AND l.posted_date BETWEEN $2::date AND $3::date
@@ -329,14 +329,17 @@ export async function financeDashboard(db: Db, tenantId: string, actor: FinanceA
       ).rows[0] as Row)
     : { n: 0, total: 0 };
   const drafts = (
-    await db.query(`SELECT count(*)::int AS n FROM finance_schema.vouchers WHERE tenant_id=$1 AND status IN ('DRAFT','REJECTED') AND created_by=$2`, [tenantId, actor.userId])
+    await db.query(
+      `SELECT count(*)::int AS n FROM finance_schema.vouchers v WHERE v.tenant_id=$1 AND v.status IN ('DRAFT','REJECTED') AND ${OWNER_SQL.replace('?', '$2')}`,
+      [tenantId, actor.userId],
+    )
   ).rows[0] as Row;
 
   const visibleAll = canReadAll(actor);
   // Phiếu đã huỷ không hiện ở đâu cả (Huỷ là xoá; phiếu đã ghi sổ bị huỷ chỉ còn để sổ cái trỏ về).
   const recent = (
     await db.query(
-      `${VOUCHER_SELECT} WHERE v.tenant_id = $1 AND v.status <> 'CANCELLED' AND ($2::boolean OR v.created_by = $3 OR v.kind = ANY($4::text[]))
+      `${VOUCHER_SELECT} WHERE v.tenant_id = $1 AND v.status <> 'CANCELLED' AND ($2::boolean OR ${OWNER_SQL.replace('?', '$3')} OR v.kind = ANY($4::text[]))
         ORDER BY v.created_at DESC LIMIT 8`,
       [tenantId, visibleAll, actor.userId, kinds],
     )

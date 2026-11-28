@@ -33,6 +33,7 @@ import {
   type QuoteSeller,
   hasQuoteSeller,
   normalizeQuoteSeller,
+  type QuoteSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type {
@@ -68,7 +69,7 @@ import {
 } from './postgres-sales-organization.store.js';
 import type { CrmDatabase } from './crm.database.js';
 import { writeCrmOutbox } from './crm-outbox.js';
-import { SqlConditions, constraintViolation, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList} from './sql-helpers.js';
+import { SqlConditions, constraintViolation, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 
 /** Thực thể ghi vào `audit_log`; `metadata.versionNo` là phiên bản liên quan. */
 export const QUOTE_AUDIT_ENTITY = 'quote';
@@ -217,6 +218,24 @@ const HEAD_FROM = `
   LEFT JOIN crm_schema.opportunities o ON o.id = q.opportunity_id
   LEFT JOIN crm_schema.quote_versions v ON v.quote_id = q.id AND v.version_no = q.current_version`;
 
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const QUOTE_SORT_COLUMNS: Record<QuoteSortKey, string> = {
+  id: 'q.id',
+  code: textSort('q.code'),
+  opportunityId: 'q.opportunity_id',
+  opportunityName: textSort('o.name'),
+  customerId: 'q.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  ownerUserId: 'q.owner_user_id',
+  status: textSort('q.status'),
+  currentVersion: 'q.current_version',
+  quoteName: textSort('v.quote_name'),
+  validUntil: 'q.valid_until',
+  totalAmount: 'v.total_amount',
+  updatedAt: 'q.updated_at',
+};
+
 const VERSION_COLUMNS = `
   v.id, v.version_no, v.status, v.revision, v.valid_until::text AS valid_until, v.price_date::text AS price_date,
   v.priced_on::text AS priced_on, v.price_list_id, pl.code AS price_list_code, pl.name AS price_list_name,
@@ -271,6 +290,7 @@ export class PostgresQuoteStore implements QuoteStore {
         orderBy: 'q.updated_at DESC, q.id DESC',
         atColumn: 'q.updated_at',
         idColumn: 'q.id',
+        sortColumns: QUOTE_SORT_COLUMNS,
       },
       filter,
       toSummary,

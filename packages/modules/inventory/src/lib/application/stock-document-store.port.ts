@@ -9,6 +9,7 @@ import type {
   StockDocumentType,
   QualityStatus,
 } from '@enterprise-platform/contracts-inventory';
+import type { ReturnedLineUsage } from '../domain/sales-return-policy.js';
 import type { PostingOrigin } from '../domain/stock-document-policy.js';
 
 export const STOCK_DOCUMENT_STORE = Symbol('STOCK_DOCUMENT_STORE');
@@ -108,6 +109,13 @@ export type StockDocumentChange =
       readonly to: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
       readonly actorId: string;
       readonly reason?: string;
+      /**
+       * Người làm ghi vào sự kiện huỷ (`inventory.stock-document.cancelled`); không khai thì là `actorId`. Phân hệ khác
+       * huỷ thay mà không gửi người làm thì `null` (không ghi id hệ thống vào sự kiện).
+       */
+      readonly eventActorId?: string | null;
+      /** Phân hệ nguồn tự huỷ qua API nội bộ: ghi `cancelledBySource` vào sự kiện huỷ. */
+      readonly bySource?: boolean;
     }
   | { readonly kind: 'post'; readonly actorId: string };
 
@@ -122,6 +130,14 @@ export interface IdempotentDocumentRef {
   readonly sourceId?: string;
 }
 
+/** Số liệu đọc dưới khoá chứng từ xuất gốc để lập phiếu nhập trả theo nó. */
+export interface ReturnDraftContext {
+  /** Mã chứng từ đảo của chứng từ gốc; chưa bị đảo thì null. */
+  readonly reversedByCode: string | null;
+  /** Các dòng nhập trả chưa huỷ (chưa bị đảo) đang tham chiếu dòng của chứng từ gốc. */
+  readonly returned: readonly ReturnedLineUsage[];
+}
+
 export interface StockDocumentStore {
   list(tenantId: string, query: StockDocumentListQuery): Promise<StockDocumentPage>;
   /** Tìm theo id (UUID) hoặc theo mã chứng từ. */
@@ -134,6 +150,8 @@ export interface StockDocumentStore {
     tenantId: string,
     prefixes: readonly string[],
   ): Promise<IdempotentDocumentRef[]>;
+  /** Chứng từ của các nguồn (`source_type`, `source_id`), kèm dòng; mới nhất trước trong mỗi nguồn. */
+  listBySources(tenantId: string, sourceType: string, sourceIds: readonly string[]): Promise<StockDocument[]>;
   /** Tạo chứng từ Nháp. Có `idempotencyKey` đã dùng thì trả chứng từ cũ. */
   create(tenantId: string, input: NewStockDocumentInput): Promise<StockDocument>;
   /**
@@ -156,6 +174,17 @@ export interface StockDocumentStore {
     postedBy: string,
     options?: PostOptions,
   ): Promise<PostedStockDocument>;
+  /**
+   * Phiếu nhập trả NHÁP theo một chứng từ xuất đã ghi sổ, trong một transaction: khoá chứng từ gốc; khoá chống lặp đã
+   * có thì trả phiếu đã tạo (khác `requestHash` thì 409); không thì gọi `build` trên chứng từ gốc đã khoá cùng phần đã
+   * nhập trả, rồi tạo phiếu theo kết quả. `build` ném lỗi thì không gì được ghi.
+   */
+  createReturnDraft(
+    tenantId: string,
+    originalKey: string,
+    replay: { readonly idempotencyKey: string; readonly requestHash: string },
+    build: (original: StockDocument, context: ReturnDraftContext) => NewStockDocumentInput,
+  ): Promise<StockDocument>;
   /**
    * Tạo chứng từ đảo của chứng từ gốc và ghi sổ ngay, trong một transaction.
    * `check` chạy trên chứng từ gốc đã khoá.

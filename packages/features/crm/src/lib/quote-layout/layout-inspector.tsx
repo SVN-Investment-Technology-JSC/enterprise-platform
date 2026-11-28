@@ -28,11 +28,12 @@ import {
   type QuoteLayoutTotalsBlock,
 } from '@enterprise-platform/contracts-crm';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowUp, Bold, GripVertical, ImagePlus, Italic, Plus, Trash2, Underline } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Bold, FileText, GripVertical, ImagePlus, Italic, Plus, Trash2, Underline } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { equalizeColumnWidths, lineTableError, moveItem, visibleWidthTotal, type BlockPatch, type PagePatch } from './layout-designer.model';
 import { AlignField, CheckField, FieldRow, NumberField, SegmentedField, TextField } from './layout-fields';
 import { readLayoutImage } from './layout-image';
+import { BLOCK_ICONS, PALETTE_DESCRIPTIONS } from './layout-palette';
 import styles from './layout-designer.module.scss';
 import { QUOTE_LAYOUT_BLOCK_LABELS } from './quote-layout-blocks';
 
@@ -68,6 +69,8 @@ export interface LayoutInspectorProps {
   readonly onBlockChange: (patch: BlockPatch, typingKey?: string) => void;
   readonly onPageChange: (patch: PagePatch, typingKey?: string) => void;
   readonly onEndTyping: () => void;
+  /** Bỏ chọn khối để về thiết lập trang. */
+  readonly onDeselect?: () => void;
 }
 
 interface EditorContext<B extends QuoteLayoutBlock> {
@@ -575,7 +578,6 @@ function DividerEditor({ block, set }: EditorContext<QuoteLayoutDividerBlock>) {
       <NumberField
         label="Độ dày"
         unit="pt"
-        step={0.5}
         value={block.thicknessPt}
         {...LIMITS.dividerThicknessPt}
         onChange={(thicknessPt) => thicknessPt !== undefined && set({ thicknessPt })}
@@ -636,46 +638,48 @@ export function PageSettings({ layout, onPageChange }: Pick<LayoutInspectorProps
   );
   return (
     <>
-      <FieldRow label="Khổ giấy">
-        <SearchableSelect
-          options={PAPER_OPTIONS}
-          value={layout.paper}
-          clearable={false}
-          searchInDropdown
-          hideDropdownSearch
-          height={34}
-          onChange={(value) => value && onPageChange({ paper: value as QuoteLayout['paper'] })}
+      <Section title="Khổ giấy, chữ">
+        <FieldRow label="Khổ giấy">
+          <SearchableSelect
+            options={PAPER_OPTIONS}
+            value={layout.paper}
+            clearable={false}
+            searchInDropdown
+            hideDropdownSearch
+            height={34}
+            onChange={(value) => value && onPageChange({ paper: value as QuoteLayout['paper'] })}
+          />
+        </FieldRow>
+        <FieldRow label="Hướng giấy">
+          <SearchableSelect
+            options={ORIENTATION_OPTIONS}
+            value={layout.orientation}
+            clearable={false}
+            searchInDropdown
+            hideDropdownSearch
+            height={34}
+            onChange={(value) => value && onPageChange({ orientation: value as QuoteLayout['orientation'] })}
+          />
+        </FieldRow>
+        <FieldRow label="Font chữ">
+          <SearchableSelect
+            options={FONT_OPTIONS}
+            value={layout.fontFamily}
+            clearable={false}
+            searchInDropdown
+            hideDropdownSearch
+            height={34}
+            onChange={(value) => value && onPageChange({ fontFamily: value as QuoteLayout['fontFamily'] })}
+          />
+        </FieldRow>
+        <NumberField
+          label="Cỡ chữ"
+          unit="pt"
+          value={layout.fontSizePt}
+          {...LIMITS.fontSizePt}
+          onChange={(fontSizePt) => fontSizePt !== undefined && onPageChange({ fontSizePt })}
         />
-      </FieldRow>
-      <FieldRow label="Hướng giấy">
-        <SearchableSelect
-          options={ORIENTATION_OPTIONS}
-          value={layout.orientation}
-          clearable={false}
-          searchInDropdown
-          hideDropdownSearch
-          height={34}
-          onChange={(value) => value && onPageChange({ orientation: value as QuoteLayout['orientation'] })}
-        />
-      </FieldRow>
-      <FieldRow label="Font chữ">
-        <SearchableSelect
-          options={FONT_OPTIONS}
-          value={layout.fontFamily}
-          clearable={false}
-          searchInDropdown
-          hideDropdownSearch
-          height={34}
-          onChange={(value) => value && onPageChange({ fontFamily: value as QuoteLayout['fontFamily'] })}
-        />
-      </FieldRow>
-      <NumberField
-        label="Cỡ chữ"
-        unit="pt"
-        value={layout.fontSizePt}
-        {...LIMITS.fontSizePt}
-        onChange={(fontSizePt) => fontSizePt !== undefined && onPageChange({ fontSizePt })}
-      />
+      </Section>
       <Section title="Lề trang">
         <div className={styles.marginGrid}>
           {margin('top', 'Trên')}
@@ -699,13 +703,18 @@ function ErrorList({ errors }: { errors: readonly QuoteLayoutError[] }) {
   );
 }
 
-export function LayoutInspector({ layout, block, blockNumber, errors, customFields, onBlockChange, onPageChange, onEndTyping }: LayoutInspectorProps) {
+export function LayoutInspector({ layout, block, blockNumber, errors, customFields, onBlockChange, onPageChange, onEndTyping, onDeselect }: LayoutInspectorProps) {
   if (!block) {
     return (
       <div className={styles.inspector} aria-label="Thuộc tính trang">
         <header className={styles.inspectorHead}>
-          <h2>Thiết lập trang</h2>
-          <p className={styles.muted}>Chọn một khối trên trang để sửa thuộc tính của khối.</p>
+          <span className={styles.inspectorIcon} aria-hidden="true">
+            <FileText size={16} />
+          </span>
+          <div className={styles.inspectorHeadText}>
+            <h2>Thiết lập trang</h2>
+            <p className={styles.muted}>Chọn một khối trên trang để sửa thuộc tính của khối.</p>
+          </div>
         </header>
         <ErrorList errors={errors} />
         <PageSettings layout={layout} onPageChange={onPageChange} />
@@ -715,22 +724,36 @@ export function LayoutInspector({ layout, block, blockNumber, errors, customFiel
   const set = (patch: BlockPatch, field?: string) => onBlockChange(patch, field ? `${block.id}:${field}` : undefined);
   return (
     <div className={styles.inspector} aria-label={`Thuộc tính ${QUOTE_LAYOUT_BLOCK_LABELS[block.type]}`}>
+      {onDeselect ? (
+        <button type="button" className={styles.backButton} onClick={onDeselect}>
+          <ArrowLeft size={13} aria-hidden="true" /> Thiết lập trang
+        </button>
+      ) : null}
       <header className={styles.inspectorHead}>
-        <h2>
-          {QUOTE_LAYOUT_BLOCK_LABELS[block.type]} <span className={styles.muted}>(khối {blockNumber})</span>
-        </h2>
+        <span className={styles.inspectorIcon} aria-hidden="true">
+          {BLOCK_ICONS[block.type]}
+        </span>
+        <div className={styles.inspectorHeadText}>
+          <h2>
+            {QUOTE_LAYOUT_BLOCK_LABELS[block.type]} <span className={styles.muted}>(khối {blockNumber})</span>
+          </h2>
+          <p className={styles.muted}>{PALETTE_DESCRIPTIONS[block.type]}</p>
+        </div>
       </header>
       <ErrorList errors={errors} />
       <BlockEditor key={block.id} block={block} customFields={customFields} set={set} endTyping={onEndTyping} />
-      <NumberField
-        key={`${block.id}-margin`}
-        label="Khoảng cách phía trên"
-        unit="mm"
-        optional
-        value={block.marginTopMm}
-        {...LIMITS.blockMarginTopMm}
-        onChange={(marginTopMm) => set({ marginTopMm })}
-      />
+      <Section title="Khoảng cách">
+        <NumberField
+          key={`${block.id}-margin`}
+          label="Khoảng cách phía trên"
+          unit="mm"
+          optional
+          value={block.marginTopMm}
+          {...LIMITS.blockMarginTopMm}
+          onChange={(marginTopMm) => set({ marginTopMm })}
+        />
+        <p className={styles.fieldHint}>Để trống thì dùng khoảng cách mặc định.</p>
+      </Section>
     </div>
   );
 }

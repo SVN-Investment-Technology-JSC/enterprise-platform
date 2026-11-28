@@ -96,6 +96,8 @@ export interface ReceiptFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 
@@ -105,6 +107,8 @@ export interface AdjustmentFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 
@@ -170,10 +174,11 @@ export interface ReceivableStore {
   listAdjustments(tenantId: string, scope: CrmDataScope, filter: AdjustmentFilter): Promise<CrmPage<ReceivableAdjustment>>;
   getAdjustment(tenantId: string, scope: CrmDataScope, id: string): Promise<ReceivableAdjustment | undefined>;
   /** Tạo điều chỉnh Chờ duyệt; trùng `sourceType`/`sourceId` thì trả điều chỉnh đã có (`created = false`). */
-  createAdjustment(tenantId: string, record: NewAdjustmentRecord, actorId: string): Promise<{ id: string; created: boolean }>;
+  /** `actorName`: tên người lập cho nội dung thông báo chờ duyệt (sự kiện ghi trong cùng transaction). */
+  createAdjustment(tenantId: string, record: NewAdjustmentRecord, actorId: string, actorName?: string | null): Promise<{ id: string; created: boolean }>;
   /** Duyệt: ghi dòng ADJUSTMENT (giảm trừ chia vào khoản nợ theo hạn sớm trước). */
-  approveAdjustment(tenantId: string, id: string, revision: number, actorId: string, today: string): Promise<void>;
-  cancelAdjustment(tenantId: string, id: string, revision: number, reason: string, actorId: string): Promise<void>;
+  approveAdjustment(tenantId: string, id: string, revision: number, actorId: string, today: string, actorName?: string | null): Promise<void>;
+  cancelAdjustment(tenantId: string, id: string, revision: number, reason: string, actorId: string, actorName?: string | null): Promise<void>;
   settings(tenantId: string): Promise<ReceivableSettings>;
   saveSettings(tenantId: string, settings: ReceivableSettings, actorId: string): Promise<void>;
   /** Đợt thanh toán điều kiện nghiệm thu (hoặc giao hàng chưa tự kích hoạt): ghi nhận nợ bằng tay. */

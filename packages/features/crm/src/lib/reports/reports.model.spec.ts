@@ -1,5 +1,5 @@
 import type { SalesReport } from '@enterprise-platform/contracts-crm';
-import { barPercent, periodPresets, salesRowLabel, salesSheet, vietnamToday } from './reports.model';
+import { alertCounts, alertDaysText, barPercent, periodPresets, salesRowLabel, salesSheet, vietnamToday } from './reports.model';
 
 describe('reports.model', () => {
   it('kỳ chọn nhanh tính từ hôm nay', () => {
@@ -42,5 +42,17 @@ describe('reports.model', () => {
     expect(sheet.rows[0][0]).toBe('Doanh thu, lợi nhuận theo nhân viên từ 01/10/2026 đến 28/10/2026');
     expect(sheet.rows[2]).toEqual(['NV1', null, 2, 2_000_000, 200_000, 1_660_000, 340_000, 17, 1]);
     expect(sheet.rows[3][0]).toBe('Tổng cộng');
+  });
+
+  it('số ngày của cảnh báo và số đếm theo loại', () => {
+    expect(alertDaysText('QUOTE_PENDING', 3)).toBe('Chờ 3 ngày');
+    expect(alertDaysText('CONTRACT_EXPIRING', 12)).toBe('Còn 12 ngày');
+    expect(alertDaysText('CONTRACT_EXPIRING', 0)).toBe('Hết hạn hôm nay');
+    expect(alertDaysText('DELIVERY_LATE', 5)).toBe('Trễ 5 ngày');
+    expect(alertCounts([{ kind: 'QUOTE_PENDING' }, { kind: 'DELIVERY_LATE' }, { kind: 'DELIVERY_LATE' }])).toEqual({
+      QUOTE_PENDING: 1,
+      CONTRACT_EXPIRING: 0,
+      DELIVERY_LATE: 2,
+    });
   });
 });

@@ -18,7 +18,7 @@ import {
   requiredText,
   requiredVersion,
 } from '../domain/fields.js';
-import { decodeCursor, pageLimit, pageNumber } from '../domain/pagination.js';
+import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { requireSalesWriter } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
@@ -57,6 +57,7 @@ export class ActivityService {
       status: optionalEnum(query.status, ACTIVITY_STATUSES, 'trạng thái'),
       cursor: decodeCursor(query.cursor),
       page: pageNumber(query.page),
+      sort: sortParam(query.sort),
       limit: pageLimit(query.limit),
     });
   }

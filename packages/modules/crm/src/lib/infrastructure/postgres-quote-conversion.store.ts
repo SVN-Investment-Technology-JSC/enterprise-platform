@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AppliedDiscountPolicy, ConvertQuoteResult, DiscountStacking } from '@enterprise-platform/contracts-crm';
+import { defaultContractTitle, type AppliedDiscountPolicy, type ConvertQuoteResult, type DiscountStacking } from '@enterprise-platform/contracts-crm';
 import type { OrderLineRecord, QuoteConversionStore } from '../application/sales-order-store.port.js';
 import { CrmConflictError } from '../domain/crm.error.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
@@ -61,7 +61,7 @@ export class PostgresQuoteConversionStore implements QuoteConversionStore {
         {
           type: 'SALE',
           customerId: quote.customer_id,
-          title: `Hợp đồng theo báo giá ${quote.code}`,
+          title: defaultContractTitle({ quoteName: version.quote_name, customerName: quote.customer_name, quoteCode: quote.code }),
           signedDate: null,
           validFrom: options.today,
           validTo: null,

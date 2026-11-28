@@ -6,6 +6,7 @@ import {
   type QuotePromotionSnapshot,
   type SavePromotionCatalogRequest,
 } from '@enterprise-platform/contracts-crm';
+import { todayLocalIso } from './components/dates';
 import { formatMoney } from './sales.model';
 
 export const PROMOTION_DISCOUNT_LABELS: Readonly<
@@ -157,7 +158,7 @@ export function canEditQuotePromotions(
 
 /** Hôm nay dạng `yyyy-mm-dd` (giờ máy người dùng); chỉ để gắn nhãn hiệu lực, server quyết định `effective`. */
 export function todayIso(now: Date = new Date()): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return todayLocalIso(now);
 }
 
 /** Hai danh sách id có cùng tập phần tử (không xét thứ tự). */

@@ -29,6 +29,7 @@ import {
   Ellipsis,
   FileDown,
   FileUp,
+  LayoutTemplate,
   Loader2,
   RotateCcw,
   Save,
@@ -40,6 +41,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { CrmDialog } from '../components/crm-ui';
+import { ErrorState, LoadingState } from '../ui/page';
 import { errorMessage, getQuoteTemplateLayout, listQuoteCustomFields, saveQuoteTemplateLayout, type CrmApiError } from '../crm-api';
 import { clearTemplateLayoutCache } from './use-template-layout';
 import {
@@ -76,6 +78,7 @@ import { FONT_OPTIONS, FONT_SIZE_OPTIONS, LayoutInspector, ORIENTATION_OPTIONS, 
 import { NumberField } from './layout-fields';
 import { LayoutPalette } from './layout-palette';
 import { ExportMenu } from './export-menu';
+import { QUOTE_LAYOUT_BLOCK_LABELS } from './quote-layout-blocks';
 import { emptyQuoteLayoutData, sampleQuoteLayoutData } from './quote-layout.data';
 import { QuoteLayoutView, quoteLayoutPageSize } from './quote-layout-view';
 
@@ -562,11 +565,16 @@ export function LayoutDesigner({ template, onClose, onSaved }: LayoutDesignerPro
   const topBar = (
     <header className={styles.topBar}>
       <div className={styles.topTitle}>
-        <span className={styles.topKicker}>Thiết kế bố cục</span>
-        <strong title={template.name}>{template.name}</strong>
-        {dirty ? <span className={styles.dirtyBadge}>Chưa lưu</span> : null}
+        <span className={styles.topIcon} aria-hidden="true">
+          <LayoutTemplate size={18} />
+        </span>
+        <div className={styles.topTitleText}>
+          <span className={styles.topKicker}>Thiết kế bố cục in báo giá</span>
+          <strong title={template.name}>{template.name}</strong>
+        </div>
+        {dirty ? <span className={styles.dirtyBadge}>Chưa lưu</span> : ready && hasStored ? <span className={styles.savedBadge}>Đã lưu</span> : null}
       </div>
-      <div className={styles.topTools}>
+      <div className={styles.topTools} role="group" aria-label="Khổ giấy, chữ, lề">
         <div className={styles.toolGroup} title="Khổ giấy">
           <span className={styles.toolCaption}>Khổ</span>
           <SearchableSelect
@@ -649,7 +657,8 @@ export function LayoutDesigner({ template, onClose, onSaved }: LayoutDesignerPro
             </div>
           ) : null}
         </div>
-        <span className={styles.toolDivider} aria-hidden="true" />
+      </div>
+      <div className={styles.topActions}>
         <button
           type="button"
           role="switch"
@@ -793,14 +802,15 @@ export function LayoutDesigner({ template, onClose, onSaved }: LayoutDesignerPro
   const body =
     status === 'loading' ? (
       <div className={styles.stateBox}>
-        <Loader2 size={18} className={styles.spin} aria-hidden="true" /> Đang tải bố cục…
+        <div className={styles.stateCard}>
+          <LoadingState lines={5} label="Đang tải bố cục" />
+        </div>
       </div>
     ) : status === 'error' ? (
-      <div className={styles.stateBox} role="alert">
-        <p>{loadError}</p>
-        <button type="button" className={styles.buttonGhost} onClick={() => void load()}>
-          Thử lại
-        </button>
+      <div className={styles.stateBox}>
+        <div className={styles.stateCard}>
+          <ErrorState message={loadError ?? 'Không tải được bố cục của mẫu.'} onRetry={() => void load()} />
+        </div>
       </div>
     ) : (
       <div className={styles.body}>
@@ -836,7 +846,10 @@ export function LayoutDesigner({ template, onClose, onSaved }: LayoutDesignerPro
               blockProps={blockProps}
             />
             {present.blocks.length === 0 ? (
-              <div className={cx(styles.emptyHint, dropGap !== null && styles.emptyHintActive)}>Kéo khối vào đây, hoặc bấm một khối trong thư viện.</div>
+              <div className={cx(styles.emptyHint, dropGap !== null && styles.emptyHintActive)}>
+                <LayoutTemplate size={22} aria-hidden="true" />
+                <span>Kéo khối vào đây, hoặc bấm một khối trong thư viện.</span>
+              </div>
             ) : null}
           </div>
         </main>
@@ -850,15 +863,32 @@ export function LayoutDesigner({ template, onClose, onSaved }: LayoutDesignerPro
             onBlockChange={changeBlock}
             onPageChange={changePage}
             onEndTyping={stopTyping}
+            onDeselect={() => setSelectedId(null)}
           />
         </aside>
       </div>
     );
 
+  const orientationLabel = ORIENTATION_OPTIONS.find((option) => option.value === present.orientation)?.label ?? '';
+  const statusBar = ready ? (
+    <footer className={styles.statusBar}>
+      <span>
+        {present.paper} {orientationLabel.toLowerCase()} · {present.fontFamily} {present.fontSizePt} pt · {present.blocks.length} khối
+      </span>
+      <span className={styles.statusSelected}>
+        {selectedBlock ? `Đang chọn: ${QUOTE_LAYOUT_BLOCK_LABELS[selectedBlock.type]} (khối ${selectedIndex + 1})` : 'Chưa chọn khối nào'}
+      </span>
+      <span className={styles.shortcuts} aria-label="Phím tắt">
+        <kbd>Delete</kbd> xoá khối · <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> di chuyển · <kbd>Ctrl</kbd>+<kbd>Z</kbd> hoàn tác · <kbd>Ctrl</kbd>+<kbd>Y</kbd> làm lại
+      </span>
+    </footer>
+  ) : null;
+
   const overlay = (
     <div className={styles.root} role="dialog" aria-modal="true" aria-label={`Thiết kế bố cục mẫu ${template.name}`}>
       {topBar}
       {body}
+      {statusBar}
       <CrmDialog
         open={dialog === 'close'}
         title={DISCARD_CHANGES_QUESTION}

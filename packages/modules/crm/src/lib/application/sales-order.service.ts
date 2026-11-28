@@ -2,14 +2,22 @@ import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_CONTRACT_EXPIRING_DAYS,
   DEFAULT_RESERVATION_HOLD_DAYS,
+  canRequestDeliveryReturn,
+  deliveriesToReturn,
   lineWarehouseCode,
   SALES_ORDER_LINES_MAX,
   SALES_ORDER_STATUSES,
   type ContractDetail,
+  type CancelSalesOrderRequest,
   type CreateSalesOrderRequest,
   type CrmMaterialStock,
   type CrmPage,
   type CrmWarehouseOption,
+  type DeliveryPlan,
+  type RequestIssueAllEntry,
+  type RequestIssueAllFailure,
+  type RequestIssueAllRequest,
+  type RequestIssueAllResult,
   type SalesOrderActionRequest,
   type SalesOrderDetail,
   type SalesOrderLine,
@@ -26,6 +34,7 @@ import {
 import { assertContractUsableForOrder } from '../domain/contract.js';
 import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { round3, validateDeliveryLines } from '../domain/delivery-plan.js';
+import { issuePrecheck, planIssueAll, type IssueProblem } from '../domain/issue-plan.js';
 import {
   isUuid,
   normalizeSearch,
@@ -36,7 +45,7 @@ import {
   optionalText,
   requiredText,
 } from '../domain/fields.js';
-import { decodeCursor, pageLimit, pageNumber } from '../domain/pagination.js';
+import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { priceQuote, type PricingLineInput } from '../domain/pricing-engine.js';
 import {
   assertOrderTransition,
@@ -131,7 +140,8 @@ function addDays(date: string, days: number): string {
  *   đồng đang giữ đủ hàng thì dùng phần giữ của hợp đồng, không giữ thêm.
  * - Đợt giao: tổng các đợt không vượt số lượng đơn; yêu cầu xuất tạo chứng từ
  *   xuất nháp ở Kho (khoá `crm-delivery:<id>`), dòng dịch vụ không gửi Kho.
- * - Huỷ: có lý do; nhả phần giữ còn lại của đơn, không đụng phần đã xuất.
+ * - Huỷ: có lý do; nhả phần giữ còn lại của đơn. Đợt đã xuất kho: quản lý kinh doanh xác nhận, Kho lập phiếu nhập trả
+ *   nháp; nhập trả ghi sổ thì trừ số đã giao, ghi bút đảo công nợ (dịch vụ đã giao giữ công nợ).
  */
 export class SalesOrderService {
   constructor(
@@ -164,6 +174,7 @@ export class SalesOrderService {
       today: this.today(),
       cursor: decodeCursor(query.cursor),
       page: pageNumber(query.page),
+      sort: sortParam(query.sort),
       limit: pageLimit(query.limit),
     });
   }
@@ -216,6 +227,7 @@ export class SalesOrderService {
       customerGroupId: customer.groupId,
       priceListId,
       contractId: contract?.id ?? null,
+      quoteContract: contract?.quoteId ? contract : undefined,
       lines: drafts,
       shipping: header.shipping,
     });
@@ -283,15 +295,9 @@ export class SalesOrderService {
       );
       return this.get(actor, id);
     }
+    const contract = order.contractId ? await this.contracts.getContract(actor.tenantId, ALL, order.contractId) : undefined;
     const drafts =
-      request.lines === undefined
-        ? order.lines.map(lineDraftOf)
-        : await this.drafts(
-            actor.tenantId,
-            request.lines,
-            order.lines,
-            order.contractId ? (await this.contracts.getContract(actor.tenantId, ALL, order.contractId))?.lines : undefined,
-          );
+      request.lines === undefined ? order.lines.map(lineDraftOf) : await this.drafts(actor.tenantId, request.lines, order.lines, contract?.lines);
     const customer = await this.customers.getCustomer(actor.tenantId, ALL, order.customerId);
     const date = header.priceDate ?? this.today();
     const priceListId = await this.orderPriceList(actor.tenantId, priceListRequested, order.priceListId, drafts.length > 0, date);
@@ -301,6 +307,7 @@ export class SalesOrderService {
       customerGroupId: customer?.groupId ?? null,
       priceListId,
       contractId: order.contractId,
+      quoteContract: contract?.quoteId ? contract : undefined,
       lines: drafts,
       shipping: header.shipping,
     });
@@ -473,17 +480,63 @@ export class SalesOrderService {
     }
   }
 
-  async cancel(actor: CrmActor, id: string, request: SalesOrderActionRequest): Promise<SalesOrderDetail> {
+  /**
+   * Huỷ đơn (có lý do). Đơn có đợt Đã xuất kho còn hàng ở phía khách (`deliveriesToReturn`): chỉ quản lý kinh doanh
+   * (như đóng tay) và phải xác nhận nhập trả (`confirmReturn`); store xếp lệnh yêu cầu Kho lập phiếu nhập trả nháp cho
+   * từng đợt. Dịch vụ đã giao giữ công nợ. Store so `revision` nên Kho xuất thêm giữa chừng thì người dùng phải tải lại.
+   */
+  async cancel(actor: CrmActor, id: string, request: CancelSalesOrderRequest): Promise<SalesOrderDetail> {
     requireOrderWriter(actor);
     const order = await this.get(actor, id);
     const revision = this.expect(order, request?.revision);
     assertOrderTransition(order.status, 'CANCELLED');
     const reason = optionalText(request?.reason, 2000, 'lý do');
     if (!reason) throw new CrmValidationError('REASON_REQUIRED', 'Phải ghi lý do huỷ đơn.');
+    const returns = deliveriesToReturn(order);
+    if (returns.length) {
+      if (!crmSeesEverything(actor)) {
+        throw new CrmForbiddenError('Đơn đã có hàng xuất kho; chỉ quản lý kinh doanh mới được huỷ đơn và yêu cầu nhập trả.');
+      }
+      if (request?.confirmReturn !== true) {
+        const codes = returns.map((delivery) => delivery.code);
+        throw new CrmConflictError(
+          'RETURN_CONFIRMATION_REQUIRED',
+          `Huỷ đơn sẽ yêu cầu Kho nhập trả hàng của ${codes.length} đợt đã xuất (${codes.join(', ')}); vui lòng xác nhận.`,
+          { deliveries: codes },
+        );
+      }
+    }
     await this.orders.cancel(actor.tenantId, id, revision, order.status, reason, actor.userId);
     // Nhả phần giữ ngay sau khi ghi; lỗi để job gửi lại.
     await this.dispatcher.dispatch(actor.tenantId).catch(() => undefined);
     return this.get(actor, id);
+  }
+
+  /**
+   * Yêu cầu Kho nhập trả lại một đợt của đơn đã huỷ: phần còn lại sau lần nhập trả một phần, hoặc sau khi thủ kho huỷ
+   * phiếu nhập trả. Quản lý kinh doanh, như huỷ đơn có hàng đã xuất.
+   */
+  async requestDeliveryReturn(actor: CrmActor, orderId: string, deliveryId: string, request: SalesOrderActionRequest): Promise<SalesOrderDetail> {
+    requireOrderWriter(actor);
+    if (!crmSeesEverything(actor)) throw new CrmForbiddenError('Chỉ quản lý kinh doanh mới được yêu cầu nhập trả.');
+    const order = await this.get(actor, orderId);
+    const revision = this.expect(order, request?.revision);
+    const delivery = order.deliveries.find((entry) => entry.id === deliveryId);
+    if (!delivery) throw new CrmNotFoundError('Không tìm thấy đợt giao.');
+    if (!canRequestDeliveryReturn(order, delivery)) {
+      throw new CrmConflictError(
+        'RETURN_NOT_REQUESTABLE',
+        order.status !== 'CANCELLED'
+          ? 'Chỉ yêu cầu nhập trả cho đợt của đơn đã huỷ.'
+          : delivery.returnStatus === 'REQUESTED'
+            ? 'Đợt đang chờ Kho nhập trả.'
+            : 'Đợt không còn hàng đã xuất để nhập trả.',
+      );
+    }
+    const reason = optionalText(request?.reason, 500, 'lý do');
+    await this.orders.requestDeliveryReturn(actor.tenantId, orderId, revision, deliveryId, { reason, actorId: actor.userId });
+    await this.dispatcher.dispatch(actor.tenantId).catch(() => undefined);
+    return this.get(actor, orderId);
   }
 
   /** Đã giao đủ → Hoàn tất bằng tay (Q8): quản lý kinh doanh, có lý do. */
@@ -553,6 +606,13 @@ export class SalesOrderService {
           .filter((code): code is string => !!code),
       ),
     ];
+    if (!warehouse && lineWarehouses.length > 1) {
+      // Không lấy kho mặc định của đơn cho đợt nhiều kho: Kho sẽ xuất sai kho, phần giữ ở kho đúng tự hết hạn.
+      throw new CrmValidationError(
+        'WAREHOUSE_REQUIRED',
+        `Đợt giao có hàng giữ ở nhiều kho (${lineWarehouses.join(', ')}); tách đợt theo kho, hoặc dùng "Yêu cầu xuất kho toàn bộ" để tự tách.`,
+      );
+    }
     const defaultWarehouse = lineWarehouses.length === 1 ? lineWarehouses[0] : order.warehouseCode;
     await this.orders.saveDelivery(
       actor.tenantId,
@@ -597,52 +657,206 @@ export class SalesOrderService {
     if (delivery.status !== 'PLANNED') {
       throw new CrmConflictError('DELIVERY_ALREADY_REQUESTED', 'Đợt giao đã yêu cầu xuất kho.');
     }
-    const byId = new Map(order.lines.map((line) => [line.id, line]));
-    const stock = delivery.lines.filter((line) => line.materialKind !== 'SERVICE');
-    let document: IssueRequestResult | null = null;
-    if (stock.length) {
-      // Kho xuất: kho của đợt giao; chưa chọn thì kho chung của các dòng trong đợt (dòng ở nhiều kho thì phải chọn).
-      const lineWarehouses = [
-        ...new Set(stock.map((line) => lineWarehouseCode(byId.get(line.orderLineId) ?? {}, order.warehouseCode)).filter((code): code is string => !!code)),
-      ];
-      const warehouseCode = delivery.warehouseCode ?? (lineWarehouses.length === 1 ? lineWarehouses[0] : null) ?? (lineWarehouses.length ? null : order.warehouseCode);
-      if (!warehouseCode) {
-        throw new CrmValidationError(
-          'WAREHOUSE_REQUIRED',
-          lineWarehouses.length > 1
-            ? `Đợt giao có hàng ở nhiều kho (${lineWarehouses.join(', ')}); chọn kho xuất cho đợt giao hoặc tách đợt theo kho.`
-            : 'Vui lòng chọn kho xuất cho đợt giao.',
-        );
-      }
-      document = await this.inventory.createIssueRequest(actor.tenantId, {
-        idempotencyKey: issueRequestIdempotencyKey(delivery.id),
-        warehouseCode,
-        sourceType: CRM_DELIVERY_SOURCE_TYPE,
-        sourceId: delivery.id,
-        documentDate: delivery.plannedDate,
-        note: `Giao hàng đơn ${order.code}, đợt ${delivery.code}`,
-        lines: stock.map((line) => {
-          const orderLine = byId.get(line.orderLineId);
-          // Trừ vào phần đã giữ khi cùng kho giữ và còn đủ phần giữ; không thì xuất từ tồn khả dụng.
-          const useReservation =
-            orderLine?.reservationStatus === 'HELD' &&
-            !!orderLine.reservationCode &&
-            warehouseCode === lineWarehouseCode(orderLine, order.warehouseCode) &&
-            orderLine.reservedQuantity >= line.plannedQuantity;
-          const reservationId = useReservation ? (orderLine?.reservationId ?? undefined) : undefined;
-          return { materialCode: line.materialCode, quantity: line.plannedQuantity, ...(reservationId ? { reservationId } : {}) };
-        }),
-      });
+    const warehouseCode = this.issueWarehouse(order, delivery);
+    // Đợt xuất từ kho khác kho đang giữ hàng của dòng: chặn (Kho sẽ xuất từ tồn tự do, phần giữ ở kho đúng tự hết hạn).
+    const problems = issuePrecheck(
+      order,
+      [{ deliveryCode: delivery.code, warehouseCode, lines: delivery.lines.map((line) => ({ orderLineId: line.orderLineId, quantity: line.plannedQuantity })) }],
+      { strict: false },
+    ).filter((problem) => problem.code === 'RESERVATION_WAREHOUSE_MISMATCH');
+    if (problems.length) throw precheckError(problems);
+    const attempts = await this.orders.issueAttempts(actor.tenantId, orderId);
+    const document = await this.sendIssue(actor.tenantId, order, delivery, warehouseCode, attempts.get(delivery.id) ?? 1);
+    await this.markRequested(actor.tenantId, order, delivery, revision, document, actor.userId);
+    return this.get(actor, orderId);
+  }
+
+  /**
+   * Yêu cầu xuất kho toàn bộ phần còn lại của đơn: đợt Kế hoạch có sẵn (tách theo kho nếu chưa chọn kho mà có hàng ở
+   * nhiều kho) và phần chưa lập đợt (mỗi kho một đợt mới), rồi gửi Kho từng đợt. Kiểm trước phần giữ hàng của từng
+   * dòng (đúng kho, đủ số, còn hiệu lực) và báo đúng dòng, chưa gửi gì. Đợt gửi lỗi (Kho từ chối, mất kết nối) không
+   * làm hỏng đợt khác: kết quả liệt kê đợt đã gửi và đợt lỗi; bấm lại thì đợt lỗi (vẫn Kế hoạch) được gửi lại cùng khoá
+   * chống lặp `crm-delivery:<id>`. Cùng quyền với yêu cầu xuất từng đợt.
+   */
+  async requestIssueAll(actor: CrmActor, orderId: string, request: RequestIssueAllRequest): Promise<RequestIssueAllResult> {
+    requireOrderWriter(actor);
+    const order = await this.get(actor, orderId);
+    const revision = this.expect(order, request?.revision);
+    if (!canRequestIssue(order.status)) {
+      throw new CrmConflictError('ORDER_NOT_CONFIRMED', 'Đơn phải được xác nhận trước khi yêu cầu xuất kho.');
     }
-    await this.orders.markDeliveryRequested(
+    const today = this.today();
+    const requestedDate = optionalDate(request?.plannedDate, 'ngày giao');
+    // Ngày giao của đợt mới: ngày chọn, không thì ngày giao dự kiến của đơn (đã qua thì hôm nay).
+    const plannedDate = requestedDate ?? (order.expectedDeliveryDate && order.expectedDeliveryDate >= today ? order.expectedDeliveryDate : today);
+    const groups = planIssueAll(order, { plannedDate });
+    if (!groups.length) {
+      throw new CrmConflictError('NOTHING_TO_ISSUE', 'Đơn không còn số lượng nào cần yêu cầu xuất kho.');
+    }
+    const problems = issuePrecheck(order, groups, { strict: true });
+    if (problems.length) throw precheckError(problems);
+    const ids = await this.orders.applyIssuePlan(
       actor.tenantId,
       orderId,
       revision,
-      deliveryId,
-      document ? { documentId: document.documentId, documentCode: document.documentCode } : null,
+      groups.map((group) => ({
+        deliveryId: group.deliveryId,
+        changed: group.changed,
+        plannedDate: group.plannedDate,
+        warehouseCode: group.warehouseCode,
+        address: group.address,
+        note: group.note,
+        lines: group.lines,
+      })),
       actor.userId,
     );
+    const planned = await this.get(actor, orderId);
+    const attempts = await this.orders.issueAttempts(actor.tenantId, orderId);
+    const requested: RequestIssueAllEntry[] = [];
+    const failed: RequestIssueAllFailure[] = [];
+    for (const [index, id] of ids.entries()) {
+      const delivery = planned.deliveries.find((entry) => entry.id === id);
+      if (!delivery || delivery.status !== 'PLANNED') continue;
+      const warehouseCode = groups[index]?.warehouseCode ?? null;
+      try {
+        const document = await this.sendIssue(actor.tenantId, planned, delivery, this.issueWarehouse(planned, delivery), attempts.get(id) ?? 1);
+        // Đã khoá đúng đợt Kế hoạch ở store; không so `revision` để các đợt sau vẫn ghi được.
+        await this.markRequested(actor.tenantId, planned, delivery, null, document, actor.userId);
+        requested.push({ deliveryId: id, deliveryCode: delivery.code, warehouseCode, documentCode: document?.documentCode ?? null });
+      } catch (error) {
+        failed.push({
+          deliveryId: id,
+          deliveryCode: delivery.code,
+          warehouseCode,
+          code: error instanceof CrmError ? error.code : 'ISSUE_REQUEST_FAILED',
+          message: error instanceof CrmError ? error.message : 'Không gửi được yêu cầu xuất kho; vui lòng thử lại.',
+        });
+      }
+    }
+    return { order: await this.get(actor, orderId), requested, failed };
+  }
+
+  /**
+   * Người bán rút yêu cầu xuất của một đợt (Kho chưa ghi sổ): huỷ chứng từ xuất nháp ở Kho rồi đưa đợt về Kế hoạch để
+   * sửa hoặc yêu cầu xuất lại. Kho đã ghi sổ thì báo, đợt sẽ sang Đã xuất kho khi nhận kết quả. Sự kiện huỷ Kho phát
+   * về sau thấy đợt đã về Kế hoạch nên bỏ qua.
+   */
+  async cancelIssueRequest(actor: CrmActor, orderId: string, deliveryId: string, request: SalesOrderActionRequest): Promise<SalesOrderDetail> {
+    requireOrderWriter(actor);
+    const order = await this.get(actor, orderId);
+    this.expect(order, request?.revision);
+    const delivery = order.deliveries.find((entry) => entry.id === deliveryId);
+    if (!delivery) throw new CrmNotFoundError('Không tìm thấy đợt giao.');
+    if (delivery.status !== 'REQUESTED' || !delivery.issueDocumentId) {
+      throw new CrmConflictError('DELIVERY_NOT_REQUESTED', 'Chỉ huỷ được yêu cầu xuất của đợt đang chờ Kho xuất.');
+    }
+    const reason = optionalText(request?.reason, 500, 'lý do');
+    try {
+      await this.inventory.cancelIssueRequest(actor.tenantId, {
+        documentId: delivery.issueDocumentId,
+        sourceId: delivery.id,
+        reason: reason ?? `Bán hàng rút yêu cầu xuất đợt ${delivery.code}.`,
+        actorUserId: actor.userId,
+      });
+    } catch (error) {
+      if (error instanceof CrmError && error.code === 'ISSUE_REQUEST_POSTED') {
+        throw new CrmConflictError(
+          'ISSUE_ALREADY_POSTED',
+          `Kho đã ghi sổ xuất chứng từ ${delivery.issueDocumentCode ?? ''}; không huỷ được. Đợt sẽ sang Đã xuất kho khi Bán hàng nhận kết quả.`,
+        );
+      }
+      // Kho không còn chứng từ: không có gì để huỷ, vẫn đưa đợt về Kế hoạch.
+      if (!(error instanceof CrmError && error.code === 'STOCK_DOCUMENT_NOT_FOUND')) throw error;
+    }
+    // Kho đã huỷ: ghi ngay không so `revision` (người khác vừa sửa đơn thì sự kiện huỷ của Kho cũng đưa đợt về).
+    await this.orders.revertIssueRequest(actor.tenantId, orderId, deliveryId, delivery.issueDocumentId, {
+      actorId: actor.userId,
+      reason: reason ? `Rút yêu cầu xuất ${delivery.issueDocumentCode ?? ''}: ${reason}` : null,
+    });
     return this.get(actor, orderId);
+  }
+
+  /**
+   * Ghi đợt Đã yêu cầu xuất sau khi Kho đã tạo chứng từ nháp. Đơn vừa bị huỷ hay đóng (người khác thao tác cùng lúc)
+   * thì huỷ luôn chứng từ vừa tạo ở Kho (cố gắng, lỗi thì bỏ qua: Kho xuất về sau sẽ bị đánh dấu cần xử lý tay). Lỗi
+   * khác (bản cũ, đợt vừa được gửi) giữ chứng từ: gửi lại cùng khoá chống lặp nhận đúng chứng từ đó.
+   */
+  private async markRequested(
+    tenantId: string,
+    order: SalesOrderDetail,
+    delivery: DeliveryPlan,
+    revision: number | null,
+    document: { readonly documentId: string; readonly documentCode: string } | null,
+    actorId: string,
+  ): Promise<void> {
+    try {
+      await this.orders.markDeliveryRequested(tenantId, order.id, revision, delivery.id, document, actorId);
+    } catch (error) {
+      if (document && error instanceof CrmError && error.code === 'INVALID_ORDER_TRANSITION') {
+        await this.inventory
+          .cancelIssueRequest(tenantId, {
+            documentId: document.documentId,
+            sourceId: delivery.id,
+            reason: `Đơn ${order.code} không còn yêu cầu xuất được.`,
+            actorUserId: actorId,
+          })
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  /** Kho xuất của đợt: kho đã chọn, không thì kho chung của các dòng hàng kho (nhiều kho thì phải chọn hoặc tách). */
+  private issueWarehouse(order: SalesOrderDetail, delivery: DeliveryPlan): string | null {
+    const byId = new Map(order.lines.map((line) => [line.id, line]));
+    const stock = delivery.lines.filter((line) => line.materialKind !== 'SERVICE');
+    if (!stock.length) return null;
+    const lineWarehouses = [
+      ...new Set(stock.map((line) => lineWarehouseCode(byId.get(line.orderLineId) ?? {}, order.warehouseCode)).filter((code): code is string => !!code)),
+    ];
+    const warehouseCode = delivery.warehouseCode ?? (lineWarehouses.length === 1 ? lineWarehouses[0] : null) ?? (lineWarehouses.length ? null : order.warehouseCode);
+    if (!warehouseCode) {
+      throw new CrmValidationError(
+        'WAREHOUSE_REQUIRED',
+        lineWarehouses.length > 1
+          ? `Đợt giao có hàng ở nhiều kho (${lineWarehouses.join(', ')}); chọn kho xuất cho đợt giao hoặc tách đợt theo kho.`
+          : 'Vui lòng chọn kho xuất cho đợt giao.',
+      );
+    }
+    return warehouseCode;
+  }
+
+  /** Gửi Kho chứng từ xuất nháp của đợt (bỏ dòng dịch vụ); đợt chỉ có dịch vụ thì không gửi (`null`). */
+  private async sendIssue(
+    tenantId: string,
+    order: SalesOrderDetail,
+    delivery: DeliveryPlan,
+    warehouseCode: string | null,
+    attempt: number,
+  ): Promise<Pick<IssueRequestResult, 'documentId' | 'documentCode'> | null> {
+    const stock = delivery.lines.filter((line) => line.materialKind !== 'SERVICE');
+    if (!stock.length || !warehouseCode) return null;
+    const byId = new Map(order.lines.map((line) => [line.id, line]));
+    const document = await this.inventory.createIssueRequest(tenantId, {
+      idempotencyKey: issueRequestIdempotencyKey(delivery.id, attempt),
+      warehouseCode,
+      sourceType: CRM_DELIVERY_SOURCE_TYPE,
+      sourceId: delivery.id,
+      documentDate: delivery.plannedDate,
+      note: `Giao hàng đơn ${order.code}, đợt ${delivery.code}`,
+      lines: stock.map((line) => {
+        const orderLine = byId.get(line.orderLineId);
+        // Trừ vào phần đã giữ khi cùng kho giữ và còn đủ phần giữ; không thì xuất từ tồn khả dụng.
+        const useReservation =
+          orderLine?.reservationStatus === 'HELD' &&
+          !!orderLine.reservationCode &&
+          warehouseCode === lineWarehouseCode(orderLine, order.warehouseCode) &&
+          orderLine.reservedQuantity >= line.plannedQuantity;
+        const reservationId = useReservation ? (orderLine?.reservationId ?? undefined) : undefined;
+        return { materialCode: line.materialCode, quantity: line.plannedQuantity, ...(reservationId ? { reservationId } : {}) };
+      }),
+    });
+    return { documentId: document.documentId, documentCode: document.documentCode };
   }
 
   /** Tồn khả dụng theo kho của các mặt hàng (chọn kho giữ hàng, kho xuất). */
@@ -930,7 +1144,11 @@ export class SalesOrderService {
     });
   }
 
-  /** Tính giá cả đơn bằng engine giá (như báo giá); đơn từ hợp đồng dùng giá khung của chính hợp đồng. */
+  /**
+   * Tính giá cả đơn bằng engine giá (như báo giá); đơn từ hợp đồng dùng giá khung của chính hợp đồng. Đơn từ hợp đồng
+   * lập theo báo giá (`quoteContract`) chỉ gồm mặt hàng của hợp đồng, đúng giá và thuế suất đã báo: không ghi đè, không
+   * áp chính sách chiết khấu, để báo giá, hợp đồng và đơn bán khớp nhau.
+   */
   private async price(
     tenantId: string,
     input: {
@@ -939,6 +1157,7 @@ export class SalesOrderService {
       readonly customerGroupId: string | null;
       readonly priceListId: string | null;
       readonly contractId: string | null;
+      readonly quoteContract?: ContractDetail;
       readonly lines: readonly LineDraft[];
       readonly shipping: { amount: number; vatRate: number };
     },
@@ -965,18 +1184,21 @@ export class SalesOrderService {
       this.pricing.contractPricesForPricing(tenantId, input.date, input.customerId, materialIds, input.contractId),
       this.catalog.materials(tenantId, materialIds).catch(() => new Map<string, CatalogMaterial>()),
     ]);
-    const inputs: PricingLineInput[] = input.lines.map((line) => ({
+    const locked = input.quoteContract ? quoteContractPrices(input.quoteContract, input.lines) : undefined;
+    const inputs: PricingLineInput[] = input.lines.map((line, index) => ({
       materialId: line.materialId,
       materialCode: line.materialCode,
       materialName: line.materialName,
       category: line.category,
       quantity: line.quantity,
       unit: line.unit,
-      override: {
-        unitPrice: line.overrideUnitPrice,
-        discountPercent: line.overrideDiscountPercent,
-        vatRate: line.overrideVatRate,
-      },
+      override: locked
+        ? { unitPrice: locked[index].unitPrice, discountPercent: null, vatRate: locked[index].vatRate }
+        : {
+            unitPrice: line.overrideUnitPrice,
+            discountPercent: line.overrideDiscountPercent,
+            vatRate: line.overrideVatRate,
+          },
     }));
     const priced = priceQuote({
       date: input.date,
@@ -985,7 +1207,7 @@ export class SalesOrderService {
       priceListId: input.priceListId,
       lines: inputs,
       priceLists,
-      policies,
+      policies: locked ? [] : policies,
       contractPrices,
       discountCapPercent: cap,
       shipping: input.shipping.amount > 0 ? input.shipping : null,
@@ -1009,7 +1231,8 @@ export class SalesOrderService {
         priceReferenceCode: pricedLine.priceReferenceCode,
         appliedPolicies: pricedLine.appliedPolicies,
         discountPercent: pricedLine.discountPercent,
-        overridden: pricedLine.overridden,
+        // Giá khoá theo báo giá không phải ghi đè của người lập đơn.
+        overridden: locked ? false : pricedLine.overridden,
         overrideUnitPrice: line.overrideUnitPrice,
         overrideDiscountPercent: line.overrideDiscountPercent,
         overrideVatRate: line.overrideVatRate,
@@ -1026,6 +1249,45 @@ export class SalesOrderService {
     });
     return { lines, totals: priced.totals };
   }
+}
+
+/**
+ * Giá, thuế suất của từng dòng đơn lấy từ hợp đồng lập theo báo giá. Mặt hàng (cùng đơn vị) phải có trong hợp đồng và
+ * dòng không được ghi đè đơn giá, chiết khấu, thuế suất; sai thì báo đúng dòng.
+ */
+function quoteContractPrices(
+  contract: Pick<ContractDetail, 'code' | 'lines'>,
+  lines: readonly Pick<LineDraft, 'materialId' | 'materialCode' | 'unit' | 'overrideUnitPrice' | 'overrideDiscountPercent' | 'overrideVatRate'>[],
+): { unitPrice: number; vatRate: number }[] {
+  return lines.map((line, index) => {
+    const match = contract.lines.find(
+      (entry) => entry.materialId === line.materialId && entry.unit.trim().toLowerCase() === line.unit.trim().toLowerCase(),
+    );
+    if (!match) {
+      throw new CrmValidationError(
+        'CONTRACT_ITEM_NOT_IN_QUOTE',
+        `Dòng ${index + 1}: mặt hàng ${line.materialCode} (${line.unit}) không có trong hợp đồng ${contract.code} lập từ báo giá; đơn từ hợp đồng này chỉ gồm mặt hàng đã báo giá.`,
+        { line: index + 1 },
+      );
+    }
+    if (line.overrideUnitPrice !== null || line.overrideDiscountPercent !== null || line.overrideVatRate !== null) {
+      throw new CrmValidationError(
+        'CONTRACT_PRICE_LOCKED',
+        `Dòng ${index + 1}: đơn từ hợp đồng lập theo báo giá dùng đúng giá và thuế suất đã báo, không ghi đè được.`,
+        { line: index + 1 },
+      );
+    }
+    return { unitPrice: match.unitPrice, vatRate: match.vatRate };
+  });
+}
+
+/** Lỗi kiểm trước khi gửi Kho: một câu gộp các dòng, `details.lines` để giao diện hiện từng dòng. */
+function precheckError(problems: readonly IssueProblem[]): CrmConflictError {
+  return new CrmConflictError(
+    problems.length === 1 ? problems[0].code : 'ISSUE_PRECHECK_FAILED',
+    problems.length === 1 ? problems[0].message : `Chưa gửi Kho được: ${problems.map((problem) => problem.message).join(' ')}`,
+    { lines: problems },
+  );
 }
 
 /** Kho riêng chung của các dòng (đúng một kho); khác nhau hoặc không có thì rỗng. */

@@ -213,3 +213,30 @@ export function dashboardQuery(period: DashboardPeriod, custom: { from?: string;
   if (!custom.from || !custom.to) return undefined;
   return { period, from: custom.from, to: custom.to };
 }
+
+export const GRANULARITY_TEXT: Readonly<Record<DashboardGranularity, string>> = { day: 'ngày', week: 'tuần', month: 'tháng' };
+
+/**
+ * Vạch chia trục dọc "đẹp" từ 0 tới ít nhất `max` (bước 1, 2, 2,5, 5 × 10ⁿ), khoảng `target` khoảng. `integer` thì bước
+ * không nhỏ hơn 1 (số đơn). Không có số liệu dương thì chỉ có vạch 0 và 1 để khung không bị dẹt.
+ */
+export function chartTicks(max: number, target = 4, integer = false): number[] {
+  if (!(max > 0) || !Number.isFinite(max)) return [0, 1];
+  const raw = max / Math.max(1, target);
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const normalized = raw / magnitude;
+  const factor = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+  const step = integer ? Math.max(1, Math.ceil(factor * magnitude)) : factor * magnitude;
+  const count = Math.max(1, Math.ceil(max / step - 1e-9));
+  return Array.from({ length: count + 1 }, (_, index) => Number((index * step).toPrecision(12)));
+}
+
+/** Nhãn trục dọc tiền: 0 ghi "0", còn lại rút gọn (`2,5 tỷ`). */
+export function formatAxisMoney(value: number): string {
+  return value === 0 ? '0' : formatVndCompact(value);
+}
+
+/** Mốc biểu đồ hiện nhãn trục ngang: thưa bớt để tối đa `maxLabels` nhãn, luôn có mốc đầu. */
+export function showBucketLabel(index: number, count: number, maxLabels = 12): boolean {
+  return index % Math.max(1, Math.ceil(count / maxLabels)) === 0;
+}

@@ -1,8 +1,8 @@
 'use client';
 
 import {
-  STAGE_SEMANTIC_LABELS,
   STAGE_ASSIGNEE_RULES,
+  STAGE_SEMANTIC_LABELS,
   type AdminPipeline,
   type AdminPipelineStage,
   type CrmDocumentType,
@@ -12,10 +12,10 @@ import {
   type StageRequirementInput,
   type StageSemantic,
 } from '@enterprise-platform/contracts-crm';
-import { Popconfirm, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CrmDialog, Field } from '../components/crm-ui';
+import { Popconfirm, SearchableSelect, toast, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { ArrowDown, ArrowUp, GitBranch, Plus, Settings2, Star, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import {
   createPipeline,
   createPipelineStage,
@@ -33,8 +33,9 @@ import {
   updatePipeline,
   updatePipelineStage,
 } from '../crm-api';
-import { labelOptions, peopleOptions, useCrm } from '../crm-context';
+import { labelOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { Callout, Card, ChipGroup, EmptyState, FieldGroup, FormSection, IconAction, LoadingState, PersonSelect, Steps, type StepState } from '../ui';
 import local from './pipeline-settings.module.scss';
 import {
   ASSIGNEE_RULE_LABELS,
@@ -62,11 +63,21 @@ import {
   toRequirementInput,
   transitionTargets,
 } from './pipeline.model';
+import { ActiveSwitch, SettingsHeader, SwitchField, useSettingsDirty } from './settings-kit';
+
+/** Trạng thái một giai đoạn trên thanh xem trước luồng: Thắng xanh lá, Thua đỏ, đã tắt gạch ngang, đang mở viền xanh. */
+export function stageStepState(stage: Pick<AdminPipelineStage, 'semantic' | 'active'>, selected: boolean): StepState {
+  if (!stage.active) return 'skipped';
+  if (selected) return 'current';
+  if (stage.semantic === 'WON') return 'done';
+  if (stage.semantic === 'LOST') return 'rejected';
+  return 'pending';
+}
 
 /**
  * "Cấu hình luồng" (P2G-03): quản trị luồng cơ hội, giai đoạn, bước chuyển, điều kiện chuyển, cờ bỏ qua và quy tắc gán
  * người. Chỉ `crm.manage` (thẻ nằm trong Cấu hình; server kiểm quyền lại). Gộp luôn công tắc "Gợi ý chăm sóc lại khi Thua"
- * của P2F-02 nên mục "Luồng bán hàng" cũ ở tab Chung đã bỏ.
+ * của P2F-02. Giai đoạn cấu hình trong ngăn kéo: thông tin, người đảm nhận, bước chuyển, điều kiện; lưu một lần.
  */
 export function PipelineSettings() {
   const [pipelines, setPipelines] = useState<AdminPipeline[]>([]);
@@ -115,88 +126,120 @@ export function PipelineSettings() {
     }
   }, []);
 
+  const create = (
+    <button type="button" className={styles.buttonPrimary} onClick={() => setCreating(true)}>
+      <Plus size={15} /> Tạo luồng
+    </button>
+  );
+
   return (
-    <div className={local.layout}>
-      <div className={local.column}>
-        <section className={styles.panel} aria-label="Danh sách luồng">
-          <div className={styles.toolbar}>
-            <h2 className={styles.title}>Luồng cơ hội</h2>
-            <button type="button" className={styles.buttonPrimary} onClick={() => setCreating(true)}>
-              <Plus size={14} /> Tạo luồng
-            </button>
-          </div>
-          {error ? (
-            <p className={styles.alert} role="alert">
-              {error}
-            </p>
-          ) : null}
-          {loading ? <p className={styles.muted}>Đang tải…</p> : null}
-          {!loading && pipelines.length === 0 ? <p className={styles.muted}>Chưa có luồng nào.</p> : null}
-          {pipelines.map((row, index) => (
-            <div key={row.id} className={`${local.item} ${row.id === pipeline?.id ? local.itemActive : ''}`}>
-              <button
-                type="button"
-                className={local.itemMain}
-                aria-current={row.id === pipeline?.id}
-                onClick={() => {
-                  setSelectedId(row.id);
-                  setStageId(undefined);
-                }}
-              >
-                <span className={local.itemTitle}>{row.name}</span>
-                <span className={local.itemMeta}>
-                  <span className={styles.mono}>{row.code}</span>
-                  <span>{PIPELINE_PROFILE_LABELS[row.profile]}</span>
-                  <span>{row.opportunityCount} cơ hội</span>
-                  {row.isDefault ? <span className={`${styles.pill} ${styles.pill_info}`}>Mặc định</span> : null}
-                  {!row.active ? <span className={`${styles.pill} ${styles.pill_neutral}`}>Đã tắt</span> : null}
-                </span>
-              </button>
-              <span className={local.moveButtons}>
-                <button
-                  type="button"
-                  className={styles.rowAction}
-                  aria-label={`Đưa luồng ${row.name} lên`}
-                  disabled={busy || index === 0}
-                  onClick={() => void apply(() => reorderPipelines(moveId(pipelines.map((p) => p.id), row.id, -1)), 'Đã đổi thứ tự luồng.', 'Không đổi được thứ tự luồng.')}
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.rowAction}
-                  aria-label={`Đưa luồng ${row.name} xuống`}
-                  disabled={busy || index === pipelines.length - 1}
-                  onClick={() => void apply(() => reorderPipelines(moveId(pipelines.map((p) => p.id), row.id, 1)), 'Đã đổi thứ tự luồng.', 'Không đổi được thứ tự luồng.')}
-                >
-                  <ArrowDown size={14} />
-                </button>
-              </span>
+    <>
+      <SettingsHeader tab="pipelines" count={loading ? undefined : pipelines.length} actions={create} />
+      {error ? (
+        <Callout tone="danger" role="alert">
+          {error}
+        </Callout>
+      ) : null}
+      <div className={local.layout}>
+        <Card flush title="Luồng cơ hội" subtitle="Thứ tự ở đây là thứ tự trong ô chọn luồng." icon={<GitBranch size={16} aria-hidden />} aria-label="Danh sách luồng">
+          {loading ? (
+            <div className={local.padded}>
+              <LoadingState lines={4} />
             </div>
-          ))}
-        </section>
+          ) : pipelines.length === 0 ? (
+            <EmptyState compact title="Chưa có luồng nào" description="Tạo luồng đầu tiên từ khung trống hoặc từ mẫu." action={create} />
+          ) : (
+            <ol className={local.list}>
+              {pipelines.map((row, index) => (
+                <li key={row.id} className={row.id === pipeline?.id ? local.itemActive : local.item}>
+                  <button
+                    type="button"
+                    className={local.itemMain}
+                    aria-current={row.id === pipeline?.id}
+                    onClick={() => {
+                      setSelectedId(row.id);
+                      setStageId(undefined);
+                    }}
+                  >
+                    <span className={local.itemTitle}>
+                      {row.name}
+                      {row.isDefault ? <StatusPill tone="info">Mặc định</StatusPill> : null}
+                      {!row.active ? <StatusPill tone="neutral">Đã tắt</StatusPill> : null}
+                    </span>
+                    <span className={local.itemMeta}>
+                      <span className={styles.mono}>{row.code}</span>
+                      <span>{PIPELINE_PROFILE_LABELS[row.profile]}</span>
+                      <span>{row.stages.length} giai đoạn</span>
+                      <span>{row.opportunityCount.toLocaleString('vi-VN')} cơ hội</span>
+                    </span>
+                  </button>
+                  <span className={local.moveButtons}>
+                    <IconAction
+                      label={`Đưa luồng ${row.name} lên`}
+                      icon={<ArrowUp size={14} />}
+                      disabled={busy || index === 0}
+                      onClick={() => void apply(() => reorderPipelines(moveId(pipelines.map((p) => p.id), row.id, -1)), 'Đã đổi thứ tự luồng.', 'Không đổi được thứ tự luồng.')}
+                    />
+                    <IconAction
+                      label={`Đưa luồng ${row.name} xuống`}
+                      icon={<ArrowDown size={14} />}
+                      disabled={busy || index === pipelines.length - 1}
+                      onClick={() => void apply(() => reorderPipelines(moveId(pipelines.map((p) => p.id), row.id, 1)), 'Đã đổi thứ tự luồng.', 'Không đổi được thứ tự luồng.')}
+                    />
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+
+        <div className={local.column}>
+          {pipeline ? (
+            <>
+              <PipelineHeader key={pipeline.id} pipeline={pipeline} busy={busy} apply={apply} onDeleted={() => setSelectedId(undefined)} />
+              <Card
+                title="Giai đoạn"
+                subtitle="Bấm một giai đoạn để cấu hình người đảm nhận, bước chuyển và điều kiện."
+                aria-label="Giai đoạn của luồng"
+                extra={
+                  <button type="button" className={styles.buttonGhost} onClick={() => setAddingStage(true)}>
+                    <Plus size={14} /> Thêm giai đoạn
+                  </button>
+                }
+              >
+                {pipeline.stages.length ? (
+                  <Steps
+                    aria-label={`Các giai đoạn của ${pipeline.name}`}
+                    steps={pipeline.stages.map((row) => ({
+                      id: row.id,
+                      label: row.name,
+                      sub: `${STAGE_SEMANTIC_LABELS[row.semantic]} · ${row.defaultProbability}%`,
+                      state: stageStepState(row, row.id === stage?.id),
+                    }))}
+                    onSelect={setStageId}
+                  />
+                ) : null}
+                <StageList pipeline={pipeline} busy={busy} onSelect={setStageId} apply={apply} onDeleted={(id) => id === stageId && setStageId(undefined)} />
+              </Card>
+            </>
+          ) : !loading ? (
+            <Card>
+              <EmptyState title="Chọn một luồng" description="Chọn luồng ở cột trái để xem và cấu hình giai đoạn." icon={<GitBranch size={22} />} />
+            </Card>
+          ) : null}
+        </div>
       </div>
 
-      <div className={local.column}>
-        {pipeline ? (
-          <>
-            <PipelineHeader key={pipeline.id} pipeline={pipeline} busy={busy} apply={apply} onDeleted={() => setSelectedId(undefined)} />
-            <section className={styles.panel} aria-label="Giai đoạn của luồng">
-              <div className={styles.toolbar}>
-                <h2 className={styles.title}>Giai đoạn</h2>
-                <button type="button" className={styles.buttonPrimary} onClick={() => setAddingStage(true)}>
-                  <Plus size={14} /> Thêm giai đoạn
-                </button>
-              </div>
-              <StageList pipeline={pipeline} busy={busy} selectedStageId={stage?.id} onSelect={setStageId} apply={apply} onDeleted={(id) => id === stageId && setStageId(undefined)} />
-            </section>
-            {stage ? <StageEditor key={`${pipeline.id}:${stage.id}`} pipeline={pipeline} stage={stage} documentTypes={documentTypes} busy={busy} apply={apply} /> : (
-              <p className={styles.muted}>Chọn một giai đoạn để cấu hình.</p>
-            )}
-          </>
-        ) : null}
-      </div>
-
+      {stage && pipeline ? (
+        <StageDrawer
+          key={`${pipeline.id}:${stage.id}`}
+          pipeline={pipeline}
+          stage={stage}
+          documentTypes={documentTypes}
+          onClose={() => setStageId(undefined)}
+          onPipelines={setPipelines}
+        />
+      ) : null}
       {creating ? (
         <CreatePipelineDialog
           templates={templates}
@@ -219,7 +262,7 @@ export function PipelineSettings() {
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -236,40 +279,67 @@ function PipelineHeader({ pipeline, busy, apply, onDeleted }: { pipeline: AdminP
   const defaultBlock = pipelineDefaultBlock(pipeline);
   const deleteBlock = pipelineDeleteBlock(pipeline);
   const nameChanged = name.trim() !== pipeline.name && name.trim() !== '';
+  useSettingsDirty(nameChanged && !busy);
 
   return (
-    <section className={styles.panel} aria-label="Thông tin luồng">
-      <h2 className={styles.title}>{pipeline.name}</h2>
-      <div className={styles.fieldGrid}>
+    <Card
+      title={pipeline.name}
+      subtitle={`${pipeline.code} · ${PIPELINE_PROFILE_LABELS[pipeline.profile]} · ${pipeline.opportunityCount.toLocaleString('vi-VN')} cơ hội`}
+      aria-label="Thông tin luồng"
+      extra={
+        <span className={local.headerPills}>
+          {pipeline.isDefault ? <StatusPill tone="info">Mặc định</StatusPill> : null}
+          <StatusPill tone={pipeline.active ? 'success' : 'neutral'}>{pipeline.active ? 'Đang bật' : 'Đã tắt'}</StatusPill>
+        </span>
+      }
+    >
+      <form
+        noValidate
+        className={local.nameForm}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (nameChanged) void apply(() => updatePipeline(pipeline.id, { name: name.trim() }), 'Đã lưu tên luồng.', 'Không lưu được tên luồng.');
+        }}
+      >
         <Field label="Tên luồng" required>
           <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field label="Mã luồng" hint="Không đổi sau khi tạo">
           <input className={styles.input} value={pipeline.code} disabled />
         </Field>
-      </div>
-      <div className={local.actionRow}>
-        <button
-          type="button"
-          className={styles.buttonPrimary}
-          disabled={busy || !nameChanged}
-          onClick={() => void apply(() => updatePipeline(pipeline.id, { name: name.trim() }), 'Đã lưu tên luồng.', 'Không lưu được tên luồng.')}
-        >
+        <button type="submit" className={styles.buttonPrimary} disabled={busy || !nameChanged}>
           Lưu tên
         </button>
+      </form>
+      <SwitchField
+        checked={!tender && pipeline.careSuggestion}
+        disabled={tender || busy}
+        label="Gợi ý chăm sóc lại khi cơ hội Thua"
+        hint={tender ? TENDER_CARE_HINT : 'Cơ hội chuyển sang Thua thì nhắc người phụ trách hẹn chăm sóc lại khách.'}
+        onChange={(next) => void apply(() => updatePipeline(pipeline.id, { careSuggestion: next }), 'Đã lưu cấu hình luồng.', 'Không lưu được cấu hình luồng.')}
+      />
+      <div className={local.actionRow}>
         <button
           type="button"
           className={styles.buttonGhost}
           disabled={busy || !!defaultBlock}
+          title={defaultBlock}
           onClick={() => void apply(() => setDefaultPipeline(pipeline.id), 'Đã đặt luồng mặc định.', 'Không đặt được luồng mặc định.')}
         >
-          Đặt làm mặc định
+          <Star size={14} aria-hidden /> Đặt làm mặc định
         </button>
         <button
           type="button"
           className={styles.buttonGhost}
           disabled={busy || !!activeBlock}
-          onClick={() => void apply(() => updatePipeline(pipeline.id, { active: !pipeline.active }), pipeline.active ? 'Đã tắt luồng.' : 'Đã bật luồng.', 'Không đổi được trạng thái luồng.')}
+          title={activeBlock}
+          onClick={() =>
+            void apply(
+              () => updatePipeline(pipeline.id, { active: !pipeline.active }),
+              pipeline.active ? 'Đã tắt luồng.' : 'Đã bật luồng.',
+              'Không đổi được trạng thái luồng.',
+            )
+          }
         >
           {pipeline.active ? 'Tắt luồng' : 'Bật luồng'}
         </button>
@@ -284,39 +354,26 @@ function PipelineHeader({ pipeline, busy, apply, onDeleted }: { pipeline: AdminP
             if (await apply(() => deletePipeline(pipeline.id), 'Đã xoá luồng.', 'Không xoá được luồng.')) onDeleted();
           }}
         >
-          <button type="button" className={styles.rowActionDanger} disabled={busy || !!deleteBlock}>
-            Xoá luồng
+          <button type="button" className={styles.buttonDangerGhost} disabled={busy || !!deleteBlock} title={deleteBlock}>
+            <Trash2 size={14} aria-hidden /> Xoá luồng
           </button>
         </Popconfirm>
       </div>
       <Reason text={pipeline.isDefault ? undefined : defaultBlock} />
       <Reason text={pipeline.isDefault ? activeBlock : deleteBlock} />
-      <label className={styles.checkbox}>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={!tender && pipeline.careSuggestion}
-          disabled={tender || busy}
-          onChange={(event) => void apply(() => updatePipeline(pipeline.id, { careSuggestion: event.target.checked }), 'Đã lưu cấu hình luồng.', 'Không lưu được cấu hình luồng.')}
-        />
-        <span>Gợi ý chăm sóc lại khi cơ hội Thua</span>
-      </label>
-      <Reason text={tender ? TENDER_CARE_HINT : undefined} />
-    </section>
+    </Card>
   );
 }
 
 function StageList({
   pipeline,
   busy,
-  selectedStageId,
   onSelect,
   apply,
   onDeleted,
 }: {
   pipeline: AdminPipeline;
   busy: boolean;
-  selectedStageId?: string;
   onSelect: (id: string) => void;
   apply: Apply;
   onDeleted: (id: string) => void;
@@ -324,289 +381,323 @@ function StageList({
   const ids = pipeline.stages.map((row) => row.id);
   const reorder = (id: string, direction: -1 | 1) =>
     void apply(() => reorderPipelineStages(pipeline.id, moveId(ids, id, direction)), 'Đã đổi thứ tự giai đoạn.', 'Không đổi được thứ tự giai đoạn.');
+  if (!pipeline.stages.length) {
+    return <EmptyState compact title="Luồng chưa có giai đoạn" description='Bấm "Thêm giai đoạn" để bắt đầu.' />;
+  }
   return (
-    <div>
+    <ol className={local.stageList} aria-label="Danh sách giai đoạn">
       {pipeline.stages.map((row, index) => {
         const deleteBlock = stageDeleteBlock(row);
         return (
-          <div key={row.id} className={`${local.item} ${row.id === selectedStageId ? local.itemActive : ''}`}>
-            <div className={local.itemMain} style={{ cursor: 'default' }}>
-              <span className={local.itemTitle}>{row.name}</span>
+          <li key={row.id} className={row.active ? local.stage : `${local.stage} ${local.stageOff}`}>
+            <span className={local.stageIndex} aria-hidden>
+              {index + 1}
+            </span>
+            <button type="button" className={local.stageMain} onClick={() => onSelect(row.id)}>
+              <span className={local.itemTitle}>
+                {row.name}
+                <StatusPill tone={row.semantic === 'WON' ? 'success' : row.semantic === 'LOST' ? 'danger' : 'info'}>{STAGE_SEMANTIC_LABELS[row.semantic]}</StatusPill>
+                {row.skippable ? <StatusPill tone="warning">Có thể bỏ qua</StatusPill> : null}
+              </span>
               <span className={local.itemMeta}>
                 <span className={styles.mono}>{row.code}</span>
-                <span>{STAGE_SEMANTIC_LABELS[row.semantic]}</span>
                 <span>Xác suất {row.defaultProbability}%</span>
-                <span>{row.opportunityCount} cơ hội</span>
-                {row.skippable ? <span className={`${styles.pill} ${styles.pill_warning}`}>Có thể bỏ qua</span> : null}
-                {!row.active ? <span className={`${styles.pill} ${styles.pill_neutral}`}>Đã tắt</span> : null}
-                {deleteBlock ? <span className={styles.muted}>Đã dùng: không xoá được</span> : null}
+                <span>{ASSIGNEE_RULE_LABELS[row.assigneeRule]}</span>
+                <span>{row.requirements.length} điều kiện</span>
+                <span>{row.opportunityCount.toLocaleString('vi-VN')} cơ hội</span>
+                {deleteBlock ? <span>Đã dùng: không xoá được</span> : null}
               </span>
-            </div>
-            <span className={styles.rowActions}>
-              <button type="button" className={styles.rowAction} aria-label={`Đưa ${row.name} lên`} disabled={busy || index === 0} onClick={() => reorder(row.id, -1)}>
-                <ArrowUp size={14} />
-              </button>
-              <button type="button" className={styles.rowAction} aria-label={`Đưa ${row.name} xuống`} disabled={busy || index === pipeline.stages.length - 1} onClick={() => reorder(row.id, 1)}>
-                <ArrowDown size={14} />
-              </button>
-              <button type="button" className={styles.rowActionPrimary} onClick={() => onSelect(row.id)}>
-                Cấu hình
-              </button>
-              <button
-                type="button"
-                className={row.active ? styles.rowActionDanger : styles.rowAction}
+            </button>
+            <span className={local.stageActions}>
+              <ActiveSwitch
+                checked={row.active}
+                label={`Bật giai đoạn ${row.name}`}
+                onText="Bật"
+                offText="Tắt"
                 disabled={busy}
-                onClick={() => void apply(() => updatePipelineStage(pipeline.id, row.id, { active: !row.active }), row.active ? 'Đã tắt giai đoạn.' : 'Đã bật giai đoạn.', 'Không đổi được trạng thái giai đoạn.')}
-              >
-                {row.active ? 'Tắt' : 'Bật'}
-              </button>
-              <Popconfirm
-                title="Xoá giai đoạn?"
-                description="Chỉ xoá được giai đoạn chưa từng dùng. Không hoàn tác được."
-                okText="Xoá"
-                cancelText="Huỷ"
-                okType="danger"
-                disabled={!!deleteBlock}
-                onConfirm={async () => {
-                  if (await apply(() => deletePipelineStage(pipeline.id, row.id), 'Đã xoá giai đoạn.', 'Không xoá được giai đoạn.')) onDeleted(row.id);
+                onChange={() =>
+                  void apply(
+                    () => updatePipelineStage(pipeline.id, row.id, { active: !row.active }),
+                    row.active ? 'Đã tắt giai đoạn.' : 'Đã bật giai đoạn.',
+                    'Không đổi được trạng thái giai đoạn.',
+                  )
+                }
+              />
+              <IconAction label={`Đưa ${row.name} lên`} icon={<ArrowUp size={14} />} disabled={busy || index === 0} onClick={() => reorder(row.id, -1)} />
+              <IconAction
+                label={`Đưa ${row.name} xuống`}
+                icon={<ArrowDown size={14} />}
+                disabled={busy || index === pipeline.stages.length - 1}
+                onClick={() => reorder(row.id, 1)}
+              />
+              <IconAction label={`Cấu hình giai đoạn ${row.name}`} icon={<Settings2 size={15} />} onClick={() => onSelect(row.id)} />
+              <IconAction
+                label={`Xoá giai đoạn ${row.name}`}
+                icon={<Trash2 size={15} />}
+                danger
+                disabled={busy || !!deleteBlock}
+                confirm={{
+                  title: 'Xoá giai đoạn?',
+                  description: 'Chỉ xoá được giai đoạn chưa từng dùng. Không hoàn tác được.',
+                  okText: 'Xoá',
+                  onConfirm: async () => {
+                    if (await apply(() => deletePipelineStage(pipeline.id, row.id), 'Đã xoá giai đoạn.', 'Không xoá được giai đoạn.')) onDeleted(row.id);
+                  },
                 }}
-              >
-                <button type="button" className={styles.rowActionDanger} disabled={busy || !!deleteBlock} title={deleteBlock}>
-                  Xoá
-                </button>
-              </Popconfirm>
+              />
             </span>
-          </div>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
 
-function StageEditor({
+type RequirementRow = StageRequirementInput & { readonly uid: number };
+
+interface StageInfo {
+  readonly code: string;
+  readonly name: string;
+  readonly semantic: StageSemantic;
+  readonly probability: string;
+  readonly skippable: boolean;
+  readonly rule: StageAssigneeRule;
+  readonly param: string;
+}
+
+const infoOf = (stage: AdminPipelineStage): StageInfo => ({
+  code: stage.code,
+  name: stage.name,
+  semantic: stage.semantic,
+  probability: String(stage.defaultProbability),
+  skippable: stage.skippable,
+  rule: stage.assigneeRule,
+  param: stage.assigneeParam ?? '',
+});
+
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/**
+ * Ngăn kéo cấu hình một giai đoạn: thông tin, người đảm nhận mặc định, bước chuyển tiếp theo và điều kiện chuyển vào.
+ * Lưu một lần: chỉ gọi API của phần đã đổi, theo thứ tự thông tin, bước chuyển, điều kiện.
+ */
+function StageDrawer({
   pipeline,
   stage,
   documentTypes,
-  busy,
-  apply,
+  onClose,
+  onPipelines,
 }: {
   pipeline: AdminPipeline;
   stage: AdminPipelineStage;
   documentTypes: readonly CrmDocumentType[];
-  busy: boolean;
-  apply: Apply;
+  onClose: () => void;
+  onPipelines: (rows: AdminPipeline[]) => void;
 }) {
-  return (
-    <section className={styles.panel} aria-label={`Cấu hình giai đoạn ${stage.name}`}>
-      <h2 className={styles.title}>Giai đoạn: {stage.name}</h2>
-      <StageForm pipeline={pipeline} stage={stage} busy={busy} apply={apply} />
-      <TransitionsEditor pipeline={pipeline} stage={stage} busy={busy} apply={apply} />
-      <RequirementsEditor pipeline={pipeline} stage={stage} documentTypes={documentTypes} busy={busy} apply={apply} />
-    </section>
-  );
-}
+  const { people, currentUserId } = useCrm();
+  const initial = useRef({
+    info: infoOf(stage),
+    next: [...stage.nextStageIds],
+    requirements: stage.requirements.map((item) => ({ kind: item.kind, ref: item.ref, required: item.required, message: item.message })),
+  }).current;
+  const [info, setInfo] = useState<StageInfo>(initial.info);
+  const [next, setNext] = useState<string[]>(initial.next);
+  const uid = useRef(0);
+  const [rows, setRows] = useState<RequirementRow[]>(() => initial.requirements.map((item) => ({ ...item, uid: ++uid.current })));
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string>();
 
-function StageForm({ pipeline, stage, busy, apply }: { pipeline: AdminPipeline; stage: AdminPipelineStage; busy: boolean; apply: Apply }) {
-  const { people } = useCrm();
-  const [code, setCode] = useState(stage.code);
-  const [name, setName] = useState(stage.name);
-  const [semantic, setSemantic] = useState<StageSemantic>(stage.semantic);
-  const [probability, setProbability] = useState(String(stage.defaultProbability));
-  const [skippable, setSkippable] = useState(stage.skippable);
-  const [rule, setRule] = useState<StageAssigneeRule>(stage.assigneeRule);
-  const [param, setParam] = useState(stage.assigneeParam ?? '');
-  const [formError, setFormError] = useState<string>();
   const semanticOptions = useMemo(() => labelOptions(STAGE_SEMANTIC_LABELS), []);
-  const ruleOptions = useMemo(() => labelOptions(Object.fromEntries(STAGE_ASSIGNEE_RULES.map((item) => [item, ASSIGNEE_RULE_LABELS[item]]))), []);
-
-  async function save() {
-    const invalid = stageFormError({ code: stage.used ? undefined : code, name, probability }) ?? assigneeParamError(rule, param);
-    if (invalid) return setFormError(invalid);
-    setFormError(undefined);
-    const body = {
-      ...(!stage.used && normalizePipelineCode(code) !== stage.code ? { code: normalizePipelineCode(code) } : {}),
-      name: name.trim(),
-      ...(!stage.used && semantic !== stage.semantic ? { semantic } : {}),
-      defaultProbability: probability.trim() === '' ? stage.defaultProbability : Number(probability),
-      skippable,
-      assigneeRule: rule,
-      assigneeParam: assigneeParamValue(rule, param),
-    };
-    await apply(() => updatePipelineStage(pipeline.id, stage.id, body), 'Đã lưu giai đoạn.', 'Không lưu được giai đoạn.');
-  }
-
-  return (
-    <div>
-      {formError ? <p className={styles.alert}>{formError}</p> : null}
-      <div className={styles.fieldGrid}>
-        <Field label="Mã giai đoạn" hint={stage.used ? STAGE_LOCK_HINT : 'Chữ hoa, số, gạch dưới'}>
-          <input className={styles.input} value={code} maxLength={32} disabled={stage.used} onChange={(event) => setCode(event.target.value)} />
-        </Field>
-        <Field label="Tên giai đoạn" required>
-          <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
-        </Field>
-        <Field label="Nghĩa của giai đoạn" hint={stage.used ? STAGE_LOCK_HINT : undefined}>
-          <SearchableSelect options={semanticOptions} value={semantic} disabled={stage.used} onChange={(value) => setSemantic(value as StageSemantic)} />
-        </Field>
-        <Field label="Xác suất mặc định (%)">
-          <input className={styles.input} inputMode="numeric" value={probability} maxLength={3} onChange={(event) => setProbability(event.target.value.replace(/[^\d]/g, ''))} />
-        </Field>
-        <Field label="Người đảm nhận mặc định">
-          <SearchableSelect
-            options={ruleOptions}
-            value={rule}
-            onChange={(value) => {
-              setRule(value as StageAssigneeRule);
-              setParam('');
-            }}
-          />
-        </Field>
-        {rule === 'FIXED_USER' ? (
-          <Field label="Người được gán" required>
-            <SearchableSelect options={peopleOptions(people)} value={param} placeholder="Chọn người" onChange={setParam} />
-          </Field>
-        ) : null}
-        {rule === 'MANAGER_LEVEL' ? (
-          <Field label="Số bậc cấp trên" required hint={`Từ 1 đến ${MAX_MANAGER_LEVEL}`}>
-            <input className={styles.input} inputMode="numeric" value={param} maxLength={2} onChange={(event) => setParam(event.target.value.replace(/[^\d]/g, ''))} />
-          </Field>
-        ) : null}
-        {rule === 'POSITION' ? (
-          <Field label="Mã chức danh" required hint="Mã (id) chức danh trong sơ đồ tổ chức">
-            <input className={styles.input} value={param} maxLength={64} onChange={(event) => setParam(event.target.value)} />
-          </Field>
-        ) : null}
-      </div>
-      <label className={styles.checkbox}>
-        <input type="checkbox" checked={skippable} onChange={(event) => setSkippable(event.target.checked)} />
-        <span>Có thể bỏ qua giai đoạn này</span>
-      </label>
-      <div className={local.actionRow}>
-        <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => void save()}>
-          Lưu giai đoạn
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function TransitionsEditor({ pipeline, stage, busy, apply }: { pipeline: AdminPipeline; stage: AdminPipelineStage; busy: boolean; apply: Apply }) {
-  const targets = transitionTargets(pipeline, stage);
-  const [selected, setSelected] = useState<string[]>([...stage.nextStageIds]);
-  const toggle = (id: string) => setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
-  return (
-    <div>
-      <h3 className={local.subTitle}>Bước chuyển tiếp theo</h3>
-      {stage.semantic !== 'OPEN' ? (
-        <p className={styles.muted}>Giai đoạn Thắng hoặc Thua là điểm cuối, không có bước chuyển đi.</p>
-      ) : (
-        <>
-          <div className={local.targets}>
-            {targets.map((target) => (
-              <label key={target.id} className={styles.checkbox}>
-                <input type="checkbox" checked={selected.includes(target.id)} onChange={() => toggle(target.id)} />
-                <span>{stageLabel(target)}</span>
-              </label>
-            ))}
-          </div>
-          <button
-            type="button"
-            className={styles.buttonPrimary}
-            disabled={busy}
-            onClick={() => void apply(() => setStageTransitions(pipeline.id, stage.id, selected), 'Đã lưu bước chuyển.', 'Không lưu được bước chuyển.')}
-          >
-            Lưu bước chuyển
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-function RequirementsEditor({
-  pipeline,
-  stage,
-  documentTypes,
-  busy,
-  apply,
-}: {
-  pipeline: AdminPipeline;
-  stage: AdminPipelineStage;
-  documentTypes: readonly CrmDocumentType[];
-  busy: boolean;
-  apply: Apply;
-}) {
-  const [rows, setRows] = useState<StageRequirementInput[]>(() =>
-    stage.requirements.map((item) => ({ kind: item.kind, ref: item.ref, required: item.required, message: item.message })),
-  );
-  const [formError, setFormError] = useState<string>();
+  const ruleOptions = useMemo(() => STAGE_ASSIGNEE_RULES.map((item) => ({ value: item, label: ASSIGNEE_RULE_LABELS[item] })), []);
   const kindOptions = useMemo(() => requirementKindsFor(pipeline.profile).map((kind) => ({ value: kind, label: REQUIREMENT_KIND_LABELS[kind] })), [pipeline.profile]);
   const docOptions = useMemo(() => documentTypes.map((type) => ({ value: type.code, label: type.name, badge: type.code })), [documentTypes]);
+  const targets = transitionTargets(pipeline, stage);
 
-  const patch = (index: number, change: Partial<StageRequirementInput>) => setRows((current) => current.map((row, i) => (i === index ? { ...row, ...change } : row)));
+  const plainRows: StageRequirementInput[] = rows.map((row) => ({ kind: row.kind, ref: row.ref, required: row.required, message: row.message }));
+  const infoChanged = JSON.stringify(info) !== JSON.stringify(initial.info);
+  const nextChanged = !sameIds(next, initial.next);
+  const requirementsChanged = JSON.stringify(plainRows) !== JSON.stringify(initial.requirements);
+  const dirty = infoChanged || nextChanged || requirementsChanged;
+
+  const patchInfo = (change: Partial<StageInfo>) => setInfo((current) => ({ ...current, ...change }));
+  const patchRow = (id: number, change: Partial<StageRequirementInput>) => setRows((current) => current.map((row) => (row.uid === id ? { ...row, ...change } : row)));
   const refOptionsOf = (kind: StageRequirementInput['kind'], ref?: string) => {
     const options = kind === 'DOCUMENT_TYPE' ? docOptions : fieldRefOptions(kind);
     return ref && !options.some((option) => option.value === ref) ? [...options, { value: ref, label: ref }] : options;
   };
   const refLabel = (kind: StageRequirementInput['kind'], ref?: string) => refOptionsOf(kind, ref).find((option) => option.value === ref)?.label;
 
-  async function save() {
-    for (const row of rows) {
-      const invalid = requirementFormError(row);
-      if (invalid) return setFormError(invalid);
+  async function submit() {
+    const invalid = stageFormError({ code: stage.used ? undefined : info.code, name: info.name, probability: info.probability }) ?? assigneeParamError(info.rule, info.param);
+    if (invalid) return setError(invalid);
+    for (const [index, row] of plainRows.entries()) {
+      const rowError = requirementFormError(row);
+      if (rowError) return setError(`Điều kiện ${index + 1}: ${rowError}`);
     }
-    setFormError(undefined);
-    await apply(() => setStageRequirements(pipeline.id, stage.id, { requirements: rows.map(toRequirementInput) }), 'Đã lưu điều kiện chuyển.', 'Không lưu được điều kiện chuyển.');
+    setError(undefined);
+    setSubmitting(true);
+    try {
+      if (infoChanged) {
+        const body = {
+          ...(!stage.used && normalizePipelineCode(info.code) !== stage.code ? { code: normalizePipelineCode(info.code) } : {}),
+          name: info.name.trim(),
+          ...(!stage.used && info.semantic !== stage.semantic ? { semantic: info.semantic } : {}),
+          defaultProbability: info.probability.trim() === '' ? stage.defaultProbability : Number(info.probability),
+          skippable: info.skippable,
+          assigneeRule: info.rule,
+          assigneeParam: assigneeParamValue(info.rule, info.param),
+        };
+        onPipelines(await updatePipelineStage(pipeline.id, stage.id, body));
+      }
+      if (nextChanged && info.semantic === 'OPEN') onPipelines(await setStageTransitions(pipeline.id, stage.id, next));
+      if (requirementsChanged) onPipelines(await setStageRequirements(pipeline.id, stage.id, { requirements: plainRows.map(toRequirementInput) }));
+      toast.success('Đã lưu giai đoạn.');
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause, 'Không lưu được giai đoạn.'));
+      setSubmitting(false);
+    }
   }
 
   return (
-    <div>
-      <h3 className={local.subTitle}>Điều kiện chuyển vào giai đoạn này</h3>
-      {formError ? <p className={styles.alert}>{formError}</p> : null}
-      {rows.length === 0 ? <p className={styles.muted}>Chưa có điều kiện nào.</p> : null}
-      {rows.map((row, index) => (
-        <div key={index} className={local.reqRow}>
-          <SearchableSelect
-            options={kindOptions}
-            value={row.kind}
-            onChange={(value) => {
-              const kind = value as StageRequirementInput['kind'];
-              patch(index, { kind, ref: '', required: true, message: row.message || defaultRequirementMessage(kind) });
-            }}
-          />
-          {requirementNeedsRef(row.kind) ? (
-            <SearchableSelect
-              options={refOptionsOf(row.kind, row.ref)}
-              value={row.ref || undefined}
-              placeholder={row.kind === 'DOCUMENT_TYPE' ? 'Chọn loại tài liệu' : 'Chọn trường'}
-              onChange={(value) => patch(index, { ref: value, message: row.message || defaultRequirementMessage(row.kind, refLabel(row.kind, value)) })}
-            />
-          ) : (
-            <span />
-          )}
-          {row.kind === 'DOCUMENT_TYPE' ? (
-            <label className={styles.checkbox}>
-              <input type="checkbox" checked={row.required !== false} onChange={(event) => patch(index, { required: event.target.checked })} />
-              <span>Bắt buộc</span>
-            </label>
-          ) : (
-            <span />
-          )}
-          <input className={styles.input} value={row.message} maxLength={500} placeholder="Thông báo khi thiếu" aria-label="Thông báo khi thiếu" onChange={(event) => patch(index, { message: event.target.value })} />
-          <button type="button" className={styles.rowActionDanger} onClick={() => setRows((current) => current.filter((_, i) => i !== index))}>
-            Xoá
+    <CrmDialog
+      open
+      drawer
+      wide
+      title={`Giai đoạn: ${stage.name}`}
+      subtitle={`${pipeline.name} · ${stage.code} · ${stage.opportunityCount.toLocaleString('vi-VN')} cơ hội đang ở đây`}
+      submitLabel="Lưu giai đoạn"
+      dirty={dirty}
+      submitting={submitting}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      {stage.used ? <Callout tone="info">{STAGE_LOCK_HINT} Mã và nghĩa của giai đoạn bị khoá; các phần khác vẫn sửa được.</Callout> : null}
+      <FormSection title="Thông tin giai đoạn">
+        <Field label="Mã giai đoạn" hint={stage.used ? STAGE_LOCK_HINT : 'Chữ hoa, số, gạch dưới'}>
+          <input className={styles.input} value={info.code} maxLength={32} disabled={stage.used} onChange={(event) => patchInfo({ code: event.target.value.toUpperCase() })} />
+        </Field>
+        <Field label="Tên giai đoạn" required>
+          <input className={styles.input} value={info.name} maxLength={200} onChange={(event) => patchInfo({ name: event.target.value })} />
+        </Field>
+        <Field label="Nghĩa của giai đoạn" hint={stage.used ? STAGE_LOCK_HINT : undefined}>
+          <SearchableSelect options={semanticOptions} value={info.semantic} disabled={stage.used} onChange={(value) => patchInfo({ semantic: value as StageSemantic })} />
+        </Field>
+        <Field label="Xác suất mặc định (%)" hint="Từ 0 đến 100">
+          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={info.probability} onChange={(value) => patchInfo({ probability: value })} />
+        </Field>
+        <SwitchField
+          checked={info.skippable}
+          label="Có thể bỏ qua giai đoạn này"
+          hint="Cơ hội được chuyển thẳng qua giai đoạn này mà không phải dừng lại."
+          onChange={(value) => patchInfo({ skippable: value })}
+        />
+      </FormSection>
+
+      <FormSection title="Người đảm nhận mặc định" hint="Cơ hội vào giai đoạn này thì tự giao việc cho người theo quy tắc.">
+        <Field label="Quy tắc gán">
+          <SearchableSelect options={ruleOptions} value={info.rule} onChange={(value) => patchInfo({ rule: value as StageAssigneeRule, param: '' })} />
+        </Field>
+        {info.rule === 'FIXED_USER' ? (
+          <Field label="Người được gán" required>
+            <PersonSelect people={people} currentUserId={currentUserId} value={info.param} aria-label="Người được gán" onChange={(value) => patchInfo({ param: value })} />
+          </Field>
+        ) : null}
+        {info.rule === 'MANAGER_LEVEL' ? (
+          <Field label="Số bậc cấp trên" required hint={`Từ 1 đến ${MAX_MANAGER_LEVEL}`}>
+            <VnNumberInput className={styles.input} maxDecimals={0} maxLength={2} value={info.param} onChange={(value) => patchInfo({ param: value })} />
+          </Field>
+        ) : null}
+        {info.rule === 'POSITION' ? (
+          <Field label="Mã chức danh" required hint="Mã (id) chức danh trong sơ đồ tổ chức">
+            <input className={styles.input} value={info.param} maxLength={64} onChange={(event) => patchInfo({ param: event.target.value })} />
+          </Field>
+        ) : null}
+      </FormSection>
+
+      <FormSection title="Bước chuyển tiếp theo" hint="Từ giai đoạn này được chuyển sang các giai đoạn đã chọn." columns={1}>
+        {info.semantic !== 'OPEN' ? (
+          <p className={styles.muted}>Giai đoạn Thắng hoặc Thua là điểm cuối, không có bước chuyển đi.</p>
+        ) : targets.length === 0 ? (
+          <p className={styles.muted}>Luồng chưa có giai đoạn khác để chuyển tới.</p>
+        ) : (
+          <div className={local.targets}>
+            {targets.map((target) => {
+              const on = next.includes(target.id);
+              return (
+                <label key={target.id} className={on ? local.targetOn : local.target}>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => setNext((current) => (current.includes(target.id) ? current.filter((item) => item !== target.id) : [...current, target.id]))}
+                  />
+                  <span>{stageLabel(target)}</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </FormSection>
+
+      <FormSection
+        title="Điều kiện chuyển vào giai đoạn này"
+        hint="Thiếu điều kiện thì người dùng thấy thông báo và chưa chuyển được."
+        columns={1}
+        extra={
+          <button
+            type="button"
+            className={styles.buttonGhost}
+            onClick={() => setRows((current) => [...current, { kind: 'REASON', message: defaultRequirementMessage('REASON'), required: true, uid: ++uid.current }])}
+          >
+            <Plus size={14} /> Thêm điều kiện
           </button>
-        </div>
-      ))}
-      <div className={local.actionRow}>
-        <button type="button" className={styles.buttonGhost} onClick={() => setRows((current) => [...current, { kind: 'REASON', message: defaultRequirementMessage('REASON'), required: true }])}>
-          <Plus size={14} /> Thêm điều kiện
-        </button>
-        <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => void save()}>
-          Lưu điều kiện
-        </button>
-      </div>
-    </div>
+        }
+      >
+        {rows.length === 0 ? <p className={styles.muted}>Chưa có điều kiện nào: chuyển vào tự do.</p> : null}
+        {rows.map((row, index) => (
+          <div key={row.uid} className={local.reqRow}>
+            <span className={local.reqIndex} aria-hidden>
+              {index + 1}
+            </span>
+            <div className={local.reqFields}>
+              <SearchableSelect
+                options={kindOptions}
+                value={row.kind}
+                name={`Loại điều kiện ${index + 1}`}
+                onChange={(value) => {
+                  const kind = value as StageRequirementInput['kind'];
+                  patchRow(row.uid, { kind, ref: '', required: true, message: row.message || defaultRequirementMessage(kind) });
+                }}
+              />
+              {requirementNeedsRef(row.kind) ? (
+                <SearchableSelect
+                  options={refOptionsOf(row.kind, row.ref)}
+                  value={row.ref || undefined}
+                  placeholder={row.kind === 'DOCUMENT_TYPE' ? 'Chọn loại tài liệu' : 'Chọn trường'}
+                  onChange={(value) => patchRow(row.uid, { ref: value, message: row.message || defaultRequirementMessage(row.kind, refLabel(row.kind, value)) })}
+                />
+              ) : null}
+              <input
+                className={`${styles.input} ${local.reqMessage}`}
+                value={row.message}
+                maxLength={500}
+                placeholder="Thông báo khi thiếu"
+                aria-label={`Thông báo khi thiếu điều kiện ${index + 1}`}
+                onChange={(event) => patchRow(row.uid, { message: event.target.value })}
+              />
+              {row.kind === 'DOCUMENT_TYPE' ? (
+                <label className={styles.checkbox}>
+                  <input type="checkbox" checked={row.required !== false} onChange={(event) => patchRow(row.uid, { required: event.target.checked })} />
+                  <span>Bắt buộc (bỏ tích là chỉ nhắc)</span>
+                </label>
+              ) : null}
+            </div>
+            <IconAction label={`Bỏ điều kiện ${index + 1}`} icon={<Trash2 size={15} />} danger onClick={() => setRows((current) => current.filter((item) => item.uid !== row.uid))} />
+          </div>
+        ))}
+      </FormSection>
+    </CrmDialog>
   );
 }
 
@@ -628,6 +719,7 @@ function CreatePipelineDialog({ templates, onClose, onCreated }: { templates: re
     [templates],
   );
   const template = source.startsWith(TEMPLATE_PREFIX) ? templates.find((item) => `${TEMPLATE_PREFIX}${item.id}` === source) : undefined;
+  const dirty = Boolean(code || name) || source !== `${BLANK_PREFIX}STANDARD`;
 
   async function submit() {
     const normalized = normalizePipelineCode(code);
@@ -649,18 +741,18 @@ function CreatePipelineDialog({ templates, onClose, onCreated }: { templates: re
   }
 
   return (
-    <CrmDialog open title="Tạo luồng" submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
-      <div className={styles.fieldGrid}>
+    <CrmDialog open title="Tạo luồng" submitLabel="Tạo luồng" dirty={dirty} submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
+      <FormSection>
         <Field label="Mã luồng" required hint="Chữ hoa, số, gạch dưới; không đổi sau khi tạo">
-          <input className={styles.input} value={code} maxLength={32} autoFocus onChange={(event) => setCode(event.target.value)} />
+          <input className={styles.input} value={code} maxLength={32} onChange={(event) => setCode(event.target.value.toUpperCase())} />
         </Field>
         <Field label="Tên luồng" required>
           <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field label="Tạo từ" wide hint={template ? template.description : 'Khung trống gồm sẵn giai đoạn Mới, Thắng, Thua'}>
-          <SearchableSelect options={options} value={source} onChange={setSource} />
+          <SearchableSelect options={options} value={source} onChange={(value) => setSource(value || `${BLANK_PREFIX}STANDARD`)} />
         </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }
@@ -672,7 +764,8 @@ function AddStageDialog({ pipeline, onClose, onCreated }: { pipeline: AdminPipel
   const [probability, setProbability] = useState('10');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
-  const semanticOptions = useMemo(() => labelOptions(STAGE_SEMANTIC_LABELS), []);
+  const semanticOptions = useMemo(() => (Object.keys(STAGE_SEMANTIC_LABELS) as StageSemantic[]).map((value) => ({ value, label: STAGE_SEMANTIC_LABELS[value] })), []);
+  const dirty = Boolean(code || name) || semantic !== 'OPEN' || probability !== '10';
 
   async function submit() {
     const invalid = stageFormError({ code, name, probability });
@@ -695,21 +788,31 @@ function AddStageDialog({ pipeline, onClose, onCreated }: { pipeline: AdminPipel
   }
 
   return (
-    <CrmDialog open title={`Thêm giai đoạn vào ${pipeline.name}`} submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
-      <div className={styles.fieldGrid}>
+    <CrmDialog
+      open
+      title="Thêm giai đoạn"
+      subtitle={`Vào luồng ${pipeline.name}; giai đoạn mới đứng cuối, đổi thứ tự bằng mũi tên.`}
+      submitLabel="Thêm giai đoạn"
+      dirty={dirty}
+      submitting={submitting}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      <FormSection>
         <Field label="Mã giai đoạn" required hint="Chữ hoa, số, gạch dưới; khoá khi đã dùng">
-          <input className={styles.input} value={code} maxLength={32} autoFocus onChange={(event) => setCode(event.target.value)} />
+          <input className={styles.input} value={code} maxLength={32} onChange={(event) => setCode(event.target.value.toUpperCase())} />
         </Field>
         <Field label="Tên giai đoạn" required>
           <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="Nghĩa của giai đoạn">
-          <SearchableSelect options={semanticOptions} value={semantic} onChange={(value) => setSemantic(value as StageSemantic)} />
+        <FieldGroup label="Nghĩa của giai đoạn">
+          <ChipGroup<StageSemantic> aria-label="Nghĩa của giai đoạn" options={semanticOptions} value={semantic} onChange={setSemantic} />
+        </FieldGroup>
+        <Field label="Xác suất mặc định (%)" hint="Từ 0 đến 100">
+          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={probability} onChange={setProbability} />
         </Field>
-        <Field label="Xác suất mặc định (%)">
-          <input className={styles.input} inputMode="numeric" value={probability} maxLength={3} onChange={(event) => setProbability(event.target.value.replace(/[^\d]/g, ''))} />
-        </Field>
-      </div>
+      </FormSection>
     </CrmDialog>
   );
 }

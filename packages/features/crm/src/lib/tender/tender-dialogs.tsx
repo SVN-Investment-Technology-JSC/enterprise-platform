@@ -5,13 +5,16 @@ import {
   TENDER_SUBMISSION_METHOD_LABELS,
   type TenderPartner,
   type TenderProfile,
+  type TenderResult,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
+import { DateTimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { addTenderPartner, createTender, recordTenderResult, updateTender, updateTenderPartner } from '../crm-api';
-import { labelOptions, peopleOptions, useCrm } from '../crm-context';
+import { labelOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { ChipGroup, FieldGroup, FormSection, PersonSelect } from '../ui';
 import {
   EMPTY_TENDER_DRAFT,
   buildCreateRequest,
@@ -20,14 +23,15 @@ import {
   draftFromProfile,
   isTenderConflict,
   tenderErrorMessage,
+  toLocalInput,
   type TenderDraft,
 } from './tender.model';
+import { localInputToIso } from './tender-view.model';
 
 const METHOD_OPTIONS = labelOptions(TENDER_SUBMISSION_METHOD_LABELS);
-const RESULT_OPTIONS = labelOptions(TENDER_RESULT_LABELS);
-const digits = (value: string) => value.replace(/[^\d]/g, '');
+const RESULT_OPTIONS = (Object.keys(TENDER_RESULT_LABELS) as TenderResult[]).map((value) => ({ value, label: TENDER_RESULT_LABELS[value] }));
 
-/** Tạo hồ sơ thầu (chưa có `profile`) hoặc sửa các trường. */
+/** Tạo hồ sơ thầu (chưa có `profile`) hoặc sửa các trường; ngăn kéo bên phải chia nhóm gói thầu, nộp hồ sơ, liên danh. */
 export function TenderFormDialog({
   opportunityId,
   profile,
@@ -41,12 +45,14 @@ export function TenderFormDialog({
   onSaved: (saved: TenderProfile) => void;
   onConflict?: () => Promise<void>;
 }) {
-  const { people } = useCrm();
-  const [draft, setDraft] = useState<TenderDraft>(profile ? draftFromProfile(profile) : EMPTY_TENDER_DRAFT);
+  const { people, currentUserId } = useCrm();
+  const [initial] = useState<TenderDraft>(() => (profile ? draftFromProfile(profile) : EMPTY_TENDER_DRAFT));
+  const [draft, setDraft] = useState<TenderDraft>(initial);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const set = (patch: Partial<TenderDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const hasPartners = (profile?.partners.length ?? 0) > 0;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
   async function submit() {
     setError(undefined);
@@ -76,39 +82,62 @@ export function TenderFormDialog({
   return (
     <CrmDialog
       open
+      drawer
       wide
       title={profile ? 'Sửa hồ sơ thầu' : 'Tạo hồ sơ thầu'}
+      subtitle={profile ? profile.packageName : 'Thông tin gói thầu, nộp hồ sơ và phương án chào thầu.'}
+      submitLabel={profile ? 'Lưu thay đổi' : 'Tạo hồ sơ thầu'}
       submitting={submitting}
+      dirty={dirty}
       error={error}
+      footerStart={<span className={styles.muted}>Các trường có * là bắt buộc</span>}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <Field label="Tên gói thầu" required>
-        <input className={styles.input} value={draft.packageName} maxLength={300} autoFocus onChange={(event) => set({ packageName: event.target.value })} />
-      </Field>
-      <Field label="Bên mời thầu" required>
-        <input className={styles.input} value={draft.inviterName} maxLength={300} onChange={(event) => set({ inviterName: event.target.value })} />
-      </Field>
-      <Field label="Mã gói thầu">
-        <input className={styles.input} value={draft.packageCode} maxLength={100} onChange={(event) => set({ packageCode: event.target.value })} />
-      </Field>
-      <Field label="Hạn nộp">
-        <input className={styles.input} type="datetime-local" value={draft.submissionDeadline} onChange={(event) => set({ submissionDeadline: event.target.value })} />
-      </Field>
-      <Field label="Hình thức nộp">
-        <SearchableSelect options={METHOD_OPTIONS} value={draft.submissionMethod} placeholder="Chọn hình thức nộp" clearable onChange={(value) => set({ submissionMethod: value })} />
-      </Field>
-      <Field label="Người nộp">
-        <SearchableSelect options={peopleOptions(people)} value={draft.submitterUserId} placeholder="Chọn người nộp" clearable onChange={(value) => set({ submitterUserId: value })} />
-      </Field>
-      <Field label="Liên danh" hint={hasPartners ? 'Hãy xoá danh sách đối tác trước khi bỏ chọn liên danh.' : undefined}>
-        <label>
-          <input type="checkbox" checked={draft.hasJointVenture} disabled={hasPartners} onChange={(event) => set({ hasJointVenture: event.target.checked })} /> Có liên danh
-        </label>
-      </Field>
-      <Field label="Kịch bản chọn" wide>
-        <textarea className={styles.textarea} rows={4} value={draft.scenario} maxLength={4000} onChange={(event) => set({ scenario: event.target.value })} />
-      </Field>
+      <FormSection title="Gói thầu">
+        <Field label="Tên gói thầu" required wide>
+          <input className={styles.input} value={draft.packageName} maxLength={300} onChange={(event) => set({ packageName: event.target.value })} />
+        </Field>
+        <Field label="Bên mời thầu" required>
+          <input className={styles.input} value={draft.inviterName} maxLength={300} onChange={(event) => set({ inviterName: event.target.value })} />
+        </Field>
+        <Field label="Mã gói thầu">
+          <input className={styles.input} value={draft.packageCode} maxLength={100} onChange={(event) => set({ packageCode: event.target.value })} />
+        </Field>
+      </FormSection>
+      <FormSection title="Nộp hồ sơ">
+        <Field label="Hạn nộp" hint="Không được ở quá khứ.">
+          <DateTimePickerInput
+            value={localInputToIso(draft.submissionDeadline)}
+            onChange={(iso) => set({ submissionDeadline: toLocalInput(iso) })}
+            height={38}
+            aria-label="Hạn nộp hồ sơ thầu"
+          />
+        </Field>
+        <Field label="Hình thức nộp">
+          <SearchableSelect options={METHOD_OPTIONS} value={draft.submissionMethod} placeholder="Chọn hình thức nộp" clearable onChange={(value) => set({ submissionMethod: value })} />
+        </Field>
+        <Field label="Người nộp" wide>
+          <PersonSelect
+            people={people}
+            currentUserId={currentUserId}
+            value={draft.submitterUserId}
+            placeholder="Chọn người nộp"
+            aria-label="Người nộp hồ sơ thầu"
+            onChange={(value) => set({ submitterUserId: value })}
+          />
+        </Field>
+      </FormSection>
+      <FormSection title="Phương án chào thầu" columns={1}>
+        <FieldGroup label="Liên danh" hint={hasPartners ? 'Hãy xoá danh sách đối tác trước khi bỏ chọn liên danh.' : 'Có liên danh thì cần ít nhất một đối tác trước khi trình duyệt.'}>
+          <label className={styles.checkbox}>
+            <input type="checkbox" checked={draft.hasJointVenture} disabled={hasPartners} onChange={(event) => set({ hasJointVenture: event.target.checked })} /> Có liên danh
+          </label>
+        </FieldGroup>
+        <Field label="Kịch bản chọn" wide hint="Nội dung phương án chào thầu đưa đi duyệt.">
+          <textarea className={styles.textarea} rows={5} value={draft.scenario} maxLength={4000} onChange={(event) => set({ scenario: event.target.value })} />
+        </Field>
+      </FormSection>
     </CrmDialog>
   );
 }
@@ -129,6 +158,7 @@ export function PartnerDialog({
   const [scope, setScope] = useState(partner?.scope ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
+  const dirty = name !== (partner?.name ?? '') || scope !== (partner?.scope ?? '');
 
   async function submit() {
     if (!name.trim()) return setError('Vui lòng nhập tên đối tác.');
@@ -147,18 +177,29 @@ export function PartnerDialog({
   }
 
   return (
-    <CrmDialog open title={partner ? 'Sửa đối tác liên danh' : 'Thêm đối tác liên danh'} submitting={submitting} error={error} onClose={onClose} onSubmit={() => void submit()}>
-      <Field label="Tên đối tác" required>
-        <input className={styles.input} value={name} maxLength={300} autoFocus onChange={(event) => setName(event.target.value)} />
-      </Field>
-      <Field label="Phạm vi đảm nhận">
-        <input className={styles.input} value={scope} maxLength={1000} onChange={(event) => setScope(event.target.value)} />
-      </Field>
+    <CrmDialog
+      open
+      title={partner ? 'Sửa đối tác liên danh' : 'Thêm đối tác liên danh'}
+      submitLabel={partner ? 'Lưu' : 'Thêm đối tác'}
+      submitting={submitting}
+      dirty={dirty}
+      error={error}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      <div className={styles.fieldGrid}>
+        <Field label="Tên đối tác" required wide>
+          <input className={styles.input} value={name} maxLength={300} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Phạm vi đảm nhận" wide>
+          <textarea className={styles.textarea} rows={3} value={scope} maxLength={1000} onChange={(event) => setScope(event.target.value)} />
+        </Field>
+      </div>
     </CrmDialog>
   );
 }
 
-/** Ghi kết quả thầu: Trúng cần giá trúng, Trượt cần lý do. */
+/** Ghi kết quả thầu: Trúng cần giá trúng, Trượt cần lý do. Dự án chuyển sang giai đoạn Trúng hoặc Trượt tương ứng. */
 export function ResultDialog({
   opportunityId,
   profile,
@@ -172,16 +213,17 @@ export function ResultDialog({
   onSaved: (saved: TenderProfile) => void;
   onConflict?: () => Promise<void>;
 }) {
-  const [result, setResult] = useState<string>('WON');
+  const [result, setResult] = useState<TenderResult>('WON');
   const [winningPrice, setWinningPrice] = useState('');
   const [winnerName, setWinnerName] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const won = result === 'WON';
+  const dirty = result !== 'WON' || winningPrice !== '' || winnerName !== '' || reason !== '';
 
   async function submit() {
-    const built = buildResultRequest({ result: won ? 'WON' : 'LOST', winningPrice, winnerName, reason }, profile.version);
+    const built = buildResultRequest({ result, winningPrice, winnerName, reason }, profile.version);
     if (!built.ok) return setError(built.message);
     setSubmitting(true);
     setError(undefined);
@@ -205,26 +247,29 @@ export function ResultDialog({
       subtitle="Dự án sẽ chuyển sang giai đoạn Trúng hoặc Trượt tương ứng."
       submitLabel="Ghi kết quả"
       submitting={submitting}
+      dirty={dirty}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <Field label="Kết quả" required>
-        <SearchableSelect options={RESULT_OPTIONS} value={result} onChange={setResult} />
-      </Field>
-      {won ? (
-        <Field label="Giá trúng thầu (đồng)" required>
-          <input className={styles.input} inputMode="numeric" value={winningPrice} autoFocus onChange={(event) => setWinningPrice(digits(event.target.value))} />
+      <div className={styles.fieldGrid}>
+        <FieldGroup label="Kết quả" required wide>
+          <ChipGroup<TenderResult> options={RESULT_OPTIONS} value={result} onChange={setResult} aria-label="Kết quả thầu" />
+        </FieldGroup>
+        {won ? (
+          <Field label="Giá trúng thầu (đồng)" required wide>
+            <VnNumberInput className={styles.input} maxDecimals={0} value={winningPrice} placeholder="0" onChange={setWinningPrice} />
+          </Field>
+        ) : null}
+        <Field label="Đơn vị trúng thầu" wide hint={won ? 'Để trống nếu là đơn vị mình.' : undefined}>
+          <input className={styles.input} value={winnerName} maxLength={300} onChange={(event) => setWinnerName(event.target.value)} />
         </Field>
-      ) : null}
-      <Field label="Đơn vị trúng thầu">
-        <input className={styles.input} value={winnerName} maxLength={300} onChange={(event) => setWinnerName(event.target.value)} />
-      </Field>
-      {!won ? (
-        <Field label="Lý do trượt" required wide>
-          <textarea className={styles.textarea} rows={3} value={reason} maxLength={2000} autoFocus onChange={(event) => setReason(event.target.value)} />
-        </Field>
-      ) : null}
+        {!won ? (
+          <Field label="Lý do trượt" required wide>
+            <textarea className={styles.textarea} rows={3} value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} />
+          </Field>
+        ) : null}
+      </div>
     </CrmDialog>
   );
 }

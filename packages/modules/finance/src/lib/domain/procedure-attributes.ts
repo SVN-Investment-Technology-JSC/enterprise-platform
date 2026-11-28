@@ -13,6 +13,13 @@ export const FINANCE_SOURCE_TYPE = 'finance_voucher';
 /** Người khởi tạo thay mặt hệ thống khi không có người dùng cụ thể (kết quả do quy trình áp vào phiếu). */
 export const FINANCE_SYSTEM_ACTOR_ID = '00000000-0000-4000-8000-000000000008';
 
+/** Nhãn phân hệ nguồn ngoài Quy trình (nhật ký phiếu, "Người lập" của phiếu do hệ thống lập). */
+export const FINANCE_EXTERNAL_SOURCE_LABELS: Readonly<Record<string, string>> = { crm: 'CRM' };
+
+/** "Người lập" của phiếu có nguồn ngoài Quy trình: phiếu do hệ thống lập theo đề nghị của phân hệ nguồn. */
+export const externalSourceCreatorName = (sourceModule: string): string =>
+  `Tự động từ ${FINANCE_EXTERNAL_SOURCE_LABELS[sourceModule] ?? sourceModule}`;
+
 /** Dữ liệu phiếu mà quy trình có thể đọc, tách khỏi cấu trúc lưu trữ. */
 export interface VoucherProcedureFacts {
   kind: FinanceVoucherKind;

@@ -502,7 +502,16 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
                     </Info>
                   </>
                 )}
-                <Info label="Người tạo">{voucher.createdByName}</Info>
+                {source && source.instanceId === null && (source.sourceModule ?? FINANCE_SOURCE_MODULE_PROCEDURE) !== FINANCE_SOURCE_MODULE_PROCEDURE ? (
+                  <>
+                    <Info label="Người lập">{voucher.createdByName}</Info>
+                    <Info label={`Người đề nghị (${SOURCE_MODULE_TEXT[source.sourceModule] ?? source.sourceModule})`}>
+                      {[source.requestedByName, `Lần thu ${source.instanceCode}`].filter(Boolean).join(' · ')}
+                    </Info>
+                  </>
+                ) : (
+                  <Info label="Người tạo">{voucher.createdByName}</Info>
+                )}
                 <Info label="Ngày tạo">{dateTimeVn(voucher.createdAt)}</Info>
               </dl>
               {voucher.decisionNote ? (

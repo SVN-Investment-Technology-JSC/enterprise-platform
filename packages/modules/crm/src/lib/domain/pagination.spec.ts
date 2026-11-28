@@ -1,4 +1,4 @@
-import { decodeCursor, encodeCursor, pageLimit } from './pagination.js';
+import { decodeCursor, encodeCursor, pageLimit, sortParam } from './pagination.js';
 import { normalizeSearch, optionalEmail, optionalInstant, optionalMoney } from './fields.js';
 
 describe('phân trang keyset và trường nhập', () => {
@@ -12,6 +12,15 @@ describe('phân trang keyset và trường nhập', () => {
     'con trỏ hỏng trả 400: %s',
     (raw) => expect(() => decodeCursor(raw)).toThrow('Vị trí trang không hợp lệ'),
   );
+
+  it('tham số sắp xếp: chuỗi ngắn giữ nguyên, sai kiểu hay quá dài thì bỏ qua', () => {
+    expect(sortParam('name')).toBe('name');
+    expect(sortParam(' -updatedAt ')).toBe('-updatedAt');
+    expect(sortParam('')).toBeUndefined();
+    expect(sortParam(['name', 'code'])).toBeUndefined();
+    expect(sortParam(42)).toBeUndefined();
+    expect(sortParam('a'.repeat(41))).toBeUndefined();
+  });
 
   it('số dòng mặc định 30, tối đa 100', () => {
     expect(pageLimit(undefined)).toBe(30);

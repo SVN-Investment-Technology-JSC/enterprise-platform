@@ -52,6 +52,8 @@ export interface QuoteFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 

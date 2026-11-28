@@ -5,6 +5,7 @@
  * có nút "Chèn biến", nút căn lề, công tắc.
  */
 import type { CustomFieldDefinition, QuoteLayoutAlign } from '@enterprise-platform/contracts-crm';
+import { VnNumberInput } from '@enterprise-platform/shared-ui';
 import { AlignCenter, AlignLeft, AlignRight, Braces } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styles from './layout-designer.module.scss';
@@ -12,13 +13,6 @@ import { VariablePicker, insertAtCaret, variableToken } from './variable-picker'
 
 /** Số kiểu Việt Nam để hiện ("0,5"). */
 const formatNumber = (value: number) => String(value).replace('.', ',');
-
-/** Đọc số người dùng gõ, nhận cả dấu phẩy thập phân; rỗng hoặc sai thì `null`. */
-export function parseLayoutNumber(text: string): number | null {
-  const normalized = text.trim().replace(',', '.');
-  if (!normalized || !/^-?\d+(\.\d+)?$/.test(normalized)) return null;
-  return Number(normalized);
-}
 
 export function FieldRow({ label, htmlFor, hint, error, children }: { label: string; htmlFor?: string; hint?: string; error?: string | null; children: ReactNode }) {
   return (
@@ -43,7 +37,6 @@ export interface NumberFieldProps {
   readonly value: number | undefined;
   readonly min: number;
   readonly max: number;
-  readonly step?: number;
   /** Cho để trống (trường tuỳ chọn): rỗng gọi `onChange(undefined)`. */
   readonly optional?: boolean;
   readonly unit?: string;
@@ -51,26 +44,30 @@ export interface NumberFieldProps {
   readonly onChange: (value: number | undefined) => void;
 }
 
-/** Ô số: giá trị ngoài khoảng không được ghi vào bố cục, ô hiện lỗi; rời ô thì trả về giá trị đang dùng. */
-export function NumberField({ label, value, min, max, step = 1, optional = false, unit, compact = false, onChange }: NumberFieldProps) {
+/**
+ * Ô số (`VnNumberInput`: gõ kiểu Việt Nam, `,` là dấu thập phân): giá trị ngoài khoảng không được ghi vào bố cục, ô hiện
+ * lỗi; rời ô thì trả về giá trị đang dùng.
+ */
+export function NumberField({ label, value, min, max, optional = false, unit, compact = false, onChange }: NumberFieldProps) {
   const id = useId();
-  const [text, setText] = useState(value === undefined ? '' : formatNumber(value));
+  const canonical = value === undefined ? '' : String(value);
+  const [text, setText] = useState(canonical);
   const [error, setError] = useState<string | null>(null);
   const focused = useRef(false);
 
   useEffect(() => {
-    if (!focused.current) setText(value === undefined ? '' : formatNumber(value));
+    if (!focused.current) setText(value === undefined ? '' : String(value));
   }, [value]);
 
   const change = (next: string) => {
     setText(next);
-    if (!next.trim() && optional) {
+    if (!next && optional) {
       setError(null);
       onChange(undefined);
       return;
     }
-    const parsed = parseLayoutNumber(next);
-    if (parsed === null || parsed < min || parsed > max) {
+    const parsed = next ? Number(next) : Number.NaN;
+    if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
       setError(`Nhập số từ ${formatNumber(min)} đến ${formatNumber(max)}${unit ? ` ${unit}` : ''}.`);
       return;
     }
@@ -79,12 +76,12 @@ export function NumberField({ label, value, min, max, step = 1, optional = false
   };
 
   const input = (
-    <input
+    <VnNumberInput
       id={id}
-      className={error ? `${styles.input} ${styles.inputInvalid}` : styles.input}
-      inputMode="decimal"
+      className={error ? `${styles.input} ${styles.numberInput} ${styles.inputInvalid}` : `${styles.input} ${styles.numberInput}`}
       value={text}
-      step={step}
+      maxDecimals={2}
+      allowNegative={min < 0}
       aria-invalid={error ? true : undefined}
       aria-label={compact ? label : undefined}
       onFocus={() => {
@@ -93,9 +90,9 @@ export function NumberField({ label, value, min, max, step = 1, optional = false
       onBlur={() => {
         focused.current = false;
         setError(null);
-        setText(value === undefined ? '' : formatNumber(value));
+        setText(canonical);
       }}
-      onChange={(event) => change(event.target.value)}
+      onChange={change}
     />
   );
   if (compact) {

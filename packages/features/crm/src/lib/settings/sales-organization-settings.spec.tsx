@@ -23,6 +23,16 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     error: (...args: unknown[]) => mockToast.error(...args),
   },
   SearchableSelect: () => null,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
   Popconfirm: ({ children, title, description, onConfirm }: { children: ReactNode; title: string; description?: string; onConfirm: () => unknown }) => (
     <span>
       {children}
@@ -51,6 +61,7 @@ jest.mock('../components/crm-ui', () => ({
       {error ? <span data-field-error={label}>{error}</span> : null}
     </label>
   ),
+  StatusPill: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 
 jest.mock('antd', () => ({
@@ -200,7 +211,7 @@ describe('SalesOrganizationSettings (P3C6-05)', () => {
     expect(onTab).toHaveBeenLastCalledWith('sales-organizations');
   });
 
-  it('bảng: tên, MST, điện thoại, nhãn Mặc định, trạng thái; nút Sửa, Đặt mặc định, Tắt, Xoá', async () => {
+  it('bảng: tên, MST, điện thoại, nhãn Mặc định, trạng thái (công tắc); nút Sửa, Đặt mặc định, Xoá', async () => {
     const section = await renderSettings();
     expect(mockApi.listSalesOrganizations).toHaveBeenCalledWith(true);
     for (const header of ['Tên', 'MST', 'Điện thoại', 'Trạng thái']) expect(within(section).getByRole('columnheader', { name: header })).toBeTruthy();
@@ -211,12 +222,13 @@ describe('SalesOrganizationSettings (P3C6-05)', () => {
     expect(within(a).queryByRole('button', { name: 'Đặt mặc định' })).toBeNull();
     const b = rowOf(section, 'Công ty B');
     expect(within(b).queryByText('Mặc định')).toBeNull();
-    for (const name of ['Sửa', 'Đặt mặc định', 'Tắt', 'Xoá']) expect(within(b).getByRole('button', { name })).toBeTruthy();
+    for (const name of ['Sửa', 'Đặt mặc định', 'Xoá']) expect(within(b).getByRole('button', { name })).toBeTruthy();
+    expect(within(b).getByRole('switch', { name: 'Dùng tổ chức Công ty B' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('TC-ORG-13: thêm tổ chức thiếu MST báo lỗi tại ô, không gọi API; các ô bắt buộc có dấu *', async () => {
-    const section = await renderSettings();
-    fireEvent.click(within(section).getByRole('button', { name: /Thêm tổ chức/ }));
+    await renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: /Thêm tổ chức/ }));
     const dialog = screen.getByRole('dialog', { name: 'Thêm tổ chức báo giá' });
     for (const label of ['Tên công ty', 'Địa chỉ', 'Mã số thuế', 'Điện thoại', 'Email']) {
       expect(dialog.querySelector(`[data-field="${label}"]`)?.getAttribute('data-required')).toBe('true');
@@ -239,7 +251,7 @@ describe('SalesOrganizationSettings (P3C6-05)', () => {
   it('TC-ORG-13: thêm đủ trường có logo thì gọi API, toast, tải lại bảng và xoá cache của màn báo giá', async () => {
     mockReadImage.mockResolvedValue({ ok: true, dataUrl: LOGO });
     const section = await renderSettings();
-    fireEvent.click(within(section).getByRole('button', { name: /Thêm tổ chức/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Thêm tổ chức/ }));
     const dialog = screen.getByRole('dialog', { name: 'Thêm tổ chức báo giá' });
     fill(dialog, {
       'Tên công ty': ' Công ty C ',
@@ -298,8 +310,8 @@ describe('SalesOrganizationSettings (P3C6-05)', () => {
   });
 
   it('lỗi từ server: fieldErrors hiện tại ô; 409 trùng tên hiện nguyên lời server', async () => {
-    const section = await renderSettings();
-    fireEvent.click(within(section).getByRole('button', { name: /Thêm tổ chức/ }));
+    await renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: /Thêm tổ chức/ }));
     const dialog = screen.getByRole('dialog', { name: 'Thêm tổ chức báo giá' });
     fill(dialog, { 'Tên công ty': 'Công ty A', 'Địa chỉ': 'x', 'Mã số thuế': '0101234567', 'Điện thoại': '1', Email: 'a@a.vn' });
     mockApi.createSalesOrganization.mockRejectedValueOnce({
@@ -332,11 +344,11 @@ describe('SalesOrganizationSettings (P3C6-05)', () => {
 
     mockApi.listSalesOrganizations.mockResolvedValue([summary({ isDefault: false, active: false }), { ...ORG_B, isDefault: true }]);
     await act(async () => {
-      fireEvent.click(within(rowOf(section, 'Công ty A')).getByRole('button', { name: 'Tắt' }));
+      fireEvent.click(within(rowOf(section, 'Công ty A')).getByRole('switch', { name: 'Dùng tổ chức Công ty A' }));
     });
     expect(mockApi.updateSalesOrganization).toHaveBeenLastCalledWith('org-a', expect.objectContaining({ active: false, logo: LOGO }));
     await waitFor(() => expect(within(rowOf(section, 'Công ty A')).getByText('Đã tắt')).toBeTruthy());
-    expect(within(rowOf(section, 'Công ty A')).getByRole('button', { name: 'Bật' })).toBeTruthy();
+    expect(within(rowOf(section, 'Công ty A')).getByRole('switch', { name: 'Dùng tổ chức Công ty A' }).getAttribute('aria-checked')).toBe('false');
     expect(mockClearCache).toHaveBeenCalledTimes(2);
   });
 
@@ -373,7 +385,9 @@ describe('TC-ORG-14: người không có crm.manage', () => {
   it('nếu vẫn dựng thẻ thì chỉ xem: không có Thêm, Sửa, Đặt mặc định, Tắt, Xoá', async () => {
     mockCapabilities = { ...CRM_NO_CAPABILITIES, canWriteQuote: true };
     const section = await renderSettings();
-    expect(within(section).queryByRole('button', { name: /Thêm tổ chức/ })).toBeNull();
+    // Nút Thêm nằm ở đầu trang, ngoài thẻ bảng.
+    expect(screen.queryByRole('button', { name: /Thêm tổ chức/ })).toBeNull();
     for (const name of ['Sửa', 'Đặt mặc định', 'Tắt', 'Xoá']) expect(within(section).queryByRole('button', { name })).toBeNull();
+    expect(within(section).queryByRole('switch')).toBeNull();
   });
 });

@@ -73,6 +73,19 @@ describe('ExportMenu', () => {
     expect((screen.getByRole('button', { name: /Xuất/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('mở menu thì con trỏ ở mục đầu; mũi tên xuống, lên chuyển mục', () => {
+    render(<ExportMenu layout={layout} data={data} fileName="BG_v1" />);
+    openMenu();
+    const [pdf, docx] = screen.getAllByRole('menuitem');
+    expect(document.activeElement).toBe(pdf);
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(docx);
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(pdf);
+    fireEvent.keyDown(document, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(docx);
+  });
+
   it('Escape đóng menu', () => {
     render(<ExportMenu layout={layout} data={data} fileName="BG_v1" />);
     openMenu();

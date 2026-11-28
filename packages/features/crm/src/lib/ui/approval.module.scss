@@ -1,0 +1,193 @@
+// Khối duyệt dùng chung (`ApprovalPanel`): một kiểu cho mọi loại duyệt của CRM.
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid #e2e8f0;
+  border-left-width: 4px;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.panel_mine {
+  border-color: #bfdbfe;
+  border-left-color: #2563eb;
+  background: #f8fbff;
+}
+
+.panel_pending {
+  border-left-color: #f59e0b;
+  background: #fffdf7;
+}
+
+.panel_approved {
+  border-left-color: #16a34a;
+}
+
+.panel_rejected {
+  border-left-color: #dc2626;
+  background: #fffafa;
+}
+
+.compact {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 16px;
+}
+
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.panel_pending .icon {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.panel_approved .icon {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.panel_rejected .icon {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.headText {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  color: #18181b;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+
+  dt {
+    color: #64748b;
+    font-size: 11.5px;
+  }
+
+  dd {
+    margin: 0;
+    color: #18181b;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 8px 12px 8px 28px;
+  border-radius: 8px;
+  background: rgb(15 23 42 / 3%);
+  color: #334155;
+  font-size: 13px;
+}
+
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.comment {
+  flex: 1 1 320px;
+  min-height: 38px;
+  resize: vertical;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.approveButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid #16a34a;
+  border-radius: 4px;
+  background: #16a34a;
+  color: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    border-color: #15803d;
+    background: #15803d;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgb(22 163 74 / 25%);
+  }
+}
+
+.error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 13px;
+}

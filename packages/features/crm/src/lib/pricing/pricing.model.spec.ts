@@ -2,6 +2,7 @@ import {
   buildPriceListItems,
   newPriceRow,
   formatPercent,
+  parseInputNumber,
   parseNumber,
   parsePastedItems,
   policyConditionLabel,
@@ -242,5 +243,24 @@ describe('buildPriceListItems', () => {
 
   it('không có dòng nào thì báo chọn mặt hàng', () => {
     expect(buildPriceListItems([])).toMatchObject({ ok: false, error: 'Vui lòng chọn ít nhất một mặt hàng.' });
+  });
+});
+
+describe('parseInputNumber (giá trị dạng chuẩn của ô số)', () => {
+  it('dấu chấm là thập phân; chữ gõ tay kiểu Việt Nam vẫn đọc được', () => {
+    expect(parseInputNumber('1.234')).toBe(1.234);
+    expect(parseInputNumber('50000')).toBe(50000);
+    expect(parseInputNumber('-5')).toBe(-5);
+    expect(parseInputNumber('105,5')).toBe(105.5);
+    expect(parseInputNumber('1.250.000,5')).toBe(1250000.5);
+    expect(parseInputNumber('')).toBeUndefined();
+    expect(parseInputNumber('abc')).toBeUndefined();
+  });
+
+  it('các hàm kiểm nhận cách đọc của ô số', () => {
+    expect(parseRatioPercent('105.5', parseInputNumber)).toEqual({ ok: true, value: 105.5 });
+    expect(parseVatRate('8.125', parseInputNumber)).toEqual({ ok: false, error: 'Thuế suất chỉ được tối đa 2 chữ số thập phân.' });
+    expect(parseUnitPrice('12.345', parseInputNumber).ok).toBe(false);
+    expect(parseUnitPrice('12.345').ok).toBe(true);
   });
 });

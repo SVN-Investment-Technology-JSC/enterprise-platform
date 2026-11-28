@@ -15,6 +15,17 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
       ))}
     </div>
   ),
+  Popconfirm: ({ children }: { children: unknown }) => children,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 
@@ -71,13 +82,15 @@ describe('Cấu hình loại PAKD ở tab Duyệt báo giá (TC-TSK-06, D3-30)',
     const form = heading.closest('form') as HTMLFormElement;
     expect(form.textContent).toContain(APPROVAL_KIND_HINTS.BUSINESS_PLAN);
     expect(APPROVAL_KIND_HINTS.BUSINESS_PLAN).toBe('Chỉ áp dụng cho PAKD trình riêng; PAKD đi kèm báo giá theo kết quả duyệt báo giá.');
-    expect(form.querySelector('[data-select-value]')?.getAttribute('data-select-value')).toBe('DIRECT');
+    expect(within(form).getByRole('radio', { name: 'Duyệt trực tiếp trong CRM' }).getAttribute('aria-checked')).toBe('true');
+    // Chưa đổi gì thì nút Lưu khoá.
+    expect((within(form).getByRole('button', { name: 'Lưu' }) as HTMLButtonElement).disabled).toBe(true);
     // Các loại khác không có chú thích này.
     const quoteForm = screen.getByRole('heading', { name: 'Báo giá vượt ngưỡng' }).closest('form') as HTMLFormElement;
     expect(quoteForm.textContent).not.toContain('PAKD trình riêng');
 
-    // Nút lựa chọn nằm trong `label` của Field nên tên truy cập gồm cả nhãn: tìm theo chữ.
-    fireEvent.click(within(form).getByText('chọn Duyệt qua Quy trình'));
+    fireEvent.click(within(form).getByRole('radio', { name: 'Duyệt qua Quy trình' }));
+    // Nút lựa chọn quy trình nằm trong `label` của Field nên tên truy cập gồm cả nhãn: tìm theo chữ.
     fireEvent.click(await within(form).findByText('chọn Duyệt báo giá'));
     fireEvent.click(within(form).getByRole('button', { name: 'Lưu' }));
     await waitFor(() =>

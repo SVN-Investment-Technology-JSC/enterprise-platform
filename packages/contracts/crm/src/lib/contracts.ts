@@ -1,9 +1,10 @@
 /**
  * Hợp đồng bán hàng, giá khung và đợt thanh toán (GĐ4).
  *
- * Ba loại: mua bán (một lần giao theo dòng có số lượng), khung và nguyên tắc
- * (giá khung cho nhiều đơn). Máy trạng thái theo mục 5.3 kế hoạch. Xác nhận
- * hợp đồng giữ hàng ở Kho cho dòng hàng tồn kho có số lượng (tất cả hoặc không).
+ * Ba loại: mua bán, khung và nguyên tắc. Hợp đồng là giấy tờ: dòng hợp đồng
+ * là mặt hàng, giá khung, VAT (số lượng không bắt buộc); kho và giữ hàng là việc
+ * của đơn bán. Máy trạng thái theo mục 5.3 kế hoạch. Hợp đồng lập từ báo giá giữ
+ * đúng dòng của phiên bản khách chấp nhận, không sửa dòng được.
  */
 
 export const CONTRACT_TYPES = ['SALE', 'FRAMEWORK', 'PRINCIPLE'] as const;
@@ -115,6 +116,21 @@ export function lineWarehouseCode(line: { readonly warehouseCode?: string | null
   return line.warehouseCode?.trim() || defaultCode?.trim() || null;
 }
 
+/** Lỗi sửa dòng của hợp đồng lập từ báo giá (dòng giữ theo báo giá đã chốt). */
+export const CONTRACT_LINES_FROM_QUOTE = 'CONTRACT_LINES_FROM_QUOTE';
+
+/**
+ * Tên mặc định của hợp đồng mới lập từ báo giá: "Hợp đồng " + tên báo giá (bỏ chữ "Báo giá" ở đầu nếu có), không có
+ * tên báo giá thì theo tên khách, không có cả hai thì theo mã báo giá.
+ */
+export function defaultContractTitle(source: { readonly quoteName?: string | null; readonly customerName?: string | null; readonly quoteCode?: string | null }): string {
+  const name = source.quoteName?.trim().replace(/^báo giá\s*[-:–]?\s*/iu, '').trim();
+  if (name) return `Hợp đồng ${name}`;
+  const customer = source.customerName?.trim();
+  if (customer) return `Hợp đồng ${customer}`;
+  return source.quoteCode?.trim() ? `Hợp đồng theo báo giá ${source.quoteCode.trim()}` : 'Hợp đồng';
+}
+
 export function contractDeepLink(contractId: string): string {
   return `/modules/crm#contracts/${encodeURIComponent(contractId)}`;
 }
@@ -123,7 +139,7 @@ export function contractDeepLink(contractId: string): string {
 // Dữ liệu hợp đồng
 // ---------------------------------------------------------------------------
 
-/** Một dòng hợp đồng: giá khung (trước VAT) của mặt hàng; số lượng có với hợp đồng mua bán. */
+/** Một dòng hợp đồng: mặt hàng, giá khung (trước VAT), VAT; số lượng không bắt buộc (hợp đồng lập từ báo giá có số lượng đã báo). */
 export interface ContractLine {
   readonly id: string;
   readonly lineNo: number;
@@ -133,7 +149,7 @@ export interface ContractLine {
   readonly unit: string;
   /** STOCK hoặc SERVICE; dịch vụ không giữ hàng. */
   readonly materialKind: string;
-  /** Rỗng với hợp đồng khung, nguyên tắc (chỉ chốt giá). */
+  /** Không bắt buộc với mọi loại hợp đồng; rỗng là chỉ chốt giá. */
   readonly quantity: number | null;
   /** Giá khung trước VAT; engine giá dùng làm đơn giá gốc nguồn "Hợp đồng". */
   readonly unitPrice: number;
@@ -144,7 +160,8 @@ export interface ContractLine {
   readonly lineAmount: number | null;
   readonly note: string | null;
   /**
-   * Kho giữ hàng của dòng (D3-37); rỗng là theo kho mặc định của hợp đồng. Dịch vụ không dùng.
+   * Kho giữ hàng của dòng (D3-37), chỉ còn ở hợp đồng cũ đã giữ hàng khi xác nhận. Hợp đồng mới không giữ hàng nên
+   * không dùng.
    */
   readonly warehouseCode?: string | null;
 }
@@ -182,6 +199,8 @@ export interface CrmHistoryEntry {
   readonly toStatus: string | null;
   readonly actorId: string | null;
   readonly reason: string | null;
+  /** Tên người thao tác ghi kèm nhật ký khi người đó ở phân hệ khác (kế toán ghi sổ, trả lại phiếu thu); có thể vắng. */
+  readonly actorName?: string | null;
 }
 
 export interface ContractSummary {
@@ -199,6 +218,8 @@ export interface ContractSummary {
   readonly ownerUserId: string;
   readonly quoteId: string | null;
   readonly quoteCode: string | null;
+  /** Tên báo giá gốc (phiên bản khách chấp nhận); hợp đồng lập từ báo giá thì dòng theo đúng báo giá này. */
+  readonly quoteName?: string | null;
   readonly updatedAt: string;
 }
 
@@ -214,7 +235,10 @@ export interface ContractOrderRef {
 export interface ContractDetail extends ContractSummary {
   readonly signedDate: string | null;
   readonly warrantyMonths: number | null;
-  /** Kho mặc định để giữ hàng khi xác nhận; dòng có kho riêng thì giữ ở kho của dòng (D3-37). */
+  /**
+   * Kho mặc định của hợp đồng cũ (trước đây giữ hàng khi xác nhận). Xác nhận hợp đồng không còn giữ hàng; đơn bán lập
+   * từ hợp đồng vẫn lấy kho này làm kho mặc định nếu có.
+   */
   readonly warehouseCode: string | null;
   readonly note: string | null;
   /** Tăng mỗi lần lưu; gửi lại khi sửa để không ghi đè người khác. */
@@ -238,12 +262,14 @@ export interface ContractListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `CONTRACT_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 
 export interface SaveContractLineRequest {
   readonly materialId: string;
-  /** Bắt buộc với hợp đồng mua bán. */
+  /** Không bắt buộc. */
   readonly quantity?: number | null;
   /** Mặc định đơn vị trong danh mục Kho. */
   readonly unit?: string | null;
@@ -251,9 +277,7 @@ export interface SaveContractLineRequest {
   /** Mặc định 10%. */
   readonly vatRate?: number | null;
   readonly note?: string | null;
-  /**
-   * Kho giữ hàng của dòng (D3-37); rỗng là theo kho mặc định của hợp đồng. Dịch vụ không dùng.
-   */
+  /** Bỏ qua: hợp đồng không giữ hàng nên dòng không có kho (giữ trường để client cũ gửi kèm không lỗi). */
   readonly warehouseCode?: string | null;
 }
 
@@ -272,7 +296,7 @@ export interface SaveContractRequest {
   readonly warehouseCode?: string | null;
   readonly ownerUserId?: string | null;
   readonly note?: string | null;
-  /** Thay toàn bộ dòng; bỏ trống khi sửa thì giữ dòng đang có. */
+  /** Thay toàn bộ dòng; bỏ trống khi sửa thì giữ dòng đang có. Hợp đồng lập từ báo giá không đổi dòng được. */
   readonly lines?: readonly SaveContractLineRequest[];
   /**
    * Chỉ khi lập mới: gắn báo giá khách đã chấp nhận, chưa chuyển hay gắn hợp đồng nào. Dòng hợp đồng lấy từ phiên

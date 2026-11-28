@@ -58,6 +58,8 @@ export interface CustomerFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 
@@ -213,6 +215,8 @@ export interface LeadFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 
@@ -282,11 +286,13 @@ export interface OpportunityFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 
 /** Bộ lọc của danh sách theo khách: như danh sách dự án, phân trang theo số trang. */
-export interface OpportunityByCustomerFilter extends Omit<OpportunityFilter, 'cursor' | 'limit' | 'customerId'> {
+export interface OpportunityByCustomerFilter extends Omit<OpportunityFilter, 'cursor' | 'limit' | 'customerId' | 'sort'> {
   readonly page: number;
   readonly pageSize: number;
 }
@@ -475,6 +481,8 @@ export interface ActivityFilter {
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;
+  /** `key` hoặc `-key`, chỉ dùng khi có `page`; store tra khoá trong cột được phép. */
+  readonly sort?: string;
   readonly limit: number;
 }
 

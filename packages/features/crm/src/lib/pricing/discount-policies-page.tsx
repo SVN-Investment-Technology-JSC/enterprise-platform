@@ -4,25 +4,23 @@ import {
   DISCOUNT_CRITERION_LABELS,
   DISCOUNT_STACKING_LABELS,
   PRICING_STATUS_LABELS,
-  type CustomerSummary,
+  PRICING_STATUSES,
   type DiscountCriterion,
   type DiscountPolicy,
   type DiscountPolicyRule,
   type DiscountStacking,
   type PricingStatus,
 } from '@enterprise-platform/contracts-crm';
-import { Popconfirm, SearchableSelect, toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, toast, VnNumberInput, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { Plus, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BadgePercent, Layers, Pencil, Plus, ShieldAlert, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { todayLocalIso } from '../components/dates';
 import {
   createDiscountPolicy,
   deleteDiscountPolicy,
   errorMessage,
-  listCustomers,
   listDiscountPolicies,
   loadPricingSettings,
   savePricingSettings,
@@ -30,8 +28,32 @@ import {
 } from '../crm-api';
 import { groupOptions, labelOptions, useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { SettingsFormCard, SettingsHeader, SwitchField } from '../settings/settings-kit';
+import { filterBySearch } from '../settings/settings.model';
+import {
+  actionsColumn,
+  Card,
+  ChipGroup,
+  CodeCell,
+  DataTable,
+  ErrorState,
+  FieldGroup,
+  FilterBar,
+  FormSection,
+  IconAction,
+  LoadingState,
+  NUMERIC_COLUMN,
+  NumberCell,
+  PrimaryCell,
+  SearchInput,
+  TextCell,
+  type DataColumn,
+} from '../ui';
 import local from './pricing.module.scss';
-import { parseNumber, policyConditionLabel, policyPercentLabel, validityLabel } from './pricing.model';
+import { useCustomerOptions, useMaterialOptions } from './pricing-options';
+import { formatPercent, parseInputNumber, policyConditionLabel, policyPercentLabel, validityLabel } from './pricing.model';
+
+type StatusFilter = 'all' | PricingStatus;
 
 /**
  * Chính sách chiết khấu (PRC-02, PRC-03) và trần tổng chiết khấu. Chỉ quản trị
@@ -42,6 +64,8 @@ export function DiscountPoliciesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<DiscountPolicy | 'new' | null>(null);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('all');
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -56,85 +80,121 @@ export function DiscountPoliciesPage() {
 
   useEffect(reload, [reload]);
 
-  const columns = useMemo<ColumnsType<DiscountPolicy>>(
+  const columns = useMemo<DataColumn<DiscountPolicy>[]>(
     () => [
-      { title: 'Mã', dataIndex: 'code', width: 120, render: (value: string) => <span className={styles.mono}>{value}</span> },
-      { title: 'Tên chính sách', dataIndex: 'name' },
-      { title: 'Ưu tiên', dataIndex: 'priority', width: 80, align: 'right' },
+      { title: 'Mã', dataIndex: 'code', width: 130, render: (value: string) => <CodeCell value={value} /> },
+      { title: 'Tên chính sách', dataIndex: 'name', width: 240, render: (value: string, row) => <PrimaryCell title={value} sub={row.note ?? undefined} /> },
+      { title: 'Ưu tiên', dataIndex: 'priority', width: 90, ...NUMERIC_COLUMN, render: (value: number) => <NumberCell value={value} /> },
       {
         title: 'Kết hợp',
         key: 'stacking',
-        width: 150,
-        render: (_: unknown, row) => (row.exclusive ? 'Độc quyền' : DISCOUNT_STACKING_LABELS[row.stacking]),
+        width: 160,
+        sortValue: (row) => (row.exclusive ? 'Độc quyền' : DISCOUNT_STACKING_LABELS[row.stacking]),
+        render: (_: unknown, row) =>
+          row.exclusive ? <StatusPill tone="warning">Độc quyền</StatusPill> : DISCOUNT_STACKING_LABELS[row.stacking],
       },
-      { title: 'Chiết khấu', key: 'percent', render: (_: unknown, row) => policyPercentLabel(row) },
-      { title: 'Điều kiện', key: 'conditions', ellipsis: true, render: (_: unknown, row) => policyConditionLabel(row) },
-      { title: 'Hiệu lực', key: 'validity', width: 190, render: (_: unknown, row) => validityLabel(row.validFrom, row.validTo) },
+      {
+        title: 'Chiết khấu',
+        key: 'percent',
+        width: 200,
+        sortValue: (row) => row.percent ?? row.rules.find((rule) => rule.criterion === 'QUANTITY')?.percent ?? null,
+        render: (_: unknown, row) => policyPercentLabel(row),
+      },
+      { title: 'Điều kiện', key: 'conditions', width: 280, sortValue: (row) => policyConditionLabel(row), render: (_: unknown, row) => <TextCell value={policyConditionLabel(row)} /> },
+      { title: 'Hiệu lực', key: 'validity', width: 200, sortValue: (row) => row.validFrom, render: (_: unknown, row) => validityLabel(row.validFrom, row.validTo) },
       {
         title: 'Trạng thái',
         dataIndex: 'status',
-        width: 130,
-        render: (value: PricingStatus) => (
-          <StatusPill tone={value === 'ACTIVE' ? 'success' : 'neutral'}>{PRICING_STATUS_LABELS[value]}</StatusPill>
-        ),
+        width: 150,
+        sortValue: (row) => PRICING_STATUS_LABELS[row.status],
+        render: (value: PricingStatus) => <StatusPill tone={value === 'ACTIVE' ? 'success' : 'neutral'}>{PRICING_STATUS_LABELS[value]}</StatusPill>,
       },
-      {
-        title: '',
-        key: 'actions',
-        width: 120,
-        render: (_: unknown, row) => (
-          <span className={styles.rowActions}>
-            <button type="button" className={styles.rowAction} onClick={() => setEditing(row)}>
-              Sửa
-            </button>
-            <Popconfirm
-              title="Xoá chính sách?"
-              description="Báo giá mới sẽ không áp chính sách này nữa."
-              okText="Xoá"
-              cancelText="Huỷ"
-              okType="danger"
-              onConfirm={async () => {
-                try {
-                  await deleteDiscountPolicy(row.id);
-                  toast.success('Đã xoá chính sách.');
-                  reload();
-                } catch (cause) {
-                  toast.error(errorMessage(cause, 'Không xoá được chính sách.'));
-                }
+      actionsColumn<DiscountPolicy>(
+        (row) => (
+          <>
+            <IconAction label={`Sửa chính sách ${row.code}`} icon={<Pencil size={15} />} onClick={() => setEditing(row)} />
+            <IconAction
+              label={`Xoá chính sách ${row.code}`}
+              icon={<Trash2 size={15} />}
+              danger
+              confirm={{
+                title: 'Xoá chính sách?',
+                description: 'Báo giá mới sẽ không áp chính sách này nữa.',
+                okText: 'Xoá',
+                onConfirm: async () => {
+                  try {
+                    await deleteDiscountPolicy(row.id);
+                    toast.success('Đã xoá chính sách.');
+                    reload();
+                  } catch (cause) {
+                    toast.error(errorMessage(cause, 'Không xoá được chính sách.'));
+                  }
+                },
               }}
-            >
-              <button type="button" className={styles.rowActionDanger}>
-                Xoá
-              </button>
-            </Popconfirm>
-          </span>
+            />
+          </>
         ),
-      },
+        84,
+      ),
     ],
     [reload],
   );
 
+  const rows = useMemo(
+    () => filterBySearch(policies, search, (row) => [row.code, row.name, row.note]).filter((row) => status === 'all' || row.status === status),
+    [policies, search, status],
+  );
+  const activeCount = policies.filter((row) => row.status === 'ACTIVE').length;
+  const filtered = Boolean(search) || status !== 'all';
+  const add = (
+    <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
+      <Plus size={15} /> Thêm chính sách
+    </button>
+  );
+
   return (
-    <div className={styles.page}>
+    <>
+      <SettingsHeader tab="discount-policies" count={loading && !policies.length ? undefined : policies.length} actions={add} />
       <DiscountCap />
-      <section className={styles.tableCard} aria-label="Chính sách chiết khấu">
-        <div className={styles.toolbar}>
-          <h2 className={styles.title}>Chính sách chiết khấu</h2>
-          <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
-            <Plus size={14} /> Thêm chính sách
-          </button>
-        </div>
-        {error ? <p className={styles.alert}>{error}</p> : null}
-        <Table<DiscountPolicy>
-          size="small"
+      <Card flush aria-label="Chính sách chiết khấu">
+        <FilterBar
+          active={filtered}
+          onReset={() => {
+            setSearch('');
+            setStatus('all');
+          }}
+        >
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã, tên chính sách…" aria-label="Tìm chính sách" />
+          <ChipGroup<StatusFilter>
+            aria-label="Lọc theo trạng thái"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: 'all', label: 'Tất cả', count: policies.length },
+              { value: 'ACTIVE', label: PRICING_STATUS_LABELS.ACTIVE, count: activeCount },
+              { value: 'INACTIVE', label: PRICING_STATUS_LABELS.INACTIVE, count: policies.length - activeCount },
+            ]}
+          />
+        </FilterBar>
+        <DataTable<DiscountPolicy>
+          tableId="crm.settings.discount-policies"
+          aria-label="Bảng chính sách chiết khấu"
           rowKey="id"
-          loading={loading}
           columns={columns}
-          dataSource={policies}
-          pagination={false}
-          locale={{ emptyText: 'Chưa có chính sách nào.' }}
+          rows={rows}
+          loading={loading}
+          error={error}
+          onRetry={reload}
+          clientSort
+          noun="chính sách"
+          onRowClick={(row) => setEditing(row)}
+          empty={
+            filtered
+              ? { title: 'Không có chính sách phù hợp bộ lọc', description: 'Thử bỏ bớt điều kiện lọc.' }
+              : { title: 'Chưa có chính sách nào', description: 'Thêm chính sách để báo giá tự áp chiết khấu.', icon: <BadgePercent size={22} />, action: add }
+          }
         />
-      </section>
+      </Card>
       {editing ? (
         <PolicyDialog
           policy={editing === 'new' ? undefined : editing}
@@ -145,29 +205,37 @@ export function DiscountPoliciesPage() {
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
 function DiscountCap() {
+  const [saved, setSaved] = useState<string>();
   const [value, setValue] = useState('');
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
+    setLoadError(undefined);
     loadPricingSettings()
-      .then((settings) => setValue(String(settings.discountCapPercent)))
-      .catch((cause) => setError(errorMessage(cause, 'Không tải được trần chiết khấu.')));
-  }, []);
+      .then((settings) => {
+        setSaved(String(settings.discountCapPercent));
+        setValue(String(settings.discountCapPercent));
+      })
+      .catch((cause) => setLoadError(errorMessage(cause, 'Không tải được trần chiết khấu.')));
+  }, [attempt]);
 
   async function save() {
-    const percent = parseNumber(value);
+    const percent = parseInputNumber(value);
     if (percent === undefined) return setError('Trần chiết khấu phải là số.');
     setSaving(true);
     setError(undefined);
     try {
-      const saved = await savePricingSettings({ discountCapPercent: percent });
-      setValue(String(saved.discountCapPercent));
+      const next = await savePricingSettings({ discountCapPercent: percent });
+      setSaved(String(next.discountCapPercent));
+      setValue(String(next.discountCapPercent));
       toast.success('Đã lưu trần chiết khấu.');
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được trần chiết khấu.'));
@@ -176,29 +244,39 @@ function DiscountCap() {
     }
   }
 
+  const title = 'Trần tổng chiết khấu';
+  if (saved === undefined) {
+    return (
+      <Card title={title} icon={<ShieldAlert size={16} aria-hidden />}>
+        {loadError ? <ErrorState compact message={loadError} onRetry={() => setAttempt((current) => current + 1)} /> : <LoadingState lines={2} />}
+      </Card>
+    );
+  }
   return (
-    <section className={styles.panel} aria-label="Trần chiết khấu">
-      <h2 className={styles.title}>Trần tổng chiết khấu</h2>
-      <form
-        className={local.capForm}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <Field label="Phần trăm tối đa trên giá gốc">
-          <input className={`${styles.input} ${local.capInput}`} inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} />
+    <SettingsFormCard
+      title={title}
+      subtitle="Tổng các chính sách áp trên một dòng không vượt mức này; dòng chạm trần được đánh dấu khi tính giá."
+      icon={<ShieldAlert size={16} aria-hidden />}
+      dirty={value !== saved}
+      saving={saving}
+      error={error}
+      submitLabel="Lưu trần"
+      onSubmit={() => void save()}
+      onReset={() => {
+        setValue(saved);
+        setError(undefined);
+      }}
+    >
+      <FormSection columns={3}>
+        <Field label="Phần trăm tối đa trên giá gốc (%)" hint={value ? `Đang đặt: ${formatPercent(parseInputNumber(value))}` : undefined}>
+          <VnNumberInput className={styles.input} maxDecimals={2} value={value} onChange={setValue} />
         </Field>
-        <button type="submit" className={styles.buttonPrimary} disabled={saving}>
-          {saving ? 'Đang lưu…' : 'Lưu trần'}
-        </button>
-      </form>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-    </section>
+      </FormSection>
+    </SettingsFormCard>
   );
 }
 
-/** Tiêu chí đang sửa: giữ chuỗi người gõ, đổi sang số khi lưu. */
+/** Tiêu chí đang sửa: giữ chuỗi dạng chuẩn của ô số, đổi sang số khi lưu. */
 interface RuleDraft {
   readonly key: number;
   criterion: DiscountCriterion | '';
@@ -229,8 +307,9 @@ function toDraft(rule?: DiscountPolicyRule): RuleDraft {
   };
 }
 
-function fromDraft(draft: RuleDraft): DiscountPolicyRule {
-  const number = (value: string) => (value.trim() ? (parseNumber(value) ?? Number.NaN) : null);
+/** Tiêu chí gửi lên: số đọc theo dạng chuẩn của ô số (`1.25` là một phẩy hai lăm). */
+export function ruleFromDraft(draft: Omit<RuleDraft, 'key'>): DiscountPolicyRule {
+  const number = (value: string) => (value.trim() ? (parseInputNumber(value) ?? Number.NaN) : null);
   return {
     criterion: draft.criterion as DiscountCriterion,
     minQty: number(draft.minQty),
@@ -243,33 +322,56 @@ function fromDraft(draft: RuleDraft): DiscountPolicyRule {
   };
 }
 
+/** Tiêu chí không kèm khoá dòng (để so đã sửa hay chưa). */
+const withoutKey = (rules: readonly RuleDraft[]) =>
+  rules.map((rule) => [rule.criterion, rule.minQty, rule.maxQty, rule.percent, rule.refId, rule.refText, rule.fromDate, rule.toDate]);
+
 function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; onClose: () => void; onSaved: () => void }) {
   const { groups } = useCrm();
-  const [code, setCode] = useState(policy?.code ?? '');
-  const [name, setName] = useState(policy?.name ?? '');
-  const [priority, setPriority] = useState(String(policy?.priority ?? 100));
-  const [stacking, setStacking] = useState<string>(policy?.stacking ?? 'STACK');
-  const [exclusive, setExclusive] = useState(policy?.exclusive ?? false);
-  const [percent, setPercent] = useState(policy?.percent === null || policy?.percent === undefined ? '' : String(policy.percent));
-  const [validFrom, setValidFrom] = useState(policy?.validFrom ?? '');
-  const [validTo, setValidTo] = useState(policy?.validTo ?? '');
-  const [status, setStatus] = useState<string>(policy?.status ?? 'ACTIVE');
-  const [appliesToAll, setAppliesToAll] = useState(policy?.appliesToAllCustomers ?? true);
-  const [note, setNote] = useState(policy?.note ?? '');
+  const initial = useRef({
+    code: policy?.code ?? '',
+    name: policy?.name ?? '',
+    priority: String(policy?.priority ?? 100),
+    stacking: (policy?.stacking ?? 'STACK') as DiscountStacking,
+    exclusive: policy?.exclusive ?? false,
+    percent: policy?.percent === null || policy?.percent === undefined ? '' : String(policy.percent),
+    // Lập mới: hiệu lực từ hôm nay (sửa lại nếu cần); sửa chính sách thì giữ ngày đã lưu.
+    validFrom: policy?.validFrom ?? todayLocalIso(),
+    validTo: policy?.validTo ?? '',
+    status: (policy?.status ?? 'ACTIVE') as PricingStatus,
+    appliesToAll: policy?.appliesToAllCustomers ?? true,
+    note: policy?.note ?? '',
+  }).current;
+  const [code, setCode] = useState(initial.code);
+  const [name, setName] = useState(initial.name);
+  const [priority, setPriority] = useState(initial.priority);
+  const [stacking, setStacking] = useState<DiscountStacking>(initial.stacking);
+  const [exclusive, setExclusive] = useState(initial.exclusive);
+  const [percent, setPercent] = useState(initial.percent);
+  const [validFrom, setValidFrom] = useState(initial.validFrom);
+  const [validTo, setValidTo] = useState(initial.validTo);
+  const [status, setStatus] = useState<PricingStatus>(initial.status);
+  const [appliesToAll, setAppliesToAll] = useState(initial.appliesToAll);
+  const [note, setNote] = useState(initial.note);
   const [rules, setRules] = useState<RuleDraft[]>(() => (policy?.rules ?? []).map(toDraft));
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
+  const initialRules = useRef(JSON.stringify(withoutKey(rules))).current;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
 
   const hasTiers = rules.some((rule) => rule.criterion === 'QUANTITY');
-  const needsCustomers = rules.some((rule) => rule.criterion === 'CUSTOMER');
+  const current = { code, name, priority, stacking, exclusive, percent, validFrom, validTo, status, appliesToAll, note };
+  const dirty = JSON.stringify(current) !== JSON.stringify(initial) || JSON.stringify(withoutKey(rules)) !== initialRules;
 
-  useEffect(() => {
-    if (!needsCustomers || customers.length) return;
-    listCustomers({ limit: 100 })
-      .then((page) => setCustomers(page.items))
-      .catch(() => undefined);
-  }, [needsCustomers, customers.length]);
+  const chosenCustomers = useMemo<SearchableSelectOption[]>(
+    () => rules.filter((rule) => rule.criterion === 'CUSTOMER' && rule.refId).map((rule) => ({ value: rule.refId, label: rule.refText || rule.refId })),
+    [rules],
+  );
+  const chosenMaterials = useMemo<SearchableSelectOption[]>(
+    () => rules.filter((rule) => rule.criterion === 'MATERIAL' && rule.refId).map((rule) => ({ value: rule.refId, label: rule.refText || rule.refId })),
+    [rules],
+  );
+  const customers = useCustomerOptions(chosenCustomers);
+  const materials = useMaterialOptions(chosenMaterials);
 
   const criterionOptions = useMemo(
     () =>
@@ -280,8 +382,7 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
     [appliesToAll],
   );
 
-  const update = (key: number, patch: Partial<RuleDraft>) =>
-    setRules((current) => current.map((rule) => (rule.key === key ? { ...rule, ...patch } : rule)));
+  const update = (key: number, patch: Partial<RuleDraft>) => setRules((list) => list.map((rule) => (rule.key === key ? { ...rule, ...patch } : rule)));
 
   async function submit() {
     if (!code.trim() || !name.trim() || !validFrom) return setError('Vui lòng nhập mã, tên và ngày bắt đầu hiệu lực.');
@@ -293,15 +394,15 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
       code: code.trim(),
       name: name.trim(),
       priority: Number.isInteger(parsedPriority) ? parsedPriority : Number.NaN,
-      stacking: stacking as DiscountStacking,
+      stacking,
       exclusive,
-      percent: hasTiers || !percent.trim() ? null : (parseNumber(percent) ?? Number.NaN),
+      percent: hasTiers || !percent.trim() ? null : (parseInputNumber(percent) ?? Number.NaN),
       validFrom,
       validTo: validTo || null,
-      status: status as PricingStatus,
+      status,
       appliesToAllCustomers: appliesToAll,
       note: note.trim() || null,
-      rules: rules.map(fromDraft),
+      rules: rules.map(ruleFromDraft),
     };
     try {
       if (policy) await updateDiscountPolicy(policy.id, body);
@@ -314,114 +415,125 @@ function PolicyDialog({ policy, onClose, onSaved }: { policy?: DiscountPolicy; o
     }
   }
 
-  const customerOptions: SearchableSelectOption[] = customers.map((customer) => ({
-    value: customer.id,
-    label: customer.name,
-    badge: customer.code,
-  }));
-
   return (
     <CrmDialog
       open
+      drawer
       wide
       title={policy ? 'Sửa chính sách chiết khấu' : 'Thêm chính sách chiết khấu'}
+      subtitle={policy ? `${policy.code} · ${policy.name}` : 'Các ô có dấu * là bắt buộc.'}
+      dirty={dirty}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <div className={styles.fieldGrid}>
+      <FormSection title="Thông tin">
         <Field label="Mã chính sách" required>
-          <input className={styles.input} value={code} maxLength={50} autoFocus onChange={(event) => setCode(event.target.value)} />
+          <input className={styles.input} value={code} maxLength={50} onChange={(event) => setCode(event.target.value)} />
         </Field>
         <Field label="Tên chính sách" required>
           <input className={styles.input} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="Kiểu kết hợp" required>
-          <SearchableSelect
-            options={labelOptions(DISCOUNT_STACKING_LABELS)}
-            value={stacking}
-            disabled={exclusive}
-            onChange={(value) => setStacking(value || 'STACK')}
-          />
-        </Field>
         <Field label="Độ ưu tiên" required hint="Số nhỏ là ưu tiên cao (1 đến 1000)">
-          <input className={styles.input} inputMode="numeric" value={priority} maxLength={4} onChange={(event) => setPriority(event.target.value.replace(/[^\d]/g, ''))} />
+          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={5} value={priority} onChange={setPriority} />
         </Field>
+        <FieldGroup label="Trạng thái" required>
+          <ChipGroup<PricingStatus>
+            aria-label="Trạng thái chính sách"
+            options={PRICING_STATUSES.map((value) => ({ value, label: PRICING_STATUS_LABELS[value] }))}
+            value={status}
+            onChange={setStatus}
+          />
+        </FieldGroup>
+      </FormSection>
+
+      <FormSection title="Hiệu lực">
         <Field label="Hiệu lực từ ngày" required>
           <DatePickerInput value={validFrom || undefined} onChange={setValidFrom} height={38} aria-label="Hiệu lực từ ngày" />
         </Field>
         <Field label="Đến ngày" hint="Bỏ trống là không hết hạn">
           <DatePickerInput value={validTo || undefined} onChange={setValidTo} min={validFrom || undefined} height={38} aria-label="Hiệu lực đến ngày" />
         </Field>
-        <Field label="Trạng thái" required>
-          <SearchableSelect options={labelOptions(PRICING_STATUS_LABELS)} value={status} onChange={(value) => setStatus(value || 'ACTIVE')} />
-        </Field>
-        <Field label="Phần trăm chiết khấu" hint={hasTiers ? 'Lấy theo bậc số lượng' : undefined}>
-          <input className={styles.input} inputMode="decimal" value={hasTiers ? '' : percent} disabled={hasTiers} onChange={(event) => setPercent(event.target.value)} />
-        </Field>
-        <label className={styles.checkbox}>
-          <input type="checkbox" checked={exclusive} onChange={(event) => setExclusive(event.target.checked)} />
-          Độc quyền: khi áp thì loại các chính sách khác
-        </label>
-        <label className={styles.checkbox}>
-          <input
-            type="checkbox"
-            checked={appliesToAll}
-            onChange={(event) => {
-              setAppliesToAll(event.target.checked);
-              if (event.target.checked) {
-                setRules((current) => current.filter((rule) => rule.criterion !== 'CUSTOMER' && rule.criterion !== 'CUSTOMER_GROUP'));
-              }
-            }}
-          />
-          Áp cho mọi khách hàng
-        </label>
-      </div>
+      </FormSection>
 
-      <h3 className={styles.sectionTitle}>Tiêu chí</h3>
-      <p className={styles.muted}>Khác loại: và; cùng loại: hoặc. Các bậc số lượng không được chồng nhau.</p>
-      <div className={local.rules}>
-        {rules.map((rule) => (
-          <div key={rule.key} className={local.ruleRow}>
-            <SearchableSelect
-              options={criterionOptions}
-              value={rule.criterion}
-              placeholder="Loại tiêu chí"
-              onChange={(value) => update(rule.key, { ...toDraft(), key: rule.key, criterion: value as DiscountCriterion })}
+      <FormSection title="Cách áp">
+        <SwitchField
+          checked={exclusive}
+          label="Độc quyền"
+          hint="Khi chính sách này áp thì loại các chính sách khác."
+          onChange={setExclusive}
+        />
+        {exclusive ? null : (
+          <FieldGroup label="Kiểu kết hợp" required hint={stacking === 'STACK' ? 'Cộng phần trăm với các chính sách khác (không quá trần).' : 'Chỉ lấy chính sách có mức cao nhất.'}>
+            <ChipGroup<DiscountStacking>
+              aria-label="Kiểu kết hợp"
+              options={(Object.keys(DISCOUNT_STACKING_LABELS) as DiscountStacking[]).map((value) => ({ value, label: DISCOUNT_STACKING_LABELS[value] }))}
+              value={stacking}
+              onChange={setStacking}
             />
-            <RuleFields
-              rule={rule}
-              groupOptions={groupOptions(groups)}
-              customerOptions={customerOptions}
-              onChange={(patch) => update(rule.key, patch)}
-            />
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label="Bỏ tiêu chí"
-              onClick={() => setRules((current) => current.filter((entry) => entry.key !== rule.key))}
-            >
-              <X size={16} />
+          </FieldGroup>
+        )}
+        <SwitchField
+          checked={appliesToAll}
+          label="Áp cho mọi khách hàng"
+          hint="Tắt để giới hạn theo khách hàng hoặc nhóm khách ở phần Tiêu chí."
+          onChange={(next) => {
+            setAppliesToAll(next);
+            if (next) setRules((list) => list.filter((rule) => rule.criterion !== 'CUSTOMER' && rule.criterion !== 'CUSTOMER_GROUP'));
+          }}
+        />
+        <Field label="Phần trăm chiết khấu (%)" hint={hasTiers ? 'Lấy theo bậc số lượng bên dưới' : 'Bỏ trống nếu dùng bậc số lượng'}>
+          <VnNumberInput className={styles.input} maxDecimals={2} value={hasTiers ? '' : percent} disabled={hasTiers} onChange={setPercent} />
+        </Field>
+      </FormSection>
+
+      <FormSection
+        title="Tiêu chí"
+        hint="Khác loại: và; cùng loại: hoặc. Các bậc số lượng không được chồng nhau."
+        columns={1}
+        extra={
+          <span className={local.sectionActions}>
+            <button type="button" className={styles.buttonGhost} onClick={() => setRules((list) => [...list, toDraft()])}>
+              <Plus size={14} /> Thêm tiêu chí
             </button>
-          </div>
-        ))}
-        <span className={styles.toolbar}>
-          <button type="button" className={styles.buttonGhost} onClick={() => setRules((current) => [...current, toDraft()])}>
-            <Plus size={14} /> Thêm tiêu chí
-          </button>
-          <button
-            type="button"
-            className={styles.buttonGhost}
-            onClick={() => setRules((current) => [...current, { ...toDraft(), criterion: 'QUANTITY' }])}
-          >
-            <Plus size={14} /> Thêm bậc số lượng
-          </button>
-        </span>
-      </div>
-      <Field label="Ghi chú" wide>
-        <textarea className={styles.textarea} rows={2} value={note} maxLength={1000} onChange={(event) => setNote(event.target.value)} />
-      </Field>
+            <button type="button" className={styles.buttonGhost} onClick={() => setRules((list) => [...list, { ...toDraft(), criterion: 'QUANTITY' }])}>
+              <Layers size={14} /> Thêm bậc số lượng
+            </button>
+          </span>
+        }
+      >
+        {rules.length === 0 ? <p className={styles.muted}>Chưa có tiêu chí: áp cho mọi mặt hàng trong thời gian hiệu lực.</p> : null}
+        <div className={local.rules}>
+          {rules.map((rule, index) => (
+            <div key={rule.key} className={local.ruleRow}>
+              <SearchableSelect
+                options={criterionOptions}
+                value={rule.criterion}
+                placeholder="Loại tiêu chí"
+                name={`Loại tiêu chí ${index + 1}`}
+                onChange={(value) => update(rule.key, { ...toDraft(), key: rule.key, criterion: value as DiscountCriterion })}
+              />
+              <RuleFields
+                rule={rule}
+                groupOptions={groupOptions(groups)}
+                customerOptions={customers.options}
+                onCustomerSearch={customers.onSearchChange}
+                materialOptions={materials.options}
+                onMaterialSearch={materials.onSearchChange}
+                onChange={(patch) => update(rule.key, patch)}
+              />
+              <IconAction label={`Bỏ tiêu chí ${index + 1}`} icon={<Trash2 size={15} />} danger onClick={() => setRules((list) => list.filter((entry) => entry.key !== rule.key))} />
+            </div>
+          ))}
+        </div>
+      </FormSection>
+
+      <FormSection title="Ghi chú" columns={1}>
+        <Field label="Ghi chú" wide>
+          <textarea className={styles.textarea} rows={2} value={note} maxLength={1000} onChange={(event) => setNote(event.target.value)} />
+        </Field>
+      </FormSection>
     </CrmDialog>
   );
 }
@@ -430,32 +542,36 @@ function RuleFields({
   rule,
   groupOptions: groups,
   customerOptions,
+  onCustomerSearch,
+  materialOptions,
+  onMaterialSearch,
   onChange,
 }: {
   rule: RuleDraft;
   groupOptions: SearchableSelectOption[];
   customerOptions: SearchableSelectOption[];
+  onCustomerSearch: (text: string) => void;
+  materialOptions: SearchableSelectOption[];
+  onMaterialSearch: (text: string) => void;
   onChange: (patch: Partial<RuleDraft>) => void;
 }) {
-  const text = (label: string, value: string, key: keyof RuleDraft, inputMode: 'decimal' | 'text' = 'decimal') => (
+  const numberField = (label: string, value: string, key: 'minQty' | 'maxQty' | 'percent', maxDecimals: number, placeholder?: string) => (
     <label className={local.inlineField}>
       {label}
-      <input className={styles.input} inputMode={inputMode} value={value} onChange={(event) => onChange({ [key]: event.target.value })} />
+      <VnNumberInput className={styles.input} maxDecimals={maxDecimals} value={value} placeholder={placeholder} onChange={(next) => onChange({ [key]: next })} />
     </label>
   );
   // Giữ tên đã chọn trong tuỳ chọn để hiện đúng khi danh sách tải chưa xong.
   const withCurrent = (options: SearchableSelectOption[]) =>
-    rule.refId && !options.some((option) => option.value === rule.refId)
-      ? [{ value: rule.refId, label: rule.refText || rule.refId }, ...options]
-      : options;
+    rule.refId && !options.some((option) => option.value === rule.refId) ? [{ value: rule.refId, label: rule.refText || rule.refId }, ...options] : options;
 
   switch (rule.criterion) {
     case 'QUANTITY':
       return (
         <div className={local.ruleFields}>
-          {text('Từ số lượng', rule.minQty, 'minQty')}
-          {text('Đến số lượng (bỏ trống: không giới hạn)', rule.maxQty, 'maxQty')}
-          {text('Chiết khấu (%)', rule.percent, 'percent')}
+          {numberField('Từ số lượng', rule.minQty, 'minQty', 3)}
+          {numberField('Đến số lượng', rule.maxQty, 'maxQty', 3, 'Không giới hạn')}
+          {numberField('Chiết khấu (%)', rule.percent, 'percent', 2)}
         </div>
       );
     case 'PERIOD':
@@ -467,31 +583,57 @@ function RuleFields({
           </label>
           <label className={local.inlineField}>
             Đến ngày
-            <DatePickerInput value={rule.toDate || undefined} onChange={(value) => onChange({ toDate: value })} height={38} aria-label="Đến ngày" />
+            <DatePickerInput value={rule.toDate || undefined} min={rule.fromDate || undefined} onChange={(value) => onChange({ toDate: value })} height={38} aria-label="Đến ngày" />
           </label>
         </div>
       );
-    case 'CUSTOMER_GROUP':
-    case 'CUSTOMER': {
-      const options = withCurrent(rule.criterion === 'CUSTOMER' ? customerOptions : groups);
+    case 'CUSTOMER_GROUP': {
+      const options = withCurrent(groups);
       return (
         <SearchableSelect
           options={options}
           value={rule.refId}
-          placeholder={rule.criterion === 'CUSTOMER' ? 'Chọn khách hàng' : 'Chọn nhóm khách'}
+          placeholder="Chọn nhóm khách"
           onChange={(value) => onChange({ refId: value, refText: options.find((option) => option.value === value)?.label ?? '' })}
         />
       );
     }
-    case 'MATERIAL':
+    case 'CUSTOMER': {
+      const options = withCurrent(customerOptions);
       return (
-        <div className={local.ruleFields}>
-          {text('Id mặt hàng', rule.refId, 'refId', 'text')}
-          {text('Mã hoặc tên để hiển thị', rule.refText, 'refText', 'text')}
-        </div>
+        <SearchableSelect
+          options={options}
+          value={rule.refId}
+          placeholder="Tìm khách hàng theo tên, mã"
+          emptyText="Không tìm thấy khách hàng"
+          onSearchChange={onCustomerSearch}
+          onChange={(value) => onChange({ refId: value, refText: options.find((option) => option.value === value)?.label ?? '' })}
+        />
       );
+    }
+    case 'MATERIAL': {
+      const options = withCurrent(materialOptions);
+      return (
+        <SearchableSelect
+          options={options}
+          value={rule.refId}
+          placeholder="Tìm mặt hàng trong danh mục Kho"
+          emptyText="Không tìm thấy mặt hàng"
+          onSearchChange={onMaterialSearch}
+          onChange={(value) => {
+            const option = options.find((item) => item.value === value);
+            onChange({ refId: value, refText: option ? [option.badge, option.label].filter(Boolean).join(' - ') : '' });
+          }}
+        />
+      );
+    }
     case 'MATERIAL_CATEGORY':
-      return <div className={local.ruleFields}>{text('Nhóm hàng (loại hàng ở Kho)', rule.refText, 'refText', 'text')}</div>;
+      return (
+        <label className={local.inlineField}>
+          Nhóm hàng (loại hàng ở Kho)
+          <input className={styles.input} value={rule.refText} maxLength={200} onChange={(event) => onChange({ refText: event.target.value })} />
+        </label>
+      );
     default:
       return <span className={styles.muted}>Chọn loại tiêu chí.</span>;
   }

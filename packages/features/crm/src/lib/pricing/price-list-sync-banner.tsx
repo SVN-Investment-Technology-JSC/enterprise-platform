@@ -2,7 +2,7 @@
 
 import type { PriceListSyncReason, PriceListSyncStatus } from '@enterprise-platform/contracts-crm';
 import { toast } from '@enterprise-platform/shared-ui';
-import { RefreshCw } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, loadCatalogSyncStatus, syncCatalog } from '../crm-api';
 import styles from '../sales.module.scss';
@@ -85,7 +85,11 @@ export function PriceListSyncBanner({ canManage }: { canManage: boolean }) {
   const reason = status.reason ?? 'CATALOG_CHANGED';
   return (
     <div className={local.syncBanner} role="status" aria-label="Đồng bộ bảng giá">
-      <span className={local.syncBannerText}>{SYNC_REASON_TEXT[reason]}</span>
+      <AlertTriangle size={16} aria-hidden="true" className={local.syncBannerIcon} />
+      <span className={local.syncBannerText}>
+        <strong>{SYNC_REASON_TEXT[reason]}</strong>
+        <span className={local.syncBannerHint}>{reason === 'NO_DEFAULT' ? ' Đồng bộ để tạo bảng giá mặc định từ danh mục Kho.' : ' Danh mục Kho đã đổi kể từ lần đồng bộ trước.'}</span>
+      </span>
       <button type="button" className={styles.buttonPrimary} disabled={syncing} aria-busy={syncing || undefined} onClick={() => void sync()}>
         <RefreshCw size={14} aria-hidden="true" /> {syncing ? 'Đang đồng bộ…' : 'Đồng bộ'}
       </button>

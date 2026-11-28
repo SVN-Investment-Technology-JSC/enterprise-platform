@@ -1,5 +1,5 @@
 import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
-import { canDeleteQuote, quoteActions, signed } from './quote.model';
+import { canDeleteQuote, isQuoteExpired, quoteActions, signed } from './quote.model';
 
 const writer = { ...CRM_NO_CAPABILITIES, canWriteQuote: true };
 const lead = { ...writer, canApproveQuote: true };
@@ -53,5 +53,14 @@ describe('canDeleteQuote', () => {
     expect(canDeleteQuote(one('DRAFT'), writer, 'u2')).toBe(false);
     expect(canDeleteQuote(one('DRAFT'), { ...writer, canManage: true }, 'u2')).toBe(true);
     expect(canDeleteQuote(one('DRAFT'), { ...CRM_NO_CAPABILITIES }, 'u1')).toBe(false);
+  });
+});
+
+describe('isQuoteExpired', () => {
+  it('chỉ báo quá hạn khi báo giá còn mở và hạn đã qua', () => {
+    expect(isQuoteExpired({ status: 'SENT', validUntil: '2026-11-01' }, '2026-11-02')).toBe(true);
+    expect(isQuoteExpired({ status: 'SENT', validUntil: '2026-11-02' }, '2026-11-02')).toBe(false);
+    expect(isQuoteExpired({ status: 'ACCEPTED', validUntil: '2026-11-01' }, '2026-11-02')).toBe(false);
+    expect(isQuoteExpired({ status: 'DRAFT', validUntil: null }, '2026-11-02')).toBe(false);
   });
 });

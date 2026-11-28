@@ -1,0 +1,157 @@
+import { QUOTE_STATUS_LABELS, type QuoteDetail, type QuoteHistoryEntry, type QuoteStatus, type QuoteVersion } from '@enterprise-platform/contracts-crm';
+import { QUOTE_ACTION_LABELS } from '../sales.model';
+import type { FlowEntry, FlowTone, StepItem } from '../ui/steps';
+
+/**
+ * Logic thuần cho phần duyệt của màn báo giá: thanh các bước (Lập → Duyệt → Gửi khách → Khách phản hồi) và dòng thời
+ * gian lịch sử duyệt, nhật ký. Chỉ dựng dữ liệu hiển thị; thao tác vẫn theo `quoteActions`.
+ */
+
+/** Tên người theo id; người không còn trong danh bạ thì bên gọi tự trả "Người dùng khác". */
+export type NameOf = (userId: string | null | undefined) => string;
+
+type StepVersion = Pick<
+  QuoteVersion,
+  'status' | 'requiresApproval' | 'submittedAt' | 'submittedBy' | 'approvedAt' | 'approvedBy' | 'rejectedAt' | 'rejectedBy' | 'sentAt' | 'respondedAt' | 'createdAt'
+>;
+
+const pad = (value: number) => String(value).padStart(2, '0');
+
+/** `dd/MM/yyyy` theo giờ máy (cùng cách hiện ngày của bảng CRM); rỗng thì rỗng. */
+export function formatDay(value: string | null | undefined): string {
+  if (!value) return '';
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (dateOnly) return `${dateOnly[3]}/${dateOnly[2]}/${dateOnly[1]}`;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+}
+
+/** "Nguyễn Văn A · 12/11/2026"; thiếu người hoặc ngày thì bỏ phần đó. */
+function byline(nameOf: NameOf, userId: string | null | undefined, at: string | null | undefined): string | undefined {
+  const parts = [userId ? nameOf(userId) : '', at ? formatDay(at) : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
+/** Trạng thái kết thúc mà không qua bước còn lại (hết hiệu lực, bị thay bằng phiên bản mới). */
+const CLOSED_EARLY: readonly QuoteStatus[] = ['EXPIRED', 'SUPERSEDED'];
+
+/**
+ * Bốn bước của một phiên bản báo giá. Bước đã qua lấy theo mốc thời gian của phiên bản (đã gửi duyệt, đã duyệt, đã gửi
+ * khách), nên phiên bản hết hiệu lực hay bị thay thế vẫn hiện đúng những bước đã đi qua.
+ */
+export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approvalCheck?: QuoteDetail['approvalCheck']): StepItem[] {
+  const { status } = version;
+  const closedEarly = CLOSED_EARLY.includes(status);
+
+  const draft: StepItem =
+    status === 'DRAFT'
+      ? { id: 'draft', label: 'Lập báo giá', sub: 'Đang soạn', state: 'current' }
+      : { id: 'draft', label: 'Lập báo giá', sub: byline(nameOf, version.submittedBy, version.submittedAt ?? version.createdAt), state: 'done' };
+
+  let approval: StepItem;
+  if (status === 'PENDING') approval = { id: 'approval', label: 'Duyệt', sub: 'Đang chờ duyệt', state: 'current' };
+  else if (version.rejectedAt || status === 'REJECTED')
+    approval = { id: 'approval', label: 'Từ chối duyệt', sub: byline(nameOf, version.rejectedBy, version.rejectedAt), state: 'rejected' };
+  else if (version.approvedAt)
+    approval = {
+      id: 'approval',
+      label: 'Duyệt',
+      sub: version.requiresApproval ? byline(nameOf, version.approvedBy, version.approvedAt) : 'Không vượt ngưỡng, duyệt thẳng',
+      state: 'done',
+    };
+  else if (status === 'DRAFT')
+    approval = {
+      id: 'approval',
+      label: 'Duyệt',
+      sub: approvalCheck ? (approvalCheck.length ? `Cần duyệt (${approvalCheck.length} lý do)` : 'Không cần duyệt') : undefined,
+      state: 'pending',
+    };
+  else approval = { id: 'approval', label: 'Duyệt', state: closedEarly ? 'skipped' : 'done' };
+
+  const rejected = approval.state === 'rejected';
+  let send: StepItem;
+  if (version.sentAt) send = { id: 'send', label: 'Gửi khách', sub: formatDay(version.sentAt), state: 'done' };
+  else if (status === 'APPROVED') send = { id: 'send', label: 'Gửi khách', sub: 'Sẵn sàng gửi', state: 'current' };
+  else send = { id: 'send', label: 'Gửi khách', state: closedEarly || rejected ? 'skipped' : 'pending' };
+
+  let response: StepItem;
+  if (status === 'ACCEPTED') response = { id: 'response', label: 'Khách chấp nhận', sub: formatDay(version.respondedAt) || undefined, state: 'done' };
+  else if (status === 'DECLINED') response = { id: 'response', label: 'Khách từ chối', sub: formatDay(version.respondedAt) || undefined, state: 'rejected' };
+  else if (status === 'SENT') response = { id: 'response', label: 'Khách phản hồi', sub: 'Chờ khách trả lời', state: 'current' };
+  else if (closedEarly) response = { id: 'response', label: QUOTE_STATUS_LABELS[status], state: 'skipped' };
+  else response = { id: 'response', label: 'Khách phản hồi', state: rejected ? 'skipped' : 'pending' };
+
+  return [draft, approval, send, response];
+}
+
+const APPROVAL_ACTIONS: ReadonlySet<string> = new Set(['submit', 'approve', 'reject']);
+
+const ACTION_TONE: Readonly<Record<string, FlowTone>> = {
+  submit: 'current',
+  approve: 'done',
+  reject: 'rejected',
+  accept: 'done',
+  decline: 'rejected',
+  send: 'done',
+  create: 'done',
+  revise: 'done',
+};
+
+function entryTitle(entry: QuoteHistoryEntry, withStatus: boolean): string {
+  const action = QUOTE_ACTION_LABELS[entry.action] ?? entry.action;
+  const version = entry.versionNo ? ` · phiên bản ${entry.versionNo}` : '';
+  const status =
+    withStatus && entry.toStatus && entry.toStatus in QUOTE_STATUS_LABELS ? `: ${QUOTE_STATUS_LABELS[entry.toStatus as QuoteStatus]}` : '';
+  return `${action}${version}${status}`;
+}
+
+/** Một dòng lịch sử thành mục dòng thời gian: tiêu đề, người · thời điểm (`formatAt` định dạng ngày giờ), ý kiến. */
+export function historyFlowEntry(entry: QuoteHistoryEntry, nameOf: NameOf, formatAt: (at: string) => string, withStatus = false): FlowEntry {
+  return {
+    id: entry.id,
+    title: entryTitle(entry, withStatus),
+    meta: `${entry.actorId ? nameOf(entry.actorId) : 'Hệ thống'} · ${formatAt(entry.at)}`,
+    note: entry.reason ?? undefined,
+    tone: ACTION_TONE[entry.action] ?? 'done',
+  };
+}
+
+/**
+ * Lịch sử duyệt (gửi duyệt, duyệt, từ chối) mới nhất ở trên; phiên bản đang chờ duyệt thì thêm mục "Đang chờ duyệt"
+ * ở đầu để người xem biết bước kế tiếp.
+ */
+export function approvalFlowEntries(
+  detail: Pick<QuoteDetail, 'history' | 'procedure'> & { version: Pick<QuoteVersion, 'status' | 'versionNo'> },
+  nameOf: NameOf,
+  formatAt: (at: string) => string,
+): FlowEntry[] {
+  const entries = detail.history
+    .filter((entry) => APPROVAL_ACTIONS.has(entry.action))
+    .map((entry) => historyFlowEntry(entry, nameOf, formatAt, true))
+    .reverse();
+  if (detail.version.status !== 'PENDING') return entries;
+  const link = detail.procedure;
+  const waiting: FlowEntry = {
+    id: 'waiting',
+    title: `Đang chờ duyệt · phiên bản ${detail.version.versionNo}`,
+    meta: link ? `Duyệt qua Quy trình${link.instanceCode ? ` (hồ sơ ${link.instanceCode})` : ''}` : 'Người có quyền duyệt báo giá duyệt trực tiếp',
+    tone: 'warning',
+  };
+  return [waiting, ...entries];
+}
+
+/** Câu tình trạng hồ sơ Quy trình của phiên bản đang duyệt (rỗng khi không duyệt qua Quy trình). */
+export function procedureStatusText(link: QuoteDetail['procedure']): string | undefined {
+  if (!link) return undefined;
+  const code = link.instanceCode ? ` (hồ sơ ${link.instanceCode})` : '';
+  const state =
+    link.status === 'START_PENDING'
+      ? 'đang tạo hồ sơ.'
+      : link.status === 'FAILED'
+        ? `chưa tạo được hồ sơ, hệ thống đang thử lại${link.lastError ? ` (${link.lastError})` : ''}.`
+        : link.status === 'RUNNING'
+          ? 'đang chờ người duyệt trên Quy trình.'
+          : 'đã có kết quả.';
+  return `Duyệt qua Quy trình${code}: ${state}`;
+}

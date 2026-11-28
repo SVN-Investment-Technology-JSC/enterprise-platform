@@ -7,15 +7,16 @@ import {
   type QuoteLineDifference,
 } from '@enterprise-platform/contracts-crm';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Table } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { StatusPill } from '../components/crm-ui';
 import { compareQuote, errorMessage } from '../crm-api';
 import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
 import styles from '../sales.module.scss';
+import { Callout, Card, DataTable, EmptyState, NUMERIC_COLUMN, type DataColumn } from '../ui';
 import { signed } from './quote.model';
+import local from './quote-workspace.module.scss';
 
 const CHANGE_LABELS: Readonly<Record<QuoteLineDifference['change'], string>> = {
   ADDED: 'Thêm',
@@ -30,6 +31,9 @@ const CHANGE_TONE: Readonly<Record<QuoteLineDifference['change'], 'success' | 'd
 
 type Side = QuoteLineDifference['from'];
 
+/** Dòng so sánh kèm khoá duy nhất cho bảng (mặt hàng, đơn vị, loại thay đổi). */
+type CompareRow = QuoteLineDifference & { readonly key: string };
+
 /** Một ô "trước → sau", tô đậm khi trường đó đổi. */
 function cell(row: QuoteLineDifference, field: keyof NonNullable<Side>, format: (value: number) => string) {
   const before = row.from?.[field];
@@ -43,7 +47,7 @@ function cell(row: QuoteLineDifference, field: keyof NonNullable<Side>, format: 
         : changed
           ? `${format(before ?? 0)} → ${format(after ?? 0)}`
           : format(after ?? 0);
-  return changed ? <strong>{text}</strong> : <span className={styles.muted}>{text}</span>;
+  return changed ? <strong className={local.num}>{text}</strong> : <span className={`${styles.muted} ${local.num}`}>{text}</span>;
 }
 
 /**
@@ -82,63 +86,102 @@ export function QuoteCompare({ detail }: { detail: QuoteDetail }) {
     description: QUOTE_STATUS_LABELS[entry.status],
   }));
   const quantity = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
-  const columns: ColumnsType<QuoteLineDifference> = [
+  const rows = useMemo<CompareRow[]>(
+    () => (result?.lines ?? []).map((row) => ({ ...row, key: `${row.materialId}|${row.unit}|${row.change}` })),
+    [result],
+  );
+  const columns: DataColumn<CompareRow>[] = [
     {
       title: 'Thay đổi',
       dataIndex: 'change',
-      width: 90,
+      width: 110,
       render: (value: QuoteLineDifference['change']) => <StatusPill tone={CHANGE_TONE[value]}>{CHANGE_LABELS[value]}</StatusPill>,
     },
     {
       title: 'Mặt hàng',
       key: 'material',
+      width: 260,
+      sortValue: (row) => row.materialName,
       render: (_: unknown, row) => (
         <span>
           <span className={styles.mono}>{row.materialCode}</span> {row.materialName} ({row.unit})
         </span>
       ),
     },
-    { title: 'Số lượng', key: 'quantity', width: 150, align: 'right', render: (_: unknown, row) => cell(row, 'quantity', quantity) },
-    { title: 'Đơn giá sau CK', key: 'unitPrice', width: 200, align: 'right', render: (_: unknown, row) => cell(row, 'unitPrice', formatMoney) },
-    { title: 'Chiết khấu', key: 'discount', width: 140, align: 'right', render: (_: unknown, row) => cell(row, 'discountPercent', formatPercent) },
-    { title: 'Thành tiền', key: 'amount', width: 200, align: 'right', render: (_: unknown, row) => cell(row, 'lineAmount', formatMoney) },
+    { title: 'Số lượng', key: 'quantity', width: 150, ...NUMERIC_COLUMN, sortValue: (row) => row.to?.quantity ?? row.from?.quantity, render: (_: unknown, row) => cell(row, 'quantity', quantity) },
+    {
+      title: 'Đơn giá sau CK',
+      key: 'unitPrice',
+      width: 200,
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => row.to?.unitPrice ?? row.from?.unitPrice,
+      render: (_: unknown, row) => cell(row, 'unitPrice', formatMoney),
+    },
+    {
+      title: 'Chiết khấu',
+      key: 'discount',
+      width: 150,
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => row.to?.discountPercent ?? row.from?.discountPercent,
+      render: (_: unknown, row) => cell(row, 'discountPercent', formatPercent),
+    },
+    {
+      title: 'Thành tiền',
+      key: 'amount',
+      width: 200,
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => row.to?.lineAmount ?? row.from?.lineAmount,
+      render: (_: unknown, row) => cell(row, 'lineAmount', formatMoney),
+    },
   ];
 
   return (
-    <section className={styles.tableCard} aria-label="So sánh phiên bản">
-      <div className={styles.toolbar}>
-        <h3 className={styles.sectionTitle}>So sánh phiên bản</h3>
-        <SearchableSelect className={styles.filter} options={options} value={from} onChange={setFrom} />
-        <span className={styles.muted}>với</span>
-        <SearchableSelect className={styles.filter} options={options} value={to} onChange={setTo} />
-      </div>
-      {error ? <p className={styles.alert}>{error}</p> : null}
-      {from === to ? <p className={styles.muted}>Chọn hai phiên bản khác nhau.</p> : null}
+    <Card
+      aria-label="So sánh phiên bản"
+      title="So sánh phiên bản"
+      subtitle="Dòng thêm, bỏ, đổi số lượng, đơn giá, chiết khấu giữa hai phiên bản; số đổi in đậm."
+      extra={
+        <span className={local.compareSelect}>
+          <SearchableSelect options={options} value={from} height={32} name="Phiên bản gốc" onChange={setFrom} />
+          <ArrowRight size={15} aria-hidden="true" />
+          <SearchableSelect options={options} value={to} height={32} name="Phiên bản so với" onChange={setTo} />
+        </span>
+      }
+    >
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      {from === to ? <EmptyState compact title="Chọn hai phiên bản khác nhau" /> : null}
       {result ? (
         <>
-          <Table<QuoteLineDifference>
-            size="small"
-            rowKey={(row) => `${row.materialId}|${row.unit}|${row.change}`}
+          <DataTable<CompareRow>
+            tableId="crm.quote.compare"
+            aria-label="Khác nhau giữa hai phiên bản"
+            rowKey="key"
             columns={columns}
-            dataSource={[...result.lines]}
-            pagination={false}
-            scroll={{ x: 1000 }}
-            locale={{ emptyText: 'Hai phiên bản có cùng dòng hàng.' }}
+            rows={rows}
+            clientSort
+            noun="dòng khác nhau"
+            empty={{ title: 'Hai phiên bản có cùng dòng hàng' }}
           />
-          <dl className={styles.facts}>
-            <dt>Chênh lệch tiền hàng sau CK</dt>
-            <dd>{signed(result.totalsDelta.netAmount, formatMoney)}</dd>
-            <dt>Chênh lệch VAT</dt>
-            <dd>{signed(result.totalsDelta.vatAmount, formatMoney)}</dd>
-            <dt>Chênh lệch tổng cộng</dt>
-            <dd>
-              <strong>{signed(result.totalsDelta.totalAmount, formatMoney)}</strong>
-            </dd>
-            <dt>Chênh lệch lợi nhuận ước tính</dt>
-            <dd>{signed(result.totalsDelta.profit, formatMoney)}</dd>
+          <dl className={local.totals} aria-label="Chênh lệch tổng">
+            <div className={local.totalsRow}>
+              <dt>Chênh lệch tiền hàng sau CK</dt>
+              <dd>{signed(result.totalsDelta.netAmount, formatMoney)}</dd>
+            </div>
+            <div className={local.totalsRow}>
+              <dt>Chênh lệch VAT</dt>
+              <dd>{signed(result.totalsDelta.vatAmount, formatMoney)}</dd>
+            </div>
+            <div className={`${local.totalsRow} ${local.totalsGrand}`}>
+              <dt>Chênh lệch tổng cộng</dt>
+              <dd>{signed(result.totalsDelta.totalAmount, formatMoney)}</dd>
+            </div>
+            <div className={local.totalsRow}>
+              <dt>Chênh lệch lợi nhuận ước tính</dt>
+              <dd>{signed(result.totalsDelta.profit, formatMoney)}</dd>
+            </div>
           </dl>
         </>
       ) : null}
-    </section>
+    </Card>
   );
 }

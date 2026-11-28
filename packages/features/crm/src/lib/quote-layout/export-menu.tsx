@@ -53,6 +53,14 @@ export function ExportMenu({ layout, data, fileName, disabled = false, className
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
+      // Mũi tên lên, xuống chuyển giữa các mục của menu.
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const items = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+      if (!items.length) return;
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -96,17 +104,27 @@ export function ExportMenu({ layout, data, fileName, disabled = false, className
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open ? (
-        <ul id={menuId} role="menu" className={styles.exportList}>
+        <ul id={menuId} role="menu" aria-label="Định dạng xuất" className={styles.exportList}>
           <li role="none">
-            <button ref={firstItemRef} type="button" role="menuitem" className={styles.exportItem} onClick={() => void run('pdf')}>
-              <Printer size={15} aria-hidden="true" />
-              PDF / In
+            <button ref={firstItemRef} type="button" role="menuitem" aria-label="PDF / In" className={styles.exportItem} onClick={() => void run('pdf')}>
+              <span className={styles.exportIcon} aria-hidden="true">
+                <Printer size={15} />
+              </span>
+              <span className={styles.exportText}>
+                <strong>PDF / In</strong>
+                <span>Mở hộp in, chọn máy in hoặc Lưu thành PDF</span>
+              </span>
             </button>
           </li>
           <li role="none">
-            <button type="button" role="menuitem" className={styles.exportItem} onClick={() => void run('docx')}>
-              <FileText size={15} aria-hidden="true" />
-              Word (.docx)
+            <button type="button" role="menuitem" aria-label="Word (.docx)" className={styles.exportItem} onClick={() => void run('docx')}>
+              <span className={styles.exportIcon} aria-hidden="true">
+                <FileText size={15} />
+              </span>
+              <span className={styles.exportText}>
+                <strong>Word (.docx)</strong>
+                <span>Tải file Word để sửa tiếp trước khi gửi</span>
+              </span>
             </button>
           </li>
         </ul>

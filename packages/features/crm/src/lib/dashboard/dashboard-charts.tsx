@@ -5,16 +5,18 @@ import {
   type DashboardTrend,
   type DashboardTrendBucket,
 } from '@enterprise-platform/contracts-crm';
-import { bucketLabel, formatCount, formatDay, formatVndCompact } from './dashboard.model';
+import { useState } from 'react';
+import { bucketLabel, chartTicks, formatAxisMoney, formatCount, formatDay, formatVndCompact, showBucketLabel } from './dashboard.model';
 import styles from './dashboard.module.scss';
 
-/** Màu hai chuỗi của biểu đồ xu hướng; dùng lại ở chú thích. */
-const REVENUE_COLOR = '#3b82f6';
-const ORDERS_COLOR = '#f59e0b';
-const CHART_HEIGHT = 200;
+/** Màu cột doanh thu và cột số đơn (mỗi biểu đồ một chuỗi, tên chuỗi ghi ngay trên biểu đồ). */
+const REVENUE_COLOR = '#2563eb';
+const ORDERS_COLOR = '#0d9488';
+/** Bề ngang cột nhãn trục dọc (px), trùng `.yAxis` trong scss. */
+const Y_AXIS_WIDTH = 56;
 
 /** Màu thanh theo thứ tự dòng: nhạt tới đậm theo độ gần chốt (luồng tuỳ biến có số giai đoạn bất kỳ). */
-const STAGE_SHADES = ['#94a3b8', '#93c5fd', '#60a5fa', '#3b82f6', '#1d4ed8'] as const;
+const STAGE_SHADES = ['#bfdbfe', '#93c5fd', '#60a5fa', '#3b82f6', '#1d4ed8'] as const;
 
 export function stageShade(index: number, count: number): string {
   if (count <= 1) return STAGE_SHADES[3];
@@ -25,104 +27,159 @@ function bucketRange(bucket: DashboardTrendBucket): string {
   return bucket.start === bucket.end ? formatDay(bucket.start) : `${formatDay(bucket.start)} – ${formatDay(bucket.end)}`;
 }
 
-/**
- * Doanh thu (cột, trục trái) và số đơn mới (đường, trục phải) theo mốc thời gian. Vẽ bằng SVG thuần, giãn theo bề
- * ngang khung như biểu đồ xu hướng của trang Báo cáo Công việc. Bấm một cột để mở trang chi tiết.
- */
-export function RevenueTrendChart({ trend, onPick }: { readonly trend: DashboardTrend; readonly onPick?: () => void }) {
-  const buckets = trend.buckets;
-  const maxRevenue = Math.max(1, ...buckets.map((bucket) => bucket.revenue));
-  const maxOrders = Math.max(1, ...buckets.map((bucket) => bucket.orders));
-  const slot = 100 / Math.max(1, buckets.length);
-  const bar = slot * 0.62;
-  // Nhãn trục ngang thưa bớt khi nhiều cột, để chữ không chồng lên nhau.
-  const labelEvery = Math.max(1, Math.ceil(buckets.length / 12));
-  const y = (orders: number) => CHART_HEIGHT - (orders / maxOrders) * (CHART_HEIGHT - 6);
-  const line = buckets.map((bucket, index) => `${index * slot + slot / 2},${y(bucket.orders)}`).join(' ');
+const FULL_MONEY = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
 
+/** Một biểu đồ cột: trục dọc chia vạch tròn số, lưới mờ, nhãn trục ngang thưa bớt; mỗi cột là một nút (rê, Tab, bấm). */
+function ColumnChart({
+  buckets,
+  granularity,
+  value,
+  color,
+  height,
+  integer,
+  formatTick,
+  label,
+  hovered,
+  onHover,
+  onPick,
+  showAxisLabels,
+}: {
+  buckets: readonly DashboardTrendBucket[];
+  granularity: DashboardTrend['granularity'];
+  value: (bucket: DashboardTrendBucket) => number;
+  color: string;
+  height: number;
+  integer?: boolean;
+  formatTick: (value: number) => string;
+  label: string;
+  hovered: number | null;
+  onHover: (index: number | null) => void;
+  onPick?: () => void;
+  showAxisLabels: boolean;
+}) {
+  const ticks = chartTicks(Math.max(0, ...buckets.map(value)), height > 120 ? 4 : 2, integer);
+  const top = ticks[ticks.length - 1] || 1;
   return (
-    <div className={styles.chart}>
-      <div className={styles.legend}>
-        <span>
-          <i style={{ background: REVENUE_COLOR }} /> Doanh thu (trục trái)
-        </span>
-        <span>
-          <i className={styles.legendLine} style={{ background: ORDERS_COLOR }} /> Đơn bán mới (trục phải)
-        </span>
-      </div>
-      <div className={styles.trend}>
-        <span className={styles.axisMax}>{formatVndCompact(maxRevenue)}</span>
-        <span className={styles.axisMaxRight}>{formatCount(maxOrders)}</span>
-        <svg viewBox={`0 0 100 ${CHART_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label="Biểu đồ doanh thu và đơn bán mới">
-          {[0.25, 0.5, 0.75].map((ratio) => (
-            <line
-              key={ratio}
-              x1="0"
-              x2="100"
-              y1={CHART_HEIGHT * ratio}
-              y2={CHART_HEIGHT * ratio}
-              stroke="#e2e8f0"
-              strokeWidth="0.6"
-              vectorEffect="non-scaling-stroke"
-            />
+    <div className={styles.columnChart}>
+      <div className={styles.plot} style={{ height }}>
+        <div className={styles.yAxis} aria-hidden="true">
+          {ticks.map((tick) => (
+            <span key={tick} style={{ bottom: `${(tick / top) * 100}%` }}>
+              {formatTick(tick)}
+            </span>
           ))}
-          {buckets.map((bucket, index) => {
-            const height = (Math.max(bucket.revenue, 0) / maxRevenue) * (CHART_HEIGHT - 6);
-            return (
-              <rect
-                key={bucket.start}
-                x={index * slot + (slot - bar) / 2}
-                y={CHART_HEIGHT - height}
-                width={bar}
-                height={Math.max(height, bucket.revenue > 0 ? 1 : 0)}
-                fill={REVENUE_COLOR}
-                className={onPick ? styles.barClickable : undefined}
-                onClick={onPick}
-              >
-                <title>{`${bucketRange(bucket)} · Doanh thu ${formatVndCompact(bucket.revenue)} · ${formatCount(bucket.orders)} đơn mới`}</title>
-              </rect>
-            );
-          })}
-          {buckets.length > 1 ? (
-            <polyline
-              points={line}
-              fill="none"
-              stroke={ORDERS_COLOR}
-              strokeWidth="2"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-              pointerEvents="none"
-            />
-          ) : null}
-        </svg>
+        </div>
+        <div className={styles.plotArea} role="group" aria-label={label} onMouseLeave={() => onHover(null)}>
+          {ticks.map((tick) => (
+            <span key={tick} className={tick === 0 ? styles.baseline : styles.gridLine} style={{ bottom: `${(tick / top) * 100}%` }} aria-hidden="true" />
+          ))}
+          <div className={styles.columns}>
+            {buckets.map((bucket, index) => {
+              const amount = Math.max(0, value(bucket));
+              return (
+                <button
+                  key={bucket.start}
+                  type="button"
+                  className={hovered === index ? `${styles.column} ${styles.columnActive}` : styles.column}
+                  aria-label={`${bucketRange(bucket)}: doanh thu ${FULL_MONEY.format(bucket.revenue)} ₫, ${formatCount(bucket.orders)} đơn bán mới`}
+                  onMouseEnter={() => onHover(index)}
+                  onFocus={() => onHover(index)}
+                  onBlur={() => onHover(null)}
+                  onClick={onPick}
+                >
+                  <span className={styles.columnBar} style={{ height: `${(amount / top) * 100}%`, minHeight: amount > 0 ? 2 : 0, background: color }} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
-      <div className={styles.axis}>
-        {buckets.map((bucket, index) => (
-          <span key={bucket.start} style={{ width: `${slot}%` }}>
-            {index % labelEvery === 0 ? bucketLabel(bucket.start, trend.granularity) : ''}
-          </span>
-        ))}
-      </div>
+      {showAxisLabels ? (
+        <div className={styles.xAxis} aria-hidden="true">
+          {buckets.map((bucket, index) => (
+            <span key={bucket.start}>{showBucketLabel(index, buckets.length) ? bucketLabel(bucket.start, granularity) : ''}</span>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-/** Cơ hội đang mở theo giai đoạn: thanh theo giá trị, kèm số cơ hội và giá trị theo xác suất. Bấm để mở Cơ hội. */
+/**
+ * Doanh thu (biểu đồ lớn) và số đơn bán mới (biểu đồ nhỏ bên dưới, cùng trục thời gian). Hai số đo khác thang nên vẽ
+ * thành hai biểu đồ xếp chồng thay vì một biểu đồ hai trục dọc. Rê chuột hoặc Tab tới một mốc để xem số đầy đủ của cả
+ * hai; bấm để mở trang chi tiết.
+ */
+export function RevenueTrendChart({ trend, onPick }: { readonly trend: DashboardTrend; readonly onPick?: () => void }) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const buckets = trend.buckets;
+  const active = hovered === null ? null : buckets[hovered];
+  const ratio = hovered === null ? 0 : (hovered + 0.5) / Math.max(1, buckets.length);
+  const tipClass = ratio < 0.18 ? `${styles.tooltip} ${styles.tooltipStart}` : ratio > 0.82 ? `${styles.tooltip} ${styles.tooltipEnd}` : styles.tooltip;
+  const common = { buckets, granularity: trend.granularity, hovered, onHover: setHovered, onPick };
+  return (
+    <div className={styles.trend}>
+      <div className={styles.seriesHead}>
+        <i style={{ background: REVENUE_COLOR }} aria-hidden="true" /> Doanh thu chưa VAT
+      </div>
+      <ColumnChart
+        {...common}
+        label="Biểu đồ doanh thu"
+        value={(bucket) => bucket.revenue}
+        color={REVENUE_COLOR}
+        height={190}
+        formatTick={formatAxisMoney}
+        showAxisLabels={false}
+      />
+      <div className={styles.seriesHead}>
+        <i style={{ background: ORDERS_COLOR }} aria-hidden="true" /> Đơn bán mới
+      </div>
+      <ColumnChart
+        {...common}
+        label="Biểu đồ số đơn bán mới"
+        value={(bucket) => bucket.orders}
+        color={ORDERS_COLOR}
+        height={64}
+        integer
+        formatTick={formatCount}
+        showAxisLabels
+      />
+      {active ? (
+        <div className={tipClass} style={{ left: `calc(${Y_AXIS_WIDTH}px + (100% - ${Y_AXIS_WIDTH}px) * ${ratio.toFixed(4)})` }} aria-hidden="true">
+          <strong>{bucketRange(active)}</strong>
+          <span>
+            <i style={{ background: REVENUE_COLOR }} /> Doanh thu <b>{FULL_MONEY.format(active.revenue)} ₫</b>
+          </span>
+          <span>
+            <i style={{ background: ORDERS_COLOR }} /> Đơn bán mới <b>{formatCount(active.orders)}</b>
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Dự án bán hàng đang mở theo giai đoạn: thanh theo giá trị, kèm số dự án và giá trị theo xác suất. Bấm để mở danh sách. */
 export function PipelineBars({ rows, onPick }: { readonly rows: readonly DashboardStageRow[]; readonly onPick: () => void }) {
   const max = Math.max(1, ...rows.map((row) => row.value));
   return (
     <ul className={styles.barList}>
       {rows.map((row, index) => (
         <li key={row.stage}>
-          <button type="button" onClick={onPick} title={`Theo xác suất: ${formatVndCompact(row.weightedValue)}`}>
-            <span>{row.name}</span>
-            <span className={styles.barTrack}>
+          <button
+            type="button"
+            onClick={onPick}
+            aria-label={`${row.name}: ${formatCount(row.count)} dự án bán hàng, giá trị ${FULL_MONEY.format(row.value)} ₫, theo xác suất ${FULL_MONEY.format(row.weightedValue)} ₫`}
+          >
+            <span className={styles.barHead}>
+              <span className={styles.barName}>{row.name}</span>
+              <span className={styles.barCount}>{formatCount(row.count)} dự án</span>
+              <strong className={styles.barValue}>{formatVndCompact(row.value)}</strong>
+            </span>
+            <span className={styles.barTrack} aria-hidden="true">
               <span style={{ width: `${(row.value / max) * 100}%`, background: stageShade(index, rows.length) }} />
             </span>
-            <span className={styles.barValue}>
-              <strong>{formatVndCompact(row.value)}</strong>
-              <small>{formatCount(row.count)} dự án bán hàng</small>
-            </span>
+            <span className={styles.barSub}>Theo xác suất {formatVndCompact(row.weightedValue)}</span>
           </button>
         </li>
       ))}

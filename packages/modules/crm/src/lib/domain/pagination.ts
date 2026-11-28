@@ -54,3 +54,16 @@ export function pageNumber(raw: unknown): number | undefined {
   }
   return number;
 }
+
+/** Độ dài tối đa của tham số `sort` (`-` cộng tên trường). */
+export const SORT_PARAM_MAX_LENGTH = 40;
+
+/**
+ * Tham số `sort` (`key` hoặc `-key`) khi phân trang theo số trang. Không phải chuỗi, rỗng hay quá dài thì bỏ qua (giữ
+ * thứ tự mặc định), không báo lỗi; khoá có hợp lệ hay không do store tra trong danh sách cột được phép.
+ */
+export function sortParam(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const sort = raw.trim();
+  return sort && sort.length <= SORT_PARAM_MAX_LENGTH ? sort : undefined;
+}

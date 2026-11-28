@@ -3,8 +3,10 @@ import {
   UPLOAD_IDLE,
   documentActions,
   folderOptions,
+  foldVietnamese,
   formatBytes,
   isUploadBusy,
+  matchesDocumentSearch,
   resolveContentType,
   uploadPhaseLabel,
   uploadReducer,
@@ -89,5 +91,29 @@ describe('folderOptions', () => {
   it('xếp cha trước con với nhãn là đường dẫn', () => {
     const options = folderOptions([folder('b', 'Phụ lục', 'a'), folder('a', 'Hợp đồng', null), folder('c', 'Biên bản', null)]);
     expect(options.map((option) => option.label)).toEqual(['Biên bản', 'Hợp đồng', 'Hợp đồng / Phụ lục']);
+  });
+});
+
+describe('matchesDocumentSearch', () => {
+  const doc = { name: 'Hợp đồng khung 2026', fileName: 'HD-khung.pdf', description: 'Bản ký đóng dấu', documentType: { id: 't1', code: 'HD', name: 'Hợp đồng' } };
+  it('tìm không dấu, không phân biệt hoa thường, theo tên, tên file, mô tả, loại', () => {
+    expect(matchesDocumentSearch(doc, '')).toBe(true);
+    expect(matchesDocumentSearch(doc, 'hop dong')).toBe(true);
+    expect(matchesDocumentSearch(doc, 'KHUNG.pdf')).toBe(true);
+    expect(matchesDocumentSearch(doc, 'dong dau')).toBe(true);
+    expect(matchesDocumentSearch(doc, 'báo giá')).toBe(false);
+  });
+  it('nhiều từ thì phải khớp đủ các từ', () => {
+    expect(matchesDocumentSearch(doc, 'khung 2026')).toBe(true);
+    expect(matchesDocumentSearch(doc, 'khung 2025')).toBe(false);
+  });
+  it('trường trống không làm lỗi', () => {
+    expect(matchesDocumentSearch({ name: 'Đơn đặt hàng', fileName: null, description: null, documentType: null }, 'don dat')).toBe(true);
+  });
+});
+
+describe('foldVietnamese', () => {
+  it('bỏ dấu và đổi đ thành d', () => {
+    expect(foldVietnamese('  Đường Hồ Chí Minh ')).toBe('duong ho chi minh');
   });
 });

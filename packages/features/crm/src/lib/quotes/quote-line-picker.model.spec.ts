@@ -6,6 +6,7 @@ import {
   duplicatePicks,
   lineErrorsHint,
   lineErrorsOf,
+  parseQuantity,
   setPicked,
   setPickedOverridePrice,
   setPickedOverrideVat,
@@ -126,3 +127,20 @@ describe('gợi ý khi thiếu giá bán', () => {
   });
 });
 
+
+describe('parseQuantity (giá trị chuẩn của VnNumberInput)', () => {
+  it('"1.234" là một phẩy hai ba bốn, không phải một nghìn hai trăm; chữ kiểu Việt cũ vẫn đọc được', () => {
+    expect(parseQuantity('1.234')).toBe(1.234);
+    expect(parseQuantity('12')).toBe(12);
+    expect(parseQuantity(' 2.5 ')).toBe(2.5);
+    expect(parseQuantity('2,5')).toBe(2.5);
+    expect(parseQuantity('1.000.000')).toBe(1000000);
+    expect(parseQuantity('')).toBeUndefined();
+    expect(parseQuantity('abc')).toBeUndefined();
+  });
+
+  it('buildLines dùng số lượng có 3 chữ số thập phân đúng giá trị', () => {
+    const picked = setPickedQuantity(setPicked(new Map(), [a], true), 'a', '1.234');
+    expect(buildLines(picked)).toEqual({ ok: true, lines: [{ materialId: 'a', quantity: 1.234 }] });
+  });
+});

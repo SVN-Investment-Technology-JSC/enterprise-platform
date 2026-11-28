@@ -15,6 +15,14 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     success: (...args: unknown[]) => mockToast.success(...args),
     error: (...args: unknown[]) => mockToast.error(...args),
   },
+  // Ô số thật tự chèn dấu ngăn nghìn; ở đây chỉ cần chuyển giá trị gõ vào thành giá trị chuẩn.
+  VnNumberInput: ({ value, onChange, ...rest }: { value: string; onChange: (value: string) => void } & Record<string, unknown>) => (
+    <input
+      {...Object.fromEntries(Object.entries(rest).filter(([prop]) => prop !== 'maxDecimals' && prop !== 'allowNegative'))}
+      value={value}
+      onChange={(event) => onChange(event.target.value.replace(',', '.'))}
+    />
+  ),
   SearchableSelect: ({ name, value, options, onChange }: { name?: string; value?: string; options: { value: string; label: string }[]; onChange?: (value: string) => void }) => (
     <div data-testid={`select-${name ?? 'none'}`} data-value={value}>
       {options.map((option) => (
@@ -150,6 +158,20 @@ describe('LayoutDesigner: khung', () => {
     fireEvent.change(within(popover).getByLabelText('Lề trái'), { target: { value: '60' } });
     expect(within(popover).getByRole('alert').textContent).toBe('Nhập số từ 5 đến 40 mm.');
     expect(sheet.style.padding).toContain('30mm');
+  });
+
+  it('thư viện chia nhóm; chọn khối thì thanh trạng thái ghi khối đang chọn, nút "Thiết lập trang" bỏ chọn', async () => {
+    await open();
+    const palette = screen.getByRole('navigation', { name: 'Thư viện khối' });
+    expect(within(palette).getByRole('region', { name: 'Đầu trang' })).toBeTruthy();
+    expect(within(palette).getAllByRole('button')).toHaveLength(11);
+    expect(screen.getByText('Chưa chọn khối nào')).toBeTruthy();
+    expect(screen.getByText(/A4 đứng · Times New Roman 12 pt · 3 khối/)).toBeTruthy();
+    fireEvent.click(blockNode('lines'));
+    expect(screen.getByText('Đang chọn: Bảng dòng hàng (khối 2)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thiết lập trang' }));
+    expect(screen.getByRole('heading', { name: 'Thiết lập trang' })).toBeTruthy();
+    expect(screen.getByText('Chưa chọn khối nào')).toBeTruthy();
   });
 
   it('công tắc Dữ liệu mẫu: bật thì chip hiện giá trị mẫu, tắt thì hiện {{tên biến}}', async () => {

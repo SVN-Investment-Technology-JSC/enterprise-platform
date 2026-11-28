@@ -122,17 +122,42 @@ export interface PagedListQuery {
   readonly orderBy: string;
   readonly atColumn: string;
   readonly idColumn: string;
+  /** Khoá sắp xếp người gọi được chọn (khi phân trang theo số trang) → biểu thức SQL cố định của store. */
+  readonly sortColumns?: Readonly<Record<string, string>>;
+}
+
+/** Biểu thức sắp xếp chữ không phân biệt hoa thường, dùng cho mọi cột chữ trong `sortColumns`. */
+export function textSort(expression: string): string {
+  return `lower(${expression})`;
 }
 
 /**
- * Chạy câu danh sách: có `page` thì phân trang theo số trang (OFFSET, kèm tổng số dòng để chọn trang bất kỳ); không
- * thì keyset theo `cursor` như cũ. Tổng đếm bằng `count(*) OVER ()` trong cùng câu nên dùng được mọi tham số của `where`.
+ * `sort` dạng `key` (tăng) hoặc `-key` (giảm) → mệnh đề `ORDER BY` theo biểu thức đã khai trong `sortColumns`, kèm
+ * `idColumn` cùng chiều để thứ tự ổn định giữa các trang; rỗng luôn cuối. Khoá lạ hoặc rỗng trả `undefined` (giữ thứ
+ * tự mặc định). Chuỗi người dùng chỉ dùng để tra khoá, không bao giờ ghép vào SQL.
+ */
+export function resolveSort(
+  sort: string | undefined,
+  sortColumns: Readonly<Record<string, string>> | undefined,
+  idColumn: string,
+): string | undefined {
+  if (!sort || !sortColumns) return undefined;
+  const descending = sort.startsWith('-');
+  const key = descending ? sort.slice(1) : sort;
+  if (!key || !Object.prototype.hasOwnProperty.call(sortColumns, key)) return undefined;
+  const direction = descending ? 'DESC' : 'ASC';
+  return `${sortColumns[key]} ${direction} NULLS LAST, ${idColumn} ${direction}`;
+}
+
+/**
+ * Chạy câu danh sách: có `page` thì phân trang theo số trang (OFFSET, kèm tổng số dòng để chọn trang bất kỳ), sắp theo
+ * `filter.sort` nếu khoá có trong `sortColumns`; không thì keyset theo `cursor` như cũ (luôn thứ tự mặc định). Tổng đếm bằng `count(*) OVER ()` trong cùng câu nên dùng được mọi tham số của `where`.
  */
 export async function pagedList<TRow extends QueryResultRow & { cursor_at: string; id: string }, TItem>(
   pool: Pick<Pool, 'query'>,
   where: SqlConditions,
   query: PagedListQuery,
-  filter: { readonly cursor?: KeysetCursor; readonly page?: number; readonly limit: number },
+  filter: { readonly cursor?: KeysetCursor; readonly page?: number; readonly limit: number; readonly sort?: string },
   map: (row: TRow) => TItem,
 ): Promise<CrmPage<TItem>> {
   if (filter.page === undefined) {
@@ -146,10 +171,11 @@ export async function pagedList<TRow extends QueryResultRow & { cursor_at: strin
     return keysetPage(result.rows, filter.limit, map);
   }
   const whereSql = where.where();
+  const orderBy = resolveSort(filter.sort, query.sortColumns, query.idColumn) ?? query.orderBy;
   const run = (offset: number) =>
     pool.query<TRow & { page_total: number }>(
       `SELECT ${query.columns}, count(*) OVER ()::int AS page_total ${query.from} ${whereSql}
-        ORDER BY ${query.orderBy}
+        ORDER BY ${orderBy}
         LIMIT ${filter.limit} OFFSET ${offset}`,
       where.params,
     );

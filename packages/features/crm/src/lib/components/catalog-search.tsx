@@ -4,7 +4,9 @@ import { CATALOG_MATERIAL_KINDS, CATALOG_MATERIAL_KIND_LABELS, type CrmCatalogMa
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage, listCatalogTradeCategories, searchCatalog, type CatalogSearchQuery } from '../crm-api';
-import styles from '../sales.module.scss';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { FilterBar, FilterItem, SearchInput } from '../ui/filter-bar';
+import kit from '../ui/kit.module.scss';
 import { useDebounced } from './use-debounced';
 
 /** Nhóm ở màn Hàng hóa của Kho (mã `kind`): hàng hoá hay dịch vụ. */
@@ -104,21 +106,22 @@ export function useCatalogSearch(pricedFor?: CatalogSearchQuery['pricedFor'], in
 
 /** Ô tìm và lọc nhóm đặt trên bảng mặt hàng. */
 export function CatalogSearchBar({ catalog }: { catalog: ReturnType<typeof useCatalogSearch> }) {
+  const filtered = Boolean(catalog.search || catalog.kind || catalog.tradeCategory);
   return (
-    <div className={styles.toolbar}>
-      <input
-        className={styles.input}
-        type="search"
-        placeholder="Tìm theo mã, tên hoặc phân loại…"
-        maxLength={100}
-        value={catalog.search}
-        onChange={(event) => catalog.setSearch(event.target.value)}
-        style={{ flex: '1 1 260px' }}
-      />
-      <div style={{ flex: '0 0 160px' }}>
+    <FilterBar
+      loose
+      active={filtered}
+      onReset={() => {
+        catalog.setSearch('');
+        catalog.setKind('');
+        catalog.setTradeCategory('');
+      }}
+    >
+      <SearchInput value={catalog.search} onChange={catalog.setSearch} placeholder="Tìm theo mã, tên hoặc phân loại…" aria-label="Tìm mặt hàng" />
+      <FilterItem>
         <SearchableSelect options={KIND_OPTIONS} value={catalog.kind} placeholder="Mọi nhóm" clearable onChange={(next) => catalog.setKind(next)} name="kind" />
-      </div>
-      <div style={{ flex: '0 0 200px' }}>
+      </FilterItem>
+      <FilterItem wide>
         <SearchableSelect
           options={catalog.tradeCategories.map((name) => ({ value: name, label: name }))}
           value={catalog.tradeCategory}
@@ -128,8 +131,8 @@ export function CatalogSearchBar({ catalog }: { catalog: ReturnType<typeof useCa
           onChange={(next) => catalog.setTradeCategory(next)}
           name="tradeCategory"
         />
-      </div>
-    </div>
+      </FilterItem>
+    </FilterBar>
   );
 }
 
@@ -138,17 +141,17 @@ export function CatalogPager({ catalog }: { catalog: ReturnType<typeof useCatalo
   const { page, pageCount, loading, goTo } = catalog;
   if (pageCount <= 1) return null;
   return (
-    <nav className={styles.pager} aria-label="Phân trang mặt hàng">
-      <span>Trang {page}</span>
-      <span className={styles.pagerButtons}>
-        <button type="button" className={styles.pagerButton} disabled={page <= 1 || loading} aria-label="Trang trước" onClick={() => goTo(page - 1)}>
-          ‹ Trước
+    <nav className={kit.tableFooter} aria-label="Phân trang mặt hàng">
+      <span className={kit.pagerInfo}>Trang {page}</span>
+      <span className={kit.pagerControls}>
+        <button type="button" className={kit.pagerBtn} disabled={page <= 1 || loading} aria-label="Trang trước" onClick={() => goTo(page - 1)}>
+          <ChevronLeft size={15} />
         </button>
         {Array.from({ length: pageCount }, (_, index) => index + 1).map((item) => (
           <button
             key={item}
             type="button"
-            className={item === page ? styles.pagerCurrent : styles.pagerButton}
+            className={item === page ? kit.pagerBtnCurrent : kit.pagerBtn}
             aria-current={item === page ? 'page' : undefined}
             disabled={loading && item !== page}
             onClick={() => goTo(item)}
@@ -156,8 +159,8 @@ export function CatalogPager({ catalog }: { catalog: ReturnType<typeof useCatalo
             {item}
           </button>
         ))}
-        <button type="button" className={styles.pagerButton} disabled={page >= pageCount || loading} aria-label="Trang sau" onClick={() => goTo(page + 1)}>
-          Sau ›
+        <button type="button" className={kit.pagerBtn} disabled={page >= pageCount || loading} aria-label="Trang sau" onClick={() => goTo(page + 1)}>
+          <ChevronRight size={15} />
         </button>
       </span>
     </nav>

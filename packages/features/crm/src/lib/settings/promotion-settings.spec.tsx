@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import type { PromotionCatalogItem } from '@enterprise-platform/contracts-crm';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PromotionSettings } from './promotion-settings';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -15,10 +15,27 @@ jest.mock('../components/crm-ui', () => ({
     </div>
   ),
   Field: ({ label, children }: { label: string; children: unknown }) => <div data-label={label}>{children as never}</div>,
+  StatusPill: ({ children }: { children: unknown }) => <span>{children as never}</span>,
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   SearchableSelect: () => null,
+  Popconfirm: ({ children }: { children: unknown }) => children,
+  VnNumberInput: (props: { value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean }) => (
+    <input
+      aria-label={props['aria-label']}
+      aria-invalid={props['aria-invalid']}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
   toast: { success: jest.fn(), error: jest.fn() },
+}));
+jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
+  DatePickerInput: ({ value, onChange, 'aria-label': label }: { value?: string; onChange: (v: string) => void; 'aria-label'?: string }) => (
+    <input aria-label={label} value={value ?? ''} onChange={(event) => onChange(event.target.value)} />
+  ),
 }));
 const mockList = jest.fn();
 const mockCreate = jest.fn();
@@ -52,11 +69,13 @@ describe('PromotionSettings', () => {
     expect(screen.getByText('Đã tắt')).toBeTruthy();
   });
 
-  it('nút Tắt gọi cập nhật active=false', async () => {
+  it('công tắc Sử dụng tắt khuyến mãi: gọi cập nhật active=false', async () => {
     mockList.mockResolvedValue([row()]);
     mockUpdate.mockResolvedValue(row({ active: false }));
     render(<PromotionSettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Tắt' }));
+    const toggle = await screen.findByRole('switch', { name: 'Dùng khuyến mãi KM1' });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(toggle);
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith('p1', { active: false }));
   });
 
@@ -74,10 +93,12 @@ describe('PromotionSettings', () => {
     mockCreate.mockResolvedValue(row());
     render(<PromotionSettings />);
     fireEvent.click(await screen.findByRole('button', { name: /Thêm khuyến mãi/ }));
-    fireEvent.change(screen.getByLabelText('Mã'), { target: { value: 'km9' } });
-    fireEvent.change(screen.getByLabelText('Tên'), { target: { value: 'Giảm hè' } });
-    fireEvent.change(screen.getByLabelText('Giá trị'), { target: { value: '10' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+    // Tiêu đề cột "Mã", "Tên" của bảng cũng mang nhãn: tìm ô nhập trong hộp thoại.
+    const dialog = within(screen.getByRole('dialog', { name: 'Thêm khuyến mãi' }));
+    fireEvent.change(dialog.getByLabelText('Mã'), { target: { value: 'km9' } });
+    fireEvent.change(dialog.getByLabelText('Tên'), { target: { value: 'Giảm hè' } });
+    fireEvent.change(dialog.getByLabelText('Giá trị'), { target: { value: '10' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Lưu' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ code: 'KM9', name: 'Giảm hè', value: 10, kind: 'PROGRAM', discountType: 'PERCENT' })));
   });
 });

@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import {
   FINANCE_KIND_PERMISSIONS,
+  FINANCE_SOURCE_MODULE_PROCEDURE,
   FINANCE_VOUCHER_KIND_LABELS,
   formatFinanceMoney,
   type FinanceVoucherKind,
 } from '@enterprise-platform/contracts-finance';
+import { FINANCE_SYSTEM_ACTOR_ID } from '../domain/procedure-attributes.js';
 import { num, optStr, type Db } from './finance.database.js';
 
 /**
@@ -22,7 +24,8 @@ export interface VoucherNotificationFacts {
   readonly code: string;
   readonly content: string;
   readonly totalAmount: number;
-  readonly requesterUserId: string;
+  /** Người lập; null khi phiếu do hệ thống lập (phiếu thu tự động từ CRM): không ai nhận thông báo "người lập". */
+  readonly requesterUserId: string | null;
   readonly requesterName: string | null;
 }
 
@@ -38,7 +41,7 @@ export function notificationFacts(tenantId: string, row: Record<string, unknown>
     code: String(row.code),
     content: String(row.content),
     totalAmount: num(row.total_amount),
-    requesterUserId: String(row.created_by),
+    requesterUserId: String(row.created_by) === FINANCE_SYSTEM_ACTOR_ID ? null : String(row.created_by),
     requesterName: optStr(row.created_by_name),
   };
 }
@@ -82,6 +85,32 @@ export async function notifyApprovalRequested(db: Db, facts: VoucherNotification
   });
 }
 
+/**
+ * Phiếu có nguồn từ phân hệ khác (phiếu thu từ lần thu của CRM) vừa vào hàng chờ ghi sổ, hoặc được gửi lại sau khi bị trả lại:
+ * báo người có quyền duyệt phiếu thu. Người đề nghị (người thu bên CRM) là người thao tác nên không tự nhận; mỗi lần gửi là một
+ * sự kiện riêng (khoá nguồn của thông báo gồm id sự kiện) để lần gửi lại không bị gộp mất.
+ */
+export async function notifyExternalSourceRequested(
+  db: Db,
+  facts: VoucherNotificationFacts,
+  source: { readonly requesterUserId: string; readonly requesterName: string | null; readonly sourceCode: string; readonly sourceLabel: string; readonly resent: boolean },
+): Promise<void> {
+  const who = source.requesterName?.trim() ? ` do ${source.requesterName.trim()} đề nghị` : '';
+  await emitter(db, facts, 'finance.approval.requested', {
+    approvalPermissions: approverPermissionsFor(facts.kind),
+    title: source.resent ? `Phiếu thu từ ${source.sourceLabel} được gửi lại, chờ ghi sổ` : `Phiếu thu từ ${source.sourceLabel} chờ ghi sổ`,
+    summary: `${subjectOf(facts)} từ lần thu ${source.sourceCode} của ${source.sourceLabel}${who} ${
+      source.resent ? 'đã được sửa và gửi lại, đang chờ ghi sổ' : 'đang chờ ghi sổ'
+    }: ${facts.content}`.slice(0, 500),
+    actorUserId: source.requesterUserId,
+    sourceCode: source.sourceCode,
+  });
+}
+
+/** Sự kiện của phiếu có nguồn ngoài Quy trình (CRM): người đề nghị theo dõi ở phân hệ nguồn, Tài chính không báo họ. */
+export const isExternalSourceExtra = (extra: Readonly<Record<string, unknown>>): boolean =>
+  typeof extra['sourceModule'] === 'string' && extra['sourceModule'] !== FINANCE_SOURCE_MODULE_PROCEDURE;
+
 export type VoucherOutcome = 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'REVERSED';
 
 /** `verb`: câu bị động khi không rõ người thao tác; `act`: câu chủ động "<người> <act> <phiếu>" (gọn và tự nhiên hơn). */
@@ -98,6 +127,9 @@ const lowerFirst = (value: string): string => value.charAt(0).toLocaleLowerCase(
 /**
  * Kết quả xử lý phiếu báo cho người lập. `deciderUserId` là người thao tác: chính sách loại họ ra, nên người lập tự huỷ phiếu
  * của mình không tự nhận thông báo. Lý do/ghi chú xử lý được đưa vào nội dung để người lập biết cần sửa gì.
+ *
+ * Phiếu có nguồn ngoài Quy trình (`extra.sourceModule`, ví dụ `crm`): sự kiện vẫn phát (bên nguồn nghe REVERSED, nhật ký xoá phiếu
+ * nằm ở đây) nhưng không có người nhận: người đề nghị bên CRM được CRM báo bằng thông báo riêng, có đường mở lần thu.
  */
 export async function notifyOutcome(
   db: Db,
@@ -117,7 +149,7 @@ export async function notifyOutcome(
     : `${subjectOf(facts)} ${text.verb}.`;
   await emitter(db, facts, 'finance.voucher.status-changed', {
     status: outcome,
-    requesterUserId: facts.requesterUserId,
+    requesterUserId: isExternalSourceExtra(extra) ? null : facts.requesterUserId,
     title: text.title,
     summary: `${sentence}${reason}`.slice(0, 500),
     actorUserId: deciderUserId,
@@ -128,6 +160,6 @@ export async function notifyOutcome(
 /** Quy trình đã duyệt mà chưa ghi sổ được: báo người lập (kèm lý do) và những người có quyền duyệt để xử lý rồi "Áp lại". */
 export async function notifyNeedsAttention(db: Db, facts: VoucherNotificationFacts, reason: string): Promise<void> {
   const summary = `${subjectOf(facts)} đã được quy trình duyệt nhưng chưa ghi sổ được: ${reason}`.slice(0, 500);
-  await emitter(db, facts, 'finance.voucher.needs-attention', { recipientUserIds: [facts.requesterUserId], summary });
+  await emitter(db, facts, 'finance.voucher.needs-attention', { recipientUserIds: facts.requesterUserId ? [facts.requesterUserId] : [], summary });
   await emitter(db, facts, 'finance.voucher.needs-attention-approvers', { approvalPermissions: approverPermissionsFor(facts.kind), summary });
 }

@@ -1387,6 +1387,37 @@ export interface InventoryStockIssuedPayload {
  */
 export interface InventoryStockReturnedPayload extends InventoryStockIssuedPayload {
   readonly qualityStatus: QualityStatus;
+  /**
+   * Chứng từ xuất gốc mà phiếu nhập trả tham chiếu (theo `sourceLineId` của dòng đầu); không có dòng tham chiếu thì
+   * null. Trường thêm sau, bên nghe cũ bỏ qua được.
+   */
+  readonly returnsDocumentId?: string | null;
+}
+
+/**
+ * `inventory.stock-document.cancelled`: chứng từ kho có nguồn (`sourceType`,
+ * `sourceId`) vừa bị huỷ (thủ kho bấm Huỷ trên màn Kho, hoặc phân hệ nguồn huỷ
+ * qua `POST v1/internal/issue-requests/:id/cancel`), ghi trong cùng transaction
+ * với việc huỷ. Chứng từ chưa ghi sổ nên tồn kho không đổi. Bên nghe chống trùng
+ * theo `documentId`.
+ */
+export const INVENTORY_STOCK_DOCUMENT_CANCELLED_EVENT = 'inventory.stock-document.cancelled';
+
+export interface InventoryStockDocumentCancelledPayload {
+  readonly documentId: string;
+  readonly documentCode: string;
+  readonly docType: StockDocumentType;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly warehouseCode: string;
+  /** Trạng thái ngay trước khi huỷ (Nháp, Chờ duyệt, Đã duyệt). */
+  readonly previousStatus: StockDocumentStatus;
+  readonly cancelledAt: string;
+  readonly reason: string | null;
+  /** Người dùng huỷ; null khi phân hệ khác huỷ thay mà không gửi người làm. */
+  readonly actorUserId: string | null;
+  /** `true`: phân hệ nguồn tự huỷ qua API nội bộ (không phải thủ kho huỷ trên màn Kho). */
+  readonly cancelledBySource: boolean;
 }
 
 export interface InventoryStockTransferredPayload {
@@ -2370,6 +2401,68 @@ export interface InternalStockDocumentRequest {
  */
 export interface InternalChangeQualityRequest extends ChangeQualityRequest {
   readonly actorUserId?: string;
+}
+
+/**
+ * `POST v1/internal/issue-requests/:id/cancel`: phân hệ nguồn huỷ chứng từ xuất
+ * nó đã yêu cầu mà Kho chưa ghi sổ (Nháp, Chờ duyệt, Đã duyệt, Từ chối) đúng
+ * nguồn (`sourceType`, `sourceId` phải khớp); gọi lại khi đã huỷ trả chứng từ đã
+ * huỷ. Chứng từ đã ghi sổ thì 409 `ISSUE_REQUEST_POSTED`. Huỷ xong phát
+ * `inventory.stock-document.cancelled` (kèm `previousStatus`).
+ */
+export interface InternalCancelIssueRequest {
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly reason?: string | null;
+  /** Người dùng phân hệ nguồn bấm huỷ (ghi vào người huỷ và sự kiện). */
+  readonly actorUserId?: string | null;
+}
+
+/**
+ * `GET v1/internal/issue-requests?sourceType=&sourceIds=a,b`: chứng từ của các
+ * nguồn (tối đa 100 nguồn), để phân hệ nguồn đối soát khi lỡ sự kiện. Chứng từ đã
+ * ghi sổ kèm dòng như trong `inventory.stock.issued` (giá vốn, serial, giữ hàng).
+ */
+export interface InternalIssueRequestStatus {
+  readonly documentId: string;
+  readonly documentCode: string;
+  readonly docType: StockDocumentType;
+  readonly status: StockDocumentStatus;
+  readonly sourceType: string | null;
+  readonly sourceId: string | null;
+  readonly warehouseCode: string;
+  readonly reversesDocumentId: string | null;
+  /** Phiếu nhập trả hàng bán (RECEIPT_SALES_RETURN): chứng từ xuất gốc mà dòng của phiếu tham chiếu; loại khác null. */
+  readonly returnsDocumentId: string | null;
+  readonly postedAt: string | null;
+  readonly cancelledAt: string | null;
+  /** Người ghi sổ (hoặc huỷ); null khi chưa có. */
+  readonly actorUserId: string | null;
+  readonly lines: readonly InventoryStockEventLine[];
+}
+
+/**
+ * `POST v1/internal/issue-requests/:id/return`: phân hệ nguồn yêu cầu nhập trả
+ * toàn bộ phần còn lại của một chứng từ xuất đã ghi sổ (đơn bán huỷ sau khi đã
+ * xuất). Kho tạo phiếu nhập trả hàng bán NHÁP (RECEIPT_SALES_RETURN) cùng kho,
+ * cùng nguồn với chứng từ xuất, mỗi dòng tham chiếu dòng xuất gốc (`sourceLineId`,
+ * giá vốn theo dòng gốc), số lượng và serial còn chưa trả, lô gốc, chất lượng Đạt.
+ * Thủ kho sửa số lượng (trả một phần), kho nhận (kho cách ly...) rồi ghi sổ; ghi
+ * sổ phát `inventory.stock.returned` kèm `returnsDocumentId`.
+ *
+ * Cùng khoá cùng nội dung trả phiếu đã tạo (trạng thái hiện tại), khác nội dung
+ * thì 409. Chứng từ gốc chưa ghi sổ: 409 `ISSUE_REQUEST_NOT_POSTED`; đã bị đảo:
+ * 409 `STOCK_DOCUMENT_ALREADY_REVERSED`; không còn gì để trả (đã có phiếu nhập trả
+ * chưa huỷ cho toàn bộ số đã xuất): 409 `NOTHING_TO_RETURN`.
+ */
+export interface InternalIssueReturnRequest {
+  readonly idempotencyKey: string;
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly reason?: string | null;
+  /** Người dùng phân hệ nguồn yêu cầu (ghi vào ghi chú phiếu); không có thì tài khoản dịch vụ. */
+  readonly actorUserId?: string | null;
+  readonly documentDate?: string | null;
 }
 
 /** Kết quả của hai API nội bộ tạo chứng từ. */

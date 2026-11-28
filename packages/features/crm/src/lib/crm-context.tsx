@@ -18,6 +18,10 @@ import { listGroups, listKinds, listPeople } from './crm-api';
 export interface CrmContextValue {
   readonly capabilities: CrmCapabilities;
   readonly currentUserId?: string;
+  /** Người dùng vào được Kho (`GET v1/status`): chỉ để hiện link sang chứng từ Kho; Kho vẫn tự kiểm quyền. */
+  readonly canAccessInventory?: boolean;
+  /** Người dùng xem được phiếu thu Tài chính (`GET v1/status`): chỉ để hiện nút "Xem phiếu thu"; Tài chính vẫn tự kiểm quyền. */
+  readonly canViewFinanceVouchers?: boolean;
   readonly people: readonly CrmPerson[];
   readonly groups: readonly CustomerGroup[];
   readonly reloadGroups: () => void;
@@ -37,10 +41,14 @@ const CrmContext = createContext<CrmContextValue>({
 export function CrmDataProvider({
   capabilities,
   currentUserId,
+  canAccessInventory = false,
+  canViewFinanceVouchers = false,
   children,
 }: {
   capabilities: CrmCapabilities;
   currentUserId?: string;
+  canAccessInventory?: boolean;
+  canViewFinanceVouchers?: boolean;
   children: ReactNode;
 }) {
   const [people, setPeople] = useState<readonly CrmPerson[]>([]);
@@ -63,8 +71,8 @@ export function CrmDataProvider({
   }, [reloadGroups, reloadKinds]);
 
   const value = useMemo(
-    () => ({ capabilities, currentUserId, people, groups, reloadGroups, kinds, reloadKinds }),
-    [capabilities, currentUserId, people, groups, reloadGroups, kinds, reloadKinds],
+    () => ({ capabilities, currentUserId, canAccessInventory, canViewFinanceVouchers, people, groups, reloadGroups, kinds, reloadKinds }),
+    [capabilities, currentUserId, canAccessInventory, canViewFinanceVouchers, people, groups, reloadGroups, kinds, reloadKinds],
   );
   return <CrmContext.Provider value={value}>{children}</CrmContext.Provider>;
 }

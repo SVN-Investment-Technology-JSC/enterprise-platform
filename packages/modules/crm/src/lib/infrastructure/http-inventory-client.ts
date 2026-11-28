@@ -1,9 +1,13 @@
-import type {
-  InventoryClient,
-  IssueRequestInput,
-  IssueRequestResult,
-  ReserveStockRequest,
-  ReservedStock,
+import {
+  CRM_DELIVERY_SOURCE_TYPE,
+  type CancelIssueRequestInput,
+  type CreateIssueReturnInput,
+  type InventoryClient,
+  type IssueRequestInput,
+  type IssueRequestResult,
+  type IssueRequestStatus,
+  type ReserveStockRequest,
+  type ReservedStock,
 } from '../application/fulfillment.port.js';
 import { CrmError } from '../domain/crm.error.js';
 
@@ -23,7 +27,10 @@ interface ErrorBody {
  *
  * - `POST /v1/internal/reservations` giữ nhiều dòng, tất cả hoặc không;
  * - `POST /v1/internal/reservations/:code/release` nhả phần chưa xuất;
- * - `POST /v1/internal/issue-requests` tạo chứng từ xuất nháp cho đợt giao.
+ * - `POST /v1/internal/issue-requests` tạo chứng từ xuất nháp cho đợt giao;
+ * - `POST /v1/internal/issue-requests/:id/cancel` huỷ chứng từ xuất chưa ghi sổ của đợt;
+ * - `POST /v1/internal/issue-requests/:id/return` phiếu nhập trả nháp theo chứng từ xuất đã ghi sổ của đợt;
+ * - `GET /v1/internal/issue-requests?sourceType=crm_delivery&sourceIds=` trạng thái chứng từ để đối soát.
  *
  * Lỗi mạng, token, 5xx, 401, 403, 429 thành 503 `INVENTORY_UNAVAILABLE`. Kho
  * từ chối (4xx khác) thì giữ nguyên mã, thông điệp tiếng Việt và `shortages`
@@ -75,15 +82,79 @@ export class HttpInventoryClient implements InventoryClient {
     return { documentId: body.documentId, documentCode: body.documentCode, status: typeof body.status === 'string' ? body.status : 'DRAFT' };
   }
 
-  protected async post<T>(tenantId: string, path: string, payload: unknown): Promise<T> {
+  async cancelIssueRequest(tenantId: string, input: CancelIssueRequestInput): Promise<IssueRequestResult> {
+    const body = await this.post<{ documentId?: unknown; documentCode?: unknown; status?: unknown }>(
+      tenantId,
+      `/v1/internal/issue-requests/${encodeURIComponent(input.documentId)}/cancel`,
+      { sourceType: CRM_DELIVERY_SOURCE_TYPE, sourceId: input.sourceId, reason: input.reason, actorUserId: input.actorUserId },
+    );
+    if (typeof body.documentId !== 'string' || typeof body.documentCode !== 'string') throw inventoryWriteUnavailable();
+    return { documentId: body.documentId, documentCode: body.documentCode, status: typeof body.status === 'string' ? body.status : 'CANCELLED' };
+  }
+
+  async createIssueReturn(tenantId: string, input: CreateIssueReturnInput): Promise<IssueRequestResult> {
+    const body = await this.post<{ documentId?: unknown; documentCode?: unknown; status?: unknown }>(
+      tenantId,
+      `/v1/internal/issue-requests/${encodeURIComponent(input.documentId)}/return`,
+      {
+        idempotencyKey: input.idempotencyKey,
+        sourceType: CRM_DELIVERY_SOURCE_TYPE,
+        sourceId: input.sourceId,
+        reason: input.reason,
+        actorUserId: input.actorUserId,
+      },
+    );
+    if (typeof body.documentId !== 'string' || typeof body.documentCode !== 'string') throw inventoryWriteUnavailable();
+    return { documentId: body.documentId, documentCode: body.documentCode, status: typeof body.status === 'string' ? body.status : 'DRAFT' };
+  }
+
+  async issueRequestStatuses(tenantId: string, deliveryIds: readonly string[]): Promise<IssueRequestStatus[]> {
+    if (!deliveryIds.length) return [];
+    const query = new URLSearchParams({ sourceType: CRM_DELIVERY_SOURCE_TYPE, sourceIds: deliveryIds.join(',') });
+    const body = await this.send<unknown>(tenantId, 'GET', `/v1/internal/issue-requests?${query.toString()}`);
+    if (!Array.isArray(body)) throw inventoryWriteUnavailable();
+    return body
+      .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && typeof (item as { documentId?: unknown }).documentId === 'string')
+      .map((item) => ({
+        documentId: String(item['documentId']),
+        documentCode: String(item['documentCode'] ?? ''),
+        docType: typeof item['docType'] === 'string' ? item['docType'] : null,
+        status: String(item['status'] ?? ''),
+        sourceId: typeof item['sourceId'] === 'string' ? item['sourceId'] : null,
+        reversesDocumentId: typeof item['reversesDocumentId'] === 'string' ? item['reversesDocumentId'] : null,
+        returnsDocumentId: typeof item['returnsDocumentId'] === 'string' ? item['returnsDocumentId'] : null,
+        postedAt: typeof item['postedAt'] === 'string' ? item['postedAt'] : null,
+        actorUserId: typeof item['actorUserId'] === 'string' ? item['actorUserId'] : null,
+        lines: (Array.isArray(item['lines']) ? item['lines'] : []).map((raw: Record<string, unknown>) => ({
+          materialId: String(raw?.['materialId'] ?? ''),
+          materialCode: String(raw?.['materialCode'] ?? ''),
+          quantity: Number(raw?.['quantity'] ?? 0),
+          costAmount: Number(raw?.['costAmount'] ?? 0),
+          serials: Array.isArray(raw?.['serials']) ? (raw['serials'] as unknown[]).filter((serial): serial is string => typeof serial === 'string') : [],
+          direction: String(raw?.['direction'] ?? 'OUT'),
+          reservationId: typeof raw?.['reservationId'] === 'string' ? (raw['reservationId'] as string) : null,
+          sourceLineId: typeof raw?.['sourceLineId'] === 'string' ? (raw['sourceLineId'] as string) : null,
+        })),
+      }));
+  }
+
+  protected post<T>(tenantId: string, path: string, payload: unknown): Promise<T> {
+    return this.send<T>(tenantId, 'POST', path, payload);
+  }
+
+  protected async send<T>(tenantId: string, method: 'GET' | 'POST', path: string, payload?: unknown): Promise<T> {
     const token = this.token();
     if (!token) throw inventoryWriteUnavailable();
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl.replace(/\/$/, '')}${path}`, {
-        method: 'POST',
-        headers: { 'x-tenant-id': tenantId, 'x-service-token': token, 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
+        method,
+        headers: {
+          'x-tenant-id': tenantId,
+          'x-service-token': token,
+          ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}),
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
       });

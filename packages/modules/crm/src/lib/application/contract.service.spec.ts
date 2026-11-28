@@ -1,9 +1,7 @@
 import { CRM_NO_CAPABILITIES, type ContractDetail, type QuoteDetail } from '@enterprise-platform/contracts-crm';
-import { CrmError } from '../domain/crm.error.js';
 import type { CrmActor } from './crm-actor.js';
-import type { ContractStore } from './contract-store.port.js';
+import type { ContractLineRecord, ContractStore } from './contract-store.port.js';
 import { ContractService } from './contract.service.js';
-import type { InventoryClient } from './fulfillment.port.js';
 import type { CatalogReader } from './pricing-store.port.js';
 
 const TENANT = 't1';
@@ -75,11 +73,6 @@ function setup(detail = contract()) {
     hasDeliveredOrders: jest.fn().mockResolvedValue(false),
     expireDue: jest.fn(),
   } satisfies jest.Mocked<ContractStore>;
-  const inventory: jest.Mocked<InventoryClient> = {
-    reserve: jest.fn().mockResolvedValue({ reservationId: 'r-id', reservationCode: 'GH001', status: 'RESERVED', expiresAt: '2026-11-03T16:59:59.000Z' }),
-    release: jest.fn().mockResolvedValue(undefined),
-    createIssueRequest: jest.fn(),
-  };
   const catalog: CatalogReader = {
     materials: async (_tenant, ids) =>
       new Map(
@@ -104,116 +97,37 @@ function setup(detail = contract()) {
     { getCustomer: jest.fn().mockResolvedValue({ id: CUSTOMER }) },
     catalog,
     { resolve: async () => ({ kind: 'all' }) },
-    inventory,
-    { reservationHoldDays: async () => 7 },
     dispatcher,
     () => new Date('2026-10-27T03:00:00Z'),
     quotes,
   );
-  return { store, inventory, dispatcher, service, quotes };
+  return { store, dispatcher, service, quotes };
 }
 
 describe('ContractService', () => {
-  it('TC-CON-07: xác nhận giữ hàng một lần cho dòng hàng tồn kho, bỏ dòng dịch vụ, khoá crm-contract:<id>', async () => {
-    const { store, inventory, service } = setup();
+  it('xác nhận không giữ hàng ở Kho: không cần kho, không gọi Kho, ghi Hiệu lực không kèm phần giữ', async () => {
+    const { store, service } = setup(contract({ warehouseCode: null }));
     await service.confirm(actor(), ID, { revision: 3 });
-    expect(inventory.reserve).toHaveBeenCalledWith(TENANT, {
-      idempotencyKey: `crm-contract:${ID}`,
-      sourceType: 'crm_contract',
-      sourceId: ID,
-      expiresAt: '2026-11-03T16:59:59.000Z',
-      notes: 'Hợp đồng HD2600001',
-      lines: [{ materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', quantity: 10 }],
-    });
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, expect.objectContaining({ reservationCode: 'GH001' }), USER);
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
+    expect(store.reserveAttempt).not.toHaveBeenCalled();
   });
 
-  it('TC-CON-07: hợp đồng có ngày kết thúc: hạn giữ là hết ngày kết thúc (giờ Việt Nam), không theo holdDays', async () => {
-    const { inventory, service } = setup(contract({ validTo: '2027-03-31' }));
+  it('hợp đồng có kho cũ và dòng có số lượng: vẫn chỉ ghi Hiệu lực, không giữ hàng', async () => {
+    const base = contract();
+    const { store, service } = setup(contract({ lines: [{ ...base.lines[0], warehouseCode: 'KHO-2' }, base.lines[1]] }));
     await service.confirm(actor(), ID, { revision: 3 });
-    expect(inventory.reserve).toHaveBeenCalledWith(TENANT, expect.objectContaining({ expiresAt: '2027-03-31T16:59:59.000Z' }));
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
   });
 
-  it('TC-CON-08: thiếu tồn thì 409 kèm dòng thiếu, hợp đồng giữ trạng thái cũ', async () => {
-    const { store, inventory, service } = setup();
-    inventory.reserve.mockRejectedValue(
-      new CrmError('RESERVATION_INSUFFICIENT_STOCK', 'Thiếu', 409, {
-        shortages: [{ materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', requested: 10, available: 5 }],
-      }),
-    );
-    await expect(service.confirm(actor(), ID, { revision: 3 })).rejects.toMatchObject({
-      statusCode: 409,
-      code: 'RESERVATION_INSUFFICIENT_STOCK',
-      details: { shortages: [{ lineNo: 1, materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', requested: 10, available: 5 }] },
-    });
-    expect(store.confirm).not.toHaveBeenCalled();
-  });
-
-  it('ghi hợp đồng lỗi sau khi Kho đã giữ: nhả lại và đổi khoá', async () => {
-    const { store, inventory, service } = setup();
-    store.confirm.mockRejectedValue(new CrmError('STALE_VERSION', 'cũ', 409));
-    await expect(service.confirm(actor(), ID, { revision: 3 })).rejects.toMatchObject({ code: 'STALE_VERSION' });
-    expect(inventory.release).toHaveBeenCalledWith(TENANT, 'GH001');
-    expect(store.bumpReserveAttempt).toHaveBeenCalledWith(TENANT, ID);
-  });
-
-  it('khoá đã dùng cho nội dung khác: đổi khoá rồi giữ lại một lần', async () => {
-    const { store, inventory, service } = setup();
-    inventory.reserve.mockRejectedValueOnce(new CrmError('IDEMPOTENCY_KEY_CONFLICT', 'trùng khoá', 409));
-    store.reserveAttempt.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
-    await service.confirm(actor(), ID, { revision: 3 });
-    expect(inventory.reserve.mock.calls.map(([, request]) => request.idempotencyKey)).toEqual([`crm-contract:${ID}`, `crm-contract:${ID}:2`]);
-  });
-
-  it('đợt thanh toán lệch tổng hoặc thiếu kho giữ hàng thì không xác nhận', async () => {
+  it('đợt thanh toán lệch tổng hoặc đã quá ngày kết thúc thì không xác nhận', async () => {
     const terms = setup(
       contract({ paymentTerms: [{ id: 'p', seq: 1, name: 'Đợt 1', percent: 90, amount: 90_000_000, condition: 'SIGN', dueDate: null, dueDays: null, status: 'PENDING', note: null }] }),
     );
     await expect(terms.service.confirm(actor(), ID, { revision: 3 })).rejects.toMatchObject({ code: 'PAYMENT_TERMS_TOTAL' });
-    const noWarehouse = setup(contract({ warehouseCode: null }));
-    await expect(noWarehouse.service.confirm(actor(), ID, { revision: 3 })).rejects.toMatchObject({ code: 'WAREHOUSE_REQUIRED' });
-    expect(noWarehouse.inventory.reserve).not.toHaveBeenCalled();
-  });
-
-  it('D3-37: mỗi dòng giữ ở kho riêng; dòng không chọn kho theo kho mặc định của hợp đồng', async () => {
-    const base = contract();
-    const lines = [
-      { ...base.lines[0], warehouseCode: 'KHO-2' },
-      { ...base.lines[0], id: 'l3', lineNo: 3, quantity: 4, warehouseCode: null },
-      base.lines[1],
-    ];
-    const { inventory, service } = setup(contract({ lines }));
-    await service.confirm(actor(), ID, { revision: 3 });
-    expect(inventory.reserve).toHaveBeenCalledWith(
-      TENANT,
-      expect.objectContaining({
-        lines: [
-          { materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-2', quantity: 10 },
-          { materialCode: 'QA-KHO-CAP', warehouseCode: 'KHO-1', quantity: 4 },
-        ],
-      }),
-    );
-  });
-
-  it('D3-37: không có kho mặc định thì mọi dòng hàng tồn kho phải có kho; báo đúng dòng thiếu', async () => {
-    const base = contract({ warehouseCode: null });
-    const lines = [{ ...base.lines[0], warehouseCode: 'KHO-2' }, { ...base.lines[0], id: 'l3', lineNo: 3, materialCode: 'QA-KHO-MUC', warehouseCode: null }, base.lines[1]];
-    const ok = setup(contract({ warehouseCode: null, lines: [lines[0], lines[2]] }));
-    await ok.service.confirm(actor(), ID, { revision: 3 });
-    expect(ok.inventory.reserve).toHaveBeenCalled();
-    const missing = setup(contract({ warehouseCode: null, lines }));
-    await expect(missing.service.confirm(actor(), ID, { revision: 3 })).rejects.toMatchObject({
-      code: 'WAREHOUSE_REQUIRED',
-      message: expect.stringContaining('dòng 3 (QA-KHO-MUC)'),
-    });
-    expect(missing.inventory.reserve).not.toHaveBeenCalled();
-  });
-
-  it('hợp đồng khung không có số lượng: xác nhận không gọi Kho', async () => {
-    const { inventory, store, service } = setup(contract({ type: 'FRAMEWORK', lines: [{ ...contract().lines[0], quantity: null, lineAmount: null }] }));
-    await service.confirm(actor(), ID, { revision: 3 });
-    expect(inventory.reserve).not.toHaveBeenCalled();
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
+    const expired = setup(contract({ validTo: '2026-10-01' }));
+    await expect(expired.service.confirm(actor(), ID, { revision: 3 })).rejects.toMatchObject({ code: 'CONTRACT_EXPIRED' });
+    expect(terms.store.confirm).not.toHaveBeenCalled();
+    expect(expired.store.confirm).not.toHaveBeenCalled();
   });
 
   it('không có quyền hợp đồng: 403; sai revision: 409', async () => {
@@ -232,7 +146,7 @@ describe('ContractService', () => {
     expect(active.dispatcher.dispatch).toHaveBeenCalledWith(TENANT);
   });
 
-  it('TC-CON-01: tạo ba loại; hợp đồng mua bán bắt buộc số lượng; giá trị mặc định cộng VAT', async () => {
+  it('TC-CON-01: tạo ba loại; số lượng không bắt buộc; giá trị mặc định cộng VAT của dòng có số lượng', async () => {
     const { store, service } = setup();
     for (const type of ['SALE', 'FRAMEWORK', 'PRINCIPLE'] as const) {
       await service.create(actor(), {
@@ -249,9 +163,10 @@ describe('ContractService', () => {
       ['FRAMEWORK', 0],
       ['PRINCIPLE', 0],
     ]);
-    await expect(
-      service.create(actor(), { type: 'SALE', customerId: CUSTOMER, title: 'X', validFrom: '2026-01-01', lines: [{ materialId: CAP, unitPrice: 1 }] }),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    await service.create(actor(), { type: 'SALE', customerId: CUSTOMER, title: 'X', validFrom: '2026-01-01', lines: [{ materialId: CAP, unitPrice: 1 }] });
+    const [, saleRecord, saleLines] = store.createContract.mock.calls[3];
+    expect(saleRecord.value).toBe(0);
+    expect(saleLines[0]).toMatchObject({ quantity: null, lineAmount: null });
     await expect(
       service.create(actor(), { type: 'SALE', customerId: CUSTOMER, title: 'X', validFrom: '2026-02-01', validTo: '2026-01-01' }),
     ).rejects.toMatchObject({ code: 'INVALID_VALIDITY' });
@@ -304,5 +219,56 @@ describe('ContractService', () => {
     store.quoteContractPreview.mockResolvedValue({ quoteId: QUOTE } as never);
     await expect(service.quotePreview(actor(), QUOTE)).resolves.toMatchObject({ quoteId: QUOTE });
     expect(store.quoteContractPreview).toHaveBeenCalledWith(TENANT, QUOTE);
+  });
+
+  it('dòng hợp đồng không có kho: kho gửi kèm bị bỏ qua; một mặt hàng, đơn vị chỉ một dòng', async () => {
+    const { store, service } = setup();
+    await service.create(actor(), {
+      type: 'SALE',
+      customerId: CUSTOMER,
+      title: 'HĐ',
+      validFrom: '2026-01-01',
+      lines: [{ materialId: CAP, quantity: 2, unitPrice: 100, warehouseCode: 'kho-1' }],
+    });
+    expect(store.createContract.mock.calls[0][2][0]).toMatchObject({ quantity: 2, lineAmount: 200, warehouseCode: null });
+    await expect(
+      service.create(actor(), {
+        type: 'FRAMEWORK',
+        customerId: CUSTOMER,
+        title: 'HĐ',
+        validFrom: '2026-01-01',
+        lines: [
+          { materialId: CAP, unitPrice: 100, warehouseCode: 'KHO-1' },
+          { materialId: CAP, unitPrice: 120, warehouseCode: 'KHO-2' },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_LINE', message: 'Dòng 2: mặt hàng và đơn vị đã có ở dòng khác.' });
+  });
+
+  it('hợp đồng lập từ báo giá: không thêm, sửa, bỏ dòng; sửa phần đầu vẫn được', async () => {
+    const fromQuote = setup(contract({ quoteId: QUOTE, quoteCode: 'BG2600029' }));
+    for (const lines of [[], [{ materialId: CAP, quantity: 10, unitPrice: 1 }], [{ materialId: CAP, quantity: 10, unitPrice: 1 }, { materialId: BT, quantity: 1, unitPrice: 1 }]]) {
+      await expect(fromQuote.service.update(actor(), ID, { revision: 3, lines })).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'CONTRACT_LINES_FROM_QUOTE',
+        message: 'Mặt hàng của hợp đồng lập từ báo giá được giữ theo báo giá đã chốt; muốn đổi thì sửa báo giá rồi lập lại hợp đồng.',
+      });
+    }
+    expect(fromQuote.store.updateContract).not.toHaveBeenCalled();
+    await fromQuote.service.update(actor(), ID, { revision: 3, title: 'Hợp đồng cáp đồng', signedDate: '2026-10-27' });
+    const [, , , record, lines] = fromQuote.store.updateContract.mock.calls[0];
+    expect(record).toMatchObject({ title: 'Hợp đồng cáp đồng', signedDate: '2026-10-27', value: 100_000_000 });
+    expect(lines).toBeUndefined();
+  });
+
+  it('hợp đồng lập riêng (không báo giá): thay dòng được, giá trị tính lại từ dòng', async () => {
+    const { store, service } = setup();
+    await service.update(actor(), ID, { revision: 3, lines: [{ materialId: CAP, unitPrice: 50 }, { materialId: BT, quantity: 2, unitPrice: 100 }] });
+    const [, , , record, lines] = store.updateContract.mock.calls[0];
+    expect(lines?.map((line: ContractLineRecord) => [line.materialId, line.quantity, line.lineAmount])).toEqual([
+      [CAP, null, null],
+      [BT, 2, 200],
+    ]);
+    expect(record.value).toBe(220);
   });
 });

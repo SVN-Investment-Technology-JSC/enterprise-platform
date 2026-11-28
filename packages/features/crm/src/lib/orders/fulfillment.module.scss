@@ -1,0 +1,367 @@
+// Phần riêng của màn hợp đồng, đơn bán, công nợ, bảo hành; phần chung nằm ở `ui/kit.module.scss`.
+
+// Bảng tổng tiền ở cột tóm tắt: nhãn trái, số phải; dòng tổng cộng đậm, có kẻ trên.
+.totals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.totalRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+
+  dt {
+    color: var(--ep-text-muted, #64748b);
+  }
+
+  dd {
+    margin: 0;
+    color: var(--ep-text, #18181b);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+}
+
+.totalGrand {
+  padding-top: 8px;
+  border-top: 1px solid var(--ep-border, #e6e9ee);
+
+  dt,
+  dd {
+    color: var(--ep-text, #18181b);
+    font-size: 15px;
+    font-weight: 700;
+  }
+}
+
+.totalDanger dd {
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+.totalSuccess dd {
+  color: #047857;
+  font-weight: 600;
+}
+
+// Thanh tiến độ giao hàng.
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progressTrack {
+  overflow: hidden;
+  height: 8px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+}
+
+.progressBar {
+  height: 100%;
+  border-radius: 9999px;
+  background: #10b981;
+  transition: width 0.3s ease;
+}
+
+.progressLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+
+  strong {
+    color: var(--ep-text, #18181b);
+  }
+}
+
+// Ô trong bảng: chữ chính và nhãn nhỏ cạnh nhau, xuống dòng khi hẹp.
+.inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sub {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.danger {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.serials {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+// Đợt giao: đầu thẻ có mã, trạng thái, các bước nhỏ; thân là bảng dòng.
+.deliveryList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.deliveryHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 16px;
+}
+
+.deliveryCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.deliveryMeta {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+}
+
+.deliveryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.deliverySteps {
+  padding: 0 16px 12px;
+}
+
+// Thanh công cụ trên bảng trong tab (tiêu đề phụ, nút thêm dòng).
+.tableTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ep-border, #e6e9ee);
+}
+
+.tableToolsEnd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.toolsNote {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+}
+
+// Dòng tổng dưới bảng (tổng đợt thanh toán, tồn khả dụng).
+.tableNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--ep-border, #e6e9ee);
+  background: var(--ep-surface-soft, #f8fafc);
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+}
+
+.tableNoteWarning {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.tableNoteEnd {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+// Ô nhập trong dòng bảng: thấp hơn ô nhập trên form.
+.cellInput {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #333333;
+  font: inherit;
+  font-size: 13.5px;
+
+  &:focus {
+    border-color: #2563eb;
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+  }
+}
+
+.cellInputRight {
+  text-align: right;
+}
+
+// Danh sách người nhận (chip có nút bỏ).
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.personChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 6px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: 9999px;
+  background: #ffffff;
+}
+
+.chipRemove {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+
+  &:hover {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+}
+
+// Ghi chú nhiều dòng giữ xuống dòng.
+.prewrap {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+// Ô số tiền lớn trong hộp thu tiền.
+.amountHint {
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+}
+
+.allocationBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+// Bảng nằm trong form (hộp thoại): viền nhẹ bao quanh.
+.formTable {
+  overflow: hidden;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: 8px;
+}
+
+.fileButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ep-link, #1d4ed8);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+// Tên lớn ở đầu trang chi tiết bấm được (mở hồ sơ khách): giữ cỡ chữ, màu của tiêu đề, gạch chân khi rê chuột.
+.titleLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ep-link, #1d4ed8);
+    text-decoration: underline;
+  }
+}
+
+// Ô chọn đặt trong thanh công cụ trên bảng (bảng giá của đơn).
+.toolsField {
+  flex: 1 1 320px;
+  max-width: 420px;
+}
+
+.sectionLead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12.5px;
+}
+
+// Ghi chú đợt về Kế hoạch vì yêu cầu xuất bị huỷ.
+.issueNote {
+  padding: 10px 16px;
+  border-top: 1px solid var(--ep-border, #e6e9ee);
+  color: #92400e;
+  background: #fffbeb;
+  font-size: 12.5px;
+}
+
+// Tóm tắt theo kho trong hộp "Yêu cầu xuất kho toàn bộ".
+.issueSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  cursor: pointer;
+}

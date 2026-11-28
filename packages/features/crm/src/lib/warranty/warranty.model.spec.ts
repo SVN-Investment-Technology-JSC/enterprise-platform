@@ -1,5 +1,5 @@
 import { CRM_NO_CAPABILITIES, type WarrantyDocument } from '@enterprise-platform/contracts-crm';
-import { coverageLabel, dispositionsFor, warrantyActions } from './warranty.model';
+import { coverageLabel, dispositionsFor, parseSerials, warrantyActions, warrantySteps } from './warranty.model';
 
 const writer = { ...CRM_NO_CAPABILITIES, canWriteWarranty: true };
 const document = (kind: WarrantyDocument['kind'], status: WarrantyDocument['status']) => ({ kind, status }) as WarrantyDocument;
@@ -28,5 +28,25 @@ describe('màn bảo hành', () => {
     expect(coverageLabel({ ...base, warrantyUntil: '2027-07-27', remainingDays: 273, expired: false })).toBe('Còn 273 ngày (đến 27/07/2027)');
     expect(coverageLabel({ ...base, warrantyUntil: '2026-09-27', remainingDays: 0, expired: true })).toBe('Hết hạn bảo hành (từ sau 27/09/2026)');
     expect(coverageLabel({ ...base, source: 'NONE', warrantyUntil: null, remainingDays: 0, expired: true })).toBe('Không có bảo hành');
+  });
+
+  it('các bước của yêu cầu, nhánh từ chối', () => {
+    const states = (steps: { id: string; state: string }[]) => steps.map((step) => `${step.id}:${step.state}`);
+    expect(states(warrantySteps({ status: 'INSPECTING', rejectReason: null, history: [] }))).toEqual([
+      'RECEIVED:done',
+      'AWAITING_GOODS:done',
+      'INSPECTING:current',
+      'RESOLVING:pending',
+      'RESOLVED:pending',
+      'CLOSED:pending',
+    ]);
+    expect(warrantySteps({ status: 'CLOSED', rejectReason: null, history: [] }).every((step) => step.state === 'done')).toBe(true);
+    expect(states(warrantySteps({ status: 'REJECTED', rejectReason: 'Hết hạn', history: [] }))).toEqual(['RECEIVED:done', 'REJECTED:rejected', 'CLOSED:pending']);
+    expect(states(warrantySteps({ status: 'CLOSED', rejectReason: 'Hết hạn', history: [] }))).toEqual(['RECEIVED:done', 'REJECTED:rejected', 'CLOSED:done']);
+  });
+
+  it('tách serial khi tiếp nhận: xuống dòng, dấu phẩy, chấm phẩy; bỏ ô trống', () => {
+    expect(parseSerials(' SN01\nSN02, SN03;;\n\n SN04 ')).toEqual(['SN01', 'SN02', 'SN03', 'SN04']);
+    expect(parseSerials('  \n ')).toEqual([]);
   });
 });

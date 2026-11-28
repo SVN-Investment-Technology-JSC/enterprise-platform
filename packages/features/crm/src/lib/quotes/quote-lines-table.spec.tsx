@@ -254,6 +254,19 @@ describe('QuoteLinesTable (P3C4-04)', () => {
     expect(onAdd).not.toHaveBeenCalled();
   });
 
+  it('mặc định sắp theo số dòng; mũi tên đi theo thứ tự đang hiện; nút Sửa, Xoá ở cuối dòng', () => {
+    const shuffled = [lines[2], lines[0], lines[1]];
+    const handlers = { onAdd: jest.fn(), onInsert: jest.fn(), onEdit: jest.fn(), onView: jest.fn(), onRemove: jest.fn() };
+    render(<QuoteLinesTable title="Dòng hàng" lines={shuffled} editable {...handlers} />);
+    expect(screen.getAllByRole('row').map((item) => item.getAttribute('data-row-key'))).toEqual(['l1', 'l2', 'l3']);
+    fireEvent.keyDown(row(1), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(row(2));
+    fireEvent.click(within(row(3)).getByRole('button', { name: 'Sửa dòng 3' }));
+    expect(handlers.onEdit).toHaveBeenCalledWith(lines[2]);
+    fireEvent.click(within(row(1)).getByRole('button', { name: 'Xoá dòng 1' }));
+    expect(screen.getByRole('dialog', { name: 'Xoá dòng 1?' })).toBeTruthy();
+  });
+
   it('C4.13: cột nguồn giá ghi "Bảng giá <mã>", "Hợp đồng <mã>", "Nhập tay"', () => {
     cleanup();
     render(

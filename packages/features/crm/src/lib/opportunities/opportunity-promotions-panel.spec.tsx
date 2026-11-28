@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { OpportunityPromotionsPanel } from './opportunity-promotions-panel';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
+jest.mock('antd', () => ({ Table: jest.requireActual('../tasks/table.fixtures').FixtureTable }));
 jest.mock('../components/crm-ui', () => ({ Field: ({ label, children }: { label: string; children: unknown }) => <div data-label={label}>{children as never}</div> }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   Popconfirm: ({ children, onConfirm }: { children: unknown; onConfirm: () => void }) => <span onClick={() => onConfirm()}>{children as never}</span>,

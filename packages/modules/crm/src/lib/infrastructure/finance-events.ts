@@ -1,7 +1,9 @@
+import { CRM_RECEIPT_POSTED, CRM_RECEIPT_RETURNED, CRM_RECEIPT_REVERSED } from '@enterprise-platform/contracts-crm';
 import { isUuid } from '../domain/fields.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { completeSettledOrders, RECEIPT_AUDIT_ENTITY } from './postgres-receivable.store.js';
+import { writeReceiptEvent, type ReceiptEventFacts } from './receipt-events.js';
 import { insertReceivableEntry, receivablesReady, vietnamDateOf } from './receivable-recognition.js';
 
 /**
@@ -24,8 +26,10 @@ export interface FinanceVoucherEventPayload {
   readonly amount?: number | string;
   readonly postedAt?: string;
   readonly postedBy?: string;
+  readonly postedByName?: string;
   readonly reason?: string;
   readonly actorId?: string;
+  readonly actorName?: string;
   readonly actorUserId?: string;
   readonly status?: string;
   readonly summary?: string;
@@ -48,17 +52,29 @@ interface LockedReceipt {
   status: string;
   receipt_date: string;
   finance_voucher_id: string | null;
+  finance_voucher_code: string | null;
+  created_by: string;
 }
 
 async function lockReceipt(client: CrmSqlClient, id: string): Promise<LockedReceipt | undefined> {
   return (
     await client.query<LockedReceipt>(
-      `SELECT id, code, customer_id, amount, status, receipt_date::text AS receipt_date, finance_voucher_id
+      `SELECT id, code, customer_id, amount, status, receipt_date::text AS receipt_date, finance_voucher_id, finance_voucher_code, created_by
          FROM crm_schema.receipts WHERE id = $1 FOR UPDATE`,
       [id],
     )
   ).rows[0];
 }
+
+const factsOf = (receipt: LockedReceipt): ReceiptEventFacts => ({
+  id: receipt.id,
+  code: receipt.code,
+  customerId: receipt.customer_id,
+  amount: Number(receipt.amount),
+  createdBy: receipt.created_by,
+});
+
+const nameOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 255) : null);
 
 /**
  * Áp trạng thái phiếu thu của Tài chính vào lần thu (T5-07, TC-INT-06, TC-INT-07):
@@ -71,6 +87,10 @@ async function lockReceipt(client: CrmSqlClient, id: string): Promise<LockedRece
  *   nợ mở lại; lần thu Phiếu đã bị đảo.
  *
  * Nhận trùng hoặc đến muộn (lần thu đã ở trạng thái đích, phiếu khác) thì bỏ qua.
+ *
+ * Mỗi lần đổi trạng thái ghi đúng một sự kiện `crm.receipt.posted|returned|reversed` vào outbox trong cùng transaction để báo
+ * người thu và người phụ trách khách (người thu không có quyền Tài chính, Tài chính không báo họ); nhận trùng thì dừng ở bước
+ * kiểm trạng thái nên không báo lặp.
  */
 export async function applyFinanceVoucherEvent(
   database: CrmDatabase,
@@ -86,14 +106,15 @@ export async function applyFinanceVoucherEvent(
     if (!receipt) return 'ignored';
     const voucherId = isUuid(payload.voucherId) ? payload.voucherId : null;
     if (receipt.finance_voucher_id && voucherId && receipt.finance_voucher_id !== voucherId) return 'ignored';
-    if (type === FINANCE_VOUCHER_POSTED) return applyPosted(client, receipt, payload, voucherId);
-    if (type === FINANCE_VOUCHER_RETURNED) return applyReturned(client, receipt, payload, voucherId);
-    return applyReversed(client, receipt, payload);
+    if (type === FINANCE_VOUCHER_POSTED) return applyPosted(client, tenantId, receipt, payload, voucherId);
+    if (type === FINANCE_VOUCHER_RETURNED) return applyReturned(client, tenantId, receipt, payload, voucherId);
+    return applyReversed(client, tenantId, receipt, payload);
   });
 }
 
 async function applyPosted(
   client: CrmSqlClient,
+  tenantId: string,
   receipt: LockedReceipt,
   payload: FinanceVoucherEventPayload,
   voucherId: string | null,
@@ -185,14 +206,22 @@ async function applyPosted(
     toStatus: 'POSTED',
     action: 'post',
     actorId: isUuid(payload.postedBy) ? payload.postedBy : null,
-    metadata: { code: receipt.code, voucherCode, allocated, unapplied: Math.max(unapplied, 0) },
+    metadata: { code: receipt.code, voucherCode, allocated, unapplied: Math.max(unapplied, 0), ...actorNameMeta(payload.postedByName) },
   });
   await completeSettledOrders(client, [...orders], null);
+  await writeReceiptEvent(client, tenantId, CRM_RECEIPT_POSTED, factsOf(receipt), {
+    voucherId: voucherId ?? receipt.finance_voucher_id,
+    voucherCode: voucherCode ?? receipt.finance_voucher_code,
+    reason: null,
+    actorUserId: isUuid(payload.postedBy) ? payload.postedBy : null,
+    actorName: nameOf(payload.postedByName),
+  });
   return 'applied';
 }
 
 async function applyReturned(
   client: CrmSqlClient,
+  tenantId: string,
   receipt: LockedReceipt,
   payload: FinanceVoucherEventPayload,
   voucherId: string | null,
@@ -214,13 +243,21 @@ async function applyReturned(
     action: 'return',
     actorId: isUuid(payload.actorId) ? payload.actorId : null,
     reason,
-    metadata: { code: receipt.code },
+    metadata: { code: receipt.code, ...actorNameMeta(payload.actorName) },
+  });
+  await writeReceiptEvent(client, tenantId, CRM_RECEIPT_RETURNED, factsOf(receipt), {
+    voucherId: voucherId ?? receipt.finance_voucher_id,
+    voucherCode: receipt.finance_voucher_code,
+    reason,
+    actorUserId: isUuid(payload.actorId) ? payload.actorId : null,
+    actorName: nameOf(payload.actorName),
   });
   return 'applied';
 }
 
 async function applyReversed(
   client: CrmSqlClient,
+  tenantId: string,
   receipt: LockedReceipt,
   payload: FinanceVoucherEventPayload,
 ): Promise<'applied' | 'ignored'> {
@@ -286,7 +323,20 @@ async function applyReversed(
     reason,
     metadata: { code: receipt.code, reversedCredits: credits.length },
   });
+  await writeReceiptEvent(client, tenantId, CRM_RECEIPT_REVERSED, factsOf(receipt), {
+    voucherId: receipt.finance_voucher_id,
+    voucherCode: receipt.finance_voucher_code,
+    reason,
+    actorUserId: isUuid(payload.actorUserId) ? payload.actorUserId : null,
+    actorName: null,
+  });
   return 'applied';
+}
+
+/** Tên kế toán (từ sự kiện Tài chính) lưu kèm nhật ký, để màn CRM hiện được cả khi danh bạ không có người đó. */
+function actorNameMeta(value: unknown): { actorName?: string } {
+  const name = nameOf(value);
+  return name ? { actorName: name } : {};
 }
 
 function isoOrNull(value: unknown): string | null {

@@ -2,8 +2,14 @@ import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { lineWarehouseCode, type ContractDetail } from '@enterprise-platform/contracts-crm';
 import type { Pool, PoolClient } from 'pg';
+import { CRM_CONTRACT_SOURCE_TYPE, type InventoryClient } from './application/fulfillment.port.js';
+import { vietnamToday } from './application/pricing.service.js';
+import { reservableContractLines } from './domain/contract.js';
+import { contractReservationExpiry, reservationIdempotencyKey } from './domain/sales-order.js';
 import { CrmDatabase } from './infrastructure/crm.database.js';
+import { PostgresContractStore } from './infrastructure/postgres-contract.store.js';
 
 /** Biến môi trường bật integration test: URL quản trị của một PostgreSQL cục bộ dùng xong bỏ. */
 export const CRM_TEST_ADMIN_URL_ENV = 'CRM_TEST_ADMIN_URL';
@@ -129,4 +135,36 @@ export async function dropTestDatabase(
     await new Promise((done) => setTimeout(done, 100).unref());
   }
   await admin.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+}
+
+/**
+ * Dựng hợp đồng cũ: trước đây xác nhận hợp đồng giữ hàng ở Kho cho dòng hàng tồn kho có số lượng. Nay xác nhận không
+ * giữ nữa, nhưng hợp đồng cũ đang giữ vẫn phải được đơn dùng phần giữ, Kho xuất, nhả, hết hạn đúng. Hàm giữ qua
+ * `inventory` như cách cũ (khoá `crm-contract:<id>`) rồi ghi Hiệu lực kèm phần giữ; trả hợp đồng đọc lại qua `read`.
+ */
+export async function confirmContractWithLegacyReservation<T>(
+  database: CrmDatabase,
+  inventory: InventoryClient,
+  tenantId: string,
+  contract: ContractDetail,
+  actorId: string,
+  read: () => Promise<T>,
+  holdDays = 7,
+): Promise<T> {
+  const now = new Date();
+  const lines = reservableContractLines(contract.lines);
+  const reservation = await inventory.reserve(tenantId, {
+    idempotencyKey: reservationIdempotencyKey('crm-contract', contract.id, 1),
+    sourceType: CRM_CONTRACT_SOURCE_TYPE,
+    sourceId: contract.id,
+    expiresAt: contractReservationExpiry({ validTo: contract.validTo, today: vietnamToday(now), now, holdDays: contract.validTo ? 0 : holdDays }),
+    notes: `Hợp đồng ${contract.code}`,
+    lines: lines.map((line) => ({
+      materialCode: line.materialCode,
+      warehouseCode: lineWarehouseCode(line, contract.warehouseCode) as string,
+      quantity: line.quantity as number,
+    })),
+  });
+  await new PostgresContractStore(database).confirm(tenantId, contract.id, contract.revision, reservation, actorId);
+  return read();
 }

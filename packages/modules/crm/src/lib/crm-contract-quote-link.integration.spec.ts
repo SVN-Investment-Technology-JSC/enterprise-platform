@@ -127,8 +127,6 @@ integration('Bán hàng: lập hợp đồng gắn báo giá khách chấp nhậ
       catalog,
       scopes,
       {} as never,
-      {} as never,
-      {} as never,
       undefined,
       quoteStore,
     );

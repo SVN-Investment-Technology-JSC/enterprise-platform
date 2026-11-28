@@ -18,6 +18,7 @@ import {
   type PaymentTermCondition,
   type PaymentTermStatus,
   contractDeepLink,
+  type ContractSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type {
   ContractFilter,
@@ -39,7 +40,7 @@ import type { CrmDatabase } from './crm.database.js';
 import { enqueueReservationRelease } from './integration-requests.js';
 import { QUOTE_AUDIT_ENTITY } from './postgres-quote.store.js';
 import { assertQuoteLinkable, contractLines, readAcceptedVersion, readQuoteSource } from './quote-contract-source.js';
-import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
 import { recognizeSignTerms, reverseContractTerms } from './receivable-recognition.js';
 
 /** Thực thể ghi vào `audit_log`. */
@@ -70,6 +71,7 @@ interface HeadRow {
   owner_user_id: string;
   quote_id: string | null;
   quote_code: string | null;
+  quote_name: string | null;
   signed_date: string | null;
   warranty_months: number | null;
   warehouse_code: string | null;
@@ -87,7 +89,9 @@ interface HeadRow {
 const HEAD_COLUMNS = `
   k.id, k.code, k.type, k.title, k.customer_id, c.code AS customer_code, c.name AS customer_name, k.status,
   k.valid_from::text AS valid_from, k.valid_to::text AS valid_to, k.value, k.owner_user_id, k.quote_id,
-  q.code AS quote_code, k.signed_date::text AS signed_date, k.warranty_months, k.warehouse_code, k.note, k.revision,
+  q.code AS quote_code,
+  (SELECT v.quote_name FROM crm_schema.quote_versions v WHERE v.quote_id = q.id AND v.version_no = q.accepted_version) AS quote_name,
+  k.signed_date::text AS signed_date, k.warranty_months, k.warehouse_code, k.note, k.revision,
   k.reservation_id, k.reservation_code, k.reservation_status, k.reservation_expires_at, k.created_at, k.updated_at,
   ${cursorAt('k.updated_at')} AS cursor_at`;
 
@@ -95,6 +99,26 @@ const HEAD_FROM = `
   FROM crm_schema.contracts k
   JOIN crm_schema.customers c ON c.id = k.customer_id
   LEFT JOIN crm_schema.quotes q ON q.id = k.quote_id`;
+
+/** Cột người dùng chọn sắp xếp danh sách (phân trang theo số trang). */
+const CONTRACT_SORT_COLUMNS: Record<ContractSortKey, string> = {
+  id: 'k.id',
+  code: textSort('k.code'),
+  type: textSort('k.type'),
+  title: textSort('k.title'),
+  customerId: 'k.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  status: textSort('k.status'),
+  validFrom: 'k.valid_from',
+  validTo: 'k.valid_to',
+  value: 'k.value',
+  ownerUserId: 'k.owner_user_id',
+  quoteId: 'k.quote_id',
+  quoteCode: textSort('q.code'),
+  quoteName: textSort(`(SELECT v.quote_name FROM crm_schema.quote_versions v WHERE v.quote_id = q.id AND v.version_no = q.accepted_version)`),
+  updatedAt: 'k.updated_at',
+};
 
 export class PostgresContractStore implements ContractStore {
   constructor(private readonly database: CrmDatabase) {}
@@ -130,6 +154,7 @@ export class PostgresContractStore implements ContractStore {
         orderBy: 'k.updated_at DESC, k.id DESC',
         atColumn: 'k.updated_at',
         idColumn: 'k.id',
+        sortColumns: CONTRACT_SORT_COLUMNS,
       },
       filter,
       toSummary,
@@ -637,8 +662,9 @@ export async function readHistory(client: CrmSqlClient, entityType: string, id: 
     to_status: string | null;
     actor_id: string | null;
     reason: string | null;
+    actor_name: string | null;
   }>(
-    `SELECT id, at, action, from_status, to_status, actor_id, reason FROM crm_schema.audit_log
+    `SELECT id, at, action, from_status, to_status, actor_id, reason, metadata->>'actorName' AS actor_name FROM crm_schema.audit_log
       WHERE entity_type = $1 AND entity_id = $2
       ORDER BY at DESC, id DESC
       LIMIT 200`,
@@ -652,6 +678,7 @@ export async function readHistory(client: CrmSqlClient, entityType: string, id: 
     toStatus: row.to_status,
     actorId: row.actor_id,
     reason: row.reason,
+    ...(row.actor_name ? { actorName: row.actor_name } : {}),
   }));
 }
 
@@ -701,6 +728,7 @@ function toSummary(row: HeadRow): ContractSummary {
     ownerUserId: row.owner_user_id,
     quoteId: row.quote_id,
     quoteCode: row.quote_code,
+    quoteName: row.quote_name,
     updatedAt: toIso(row.updated_at) ?? '',
   };
 }

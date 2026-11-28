@@ -9,6 +9,8 @@ import {
   reservationExpiry,
   contractReservationExpiry,
   reservationIdempotencyKey,
+  issueRequestIdempotencyKey,
+  deliveryReturnIdempotencyKey,
 } from './sales-order.js';
 
 /** Các cặp hợp lệ theo mục 5.4 kế hoạch. */
@@ -28,6 +30,8 @@ const VALID: readonly [SalesOrderStatus, SalesOrderStatus][] = [
   ['CONFIRMED', 'CANCELLED'],
   ['DELIVERING', 'CANCELLED'],
   ['PARTIAL', 'CANCELLED'],
+  // Đã giao đủ vẫn huỷ được (hàng đã xuất được nhập trả).
+  ['DELIVERED', 'CANCELLED'],
 ];
 
 describe('máy trạng thái đơn bán', () => {
@@ -43,10 +47,22 @@ describe('máy trạng thái đơn bán', () => {
     expect(() => assertOrderTransition(from, to)).toThrow(expect.objectContaining({ statusCode: 409 }));
   });
 
-  it('TC-SM-07: Hoàn tất → Huỷ, Đã giao đủ → Huỷ, Nháp → Đang giao trả 409 tiếng Việt', () => {
+  it('TC-SM-07: Hoàn tất → Huỷ, Nháp → Chờ kho xuất trả 409 tiếng Việt; Đã giao đủ → Huỷ được', () => {
     expect(() => assertOrderTransition('DONE', 'CANCELLED')).toThrow('Đơn đã ở trạng thái "Hoàn tất", không huỷ được.');
-    expect(() => assertOrderTransition('DELIVERED', 'CANCELLED')).toThrow(expect.objectContaining({ code: 'ORDER_NOT_CANCELLABLE' }));
-    expect(() => assertOrderTransition('DRAFT', 'DELIVERING')).toThrow('Không thể chuyển đơn bán từ "Nháp" sang "Đang giao".');
+    expect(() => assertOrderTransition('DONE', 'CANCELLED')).toThrow(expect.objectContaining({ code: 'ORDER_NOT_CANCELLABLE' }));
+    expect(() => assertOrderTransition('DELIVERED', 'CANCELLED')).not.toThrow();
+    expect(() => assertOrderTransition('DRAFT', 'DELIVERING')).toThrow('Không thể chuyển đơn bán từ "Nháp" sang "Chờ kho xuất".');
+  });
+
+  it('khoá chống lặp yêu cầu xuất: lần đầu giữ crm-delivery:<id>, sau mỗi lần huỷ thêm số lần', () => {
+    expect(issueRequestIdempotencyKey('d1')).toBe('crm-delivery:d1');
+    expect(issueRequestIdempotencyKey('d1', 1)).toBe('crm-delivery:d1');
+    expect(issueRequestIdempotencyKey('d1', 2)).toBe('crm-delivery:d1:2');
+  });
+
+  it('khoá chống lặp yêu cầu nhập trả: lần đầu crm-delivery-return:<id>, yêu cầu lại thêm số lần', () => {
+    expect(deliveryReturnIdempotencyKey('d1')).toBe('crm-delivery-return:d1');
+    expect(deliveryReturnIdempotencyKey('d1', 3)).toBe('crm-delivery-return:d1:3');
   });
 });
 

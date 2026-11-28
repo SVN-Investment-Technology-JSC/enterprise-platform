@@ -1,6 +1,12 @@
 import {
   CONTRACT_STATUS_TRANSITIONS,
+  DELIVERY_ISSUE_CANCELLED_LABEL,
+  DELIVERY_STATUS_LABELS,
   SALES_ORDER_STATUS_TRANSITIONS,
+  canRequestDeliveryReturn,
+  deliveriesToReturn,
+  deliveryReturnLabel,
+  lineWarehouseCode,
   type ContractDetail,
   type ContractStatus,
   type CrmCapabilities,
@@ -65,10 +71,19 @@ export const FULFILLMENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   'release-reservation': 'Nhả phần giữ hàng còn lại',
   'payment-term-due': 'Đợt thanh toán đến hạn',
   'request-issue': 'Yêu cầu xuất kho',
+  'plan-issue-all': 'Lập đợt theo kho để xuất toàn bộ',
+  'issue-cancelled': 'Huỷ yêu cầu xuất',
+  'issued-unaccounted': 'Kho xuất cho đơn đã huỷ (cần xử lý tay)',
   deliver: 'Kho đã xuất',
   'deliver-service': 'Ghi nhận giao dịch vụ',
   'reverse-delivery': 'Đảo chứng từ xuất',
   'reservation-expired': 'Phần giữ hàng hết hạn',
+  'return-requested': 'Yêu cầu Kho nhập trả',
+  'return-drafted': 'Kho lập phiếu nhập trả nháp',
+  'delivery-returned': 'Kho đã nhập trả',
+  'return-cancelled': 'Kho huỷ phiếu nhập trả',
+  'return-settled': 'Kho không lập phiếu nhập trả',
+  'return-reversed': 'Kho đảo phiếu nhập trả (cần xử lý tay)',
 };
 
 export type ContractUiAction = 'edit' | 'confirm' | 'cancel' | 'complete' | 'liquidate';
@@ -124,7 +139,15 @@ export function warehouseOptions(
 
 export type OrderUiAction = 'edit' | 'confirm' | 'plan' | 'cancel' | 'close';
 
-export function orderActions(detail: Pick<SalesOrderDetail, 'status' | 'lines'>, capabilities: CrmCapabilities): OrderUiAction[] {
+/** Quản lý kinh doanh (thấy toàn bộ): đóng tay, huỷ đơn đã có hàng xuất kho, yêu cầu nhập trả lại. */
+export function isSalesManager(capabilities: CrmCapabilities): boolean {
+  return capabilities.isTenantAdmin || capabilities.canReadAll || capabilities.canManage;
+}
+
+export function orderActions(
+  detail: Pick<SalesOrderDetail, 'status' | 'lines'> & Partial<Pick<SalesOrderDetail, 'deliveries'>>,
+  capabilities: CrmCapabilities,
+): OrderUiAction[] {
   if (!(capabilities.isTenantAdmin || capabilities.canWriteOrder)) return [];
   const next = SALES_ORDER_STATUS_TRANSITIONS[detail.status];
   const actions: OrderUiAction[] = [];
@@ -132,9 +155,169 @@ export function orderActions(detail: Pick<SalesOrderDetail, 'status' | 'lines'>,
   // Chờ duyệt hạn mức chỉ sang Đã xác nhận qua quyết định duyệt (D5), không xác nhận tay.
   if (next.includes('CONFIRMED') && detail.lines.length && detail.status !== 'CREDIT_PENDING') actions.push('confirm');
   if (['DRAFT', 'CREDIT_PENDING', 'CONFIRMED', 'DELIVERING', 'PARTIAL'].includes(detail.status)) actions.push('plan');
-  if (next.includes('CANCELLED')) actions.push('cancel');
-  if (next.includes('DONE') && (capabilities.isTenantAdmin || capabilities.canReadAll || capabilities.canManage)) actions.push('close');
+  // Đơn đã có hàng xuất kho (phải nhập trả): chỉ quản lý kinh doanh huỷ được (server kiểm lại).
+  const hasReturns = deliveriesToReturn({ deliveries: detail.deliveries ?? [] }).length > 0;
+  if (next.includes('CANCELLED') && (!hasReturns || isSalesManager(capabilities))) actions.push('cancel');
+  if (next.includes('DONE') && isSalesManager(capabilities)) actions.push('close');
   return actions;
+}
+
+/** Một dòng của bảng "Phiếu nhập trả sẽ tạo" trong hộp huỷ đơn. */
+export interface CancelReturnRow {
+  readonly key: string;
+  readonly deliveryCode: string;
+  readonly issueDocumentCode: string | null;
+  readonly materialCode: string;
+  readonly materialName: string;
+  readonly unit: string;
+  readonly quantity: number;
+  readonly serials: readonly string[];
+}
+
+/** Những gì huỷ đơn sẽ làm, tính tại chỗ từ chi tiết đơn (server làm và kiểm lại). */
+export interface OrderCancelPlan {
+  /** Đợt Kế hoạch sẽ bỏ. */
+  readonly dropped: readonly string[];
+  /** Đợt đang chờ Kho xuất: huỷ yêu cầu xuất ở Kho (Kho đã ghi sổ thì tự lập phiếu nhập trả). */
+  readonly cancelledRequests: readonly { readonly deliveryCode: string; readonly documentCode: string | null }[];
+  /** Hàng đã xuất sẽ được yêu cầu nhập trả. */
+  readonly returns: readonly CancelReturnRow[];
+  /** Mã các đợt sẽ có phiếu nhập trả. */
+  readonly returnDeliveries: readonly string[];
+  /** Dịch vụ đã giao giữ công nợ. */
+  readonly keptServices: readonly { readonly materialName: string; readonly quantity: number; readonly unit: string }[];
+  /** Công nợ ước tính sẽ ghi bút đảo khi Kho ghi sổ đủ các phiếu nhập trả (gồm VAT, theo đơn giá của dòng). */
+  readonly receivableReversal: number;
+  /** Đã thu của đơn: huỷ không tự hoàn tiền. */
+  readonly collected: number;
+  /** Đơn thuộc hợp đồng: công nợ theo đợt thanh toán của hợp đồng không tự đảo. */
+  readonly underContract: boolean;
+  /** Cần quản lý kinh doanh và xác nhận nhập trả. */
+  readonly needsReturn: boolean;
+}
+
+export function orderCancelPlan(
+  order: Pick<SalesOrderDetail, 'lines' | 'deliveries' | 'contractId'> & { readonly receivable?: SalesOrderDetail['receivable'] },
+): OrderCancelPlan {
+  const byId = new Map(order.lines.map((line) => [line.id, line]));
+  const toReturn = deliveriesToReturn(order);
+  const returns: CancelReturnRow[] = [];
+  let reversal = 0;
+  for (const delivery of toReturn) {
+    for (const line of delivery.lines) {
+      if (line.materialKind === 'SERVICE' || line.deliveredQuantity <= 0) continue;
+      returns.push({
+        key: `${delivery.id}:${line.id}`,
+        deliveryCode: delivery.code,
+        issueDocumentCode: delivery.issueDocumentCode,
+        materialCode: line.materialCode,
+        materialName: line.materialName,
+        unit: line.unit,
+        quantity: line.deliveredQuantity,
+        serials: line.serials,
+      });
+      const orderLine = byId.get(line.orderLineId);
+      if (orderLine && orderLine.quantity > 0) reversal += (orderLine.lineTotal / orderLine.quantity) * line.deliveredQuantity;
+    }
+  }
+  const keptServices = order.deliveries
+    .filter((delivery) => delivery.status === 'ISSUED' || delivery.status === 'REVERSED')
+    .flatMap((delivery) => delivery.lines)
+    .filter((line) => line.materialKind === 'SERVICE' && line.deliveredQuantity > 0)
+    .map((line) => ({ materialName: line.materialName, quantity: line.deliveredQuantity, unit: line.unit }));
+  return {
+    dropped: order.deliveries.filter((delivery) => delivery.status === 'PLANNED').map((delivery) => delivery.code),
+    cancelledRequests: order.deliveries
+      .filter((delivery) => delivery.status === 'REQUESTED')
+      .map((delivery) => ({ deliveryCode: delivery.code, documentCode: delivery.issueDocumentCode })),
+    returns,
+    returnDeliveries: toReturn.map((delivery) => delivery.code),
+    keptServices,
+    receivableReversal: Math.round(reversal),
+    collected: order.receivable?.collected ?? 0,
+    underContract: Boolean(order.contractId),
+    needsReturn: toReturn.length > 0,
+  };
+}
+
+/** Nút "Yêu cầu nhập trả phần còn lại" của đợt: đơn đã huỷ, đợt còn hàng, quản lý kinh doanh. */
+export function canRequestReturn(
+  order: Pick<SalesOrderDetail, 'status'>,
+  delivery: Pick<DeliveryPlan, 'status' | 'issueDocumentId' | 'returnStatus' | 'lines'>,
+  capabilities: CrmCapabilities,
+): boolean {
+  return (capabilities.isTenantAdmin || capabilities.canWriteOrder) && isSalesManager(capabilities) && canRequestDeliveryReturn(order, delivery);
+}
+
+/**
+ * Nhãn trạng thái đợt: đợt Kế hoạch mà yêu cầu xuất gần nhất bị Kho huỷ thì "Kho đã huỷ"; đợt có nhập trả (đơn huỷ
+ * sau khi xuất) thì "Chờ nhập trả", "Đã nhập trả", "Đã nhập trả một phần", "Kho huỷ phiếu nhập trả".
+ */
+export function deliveryStatusLabel(delivery: Pick<DeliveryPlan, 'status' | 'lastIssueCancel'> & Partial<Pick<DeliveryPlan, 'returnStatus'>>): string {
+  if (delivery.status === 'PLANNED' && delivery.lastIssueCancel?.by === 'INVENTORY') return DELIVERY_ISSUE_CANCELLED_LABEL;
+  return deliveryReturnLabel({ status: delivery.status, returnStatus: delivery.returnStatus ?? null }) ?? DELIVERY_STATUS_LABELS[delivery.status];
+}
+
+/** Màu nhãn trạng thái đợt (cùng quy tắc với `deliveryStatusLabel`). */
+export function deliveryStatusTone(delivery: Pick<DeliveryPlan, 'status' | 'lastIssueCancel'> & Partial<Pick<DeliveryPlan, 'returnStatus'>>): Tone {
+  if (delivery.status === 'PLANNED' && delivery.lastIssueCancel?.by === 'INVENTORY') return 'warning';
+  if (deliveryReturnLabel({ status: delivery.status, returnStatus: delivery.returnStatus ?? null })) {
+    if (delivery.returnStatus === 'CANCELLED') return 'danger';
+    if (delivery.returnStatus === 'POSTED' && delivery.status === 'REVERSED') return 'neutral';
+    return 'warning';
+  }
+  return DELIVERY_STATUS_TONE[delivery.status];
+}
+
+/** Rút được yêu cầu xuất: đợt đang chờ Kho xuất (có chứng từ), người có quyền ghi đơn. */
+export function canCancelIssue(order: Pick<SalesOrderDetail, 'status'>, delivery: Pick<DeliveryPlan, 'status' | 'issueDocumentId'>): boolean {
+  return ['DELIVERING', 'PARTIAL', 'CONFIRMED'].includes(order.status) && delivery.status === 'REQUESTED' && !!delivery.issueDocumentId;
+}
+
+/** Một kho trong bản tóm tắt "Yêu cầu xuất kho toàn bộ". */
+export interface IssueAllWarehouse {
+  /** Rỗng: phần chỉ có dịch vụ (không qua Kho). */
+  readonly warehouseCode: string | null;
+  readonly lines: number;
+  readonly quantity: number;
+}
+
+/**
+ * Tóm tắt những gì "Yêu cầu xuất kho toàn bộ" sẽ gửi, theo kho: đợt Kế hoạch có sẵn (kho của đợt, chưa chọn thì kho
+ * giữ hàng của dòng) và phần chưa lập đợt (kho giữ hàng của dòng). Server chia đợt và kiểm phần giữ lại; đây chỉ để
+ * người dùng xem trước. Rỗng là không còn gì để yêu cầu xuất.
+ */
+export function issueAllSummary(order: Pick<SalesOrderDetail, 'warehouseCode' | 'lines' | 'deliveries'>): IssueAllWarehouse[] {
+  const byId = new Map(order.lines.map((line) => [line.id, line]));
+  const totals = new Map<string, { lines: Set<string>; quantity: number }>();
+  const add = (warehouse: string | null, lineId: string, quantity: number) => {
+    if (quantity <= 0) return;
+    const key = warehouse ?? '';
+    const entry = totals.get(key) ?? { lines: new Set<string>(), quantity: 0 };
+    entry.lines.add(lineId);
+    entry.quantity = Math.round((entry.quantity + quantity) * 1000) / 1000;
+    totals.set(key, entry);
+  };
+  const warehouseOf = (lineId: string) => {
+    const line = byId.get(lineId);
+    return !line || line.materialKind === 'SERVICE' ? null : lineWarehouseCode(line, order.warehouseCode);
+  };
+  for (const delivery of order.deliveries) {
+    if (delivery.status !== 'PLANNED') continue;
+    for (const line of delivery.lines) {
+      const stock = byId.get(line.orderLineId)?.materialKind !== 'SERVICE';
+      add(stock ? (delivery.warehouseCode ?? warehouseOf(line.orderLineId)) : null, line.orderLineId, line.plannedQuantity);
+    }
+  }
+  for (const line of order.lines) add(warehouseOf(line.id), line.id, line.quantity - line.plannedQuantity);
+  return [...totals.entries()]
+    .map(([warehouse, entry]) => ({ warehouseCode: warehouse || null, lines: entry.lines.size, quantity: entry.quantity }))
+    .sort((left, right) => (left.warehouseCode === null ? 1 : right.warehouseCode === null ? -1 : left.warehouseCode.localeCompare(right.warehouseCode)));
+}
+
+/** Nút "Yêu cầu xuất kho toàn bộ": đơn đã xác nhận, chưa giao đủ, còn số lượng để gửi Kho. */
+export function canRequestIssueAll(order: Pick<SalesOrderDetail, 'status' | 'warehouseCode' | 'lines' | 'deliveries'>): boolean {
+  return ['CONFIRMED', 'DELIVERING', 'PARTIAL'].includes(order.status) && issueAllSummary(order).length > 0;
 }
 
 /** Đợt yêu cầu xuất được: đợt Kế hoạch của đơn đã xác nhận, chưa giao đủ. */

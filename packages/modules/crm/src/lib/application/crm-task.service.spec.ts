@@ -1,6 +1,6 @@
 import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './crm-actor.js';
-import type { CrmTaskStore, OwnerTaskRecord, PendingApprovalRecord } from './crm-task-store.port.js';
+import type { CrmTaskStore, OtherPendingRecord, OwnerTaskRecord, PendingApprovalRecord, ReceiptTaskRecord } from './crm-task-store.port.js';
 import { CRM_TASK_LIST_MAX, CrmTaskService } from './crm-task.service.js';
 import type { CrmDataScope } from './data-scope.js';
 
@@ -58,11 +58,43 @@ function owned(extra: Partial<OwnerTaskRecord> = {}): OwnerTaskRecord {
   };
 }
 
+function other(extra: Partial<OtherPendingRecord> = {}): OtherPendingRecord {
+  sequence += 1;
+  return {
+    subject: 'ORDER_CREDIT',
+    subjectId: `subject-${sequence}`,
+    code: `DB${sequence}`,
+    title: null,
+    customerId: 'customer-1',
+    customerName: 'Khách A',
+    ownerUserId: OTHER,
+    submittedBy: OTHER,
+    submittedAt: new Date(Date.UTC(2026, 10, 1, 0, sequence)).toISOString(),
+    amount: 5000,
+    reasons: ['Vượt hạn mức công nợ.'],
+    revision: null,
+    orderId: null,
+    orderCode: null,
+    opportunityId: null,
+    mode: 'DIRECT',
+    link: null,
+    ...extra,
+  };
+}
+
 class FakeStore implements CrmTaskStore {
   constructor(
     public pendingRows: PendingApprovalRecord[] = [],
     public ownerRows: OwnerTaskRecord[] = [],
+    public otherRows: OtherPendingRecord[] = [],
+    public receiptRows: (ReceiptTaskRecord & { collector: string })[] = [],
   ) {}
+  async returnedReceipts(_tenantId: string, collectorUserId: string) {
+    return this.receiptRows.filter((row) => row.collector === collectorUserId);
+  }
+  async otherPendingApprovals() {
+    return this.otherRows;
+  }
   lastPending: { scope: CrmDataScope; quoteIds?: readonly string[] } | null = null;
   async pendingApprovals(_tenantId: string, scope: CrmDataScope, options: { limit: number; quoteIds?: readonly string[] }) {
     this.lastPending = { scope, quoteIds: options.quoteIds };
@@ -184,7 +216,47 @@ describe('CrmTaskService (plan mục 17.4)', () => {
 });
 
 describe('CrmTaskService: Đang chờ duyệt (theo dõi)', () => {
-  class StepProcedures extends FakeProcedures {
+  describe('Việc của tôi: lần thu bị trả lại', () => {
+  const receipt = (extra: Partial<ReceiptTaskRecord & { collector: string }> = {}): ReceiptTaskRecord & { collector: string } => ({
+    collector: ME,
+    receiptId: 'receipt-1',
+    code: 'TT-0001',
+    customerId: 'customer-1',
+    customerName: 'Khách A',
+    ownerUserId: OTHER,
+    amount: 5_000_000,
+    actorUserId: 'user-kt',
+    actorName: 'Kế toán Lan',
+    at: new Date(Date.UTC(2026, 10, 20)).toISOString(),
+    reason: 'Sai số tài khoản',
+    revision: 3,
+    ...extra,
+  });
+
+  it('người thu thấy lần thu của mình bị trả lại, kèm lý do và người trả lại; người khác không thấy', async () => {
+    const store = new FakeStore([], [owned({ at: new Date(Date.UTC(2026, 10, 1)).toISOString() })], [], [receipt(), receipt({ receiptId: 'receipt-2', collector: OTHER })]);
+    const service = new CrmTaskService(store, scopes, new FakeProcedures());
+    const list = await service.myTasks(actor());
+    expect(list.mine.map((task) => task.kind)).toEqual(['RECEIPT_RETURNED', 'QUOTE_REJECTED']);
+    expect(list.mine[0]).toMatchObject({
+      kind: 'RECEIPT_RETURNED',
+      subjectType: 'RECEIPT',
+      subjectId: 'receipt-1',
+      subjectCode: 'TT-0001',
+      customerId: 'customer-1',
+      amount: 5_000_000,
+      actorUserId: 'user-kt',
+      actorName: 'Kế toán Lan',
+      reasons: ['Sai số tài khoản'],
+      revision: 3,
+      approval: null,
+    });
+    expect(list.awaitingMe).toEqual([]);
+    expect(list.waiting).toEqual([]);
+  });
+});
+
+class StepProcedures extends FakeProcedures {
     statusCalls: string[][] = [];
     async instanceStatuses(_tenantId: string, ids: readonly string[]) {
       this.statusCalls.push([...ids]);
@@ -238,3 +310,148 @@ describe('CrmTaskService: Đang chờ duyệt (theo dõi)', () => {
     expect(list.waiting[0].waitingOn).toBeNull();
   });
 });
+
+describe('CrmTaskService: vượt hạn mức, điều chỉnh công nợ, phương án thầu', () => {
+  const credit = (extra: Partial<OtherPendingRecord> = {}) => other({ subject: 'ORDER_CREDIT', orderId: 'order-1', balance: 90, creditLimit: 100, ...extra });
+  const adjustment = (extra: Partial<OtherPendingRecord> = {}) =>
+    other({ subject: 'ADJUSTMENT', mode: null, revision: 3, direction: 'DECREASE', reasons: ['Trả hàng'], ...extra });
+  const tender = (extra: Partial<OtherPendingRecord> = {}) =>
+    other({ subject: 'TENDER_PLAN', mode: null, revision: 4, title: 'Gói thầu bơm', opportunityId: 'opp-1', reasons: [], ...extra });
+
+  it('vượt hạn mức trực tiếp: quản lý kinh doanh (thấy toàn bộ dữ liệu) duyệt được, như CreditApprovalService.decide', async () => {
+    const row = credit();
+    const service = new CrmTaskService(new FakeStore([], [], [row]), scopes, new FakeProcedures());
+    for (const viewer of [actor({ canManage: true }), actor({ canReadAll: true }), actor({ isTenantAdmin: true })]) {
+      const list = await service.myTasks(viewer);
+      expect(list.awaitingMe).toHaveLength(1);
+    }
+    const manager = await service.myTasks(actor({ canReadAll: true }));
+    expect(manager.awaitingMe[0]).toMatchObject({
+      kind: 'ORDER_CREDIT_APPROVAL',
+      subjectType: 'ORDER_CREDIT',
+      subjectId: row.subjectId,
+      subjectCode: row.code,
+      quoteId: '',
+      versionNo: 0,
+      amount: 5000,
+      totalAmount: 5000,
+      balance: 90,
+      creditLimit: 100,
+      orderId: 'order-1',
+      reasons: ['Vượt hạn mức công nợ.'],
+      approval: { subject: 'ORDER_CREDIT', mode: 'DIRECT', procedureInstanceId: null },
+    });
+    // Người duyệt báo giá nhưng không thấy toàn bộ dữ liệu: không duyệt được vượt hạn mức.
+    expect((await service.myTasks(actor({ canApproveQuote: true }))).awaitingMe).toEqual([]);
+  });
+
+  it('vượt hạn mức qua Quy trình: chỉ khi Quy trình giao; chưa có phiên thì không ai duyệt tay, người lập thấy "Đang gửi sang Quy trình"', async () => {
+    const assigned = credit({ mode: 'PROCEDURE', link: running('c-1') });
+    const starting = credit({ mode: 'PROCEDURE', submittedBy: ME, link: { status: 'FAILED', instanceId: null, instanceCode: null } });
+    const procedures = new FakeProcedures(new Set(['c-1']));
+    const service = new CrmTaskService(new FakeStore([], [], [assigned, starting]), scopes, procedures);
+    const viewer = await service.myTasks(actor());
+    expect(viewer.awaitingMe.map((task) => [task.subjectId, task.approval?.mode, task.approval?.procedureInstanceId])).toEqual([
+      [assigned.subjectId, 'PROCEDURE', 'c-1'],
+    ]);
+    expect(procedures.calls).toEqual([['c-1']]);
+    const manager = await service.myTasks(actor({ canManage: true }));
+    expect(manager.awaitingMe.map((task) => task.subjectId)).toEqual([assigned.subjectId]);
+    expect(viewer.waiting).toEqual([
+      expect.objectContaining({ kind: 'ORDER_CREDIT_PENDING', subjectId: starting.subjectId, waitingOn: 'Đang gửi sang Quy trình' }),
+    ]);
+  });
+
+  it('điều chỉnh công nợ: quản lý bán hàng, không phải người lập (như ReceivableAdjustmentService.approve)', async () => {
+    const theirs = adjustment();
+    const own = adjustment({ submittedBy: ME });
+    const service = new CrmTaskService(new FakeStore([], [], [theirs, own]), scopes, new FakeProcedures());
+    const manager = await service.myTasks(actor({ canManage: true }));
+    expect(manager.awaitingMe.map((task) => task.subjectId)).toEqual([theirs.subjectId]);
+    expect(manager.awaitingMe[0]).toMatchObject({ kind: 'ADJUSTMENT_APPROVAL', revision: 3, adjustmentDirection: 'DECREASE', reasons: ['Trả hàng'] });
+    // Điều chỉnh mình lập: theo dõi, chờ quản lý bán hàng khác.
+    expect(manager.waiting).toEqual([expect.objectContaining({ kind: 'ADJUSTMENT_PENDING', subjectId: own.subjectId, waitingOn: 'Quản lý bán hàng' })]);
+    expect((await service.myTasks(actor({ canWriteReceivable: true }))).awaitingMe).toEqual([]);
+  });
+
+  it('phương án thầu: crm.quote.approve, không tự duyệt; qua Quy trình theo liên kết của vòng hiện tại', async () => {
+    const direct = tender();
+    const own = tender({ submittedBy: ME, ownerUserId: ME });
+    const viaProcedure = tender({ link: running('t-1') });
+    const closedLink = tender({ link: { status: 'CLOSED', instanceId: 't-2', instanceCode: 'HS-t-2' } });
+    const service = new CrmTaskService(new FakeStore([], [], [direct, own, viaProcedure, closedLink]), scopes, new StepProcedures());
+    const approver = await service.myTasks(actor({ canApproveQuote: true }));
+    expect(approver.awaitingMe.map((task) => task.subjectId).sort()).toEqual([direct.subjectId, closedLink.subjectId].sort());
+    expect(approver.awaitingMe.find((task) => task.subjectId === direct.subjectId)).toMatchObject({
+      kind: 'TENDER_PLAN_APPROVAL',
+      subjectTitle: 'Gói thầu bơm',
+      opportunityId: 'opp-1',
+      revision: 4,
+      approval: { subject: 'TENDER_PLAN', mode: 'DIRECT' },
+    });
+    // Phương án mình trình: đang chờ người khác; không có quyền và không liên quan: không thấy.
+    expect(approver.waiting.map((task) => task.subjectId)).toEqual([own.subjectId]);
+    expect(approver.waiting[0]).toMatchObject({ kind: 'TENDER_PLAN_PENDING', waitingOn: 'Người có quyền duyệt phương án chào thầu' });
+    const admin = await service.myTasks(actor({ isTenantAdmin: true }));
+    // Quản trị tenant có cờ canApproveQuote khi đăng nhập thật; ở đây chỉ isTenantAdmin nên chỉ theo dõi.
+    expect(admin.awaitingMe).toEqual([]);
+    expect(admin.waiting.find((task) => task.subjectId === viaProcedure.subjectId)?.waitingOn).toBe('Trưởng nhóm duyệt · Trần Văn B');
+  });
+
+  it('gộp với báo giá: mới nhất trước, Quy trình hỏi một lần cho mọi loại', async () => {
+    const quote = pending({ link: running('q-1') });
+    const plan = tender({ link: running('t-9') });
+    const procedures = new FakeProcedures(new Set(['q-1', 't-9']));
+    const service = new CrmTaskService(new FakeStore([quote], [], [plan]), scopes, procedures);
+    const list = await service.myTasks(actor());
+    expect(procedures.calls).toEqual([['q-1', 't-9']]);
+    expect(list.awaitingMe.map((task) => task.subjectType)).toEqual(['TENDER_PLAN', 'QUOTE']);
+    expect(list.awaitingMe[1]).toMatchObject({ subjectId: quote.quoteId, subjectCode: quote.quoteCode, amount: 1000 });
+  });
+});
+
+describe('Việc của tôi: lần thu bị trả lại', () => {
+  const receipt = (extra: Partial<ReceiptTaskRecord & { collector: string }> = {}): ReceiptTaskRecord & { collector: string } => ({
+    collector: ME,
+    receiptId: 'receipt-1',
+    code: 'TT-0001',
+    customerId: 'customer-1',
+    customerName: 'Khách A',
+    ownerUserId: OTHER,
+    amount: 5_000_000,
+    actorUserId: 'user-kt',
+    actorName: 'Kế toán Lan',
+    at: new Date(Date.UTC(2026, 10, 20)).toISOString(),
+    reason: 'Sai số tài khoản',
+    revision: 3,
+    ...extra,
+  });
+
+  it('người thu thấy lần thu của mình bị trả lại, kèm lý do và người trả lại; người khác không thấy', async () => {
+    const store = new FakeStore([], [owned({ at: new Date(Date.UTC(2026, 10, 1)).toISOString() })], [], [receipt(), receipt({ receiptId: 'receipt-2', collector: OTHER })]);
+    const service = new CrmTaskService(store, scopes, new FakeProcedures());
+    const list = await service.myTasks(actor());
+    expect(list.mine.map((task) => task.kind)).toEqual(['RECEIPT_RETURNED', 'QUOTE_REJECTED']);
+    expect(list.mine[0]).toMatchObject({
+      kind: 'RECEIPT_RETURNED',
+      subjectType: 'RECEIPT',
+      subjectId: 'receipt-1',
+      subjectCode: 'TT-0001',
+      customerId: 'customer-1',
+      amount: 5_000_000,
+      actorUserId: 'user-kt',
+      actorName: 'Kế toán Lan',
+      reasons: ['Sai số tài khoản'],
+      revision: 3,
+      approval: null,
+    });
+    expect(list.awaitingMe).toEqual([]);
+    expect(list.waiting).toEqual([]);
+  });
+});
+
+class StepProcedures extends FakeProcedures {
+  async instanceStatuses(_tenantId: string, ids: readonly string[]) {
+    return ids.map((instanceId) => ({ instanceId, status: 'running', currentStepName: 'Trưởng nhóm duyệt', currentAssigneeName: 'Trần Văn B' }));
+  }
+}

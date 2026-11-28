@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CONTRACT_LINES_FROM_QUOTE,
   CONTRACT_LINES_MAX,
   CONTRACT_STATUSES,
   CONTRACT_TYPES,
   DEFAULT_VAT_RATE,
-  lineWarehouseCode,
   type ContractActionRequest,
   type ContractDetail,
   type ContractListQuery,
@@ -17,12 +17,7 @@ import {
   type SaveContractRequest,
   type SavePaymentTermsRequest,
 } from '@enterprise-platform/contracts-crm';
-import {
-  assertContractTransition,
-  contractDefaultValue,
-  contractLineAmount,
-  reservableContractLines,
-} from '../domain/contract.js';
+import { assertContractTransition, contractDefaultValue, contractLineAmount } from '../domain/contract.js';
 import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import {
   isUuid,
@@ -35,20 +30,14 @@ import {
   optionalText,
   requiredText,
 } from '../domain/fields.js';
-import { decodeCursor, pageLimit, pageNumber } from '../domain/pagination.js';
+import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { assertPaymentTermsBalanced, normalizePaymentTerms } from '../domain/payment-terms.js';
-import { contractReservationExpiry, reservationIdempotencyKey } from '../domain/sales-order.js';
 import { assertOwnerInScope } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import type { QuoteStore } from './quote-store.port.js';
-import type { ContractLineRecord, ContractRecord, ContractStore, SalesSettingsStore } from './contract-store.port.js';
-import {
-  CRM_CONTRACT_SOURCE_TYPE,
-  type IntegrationDispatcher,
-  type InventoryClient,
-  type ReservedStock,
-} from './fulfillment.port.js';
+import type { ContractLineRecord, ContractRecord, ContractStore } from './contract-store.port.js';
+import type { IntegrationDispatcher } from './fulfillment.port.js';
 import { boundedNumber } from './price-list.service.js';
 import { vietnamToday } from './pricing.service.js';
 import type { CatalogReader } from './pricing-store.port.js';
@@ -57,8 +46,6 @@ import type { CustomerStore } from './sales-store.port.js';
 const CONTRACT_NOT_FOUND = 'Không tìm thấy hợp đồng.';
 const AMOUNT_MAX = 1e13;
 const QUANTITY_MAX = 999_999_999;
-/** Kho trả giữ hàng ở các trạng thái này: dùng được. */
-const LIVE_RESERVATION = new Set(['PENDING', 'RESERVED', 'PARTIALLY_ISSUED']);
 
 export function requireContractWriter(actor: CrmActor): void {
   if (!actor.canWriteContract) throw new CrmForbiddenError('Bạn không có quyền quản lý hợp đồng.');
@@ -103,12 +90,15 @@ export function shortageError(
  * Hợp đồng ba loại, giá khung, đợt thanh toán (T4-02, T4-03, T4-04).
  *
  * - Xem: `crm.read` trong phạm vi dữ liệu (người phụ trách hợp đồng).
- * - Ghi: `crm.contract.write`. Chỉ sửa được hợp đồng Nháp.
- * - Xác nhận: đợt thanh toán phải đủ 100% giá trị (nếu có đợt); giữ hàng ở Kho
- *   cho dòng hàng tồn kho có số lượng, tất cả hoặc không (Q4), khoá chống lặp
- *   `crm-contract:<id>`; dòng dịch vụ không giữ.
- * - Huỷ: chưa có đơn đã giao; nhả mọi phần đang giữ. Hoàn thành (đóng tay khi
- *   chưa có sổ công nợ), thanh lý (pháp chế xác nhận).
+ * - Ghi: `crm.contract.write`. Chỉ sửa được hợp đồng Nháp. Dòng hợp đồng là
+ *   mặt hàng, giá khung, VAT; số lượng không bắt buộc, không có kho. Hợp đồng
+ *   lập từ báo giá giữ đúng dòng của báo giá đã chốt (không đổi dòng được).
+ * - Xác nhận: đợt thanh toán phải đủ 100% giá trị (nếu có đợt). Hợp đồng là
+ *   giấy tờ nên không giữ hàng ở Kho; đơn bán lập từ hợp đồng tự giữ hàng khi
+ *   xác nhận. Hợp đồng cũ đã giữ hàng trước đây vẫn được đơn dùng phần giữ, và
+ *   phần giữ đó vẫn được nhả khi huỷ, hết hạn.
+ * - Huỷ: chưa có đơn đã giao; nhả mọi phần đang giữ (hợp đồng cũ). Hoàn thành
+ *   (đóng tay khi chưa có sổ công nợ), thanh lý (pháp chế xác nhận).
  */
 export class ContractService {
   constructor(
@@ -116,8 +106,6 @@ export class ContractService {
     private readonly customers: Pick<CustomerStore, 'getCustomer'>,
     private readonly catalog: CatalogReader,
     private readonly scopes: Pick<CrmDataScopeService, 'resolve'>,
-    private readonly inventory: InventoryClient,
-    private readonly settings: Pick<SalesSettingsStore, 'reservationHoldDays'>,
     private readonly dispatcher: IntegrationDispatcher,
     private readonly now: () => Date = () => new Date(),
     /** Đọc báo giá trong phạm vi dữ liệu khi lập hợp đồng gắn báo giá. */
@@ -141,6 +129,7 @@ export class ContractService {
       expiring: within === null ? undefined : { today, until: addDays(today, within) },
       cursor: decodeCursor(query.cursor),
       page: pageNumber(query.page),
+      sort: sortParam(query.sort),
       limit: pageLimit(query.limit),
     });
   }
@@ -173,7 +162,7 @@ export class ContractService {
       const id = await this.contracts.createContractFromQuote(actor.tenantId, quote.id, { ...record, value }, actor.userId);
       return this.get(actor, id);
     }
-    const lines = await this.buildLines(actor.tenantId, type, request?.lines ?? []);
+    const lines = await this.buildLines(actor.tenantId, request?.lines ?? []);
     const record = this.record(request, type, customerId, lines, actor.userId);
     assertOwnerInScope(scope, record.ownerUserId);
     const id = await this.contracts.createContract(actor.tenantId, record, lines, actor.userId);
@@ -215,13 +204,17 @@ export class ContractService {
       throw new CrmNotFoundError('Không tìm thấy khách hàng.');
     }
     const type = request?.type === undefined ? current.type : contractType(request.type);
+    if (request?.lines !== undefined && current.quoteId) {
+      // Hợp đồng lập từ báo giá: dòng theo đúng báo giá khách đã chốt để báo giá, hợp đồng, đơn bán khớp nhau.
+      throw new CrmConflictError(
+        CONTRACT_LINES_FROM_QUOTE,
+        'Mặt hàng của hợp đồng lập từ báo giá được giữ theo báo giá đã chốt; muốn đổi thì sửa báo giá rồi lập lại hợp đồng.',
+      );
+    }
     const lines =
       request?.lines === undefined
         ? current.lines.map((line) => ({ ...line }))
-        : await this.buildLines(actor.tenantId, type, request.lines);
-    if (request?.lines === undefined && type === 'SALE' && lines.some((line) => line.quantity === null)) {
-      throw new CrmValidationError('QUANTITY_REQUIRED', 'Hợp đồng mua bán phải có số lượng ở mọi dòng.');
-    }
+        : await this.buildLines(actor.tenantId, request.lines);
     // Trường không gửi thì giữ giá trị đang có; đổi dòng mà không gửi giá trị thì tính lại từ dòng.
     const keep = <K extends keyof SaveContractRequest & keyof ContractDetail>(key: K) =>
       request?.[key] === undefined ? current[key] : request[key];
@@ -284,7 +277,7 @@ export class ContractService {
     return this.get(actor, id);
   }
 
-  /** Nháp → Hiệu lực (T4-04): kiểm đợt thanh toán, giữ hàng ở Kho rồi ghi. */
+  /** Nháp → Hiệu lực (T4-04): kiểm thời hạn, đợt thanh toán rồi ghi. Không giữ hàng ở Kho (việc của đơn bán). */
   async confirm(actor: CrmActor, id: string, request: ContractActionRequest): Promise<ContractDetail> {
     requireContractWriter(actor);
     const current = await this.get(actor, id);
@@ -295,26 +288,7 @@ export class ContractService {
       throw new CrmConflictError('CONTRACT_EXPIRED', 'Hợp đồng đã quá ngày kết thúc; vui lòng sửa thời hạn trước khi xác nhận.');
     }
     assertPaymentTermsBalanced(current.paymentTerms, current.value);
-
-    const reservable = reservableContractLines(current.lines);
-    let reservation: ReservedStock | null = null;
-    if (reservable.length) {
-      const missing = reservable.filter((line) => !lineWarehouseCode(line, current.warehouseCode));
-      if (missing.length) {
-        throw new CrmValidationError(
-          'WAREHOUSE_REQUIRED',
-          `Chưa có kho giữ hàng cho ${missing.map((line) => `dòng ${line.lineNo} (${line.materialCode})`).join(', ')}; chọn kho cho dòng hoặc kho mặc định của hợp đồng trước khi xác nhận.`,
-        );
-      }
-      reservation = await this.reserve(actor.tenantId, current, reservable, today);
-    }
-    try {
-      await this.contracts.confirm(actor.tenantId, id, revision, reservation, actor.userId);
-    } catch (error) {
-      // Ghi hợp đồng lỗi sau khi Kho đã giữ: nhả lại và đổi khoá cho lần sau.
-      if (reservation) await this.compensate(actor.tenantId, id, reservation.reservationCode);
-      throw error;
-    }
+    await this.contracts.confirm(actor.tenantId, id, revision, null, actor.userId);
     return this.get(actor, id);
   }
 
@@ -360,54 +334,6 @@ export class ContractService {
     return this.get(actor, id);
   }
 
-  private async reserve(
-    tenantId: string,
-    contract: ContractDetail,
-    lines: readonly ContractLineRecord[],
-    today: string,
-  ): Promise<ReservedStock> {
-    // Giữ tới hết ngày kết thúc hợp đồng (T4-17); hợp đồng không thời hạn mới dùng hạn giữ mặc định.
-    const holdDays = contract.validTo ? 0 : await this.settings.reservationHoldDays(tenantId);
-    const expiresAt = contractReservationExpiry({ validTo: contract.validTo, today, now: this.now(), holdDays });
-    for (let round = 0; round < 2; round += 1) {
-      const attempt = await this.contracts.reserveAttempt(tenantId, contract.id);
-      let reserved: ReservedStock;
-      try {
-        reserved = await this.inventory.reserve(tenantId, {
-          idempotencyKey: reservationIdempotencyKey('crm-contract', contract.id, attempt),
-          sourceType: CRM_CONTRACT_SOURCE_TYPE,
-          sourceId: contract.id,
-          expiresAt,
-          notes: `Hợp đồng ${contract.code}`,
-          lines: lines.map((line) => ({
-            materialCode: line.materialCode,
-            warehouseCode: lineWarehouseCode(line, contract.warehouseCode) as string,
-            quantity: line.quantity as number,
-          })),
-        });
-      } catch (error) {
-        if (error instanceof CrmError && error.code === 'RESERVATION_INSUFFICIENT_STOCK') {
-          throw shortageError(error, lines, `hợp đồng ${contract.code}`);
-        }
-        // Khoá đã dùng cho nội dung khác (lần trước giữ rồi phải nhả): thử một lần với khoá mới.
-        if (round === 0 && error instanceof CrmError && error.code === 'IDEMPOTENCY_KEY_CONFLICT') {
-          await this.contracts.bumpReserveAttempt(tenantId, contract.id);
-          continue;
-        }
-        throw error;
-      }
-      if (LIVE_RESERVATION.has(reserved.status)) return reserved;
-      // Khoá trả lại phần giữ đã đóng (nhả từ lần trước): đổi khoá rồi giữ lại.
-      await this.contracts.bumpReserveAttempt(tenantId, contract.id);
-    }
-    throw new CrmConflictError('RESERVATION_RETRY', 'Không giữ được hàng ở Kho; vui lòng thử lại.');
-  }
-
-  private async compensate(tenantId: string, id: string, reservationCode: string): Promise<void> {
-    await this.inventory.release(tenantId, reservationCode).catch(() => undefined);
-    await this.contracts.bumpReserveAttempt(tenantId, id).catch(() => undefined);
-  }
-
   private expect(current: ContractDetail, value: unknown): number {
     const revision = revisionOf(value);
     if (revision !== current.revision) {
@@ -446,8 +372,11 @@ export class ContractService {
     };
   }
 
-  /** Dòng giá khung: mặt hàng phải có trong danh mục Kho; hợp đồng mua bán bắt buộc số lượng. */
-  private async buildLines(tenantId: string, type: ContractType, raw: readonly SaveContractLineRequest[] | unknown): Promise<ContractLineRecord[]> {
+  /**
+   * Dòng giá khung: mặt hàng phải có trong danh mục Kho; số lượng không bắt buộc với mọi loại hợp đồng. Kho gửi kèm
+   * (client cũ) bị bỏ qua: hợp đồng không giữ hàng.
+   */
+  private async buildLines(tenantId: string, raw: readonly SaveContractLineRequest[] | unknown): Promise<ContractLineRecord[]> {
     if (!Array.isArray(raw)) throw new CrmValidationError('INVALID_LINES', 'Danh sách dòng hợp đồng không hợp lệ.');
     if (raw.length > CONTRACT_LINES_MAX) {
       throw new CrmValidationError('TOO_MANY_LINES', `Hợp đồng tối đa ${CONTRACT_LINES_MAX} dòng.`);
@@ -479,13 +408,10 @@ export class ContractService {
         if (error instanceof CrmValidationError) throw fail(error.message.charAt(0).toLowerCase() + error.message.slice(1));
         throw error;
       }
-      if (type === 'SALE' && quantity === null) throw fail('hợp đồng mua bán phải có số lượng.');
       const kind = material.kind ?? 'STOCK';
-      // Dịch vụ không giữ hàng nên không có kho.
-      const warehouse = kind === 'SERVICE' ? null : (optionalText(line.warehouseCode, 50, 'mã kho')?.toUpperCase() ?? null);
-      // Cùng mặt hàng, đơn vị được tách nhiều dòng nếu giữ ở các kho khác nhau.
-      const key = `${material.id}|${unit.toLowerCase()}|${warehouse ?? ''}`;
-      if (seen.has(key)) throw fail(warehouse ? 'mặt hàng, đơn vị và kho đã có ở dòng khác.' : 'mặt hàng và đơn vị đã có ở dòng khác.');
+      // Một mặt hàng, đơn vị một giá khung: engine giá tìm giá hợp đồng theo mặt hàng và đơn vị.
+      const key = `${material.id}|${unit.toLowerCase()}`;
+      if (seen.has(key)) throw fail('mặt hàng và đơn vị đã có ở dòng khác.');
       seen.add(key);
       return {
         id: randomUUID(),
@@ -501,7 +427,7 @@ export class ContractService {
         discountPercent: 0,
         lineAmount: contractLineAmount(quantity, unitPrice),
         note: optionalText(line.note, 1000, 'ghi chú dòng'),
-        warehouseCode: warehouse,
+        warehouseCode: null,
       };
     });
   }

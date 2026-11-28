@@ -36,12 +36,22 @@ export const SALES_ORDER_STATUS_LABELS: Readonly<Record<SalesOrderStatus, string
   DRAFT: 'Nháp',
   CREDIT_PENDING: 'Chờ duyệt hạn mức',
   CONFIRMED: 'Đã xác nhận',
-  DELIVERING: 'Đang giao',
+  // Đã yêu cầu xuất kho, Kho chưa ghi sổ (đơn đã có phần giao thì hiện "Đang giao", xem `salesOrderStatusLabel`).
+  DELIVERING: 'Chờ kho xuất',
   PARTIAL: 'Đã giao một phần',
   DELIVERED: 'Đã giao đủ',
   DONE: 'Hoàn tất',
   CANCELLED: 'Huỷ',
 };
+
+/**
+ * Nhãn trạng thái đơn theo tiến độ: Đang giao (DELIVERING) khi chưa có gì được xuất là "Chờ kho xuất", đã có phần
+ * giao (yêu cầu xuất thêm sau khi giao một phần) là "Đang giao". Trạng thái khác theo `SALES_ORDER_STATUS_LABELS`.
+ */
+export function salesOrderStatusLabel(status: SalesOrderStatus, anyDelivered?: boolean | null): string {
+  if (status === 'DELIVERING' && anyDelivered) return 'Đang giao';
+  return SALES_ORDER_STATUS_LABELS[status];
+}
 
 /**
  * Bảng chuyển trạng thái (mục 5.4). Đang giao, Đã giao một phần, Đã giao đủ do
@@ -54,7 +64,8 @@ export const SALES_ORDER_STATUS_TRANSITIONS: Readonly<Record<SalesOrderStatus, r
   CONFIRMED: ['DELIVERING', 'CANCELLED'],
   DELIVERING: ['PARTIAL', 'DELIVERED', 'CANCELLED'],
   PARTIAL: ['DELIVERING', 'DELIVERED', 'CANCELLED'],
-  DELIVERED: ['DONE'],
+  // Đã giao đủ vẫn huỷ được: hàng đã xuất được nhập trả (quản lý kinh doanh xác nhận), dịch vụ đã giao giữ công nợ.
+  DELIVERED: ['DONE', 'CANCELLED'],
   DONE: [],
   CANCELLED: [],
 };
@@ -64,11 +75,74 @@ export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 
 export const DELIVERY_STATUS_LABELS: Readonly<Record<DeliveryStatus, string>> = {
   PLANNED: 'Kế hoạch',
-  REQUESTED: 'Đã yêu cầu xuất',
+  REQUESTED: 'Chờ kho xuất',
   ISSUED: 'Đã xuất kho',
   CANCELLED: 'Đã huỷ',
-  REVERSED: 'Đã đảo chứng từ',
+  REVERSED: 'Đã đảo',
 };
+
+/** Nhãn của đợt Kế hoạch mà yêu cầu xuất gần nhất bị huỷ (Kho huỷ chứng từ, hoặc người bán rút yêu cầu). */
+export const DELIVERY_ISSUE_CANCELLED_LABEL = 'Kho đã huỷ';
+
+/**
+ * Nhập trả hàng của đợt đã xuất kho khi đơn bị huỷ: Bán hàng yêu cầu Kho lập phiếu nhập trả nháp theo chứng từ xuất
+ * của đợt (REQUESTED), thủ kho ghi sổ (POSTED) hoặc huỷ phiếu (CANCELLED).
+ */
+export const DELIVERY_RETURN_STATUSES = ['REQUESTED', 'POSTED', 'CANCELLED'] as const;
+export type DeliveryReturnStatus = (typeof DELIVERY_RETURN_STATUSES)[number];
+
+export const DELIVERY_RETURN_STATUS_LABELS: Readonly<Record<DeliveryReturnStatus, string>> = {
+  REQUESTED: 'Chờ nhập trả',
+  POSTED: 'Đã nhập trả',
+  CANCELLED: 'Kho huỷ phiếu nhập trả',
+};
+
+/** Đợt đã nhập trả một phần (còn hàng chưa trả): nhãn khi đợt còn Đã xuất kho mà phiếu nhập trả gần nhất đã ghi sổ. */
+export const DELIVERY_PARTLY_RETURNED_LABEL = 'Đã nhập trả một phần';
+
+/**
+ * Nhãn trạng thái của đợt có tính phần nhập trả: đợt trả hết (REVERSED sau nhập trả) là "Đã nhập trả", đợt còn Đã xuất
+ * kho mà đang chờ nhập trả, đã trả một phần hay Kho huỷ phiếu thì theo trạng thái nhập trả; còn lại theo
+ * `DELIVERY_STATUS_LABELS`. Không xét nhãn "Kho đã huỷ" của đợt Kế hoạch (giao diện tự thêm).
+ */
+export function deliveryReturnLabel(delivery: Pick<DeliveryPlan, 'status' | 'returnStatus'>): string | null {
+  if (!delivery.returnStatus) return null;
+  if (delivery.status === 'REVERSED' && delivery.returnStatus === 'POSTED') return DELIVERY_RETURN_STATUS_LABELS.POSTED;
+  if (delivery.status !== 'ISSUED' && delivery.status !== 'CANCELLED') return null;
+  if (delivery.returnStatus === 'POSTED') return DELIVERY_PARTLY_RETURNED_LABEL;
+  return DELIVERY_RETURN_STATUS_LABELS[delivery.returnStatus];
+}
+
+/** Số hàng kho còn ở phía khách của đợt (đã giao trừ đã nhập trả); dịch vụ không tính. */
+export function deliveryReturnableQuantity(delivery: Pick<DeliveryPlan, 'lines'>): number {
+  const total = delivery.lines.reduce((sum, line) => (line.materialKind === 'SERVICE' ? sum : sum + line.deliveredQuantity), 0);
+  return Math.round(total * 1000) / 1000;
+}
+
+/**
+ * Đợt cần nhập trả khi huỷ đơn: đợt Đã xuất kho có chứng từ xuất, còn hàng kho ở phía khách, chưa có yêu cầu nhập trả
+ * đang chờ (đợt Kho xuất cho đơn hoặc đợt đã huỷ thì đã tự yêu cầu nhập trả). Dùng chung cho kiểm tra ở API (cần quản lý
+ * kinh doanh, cần xác nhận) và hộp thoại huỷ đơn.
+ */
+export function deliveriesToReturn<T extends Pick<DeliveryPlan, 'status' | 'issueDocumentId' | 'returnStatus' | 'lines'>>(
+  order: { readonly deliveries: readonly T[] },
+): T[] {
+  return order.deliveries.filter(
+    (delivery) =>
+      delivery.status === 'ISSUED' && !!delivery.issueDocumentId && delivery.returnStatus !== 'REQUESTED' && deliveryReturnableQuantity(delivery) > 0,
+  );
+}
+
+/**
+ * Yêu cầu nhập trả lại được cho một đợt (`POST v1/orders/:id/deliveries/:deliveryId/request-return`): đơn đã huỷ, đợt
+ * như `deliveriesToReturn` (còn hàng sau lần nhập trả một phần, hoặc Kho đã huỷ phiếu nhập trả).
+ */
+export function canRequestDeliveryReturn(
+  order: Pick<SalesOrderDetail, 'status'>,
+  delivery: Pick<DeliveryPlan, 'status' | 'issueDocumentId' | 'returnStatus' | 'lines'>,
+): boolean {
+  return order.status === 'CANCELLED' && deliveriesToReturn({ deliveries: [delivery] }).length > 0;
+}
 
 /** Nguồn phần giữ hàng của dòng đơn: giữ riêng cho đơn, hay dùng phần hợp đồng đã giữ. */
 export const RESERVATION_SOURCES = ['ORDER', 'CONTRACT'] as const;
@@ -88,6 +162,81 @@ export const DEFAULT_DELIVERY_LEAD_DAYS = 7;
 /** Sự kiện outbox (skill `erp-events`). */
 export const CRM_DELIVERY_LATE = 'crm.delivery.late';
 export const CRM_ORDER_RESERVATION_LOST = 'crm.order.reservation-lost';
+/** Kho đã ghi sổ xuất một đợt giao (đợt sang Đã xuất kho): báo người phụ trách đơn. */
+export const CRM_DELIVERY_ISSUED = 'crm.delivery.issued';
+/** Yêu cầu xuất của đợt bị Kho huỷ (thủ kho huỷ chứng từ nháp): đợt về Kế hoạch, báo người phụ trách đơn. */
+export const CRM_DELIVERY_ISSUE_CANCELLED = 'crm.delivery.issue-cancelled';
+
+/** Đã yêu cầu Kho nhập trả hàng của một đợt (Kho đã lập phiếu nhập trả nháp): báo người phụ trách đơn. */
+export const CRM_DELIVERY_RETURN_REQUESTED = 'crm.delivery.return-requested';
+/**
+ * Cùng lúc với `crm.delivery.return-requested`: báo thủ kho (người có quyền ghi phiếu Kho) có phiếu nhập trả nháp cần
+ * ghi sổ khi hàng về; link mở màn Kho (thủ kho có thể không có quyền Bán hàng). Payload như `CrmDeliveryReturnPayload`,
+ * `deepLink` trỏ sang Kho.
+ */
+export const CRM_DELIVERY_RETURN_PENDING_WAREHOUSE = 'crm.delivery.return-pending-warehouse';
+/** Link màn yêu cầu từ đơn bán của Kho (phiếu nhập trả từ đơn bán đã huỷ nằm ở đây). */
+export const INVENTORY_SALES_REQUESTS_DEEP_LINK = '/modules/inventory#issue-requests';
+/** Kho đã ghi sổ phiếu nhập trả của một đợt: số đã giao giảm, công nợ ghi bút đảo; báo người phụ trách đơn. */
+export const CRM_DELIVERY_RETURNED = 'crm.delivery.returned';
+/** Thủ kho huỷ phiếu nhập trả nháp của một đợt: hàng vẫn ở phía khách, công nợ giữ nguyên; báo người phụ trách đơn. */
+export const CRM_DELIVERY_RETURN_CANCELLED = 'crm.delivery.return-cancelled';
+
+/** Chung của ba sự kiện nhập trả (`crm.delivery.return-requested`, `.returned`, `.return-cancelled`). */
+export interface CrmDeliveryReturnPayload {
+  readonly orderId: string;
+  readonly orderCode: string;
+  readonly deliveryId: string;
+  readonly deliveryCode: string;
+  /** Chứng từ xuất gốc của đợt. */
+  readonly issueDocumentId: string | null;
+  readonly issueDocumentCode: string | null;
+  /** Phiếu nhập trả ở Kho. */
+  readonly returnDocumentId: string;
+  readonly returnDocumentCode: string | null;
+  /** Số lượng hàng kho trên phiếu (đã ghi sổ với `.returned`). */
+  readonly quantity: number | null;
+  readonly ownerUserId: string;
+  /** Người yêu cầu (Bán hàng) hoặc thủ kho ghi sổ, huỷ; null khi hệ thống. */
+  readonly actorUserId: string | null;
+  readonly recipientUserIds: readonly string[];
+  readonly summary: string;
+  readonly deepLink: string;
+}
+
+/** `crm.delivery.issued`. `attention`: Kho xuất cho đơn hoặc đợt đã huỷ, không ghi công nợ, cần xử lý tay. */
+export interface CrmDeliveryIssuedPayload {
+  readonly orderId: string;
+  readonly orderCode: string;
+  readonly deliveryId: string;
+  readonly deliveryCode: string;
+  readonly documentId: string;
+  readonly documentCode: string | null;
+  readonly attention: boolean;
+  readonly ownerUserId: string;
+  /** Người dùng Kho ghi sổ; null khi hệ thống. */
+  readonly actorUserId: string | null;
+  readonly recipientUserIds: readonly string[];
+  readonly title: string;
+  readonly summary: string;
+  readonly deepLink: string;
+}
+
+/** `crm.delivery.issue-cancelled`. */
+export interface CrmDeliveryIssueCancelledPayload {
+  readonly orderId: string;
+  readonly orderCode: string;
+  readonly deliveryId: string;
+  readonly deliveryCode: string;
+  readonly documentId: string;
+  readonly documentCode: string | null;
+  readonly ownerUserId: string;
+  /** Thủ kho huỷ; null khi đối soát tự phát hiện. */
+  readonly actorUserId: string | null;
+  readonly recipientUserIds: readonly string[];
+  readonly summary: string;
+  readonly deepLink: string;
+}
 
 export interface CrmDeliveryLatePayload {
   readonly orderId: string;
@@ -112,6 +261,11 @@ export interface CrmReservationLostPayload {
   readonly recipientUserIds: readonly string[];
   readonly summary: string;
   readonly deepLink: string;
+}
+
+/** Đường dẫn mở chứng từ kho trên màn Kho (chỉ hiện cho người vào được Kho). */
+export function inventoryDocumentDeepLink(documentId: string): string {
+  return `/modules/inventory#stock/movements/${encodeURIComponent(documentId)}`;
 }
 
 /** Đường dẫn mở đơn bán trên giao diện (thông báo, dòng thời gian). */
@@ -203,7 +357,24 @@ export interface DeliveryPlan {
   readonly issuedAt: string | null;
   /** Quá ngày dự kiến mà chưa xuất kho (ORD-06). */
   readonly late: boolean;
+  /** Lần gần nhất yêu cầu xuất của đợt bị huỷ (đợt đã về Kế hoạch); chưa từng thì rỗng. */
+  readonly lastIssueCancel?: DeliveryIssueCancel | null;
+  /** Nhập trả hàng của đợt (đơn huỷ sau khi đã xuất); chưa từng yêu cầu thì rỗng. */
+  readonly returnStatus?: DeliveryReturnStatus | null;
+  /** Phiếu nhập trả của lần yêu cầu gần nhất ở Kho (rỗng khi Kho chưa lập xong). */
+  readonly returnDocumentId?: string | null;
+  readonly returnDocumentCode?: string | null;
+  readonly returnRequestedAt?: string | null;
   readonly lines: readonly DeliveryLine[];
+}
+
+export interface DeliveryIssueCancel {
+  readonly at: string;
+  readonly documentCode: string | null;
+  /** `INVENTORY`: thủ kho huỷ chứng từ (hoặc đối soát phát hiện); `SALES`: người bán rút yêu cầu. */
+  readonly by: 'INVENTORY' | 'SALES';
+  readonly actorId: string | null;
+  readonly reason: string | null;
 }
 
 export interface SalesOrderTotals {
@@ -235,6 +406,8 @@ export interface SalesOrderSummary {
   readonly late: boolean;
   /** Số còn phải thu của đơn tính từ sổ công nợ (GĐ5); chưa có sổ thì rỗng. */
   readonly outstanding?: number | null;
+  /** Đã có dòng giao được một phần trở lên (để phân biệt "Chờ kho xuất" với "Đang giao"). */
+  readonly anyDelivered?: boolean;
   readonly updatedAt: string;
 }
 
@@ -279,6 +452,8 @@ export interface SalesOrderListQuery {
   readonly cursor?: string;
   /** Trang cần xem (từ 1), thay cho `cursor`: trả kèm `page` và `total` để chọn trang bất kỳ. */
   readonly page?: number;
+  /** Sắp xếp khi phân trang theo số trang: `key` tăng dần, `-key` giảm dần; khoá trong `SALES_ORDER_SORT_KEYS`. */
+  readonly sort?: string;
   readonly limit?: number;
 }
 
@@ -346,6 +521,15 @@ export interface SalesOrderActionRequest {
   readonly reason?: string | null;
 }
 
+/**
+ * `POST v1/orders/:id/cancel`. Đơn có đợt Đã xuất kho còn hàng ở phía khách (`deliveriesToReturn`): chỉ quản lý kinh
+ * doanh huỷ được (403) và phải gửi `confirmReturn: true` (không thì 409 `RETURN_CONFIRMATION_REQUIRED`); huỷ xong Bán
+ * hàng yêu cầu Kho lập phiếu nhập trả nháp cho từng đợt. Đơn chưa xuất gì: người ghi đơn huỷ như cũ.
+ */
+export interface CancelSalesOrderRequest extends SalesOrderActionRequest {
+  readonly confirmReturn?: boolean;
+}
+
 export interface SaveDeliveryPlanRequest {
   /** `revision` của đơn. */
   readonly revision: number;
@@ -355,6 +539,40 @@ export interface SaveDeliveryPlanRequest {
   readonly address?: string | null;
   readonly note?: string | null;
   readonly lines: readonly { readonly orderLineId: string; readonly quantity: number }[];
+}
+
+/**
+ * `POST v1/orders/:id/request-issue-all`: yêu cầu xuất kho toàn bộ phần còn lại. Đợt Kế hoạch có sẵn được gửi Kho
+ * (đợt chưa chọn kho mà có hàng ở nhiều kho được tách theo kho); phần chưa lập đợt thành đợt mới, mỗi kho một đợt,
+ * ngày giao `plannedDate` (bỏ trống: ngày giao dự kiến của đơn, không có thì hôm nay). Gọi lại an toàn: đợt đã gửi
+ * không gửi lại, đợt gửi lỗi được gửi lại cùng khoá chống lặp.
+ */
+export interface RequestIssueAllRequest {
+  readonly revision: number;
+  readonly plannedDate?: string | null;
+}
+
+export interface RequestIssueAllEntry {
+  readonly deliveryId: string;
+  readonly deliveryCode: string;
+  readonly warehouseCode: string | null;
+  /** Chứng từ xuất nháp ở Kho; đợt chỉ có dịch vụ thì rỗng (ghi nhận đã giao ngay). */
+  readonly documentCode: string | null;
+}
+
+export interface RequestIssueAllFailure {
+  readonly deliveryId: string;
+  readonly deliveryCode: string;
+  readonly warehouseCode: string | null;
+  readonly code: string;
+  readonly message: string;
+}
+
+/** Kết quả: đợt đã gửi Kho và đợt gửi lỗi (bấm lại để gửi lại đợt lỗi). */
+export interface RequestIssueAllResult {
+  readonly order: SalesOrderDetail;
+  readonly requested: readonly RequestIssueAllEntry[];
+  readonly failed: readonly RequestIssueAllFailure[];
 }
 
 /** Kết quả chuyển báo giá: lần gọi sau trả đúng kết quả lần đầu (`created = false`). */

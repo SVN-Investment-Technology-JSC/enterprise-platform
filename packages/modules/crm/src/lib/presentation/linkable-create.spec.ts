@@ -132,6 +132,13 @@ describe('Tạo nhanh hồ sơ Bán hàng: form', () => {
     expect(parsed?.fields.filter((field) => field.required).map((field) => field.key)).toEqual(['type', 'title', 'validFrom']);
   });
 
+  it('form hợp đồng: ngày ký và hiệu lực từ điền sẵn hôm nay', () => {
+    const parsed = sanitizeLinkableCreateForm(contractCreateForm({ people: PEOPLE, today: '2026-11-28' }), 'crm.contract');
+    expect(parsed?.fields.find((field) => field.key === 'signedDate')?.defaultValue).toBe('2026-11-28');
+    expect(parsed?.fields.find((field) => field.key === 'validFrom')?.defaultValue).toBe('2026-11-28');
+    expect(parsed?.fields.find((field) => field.key === 'validTo')?.defaultValue).toBeUndefined();
+  });
+
   it('form hợp đồng: ô "Báo giá" như form gốc (lọc gắn được theo khách, có xem trước); khách bắt buộc trừ khi chọn báo giá', () => {
     const parsed = sanitizeLinkableCreateForm(contractCreateForm({ people: PEOPLE }), 'crm.contract');
     expect(parsed?.fields.map((field) => field.key).slice(0, 4)).toEqual(['type', 'customerId', 'quoteId', 'title']);
@@ -325,7 +332,7 @@ describe('Tạo nhanh hợp đồng gắn báo giá', () => {
     expect(preview.note).toContain('108.000.000');
     expect(preview.fill).toEqual({
       customerId: { value: 'k-9', label: 'KH009 — Công ty B' },
-      title: { value: 'Hợp đồng theo báo giá BG-001' },
+      title: { value: 'Hợp đồng Tủ điện' },
     });
     const parsed = sanitizeLinkableCreatePreview(preview, 'quoteId', 'q-1');
     expect(parsed?.columns.map((column) => column.key)).toEqual(['lineNo', 'material', 'quantity', 'unit', 'unitPrice', 'vat', 'lineAmount']);

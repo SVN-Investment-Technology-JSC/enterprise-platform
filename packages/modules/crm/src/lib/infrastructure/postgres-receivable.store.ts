@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   CRM_CUSTOMER_CREDIT_EXCEEDED,
+  CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED,
+  CRM_RECEIVABLE_ADJUSTMENT_APPROVED,
+  CRM_RECEIVABLE_ADJUSTMENT_CANCELLED,
   CRM_RECEIVABLE_OVERDUE,
   receivableDeepLink,
   type AdjustmentDirection,
@@ -20,6 +23,8 @@ import {
   type ReceivableEntryKind,
   type ReceivableOpenItem,
   type ReceivableSettings,
+  type ReceiptSortKey,
+  type ReceivableAdjustmentSortKey,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import { CRM_WARRANTY_SOURCE_TYPE, WARRANTY_AUDIT_ENTITY } from '../application/warranty.port.js';
@@ -50,6 +55,7 @@ import {
   type AllocatableItem,
   type AllocationInput,
 } from '../domain/receivables.js';
+import { writeAdjustmentEvent } from './adjustment-events.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { writeCrmOutbox } from './crm-outbox.js';
@@ -58,7 +64,7 @@ import { CREDIT_LIMIT_SETTING_KEY, parseCreditLimitMode } from './postgres-credi
 import { readHistory } from './postgres-contract.store.js';
 import { lockOrder, setStatus } from './postgres-sales-order.store.js';
 import { insertReceivableEntry, RECOGNITION_SETTING_KEY, recognizeTermManually } from './receivable-recognition.js';
-import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso , pagedList} from './sql-helpers.js';
+import { SqlConditions, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso , pagedList, textSort} from './sql-helpers.js';
 
 /** Thực thể ghi `audit_log`. */
 export const RECEIPT_AUDIT_ENTITY = 'receipt';
@@ -187,6 +193,49 @@ const ADJUSTMENT_COLUMNS = `
   d.id, d.code, d.customer_id, c.code AS customer_code, c.name AS customer_name, d.order_id, o.code AS order_code, d.entry_id,
   d.direction, d.amount, d.reason, d.status, d.source_type, d.source_id, d.approved_by, d.approved_at, d.cancel_reason,
   d.revision, d.created_by, d.created_at, ${cursorAt('d.created_at')} AS cursor_at`;
+
+/** Cột người dùng chọn sắp xếp danh sách lần thu (phân trang theo số trang). */
+const RECEIPT_SORT_COLUMNS: Record<ReceiptSortKey, string> = {
+  id: 'r.id',
+  code: textSort('r.code'),
+  customerId: 'r.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  amount: 'r.amount',
+  allocatedAmount: 'COALESCE((SELECT sum(a.amount) FROM crm_schema.receipt_allocations a WHERE a.receipt_id = r.id), 0)',
+  method: textSort('r.method'),
+  receiptDate: 'r.receipt_date',
+  status: textSort('r.status'),
+  financeVoucherId: 'r.finance_voucher_id',
+  financeVoucherCode: textSort('r.finance_voucher_code'),
+  createdBy: 'r.created_by',
+  createdAt: 'r.created_at',
+  updatedAt: 'r.updated_at',
+};
+
+/** Cột người dùng chọn sắp xếp danh sách điều chỉnh công nợ (phân trang theo số trang). */
+const ADJUSTMENT_SORT_COLUMNS: Record<ReceivableAdjustmentSortKey, string> = {
+  id: 'd.id',
+  code: textSort('d.code'),
+  customerId: 'd.customer_id',
+  customerCode: textSort('c.code'),
+  customerName: textSort('c.name'),
+  orderId: 'd.order_id',
+  orderCode: textSort('o.code'),
+  entryId: 'd.entry_id',
+  direction: textSort('d.direction'),
+  amount: 'd.amount',
+  reason: textSort('d.reason'),
+  status: textSort('d.status'),
+  sourceType: textSort('d.source_type'),
+  sourceId: 'd.source_id',
+  approvedBy: 'd.approved_by',
+  approvedAt: 'd.approved_at',
+  cancelReason: textSort('d.cancel_reason'),
+  revision: 'd.revision',
+  createdBy: 'd.created_by',
+  createdAt: 'd.created_at',
+};
 
 /**
  * Sổ công nợ, lần thu, phân bổ, điều chỉnh (T5-03 đến T5-11). Đọc lọc theo
@@ -358,6 +407,7 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
         orderBy: 'r.created_at DESC, r.id DESC',
         atColumn: 'r.created_at',
         idColumn: 'r.id',
+        sortColumns: RECEIPT_SORT_COLUMNS,
       },
       filter,
       toReceiptSummary,
@@ -437,6 +487,7 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
         orderBy: 'd.created_at DESC, d.id DESC',
         atColumn: 'd.created_at',
         idColumn: 'd.id',
+        sortColumns: ADJUSTMENT_SORT_COLUMNS,
       },
       filter,
       toAdjustment,
@@ -695,7 +746,12 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
   // Điều chỉnh (T5-08)
   // -------------------------------------------------------------------------
 
-  createAdjustment(tenantId: string, record: NewAdjustmentRecord, actorId: string): Promise<{ id: string; created: boolean }> {
+  createAdjustment(
+    tenantId: string,
+    record: NewAdjustmentRecord,
+    actorId: string,
+    actorName: string | null = null,
+  ): Promise<{ id: string; created: boolean }> {
     return this.database.transaction(tenantId, async (client) => {
       if (record.sourceType && record.sourceId) {
         const existing = await client.query<{ id: string }>(
@@ -757,11 +813,13 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
         reason: record.reason,
         metadata: { code, customerId: record.customerId, direction: record.direction, amount: record.amount, sourceType: record.sourceType },
       });
+      // Báo người duyệt được (quản lý bán hàng), trừ người lập; gọi lặp theo nguồn đã trả về ở trên nên không báo lặp.
+      await writeAdjustmentEvent(client, tenantId, CRM_RECEIVABLE_ADJUSTMENT_APPROVAL_REQUESTED, id, { actorUserId: actorId, actorName });
       return { id, created: true };
     });
   }
 
-  approveAdjustment(tenantId: string, id: string, revision: number, actorId: string, today: string): Promise<void> {
+  approveAdjustment(tenantId: string, id: string, revision: number, actorId: string, today: string, actorName: string | null = null): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
       const adjustment = await lockAdjustment(client, id, revision);
       const touchedOrders = new Set<string>();
@@ -847,10 +905,11 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
       });
       if (adjustment.source_type === CRM_WARRANTY_SOURCE_TYPE) await markWarrantyCreditPosted(client, id, adjustment.code, actorId);
       await completeSettledOrders(client, [...touchedOrders], actorId);
+      await writeAdjustmentEvent(client, tenantId, CRM_RECEIVABLE_ADJUSTMENT_APPROVED, id, { actorUserId: actorId, actorName });
     });
   }
 
-  cancelAdjustment(tenantId: string, id: string, revision: number, reason: string, actorId: string): Promise<void> {
+  cancelAdjustment(tenantId: string, id: string, revision: number, reason: string, actorId: string, actorName: string | null = null): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
       const adjustment = await lockAdjustment(client, id, revision);
       await client.query(
@@ -869,6 +928,7 @@ export class PostgresReceivableStore implements ReceivableStore, OrderBalanceRea
         reason,
         metadata: { code: adjustment.code },
       });
+      await writeAdjustmentEvent(client, tenantId, CRM_RECEIVABLE_ADJUSTMENT_CANCELLED, id, { actorUserId: actorId, actorName, cancelReason: reason });
     });
   }
 

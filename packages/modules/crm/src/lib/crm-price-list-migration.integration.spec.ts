@@ -283,6 +283,13 @@ integration('Migration 0039: gán sẵn bảng giá cho báo giá, đơn bán c�
         createIssueRequest: async () => {
           throw new Error('not used');
         },
+        cancelIssueRequest: async () => {
+          throw new Error('not used');
+        },
+        createIssueReturn: async () => {
+          throw new Error('not used');
+        },
+        issueRequestStatuses: async () => [],
       },
       settings,
       new AllowAllCreditLimitCheck(),

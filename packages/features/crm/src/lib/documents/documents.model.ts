@@ -202,3 +202,27 @@ export function folderLabel(folderId: string | null, options: readonly FolderOpt
   if (!folderId) return 'Thư mục gốc';
   return options.find((option) => option.value === folderId)?.label ?? 'Thư mục không rõ';
 }
+
+// --- Tìm và xem trước --------------------------------------------------------
+
+/** Bỏ dấu, viết thường để tìm không dấu ("hop dong" thấy "Hợp đồng"). */
+export function foldVietnamese(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+/** Tài liệu khớp ô tìm theo tên, tên file, mô tả, loại (không phân biệt dấu, hoa thường). */
+export function matchesDocumentSearch(
+  doc: Pick<CrmDocument, 'name' | 'fileName' | 'description' | 'documentType'>,
+  query: string,
+): boolean {
+  const needle = foldVietnamese(query);
+  if (!needle) return true;
+  const haystack = foldVietnamese([doc.name, doc.fileName, doc.description, doc.documentType?.name].filter(Boolean).join(' '));
+  return needle.split(/\s+/).every((word) => haystack.includes(word));
+}
