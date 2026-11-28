@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import { type InventoryClient, type OrderBalanceReader } from '../application/fulfillment.port.js';
 import type { CreditApprovalService } from '../application/credit-limit.service.js';
@@ -87,6 +88,7 @@ const QUOTE_EXPIRY_INTERVAL_MS = 60_000;
 const PROCEDURE_SYNC_INTERVAL_MS = 15_000;
 /** Đối soát yêu cầu xuất kho chờ lâu với Kho (lỡ sự kiện xuất kho hay huỷ chứng từ). */
 const ISSUE_RECONCILE_INTERVAL_MS = 15 * 60_000;
+const jobLogger = new Logger('CrmJobs');
 /** Số bản ghi tối đa mỗi lượt của job theo ngày (lượt sau làm tiếp). */
 const QUOTE_EXPIRY_BATCH = 200;
 
@@ -284,7 +286,19 @@ export function createCrmJobs(
         // Nhắc hạn nộp thầu: trước hạn và quá hạn, một lần cho mỗi hạn (P2E-05).
         if (await tenderReminderReady(database, tenantId)) await notifyTenderDeadlines(tenderReminders, tenantId, now(), QUOTE_EXPIRY_BATCH);
         // Đợt chờ Kho xuất quá lâu: hỏi Kho trạng thái chứng từ (lỡ sự kiện); Kho lỗi thì lượt sau hỏi lại.
-        if (dueReconcile) await reconcileIssueRequests(database, inventory, tenantId, balances).catch(() => undefined);
+        if (dueReconcile) {
+          await reconcileIssueRequests(database, inventory, tenantId, balances)
+            .then((result) => {
+              // Có đợt cần đối soát thì ghi một dòng tóm tắt, để biết việc này có chạy và đã sửa được gì.
+              if (result.checked) jobLogger.log(`Đối soát xuất kho, nhập trả (tenant ${tenantId}): ${JSON.stringify(result)}`);
+            })
+            .catch((error: unknown) => {
+              // Kho chưa sẵn sàng (vừa deploy, mạng chập) hay lỗi khác: ghi log, bỏ mốc để tick sau (1 phút) thử lại.
+              jobLogger.warn(`Đối soát xuất kho, nhập trả lỗi (tenant ${tenantId}): ${(error as Error).message}`);
+              const current = lastRun.get(tenantId);
+              if (current) lastRun.set(tenantId, { ...current, reconcile: last.reconcile });
+            });
+        }
       }
       if (dueSync) await requests.dispatch(tenantId);
     },
