@@ -8,6 +8,7 @@ import {
   issueReadiness,
   lotOptionsForWarehouse,
   parseSerialInput,
+  salesReturnOriginalCode,
   splitLineByLots,
   validateDraft,
   validationMessages,
@@ -311,5 +312,14 @@ describe('Yêu cầu xuất từ đơn bán: giữ hàng và phần còn thiếu
       'Dòng 1 (QA-KHO-LAP): còn thiếu 1 serial.',
       'QA-KHO-LAP: xuất 4 nhưng giữ hàng GH-001 chỉ còn 3.',
     ]);
+  });
+});
+
+describe('phiếu nhập trả từ đơn bán đã huỷ', () => {
+  it('đọc mã chứng từ xuất gốc từ ghi chú Kho ghi lúc lập phiếu', () => {
+    expect(salesReturnOriginalCode({ docType: 'RECEIPT_SALES_RETURN', note: 'Nhập trả theo chứng từ PX-1-ABC: Huỷ đơn DH1' })).toBe('PX-1-ABC');
+    expect(salesReturnOriginalCode({ docType: 'RECEIPT_SALES_RETURN', note: 'Nhập trả theo chứng từ PX-2' })).toBe('PX-2');
+    expect(salesReturnOriginalCode({ docType: 'RECEIPT_SALES_RETURN', note: null })).toBeNull();
+    expect(salesReturnOriginalCode({ docType: 'ISSUE_SALES', note: 'Nhập trả theo chứng từ PX-1' })).toBeNull();
   });
 });
