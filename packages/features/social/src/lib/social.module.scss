@@ -659,7 +659,28 @@
   object-fit: contain;
 }
 
+.viewerTools {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+}
+
+.viewerCounter {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+  font-size: 13px;
+}
+
 .viewerClose,
+.viewerTool,
 .viewerNav {
   position: absolute;
   display: inline-flex;
@@ -672,10 +693,15 @@
   background: rgb(255 255 255 / 16%);
   color: #fff;
   cursor: pointer;
+  text-decoration: none;
 
   &:hover {
     background: rgb(255 255 255 / 28%);
   }
+}
+
+.viewerTool {
+  position: static;
 }
 
 .viewerClose {

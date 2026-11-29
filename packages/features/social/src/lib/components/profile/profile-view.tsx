@@ -9,7 +9,8 @@ import { errorMessage, type SocialApiError } from '../../social-api';
 import { loadProfile } from '../../social-discovery-api';
 import { SocialFeed } from '../feed/social-feed';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip';
-import { Avatar, userSubtitle } from '../ui';
+import { UserAvatar } from '../user-avatar';
+import { userSubtitle } from '../ui';
 
 type Tab = 'posts' | 'about';
 
@@ -82,7 +83,7 @@ export function ProfileView({ userId }: { readonly userId: string }) {
   return (
     <div className={styles.profile}>
       <header className={`${styles.card} ${styles.profileHead}`}>
-        <Avatar user={profile.user} size={64} />
+        <UserAvatar user={profile.user} size={64} hover={false} viewable />
         <div className={styles.profileIdentity}>
           <h1>{profile.user.name}</h1>
           {subtitle ? <p className={styles.profileRole}>{subtitle}</p> : null}

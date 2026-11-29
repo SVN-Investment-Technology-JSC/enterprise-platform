@@ -756,7 +756,7 @@ interface CommentRowProps {
 function CommentRail({ user, threadOpen }: { readonly user: SocialUserRef; readonly threadOpen: boolean }) {
   return (
     <div className={styles.commentRail}>
-      <UserAvatar user={user} size={30} />
+      <UserAvatar user={user} size={30} viewable />
       {threadOpen ? <span className={styles.commentRailLine} aria-hidden="true" /> : null}
     </div>
   );

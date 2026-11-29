@@ -3,7 +3,9 @@
 import type { SocialUserRef } from '@enterprise-platform/contracts-social';
 import { cn } from '../utils';
 import { PersonHover } from './person-card';
-import { Avatar } from './ui';
+import { useState } from 'react';
+import { SingleImageLightbox } from './image-lightbox';
+import { Avatar, useAvatarUrl } from './ui';
 
 /**
  * Ảnh đại diện dùng chung của Mạng nội bộ: rê chuột hiện thẻ hồ sơ rút gọn, bấm để sang trang cá nhân (hỏi lại nếu đang
@@ -18,25 +20,61 @@ export function UserAvatar({
   size = 32,
   link = true,
   hover = true,
+  viewable = false,
   className,
 }: {
   readonly user: SocialUserRef;
   readonly size?: number;
   readonly link?: boolean;
   readonly hover?: boolean;
+  /** Bấm vào ảnh thì phóng to trong hộp xem ảnh (thay vì sang trang cá nhân); người chưa có ảnh vẫn là liên kết như cũ. */
+  readonly viewable?: boolean;
   readonly className?: string;
 }) {
-  const avatar = <Avatar user={user} size={size} />;
-  if (!hover) return avatar;
+  const avatarUrl = useAvatarUrl(user);
+  const [open, setOpen] = useState(false);
+  const zoomable = viewable && Boolean(avatarUrl);
+  const avatar = zoomable ? (
+    <>
+      <button
+        type="button"
+        className="inline-flex cursor-zoom-in rounded-full border-0 bg-transparent p-0 leading-none outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
+        aria-label={`Xem ảnh đại diện của ${user.name}`}
+        onClick={() => setOpen(true)}
+      >
+        <Avatar user={user} size={size} />
+      </button>
+    </>
+  ) : (
+    <Avatar user={user} size={size} />
+  );
+  const lightbox =
+    open && avatarUrl ? (
+      <SingleImageLightbox
+        image={{ key: 'avatar', url: avatarUrl, alt: `Ảnh đại diện của ${user.name}`, fileName: `${user.name}.jpg` }}
+        onClose={() => setOpen(false)}
+      />
+    ) : null;
+  if (!hover) {
+    return (
+      <>
+        {avatar}
+        {lightbox}
+      </>
+    );
+  }
   return (
+    <>
     <PersonHover
       userId={user.id}
       name={user.name}
       label={user.name}
-      asLink={link}
+      asLink={link && !zoomable}
       className={cn('inline-flex shrink-0 rounded-full leading-none no-underline outline-none focus-visible:ring-3 focus-visible:ring-ring/40', className)}
     >
       {avatar}
     </PersonHover>
+    {lightbox}
+    </>
   );
 }
