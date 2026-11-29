@@ -16,6 +16,7 @@ import {
 } from '@enterprise-platform/adapter-events';
 import {
   CRM_CUSTOMER_EVENTS,
+  INVENTORY_ASSET_STATUS_CHANGED,
   FLEET_BOOKING_RESULT_EVENTS,
   HRM_FLEET_BOOKING_CONFIRMED,
   isCrmCustomerEvent,
@@ -84,8 +85,11 @@ import {
 } from '@enterprise-platform/module-crm';
 import { createInventoryJobs } from '@enterprise-platform/module-inventory';
 import {
+  applyAssetStatusEvent as applyMaintenanceAssetEvent,
+  assetEventAffectsSchedules as maintenanceAssetEventAffectsSchedules,
   applyProcedureEvent as applyMaintenanceProcedureEvent,
   createMaintenanceJobs,
+  isMaintenanceAssetEvent,
   isMaintenanceProcedureEvent,
 } from '@enterprise-platform/module-maintenance';
 import {
@@ -136,6 +140,8 @@ const consumer = new RabbitMqConsumer(
       'procedure.instance.completed',
       'procedure.instance.reversed',
       'platform.entitlement.changed',
+      // Kho thanh lý hoặc khôi phục thiết bị: lịch bảo trì của thiết bị thanh lý phải tạm dừng.
+      INVENTORY_ASSET_STATUS_CHANGED,
       // HRM trả lời yêu cầu đặt xe của phiếu sự cố.
       ...FLEET_BOOKING_RESULT_EVENTS,
     ],
@@ -791,7 +797,19 @@ async function handleMaintenanceEvent(event: IntegrationEventEnvelope) {
       const exists = await pool.query<{ exists: string | null }>(
         `SELECT to_regclass('maintenance_schema.schedules')::text AS exists`,
       );
-      if (!exists.rows[0]?.exists) return;
+      if (!exists.rows[0]?.exists) {
+        // Sự kiện thanh lý/khôi phục thiết bị của tenant ĐÃ BẬT Bảo trì mà bảng lịch chưa có (worker chạy trước migration):
+        // không ack mất, thử lại; hết lượt thì vào DLQ để phát lại. Tenant không dùng Bảo trì thì không có lịch nào để dừng.
+        if (
+          maintenanceAssetEventAffectsSchedules(event.type, event.payload) &&
+          (await moduleEnabled(event.tenantId, 'maintenance'))
+        ) {
+          throw new TransientConsumerError(
+            `Tenant ${event.tenantId} chưa có bảng lịch của Bảo trì để nhận ${event.type}`,
+          );
+        }
+        return;
+      }
       const inbox = new IdempotentInbox(pool, 'maintenance.integrations.v1');
       await inbox.process(event, async () => {
         const payload = event.payload as Record<string, unknown>;
@@ -823,6 +841,13 @@ async function handleMaintenanceEvent(event: IntegrationEventEnvelope) {
           if (outcome === 'not_ready')
             throw new TransientConsumerError(
               `Tenant ${event.tenantId} chưa chạy migration 0012 của Bảo trì`,
+            );
+        } else if (isMaintenanceAssetEvent(event.type)) {
+          // Thanh lý thiết bị: tạm dừng lịch (lý do ASSET_DISPOSED). Khôi phục: không tự bật lại lịch, chỉ đổi lý do.
+          const outcome = await applyMaintenanceAssetEvent(pool, event.type, payload);
+          if (outcome !== 'ignored')
+            console.info(
+              `[maintenance] Tenant ${event.tenantId}: thiết bị ${String(payload.assetCode)} ${String(payload.previousStatus)} -> ${String(payload.status)} (${outcome}).`,
             );
         } else if (
           event.type === 'platform.entitlement.changed' &&
