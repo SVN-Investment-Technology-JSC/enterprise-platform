@@ -3,6 +3,7 @@
 import type {
   CreateMaintenanceIncidentRequest,
   MaintenanceMatrix,
+  MaintenanceMatrixAsset,
   MaintenanceOccurrence,
 } from '@enterprise-platform/contracts-maintenance';
 import { MAINTENANCE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-maintenance';
@@ -14,6 +15,8 @@ import {
 import { useEffect, useState } from 'react';
 import { incidentDraftToFormValues, type IncidentFormValues } from './assistant-incident-draft';
 import { IncidentForm } from './components/incident-form';
+import { describeIncidentOutcome, incidentAssets, type IncidentOutcomeNotice } from './incident-outcome';
+import { describeError } from './maintenance-messages';
 import { selectableProcedures } from './procedure-options';
 import {
   createMaintenanceIncident,
@@ -42,6 +45,8 @@ export function MaintenanceAssistantFormPage() {
 /** Những gì form "Tạo sự cố" cần: thiết bị và quy trình xử lý (ma trận), người phụ trách, quyền ghi nhận sự cố. */
 interface IncidentFormData {
   readonly matrix: MaintenanceMatrix;
+  /** Thiết bị báo được sự cố: cả thiết bị chưa có lịch bảo trì. */
+  readonly assets: readonly MaintenanceMatrixAsset[];
   readonly members: readonly { userId: string; displayName: string }[];
   readonly allowed: boolean;
 }
@@ -49,7 +54,7 @@ interface IncidentFormData {
 type Draft = Readonly<Record<string, unknown>>;
 
 function messageOf(cause: unknown, fallback: string): string {
-  return cause instanceof Error && cause.message ? cause.message : fallback;
+  return describeError(cause, fallback);
 }
 
 function IncidentAssistantForm() {
@@ -66,13 +71,15 @@ function IncidentAssistantForm() {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [savedLabel, setSavedLabel] = useState<string>();
+  /** Điều cần nói thêm sau khi lưu (Quy trình từ chối, tệp chưa tải lên): hiện trong card cùng lời báo đã lưu. */
+  const [savedNotice, setSavedNotice] = useState<IncidentOutcomeNotice>();
   const [closed, setClosed] = useState(false);
 
   useEffect(() => {
     let active = true;
     Promise.all([loadMaintenanceMatrix(), loadTenantMembers(), loadAssistantActionKeys()])
       .then(([matrix, members, keys]) => {
-        if (active) setData({ matrix, members, allowed: keys.has(CREATE_INCIDENT) });
+        if (active) setData({ matrix, assets: incidentAssets(matrix), members, allowed: keys.has(CREATE_INCIDENT) });
       })
       .catch((cause: unknown) => {
         if (active) setLoadError(messageOf(cause, 'Không tải được dữ liệu bảo trì.'));
@@ -99,7 +106,7 @@ function IncidentAssistantForm() {
     if (!data?.allowed || drafts.length === 0) return;
     setDrafts([]);
     const options = {
-      assetCodes: data.matrix.rows.map((row) => row.asset.code),
+      assetCodes: data.assets.map((asset) => asset.code),
       procedureDefinitionIds: selectableProcedures(data.matrix.procedureCatalog).map((entry) => entry.definitionId),
       memberIds: data.members.map((member) => member.userId),
     };
@@ -131,26 +138,31 @@ function IncidentAssistantForm() {
     const uploads = await Promise.allSettled(
       files.map((file) => uploadOccurrenceAttachment(created.id, file)),
     );
-    const failed = uploads.filter((upload) => upload.status === 'rejected').length;
+    const failedFiles = files.filter((_, index) => uploads[index].status === 'rejected').map((file) => file.name);
+    const notice = describeIncidentOutcome(created, failedFiles);
     const label = created.code ? `${created.code} · ${created.title}` : created.title;
     request?.report('saved', {
       id: created.id,
       label,
       href: `/modules/maintenance#history/${encodeURIComponent(created.id)}`,
-      ...(failed > 0
-        ? { message: `Đã tạo sự cố nhưng ${failed} tệp đính kèm chưa tải lên được.` }
-        : {}),
+      ...(notice ? { message: `${notice.title}. ${notice.description}` } : {}),
     });
     setSavedLabel(label);
+    setSavedNotice(notice);
     setBusy(false);
   };
 
   if (closed) return null;
   if (savedLabel)
     return (
-      <p role="status" className={styles.status}>
-        Đã tạo sự cố {savedLabel}.
-      </p>
+      <div role="status" className={styles.status}>
+        <p className={styles.saved}>Đã ghi nhận sự cố {savedLabel}.</p>
+        {savedNotice ? (
+          <p role="alert" className={styles.problem}>
+            {savedNotice.title}. {savedNotice.description}
+          </p>
+        ) : null}
+      </div>
     );
   if (problem)
     return (
@@ -167,7 +179,8 @@ function IncidentAssistantForm() {
 
   return (
     <IncidentForm
-      assets={data.matrix.rows}
+      assets={data.assets}
+      assetDirectoryAvailable={data.matrix.assetDirectoryAvailable}
       catalog={data.matrix.procedureCatalog}
       members={data.members}
       busy={busy}

@@ -313,6 +313,9 @@ stocktake_sessions (1) ───< (N) stocktake_lines (1) ───< (N) stockta
   3. Nếu `difference < 0` (Thiếu): Tạo bút toán `TransactionType.ISSUE` (hoặc `ADJUSTMENT_OUT`) với số lượng `-difference`.
   4. Ghi nhận tham chiếu giao dịch: `referenceType = 'STOCKTAKE'`, `referenceId = session.code`.
   5. Chuyển trạng thái đợt sang `POSTED`. Toàn bộ hồ sơ trở thành **chỉ đọc bất biến (Read-only)**.
+- **Một transaction duy nhất** (`StocktakeStore.postAtomically`): khoá đợt `FOR UPDATE`, tạo + ghi sổ chứng từ `ADJUSTMENT` (nguồn `stocktake`, khoá chống lặp `stocktake:<id>`) và đánh dấu đợt `POSTED` cùng một giao dịch. Lỗi ở bất kỳ bước nào thì rollback cả ba: không có chứng từ mồ côi, không có đợt `POSTED` mà thiếu chứng từ. Gọi lại / hai người ghi sổ cùng lúc: người sau chờ khoá, thấy đợt `POSTED` thì nhận kết quả cũ.
+- **Ghi sổ theo tồn thực tế, không bị giữ chỗ chặn**: kiểm kê phản ánh hàng thực có, nên dòng điều chỉnh giảm chỉ kiểm tồn THỰC TẾ không âm (`INSUFFICIENT_PHYSICAL_STOCK` nếu giảm quá tồn thực tế), không kiểm tồn khả dụng (tồn − giữ chỗ − hàng không Đạt). Cờ `PostOptions.physicalCount` chỉ nhận cho `ADJUSTMENT` nguồn `stocktake`; mọi chứng từ khác (xuất bán, xuất dự án...) giữ nguyên kiểm khả dụng. Lô, serial của dòng điều chỉnh kiểm như cũ.
+- **Cảnh báo giữ chỗ**: sau ghi sổ, nếu một vật tư bị giảm có tồn khả dụng âm (giữ chỗ lớn hơn hàng còn lại), kết quả trả thêm `reservationShortfalls[]` (`materialCode`, `warehouseCode`, `quantity`, `reserved`, `shortfall`, `reservationCodes`). Giao diện hiện dải cảnh báo vàng "Có n giữ chỗ không còn đủ hàng sau điều chỉnh: …". Hệ thống KHÔNG tự hủy giữ chỗ; người bán xử lý.
 
 #### 11. `POST /api/inventory/v1/stocktakes/:id/cancel`
 - **Mục đích**: Hủy đợt kiểm kê (chỉ áp dụng khi đợt chưa `POSTED`).

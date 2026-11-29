@@ -1,6 +1,11 @@
 import type { InstanceReversalGuard } from './instance-reversal-guard.port.js';
 import { FinanceNotEntitledError, type FinanceIntegrationResolver } from './finance-integration.port.js';
-import type { InventoryTaskTemplateResolver } from './inventory-task-template.port.js';
+import {
+  InventoryReservationKeyConflictError,
+  InventoryReservationShortageError,
+  isOpenReservationStatus,
+  type InventoryTaskTemplateResolver,
+} from './inventory-task-template.port.js';
 import {
   PROCEDURE_INVENTORY_SOURCE_TYPE,
   PROCEDURE_SYSTEM_ACTOR_ID,
@@ -91,6 +96,7 @@ import {
   needsManagerChain,
   recomputeProgress,
   returnTargetStepIds,
+  retireStepReservations,
   returnToStep,
   stepByDefinitionId,
   withdrawApproval,
@@ -132,7 +138,15 @@ import {
   isProcedureSettingsKey,
   normalizeProcedureSetting,
 } from './procedure-settings.js';
-import { computeSlaDueAt } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  computeSlaDueAt,
+  undecomposedTemplateCount,
+  undecomposedTemplateMessage,
+} from '@enterprise-platform/contracts-procedure-engine';
+// Nhật ký cảnh báo của Nest (cùng định dạng log với phần còn lại của API); ngoại lệ cố ý cho một việc duy nhất: ghi log
+// khi nhả giữ chỗ vật tư lỗi, không để lỗi bị nuốt im.
+// eslint-disable-next-line no-restricted-imports
+import { Logger } from '@nestjs/common';
 import type { WorkspaceLinkSettingsReader } from './workspace-link-settings.port.js';
 import {
   DEFAULT_PROCEDURE_ENGINE_SETTINGS,
@@ -310,7 +324,48 @@ export interface ProcedureAutoCompleteOutcome {
   readonly warning?: string;
 }
 
+/** Số khoá chống lặp thử tối đa cho một dòng vật tư khi các phiếu cũ theo khoá đã đóng. */
+const RESERVATION_KEY_ATTEMPTS = 10;
+
+/** Kết quả giữ chỗ vật tư cho cả bước (xem `reserveForStep`). */
+interface StepReservationOutcome {
+  /** Mã phiếu đã giữ, mỗi dòng vật tư một phiếu; rỗng khi không giữ được. */
+  readonly codes: string[];
+  /** Phiếu đã tạo nhưng hoàn tác không nhả được (Kho lỗi): phải đưa vào hàng đợi nhả. */
+  readonly orphans: string[];
+  /** Kho báo thiếu tồn khả dụng. */
+  readonly short: boolean;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'lỗi không rõ';
+}
+
+/**
+ * Chia nhu cầu của một dòng vật tư vào các kho đang có hàng, kho nhiều hàng nhất trước. Trả `undefined` khi tổng tồn
+ * từng kho không đủ (Kho vừa đổi giữa hai lần đọc, hoặc đọc theo kho thất bại).
+ */
+function pickWarehouses(
+  materialCode: string,
+  quantity: number,
+  stock: readonly { warehouseCode: string; available: number }[],
+): { materialCode: string; warehouseCode: string; quantityReserved: number }[] | undefined {
+  let remaining = Math.round(quantity * 1000) / 1000;
+  const items: { materialCode: string; warehouseCode: string; quantityReserved: number }[] = [];
+  for (const row of [...stock].sort((a, b) => b.available - a.available)) {
+    if (remaining <= 0) break;
+    const take = Math.min(remaining, Math.floor(row.available * 1000) / 1000);
+    if (take <= 0) continue;
+    items.push({ materialCode, warehouseCode: row.warehouseCode, quantityReserved: take });
+    remaining = Math.round((remaining - take) * 1000) / 1000;
+  }
+  return remaining > 0 ? undefined : items;
+}
+
+/** Quy trình chạy hồ sơ RCSI: định nghĩa, khởi tạo, xử lý từng bước, uỷ quyền, đầu việc, vật tư. */
 export class ProcedureEngineApplication {
+  private readonly logger = new Logger(ProcedureEngineApplication.name);
+
   constructor(
     private readonly store: ProcedureStore,
     private readonly clock: ProcedureClock,
@@ -1192,6 +1247,14 @@ export class ProcedureEngineApplication {
   private async checkMaterials(
     tenantId: string,
     materials: readonly ProcedureStepMaterial[] | undefined,
+    /**
+     * Bước này đang tự giữ chỗ phần vật tư của nó (phiếu giữ chỗ do Quy trình tạo).
+     *
+     * Giữ chỗ làm tồn khả dụng giảm đúng bằng phần bước đã giữ, nên phải cộng lại, nếu không bước **bị chính phiếu
+     * giữ chỗ của mình chặn**: giữ 4/5 rồi kiểm thấy còn 1 nên báo thiếu 3. Giữ chỗ là tất cả-hoặc-không cho cả
+     * bước nên phần tự giữ đúng bằng `quantity` của từng dòng.
+     */
+    holdsOwnReservation = false,
   ): Promise<ProcedureStepMaterialCheck | undefined> {
     if (!materials?.length) return undefined;
     if (!this.inventoryTasks) {
@@ -1214,7 +1277,7 @@ export class ProcedureEngineApplication {
           }`,
         );
       }
-      const effective = available;
+      const effective = holdsOwnReservation ? available + item.quantity : available;
       lines.push({
         materialCode: item.materialCode,
         materialName: item.materialName,
@@ -1290,7 +1353,6 @@ export class ProcedureEngineApplication {
     const deleteMode = linkSettings.engineDeleteLinkedWho;
     this.assertDeletable(snapshot, target, actor, deleteMode);
 
-    let held: string[] = [];
     await this.store.transaction(actor.tenantId, (state) => {
       const instance = state.instances.find((candidate) => candidate.id === instanceId);
       if (!instance || instance.deletion) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
@@ -1298,7 +1360,7 @@ export class ProcedureEngineApplication {
       this.assertDeletable(state.instances, instance, actor, deleteMode);
       const now = this.clock.now().toISOString();
       if (instance.status === 'running') {
-        held = instance.steps.flatMap((step) => step.materialReservations ?? []);
+        for (const step of instance.steps) retireStepReservations(instance, step);
         instance.status = 'cancelled';
         instance.completedAt = now;
         const current = instance.steps.find((step) => step.id === instance.currentStepId);
@@ -1325,8 +1387,8 @@ export class ProcedureEngineApplication {
       return instance;
     });
     // Nhả giữ chỗ vật tư SAU khi commit: nhả trước mà transaction hỏng thì kho mất chỗ giữ của một đơn
-    // vẫn đang chạy.
-    if (held.length > 0) await this.releaseReservations(actor.tenantId, held);
+    // vẫn đang chạy. Mã còn trong hàng đợi của hồ sơ nên Kho lỗi cũng không mất dấu.
+    await this.flushReservationReleases(actor.tenantId, [instanceId]);
   }
 
   private assertDeletable(
@@ -1759,22 +1821,8 @@ export class ProcedureEngineApplication {
     }
 
     const step = instance.steps.find((candidate) => candidate.id === instance.currentStepId);
-    const check = await this.checkMaterials(actor.tenantId, step?.materials);
-
-    /**
-     * CHỈ ĐỌC tồn, không giữ chỗ.
-     *
-     * Số lượng trong kho chỉ đổi khi thủ kho thao tác trong module Kho. Quy trình
-     * báo đủ hay thiếu; cần lấy hàng thì mở một quy trình mượn/xuất để người thật
-     * xử lý, như mọi quy trình khác. Trước đây bước tự đặt phiếu giữ chỗ, tức
-     * module này ghi thẳng vào sổ kho của module khác.
-     *
-     * Đánh đổi đã biết: hai hồ sơ cùng lúc có thể cùng thấy đủ hàng rồi cùng đề
-     * nghị xuất. Thủ kho là người phát hiện khi cấp phát, và đó đúng là chỗ nên
-     * phát hiện.
-     */
-    const held = step?.materialReservations ?? [];
-    if (held.length > 0) await this.releaseReservations(actor.tenantId, held);
+    const holding = (step?.materialReservations?.length ?? 0) > 0;
+    const check = await this.checkMaterials(actor.tenantId, step?.materials, holding);
 
     const result = await this.store.transaction(actor.tenantId, (draft) => {
       const target = draft.instances.find((candidate) => candidate.id === instanceId);
@@ -1782,54 +1830,240 @@ export class ProcedureEngineApplication {
       const current = target.steps.find((candidate) => candidate.id === target.currentStepId);
       if (current) {
         current.materialCheck = check;
-        current.materialReservations = undefined;
+        // Thiếu hàng (kể cả đã cộng phần tự giữ) thì phiếu đang giữ không còn đúng với thực tế: nhả để thử giữ lại
+        // từ đầu ở lần kiểm sau.
+        if (check?.state === 'short') retireStepReservations(target, current);
       }
       return target;
     });
+    await this.flushReservationReleases(actor.tenantId, [instanceId]);
+
+    // Đủ hàng mà chưa giữ chỗ thì giữ ngay: người khác có thể lấy mất giữa lúc kiểm xong và lúc ra kho.
+    const current = result.steps.find((candidate) => candidate.id === result.currentStepId);
+    if (check?.state === 'ok' && current && !(current.materialReservations?.length ?? 0)) {
+      const held = await this.holdStepMaterials(actor.tenantId, instanceId, current.id, check);
+      if (held) return this.withAuthorization(held, actor);
+    }
     return this.withAuthorization(result, actor);
   }
 
+  /** Bước vừa tới (hoặc vừa kích hoạt lại) cần kiểm tồn / giữ chỗ vật tư không. */
+  private needsMaterialHold(step: ProcedureInstanceStep, moved: boolean): boolean {
+    if (!step.materialCheck) return true;
+    if ((step.materialReservations?.length ?? 0) > 0) return false;
+    // Đã kiểm đủ hàng nhưng chưa giữ chỗ (Kho từng lỗi, hoặc hồ sơ vừa mở): thử giữ khi hồ sơ vừa chuyển bước.
+    return moved && step.materialCheck.state === 'ok' && Boolean(this.inventoryTasks?.reserveMaterials);
+  }
 
   /**
-   * Kiểm tồn cho một bước vừa bắt đầu và ghi kết quả vào hồ sơ.
+   * Kiểm tồn cho một bước vừa bắt đầu, rồi GIỮ CHỖ THẬT bên Kho nếu đủ hàng, và ghi kết quả vào hồ sơ.
    *
-   * Chỉ ĐỌC — không giữ chỗ, không ghi gì vào sổ kho. Kho hỏng thì bỏ qua; phép
-   * kiểm chạy lại lúc hoàn thành, và ở đó lỗi mới thực sự chặn.
+   * Thiếu hàng thì chỉ ghi kết quả kiểm (bước báo thiếu, bị chặn hoàn tất như trước) — không giữ chỗ nửa vời.
+   * Kho hỏng hoặc cổng giữ chỗ chưa cấu hình thì bỏ qua phần giữ; phép kiểm chạy lại lúc hoàn thành, và ở đó lỗi mới
+   * thực sự chặn.
+   *
+   * Chạy NGOÀI transaction (lời gọi mạng). Giữ chỗ xong mới ghi mã vào hồ sơ: ghi mã hỏng giữa chừng thì lần sau gọi
+   * lại cùng khoá chống lặp, Kho trả đúng phiếu cũ chứ không giữ thêm.
    */
-  private async checkMaterialsForStep(
-    actor: ProcedureActor,
+  private async holdStepMaterials(
+    tenantId: string,
     instanceId: string,
     stepId: string,
+    knownCheck?: ProcedureStepMaterialCheck,
   ): Promise<ProcedureInstance | undefined> {
-    const snapshot = (await this.store.read(actor.tenantId)).instances.find(
+    const snapshot = (await this.store.read(tenantId)).instances.find(
       (candidate) => candidate.id === instanceId,
     );
     const step = snapshot?.steps.find((candidate) => candidate.id === stepId);
+    if (!snapshot || snapshot.status !== 'running' || snapshot.currentStepId !== stepId) return undefined;
     if (!step?.materials?.length) return undefined;
+    if ((step.materialReservations?.length ?? 0) > 0) return undefined;
 
-    const check = await this.checkMaterials(actor.tenantId, step.materials).catch(() => undefined);
+    const check =
+      knownCheck ?? (await this.checkMaterials(tenantId, step.materials).catch(() => undefined));
     if (!check) return undefined;
 
-    return this.store.transaction(actor.tenantId, (state) => {
+    let reservation: StepReservationOutcome = { codes: [], orphans: [], short: false };
+    if (check.state === 'ok') reservation = await this.reserveForStep(tenantId, instanceId, stepId, step.materials);
+    // Kho từ chối vì thiếu tồn dù phép kiểm vừa báo đủ (hồ sơ khác vừa giữ trước): ghi lại tồn thật để bước báo thiếu.
+    const finalCheck = reservation.short
+      ? ((await this.checkMaterials(tenantId, step.materials).catch(() => undefined)) ?? check)
+      : check;
+
+    const updated = await this.store.transaction(tenantId, (state) => {
       const target = state.instances.find((candidate) => candidate.id === instanceId);
       if (!target) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
       const current = target.steps.find((candidate) => candidate.id === stepId);
-      if (current) current.materialCheck = check;
+      const stillCurrent = target.status === 'running' && target.currentStepId === stepId;
+      if (current) {
+        current.materialCheck = finalCheck;
+        if (stillCurrent && reservation.codes.length > 0 && !(current.materialReservations?.length ?? 0)) {
+          current.materialReservations = reservation.codes;
+        } else if (reservation.codes.length > 0) {
+          // Hồ sơ đã rời bước (hoặc đóng) trong lúc đang giữ: phiếu vừa tạo không còn ai dùng, chuyển sang hàng đợi nhả.
+          current.materialReservations = [...(current.materialReservations ?? []), ...reservation.codes];
+          retireStepReservations(target, current);
+        }
+      }
+      const queued = [...(target.pendingReservationReleases ?? []), ...reservation.orphans];
+      if (queued.length > 0) target.pendingReservationReleases = [...new Set(queued)];
       return target;
     });
+    if ((updated.pendingReservationReleases?.length ?? 0) > 0) {
+      await this.flushReservationReleases(tenantId, [instanceId]);
+      return (
+        (await this.store.read(tenantId)).instances.find((candidate) => candidate.id === instanceId) ?? updated
+      );
+    }
+    return updated;
   }
 
-  /** Nhả phiếu giữ chỗ, bỏ qua lỗi từng phiếu để một phiếu hỏng không chặn phần còn lại. */
-  private async releaseReservations(tenantId: string, codes: readonly string[]): Promise<void> {
-    if (!this.inventoryTasks?.releaseReservation) return;
-    for (const code of codes) {
+  /**
+   * Giữ chỗ vật tư cho một bước trong Kho: MỘT phiếu cho mỗi dòng vật tư, khoá chống lặp
+   * `procedure:<hồ sơ>:<bước>:<mã vật tư>`, nguồn tham chiếu là hồ sơ. Dòng cần nhiều hơn một kho chứa thì chia
+   * thành nhiều dòng của cùng phiếu (kho nhiều hàng nhất trước).
+   *
+   * Tất cả-hoặc-không cho cả bước: một dòng hỏng thì nhả các phiếu đã tạo. Phiếu nhả không được (Kho lỗi) trả về
+   * `orphans` để bên gọi đưa vào hàng đợi nhả, không để kho kẹt hàng ảo mà không hồ sơ nào biết.
+   *
+   * Cổng giữ chỗ chưa cấu hình, hoặc Kho lỗi, thì KHÔNG giữ được: trả rỗng (hành vi cũ — chỉ kiểm tồn), có log cảnh báo
+   * khi là lỗi thật. Chỉ `short` (Kho báo thiếu tồn) mới biến thành "thiếu vật tư" của bước.
+   */
+  private async reserveForStep(
+    tenantId: string,
+    instanceId: string,
+    stepId: string,
+    materials: readonly ProcedureStepMaterial[],
+  ): Promise<StepReservationOutcome> {
+    const gateway = this.inventoryTasks;
+    const none: StepReservationOutcome = { codes: [], orphans: [], short: false };
+    if (!gateway?.reserveMaterials || materials.length === 0) return none;
+
+    const codes: string[] = [];
+    const rollback = async (short: boolean): Promise<StepReservationOutcome> => {
+      const orphans: string[] = [];
+      for (const code of codes) {
+        try {
+          await gateway.releaseReservation(tenantId, code);
+        } catch (error) {
+          orphans.push(code);
+          this.logger.warn(
+            `Không nhả được phiếu giữ chỗ ${code} khi hoàn tác giữ vật tư của hồ sơ ${instanceId}; sẽ thử lại: ${errorText(error)}`,
+          );
+        }
+      }
+      return { codes: [], orphans, short };
+    };
+
+    for (const item of materials) {
       try {
-        await this.inventoryTasks.releaseReservation(tenantId, code);
-      } catch {
-        // Nuốt lỗi có chủ đích: nhả là thao tác dọn dẹp sau khi việc chính đã
-        // commit. Ném ra đây sẽ làm hỏng một hành động đã thành công.
+        const stock = await gateway.readAvailabilityByWarehouse(tenantId, item.materialCode);
+        const items = pickWarehouses(item.materialCode, item.quantity, stock);
+        if (!items) {
+          this.logger.warn(
+            `Không chia được ${item.quantity} ${item.materialCode} theo tồn từng kho để giữ chỗ cho hồ sơ ${instanceId}; bước chạy không giữ chỗ.`,
+          );
+          return await rollback(false);
+        }
+        codes.push(await this.reserveLine(tenantId, instanceId, stepId, item, items));
+      } catch (error) {
+        if (error instanceof InventoryReservationShortageError) return await rollback(true);
+        this.logger.warn(
+          `Không giữ được vật tư ${item.materialCode} cho hồ sơ ${instanceId}, bước ${stepId}: ${errorText(error)}`,
+        );
+        return await rollback(false);
       }
     }
+    return { codes, orphans: [], short: false };
+  }
+
+  /**
+   * Một dòng vật tư → một phiếu giữ chỗ. Khoá ổn định theo (hồ sơ, bước, mã vật tư) nên gọi lại sau lỗi mạng/ghi hồ
+   * sơ hỏng trả đúng phiếu cũ. Bước được kích hoạt lại sau khi bị trả về thì phiếu cũ đã nhả: Kho vẫn trả phiếu đã
+   * đóng theo khoá cũ, nên thử tiếp hậu tố `:2`, `:3`… cho tới khi nhận được phiếu còn hiệu lực.
+   */
+  private async reserveLine(
+    tenantId: string,
+    instanceId: string,
+    stepId: string,
+    item: ProcedureStepMaterial,
+    items: { materialCode: string; warehouseCode: string; quantityReserved: number }[],
+  ): Promise<string> {
+    const gateway = this.inventoryTasks;
+    if (!gateway?.reserveMaterials) throw new Error('Cổng giữ chỗ vật tư chưa cấu hình.');
+    const base = `procedure:${instanceId}:${stepId}:${item.materialCode}`;
+    for (let attempt = 1; attempt <= RESERVATION_KEY_ATTEMPTS; attempt += 1) {
+      const key = attempt === 1 ? base : `${base}:${attempt}`;
+      try {
+        const reserved = await gateway.reserveMaterials(tenantId, {
+          idempotencyKey: key,
+          instanceId,
+          notes: `Quy trình giữ vật tư cho bước ${stepId}`,
+          items,
+        });
+        if (isOpenReservationStatus(reserved.status)) return reserved.reservationCode;
+      } catch (error) {
+        // Cùng khoá nhưng khác nội dung (tồn từng kho đã đổi so với lần giữ trước đã đóng): thử khoá kế tiếp.
+        if (!(error instanceof InventoryReservationKeyConflictError)) throw error;
+      }
+    }
+    throw new Error(`Không tạo được phiếu giữ chỗ còn hiệu lực cho ${item.materialCode} sau ${RESERVATION_KEY_ATTEMPTS} lần.`);
+  }
+
+  /**
+   * Nhả các phiếu giữ chỗ đang chờ nhả của hồ sơ (hoặc mọi hồ sơ của tenant khi bỏ `instanceIds`).
+   *
+   * Chạy SAU khi transaction đổi trạng thái đã commit. KHÔNG ném lỗi (không được làm hỏng hành động đã thành công)
+   * nhưng cũng KHÔNG nuốt im: phiếu nhả lỗi thì ghi log cảnh báo và mã ở lại `pendingReservationReleases` để lần sau
+   * thử lại; chỉ phiếu nhả xong mới bị xoá khỏi hàng đợi.
+   */
+  private async flushReservationReleases(
+    tenantId: string,
+    instanceIds?: readonly string[],
+  ): Promise<void> {
+    const gateway = this.inventoryTasks;
+    if (!gateway) return;
+    try {
+      const pending = (await this.store.read(tenantId)).instances.filter(
+        (candidate) =>
+          (candidate.pendingReservationReleases?.length ?? 0) > 0 &&
+          (!instanceIds || instanceIds.includes(candidate.id)),
+      );
+      for (const instance of pending) {
+        const released: string[] = [];
+        for (const code of instance.pendingReservationReleases ?? []) {
+          try {
+            await gateway.releaseReservation(tenantId, code);
+            released.push(code);
+          } catch (error) {
+            this.logger.warn(
+              `Không nhả được phiếu giữ chỗ ${code} của hồ sơ ${instance.code}; giữ mã để thử lại: ${errorText(error)}`,
+            );
+          }
+        }
+        if (released.length === 0) continue;
+        await this.store.transaction(tenantId, (state) => {
+          const target = state.instances.find((candidate) => candidate.id === instance.id);
+          if (!target) return instance;
+          const remaining = (target.pendingReservationReleases ?? []).filter((code) => !released.includes(code));
+          target.pendingReservationReleases = remaining.length > 0 ? remaining : undefined;
+          return target;
+        });
+      }
+    } catch (error) {
+      this.logger.warn(`Không xử lý được hàng đợi nhả giữ chỗ vật tư của tenant ${tenantId}: ${errorText(error)}`);
+    }
+  }
+
+  /**
+   * Quét lại hàng đợi nhả giữ chỗ của cả tenant — dành cho job định kỳ / bộ xử lý sự kiện của Kho, để phiếu nhả lỗi
+   * không phải chờ tới lần hồ sơ đó đổi trạng thái. Trả số hồ sơ còn mã chưa nhả được.
+   */
+  async sweepPendingReservationReleases(tenantId: string): Promise<number> {
+    await this.flushReservationReleases(tenantId);
+    return (await this.store.read(tenantId)).instances.filter(
+      (candidate) => (candidate.pendingReservationReleases?.length ?? 0) > 0,
+    ).length;
   }
 
   private async resolveStepMaterials(
@@ -2310,12 +2544,21 @@ export class ProcedureEngineApplication {
       return { instance, auto };
     });
 
-    // Bước mới vừa tới sau khi S xong: kiểm tồn ngay như `applyAction` làm.
+    // Bước hiện tại của hồ sơ vừa mở (bước đầu, hoặc bước mới tới sau khi S tự hoàn thành): kiểm tồn và giữ chỗ vật tư
+    // ngay như `applyAction` làm, không đợi ai bấm.
     let finalInstance = result.instance;
-    if (result.auto?.status === 'completed' && autoActor && finalInstance.status === 'running') {
+    if (finalInstance.status === 'running') {
       const arrived = finalInstance.steps.find((step) => step.id === finalInstance.currentStepId);
-      if (arrived?.materials?.length && !arrived.materialCheck) {
-        const refreshed = await this.checkMaterialsForStep(autoActor, finalInstance.id, arrived.id);
+      if (arrived?.materials?.length && this.needsMaterialHold(arrived, true)) {
+        const refreshed = await this.holdStepMaterials(
+          actor.tenantId,
+          finalInstance.id,
+          arrived.id,
+          arrived.materialCheck,
+        ).catch((error) => {
+          this.logger.warn(`Không giữ được vật tư cho hồ sơ ${finalInstance.code}: ${errorText(error)}`);
+          return undefined;
+        });
         if (refreshed) finalInstance = refreshed;
       }
     }
@@ -2408,7 +2651,23 @@ export class ProcedureEngineApplication {
     if (!instance || instance.deletion) {
       throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ quy trình.');
     }
-    const progress = buildInstanceProgress(instance);
+    // Số tệp minh chứng theo đầu việc (bảng đính kèm riêng); lỗi/không có kho tệp thì bỏ evidenceCount.
+    const evidenceCounts = new Map<string, number>();
+    if (this.attachments) {
+      const counter = this.attachments;
+      await Promise.all(
+        (instance.subtasks ?? [])
+          .filter((subtask) => subtask.status !== 'cancelled')
+          .map(async (subtask) => {
+            try {
+              evidenceCounts.set(subtask.id, await counter.countForSubtask(tenantId, instance.id, subtask.id));
+            } catch {
+              // Không đếm được thì vắng trường, không làm hỏng API tiến độ.
+            }
+          }),
+      );
+    }
+    const progress = buildInstanceProgress(instance, evidenceCounts);
     if (!actorUserId?.trim() || !this.initiatorActors) return progress;
     // canAct: người dùng này đang được giao bước hiện tại (có thao tác duyệt/hoàn thành/trả lại).
     // Không xác định được người dùng trong sơ đồ tổ chức thì canAct=false (không đoán).
@@ -2703,14 +2962,13 @@ export class ProcedureEngineApplication {
     if (reason.length > 1000) throw new ProcedureEngineError('validation', 'Lý do huỷ hồ sơ tối đa 1000 ký tự.');
     const actorId = typeof input?.actorUserId === 'string' && input.actorUserId.trim() ? input.actorUserId.trim() : 'system';
     const actorName = typeof input?.actorName === 'string' && input.actorName.trim() ? input.actorName.trim().slice(0, 200) : 'Phân hệ nguồn';
-    let held: string[] = [];
     const result = await this.store.transaction(tenantId, (state) => {
       const instance = state.instances.find((candidate) => candidate.id === instanceId);
       if (!instance || instance.deletion) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
       if (instance.status === 'cancelled') return { id: instance.id, status: instance.status };
       if (instance.status !== 'running') throw new ProcedureEngineError('conflict', 'Hồ sơ đã kết thúc, không huỷ được.');
       const now = this.clock.now().toISOString();
-      held = instance.steps.flatMap((step) => step.materialReservations ?? []);
+      for (const step of instance.steps) retireStepReservations(instance, step);
       instance.status = 'cancelled';
       instance.completedAt = now;
       const current = instance.steps.find((step) => step.id === instance.currentStepId);
@@ -2729,7 +2987,7 @@ export class ProcedureEngineApplication {
       });
       return { id: instance.id, status: instance.status };
     });
-    if (held.length > 0) await this.releaseReservations(tenantId, held);
+    await this.flushReservationReleases(tenantId, [instanceId]);
     return result;
   }
 
@@ -2961,6 +3219,9 @@ export class ProcedureEngineApplication {
           order: index + 1,
           assigneeId: item.assigneeId,
           assigneeName: item.assigneeName?.trim() || undefined,
+          // Người lưu phân rã: thông báo giao việc dùng để không báo lại cho chính họ.
+          assignedById: actor.userId,
+          assignedByName: actor.displayName,
           weight: item.weight,
           status: 'open' as const,
           dueAt: item.dueAt,
@@ -3302,7 +3563,14 @@ export class ProcedureEngineApplication {
       const now = this.clock.now().toISOString();
       instance.subtasks = (instance.subtasks ?? []).map((candidate) =>
         candidate.id === subtaskId
-          ? { ...candidate, status, completedAt: status === 'completed' ? now : undefined }
+          ? {
+              ...candidate,
+              status,
+              completedAt: status === 'completed' ? now : undefined,
+              // Ai bấm xong: để hồ sơ tiến độ cho module nguồn (Bảo trì) hiện đúng người thực hiện.
+              completedById: status === 'completed' ? actor.userId : undefined,
+              completedByName: status === 'completed' ? actor.displayName : undefined,
+            }
           : candidate,
       );
       return instance;
@@ -3626,17 +3894,18 @@ export class ProcedureEngineApplication {
         (candidate) => candidate.id === instanceId,
       );
       const step = snapshot?.steps.find((candidate) => candidate.id === snapshot.currentStepId);
-      precheck = await this.checkMaterials(actor.tenantId, step?.materials);
+      // Bước đang tự giữ chỗ vật tư của mình thì phần đó phải cộng lại vào tồn khả dụng, nếu không bước bị chính
+      // phiếu giữ chỗ của nó chặn.
+      precheck = await this.checkMaterials(
+        actor.tenantId,
+        step?.materials,
+        (step?.materialReservations?.length ?? 0) > 0,
+      );
     }
 
-    // Phiếu giữ chỗ của bước hiện tại, ghi lại trước khi transaction đổi trạng
-    // thái — sau khi commit thì `currentStepId` đã sang bước khác.
     const before = (await this.store.read(actor.tenantId)).instances.find(
       (candidate) => candidate.id === instanceId,
     );
-    const heldBefore =
-      before?.steps.find((candidate) => candidate.id === before.currentStepId)
-        ?.materialReservations ?? [];
 
     // Hành động có thể kích hoạt một bước mới; bước đó có thể cần "quản lý trực
     // tiếp của người khởi tạo" — hỏi Core trước khi mở transaction.
@@ -3650,14 +3919,11 @@ export class ProcedureEngineApplication {
       return this.applyActionInState(state, actor, instanceId, input, precheck, managers);
     });
 
-    // Nhả giữ chỗ sau khi transaction đã commit — đây là dọn dẹp, không được làm
-    // hỏng một hành động đã thành công. Nhả khi bước đã rời vị trí hiện tại, khi
-    // bước bị trả lại, hoặc khi hồ sơ đóng hẳn.
-    if (heldBefore.length > 0) {
-      const stillHeld =
-        result.status === 'running' &&
-        result.steps.find((step) => step.id === result.currentStepId)?.materialReservations;
-      if (!stillHeld) await this.releaseReservations(actor.tenantId, heldBefore);
+    // Nhả giữ chỗ sau khi transaction đã commit — đây là dọn dẹp, không được làm hỏng một hành động đã thành công.
+    // Mã phiếu của bước đã xong / bị trả lại / hồ sơ đóng nằm trong hàng đợi của hồ sơ; Kho lỗi thì ghi log cảnh báo
+    // và mã ở lại hàng đợi để lần hồ sơ đổi trạng thái sau thử lại (kể cả lần gọi lặp cùng khoá chống trùng).
+    if ((result.pendingReservationReleases?.length ?? 0) > 0) {
+      await this.flushReservationReleases(actor.tenantId, [instanceId]);
     }
 
     // Bước mới vừa bắt đầu thì kiểm tồn và giữ chỗ ngay, không đợi ai bấm.
@@ -3669,8 +3935,8 @@ export class ProcedureEngineApplication {
       result.status === 'running'
         ? result.steps.find((step) => step.id === result.currentStepId)
         : undefined;
-    if (arrived?.materials?.length && !arrived.materialCheck) {
-      const refreshed = await this.checkMaterialsForStep(actor, result.id, arrived.id);
+    if (arrived?.materials?.length && this.needsMaterialHold(arrived, moves)) {
+      const refreshed = await this.holdStepMaterials(actor.tenantId, result.id, arrived.id);
       if (refreshed) return this.withAuthorization(refreshed, actor);
     }
 
@@ -3892,11 +4158,29 @@ export class ProcedureEngineApplication {
           }
         }
         this.requireSubtasksResolved(instance, current);
+        {
+          // Bước có đầu việc mẫu của thiết bị mà chưa từng "Lưu phân rã" thì không kết thúc được; quản trị override
+          // đi qua được nhưng việc bỏ qua phải nằm trong lịch sử hoạt động.
+          const undecomposed = undecomposedTemplateCount(instance, current);
+          if (undecomposed > 0) {
+            if (!actor.isOverride) {
+              throw new ProcedureEngineError('conflict', undecomposedTemplateMessage(current.name, undecomposed));
+            }
+            activitySummary = `${activitySummary ?? this.actionSummary(input.action)} Quản trị bỏ qua phân rã: bước “${current.name}” có ${undecomposed} đầu việc mẫu của thiết bị nhưng chưa phân rã.`;
+          }
+        }
         if (this.isLastStage(current)) this.requireAttributesFilled(instance, current);
-        // Bước xong thì thôi giữ hàng — dụng cụ trả lại kho cho việc khác.
-        current.materialReservations = undefined;
+        // Chuyển pha trong cùng bước thì vẫn giữ vật tư; chỉ khi bước thật sự rời vị trí hiện tại (xem vòng lặp
+        // `retireStepReservations` sau câu lệnh switch) mã phiếu mới chuyển sang hàng đợi nhả.
         this.advance(instance, current, now, state, managers);
         break;
+    }
+
+    // Bước không còn là bước đang chạy của hồ sơ đang chạy thì thôi giữ vật tư (xong, từ chối, huỷ, hoàn duyệt…).
+    for (const step of instance.steps) {
+      if ((step.materialReservations?.length ?? 0) > 0 && !(instance.status === 'running' && step.id === instance.currentStepId)) {
+        retireStepReservations(instance, step);
+      }
     }
 
     recomputeProgress(instance);
@@ -4030,7 +4314,7 @@ export class ProcedureEngineApplication {
    */
   private resetStepWork(instance: ProcedureInstance, step: ProcedureInstanceStep): void {
     step.materialCheck = undefined;
-    step.materialReservations = undefined;
+    retireStepReservations(instance, step);
     if (!instance.subtasks?.length) return;
     instance.subtasks = instance.subtasks.filter(
       (subtask) => subtask.stepInstanceId !== step.id,
@@ -4389,7 +4673,7 @@ export class ProcedureEngineApplication {
           ? ((await this.attachments?.countForInstance?.(tenantId, expectedId)) ?? 0)
           : 0;
 
-      return await this.store.transaction(tenantId, (state): ReplaceWorkItemInstanceOutcome => {
+      const outcome = await this.store.transaction(tenantId, (state): ReplaceWorkItemInstanceOutcome => {
         const key = `start:${replaceKey}`;
         const old = state.instances.find((candidate) => candidate.id === expectedId);
         const existing = state.idempotency[key]
@@ -4518,6 +4802,19 @@ export class ProcedureEngineApplication {
         }
         return replaceSummary(instance, old);
       });
+      // Hồ sơ mới có bước đầu cần vật tư: giữ chỗ ngay (gọi lại cùng khoá thì Kho trả phiếu cũ, không giữ thêm).
+      if (outcome.ok) {
+        const created = (await this.store.read(tenantId)).instances.find(
+          (candidate) => candidate.id === outcome.instance.id,
+        );
+        const first = created?.steps.find((step) => step.id === created.currentStepId);
+        if (created?.status === 'running' && first?.materials?.length && this.needsMaterialHold(first, true)) {
+          await this.holdStepMaterials(tenantId, created.id, first.id, first.materialCheck).catch((error) =>
+            this.logger.warn(`Không giữ được vật tư cho hồ sơ ${created.code}: ${errorText(error)}`),
+          );
+        }
+      }
+      return outcome;
     } catch (error) {
       if (error instanceof ProcedureEngineError) return { ok: false, reason: error.message };
       throw error;

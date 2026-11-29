@@ -231,7 +231,7 @@ export function InstallMaterialDialog({
           <div className="flex flex-col gap-1.5" ref={dropdownRef}>
             <div className="flex items-center justify-between">
               <Label required>Vật tư cần lắp</Label>
-              <span className="text-[13px] text-slate-500">
+              <span className="text-sm text-slate-500">
                 {filteredMaterials.length} / {materials.length} vật tư
               </span>
             </div>
@@ -305,7 +305,7 @@ export function InstallMaterialDialog({
                         >
                           <div>
                             <span className="font-semibold">{item.name}</span>
-                            <span className="ml-1.5 text-[13px] text-blue-600">
+                            <span className="ml-1.5 text-sm text-blue-600">
                               ({item.code})
                             </span>
                           </div>
@@ -356,7 +356,7 @@ export function InstallMaterialDialog({
                 {available !== undefined ? (
                   <span
                     className={cn(
-                      'whitespace-nowrap text-[13px] font-semibold',
+                      'whitespace-nowrap text-sm font-semibold',
                       short ? 'text-red-600' : 'text-green-800',
                     )}
                   >
@@ -388,7 +388,7 @@ export function InstallMaterialDialog({
                 onChange={setSerials}
               />
               {serialsMissing ? (
-                <span className="text-[13px] text-red-700">
+                <span className="text-sm text-red-700">
                   Vật tư theo dõi theo serial: chọn đủ {amount} serial đang trong kho {warehouseCode}.
                 </span>
               ) : null}
@@ -400,7 +400,7 @@ export function InstallMaterialDialog({
                 <Button type="button" variant="outline" onClick={() => setPicker('lot')}>
                   Chọn lô
                 </Button>
-                <span className={cn('text-[13px]', serialsMissing ? 'text-red-700' : 'text-slate-600')}>
+                <span className={cn('text-sm', serialsMissing ? 'text-red-700' : 'text-slate-600')}>
                   {serialized
                     ? serials.length > 0
                       ? serials.join(', ')
@@ -415,7 +415,7 @@ export function InstallMaterialDialog({
 
           {/* Cảnh báo thiếu tồn (Chỉ hiện khi vượt quá khả dụng) */}
           {short ? (
-            <div className="flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] leading-[1.4] text-red-700">
+            <div className="flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm leading-[1.4] text-red-700">
               <span></span>
               <span>
                 Kho <strong>{warehouseCode}</strong> chỉ còn khả dụng <strong>{available} {picked?.unit ?? ''}</strong> (Không đủ xuất {amount} {picked?.unit ?? ''}).

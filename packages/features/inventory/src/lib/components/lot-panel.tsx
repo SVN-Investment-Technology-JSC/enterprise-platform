@@ -7,14 +7,16 @@ import {
   type QualityStatus,
   type Warehouse,
 } from '@enterprise-platform/contracts-inventory';
-import { Table, type TableColumnsType } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { Layers, ShieldCheck } from 'lucide-react';
 import { SearchableSelect, formatDate, CloseGuard } from '@enterprise-platform/shared-ui';
 import { changeLotQuality, loadLots } from '../inventory-api';
-import { QUALITY_STATUS_BADGE, QUALITY_STATUS_LABEL, formatNumber } from '../inventory-labels';
+import { QUALITY_STATUS_LABEL, formatNumber } from '../inventory-labels';
+import { QualityBadge } from './stock-state-badges';
 import { cn } from '../ui/cn';
 import { Button } from '../ui/button';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { unitColumn } from './movement-cells';
 import { Label } from '../ui/label';
 import { Textarea } from '../ui/textarea';
 import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -100,86 +102,87 @@ export function LotPanel({
   };
 
   const today = todayIso();
-  const columns: TableColumnsType<Lot> = [
+  const activeBalances = (lot: Lot) => lot.balances.filter((balance) => balance.quantity > 0);
+  const columns: DataColumn<Lot>[] = [
     {
-      title: 'Số lô',
-      dataIndex: 'lotNo',
       key: 'lotNo',
-      render: (value: string) => <strong className="font-mono">{value}</strong>,
+      header: 'Số lô',
+      width: 150,
+      minWidth: 110,
+      sortValue: (lot) => lot.lotNo,
+      render: (lot) => <span className="font-mono text-sm font-semibold text-slate-800">{lot.lotNo}</span>,
     },
     {
-      title: 'Hạn dùng',
-      dataIndex: 'expiresOn',
       key: 'expiresOn',
-      sorter: (left, right) => (left.expiresOn ?? '9999-12-31').localeCompare(right.expiresOn ?? '9999-12-31'),
-      render: (value: string | undefined) =>
-        value ? (
-          <span className={cn(value < today && 'font-semibold text-red-700')}>
-            {formatDate(value)}
-            {value < today ? ' (hết hạn)' : ''}
+      header: 'Hạn dùng',
+      width: 140,
+      minWidth: 110,
+      sortValue: (lot) => lot.expiresOn ?? '9999-12-31',
+      render: (lot) =>
+        lot.expiresOn ? (
+          <span className={cn(lot.expiresOn < today && 'font-semibold text-red-700')}>
+            {formatDate(lot.expiresOn)}
+            {lot.expiresOn < today ? ' (hết hạn)' : ''}
           </span>
         ) : (
           'Không thời hạn'
         ),
     },
     {
-      title: 'Ngày sản xuất',
-      dataIndex: 'manufacturedOn',
       key: 'manufacturedOn',
-      render: (value: string | undefined) => formatDate(value, '—'),
+      header: 'Ngày sản xuất',
+      width: 130,
+      minWidth: 110,
+      sortValue: (lot) => lot.manufacturedOn ?? '',
+      render: (lot) => formatDate(lot.manufacturedOn, '—'),
     },
     {
-      title: 'Chất lượng',
-      dataIndex: 'qualityStatus',
       key: 'qualityStatus',
-      render: (value: QualityStatus) => {
-        const badge = QUALITY_STATUS_BADGE[value];
-        return (
-          <span
-            className="rounded px-2 py-0.5 text-xs font-semibold"
-            style={{ background: badge.bg, color: badge.text, border: `1px solid ${badge.border}` }}
-          >
-            {QUALITY_STATUS_LABEL[value]}
-          </span>
-        );
-      },
+      header: 'Chất lượng',
+      width: 140,
+      minWidth: 124,
+      sortValue: (lot) => QUALITY_STATUS_LABEL[lot.qualityStatus],
+      render: (lot) => <QualityBadge status={lot.qualityStatus} />,
     },
     {
-      title: `Tồn theo kho${unit ? ` (${unit})` : ''}`,
       key: 'balances',
-      render: (_: unknown, lot: Lot) =>
-        lot.balances.filter((balance) => balance.quantity > 0).length === 0 ? (
+      header: 'Tồn theo kho',
+      width: 220,
+      minWidth: 150,
+      sortValue: (lot) => activeBalances(lot).reduce((sum, balance) => sum + balance.quantity, 0),
+      render: (lot) =>
+        activeBalances(lot).length === 0 ? (
           <span className="text-slate-500">Đã xuất hết</span>
         ) : (
           <div className="flex flex-col gap-0.5">
-            {lot.balances
-              .filter((balance) => balance.quantity > 0)
-              .map((balance) => (
-                <span key={balance.warehouseId}>
-                  {balance.warehouseCode}: <strong>{formatNumber(balance.quantity)}</strong>
-                  {balance.available !== balance.quantity ? ` (khả dụng ${formatNumber(balance.available)})` : ''}
-                </span>
-              ))}
+            {activeBalances(lot).map((balance) => (
+              <span key={balance.warehouseId}>
+                <span className="font-mono">{balance.warehouseCode}</span>: <strong className="tabular-nums">{formatNumber(balance.quantity)}</strong>
+                {balance.available !== balance.quantity ? ` (khả dụng ${formatNumber(balance.available)})` : ''}
+              </span>
+            ))}
           </div>
         ),
     },
+    unitColumn(() => unit),
     {
-      title: 'Nhà cung cấp, CO/CQ',
       key: 'supplier',
-      render: (_: unknown, lot: Lot) => [lot.supplier, lot.certificateNo].filter(Boolean).join(' · ') || '—',
+      header: 'Nhà cung cấp, CO/CQ',
+      width: 200,
+      minWidth: 130,
+      sortValue: (lot) => [lot.supplier, lot.certificateNo].filter(Boolean).join(' · '),
+      render: (lot) => [lot.supplier, lot.certificateNo].filter(Boolean).join(' · ') || '—',
     },
     {
-      title: '',
       key: 'actions',
+      header: 'Thao tác',
       width: 150,
-      render: (_: unknown, lot: Lot) =>
+      minWidth: 140,
+      align: 'right',
+      sortValue: false,
+      render: (lot) =>
         canWriteQuality ? (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => openQualityDialog(lot)}
-          >
+          <Button type="button" variant="outline" disabled={busy} onClick={() => openQualityDialog(lot)}>
             Đổi chất lượng
           </Button>
         ) : null,
@@ -199,15 +202,18 @@ export function LotPanel({
 
       {error ? <p className="m-0 py-8 text-center text-slate-500">{error}</p> : null}
 
-      <Table<Lot>
-        rowKey="id"
-        size="small"
-        loading={loading}
-        columns={columns}
-        dataSource={lots}
-        pagination={lots.length > 20 ? { pageSize: 20 } : false}
-        locale={{ emptyText: 'Chưa có lô nào cho vật tư này.' }}
-      />
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <DataTable<Lot>
+          tableId="inventory.material.lots"
+          aria-label={`Lô của ${materialCode}`}
+          columns={columns}
+          rows={lots}
+          rowKey={(lot) => lot.id}
+          loading={loading}
+          pagination={lots.length > 20 ? { defaultPageSize: 20 } : false}
+          empty="Chưa có lô nào cho vật tư này."
+        />
+      </div>
 
       {editing ? (
         <Dialog onEscape={!saving && !qualityDirty ? () => setEditing(undefined) : undefined}>
@@ -247,11 +253,11 @@ export function LotPanel({
                 />
               </div>
               {nextStatus !== 'PASSED' ? (
-                <p className="m-0 text-[13px] text-amber-700">
+                <p className="m-0 text-sm text-amber-700">
                   Toàn bộ tồn của lô ở mọi kho sẽ không tính vào tồn khả dụng cho đến khi lô về trạng thái Đạt.
                 </p>
               ) : null}
-              {saveError ? <p className="m-0 text-[13px] text-red-700">{saveError}</p> : null}
+              {saveError ? <p className="m-0 text-sm text-red-700">{saveError}</p> : null}
               </DialogBody>
               <DialogFooter>
                 <CloseGuard dirty={qualityDirty} busy={saving} onClose={() => setEditing(undefined)}>

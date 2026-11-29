@@ -154,4 +154,16 @@ describe('HttpInventoryCatalogReader (TC-QUO-01)', () => {
       }),
     ).rejects.toMatchObject({ statusCode: 503 });
   });
+
+  it('tra theo mã: gửi codes, khoá kết quả là mã in hoa', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(
+      new Response(JSON.stringify({ materials: [{ id: CAP, code: 'bo do', name: 'Bồ đỏ', unit: 'Cái', kind: 'STOCK' }] }), { status: 200 }),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const found = await new HttpInventoryCatalogReader('http://inv', () => 'token').materialsByCode('t1', ['bo do', 'bo do', '22222']);
+    expect([...found.keys()]).toEqual(['BO DO']);
+    const params = new URL((fetchMock.mock.calls[0] as [string])[0]).searchParams;
+    expect(params.get('codes')).toBe('bo do,22222');
+    expect(params.get('kind')).toBe('STOCK,SERVICE');
+  });
 });

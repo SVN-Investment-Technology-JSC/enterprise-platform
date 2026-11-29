@@ -1,6 +1,6 @@
 'use client';
 
-import type { CrmHistoryEntry } from '@enterprise-platform/contracts-crm';
+import { MATERIAL_MISSING_LABEL, MATERIAL_RECREATED_NOTE, type CrmHistoryEntry } from '@enterprise-platform/contracts-crm';
 import { History } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
@@ -24,20 +24,55 @@ export function toCanonical(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value) ? '' : String(value);
 }
 
-/** Ô mặt hàng trong bảng dòng: tên đậm, mã mờ bên dưới, nhãn "Dịch vụ" nếu là dịch vụ. */
-export function MaterialCell({ code, name, kind, extra }: { code: string; name: string; kind?: string; extra?: ReactNode }) {
+/**
+ * Ô mặt hàng trong bảng dòng: tên đậm, mã mờ bên dưới, nhãn "Dịch vụ" nếu là dịch vụ. Dòng dùng vật tư đã bị xoá khỏi
+ * Kho (`missing`) hiện nhãn đỏ cạnh tên; `onReplace` có thì thêm nút "Đổi vật tư" (chỉ truyền khi luật cho sửa dòng).
+ */
+export function MaterialCell({
+  code,
+  name,
+  kind,
+  extra,
+  missing = false,
+  recreated = false,
+  onReplace,
+  replaceDisabled = false,
+}: {
+  code: string;
+  name: string;
+  kind?: string;
+  extra?: ReactNode;
+  missing?: boolean;
+  /** Kèm `missing`: mã vẫn còn ở Kho nhưng là bản ghi khác. */
+  recreated?: boolean;
+  onReplace?: () => void;
+  replaceDisabled?: boolean;
+}) {
   return (
     <PrimaryCell
       title={
         <span className={local.inline}>
           {name}
           {kind === 'SERVICE' ? <StatusPill tone="neutral">Dịch vụ</StatusPill> : null}
+          {missing ? (
+            <span title={recreated ? MATERIAL_RECREATED_NOTE : undefined}>
+              <StatusPill tone="danger">{MATERIAL_MISSING_LABEL}</StatusPill>
+            </span>
+          ) : null}
         </span>
       }
       sub={
         <>
           <span className={styles.mono}>{code}</span>
           {extra ? <> · {extra}</> : null}
+          {missing && onReplace ? (
+            <>
+              {' · '}
+              <button type="button" className={styles.linkButton} disabled={replaceDisabled} onClick={onReplace}>
+                Đổi vật tư
+              </button>
+            </>
+          ) : null}
         </>
       }
     />

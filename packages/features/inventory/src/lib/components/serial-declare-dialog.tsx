@@ -96,7 +96,7 @@ export function SerialDeclareDialog({
                   height={42}
                   style={{ width: '100%' }}
                 />
-                <span className="text-[13px] text-slate-500">
+                <span className="text-xs text-slate-500">
                   Mã chưa theo dõi serial sẽ được bật theo dõi khi khai.
                 </span>
               </div>
@@ -110,7 +110,7 @@ export function SerialDeclareDialog({
                   placeholder="Mỗi serial một dòng, hoặc ngăn bằng dấu phẩy"
                   onChange={(event) => setText(event.target.value)}
                 />
-                <span className="text-[13px] text-slate-500">{serials.length} serial</span>
+                <span className="text-xs text-slate-500">{serials.length} serial</span>
               </div>
               <div className="grid grid-cols-2 gap-x-[1.35rem]">
                 <div className="flex flex-col gap-[0.4rem]">

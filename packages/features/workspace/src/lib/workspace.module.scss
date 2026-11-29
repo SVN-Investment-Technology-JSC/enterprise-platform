@@ -6392,6 +6392,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
+
+  /* Vừa đúng khung nhìn thật (trừ thanh địa chỉ của trình duyệt di động), để hộp không bao giờ tràn xuống dưới. */
+  height: 100vh;
+  height: 100dvh;
   padding: 4vh 24px;
   background: rgb(10 12 18 / 55%);
   color: var(--ep-text);
@@ -6409,10 +6413,38 @@
 
   /* Cao cố định theo khung nhìn: nội dung dài thì cuộn trong thân hộp. */
   height: min(62rem, 100%);
+  max-height: 100%;
   border-radius: var(--ep-radius-xl);
   background: var(--ep-bg);
   box-shadow: var(--ep-shadow-dialog);
   overflow: hidden;
+}
+
+/* Màn thấp (laptop 1366x768, 1280x650): bớt lề quanh hộp và đệm bên trong để dành chỗ cho phần Trao đổi. */
+@media (height <=800px) {
+  .itemOverlay {
+    padding: 8px 16px;
+  }
+
+  .itemDialogBody {
+    gap: 12px;
+    padding: 10px 12px;
+  }
+
+  .itemDialogHead {
+    padding-block: 6px;
+  }
+}
+
+/* Điện thoại: hộp phủ gần kín màn hình. */
+@media (width <=768px) {
+  .itemOverlay {
+    padding: 6px;
+  }
+
+  .itemDialogBody {
+    padding: 8px;
+  }
 }
 
 .itemDialogHead {
@@ -6446,53 +6478,104 @@
 }
 
 /*
- * Màn rộng: hai cột cuộn riêng. Cột phải (lịch sử hoạt động) dài mấy cũng không kéo dài cột chính, và khối đầu cùng
- * checklist ở cột chính không bị đẩy xuống khi người dùng đọc nhật ký.
+ * Màn rộng: hai cột, mỗi cột vừa khung hộp (không cuộn ở cấp hộp). Cột phải (lịch sử hoạt động) tự cuộn bên trong, dài
+ * mấy cũng không kéo dài cột chính. Cột chính xếp dọc: khối đầu (`.itemDialogTop`: đường dẫn, tiêu đề, checklist...)
+ * co lại và tự cuộn riêng khi thiếu chỗ; thẻ tab phía dưới giữ phần chiều cao còn lại, nội dung từng tab cuộn trong
+ * tab đó, riêng Trao đổi có ô nhập ghim ở đáy.
  */
-.itemDialogMain,
-.itemDialogAside {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-@media (width <=1000px) {
-  .itemDialogBody {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    align-items: start;
-    align-content: start;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-  }
-
-  .itemDialogMain,
-  .itemDialogAside {
-    overflow-y: visible;
-  }
-}
-
 .itemDialogMain,
 .itemDialogAside {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  min-height: 0;
+}
+
+.itemDialogMain {
+  overflow: hidden;
+}
+
+.itemDialogAside {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* Khối đầu của cột chính: co dần khi thẻ tab cần chỗ, và tự cuộn khi bị co. */
+.itemDialogTop {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 4rem;
+  padding: 1px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+
+  > * {
+    flex: none;
+  }
+}
+
+@media (width <=1000px) {
+  /*
+   * Một cột: cột chính cao đúng bằng khung nhìn của thân hộp (ô nhập Trao đổi vẫn nằm đáy khung, không phải cuộn mới
+   * thấy), lịch sử hoạt động xếp ngay dưới, kéo xuống mới tới.
+   */
+  .itemDialogBody {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 100% auto;
+    align-content: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  /* `min-height: auto`: hàng thứ hai của lưới lấy đủ chiều cao nội dung thay vì bị nén về 0. */
+  .itemDialogAside {
+    min-height: auto;
+    overflow-y: visible;
+  }
 }
 
 /* Thanh tab của các khối phụ (Chi tiết, Lịch sử tiến độ, Phụ thuộc, Tài liệu): một thẻ, chỉ tab đang mở chiếm chỗ. */
 .itemTabs {
-  flex: none;
+  /* Không co dưới ~45% cột (khối đầu phải nhường), nhưng luôn đủ chỗ cho thanh tab và vài dòng nội dung. */
+  flex: 1 0 45%;
   gap: 0;
-  padding: 0 18px 14px;
+  min-height: 16rem;
+  padding: 0 18px 12px;
   border: 1px solid var(--ep-border);
   border-radius: var(--ep-radius-lg);
   background: var(--ep-surface);
+  overflow: hidden;
+}
+
+/* Đang ở tab Trao đổi: nhường thêm chỗ cho tin nhắn và ô nhập. */
+.itemDialogMain:has(.chatInline) .itemTabs {
+  flex-basis: 62%;
 }
 
 .itemTabBody {
+  flex: 1 1 0;
+  min-height: 0;
   padding-top: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* Tab Trao đổi không cuộn cả tab: danh sách tin cuộn bên trong, ô nhập ghim đáy. */
+.itemTabBodyChat {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+
+  &[hidden] {
+    display: none;
+  }
 }
 
 // Mục "Hồ sơ liên kết" trong tab Chi tiết: ngăn cách với phần thông tin phía trên.
@@ -13293,15 +13376,39 @@ span:has(> .moveOptionRow) {
   }
 }
 
-/* Tab Trao đổi trong chi tiết công việc: cao vừa một màn, vùng tin cuộn bên trong, ô nhập luôn ở đáy. */
+/*
+ * Tab Trao đổi trong chi tiết công việc: lấp đầy tab (không có chiều cao cố định), vùng tin co giãn và cuộn bên trong,
+ * ô soạn luôn ghim ở đáy kể cả khi chưa có tin nào.
+ */
 .chatInline {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
-  height: clamp(360px, 58vh, 620px);
+  min-height: 0;
   border: 1px solid var(--ep-border);
   border-radius: var(--ep-radius-lg);
   background: var(--ep-surface);
   overflow: hidden;
+
+  .drawerBody {
+    flex: 1 1 0;
+    min-height: 2.5rem;
+    padding: 10px 12px;
+  }
+
+  /* Ô soạn không bao giờ bị ép co: vùng tin phía trên nhường chỗ. */
+  .drawerFoot {
+    flex: none;
+    padding: 8px 12px 10px;
+  }
+
+  .chatTyping {
+    flex: none;
+  }
+
+  .chatComposer textarea {
+    max-height: 7rem;
+  }
 }
 
 .chatInlineStatus {

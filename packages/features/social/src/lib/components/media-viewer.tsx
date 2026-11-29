@@ -1,12 +1,13 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, LoaderCircle, TriangleAlert, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import styles from '../media-gallery.module.scss';
 import socialStyles from '../social.module.scss';
 import { pauseOtherVideos, useExclusiveVideoPlayback } from '../use-exclusive-video-playback';
 import { VIDEO_FAILED_MESSAGE, VIDEO_PROCESSING_MESSAGE } from './video-attachment';
+import { useLightboxModal } from './image-lightbox';
 import type { GalleryItem } from './media-gallery';
 
 export interface MediaViewerProps {
@@ -38,11 +39,8 @@ export function MediaViewer({ items, index, onIndex, onClose }: MediaViewerProps
     pauseOtherVideos(null);
   }, []);
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useLightboxModal(rootRef, closeRef);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -99,10 +97,44 @@ export function MediaViewer({ items, index, onIndex, onClose }: MediaViewerProps
   }
 
   return createPortal(
-    <div className={socialStyles.viewer} role="dialog" aria-modal="true" aria-label="Xem ảnh và video" onMouseDown={onClose}>
-      <button ref={closeRef} type="button" className={socialStyles.viewerClose} aria-label="Đóng" onClick={onClose}>
-        <X size={20} />
-      </button>
+    <div
+      ref={rootRef}
+      className={socialStyles.viewer}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Xem ảnh và video"
+      onMouseDown={onClose}
+      onClick={stop}
+    >
+      <div className={socialStyles.viewerTools} onMouseDown={stop}>
+        {current.kind === 'image' && current.url ? (
+          <>
+            <a
+              className={socialStyles.viewerTool}
+              href={current.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Mở ảnh ở tab mới"
+              title="Mở ở tab mới"
+            >
+              <ExternalLink size={18} />
+            </a>
+            <a
+              className={socialStyles.viewerTool}
+              href={current.url}
+              download={current.alt}
+              rel="noopener noreferrer"
+              aria-label="Tải ảnh xuống"
+              title="Tải xuống"
+            >
+              <Download size={18} />
+            </a>
+          </>
+        ) : null}
+        <button ref={closeRef} type="button" className={socialStyles.viewerTool} aria-label="Đóng" title="Đóng" onClick={onClose}>
+          <X size={20} />
+        </button>
+      </div>
       {count > 1 ? (
         <button
           type="button"

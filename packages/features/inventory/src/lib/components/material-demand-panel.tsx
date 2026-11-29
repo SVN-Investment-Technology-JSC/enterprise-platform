@@ -64,34 +64,50 @@ export function MaterialDemandPanel({
   if (!materialCode) return null;
 
   if (rows.length === 0) {
-    return <p className="m-0 mb-1 text-[13px] leading-normal text-slate-500">Không có nhà kho nào có tồn món hàng này.</p>;
+    return <p className="m-0 mb-1 text-sm leading-normal text-slate-500">Không có nhà kho nào có tồn món hàng này.</p>;
   }
 
   const total = rows.reduce((sum, row) => sum + row.outstanding, 0);
+  const totalUnit = new Set(rows.map((row) => row.unit)).size === 1 ? rows[0].unit : '';
 
   return (
-    <div>
-      <header className="flex justify-between gap-2 text-[13px] text-slate-700">
+    <div className="flex flex-col gap-1.5">
+      <header className="flex items-baseline justify-between gap-2 text-sm text-slate-700">
         <strong>Đang có người chờ</strong>
-        <span>
-          {formatNumber(total)} {rows[0].unit}
+        <span className="tabular-nums">
+          <strong className="text-slate-900">{formatNumber(total)}</strong>
+          {totalUnit ? <span className="ml-1.5 text-slate-600">{totalUnit}</span> : null}
         </span>
       </header>
-      <ul className="m-0 list-none p-0">
-        {rows.map((row) => (
-          <li key={row.key} className="flex flex-wrap gap-x-2 text-[13px]">
-            <span className="font-semibold tabular-nums text-slate-900">
-              {formatNumber(row.outstanding)} {row.unit}
-            </span>
-            <span className="text-slate-500">kho {row.warehouse}</span>
-            {/* Quy trình không đọc được thì vẫn hiện mã phiếu giữ chỗ: thà một
-                mã tra cứu được còn hơn một dòng trống. */}
-            <span className="text-slate-600">
-              {row.order ? `${row.order.code} · ${row.order.title}` : row.reservationCode}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <table className="w-full table-fixed border-collapse text-sm">
+        <colgroup>
+          <col className="w-20" />
+          <col className="w-16" />
+          <col className="w-24" />
+          <col />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <th className="px-2 py-1.5 text-right">Số lượng</th>
+            <th className="px-2 py-1.5 text-left">ĐVT</th>
+            <th className="px-2 py-1.5 text-left">Kho</th>
+            <th className="px-2 py-1.5 text-left">Đơn chờ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key} className="border-b border-slate-100 align-top text-slate-800">
+              <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">{formatNumber(row.outstanding)}</td>
+              <td className="px-2 py-1.5 text-left text-slate-600">{row.unit || '—'}</td>
+              <td className="break-words px-2 py-1.5 text-left text-slate-600">{row.warehouse}</td>
+              {/* Quy trình không đọc được thì vẫn hiện mã phiếu giữ chỗ: thà một mã tra cứu được còn hơn một dòng trống. */}
+              <td className="break-words px-2 py-1.5 text-left text-slate-700">
+                {row.order ? `${row.order.code} · ${row.order.title}` : row.reservationCode}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

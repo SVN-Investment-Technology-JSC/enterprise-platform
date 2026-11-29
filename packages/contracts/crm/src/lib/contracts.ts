@@ -164,6 +164,10 @@ export interface ContractLine {
    * không dùng.
    */
   readonly warehouseCode?: string | null;
+  /** Mặt hàng đã bị xoá khỏi Kho (chỉ tính khi đọc hợp đồng, chỉ có khi `true`); Kho không trả lời thì không đánh dấu. */
+  readonly materialMissing?: boolean;
+  /** Kèm `materialMissing`: mã vẫn còn ở Kho nhưng là bản ghi khác (mặt hàng được tạo lại với id mới). */
+  readonly materialCodeInKho?: boolean;
 }
 
 export interface PaymentTerm {
@@ -339,6 +343,8 @@ export interface SavePaymentTermsRequest {
 export interface ContractActionRequest {
   readonly revision: number;
   readonly reason?: string | null;
+  /** Chỉ khi xác nhận: ngày ký thực tế; bỏ trống thì giữ ngày đã ghi, chưa có thì lấy hôm nay. */
+  readonly signedDate?: string | null;
 }
 
 /** Một dòng thiếu tồn khi giữ hàng (Q4: giữ tất cả hoặc không), trả kèm lỗi 409. */

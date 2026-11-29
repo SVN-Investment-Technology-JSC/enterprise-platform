@@ -195,3 +195,10 @@ export function getUnitQuantityConfig(unit?: string): { step: string; min: numbe
   // Mặc định cho các đơn vị đếm (cái, chiếc, bộ, bình, ống, thùng, cuộn, kiện, hộp...) là số nguyên (bước nhảy 1)
   return { step: '1', min: 1 };
 }
+
+/** Cảnh báo khi nhập kho không ghi đơn giá: giá vốn bình quân có thể bằng 0 và xuất bán sẽ bị chặn. */
+export const ZERO_UNIT_COST_WARNING =
+  'Chưa có đơn giá: vật tư chưa có giá vốn sẽ bị ghi giá vốn 0 và không xuất bán, xuất bảo hành được. Hãy nhập đơn giá thật.';
+
+/** Đơn giá trống hoặc bằng 0 trên dòng nhập. */
+export const isMissingUnitCost = (unitCost: number | undefined): boolean => !unitCost || unitCost <= 0;

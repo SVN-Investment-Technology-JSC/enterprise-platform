@@ -84,6 +84,12 @@ export interface PostOptions {
    */
   readonly origin?: PostingOrigin;
   /**
+   * Chứng từ điều chỉnh của kiểm kê (ADJUSTMENT nguồn `stocktake`): kiểm kê phản ánh tồn THỰC TẾ nên dòng giảm chỉ cần tồn
+   * thực tế không âm, KHÔNG bị chặn vì phần giữ chỗ hay hàng không Đạt (khả dụng được phép âm). Chỉ nhận cho đúng loại
+   * chứng từ đó; loại khác khai cờ này thì lỗi. Mọi chứng từ khác giữ nguyên kiểm tồn khả dụng.
+   */
+  readonly physicalCount?: boolean;
+  /**
    * Tenant không áp dụng bước duyệt cho loại chứng từ này (`documents.approval`, mặc định hoặc riêng theo nhóm):
    * chứng từ ghi sổ ngay như loại có nguồn đã duyệt. Chỉ service đặt từ cài đặt của tenant; mặc định không đặt (ISS-BE-006).
    */

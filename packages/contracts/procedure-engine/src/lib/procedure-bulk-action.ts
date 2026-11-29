@@ -4,6 +4,7 @@ import type {
   ProcedureInstance,
   ProcedureRuntimeAuthorization,
 } from './procedure-engine.contracts.js';
+import { undecomposedTemplateCount, undecomposedTemplateMessage } from './procedure-decomposition.js';
 import type { ProcedureAttributeDefinition } from './procedure-flow.types.js';
 
 /**
@@ -119,6 +120,8 @@ export function procedureBulkInputBlocker(
   if (subtasks.some((subtask) => subtask.status !== 'completed' && subtask.status !== 'cancelled')) {
     return 'Còn đầu việc chưa xong';
   }
+  const planned = undecomposedTemplateCount(instance, step);
+  if (planned > 0 && !authorization.isOverride) return undecomposedTemplateMessage(step.name, planned);
   if (authorization.currentRoleStage === 'E' && subtasks.length === 0) {
     const sources = step.assignments.filter((assignment) => assignment.role === 'E' && assignment.eTaskSource);
     if (

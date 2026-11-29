@@ -38,3 +38,8 @@ export * from './lib/presentation/storage-location.controller.js';
 export * from './lib/application/procedure-instance-reader.port.js';
 export * from './lib/application/requisition-fulfilment.service.js';
 export * from './lib/presentation/requisition.controller.js';
+export * from './lib/domain/asset-status.js';
+export * from './lib/domain/item-profile.js';
+export * from './lib/application/inventory-insight-store.port.js';
+export * from './lib/application/inventory-insight.service.js';
+export * from './lib/presentation/inventory-insight.controller.js';

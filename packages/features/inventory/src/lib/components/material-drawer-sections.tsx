@@ -4,7 +4,9 @@ import type { Material, MaterialInventory, Warehouse } from '@enterprise-platfor
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadMaterialHistory, type InventoryLedgerRow } from '../inventory-api';
 import { TRANSACTION_TYPE_LABEL, formatDateTime, formatNumber } from '../inventory-labels';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
+import { cn } from '../ui/cn';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { UnitTag, unitColumn } from './movement-cells';
 import { useUserLabel } from '../user-names';
 
 /** Dòng tồn của một mặt hàng; `materialCode` có khi dòng tồn đã được ghép mã ở màn Kho. */
@@ -63,46 +65,48 @@ export function MaterialStockSection({
 
   const total = rows.reduce((sum, row) => sum + row.quantity, 0);
   const available = rows.reduce((sum, row) => sum + row.available, 0);
+  const columns: DataColumn<StockRow>[] = [
+    { key: 'warehouse', header: 'Kho', width: 200, minWidth: 110, sortValue: (row) => warehouseName(row.warehouseId), render: (row) => warehouseName(row.warehouseId) },
+    {
+      key: 'quantity',
+      header: 'Tồn thực tế',
+      width: 130,
+      minWidth: 100,
+      align: 'right',
+      sortValue: (row) => row.quantity,
+      render: (row) => <span className="tabular-nums">{formatNumber(row.quantity)}</span>,
+    },
+    { key: 'reserved', header: 'Đã giữ', width: 100, minWidth: 80, align: 'right', sortValue: (row) => row.quantityReserved, render: (row) => <span className="tabular-nums">{formatNumber(row.quantityReserved)}</span> },
+    {
+      key: 'available',
+      header: 'Khả dụng',
+      width: 110,
+      minWidth: 90,
+      align: 'right',
+      sortValue: (row) => row.available,
+      render: (row) => <span className={cn('font-semibold tabular-nums', row.available > 0 ? 'text-emerald-700' : row.available < 0 ? 'text-red-700' : 'text-slate-500')}>{formatNumber(row.available)}</span>,
+    },
+    unitColumn(() => material.unit),
+  ];
 
   return (
-    <TableWrap>
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableHeaderCell>Kho</TableHeaderCell>
-            <TableHeaderCell className="text-left">Tồn thực tế</TableHeaderCell>
-            <TableHeaderCell className="text-left">Đã giữ</TableHeaderCell>
-            <TableHeaderCell className="text-left">Khả dụng</TableHeaderCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.id}>
-              <TableCell>{warehouseName(row.warehouseId)}</TableCell>
-              <TableCell className="text-left">
-                {formatNumber(row.quantity)} {material.unit}
-              </TableCell>
-              <TableCell className="text-left">{formatNumber(row.quantityReserved)}</TableCell>
-              <TableCell className="text-left">{formatNumber(row.available)}</TableCell>
-            </TableRow>
-          ))}
-          <TableRow>
-            <TableCell>
-              <strong>Tổng</strong>
-            </TableCell>
-            <TableCell className="text-left">
-              <strong>
-                {formatNumber(total)} {material.unit}
-              </strong>
-            </TableCell>
-            <TableCell className="text-left" />
-            <TableCell className="text-left">
-              <strong>{formatNumber(available)}</strong>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
-    </TableWrap>
+    <div className="flex flex-col">
+      <DataTable<StockRow>
+        tableId="inventory.material.stock-by-warehouse"
+        aria-label={`Tồn theo kho của ${material.code}`}
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        pagination={false}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 bg-slate-50 px-2.5 py-2 text-sm text-slate-700">
+        <strong>Tổng</strong>
+        <span className="tabular-nums">
+          Tồn thực tế <strong>{formatNumber(total)}</strong> · Khả dụng <strong>{formatNumber(available)}</strong>
+          <UnitTag unit={material.unit ? `ĐVT: ${material.unit}` : undefined} className="ml-2" />
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -159,39 +163,58 @@ export function MaterialHistorySection({
   const rows = warehouseId ? history.filter((row) => row.warehouseId === warehouseId) : history;
   if (rows.length === 0) return <p className="m-0 py-8 text-center text-slate-500">Chưa có phát sinh nhập hoặc xuất.</p>;
 
+  const columns: DataColumn<InventoryLedgerRow>[] = [
+    { key: 'time', header: 'Thời gian', width: 150, minWidth: 100, sortValue: (row) => row.createdAt, render: (row) => formatDateTime(row.createdAt) },
+    { key: 'type', header: 'Loại', width: 110, minWidth: 74, sortValue: (row) => TRANSACTION_TYPE_LABEL[row.type] ?? row.type, render: (row) => TRANSACTION_TYPE_LABEL[row.type] ?? row.type },
+    {
+      key: 'quantity',
+      header: 'Số lượng',
+      width: 120,
+      minWidth: 108,
+      align: 'right',
+      sortValue: (row) => row.quantity,
+      render: (row) => (
+        <span className={cn('font-semibold tabular-nums', row.quantity > 0 ? 'text-emerald-700' : row.quantity < 0 ? 'text-red-700' : 'text-slate-500')}>
+          {row.quantity > 0 ? '+' : ''}
+          {formatNumber(row.quantity)}
+        </span>
+      ),
+    },
+    unitColumn(() => material.unit),
+    // Đã lọc theo một kho thì cột Kho thừa.
+    ...(warehouseId ? [] : [{ key: 'warehouse', header: 'Kho', width: 140, minWidth: 80, sortValue: (row: InventoryLedgerRow) => warehouseName(row.warehouseId), render: (row: InventoryLedgerRow) => warehouseName(row.warehouseId) }]),
+    {
+      key: 'code',
+      header: 'Số phiếu',
+      width: 190,
+      minWidth: 114,
+      sortValue: (row) => row.transactionCode,
+      render: (row) => (
+        <span className="flex flex-col">
+          {/* Số phiếu là mã giao dịch hệ thống sinh; số hóa đơn nhập tay (nếu có) nằm dòng dưới. */}
+          <span>{row.transactionCode}</span>
+          {row.documentNumber ? <span className="text-xs text-slate-500">Hóa đơn: {row.documentNumber}</span> : null}
+        </span>
+      ),
+    },
+    {
+      key: 'by',
+      header: 'Người thực hiện',
+      width: 140,
+      minWidth: 90,
+      sortValue: (row) => userName(row.createdBy),
+      render: (row) => <span title={row.createdBy}>{userName(row.createdBy)}</span>,
+    },
+  ];
+
   return (
-    <TableWrap>
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableHeaderCell>Thời gian</TableHeaderCell>
-            <TableHeaderCell>Loại</TableHeaderCell>
-            <TableHeaderCell className="text-left">Số lượng</TableHeaderCell>
-            <TableHeaderCell>Kho</TableHeaderCell>
-            <TableHeaderCell>Số phiếu</TableHeaderCell>
-            <TableHeaderCell>Người thực hiện</TableHeaderCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.id}>
-              <TableCell>{formatDateTime(row.createdAt)}</TableCell>
-              <TableCell>{TRANSACTION_TYPE_LABEL[row.type] ?? row.type}</TableCell>
-              <TableCell className="text-left">
-                {row.quantity > 0 ? '+' : ''}
-                {formatNumber(row.quantity)} {material.unit}
-              </TableCell>
-              <TableCell>{warehouseName(row.warehouseId)}</TableCell>
-              <TableCell>
-                {/* Số phiếu là mã giao dịch hệ thống sinh; số hóa đơn nhập tay (nếu có) nằm dòng dưới. */}
-                {row.transactionCode}
-                {row.documentNumber ? <span className="mt-[0.2rem] block text-[0.8125rem] font-normal text-slate-500">Hóa đơn: {row.documentNumber}</span> : null}
-              </TableCell>
-              <TableCell title={row.createdBy}>{userName(row.createdBy)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </TableWrap>
+    <DataTable<InventoryLedgerRow>
+      tableId="inventory.material.history"
+      aria-label={`Lịch sử xuất nhập của ${material.code}`}
+      columns={columns}
+      rows={rows}
+      rowKey={(row) => row.id}
+      pagination={rows.length > 10 ? { defaultPageSize: 10 } : false}
+    />
   );
 }

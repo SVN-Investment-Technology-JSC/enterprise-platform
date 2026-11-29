@@ -93,7 +93,7 @@ export interface ContractStore {
   /** Thay toàn bộ đợt thanh toán của hợp đồng Nháp. */
   savePaymentTerms(tenantId: string, id: string, revision: number, terms: readonly PaymentTermDraft[], actorId: string): Promise<void>;
   /** Nháp → Hiệu lực, ghi phần giữ hàng (rỗng khi không có dòng cần giữ). */
-  confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string): Promise<void>;
+  confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string, signedDate?: string | null): Promise<void>;
   /** Huỷ, hoàn thành, thanh lý. Huỷ thì xếp lệnh nhả phần đang giữ (cả phần đơn đang dùng). */
   transition(tenantId: string, id: string, revision: number, transition: ContractTransition, actorId: string): Promise<void>;
   /** Số lần giữ hàng hiện tại (cho khoá chống lặp). */

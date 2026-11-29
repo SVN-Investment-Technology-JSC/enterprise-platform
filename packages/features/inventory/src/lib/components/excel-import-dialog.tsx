@@ -28,6 +28,8 @@ import * as XLSX from 'xlsx';
 import type { MovementKind, MovementLineItem } from './movement-form';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { EntryCell, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import {
@@ -673,6 +675,60 @@ interface ParsedRowResult {
   isNew: boolean;
   errors: string[];
 }
+
+/** Bảng ánh xạ cột: tổng bề rộng vừa hộp thoại. */
+const MAPPING_COLUMNS: EntryColumn[] = [
+  { key: 'field', header: 'Trường hệ thống', width: 220 },
+  { key: 'required', header: 'Bắt buộc?', width: 100 },
+  { key: 'column', header: 'Cột tương ứng trong tệp Excel', width: 320 },
+  { key: 'confidence', header: 'Độ tin cậy khớp', width: 180 },
+  { key: 'sample', header: 'Dòng 1 ví dụ', width: 200 },
+];
+
+/** Bảng xem trước ở bước 3: sắp xếp, kéo cột, phân trang; số căn phải, chữ xuống dòng không cắt. */
+const PREVIEW_STATUS_LABEL: Record<ParsedRowResult['status'], string> = { valid: 'Hợp lệ', warning: 'Mã mới', error: 'Lỗi' };
+const PREVIEW_COLUMNS: DataColumn<ParsedRowResult>[] = [
+  { key: 'rowIndex', header: '#', width: 56, minWidth: 48, align: 'right', sortValue: (row) => row.rowIndex, render: (row) => <span className="tabular-nums text-slate-500">{row.rowIndex}</span> },
+  {
+    key: 'status',
+    header: 'Trạng thái',
+    width: 100,
+    minWidth: 84,
+    sortValue: (row) => PREVIEW_STATUS_LABEL[row.status],
+    render: (row) =>
+      row.status === 'valid' ? (
+        <span className="rounded bg-green-100 px-1.5 py-0.5 text-xs font-semibold text-green-700">Hợp lệ</span>
+      ) : row.status === 'warning' ? (
+        <span className="rounded bg-yellow-100 px-1.5 py-0.5 text-xs font-semibold text-yellow-800">Mã mới</span>
+      ) : (
+        <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">Lỗi</span>
+      ),
+  },
+  { key: 'materialCode', header: 'Mã SKU', width: 120, minWidth: 90, sortValue: (row) => row.materialCode, render: (row) => <span className="break-all font-mono text-sm">{row.materialCode}</span> },
+  { key: 'barcode', header: 'Mã vạch', width: 120, minWidth: 90, sortValue: (row) => row.barcode, render: (row) => <span className="break-all font-mono text-sm">{row.barcode || '—'}</span> },
+  { key: 'materialName', header: 'Tên hàng hóa', width: 240, minWidth: 130, sortValue: (row) => row.materialName, render: (row) => row.materialName },
+  { key: 'warehouseCode', header: 'Kho nạp', width: 96, minWidth: 76, sortValue: (row) => row.warehouseCode, render: (row) => row.warehouseCode },
+  { key: 'quantity', header: 'Số lượng', width: 96, minWidth: 76, align: 'right', sortValue: (row) => row.quantity, render: (row) => <span className="tabular-nums">{row.quantity > 0 ? formatQuantityVn(row.quantity) : '—'}</span> },
+  { key: 'unit', header: 'ĐVT', width: 80, minWidth: 72, sortValue: (row) => row.unit, render: (row) => row.unit },
+  { key: 'materialType', header: 'Thuộc nhóm', width: 130, minWidth: 90, sortValue: (row) => row.materialType, render: (row) => row.materialType || '—' },
+  { key: 'manufacturer', header: 'Hãng SX', width: 120, minWidth: 84, sortValue: (row) => row.manufacturer, render: (row) => row.manufacturer || '—' },
+  { key: 'unitCost', header: 'Đơn giá vốn', width: 116, minWidth: 90, align: 'right', sortValue: (row) => row.unitCost, render: (row) => <span className="tabular-nums">{row.unitCost !== undefined ? formatCurrencyVn(row.unitCost) : '—'}</span> },
+  {
+    key: 'note',
+    header: 'Ghi chú / Lỗi',
+    width: 220,
+    minWidth: 120,
+    sortValue: (row) => row.errors.join(', ') || row.lineNote,
+    render: (row) =>
+      row.errors.length > 0 ? (
+        <span className="font-medium text-red-700">{row.errors.join(', ')}</span>
+      ) : row.isNew ? (
+        <span className="text-amber-700">Chưa có trong danh mục (sẽ tự động tạo)</span>
+      ) : (
+        <span className="text-slate-500">{row.lineNote || '—'}</span>
+      ),
+  },
+];
 
 const SAVED_PROFILES_STORAGE_KEY = 'inventory.smart_excel_import_profiles.v2';
 
@@ -1411,7 +1467,7 @@ export function ExcelImportDialog({
           <div className="flex items-center gap-[10px]">
             <div
               className={cn(
-                'flex h-[26px] w-[26px] items-center justify-center rounded-full text-[13px] font-bold',
+                'flex h-[26px] w-[26px] items-center justify-center rounded-full text-sm font-bold',
                 step >= 1
                   ? 'bg-[#2563eb] text-white'
                   : 'bg-[#e2e8f0] text-[#64748b]',
@@ -1421,7 +1477,7 @@ export function ExcelImportDialog({
             </div>
             <span
               className={cn(
-                'text-[14px]',
+                'text-sm',
                 step === 1
                   ? 'font-bold text-[#0f172a]'
                   : 'font-medium text-[#64748b]',
@@ -1436,7 +1492,7 @@ export function ExcelImportDialog({
           <div className="flex items-center gap-[10px]">
             <div
               className={cn(
-                'flex h-[26px] w-[26px] items-center justify-center rounded-full text-[13px] font-bold',
+                'flex h-[26px] w-[26px] items-center justify-center rounded-full text-sm font-bold',
                 step >= 2
                   ? 'bg-[#2563eb] text-white'
                   : 'bg-[#e2e8f0] text-[#64748b]',
@@ -1446,7 +1502,7 @@ export function ExcelImportDialog({
             </div>
             <span
               className={cn(
-                'text-[14px]',
+                'text-sm',
                 step === 2
                   ? 'font-bold text-[#0f172a]'
                   : 'font-medium text-[#64748b]',
@@ -1461,7 +1517,7 @@ export function ExcelImportDialog({
           <div className="flex items-center gap-[10px]">
             <div
               className={cn(
-                'flex h-[26px] w-[26px] items-center justify-center rounded-full text-[13px] font-bold',
+                'flex h-[26px] w-[26px] items-center justify-center rounded-full text-sm font-bold',
                 step >= 3
                   ? 'bg-[#2563eb] text-white'
                   : 'bg-[#e2e8f0] text-[#64748b]',
@@ -1471,7 +1527,7 @@ export function ExcelImportDialog({
             </div>
             <span
               className={cn(
-                'text-[14px]',
+                'text-sm',
                 step === 3
                   ? 'font-bold text-[#0f172a]'
                   : 'font-medium text-[#64748b]',
@@ -1511,12 +1567,12 @@ export function ExcelImportDialog({
                 <div className="w-[54px] h-[54px] rounded-full bg-[#eff6ff] text-[#2563eb] flex items-center justify-center m-[0_auto_12px]">
                   <Upload size={26} />
                 </div>
-                <h3 className="m-[0_0_6px] text-[16px] font-semibold text-[#1e293b]">
+                <h3 className="m-[0_0_6px] text-base font-semibold text-[#1e293b]">
                   {fileName
                     ? `Đã chọn: ${fileName} (${fileSize})`
                     : 'Kéo thả tệp Excel vào đây hoặc bấm để chọn tệp'}
                 </h3>
-                <p className="m-0 text-[14px] text-[#64748b]">
+                <p className="m-0 text-sm text-[#64748b]">
                   Hỗ trợ định dạng .xlsx, .xls hoặc .csv (dung lượng tối đa
                   20MB)
                 </p>
@@ -1564,11 +1620,11 @@ export function ExcelImportDialog({
                 <div className="bg-[#ffffff] border border-[#e2e8f0] rounded-[8px] p-[16px] flex flex-col gap-[14px]">
                   <div className="grid grid-cols-[1fr_1fr] gap-[16px]">
                     <div>
-                      <Label className="text-[14px] font-semibold text-[#334155] mb-[6px]">
+                      <Label className="text-sm font-semibold text-[#334155] mb-[6px]">
                         Trang tính (Sheet) cần đọc:
                       </Label>
                       <SearchableSelect
-                        className="w-full text-[14px]"
+                        className="w-full text-sm"
                         options={sheets.map((sheet) => ({
                           value: sheet,
                           label: sheet,
@@ -1582,11 +1638,11 @@ export function ExcelImportDialog({
                     </div>
 
                     <div>
-                      <Label className="text-[14px] font-semibold text-[#334155] mb-[6px]">
+                      <Label className="text-sm font-semibold text-[#334155] mb-[6px]">
                         Kho lưu trữ mặc định (khi file không có cột kho):
                       </Label>
                       <SearchableSelect
-                        className="w-full text-[14px]"
+                        className="w-full text-sm"
                         options={warehouses.map((warehouse) => ({
                           value: warehouse.code,
                           label: `${warehouse.name} (${warehouse.code})`,
@@ -1604,21 +1660,21 @@ export function ExcelImportDialog({
                   {/* Chọn dòng Tiêu đề (Header Row) */}
                   <div>
                     <div className="flex items-center justify-between mb-[6px]">
-                      <Label className="text-[14px] font-semibold text-[#334155]">
+                      <Label className="text-sm font-semibold text-[#334155]">
                         Dòng tiêu đề (Chứa tên các cột dữ liệu):
                       </Label>
-                      <span className="text-[13px] text-[#64748b]">
+                      <span className="text-sm text-[#64748b]">
                         Hệ thống tự động phát hiện dòng số{' '}
                         <strong>{headerRowIdx + 1}</strong>
                       </span>
                     </div>
 
                     <div className="flex items-center gap-[8px]">
-                      <span className="text-[13px] text-[#475569]">
+                      <span className="text-sm text-[#475569]">
                         Dòng số:
                       </span>
                       <Input
-                        className="w-[70px] h-8 text-center text-[13px]"
+                        className="w-[70px] h-8 text-center text-sm"
                         type="number"
                         min={1}
                         max={Math.min(rawRows.length, 50)}
@@ -1633,25 +1689,21 @@ export function ExcelImportDialog({
                   {/* Xem trước 3 dòng đầu tiên của file */}
                   {rawRows.length > 0 ? (
                     <div>
-                      <span className="text-[13px] font-semibold text-[#475569] block mb-[6px]">
+                      <span className="text-sm font-semibold text-[#475569] block mb-[6px]">
                         Xem trước cấu trúc file (3 dòng đầu):
                       </span>
-                      <div className="overflow-x-auto border border-[#f1f5f9] rounded-[6px]">
-                        <table className="w-full text-[13px] border-collapse">
+                      <div className="overflow-x-auto rounded-md border border-slate-200">
+                        <table className="w-full border-collapse text-sm" aria-label="Xem trước cấu trúc file">
                           <tbody>
                             {rawRows.slice(0, 4).map((r, rIdx) => (
                               <tr
                                 key={rIdx}
                                 className={cn(
-                                  'border-b border-b-[#e2e8f0]',
-                                  rIdx === headerRowIdx
-                                    ? 'bg-[#eff6ff] font-bold'
-                                    : rIdx % 2 === 0
-                                      ? 'bg-white font-normal'
-                                      : 'bg-[#f8fafc] font-normal',
+                                  'border-b border-slate-100 last:border-b-0',
+                                  rIdx === headerRowIdx ? 'bg-blue-50 font-semibold text-slate-900' : 'bg-white text-slate-800',
                                 )}
                               >
-                                <td className="py-[6px] px-[10px] text-[#94a3b8] w-[60px]">
+                                <td className="w-[84px] px-2.5 py-2 align-top text-xs text-slate-500">
                                   #{rIdx + 1}
                                   {rIdx === headerRowIdx ? ' (Header)' : ''}
                                 </td>
@@ -1659,7 +1711,7 @@ export function ExcelImportDialog({
                                   .slice(0, 8)
                                   .map((cell: any, cIdx: number) => (
                                     <td
-                                      className="py-[6px] px-[10px] whitespace-nowrap"
+                                      className="min-w-[96px] break-words px-2.5 py-2 align-top"
                                       key={cIdx}
                                     >
                                       {String(cell ?? '')}
@@ -1684,12 +1736,12 @@ export function ExcelImportDialog({
               <div className="flex items-center justify-between py-[12px] px-[16px] bg-[#f0fdf4] border border-[#bbf7d0] rounded-[8px] flex-wrap gap-[12px]">
                 <div className="flex items-center gap-[10px] flex-1">
                   <Sparkles size={18} color="#16a34a" />
-                  <span className="text-[14px] font-semibold text-[#166534]">
+                  <span className="text-sm font-semibold text-[#166534]">
                     Mẫu liên kết cột (Preset):
                   </span>
                   <div className="min-w-[320px] max-w-[420px]">
                     <SearchableSelect
-                      className="w-full text-[13px]"
+                      className="w-full text-sm"
                       options={presetOptions}
                       value={selectedPresetId}
                       placeholder="Chọn mẫu ứng dụng..."
@@ -1718,7 +1770,7 @@ export function ExcelImportDialog({
                   {savedProfiles[selectedPresetId] ? (
                     <Button
                       variant="link"
-                      className="h-auto p-0 text-[13px] text-red-600"
+                      className="h-auto p-0 text-sm text-red-600"
                       type="button"
                       onClick={() => handleDeleteProfile(selectedPresetId)}
                     >
@@ -1762,33 +1814,13 @@ export function ExcelImportDialog({
                     className="border border-[#e2e8f0] rounded-[8px] overflow-hidden bg-[#ffffff]"
                     key={cat}
                   >
-                    <div className="flex items-center gap-[8px] py-[10px] px-[14px] bg-[#f8fafc] border-b border-b-[#e2e8f0] text-[14px] font-bold text-[#1e293b]">
+                    <div className="flex items-center gap-[8px] py-[10px] px-[14px] bg-[#f8fafc] border-b border-b-[#e2e8f0] text-sm font-bold text-[#1e293b]">
                       {catIcon}
                       <span>{catTitle}</span>
                     </div>
 
-                    <table className="w-full text-[13px] border-collapse">
-                      <thead className="bg-[#ffffff] border-b border-b-[#f1f5f9]">
-                        <tr>
-                          <th className="py-[8px] px-[14px] text-left w-[240px] text-[#64748b]">
-                            Trường hệ thống
-                          </th>
-                          <th className="py-[8px] px-[14px] text-left w-[100px] text-[#64748b]">
-                            Bắt buộc?
-                          </th>
-                          <th className="py-[8px] px-[14px] text-left min-w-[280px] text-[#64748b]">
-                            Cột tương ứng trong tệp Excel
-                          </th>
-                          <th className="py-[8px] px-[14px] text-left w-[180px] text-[#64748b]">
-                            Độ tin cậy khớp
-                          </th>
-                          <th className="py-[8px] px-[14px] text-left w-[200px] text-[#64748b]">
-                            Dòng 1 ví dụ
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {catRules.map((rule) => {
+                    <EntryTable aria-label={catTitle} columns={MAPPING_COLUMNS} className="rounded-none border-0">
+                      {catRules.map((rule) => {
                           const val = mapping[rule.key];
                           const conf = confidences[rule.key];
                           const colIdx = val ? fileHeaders.indexOf(val) : -1;
@@ -1798,34 +1830,31 @@ export function ExcelImportDialog({
                               : undefined;
 
                           return (
-                            <tr
-                              className="border-b border-b-[#f1f5f9]"
-                              key={rule.key}
-                            >
-                              <td className="py-[9px] px-[14px] font-semibold text-[#0f172a]">
+                            <EntryRow key={rule.key}>
+                              <EntryCell>
                                 {rule.label}
-                              </td>
-                              <td className="py-[9px] px-[14px]">
+                              </EntryCell>
+                              <EntryCell>
                                 {rule.required ? (
-                                  <span className="text-[11px] bg-[#fee2e2] text-[#b91c1c] py-[2px] px-[6px] rounded-[4px] font-semibold">
+                                  <span className="text-xs bg-[#fee2e2] text-[#b91c1c] py-[2px] px-[6px] rounded-[4px] font-semibold">
                                     Bắt buộc
                                   </span>
                                 ) : (
-                                  <span className="text-[12px] text-[#94a3b8]">
+                                  <span className="text-xs text-[#94a3b8]">
                                     Tùy chọn
                                   </span>
                                 )}
-                              </td>
-                              <td className="py-[9px] px-[14px]">
+                              </EntryCell>
+                              <EntryCell>
                                 {rule.key === 'warehouseCode' &&
                                 isSingleWarehouseOnly ? (
-                                  <span className="text-[13px] font-semibold text-[#1e293b] bg-[#f1f5f9] py-[5px] px-[10px] rounded-[6px] border border-[#cbd5e1] inline-block">
+                                  <span className="text-sm font-semibold text-[#1e293b] bg-[#f1f5f9] py-[5px] px-[10px] rounded-[6px] border border-[#cbd5e1] inline-block">
                                     Cố định: {defaultWarehouseCode} (Chốt chặn 1
                                     kho - 1 phiếu)
                                   </span>
                                 ) : (
                                   <SearchableSelect
-                                    className="w-full max-w-[340px] text-[13px]"
+                                    className="w-full max-w-[340px] text-sm"
                                     options={fileHeaders.map((h) => ({
                                       value: h,
                                       label: h,
@@ -1847,41 +1876,40 @@ export function ExcelImportDialog({
                                     clearable
                                   />
                                 )}
-                              </td>
-                              <td className="py-[9px] px-[14px]">
+                              </EntryCell>
+                              <EntryCell>
                                 {val ? (
                                   conf === 'exact' ? (
-                                    <span className="text-[11px] bg-[#dcfce7] text-[#15803d] py-[2px] px-[6px] rounded-[4px] font-semibold inline-flex items-center gap-[4px]">
+                                    <span className="text-xs bg-[#dcfce7] text-[#15803d] py-[2px] px-[6px] rounded-[4px] font-semibold inline-flex items-center gap-[4px]">
                                       ✓ Khớp chuẩn 100%
                                     </span>
                                   ) : conf === 'high' ? (
-                                    <span className="text-[11px] bg-[#e0f2fe] text-[#0369a1] py-[2px] px-[6px] rounded-[4px] font-semibold inline-flex items-center gap-[4px]">
+                                    <span className="text-xs bg-[#e0f2fe] text-[#0369a1] py-[2px] px-[6px] rounded-[4px] font-semibold inline-flex items-center gap-[4px]">
                                       ✦ Gợi ý chuẩn cao
                                     </span>
                                   ) : (
-                                    <span className="text-[11px] bg-[#f1f5f9] text-[#475569] py-[2px] px-[6px] rounded-[4px]">
+                                    <span className="text-xs bg-[#f1f5f9] text-[#475569] py-[2px] px-[6px] rounded-[4px]">
                                       Người dùng chọn
                                     </span>
                                   )
                                 ) : (
-                                  <span className="text-[12px] text-[#cbd5e1]">
+                                  <span className="text-xs text-[#cbd5e1]">
                                     — Bỏ qua —
                                   </span>
                                 )}
-                              </td>
-                              <td className="py-[9px] px-[14px] text-[#64748b]">
+                              </EntryCell>
+                              <EntryCell>
                                 {rule.key === 'warehouseCode' &&
                                 isSingleWarehouseOnly
                                   ? defaultWarehouseCode
                                   : sampleVal !== undefined && sampleVal !== ''
                                     ? String(sampleVal)
                                     : '—'}
-                              </td>
-                            </tr>
+                              </EntryCell>
+                            </EntryRow>
                           );
                         })}
-                      </tbody>
-                    </table>
+                    </EntryTable>
                   </div>
                 );
               })}
@@ -1893,21 +1921,21 @@ export function ExcelImportDialog({
             <div className="flex flex-col gap-[14px]">
               {/* Dải tổng quan trạng thái */}
               <div className="flex items-center gap-[12px] py-[12px] px-[16px] bg-[#f8fafc] border border-[#e2e8f0] rounded-[8px] flex-wrap">
-                <div className="flex items-center gap-[6px] text-[14px]">
+                <div className="flex items-center gap-[6px] text-sm">
                   <span className="text-[#64748b]">Tổng số dòng đọc được:</span>
                   <strong className="text-[#0f172a]">{stats.total}</strong>
                 </div>
 
                 <div className="w-[1px] h-[16px] bg-[#cbd5e1]" />
 
-                <div className="flex items-center gap-[6px] text-[14px]">
+                <div className="flex items-center gap-[6px] text-sm">
                   <span className="w-[8px] h-[8px] rounded-full bg-[#16a34a]" />
                   <span className="text-[#166534] font-semibold">
                     Hợp lệ: {stats.valid}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-[6px] text-[14px]">
+                <div className="flex items-center gap-[6px] text-sm">
                   <span className="w-[8px] h-[8px] rounded-full bg-[#eab308]" />
                   <span className="text-[#854d0e] font-semibold">
                     Mã mới (tự tạo danh mục): {stats.warning}
@@ -1915,7 +1943,7 @@ export function ExcelImportDialog({
                 </div>
 
                 {stats.error > 0 ? (
-                  <div className="flex items-center gap-[6px] text-[14px]">
+                  <div className="flex items-center gap-[6px] text-sm">
                     <span className="w-[8px] h-[8px] rounded-full bg-[#dc2626]" />
                     <span className="text-[#991b1b] font-semibold">
                       Lỗi (bỏ qua): {stats.error}
@@ -1924,7 +1952,7 @@ export function ExcelImportDialog({
                 ) : null}
 
                 <div className="ml-[auto] flex items-center gap-[8px]">
-                  <span className="text-[13px] text-[#475569]">
+                  <span className="text-sm text-[#475569]">
                     Tổng số lượng dự kiến nạp:{' '}
                     <strong>{formatQuantityVn(stats.totalQty)}</strong>
                   </span>
@@ -1932,130 +1960,16 @@ export function ExcelImportDialog({
               </div>
 
               {/* Bảng xem trước danh sách chi tiết */}
-              <div className="border border-[#e2e8f0] rounded-[8px] overflow-x-auto max-h-[400px]">
-                <table className="w-full text-[13px] border-collapse">
-                  <thead className="bg-[#f8fafc] sticky top-[0] z-[1] border-b border-b-[#e2e8f0]">
-                    <tr>
-                      <th className="py-[8px] px-[10px] text-center w-[45px]">
-                        #
-                      </th>
-                      <th className="py-[8px] px-[10px] text-center w-[90px]">
-                        Trạng thái
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left min-w-[110px]">
-                        Mã SKU
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left min-w-[110px]">
-                        Mã vạch
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left min-w-[180px]">
-                        Tên hàng hóa
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left w-[100px]">
-                        Kho nạp
-                      </th>
-                      <th className="py-[8px] px-[10px] text-center w-[65px]">
-                        ĐVT
-                      </th>
-                      <th className="py-[8px] px-[10px] w-[85px]">
-                        Số lượng
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left min-w-[130px]">
-                        Thuộc nhóm
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left min-w-[120px]">
-                        Hãng SX
-                      </th>
-                      <th className="py-[8px] px-[10px] w-[110px]">
-                        Đơn giá vốn
-                      </th>
-                      <th className="py-[8px] px-[10px] text-left min-w-[140px]">
-                        Ghi chú / Lỗi
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {parsedDataResults.map((r) => (
-                      <tr
-                        key={r.rowIndex}
-                        className={cn(
-                          'border-b border-b-[#f1f5f9]',
-                          r.status === 'error'
-                            ? 'bg-[#fef2f2]'
-                            : r.isNew
-                              ? 'bg-[#fefce8]'
-                              : 'bg-white',
-                        )}
-                      >
-                        <td className="py-[8px] px-[10px] text-center text-[#94a3b8]">
-                          {r.rowIndex}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-center">
-                          {r.status === 'valid' ? (
-                            <span className="text-[11px] bg-[#dcfce7] text-[#15803d] py-[2px] px-[6px] rounded-[4px] font-semibold">
-                              Hợp lệ
-                            </span>
-                          ) : r.status === 'warning' ? (
-                            <span className="text-[11px] bg-[#fef08a] text-[#854d0e] py-[2px] px-[6px] rounded-[4px] font-semibold">
-                              Mã mới
-                            </span>
-                          ) : (
-                            <span className="text-[11px] bg-[#fee2e2] text-[#b91c1c] py-[2px] px-[6px] rounded-[4px] font-semibold">
-                              Lỗi
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-[8px] px-[10px] font-bold text-[#0f172a]">
-                          {r.materialCode}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[#475569] text-[12px]">
-                          {r.barcode || '—'}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[#334155]">
-                          {r.materialName}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[#334155] font-semibold">
-                          {r.warehouseCode}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-center text-[#475569]">
-                          {r.unit}
-                        </td>
-                        <td className="py-[8px] px-[10px] font-semibold text-[#0f172a]">
-                          {r.quantity > 0 ? formatQuantityVn(r.quantity) : '—'}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[#475569]">
-                          <span className="bg-[#f1f5f9] py-[2px] px-[8px] rounded-[4px] text-[12px]">
-                            {r.materialType || '—'}
-                          </span>
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[#475569] text-[12px]">
-                          {r.manufacturer || '—'}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[#475569]">
-                          {r.unitCost !== undefined
-                            ? formatCurrencyVn(r.unitCost)
-                            : '—'}
-                        </td>
-                        <td className="py-[8px] px-[10px] text-[13px]">
-                          {r.errors.length > 0 ? (
-                            <span className="text-[#dc2626] font-medium">
-                              {r.errors.join(', ')}
-                            </span>
-                          ) : r.isNew ? (
-                            <span className="text-[#a16207]">
-                              Chưa có trong danh mục (sẽ tự động tạo)
-                            </span>
-                          ) : (
-                            <span className="text-[#64748b]">
-                              {r.lineNote || '—'}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable<ParsedRowResult>
+                tableId="inventory.excel-import.preview"
+                aria-label="Xem trước dữ liệu nạp"
+                columns={PREVIEW_COLUMNS}
+                rows={parsedDataResults}
+                rowKey={(row) => String(row.rowIndex)}
+                className="max-h-[440px] rounded-md border border-slate-200"
+                pagination={{ defaultPageSize: 20 }}
+                empty="Không đọc được dòng dữ liệu nào."
+              />
             </div>
           ) : null}
         </div>
@@ -2076,7 +1990,7 @@ export function ExcelImportDialog({
               </DialogHeader>
               <DialogBody>
                 <Input
-                  className="h-8 text-[13px]"
+                  className="h-8 text-sm"
                   type="text"
                   placeholder="Nhập tên mẫu cấu hình..."
                   value={newProfileName}
@@ -2156,7 +2070,7 @@ export function ExcelImportDialog({
 
             {step === 3 && stats.blockedByErrors ? (
               <span
-                className="text-[#b91c1c] text-[13px] font-semibold"
+                className="text-[#b91c1c] text-sm font-semibold"
                 role="alert"
               >
                 Còn {stats.error} dòng lỗi. Sửa file rồi chọn lại để nạp.

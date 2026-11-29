@@ -4,7 +4,14 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useState } from 'react';
 import { SUGGESTED_LOCATION_LEVELS } from '../storage-location.model';
 import { Button } from '../ui/button';
+import { EntryCell, EntryEmpty, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Input } from '../ui/input';
+
+const COLUMNS: EntryColumn[] = [
+  { key: 'level', header: 'Cấp', width: 80 },
+  { key: 'name', header: 'Tên cấp', width: 320 },
+  { key: 'actions', header: 'Thao tác', width: 140, align: 'right' },
+];
 
 /**
  * Trình soạn tên các cấp vị trí (Khu, Dãy, Kệ, Tầng, Ô...). Khác danh mục chuỗi thông thường ở chỗ THỨ TỰ là
@@ -39,54 +46,60 @@ export function LocationLevelsEditor({
 
   return (
     <div className="flex flex-col gap-3">
-      <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+      <EntryTable aria-label="Các cấp vị trí kho" columns={COLUMNS} className="max-w-2xl">
         {levels.map((level, index) => (
-          <li key={`${index}-${level}`} className="flex items-center gap-2">
-            <span className="w-14 shrink-0 text-xs font-semibold text-slate-500">Cấp {index + 1}</span>
-            <Input
-              className="h-8 max-w-xs text-[13px]"
-              value={level}
-              disabled={disabled}
-              maxLength={50}
-              aria-label={`Tên cấp ${index + 1}`}
-              onChange={(event) => onChange(levels.map((item, at) => (at === index ? event.target.value : item)))}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={disabled || index === 0}
-              aria-label={`Chuyển cấp ${index + 1} lên`}
-              onClick={() => move(index, -1)}
-            >
-              <ArrowUp size={14} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={disabled || index === levels.length - 1}
-              aria-label={`Chuyển cấp ${index + 1} xuống`}
-              onClick={() => move(index, 1)}
-            >
-              <ArrowDown size={14} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={disabled}
-              aria-label={`Xóa cấp ${index + 1}`}
-              onClick={() => onChange(levels.filter((_, at) => at !== index))}
-            >
-              <X size={14} />
-            </Button>
-          </li>
+          <EntryRow key={`${index}-${level}`}>
+            <EntryCell className="text-slate-500">Cấp {index + 1}</EntryCell>
+            <EntryCell>
+              <Input
+                className="h-8 text-sm"
+                value={level}
+                disabled={disabled}
+                maxLength={50}
+                aria-label={`Tên cấp ${index + 1}`}
+                onChange={(event) => onChange(levels.map((item, at) => (at === index ? event.target.value : item)))}
+              />
+            </EntryCell>
+            <EntryCell align="right">
+              <div className="flex items-center justify-end gap-0.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={disabled || index === 0}
+                  aria-label={`Chuyển cấp ${index + 1} lên`}
+                  onClick={() => move(index, -1)}
+                >
+                  <ArrowUp size={14} />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={disabled || index === levels.length - 1}
+                  aria-label={`Chuyển cấp ${index + 1} xuống`}
+                  onClick={() => move(index, 1)}
+                >
+                  <ArrowDown size={14} />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={disabled}
+                  aria-label={`Xóa cấp ${index + 1}`}
+                  onClick={() => onChange(levels.filter((_, at) => at !== index))}
+                >
+                  <X size={14} />
+                </Button>
+              </div>
+            </EntryCell>
+          </EntryRow>
         ))}
         {levels.length === 0 ? (
-          <li className="py-1 text-sm italic text-slate-400">Chưa chia cấp: vị trí nhập thành một chuỗi tự do.</li>
+          <EntryEmpty colSpan={COLUMNS.length}>Chưa chia cấp: vị trí nhập thành một chuỗi tự do.</EntryEmpty>
         ) : null}
-      </ol>
+      </EntryTable>
 
       <div className="flex max-w-md items-center gap-2">
         <Input

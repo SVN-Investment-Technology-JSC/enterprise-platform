@@ -148,7 +148,7 @@ export function CustodyDeclareDialog({
                   aria-invalid={priceInvalid}
                 />
                 {priceInvalid ? (
-                  <span role="alert" className="text-[13px] text-red-600">
+                  <span role="alert" className="text-xs text-red-600">
                     Giá mua phải là số không âm.
                   </span>
                 ) : null}

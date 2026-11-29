@@ -5,6 +5,7 @@ export * from './lib/pricing.js';
 export * from './lib/quotes.js';
 export * from './lib/contracts.js';
 export * from './lib/orders.js';
+export * from './lib/material-missing.js';
 export * from './lib/warranty.js';
 export * from './lib/receivables.js';
 export * from './lib/reports.js';

@@ -1,4 +1,4 @@
-import { describeDispatchFailure, describeError } from './maintenance-messages';
+import { describeCompletionError, describeDispatchFailure, describeError } from './maintenance-messages';
 
 describe('describeDispatchFailure', () => {
   it('Quy trình chưa công bố: nói rõ nguyên nhân và việc cần làm, không còn mã 409 hay tên API', () => {
@@ -32,6 +32,14 @@ describe('describeDispatchFailure', () => {
       const text = describeDispatchFailure(raw);
       expect(text).toContain('Không kết nối được tới Quy trình');
     }
+  });
+
+  it('tiền tố "Đang thử lại (n/5)" được tách ra, phần còn lại diễn giải như thường', () => {
+    const text = describeDispatchFailure('Đang thử lại (2/5): fetch failed');
+    expect(text).toMatch(/^Đang thử lại lần 2\/5\. Không kết nối được tới Quy trình/);
+    expect(text).not.toContain('fetch failed');
+    expect(describeDispatchFailure('Đang thử lại (1/5): Procedure API trả về 503.')).toContain('Đang thử lại lần 1/5. Quy trình đang bận');
+    expect(describeDispatchFailure('Đang thử lại (3/5)')).toBe('Đang thử lại lần 3/5.');
   });
 
   it('lỗi kỹ thuật khác dùng câu chung; câu tiếng Việt thường giữ nguyên; rỗng thì trả rỗng', () => {
@@ -71,5 +79,24 @@ describe('describeError', () => {
     expect(describeError(new Error('  '), 'Không tạo được sự cố.')).toBe('Không tạo được sự cố.');
     expect(describeError({ message: 'x' }, 'Không tạo được sự cố.')).toBe('Không tạo được sự cố.');
     expect(describeError('Lời thẳng dạng chuỗi', 'dự phòng')).toBe('Lời thẳng dạng chuỗi');
+  });
+});
+
+describe('describeCompletionError', () => {
+  it('409 PROCEDURE_NOT_COMPLETED (theo mã lỗi hoặc trong lời nhắn) hướng dẫn việc cần làm thay vì lỗi chung', () => {
+    const byCode = Object.assign(new Error('Conflict'), { status: 409, code: 'PROCEDURE_NOT_COMPLETED' });
+    const byMessage = Object.assign(new Error('PROCEDURE_NOT_COMPLETED'), { status: 409 });
+    for (const cause of [byCode, byMessage]) {
+      const text = describeCompletionError(cause, 'Không đánh dấu hoàn thành được.');
+      expect(text).toContain('Hồ sơ Quy trình');
+      expect(text).toContain('tự hoàn thành');
+      expect(text).not.toMatch(/409|Conflict|PROCEDURE_NOT_COMPLETED/);
+    }
+  });
+
+  it('lỗi khác đi theo describeError', () => {
+    expect(describeCompletionError(new Error('Phiếu đã hoàn thành.'), 'dự phòng')).toBe('Phiếu đã hoàn thành.');
+    expect(describeCompletionError(undefined, 'dự phòng')).toBe('dự phòng');
+    expect(describeCompletionError(Object.assign(new Error('khác'), { status: 409 }), 'dự phòng')).toBe('khác');
   });
 });

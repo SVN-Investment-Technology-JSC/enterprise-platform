@@ -77,6 +77,8 @@ import type {
   StockApprovalReportQuery,
   StockMovementReport,
   StockMovementReportQuery,
+  StockLevelPage,
+  StockLevelQuery,
   StockReport,
   StockReportQuery,
   StorageLocationInput,
@@ -88,6 +90,28 @@ import { authFetch } from '@enterprise-platform/shared-ui';
 const API = '/api/inventory/v1';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Chế độ dữ liệu mẫu (chỉ bản phát triển, bật bằng ?demo=inventory): trả từ bộ nhớ, không ghi vào hệ thống.
+  if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+    const demo = await import('./inventory-demo');
+    if (demo.isDemoMode()) {
+      return demo.demoRequest<T>(path, init, readRealCapabilities);
+    }
+  }
+  return requestReal<T>(path, init);
+}
+
+/** Quyền thật của người đang đăng nhập, cho chế độ dữ liệu mẫu; không đọc được thì để chế độ mẫu tự cấp đủ quyền. */
+async function readRealCapabilities(): Promise<NonNullable<InventoryWorkspace['permissions']> | undefined> {
+  try {
+    const response = await authFetch(`${API}/capabilities`, { cache: 'no-store' });
+    if (!response.ok) return undefined;
+    return (await response.json()) as NonNullable<InventoryWorkspace['permissions']>;
+  } catch {
+    return undefined;
+  }
+}
+
+async function requestReal<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await authFetch(`${API}${path}`, {
     ...init,
     headers: { 'content-type': 'application/json', ...init?.headers },
@@ -1300,29 +1324,28 @@ export function submitStocktakeForApproval(sessionId: string): Promise<Stocktake
 }
 
 /**
- * Duyệt rồi ghi sổ cân kho. Server tạo chứng từ điều chỉnh trong một transaction
- * (nguồn `stocktake`), nên giao diện không còn tự gọi nhập xuất từng dòng.
+ * Duyệt rồi ghi sổ cân kho. Server tạo chứng từ điều chỉnh, ghi sổ và đánh dấu đợt Đã ghi sổ trong MỘT transaction
+ * (nguồn `stocktake`), nên giao diện không còn tự gọi nhập xuất từng dòng. Trả cả kết quả để hiện cảnh báo giữ chỗ
+ * thiếu hàng (`reservationShortfalls`): kiểm kê phản ánh tồn thực tế nên vẫn ghi sổ dù giữ chỗ không còn đủ hàng.
  * Đợt đã duyệt từ lần trước (ghi sổ lỗi giữa chừng) chỉ cần ghi sổ lại.
  */
-export async function approveAndPostStocktake(sessionId: string): Promise<StocktakeSession> {
+export async function approveAndPostStocktake(sessionId: string): Promise<StocktakePostResult> {
   const key = encodeURIComponent(sessionId);
   const current = await request<StocktakeSession>(`/stocktakes/${key}`, { cache: 'no-store' });
   if (current.status === 'PENDING_APPROVAL') {
     await request<StocktakeSession>(`/stocktakes/${key}/approve`, { method: 'POST' });
   }
-  const result = await request<StocktakePostResult>(`/stocktakes/${key}/post`, { method: 'POST' });
-  return result.session;
+  return request<StocktakePostResult>(`/stocktakes/${key}/post`, { method: 'POST' });
 }
 
 /**
  * Ghi sổ lại đợt đã duyệt (lần trước ghi sổ lỗi). Server có khoá chống lặp theo
  * đợt nên bấm lặp không điều chỉnh tồn hai lần; đợt đã ghi sổ trả kết quả cũ.
  */
-export async function postStocktake(sessionId: string): Promise<StocktakeSession> {
-  const result = await request<StocktakePostResult>(`/stocktakes/${encodeURIComponent(sessionId)}/post`, {
+export function postStocktake(sessionId: string): Promise<StocktakePostResult> {
+  return request<StocktakePostResult>(`/stocktakes/${encodeURIComponent(sessionId)}/post`, {
     method: 'POST',
   });
-  return result.session;
 }
 
 export function cancelStocktakeSession(sessionId: string, reason?: string): Promise<StocktakeSession> {
@@ -1365,4 +1388,11 @@ export function loadMovementReport(query: StockMovementReportQuery): Promise<Sto
 /** Lịch sử chứng từ phải duyệt: người lập, người duyệt, thời điểm, lý do. */
 export function loadApprovalReport(query: StockApprovalReportQuery): Promise<StockApprovalReport> {
   return request<StockApprovalReport>(`/reports/approvals${reportQuery(query)}`);
+}
+
+// ---------------------------------------------------------------- Định mức tồn và tra cứu theo mã quét
+
+/** Định mức tồn: số liệu tính ở máy chủ, lọc/sắp xếp/phân trang ở máy chủ. */
+export function loadStockLevels(query: StockLevelQuery): Promise<StockLevelPage> {
+  return request<StockLevelPage>(`/stock-levels${reportQuery(query)}`);
 }

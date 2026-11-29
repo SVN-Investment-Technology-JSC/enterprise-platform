@@ -11,8 +11,8 @@ import {
   type StockMovementListQuery,
   type Warehouse,
 } from '@enterprise-platform/contracts-inventory';
-import { SearchableSelect, formatDate } from '@enterprise-platform/shared-ui';
-import { Drawer, Table, type TableColumnsType } from 'antd';
+import { formatDate } from '@enterprise-platform/shared-ui';
+import { Drawer } from 'antd';
 import { FilePlus2, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadStockDocument, loadStockMovements } from '../inventory-api';
@@ -29,25 +29,26 @@ import {
 import {
   MOVEMENT_SOURCE_OPTIONS,
   MOVEMENT_VIEWS,
-  movementMaterialLabel,
   movementTypeLabel,
   movementWarehouseLabel,
   type MovementHashTarget,
   type MovementView,
 } from '../stock-movement.model';
+import { directionOfType } from '../inventory-overview.model';
 import { useUserLabel } from '../user-names';
 import { IssueRequestPanel } from './issue-request-panel';
 import { StockDocumentDetail } from './stock-document-detail';
 import { StockDocumentForm } from './stock-document-form';
 import { StockDocumentApproval } from './stock-document-list';
 import { DocumentStatusBadge, errorMessage } from './stock-document-parts';
+import { ListHeader, MovementTypeTag, QuantityText, UnitCell } from './movement-cells';
 import { Button } from '../ui/button';
-import { Card, CardHeader } from '../ui/card';
 import { cn } from '../ui/cn';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterDateRange, FilterReset, FilterSearch, FilterSelect } from '../ui/filter-bar';
+import { usePersistedPageSize } from '../ui/use-page-size';
 
-const PAGE_SIZE = 20;
 const SEARCH_DELAY_MS = 300;
 
 const TYPE_OPTIONS = [
@@ -66,7 +67,7 @@ function LegacyEntryDrawer({ entry, onClose }: { entry: StockMovementEntry; onCl
   const userName = useUserLabel();
   return (
     <Drawer open onClose={onClose} size="min(560px, 96vw)" destroyOnHidden title={`Bút toán cũ ${entry.code}`}>
-      <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-[13px] text-amber-800">
+      <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-xs text-amber-800">
         Bút toán cũ không có chứng từ kèm theo; chỉ để tra cứu, không sửa hay đảo được.
       </p>
       <div className="my-4 grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3 [&>div]:flex [&>div]:flex-col [&>div]:gap-[0.15rem] [&_span]:text-xs [&_span]:font-bold [&_span]:text-slate-500 [&_small]:break-all [&_small]:text-xs [&_small]:text-slate-500">
@@ -100,7 +101,7 @@ function LegacyEntryDrawer({ entry, onClose }: { entry: StockMovementEntry; onCl
           <strong>{userName(entry.createdBy)}</strong>
         </div>
       </div>
-      {entry.note ? <p className="text-[13px] text-slate-500">Ghi chú: {entry.note}</p> : null}
+      {entry.note ? <p className="text-xs text-slate-500">Ghi chú: {entry.note}</p> : null}
     </Drawer>
   );
 }
@@ -136,6 +137,7 @@ function MovementList({
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePersistedPageSize('inventory.movements.list');
 
   const [rows, setRows] = useState<StockMovementEntry[]>([]);
   const [total, setTotal] = useState(0);
@@ -146,13 +148,17 @@ function MovementList({
   const [form, setForm] = useState<{ draft: DocumentDraft; id?: string; key: number }>();
 
   // Gõ xong mới tìm, để không gọi server theo từng phím.
+  // Chỉ về trang 1 khi từ khoá thật sự đổi: lần chạy đầu lúc mở màn (từ khoá rỗng như cũ) không được kéo người
+  // dùng đang bấm "Trang sau" về lại trang 1.
   useEffect(() => {
+    const next = searchText.trim();
+    if (next === search) return undefined;
     const timer = setTimeout(() => {
-      setSearch(searchText.trim());
+      setSearch(next);
       setPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [searchText]);
+  }, [searchText, search]);
 
   const query = useMemo<StockMovementListQuery>(
     () => ({
@@ -163,10 +169,10 @@ function MovementList({
       warehouseCode: warehouseCode || undefined,
       fromDate: fromDate || undefined,
       toDate: toDate || undefined,
-      limit: PAGE_SIZE,
-      offset: (page - 1) * PAGE_SIZE,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
     }),
-    [search, sourceType, docType, status, warehouseCode, fromDate, toDate, page],
+    [search, sourceType, docType, status, warehouseCode, fromDate, toDate, page, pageSize],
   );
   const queryKey = JSON.stringify(query);
 
@@ -220,149 +226,170 @@ function MovementList({
     ...warehouses.map((item) => ({ value: item.code, label: `${item.code} - ${item.name}` })),
   ];
 
-  const columns: TableColumnsType<StockMovementEntry> = [
+  const unitByCode = useMemo(() => new Map(materials.map((item) => [item.code, item.unit])), [materials]);
+  const filtered = Boolean(searchText || sourceType || docType || status || warehouseCode || fromDate || toDate);
+
+  const columns: DataColumn<StockMovementEntry>[] = [
     {
-      title: 'Số chứng từ',
       key: 'code',
-      width: 170,
-      render: (_value, entry) => (
-        <>
-          <strong className="font-bold text-blue-600">{entry.code}</strong>
-          {entry.kind === 'legacy' ? <span className="block text-xs text-slate-500">Bút toán cũ</span> : null}
-        </>
+      header: 'Số chứng từ',
+      width: 200,
+      minWidth: 150,
+      sortValue: (entry) => entry.code,
+      render: (entry) => (
+        <span className="flex flex-col">
+          <span className="break-words font-semibold text-blue-700">{entry.code}</span>
+          {entry.kind === 'legacy' ? <span className="text-xs text-slate-500">Bút toán cũ</span> : null}
+        </span>
       ),
     },
-    { title: 'Loại', key: 'type', width: 150, render: (_value, entry) => movementTypeLabel(entry) },
     {
-      title: 'Nguồn phát sinh',
-      dataIndex: 'sourceType',
-      key: 'sourceType',
-      width: 140,
-      render: (value: string) => sourceTypeLabel(value),
-    },
-    { title: 'Kho', key: 'warehouse', width: 150, render: (_value, entry) => movementWarehouseLabel(entry) },
-    {
-      title: 'Ngày',
-      dataIndex: 'movementDate',
       key: 'movementDate',
-      width: 105,
-      render: (value: string) => formatDate(value),
-    },
-    { title: 'Mặt hàng', key: 'material', render: (_value, entry) => movementMaterialLabel(entry) },
-    {
-      title: 'Số lượng',
-      dataIndex: 'quantityTotal',
-      key: 'quantityTotal',
-      width: 100,
-      render: (value: number) => formatNumber(value),
+      header: 'Ngày',
+      width: 112,
+      minWidth: 104,
+      sortValue: (entry) => entry.occurredAt,
+      render: (entry) => formatDate(entry.movementDate),
     },
     {
-      title: 'Người lập',
-      dataIndex: 'createdBy',
-      key: 'createdBy',
+      key: 'type',
+      header: 'Loại',
+      width: 160,
+      minWidth: 112,
+      sortValue: (entry) => movementTypeLabel(entry),
+      render: (entry) => <MovementTypeTag label={movementTypeLabel(entry)} direction={directionOfType(entry.type)} />,
+    },
+    {
+      key: 'sourceType',
+      header: 'Nguồn phát sinh',
       width: 140,
-      render: (value: string) => userName(value),
+      minWidth: 88,
+      sortValue: (entry) => sourceTypeLabel(entry.sourceType),
+      render: (entry) => sourceTypeLabel(entry.sourceType),
     },
     {
-      title: 'Trạng thái',
-      dataIndex: 'status',
+      key: 'warehouse',
+      header: 'Kho',
+      width: 130,
+      minWidth: 80,
+      sortValue: (entry) => entry.warehouseCode,
+      render: (entry) => movementWarehouseLabel(entry),
+    },
+    {
+      key: 'material',
+      header: 'Mặt hàng',
+      width: 230,
+      minWidth: 108,
+      sortValue: (entry) => entry.materialCode ?? '',
+      render: (entry) =>
+        entry.materialCode ? (
+          <span className="flex flex-col">
+            <span className="break-words font-medium">
+              {entry.materialCode}
+              {entry.lineCount > 1 ? <span className="font-normal text-slate-500"> +{entry.lineCount - 1} dòng</span> : null}
+            </span>
+            {entry.materialName ? <span className="break-words text-xs text-slate-500">{entry.materialName}</span> : null}
+          </span>
+        ) : (
+          <span className="text-slate-400">—</span>
+        ),
+    },
+    {
+      key: 'quantityTotal',
+      header: 'Số lượng',
+      width: 116,
+      minWidth: 92,
+      align: 'right',
+      sortValue: (entry) => entry.quantityTotal,
+      render: (entry) => <QuantityText direction={directionOfType(entry.type)} value={entry.quantityTotal} />,
+    },
+    {
+      // Phiếu một dòng có ĐVT của vật tư; phiếu nhiều dòng không biết các dòng có cùng đơn vị hay không nên để "—" (xem ngăn kéo).
+      key: 'unit',
+      header: 'ĐVT',
+      width: 76,
+      minWidth: 72,
+      sortValue: (entry) => (entry.lineCount === 1 && entry.materialCode ? (unitByCode.get(entry.materialCode) ?? '') : ''),
+      render: (entry) =>
+        entry.lineCount === 1 && entry.materialCode ? (
+          <UnitCell unit={unitByCode.get(entry.materialCode)} />
+        ) : (
+          <span className="text-sm text-slate-600" title="Phiếu nhiều dòng: xem đơn vị từng dòng ở ngăn kéo">
+            —
+          </span>
+        ),
+    },
+    {
+      key: 'createdBy',
+      header: 'Người lập',
+      width: 140,
+      minWidth: 76,
+      sortValue: (entry) => userName(entry.createdBy),
+      render: (entry) => userName(entry.createdBy),
+    },
+    {
       key: 'status',
-      width: 125,
-      render: (value: StockDocumentStatus) => <DocumentStatusBadge status={value} />,
+      header: 'Trạng thái',
+      width: 124,
+      minWidth: 108,
+      sortValue: (entry) => entry.status,
+      render: (entry) => <DocumentStatusBadge status={entry.status} />,
     },
   ];
 
   return (
-    <Card className="gap-0 rounded-2xl px-[clamp(1rem,2vw,1.5rem)] py-[1.2rem]">
-      <CardHeader className="mb-4 flex-row flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-base font-bold tracking-tight text-slate-900">Xuất/nhập kho</h2>
-          <span className="text-[13px] tabular-nums text-slate-500">{formatNumber(total)} dòng</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" onClick={() => void reload()} disabled={loading}>
-            <RotateCw size={15} /> Tải lại
+    <FillCard>
+      <ListHeader title="Xuất/nhập kho" subtitle={`${formatNumber(total)} dòng`}>
+        <Button type="button" variant="outline" onClick={() => void reload()} disabled={loading}>
+          <RotateCw size={15} /> Tải lại
+        </Button>
+        {capabilities.canWriteTransactions ? (
+          <Button
+            type="button"
+            onClick={() =>
+              setForm({
+                draft: emptyDraft('RECEIPT_PURCHASE', warehouses.find((item) => item.isActive)?.code ?? ''),
+                key: Date.now(),
+              })
+            }
+          >
+            <FilePlus2 size={15} /> Lập chứng từ
           </Button>
-          {capabilities.canWriteTransactions ? (
-            <Button
-              type="button"
-              onClick={() =>
-                setForm({
-                  draft: emptyDraft('RECEIPT_PURCHASE', warehouses.find((item) => item.isActive)?.code ?? ''),
-                  key: Date.now(),
-                })
-              }
-            >
-              <FilePlus2 size={15} /> Lập chứng từ
-            </Button>
-          ) : null}
-        </div>
-      </CardHeader>
+        ) : null}
+      </ListHeader>
 
-      <div className="mb-[0.85rem] flex flex-wrap items-end gap-[0.7rem]">
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Tìm kiếm</span>
-          <Input
-            className="font-normal"
-            type="search"
-            value={searchText}
-            placeholder="Số chứng từ, mã hoặc tên mặt hàng"
-            onChange={(event) => setSearchText(event.target.value)}
+      <FilterBar>
+        <FilterSearch value={searchText} onChange={setSearchText} placeholder="Số chứng từ, mã hoặc tên mặt hàng" aria-label="Tìm kiếm" />
+        <FilterSelect aria-label="Nguồn phát sinh" value={sourceType} options={MOVEMENT_SOURCE_OPTIONS} onChange={(value) => filtersChanged(() => setSourceType(value))} />
+        <FilterSelect aria-label="Loại chứng từ" value={docType} options={TYPE_OPTIONS} onChange={(value) => filtersChanged(() => setDocType(value))} />
+        <FilterSelect aria-label="Trạng thái" value={status} options={STATUS_OPTIONS} onChange={(value) => filtersChanged(() => setStatus(value))} />
+        <FilterSelect aria-label="Kho" searchable value={warehouseCode} options={warehouseOptions} onChange={(value) => filtersChanged(() => setWarehouseCode(value))} />
+        <FilterDateRange
+          fromLabel="Từ ngày"
+          toLabel="Đến ngày"
+          from={fromDate}
+          to={toDate}
+          onFromChange={(value) => filtersChanged(() => setFromDate(value))}
+          onToChange={(value) => filtersChanged(() => setToDate(value))}
+        />
+        {filtered ? (
+          <FilterReset
+            onClick={() => {
+              setSearchText('');
+              setSourceType('');
+              setDocType('');
+              setStatus('');
+              setWarehouseCode('');
+              setFromDate('');
+              setToDate('');
+              setPage(1);
+            }}
           />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Nguồn phát sinh</span>
-          <SearchableSelect
-            options={[...MOVEMENT_SOURCE_OPTIONS]}
-            value={sourceType}
-            height={36}
-            onChange={(value) => filtersChanged(() => setSourceType(value))}
-          />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Loại</span>
-          <SearchableSelect
-            options={TYPE_OPTIONS}
-            value={docType}
-            height={36}
-            onChange={(value) => filtersChanged(() => setDocType(value))}
-          />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Trạng thái</span>
-          <SearchableSelect
-            options={STATUS_OPTIONS}
-            value={status}
-            height={36}
-            onChange={(value) => filtersChanged(() => setStatus(value))}
-          />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Kho</span>
-          <SearchableSelect
-            options={warehouseOptions}
-            value={warehouseCode}
-            height={36}
-            onChange={(value) => filtersChanged(() => setWarehouseCode(value))}
-          />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Từ ngày</span>
-          <Input
-            className="font-normal"
-            type="date"
-            value={fromDate}
-            onChange={(event) => filtersChanged(() => setFromDate(event.target.value))}
-          />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Đến ngày</span>
-          <Input className="font-normal" type="date" value={toDate} onChange={(event) => filtersChanged(() => setToDate(event.target.value))} />
-        </Label>
-      </div>
+        ) : null}
+      </FilterBar>
 
       {error ? (
-        <p role="alert" className="mb-4 flex flex-wrap items-center gap-2 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800">
+        <p role="alert" className="m-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
           {error}
           <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
             Thử lại
@@ -370,25 +397,18 @@ function MovementList({
         </p>
       ) : null}
 
-      <Table<StockMovementEntry>
-        rowKey={rowKey}
-        size="small"
-        loading={loading}
+      <DataTable<StockMovementEntry>
+        tableId="inventory.movements.list"
+        aria-label="Danh sách xuất/nhập kho"
         columns={columns}
-        dataSource={rows}
-        scroll={{ x: 1280 }}
-        onRow={(entry) => ({
-          onClick: () => (entry.kind === 'document' ? void openDocument(entry.id) : setLegacy(entry)),
-          style: { cursor: 'pointer' },
-        })}
-        locale={{ emptyText: 'Chưa có phát sinh nào khớp bộ lọc.' }}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total,
-          showSizeChanger: false,
-          onChange: (next) => setPage(next),
-        }}
+        rows={rows}
+        rowKey={rowKey}
+        loading={loading}
+        onRowClick={(entry) => (entry.kind === 'document' ? void openDocument(entry.id) : setLegacy(entry))}
+        className="min-h-0 flex-1"
+        empty="Chưa có phát sinh nào khớp bộ lọc."
+        summaryExtra="Sắp xếp trong trang hiện tại"
+        pagination={{ controlled: { page, pageSize, total, onPageChange: setPage, onPageSizeChange: (next) => { setPageSize(next); setPage(1); } } }}
       />
 
       {opened ? (
@@ -421,7 +441,7 @@ function MovementList({
           onClose={() => setForm(undefined)}
         />
       ) : null}
-    </Card>
+    </FillCard>
   );
 }
 

@@ -58,6 +58,7 @@ import { Choice } from './choice';
 import { UploadDialog } from './document-panel';
 import { ContextMenu, type ContextAction } from './project-tree';
 import { Tooltip } from './tooltip';
+import { MentionOption } from './mention-option';
 import { useDirectory } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
 
@@ -170,7 +171,10 @@ export function ChatTimelinePane({
   const workRows = useMemo(() => buildTimelineRows(columns.work, items), [columns.work, items]);
   const projectRows = useMemo(() => buildTimelineRows(columns.project, items), [columns.project, items]);
   const hues = useMemo(() => chipHueMap(items), [items]);
-  const handles = useMemo(() => mentionHandles(members, directory.nameOf), [members, directory]);
+  const handles = useMemo(
+    () => mentionHandles(members, directory.nameOf, (userId) => directory.find(userId)?.unitNames[0]),
+    [members, directory],
+  );
   const documentName = useMemo(() => new Map(documents.map((entry) => [entry.id, entry.name])), [documents]);
   const [replyingId, setReplyingId] = useState<string>();
   // Gửi xong thì cột đó phải kéo xuống đáy để người gửi thấy tin của mình.
@@ -894,8 +898,7 @@ function MessageBox({
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => pickMention(candidate.userId)}
                 >
-                  {nameOf(candidate.userId)}{' '}
-                  <span className={styles.muted}>@{handles.get(candidate.userId) ?? candidate.userId}</span>
+                  <MentionOption userId={candidate.userId} handle={handles.get(candidate.userId)} />
                 </button>
               </li>
             ))}

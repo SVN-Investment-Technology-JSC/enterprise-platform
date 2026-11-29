@@ -646,6 +646,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0028-material-tracking-mode', path: 'tenant/inventory/0028-material-tracking-mode.sql' },
     { version: '0029-stocktake-location-sync', path: 'tenant/inventory/0029-stocktake-location-sync.sql' },
     { version: '0030-approval-policy-log', path: 'tenant/inventory/0030-approval-policy-log.sql' },
+    { version: '0031-normalize-asset-status', path: 'tenant/inventory/0031-normalize-asset-status.sql' },
     // 0007-drop-legacy-assets CỐ Ý chưa có mặt: bảng cũ là đường lui duy nhất
     // của lượt gộp 0006, chỉ đăng ký sau khi bản gộp chạy ổn một chu kỳ vận hành.
   ],
@@ -752,6 +753,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0011-schedule-assignee',
       path: 'tenant/maintenance/0011-schedule-assignee.sql',
+    },
+    {
+      version: '0012-occurrence-procedure-tracking',
+      path: 'tenant/maintenance/0012-occurrence-procedure-tracking.sql',
     },
   ],
   workspace: [

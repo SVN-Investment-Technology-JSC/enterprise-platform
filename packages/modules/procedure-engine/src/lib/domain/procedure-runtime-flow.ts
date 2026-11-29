@@ -588,13 +588,26 @@ export function withdrawApproval(
     context.onStepStarted?.(target);
     // Đầu việc đã làm xong giữ nguyên (người duyệt chỉ rút lại lần duyệt); kết quả kiểm tồn thì kiểm lại.
     target.materialCheck = undefined;
-    target.materialReservations = undefined;
+    retireStepReservations(instance, target);
     instance.currentStepId = target.id;
   }
 
   target.currentRoleStage = plan.stage;
   target.status = stageStatus(plan.stage);
   recomputeProgress(instance);
+}
+
+/**
+ * Bước thôi giữ vật tư: chuyển mã phiếu giữ chỗ sang hàng đợi nhả của hồ sơ (`pendingReservationReleases`).
+ *
+ * Chạy TRONG transaction nên không gọi mạng; việc nhả thật sang Kho làm sau khi commit. Mã chỉ rời hàng đợi khi Kho
+ * đã nhả xong, nên Kho lỗi thì mã còn nguyên để thử lại — trước đây mã bị xoá khỏi bước ngay và mất dấu.
+ */
+export function retireStepReservations(instance: ProcedureInstance, step: ProcedureInstanceStep): void {
+  const codes = step.materialReservations ?? [];
+  step.materialReservations = undefined;
+  if (codes.length === 0) return;
+  instance.pendingReservationReleases = [...new Set([...(instance.pendingReservationReleases ?? []), ...codes])];
 }
 
 // ------------------------------------------------------------------ Tiến độ

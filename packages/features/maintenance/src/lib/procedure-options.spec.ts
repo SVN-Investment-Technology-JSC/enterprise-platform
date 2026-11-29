@@ -1,5 +1,5 @@
 import type { MaintenanceProcedureCatalogEntry } from '@enterprise-platform/contracts-maintenance';
-import { procedureOptionsKeepingInUse, selectableProcedures } from './procedure-options';
+import { isProcedureUsable, procedureChoices, publishedProcedureOptions, selectableProcedures } from './procedure-options';
 
 const entry = (definitionId: string, status: 'published' | 'archived'): MaintenanceProcedureCatalogEntry => ({
   definitionId,
@@ -18,10 +18,17 @@ describe('procedure options', () => {
     expect(selectableProcedures(undefined)).toEqual([]);
   });
 
-  it('quy trình đã ngừng dùng chỉ hiện khi còn hàng đang gắn, kèm nhãn', () => {
-    expect(procedureOptionsKeepingInUse(catalog, new Set()).map((o) => o.value)).toEqual(['a']);
-    const withB = procedureOptionsKeepingInUse(catalog, new Set(['b']));
-    expect(withB.map((o) => o.value)).toEqual(['a', 'b']);
-    expect(withB[1].label).toContain('(không còn dùng)');
+  it('quy trình đã ngừng dùng hoặc đã xoá không hiện trong bất kỳ ô chọn nào', () => {
+    expect(publishedProcedureOptions(catalog).map((o) => o.value)).toEqual(['a']);
+    expect(procedureChoices(catalog).map((o) => o.value)).toEqual(['a']);
+    expect(procedureChoices(catalog).every((o) => !/ngừng|không còn/.test(o.label))).toBe(true);
+    expect(procedureChoices(undefined)).toEqual([]);
+  });
+
+  it('isProcedureUsable: rỗng và bản đang công bố dùng được; ngừng dùng hoặc không còn trong danh mục thì không', () => {
+    expect(isProcedureUsable(undefined, catalog)).toBe(true);
+    expect(isProcedureUsable('a', catalog)).toBe(true);
+    expect(isProcedureUsable('b', catalog)).toBe(false);
+    expect(isProcedureUsable('gone', catalog)).toBe(false);
   });
 });

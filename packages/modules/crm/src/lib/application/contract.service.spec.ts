@@ -11,6 +11,7 @@ const ID = '33333333-3333-4333-8333-333333333333';
 const CUSTOMER = '44444444-4444-4444-8444-444444444444';
 const USER = '55555555-5555-4555-8555-555555555555';
 const QUOTE = '66666666-6666-4666-8666-666666666666';
+const GONE = '99999999-9999-4999-8999-999999999999';
 
 const actor = (extra: Partial<CrmActor> = {}): CrmActor => ({
   ...CRM_NO_CAPABILITIES,
@@ -57,7 +58,8 @@ function contract(extra: Partial<ContractDetail> = {}): ContractDetail {
   };
 }
 
-function setup(detail = contract()) {
+/** Kho giả: `gone` là id đã xoá khỏi danh mục; `down` là Kho không trả lời. */
+function setup(detail = contract(), kho: { gone?: readonly string[]; down?: boolean } = {}) {
   const store = {
     listContracts: jest.fn(),
     getContract: jest.fn().mockResolvedValue(detail),
@@ -74,15 +76,18 @@ function setup(detail = contract()) {
     expireDue: jest.fn(),
   } satisfies jest.Mocked<ContractStore>;
   const catalog: CatalogReader = {
-    materials: async (_tenant, ids) =>
-      new Map(
+    materials: async (_tenant, ids) => {
+      if (kho.down) throw new Error('Kho không trả lời');
+      return new Map(
         [
           { id: CAP, code: 'QA-KHO-CAP', name: 'Cáp', unit: 'Cái', category: null, kind: 'STOCK' },
           { id: BT, code: 'QA-KHO-BT', name: 'Bảo trì', unit: 'Gói', category: null, kind: 'SERVICE' },
+          { id: GONE, code: 'DV-TT-0010', name: 'Dịch vụ cũ', unit: 'Gói', category: null, kind: 'SERVICE' },
         ]
-          .filter((material) => ids.includes(material.id))
+          .filter((material) => ids.includes(material.id) && !(kho.gone ?? []).includes(material.id))
           .map((material) => [material.id, material]),
-      ),
+      );
+    },
     search: async () => [],
   };
   const dispatcher = { dispatch: jest.fn().mockResolvedValue(1) };
@@ -108,15 +113,24 @@ describe('ContractService', () => {
   it('xác nhận không giữ hàng ở Kho: không cần kho, không gọi Kho, ghi Hiệu lực không kèm phần giữ', async () => {
     const { store, service } = setup(contract({ warehouseCode: null }));
     await service.confirm(actor(), ID, { revision: 3 });
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-27');
     expect(store.reserveAttempt).not.toHaveBeenCalled();
+  });
+
+  it('ngày ký ghi lúc xác nhận: theo ngày người dùng chọn, không chọn thì giữ ngày đã nhập, chưa có thì hôm nay', async () => {
+    const chosen = setup(contract({ warehouseCode: null }));
+    await chosen.service.confirm(actor(), ID, { revision: 3, signedDate: '2026-10-20' });
+    expect(chosen.store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-20');
+    const kept = setup(contract({ warehouseCode: null, signedDate: '2026-10-05' }));
+    await kept.service.confirm(actor(), ID, { revision: 3 });
+    expect(kept.store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-05');
   });
 
   it('hợp đồng có kho cũ và dòng có số lượng: vẫn chỉ ghi Hiệu lực, không giữ hàng', async () => {
     const base = contract();
     const { store, service } = setup(contract({ lines: [{ ...base.lines[0], warehouseCode: 'KHO-2' }, base.lines[1]] }));
     await service.confirm(actor(), ID, { revision: 3 });
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-27');
   });
 
   it('đợt thanh toán lệch tổng hoặc đã quá ngày kết thúc thì không xác nhận', async () => {
@@ -270,5 +284,47 @@ describe('ContractService', () => {
       [BT, 2, 200],
     ]);
     expect(record.value).toBe(220);
+  });
+
+  describe('vật tư không còn trong Kho', () => {
+    const withGone = () => {
+      const base = contract();
+      return contract({
+        lines: [
+          base.lines[0],
+          { ...base.lines[1], id: 'l2', lineNo: 2, materialId: GONE, materialCode: 'DV-TT-0010', materialName: 'Dịch vụ cũ' },
+        ],
+      });
+    };
+
+    it('đọc hợp đồng: chỉ dòng có vật tư đã xoá mang cờ materialMissing', async () => {
+      const { service } = setup(withGone(), { gone: [GONE] });
+      const detail = await service.get(actor(), ID);
+      expect(detail.lines[0].materialMissing).toBeUndefined();
+      expect(detail.lines[1]).toMatchObject({ materialMissing: true });
+    });
+
+    it('Kho không trả lời: không đánh dấu dòng nào', async () => {
+      const { service } = setup(withGone(), { down: true });
+      expect((await service.get(actor(), ID)).lines.some((entry) => entry.materialMissing)).toBe(false);
+    });
+
+    it('hợp đồng Nháp còn dòng hỏng: thay dòng hỏng bằng vật tư khác, hoặc bỏ dòng, không bị chặn bởi dòng hỏng còn lại', async () => {
+      const { store, service } = setup(withGone(), { gone: [GONE] });
+      await service.update(actor(), ID, { revision: 3, lines: [{ materialId: CAP, unitPrice: 50 }, { materialId: GONE, unitPrice: 100 }] });
+      const [, , , , kept] = store.updateContract.mock.calls[0];
+      expect(kept?.map((line: ContractLineRecord) => [line.materialId, line.materialCode])).toEqual([
+        [CAP, 'QA-KHO-CAP'],
+        [GONE, 'DV-TT-0010'],
+      ]);
+    });
+
+    it('dòng mới với vật tư không có trong Kho vẫn bị từ chối', async () => {
+      const { service } = setup(contract(), { gone: [GONE] });
+      await expect(service.update(actor(), ID, { revision: 3, lines: [{ materialId: GONE, unitPrice: 1 }] })).rejects.toMatchObject({
+        code: 'INVALID_LINE',
+        message: expect.stringContaining('không có trong danh mục Kho'),
+      });
+    });
   });
 });

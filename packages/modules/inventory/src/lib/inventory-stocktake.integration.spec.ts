@@ -100,7 +100,7 @@ integration('Kiểm kê kho trên PostgreSQL', () => {
     documents = new StockDocumentService(documentStore, store);
     stocktakes = new StocktakeService(stocktakeStore, documentStore, store);
 
-    for (const code of ['KK-A', 'KK-B', 'KK-C', 'KK-D', 'KK-E', 'KK-EMPTY']) {
+    for (const code of ['KK-A', 'KK-B', 'KK-C', 'KK-D', 'KK-E', 'KK-F', 'KK-G', 'KK-EMPTY']) {
       await app.createWarehouse(admin, { code, name: `Kho ${code}` });
     }
     for (const code of ['VT-1', 'VT-2', 'VT-3', 'VT-LOT', 'VT-SN']) {
@@ -341,6 +341,70 @@ integration('Kiểm kê kho trên PostgreSQL', () => {
     );
     expect(adjustments.rows[0].n).toBe(1);
     expect((await stocktakes.get(manager, session.id)).status).toBe('POSTED');
+  });
+
+  it('điều chỉnh giảm khi phần thiếu đang bị giữ chỗ: vẫn ghi sổ, trả cảnh báo, giữ chỗ không bị đụng', async () => {
+    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: 'KK-F', materialCode: 'VT-1', quantity: 10, unitCost: 1000 });
+    const reservation = await app.createStockReservation(admin, {
+      sourceType: 'crm_order',
+      sourceId: randomUUID(),
+      idempotencyKey: randomUUID(),
+      expiresAt: '2099-01-01T00:00:00Z',
+      items: [{ materialCode: 'VT-1', warehouseCode: 'KK-F', quantityReserved: 8 }],
+    });
+    const session = await newCountingSession('KK-F', { codes: ['VT-1'] });
+    // Đếm thấy chỉ còn 5: giảm 5 trong khi khả dụng chỉ 2 (10 − giữ 8).
+    await stocktakes.saveLines(counter, session.id, {
+      lines: [{ lineId: line(session.lines, 'VT-1').id, actualQuantity: 5, reason: 'Hỏng không còn dùng được' }],
+    });
+    await stocktakes.submit(counter, session.id);
+    await stocktakes.approve(manager, session.id);
+
+    const result = await stocktakes.post(manager, session.id);
+    expect(result.session.status).toBe('POSTED');
+    expect(await onHand('KK-F', 'VT-1')).toBe(5);
+    expect(result.reservationShortfalls).toEqual([
+      expect.objectContaining({
+        materialCode: 'VT-1',
+        warehouseCode: 'KK-F',
+        quantity: 5,
+        reserved: 8,
+        shortfall: 3,
+        reservationCodes: [reservation.reservationCode],
+      }),
+    ]);
+    // Không tự huỷ giữ chỗ.
+    expect((await app.getReservation(admin, reservation.reservationCode)).status).toBe('RESERVED');
+    // Gọi lại vẫn báo, không điều chỉnh thêm.
+    const again = await stocktakes.post(manager, session.id);
+    expect(again.reservationShortfalls?.[0]).toMatchObject({ shortfall: 3 });
+    expect(await onHand('KK-F', 'VT-1')).toBe(5);
+  });
+
+  it('nguyên tử: điều chỉnh làm tồn thực tế âm bị chặn, không có chứng từ, đợt vẫn Đã duyệt', async () => {
+    await app.receiveStock(admin, { ...purchaseSource(), warehouseCode: 'KK-G', materialCode: 'VT-3', quantity: 5, unitCost: 500 });
+    const session = await newCountingSession('KK-G', { codes: ['VT-3'] });
+    await stocktakes.saveLines(counter, session.id, {
+      lines: [{ lineId: line(session.lines, 'VT-3').id, actualQuantity: 0, reason: 'Mất hết' }],
+    });
+    await stocktakes.submit(counter, session.id);
+    await stocktakes.approve(manager, session.id);
+    // Sau snapshot (5) tồn thực tế chỉ còn 2: điều chỉnh giảm 5 sẽ làm tồn âm.
+    await pool.query(
+      `UPDATE inventory_schema.material_inventory b SET quantity = 2
+         FROM inventory_schema.warehouses w, inventory_schema.materials m
+        WHERE w.id = b.warehouse_id AND m.id = b.material_id AND w.code = 'KK-G' AND m.code = 'VT-3'`,
+    );
+    const error = await rejection(stocktakes.post(manager, session.id));
+    expect(error).toMatchObject({ statusCode: 409, code: 'INSUFFICIENT_PHYSICAL_STOCK' });
+    expect((await stocktakes.get(manager, session.id)).status).toBe('APPROVED');
+    const documentsOfSession = await pool.query(
+      `SELECT count(*)::int AS n FROM inventory_schema.stock_documents WHERE source_type = 'stocktake' AND source_id = $1`,
+      [session.id],
+    );
+    expect(documentsOfSession.rows[0].n).toBe(0);
+    expect(await onHand('KK-G', 'VT-3')).toBe(2);
+    await stocktakes.cancel(admin, session.id, 'Dọn');
   });
 
   it('đợt không có chênh lệch ghi sổ không sinh chứng từ', async () => {

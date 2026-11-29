@@ -304,16 +304,16 @@ export class PostgresContractStore implements ContractStore {
     });
   }
 
-  confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string): Promise<void> {
+  confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string, signedDate: string | null = null): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
       const locked = await lockContract(client, id, revision, 'DRAFT');
       await client.query(
         `UPDATE crm_schema.contracts
             SET status = 'ACTIVE', confirmed_at = now(), confirmed_by = $2, reservation_id = $3, reservation_code = $4,
                 reservation_status = CASE WHEN $4::varchar IS NULL THEN NULL ELSE 'HELD' END, reservation_expires_at = $5,
-                revision = revision + 1, updated_at = now(), updated_by = $2
+                signed_date = COALESCE($6::date, signed_date), revision = revision + 1, updated_at = now(), updated_by = $2
           WHERE id = $1`,
-        [id, actorId, reservation?.reservationId ?? null, reservation?.reservationCode ?? null, reservation?.expiresAt ?? null],
+        [id, actorId, reservation?.reservationId ?? null, reservation?.reservationCode ?? null, reservation?.expiresAt ?? null, signedDate],
       );
       await writeAuditLog(client, {
         entityType: CONTRACT_AUDIT_ENTITY,

@@ -30,6 +30,11 @@ import type {
 import type { InventoryActor } from './inventory.application.js';
 import type { LegacySupplierValue } from '../domain/supplier-catalog.js';
 
+/** Ngữ cảnh người làm khi sửa hồ sơ thiết bị, để sự kiện đổi trạng thái ghi được người thực hiện. */
+export interface AssetChangeContext {
+  readonly actorUserId?: string;
+}
+
 /** Ledger entry to append. Balances are derived from these, never written directly. */
 export interface AppendTransactionInput {
   readonly warehouseCode: string;
@@ -195,6 +200,7 @@ export interface InventoryStore {
       code: string,
       patch: UpdateAssetRequest,
       parentId?: string | null,
+      context?: AssetChangeContext,
     ): Promise<Asset | null>;
     createInstalledUnit(
       tenantId: string,
@@ -229,7 +235,13 @@ export interface InventoryStore {
     findAnyByCode(tenantId: string, code: string): Promise<Asset | null>;
     list(tenantId: string): Promise<Asset[]>;
     create(tenantId: string, input: CreateAssetRequest, parentId?: string): Promise<Asset>;
-    update(tenantId: string, code: string, patch: UpdateAssetRequest, parentId?: string | null): Promise<Asset | null>;
+    update(
+      tenantId: string,
+      code: string,
+      patch: UpdateAssetRequest,
+      parentId?: string | null,
+      context?: AssetChangeContext,
+    ): Promise<Asset | null>;
     /** Số thiết bị con đang trỏ vào; dùng để chặn tháo node còn con. */
     countChildren(tenantId: string, code: string): Promise<number>;
   };

@@ -31,6 +31,9 @@ export function MaterialPickerDialog({
   withPrice = false,
   withOverridePrice = false,
   quantityOptional = false,
+  submitLabel = 'Thêm dòng',
+  subtitle,
+  initial,
   onClose,
   onPick,
 }: {
@@ -43,20 +46,46 @@ export function MaterialPickerDialog({
   withOverridePrice?: boolean;
   /** Số lượng không bắt buộc (dòng hợp đồng: mặt hàng + giá khung, số lượng nếu có). */
   quantityOptional?: boolean;
+  /** Nhãn nút xác nhận; mặc định "Thêm dòng" (đổi vật tư của dòng thì "Đổi vật tư"). */
+  submitLabel?: string;
+  subtitle?: string;
+  /**
+   * Giá trị điền sẵn khi đổi vật tư của một dòng có sẵn (giữ số lượng, giá của dòng cũ; người dùng sửa hoặc xoá được):
+   * từ khoá tìm đầu tiên, số lượng, giá khung, thuế suất của giá khung, đơn giá và thuế suất ghi đè.
+   */
+  initial?: {
+    readonly search?: string;
+    readonly quantity?: number | null;
+    readonly price?: number | null;
+    readonly vat?: number | null;
+    readonly overridePrice?: number | null;
+    readonly overrideVat?: number | null;
+  };
   onClose: () => void;
   onPick: (picked: PickedMaterial) => Promise<void>;
 }) {
-  const catalog = useCatalogSearch();
-  const initialQuantity = quantityOptional ? '' : '1';
+  const catalog = useCatalogSearch(undefined, initial?.search ?? '');
+  const text = (value: number | null | undefined, fallback = '') => (value === null || value === undefined ? fallback : String(value));
+  const initialQuantity = initial?.quantity !== undefined ? text(initial.quantity) : quantityOptional ? '' : '1';
+  const initialPrice = text(initial?.price);
+  const initialVat = text(initial?.vat, '10');
+  const initialOverridePrice = text(initial?.overridePrice);
+  const initialOverrideVat = text(initial?.overrideVat);
   const [selected, setSelected] = useState<CrmCatalogMaterial>();
   const [quantity, setQuantity] = useState(initialQuantity);
-  const [price, setPrice] = useState('');
-  const [overridePrice, setOverridePrice] = useState('');
-  const [vat, setVat] = useState('10');
-  const [overrideVat, setOverrideVat] = useState('');
+  const [price, setPrice] = useState(initialPrice);
+  const [overridePrice, setOverridePrice] = useState(initialOverridePrice);
+  const [vat, setVat] = useState(initialVat);
+  const [overrideVat, setOverrideVat] = useState(initialOverrideVat);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const dirty = Boolean(selected) || quantity !== initialQuantity || Boolean(price || overridePrice || overrideVat) || vat !== '10';
+  const dirty =
+    Boolean(selected) ||
+    quantity !== initialQuantity ||
+    price !== initialPrice ||
+    overridePrice !== initialOverridePrice ||
+    overrideVat !== initialOverrideVat ||
+    vat !== initialVat;
 
   const columns: DataColumn<CrmCatalogMaterial>[] = [
     { title: 'Mã', dataIndex: 'code', width: 120, render: (value: string) => <CodeCell value={value} /> },
@@ -108,8 +137,11 @@ export function MaterialPickerDialog({
       open
       extraWide
       title={title}
-      subtitle={quantityOptional ? 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập giá.' : 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập số lượng.'}
-      submitLabel="Thêm dòng"
+      subtitle={
+        subtitle ??
+        (quantityOptional ? 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập giá.' : 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập số lượng.')
+      }
+      submitLabel={submitLabel}
       submitting={saving}
       dirty={dirty}
       error={error ?? catalog.error}

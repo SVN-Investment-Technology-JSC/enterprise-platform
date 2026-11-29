@@ -97,6 +97,32 @@ describe('MaintenanceApplication', () => {
       expect(updateSchedule).toHaveBeenCalledWith('tenant', 'sch-1', { status: 'active' }, { nextDueAt: '2026-11-20' });
     });
 
+    it('bật lại lịch mà quy trình đang gắn đã ngừng dùng hoặc không còn: từ chối, không ghi', async () => {
+      const make = (catalog: { definitionId: string; status: string }[]) => {
+        const updateSchedule = jest.fn().mockResolvedValue({});
+        const store = {
+          read: jest.fn().mockResolvedValue({
+            assets: [], jobPlans: [], occurrences: [], procedureCatalog: catalog,
+            schedules: [{ ...schedule({ status: 'paused' }), procedureDefinitionId: 'def-1' }],
+          }),
+          getProcedureStatus: jest.fn().mockResolvedValue('published'),
+          updateSchedule,
+        } as unknown as MaintenanceStore;
+        return { app: new MaintenanceApplication(store), updateSchedule };
+      };
+      const archived = make([{ definitionId: 'def-1', status: 'archived' }]);
+      await expect(archived.app.updateSchedule(actor, 'sch-1', { status: 'active' })).rejects.toMatchObject({ code: 'validation' });
+      expect(archived.updateSchedule).not.toHaveBeenCalled();
+      const missing = make([]);
+      await expect(missing.app.updateSchedule(actor, 'sch-1', { status: 'active' })).rejects.toMatchObject({ code: 'validation' });
+      // Quy trình còn công bố thì bật lại bình thường; tạm dừng không bị chặn dù quy trình hỏng.
+      const ok = make([{ definitionId: 'def-1', status: 'published' }]);
+      await ok.app.updateSchedule(actor, 'sch-1', { status: 'active' });
+      expect(ok.updateSchedule).toHaveBeenCalledTimes(1);
+      await archived.app.updateSchedule(actor, 'sch-1', { status: 'paused' });
+      expect(archived.updateSchedule).toHaveBeenCalledTimes(1);
+    });
+
     it('giao người phụ trách: lịch mới tạo mang theo người đó, lịch đang chạy được cập nhật khi đổi', async () => {
       const createSchedule = jest.fn().mockResolvedValue({});
       const updateSchedule = jest.fn().mockResolvedValue({});
@@ -234,6 +260,33 @@ describe('MaintenanceApplication', () => {
       } as unknown as MaintenanceStore;
       const matrix = await new MaintenanceApplication(store).getMatrix(actor);
       expect(matrix.rows[0].pausedReason).toBe('PROCEDURE_DEFINITION_UNAVAILABLE');
+    });
+
+    it('ma trận báo thiết bị đã thanh lý, ưu tiên hơn lý do về quy trình', async () => {
+      const store = {
+        read: jest.fn().mockResolvedValue({
+          assets: [], jobPlans: [], occurrences: [], procedureCatalog: [],
+          schedules: [
+            schedule({ id: 'a', frequency: 'month', status: 'paused', pausedReason: 'PROCEDURE_DEFINITION_UNAVAILABLE' }),
+            schedule({ id: 'b', frequency: 'week', status: 'paused', pausedReason: 'ASSET_DISPOSED' }),
+          ],
+        }),
+      } as unknown as MaintenanceStore;
+      const matrix = await new MaintenanceApplication(store).getMatrix(actor);
+      expect(matrix.rows[0].pausedReason).toBe('ASSET_DISPOSED');
+    });
+
+    it('lưu ma trận không bật lại lịch của thiết bị đã thanh lý khi dòng đó không đổi', async () => {
+      const updateSchedule = jest.fn();
+      const store = {
+        read: jest.fn().mockResolvedValue({
+          assets: [], jobPlans: [], occurrences: [], procedureCatalog: [],
+          schedules: [schedule({ status: 'paused', pausedReason: 'ASSET_DISPOSED' })],
+        }),
+        updateSchedule,
+      } as unknown as MaintenanceStore;
+      await new MaintenanceApplication(store).saveMatrix(actor, { entries: [{ assetCode: 'MBA-T1', frequencies: [] }] });
+      expect(updateSchedule).not.toHaveBeenCalled();
     });
 
     it('sửa ưu tiên của lịch đang chạy không đụng tới hạn', async () => {

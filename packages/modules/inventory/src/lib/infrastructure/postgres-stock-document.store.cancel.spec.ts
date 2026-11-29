@@ -98,6 +98,10 @@ describe('PostgresStockDocumentStore: huỷ chứng từ có nguồn', () => {
     expect(manual.statements.some((entry) => /outbox_events/.test(entry.text))).toBe(false);
     const submitted = fakePool({ sourceType: 'crm_delivery', sourceId: SOURCE_ID });
     await new TestStore(submitted.pool).change('tenant', DOCUMENT_ID, () => ({ kind: 'transition', to: 'PENDING', actorId: 'u-2' }));
-    expect(submitted.statements.some((entry) => /outbox_events/.test(entry.text))).toBe(false);
+    // Chuyển sang Chờ duyệt không phát sự kiện huỷ; chỉ phát thông báo "chứng từ chờ duyệt" cho người nhận đã cấu hình.
+    const outbox = submitted.statements.filter((entry) => /outbox_events/.test(entry.text));
+    expect(outbox.map((entry) => entry.values[3])).toEqual(['inventory.document.pending-approval']);
+    expect(outbox.some((entry) => entry.values[3] === INVENTORY_STOCK_DOCUMENT_CANCELLED_EVENT)).toBe(false);
+    expect(submitted.statements.some((entry) => /module_settings/.test(entry.text))).toBe(true);
   });
 });

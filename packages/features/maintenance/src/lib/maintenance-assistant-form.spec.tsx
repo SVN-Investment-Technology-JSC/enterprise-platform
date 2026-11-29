@@ -25,7 +25,7 @@ jest.mock('./maintenance-api', () => ({
 const KEY = 'maintenance.incident.create';
 
 const MATRIX = {
-  availableAssets: [],
+  availableAssets: [{ code: 'GEN-07', name: 'Máy phát dự phòng', type: 'GEN' }],
   rows: [
     {
       asset: { code: 'WTG-01', name: 'Tua bin số 1', type: 'WTG' },
@@ -80,12 +80,14 @@ describe('MaintenanceAssistantFormPage', () => {
       assigneeId: 'u-1',
     });
 
-    expect(await screen.findByRole('heading', { name: 'Tạo sự cố bảo trì' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ghi nhận sự cố' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByDisplayValue('Tua bin dừng đột ngột')).toBeTruthy();
     expect(screen.getByText('Tua bin số 1')).toBeTruthy();
+    // Mức ưu tiên là ba nút chọn nhanh; bản nháp chọn sẵn "Thấp".
+    expect(await screen.findByRole('radio', { name: /^Thấp/, checked: true })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /^Cao/, checked: false })).toBeTruthy();
     // Ô chọn hiện nhãn của giá trị sau khi render xong (effect của SearchableSelect).
-    expect(await screen.findByDisplayValue('Thấp')).toBeTruthy();
     expect(await screen.findByDisplayValue('Nguyễn Văn Bình')).toBeTruthy();
     expect(results).toEqual([]);
   });
@@ -108,7 +110,7 @@ describe('MaintenanceAssistantFormPage', () => {
     deliver({ title: 'Tua bin dừng' });
     await screen.findByDisplayValue('Tua bin dừng');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo sự cố' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận sự cố' }));
 
     expect(await screen.findByText('Vui lòng chọn thiết bị phát sinh sự cố')).toBeTruthy();
     expect(createMaintenanceIncident).not.toHaveBeenCalled();
@@ -136,7 +138,7 @@ describe('MaintenanceAssistantFormPage', () => {
     const file = new File(['x'], 'hien-truong.jpg', { type: 'image/jpeg' });
     fireEvent.change(screen.getByLabelText('Tải tệp lên'), { target: { files: [file] } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo sự cố' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận sự cố' }));
 
     await waitFor(() => expect(results).toHaveLength(1));
     expect(createMaintenanceIncident).toHaveBeenCalledWith(
@@ -162,11 +164,47 @@ describe('MaintenanceAssistantFormPage', () => {
     deliver({ assetCode: 'WTG-01', title: 'Tua bin dừng' });
     await screen.findByDisplayValue('Tua bin dừng');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo sự cố' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận sự cố' }));
 
     expect(await screen.findByText('Không tìm thấy thiết bị “WTG-01” trong Kho.')).toBeTruthy();
     expect(screen.getByDisplayValue('Tua bin dừng')).toBeTruthy();
     expect(results).toEqual([]);
+  });
+
+  it('offers Kho devices that have no maintenance schedule yet', async () => {
+    mocked(createMaintenanceIncident).mockResolvedValue({ id: 'occ-3', title: 'Máy phát không khởi động', status: 'in_progress' });
+    render(<MaintenanceAssistantFormPage />);
+    deliver({ assetCode: 'gen-07', title: 'Máy phát không khởi động' });
+    await screen.findByDisplayValue('Máy phát không khởi động');
+    expect(await screen.findByText('Máy phát dự phòng')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận sự cố' }));
+
+    await waitFor(() => expect(results).toHaveLength(1));
+    expect(createMaintenanceIncident).toHaveBeenCalledWith(expect.objectContaining({ assetCode: 'GEN-07' }));
+  });
+
+  it('keeps the incident and tells the card why Quy trình refused the ticket', async () => {
+    mocked(createMaintenanceIncident).mockResolvedValue({
+      id: 'occ-2',
+      code: 'INC-0043',
+      title: 'Tua bin dừng',
+      status: 'failed',
+      failureReason: 'Procedure API trả về 409: Quy trình chưa được công bố.',
+    });
+    render(<MaintenanceAssistantFormPage />);
+    deliver({ assetCode: 'WTG-01', title: 'Tua bin dừng', procedureDefinitionId: 'def-1' });
+    await screen.findByDisplayValue('Tua bin dừng');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận sự cố' }));
+
+    await waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toMatchObject({
+      outcome: 'saved',
+      id: 'occ-2',
+      message: expect.stringContaining('chưa được công bố'),
+    });
+    expect(await screen.findByText(/Quy trình đã chọn chưa được công bố/)).toBeTruthy();
   });
 
   it('reports cancelled when the user closes the form', async () => {
@@ -177,7 +215,7 @@ describe('MaintenanceAssistantFormPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
 
     expect(results).toEqual([{ requestId, key: KEY, outcome: 'cancelled' }]);
-    expect(screen.queryByRole('heading', { name: 'Tạo sự cố bảo trì' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Ghi nhận sự cố' })).toBeNull();
   });
 
   it('reports unavailable instead of opening the form without the permission', async () => {
@@ -192,6 +230,6 @@ describe('MaintenanceAssistantFormPage', () => {
       outcome: 'unavailable',
       message: 'Bạn không có quyền tạo sự cố bảo trì.',
     });
-    expect(screen.queryByRole('heading', { name: 'Tạo sự cố bảo trì' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Ghi nhận sự cố' })).toBeNull();
   });
 });

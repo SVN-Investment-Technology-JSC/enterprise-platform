@@ -6,11 +6,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { loadSerialCoverage, loadSerials, registerSerials, updateSerial } from '../inventory-api';
 import { ASSET_STATUS_LABEL, QUALITY_STATUS_LABEL, SERIAL_STOCK_STATE_LABEL } from '../inventory-labels';
+import { QualityBadge, SerialStateBadge } from './stock-state-badges';
 import { SerialAssignDialog } from './serial-assign-dialog';
 import { SerialEnableDialog } from './serial-enable-dialog';
 import { SerialLifecycleDrawer } from './serial-lifecycle-drawer';
 import { Button } from '../ui/button';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
+import { DataTable, type DataColumn } from '../ui/data-table';
 import { Textarea } from '../ui/textarea';
 
 /**
@@ -154,11 +155,108 @@ export function SerialPanel({
     }
   };
 
+  const stateLabel = (row: SerialTracking) => (row.stockState ? SERIAL_STOCK_STATE_LABEL[row.stockState] : 'Chưa vào kho');
+  const columns: DataColumn<SerialTracking>[] = [
+    {
+      key: 'serial',
+      header: 'Số sê-ri',
+      width: 170,
+      minWidth: 130,
+      sortValue: (row) => row.serialNumber,
+      render: (row) => <span className="font-mono text-sm font-semibold text-slate-800">{row.serialNumber}</span>,
+    },
+    ...(showAll
+      ? [
+          {
+            key: 'stock',
+            header: 'Theo sổ kho',
+            width: 170,
+            minWidth: 130,
+            sortValue: (row: SerialTracking) => stateLabel(row),
+            render: (row: SerialTracking) => (
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <SerialStateBadge state={row.stockState} />
+                {row.currentWarehouseId ? <span className="font-mono text-xs text-slate-500">{warehouseCodeById?.get(row.currentWarehouseId) ?? ''}</span> : null}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: 'quality',
+      header: 'Chất lượng',
+      width: 130,
+      minWidth: 108,
+      sortValue: (row) => QUALITY_STATUS_LABEL[row.qualityStatus ?? 'PASSED'],
+      render: (row) => <QualityBadge status={row.qualityStatus ?? 'PASSED'} />,
+    },
+    {
+      key: 'status',
+      header: 'Tình trạng',
+      width: 160,
+      minWidth: 140,
+      sortValue: (row) => ASSET_STATUS_LABEL[row.currentStatus as keyof typeof ASSET_STATUS_LABEL] ?? row.currentStatus,
+      render: (row) => (
+        <div role="group" aria-label={`Tình trạng của ${row.serialNumber}`}>
+          <SearchableSelect
+            value={row.currentStatus}
+            disabled={disabled}
+            clearable={false}
+            height={32}
+            onChange={(value) => void patch(row.serialNumber, { currentStatus: value })}
+            options={withCurrent(statuses, row.currentStatus).map((status) => ({
+              value: status,
+              label: ASSET_STATUS_LABEL[status as keyof typeof ASSET_STATUS_LABEL] ?? status,
+            }))}
+          />
+        </div>
+      ),
+    },
+    {
+      key: 'location',
+      header: 'Vị trí',
+      width: 170,
+      minWidth: 126,
+      sortValue: (row) => row.locationType ?? '',
+      render: (row) =>
+        usageStates.length === 0 ? (
+          <span className="text-xs text-slate-500">Chưa khai danh mục trong Cài đặt</span>
+        ) : (
+          <div role="group" aria-label={`Vị trí sử dụng của ${row.serialNumber}`}>
+            <SearchableSelect
+              value={row.locationType}
+              disabled={disabled}
+              height={32}
+              placeholder="— Chưa xác định —"
+              onChange={(value) => void patch(row.serialNumber, { locationType: value })}
+              options={withCurrent(usageStates, row.locationType).map((state) => ({
+                value: state,
+                label: state,
+              }))}
+            />
+          </div>
+        ),
+    },
+    {
+      key: 'lifecycle',
+      header: 'Vòng đời',
+      width: 80,
+      minWidth: 64,
+      align: 'right',
+      sortValue: false,
+      render: (row) => (
+        <Button type="button" variant="link" size="xs" className="h-auto p-0 font-bold" aria-label={`Xem vòng đời ${row.serialNumber}`} onClick={() => setLifecycleOf(row.serialNumber)}>
+          Xem
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <section className="flex flex-col gap-3">
       <header className="flex items-baseline justify-between gap-2">
         <strong className="text-sm font-semibold text-slate-900">Cá thể theo sê-ri</strong>
-        <span className="text-[13px] text-slate-500">{rows ? `${visibleRows.length} cá thể` : 'Đang tải…'}</span>
+        <span className="text-sm text-slate-500">{rows ? `${visibleRows.length} cá thể` : 'Đang tải…'}</span>
       </header>
 
       {here ? (
@@ -185,73 +283,14 @@ export function SerialPanel({
       ) : null}
 
       {rows && visibleRows.length > 0 ? (
-        <TableWrap className="rounded-xl border border-slate-200 bg-white">
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableHeaderCell>Số sê-ri</TableHeaderCell>
-              {showAll ? <TableHeaderCell>Theo sổ kho</TableHeaderCell> : null}
-              <TableHeaderCell>Chất lượng</TableHeaderCell>
-              <TableHeaderCell>Tình trạng</TableHeaderCell>
-              <TableHeaderCell>Vị trí</TableHeaderCell>
-              <TableHeaderCell>Vòng đời</TableHeaderCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {visibleRows.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell className="font-mono font-bold tracking-[0.03em] text-slate-800">{row.serialNumber}</TableCell>
-                {showAll ? (
-                  <TableCell>
-                    {row.stockState ? SERIAL_STOCK_STATE_LABEL[row.stockState] : 'Chưa vào kho'}
-                    {row.currentWarehouseId ? ` · ${warehouseCodeById?.get(row.currentWarehouseId) ?? ''}` : ''}
-                  </TableCell>
-                ) : null}
-                <TableCell>{QUALITY_STATUS_LABEL[row.qualityStatus ?? 'PASSED']}</TableCell>
-                <TableCell>
-                  <div role="group" aria-label={`Tình trạng của ${row.serialNumber}`}>
-                  <SearchableSelect
-                    value={row.currentStatus}
-                    disabled={disabled}
-                    clearable={false}
-                    height={32}
-                    onChange={(value) => void patch(row.serialNumber, { currentStatus: value })}
-                    options={withCurrent(statuses, row.currentStatus).map((status) => ({
-                      value: status,
-                      label: ASSET_STATUS_LABEL[status as keyof typeof ASSET_STATUS_LABEL] ?? status,
-                    }))}
-                  />
-                  </div>
-                </TableCell>
-                <TableCell>
-                  {usageStates.length === 0 ? (
-                    <span className="text-slate-500">Chưa khai danh mục trong Cài đặt</span>
-                  ) : (
-                    <div role="group" aria-label={`Vị trí sử dụng của ${row.serialNumber}`}>
-                    <SearchableSelect
-                      value={row.locationType}
-                      disabled={disabled}
-                      height={32}
-                      placeholder="— Chưa xác định —"
-                      onChange={(value) => void patch(row.serialNumber, { locationType: value })}
-                      options={withCurrent(usageStates, row.locationType).map((state) => ({
-                        value: state,
-                        label: state,
-                      }))}
-                    />
-                    </div>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <Button type="button" variant="link" size="xs" className="h-auto p-0 font-bold" onClick={() => setLifecycleOf(row.serialNumber)}>
-                    Xem
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        </TableWrap>
+        <DataTable<SerialTracking>
+          tableId="inventory.material.serials"
+          aria-label={`Cá thể theo sê-ri của ${material.code}`}
+          columns={columns}
+          rows={visibleRows}
+          rowKey={(row) => row.id}
+          pagination={visibleRows.length > 10 ? { defaultPageSize: 10 } : false}
+        />
       ) : rows ? (
         <p className="m-0 py-8 text-center text-slate-500">
           {warehouseCode && !showAll ? `Kho ${warehouseCode} chưa có serial nào.` : 'Chưa khai sê-ri nào cho mã này.'}
@@ -297,7 +336,7 @@ export function SerialPanel({
       </div>
       {/* T8-11: khai ở đây không đưa sê-ri vào kho, nói rõ để người dùng không
           tưởng đã có hàng để xuất. */}
-      <p className="m-0 text-[0.8125rem] leading-normal text-slate-500">
+      <p className="m-0 text-sm leading-normal text-slate-500">
         Ô trên chỉ khai trước danh mục cá thể, chưa tính vào tồn kho. Hàng đã có trong kho mà thiếu
         serial thì dùng nút "Gắn serial"; hàng mới vào kho thì nhập qua phiếu nhập kèm số sê-ri.
       </p>

@@ -8,6 +8,7 @@ import type {
 } from '@enterprise-platform/contracts-inventory';
 import { resolveTrackingMode } from '@enterprise-platform/contracts-inventory';
 import { CloseGuard, Popconfirm, SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { QrCode } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { formatDateTime } from '../inventory-labels';
 import { useUserLabel } from '../user-names';
@@ -32,6 +33,7 @@ import {
   type StockRow,
 } from './material-drawer-sections';
 import { FormError, submitErrorMessage, useFormSubmit } from './form-error';
+import { PrintQrDialog } from './print-qr-dialog';
 import { StorageLocationPanel } from './storage-location-panel';
 import { TradeStatusBadge } from './trade-status-badge';
 import { Button } from '../ui/button';
@@ -139,6 +141,7 @@ export function TradeItemDrawer({
   const userName = useUserLabel();
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState(false);
+  const [printingQr, setPrintingQr] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftOf(item));
   const { error: saveError, submit, clear: clearSaveError } = useFormSubmit('Không lưu được hàng hóa.');
 
@@ -232,7 +235,7 @@ export function TradeItemDrawer({
             <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{TRADE_GROUP_LABEL[group]}</span>
             <h2 className="m-0 text-xl font-bold leading-[1.3] text-slate-900">{item.name}</h2>
             <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-slate-500">
-              <code className="rounded bg-slate-100 px-[0.35rem] py-[0.1rem] font-mono font-bold text-slate-700">{item.code}</code>
+              <code className="font-mono font-bold text-slate-700">{item.code}</code>
               <TradeStatusBadge active={item.isActive} />
             </p>
           </div>
@@ -272,6 +275,10 @@ export function TradeItemDrawer({
                 </Button>
               </Popconfirm>
             ) : null}
+            <Button type="button" variant="outline" disabled={editing} onClick={() => setPrintingQr(true)}>
+              <QrCode size={14} aria-hidden="true" />
+              In mã QR
+            </Button>
             {canManage && item.isActive && !editing ? (
               <Button type="button" variant="outline" onClick={startEdit}>
                 Sửa
@@ -288,7 +295,7 @@ export function TradeItemDrawer({
           {!item.isActive ? (
             <p
               role="status"
-              className="m-0 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-[13px] leading-normal text-rose-800"
+              className="m-0 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs leading-normal text-rose-800"
             >
               Mặt hàng đã ngừng dùng: không hiện ở các ô chọn và không sửa được.
             </p>
@@ -377,7 +384,7 @@ export function TradeItemDrawer({
                       onChange={(price) => change({ price })}
                     />
                     {priceInvalid ? (
-                      <span role="alert" className="text-[13px] text-red-600">
+                      <span role="alert" className="text-xs text-red-600">
                         Giá bán phải là số không âm.
                       </span>
                     ) : null}
@@ -397,11 +404,11 @@ export function TradeItemDrawer({
                       onChange={(vat) => change({ vat })}
                     />
                     {vatInvalid ? (
-                      <span role="alert" className="text-[13px] text-red-600">
+                      <span role="alert" className="text-xs text-red-600">
                         {VAT_RATE_INVALID_MESSAGE}
                       </span>
                     ) : (
-                      <span id="trade-edit-vat-hint" className="text-[12px] text-slate-500">
+                      <span id="trade-edit-vat-hint" className="text-xs text-slate-500">
                         Bỏ trống: bên bán tính {DEFAULT_SALE_VAT_RATE}%
                       </span>
                     )}
@@ -494,6 +501,9 @@ export function TradeItemDrawer({
           </DrawerSection>
         </SheetBody>
       </SheetContent>
+      {printingQr ? (
+        <PrintQrDialog items={[{ code: item.code, name: item.name, unit: item.unit }]} onClose={() => setPrintingQr(false)} />
+      ) : null}
     </Sheet>
   );
 }

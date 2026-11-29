@@ -660,3 +660,51 @@ describe('Đối soát yêu cầu xuất chờ lâu', () => {
     expect(inventory.issueRequestStatuses).not.toHaveBeenCalled();
   });
 });
+
+describe('Đối soát đợt đã xuất (ISSUED) lỡ chứng từ đảo', () => {
+  const posted = (documentId: string, extra: Partial<IssueRequestStatus> = {}): IssueRequestStatus => ({
+    documentId,
+    documentCode: documentId.slice(0, 4),
+    status: 'POSTED',
+    sourceId: DELIVERY,
+    reversesDocumentId: null,
+    postedAt: '2026-11-01T02:00:00.000Z',
+    actorUserId: OWNER,
+    lines: [{ materialId: MATERIAL, materialCode: 'VT', quantity: 10, costAmount: 100, serials: [], direction: 'OUT', reservationId: null }],
+    ...extra,
+  });
+
+  it('áp lại chứng từ đảo Kho đã ghi sổ mà Bán hàng chưa áp, bỏ qua chứng từ đã áp', async () => {
+    const reversalId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const sql = new FakeSql();
+    sql.delivery.status = 'ISSUED';
+    const base = sql.query.bind(sql);
+    sql.query = async (text: string, values: unknown[] = []) => {
+      if (/WHERE d\.status = 'ISSUED' AND d\.issued_at >/.test(text)) return { rows: [{ id: DELIVERY }], rowCount: 1 };
+      if (/FROM crm_schema\.delivery_issue_documents WHERE delivery_id = ANY/.test(text)) return { rows: [{ delivery_id: DELIVERY, document_id: DOC }], rowCount: 1 };
+      return base(text, values);
+    };
+    const appliers = { issued: jest.fn().mockResolvedValue('applied'), cancelled: jest.fn() };
+    const inventory = { issueRequestStatuses: jest.fn().mockResolvedValue([posted(reversalId, { reversesDocumentId: DOC }), posted(DOC)]) };
+    const result = await reconcileIssueRequests(sql.database(), inventory, TENANT, balances, { appliers });
+    expect(result).toMatchObject({ lateApplied: 1, checked: 0 });
+    expect(appliers.issued).toHaveBeenCalledTimes(1);
+    expect(appliers.issued.mock.calls[0][2]).toMatchObject({ documentId: reversalId, reversesDocumentId: DOC });
+  });
+
+  it('đã khớp Kho thì không áp gì', async () => {
+    const sql = new FakeSql();
+    sql.delivery.status = 'ISSUED';
+    const base = sql.query.bind(sql);
+    sql.query = async (text: string, values: unknown[] = []) => {
+      if (/WHERE d\.status = 'ISSUED' AND d\.issued_at >/.test(text)) return { rows: [{ id: DELIVERY }], rowCount: 1 };
+      if (/FROM crm_schema\.delivery_issue_documents WHERE delivery_id = ANY/.test(text)) return { rows: [{ delivery_id: DELIVERY, document_id: DOC }], rowCount: 1 };
+      return base(text, values);
+    };
+    const appliers = { issued: jest.fn(), cancelled: jest.fn() };
+    const inventory = { issueRequestStatuses: jest.fn().mockResolvedValue([posted(DOC)]) };
+    const result = await reconcileIssueRequests(sql.database(), inventory, TENANT, balances, { appliers });
+    expect(result.lateApplied).toBeUndefined();
+    expect(appliers.issued).not.toHaveBeenCalled();
+  });
+});

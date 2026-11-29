@@ -5,6 +5,7 @@ import {
   inboundUnitCost,
   outboundUnitCost,
   roundHalfAwayFromZero,
+  zeroCostIssueMessage,
 } from './costing.js';
 
 describe('giá vốn bình quân gia quyền tức thời (D4)', () => {
@@ -75,5 +76,27 @@ describe('giá vốn bình quân gia quyền tức thời (D4)', () => {
     expect(outboundUnitCost({ entered: 999, currentAverage: 50, isReversal: false })).toBe(50);
     expect(outboundUnitCost({ entered: 70, currentAverage: 50, isReversal: true })).toBe(70);
     expect(outboundUnitCost({ entered: 0, currentAverage: 50, isReversal: true })).toBe(50);
+  });
+});
+
+describe('chặn xuất bán khi giá vốn bình quân bằng 0', () => {
+  const base = { docType: 'ISSUE_SALES', materialKind: 'STOCK', materialCode: 'VT-01', unitCost: 0, isReversal: false };
+
+  it('chặn xuất bán, xuất bảo hành vật tư STOCK giá vốn 0, thông báo nêu mã vật tư và hướng xử lý', () => {
+    const message = zeroCostIssueMessage(base);
+    expect(message).toContain('VT-01');
+    expect(message).toContain('nhập lại');
+    expect(message).toContain('điều chỉnh giá vốn');
+    expect(zeroCostIssueMessage({ ...base, docType: 'ISSUE_WARRANTY' })).not.toBeNull();
+  });
+
+  it('không chặn khi có giá vốn, chứng từ đảo, loại phiếu khác, hoặc vật tư không phải STOCK (tài sản, dịch vụ)', () => {
+    expect(zeroCostIssueMessage({ ...base, unitCost: 1 })).toBeNull();
+    expect(zeroCostIssueMessage({ ...base, isReversal: true })).toBeNull();
+    expect(zeroCostIssueMessage({ ...base, docType: 'ISSUE_OTHER' })).toBeNull();
+    expect(zeroCostIssueMessage({ ...base, docType: 'ISSUE_PROJECT' })).toBeNull();
+    expect(zeroCostIssueMessage({ ...base, materialKind: 'ASSET' })).toBeNull();
+    expect(zeroCostIssueMessage({ ...base, materialKind: 'SERVICE' })).toBeNull();
+    expect(zeroCostIssueMessage({ ...base, materialKind: undefined })).toBeNull();
   });
 });

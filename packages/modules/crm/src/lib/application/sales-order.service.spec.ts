@@ -128,7 +128,15 @@ function order(extra: Partial<SalesOrderDetail> = {}): SalesOrderDetail {
   };
 }
 
-function setup(detail = order(), contract?: ContractDetail) {
+/** Kho giả: mọi mặt hàng còn, trừ các id trong `gone` (đã xoá); `down` là Kho không trả lời. */
+interface FakeKho {
+  gone?: readonly string[];
+  /** Mã còn ở Kho dưới id khác (mặt hàng tạo lại). */
+  recreatedCodes?: readonly string[];
+  down?: boolean;
+}
+
+function setup(detail = order(), contract?: ContractDetail, kho: FakeKho = {}) {
   const store: jest.Mocked<SalesOrderStore> = {
     listOrders: jest.fn(),
     getOrder: jest.fn().mockResolvedValue(detail),
@@ -141,6 +149,7 @@ function setup(detail = order(), contract?: ContractDetail) {
     reserveAttempt: jest.fn().mockResolvedValue(1),
     bumpReserveAttempt: jest.fn().mockResolvedValue(undefined),
     contractReservationUsage: jest.fn().mockResolvedValue(new Map()),
+    contractOrderedQuantities: jest.fn().mockResolvedValue(new Map()),
     saveDelivery: jest.fn().mockResolvedValue(DELIVERY),
     cancelDelivery: jest.fn(),
     markDeliveryRequested: jest.fn().mockResolvedValue(undefined),
@@ -180,8 +189,25 @@ function setup(detail = order(), contract?: ContractDetail) {
     { getCustomer: jest.fn().mockResolvedValue({ id: CUSTOMER, groupId: null }) },
     pricing,
     {
-      materials: async (_t, ids) =>
-        new Map(ids.includes(CAP) ? [[CAP, { id: CAP, code: 'QA-KHO-CAP', name: 'Cáp', unit: 'Cái', category: null, kind: 'STOCK', avgCost: 800_000 }]] : []),
+      materials: jest.fn(async (_t: string, ids: readonly string[]) => {
+        if (kho.down) throw new CrmError('INVENTORY_UNAVAILABLE', 'Không kết nối được Kho.', 503);
+        return new Map(
+          ids
+            .filter((id) => !(kho.gone ?? []).includes(id))
+            .map((id) => [
+              id,
+              id === CAP
+                ? { id: CAP, code: 'QA-KHO-CAP', name: 'Cáp', unit: 'Cái', category: null, kind: 'STOCK', avgCost: 800_000 }
+                : { id, code: id.slice(0, 8), name: id.slice(0, 8), unit: 'Cái', category: null, kind: 'STOCK' },
+            ]),
+        );
+      }),
+      materialsByCode: async (_t: string, codes: readonly string[]) =>
+        new Map(
+          codes
+            .filter((code) => (kho.recreatedCodes ?? []).includes(code))
+            .map((code) => [code.toUpperCase(), { id: 'new-id', code, name: code, unit: 'Cái', category: null, kind: 'STOCK' }]),
+        ),
       search: async () => [],
     },
     { resolve: async () => ({ kind: 'all' }) },
@@ -281,7 +307,7 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
       validTo: null,
       warehouseCode: 'KHO-1',
       reservation: { reservationId: 'rc', reservationCode: 'GHK', status: 'HELD', expiresAt: null },
-      lines: [{ materialId: CAP, materialKind: 'STOCK', quantity: 15 }],
+      lines: [{ materialId: CAP, unit: 'Cái', materialKind: 'STOCK', quantity: 15 }],
     } as unknown as ContractDetail;
     const { store, inventory, service } = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), contract);
     store.contractReservationUsage.mockResolvedValue(new Map([[CAP, 5]]));
@@ -303,7 +329,7 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
       validTo: null,
       warehouseCode: 'KHO-1',
       reservation: { reservationId: 'rc', reservationCode: 'GHK', status: 'HELD', expiresAt: null },
-      lines: [{ materialId: CAP, materialKind: 'STOCK', quantity: 10 }],
+      lines: [{ materialId: CAP, unit: 'Cái', materialKind: 'STOCK', quantity: 10 }],
     } as unknown as ContractDetail;
     const draft = order({ contractId: CONTRACT, source: 'QUOTE', warehouseCode: null });
     const { store, inventory, service } = setup(draft, contract);
@@ -707,6 +733,39 @@ describe('SalesOrderService: thuế suất sửa tay ở dòng', () => {
     expect(store.createOrder).not.toHaveBeenCalled();
   });
 
+  it('đơn từ hợp đồng lập theo báo giá: tổng số lượng các đơn vượt hợp đồng thì không lưu, nêu mặt hàng và số lượng', async () => {
+    const fromQuote = {
+      ...contract,
+      quoteId: 'q-1',
+      lines: [{ materialId: CAP, materialCode: 'QA-KHO-CAP', unit: 'Cái', unitPrice: 900_000, vatRate: 8, quantity: 10, materialKind: 'STOCK' }],
+    } as unknown as ContractDetail;
+    const { store, service } = setup(order(), fromQuote);
+    store.contractOrderedQuantities.mockResolvedValue(new Map([[`${CAP}|cái`, 8]]));
+    await expect(service.create(actor(), { contractId: CONTRACT, priceListId: PL, lines: [{ materialId: CAP, quantity: 3 }] })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONTRACT_QUANTITY_EXCEEDED',
+      message: expect.stringContaining('QA-KHO-CAP (Cái): các đơn của hợp đồng HD1 lên tới 11, vượt 10'),
+    });
+    expect(store.createOrder).not.toHaveBeenCalled();
+    // Đủ số lượng còn lại thì lưu được.
+    await service.create(actor(), { contractId: CONTRACT, priceListId: PL, lines: [{ materialId: CAP, quantity: 2 }] });
+    expect(store.createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('đơn từ hợp đồng độc lập: vượt số lượng hợp đồng vẫn lưu được, đơn Nháp chỉ hiện cảnh báo', async () => {
+    const standalone = {
+      ...contract,
+      quoteId: null,
+      lines: [{ materialId: CAP, materialCode: 'QA-KHO-CAP', unit: 'Cái', unitPrice: 900_000, vatRate: 10, quantity: 1, materialKind: 'STOCK' }],
+    } as unknown as ContractDetail;
+    const { store, service } = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), standalone);
+    store.contractOrderedQuantities.mockResolvedValue(new Map([[`${CAP}|cái`, 5]]));
+    await service.create(actor(), { contractId: CONTRACT, priceListId: PL, lines: [{ materialId: CAP, quantity: 3 }] });
+    expect(store.createOrder).toHaveBeenCalledTimes(1);
+    const detail = await service.get(actor(), ORDER);
+    expect(detail.quantityWarnings?.[0]).toContain('QA-KHO-CAP (Cái)');
+  });
+
   it('đơn từ hợp đồng: thuế suất sửa tay thay thuế suất hợp đồng', async () => {
     const { store, service } = setup(order(), contract);
     await service.create(actor(), { contractId: CONTRACT, priceListId: PL2, lines: [{ materialId: CAP, quantity: 1, overrideVatRate: 0 }] });
@@ -779,7 +838,7 @@ describe('SalesOrderService: kho giữ hàng theo từng dòng (D3-37)', () => {
       validTo: null,
       warehouseCode: 'KHO-1',
       reservation: { reservationId: 'rc', reservationCode: 'GHK', status: 'HELD', expiresAt: null },
-      lines: [{ materialId: CAP, materialKind: 'STOCK', quantity: 15, warehouseCode: 'KHO-2' }],
+      lines: [{ materialId: CAP, unit: 'Cái', materialKind: 'STOCK', quantity: 15, warehouseCode: 'KHO-2' }],
     } as unknown as ContractDetail;
     const sameWarehouse = setup(order({ contractId: CONTRACT, source: 'CONTRACT', lines: [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10, { warehouseCode: 'KHO-2' })] }), contract);
     sameWarehouse.store.contractReservationUsage.mockResolvedValue(new Map());
@@ -1065,5 +1124,149 @@ describe('SalesOrderService: rút yêu cầu xuất (PA2)', () => {
     const planned = setup(order({ status: 'CONFIRMED', deliveries: [{ ...requested().deliveries[0], status: 'PLANNED', issueDocumentId: null }] }));
     await expect(planned.service.cancelIssueRequest(actor(), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({ code: 'DELIVERY_NOT_REQUESTED' });
     expect(planned.inventory.cancelIssueRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('SalesOrderService: vật tư không còn trong Kho', () => {
+  const GONE = '99999999-9999-4999-8999-999999999999';
+  const GONE2 = '88888888-8888-4888-8888-888888888880';
+  const withGone = (status: SalesOrderDetail['status'] = 'DRAFT', extra: Partial<SalesOrderDetail> = {}) =>
+    order({
+      status,
+      lines: [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10), { ...line('l2', GONE, '22222', 'STOCK', 3), lineNo: 2 }],
+      ...extra,
+    });
+  const plannedGone = () =>
+    ({
+      id: DELIVERY, code: 'DH-01', seq: 1, plannedDate: '2026-11-01', warehouseCode: 'KHO-1', address: null, note: null, status: 'PLANNED',
+      issueDocumentId: null, issueDocumentCode: null, requestedAt: null, issuedAt: null, late: false,
+      lines: [{ id: 'dl2', orderLineId: 'l2', lineNo: 2, materialId: GONE, materialCode: '22222', materialName: '', unit: 'Cái', materialKind: 'STOCK', plannedQuantity: 1, deliveredQuantity: 0, actualCost: 0, serials: [] }],
+    }) as SalesOrderDetail['deliveries'][number];
+
+  it('đọc đơn: chỉ dòng có id không còn ở Kho mang cờ materialMissing; hỏi Kho một lần theo lô', async () => {
+    const { service, store } = setup(withGone(), undefined, { gone: [GONE] });
+    const detail = await service.get(actor(), ORDER);
+    expect(detail.lines[0].materialMissing).toBeUndefined();
+    expect(detail.lines[1]).toMatchObject({ materialMissing: true });
+    expect(detail.lines[1].materialCodeInKho).toBeUndefined();
+    expect(store.getOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('mã còn ở Kho dưới id khác (tạo lại): vẫn đánh dấu, kèm materialCodeInKho', async () => {
+    const { service } = setup(withGone(), undefined, { gone: [GONE], recreatedCodes: ['22222'] });
+    expect((await service.get(actor(), ORDER)).lines[1]).toMatchObject({ materialMissing: true, materialCodeInKho: true });
+  });
+
+  it('Kho không trả lời: không đánh dấu sai dòng nào, đọc đơn vẫn thành công', async () => {
+    const { service } = setup(withGone(), undefined, { down: true });
+    const detail = await service.get(actor(), ORDER);
+    expect(detail.lines.some((entry) => entry.materialMissing)).toBe(false);
+  });
+
+  it('cache ngắn: đọc đơn liên tiếp không hỏi Kho lại; Kho lỗi thì tạm không hỏi lại ngay', async () => {
+    const ok = setup(withGone(), undefined, { gone: [GONE] });
+    await ok.service.get(actor(), ORDER);
+    await ok.service.get(actor(), ORDER);
+    const catalog = (ok.service as unknown as { catalog: { materials: jest.Mock } }).catalog;
+    expect(catalog.materials).toHaveBeenCalledTimes(1);
+    const down = setup(withGone(), undefined, { down: true });
+    await down.service.get(actor(), ORDER);
+    await down.service.get(actor(), ORDER);
+    expect((down.service as unknown as { catalog: { materials: jest.Mock } }).catalog.materials).toHaveBeenCalledTimes(1);
+  });
+
+  it('xác nhận đơn có dòng hàng mất vật tư: 409 nói tên mã, số dòng và hướng xử lý; không giữ hàng, không đánh giá hạn mức', async () => {
+    const { service, inventory, credit, store } = setup(withGone(), undefined, { gone: [GONE] });
+    await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'MATERIAL_NOT_IN_INVENTORY',
+      message: expect.stringMatching(/giữ hàng cho đơn DH2600001: dòng 2 \(22222\) dùng vật tư đã bị xoá khỏi Kho.*Chọn vật tư thay thế hoặc xoá dòng/),
+      details: { lines: [{ lineNo: 2, materialCode: '22222', materialId: GONE }] },
+    });
+    expect(inventory.reserve).not.toHaveBeenCalled();
+    expect(credit.evaluate).not.toHaveBeenCalled();
+    expect(store.confirm).not.toHaveBeenCalled();
+  });
+
+  it('dòng dịch vụ mất vật tư không chặn xác nhận (không giữ hàng)', async () => {
+    const serviceGone = order({ lines: [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10), { ...line('l2', GONE, 'DV-TT-0010', 'SERVICE', 1), lineNo: 2 }] });
+    const { service, inventory } = setup(serviceGone, undefined, { gone: [GONE] });
+    await service.confirm(actor(), ORDER, { revision: 5 });
+    expect(inventory.reserve).toHaveBeenCalledTimes(1);
+  });
+
+  it('yêu cầu xuất một đợt có dòng mất vật tư: 409 nói huỷ đơn lập đơn mới (đơn đã xác nhận), không gọi Kho', async () => {
+    const { service, inventory } = setup(withGone('CONFIRMED', { deliveries: [plannedGone()] }), undefined, { gone: [GONE] });
+    await expect(service.requestIssue(actor(), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'MATERIAL_NOT_IN_INVENTORY',
+      message: expect.stringMatching(/yêu cầu xuất kho cho đơn DH2600001: dòng 2 \(22222\).*huỷ đơn rồi lập đơn mới/),
+    });
+    expect(inventory.createIssueRequest).not.toHaveBeenCalled();
+  });
+
+  it('yêu cầu xuất kho toàn bộ: chặn trước khi lập đợt', async () => {
+    const { service, store, inventory } = setup(withGone('CONFIRMED'), undefined, { gone: [GONE] });
+    await expect(service.requestIssueAll(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({ code: 'MATERIAL_NOT_IN_INVENTORY', statusCode: 409 });
+    expect(store.applyIssuePlan).not.toHaveBeenCalled();
+    expect(inventory.createIssueRequest).not.toHaveBeenCalled();
+  });
+
+  it('Kho từ chối MATERIAL_NOT_FOUND khi giữ hàng (xoá sau lần kiểm cuối): đổi thành lỗi tiếng Việt có mã và hướng xử lý', async () => {
+    const { service, inventory } = setup(order());
+    inventory.reserve.mockRejectedValue(new CrmError('MATERIAL_NOT_FOUND', 'Không tìm thấy vật tư QA-KHO-CAP.', 422));
+    await expect(service.confirm(actor(), ORDER, { revision: 5 })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'MATERIAL_NOT_IN_INVENTORY',
+      message: expect.stringContaining('dòng 1 (QA-KHO-CAP)'),
+    });
+  });
+
+  it('Kho từ chối MATERIAL_NOT_FOUND khi tạo yêu cầu xuất: cùng lỗi tiếng Việt', async () => {
+    const detail = order({
+      status: 'CONFIRMED',
+      lines: [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10, { reservationId: 'r-id', reservationCode: 'GH001', reservationStatus: 'HELD', reservedQuantity: 10 })],
+      deliveries: [{ ...plannedGone(), lines: [{ ...plannedGone().lines[0], orderLineId: 'l1', materialId: CAP, materialCode: 'QA-KHO-CAP' }] }],
+    });
+    const { service, inventory } = setup(detail);
+    inventory.createIssueRequest.mockRejectedValue(new CrmError('MATERIAL_NOT_FOUND', 'Không tìm thấy vật tư QA-KHO-CAP.', 422));
+    await expect(service.requestIssue(actor(), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'MATERIAL_NOT_IN_INVENTORY',
+      message: expect.stringContaining('QA-KHO-CAP'),
+    });
+  });
+
+  it('đơn Nháp còn dòng hỏng: đổi vật tư một dòng, bỏ dòng hỏng khác vẫn lưu được (dòng hỏng còn lại giữ bản chụp)', async () => {
+    const detail = order({
+      lines: [
+        line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10),
+        { ...line('l2', GONE, '22222', 'STOCK', 3, { unit: 'Bộ' }), lineNo: 2 },
+        { ...line('l3', GONE2, '3333', 'STOCK', 2), lineNo: 3 },
+      ],
+    });
+    const { service, store } = setup(detail, undefined, { gone: [GONE, GONE2] });
+    // Bỏ dòng 2 (hỏng), giữ dòng 3 (hỏng) nguyên: không bị chặn bởi "không có trong danh mục Kho".
+    await service.update(actor(), ORDER, {
+      revision: 5,
+      lines: [
+        { materialId: CAP, quantity: 10 },
+        { materialId: GONE2, quantity: 2 },
+      ],
+    });
+    const saved = store.updateDraft.mock.calls[0][4] as unknown as { materialId: string; materialCode: string; unitPrice: number }[];
+    expect(saved.map((entry) => [entry.materialId, entry.materialCode])).toEqual([
+      [CAP, 'QA-KHO-CAP'],
+      [GONE2, '3333'],
+    ]);
+    // Bảng giá không có giá của vật tư đã xoá: giữ đơn giá đã tính của dòng (1), không báo "chưa có giá".
+    expect(saved[1].unitPrice).toBe(1);
+  });
+
+  it('dòng mới (không có sẵn trong đơn) với vật tư không có ở Kho vẫn bị từ chối như cũ', async () => {
+    const { service } = setup(order(), undefined, { gone: [GONE] });
+    await expect(
+      service.update(actor(), ORDER, { revision: 5, lines: [{ materialId: CAP, quantity: 1 }, { materialId: GONE, quantity: 1 }] }),
+    ).rejects.toMatchObject({ code: 'INVALID_LINE', message: expect.stringContaining('không có trong danh mục Kho') });
   });
 });

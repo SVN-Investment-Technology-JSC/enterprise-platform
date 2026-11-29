@@ -5,7 +5,7 @@ import {
   type ProcedureInstanceReversedPayload,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MAX_MENTION_RECIPIENTS } from '../domain/procedure-mentions.js';
-import { resolveFinalActorId } from '../domain/procedure-progress.js';
+import { buildCompletionDetails, resolveFinalActorId } from '../domain/procedure-progress.js';
 
 export interface ProcedureNotificationEvent {
   readonly type:
@@ -13,6 +13,7 @@ export interface ProcedureNotificationEvent {
     | 'procedure.step.processed'
     | 'procedure.instance.completed'
     | 'procedure.mention.created'
+    | 'procedure.subtask.assigned'
     | typeof PROCEDURE_INSTANCE_RELINKED
     | typeof PROCEDURE_INSTANCE_REVERSED
     | typeof PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED;
@@ -250,6 +251,89 @@ export function procedureRelinkedEvents(
   ];
 }
 
+/** Đầu việc còn phải làm: chỉ đầu việc đang mở mới đáng báo người nhận. */
+function isOpenSubtask(subtask: NonNullable<ProcedureInstance['subtasks']>[number]): boolean {
+  return subtask.status !== 'completed' && subtask.status !== 'cancelled';
+}
+
+/** Khoá nhận diện "đầu việc này giao cho người này": lưu phân rã sinh id mới mỗi lần nên không so được theo id. */
+function subtaskAssignmentKey(subtask: NonNullable<ProcedureInstance['subtasks']>[number]): string {
+  return JSON.stringify([
+    subtask.stepInstanceId ?? '',
+    subtask.assigneeId ?? '',
+    subtask.title.replace(/\s+/g, ' ').trim().toLowerCase(),
+  ]);
+}
+
+/** Số tên đầu việc đưa vào thông báo; còn lại ghi "và n việc khác". */
+const SUBTASK_TITLES_IN_NOTIFICATION = 3;
+
+/**
+ * Thông báo "bạn được giao đầu việc" cho người nhận đầu việc E(x) khi vai E lưu phân rã.
+ *
+ * - Gộp một thông báo cho MỖI người nhận trong một lần lưu (giao ba việc cho một người thì một thông báo "3 đầu việc").
+ * - Chỉ báo phần MỚI: lưu lại phân rã mà người nhận không đổi thì không báo lại. Lưu phân rã tạo id đầu việc mới nên so
+ *   theo (bước, người nhận, tên đầu việc); giao việc đã có cho người khác, hoặc thêm đầu việc mới, thì người nhận mới được báo.
+ * - Không báo cho chính người lưu phân rã (`assignedById`), vì họ tự giao cho mình.
+ * - Không báo đầu việc đã xong / đã bỏ.
+ */
+export function procedureSubtaskAssignmentEvents(
+  prior: ProcedureInstance | undefined,
+  instance: ProcedureInstance,
+): readonly ProcedureNotificationEvent[] {
+  if (!prior || instance.status !== 'running') return [];
+  const subtasks = instance.subtasks ?? [];
+  if (subtasks.length === 0) return [];
+
+  const before = new Map<string, number>();
+  for (const subtask of prior.subtasks ?? []) {
+    if (!subtask.assigneeId) continue;
+    const key = subtaskAssignmentKey(subtask);
+    before.set(key, (before.get(key) ?? 0) + 1);
+  }
+
+  // Còn bao nhiêu lượt "đã giao từ trước" của từng khoá để trừ dần: hai đầu việc cùng tên cho cùng một người thì lượt thứ ba mới là mới.
+  const remaining = new Map(before);
+  const byAssignee = new Map<string, NonNullable<ProcedureInstance['subtasks']>>();
+  for (const subtask of subtasks) {
+    if (!subtask.assigneeId || !isOpenSubtask(subtask)) continue;
+    const key = subtaskAssignmentKey(subtask);
+    const left = remaining.get(key) ?? 0;
+    if (left > 0) {
+      remaining.set(key, left - 1);
+      continue;
+    }
+    if (subtask.assignedById && subtask.assignedById === subtask.assigneeId) continue;
+    byAssignee.set(subtask.assigneeId, [...(byAssignee.get(subtask.assigneeId) ?? []), subtask]);
+  }
+  if (byAssignee.size === 0) return [];
+
+  const events: ProcedureNotificationEvent[] = [];
+  for (const [assigneeId, items] of byAssignee) {
+    const stepIds = [...new Set(items.map((item) => item.stepInstanceId))];
+    const step = stepIds.length === 1 ? instance.steps.find((candidate) => candidate.id === stepIds[0]) : undefined;
+    const first = items[0];
+    events.push({
+      type: 'procedure.subtask.assigned',
+      aggregateType: 'procedure-instance',
+      aggregateId: instance.id,
+      payload: {
+        instanceId: instance.id,
+        instanceCode: instance.code,
+        title: instance.title,
+        ...(step ? { stepInstanceId: step.id, stepName: step.name } : {}),
+        subtaskCount: items.length,
+        subtaskTitles: items.slice(0, SUBTASK_TITLES_IN_NOTIFICATION).map((item) => item.title),
+        recipientUserIds: [assigneeId],
+        ...(first?.assignedById ? { actorUserId: first.assignedById } : {}),
+        ...(first?.assignedByName ? { actorName: first.assignedByName } : {}),
+        deepLink: `/procedures/instances/${instance.id}`,
+      },
+    });
+  }
+  return events;
+}
+
 /** Vai đang đến lượt ở bước hiện tại; vắng khi hồ sơ không có bước đang chạy. */
 function currentStage(instance: ProcedureInstance): string | undefined {
   return instance.steps.find((step) => step.id === instance.currentStepId)?.currentRoleStage ?? undefined;
@@ -275,6 +359,7 @@ export function procedureNotificationEvents(
     events.push(...procedureMentionEvents(prior, instance));
     events.push(...procedureStepProcessedEvents(prior, instance));
     events.push(...procedureRelinkedEvents(prior, instance));
+    events.push(...procedureSubtaskAssignmentEvents(prior, instance));
     // Báo người giữ vai đang đến lượt mỗi khi tới lượt vai mới, kể cả đổi vai trong cùng một bước.
     if (instance.status === 'running' && instance.currentStepId && turnChanged(prior, instance)) {
       const step = instance.steps.find(
@@ -317,6 +402,8 @@ export function procedureNotificationEvents(
           sourceId: instance.sourceId,
           completedAt: instance.completedAt,
           actorId: resolveFinalActorId(instance),
+          // Thêm (additive): lý do từ chối/huỷ, người thực hiện và bước, để module nguồn (Bảo trì) hiện nguyên nhân.
+          ...buildCompletionDetails(instance),
           // Hồ sơ bị thay do "Đổi quy trình": công việc được giữ, bên nhận không áp kết quả huỷ lên công việc.
           ...(instance.replacedByInstanceId ?? instance.deletion?.replacedByInstanceId
             ? { replacedByInstanceId: instance.replacedByInstanceId ?? instance.deletion?.replacedByInstanceId }

@@ -122,7 +122,7 @@ export function IncidentRecordDialog({
                     type="button"
                     onClick={() => setSeverity(lvl.id)}
                     className={cn(
-                      'cursor-pointer rounded-md px-1 py-2 text-center text-[13px] transition-all',
+                      'cursor-pointer rounded-md px-1 py-2 text-center text-xs transition-all',
                       isSelected ? 'border-2 font-bold' : 'border bg-white font-medium text-slate-600',
                     )}
                     style={
@@ -198,7 +198,7 @@ export function IncidentRecordDialog({
 
           {/* Checkbox đồng bộ sang module Bảo trì nếu có */}
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-            <label className="m-0 flex cursor-pointer items-center gap-2 text-[13px] text-slate-700">
+            <label className="m-0 flex cursor-pointer items-center gap-2 text-xs text-slate-700">
               <input
                 type="checkbox"
                 checked={syncToMaintenance}

@@ -182,6 +182,9 @@
   border-radius: 10px;
   background: linear-gradient(180deg, #e8eefc 0%, #f4f6fb 100%);
   outline: none;
+  width: 100%;
+  border: 0;
+  cursor: zoom-in;
 
   &:focus-visible {
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);

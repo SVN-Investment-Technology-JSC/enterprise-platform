@@ -21,11 +21,14 @@ import {
   type StockReportWarehouseRow,
   type Warehouse,
 } from '@enterprise-platform/contracts-inventory';
-import { SearchableSelect, formatDate, toast } from '@enterprise-platform/shared-ui';
-import { Table, type TableColumnsType } from 'antd';
+import { formatDate, toast } from '@enterprise-platform/shared-ui';
 import { FileSpreadsheet, RotateCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Input, Label, cn } from '../ui';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { cn } from '../ui/cn';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterChips, FilterDateRange, FilterSearch, FilterSelect } from '../ui/filter-bar';
+import { usePersistedPageSize } from '../ui/use-page-size';
 import { loadApprovalReport, loadMovementReport, loadStockReport } from '../inventory-api';
 import { QUALITY_STATUS_LABEL, formatDateTime, formatNumber } from '../inventory-labels';
 import {
@@ -55,17 +58,9 @@ const VIEWS: readonly { id: ReportView; label: string }[] = [
   { id: 'APPROVALS', label: 'Lịch sử duyệt' },
 ];
 
-const FIELD = 'flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600 [&_input:not([type=checkbox])]:text-sm [&_input:not([type=checkbox])]:font-normal';
-const FILTER_ROW = 'mb-[0.85rem] flex flex-wrap items-end gap-[0.7rem]';
-const ALERT = 'mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-red-700';
-const STAT_STRIP =
-  'mb-[0.85rem] flex flex-wrap gap-x-[2.2rem] gap-y-[0.35rem] rounded-xl border border-slate-200 bg-white px-[1.1rem] py-[0.8rem] [&_span]:flex [&_span]:items-baseline [&_span]:gap-2 [&_span]:text-sm [&_span]:text-slate-500 [&_strong]:text-xl [&_strong]:tracking-tight [&_strong]:text-slate-900 [&_strong]:tabular-nums';
-const STAT_WARN = '[&_strong]:text-amber-700!';
-const COUNT_HINT = 'text-[13px] text-slate-500 tabular-nums';
-const SUB = 'mt-[0.2rem] block text-[13px] font-normal text-slate-500';
-const CODE = 'font-bold text-blue-600';
-
-const PAGE_SIZES = [20, 50, 100, 200];
+const PAGE_SIZES = [10, 20, 50, 100] as const;
+/** Báo cáo xem nhiều dòng một lượt: mặc định 50 dòng mỗi trang (cũ), nhớ lựa chọn theo từng bảng. */
+const DEFAULT_PAGE_SIZE = 50;
 
 /** Bộ lọc phân loại của báo cáo tồn: phân loại hàng hóa và dịch vụ khai trong Cài đặt, bỏ trùng. */
 function categoryFilterOptions(catalog?: InventoryTradeCatalog) {
@@ -148,36 +143,187 @@ function warehouseOptions(warehouses: readonly Warehouse[]) {
   ];
 }
 
+// ---------------------------------------------------------------- Ô dùng chung của cột
+
+const CODE = 'break-words text-sm font-semibold text-slate-800';
+const SUB = 'break-words text-xs text-slate-500';
+
+/** Hai dòng trong một ô: dòng chính (mã) và dòng phụ (tên, ghi chú). */
+function TwoLine({ main, sub }: { main: ReactNode; sub?: ReactNode }) {
+  return (
+    <span className="flex flex-col">
+      <span className={CODE}>{main}</span>
+      {sub ? <span className={SUB}>{sub}</span> : null}
+    </span>
+  );
+}
+
 /** Người thực hiện: bản ghi chỉ có id người dùng nên tra tên trong danh bạ; không tra được thì hiện 8 ký tự đầu. */
 function Actor({ id, at }: { id?: string; at?: string }) {
   const userName = useUserLabel();
   if (!id && !at) return <>—</>;
   return (
-    <>
-      {at ? formatDateTime(at) : '—'}
+    <span className="flex flex-col">
+      <span>{at ? formatDateTime(at) : '—'}</span>
       {id ? (
         <span className={SUB} title={id}>
           {userName(id)}
         </span>
       ) : null}
-    </>
+    </span>
   );
 }
 
-const quantityColumn = <TRow extends object>(
-  title: string,
+/** Cột số lượng hoặc giá trị: căn phải, số tabular, định dạng số Việt. Số âm hiện đỏ. */
+function numberColumn<TRow extends object>(
+  header: string,
   key: keyof TRow & string,
-): TableColumnsType<TRow>[number] => ({
-  title,
-  dataIndex: key,
-  key,
-  width: 110,
-  render: (value: number) => <span className="tabular-nums">{formatNumber(value)}</span>,
-});
+  width = 100,
+  minWidth = 84,
+  /** Cột chỉ là số đếm hoặc giá, không tô đỏ số âm. */
+  plain = false,
+): DataColumn<TRow> {
+  return {
+    key,
+    header,
+    width,
+    minWidth,
+    align: 'right',
+    sortValue: (row) => row[key],
+    render: (row) => {
+      const value = row[key] as unknown as number;
+      return <span className={cn('tabular-nums', !plain && value < 0 && 'text-red-700')}>{formatNumber(value)}</span>;
+    },
+  };
+}
+
+function materialColumn<TRow extends { materialCode: string; materialName: string }>(width = 230, minWidth = 150): DataColumn<TRow> {
+  return {
+    key: 'material',
+    header: 'Vật tư',
+    width,
+    minWidth,
+    sortValue: (row) => row.materialCode,
+    render: (row) => <TwoLine main={row.materialCode} sub={row.materialName} />,
+  };
+}
+
+const text = (value?: string) => value || '—';
+
+/** Cột ĐVT riêng (chữ căn trái, sắp xếp được), đứng ngay sau cột số lượng: không ghép số với đơn vị trong một ô. */
+function unitColumn<TRow extends { unit?: string }>(): DataColumn<TRow> {
+  return { key: 'unit', header: 'ĐVT', label: 'Đơn vị tính', width: 72, minWidth: 68, sortValue: (row) => row.unit, render: (row) => text(row.unit) };
+}
+
+// ---------------------------------------------------------------- Khung của màn Báo cáo
+
+interface ReportFrameProps {
+  readonly view: ReportView;
+  readonly onView: (view: ReportView) => void;
+  readonly loading: boolean;
+  readonly exporting: boolean;
+  readonly onReload: () => void;
+  readonly onExport: () => void;
+  /** Các ô lọc trong thanh lọc chuẩn. */
+  readonly filters: ReactNode;
+  /** Thanh số liệu tổng (một hàng). */
+  readonly stats?: ReactNode;
+  readonly error?: string;
+  readonly children: ReactNode;
+}
+
+/**
+ * Khung một màn hình của Báo cáo kho: tiêu đề, năm tab con và nút Tải lại, Xuất Excel ở một hàng; thanh lọc chuẩn; thanh
+ * số liệu tổng; bảng chiếm phần còn lại (chỉ thân bảng cuộn, chân phân trang luôn thấy).
+ */
+function ReportFrame(props: ReportFrameProps) {
+  return (
+    <FillCard minHeight={420}>
+      <header className="flex flex-none flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 className="m-0 text-base font-bold tracking-tight text-slate-900">Báo cáo kho</h2>
+          <div role="tablist" aria-label="Loại báo cáo" className="flex flex-wrap gap-1">
+            {VIEWS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={props.view === item.id}
+                className={cn(
+                  'inline-flex h-9 cursor-pointer items-center rounded-md border-0 px-3 text-sm font-medium',
+                  props.view === item.id ? 'bg-primary font-semibold text-primary-foreground' : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                )}
+                onClick={() => props.onView(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-none items-center gap-2">
+          <Button type="button" variant="outline" size="lg" onClick={props.onReload} disabled={props.loading}>
+            <RotateCw size={15} /> Tải lại
+          </Button>
+          <Button type="button" variant="outline" size="lg" onClick={props.onExport} disabled={props.exporting}>
+            <FileSpreadsheet size={15} /> {props.exporting ? 'Đang xuất...' : 'Xuất Excel'}
+          </Button>
+        </div>
+      </header>
+      <FilterBar className="flex-none">{props.filters}</FilterBar>
+      {props.stats}
+      {props.error ? (
+        <p role="alert" className="m-0 flex-none border-b border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
+          {props.error}
+        </p>
+      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col">{props.children}</div>
+    </FillCard>
+  );
+}
+
+interface Stat {
+  readonly label: string;
+  readonly value: number;
+  /** Tô vàng khi khác 0 (ví dụ hàng chờ kiểm định). */
+  readonly warn?: boolean;
+}
+
+/** Thanh số liệu tổng gọn một hàng, cùng kiểu thanh số liệu ở Tổng quan Kho: số lớn kèm tên. Tổng của cả tập đã lọc. */
+function StatBar({ stats }: { readonly stats: readonly Stat[] }) {
+  return (
+    <div role="group" aria-label="Số liệu tổng của tập đã lọc" className="flex flex-none divide-x divide-slate-100 border-b border-slate-200 bg-white">
+      {stats.map((stat) => (
+        <div key={stat.label} className="flex min-w-0 flex-auto items-center gap-2 px-3 py-2 2xl:px-4">
+          <span className={cn('text-xl font-bold leading-none tabular-nums', stat.warn && stat.value ? 'text-amber-700' : 'text-slate-900')}>{formatNumber(stat.value)}</span>
+          <span className="min-w-0 break-words text-xs leading-snug text-slate-500">{stat.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Phân trang ở máy chủ cho một bảng: số trang, số dòng mỗi trang (nhớ theo bảng). */
+function useServerPaging(tableId: string) {
+  const [page, setPage] = useState(1);
+  const [pageSize, rememberPageSize] = usePersistedPageSize(tableId, PAGE_SIZES, DEFAULT_PAGE_SIZE);
+  const setPageSize = useCallback(
+    (next: number) => {
+      rememberPageSize(next);
+      setPage(1);
+    },
+    [rememberPageSize],
+  );
+  return { page, setPage, pageSize, setPageSize };
+}
+
+const SORT_NOTE = 'Sắp xếp trong trang đang xem';
 
 /**
  * Báo cáo kho (T7-09): tồn theo kho, lô, serial với bốn loại tồn; nhập xuất theo
  * kỳ; lịch sử chứng từ phải duyệt. Mỗi bảng xuất được Excel toàn bộ tập đã lọc.
+ *
+ * Cả màn vừa một khung hình (`FillCard`); dữ liệu phân trang ở máy chủ (`pagination.controlled`), bấm tiêu đề cột sắp
+ * xếp các dòng của trang đang xem.
  */
 export function InventoryReports({
   warehouses,
@@ -188,53 +334,12 @@ export function InventoryReports({
   catalog?: InventoryTradeCatalog;
 }) {
   const [view, setView] = useState<ReportView>('WAREHOUSE');
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white px-[clamp(1rem,2vw,1.5rem)] py-[1.2rem] shadow-sm">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&_h2]:m-0 [&_h2]:text-base [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:text-slate-900">
-        <div>
-          <h2>Báo cáo kho</h2>
-        </div>
-      </div>
-      <div className="mb-[0.85rem] flex flex-wrap gap-[0.35rem]" role="tablist">
-        {VIEWS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={view === item.id}
-            className={cn('cursor-pointer rounded-[0.65rem] border-0 px-[0.95rem] py-2 text-sm font-medium', view === item.id ? 'bg-primary font-semibold text-primary-foreground' : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900')}
-            onClick={() => setView(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-      {view === 'MOVEMENTS' ? (
-        <MovementReportView warehouses={warehouses} />
-      ) : view === 'APPROVALS' ? (
-        <ApprovalReportView warehouses={warehouses} />
-      ) : (
-        <StockReportView key={view} groupBy={view} warehouses={warehouses} catalog={catalog} />
-      )}
-    </section>
-  );
+  if (view === 'MOVEMENTS') return <MovementReportView view={view} onView={setView} warehouses={warehouses} />;
+  if (view === 'APPROVALS') return <ApprovalReportView view={view} onView={setView} warehouses={warehouses} />;
+  return <StockReportView key={view} view={view} onView={setView} groupBy={view} warehouses={warehouses} catalog={catalog} />;
 }
 
-function ExportButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
-  return (
-    <Button type="button" variant="outline" onClick={onClick} disabled={busy}>
-      <FileSpreadsheet size={15} /> {busy ? 'Đang xuất...' : 'Xuất Excel'}
-    </Button>
-  );
-}
-
-function ReloadButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
-  return (
-    <Button type="button" variant="outline" onClick={onClick} disabled={busy}>
-      <RotateCw size={15} /> Tải lại
-    </Button>
-  );
-}
+// ---------------------------------------------------------------- Tồn theo kho, lô, serial
 
 interface StockFilters {
   search: string;
@@ -256,19 +361,115 @@ const INITIAL_STOCK_FILTERS: StockFilters = {
   includeZero: false,
 };
 
+/** Tiêu đề cột "Chờ kiểm định": tên đầy đủ (kèm "không đạt") nằm ở chú thích và thanh số liệu, để tiêu đề cột không cao quá hai dòng. */
+const BLOCKED_HEADER = <span title={STOCK_QUANTITY_LABEL.blocked}>Chờ kiểm định</span>;
+
+const WAREHOUSE_COLUMNS: readonly DataColumn<StockReportWarehouseRow>[] = [
+  {
+    key: 'warehouse',
+    header: 'Kho',
+    width: 130,
+    minWidth: 96,
+    sortValue: (row) => row.warehouseCode,
+    render: (row) => <TwoLine main={row.warehouseCode} sub={row.warehouseName} />,
+  },
+  materialColumn<StockReportWarehouseRow>(200, 126),
+  { key: 'category', header: 'Phân loại', width: 110, minWidth: 88, sortValue: (row) => row.category, render: (row) => text(row.category) },
+  numberColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.onHand, 'onHand', 106, 104),
+  numberColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.reserved, 'reserved', 90, 84),
+  { ...numberColumn<StockReportWarehouseRow>('', 'blocked', 124, 112), header: BLOCKED_HEADER, label: STOCK_QUANTITY_LABEL.blocked },
+  numberColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.available, 'available', 100, 96),
+  unitColumn<StockReportWarehouseRow>(),
+  numberColumn<StockReportWarehouseRow>('Giá bình quân', 'avgCost', 112, 108, true),
+  numberColumn<StockReportWarehouseRow>('Giá trị tồn', 'stockValue', 140, 132, true),
+];
+
+const LOT_COLUMNS: readonly DataColumn<StockReportLotRow>[] = [
+  materialColumn<StockReportLotRow>(240, 136),
+  { key: 'lotNo', header: 'Số lô', width: 130, minWidth: 90, sortValue: (row) => row.lotNo, render: (row) => row.lotNo },
+  {
+    key: 'warehouse',
+    header: 'Kho',
+    width: 140,
+    minWidth: 96,
+    sortValue: (row) => row.warehouseCode,
+    render: (row) => <TwoLine main={row.warehouseCode} sub={row.warehouseName} />,
+  },
+  {
+    key: 'expiry',
+    header: 'Hạn dùng',
+    width: 150,
+    minWidth: 120,
+    sortValue: (row) => row.expiresOn,
+    render: (row) =>
+      row.expiresOn ? (
+        <span className="flex flex-col">
+          <span>{formatDate(row.expiresOn)}</span>
+          {row.daysToExpiry === undefined ? null : (
+            <span className={cn('text-xs', row.daysToExpiry < 0 ? 'text-red-700' : 'text-slate-500')}>
+              {row.daysToExpiry < 0 ? `Đã hết hạn ${-row.daysToExpiry} ngày` : `Còn ${row.daysToExpiry} ngày`}
+            </span>
+          )}
+        </span>
+      ) : (
+        '—'
+      ),
+  },
+  {
+    key: 'quality',
+    header: 'Chất lượng',
+    width: 130,
+    minWidth: 100,
+    sortValue: (row) => QUALITY_STATUS_LABEL[row.qualityStatus],
+    render: (row) => QUALITY_STATUS_LABEL[row.qualityStatus],
+  },
+  numberColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.onHand, 'onHand', 106, 104),
+  numberColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.reserved, 'reserved', 90, 84),
+  { ...numberColumn<StockReportLotRow>('', 'blocked', 124, 112), header: BLOCKED_HEADER, label: STOCK_QUANTITY_LABEL.blocked },
+  numberColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.available, 'available', 100, 96),
+  unitColumn<StockReportLotRow>(),
+];
+
+const SERIAL_COLUMNS: readonly DataColumn<StockReportSerialRow>[] = [
+  materialColumn<StockReportSerialRow>(260, 160),
+  { key: 'serial', header: 'Serial', width: 200, minWidth: 130, sortValue: (row) => row.serialNumber, render: (row) => row.serialNumber },
+  { key: 'warehouse', header: 'Kho', width: 120, minWidth: 90, sortValue: (row) => row.warehouseCode, render: (row) => text(row.warehouseCode) },
+  {
+    key: 'stockState',
+    header: 'Trạng thái kho',
+    width: 150,
+    minWidth: 110,
+    sortValue: (row) => (row.stockState ? SERIAL_STOCK_STATE_LABEL[row.stockState] : undefined),
+    render: (row) => (row.stockState ? SERIAL_STOCK_STATE_LABEL[row.stockState] : '—'),
+  },
+  {
+    key: 'quality',
+    header: 'Chất lượng',
+    width: 140,
+    minWidth: 100,
+    sortValue: (row) => QUALITY_STATUS_LABEL[row.qualityStatus],
+    render: (row) => QUALITY_STATUS_LABEL[row.qualityStatus],
+  },
+  { key: 'updatedAt', header: 'Cập nhật', width: 160, minWidth: 130, sortValue: (row) => row.updatedAt, render: (row) => formatDateTime(row.updatedAt) },
+];
+
 function StockReportView({
+  view,
+  onView,
   groupBy,
   warehouses,
   catalog,
 }: {
+  view: ReportView;
+  onView: (view: ReportView) => void;
   groupBy: StockReportGroupBy;
   warehouses: readonly Warehouse[];
   catalog?: InventoryTradeCatalog;
 }) {
   const categoryOptions = useMemo(() => categoryFilterOptions(catalog), [catalog]);
+  const warehouseChoices = useMemo(() => warehouseOptions(warehouses), [warehouses]);
   const [filters, setFilters] = useState<StockFilters>(INITIAL_STOCK_FILTERS);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const { page, setPage, pageSize, setPageSize } = useServerPaging(`inventory.reports.${groupBy.toLowerCase()}`);
   const [report, setReport] = useState<StockReport>();
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -341,131 +542,86 @@ function StockReportView({
     }
   };
 
-  const pagination = {
-    current: page,
-    pageSize,
-    total: report?.total ?? 0,
-    showSizeChanger: true,
+  const paging = {
     pageSizeOptions: PAGE_SIZES,
-    showTotal: (total: number) => `${formatNumber(total)} dòng`,
-    onChange: (nextPage: number, nextSize: number) => {
-      setPage(nextSize === pageSize ? nextPage : 1);
-      setPageSize(nextSize);
-    },
+    controlled: { page, pageSize, total: report?.total ?? 0, onPageChange: setPage, onPageSizeChange: setPageSize },
   };
+  const waiting = loading || (!report && !error);
+  const tableProps = { loading: waiting, pagination: paging, summaryExtra: SORT_NOTE } as const;
 
   return (
-    <>
-      <div className={FILTER_ROW}>
-        <Label className={FIELD}>
-          <span>Tìm</span>
-          <Input
+    <ReportFrame
+      view={view}
+      onView={onView}
+      loading={loading}
+      exporting={exporting}
+      onReload={() => setReloadKey((key) => key + 1)}
+      onExport={() => void exportExcel()}
+      error={error}
+      stats={report ? <StockTotals report={report} /> : null}
+      filters={
+        <>
+          <FilterSearch
             value={filters.search}
-            placeholder={groupBy === 'SERIAL' ? 'Mã, tên vật tư hoặc serial' : groupBy === 'LOT' ? 'Mã, tên vật tư hoặc số lô' : 'Mã hoặc tên vật tư'}
-            onChange={(event) => update({ search: event.target.value })}
+            placeholder={groupBy === 'SERIAL' ? 'Tìm mã, tên vật tư hoặc serial' : groupBy === 'LOT' ? 'Tìm mã, tên vật tư hoặc số lô' : 'Tìm mã hoặc tên vật tư'}
+            aria-label="Tìm vật tư"
+            onChange={(value) => update({ search: value })}
           />
-        </Label>
-        <Label className={FIELD}>
-          <span>Nhóm vật tư</span>
-          <SearchableSelect options={categoryOptions} value={filters.category} height={36} onChange={(value) => update({ category: value })} />
-        </Label>
-        <Label className={FIELD}>
-          <span>Kho</span>
-          <SearchableSelect
-            options={warehouseOptions(warehouses)}
-            value={filters.warehouseCode}
-            height={36}
-            onChange={(value) => update({ warehouseCode: value })}
-          />
-        </Label>
-        {groupBy === 'LOT' ? (
-          <Label className={FIELD}>
-            <span>Hạn dùng</span>
-            <SearchableSelect
-              options={EXPIRY_OPTIONS}
-              value={filters.expiringWithinDays}
-              height={36}
-              onChange={(value) => update({ expiringWithinDays: value })}
-            />
-          </Label>
-        ) : null}
-        {groupBy === 'SERIAL' ? (
-          <Label className={FIELD}>
-            <span>Trạng thái kho</span>
-            <SearchableSelect
-              options={STOCK_STATE_OPTIONS}
-              value={filters.stockState}
-              height={36}
-              clearable={false}
-              onChange={(value) => update({ stockState: value || 'IN_STOCK' })}
-            />
-          </Label>
-        ) : null}
-        {groupBy !== 'WAREHOUSE' ? (
-          <Label className={FIELD}>
-            <span>Chất lượng</span>
-            <SearchableSelect
-              options={QUALITY_OPTIONS}
-              value={filters.qualityStatus}
-              height={36}
-              onChange={(value) => update({ qualityStatus: value })}
-            />
-          </Label>
-        ) : null}
-        {groupBy !== 'SERIAL' ? (
-          <Label className={cn(FIELD, 'min-w-0 flex-row items-center')}>
-            <input
-              type="checkbox"
-              checked={filters.includeZero}
-              onChange={(event) => update({ includeZero: event.target.checked })}
-            />
-            <span>Hiện dòng tồn bằng 0</span>
-          </Label>
-        ) : null}
-        <ReloadButton busy={loading} onClick={() => setReloadKey((key) => key + 1)} />
-        <ExportButton busy={exporting} onClick={() => void exportExcel()} />
-      </div>
-      {error ? (
-        <p role="alert" className={ALERT}>
-          {error}
-        </p>
-      ) : null}
-      {report ? <StockTotals report={report} /> : null}
+          <FilterSelect aria-label="Lọc theo nhóm vật tư" value={filters.category} options={categoryOptions} searchable onChange={(value) => update({ category: value })} />
+          <FilterSelect aria-label="Lọc theo kho" value={filters.warehouseCode} options={warehouseChoices} searchable onChange={(value) => update({ warehouseCode: value })} />
+          {groupBy === 'LOT' ? (
+            <FilterSelect aria-label="Lọc theo hạn dùng" value={filters.expiringWithinDays} options={EXPIRY_OPTIONS} onChange={(value) => update({ expiringWithinDays: value })} />
+          ) : null}
+          {groupBy === 'SERIAL' ? (
+            <FilterSelect aria-label="Lọc theo trạng thái kho" value={filters.stockState} options={STOCK_STATE_OPTIONS} onChange={(value) => update({ stockState: value || 'IN_STOCK' })} />
+          ) : null}
+          {groupBy !== 'WAREHOUSE' ? (
+            <FilterSelect aria-label="Lọc theo chất lượng" value={filters.qualityStatus} options={QUALITY_OPTIONS} onChange={(value) => update({ qualityStatus: value })} />
+          ) : null}
+          {groupBy !== 'SERIAL' ? (
+            <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-border bg-white px-3 text-sm text-slate-700">
+              <input type="checkbox" checked={filters.includeZero} onChange={(event) => update({ includeZero: event.target.checked })} />
+              <span>Hiện dòng tồn bằng 0</span>
+            </label>
+          ) : null}
+        </>
+      }
+    >
       {groupBy === 'WAREHOUSE' ? (
-        <Table<StockReportWarehouseRow>
-          rowKey={(row) => `${row.warehouseId}:${row.materialId}`}
-          size="small"
-          loading={loading}
+        <DataTable<StockReportWarehouseRow>
+          className="min-h-0 flex-1"
+          tableId="inventory.reports.warehouse"
+          aria-label="Tồn theo kho"
           columns={WAREHOUSE_COLUMNS}
-          dataSource={report?.groupBy === 'WAREHOUSE' ? [...report.rows] : []}
-          pagination={pagination}
-          scroll={{ x: 'max-content' }}
-          locale={{ emptyText: 'Không có dòng tồn nào khớp bộ lọc.' }}
+          rows={report?.groupBy === 'WAREHOUSE' ? report.rows : []}
+          rowKey={(row) => `${row.warehouseId}:${row.materialId}`}
+          empty="Không có dòng tồn nào khớp bộ lọc."
+          {...tableProps}
         />
       ) : groupBy === 'LOT' ? (
-        <Table<StockReportLotRow>
-          rowKey={(row) => `${row.lotId}:${row.warehouseId}`}
-          size="small"
-          loading={loading}
+        <DataTable<StockReportLotRow>
+          className="min-h-0 flex-1"
+          tableId="inventory.reports.lot"
+          aria-label="Tồn theo lô"
           columns={LOT_COLUMNS}
-          dataSource={report?.groupBy === 'LOT' ? [...report.rows] : []}
-          pagination={pagination}
-          scroll={{ x: 'max-content' }}
-          locale={{ emptyText: 'Không có lô nào khớp bộ lọc.' }}
+          rows={report?.groupBy === 'LOT' ? report.rows : []}
+          rowKey={(row) => `${row.lotId}:${row.warehouseId}`}
+          empty="Không có lô nào khớp bộ lọc."
+          {...tableProps}
         />
       ) : (
-        <Table<StockReportSerialRow>
-          rowKey="serialId"
-          size="small"
-          loading={loading}
+        <DataTable<StockReportSerialRow>
+          className="min-h-0 flex-1"
+          tableId="inventory.reports.serial"
+          aria-label="Tồn theo serial"
           columns={SERIAL_COLUMNS}
-          dataSource={report?.groupBy === 'SERIAL' ? [...report.rows] : []}
-          pagination={pagination}
-          scroll={{ x: 'max-content' }}
-          locale={{ emptyText: 'Không có serial nào khớp bộ lọc.' }}
+          rows={report?.groupBy === 'SERIAL' ? report.rows : []}
+          rowKey={(row) => row.serialId}
+          empty="Không có serial nào khớp bộ lọc."
+          {...tableProps}
         />
       )}
-    </>
+    </ReportFrame>
   );
 }
 
@@ -473,135 +629,31 @@ function StockTotals({ report }: { report: StockReport }) {
   if (report.groupBy === 'SERIAL') {
     const totals = report.totals;
     return (
-      <div className={STAT_STRIP}>
-        <span>Serial <strong>{formatNumber(totals.serials)}</strong></span>
-        <span>Trong kho <strong>{formatNumber(totals.inStock)}</strong></span>
-        <span className={totals.blocked ? STAT_WARN : undefined}>
-          {STOCK_QUANTITY_LABEL.blocked} <strong>{formatNumber(totals.blocked)}</strong>
-        </span>
-        <span>{STOCK_QUANTITY_LABEL.available} <strong>{formatNumber(totals.available)}</strong></span>
-      </div>
+      <StatBar
+        stats={[
+          { label: 'Serial', value: totals.serials },
+          { label: 'Trong kho', value: totals.inStock },
+          { label: STOCK_QUANTITY_LABEL.blocked, value: totals.blocked, warn: true },
+          { label: STOCK_QUANTITY_LABEL.available, value: totals.available },
+        ]}
+      />
     );
   }
   const totals = report.totals;
   return (
-    <div className={STAT_STRIP}>
-      <span>{STOCK_QUANTITY_LABEL.onHand} <strong>{formatNumber(totals.onHand)}</strong></span>
-      <span>{STOCK_QUANTITY_LABEL.reserved} <strong>{formatNumber(totals.reserved)}</strong></span>
-      <span className={totals.blocked ? STAT_WARN : undefined}>
-        {STOCK_QUANTITY_LABEL.blocked} <strong>{formatNumber(totals.blocked)}</strong>
-      </span>
-      <span>{STOCK_QUANTITY_LABEL.available} <strong>{formatNumber(totals.available)}</strong></span>
-      {totals.stockValue !== undefined ? (
-        <span>Giá trị tồn <strong>{formatNumber(totals.stockValue)}</strong></span>
-      ) : null}
-    </div>
+    <StatBar
+      stats={[
+        { label: STOCK_QUANTITY_LABEL.onHand, value: totals.onHand },
+        { label: STOCK_QUANTITY_LABEL.reserved, value: totals.reserved },
+        { label: STOCK_QUANTITY_LABEL.blocked, value: totals.blocked, warn: true },
+        { label: STOCK_QUANTITY_LABEL.available, value: totals.available },
+        ...(totals.stockValue !== undefined ? [{ label: 'Giá trị tồn', value: totals.stockValue }] : []),
+      ]}
+    />
   );
 }
 
-const materialColumn = <TRow extends { materialCode: string; materialName: string }>(): TableColumnsType<TRow>[number] => ({
-  title: 'Vật tư',
-  key: 'material',
-  render: (_value, row) => (
-    <>
-      <strong className={CODE}>{row.materialCode}</strong>
-      <span className={SUB}>{row.materialName}</span>
-    </>
-  ),
-});
-
-const WAREHOUSE_COLUMNS: TableColumnsType<StockReportWarehouseRow> = [
-  {
-    title: 'Kho',
-    key: 'warehouse',
-    width: 150,
-    render: (_value, row) => (
-      <>
-        {row.warehouseCode}
-        <span className={SUB}>{row.warehouseName}</span>
-      </>
-    ),
-  },
-  materialColumn<StockReportWarehouseRow>(),
-  {
-    title: 'Phân loại',
-    dataIndex: 'category',
-    key: 'category',
-    width: 140,
-    render: (value?: string) => value || '—',
-  },
-  { title: 'Đơn vị', dataIndex: 'unit', key: 'unit', width: 80 },
-  quantityColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.onHand, 'onHand'),
-  quantityColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.reserved, 'reserved'),
-  quantityColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.blocked, 'blocked'),
-  quantityColumn<StockReportWarehouseRow>(STOCK_QUANTITY_LABEL.available, 'available'),
-  quantityColumn<StockReportWarehouseRow>('Giá bình quân', 'avgCost'),
-  quantityColumn<StockReportWarehouseRow>('Giá trị tồn', 'stockValue'),
-];
-
-const LOT_COLUMNS: TableColumnsType<StockReportLotRow> = [
-  materialColumn<StockReportLotRow>(),
-  { title: 'Số lô', dataIndex: 'lotNo', key: 'lotNo', width: 120 },
-  { title: 'Kho', dataIndex: 'warehouseCode', key: 'warehouse', width: 110 },
-  {
-    title: 'Hạn dùng',
-    key: 'expiry',
-    width: 140,
-    render: (_value, row) =>
-      row.expiresOn ? (
-        <>
-          {formatDate(row.expiresOn)}
-          <span className={SUB}>
-            {row.daysToExpiry === undefined
-              ? ''
-              : row.daysToExpiry < 0
-                ? `Đã hết hạn ${-row.daysToExpiry} ngày`
-                : `Còn ${row.daysToExpiry} ngày`}
-          </span>
-        </>
-      ) : (
-        '—'
-      ),
-  },
-  {
-    title: 'Chất lượng',
-    dataIndex: 'qualityStatus',
-    key: 'quality',
-    width: 130,
-    render: (value: QualityStatus) => QUALITY_STATUS_LABEL[value],
-  },
-  quantityColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.onHand, 'onHand'),
-  quantityColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.reserved, 'reserved'),
-  quantityColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.blocked, 'blocked'),
-  quantityColumn<StockReportLotRow>(STOCK_QUANTITY_LABEL.available, 'available'),
-];
-
-const SERIAL_COLUMNS: TableColumnsType<StockReportSerialRow> = [
-  materialColumn<StockReportSerialRow>(),
-  { title: 'Serial', dataIndex: 'serialNumber', key: 'serial', width: 180 },
-  { title: 'Kho', dataIndex: 'warehouseCode', key: 'warehouse', width: 110, render: (value?: string) => value ?? '—' },
-  {
-    title: 'Trạng thái kho',
-    dataIndex: 'stockState',
-    key: 'stockState',
-    width: 140,
-    render: (value?: SerialStockState) => (value ? SERIAL_STOCK_STATE_LABEL[value] : '—'),
-  },
-  {
-    title: 'Chất lượng',
-    dataIndex: 'qualityStatus',
-    key: 'quality',
-    width: 140,
-    render: (value: QualityStatus) => QUALITY_STATUS_LABEL[value],
-  },
-  {
-    title: 'Cập nhật',
-    dataIndex: 'updatedAt',
-    key: 'updatedAt',
-    width: 160,
-    render: (value: string) => formatDateTime(value),
-  },
-];
+// ---------------------------------------------------------------- Nhập xuất
 
 interface PeriodFilters {
   fromDate: string;
@@ -614,6 +666,7 @@ function initialPeriod(): PeriodFilters {
   return { fromDate: `${today.slice(0, 8)}01`, toDate: today, warehouseCode: '' };
 }
 
+/** Ngày từ, ngày đến và kho: ba ô lọc chung của báo cáo theo kỳ. */
 function PeriodFields({
   value,
   warehouses,
@@ -623,121 +676,132 @@ function PeriodFields({
   warehouses: readonly Warehouse[];
   onChange: (patch: Partial<PeriodFilters>) => void;
 }) {
+  const choices = useMemo(() => warehouseOptions(warehouses), [warehouses]);
   return (
     <>
-      <Label className={FIELD}>
-        <span>Từ ngày</span>
-        <Input type="date" value={value.fromDate} max={value.toDate} onChange={(event) => onChange({ fromDate: event.target.value })} />
-      </Label>
-      <Label className={FIELD}>
-        <span>Đến ngày</span>
-        <Input type="date" value={value.toDate} min={value.fromDate} onChange={(event) => onChange({ toDate: event.target.value })} />
-      </Label>
-      <Label className={FIELD}>
-        <span>Kho</span>
-        <SearchableSelect
-          options={warehouseOptions(warehouses)}
-          value={value.warehouseCode}
-          height={36}
-          onChange={(code) => onChange({ warehouseCode: code })}
-        />
-      </Label>
+      <FilterDateRange
+        fromLabel="Từ ngày"
+        toLabel="Đến ngày"
+        from={value.fromDate}
+        to={value.toDate}
+        onFromChange={(fromDate) => onChange({ fromDate })}
+        onToChange={(toDate) => onChange({ toDate })}
+      />
+      <FilterSelect aria-label="Lọc theo kho" value={value.warehouseCode} options={choices} searchable onChange={(warehouseCode) => onChange({ warehouseCode })} />
     </>
   );
 }
 
-const amountColumns = <TRow extends object>(): TableColumnsType<TRow> => [
-  quantityColumn<TRow>('SL nhập', 'quantityIn' as keyof TRow & string),
-  quantityColumn<TRow>('SL xuất', 'quantityOut' as keyof TRow & string),
-  quantityColumn<TRow>('Giá trị nhập', 'valueIn' as keyof TRow & string),
-  quantityColumn<TRow>('Giá trị xuất', 'valueOut' as keyof TRow & string),
-  quantityColumn<TRow>('Số bút toán', 'entries' as keyof TRow & string),
+const amountColumns = <TRow extends object>(): DataColumn<TRow>[] => [
+  numberColumn<TRow>('SL nhập', 'quantityIn' as keyof TRow & string, 110, 84, true),
+  numberColumn<TRow>('SL xuất', 'quantityOut' as keyof TRow & string, 110, 84, true),
+  numberColumn<TRow>('Giá trị nhập', 'valueIn' as keyof TRow & string, 140, 128, true),
+  numberColumn<TRow>('Giá trị xuất', 'valueOut' as keyof TRow & string, 140, 128, true),
+  numberColumn<TRow>('Số bút toán', 'entries' as keyof TRow & string, 110, 84, true),
 ];
 
-const SUMMARY_COLUMNS: TableColumnsType<StockMovementSummaryRow> = [
+const SUMMARY_COLUMNS: readonly DataColumn<StockMovementSummaryRow>[] = [
   {
-    title: 'Nhóm',
-    dataIndex: 'category',
     key: 'category',
-    render: (value: StockMovementCategory) => MOVEMENT_CATEGORY_LABEL[value],
+    header: 'Nhóm',
+    width: 220,
+    minWidth: 140,
+    sortValue: (row) => MOVEMENT_CATEGORY_LABEL[row.category],
+    render: (row) => MOVEMENT_CATEGORY_LABEL[row.category],
   },
   ...amountColumns<StockMovementSummaryRow>(),
 ];
 
-const BREAKDOWN_COLUMNS: TableColumnsType<StockMovementBreakdownRow> = [
+const BREAKDOWN_COLUMNS: readonly DataColumn<StockMovementBreakdownRow>[] = [
   {
-    title: 'Nhóm',
-    dataIndex: 'category',
     key: 'category',
+    header: 'Nhóm',
     width: 150,
-    render: (value: StockMovementCategory) => MOVEMENT_CATEGORY_LABEL[value],
+    minWidth: 110,
+    sortValue: (row) => MOVEMENT_CATEGORY_LABEL[row.category],
+    render: (row) => MOVEMENT_CATEGORY_LABEL[row.category],
   },
   {
-    title: 'Loại chứng từ',
-    dataIndex: 'docType',
     key: 'docType',
-    width: 170,
-    render: (value?: StockDocumentType) => (value ? STOCK_DOCUMENT_TYPE_LABEL[value] : 'Không có chứng từ'),
+    header: 'Loại chứng từ',
+    width: 190,
+    minWidth: 130,
+    sortValue: (row) => (row.docType ? STOCK_DOCUMENT_TYPE_LABEL[row.docType] : 'Không có chứng từ'),
+    render: (row) => (row.docType ? STOCK_DOCUMENT_TYPE_LABEL[row.docType] : 'Không có chứng từ'),
   },
-  { title: 'Kho', dataIndex: 'warehouseCode', key: 'warehouse', width: 110 },
+  {
+    key: 'warehouse',
+    header: 'Kho',
+    width: 150,
+    minWidth: 100,
+    sortValue: (row) => row.warehouseCode,
+    render: (row) => <TwoLine main={row.warehouseCode} sub={row.warehouseName} />,
+  },
   ...amountColumns<StockMovementBreakdownRow>(),
 ];
 
-const LINE_COLUMNS: TableColumnsType<StockMovementLine> = [
+const LINE_COLUMNS: readonly DataColumn<StockMovementLine>[] = [
+  { key: 'postedAt', header: 'Ghi sổ', width: 140, minWidth: 110, sortValue: (line) => line.postedAt, render: (line) => formatDateTime(line.postedAt) },
   {
-    title: 'Ghi sổ',
-    dataIndex: 'postedAt',
-    key: 'postedAt',
-    width: 150,
-    render: (value: string) => formatDateTime(value),
-  },
-  {
-    title: 'Chứng từ',
     key: 'document',
+    header: 'Chứng từ',
     width: 190,
-    render: (_value, line) => (
-      <>
-        <strong className={CODE}>{line.documentCode ?? line.transactionCode}</strong>
-        <span className={SUB}>
-          {line.docType ? STOCK_DOCUMENT_TYPE_LABEL[line.docType] : 'Không có chứng từ'}
-          {line.reversesDocumentCode ? ` · đảo ${line.reversesDocumentCode}` : ''}
-        </span>
-      </>
+    minWidth: 130,
+    sortValue: (line) => line.documentCode ?? line.transactionCode,
+    render: (line) => (
+      <TwoLine
+        main={line.documentCode ?? line.transactionCode}
+        sub={`${line.docType ? STOCK_DOCUMENT_TYPE_LABEL[line.docType] : 'Không có chứng từ'}${line.reversesDocumentCode ? ` · đảo ${line.reversesDocumentCode}` : ''}`}
+      />
     ),
   },
   {
-    title: 'Nhóm',
-    dataIndex: 'category',
     key: 'category',
-    width: 140,
-    render: (value: StockMovementCategory) => MOVEMENT_CATEGORY_LABEL[value],
+    header: 'Nhóm',
+    width: 130,
+    minWidth: 100,
+    sortValue: (line) => MOVEMENT_CATEGORY_LABEL[line.category],
+    render: (line) => MOVEMENT_CATEGORY_LABEL[line.category],
   },
-  { title: 'Kho', dataIndex: 'warehouseCode', key: 'warehouse', width: 100 },
-  materialColumn<StockMovementLine>(),
+  { key: 'warehouse', header: 'Kho', width: 90, minWidth: 76, sortValue: (line) => line.warehouseCode, render: (line) => line.warehouseCode },
+  materialColumn<StockMovementLine>(250, 150),
   {
-    title: 'Số lượng',
-    dataIndex: 'quantity',
     key: 'quantity',
-    width: 100,
-    render: (value: number) => (
-      <span className={cn('tabular-nums font-bold', value < 0 ? 'text-red-700' : 'text-green-700')}>
-        {value > 0 ? '+' : ''}
-        {formatNumber(value)}
+    header: 'Số lượng',
+    width: 110,
+    minWidth: 100,
+    align: 'right',
+    sortValue: (line) => line.quantity,
+    render: (line) => (
+      <span className={cn('font-semibold tabular-nums', line.quantity < 0 ? 'text-red-700' : 'text-emerald-700')}>
+        {line.quantity > 0 ? '+' : ''}
+        {formatNumber(line.quantity)}
       </span>
     ),
   },
-  quantityColumn<StockMovementLine>('Đơn giá', 'unitCost'),
-  quantityColumn<StockMovementLine>('Giá trị', 'value'),
+  unitColumn<StockMovementLine>(),
+  numberColumn<StockMovementLine>('Đơn giá', 'unitCost', 112, 104, true),
+  numberColumn<StockMovementLine>('Giá trị', 'value', 140, 128, true),
 ];
 
-function MovementReportView({ warehouses }: { warehouses: readonly Warehouse[] }) {
+type MovementPart = 'LINES' | 'SUMMARY' | 'BREAKDOWN';
+
+function MovementReportView({
+  view,
+  onView,
+  warehouses,
+}: {
+  view: ReportView;
+  onView: (view: ReportView) => void;
+  warehouses: readonly Warehouse[];
+}) {
   const [period, setPeriod] = useState<PeriodFilters>(initialPeriod);
   const [category, setCategory] = useState('');
   const [docType, setDocType] = useState('');
   const [searchText, setSearchText] = useState('');
+  const [part, setPart] = useState<MovementPart>('LINES');
   const search = useDebounced(searchText);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const { page, setPage, pageSize, setPageSize } = useServerPaging('inventory.reports.movements');
   const [report, setReport] = useState<StockMovementReport>();
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -758,7 +822,7 @@ function MovementReportView({ warehouses }: { warehouses: readonly Warehouse[] }
 
   useEffect(() => {
     setPage(1);
-  }, [query]);
+  }, [query, setPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -802,139 +866,150 @@ function MovementReportView({ warehouses }: { warehouses: readonly Warehouse[] }
   };
 
   const totals = report?.totals;
+  const waiting = loading || (!report && !error);
+  const partOptions = [
+    { id: 'LINES' as const, label: 'Bút toán chi tiết', count: report?.total },
+    { id: 'SUMMARY' as const, label: 'Tổng theo nhóm', count: report?.summary.length },
+    { id: 'BREAKDOWN' as const, label: 'Theo loại chứng từ và kho', count: report?.breakdown.length },
+  ];
+
   return (
-    <>
-      <div className={FILTER_ROW}>
-        <PeriodFields value={period} warehouses={warehouses} onChange={(patch) => setPeriod((current) => ({ ...current, ...patch }))} />
-        <Label className={FIELD}>
-          <span>Nhóm</span>
-          <SearchableSelect options={MOVEMENT_CATEGORY_OPTIONS} value={category} height={36} onChange={setCategory} />
-        </Label>
-        <Label className={FIELD}>
-          <span>Loại chứng từ</span>
-          <SearchableSelect options={DOC_TYPE_OPTIONS} value={docType} height={36} onChange={setDocType} />
-        </Label>
-        <Label className={FIELD}>
-          <span>Tìm</span>
-          <Input value={searchText} placeholder="Mã, tên vật tư hoặc mã chứng từ" onChange={(event) => setSearchText(event.target.value)} />
-        </Label>
-        <ReloadButton busy={loading} onClick={() => setReloadKey((key) => key + 1)} />
-        <ExportButton busy={exporting} onClick={() => void exportExcel()} />
-      </div>
-      {error ? (
-        <p role="alert" className={ALERT}>
-          {error}
-        </p>
-      ) : null}
-      {totals ? (
-        <div className={STAT_STRIP}>
-          <span>SL nhập <strong>{formatNumber(totals.quantityIn)}</strong></span>
-          <span>SL xuất <strong>{formatNumber(totals.quantityOut)}</strong></span>
-          <span>Giá trị nhập <strong>{formatNumber(totals.valueIn)}</strong></span>
-          <span>Giá trị xuất <strong>{formatNumber(totals.valueOut)}</strong></span>
-          <span>Bút toán <strong>{formatNumber(totals.entries)}</strong></span>
-        </div>
-      ) : null}
-      <h3 className={COUNT_HINT}>Tổng theo nhóm</h3>
-      <Table<StockMovementSummaryRow>
-        rowKey="category"
-        size="small"
-        loading={loading}
-        columns={SUMMARY_COLUMNS}
-        dataSource={report ? [...report.summary] : []}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-      />
-      <h3 className={COUNT_HINT}>Theo loại chứng từ và kho</h3>
-      <Table<StockMovementBreakdownRow>
-        rowKey={(row) => `${row.category}:${row.docType ?? ''}:${row.warehouseCode}`}
-        size="small"
-        loading={loading}
-        columns={BREAKDOWN_COLUMNS}
-        dataSource={report ? [...report.breakdown] : []}
-        pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: 'Không có phát sinh trong kỳ.' }}
-      />
-      <h3 className={COUNT_HINT}>Bút toán chi tiết</h3>
-      <Table<StockMovementLine>
-        rowKey="transactionId"
-        size="small"
-        loading={loading}
-        columns={LINE_COLUMNS}
-        dataSource={report ? [...report.lines] : []}
-        pagination={{
-          current: page,
-          pageSize,
-          total: report?.total ?? 0,
-          showSizeChanger: true,
-          pageSizeOptions: PAGE_SIZES,
-          showTotal: (total: number) => `${formatNumber(total)} bút toán`,
-          onChange: (nextPage: number, nextSize: number) => {
-            setPage(nextSize === pageSize ? nextPage : 1);
-            setPageSize(nextSize);
-          },
-        }}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: 'Không có bút toán trong kỳ.' }}
-      />
-    </>
+    <ReportFrame
+      view={view}
+      onView={onView}
+      loading={loading}
+      exporting={exporting}
+      onReload={() => setReloadKey((key) => key + 1)}
+      onExport={() => void exportExcel()}
+      error={error}
+      stats={
+        totals ? (
+          <StatBar
+            stats={[
+              { label: 'SL nhập', value: totals.quantityIn },
+              { label: 'SL xuất', value: totals.quantityOut },
+              { label: 'Giá trị nhập', value: totals.valueIn },
+              { label: 'Giá trị xuất', value: totals.valueOut },
+              { label: 'Bút toán', value: totals.entries },
+            ]}
+          />
+        ) : null
+      }
+      filters={
+        <>
+          <FilterSearch value={searchText} placeholder="Tìm mã, tên vật tư hoặc mã chứng từ" aria-label="Tìm bút toán" onChange={setSearchText} />
+          <PeriodFields value={period} warehouses={warehouses} onChange={(patch) => setPeriod((current) => ({ ...current, ...patch }))} />
+          <FilterSelect aria-label="Lọc theo nhóm nhập xuất" value={category} options={MOVEMENT_CATEGORY_OPTIONS} onChange={setCategory} />
+          <FilterSelect aria-label="Lọc theo loại chứng từ" value={docType} options={DOC_TYPE_OPTIONS} onChange={setDocType} />
+          <FilterChips aria-label="Phần báo cáo" options={partOptions} value={part} onChange={setPart} />
+        </>
+      }
+    >
+      {part === 'LINES' ? (
+        <DataTable<StockMovementLine>
+          className="min-h-0 flex-1"
+          tableId="inventory.reports.movements"
+          aria-label="Bút toán chi tiết"
+          columns={LINE_COLUMNS}
+          rows={report?.lines ?? []}
+          rowKey={(line) => line.transactionId}
+          loading={waiting}
+          empty="Không có bút toán trong kỳ."
+          summaryExtra={SORT_NOTE}
+          pagination={{
+            pageSizeOptions: PAGE_SIZES,
+            controlled: { page, pageSize, total: report?.total ?? 0, onPageChange: setPage, onPageSizeChange: setPageSize },
+          }}
+        />
+      ) : part === 'SUMMARY' ? (
+        <DataTable<StockMovementSummaryRow>
+          className="min-h-0 flex-1"
+          tableId="inventory.reports.movement-summary"
+          aria-label="Tổng theo nhóm"
+          columns={SUMMARY_COLUMNS}
+          rows={report?.summary ?? []}
+          rowKey={(row) => row.category}
+          loading={waiting}
+          empty="Không có phát sinh trong kỳ."
+        />
+      ) : (
+        <DataTable<StockMovementBreakdownRow>
+          className="min-h-0 flex-1"
+          tableId="inventory.reports.movement-breakdown"
+          aria-label="Theo loại chứng từ và kho"
+          columns={BREAKDOWN_COLUMNS}
+          rows={report?.breakdown ?? []}
+          rowKey={(row) => `${row.category}:${row.docType ?? ''}:${row.warehouseCode}`}
+          loading={waiting}
+          empty="Không có phát sinh trong kỳ."
+        />
+      )}
+    </ReportFrame>
   );
 }
 
-const APPROVAL_COLUMNS: TableColumnsType<StockApprovalReportRow> = [
+// ---------------------------------------------------------------- Lịch sử duyệt
+
+const APPROVAL_COLUMNS: readonly DataColumn<StockApprovalReportRow>[] = [
   {
-    title: 'Chứng từ',
     key: 'document',
-    width: 190,
-    render: (_value, row) => (
-      <>
-        <strong className={CODE}>{row.documentCode}</strong>
-        <span className={SUB}>
-          {STOCK_DOCUMENT_TYPE_LABEL[row.docType]} · {formatDate(row.documentDate)}
-        </span>
-      </>
-    ),
+    header: 'Chứng từ',
+    width: 200,
+    minWidth: 140,
+    sortValue: (row) => row.documentCode,
+    render: (row) => <TwoLine main={row.documentCode} sub={`${STOCK_DOCUMENT_TYPE_LABEL[row.docType]} · ${formatDate(row.documentDate)}`} />,
   },
-  { title: 'Kho', dataIndex: 'warehouseCode', key: 'warehouse', width: 100 },
+  { key: 'warehouse', header: 'Kho', width: 84, minWidth: 76, sortValue: (row) => row.warehouseCode, render: (row) => row.warehouseCode },
   {
-    title: 'Trạng thái',
-    dataIndex: 'status',
     key: 'status',
+    header: 'Trạng thái',
     width: 120,
-    render: (value: StockDocumentStatus) => <DocumentStatusBadge status={value} />,
+    minWidth: 112,
+    sortValue: (row) => STOCK_DOCUMENT_STATUS_LABEL[row.status],
+    render: (row) => <DocumentStatusBadge status={row.status} />,
   },
   {
-    title: 'Lý do',
     key: 'reason',
-    width: 240,
-    render: (_value, row) => (
-      <>
-        {row.reason ?? '—'}
-        {row.rejectReason ? <span className={SUB}>Từ chối: {row.rejectReason}</span> : null}
-      </>
+    header: 'Lý do',
+    width: 220,
+    minWidth: 100,
+    sortValue: (row) => row.reason,
+    render: (row) => (
+      <span className="flex flex-col">
+        <span>{row.reason ?? '—'}</span>
+        {row.rejectReason ? <span className="text-xs text-red-700">Từ chối: {row.rejectReason}</span> : null}
+      </span>
     ),
   },
-  { title: 'Lập', key: 'created', width: 150, render: (_value, row) => <Actor id={row.createdBy} at={row.createdAt} /> },
+  { key: 'created', header: 'Lập', width: 130, minWidth: 100, sortValue: (row) => row.createdAt, render: (row) => <Actor id={row.createdBy} at={row.createdAt} /> },
   {
-    title: 'Duyệt hoặc từ chối',
     key: 'decision',
-    width: 160,
-    render: (_value, row) =>
-      row.rejectedAt ? <Actor id={row.rejectedBy} at={row.rejectedAt} /> : <Actor id={row.approvedBy} at={row.approvedAt} />,
+    header: 'Duyệt / từ chối',
+    label: 'Duyệt hoặc từ chối',
+    width: 140,
+    minWidth: 100,
+    sortValue: (row) => row.rejectedAt ?? row.approvedAt,
+    render: (row) => (row.rejectedAt ? <Actor id={row.rejectedBy} at={row.rejectedAt} /> : <Actor id={row.approvedBy} at={row.approvedAt} />),
   },
-  { title: 'Ghi sổ', key: 'posted', width: 150, render: (_value, row) => <Actor id={row.postedBy} at={row.postedAt} /> },
-  quantityColumn<StockApprovalReportRow>('SL tăng', 'quantityIn'),
-  quantityColumn<StockApprovalReportRow>('SL giảm', 'quantityOut'),
-  quantityColumn<StockApprovalReportRow>('Giá trị', 'value'),
+  { key: 'posted', header: 'Ghi sổ', width: 130, minWidth: 100, sortValue: (row) => row.postedAt, render: (row) => <Actor id={row.postedBy} at={row.postedAt} /> },
+  numberColumn<StockApprovalReportRow>('SL tăng', 'quantityIn', 90, 84, true),
+  numberColumn<StockApprovalReportRow>('SL giảm', 'quantityOut', 90, 84, true),
+  numberColumn<StockApprovalReportRow>('Giá trị', 'value', 120, 116, true),
 ];
 
-function ApprovalReportView({ warehouses }: { warehouses: readonly Warehouse[] }) {
+function ApprovalReportView({
+  view,
+  onView,
+  warehouses,
+}: {
+  view: ReportView;
+  onView: (view: ReportView) => void;
+  warehouses: readonly Warehouse[];
+}) {
   const [period, setPeriod] = useState<PeriodFilters>(initialPeriod);
   const [docType, setDocType] = useState('');
   const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const { page, setPage, pageSize, setPageSize } = useServerPaging('inventory.reports.approvals');
   const [report, setReport] = useState<StockApprovalReport>();
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -954,7 +1029,7 @@ function ApprovalReportView({ warehouses }: { warehouses: readonly Warehouse[] }
 
   useEffect(() => {
     setPage(1);
-  }, [query]);
+  }, [query, setPage]);
 
   const load = useCallback(
     (paging: { limit: number; offset: number }) => loadApprovalReport({ ...query, ...paging }),
@@ -1001,46 +1076,37 @@ function ApprovalReportView({ warehouses }: { warehouses: readonly Warehouse[] }
   };
 
   return (
-    <>
-      <div className={FILTER_ROW}>
-        <PeriodFields value={period} warehouses={warehouses} onChange={(patch) => setPeriod((current) => ({ ...current, ...patch }))} />
-        <Label className={FIELD}>
-          <span>Loại chứng từ</span>
-          <SearchableSelect options={APPROVAL_TYPE_OPTIONS} value={docType} height={36} onChange={setDocType} />
-        </Label>
-        <Label className={FIELD}>
-          <span>Trạng thái</span>
-          <SearchableSelect options={STATUS_OPTIONS} value={status} height={36} onChange={setStatus} />
-        </Label>
-        <ReloadButton busy={loading} onClick={() => setReloadKey((key) => key + 1)} />
-        <ExportButton busy={exporting} onClick={() => void exportExcel()} />
-      </div>
-      {error ? (
-        <p role="alert" className={ALERT}>
-          {error}
-        </p>
-      ) : null}
-      <Table<StockApprovalReportRow>
-        rowKey="documentId"
-        size="small"
-        loading={loading}
+    <ReportFrame
+      view={view}
+      onView={onView}
+      loading={loading}
+      exporting={exporting}
+      onReload={() => setReloadKey((key) => key + 1)}
+      onExport={() => void exportExcel()}
+      error={error}
+      filters={
+        <>
+          <PeriodFields value={period} warehouses={warehouses} onChange={(patch) => setPeriod((current) => ({ ...current, ...patch }))} />
+          <FilterSelect aria-label="Lọc theo loại chứng từ" value={docType} options={APPROVAL_TYPE_OPTIONS} onChange={setDocType} />
+          <FilterSelect aria-label="Lọc theo trạng thái" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
+        </>
+      }
+    >
+      <DataTable<StockApprovalReportRow>
+        className="min-h-0 flex-1"
+        tableId="inventory.reports.approvals"
+        aria-label="Lịch sử duyệt"
         columns={APPROVAL_COLUMNS}
-        dataSource={report ? [...report.rows] : []}
+        rows={report?.rows ?? []}
+        rowKey={(row) => row.documentId}
+        loading={loading || (!report && !error)}
+        empty="Không có chứng từ phải duyệt trong kỳ."
+        summaryExtra={SORT_NOTE}
         pagination={{
-          current: page,
-          pageSize,
-          total: report?.total ?? 0,
-          showSizeChanger: true,
           pageSizeOptions: PAGE_SIZES,
-          showTotal: (total: number) => `${formatNumber(total)} chứng từ`,
-          onChange: (nextPage: number, nextSize: number) => {
-            setPage(nextSize === pageSize ? nextPage : 1);
-            setPageSize(nextSize);
-          },
+          controlled: { page, pageSize, total: report?.total ?? 0, onPageChange: setPage, onPageSizeChange: setPageSize },
         }}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: 'Không có chứng từ phải duyệt trong kỳ.' }}
       />
-    </>
+    </ReportFrame>
   );
 }

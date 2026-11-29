@@ -58,6 +58,7 @@ import { galleryItemsFromAttachments, MediaGallery } from './media-gallery';
 import { PostEditHistoryDialog } from './post-edit-history-dialog';
 import { ReactionIcon } from './reaction-icon';
 import { ReactionPicker } from './reaction-picker';
+import { SingleImageLightbox } from './image-lightbox';
 import { UserAvatar } from './user-avatar';
 import { ReactionSummary } from './reaction-summary';
 import { PostMenu } from './post-menu';
@@ -78,29 +79,37 @@ import {
 const CLAMP_HEIGHT = 168;
 
 /**
- * Ảnh lớn của bài "đã cập nhật ảnh đại diện" (kiểu Facebook): ảnh tròn to giữa dải nền, bấm mở ảnh gốc ở thẻ mới.
+ * Ảnh lớn của bài "đã cập nhật ảnh đại diện" (kiểu Facebook): ảnh tròn to giữa dải nền, bấm mở ảnh gốc trong hộp xem ảnh.
  * Ảnh lấy theo danh bạ (ảnh đại diện hiện tại); người đã gỡ ảnh hoặc ảnh lỗi thì không vẽ gì.
  */
 function ActivityAvatarPreview({ user }: { readonly user: SocialUserRef }) {
   const url = useAvatarUrl(user);
   const [broken, setBroken] = useState(false);
+  const [open, setOpen] = useState(false);
   if (!url || broken) return null;
   return (
-    <a
-      className={extras.activityCover}
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={`Xem ảnh đại diện của ${user.name}`}
-    >
-      <img
-        className={extras.activityPreview}
-        src={url}
-        alt={`Ảnh đại diện của ${user.name}`}
-        loading="lazy"
-        onError={() => setBroken(true)}
-      />
-    </a>
+    <>
+      <button
+        type="button"
+        className={extras.activityCover}
+        aria-label={`Xem ảnh đại diện của ${user.name}`}
+        onClick={() => setOpen(true)}
+      >
+        <img
+          className={extras.activityPreview}
+          src={url}
+          alt={`Ảnh đại diện của ${user.name}`}
+          loading="lazy"
+          onError={() => setBroken(true)}
+        />
+      </button>
+      {open ? (
+        <SingleImageLightbox
+          image={{ key: 'avatar', url, alt: `Ảnh đại diện của ${user.name}`, fileName: `${user.name}.jpg` }}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -470,7 +479,7 @@ export function PostCard({
       data-status={post.status ?? 'published'}
     >
       <header className={styles.postHead}>
-        <UserAvatar user={post.author} size={38} />
+        <UserAvatar user={post.author} size={38} viewable />
         <div className={styles.postWho}>
           <div className={extras.authorLine}>
             <SocialLink

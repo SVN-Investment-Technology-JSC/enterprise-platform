@@ -182,6 +182,8 @@ export interface SalesOrderStore {
   bumpReserveAttempt(tenantId: string, id: string): Promise<void>;
   /** Số lượng phần giữ của hợp đồng các đơn khác (chưa huỷ) đang dùng, theo mặt hàng. */
   contractReservationUsage(tenantId: string, contractId: string, excludeOrderId: string): Promise<ReadonlyMap<string, number>>;
+  /** Tổng số lượng các đơn chưa huỷ của hợp đồng theo `mặt hàng|đơn vị` (đơn vị cắt khoảng trắng, chữ thường); bỏ qua một đơn. */
+  contractOrderedQuantities(tenantId: string, contractId: string, excludeOrderId: string | null): Promise<ReadonlyMap<string, number>>;
   /** Tạo (`deliveryId` rỗng) hoặc sửa đợt Kế hoạch. Trả id đợt. */
   saveDelivery(
     tenantId: string,

@@ -4,6 +4,7 @@ import {
   inTransaction,
 } from '@enterprise-platform/adapter-database';
 import type {
+  AssignMaintenanceOccurrenceRequest,
   CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
   MaintenanceHistoryFilter,
@@ -13,17 +14,41 @@ import type {
   MaintenanceProcedureCatalogEntry,
   MaintenanceSchedule,
   MaintenanceSettingsEntry,
+  OccurrenceEvent,
+  OccurrenceProcedureSummary,
   UpdateMaintenanceScheduleRequest,
 } from '@enterprise-platform/contracts-maintenance';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { createIncidentTransportStore } from './postgres-fleet-transport.js';
+import { maintenanceOccurrenceEvent } from './maintenance-notification-events.js';
+import { applyProcedureEvent } from './maintenance-procedure-events.js';
+import { writeMaintenanceOutbox } from './maintenance-outbox.js';
 import {
-  maintenanceOccurrenceEvent,
-  type MaintenanceNotificationEvent,
-} from './maintenance-notification-events.js';
-import type { MaintenanceActor, MaintenanceSnapshot, MaintenanceStore } from '../application/maintenance-store.port.js';
+  actorLabel,
+  formatVietnamDate,
+  mapOccurrenceEvent,
+  writeOccurrenceEvent,
+} from '../application/occurrence-events.js';
+import type {
+  MaintenanceActor,
+  MaintenanceSnapshot,
+  MaintenanceStore,
+  ProcedureOutcome,
+  ProcedureProjectionUpdate,
+  ProcedureReconcileCandidate,
+} from '../application/maintenance-store.port.js';
+import {
+  completionBlockedMessage,
+  isProcedureAttached,
+  isProcedureStatus,
+  procedurePositionText,
+} from '../domain/procedure-tracking.js';
 import { MaintenanceError } from '../domain/maintenance.error.js';
+import { anchorDayOf, addCycle, firstDueDate, isDateOnly } from '../domain/next-due.js';
+import { isUuid } from '../domain/uuid.js';
+import { todayInVietnam } from '../domain/vietnam-date.js';
+import { dateOnly } from './date-only.js';
 import {
   DEFAULT_FREQUENCY_CATALOG,
   normalizeMaintenanceSetting,
@@ -44,19 +69,56 @@ function mapSettingsEntry(row: Row): MaintenanceSettingsEntry<unknown> {
   };
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Id người dùng hợp lệ (uuid) hoặc null: cột assignee_id kiểu uuid, giá trị lạ phải thành NULL chứ không làm vỡ câu lệnh. */
 function asUuid(value: string | null | undefined): string | null {
-  return typeof value === 'string' && UUID_PATTERN.test(value) ? value : null;
+  return isUuid(value) ? value : null;
 }
+
+/** Thoát `\`, `%`, `_` để chuỗi người dùng gõ được so khớp nguyên văn trong ILIKE (dùng cùng `ESCAPE '\'`). */
+export function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+/** Độ dài tối đa của từ khoá tìm Lịch sử. */
+const HISTORY_SEARCH_MAX = 100;
 
 /** Múi giờ để hiểu ngày trong bộ lọc Lịch sử; cùng múi giờ mặc định của lịch bảo trì. */
 const HISTORY_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+/**
+ * Ngày bắt đầu/hạn của lịch là 00:00 GIỜ VIỆT NAM của ngày đó, nói rõ ra thay vì `::date::timestamptz` (hiểu theo múi
+ * giờ của phiên DB, lệch tới 7 tiếng nếu phiên chạy UTC).
+ */
+const vietnamMidnight = (placeholder: string) =>
+  `(${placeholder}::date::timestamp AT TIME ZONE '${HISTORY_TIMEZONE}')`;
+
+/** Chuỗi thời điểm của người gọi thành Date; sai định dạng là lỗi 400 chứ không phải lỗi 500 của DB. */
+function parseInstant(value: string, message: string): Date {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) throw new MaintenanceError('validation', message);
+  return parsed;
+}
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Tiêu đề phiếu cho thông báo trong `UPDATE ... RETURNING` của bảng occurrences: phiếu định kỳ không có tiêu đề riêng
+ * (lấy từ lịch cha), nên chỉ đọc cột `title` thì thông báo ra "Phiếu bảo trì" chung chung.
+ */
+const NOTIFICATION_TITLE_SQL = `COALESCE(title, (SELECT s.title FROM maintenance_schema.schedules s WHERE s.id = maintenance_schema.occurrences.schedule_id))`;
+
+/** Lời báo khi xoá lịch đã sinh phiếu; cũng là gợi ý đường thay thế. */
+export const SCHEDULE_HAS_OCCURRENCES_MESSAGE = 'Lịch đã sinh phiếu, không xoá được; hãy tạm dừng lịch';
 
 /** Số lần gửi tối đa cho lỗi tạm thời trước khi phiếu chuyển 'failed' để người dùng xử lý. */
 const MAX_DISPATCH_ATTEMPTS = 5;
+
+/**
+ * Khoá idempotency gửi sang Quy trình. Lần gửi đầu dùng khoá gốc của phiếu; mỗi lần GỬI LẠI (sau khi hồ sơ bị từ chối hoặc
+ * huỷ) dùng `<khoá gốc>:attempt-<n>` để Quy trình mở hồ sơ MỚI thay vì trả lại hồ sơ cũ.
+ */
+export function dispatchIdempotencyKey(baseKey: string, attempt: number): string {
+  return attempt > 1 ? `${baseKey}:attempt-${attempt}` : baseKey;
+}
 
 /** An occurrence claimed in phase 1, awaiting the phase 2 HTTP dispatch. */
 interface DispatchTarget {
@@ -73,6 +135,13 @@ interface DispatchTarget {
    * chung cho cả dãy máy sẽ sinh phiếu nào cũng ra đầu việc của máy đầu tiên.
    */
   readonly assetCode: string | null;
+  /**
+   * Người được giao phiếu (người thực hiện). Gửi sang Quy trình làm NGƯỜI KHỞI TẠO hồ sơ để các bước "quản lý trực tiếp
+   * của người khởi tạo" tra đúng quản lý của người này. Không gửi thì hồ sơ do hệ thống khởi tạo, chuỗi quản lý trống và
+   * bước rơi về phương án dự phòng của quy trình (một chức danh cố định).
+   */
+  readonly assigneeId: string | null;
+  readonly assigneeName: string | null;
 }
 
 export class PostgresMaintenanceStore implements MaintenanceStore {
@@ -117,7 +186,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     filter: MaintenanceHistoryFilter,
   ): Promise<MaintenanceHistoryPage> {
     const pool = await this.pools.forTenant(this.references.require(tenantId));
-    const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
+    const requestedLimit = Number(filter.limit ?? 50);
+    const limit = Math.min(Math.max(Number.isFinite(requestedLimit) ? Math.trunc(requestedLimit) : 50, 1), 100);
 
     const where: string[] = [];
     const params: unknown[] = [];
@@ -127,7 +197,21 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     };
 
     if (filter.assetCode?.trim()) {
-      add('COALESCE(o.asset_code, s.asset_code) ILIKE ?', `%${filter.assetCode.trim()}%`);
+      add("COALESCE(o.asset_code, s.asset_code) ILIKE ? ESCAPE '\\'", `%${escapeLike(filter.assetCode.trim())}%`);
+    }
+    // Tìm tự do trên máy chủ để phân trang không làm sót kết quả: tiêu đề, mã sự cố, mã thiết bị, mã hồ sơ Quy trình,
+    // người phụ trách. Một tham số dùng chung cho cả năm cột.
+    const keyword = typeof filter.q === 'string' ? filter.q.trim().slice(0, HISTORY_SEARCH_MAX).trim() : '';
+    if (keyword) {
+      params.push(`%${escapeLike(keyword)}%`);
+      const like = `$${params.length} ESCAPE '\\'`;
+      where.push(
+        `(COALESCE(o.title, s.title) ILIKE ${like}` +
+          ` OR o.code ILIKE ${like}` +
+          ` OR COALESCE(o.asset_code, s.asset_code) ILIKE ${like}` +
+          ` OR o.procedure_instance_code ILIKE ${like}` +
+          ` OR o.assignee_name ILIKE ${like})`,
+      );
     }
     if (filter.kind) add('o.kind = ?', filter.kind);
     if (filter.status) add('o.status = ?', filter.status);
@@ -135,19 +219,20 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     // ngày kế). new Date('2026-11-10') là 00:00 UTC nên trước đây "Đến ngày" loại mất chính ngày được chọn còn "Từ ngày"
     // lệch 7 tiếng. Giá trị có kèm giờ thì giữ nguyên nghĩa cũ.
     if (filter.from) {
-      if (DATE_ONLY.test(filter.from)) add(`o.due_at >= (?::date::timestamp AT TIME ZONE '${HISTORY_TIMEZONE}')`, filter.from);
-      else add('o.due_at >= ?', new Date(filter.from));
+      if (DATE_ONLY.test(filter.from)) add(`o.due_at >= ${vietnamMidnight('?')}`, filter.from);
+      else add('o.due_at >= ?', parseInstant(filter.from, 'Từ ngày không hợp lệ.'));
     }
     if (filter.to) {
       if (DATE_ONLY.test(filter.to)) add(`o.due_at < ((?::date + 1)::timestamp AT TIME ZONE '${HISTORY_TIMEZONE}')`, filter.to);
-      else add('o.due_at <= ?', new Date(filter.to));
+      else add('o.due_at <= ?', parseInstant(filter.to, 'Đến ngày không hợp lệ.'));
     }
 
     // Keyset thay OFFSET: danh sách sắp theo (due_at, id) giảm dần, nên trang sau
     // chỉ cần "nhỏ hơn con trỏ". OFFSET sẽ nhảy cóc hoặc lặp khi có phiếu mới chèn vào.
     if (filter.cursor) {
       const [dueAt, id] = filter.cursor.split('|');
-      params.push(new Date(dueAt), id);
+      if (!isUuid(id)) throw new MaintenanceError('validation', 'Con trỏ trang không hợp lệ.');
+      params.push(parseInstant(dueAt ?? '', 'Con trỏ trang không hợp lệ.'), id);
       where.push(`(o.due_at, o.id) < ($${params.length - 1}, $${params.length})`);
     }
 
@@ -200,6 +285,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
   }
 
   async findOccurrence(tenantId: string, id: string): Promise<MaintenanceOccurrence | undefined> {
+    // Cột id kiểu uuid: chuỗi lạ phải thành "không thấy" (404) chứ không phải lỗi 500 của DB.
+    if (!isUuid(id)) return undefined;
     const pool = await this.pools.forTenant(this.references.require(tenantId));
     const result = await pool.query<Row>(
       `SELECT o.*, s.title AS schedule_title,
@@ -267,7 +354,7 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     if (!row) throw new MaintenanceError('not_found', 'Không tìm thấy lịch bảo trì.');
 
     const catalog = await readFrequencyCatalog(pool);
-    const next = nextDue(asDate(row.next_due_at), String(row.frequency), catalog);
+    const next = nextDue(asDate(row.next_due_at), String(row.frequency), catalog, anchorDayOf(dateOnly(row.start_date)));
     const updated = await pool.query<Row>(
       `UPDATE maintenance_schema.schedules
           SET next_due_at = $2, updated_at = now()
@@ -353,49 +440,214 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     actor: MaintenanceActor,
     id: string,
     note?: string,
+    options?: { readonly override?: boolean },
   ): Promise<MaintenanceOccurrence> {
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
     const pool = await this.pools.forTenant(this.references.require(tenantId));
-    // `status <> 'completed'` trong WHERE: đóng rồi thì không mở lại được (AC-HST-06).
-    const completed = await inTransaction(pool, async (client) => {
+    const cleanNote = note?.trim() || null;
+    const outcome = await inTransaction(pool, async (client) => {
+      // Khoá dòng phiếu: kiểm hồ sơ Quy trình và đóng trong cùng một bước, sự kiện hoàn thành của Quy trình không chen vào giữa.
+      const current = (
+        await client.query<Row>(
+          `SELECT o.id, o.status, o.procedure_instance_id, o.procedure_instance_code, o.procedure_status,
+                  o.procedure_attempt, o.procedure_step_name
+             FROM maintenance_schema.occurrences o
+            WHERE o.id = $1
+              FOR UPDATE OF o`,
+          [id],
+        )
+      ).rows[0];
+      if (!current) return { kind: 'missing' as const };
+      if (current.status === 'completed') return { kind: 'closed' as const };
+
+      const procedureStatus = current.procedure_status == null ? null : String(current.procedure_status);
+      const attached = isProcedureAttached({
+        procedureInstanceId: optional(current.procedure_instance_id),
+        procedureStatus,
+        procedureAttempt: Number(current.procedure_attempt ?? 1),
+      });
+      const procedureDone = procedureStatus === 'completed';
+      const instanceCode = optional(current.procedure_instance_code);
+      const stepName = optional(current.procedure_step_name);
+      // Hồ sơ chưa có bản chiếu (phiếu có từ trước) mà đã gắn hồ sơ thì coi là đang chạy.
+      const effectiveStatus = procedureStatus ?? 'running';
+
+      if (attached && !procedureDone && !options?.override) {
+        const message = completionBlockedMessage({ instanceCode, procedureStatus: effectiveStatus, stepName });
+        await writeOccurrenceEvent(client, {
+          occurrenceId: id,
+          type: 'completion_blocked',
+          actorId: this.actorUuid(actor),
+          actorName: actor.displayName,
+          summary: `${actorLabel(actor)} định hoàn thành phiếu nhưng bị chặn: hồ sơ Quy trình ${instanceCode ?? ''} ${procedurePositionText(effectiveStatus, stepName)}.`.replace(/\s+/g, ' '),
+          detail: { instanceCode, procedureStatus: effectiveStatus, stepName, note: cleanNote },
+        });
+        return { kind: 'blocked' as const, message };
+      }
+
+      const mode: 'manual' | 'override' = attached && !procedureDone ? 'override' : 'manual';
       const result = await client.query<Row>(
         `UPDATE maintenance_schema.occurrences
           SET status = 'completed', completed_at = now(), completion_note = $2,
-              completed_by = $3, completed_by_name = $4
+              completed_by = $3, completed_by_name = $4, completion_mode = $5
         WHERE id = $1 AND status <> 'completed'
-        RETURNING id, code, title, assignee_id, created_by`,
-        [id, note?.trim() || null, this.actorUuid(actor), actor.displayName],
+        RETURNING id, code, ${NOTIFICATION_TITLE_SQL} AS title, assignee_id, created_by`,
+        [id, cleanNote, this.actorUuid(actor), actor.displayName, mode],
       );
-      if (result.rows[0]) {
-        const row = result.rows[0];
-        await writeMaintenanceOutbox(
-          client,
-          tenantId,
-          maintenanceOccurrenceEvent('completed', {
-            occurrenceId: String(row.id),
-            code: row.code ? String(row.code) : undefined,
-            title: row.title ? String(row.title) : 'Phiếu bảo trì',
-            assigneeUserId: row.assignee_id
-              ? String(row.assignee_id)
-              : undefined,
-            actorUserId: this.actorUuid(actor) ?? undefined,
-            recipientUserIds: row.created_by
-              ? [String(row.created_by)]
-              : [],
-          }),
-        );
-      }
-      return result.rowCount ?? 0;
+      const row = result.rows[0];
+      if (!row) return { kind: 'closed' as const };
+      await writeOccurrenceEvent(client, {
+        occurrenceId: id,
+        type: 'completed',
+        actorId: this.actorUuid(actor),
+        actorName: actor.displayName,
+        summary:
+          mode === 'override'
+            ? `Quản trị đóng tay khi hồ sơ chưa hoàn thành: ${cleanNote ?? ''}`.trim()
+            : `${actorLabel(actor)} hoàn thành phiếu${cleanNote ? `: ${cleanNote}` : '.'}`,
+        detail: { completionMode: mode, note: cleanNote, instanceCode, procedureStatus },
+      });
+      await writeMaintenanceOutbox(
+        client,
+        tenantId,
+        maintenanceOccurrenceEvent('completed', {
+          occurrenceId: String(row.id),
+          code: row.code ? String(row.code) : undefined,
+          title: row.title ? String(row.title) : 'Phiếu bảo trì',
+          assigneeUserId: row.assignee_id ? String(row.assignee_id) : undefined,
+          actorUserId: this.actorUuid(actor) ?? undefined,
+          recipientUserIds: row.created_by ? [String(row.created_by)] : [],
+        }),
+      );
+      return { kind: 'done' as const };
     });
-    if (completed === 0) {
-      const existing = await this.findOccurrence(tenantId, id);
+    if (outcome.kind === 'blocked') {
+      throw new MaintenanceError('conflict', outcome.message, 'PROCEDURE_NOT_COMPLETED');
+    }
+    if (outcome.kind !== 'done') {
       throw new MaintenanceError(
-        existing ? 'conflict' : 'not_found',
-        existing ? 'Phiếu này đã được đánh dấu hoàn thành.' : 'Không tìm thấy phiếu bảo trì.',
+        outcome.kind === 'closed' ? 'conflict' : 'not_found',
+        outcome.kind === 'closed' ? 'Phiếu này đã được đánh dấu hoàn thành.' : 'Không tìm thấy phiếu bảo trì.',
       );
     }
     const saved = await this.findOccurrence(tenantId, id);
     if (!saved) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
     return saved;
+  }
+
+  async listOccurrenceEvents(tenantId: string, id: string): Promise<OccurrenceEvent[] | undefined> {
+    if (!isUuid(id)) return undefined;
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    const [occurrence, events] = await Promise.all([
+      pool.query<Row>(
+        `SELECT o.id, o.kind, o.code, o.created_at, o.created_by, o.created_by_name,
+                COALESCE(o.title, s.title) AS title
+           FROM maintenance_schema.occurrences o
+           LEFT JOIN maintenance_schema.schedules s ON s.id = o.schedule_id
+          WHERE o.id = $1`,
+        [id],
+      ),
+      pool.query<Row>(
+        `SELECT id, occurrence_id, at, type, actor_id, actor_name, summary, detail
+           FROM maintenance_schema.occurrence_events
+          WHERE occurrence_id = $1
+          ORDER BY at, seq`,
+        [id],
+      ),
+    ]);
+    const base = occurrence.rows[0];
+    if (!base) return undefined;
+    const items = events.rows.map(mapOccurrenceEvent);
+    // Phiếu có từ trước khi có lịch sử: dựng một dòng 'created' từ ngày tạo để màn hình không trống.
+    if (!items.some((item) => item.type === 'created')) {
+      const title = base.title ? String(base.title) : 'Phiếu bảo trì';
+      items.unshift({
+        id: `synthetic:created:${String(base.id)}`,
+        occurrenceId: String(base.id),
+        at: iso(base.created_at),
+        type: 'created',
+        actorId: optional(base.created_by),
+        actorName: optional(base.created_by_name),
+        summary:
+          base.kind === 'incident'
+            ? `Ghi nhận sự cố${base.code ? ` ${String(base.code)}` : ''}: ${title}`
+            : `Phiếu bảo trì định kỳ “${title}” được sinh theo lịch`,
+      });
+    }
+    return items;
+  }
+
+  async saveProcedureProjection(
+    tenantId: string,
+    id: string,
+    instanceId: string,
+    projection: ProcedureProjectionUpdate,
+  ): Promise<void> {
+    if (!isUuid(id) || !isUuid(instanceId) || !isProcedureStatus(projection.status)) return;
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    // `undefined` giữ nguyên cột, `null` xoá; cờ boolean đi kèm để phân biệt hai trường hợp trong một câu lệnh.
+    const field = (value: unknown) => [value !== undefined, value ?? null] as const;
+    const [hasStep, step] = field(projection.stepName);
+    const [hasLabel, label] = field(projection.assigneeLabel);
+    const [hasDone, done] = field(projection.stepsDone);
+    const [hasTotal, total] = field(projection.stepsTotal);
+    const [hasCDone, cDone] = field(projection.checklistDone);
+    const [hasCTotal, cTotal] = field(projection.checklistTotal);
+    const [hasReason, reason] = field(projection.rejectionReason);
+    await pool.query(
+      `UPDATE maintenance_schema.occurrences
+          SET procedure_status = $3,
+              procedure_step_name = CASE WHEN $4::boolean THEN $5 ELSE procedure_step_name END,
+              procedure_assignee_label = CASE WHEN $6::boolean THEN $7 ELSE procedure_assignee_label END,
+              procedure_steps_done = CASE WHEN $8::boolean THEN $9::int ELSE procedure_steps_done END,
+              procedure_steps_total = CASE WHEN $10::boolean THEN $11::int ELSE procedure_steps_total END,
+              procedure_checklist_done = CASE WHEN $12::boolean THEN $13::int ELSE procedure_checklist_done END,
+              procedure_checklist_total = CASE WHEN $14::boolean THEN $15::int ELSE procedure_checklist_total END,
+              procedure_rejection_reason = CASE WHEN $16::boolean THEN $17 ELSE procedure_rejection_reason END,
+              procedure_updated_at = now()
+        WHERE id = $1 AND procedure_instance_id = $2 AND status <> 'completed'`,
+      [id, instanceId, projection.status, hasStep, step, hasLabel, label, hasDone, done, hasTotal, total,
+        hasCDone, cDone, hasCTotal, cTotal, hasReason, reason],
+    );
+  }
+
+  async listProcedureResultsToReconcile(tenantId: string, limit: number): Promise<ProcedureReconcileCandidate[]> {
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    const result = await pool.query(
+      `SELECT id, procedure_instance_id, procedure_instance_code, procedure_status
+         FROM maintenance_schema.occurrences
+        WHERE status <> 'completed'
+          AND procedure_instance_id IS NOT NULL
+          AND (procedure_status IS NULL OR procedure_status IN ('running', 'completed'))
+        ORDER BY COALESCE(procedure_updated_at, created_at) ASC
+        LIMIT $1`,
+      [Math.max(1, Math.min(200, limit))],
+    ).catch((error: { code?: string }) => {
+      // DB chưa có migration 0012 (cột procedure_status): không có gì để đối chiếu.
+      if (error?.code === '42703') return { rows: [] as Record<string, unknown>[] };
+      throw error;
+    });
+    return result.rows.map((row: Record<string, unknown>) => ({
+      occurrenceId: String(row['id']),
+      instanceId: String(row['procedure_instance_id']),
+      instanceCode: row['procedure_instance_code'] ? String(row['procedure_instance_code']) : undefined,
+      procedureStatus: (row['procedure_status'] as string | null) ?? null,
+    }));
+  }
+
+  async applyProcedureOutcome(tenantId: string, outcome: ProcedureOutcome): Promise<'applied' | 'ignored' | 'not_ready'> {
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    return applyProcedureEvent(pool, tenantId, 'procedure.instance.completed', {
+      sourceType: 'maintenance_occurrence',
+      sourceId: outcome.occurrenceId,
+      instanceId: outcome.instanceId,
+      instanceCode: outcome.instanceCode,
+      status: outcome.status,
+      completedAt: outcome.completedAt,
+      actorName: outcome.actorName,
+      reason: outcome.reason,
+      finalStepName: outcome.finalStepName,
+    });
   }
 
   async createIncident(
@@ -407,6 +659,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     const id = randomUUID();
     const code = `INC-${new Date().getFullYear()}-${id.slice(0, 4).toUpperCase()}`;
     const hasProcedure = Boolean(input.procedureDefinitionId);
+    // Cột assignee_id kiểu uuid: id lạ thành NULL (như createSchedule) chứ không làm vỡ câu lệnh bằng lỗi 500.
+    const assigneeId = asUuid(input.assigneeId);
 
     await inTransaction(pool, async (client) => {
       await client.query(
@@ -414,18 +668,43 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
         (id, schedule_id, kind, code, title, asset_code, description, due_at, status,
          priority, procedure_definition_id, assignee_id, assignee_name,
          idempotency_key, created_by, created_by_name)
-       VALUES ($1, NULL, 'incident', $2, $3, $4, $5, now(), $6, $7, $8, $9, $10, $11, $12, $13)`,
+       VALUES ($1, NULL, 'incident', $2, $3, $4, $5, COALESCE($14::timestamptz, now()), $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         id, code, input.title.trim(), input.assetCode.trim(), input.description?.trim() || null,
         hasProcedure ? 'dispatch_pending' : 'in_progress',
         input.priority ?? 'High',
         input.procedureDefinitionId ?? null,
-        input.assigneeId ?? null, input.assigneeName?.trim() || null,
+        assigneeId, assigneeId ? input.assigneeName?.trim().slice(0, 180) || null : null,
         `maintenance:incident:${id}`,
         this.actorUuid(actor), actor.displayName,
+        // Giờ xảy ra sự cố (đã được tầng ứng dụng kiểm); bỏ trống là lúc ghi nhận.
+        input.occurredAt ?? null,
         ],
       );
-      if (input.assigneeId) {
+      await writeOccurrenceEvent(client, {
+        occurrenceId: id,
+        type: 'created',
+        actorId: this.actorUuid(actor),
+        actorName: actor.displayName,
+        summary: `${actorLabel(actor)} ghi nhận sự cố ${code}: ${input.title.trim()}`,
+        detail: {
+          kind: 'incident',
+          assetCode: input.assetCode.trim(),
+          priority: input.priority ?? 'High',
+          occurredAt: input.occurredAt,
+          procedureDefinitionId: input.procedureDefinitionId,
+        },
+      });
+      if (assigneeId) {
+        const assigneeName = input.assigneeName?.trim().slice(0, 180) || null;
+        await writeOccurrenceEvent(client, {
+          occurrenceId: id,
+          type: 'assigned',
+          actorId: this.actorUuid(actor),
+          actorName: actor.displayName,
+          summary: `${actorLabel(actor)} giao phiếu cho ${assigneeName ?? 'người phụ trách'}`,
+          detail: { toId: assigneeId, toName: assigneeName },
+        });
         await writeMaintenanceOutbox(
           client,
           tenantId,
@@ -433,7 +712,7 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
             occurrenceId: id,
             code,
             title: input.title.trim(),
-            assigneeUserId: input.assigneeId,
+            assigneeUserId: assigneeId,
             actorUserId: this.actorUuid(actor) ?? undefined,
           }),
         );
@@ -449,6 +728,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
         title: input.title.trim(),
         definitionId: input.procedureDefinitionId as string,
         assetCode: input.assetCode.trim() || null,
+        assigneeId,
+        assigneeName: assigneeId ? input.assigneeName?.trim().slice(0, 180) || null : null,
       });
     }
 
@@ -457,7 +738,20 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     return saved;
   }
 
-  async createSchedule(tenantId: string, input: CreateMaintenanceScheduleRequest): Promise<MaintenanceSchedule> {
+  /**
+   * `options.now` chỉ để kiểm thử cố định "hôm nay".
+   *
+   * Ngày bắt đầu đã qua không được sinh phiếu bù cho các kỳ đã qua: `start_date` giữ đúng ngày người dùng chọn, còn hạn
+   * đầu tiên (`next_due_at`) dời tới mốc chu kỳ đầu tiên từ hôm nay trở đi, vẫn đúng nhịp xuất phát từ ngày đã chọn.
+   */
+  async createSchedule(
+    tenantId: string,
+    input: CreateMaintenanceScheduleRequest,
+    options?: { readonly now?: Date },
+  ): Promise<MaintenanceSchedule> {
+    if (!isDateOnly(input.startDate)) {
+      throw new MaintenanceError('validation', 'Ngày bắt đầu phải là ngày hợp lệ dạng YYYY-MM-DD.');
+    }
     const pool = await this.pools.forTenant(this.references.require(tenantId));
     const id = randomUUID();
     const code = `SCH-${id.slice(0, 8).toUpperCase()}`;
@@ -481,13 +775,15 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
         }). Hãy bật hoặc sửa lịch đó thay vì tạo thêm.`,
       );
     }
+    const interval = (await readFrequencyCatalog(pool)).get(input.frequency) ?? { unit: 'month', count: 1 };
+    const firstDue = firstDueDate(input.startDate, todayInVietnam(options?.now), interval.unit, interval.count);
     try {
       const result = await pool.query<Row>(`INSERT INTO maintenance_schema.schedules
         (id, code, title, asset_code, procedure_definition_id, frequency, priority, status, start_date, timezone, next_due_at, assignee_id, assignee_name)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date::timestamptz,$12,$13) RETURNING *`, [
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,${vietnamMidnight('$11')},$12,$13) RETURNING *`, [
         id, code, title, input.assetCode, input.procedureDefinitionId ?? null, input.frequency,
         input.priority ?? 'Normal', input.activate ? 'active' : 'draft', input.startDate,
-        input.timezone ?? 'Asia/Ho_Chi_Minh', input.startDate,
+        input.timezone ?? 'Asia/Ho_Chi_Minh', firstDue,
         asUuid(input.assigneeId), asUuid(input.assigneeId) ? (input.assigneeName?.trim() || null) : null,
       ]);
       if (!result.rows[0]) throw new MaintenanceError('not_found', 'Không thể tạo lịch bảo trì.');
@@ -502,28 +798,34 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     tenantId: string,
     id: string,
     input: UpdateMaintenanceScheduleRequest,
-    options?: { readonly nextDueAt?: string },
+    options?: { readonly nextDueAt?: string; readonly now?: Date },
   ): Promise<MaintenanceSchedule> {
+    if (options?.nextDueAt !== undefined && !isDateOnly(options.nextDueAt)) {
+      throw new MaintenanceError('validation', 'Ngày bắt đầu phải là ngày hợp lệ dạng YYYY-MM-DD.');
+    }
     const pool = await this.pools.forTenant(this.references.require(tenantId));
 
     // Bật lại một lịch đang tạm dừng/nháp: hạn cũ có thể đã qua nhiều kỳ, để nguyên thì scheduler sinh dồn phiếu quá
-    // hạn từng phút một. Dời sang ngày người dùng chọn, hoặc kỳ kế tiếp tính từ hôm nay.
-    let nextDueAt: Date | null = null;
+    // hạn từng phút một. Dời sang mốc chu kỳ đầu tiên từ hôm nay trở đi, vẫn đúng nhịp: xuất phát từ ngày người dùng chọn
+    // (cũng là ngày bắt đầu mới của lịch) hoặc, không chọn thì từ ngày bắt đầu hiện có.
+    let nextDueDate: string | null = null;
     let startDate: string | null = null;
     if (input.status === 'active') {
       const current = (
         await pool.query<Row>(
-          `SELECT status, frequency, next_due_at FROM maintenance_schema.schedules WHERE id = $1`,
+          `SELECT status, frequency, next_due_at, start_date FROM maintenance_schema.schedules WHERE id = $1`,
           [id],
         )
       ).rows[0];
       if (current && current.status !== 'active') {
-        const startOfToday = new Date(new Date().toISOString().slice(0, 10));
-        if (options?.nextDueAt) {
-          nextDueAt = new Date(options.nextDueAt);
-          startDate = options.nextDueAt;
-        } else if (!current.next_due_at || asDate(current.next_due_at) < startOfToday) {
-          nextDueAt = nextDue(startOfToday, String(current.frequency), await readFrequencyCatalog(pool));
+        const today = todayInVietnam(options?.now);
+        const chosen = options?.nextDueAt;
+        const rhythmStart = chosen ?? dateOnly(current.start_date);
+        const lapsed = !current.next_due_at || todayInVietnam(asDate(current.next_due_at)) < today;
+        if ((chosen || lapsed) && isDateOnly(rhythmStart)) {
+          const interval = (await readFrequencyCatalog(pool)).get(String(current.frequency)) ?? { unit: 'month', count: 1 };
+          nextDueDate = firstDueDate(rhythmStart, today, interval.unit, interval.count);
+          if (chosen) startDate = chosen;
         }
       }
     }
@@ -533,19 +835,121 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
       priority=COALESCE($3,priority),
       paused_reason=CASE WHEN $2='paused' THEN 'MANUAL' WHEN $2='active' THEN NULL ELSE paused_reason END,
       procedure_definition_id=CASE WHEN $4::boolean THEN $5 ELSE procedure_definition_id END,
-      next_due_at=COALESCE($6::timestamptz,next_due_at),
+      next_due_at=COALESCE(${vietnamMidnight('$6')},next_due_at),
       start_date=COALESCE($7::date,start_date),
       assignee_id=CASE WHEN $8::boolean THEN $9::uuid ELSE assignee_id END,
       assignee_name=CASE WHEN $8::boolean THEN $10 ELSE assignee_name END,
       updated_at=now() WHERE id=$1 RETURNING *`, [
       id, input.status ?? null, input.priority ?? null,
       'procedureDefinitionId' in input, input.procedureDefinitionId ?? null,
-      nextDueAt, startDate,
+      nextDueDate, startDate,
       'assigneeId' in input, asUuid(input.assigneeId),
       asUuid(input.assigneeId) ? (input.assigneeName?.trim() || null) : null,
     ]);
     if (!result.rows[0]) throw new MaintenanceError('not_found', 'Không tìm thấy lịch bảo trì.');
     return mapSchedule(result.rows[0]);
+  }
+
+  /**
+   * Xoá THẬT một lịch, chỉ khi lịch chưa sinh phiếu nào. Đã có phiếu thì giữ lịch (phiếu còn tham chiếu và Lịch sử cần
+   * nó): người dùng phải tạm dừng hoặc gỡ thiết bị khỏi ma trận (lưu trữ) thay vì xoá.
+   */
+  async deleteSchedule(tenantId: string, id: string): Promise<void> {
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy lịch bảo trì.');
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    const alreadyGenerated = new MaintenanceError('conflict', SCHEDULE_HAS_OCCURRENCES_MESSAGE);
+    let deleted: number;
+    try {
+      // Một câu lệnh: kiểm "chưa có phiếu" và xoá cùng lúc, không để scheduler chen vào giữa. Phiếu sinh ra sau thời
+      // điểm kiểm sẽ bị ràng buộc khoá ngoại chặn (23503) và cũng thành 409.
+      const result = await pool.query(
+        `DELETE FROM maintenance_schema.schedules s
+          WHERE s.id = $1
+            AND NOT EXISTS (SELECT 1 FROM maintenance_schema.occurrences o WHERE o.schedule_id = s.id)`,
+        [id],
+      );
+      deleted = result.rowCount ?? 0;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && String(error.code) === '23503') throw alreadyGenerated;
+      throw error;
+    }
+    if (deleted > 0) return;
+    const exists = await pool.query<Row>(`SELECT 1 FROM maintenance_schema.schedules WHERE id = $1`, [id]);
+    if (!exists.rows[0]) throw new MaintenanceError('not_found', 'Không tìm thấy lịch bảo trì.');
+    throw alreadyGenerated;
+  }
+
+  /**
+   * Giao, đổi hoặc bỏ người phụ trách của một phiếu CHƯA ĐÓNG. Khoá dòng để so với người cũ và đổi cùng một transaction
+   * với sự kiện 'assigned': chỉ báo cho người MỚI được giao; bỏ người hoặc giao lại đúng người cũ thì không báo.
+   * Bỏ người (`assigneeId` null) xoá cả tên.
+   */
+  async assignOccurrence(
+    tenantId: string,
+    actor: MaintenanceActor,
+    id: string,
+    input: AssignMaintenanceOccurrenceRequest,
+  ): Promise<MaintenanceOccurrence> {
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    const assigneeId = asUuid(input.assigneeId);
+    const assigneeName = assigneeId ? input.assigneeName?.trim().slice(0, 180) || null : null;
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    await inTransaction(pool, async (client) => {
+      const current = (
+        await client.query<Row>(
+          `SELECT o.id, o.code, o.status, o.assignee_id, o.assignee_name, COALESCE(o.title, s.title) AS title
+             FROM maintenance_schema.occurrences o
+             LEFT JOIN maintenance_schema.schedules s ON s.id = o.schedule_id
+            WHERE o.id = $1
+              FOR UPDATE OF o`,
+          [id],
+        )
+      ).rows[0];
+      if (!current) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+      if (current.status === 'completed') {
+        throw new MaintenanceError('conflict', 'Phiếu đã hoàn thành, không đổi người phụ trách được.');
+      }
+      await client.query(
+        `UPDATE maintenance_schema.occurrences SET assignee_id = $2, assignee_name = $3 WHERE id = $1`,
+        [id, assigneeId, assigneeName],
+      );
+      const previous = current.assignee_id ? String(current.assignee_id).toLowerCase() : null;
+      const previousName = current.assignee_name ? String(current.assignee_name) : null;
+      if (previous !== (assigneeId ? assigneeId.toLowerCase() : null) || previousName !== assigneeName) {
+        const who = actorLabel(actor);
+        const summary = !assigneeId
+          ? `${who} bỏ người phụ trách${previousName ? ` (${previousName})` : ''}`
+          : previous && previous !== assigneeId.toLowerCase()
+            ? `${who} đổi người phụ trách từ ${previousName ?? 'người cũ'} sang ${assigneeName ?? 'người mới'}`
+            : previous
+              ? `${who} cập nhật tên người phụ trách thành ${assigneeName ?? '(trống)'}`
+              : `${who} giao phiếu cho ${assigneeName ?? 'người phụ trách'}`;
+        await writeOccurrenceEvent(client, {
+          occurrenceId: id,
+          type: 'assigned',
+          actorId: this.actorUuid(actor),
+          actorName: actor.displayName,
+          summary,
+          detail: { fromId: current.assignee_id ?? null, fromName: previousName, toId: assigneeId, toName: assigneeName },
+        });
+      }
+      if (assigneeId && assigneeId.toLowerCase() !== previous) {
+        await writeMaintenanceOutbox(
+          client,
+          tenantId,
+          maintenanceOccurrenceEvent('assigned', {
+            occurrenceId: id,
+            code: current.code ? String(current.code) : undefined,
+            title: current.title ? String(current.title) : 'Phiếu bảo trì',
+            assigneeUserId: assigneeId,
+            actorUserId: this.actorUuid(actor) ?? undefined,
+          }),
+        );
+      }
+    });
+    const saved = await this.findOccurrence(tenantId, id);
+    if (!saved) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    return saved;
   }
 
   /**
@@ -614,10 +1018,11 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     const stuck = await pool.query<Row>(
       // LEFT JOIN + COALESCE: sự cố không có lịch, quy trình xử lý nằm ngay trên
       // chính nó. INNER JOIN sẽ khiến sự cố kẹt dispatch không bao giờ được gửi lại.
-      `SELECT o.id, o.idempotency_key,
+      `SELECT o.id, o.idempotency_key, o.procedure_attempt,
               COALESCE(o.title, s.title) AS title,
               COALESCE(o.procedure_definition_id, s.procedure_definition_id) AS procedure_definition_id,
-              COALESCE(o.asset_code, s.asset_code) AS asset_code
+              COALESCE(o.asset_code, s.asset_code) AS asset_code,
+              o.assignee_id, o.assignee_name
          FROM maintenance_schema.occurrences o
          LEFT JOIN maintenance_schema.schedules s ON s.id = o.schedule_id
         WHERE o.status = 'dispatch_pending'
@@ -633,10 +1038,12 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     for (const row of stuck.rows) {
       await this.dispatchToProcedure(pool, tenantId, {
         occurrenceId: String(row.id),
-        idempotencyKey: String(row.idempotency_key),
+        idempotencyKey: dispatchIdempotencyKey(String(row.idempotency_key), Number(row.procedure_attempt ?? 1)),
         title: String(row.title),
         definitionId: String(row.procedure_definition_id),
         assetCode: row.asset_code ? String(row.asset_code) : null,
+        assigneeId: row.assignee_id ? String(row.assignee_id) : null,
+        assigneeName: row.assignee_id && row.assignee_name ? String(row.assignee_name) : null,
       });
       recovered += 1;
     }
@@ -664,6 +1071,22 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
       occurrenceId, schedule.id, dueAt, hasProcedure ? 'dispatch_pending' : 'planned',
       idempotencyKey, schedule.priority ?? 'Normal', assigneeId, assigneeName,
     ]);
+    if (inserted.rowCount) {
+      await writeOccurrenceEvent(client, {
+        occurrenceId,
+        type: 'created',
+        summary: `Hệ thống sinh phiếu theo lịch “${String(schedule.title)}”, hạn ${formatVietnamDate(dueAt)}`,
+        detail: { kind: 'preventive', scheduleId: String(schedule.id), dueAt: dueAt.toISOString() },
+      });
+      if (assigneeId) {
+        await writeOccurrenceEvent(client, {
+          occurrenceId,
+          type: 'assigned',
+          summary: `Hệ thống giao phiếu cho ${assigneeName ?? 'người phụ trách'} theo người phụ trách của lịch`,
+          detail: { toId: assigneeId, toName: assigneeName },
+        });
+      }
+    }
     if (inserted.rowCount && assigneeId) {
       await writeMaintenanceOutbox(
         client,
@@ -677,7 +1100,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     }
 
     await client.query(`UPDATE maintenance_schema.schedules SET next_due_at=$2,updated_at=now() WHERE id=$1`, [
-      schedule.id, nextDue(dueAt, String(schedule.frequency), frequencyCatalog),
+      // Ngày neo là ngày trong tháng của start_date để lịch tháng không trôi sau tháng ngắn (31/01 -> 28/02 -> 31/03).
+      schedule.id, nextDue(dueAt, String(schedule.frequency), frequencyCatalog, anchorDayOf(dateOnly(schedule.start_date))),
     ]);
 
     if (!inserted.rowCount) return null;
@@ -687,6 +1111,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
       title: String(schedule.title),
       definitionId: hasProcedure ? String(schedule.procedure_definition_id) : null,
       assetCode: schedule.asset_code ? String(schedule.asset_code) : null,
+      assigneeId,
+      assigneeName,
     };
   }
 
@@ -724,6 +1150,9 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
           sourceId: target.occurrenceId,
           idempotencyKey: target.idempotencyKey,
           assetCode: target.assetCode ?? undefined,
+          // Người thực hiện làm người khởi tạo: bước "quản lý trực tiếp của người khởi tạo" ra đúng quản lý của họ.
+          initiatedBy: target.assigneeId ?? undefined,
+          initiatedByName: target.assigneeName ?? undefined,
         }),
       });
 
@@ -745,9 +1174,24 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
 
       const instance = (await response.json()) as { id: string; code: string };
       // `status = 'dispatch_pending'`: phiếu đã bị đóng trong lúc chờ thì không được kéo ngược về 'generated'.
-      await pool.query(`UPDATE maintenance_schema.occurrences
-        SET procedure_instance_id=$2, procedure_instance_code=$3, status='generated', failure_reason=NULL
-        WHERE id=$1 AND status='dispatch_pending'`, [target.occurrenceId, instance.id, instance.code]);
+      // Cập nhật phiếu và ghi dòng lịch sử 'dispatched' trong MỘT câu lệnh (nguyên tử); sự kiện `started` của Quy trình về
+      // sau thấy phiếu không còn dispatch_pending nên không ghi lần nữa (và khoá dedupe cũng chặn trùng).
+      await pool.query(
+        `WITH updated AS (
+           UPDATE maintenance_schema.occurrences
+              SET procedure_instance_id=$2::uuid, procedure_instance_code=$3::text, status='generated', failure_reason=NULL,
+                  procedure_status='running', procedure_updated_at=now()
+            WHERE id=$1 AND status='dispatch_pending'
+        RETURNING id, procedure_attempt)
+         INSERT INTO maintenance_schema.occurrence_events (id, occurrence_id, type, summary, detail, dedupe_key)
+         SELECT $4::uuid, id, 'dispatched',
+                'Đã mở hồ sơ Quy trình ' || $3::text || CASE WHEN procedure_attempt > 1 THEN ' (lần ' || procedure_attempt || ')' ELSE '' END,
+                jsonb_build_object('instanceId', $2::text, 'instanceCode', $3::text, 'attempt', procedure_attempt),
+                'dispatched:' || $2::text
+           FROM updated
+         ON CONFLICT DO NOTHING`,
+        [target.occurrenceId, instance.id, instance.code, randomUUID()],
+      );
     } catch (error) {
       // Lỗi mạng, timeout: tạm thời.
       await this.markDispatchFailed(
@@ -776,14 +1220,21 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
    * Thử lại tay một phiếu đã báo lỗi gửi sang Quy trình. An toàn khi gọi lặp: idempotencyKey giữ nguyên nên Quy trình
    * trả lại hồ sơ cũ thay vì tạo thêm. Chỉ phiếu 'failed' chưa có hồ sơ mới thử lại được.
    */
-  async retryDispatch(tenantId: string, id: string): Promise<MaintenanceOccurrence> {
+  async retryDispatch(tenantId: string, id: string, actor?: MaintenanceActor): Promise<MaintenanceOccurrence> {
+    // Cột id kiểu uuid: chuỗi lạ phải thành "không thấy" (404) chứ không phải lỗi 500 của DB.
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
     const pool = await this.pools.forTenant(this.references.require(tenantId));
+    // Đặt lại lượt gửi và ghi dòng lịch sử trong một câu lệnh.
     const reset = await pool.query<Row>(
-      `UPDATE maintenance_schema.occurrences
-          SET status = 'dispatch_pending', dispatch_attempts = 0, dispatch_attempted_at = NULL
-        WHERE id = $1 AND status = 'failed' AND procedure_instance_id IS NULL
-        RETURNING id`,
-      [id],
+      `WITH reset AS (
+         UPDATE maintenance_schema.occurrences
+            SET status = 'dispatch_pending', dispatch_attempts = 0, dispatch_attempted_at = NULL
+          WHERE id = $1 AND status = 'failed' AND procedure_instance_id IS NULL
+      RETURNING id)
+       INSERT INTO maintenance_schema.occurrence_events (id, occurrence_id, type, actor_id, actor_name, summary)
+       SELECT $2::uuid, id, 'note', $3::uuid, $4::varchar, $5::text FROM reset
+       RETURNING occurrence_id AS id`,
+      [id, randomUUID(), actor ? this.actorUuid(actor) : null, actor?.displayName ?? null, `${actorLabel(actor)} thử gửi lại phiếu sang Quy trình`],
     );
     if (!reset.rows[0]) {
       const existing = await this.findOccurrence(tenantId, id);
@@ -793,10 +1244,11 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
 
     const row = (
       await pool.query<Row>(
-        `SELECT o.id, o.idempotency_key,
+        `SELECT o.id, o.idempotency_key, o.procedure_attempt,
                 COALESCE(o.title, s.title) AS title,
                 COALESCE(o.procedure_definition_id, s.procedure_definition_id) AS procedure_definition_id,
-                COALESCE(o.asset_code, s.asset_code) AS asset_code
+                COALESCE(o.asset_code, s.asset_code) AS asset_code,
+                o.assignee_id, o.assignee_name
            FROM maintenance_schema.occurrences o
            LEFT JOIN maintenance_schema.schedules s ON s.id = o.schedule_id
           WHERE o.id = $1`,
@@ -811,11 +1263,103 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
 
     await this.dispatchToProcedure(pool, tenantId, {
       occurrenceId: String(row.id),
-      idempotencyKey: String(row.idempotency_key),
+      idempotencyKey: dispatchIdempotencyKey(String(row.idempotency_key), Number(row.procedure_attempt ?? 1)),
       title: String(row.title),
       definitionId: String(row.procedure_definition_id),
       assetCode: row.asset_code ? String(row.asset_code) : null,
+      assigneeId: row.assignee_id ? String(row.assignee_id) : null,
+      assigneeName: row.assignee_id && row.assignee_name ? String(row.assignee_name) : null,
     });
+
+    const saved = await this.findOccurrence(tenantId, id);
+    if (!saved) throw new MaintenanceError('not_found', 'Không đọc lại được phiếu sau khi gửi lại.');
+    return saved;
+  }
+
+  /**
+   * Gửi lại Quy trình cho phiếu có hồ sơ bị từ chối hoặc huỷ. Hai pha như `generateDueOccurrences`: pha 1 (transaction) khoá
+   * phiếu, kiểm điều kiện, tăng lần gửi, xoá bản chiếu cũ và ghi dòng 'resubmitted' (lý do bị từ chối cũ vẫn nằm trong lịch
+   * sử); pha 2 (ngoài transaction) mở hồ sơ MỚI qua đường gửi sẵn có với khoá idempotency mới. Gửi lỗi tạm thời thì
+   * phiếu nằm ở 'dispatch_pending' và scheduler gửi lại bằng đúng khoá của lần này.
+   */
+  async resubmitOccurrence(
+    tenantId: string,
+    actor: MaintenanceActor,
+    id: string,
+    note: string,
+  ): Promise<MaintenanceOccurrence> {
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    const target = await inTransaction(pool, async (client): Promise<DispatchTarget> => {
+      const current = (
+        await client.query<Row>(
+          `SELECT o.id, o.status, o.idempotency_key, o.procedure_attempt, o.procedure_status, o.procedure_instance_id,
+                  o.procedure_instance_code, o.procedure_rejection_reason, o.assignee_id, o.assignee_name,
+                  COALESCE(o.title, s.title) AS title,
+                  COALESCE(o.procedure_definition_id, s.procedure_definition_id) AS procedure_definition_id,
+                  COALESCE(o.asset_code, s.asset_code) AS asset_code
+             FROM maintenance_schema.occurrences o
+             LEFT JOIN maintenance_schema.schedules s ON s.id = o.schedule_id
+            WHERE o.id = $1
+              FOR UPDATE OF o`,
+          [id],
+        )
+      ).rows[0];
+      if (!current) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+      if (current.status === 'completed') {
+        throw new MaintenanceError('conflict', 'Phiếu đã hoàn thành, không gửi lại Quy trình được.', 'NOT_RESUBMITTABLE');
+      }
+      const procedureStatus = current.procedure_status == null ? null : String(current.procedure_status);
+      if (procedureStatus !== 'rejected' && procedureStatus !== 'cancelled' && procedureStatus !== 'reversed') {
+        throw new MaintenanceError(
+          'conflict',
+          'Chỉ phiếu có hồ sơ Quy trình bị từ chối, đã huỷ hoặc bị huỷ hiệu lực mới gửi lại được.',
+          'NOT_RESUBMITTABLE',
+        );
+      }
+      if (!current.procedure_definition_id) {
+        throw new MaintenanceError('validation', 'Phiếu không gắn quy trình nên không có gì để gửi lại.');
+      }
+      const attempt = Number(current.procedure_attempt ?? 1) + 1;
+      const previousCode = optional(current.procedure_instance_code);
+      await client.query(
+        `UPDATE maintenance_schema.occurrences
+            SET status = 'dispatch_pending', dispatch_attempts = 0, dispatch_attempted_at = NULL, failure_reason = NULL,
+                procedure_attempt = $2, procedure_instance_id = NULL, procedure_instance_code = NULL,
+                procedure_status = NULL, procedure_step_name = NULL, procedure_assignee_label = NULL,
+                procedure_steps_done = NULL, procedure_steps_total = NULL,
+                procedure_checklist_done = NULL, procedure_checklist_total = NULL,
+                procedure_rejection_reason = NULL, procedure_last_sequence = 0, procedure_updated_at = now()
+          WHERE id = $1`,
+        [id, attempt],
+      );
+      await writeOccurrenceEvent(client, {
+        occurrenceId: id,
+        type: 'resubmitted',
+        actorId: this.actorUuid(actor),
+        actorName: actor.displayName,
+        summary: `${actorLabel(actor)} gửi lại Quy trình (lần ${attempt}): ${note}`,
+        detail: {
+          attempt,
+          note,
+          previousInstanceId: optional(current.procedure_instance_id),
+          previousInstanceCode: previousCode,
+          previousStatus: procedureStatus,
+          previousReason: optional(current.procedure_rejection_reason),
+        },
+      });
+      return {
+        occurrenceId: id,
+        idempotencyKey: dispatchIdempotencyKey(String(current.idempotency_key), attempt),
+        title: String(current.title),
+        definitionId: String(current.procedure_definition_id),
+        assetCode: current.asset_code ? String(current.asset_code) : null,
+        assigneeId: current.assignee_id ? String(current.assignee_id) : null,
+        assigneeName: current.assignee_id && current.assignee_name ? String(current.assignee_name) : null,
+      };
+    });
+
+    await this.dispatchToProcedure(pool, tenantId, target);
 
     const saved = await this.findOccurrence(tenantId, id);
     if (!saved) throw new MaintenanceError('not_found', 'Không đọc lại được phiếu sau khi gửi lại.');
@@ -843,11 +1387,17 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
         `UPDATE maintenance_schema.occurrences
             SET status='failed', failure_reason=$2
           WHERE id=$1 AND status='dispatch_pending'
-          RETURNING id, code, title, assignee_id, created_by`,
+          RETURNING id, code, ${NOTIFICATION_TITLE_SQL} AS title, assignee_id, created_by`,
         [occurrenceId, reason.slice(0, 1000)],
       );
       const row = result.rows[0];
       if (!row) return;
+      await writeOccurrenceEvent(client, {
+        occurrenceId,
+        type: 'dispatch_failed',
+        summary: `Không gửi được phiếu sang Quy trình: ${reason.slice(0, 500)}`,
+        detail: { reason: reason.slice(0, 1000), attempts: options.attempts },
+      });
       await writeMaintenanceOutbox(
         client,
         tenantId,
@@ -872,30 +1422,6 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
   }
 }
 
-async function writeMaintenanceOutbox(
-  client: PoolClient,
-  tenantId: string,
-  input: MaintenanceNotificationEvent,
-): Promise<void> {
-  const event = {
-    id: randomUUID(),
-    type: input.type,
-    version: 1,
-    occurredAt: new Date().toISOString(),
-    tenantId,
-    source: 'maintenance',
-    correlationId: input.aggregateId,
-    payload: input.payload,
-  };
-  await client.query(
-    `INSERT INTO integration_schema.outbox_events
-       (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
-    [event.id, input.aggregateType, input.aggregateId, event.type,
-      event.version, JSON.stringify(event), event.occurredAt],
-  );
-}
-
 const iso = (value: unknown): string => asDate(value).toISOString();
 const optional = (value: unknown): string | undefined => value == null ? undefined : String(value);
 function asDate(value: unknown): Date { return value instanceof Date ? value : new Date(String(value)); }
@@ -914,7 +1440,7 @@ function mapSchedule(row?: Row): MaintenanceSchedule {
     priority: row.priority as MaintenanceSchedule['priority'],
     status: row.status as MaintenanceSchedule['status'],
     pausedReason: row.paused_reason as MaintenanceSchedule['pausedReason'],
-    startDate: String(row.start_date).slice(0, 10),
+    startDate: dateOnly(row.start_date),
     timezone: String(row.timezone),
     nextDueAt: row.next_due_at ? iso(row.next_due_at) : undefined,
     assigneeId: optional(row.assignee_id),
@@ -950,6 +1476,40 @@ function mapOccurrence(row: Row): MaintenanceOccurrence {
     createdByName: optional(row.created_by_name),
     createdAt: iso(row.created_at),
     completedAt: row.completed_at ? iso(row.completed_at) : undefined,
+    procedure: mapProcedureSummary(row),
+    completionMode: isCompletionMode(row.completion_mode) ? row.completion_mode : undefined,
+  };
+}
+
+function isCompletionMode(value: unknown): value is NonNullable<MaintenanceOccurrence['completionMode']> {
+  return value === 'procedure' || value === 'manual' || value === 'override';
+}
+
+const optionalInt = (value: unknown): number | undefined => (value == null ? undefined : Number(value));
+
+/**
+ * Tóm tắt hồ sơ Quy trình từ bản chiếu trên phiếu. Chỉ có khi phiếu đang có hồ sơ; phiếu có từ trước khi có bản chiếu
+ * thì suy trạng thái từ trạng thái phiếu (đã đóng = hoàn thành, còn lại = đang chạy).
+ */
+export function mapProcedureSummary(row: Row): OccurrenceProcedureSummary | undefined {
+  const instanceId = optional(row.procedure_instance_id);
+  if (!instanceId) return undefined;
+  const status = isProcedureStatus(row.procedure_status)
+    ? row.procedure_status
+    : row.status === 'completed' ? 'completed' : 'running';
+  return {
+    attempt: Number(row.procedure_attempt ?? 1),
+    instanceId,
+    instanceCode: optional(row.procedure_instance_code) ?? '',
+    status,
+    currentStepName: optional(row.procedure_step_name),
+    currentAssigneeLabel: optional(row.procedure_assignee_label),
+    stepsDone: optionalInt(row.procedure_steps_done),
+    stepsTotal: optionalInt(row.procedure_steps_total),
+    checklistDone: optionalInt(row.procedure_checklist_done),
+    checklistTotal: optionalInt(row.procedure_checklist_total),
+    rejectionReason: optional(row.procedure_rejection_reason),
+    updatedAt: iso(row.procedure_updated_at ?? row.created_at),
   };
 }
 function mapProcedureCatalog(row: Row): MaintenanceProcedureCatalogEntry {
@@ -968,15 +1528,10 @@ function nextDue(
   date: Date,
   frequency: MaintenanceFrequency,
   catalog: ReadonlyMap<string, { unit: string; count: number }>,
+  anchorDay?: number,
 ): Date {
   const interval = catalog.get(frequency) ?? { unit: 'month', count: 1 };
-  const next = new Date(date);
-  const count = Number.isInteger(interval.count) && interval.count > 0 ? interval.count : 1;
-  if (interval.unit === 'day') next.setUTCDate(next.getUTCDate() + count);
-  else if (interval.unit === 'week') next.setUTCDate(next.getUTCDate() + count * 7);
-  else if (interval.unit === 'year') next.setUTCFullYear(next.getUTCFullYear() + count);
-  else next.setUTCMonth(next.getUTCMonth() + count);
-  return next;
+  return addCycle(date, interval.unit, interval.count, anchorDay);
 }
 
 /**

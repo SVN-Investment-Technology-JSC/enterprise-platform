@@ -188,14 +188,22 @@ describe('FIX-E-02 - tiến độ hồ sơ cho module khác', () => {
     expect(instancesWithStepChange(afterCreate, moved)).toEqual([]);
   });
 
-  it('không phát cho nguồn khác hrm_request (tránh ồn outbox)', async () => {
+  it('phát cho phiếu Bảo trì (maintenance_occurrence) nhưng không phát cho nguồn khác (tránh ồn outbox)', async () => {
     const { application, store } = setup();
     const definition = await publish(application, leaveInput());
-    await application.createInstance(
+    const maintenance = await application.createInstance(
       TENANT,
       request(definition, { sourceType: 'maintenance_occurrence', idempotencyKey: 'm1', autoCompleteInitiatorStep: false }),
     );
-    expect(instancesWithStepChange([], (await store.read(TENANT)).instances)).toEqual([]);
+    expect(instancesWithStepChange([], (await store.read(TENANT)).instances).map((item) => item.id)).toEqual([maintenance.id]);
+
+    const { application: other, store: otherStore } = setup();
+    const otherDefinition = await publish(other, leaveInput());
+    await other.createInstance(
+      TENANT,
+      request(otherDefinition, { sourceType: 'crm_quote', idempotencyKey: 'x1', autoCompleteInitiatorStep: false }),
+    );
+    expect(instancesWithStepChange([], (await otherStore.read(TENANT)).instances)).toEqual([]);
   });
 
   it('getInstanceProgressForService trả đúng hình dạng tiến độ HRM đang dùng', async () => {

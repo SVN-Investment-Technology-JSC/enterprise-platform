@@ -231,6 +231,41 @@ describe('thao tác ngay trên dòng', () => {
     ).toMatch(/đầu việc/);
   });
 
+  it('bước E có đầu việc mẫu mà chưa phân rã chặn Hoàn tất ngay (quản trị override thì không); đã phân rã (kể cả huỷ hết) thì qua', () => {
+    const eStep = step({
+      currentRoleStage: 'E',
+      assignments: [
+        { id: 'e1', role: 'E', subjectType: 'user', subjectId: ME, eTaskSource: 'inventory_asset', eTaskConfig: { taskTemplate: [{ name: 'a' }, { name: 'b' }] } },
+      ],
+    });
+    const auth = { ...MY_AUTH, currentRoleStage: 'E' as const, availableActions: ['complete' as const], canManageSubtasks: false };
+    const blocked = mine({ steps: [eStep], authorization: auth });
+    const message =
+      'Bước “Kiểm tra hồ sơ” có 2 đầu việc mẫu của thiết bị nhưng chưa phân rã. Vào Phân rã & Giao việc → Lưu phân rã trước khi hoàn thành.';
+    expect(inlineBlocker(blocked)).toBe(message);
+    expect(inlineActionPlan(blocked).actions.map((action) => action.kind)).not.toContain('complete');
+    expect(inlineActionPlan(blocked).openReason).toBe(message);
+
+    expect(inlineBlocker(mine({ steps: [eStep], authorization: { ...auth, isOverride: true } }))).toBeUndefined();
+    const cancelledAll = mine({
+      steps: [eStep],
+      authorization: auth,
+      subtasks: [{ id: 't', instanceId: 'i1', stepInstanceId: 's1', title: 'x', order: 1, weight: 100, status: 'cancelled', createdAt: '' }],
+    });
+    expect(inlineBlocker(cancelledAll)).toBeUndefined();
+    // Chưa tới pha E (pha R) thì chưa chặn.
+    const reviewStage = mine({
+      steps: [
+        step({
+          ...eStep,
+          currentRoleStage: 'R',
+          assignments: [{ id: 'r1', role: 'R', subjectType: 'user', subjectId: ME }, ...eStep.assignments],
+        }),
+      ],
+    });
+    expect(inlineBlocker(reviewStage)).toBeUndefined();
+  });
+
   it('chưa tới lượt: không nút, hiện đang chờ ai; hồ sơ đã đóng hiện trạng thái', () => {
     const waiting = inlineActionPlan(instance());
     expect(waiting.actions).toEqual([]);

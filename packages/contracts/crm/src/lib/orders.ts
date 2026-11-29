@@ -325,6 +325,13 @@ export interface SalesOrderLine {
   readonly reservationCode: string | null;
   readonly reservationStatus: CrmReservationStatus | null;
   readonly reservationSource: ReservationSource | null;
+  /**
+   * Mặt hàng đã bị xoá khỏi Kho (chỉ tính khi đọc đơn, chỉ có khi `true`): dòng không giữ hàng, không xuất kho được.
+   * Kho không trả lời thì không đánh dấu.
+   */
+  readonly materialMissing?: boolean;
+  /** Kèm `materialMissing`: mã vẫn còn ở Kho nhưng là bản ghi khác (mặt hàng được tạo lại với id mới). */
+  readonly materialCodeInKho?: boolean;
 }
 
 export interface DeliveryLine {
@@ -419,6 +426,10 @@ export interface SalesOrderDetail extends SalesOrderSummary {
   readonly infoNote: string | null;
   readonly infoNotedBy: string | null;
   readonly infoNotedAt: string | null;
+  /** Đơn Nháp từ hợp đồng: dòng có tổng số lượng các đơn vượt số lượng hợp đồng (cảnh báo, chỉ tính khi đọc). */
+  readonly quantityWarnings?: readonly string[];
+  /** Đơn Nháp từ hợp đồng lập theo báo giá: giá, thuế suất, mặt hàng đã chốt, không ghi đè được (chỉ tính khi đọc). */
+  readonly contractFromQuote?: boolean;
   readonly priceDate: string | null;
   /** Bảng giá; đơn từ báo giá lấy theo phiên bản báo giá và không đổi được. */
   readonly priceListId: string | null;

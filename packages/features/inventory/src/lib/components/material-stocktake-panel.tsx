@@ -1,6 +1,6 @@
 'use client';
 
-import type { StocktakeLine, StocktakeSession } from '@enterprise-platform/contracts-inventory';
+import type { StocktakeLine, StocktakeLotAllocation, StocktakeSession } from '@enterprise-platform/contracts-inventory';
 import {
   ClipboardCheck,
   Calendar,
@@ -18,7 +18,7 @@ import {
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { formatDateTime, formatNumber } from '../inventory-labels';
 import { cn } from '../ui/cn';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui';
+import { DataTable, type DataColumn } from '../ui/data-table';
 
 const STATUS_CONFIG: Record<
   string,
@@ -108,6 +108,30 @@ export function MaterialStocktakePanel(props: {
     border: '#cbd5e1',
   };
 
+  const lotColumns: DataColumn<StocktakeLotAllocation>[] = [
+    { key: 'lot', header: 'Số lô', width: 160, minWidth: 100, sortValue: (lot) => lot.lotNumber, render: (lot) => <span className="font-mono">{lot.lotNumber}</span> },
+    { key: 'system', header: 'Sổ sách', width: 110, minWidth: 80, align: 'right', sortValue: (lot) => lot.systemQty, render: (lot) => <span className="tabular-nums">{formatNumber(lot.systemQty)}</span> },
+    { key: 'actual', header: 'Thực đếm', width: 110, minWidth: 80, align: 'right', sortValue: (lot) => lot.actualQty, render: (lot) => <span className="tabular-nums">{formatNumber(lot.actualQty)}</span> },
+    {
+      key: 'difference',
+      header: 'Chênh lệch',
+      width: 110,
+      minWidth: 84,
+      align: 'right',
+      sortValue: (lot) => lot.actualQty - lot.systemQty,
+      render: (lot) => {
+        const lotDiff = lot.actualQty - lot.systemQty;
+        return (
+          <span className={cn('font-semibold tabular-nums', lotDiff > 0 ? 'text-blue-700' : lotDiff < 0 ? 'text-red-700' : 'text-emerald-700')}>
+            {lotDiff > 0 ? `+${formatNumber(lotDiff)}` : formatNumber(lotDiff)}
+          </span>
+        );
+      },
+    },
+    { key: 'unit', header: 'ĐVT', width: 80, minWidth: 72, sortValue: () => unit, render: () => unit || '—' },
+    { key: 'expiry', header: 'Hạn sử dụng', width: 120, minWidth: 96, sortValue: (lot) => lot.expiryDate, render: (lot) => formatDate(lot.expiryDate, '—') },
+  ];
+
   const sysQty = line.systemQuantity ?? 0;
   const actQty = line.actualQuantity ?? sysQty;
   const diff = line.difference ?? (actQty - sysQty);
@@ -156,7 +180,7 @@ export function MaterialStocktakePanel(props: {
           <span className="text-xs font-semibold uppercase tracking-[0.02em] text-slate-500">Tồn sổ sách hệ thống</span>
           <div className="flex items-baseline gap-[0.35rem]">
             <strong className="text-xl font-extrabold tabular-nums text-slate-900">{formatNumber(sysQty)}</strong>
-            <small className="text-[13px] font-semibold text-slate-500">{unit}</small>
+            <small className="text-sm font-semibold text-slate-500">{unit}</small>
           </div>
         </div>
 
@@ -164,7 +188,7 @@ export function MaterialStocktakePanel(props: {
           <span className="text-xs font-semibold uppercase tracking-[0.02em] text-slate-500">Thực tế kiểm đếm</span>
           <div className="flex items-baseline gap-[0.35rem]">
             <strong className="text-xl font-extrabold tabular-nums text-slate-900">{formatNumber(actQty)}</strong>
-            <small className="text-[13px] font-semibold text-slate-500">{unit}</small>
+            <small className="text-sm font-semibold text-slate-500">{unit}</small>
           </div>
         </div>
 
@@ -185,7 +209,7 @@ export function MaterialStocktakePanel(props: {
             >
               {diff > 0 ? `+${formatNumber(diff)}` : formatNumber(diff)}
             </strong>
-            <small className="text-[13px] font-semibold text-slate-500">{unit}</small>
+            <small className="text-sm font-semibold text-slate-500">{unit}</small>
           </div>
           <span className="text-xs leading-[1.35] text-slate-400">
             {diff === 0 ? 'Khớp 100% với hiện vật' : diff > 0 ? 'Phát sinh dôi dư' : 'Hụt so với sổ sách'}
@@ -197,20 +221,20 @@ export function MaterialStocktakePanel(props: {
       <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 px-[1.2rem] py-4">
         <div className="flex items-center gap-2 border-b border-slate-200 pb-[0.6rem]">
           <FileSpreadsheet size={15} color="#2563eb" />
-          <span className="text-[13px] font-bold text-slate-800">
+          <span className="text-sm font-bold text-slate-800">
             Thông tin phiên kiểm kê {session.code}
           </span>
         </div>
 
         <div className="grid grid-cols-1 gap-x-5 gap-y-[0.65rem] sm:grid-cols-2">
-          <div className="flex items-center justify-between gap-2 text-[13px]">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="inline-flex items-center gap-[0.3rem] font-medium text-slate-500">Tiêu đề đợt:</span>
             <span className="break-words text-right text-slate-800 [&_code]:rounded [&_code]:border [&_code]:border-slate-300 [&_code]:bg-white [&_code]:px-[5px] [&_code]:py-px [&_code]:font-mono [&_code]:text-xs [&_code]:text-blue-600 [&_strong]:text-slate-900">
               <strong>{session.title || session.code}</strong>
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[13px]">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="inline-flex items-center gap-[0.3rem] font-medium text-slate-500">
               <WarehouseIcon size={12} /> Kho kiểm kê:
             </span>
@@ -219,7 +243,7 @@ export function MaterialStocktakePanel(props: {
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[13px]">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="inline-flex items-center gap-[0.3rem] font-medium text-slate-500">
               <Calendar size={12} /> Thời điểm chốt số liệu:
             </span>
@@ -228,7 +252,7 @@ export function MaterialStocktakePanel(props: {
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[13px]">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="inline-flex items-center gap-[0.3rem] font-medium text-slate-500">
               <User size={12} /> Trưởng ban / Tổ kiểm kê:
             </span>
@@ -238,7 +262,7 @@ export function MaterialStocktakePanel(props: {
           </div>
 
           {session.approvedBy ? (
-            <div className="flex items-center justify-between gap-2 text-[13px]">
+            <div className="flex items-center justify-between gap-2 text-sm">
               <span className="inline-flex items-center gap-[0.3rem] font-medium text-slate-500">
                 <ShieldCheck size={12} /> Người phê duyệt:
               </span>
@@ -248,7 +272,7 @@ export function MaterialStocktakePanel(props: {
             </div>
           ) : null}
 
-          <div className="flex items-center justify-between gap-2 text-[13px]">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="inline-flex items-center gap-[0.3rem] font-medium text-slate-500">Vị trí ô kệ kiểm đếm:</span>
             <span className="break-words text-right text-slate-800 [&_code]:rounded [&_code]:border [&_code]:border-slate-300 [&_code]:bg-white [&_code]:px-[5px] [&_code]:py-px [&_code]:font-mono [&_code]:text-xs [&_code]:text-blue-600 [&_strong]:text-slate-900">
               {line.binLocation ? <code>{line.binLocation}</code> : <span>-----</span>}
@@ -260,7 +284,7 @@ export function MaterialStocktakePanel(props: {
         {line.reason || line.note ? (
           <div className="mt-1 flex flex-col gap-1 rounded border border-l-[3px] border-slate-200 border-l-amber-500 bg-white px-[0.85rem] py-[0.6rem]">
             <span className="text-xs font-bold uppercase text-amber-700">Giải trình của tổ kiểm kê:</span>
-            <p className="m-0 text-[13px] leading-[1.45] text-slate-700">{line.reason || line.note}</p>
+            <p className="m-0 text-sm leading-[1.45] text-slate-700">{line.reason || line.note}</p>
           </div>
         ) : null}
       </div>
@@ -268,46 +292,19 @@ export function MaterialStocktakePanel(props: {
       {/* 4. CHI TIẾT THEO LÔ HOẶC SÊ-RI TRONG KỲ KIỂM KÊ (NẾU CÓ) */}
       {line.lotAllocations && line.lotAllocations.length > 0 ? (
         <div className="flex flex-col gap-[0.55rem]">
-          <h6 className="m-0 flex items-center gap-[0.4rem] text-[13px] font-bold text-slate-800">
+          <h6 className="m-0 flex items-center gap-[0.4rem] text-sm font-bold text-slate-800">
             <Layers size={13} color="#2563eb" />
             <span>Phân bổ số lượng theo từng Số Lô (Lot/Batch)</span>
           </h6>
-          <TableWrap className="overflow-x-auto rounded-md border border-slate-200 bg-white">
-            <Table className="text-[13px]">
-              <TableHead>
-                <tr>
-                  <TableHeaderCell className="px-[10px] py-[6px]">Số Lô</TableHeaderCell>
-                  <TableHeaderCell className="px-[10px] py-[6px]">Sổ sách</TableHeaderCell>
-                  <TableHeaderCell className="px-[10px] py-[6px]">Thực đếm</TableHeaderCell>
-                  <TableHeaderCell className="px-[10px] py-[6px]">Chênh lệch</TableHeaderCell>
-                  <TableHeaderCell className="px-[10px] py-[6px]">Hạn sử dụng</TableHeaderCell>
-                </tr>
-              </TableHead>
-              <TableBody>
-                {line.lotAllocations.map((lot, idx) => {
-                  const lotDiff = lot.actualQty - lot.systemQty;
-                  return (
-                    <TableRow key={lot.lotNumber || idx} className="last:border-b-0">
-                      <TableCell className="px-[10px] py-[6px]">
-                        <strong>{lot.lotNumber}</strong>
-                      </TableCell>
-                      <TableCell className="px-[10px] py-[6px]">{formatNumber(lot.systemQty)} {unit}</TableCell>
-                      <TableCell className="px-[10px] py-[6px]">{formatNumber(lot.actualQty)} {unit}</TableCell>
-                      <TableCell
-                        className={cn(
-                          'px-[10px] py-[6px] font-bold',
-                          lotDiff > 0 ? 'text-blue-700' : lotDiff < 0 ? 'text-red-700' : 'text-green-700',
-                        )}
-                      >
-                        {lotDiff > 0 ? `+${formatNumber(lotDiff)}` : formatNumber(lotDiff)}
-                      </TableCell>
-                      <TableCell className="px-[10px] py-[6px]">{formatDate(lot.expiryDate, '—')}</TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </TableWrap>
+          <DataTable<StocktakeLotAllocation>
+            tableId="inventory.stocktake.material-lots"
+            aria-label="Phân bổ theo lô trong đợt kiểm kê"
+            columns={lotColumns}
+            rows={line.lotAllocations}
+            rowKey={(lot) => lot.lotNumber}
+            pagination={false}
+            className="rounded-md border border-slate-200 bg-white"
+          />
         </div>
       ) : null}
     </div>

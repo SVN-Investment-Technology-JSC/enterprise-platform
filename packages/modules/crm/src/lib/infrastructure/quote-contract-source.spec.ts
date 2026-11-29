@@ -84,4 +84,24 @@ describe('contractLines', () => {
       [2, 'BT', 1, 50, 50, 10],
     ]);
   });
+
+  it('dòng trùng mặt hàng và đơn vị nhưng khác đơn giá: 409, không lặng lẽ giữ giá dòng đầu', () => {
+    expect(() =>
+      contractLines([line({ id: 'a', quantity: '1000', unit_price: '90000' }), line({ id: 'b', line_no: 2, quantity: '500', unit_price: '85000' })]),
+    ).toThrow(expect.objectContaining({ statusCode: 409, code: 'QUOTE_DUPLICATE_ITEM_PRICES', message: expect.stringContaining('CAP') }));
+  });
+
+  it('dòng trùng khác chiết khấu hoặc thuế suất cũng không gộp được', () => {
+    expect(() => contractLines([line({ id: 'a' }), line({ id: 'b', line_no: 2, discount_percent: '5' })])).toThrow(
+      expect.objectContaining({ code: 'QUOTE_DUPLICATE_ITEM_PRICES' }),
+    );
+    expect(() => contractLines([line({ id: 'a' }), line({ id: 'b', line_no: 2, vat_rate: '8' })])).toThrow(
+      expect.objectContaining({ code: 'QUOTE_DUPLICATE_ITEM_PRICES' }),
+    );
+  });
+
+  it('chênh lệch làm tròn (dưới 1 xu) vẫn gộp được', () => {
+    const lines = contractLines([line({ id: 'a', unit_price: '100.00' }), line({ id: 'b', line_no: 2, unit_price: '100.004' })]);
+    expect(lines).toHaveLength(1);
+  });
 });

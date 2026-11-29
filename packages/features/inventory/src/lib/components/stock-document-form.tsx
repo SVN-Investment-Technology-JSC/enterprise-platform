@@ -13,7 +13,6 @@ import {
   VnNumberInput,
   formatDate,
 } from '@enterprise-platform/shared-ui';
-import { Table, type TableColumnsType } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -22,7 +21,7 @@ import {
   submitStockDocument,
   updateStockDocument,
 } from '../inventory-api';
-import { formatNumber } from '../inventory-labels';
+import { ZERO_UNIT_COST_WARNING, formatNumber, isMissingUnitCost } from '../inventory-labels';
 import {
   MANUAL_DOCUMENT_TYPES,
   STOCK_DOCUMENT_TYPE_LABEL,
@@ -44,6 +43,7 @@ import {
 } from './stock-document-parts';
 import { Button } from '../ui/button';
 import { DialogCloseButton } from '../ui/dialog';
+import { ENTRY_NUMBER_INPUT_CLASS, EntryCell, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import {
@@ -212,205 +212,72 @@ export function StockDocumentForm({
   const serialTarget = draft.lines.find((line) => line.key === serialLine);
   const lotTarget = draft.lines.find((line) => line.key === lotLine);
 
-  const columns: TableColumnsType<DraftLine> = [
-    {
-      title: '#',
-      key: 'no',
-      width: 44,
-      render: (_value, _line, index) => index + 1,
-    },
-    {
-      title: 'Mặt hàng',
-      key: 'material',
-      width: 280,
-      render: (_value, line) => (
-        <SearchableSelect
-          options={materialOptions}
-          value={line.materialCode}
-          height={32}
-          placeholder="Chọn mặt hàng"
-          disabled={lockedSource && Boolean(line.reservationId)}
-          onChange={(code) =>
-            patchLine(line.key, {
-              materialCode: code,
-              serials: [],
-              lotNo: undefined,
-            })
-          }
-        />
-      ),
-    },
-    ...(draft.docType === 'ADJUSTMENT'
-      ? [
-          {
-            title: 'Chiều',
-            key: 'direction',
-            width: 130,
-            render: (_value: unknown, line: DraftLine) => (
-              <SearchableSelect
-                options={DIRECTION_OPTIONS}
-                value={line.direction}
-                height={32}
-                placeholder="Tăng/giảm"
-                onChange={(value) =>
-                  patchLine(line.key, {
-                    direction: value as StockDocumentLineDirection,
-                    serials: [],
-                    lotNo: undefined,
-                  })
-                }
-              />
-            ),
-          },
-        ]
-      : []),
-    {
-      title: 'Số lượng',
-      key: 'quantity',
-      width: 110,
-      render: (_value, line) => (
-        <VnNumberInput
-          maxDecimals={3}
-          className="h-8 w-full rounded-[0.4rem] border border-slate-200 px-2 py-[0.3rem] text-[13px] tabular-nums"
-          aria-label="Số lượng"
-          value={Number.isFinite(line.quantity) ? String(line.quantity) : ''}
-          onChange={(value) => patchLine(line.key, { quantity: Number(value) })}
-        />
-      ),
-    },
-    {
-      title: 'Đơn giá',
-      key: 'unitCost',
-      width: 130,
-      render: (_value, line) =>
-        lineDirection(draft.docType, line.direction) === 'IN' ? (
-          <VnNumberInput
-            className="h-8 w-full rounded-[0.4rem] border border-slate-200 px-2 py-[0.3rem] text-[13px] tabular-nums"
-            aria-label="Đơn giá"
-            placeholder="Bình quân"
-            title="Bỏ trống hoặc 0 là nhập theo giá bình quân hiện tại"
-            value={line.unitCost === undefined ? '' : String(line.unitCost)}
-            onChange={(value) =>
-              patchLine(line.key, {
-                unitCost: value === '' ? undefined : Number(value),
-              })
-            }
-          />
-        ) : (
-          <span className="my-[0.35rem] text-[13px] text-slate-500">Giá vốn tính khi ghi sổ</span>
-        ),
-    },
-    {
-      title: 'Theo dõi',
-      key: 'tracking',
-      width: 240,
-      render: (_value, line) => {
-        const material = materialByCode.get(line.materialCode);
-        if (!material) return <span className="my-[0.35rem] text-[13px] text-slate-500">—</span>;
-        // Mỗi mặt hàng chỉ có một cách định danh: serial, lô, hoặc theo dõi số lượng thuần.
-        const mode = resolveTrackingMode(material);
-        if (mode === 'SERIAL') {
-          const need = Math.max(Math.trunc(line.quantity) || 0, 0);
-          return (
-            <Button
-              type="button"
-              variant="outline"
-              className="h-auto whitespace-nowrap rounded-[0.4rem] border-dashed border-blue-300 bg-blue-50 px-[0.55rem] py-1 text-[13px] font-normal text-blue-700 hover:bg-blue-100"
-              disabled={!draft.warehouseCode || need === 0}
-              onClick={() => setSerialLine(line.key)}
-            >
-              {line.serials.length}/{need} serial
-            </Button>
-          );
-        }
-        if (mode !== 'LOT')
-          return <span className="my-[0.35rem] text-[13px] text-slate-500">Không theo dõi</span>;
-        if (lineDirection(draft.docType, line.direction) === 'IN') {
-          return (
-            <div className="grid grid-cols-2 gap-[0.35rem]">
-              <Input
-                className="h-8 text-[13px]"
-                aria-label="Số lô"
-                placeholder="Số lô"
-                value={line.lotNo ?? ''}
-                onChange={(event) =>
-                  patchLine(line.key, {
-                    lotNo: event.target.value.toUpperCase(),
-                  })
-                }
-              />
-              <Input
-                className="h-8 text-[13px]"
-                type="date"
-                aria-label="Hạn dùng"
-                title="Hạn dùng"
-                value={line.lotExpiresOn ?? ''}
-                onChange={(event) =>
-                  patchLine(line.key, {
-                    lotExpiresOn: event.target.value || undefined,
-                  })
-                }
-              />
-            </div>
-          );
-        }
-        return (
-          <Button
-            type="button"
-            variant="outline"
-            className="h-auto whitespace-nowrap rounded-[0.4rem] border-dashed border-blue-300 bg-blue-50 px-[0.55rem] py-1 text-[13px] font-normal text-blue-700 hover:bg-blue-100"
-            disabled={!draft.warehouseCode}
-            onClick={() => setLotLine(line.key)}
-          >
-            {line.lotNo
-              ? `${line.lotNo}${line.lotExpiresOn ? ` · HSD ${formatDate(line.lotExpiresOn)}` : ''}`
-              : 'Chọn lô (FEFO)'}
-          </Button>
-        );
-      },
-    },
-    {
-      title: 'Ghi chú',
-      key: 'note',
-      render: (_value, line) => (
-        <Input
-          className="h-8 text-[13px]"
-          aria-label="Ghi chú dòng"
-          value={line.note ?? ''}
-          onChange={(event) =>
-            patchLine(line.key, { note: event.target.value })
-          }
-        />
-      ),
-    },
-    {
-      title: '',
-      key: 'remove',
-      width: 44,
-      render: (_value, line) => (
+  const adjusting = draft.docType === 'ADJUSTMENT';
+  const entryColumns: EntryColumn[] = [
+    { key: 'no', header: 'STT', width: 56, align: 'center' },
+    { key: 'material', header: 'Mặt hàng', width: 240 },
+    ...(adjusting ? [{ key: 'direction', header: 'Chiều', width: 110 }] : []),
+    { key: 'quantity', header: 'Số lượng', width: 104, align: 'right' as const },
+    { key: 'unit', header: 'ĐVT', width: 68 },
+    { key: 'unitCost', header: 'Đơn giá', width: 130, align: 'right' as const },
+    { key: 'tracking', header: 'Theo dõi', width: 210 },
+    { key: 'note', header: 'Ghi chú', width: 150 },
+    { key: 'remove', header: null, label: 'Xoá dòng', width: 48, align: 'center' as const },
+  ];
+
+  const trackingCell = (line: DraftLine) => {
+    const material = materialByCode.get(line.materialCode);
+    if (!material) return <span className="text-slate-500">—</span>;
+    // Mỗi mặt hàng chỉ có một cách định danh: serial, lô, hoặc theo dõi số lượng thuần.
+    const mode = resolveTrackingMode(material);
+    if (mode === 'SERIAL') {
+      const need = Math.max(Math.trunc(line.quantity) || 0, 0);
+      return (
         <Button
           type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="text-slate-400 hover:bg-red-50 hover:text-red-700"
-          aria-label="Xoá dòng"
-          title="Xoá dòng"
-          disabled={
-            draft.lines.length <= 1 ||
-            (lockedSource && Boolean(line.reservationId))
-          }
-          onClick={() =>
-            setDraft((current) => ({
-              ...current,
-              lines: current.lines.filter((item) => item.key !== line.key),
-            }))
-          }
+          variant="outline"
+          className="h-auto whitespace-normal rounded-[0.4rem] border-dashed border-blue-300 bg-blue-50 px-[0.55rem] py-1 text-left text-sm font-normal text-blue-700 hover:bg-blue-100"
+          disabled={!draft.warehouseCode || need === 0}
+          onClick={() => setSerialLine(line.key)}
         >
-          <Trash2 size={15} />
+          {line.serials.length}/{need} serial
         </Button>
-      ),
-    },
-  ];
+      );
+    }
+    if (mode !== 'LOT') return <span className="text-slate-500">Không theo dõi</span>;
+    if (lineDirection(draft.docType, line.direction) === 'IN') {
+      return (
+        <div className="grid grid-cols-2 gap-[0.35rem]">
+          <Input
+            className="h-8 text-sm"
+            aria-label="Số lô"
+            placeholder="Số lô"
+            value={line.lotNo ?? ''}
+            onChange={(event) => patchLine(line.key, { lotNo: event.target.value.toUpperCase() })}
+          />
+          <Input
+            className="h-8 text-sm"
+            type="date"
+            aria-label="Hạn dùng"
+            title="Hạn dùng"
+            value={line.lotExpiresOn ?? ''}
+            onChange={(event) => patchLine(line.key, { lotExpiresOn: event.target.value || undefined })}
+          />
+        </div>
+      );
+    }
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        className="h-auto whitespace-normal rounded-[0.4rem] border-dashed border-blue-300 bg-blue-50 px-[0.55rem] py-1 text-left text-sm font-normal text-blue-700 hover:bg-blue-100"
+        disabled={!draft.warehouseCode}
+        onClick={() => setLotLine(line.key)}
+      >
+        {line.lotNo ? `${line.lotNo}${line.lotExpiresOn ? ` · HSD ${formatDate(line.lotExpiresOn)}` : ''}` : 'Chọn lô (FEFO)'}
+      </Button>
+    );
+  };
 
   const totalQuantity = draft.lines.reduce(
     (sum, line) => sum + (Number(line.quantity) || 0),
@@ -522,7 +389,7 @@ export function StockDocumentForm({
             </Label>
           </div>
           {approval ? (
-            <p className="my-[0.35rem] text-[13px] text-slate-500">
+            <p className="my-[0.35rem] text-sm text-slate-500">
               Cần người có quyền duyệt chứng từ duyệt trước khi ghi sổ; người lập không tự duyệt.
             </p>
           ) : null}
@@ -542,17 +409,107 @@ export function StockDocumentForm({
               <Plus size={15} /> Thêm dòng
             </Button>
           </div>
-          <Table<DraftLine>
-            rowKey="key"
-            size="small"
-            columns={columns}
-            dataSource={[...draft.lines]}
-            pagination={false}
-            scroll={{ x: 1080 }}
-            rowClassName={(line) =>
-              showErrors && validation.lines[line.key] ? '[&>td]:bg-red-50!' : ''
-            }
-          />
+          <EntryTable aria-label="Dòng chứng từ" columns={entryColumns}>
+            {draft.lines.map((line, index) => (
+              <EntryRow key={line.key} className={showErrors && validation.lines[line.key] ? 'bg-red-50' : undefined}>
+                <EntryCell align="center" className="tabular-nums text-slate-500">{index + 1}</EntryCell>
+                <EntryCell>
+                  <SearchableSelect
+                    options={materialOptions}
+                    value={line.materialCode}
+                    height={32}
+                    placeholder="Chọn mặt hàng"
+                    disabled={lockedSource && Boolean(line.reservationId)}
+                    onChange={(code) =>
+                      patchLine(line.key, {
+                        materialCode: code,
+                        serials: [],
+                        lotNo: undefined,
+                      })
+                    }
+                  />
+                </EntryCell>
+                {adjusting ? (
+                  <EntryCell>
+                    <SearchableSelect
+                      options={DIRECTION_OPTIONS}
+                      value={line.direction}
+                      height={32}
+                      placeholder="Tăng/giảm"
+                      onChange={(value) =>
+                        patchLine(line.key, {
+                          direction: value as StockDocumentLineDirection,
+                          serials: [],
+                          lotNo: undefined,
+                        })
+                      }
+                    />
+                  </EntryCell>
+                ) : null}
+                <EntryCell align="right">
+                  <VnNumberInput
+                    maxDecimals={3}
+                    className={ENTRY_NUMBER_INPUT_CLASS}
+                    style={{ textAlign: 'right' }}
+                    aria-label="Số lượng"
+                    value={Number.isFinite(line.quantity) ? String(line.quantity) : ''}
+                    onChange={(value) => patchLine(line.key, { quantity: Number(value) })}
+                  />
+                </EntryCell>
+                <EntryCell>{materialByCode.get(line.materialCode)?.unit ?? '—'}</EntryCell>
+                <EntryCell align="right">
+                  {lineDirection(draft.docType, line.direction) === 'IN' ? (
+                    <VnNumberInput
+                      className={ENTRY_NUMBER_INPUT_CLASS}
+                      style={{ textAlign: 'right' }}
+                      aria-label="Đơn giá"
+                      placeholder="Bình quân"
+                      title="Bỏ trống hoặc 0 là nhập theo giá bình quân hiện tại"
+                      value={line.unitCost === undefined ? '' : String(line.unitCost)}
+                      onChange={(value) => patchLine(line.key, { unitCost: value === '' ? undefined : Number(value) })}
+                    />
+                  ) : (
+                    <span className="text-xs text-slate-500">Giá vốn tính khi ghi sổ</span>
+                  )}
+                  {lineDirection(draft.docType, line.direction) === 'IN' &&
+                  (draft.docType === 'RECEIPT_OTHER' || draft.docType === 'RECEIPT_PURCHASE') &&
+                  isMissingUnitCost(line.unitCost) ? (
+                    <p role="alert" className="mt-1 text-left text-xs text-amber-700" data-testid="zero-unit-cost-warning">
+                      {ZERO_UNIT_COST_WARNING}
+                    </p>
+                  ) : null}
+                </EntryCell>
+                <EntryCell>{trackingCell(line)}</EntryCell>
+                <EntryCell>
+                  <Input
+                    className="h-8 text-sm"
+                    aria-label="Ghi chú dòng"
+                    value={line.note ?? ''}
+                    onChange={(event) => patchLine(line.key, { note: event.target.value })}
+                  />
+                </EntryCell>
+                <EntryCell align="center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-slate-400 hover:bg-red-50 hover:text-red-700"
+                    aria-label="Xoá dòng"
+                    title="Xoá dòng"
+                    disabled={draft.lines.length <= 1 || (lockedSource && Boolean(line.reservationId))}
+                    onClick={() =>
+                      setDraft((current) => ({
+                        ...current,
+                        lines: current.lines.filter((item) => item.key !== line.key),
+                      }))
+                    }
+                  >
+                    <Trash2 size={15} />
+                  </Button>
+                </EntryCell>
+              </EntryRow>
+            ))}
+          </EntryTable>
 
           {messages.length || serverError ? (
             <div
@@ -605,7 +562,7 @@ export function StockDocumentForm({
         </SheetBody>
         <SheetFooter className="[&>div]:w-full">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[13px] tabular-nums text-slate-500">
+            <span className="text-sm tabular-nums text-slate-500">
               {draft.lines.length} dòng · tổng số lượng{' '}
               {formatNumber(totalQuantity)}
             </span>

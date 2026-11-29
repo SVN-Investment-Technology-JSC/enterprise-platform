@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import { type InventoryClient, type OrderBalanceReader } from '../application/fulfillment.port.js';
 import type { CreditApprovalService } from '../application/credit-limit.service.js';
@@ -48,6 +49,8 @@ import {
 import { HttpOrganizationScope } from './http-organization-scope.js';
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import { PostgresReceivableStore } from './postgres-receivable.store.js';
+import { CRM_ORDER_CREDIT_SOURCE_TYPE } from '../application/receivable-store.port.js';
+import { isCrmVoucherEvent, type FinanceVoucherEventPayload } from './finance-events.js';
 import { createCreditApprovals, CRM_RECEIVABLE_BINDINGS, handleReceivableEvent, runReceivableJobs } from './receivable-events.js';
 
 /** Hàng đợi của Bán hàng trên exchange `enterprise.events` (`apps/worker/src/main.ts`). */
@@ -87,6 +90,7 @@ const QUOTE_EXPIRY_INTERVAL_MS = 60_000;
 const PROCEDURE_SYNC_INTERVAL_MS = 15_000;
 /** Đối soát yêu cầu xuất kho chờ lâu với Kho (lỡ sự kiện xuất kho hay huỷ chứng từ). */
 const ISSUE_RECONCILE_INTERVAL_MS = 15 * 60_000;
+const jobLogger = new Logger('CrmJobs');
 /** Số bản ghi tối đa mỗi lượt của job theo ngày (lượt sau làm tiếp). */
 const QUOTE_EXPIRY_BATCH = 200;
 
@@ -94,7 +98,44 @@ const QUOTE_EXPIRY_BATCH = 200;
 export interface CrmEventHandler {
   /** Bảng của phân hệ đã có ở tenant này chưa (migration đã chạy). */
   ready(tenantId: string): Promise<boolean>;
+  /**
+   * Sự kiện này thuộc loại phân hệ ĐÃ BIẾT xử lý (đúng loại và nguồn)? Worker dùng khi `ready` sai: sự kiện liên quan thì
+   * ném lỗi tạm để thử lại (không đánh dấu inbox "xong"); sự kiện không liên quan thì bỏ qua như cũ.
+   */
+  relevant?(type: string, payload: unknown): boolean;
   handle(tenantId: string, type: string, payload: unknown): Promise<void>;
+}
+
+export { ModuleNotReadyError, requireReady } from './module-not-ready.js';
+import { requireReady } from './module-not-ready.js';
+
+const WARRANTY_SOURCE = 'crm_warranty';
+const DELIVERY_SOURCE = 'crm_delivery';
+
+/** Bộ lọc thuần: sự kiện có thuộc phần Bán hàng xử lý không (cùng điều kiện các nhánh của `handle`). */
+export function isCrmRelevantEvent(type: string, payload: unknown): boolean {
+  const body = (payload ?? {}) as { sourceType?: string | null };
+  switch (type) {
+    case PROCEDURE_INSTANCE_COMPLETED:
+      return (
+        body.sourceType === 'crm_quote' ||
+        body.sourceType === CRM_TENDER_PLAN_SOURCE_TYPE ||
+        body.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE ||
+        body.sourceType === CRM_ORDER_CREDIT_SOURCE_TYPE
+      );
+    case PROCEDURE_INSTANCE_REVERSED:
+      return body.sourceType === 'crm_quote' || body.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE;
+    case INVENTORY_STOCK_ISSUED:
+    case INVENTORY_STOCK_RETURNED:
+      return body.sourceType === DELIVERY_SOURCE || body.sourceType === WARRANTY_SOURCE;
+    case INVENTORY_STOCK_DOCUMENT_CANCELLED:
+      return body.sourceType === DELIVERY_SOURCE;
+    case INVENTORY_RESERVATION_EXPIRED:
+    case INVENTORY_RESERVATION_RELEASED:
+      return body.sourceType === 'crm_order' || body.sourceType === 'crm_contract';
+    default:
+      return CRM_RECEIVABLE_BINDINGS.includes(type) && isCrmVoucherEvent(type, (payload ?? {}) as FinanceVoucherEventPayload);
+  }
 }
 
 /** Việc định kỳ của Bán hàng chạy trong tick của worker. */
@@ -132,6 +173,7 @@ export function createCrmIntegrationEvents(
     }));
   return {
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
+    relevant: isCrmRelevantEvent,
     handle: async (tenantId, type, payload) => {
       // Phiếu thu Tài chính, duyệt vượt hạn mức trên Quy trình (GĐ5).
       if (await handleReceivableEvent(database, creditApprovals, tenantId, type, payload)) return;
@@ -139,37 +181,37 @@ export function createCrmIntegrationEvents(
         const event = (payload ?? {}) as ProcedureCompletedPayload;
         // Duyệt phương án chào thầu qua Quy trình (GĐ E).
         if (event.sourceType === CRM_TENDER_PLAN_SOURCE_TYPE) {
-          if (!(await tenderTablesReady(database, tenantId))) return;
+          await requireReady(await tenderTablesReady(database, tenantId), tenantId, type, 'chào thầu (0023)');
           await applyTenderPlanProcedureResult(database, tenantId, event);
           return;
         }
         // PAKD trình riêng qua Quy trình (D3-30).
         if (event.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) {
-          if (!(await quoteTablesReady(database, tenantId))) return;
+          await requireReady(await quoteTablesReady(database, tenantId), tenantId, type, 'báo giá (0006)');
           await applyBusinessPlanProcedureResult(database, tenantId, event);
           return;
         }
         // Hồ sơ của phân hệ khác: bỏ qua nhanh, không mở transaction.
         if (event.sourceType !== 'crm_quote') return;
-        if (!(await quoteTablesReady(database, tenantId))) return;
+        await requireReady(await quoteTablesReady(database, tenantId), tenantId, type, 'báo giá (0006)');
         await applyQuoteProcedureResult(database, tenantId, event);
         return;
       }
       if (type === PROCEDURE_INSTANCE_REVERSED) {
         const event = (payload ?? {}) as ProcedureReversedPayload;
         if (event.sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) {
-          if (!(await quoteTablesReady(database, tenantId))) return;
+          await requireReady(await quoteTablesReady(database, tenantId), tenantId, type, 'báo giá (0006)');
           await applyBusinessPlanProcedureReversed(database, tenantId, event);
           return;
         }
         if (event.sourceType !== 'crm_quote') return;
-        if (!(await quoteTablesReady(database, tenantId))) return;
+        await requireReady(await quoteTablesReady(database, tenantId), tenantId, type, 'báo giá (0006)');
         await applyQuoteProcedureReversed(database, tenantId, event);
         return;
       }
       if ((type === INVENTORY_STOCK_ISSUED || type === INVENTORY_STOCK_RETURNED) && (payload as WarrantyStockEventPayload | null)?.sourceType === 'crm_warranty') {
         // Chứng từ của yêu cầu bảo hành: nhập trả, xuất khác loại bỏ, xuất thay thế (T6-04, T6-06).
-        if (!(await warrantyTablesReady(database, tenantId))) return;
+        await requireReady(await warrantyTablesReady(database, tenantId), tenantId, type, 'bảo hành (0010)');
         const event = payload as WarrantyStockEventPayload;
         if (type === INVENTORY_STOCK_RETURNED) await applyWarrantyReturned(database, tenantId, event);
         else await applyWarrantyIssued(database, tenantId, event);
@@ -179,7 +221,7 @@ export function createCrmIntegrationEvents(
         const event = (payload ?? {}) as StockIssuedPayload;
         // Chứng từ xuất không phải của đợt giao Bán hàng (xuất khác, bảo hành...): bỏ qua nhanh.
         if (event.sourceType !== 'crm_delivery') return;
-        if (!(await salesTablesReady(database, tenantId))) return;
+        await requireReady(await salesTablesReady(database, tenantId), tenantId, type, 'đơn bán (0008)');
         await applyStockIssued(database, tenantId, event, balances);
         return;
       }
@@ -187,7 +229,7 @@ export function createCrmIntegrationEvents(
         const event = (payload ?? {}) as StockReturnedPayload;
         // Phiếu nhập trả của đợt giao (đơn huỷ sau khi đã xuất); nguồn khác bỏ qua nhanh.
         if (event.sourceType !== 'crm_delivery') return;
-        if (!(await salesTablesReady(database, tenantId))) return;
+        await requireReady(await salesTablesReady(database, tenantId), tenantId, type, 'đơn bán (0008)');
         await applyStockReturned(database, tenantId, event, balances);
         return;
       }
@@ -195,21 +237,21 @@ export function createCrmIntegrationEvents(
         const event = (payload ?? {}) as StockDocumentCancelledPayload;
         // Chứng từ của nguồn khác (bảo hành, quy trình...): bỏ qua nhanh.
         if (event.sourceType !== 'crm_delivery') return;
-        if (!(await salesTablesReady(database, tenantId))) return;
+        await requireReady(await salesTablesReady(database, tenantId), tenantId, type, 'đơn bán (0008)');
         await applyIssueRequestCancelled(database, tenantId, event);
         return;
       }
       if (type === INVENTORY_RESERVATION_EXPIRED) {
         const event = (payload ?? {}) as ReservationExpiredPayload;
         if (event.sourceType !== 'crm_order' && event.sourceType !== 'crm_contract') return;
-        if (!(await salesTablesReady(database, tenantId))) return;
+        await requireReady(await salesTablesReady(database, tenantId), tenantId, type, 'đơn bán (0008)');
         await applyReservationExpired(database, tenantId, event);
         return;
       }
       if (type === INVENTORY_RESERVATION_RELEASED) {
         const event = (payload ?? {}) as ReservationExpiredPayload;
         if (event.sourceType !== 'crm_order' && event.sourceType !== 'crm_contract') return;
-        if (!(await salesTablesReady(database, tenantId))) return;
+        await requireReady(await salesTablesReady(database, tenantId), tenantId, type, 'đơn bán (0008)');
         await applyReservationReleased(database, tenantId, event);
       }
     },
@@ -284,7 +326,19 @@ export function createCrmJobs(
         // Nhắc hạn nộp thầu: trước hạn và quá hạn, một lần cho mỗi hạn (P2E-05).
         if (await tenderReminderReady(database, tenantId)) await notifyTenderDeadlines(tenderReminders, tenantId, now(), QUOTE_EXPIRY_BATCH);
         // Đợt chờ Kho xuất quá lâu: hỏi Kho trạng thái chứng từ (lỡ sự kiện); Kho lỗi thì lượt sau hỏi lại.
-        if (dueReconcile) await reconcileIssueRequests(database, inventory, tenantId, balances).catch(() => undefined);
+        if (dueReconcile) {
+          await reconcileIssueRequests(database, inventory, tenantId, balances)
+            .then((result) => {
+              // Có đợt cần đối soát thì ghi một dòng tóm tắt, để biết việc này có chạy và đã sửa được gì.
+              if (result.checked) jobLogger.log(`Đối soát xuất kho, nhập trả (tenant ${tenantId}): ${JSON.stringify(result)}`);
+            })
+            .catch((error: unknown) => {
+              // Kho chưa sẵn sàng (vừa deploy, mạng chập) hay lỗi khác: ghi log, bỏ mốc để tick sau (1 phút) thử lại.
+              jobLogger.warn(`Đối soát xuất kho, nhập trả lỗi (tenant ${tenantId}): ${(error as Error).message}`);
+              const current = lastRun.get(tenantId);
+              if (current) lastRun.set(tenantId, { ...current, reconcile: last.reconcile });
+            });
+        }
       }
       if (dueSync) await requests.dispatch(tenantId);
     },

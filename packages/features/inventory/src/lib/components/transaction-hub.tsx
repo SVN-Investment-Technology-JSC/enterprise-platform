@@ -1,7 +1,7 @@
 'use client';
-import { formatDateTime as formatSharedDateTime, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { formatDateTime as formatSharedDateTime } from '@enterprise-platform/shared-ui';
 import { useInventoryPermissions } from '../inventory-permissions';
-import { formatNoteDates, formatNumber } from '../inventory-labels';
+import { formatNoteDates } from '../inventory-labels';
 
 import type {
   InventoryLedgerRow,
@@ -10,7 +10,7 @@ import type {
   ProcedureOption,
 } from '../inventory-api';
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Eye } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, FileSpreadsheet } from 'lucide-react';
 import { MovementForm, type MovementInput } from './movement-form';
 import { BatchRequisitionModal } from './batch-requisition-modal';
 import { MaterialRequisitionsCard } from './material-requisitions-card';
@@ -19,13 +19,11 @@ import { MovementDetailDrawer } from './movement-detail-drawer';
 import { loadProcedureRequisitions, loadProcedureOptions } from '../inventory-api';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { Card, CardHeader, CardTitle } from '../ui/card';
 import { cn } from '../ui/cn';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
-
-const LEDGER_PAGE_SIZE_OPTIONS = [15, 30, 45, 60].map((value) => ({ value: String(value), label: `${value} / trang` }));
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterReset, FilterSearch, FilterSelect } from '../ui/filter-bar';
+import { DateTimeCell, ListHeader, MovementTypeTag, QuantityText, unitColumn } from './movement-cells';
 
 const TRANSACTION_TYPE_LABEL: Record<string, string> = {
   RECEIPT: 'Nhập kho',
@@ -135,8 +133,7 @@ export function TransactionHub({
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState('all');
   const [ledgerWarehouseFilter, setLedgerWarehouseFilter] = useState('all');
   const [ledgerSearch, setLedgerSearch] = useState('');
-  const [ledgerPage, setLedgerPage] = useState(1);
-  const [ledgerPageSize, setLedgerPageSize] = useState(15);
+  const [showRequisitions, setShowRequisitions] = useState(false);
 
   const materialById = useMemo(
     () => new Map(workspace.materials.map((m) => [m.id, m])),
@@ -181,24 +178,116 @@ export function TransactionHub({
     });
   }, [ledger, ledgerTypeFilter, ledgerWarehouseFilter, ledgerSearch, materialById]);
 
-  const totalLedgerPages = Math.max(1, Math.ceil(filteredLedger.length / ledgerPageSize));
-  const safeLedgerPage = Math.min(Math.max(1, ledgerPage), totalLedgerPages);
-  const pagedLedger = useMemo(() => {
-    const start = (safeLedgerPage - 1) * ledgerPageSize;
-    return filteredLedger.slice(start, start + ledgerPageSize);
-  }, [filteredLedger, safeLedgerPage, ledgerPageSize]);
+  const ledgerColumns: DataColumn<InventoryLedgerRow>[] = [
+    {
+      key: 'code',
+      header: 'Mã giao dịch',
+      width: 210,
+      minWidth: 150,
+      sortValue: (row) => row.transactionCode,
+      render: (row) => <span className="break-words font-semibold text-blue-700">{row.transactionCode}</span>,
+    },
+    {
+      key: 'createdAt',
+      header: 'Thời gian',
+      width: 120,
+      minWidth: 108,
+      sortValue: (row) => row.createdAt,
+      render: (row) => <DateTimeCell value={row.createdAt} format={formatDateTime} />,
+    },
+    {
+      key: 'type',
+      header: 'Loại',
+      width: 124,
+      minWidth: 112,
+      sortValue: (row) => TRANSACTION_TYPE_LABEL[row.type] ?? row.type,
+      render: (row) => <MovementTypeTag label={TRANSACTION_TYPE_LABEL[row.type] ?? row.type} direction={row.quantity > 0 ? 'in' : 'out'} />,
+    },
+    {
+      key: 'material',
+      header: 'Vật tư',
+      width: 230,
+      minWidth: 130,
+      sortValue: (row) => materialById.get(row.materialId)?.code ?? row.materialId,
+      render: (row) => {
+        const material = materialById.get(row.materialId);
+        return (
+          <span className="flex flex-col">
+            <span className="break-words font-medium">
+              {material?.code ?? row.materialId}
+              {material && material.isActive === false ? (
+                <Badge variant="outline" className="ml-1.5 h-auto rounded px-1.5 py-px text-xs font-medium text-slate-500">
+                  Ngừng dùng
+                </Badge>
+              ) : null}
+            </span>
+            {material ? <span className="break-words text-xs text-slate-500">{material.name}</span> : null}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'warehouse',
+      header: 'Kho hàng',
+      width: 150,
+      minWidth: 100,
+      sortValue: (row) => warehouseById.get(row.warehouseId)?.name ?? row.warehouseId,
+      render: (row) => warehouseById.get(row.warehouseId)?.name ?? row.warehouseId,
+    },
+    {
+      key: 'quantity',
+      header: 'Số lượng',
+      width: 124,
+      minWidth: 96,
+      align: 'right',
+      sortValue: (row) => row.quantity,
+      render: (row) => <QuantityText direction={row.quantity > 0 ? 'in' : 'out'} value={row.quantity} />,
+    },
+    unitColumn((row) => materialById.get(row.materialId)?.unit),
+    {
+      key: 'note',
+      header: 'Ghi chú / Tham chiếu',
+      width: 240,
+      minWidth: 120,
+      sortValue: (row) => row.note ?? '',
+      render: (row) => (row.note ? <span className="text-xs text-slate-500">{formatNoteDates(row.note)}</span> : '—'),
+    },
+    {
+      key: 'view',
+      header: 'Thao tác',
+      width: 120,
+      minWidth: 112,
+      align: 'right',
+      sortValue: false,
+      render: (row) => (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Xem chi tiết ${row.transactionCode}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            setSelectedTx(row);
+          }}
+        >
+          <Eye size={14} />
+          Chi tiết
+        </Button>
+      ),
+    },
+  ];
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {/* Header & Sub-Tab Switcher (ẩn khi nhúng vào Sub-tab của Kho) */}
       {!hideSubTabs ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-[0.85rem]">
             <div>
-              <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-[0.65rem] py-[0.2rem] text-[0.8125rem] font-bold text-slate-900">
+              <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-[0.65rem] py-[0.2rem] text-xs font-bold text-slate-900">
                 Tác nghiệp kho bãi
               </span>
-              <h1 className="m-0 text-[1.25rem] font-bold tracking-[-0.02em] text-slate-900">Trung tâm Giao dịch &amp; Nhập xuất Kho</h1>
+              <h1 className="m-0 text-xl font-bold tracking-[-0.02em] text-slate-900">Trung tâm Giao dịch &amp; Nhập xuất Kho</h1>
             </div>
           </div>
 
@@ -244,14 +333,39 @@ export function TransactionHub({
       ) : null}
 
       {activeSubTab === 'ledger' && (requisitions.length > 0 || loadingRequisitions) ? (
-        <MaterialRequisitionsCard
-          requisitions={requisitions}
-          loading={loadingRequisitions}
-          workspace={workspace}
-          onOpenIssueFromRequisition={handleOpenIssueFromRequisition}
-          onOpenTransfer={canWriteTransactions ? handleOpenTransfer : undefined}
-          onCheckStock={onOpenProfile}
-        />
+        // Danh sách yêu cầu có thể rất dài: mặc định thu gọn thành một thanh để sổ cái vừa một khung hình; mở ra thì cuộn riêng.
+        <div className="flex-none">
+          <button
+            type="button"
+            aria-expanded={showRequisitions}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-l-4 border-slate-200 border-l-blue-600 bg-white px-4 py-2.5 text-left shadow-sm hover:bg-slate-50"
+            onClick={() => setShowRequisitions((open) => !open)}
+          >
+            <span className="flex min-w-0 items-center gap-2 text-sm font-bold text-slate-900">
+              <FileSpreadsheet size={16} className="flex-none text-blue-600" />
+              Nhu cầu cấp phát vật tư từ Quy trình (Bảng kê CSV)
+              <span className="rounded-full bg-blue-50 px-2 text-xs font-semibold tabular-nums text-blue-700">
+                {loadingRequisitions ? 'Đang tải…' : `${requisitions.length} yêu cầu`}
+              </span>
+            </span>
+            <span className="flex flex-none items-center gap-1 text-sm font-medium text-blue-700">
+              {showRequisitions ? 'Thu gọn' : 'Xem danh sách'}
+              {showRequisitions ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </span>
+          </button>
+          {showRequisitions ? (
+            <div className="mt-2 max-h-[40vh] overflow-y-auto rounded-2xl">
+              <MaterialRequisitionsCard
+                requisitions={requisitions}
+                loading={loadingRequisitions}
+                workspace={workspace}
+                onOpenIssueFromRequisition={handleOpenIssueFromRequisition}
+                onOpenTransfer={canWriteTransactions ? handleOpenTransfer : undefined}
+                onCheckStock={onOpenProfile}
+              />
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {activeSubTab === 'stocktake' ? (
@@ -262,232 +376,60 @@ export function TransactionHub({
         />
       ) : (
         /* Sổ cái Giao dịch Kho (Stock Ledger) */
-        <Card className="gap-0">
-          <CardHeader className="mb-4 flex-row flex-wrap items-center justify-between gap-3">
-            <CardTitle className="m-0 text-base font-bold tracking-[-0.02em] text-slate-900">Sổ cái Giao dịch Kho (Stock Ledger)</CardTitle>
-            <span className="text-[13px] text-slate-500">
-              {filteredLedger.length} giao dịch ghi nhận
-            </span>
-          </CardHeader>
+        <FillCard>
+          <ListHeader title="Sổ cái Giao dịch Kho" subtitle={`${filteredLedger.length} giao dịch ghi nhận`} />
 
-          {/* Filters */}
-          <div className="my-3 flex flex-wrap items-end gap-[0.7rem]">
-            <div className="flex min-w-[9rem] flex-col gap-1">
-              <Label className="text-xs font-bold text-slate-500">Loại giao dịch</Label>
-              <SearchableSelect
-                options={[
-                  { value: 'all', label: 'Tất cả loại' },
-                  { value: 'IMPORT', label: 'Nhập kho' },
-                  { value: 'EXPORT', label: 'Xuất kho' },
-                ]}
-                value={ledgerTypeFilter}
-                onChange={(value) => {
-                  setLedgerTypeFilter(value || 'all');
-                  setLedgerPage(1);
-                }}
-                clearable={false}
-                height={36}
-              />
-            </div>
-
-            <div className="flex min-w-[9rem] flex-col gap-1">
-              <Label className="text-xs font-bold text-slate-500">Kho hàng</Label>
-              <SearchableSelect
-                options={[
-                  { value: 'all', label: 'Tất cả kho' },
-                  ...workspace.warehouses.map((w) => ({
-                    value: w.id,
-                    label: `${w.code} ${w.name ? `— ${w.name}` : ''}`,
-                  })),
-                ]}
-                value={ledgerWarehouseFilter}
-                onChange={(value) => {
-                  setLedgerWarehouseFilter(value || 'all');
-                  setLedgerPage(1);
-                }}
-                clearable={false}
-                height={36}
-              />
-            </div>
-
-            <div className="flex min-w-[9rem] flex-col gap-1">
-              <Label className="text-xs font-bold text-slate-500">Tìm kiếm mã phiếu / vật tư</Label>
-              <Input
-                type="text"
-                placeholder="Gõ mã hoặc tên…"
-                value={ledgerSearch}
-                onChange={(e) => {
-                  setLedgerSearch(e.target.value);
-                  setLedgerPage(1);
-                }}
-              />
-            </div>
-
+          <FilterBar>
+            <FilterSearch
+              value={ledgerSearch}
+              onChange={setLedgerSearch}
+              placeholder="Tìm mã phiếu, mã hoặc tên vật tư"
+              aria-label="Tìm kiếm mã phiếu hoặc vật tư"
+            />
+            <FilterSelect
+              aria-label="Loại giao dịch"
+              value={ledgerTypeFilter}
+              options={[
+                { value: 'all', label: 'Tất cả loại' },
+                { value: 'IMPORT', label: 'Nhập kho' },
+                { value: 'EXPORT', label: 'Xuất kho' },
+              ]}
+              onChange={(value) => setLedgerTypeFilter(value || 'all')}
+            />
+            <FilterSelect
+              aria-label="Kho hàng"
+              searchable
+              value={ledgerWarehouseFilter}
+              options={[
+                { value: 'all', label: 'Tất cả kho' },
+                ...workspace.warehouses.map((w) => ({ value: w.id, label: `${w.code} ${w.name ? `— ${w.name}` : ''}` })),
+              ]}
+              onChange={(value) => setLedgerWarehouseFilter(value || 'all')}
+            />
             {ledgerTypeFilter !== 'all' || ledgerWarehouseFilter !== 'all' || ledgerSearch.trim() ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
+              <FilterReset
                 onClick={() => {
                   setLedgerTypeFilter('all');
                   setLedgerWarehouseFilter('all');
                   setLedgerSearch('');
-                  setLedgerPage(1);
                 }}
-              >
-                Xoá lọc
-              </Button>
+              />
             ) : null}
-          </div>
+          </FilterBar>
 
-          <TableWrap className="overflow-x-auto">
-            <Table className="text-[13px]">
-              <TableHead>
-                <tr>
-                  <TableHeaderCell className="p-2 text-left">Mã giao dịch</TableHeaderCell>
-                  <TableHeaderCell className="p-2 text-left">Loại</TableHeaderCell>
-                  <TableHeaderCell className="p-2 text-left">Vật tư</TableHeaderCell>
-                  <TableHeaderCell className="p-2 text-left">Kho hàng</TableHeaderCell>
-                  <TableHeaderCell className="p-2 text-center">Số lượng</TableHeaderCell>
-                  <TableHeaderCell className="p-2 text-left">Ghi chú / Tham chiếu</TableHeaderCell>
-                  <TableHeaderCell className="p-2 text-right">Thời gian</TableHeaderCell>
-                  <TableHeaderCell className="w-[90px] p-2 text-center">Thao tác</TableHeaderCell>
-                </tr>
-              </TableHead>
-              <TableBody>
-                {pagedLedger.map((row) => {
-                  const material = materialById.get(row.materialId);
-                  const warehouse = warehouseById.get(row.warehouseId);
-                  const isReceipt = row.quantity > 0;
-                  const isSelected = selectedTx?.id === row.id;
-                  return (
-                    <TableRow
-                      key={row.id}
-                      className={cn('cursor-pointer', isSelected && 'bg-primary/10 hover:bg-primary/10')}
-                      onClick={() => setSelectedTx(row)}
-                    >
-                      <TableCell className="p-2 font-semibold text-slate-900">
-                        <button
-                          type="button"
-                          className="cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] font-semibold text-slate-900 hover:underline"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedTx(row);
-                          }}
-                        >
-                          {row.transactionCode}
-                        </button>
-                      </TableCell>
-                      <TableCell className="p-2">
-                        <span
-                          className={cn(
-                            'rounded-full px-2 py-0.5 text-[12px] font-semibold',
-                            isReceipt ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700',
-                          )}
-                        >
-                          {TRANSACTION_TYPE_LABEL[row.type] ?? row.type}
-                        </span>
-                      </TableCell>
-                      <TableCell className="p-2">
-                        <div className="flex items-center gap-[6px]">
-                          <strong>{material?.code ?? row.materialId}</strong>
-                          {material && material.isActive === false ? (
-                            <Badge variant="outline" className="h-auto rounded px-[5px] py-px text-[12px] font-medium text-slate-500">
-                              Ngừng dùng
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {material ? (
-                          <div className="text-[12px] text-slate-500">{material.name}</div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="p-2">{warehouse?.name ?? row.warehouseId}</TableCell>
-                      <TableCell
-                        className={cn(
-                          'p-2 text-center font-bold',
-                          isReceipt ? 'text-green-700' : 'text-red-700',
-                        )}
-                      >
-                        {isReceipt ? '+' : ''}
-                        {formatNumber(row.quantity)} {material?.unit ?? ''}
-                      </TableCell>
-                      <TableCell className="p-2 text-[12px] text-slate-500">
-                        {row.note ? formatNoteDates(row.note) : '—'}
-                      </TableCell>
-                      <TableCell className="p-2 text-right text-[12px] text-slate-500">
-                        {formatDateTime(row.createdAt)}
-                      </TableCell>
-                      <TableCell className="p-2 text-center" onClick={(e) => e.stopPropagation()}>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="gap-1 border-primary/30 bg-primary/10 text-slate-900"
-                          onClick={() => setSelectedTx(row)}
-                        >
-                          <Eye size={12} />
-                          <span>Chi tiết</span>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-                {pagedLedger.length === 0 ? (
-                  <TableEmpty colSpan={8}>Không có giao dịch nào khớp bộ lọc.</TableEmpty>
-                ) : null}
-              </TableBody>
-            </Table>
-          </TableWrap>
-
-          {/* Pagination Footer */}
-          {filteredLedger.length > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[13px] text-slate-500">
-              <div className="flex flex-wrap items-center gap-3">
-                <span>
-                  Trang <strong>{safeLedgerPage}</strong> / <strong>{totalLedgerPages}</strong> ({filteredLedger.length} giao dịch)
-                </span>
-                <div className="inline-flex items-center gap-[6px] text-[12px] text-slate-500">
-                  <span>Hiển thị:</span>
-                  <div className="w-[110px]">
-                    <SearchableSelect
-                      options={LEDGER_PAGE_SIZE_OPTIONS}
-                      value={String(ledgerPageSize)}
-                      onChange={(value) => {
-                        setLedgerPageSize(Number(value) || 15);
-                        setLedgerPage(1);
-                      }}
-                      clearable={false}
-                      height={28}
-                    />
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-[6px]">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={safeLedgerPage <= 1}
-                  onClick={() => setLedgerPage((prev) => Math.max(1, prev - 1))}
-                >
-                  ← Trước
-                </Button>
-                <span className="text-[12px] font-semibold text-slate-900">
-                  {safeLedgerPage} / {totalLedgerPages}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={safeLedgerPage >= totalLedgerPages}
-                  onClick={() => setLedgerPage((prev) => Math.min(totalLedgerPages, prev + 1))}
-                >
-                  Sau →
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </Card>
+          <DataTable<InventoryLedgerRow>
+            tableId="inventory.history.ledger"
+            aria-label="Sổ cái giao dịch kho"
+            columns={ledgerColumns}
+            rows={filteredLedger}
+            rowKey={(row) => row.id}
+            selectedKey={selectedTx?.id ?? null}
+            onRowClick={setSelectedTx}
+            className="min-h-0 flex-1"
+            empty="Không có giao dịch nào khớp bộ lọc."
+            pagination={{ defaultPageSize: 20 }}
+          />
+        </FillCard>
       )}
 
       {/* Popup Form Xuất / Nhập Kho (Dialog đơn lẻ) */}

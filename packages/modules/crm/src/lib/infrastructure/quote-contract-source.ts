@@ -156,13 +156,31 @@ export function withOrderAdjustments(
   });
 }
 
-/** Dòng hợp đồng từ dòng báo giá; dòng trùng mặt hàng và đơn vị gộp số lượng, thành tiền. */
+/** Sai lệch làm tròn cho phép khi so đơn giá, phần trăm chiết khấu của hai dòng báo giá cùng mặt hàng. */
+const PRICE_TOLERANCE = 0.01;
+
+/**
+ * Dòng hợp đồng từ dòng báo giá. Hợp đồng chỉ có một dòng cho mỗi mặt hàng và đơn vị, nên dòng trùng được gộp số lượng,
+ * thành tiền, nhưng chỉ khi cùng đơn giá, chiết khấu và thuế suất. Khác nhau thì không gộp được mà không làm sai giá
+ * đã báo khách (hợp đồng, đơn bán sau này tính theo đơn giá một dòng): báo 409 nêu rõ mặt hàng để sửa báo giá.
+ */
 export function contractLines(lines: readonly QuoteLineRow[]): ContractLineRecord[] {
   const merged = new Map<string, ContractLineRecord>();
   for (const line of lines) {
     const key = `${line.material_id}|${line.unit.trim().toLowerCase()}`;
     const current = merged.get(key);
     if (current) {
+      if (
+        Math.abs(current.unitPrice - num(line.unit_price)) > PRICE_TOLERANCE ||
+        Math.abs(current.discountPercent - num(line.discount_percent)) > PRICE_TOLERANCE ||
+        Math.abs(current.vatRate - num(line.vat_rate)) > PRICE_TOLERANCE
+      ) {
+        throw new CrmConflictError(
+          'QUOTE_DUPLICATE_ITEM_PRICES',
+          `Báo giá có mặt hàng ${line.material_code} (${line.unit}) ở nhiều dòng với đơn giá, chiết khấu hoặc thuế suất khác nhau. ` +
+            'Hợp đồng chỉ có một dòng cho mỗi mặt hàng và đơn vị nên không chuyển được mà không lệch giá đã báo khách; vui lòng thống nhất giá hoặc đổi đơn vị của một dòng rồi chuyển lại.',
+        );
+      }
       merged.set(key, {
         ...current,
         quantity: round3((current.quantity ?? 0) + num(line.quantity)),

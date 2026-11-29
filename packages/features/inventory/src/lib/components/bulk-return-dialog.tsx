@@ -7,7 +7,7 @@ import { useState, useMemo } from 'react';
 import { FormError, useFormSubmit } from './form-error';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
+import { EntryCell, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Dialog, DialogCloseButton, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 
 export interface BulkReturnItemEntry {
@@ -24,6 +24,15 @@ export interface BulkReturnToStockDialogProps {
   /** Từ chối (reject) khi Kho báo lỗi để hộp thoại hiện lý do và giữ danh sách. */
   onConfirm: (entries: BulkReturnItemEntry[]) => Promise<void> | void;
 }
+
+/** Cột bảng thiết bị cần gỡ: tổng bề rộng vừa hộp thoại. */
+const ITEM_COLUMNS: EntryColumn[] = [
+  { key: 'no', header: 'STT', width: 56, align: 'center' },
+  { key: 'asset', header: 'Thiết bị / Tài sản', width: 250 },
+  { key: 'warehouse', header: <>Kho tiếp nhận <span className="text-red-500">*</span></>, label: 'Kho tiếp nhận', width: 260 },
+  { key: 'note', header: 'Ghi chú tháo dỡ', width: 260 },
+  { key: 'remove', header: 'Xoá', width: 56, align: 'center' },
+];
 
 export function BulkReturnToStockDialog({
   assets: initialAssets,
@@ -119,7 +128,7 @@ export function BulkReturnToStockDialog({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
           <div className="flex min-w-[320px] flex-1 items-center gap-2">
             <WarehouseIcon size={16} className="shrink-0 text-slate-600" />
-            <span className="whitespace-nowrap text-[13px] font-semibold text-slate-700">
+            <span className="whitespace-nowrap text-sm font-semibold text-slate-700">
               Áp dụng kho chung cho tất cả dòng:
             </span>
             <div className="max-w-[280px] flex-1">
@@ -133,14 +142,14 @@ export function BulkReturnToStockDialog({
             </div>
           </div>
 
-          <div className="text-[13px] text-slate-500">
+          <div className="text-sm text-slate-500">
             Tổng số: <strong className="text-slate-900">{items.length}</strong> thiết bị
           </div>
         </div>
 
         {/* Cảnh báo nếu có thiết bị chưa chọn kho */}
         {hasMissingWarehouse && items.length > 0 ? (
-          <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-5 py-2 text-[13px] text-amber-700">
+          <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-5 py-2 text-sm text-amber-700">
             <AlertTriangle size={15} className="shrink-0" />
             <span>Mỗi thiết bị cần được chỉ định rõ kho tiếp nhận để ghi tăng tồn thực tế.</span>
           </div>
@@ -148,81 +157,70 @@ export function BulkReturnToStockDialog({
 
         {/* Bảng danh sách thiết bị cần gỡ */}
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <TableWrap className="max-h-[calc(90vh-240px)] flex-1 px-5">
+          <div className="flex max-h-[calc(90vh-240px)] min-h-0 flex-1 flex-col overflow-auto px-5 py-3">
             {items.length === 0 ? (
-              <div className="px-5 py-10 text-center text-sm text-slate-400">
+              <div className="px-5 py-10 text-center text-sm text-slate-500">
                 Đã xoá hết thiết bị khỏi danh sách gỡ.
               </div>
             ) : (
-              <Table className="mb-4 mt-3 text-[13px]">
-                <TableHead className="text-slate-500">
-                  <tr>
-                    <TableHeaderCell className="w-10 px-2.5 py-2 text-center">STT</TableHeaderCell>
-                    <TableHeaderCell className="w-60 px-3 py-2">Thiết bị / Tài sản</TableHeaderCell>
-                    <TableHeaderCell className="w-[260px] px-3 py-2">
-                      Kho tiếp nhận <span className="text-red-500">*</span>
-                    </TableHeaderCell>
-                    <TableHeaderCell className="px-3 py-2">Ghi chú tháo dỡ</TableHeaderCell>
-                    <TableHeaderCell className="w-[50px] px-2.5 py-2 text-center">Xoá</TableHeaderCell>
-                  </tr>
-                </TableHead>
-                <TableBody>
-                  {items.map((item, idx) => {
-                    const isMissing = !item.warehouseCode;
-                    return (
-                      <TableRow key={item.asset.id} className={isMissing ? 'bg-amber-50/40' : 'bg-white'}>
-                        <TableCell className="px-2 py-2.5 text-center text-slate-500">{idx + 1}</TableCell>
-                        <TableCell className="px-3 py-2.5">
-                          <div className="font-semibold text-slate-900">{item.asset.name}</div>
-                          <div className="mt-0.5 text-xs text-slate-500">
-                            <code className="rounded-[3px] bg-slate-100 px-[5px] py-px">{item.asset.code}</code>
-                            {item.asset.serialNumber ? ` · S/N: ${item.asset.serialNumber}` : ''}
-                          </div>
-                        </TableCell>
-                        <TableCell className="px-3 py-2">
-                          <SearchableSelect
-                            value={item.warehouseCode}
-                            onChange={(code) => handleUpdateWarehouse(item.asset.id, code)}
-                            options={warehouseOptions}
-                            placeholder="-- Chọn kho tiếp nhận --"
-                            disabled={busy}
-                          />
-                        </TableCell>
-                        <TableCell className="px-3 py-2">
-                          <Input
-                            type="text"
-                            value={item.note}
-                            onChange={(e) => handleUpdateNote(item.asset.id, e.target.value)}
-                            placeholder="Nhập ghi chú hoặc lý do tháo dỡ..."
-                            disabled={busy}
-                            className="h-8 text-[13px]"
-                          />
-                        </TableCell>
-                        <TableCell className="px-2.5 py-2 text-center">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            title="Loại bỏ thiết bị này khỏi danh sách gỡ"
-                            disabled={busy}
-                            onClick={() => handleRemoveItem(item.asset.id)}
-                            className="text-slate-400 hover:bg-transparent hover:text-red-500"
-                          >
-                            <Trash2 size={15} />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+              <EntryTable aria-label="Thiết bị cần gỡ" columns={ITEM_COLUMNS}>
+                {items.map((item, idx) => {
+                  const isMissing = !item.warehouseCode;
+                  return (
+                    <EntryRow key={item.asset.id} className={isMissing ? 'bg-amber-50/40' : undefined}>
+                      <EntryCell align="center" className="tabular-nums text-slate-500">{idx + 1}</EntryCell>
+                      <EntryCell>
+                        <div className="text-slate-800">{item.asset.name}</div>
+                        <div className="mt-0.5 break-all text-xs text-slate-500">
+                          <span className="font-mono">{item.asset.code}</span>
+                          {item.asset.serialNumber ? ` · S/N: ${item.asset.serialNumber}` : ''}
+                        </div>
+                      </EntryCell>
+                      <EntryCell>
+                        <SearchableSelect
+                          value={item.warehouseCode}
+                          onChange={(code) => handleUpdateWarehouse(item.asset.id, code)}
+                          options={warehouseOptions}
+                          placeholder="-- Chọn kho tiếp nhận --"
+                          disabled={busy}
+                        />
+                      </EntryCell>
+                      <EntryCell>
+                        <Input
+                          type="text"
+                          aria-label={`Ghi chú tháo dỡ ${item.asset.code}`}
+                          value={item.note}
+                          onChange={(e) => handleUpdateNote(item.asset.id, e.target.value)}
+                          placeholder="Nhập ghi chú hoặc lý do tháo dỡ..."
+                          disabled={busy}
+                          className="h-8 text-sm"
+                        />
+                      </EntryCell>
+                      <EntryCell align="center">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          title="Loại bỏ thiết bị này khỏi danh sách gỡ"
+                          aria-label={`Loại ${item.asset.code} khỏi danh sách gỡ`}
+                          disabled={busy}
+                          onClick={() => handleRemoveItem(item.asset.id)}
+                          className="text-slate-400 hover:bg-transparent hover:text-red-500"
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </EntryCell>
+                    </EntryRow>
+                  );
+                })}
+              </EntryTable>
             )}
-          </TableWrap>
+          </div>
 
           {/* Modal Footer */}
           <FormError error={error} style={{ margin: '0 20px 12px' }} />
           <DialogFooter className="justify-between">
-            <div className="text-[13px] text-slate-500">
+            <div className="text-sm text-slate-500">
               {hasMissingWarehouse && items.length > 0 ? (
                 <span className="font-medium text-red-600">
                   Vui lòng chọn kho tiếp nhận cho toàn bộ {items.length} thiết bị trước khi xác nhận.

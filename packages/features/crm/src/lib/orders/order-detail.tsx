@@ -5,6 +5,7 @@ import {
   RESERVATION_STATUS_LABELS,
   SALES_ORDER_SOURCE_LABELS,
   SALES_ORDER_STATUS_LABELS,
+  MATERIAL_MISSING_LABEL,
   inventoryDocumentDeepLink,
   lineWarehouseCode,
   salesOrderStatusLabel,
@@ -51,6 +52,7 @@ import {
   formatQuantity,
   issueAllSummary,
   orderActions,
+  orderMaterialMissingNotice,
   remainingToPlan,
   warehouseOptions,
 } from '../fulfillment.model';
@@ -82,6 +84,7 @@ import {
   LoadingState,
   MetaItem,
   MoneyCell,
+  Callout,
   NUMERIC_COLUMN,
   PersonById,
   Steps,
@@ -157,6 +160,8 @@ export function OrderDetail({
   const [tab, setTab] = useState<OrderTab>('lines');
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
+  /** Dòng mất vật tư đang chọn vật tư thay thế. */
+  const [replacing, setReplacing] = useState<SalesOrderLine>();
   const [planning, setPlanning] = useState<DeliveryPlan | 'new'>();
   const [reasonFor, setReasonFor] = useState<'cancel' | 'close'>();
   const [confirming, setConfirming] = useState(false);
@@ -262,7 +267,17 @@ export function OrderDetail({
       key: 'material',
       width: 260,
       sortValue: (row) => row.materialName,
-      render: (_: unknown, row) => <MaterialCell code={row.materialCode} name={row.materialName} kind={row.materialKind} />,
+      render: (_: unknown, row) => (
+        <MaterialCell
+          code={row.materialCode}
+          name={row.materialName}
+          kind={row.materialKind}
+          missing={row.materialMissing === true}
+          recreated={row.materialCodeInKho === true}
+          onReplace={linesEditable ? () => setReplacing(row) : undefined}
+          replaceDisabled={busy}
+        />
+      ),
     },
     {
       title: 'Số lượng',
@@ -396,6 +411,7 @@ export function OrderDetail({
     .filter((item) => item.kind !== 'SERVICE')
     .map((item) => `${item.materialCode} (${item.byWarehouse.map((entry) => `${entry.warehouseCode}: ${formatQuantity(entry.available)}`).join(', ') || 'hết'})`)
     .join('; ');
+  const missingNotice = orderMaterialMissingNotice(order, linesEditable, canWrite);
   const progress = deliveryProgress(order.lines);
   const hasStockLines = order.lines.some((line) => line.materialKind !== 'SERVICE');
   const menu: MenuAction[] = [
@@ -487,6 +503,22 @@ export function OrderDetail({
 
       <StepsCard steps={orderSteps(order)} aria-label="Các bước của đơn" />
       <OrderCreditCallout detail={order} onDecided={setDetail} />
+      {missingNotice ? (
+        <Callout tone="danger" title={MATERIAL_MISSING_LABEL} role="alert">
+          <p>{missingNotice.text}</p>
+          <p className={local.sub}>{missingNotice.lines.join(' · ')}</p>
+          {missingNotice.help ? <p>{missingNotice.help}</p> : null}
+        </Callout>
+      ) : null}
+      {order.quantityWarnings?.length ? (
+        <Callout tone="warning" title="Số lượng vượt hợp đồng" role="status">
+          <ul className={local.warningList}>
+            {order.quantityWarnings.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </Callout>
+      ) : null}
 
       <DetailLayout
         main={
@@ -701,7 +733,8 @@ export function OrderDetail({
       {picking ? (
         <MaterialPickerDialog
           title="Thêm dòng đơn"
-          withOverridePrice
+          // Đơn từ hợp đồng lập theo báo giá dùng đúng giá và thuế suất đã báo: không có ô sửa tay.
+          withOverridePrice={!order.contractFromQuote}
           onClose={() => setPicking(false)}
           onPick={async (picked) => {
             const done = await run(
@@ -721,6 +754,47 @@ export function OrderDetail({
               'Đã thêm dòng; giá tính theo bảng giá, chính sách như báo giá.',
             );
             if (done) setPicking(false);
+          }}
+        />
+      ) : null}
+      {replacing ? (
+        <MaterialPickerDialog
+          title={`Đổi vật tư dòng ${replacing.lineNo}`}
+          subtitle={`Chọn vật tư thay cho ${replacing.materialCode} (đã bị xoá khỏi Kho). Số lượng và đơn giá ghi đè của dòng cũ được điền sẵn; sửa hoặc xoá nếu không muốn giữ.`}
+          submitLabel="Đổi vật tư"
+          withOverridePrice={!order.contractFromQuote}
+          initial={{
+            search: replacing.materialCodeInKho ? replacing.materialCode : undefined,
+            quantity: replacing.quantity,
+            overridePrice: replacing.overrideUnitPrice,
+            overrideVat: replacing.overrideVatRate,
+          }}
+          onClose={() => setReplacing(undefined)}
+          onPick={async (picked) => {
+            const target = replacing;
+            const done = await run(
+              () =>
+                updateOrder(order.id, {
+                  revision: order.revision,
+                  lines: order.lines.map((line) =>
+                    line.id !== target.id
+                      ? lineRequest(line)
+                      : {
+                          ...lineRequest(line),
+                          materialId: picked.material.id,
+                          quantity: picked.quantity ?? line.quantity,
+                          unit: picked.material.unit,
+                          overrideUnitPrice: picked.unitPrice,
+                          // Ghi đè đơn giá và chiết khấu không đi cùng nhau.
+                          overrideDiscountPercent: picked.unitPrice === null ? line.overrideDiscountPercent : null,
+                          overrideVatRate: picked.overrideVatRate,
+                          warehouseCode: picked.material.kind === 'SERVICE' ? null : line.warehouseCode ?? null,
+                        },
+                  ),
+                }),
+              `Đã đổi vật tư dòng ${target.lineNo} sang ${picked.material.code}; giá tính lại theo bảng giá.`,
+            );
+            if (done) setReplacing(undefined);
           }}
         />
       ) : null}

@@ -547,6 +547,11 @@ export interface ProcedureInstance {
   subtasks?: ProcedureSubtask[];
   /** Các đơn vật tư đã mở từ hồ sơ này; dùng để chỉ đặt THÊM phần khai mới. */
   materialOrders?: ProcedureMaterialOrder[];
+  /**
+   * Mã phiếu giữ chỗ vật tư của Kho cần nhả nhưng CHƯA nhả được (bước xong / huỷ / bị trả lại mà Kho lỗi).
+   * Giữ lại để thử lại ở lần hồ sơ đổi trạng thái sau hoặc khi quét định kỳ; nhả xong mới xoá khỏi danh sách.
+   */
+  pendingReservationReleases?: string[];
   /** Luật rẽ nhánh và thuộc tính quy trình, chụp lúc khởi tạo. Vắng mặt ở hồ sơ cũ = tuyến tính. */
   flow?: ProcedureFlowSnapshot;
   /** Chức danh của người khởi tạo lúc mở hồ sơ — gốc để tìm quản lý trực tiếp. */
@@ -848,6 +853,15 @@ export interface ProcedureSubtask {
   readonly dueAt?: string;
   readonly createdAt: string;
   readonly completedAt?: string;
+  /** Người đánh dấu xong đầu việc (chụp lúc bấm xong); vắng ở đầu việc xong trước khi có trường này. */
+  readonly completedById?: string;
+  readonly completedByName?: string;
+  /**
+   * Người lưu phân rã tạo ra đầu việc này (chụp lúc lưu). Để thông báo "bạn được giao đầu việc" không báo lại cho chính
+   * người giao khi họ tự nhận việc; vắng ở đầu việc tạo trước khi có trường này.
+   */
+  readonly assignedById?: string;
+  readonly assignedByName?: string;
   /**
    * Vật tư cần cho riêng đầu việc này.
    *
@@ -1082,8 +1096,80 @@ export interface ProcedureInstanceProgress {
     readonly slaDueAt?: string;
     readonly completedAt?: string;
     readonly roleTitle: string;
+    /** Người/chức danh phụ trách pha hiện tại (bước đang chạy) hoặc đã được phân công; vắng khi chưa phân công. */
+    readonly assigneeLabel?: string;
+    /** Người thật đã duyệt/hoàn thành bước (từ nhật ký); chỉ có ở bước đã xong. */
+    readonly completedByName?: string;
   }[];
   readonly activity: ProcedureInstance['activity'];
+  /**
+   * Đầu việc (checklist) của hồ sơ, gồm cả đầu việc đã huỷ (status 'cancelled'; bên đếm tiến độ tự loại khỏi mẫu số);
+   * vắng khi hồ sơ không có đầu việc.
+   */
+  readonly subtasks?: readonly ProcedureInstanceProgressSubtask[];
+  /**
+   * Có khi bước hiện tại (hoặc một bước chưa xong) có vai E với `taskTemplate` n mẫu mà hồ sơ chưa có đầu việc nào cho
+   * bước đó (người E chưa lưu phân rã). Vắng khi không có.
+   */
+  readonly plannedTasks?: { readonly stepName: string; readonly count: number };
+  /** Có khi hồ sơ bị từ chối hoặc huỷ: lý do là bình luận của hành động đó. */
+  readonly rejection?: ProcedureInstanceRejection;
+  /** Số bước đã xong / tổng (cùng nghĩa `ProcedureProgress` của hồ sơ). */
+  readonly progress?: ProcedureProgress;
+}
+
+/** Một đầu việc trong `ProcedureInstanceProgress`. */
+export interface ProcedureInstanceProgressSubtask {
+  readonly id: string;
+  readonly title: string;
+  readonly done: boolean;
+  readonly doneAt?: string;
+  readonly doneByName?: string;
+  /** Trạng thái đầu việc (ProcedureSubtask.status); 'cancelled' = đã huỷ. */
+  readonly status?: ProcedureSubtask['status'];
+  readonly assigneeId?: string;
+  readonly assigneeName?: string;
+  /** Khối lượng đầu việc, % của bước. */
+  readonly weight?: number;
+  readonly dueAt?: string;
+  /** Tên bước chứa đầu việc. */
+  readonly stepName?: string;
+  /** Người lưu phân rã (giao việc), nếu có. */
+  readonly assignedByName?: string;
+  /** Số tệp minh chứng đính kèm của đầu việc; vắng khi không đếm được. */
+  readonly evidenceCount?: number;
+}
+
+/** Nguyên nhân hồ sơ bị từ chối hoặc huỷ (lấy từ nhật ký hồ sơ). */
+export interface ProcedureInstanceRejection {
+  readonly reason: string;
+  readonly byName?: string;
+  readonly at?: string;
+  readonly stepName?: string;
+}
+
+/**
+ * Payload sự kiện `procedure.instance.completed` (hồ sơ rời trạng thái running, đúng một lần).
+ * `reason`, `actorName`, `finalStepName` là trường thêm: `reason` chỉ có khi từ chối/huỷ.
+ */
+export interface ProcedureInstanceCompletedPayload {
+  readonly instanceId: string;
+  readonly instanceCode: string;
+  readonly title: string;
+  readonly status: 'completed' | 'rejected' | 'cancelled';
+  readonly requesterUserId?: string;
+  readonly recipientUserIds: readonly string[];
+  readonly sourceType?: string;
+  readonly sourceId?: string;
+  readonly completedAt?: string;
+  readonly actorId?: string;
+  readonly replacedByInstanceId?: string;
+  /** Nội dung bình luận bắt buộc của hành động từ chối hoặc huỷ; vắng khi hồ sơ hoàn thành. */
+  readonly reason?: string;
+  /** Tên người thực hiện hành động kết thúc. */
+  readonly actorName?: string;
+  /** Bước bị từ chối/huỷ, hoặc bước cuối khi hoàn thành. */
+  readonly finalStepName?: string;
 }
 
 /** Một bước trong `ProcedureInstanceStepOverview`: chỉ trường để vẽ đường đi, không có thuộc tính hay bình luận. */

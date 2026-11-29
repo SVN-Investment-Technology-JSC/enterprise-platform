@@ -227,7 +227,7 @@ export function TradeItemFormDialog({
                     height={36}
                     className="w-full"
                   />
-                  <span className="text-[12px] text-slate-500">
+                  <span className="text-xs text-slate-500">
                     {tracking === 'SERIAL'
                       ? 'Nhập kho phải kèm đủ số serial cho từng cái.'
                       : tracking === 'LOT'
@@ -259,7 +259,7 @@ export function TradeItemFormDialog({
                   aria-invalid={priceInvalid}
                 />
                 {priceInvalid ? (
-                  <span role="alert" className="text-[13px] text-red-600">
+                  <span role="alert" className="text-xs text-red-600">
                     Giá bán phải là số không âm.
                   </span>
                 ) : null}
@@ -276,11 +276,11 @@ export function TradeItemFormDialog({
                   aria-describedby="trade-vat-hint"
                 />
                 {vatInvalid ? (
-                  <span role="alert" className="text-[13px] text-red-600">
+                  <span role="alert" className="text-xs text-red-600">
                     {VAT_RATE_INVALID_MESSAGE}
                   </span>
                 ) : (
-                  <span id="trade-vat-hint" className="text-[12px] text-slate-500">
+                  <span id="trade-vat-hint" className="text-xs text-slate-500">
                     Bỏ trống: bên bán tính {DEFAULT_SALE_VAT_RATE}%
                   </span>
                 )}

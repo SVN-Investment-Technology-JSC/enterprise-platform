@@ -360,8 +360,8 @@ export class PostgresProcedureStore implements ProcedureStore {
 
     // Đổi bước / đổi pha RACI của hồ sơ đang chạy: phát step_changed để module nguồn
     // ghi tiến độ vào đơn. Chỉ phát cho nguồn trong STEP_CHANGED_SOURCE_TYPES (hiện
-    // là hrm_request): Bảo trì và hồ sơ thủ công không ai tiêu thụ, phát hết chỉ làm
-    // outbox phình. Hồ sơ vừa rời running đã có sự kiện completed riêng ở dưới.
+    // là hrm_request và maintenance_occurrence): hồ sơ thủ công / nguồn khác không ai
+    // tiêu thụ, phát hết chỉ làm outbox phình. Hồ sơ vừa rời running đã có sự kiện completed riêng ở dưới.
     for (const instance of instancesWithStepChange(before.instances, after.instances)) {
       const payload = buildStepChangedPayload(instance, new Date().toISOString());
       const event = createIntegrationEvent({ id:randomUUID(),type:'procedure.instance.step_changed',version:1,tenantId,

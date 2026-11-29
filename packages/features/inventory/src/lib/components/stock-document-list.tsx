@@ -10,12 +10,12 @@ import {
   type StockDocumentType,
   type Warehouse,
 } from '@enterprise-platform/contracts-inventory';
-import { SearchableSelect, formatDate } from '@enterprise-platform/shared-ui';
-import { Table, type TableColumnsType } from 'antd';
+import { formatDate } from '@enterprise-platform/shared-ui';
 import { FilePlus2, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadStockDocuments } from '../inventory-api';
 import { formatNumber } from '../inventory-labels';
+import { directionOfType } from '../inventory-overview.model';
 import { useInventoryPermissions } from '../inventory-permissions';
 import {
   STOCK_DOCUMENT_STATUS_LABEL,
@@ -25,15 +25,29 @@ import {
   sourceTypeLabel,
   type DocumentDraft,
 } from '../stock-document.model';
-import { DocumentActionBar, StockDocumentDetail } from './stock-document-detail';
+import {
+  DocumentActionBar,
+  StockDocumentDetail,
+} from './stock-document-detail';
 import { StockDocumentForm } from './stock-document-form';
 import { DocumentStatusBadge, errorMessage } from './stock-document-parts';
+import {
+  DocumentQuantityText,
+  ListHeader,
+  MovementTypeTag,
+  documentQuantity,
+  unitColumn,
+} from './movement-cells';
 import { Button } from '../ui/button';
-import { Card, CardHeader } from '../ui/card';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-
-const PAGE_SIZE = 20;
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import {
+  FilterBar,
+  FilterDateRange,
+  FilterReset,
+  FilterSelect,
+} from '../ui/filter-bar';
+import { usePersistedPageSize } from '../ui/use-page-size';
 
 /** Tải một trang chứng từ theo bộ lọc; lỗi server hiện nguyên văn. */
 function useDocumentPage(query: StockDocumentListQuery) {
@@ -46,7 +60,9 @@ function useDocumentPage(query: StockDocumentListQuery) {
     setLoading(true);
     setError(undefined);
     try {
-      const page = await loadStockDocuments(JSON.parse(key) as StockDocumentListQuery);
+      const page = await loadStockDocuments(
+        JSON.parse(key) as StockDocumentListQuery,
+      );
       setItems([...page.items]);
       setTotal(page.total);
     } catch (cause) {
@@ -61,73 +77,114 @@ function useDocumentPage(query: StockDocumentListQuery) {
   return { items, total, loading, error, reload };
 }
 
-function baseColumns(): TableColumnsType<StockDocument> {
+/**
+ * Cột chuẩn của bảng chứng từ: số chứng từ đứng đầu (định danh phiếu), số lượng căn phải chỉ có số rồi cột ĐVT riêng
+ * (mọi dòng cùng đơn vị; khác đơn vị thì "—" và "nhiều ĐVT"). Bảng chờ duyệt bỏ cột Nguồn và Trạng thái rồi thêm Ghi chú, Thao tác.
+ */
+function baseColumns(): DataColumn<StockDocument>[] {
   return [
     {
-      title: 'Số chứng từ',
-      dataIndex: 'code',
       key: 'code',
-      width: 150,
-      render: (value: string) => <strong className="font-bold text-blue-600">{value}</strong>,
+      header: 'Số chứng từ',
+      width: 200,
+      minWidth: 150,
+      sortValue: (document) => document.code,
+      render: (document) => (
+        <span className="break-words font-semibold text-blue-700">
+          {document.code}
+        </span>
+      ),
     },
     {
-      title: 'Loại',
-      dataIndex: 'docType',
-      key: 'docType',
-      width: 160,
-      render: (value: StockDocumentType) => STOCK_DOCUMENT_TYPE_LABEL[value],
-    },
-    {
-      title: 'Kho',
-      key: 'warehouse',
-      width: 170,
-      render: (_value, document) =>
-        document.targetWarehouseCode ? `${document.warehouseCode} → ${document.targetWarehouseCode}` : document.warehouseCode,
-    },
-    {
-      title: 'Ngày',
-      dataIndex: 'documentDate',
       key: 'documentDate',
-      width: 110,
-      render: (value: string) => formatDate(value),
+      header: 'Ngày',
+      width: 112,
+      minWidth: 104,
+      sortValue: (document) => document.documentDate,
+      render: (document) => formatDate(document.documentDate),
     },
     {
-      title: 'Dòng',
+      key: 'docType',
+      header: 'Loại',
+      width: 160,
+      minWidth: 112,
+      sortValue: (document) => STOCK_DOCUMENT_TYPE_LABEL[document.docType],
+      render: (document) => (
+        <MovementTypeTag
+          label={STOCK_DOCUMENT_TYPE_LABEL[document.docType]}
+          direction={directionOfType(document.docType)}
+        />
+      ),
+    },
+    {
+      key: 'warehouse',
+      header: 'Kho',
+      width: 150,
+      minWidth: 88,
+      sortValue: (document) => document.warehouseCode,
+      render: (document) =>
+        document.targetWarehouseCode
+          ? `${document.warehouseCode} → ${document.targetWarehouseCode}`
+          : document.warehouseCode,
+    },
+    {
       key: 'lines',
-      width: 90,
-      render: (_value, document) =>
-        `${document.lines.length} / ${formatNumber(document.lines.reduce((sum, line) => sum + line.quantity, 0))}`,
+      header: 'Số dòng',
+      width: 92,
+      minWidth: 84,
+      align: 'right',
+      sortValue: (document) => document.lines.length,
+      render: (document) => formatNumber(document.lines.length),
     },
     {
-      title: 'Nguồn',
-      dataIndex: 'sourceType',
+      key: 'quantity',
+      header: 'Số lượng',
+      width: 124,
+      minWidth: 92,
+      align: 'right',
+      sortValue: (document) => documentQuantity(document).total,
+      render: (document) => <DocumentQuantityText direction={directionOfType(document.docType)} document={document} />,
+    },
+    unitColumn((document) => documentQuantity(document).unit, { isMixed: (document) => documentQuantity(document).mixed }),
+    {
       key: 'sourceType',
+      header: 'Nguồn',
       width: 130,
-      render: (value?: string) => sourceTypeLabel(value),
+      minWidth: 100,
+      sortValue: (document) => sourceTypeLabel(document.sourceType),
+      render: (document) => sourceTypeLabel(document.sourceType),
     },
     {
-      title: 'Trạng thái',
-      dataIndex: 'status',
       key: 'status',
-      width: 130,
-      render: (value: StockDocumentStatus) => <DocumentStatusBadge status={value} />,
+      header: 'Trạng thái',
+      width: 124,
+      minWidth: 108,
+      sortValue: (document) => document.status,
+      render: (document) => <DocumentStatusBadge status={document.status} />,
     },
   ];
 }
 
 const TYPE_OPTIONS = [
   { value: '', label: 'Mọi loại' },
-  ...STOCK_DOCUMENT_TYPES.map((type) => ({ value: type, label: STOCK_DOCUMENT_TYPE_LABEL[type] })),
+  ...STOCK_DOCUMENT_TYPES.map((type) => ({
+    value: type,
+    label: STOCK_DOCUMENT_TYPE_LABEL[type],
+  })),
 ];
 const STATUS_OPTIONS = [
   { value: '', label: 'Mọi trạng thái' },
-  ...STOCK_DOCUMENT_STATUSES.map((status) => ({ value: status, label: STOCK_DOCUMENT_STATUS_LABEL[status] })),
+  ...STOCK_DOCUMENT_STATUSES.map((status) => ({
+    value: status,
+    label: STOCK_DOCUMENT_STATUS_LABEL[status],
+  })),
 ];
 
 /**
  * Danh sách chứng từ kho (T1-28): lọc theo loại, trạng thái, kho, khoảng ngày;
  * mở chi tiết để xem dòng, giá vốn, lô, serial, lịch sử và làm thao tác theo
- * trạng thái; lập chứng từ mới hoặc sửa nháp.
+ * trạng thái; lập chứng từ mới hoặc sửa nháp. Phân trang ở máy chủ (limit/offset);
+ * API chưa sắp xếp theo cột nên bấm tiêu đề chỉ sắp xếp trong trang hiện tại.
  */
 export function StockDocumentList({
   warehouses,
@@ -151,6 +208,9 @@ export function StockDocumentList({
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePersistedPageSize(
+    'inventory.documents.list',
+  );
   const query = useMemo<StockDocumentListQuery>(
     () => ({
       docType: (docType || undefined) as StockDocumentType | undefined,
@@ -158,18 +218,26 @@ export function StockDocumentList({
       warehouseCode: warehouseCode || undefined,
       fromDate: fromDate || undefined,
       toDate: toDate || undefined,
-      limit: PAGE_SIZE,
-      offset: (page - 1) * PAGE_SIZE,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
     }),
-    [docType, status, warehouseCode, fromDate, toDate, page],
+    [docType, status, warehouseCode, fromDate, toDate, page, pageSize],
   );
   const { items, total, loading, error, reload } = useDocumentPage(query);
   const [opened, setOpened] = useState<StockDocument>();
-  const [form, setForm] = useState<{ draft: DocumentDraft; id?: string; key: number }>();
+  const [form, setForm] = useState<{
+    draft: DocumentDraft;
+    id?: string;
+    key: number;
+  }>();
+  const columns = useMemo(() => baseColumns(), []);
 
   const warehouseOptions = [
     { value: '', label: 'Mọi kho' },
-    ...warehouses.map((item) => ({ value: item.code, label: `${item.code} - ${item.name}` })),
+    ...warehouses.map((item) => ({
+      value: item.code,
+      label: `${item.code} - ${item.name}`,
+    })),
   ];
 
   const changed = (document: StockDocument, message: string) => {
@@ -183,81 +251,115 @@ export function StockDocumentList({
     apply();
     setPage(1);
   };
+  const filtered = Boolean(
+    docType || status || warehouseCode || fromDate || toDate,
+  );
 
   return (
-    <Card className="gap-0 rounded-2xl px-[clamp(1rem,2vw,1.5rem)] py-[1.2rem]">
-      <CardHeader className="mb-4 flex-row flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-base font-bold tracking-tight text-slate-900">Chứng từ kho</h2>
-          <span className="text-[13px] tabular-nums text-slate-500">{formatNumber(total)} chứng từ</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" onClick={() => void reload()} disabled={loading}>
-            <RotateCw size={15} /> Tải lại
+    <FillCard>
+      <ListHeader
+        title="Chứng từ kho"
+        subtitle={`${formatNumber(total)} chứng từ`}
+      >
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void reload()}
+          disabled={loading}
+        >
+          <RotateCw size={15} /> Tải lại
+        </Button>
+        {capabilities.canWriteTransactions ? (
+          <Button
+            type="button"
+            onClick={() =>
+              setForm({
+                draft: emptyDraft(
+                  'RECEIPT_PURCHASE',
+                  warehouses.find((item) => item.isActive)?.code ?? '',
+                ),
+                key: Date.now(),
+              })
+            }
+          >
+            <FilePlus2 size={15} /> Lập chứng từ
           </Button>
-          {capabilities.canWriteTransactions ? (
-            <Button
-              type="button"
-             
-              onClick={() =>
-                setForm({ draft: emptyDraft('RECEIPT_PURCHASE', warehouses.find((item) => item.isActive)?.code ?? ''), key: Date.now() })
-              }
-            >
-              <FilePlus2 size={15} /> Lập chứng từ
-            </Button>
-          ) : null}
-        </div>
-      </CardHeader>
+        ) : null}
+      </ListHeader>
 
-      <div className="mb-[0.85rem] flex flex-wrap items-end gap-[0.7rem]">
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Loại</span>
-          <SearchableSelect options={TYPE_OPTIONS} value={docType} height={36} onChange={(value) => filtersChanged(() => setDocType(value))} />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Trạng thái</span>
-          <SearchableSelect options={STATUS_OPTIONS} value={status} height={36} onChange={(value) => filtersChanged(() => setStatus(value))} />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Kho</span>
-          <SearchableSelect
-            options={warehouseOptions}
-            value={warehouseCode}
-            height={36}
-            onChange={(value) => filtersChanged(() => setWarehouseCode(value))}
+      <FilterBar>
+        <FilterSelect
+          aria-label="Loại chứng từ"
+          value={docType}
+          options={TYPE_OPTIONS}
+          onChange={(value) => filtersChanged(() => setDocType(value))}
+        />
+        <FilterSelect
+          aria-label="Trạng thái"
+          value={status}
+          options={STATUS_OPTIONS}
+          onChange={(value) => filtersChanged(() => setStatus(value))}
+        />
+        <FilterSelect
+          aria-label="Kho"
+          searchable
+          value={warehouseCode}
+          options={warehouseOptions}
+          onChange={(value) => filtersChanged(() => setWarehouseCode(value))}
+        />
+        <FilterDateRange
+          fromLabel="Từ ngày"
+          toLabel="Đến ngày"
+          from={fromDate}
+          to={toDate}
+          onFromChange={(value) => filtersChanged(() => setFromDate(value))}
+          onToChange={(value) => filtersChanged(() => setToDate(value))}
+        />
+        {filtered ? (
+          <FilterReset
+            onClick={() => {
+              setDocType('');
+              setStatus('');
+              setWarehouseCode('');
+              setFromDate('');
+              setToDate('');
+              setPage(1);
+            }}
           />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Từ ngày</span>
-          <Input className="font-normal" type="date" value={fromDate} onChange={(event) => filtersChanged(() => setFromDate(event.target.value))} />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Đến ngày</span>
-          <Input className="font-normal" type="date" value={toDate} onChange={(event) => filtersChanged(() => setToDate(event.target.value))} />
-        </Label>
-      </div>
+        ) : null}
+      </FilterBar>
 
       {error ? (
-        <p role="alert" className="mb-4 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800">
+        <p
+          role="alert"
+          className="m-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800"
+        >
           {error}
         </p>
       ) : null}
 
-      <Table<StockDocument>
-        rowKey="id"
-        size="small"
+      <DataTable<StockDocument>
+        tableId="inventory.documents.list"
+        aria-label="Danh sách chứng từ kho"
+        columns={columns}
+        rows={items}
+        rowKey={(document) => document.id}
         loading={loading}
-        columns={baseColumns()}
-        dataSource={items}
-        scroll={{ x: 960 }}
-        onRow={(document) => ({ onClick: () => setOpened(document), style: { cursor: 'pointer' } })}
-        locale={{ emptyText: 'Chưa có chứng từ nào khớp bộ lọc.' }}
+        onRowClick={setOpened}
+        className="min-h-0 flex-1"
+        empty="Chưa có chứng từ nào khớp bộ lọc."
+        summaryExtra="Sắp xếp trong trang hiện tại"
         pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total,
-          showSizeChanger: false,
-          onChange: (next) => setPage(next),
+          controlled: {
+            page,
+            pageSize,
+            total,
+            onPageChange: setPage,
+            onPageSizeChange: (next) => {
+              setPageSize(next);
+              setPage(1);
+            },
+          },
         }}
       />
 
@@ -267,7 +369,11 @@ export function StockDocumentList({
           capabilities={capabilities}
           onEdit={(document) => {
             setOpened(undefined);
-            setForm({ draft: documentToDraft(document), id: document.id, key: Date.now() });
+            setForm({
+              draft: documentToDraft(document),
+              id: document.id,
+              key: Date.now(),
+            });
           }}
           onChanged={changed}
           onClose={() => setOpened(undefined)}
@@ -289,14 +395,15 @@ export function StockDocumentList({
           onClose={() => setForm(undefined)}
         />
       ) : null}
-    </Card>
+    </FillCard>
   );
 }
 
 /**
  * Danh sách chứng từ Chờ duyệt (T1-29): nhập khác, xuất khác, điều chỉnh. Nút
  * Duyệt, Từ chối chỉ hiện khi có quyền duyệt chứng từ; server vẫn kiểm quyền và
- * chặn người lập tự duyệt, lỗi trả về hiện nguyên văn.
+ * chặn người lập tự duyệt, lỗi trả về hiện nguyên văn. Tải tối đa 100 chứng từ
+ * một lần; sắp xếp và phân trang tại chỗ.
  */
 export function StockDocumentApproval({
   warehouses,
@@ -333,20 +440,31 @@ export function StockDocumentApproval({
     if (document.status === 'POSTED') onStockChanged?.();
   };
 
-  const columns: TableColumnsType<StockDocument> = [
-    ...baseColumns().filter((column) => column.key !== 'status' && column.key !== 'sourceType'),
+  // Không ghi nhớ cột: nút Duyệt gọi `changed` (dùng `reload` theo bộ lọc hiện tại) nên phải dựng lại mỗi lần.
+  const columns: DataColumn<StockDocument>[] = [
+    ...baseColumns().filter(
+      (column) => column.key !== 'status' && column.key !== 'sourceType',
+    ),
     {
-      title: 'Ghi chú',
-      dataIndex: 'note',
       key: 'note',
-      render: (value?: string) => value ?? '—',
+      header: 'Ghi chú',
+      width: 200,
+      minWidth: 110,
+      sortValue: (document) => document.note ?? '',
+      render: (document) => document.note ?? '—',
     },
     {
-      title: 'Thao tác',
       key: 'actions',
-      width: 300,
-      render: (_value, document) => (
-        <div onClick={(event) => event.stopPropagation()}>
+      header: 'Thao tác',
+      width: 250,
+      minWidth: 184,
+      align: 'right',
+      sortValue: false,
+      render: (document) => (
+        <div
+          className="flex justify-end"
+          onClick={(event) => event.stopPropagation()}
+        >
           <DocumentActionBar
             document={document}
             capabilities={capabilities}
@@ -359,51 +477,79 @@ export function StockDocumentApproval({
   ];
 
   return (
-    <Card className="gap-0 rounded-2xl px-[clamp(1rem,2vw,1.5rem)] py-[1.2rem]">
-      <CardHeader className="mb-4 flex-row flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-base font-bold tracking-tight text-slate-900">Chứng từ chờ duyệt</h2>
-          <span className="text-[13px] tabular-nums text-slate-500">{formatNumber(total)} chứng từ đang chờ</span>
-        </div>
-        <Button type="button" variant="outline" onClick={() => void reload()} disabled={loading}>
+    <FillCard>
+      <ListHeader
+        title="Chứng từ chờ duyệt"
+        subtitle={`${formatNumber(total)} chứng từ đang chờ`}
+      >
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void reload()}
+          disabled={loading}
+        >
           <RotateCw size={15} /> Tải lại
         </Button>
-      </CardHeader>
+      </ListHeader>
       {capabilities.canApproveDocuments ? null : (
-        <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-[13px] text-amber-800">
-          Bạn chỉ xem được danh sách; duyệt hoặc từ chối cần quyền "Duyệt chứng từ kho".
+        <p className="mx-4 mb-3 mt-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Bạn chỉ xem được danh sách; duyệt hoặc từ chối cần quyền "Duyệt chứng
+          từ kho".
         </p>
       )}
-      <div className="mb-[0.85rem] flex flex-wrap items-end gap-[0.7rem]">
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Loại</span>
-          <SearchableSelect options={TYPE_OPTIONS} value={docType} height={36} onChange={setDocType} />
-        </Label>
-        <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-          <span>Kho</span>
-          <SearchableSelect
-            options={[{ value: '', label: 'Mọi kho' }, ...warehouses.map((item) => ({ value: item.code, label: `${item.code} - ${item.name}` }))]}
-            value={warehouseCode}
-            height={36}
-            onChange={setWarehouseCode}
+      <FilterBar>
+        <FilterSelect
+          aria-label="Loại chứng từ"
+          value={docType}
+          options={TYPE_OPTIONS}
+          onChange={setDocType}
+        />
+        <FilterSelect
+          aria-label="Kho"
+          searchable
+          value={warehouseCode}
+          options={[
+            { value: '', label: 'Mọi kho' },
+            ...warehouses.map((item) => ({
+              value: item.code,
+              label: `${item.code} - ${item.name}`,
+            })),
+          ]}
+          onChange={setWarehouseCode}
+        />
+        {docType || warehouseCode ? (
+          <FilterReset
+            onClick={() => {
+              setDocType('');
+              setWarehouseCode('');
+            }}
           />
-        </Label>
-      </div>
+        ) : null}
+      </FilterBar>
       {error ? (
-        <p role="alert" className="mb-4 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800">
+        <p
+          role="alert"
+          className="m-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800"
+        >
           {error}
         </p>
       ) : null}
-      <Table<StockDocument>
-        rowKey="id"
-        size="small"
-        loading={loading}
+      <DataTable<StockDocument>
+        tableId="inventory.documents.approval"
+        aria-label="Chứng từ chờ duyệt"
         columns={columns}
-        dataSource={items}
-        scroll={{ x: 1100 }}
-        pagination={false}
-        onRow={(document) => ({ onClick: () => setOpened(document), style: { cursor: 'pointer' } })}
-        locale={{ emptyText: 'Không có chứng từ nào chờ duyệt.' }}
+        rows={items}
+        rowKey={(document) => document.id}
+        loading={loading}
+        onRowClick={setOpened}
+        className="min-h-0 flex-1"
+        empty="Không có chứng từ nào chờ duyệt."
+        pagination={{ defaultPageSize: 20 }}
+        summaryExtra={
+          total > items.length
+            ? `Chỉ tải ${items.length} trong ${formatNumber(total)} chứng từ; lọc thêm để thu hẹp`
+            : undefined
+        }
       />
       {opened ? (
         <StockDocumentDetail
@@ -413,6 +559,6 @@ export function StockDocumentApproval({
           onClose={() => setOpened(undefined)}
         />
       ) : null}
-    </Card>
+    </FillCard>
   );
 }

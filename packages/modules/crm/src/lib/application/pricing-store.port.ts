@@ -240,6 +240,11 @@ export interface CatalogReader {
   /** Mặt hàng danh mục biết, theo id; id không biết thì vắng trong kết quả. */
   materials(tenantId: string, ids: readonly string[]): Promise<ReadonlyMap<string, CatalogMaterial>>;
   /**
+   * Mặt hàng theo đúng mã (kể cả ngừng dùng), khoá là mã in hoa; mã không có thì vắng. Chỉ dùng để phân biệt mặt hàng
+   * đã xoá với mặt hàng được tạo lại cùng mã (id mới). Bản giả trong test có thể không có.
+   */
+  materialsByCode?(tenantId: string, codes: readonly string[]): Promise<ReadonlyMap<string, CatalogMaterial>>;
+  /**
    * Tìm theo mã, tên hoặc phân loại (chọn mặt hàng khi thêm dòng báo giá, dòng giá), xếp theo mã. `cursor`: chỉ mã
    * đứng sau mã này (trang kế); `kinds`: chỉ các nhóm này (STOCK, SERVICE).
    */

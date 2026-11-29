@@ -24,6 +24,8 @@ import type {
 import {
   evaluateInstanceSla,
   evaluateStepSla,
+  undecomposedTemplateCount,
+  undecomposedTemplateMessage,
   type ProcedureSlaView,
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
@@ -2381,7 +2383,8 @@ function ActionPanel({
   // Phải đứng sau effect xoá nháp ở trên.
   const payee = usePayeePicker({ instance, draft: attributeDraft, setDraft: setAttributeDraft, members, actorId });
   const [attachOpen, setAttachOpen] = useState(false);
-  const [wbsOpen, setWbsOpen] = useState(false);
+  // Chưa người dùng bấm thì mặc định đóng; riêng người chỉ được giao đầu việc (không giữ vai RACI) thì mở sẵn.
+  const [wbsToggled, setWbsToggled] = useState<boolean | undefined>(undefined);
   const [confirmRejectOpen, setConfirmRejectOpen] = useState(false);
   // QT-U5: với vai A, select "trả lại về bước" chỉ hiện sau khi bấm "Trả lại".
   const [returnOpen, setReturnOpen] = useState(false);
@@ -2397,11 +2400,27 @@ function ActionPanel({
     Boolean(eAssignment) &&
     (canManageSubtasks || mySubtaskCount > 0) &&
     Boolean(onSeedSubtasks && onSetSubtasks && onCompleteSubtask && onCancelSubtask && onUploadEvidence);
+  // Người được vai E giao đầu việc nhưng không giữ vai RACI nào ở bước (myRoles rỗng, không có thao tác): đầu việc là
+  // đường duy nhất để họ làm việc, nên khung phân rã của họ phải hiện, không bị câu "không giữ vai" thay thế.
+  const onlyInformed = myRoles.length === 1 && myRoles[0] === 'I';
+  const assigneeOnly =
+    showWbs && mySubtaskCount > 0 && !canManageSubtasks && actions.length === 0 && (myRoles.length === 0 || onlyInformed);
+  const wbsOpen = wbsToggled ?? assigneeOnly;
 
   // WBS progress summary (for collapsed header)
   const stepSubtasks = (instance.subtasks ?? []).filter(
     (s) => s.stepInstanceId === current?.id,
   );
+  // Bước có đầu việc mẫu của thiết bị mà chưa "Lưu phân rã": server chặn Hoàn thành / Phê duyệt (409). Hiện lý do ngay cạnh
+  // nút thay vì để bấm rồi mới lỗi; quản trị override được bỏ qua nên nút vẫn bấm được (ghi chú vẫn hiện).
+  const undecomposedCount = undecomposedTemplateCount(instance, current);
+  const decompositionNote =
+    undecomposedCount > 0 && current ? undecomposedTemplateMessage(current.name, undecomposedCount) : undefined;
+  const decompositionBlocksPrimary = Boolean(decompositionNote) && !authorization?.isOverride;
+  const mySubtaskIdSet = new Set(authorization?.mySubtaskIds ?? []);
+  const myOpenSubtaskCount = stepSubtasks.filter(
+    (s) => mySubtaskIdSet.has(s.id) && s.status !== 'completed' && s.status !== 'cancelled',
+  ).length;
   const subtasksResolved = stepSubtasks.filter(
     (s) => s.status === 'completed' || s.status === 'cancelled',
   ).length;
@@ -2524,7 +2543,7 @@ function ActionPanel({
           if (e.ctrlKey && e.key === 'Enter') {
             const primaryAction = effectiveActions.find((a) => a === 'approve' || a === 'complete');
             // QT-L3: vẫn đi qua bước xác nhận modal thay vì chạy thẳng.
-            if (primaryAction && !isActionBusy(primaryAction)) {
+            if (primaryAction && !isActionBusy(primaryAction) && !decompositionBlocksPrimary) {
               setConfirmPrimary(primaryAction);
             }
           }
@@ -2532,6 +2551,50 @@ function ActionPanel({
       />
     </label>
   );
+
+  // WBS (vai E phân rã, hoặc người được giao đầu việc tích phần của mình): dùng cả khi người xem không giữ vai RACI nào.
+  const wbsSection = showWbs ? (
+    <div className={styles.wbsInlinePanel}>
+      <button
+        type="button"
+        className={styles.wbsCollapseBtn}
+        onClick={() => setWbsToggled(!wbsOpen)}
+      >
+        <span>
+          <i className={`${styles.role} ${styles.roleE}`} style={{ display: 'inline-grid', verticalAlign: 'middle', marginRight: '6px' }}>E</i>
+          Phân rã công việc (WBS)
+          {stepSubtasks.length > 0 ? (
+            <span style={{ marginLeft: '8px', fontSize: '12px', color: 'var(--blue)', fontWeight: 600 }}>
+              ({subtasksResolved}/{stepSubtasks.length} xử lý · {Math.round(subtasksDoneWeight * 100) / 100}%)
+            </span>
+          ) : null}
+        </span>
+        <span>{wbsOpen ? '▲ Thu gọn' : '▼ Mở phân rã'}</span>
+      </button>
+
+      {wbsOpen ? (
+        <div className={styles.wbsContent}>
+          <SubtaskPanel
+            instance={instance}
+            materialCatalog={materialCatalog}
+            assetCatalog={assetCatalog}
+            onPickAsset={onPickAsset}
+            definitions={definitions}
+            onRequestMaterials={onRequestMaterials}
+            organization={organization}
+            actorId={actorId}
+            busy={busy}
+            attachments={attachments}
+            onSeed={onSeedSubtasks!}
+            onSetItems={onSetSubtasks!}
+            onComplete={onCompleteSubtask!}
+            onCancel={onCancelSubtask!}
+            onUpload={onUploadEvidence!}
+          />
+        </div>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -2565,9 +2628,18 @@ function ActionPanel({
         </p>
       ) : isRoleI || !canAct ? (
         <>
-          <p className={styles.panelHint}>
-            {isRoleI ? 'Bạn giữ vai I ở bước này.' : 'Bạn không giữ vai ở bước này.'}
-          </p>
+          {assigneeOnly ? (
+            <p className={styles.panelHint}>
+              {myOpenSubtaskCount > 0
+                ? `Bạn được giao ${mySubtaskCount} đầu việc ở bước này, còn ${myOpenSubtaskCount} chưa xong: làm xong phần nào thì bấm “Xong” ở đầu việc đó.`
+                : `Bạn đã xử lý xong ${mySubtaskCount} đầu việc được giao ở bước này.`}
+            </p>
+          ) : (
+            <p className={styles.panelHint}>
+              {isRoleI ? 'Bạn giữ vai I ở bước này.' : 'Bạn không giữ vai ở bước này.'}
+            </p>
+          )}
+          {assigneeOnly ? wbsSection : null}
           {/* Người vừa duyệt xong bước trước đã rời bước đó: vẫn rút lại được ngay tại đây khi bước này chưa ai xử lý. */}
           {authorization?.canWithdraw ? (
             <WithdrawCallout
@@ -2579,49 +2651,7 @@ function ActionPanel({
         </>
       ) : (
         <>
-          {/* 4. WBS Inline Section (for E role, collapsible) */}
-          {showWbs ? (
-            <div className={styles.wbsInlinePanel}>
-              <button
-                type="button"
-                className={styles.wbsCollapseBtn}
-                onClick={() => setWbsOpen((prev) => !prev)}
-              >
-                <span>
-                  <i className={`${styles.role} ${styles.roleE}`} style={{ display: 'inline-grid', verticalAlign: 'middle', marginRight: '6px' }}>E</i>
-                  Phân rã công việc (WBS)
-                  {stepSubtasks.length > 0 ? (
-                    <span style={{ marginLeft: '8px', fontSize: '12px', color: 'var(--blue)', fontWeight: 600 }}>
-                      ({subtasksResolved}/{stepSubtasks.length} xử lý · {Math.round(subtasksDoneWeight * 100) / 100}%)
-                    </span>
-                  ) : null}
-                </span>
-                <span>{wbsOpen ? '▲ Thu gọn' : '▼ Mở phân rã'}</span>
-              </button>
-
-              {wbsOpen ? (
-                <div className={styles.wbsContent}>
-                  <SubtaskPanel
-                    instance={instance}
-                    materialCatalog={materialCatalog}
-                    assetCatalog={assetCatalog}
-                    onPickAsset={onPickAsset}
-                    definitions={definitions}
-                    onRequestMaterials={onRequestMaterials}
-                    organization={organization}
-                    actorId={actorId}
-                    busy={busy}
-                    attachments={attachments}
-                    onSeed={onSeedSubtasks!}
-                    onSetItems={onSetSubtasks!}
-                    onComplete={onCompleteSubtask!}
-                    onCancel={onCancelSubtask!}
-                    onUpload={onUploadEvidence!}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          {wbsSection}
 
           {/* Rollback picker (for A stage) */}
           {/* Thông tin cần nhập ở bước này (thuộc tính do người thiết kế khai) */}
@@ -2827,7 +2857,9 @@ function ActionPanel({
                         key={action}
                         type="button"
                         className={styles.primary}
-                        disabled={isActionBusy(action)}
+                        disabled={isActionBusy(action) || decompositionBlocksPrimary}
+                        title={decompositionNote}
+                        aria-describedby={decompositionNote ? 'procedure-decomposition-note' : undefined}
                         // QT-L3: mở modal xác nhận lớn, nền mờ trước khi thực thi.
                         onClick={() => setConfirmPrimary(action)}
                       >
@@ -2841,6 +2873,12 @@ function ActionPanel({
                       </button>
                     ))}
                 </div>
+                {decompositionNote && effectiveActions.some((action) => action === 'approve' || action === 'complete') ? (
+                  <p id="procedure-decomposition-note" className={styles.panelHint} role="note">
+                    {decompositionNote}
+                    {authorization?.isOverride ? ' (Quản trị vẫn có thể bỏ qua; việc bỏ qua được ghi vào lịch sử.)' : ''}
+                  </p>
+                ) : null}
               </>
             )}
           </div>

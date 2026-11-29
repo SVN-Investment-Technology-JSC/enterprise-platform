@@ -26,6 +26,14 @@ export function purchaseSource(): { referenceType: string; referenceId: string }
   return { referenceType: 'purchase_order', referenceId: randomUUID() };
 }
 
+/**
+ * Như `purchaseSource` nhưng kèm đơn giá nhập mặc định: hàng có giá vốn mới xuất bán được (ISSUE_ZERO_COST chặn giá vốn 0).
+ * Đơn giá ghi rõ ở lời gọi (sau phần trải) vẫn thắng.
+ */
+export function costedPurchaseSource(): { referenceType: string; referenceId: string; unitCost: number } {
+  return { ...purchaseSource(), unitCost: 1000 };
+}
+
 export function projectSource(): { referenceType: string; referenceId: string } {
   return { referenceType: 'project', referenceId: randomUUID() };
 }

@@ -78,10 +78,10 @@ export function AssetDocumentPanel({ assetCode, busy }: { assetCode: string; bus
   const disabled = busy || working;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-[1.2rem] shadow-sm">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="m-0 text-base font-bold text-slate-900">Tài liệu đính kèm</h2>
-        <span>{documents ? `${documents.length} tệp` : 'Đang tải…'}</span>
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="m-0 text-sm font-bold text-slate-800">Tài liệu đính kèm</h3>
+        <span className="text-xs text-slate-500">{documents ? `${documents.length} tệp` : 'Đang tải…'}</span>
       </header>
 
       {error ? (
@@ -99,7 +99,7 @@ export function AssetDocumentPanel({ assetCode, busy }: { assetCode: string; bus
             >
               <span>
                 <strong className="block text-sm">{document.fileName}</strong>
-                <small className="text-[13px] text-slate-500">
+                <small className="text-xs text-slate-500">
                   {formatSize(document.sizeBytes)}
                   {document.note ? ` · ${document.note}` : ''}
                 </small>

@@ -5,6 +5,8 @@ import {
   canRequestDeliveryReturn,
   deliveriesToReturn,
   lineWarehouseCode,
+  MATERIAL_NOT_IN_INVENTORY,
+  materialMissingMessage,
   SALES_ORDER_LINES_MAX,
   SALES_ORDER_STATUSES,
   type ContractDetail,
@@ -67,9 +69,11 @@ import {
   type CreditLimitCheck,
   type IntegrationDispatcher,
   type InventoryClient,
+  type IssueRequestInput,
   type IssueRequestResult,
   type ReservedStock,
 } from './fulfillment.port.js';
+import { flagMissingMaterials, MaterialPresence } from './material-presence.js';
 import { boundedNumber, priceListRequired, requireSelectablePriceList } from './price-list.service.js';
 import { vietnamToday } from './pricing.service.js';
 import type { CatalogMaterial, CatalogReader, PricingStore } from './pricing-store.port.js';
@@ -109,6 +113,11 @@ interface LineDraft {
   readonly previousUnitCost: number | null;
   /** Kho riêng của dòng (D3-37); rỗng là theo kho mặc định của đơn. */
   readonly warehouseCode: string | null;
+  /**
+   * Dòng dùng vật tư đã bị xoá khỏi Kho, giữ nguyên qua lần lưu: nếu bảng giá không còn giá của nó thì giữ đơn giá,
+   * thuế suất đã tính (như ghi đè) để không chặn việc sửa, bỏ, đổi các dòng khác.
+   */
+  readonly frozenPrice?: { readonly unitPrice: number; readonly vatRate: number };
 }
 
 function revisionOf(value: unknown): number {
@@ -144,6 +153,9 @@ function addDays(date: string, days: number): string {
  *   nháp; nhập trả ghi sổ thì trừ số đã giao, ghi bút đảo công nợ (dịch vụ đã giao giữ công nợ).
  */
 export class SalesOrderService {
+  /** Kiểm vật tư của dòng còn trong Kho không (theo lô, cache ngắn; Kho không trả lời thì không đánh dấu). */
+  private readonly presence: MaterialPresence;
+
   constructor(
     private readonly orders: SalesOrderStore,
     private readonly contracts: Pick<ContractStore, 'getContract'>,
@@ -156,7 +168,9 @@ export class SalesOrderService {
     private readonly credit: CreditLimitCheck,
     private readonly dispatcher: IntegrationDispatcher,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.presence = new MaterialPresence(catalog);
+  }
 
   private today(): string {
     return vietnamToday(this.now());
@@ -182,9 +196,104 @@ export class SalesOrderService {
   async get(actor: CrmActor, id: string): Promise<SalesOrderDetail> {
     if (!isUuid(id)) throw new CrmNotFoundError(ORDER_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
-    const detail = await this.orders.getOrder(actor.tenantId, scope, id, this.today());
-    if (!detail) throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    const stored = await this.orders.getOrder(actor.tenantId, scope, id, this.today());
+    if (!stored) throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    const detail = await this.withMaterialFlags(actor.tenantId, stored);
+    // Đơn Nháp từ hợp đồng: dòng vượt số lượng hợp đồng thì cảnh báo (hợp đồng lập từ báo giá đã bị chặn lúc lưu).
+    if (detail.contractId && detail.status === 'DRAFT') {
+      const contract = await this.contracts.getContract(actor.tenantId, ALL, detail.contractId);
+      const overruns = contract ? await this.contractOverruns(actor.tenantId, contract, detail.id, detail.lines) : [];
+      return { ...detail, contractFromQuote: Boolean(contract?.quoteId), ...(overruns.length ? { quantityWarnings: overruns } : {}) };
+    }
     return detail;
+  }
+
+  /** Đánh dấu dòng dùng vật tư đã bị xoá khỏi Kho (`materialMissing`); Kho không trả lời thì giữ nguyên. */
+  private async withMaterialFlags(tenantId: string, detail: SalesOrderDetail): Promise<SalesOrderDetail> {
+    if (!detail.lines.length) return detail;
+    const missing = await this.presence.missing(tenantId, detail.lines);
+    return missing.size ? { ...detail, lines: flagMissingMaterials(detail.lines, missing) } : detail;
+  }
+
+  /**
+   * Chặn giữ hàng, yêu cầu xuất kho cho dòng hàng tồn kho dùng vật tư không còn trong Kho: 409 nói tên mã và hướng xử lý.
+   * Dòng dịch vụ không giữ hàng, không xuất kho nên bỏ qua.
+   */
+  private assertMaterialsInKho(order: SalesOrderDetail, lines: readonly SalesOrderLine[], action: 'reserve' | 'issue'): void {
+    const bad = lines.filter((line) => line.materialMissing && line.materialKind !== 'SERVICE');
+    if (!bad.length) return;
+    throw new CrmConflictError(
+      MATERIAL_NOT_IN_INVENTORY,
+      materialMissingMessage(order.code, bad, action, order.status === 'DRAFT' && order.source !== 'QUOTE'),
+      { lines: bad.map((line) => ({ lineNo: line.lineNo, materialCode: line.materialCode, materialId: line.materialId })) },
+    );
+  }
+
+  /** Kho từ chối vì không thấy vật tư (đã xoá sau lần kiểm cuối): đổi thành lỗi 409 nói rõ mã và hướng xử lý. */
+  private materialNotFound(order: SalesOrderDetail, lines: readonly SalesOrderLine[], error: unknown, action: 'reserve' | 'issue'): unknown {
+    if (!(error instanceof CrmError) || error.code !== 'MATERIAL_NOT_FOUND') return error;
+    const hit = lines.filter((line) => error.message.includes(line.materialCode));
+    if (!hit.length) {
+      return new CrmConflictError(
+        MATERIAL_NOT_IN_INVENTORY,
+        `${error.message} Vật tư đã bị xoá khỏi Kho: chọn vật tư thay thế hoặc xoá dòng ở đơn Nháp; đơn đã xác nhận thì huỷ đơn rồi lập đơn mới.`,
+      );
+    }
+    return new CrmConflictError(
+      MATERIAL_NOT_IN_INVENTORY,
+      materialMissingMessage(order.code, hit, action, order.status === 'DRAFT' && order.source !== 'QUOTE'),
+      { lines: hit.map((line) => ({ lineNo: line.lineNo, materialCode: line.materialCode, materialId: line.materialId })) },
+    );
+  }
+
+  /**
+   * Dòng của đơn làm tổng số lượng các đơn (chưa huỷ) của hợp đồng vượt số lượng ghi trong hợp đồng; mỗi dòng vượt một
+   * câu. Mặt hàng không có trong hợp đồng, dòng hợp đồng không ghi số lượng: không tính.
+   */
+  private async contractOverruns(
+    tenantId: string,
+    contract: ContractDetail,
+    orderId: string | null,
+    lines: readonly { readonly materialId: string; readonly unit: string; readonly quantity: number }[],
+  ): Promise<string[]> {
+    const wanted = new Map<string, number>();
+    for (const line of lines) {
+      const key = `${line.materialId}|${line.unit.trim().toLowerCase()}`;
+      wanted.set(key, round3((wanted.get(key) ?? 0) + line.quantity));
+    }
+    if (!wanted.size) return [];
+    const others = await this.orders.contractOrderedQuantities(tenantId, contract.id, orderId);
+    const problems: string[] = [];
+    for (const entry of contract.lines) {
+      if (entry.quantity === null) continue;
+      const key = `${entry.materialId}|${entry.unit.trim().toLowerCase()}`;
+      const mine = wanted.get(key);
+      if (mine === undefined) continue;
+      const total = round3(mine + (others.get(key) ?? 0));
+      if (total > entry.quantity) {
+        problems.push(
+          `${entry.materialCode} (${entry.unit}): các đơn của hợp đồng ${contract.code} lên tới ${total}, vượt ${entry.quantity} ghi trong hợp đồng.`,
+        );
+      }
+    }
+    return problems;
+  }
+
+  /** Hợp đồng lập từ báo giá: số lượng đã chốt với khách, vượt thì không lưu đơn. Hợp đồng độc lập: chỉ cảnh báo khi đọc. */
+  private async assertWithinQuoteContract(
+    tenantId: string,
+    contract: ContractDetail | undefined,
+    orderId: string | null,
+    lines: readonly LineDraft[],
+  ): Promise<void> {
+    if (!contract?.quoteId) return;
+    const problems = await this.contractOverruns(tenantId, contract, orderId, lines);
+    if (problems.length) {
+      throw new CrmConflictError(
+        'CONTRACT_QUANTITY_EXCEEDED',
+        `Số lượng vượt hợp đồng lập từ báo giá: ${problems.join(' ')} Giảm số lượng, hoặc huỷ bớt đơn khác của hợp đồng này.`,
+      );
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -218,6 +327,7 @@ export class SalesOrderService {
 
     const header = this.headerInput(request, contract?.warehouseCode ?? null);
     const drafts = await this.drafts(actor.tenantId, request?.lines ?? [], [], contract?.lines);
+    await this.assertWithinQuoteContract(actor.tenantId, contract, null, drafts);
     const date = header.priceDate ?? today;
     // Đơn trực tiếp và đơn từ hợp đồng: có dòng thì bắt buộc chọn bảng giá (giá hợp đồng vẫn đứng trước bảng giá).
     const priceListId = await this.orderPriceList(actor.tenantId, request?.priceListId, null, drafts.length > 0, date);
@@ -298,6 +408,7 @@ export class SalesOrderService {
     const contract = order.contractId ? await this.contracts.getContract(actor.tenantId, ALL, order.contractId) : undefined;
     const drafts =
       request.lines === undefined ? order.lines.map(lineDraftOf) : await this.drafts(actor.tenantId, request.lines, order.lines, contract?.lines);
+    await this.assertWithinQuoteContract(actor.tenantId, contract, order.id, drafts);
     const customer = await this.customers.getCustomer(actor.tenantId, ALL, order.customerId);
     const date = header.priceDate ?? this.today();
     const priceListId = await this.orderPriceList(actor.tenantId, priceListRequested, order.priceListId, drafts.length > 0, date);
@@ -350,6 +461,7 @@ export class SalesOrderService {
       throw new CrmConflictError('CREDIT_APPROVAL_PENDING', 'Đơn đang chờ duyệt vượt hạn mức công nợ; chưa xác nhận được.');
     }
     if (!order.lines.length) throw new CrmValidationError('ORDER_EMPTY', 'Đơn chưa có dòng hàng nào.');
+    this.assertMaterialsInKho(order, order.lines, 'reserve');
     const today = this.today();
     const contract = order.contractId ? await this.contracts.getContract(actor.tenantId, ALL, order.contractId) : undefined;
     if (contract) assertContractUsableForOrder(contract, today);
@@ -421,8 +533,9 @@ export class SalesOrderService {
    * thì bỏ qua (`false`). Không kiểm quyền người dùng: bên gọi đã kiểm người duyệt.
    */
   async confirmAfterCreditApproval(tenantId: string, orderId: string, actorId: string | null): Promise<boolean> {
-    const order = await this.orders.getOrder(tenantId, ALL, orderId, this.today());
-    if (!order || order.status !== 'CREDIT_PENDING') return false;
+    const stored = await this.orders.getOrder(tenantId, ALL, orderId, this.today());
+    if (!stored || stored.status !== 'CREDIT_PENDING') return false;
+    const order = await this.withMaterialFlags(tenantId, stored);
     const today = this.today();
     const contract = order.contractId ? await this.contracts.getContract(tenantId, ALL, order.contractId) : undefined;
     if (contract) assertContractUsableForOrder(contract, today);
@@ -441,6 +554,7 @@ export class SalesOrderService {
   ): Promise<void> {
     const id = order.id;
     const stock = order.lines.filter((line) => line.materialKind !== 'SERVICE');
+    this.assertMaterialsInKho(order, stock, 'reserve');
     let reservations: OrderLineReservation[] = [];
     let expiresAt: string | null = null;
     let own: ReservedStock | null = null;
@@ -657,6 +771,7 @@ export class SalesOrderService {
     if (delivery.status !== 'PLANNED') {
       throw new CrmConflictError('DELIVERY_ALREADY_REQUESTED', 'Đợt giao đã yêu cầu xuất kho.');
     }
+    this.assertDeliveryMaterialsInKho(order, delivery.lines.map((line) => line.orderLineId));
     const warehouseCode = this.issueWarehouse(order, delivery);
     // Đợt xuất từ kho khác kho đang giữ hàng của dòng: chặn (Kho sẽ xuất từ tồn tự do, phần giữ ở kho đúng tự hết hạn).
     const problems = issuePrecheck(
@@ -693,6 +808,7 @@ export class SalesOrderService {
     if (!groups.length) {
       throw new CrmConflictError('NOTHING_TO_ISSUE', 'Đơn không còn số lượng nào cần yêu cầu xuất kho.');
     }
+    this.assertDeliveryMaterialsInKho(order, groups.flatMap((group) => group.lines.map((line) => line.orderLineId)));
     const problems = issuePrecheck(order, groups, { strict: true });
     if (problems.length) throw precheckError(problems);
     const ids = await this.orders.applyIssuePlan(
@@ -826,6 +942,16 @@ export class SalesOrderService {
     return warehouseCode;
   }
 
+  /** Chặn yêu cầu xuất kho khi một dòng hàng của đợt dùng vật tư không còn trong Kho. */
+  private assertDeliveryMaterialsInKho(order: SalesOrderDetail, orderLineIds: readonly string[]): void {
+    const ids = new Set(orderLineIds);
+    this.assertMaterialsInKho(
+      order,
+      order.lines.filter((line) => ids.has(line.id)),
+      'issue',
+    );
+  }
+
   /** Gửi Kho chứng từ xuất nháp của đợt (bỏ dòng dịch vụ); đợt chỉ có dịch vụ thì không gửi (`null`). */
   private async sendIssue(
     tenantId: string,
@@ -837,7 +963,7 @@ export class SalesOrderService {
     const stock = delivery.lines.filter((line) => line.materialKind !== 'SERVICE');
     if (!stock.length || !warehouseCode) return null;
     const byId = new Map(order.lines.map((line) => [line.id, line]));
-    const document = await this.inventory.createIssueRequest(tenantId, {
+    const request: IssueRequestInput = {
       idempotencyKey: issueRequestIdempotencyKey(delivery.id, attempt),
       warehouseCode,
       sourceType: CRM_DELIVERY_SOURCE_TYPE,
@@ -855,7 +981,14 @@ export class SalesOrderService {
         const reservationId = useReservation ? (orderLine?.reservationId ?? undefined) : undefined;
         return { materialCode: line.materialCode, quantity: line.plannedQuantity, ...(reservationId ? { reservationId } : {}) };
       }),
-    });
+    };
+    let document: IssueRequestResult;
+    try {
+      document = await this.inventory.createIssueRequest(tenantId, request);
+    } catch (error) {
+      // Kho không thấy vật tư (đã xoá sau lần kiểm cuối): nói rõ mã và hướng xử lý thay vì lỗi chung.
+      throw this.materialNotFound(order, order.lines, error, 'issue');
+    }
     return { documentId: document.documentId, documentCode: document.documentCode };
   }
 
@@ -997,6 +1130,7 @@ export class SalesOrderService {
         if (error instanceof CrmError && error.code === 'RESERVATION_INSUFFICIENT_STOCK') {
           throw shortageError(error, stock, `đơn ${order.code}`);
         }
+        if (error instanceof CrmError && error.code === 'MATERIAL_NOT_FOUND') throw this.materialNotFound(order, stock, error, 'reserve');
         if (round === 0 && error instanceof CrmError && error.code === 'IDEMPOTENCY_KEY_CONFLICT') {
           await this.orders.bumpReserveAttempt(tenantId, order.id);
           continue;
@@ -1101,8 +1235,12 @@ export class SalesOrderService {
     return requests.map((line, index) => {
       const fail = (message: string) => new CrmValidationError('INVALID_LINE', `Dòng ${index + 1}: ${message}`, { line: index + 1 });
       if (!isUuid(line?.materialId)) throw fail('vui lòng chọn mặt hàng.');
-      const material = known.get(line.materialId.toLowerCase());
+      // Dòng đang có của đơn dùng vật tư đã bị xoá khỏi Kho: giữ nguyên bản chụp để sửa dòng khác, bỏ dòng, đổi vật tư
+      // của từng dòng không bị chặn vì dòng hỏng còn lại. Dòng mới thì mặt hàng phải có trong danh mục.
+      const inKho = known.get(line.materialId.toLowerCase());
+      const material = inKho ?? retainedMaterial(previous, line.materialId);
       if (!material) throw fail('mặt hàng không có trong danh mục Kho.');
+      const retained = !inKho;
       try {
         const unit = line.unit ? requiredText(line.unit, 50, 'đơn vị tính') : material.unit;
         if (!unit) throw new CrmValidationError('UNIT_REQUIRED', 'Vui lòng nhập đơn vị tính.');
@@ -1136,6 +1274,7 @@ export class SalesOrderService {
           overrideDiscountPercent,
           overrideVatRate,
           previousUnitCost: before?.estUnitCost ?? null,
+          ...(retained && before ? { frozenPrice: { unitPrice: before.unitPrice, vatRate: before.vatRate } } : {}),
         };
       } catch (error) {
         if (error instanceof CrmValidationError) throw fail(error.message.charAt(0).toLowerCase() + error.message.slice(1));
@@ -1185,6 +1324,7 @@ export class SalesOrderService {
       this.catalog.materials(tenantId, materialIds).catch(() => new Map<string, CatalogMaterial>()),
     ]);
     const locked = input.quoteContract ? quoteContractPrices(input.quoteContract, input.lines) : undefined;
+    const frozen = new Set<number>();
     const inputs: PricingLineInput[] = input.lines.map((line, index) => ({
       materialId: line.materialId,
       materialCode: line.materialCode,
@@ -1200,18 +1340,33 @@ export class SalesOrderService {
             vatRate: line.overrideVatRate,
           },
     }));
-    const priced = priceQuote({
-      date: input.date,
-      customerId: input.customerId,
-      customerGroupId: input.customerGroupId,
-      priceListId: input.priceListId,
-      lines: inputs,
-      priceLists,
-      policies: locked ? [] : policies,
-      contractPrices,
-      discountCapPercent: cap,
-      shipping: input.shipping.amount > 0 ? input.shipping : null,
-    });
+    const runPricing = () =>
+      priceQuote({
+        date: input.date,
+        customerId: input.customerId,
+        customerGroupId: input.customerGroupId,
+        priceListId: input.priceListId,
+        lines: inputs,
+        priceLists,
+        policies: locked ? [] : policies,
+        contractPrices,
+        discountCapPercent: cap,
+        shipping: input.shipping.amount > 0 ? input.shipping : null,
+      });
+    // Dòng vật tư đã xoá khỏi Kho mà bảng giá không còn giá: giữ đơn giá, thuế suất đã tính để không chặn việc sửa dòng khác.
+    let priced: ReturnType<typeof priceQuote>;
+    for (;;) {
+      try {
+        priced = runPricing();
+        break;
+      } catch (error) {
+        const index = error instanceof CrmError && error.code === 'PRICE_NOT_FOUND' ? Number(error.details?.['line']) - 1 : Number.NaN;
+        const keep = Number.isInteger(index) ? input.lines[index]?.frozenPrice : undefined;
+        if (!keep || frozen.has(index) || inputs[index].override?.unitPrice != null) throw error;
+        frozen.add(index);
+        inputs[index] = { ...inputs[index], override: { unitPrice: keep.unitPrice, discountPercent: null, vatRate: inputs[index].override?.vatRate ?? keep.vatRate } };
+      }
+    }
     const lines = priced.lines.map((pricedLine, index): OrderLineRecord => {
       const line = input.lines[index];
       const material = known.get(line.materialId);
@@ -1296,6 +1451,23 @@ function singleWarehouse(lines: readonly { readonly warehouseCode?: string | nul
   return codes.length === 1 ? codes[0] : null;
 }
 
+/**
+ * Bản chụp mặt hàng của dòng đang có (khi Kho không còn mặt hàng đó), để dòng đi qua lần lưu như cũ; giá vốn lấy lại
+ * từ `previousUnitCost` của dòng.
+ */
+function retainedMaterial(previous: readonly SalesOrderLine[], materialId: string): CatalogMaterial | undefined {
+  const own = previous.find((line) => line.materialId === materialId.toLowerCase() && line.materialMissing === true);
+  if (!own) return undefined;
+  return {
+    id: own.materialId,
+    code: own.materialCode,
+    name: own.materialName,
+    unit: own.unit,
+    kind: own.materialKind,
+    category: own.category,
+  };
+}
+
 function lineDraftOf(line: SalesOrderLine): LineDraft {
   return {
     id: line.id,
@@ -1311,6 +1483,7 @@ function lineDraftOf(line: SalesOrderLine): LineDraft {
     overrideVatRate: line.overrideVatRate,
     previousUnitCost: line.estUnitCost,
     warehouseCode: line.warehouseCode ?? null,
+    ...(line.materialMissing ? { frozenPrice: { unitPrice: line.unitPrice, vatRate: line.vatRate } } : {}),
   };
 }
 

@@ -97,7 +97,7 @@ export function SerialEnableDialog({
                   bằng dấu phẩy); số serial phải bằng đúng số lượng tồn. Số lượng tồn không đổi.
                 </p>
                 {fractional ? (
-                  <p role="alert" className="m-0 mb-3 text-[13px] text-red-600">
+                  <p role="alert" className="m-0 mb-3 text-xs text-red-600">
                     Kho {fractional.warehouseCode} tồn {fractional.quantity} không phải số nguyên. Điều chỉnh tồn trước khi
                     bật serial.
                   </p>
@@ -122,7 +122,7 @@ export function SerialEnableDialog({
                           onChange={(event) => setTexts((current) => ({ ...current, [item.warehouseCode]: event.target.value }))}
                         />
                         <span
-                          className={wrong ? 'text-[13px] text-red-600' : 'text-[13px] text-slate-500'}
+                          className={wrong ? 'text-xs text-red-600' : 'text-xs text-slate-500'}
                           role={wrong ? 'alert' : undefined}
                         >
                           {serials.length}/{item.quantity} serial
@@ -132,7 +132,7 @@ export function SerialEnableDialog({
                   })}
                 </div>
                 {crossDuplicate ? (
-                  <p role="alert" className="m-0 mt-3 text-[13px] text-red-600">
+                  <p role="alert" className="m-0 mt-3 text-xs text-red-600">
                     Có serial bị khai trùng giữa các kho.
                   </p>
                 ) : null}

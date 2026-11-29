@@ -365,3 +365,12 @@
   font-size: 13px;
   cursor: pointer;
 }
+
+// Danh sách dòng vượt số lượng hợp đồng trong hộp cảnh báo của đơn Nháp.
+.warningList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+}

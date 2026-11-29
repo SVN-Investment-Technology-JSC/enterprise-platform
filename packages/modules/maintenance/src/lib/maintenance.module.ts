@@ -9,6 +9,7 @@ import {
   type FleetAvailabilityReader,
 } from './application/fleet-transport.service.js';
 import { HttpAssetDirectory } from './infrastructure/http-asset-directory.js';
+import { HttpProcedureProgressReader } from './infrastructure/http-procedure-progress.js';
 import { HttpFleetAvailabilityClient } from './infrastructure/http-fleet-availability.js';
 import { PostgresMaintenanceStore } from './infrastructure/postgres-maintenance-store.js';
 import { MaintenanceController } from './presentation/maintenance.controller.js';
@@ -60,6 +61,14 @@ class MaintenanceScheduler implements OnModuleInit, OnModuleDestroy {
       } catch (error) {
         this.logger.warn(`Reconcile tenant ${database.tenantId}: ${error instanceof Error ? error.message : String(error)}`);
       }
+
+      // Đối chiếu kết quả hồ sơ Quy trình (hoàn thành tự đóng phiếu): lưới an toàn khi sự kiện bị lỡ.
+      try {
+        const closed = await this.app.reconcileProcedureResults(database.tenantId);
+        if (closed > 0) this.logger.log(`Đã áp kết quả Quy trình cho ${closed} phiếu của tenant ${database.tenantId}.`);
+      } catch (error) {
+        this.logger.warn(`Đối chiếu Quy trình tenant ${database.tenantId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   }
 }
@@ -83,7 +92,12 @@ class MaintenanceScheduler implements OnModuleInit, OnModuleDestroy {
     {
       provide: MaintenanceApplication,
       useFactory: (store: MaintenanceStore, reader: FleetAvailabilityReader) =>
-        new MaintenanceApplication(store, new HttpAssetDirectory(), new FleetTransportService(store, reader)),
+        new MaintenanceApplication(
+          store,
+          new HttpAssetDirectory(),
+          new FleetTransportService(store, reader),
+          new HttpProcedureProgressReader(),
+        ),
       inject: [MAINTENANCE_STORE, FLEET_AVAILABILITY_READER],
     },
     OccurrenceAttachmentService,

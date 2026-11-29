@@ -414,7 +414,10 @@ function ThreadPane({
   // Trang đầu là tin mới nhất, các trang sau cũ dần: đảo lại để đọc từ cũ tới mới.
   const messages = useMemo(() => (pages ? [...pages].reverse().flatMap((entry) => entry.messages) : []), [pages]);
   const { roots, repliesOf } = useMemo(() => groupThread(messages), [messages]);
-  const handles = useMemo(() => mentionHandles(members, directory.nameOf), [members, directory]);
+  const handles = useMemo(
+    () => mentionHandles(members, directory.nameOf, (userId) => directory.find(userId)?.unitNames[0]),
+    [members, directory],
+  );
   const documentName = useMemo(() => new Map(documents.map((entry) => [entry.id, entry.name])), [documents]);
   const renderText = useCallback(
     (text: string): ReactNode =>

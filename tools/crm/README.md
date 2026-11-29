@@ -324,3 +324,23 @@ node tools/crm/measure-perf.mjs --url=postgres://.../crm_perf_<số> --seed=/tmp
   ngưỡng (danh sách 1 giây, báo cáo 5 giây); có phép đo vượt ngưỡng thì mã thoát 1. `--explain` in
   `EXPLAIN (ANALYZE, BUFFERS)` của câu chậm nhất.
 - Xoá DB thử sau khi đo: `DROP DATABASE "crm_perf_<số>" WITH (FORCE)`.
+
+## Rà soát dòng đơn, hợp đồng dùng vật tư đã bị xoá khỏi Kho (chỉ đọc)
+
+`orphan-material-lines.mjs` liệt kê dòng `crm_schema.sales_order_lines` và `crm_schema.contract_lines` có `material_id`
+không còn trong `inventory_schema.materials`: mã đơn hoặc hợp đồng, trạng thái, nguồn, khách, dòng, mã vật tư, số
+lượng, giá, giữ hàng, người phụ trách, người tạo, và hướng xử lý theo luật sửa dòng hiện hành. Chỉ SELECT: kết nối
+`default_transaction_read_only=on`, mọi truy vấn trong `BEGIN READ ONLY`; không có chế độ ghi.
+
+```bash
+node tools/crm/orphan-material-lines.mjs --tenant=<slug>                  # bảng chữ
+node tools/crm/orphan-material-lines.mjs --tenant=<slug> --csv > out.csv  # mở bằng Excel
+node tools/crm/orphan-material-lines.mjs --tenant=<slug> --json --only=orders
+node tools/crm/orphan-material-lines.mjs --url=postgres://... [--only=contracts]
+node --test tools/crm/orphan-material-lines.spec.mjs                      # kiểm script (không cần DB)
+```
+
+- Kết nối: `--url` hoặc biến `ORPHAN_REPORT_DATABASE_URL`; không có thì `--tenant` + `TENANT_DATABASE_URL_TEMPLATE` trong
+  `.env` (như `backdate-deliveries.mjs`). DB prod đi qua `pnpm prod:tunnel`. Vì chỉ đọc nên script không giới hạn host.
+- Cột "Mã còn ở Kho": mã vật tư vẫn có ở Kho nhưng với id khác (mặt hàng được tạo lại); dòng đó vẫn cần chọn lại vật tư.
+- Trên giao diện, dòng như vậy hiện nhãn đỏ "Vật tư không còn trong Kho" và có nút "Đổi vật tư" khi đơn, hợp đồng còn Nháp.
