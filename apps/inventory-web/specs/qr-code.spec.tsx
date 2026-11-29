@@ -1,3 +1,4 @@
+/* eslint-disable @nx/enforce-module-boundaries -- spec dùng thành phần nội bộ chưa export ra index */
 import React from 'react';
 import { TextEncoder as NodeTextEncoder } from 'util';
 
@@ -117,7 +118,7 @@ describe('hộp thoại in mã QR', () => {
     const root = document.getElementById('qr-print-root');
     expect(root).toBeTruthy();
     expect(root?.querySelectorAll('[data-testid="qr-label"]')).toHaveLength(2);
-    expect(document.querySelector('style')?.textContent ?? '').toContain('@media print');
+    expect(Array.from(document.querySelectorAll('style')).some((style) => (style.textContent ?? '').includes('@media print') && (style.textContent ?? '').includes('qr-print-root'))).toBe(true);
   });
 
   it('nhớ khổ tem đã chọn cho lần sau', () => {

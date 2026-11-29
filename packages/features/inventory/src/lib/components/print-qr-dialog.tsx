@@ -1,5 +1,6 @@
 'use client';
 
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { Download, Printer } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -123,18 +124,14 @@ export function PrintQrDialog({ items, onClose }: { readonly items: readonly QrL
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${copiesId}-download`}>Tải ảnh của một mã</Label>
-              <select
-                id={`${copiesId}-download`}
-                className="h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-sm"
+              <SearchableSelect
+                className="h-9 w-full"
+                height={36}
+                clearable={false}
+                options={uniqueCodes.map((code) => ({ value: code, label: code }))}
                 value={downloadCode}
-                onChange={(event) => setDownloadCode(event.target.value)}
-              >
-                {uniqueCodes.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-              </select>
+                onChange={(value) => setDownloadCode(value)}
+              />
               <div className="flex gap-2">
                 <Button type="button" variant="outline" size="lg" className="flex-1" onClick={() => save('png')}>
                   <Download size={14} />

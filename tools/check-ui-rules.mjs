@@ -23,7 +23,7 @@ const BASELINE = {
   'packages/features/procedure-engine/src/lib/components/material-request-panel.tsx': { select: 3 },
   'packages/features/procedure-engine/src/lib/components/organization-board.tsx': { select: 4 },
   'packages/features/procedure-engine/src/lib/components/rcsi-board.tsx': { select: 3 },
-  'packages/features/procedure-engine/src/lib/components/subtask-panel.tsx': { emoji: 1, select: 6 },
+  'packages/features/procedure-engine/src/lib/components/subtask-panel.tsx': { emoji: 1, select: 4 },
 };
 
 const RULES = {

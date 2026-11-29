@@ -1,3 +1,4 @@
+/* eslint-disable @nx/enforce-module-boundaries -- spec dùng thành phần nội bộ chưa export ra index */
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {

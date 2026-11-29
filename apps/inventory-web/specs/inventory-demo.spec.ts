@@ -1,3 +1,4 @@
+/* eslint-disable @nx/enforce-module-boundaries -- spec dùng thành phần nội bộ chưa export ra index */
 import {
   STOCK_DOCUMENT_STATUSES,
   STOCK_DOCUMENT_TYPES,

@@ -1254,7 +1254,7 @@ describe('SalesOrderService: vật tư không còn trong Kho', () => {
         { materialId: GONE2, quantity: 2 },
       ],
     });
-    const saved = store.updateDraft.mock.calls[0][4] as { materialId: string; materialCode: string; unitPrice: number }[];
+    const saved = store.updateDraft.mock.calls[0][4] as unknown as { materialId: string; materialCode: string; unitPrice: number }[];
     expect(saved.map((entry) => [entry.materialId, entry.materialCode])).toEqual([
       [CAP, 'QA-KHO-CAP'],
       [GONE2, '3333'],
