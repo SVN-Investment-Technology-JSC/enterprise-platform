@@ -66,6 +66,7 @@ import { ErrorToast } from './error-toast';
 import { ChatAttachments, UNKNOWN_ATTACHMENT_NAME } from './chat-attachments';
 import { Choice } from './choice';
 import { UploadDialog } from './document-panel';
+import { MentionOption } from './mention-option';
 import { useDirectory } from './use-directory';
 import { Confirm } from './confirm-box';
 import { Tooltip } from './tooltip';
@@ -150,8 +151,11 @@ export function ChatDrawer({
 }: ChatDrawerProps) {
   const directory = useDirectory();
   const live = useRealtimeStatus();
-  // Tên gọn sau dấu `@` — `@NguyenThiMai` thay cho id trần trong nội dung tin.
-  const handles = useMemo(() => mentionHandles(members, directory.nameOf), [members, directory]);
+  // Chữ sau dấu `@` là họ tên đầy đủ — `@Nguyễn Thị Mai` — kèm đuôi (đơn vị) khi có người trùng tên.
+  const handles = useMemo(
+    () => mentionHandles(members, directory.nameOf, (userId) => directory.find(userId)?.unitNames[0]),
+    [members, directory],
+  );
   const [messages, setMessages] = useState<readonly ChatMessage[]>([]);
   // Danh sách tin thực sự vẽ ra được hoãn một nhịp: lần mở đầu tiên vẽ ngay khung và hiệu
   // ứng trượt, rồi mới dựng các tin ở mức ưu tiên thấp, thay vì chặn khung hình ~100ms.
@@ -885,10 +889,7 @@ export function ChatDrawer({
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => pickMention(candidate.userId)}
                     >
-                      {directory.nameOf(candidate.userId)}{' '}
-                      <span className={styles.muted}>
-                        @{handles.get(candidate.userId) ?? candidate.userId}
-                      </span>
+                      <MentionOption userId={candidate.userId} handle={handles.get(candidate.userId)} />
                     </button>
                   </li>
                 ))}

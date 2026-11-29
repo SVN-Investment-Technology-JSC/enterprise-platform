@@ -319,7 +319,7 @@ export function TabOverview({
           {linksBody}
         </TabsContent>
         {renderChat ? (
-          <TabsContent value="chat" className={styles.itemTabBody}>
+          <TabsContent value="chat" className={`${styles.itemTabBody} ${styles.itemTabBodyChat}`}>
             {renderChat()}
           </TabsContent>
         ) : null}

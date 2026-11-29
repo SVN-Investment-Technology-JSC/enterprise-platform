@@ -58,7 +58,7 @@ export function useDirectory(): DirectoryView {
       orgNodes: snapshot?.orgNodes ?? [],
       degraded: snapshot?.degraded ?? false,
       loaded: snapshot !== undefined,
-      nameOf: (userId) => (userId ? (byId.get(userId)?.displayName ?? userId) : '—'),
+      nameOf: (userId) => (userId ? (byId.get(userId)?.displayName?.trim() || userId) : '—'),
       find: (userId) => byId.get(userId),
     };
   }, [snapshot]);

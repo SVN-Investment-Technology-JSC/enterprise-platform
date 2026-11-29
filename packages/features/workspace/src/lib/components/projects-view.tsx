@@ -1574,72 +1574,75 @@ export function ProjectsView({
             </section>
           }
         >
-          <NodeHeader
-            project={detail.project}
-            items={detail.items}
-            selected={selectedItem}
-            onSelect={(node) => (node.kind === 'work-item' ? goToItem(node.id) : closeItem())}
-            // Việc đã huỷ hiệu lực là hồ sơ đóng: không sửa, không thêm con.
-            canEdit={canWrite && !selectedItem.reversal}
-            // Cây tối đa 10 cấp; cấp 9 là sâu nhất nên không còn chỗ cho con.
-            canWrite={canWrite && selectedItem.depth < 9 && !selectedItem.reversal}
-            procedureState={pendingProcedure.get(selectedItem.id)}
-            onEdit={() => onAction('edit-item', selected)}
-            onSetProgress={(next) => setItemProgress(selectedItem, next)}
-            onReportQuantity={() => reportQuantity(selectedItem)}
-            onAddChild={() => onAction('add-child', selected)}
-            unread={nodeUnread}
-            onMore={(at) => setMenu({ ...at, node: selected })}
-            quickAction={quickActionFor(selectedItem)}
-            startableProcedures={startableProcedures}
-            procedureLink={
-              procedureRef
-                ? {
-                    code: procedureRef.externalCode ?? procedureView?.code ?? '',
-                    launchUrl: procedureRef.launchUrl ?? PROCEDURE_LAUNCH_URL,
-                    status: procedureView?.status,
-                    progressPercent: procedureView?.progressPercent,
-                    doneSteps: procedureView?.doneSteps,
-                    totalSteps: procedureView?.totalSteps,
-                  }
-                : undefined
-            }
-            onStartProcedure={async (definitionId) => {
-              await startProcedure(selectedItem, definitionId);
-            }}
-            procedureDefinitionId={
-              detail.procedureRequests.find((request) => request.workItemId === selectedItem.id)?.definitionId
-            }
-            procedureStartBlockReason={startProcedureGateReason(procedureLinkSettings, selectedItem.status)}
-            procedureChangeBlockReason={
-              changeProcedureGateReason(procedureLinkSettings, selectedItem.status) ??
-              procedureChangeBlockReason(
-                procedureView && procedureView.id === procedureRef?.externalId ? procedureView : undefined,
-              )
-            }
-            onChangeProcedure={(definitionId) => changeProcedure(selectedItem, definitionId)}
-          />
-          {selectedItem.status === 'blocked' && !selectedItem.reversal ? (
-            <BlockedReasonNotice
-              reason={selectedItem.blockedReason}
-              onEdit={canWrite ? () => promptBlockedReason(selectedItem) : undefined}
+          {/* Khối đầu co lại và tự cuộn khi màn thấp, để thẻ tab (Trao đổi...) bên dưới luôn vừa khung hộp. */}
+          <div className={styles.itemDialogTop}>
+            <NodeHeader
+              project={detail.project}
+              items={detail.items}
+              selected={selectedItem}
+              onSelect={(node) => (node.kind === 'work-item' ? goToItem(node.id) : closeItem())}
+              // Việc đã huỷ hiệu lực là hồ sơ đóng: không sửa, không thêm con.
+              canEdit={canWrite && !selectedItem.reversal}
+              // Cây tối đa 10 cấp; cấp 9 là sâu nhất nên không còn chỗ cho con.
+              canWrite={canWrite && selectedItem.depth < 9 && !selectedItem.reversal}
+              procedureState={pendingProcedure.get(selectedItem.id)}
+              onEdit={() => onAction('edit-item', selected)}
+              onSetProgress={(next) => setItemProgress(selectedItem, next)}
+              onReportQuantity={() => reportQuantity(selectedItem)}
+              onAddChild={() => onAction('add-child', selected)}
+              unread={nodeUnread}
+              onMore={(at) => setMenu({ ...at, node: selected })}
+              quickAction={quickActionFor(selectedItem)}
+              startableProcedures={startableProcedures}
+              procedureLink={
+                procedureRef
+                  ? {
+                      code: procedureRef.externalCode ?? procedureView?.code ?? '',
+                      launchUrl: procedureRef.launchUrl ?? PROCEDURE_LAUNCH_URL,
+                      status: procedureView?.status,
+                      progressPercent: procedureView?.progressPercent,
+                      doneSteps: procedureView?.doneSteps,
+                      totalSteps: procedureView?.totalSteps,
+                    }
+                  : undefined
+              }
+              onStartProcedure={async (definitionId) => {
+                await startProcedure(selectedItem, definitionId);
+              }}
+              procedureDefinitionId={
+                detail.procedureRequests.find((request) => request.workItemId === selectedItem.id)?.definitionId
+              }
+              procedureStartBlockReason={startProcedureGateReason(procedureLinkSettings, selectedItem.status)}
+              procedureChangeBlockReason={
+                changeProcedureGateReason(procedureLinkSettings, selectedItem.status) ??
+                procedureChangeBlockReason(
+                  procedureView && procedureView.id === procedureRef?.externalId ? procedureView : undefined,
+                )
+              }
+              onChangeProcedure={(definitionId) => changeProcedure(selectedItem, definitionId)}
             />
-          ) : null}
-          <ChildItems
-            items={detail.items}
-            parent={selectedItem}
-            canAdd={canWrite && selectedItem.depth < 9 && !selectedItem.reversal}
-            onOpen={openItem}
-            onAdd={() => onAction('add-child', selected)}
-          />
-          {canShowChecklist(selectedItem, detail.items) ? (
-            <ChecklistPanel
-              item={selectedItem}
-              canEdit={canEditChecklist({ item: selectedItem, userId: me, canWrite, canManage })}
-              userId={me}
-              onChanged={reloadAfterProgress}
+            {selectedItem.status === 'blocked' && !selectedItem.reversal ? (
+              <BlockedReasonNotice
+                reason={selectedItem.blockedReason}
+                onEdit={canWrite ? () => promptBlockedReason(selectedItem) : undefined}
+              />
+            ) : null}
+            <ChildItems
+              items={detail.items}
+              parent={selectedItem}
+              canAdd={canWrite && selectedItem.depth < 9 && !selectedItem.reversal}
+              onOpen={openItem}
+              onAdd={() => onAction('add-child', selected)}
             />
-          ) : null}
+            {canShowChecklist(selectedItem, detail.items) ? (
+              <ChecklistPanel
+                item={selectedItem}
+                canEdit={canEditChecklist({ item: selectedItem, userId: me, canWrite, canManage })}
+                userId={me}
+                onChanged={reloadAfterProgress}
+              />
+            ) : null}
+          </div>
           <TabOverview
             // Mở việc khác thì tab phụ về mặc định.
             key={selectedItem.id}
