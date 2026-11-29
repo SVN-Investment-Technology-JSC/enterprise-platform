@@ -184,7 +184,63 @@ export class SalesOrderService {
     const scope = await this.scopes.resolve(actor);
     const detail = await this.orders.getOrder(actor.tenantId, scope, id, this.today());
     if (!detail) throw new CrmNotFoundError(ORDER_NOT_FOUND);
+    // Đơn Nháp từ hợp đồng: dòng vượt số lượng hợp đồng thì cảnh báo (hợp đồng lập từ báo giá đã bị chặn lúc lưu).
+    if (detail.contractId && detail.status === 'DRAFT') {
+      const contract = await this.contracts.getContract(actor.tenantId, ALL, detail.contractId);
+      const overruns = contract ? await this.contractOverruns(actor.tenantId, contract, detail.id, detail.lines) : [];
+      return { ...detail, contractFromQuote: Boolean(contract?.quoteId), ...(overruns.length ? { quantityWarnings: overruns } : {}) };
+    }
     return detail;
+  }
+
+  /**
+   * Dòng của đơn làm tổng số lượng các đơn (chưa huỷ) của hợp đồng vượt số lượng ghi trong hợp đồng; mỗi dòng vượt một
+   * câu. Mặt hàng không có trong hợp đồng, dòng hợp đồng không ghi số lượng: không tính.
+   */
+  private async contractOverruns(
+    tenantId: string,
+    contract: ContractDetail,
+    orderId: string | null,
+    lines: readonly { readonly materialId: string; readonly unit: string; readonly quantity: number }[],
+  ): Promise<string[]> {
+    const wanted = new Map<string, number>();
+    for (const line of lines) {
+      const key = `${line.materialId}|${line.unit.trim().toLowerCase()}`;
+      wanted.set(key, round3((wanted.get(key) ?? 0) + line.quantity));
+    }
+    if (!wanted.size) return [];
+    const others = await this.orders.contractOrderedQuantities(tenantId, contract.id, orderId);
+    const problems: string[] = [];
+    for (const entry of contract.lines) {
+      if (entry.quantity === null) continue;
+      const key = `${entry.materialId}|${entry.unit.trim().toLowerCase()}`;
+      const mine = wanted.get(key);
+      if (mine === undefined) continue;
+      const total = round3(mine + (others.get(key) ?? 0));
+      if (total > entry.quantity) {
+        problems.push(
+          `${entry.materialCode} (${entry.unit}): các đơn của hợp đồng ${contract.code} lên tới ${total}, vượt ${entry.quantity} ghi trong hợp đồng.`,
+        );
+      }
+    }
+    return problems;
+  }
+
+  /** Hợp đồng lập từ báo giá: số lượng đã chốt với khách, vượt thì không lưu đơn. Hợp đồng độc lập: chỉ cảnh báo khi đọc. */
+  private async assertWithinQuoteContract(
+    tenantId: string,
+    contract: ContractDetail | undefined,
+    orderId: string | null,
+    lines: readonly LineDraft[],
+  ): Promise<void> {
+    if (!contract?.quoteId) return;
+    const problems = await this.contractOverruns(tenantId, contract, orderId, lines);
+    if (problems.length) {
+      throw new CrmConflictError(
+        'CONTRACT_QUANTITY_EXCEEDED',
+        `Số lượng vượt hợp đồng lập từ báo giá: ${problems.join(' ')} Giảm số lượng, hoặc huỷ bớt đơn khác của hợp đồng này.`,
+      );
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -218,6 +274,7 @@ export class SalesOrderService {
 
     const header = this.headerInput(request, contract?.warehouseCode ?? null);
     const drafts = await this.drafts(actor.tenantId, request?.lines ?? [], [], contract?.lines);
+    await this.assertWithinQuoteContract(actor.tenantId, contract, null, drafts);
     const date = header.priceDate ?? today;
     // Đơn trực tiếp và đơn từ hợp đồng: có dòng thì bắt buộc chọn bảng giá (giá hợp đồng vẫn đứng trước bảng giá).
     const priceListId = await this.orderPriceList(actor.tenantId, request?.priceListId, null, drafts.length > 0, date);
@@ -298,6 +355,7 @@ export class SalesOrderService {
     const contract = order.contractId ? await this.contracts.getContract(actor.tenantId, ALL, order.contractId) : undefined;
     const drafts =
       request.lines === undefined ? order.lines.map(lineDraftOf) : await this.drafts(actor.tenantId, request.lines, order.lines, contract?.lines);
+    await this.assertWithinQuoteContract(actor.tenantId, contract, order.id, drafts);
     const customer = await this.customers.getCustomer(actor.tenantId, ALL, order.customerId);
     const date = header.priceDate ?? this.today();
     const priceListId = await this.orderPriceList(actor.tenantId, priceListRequested, order.priceListId, drafts.length > 0, date);

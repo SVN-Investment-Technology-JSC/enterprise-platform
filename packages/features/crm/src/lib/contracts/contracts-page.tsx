@@ -278,7 +278,8 @@ export function ContractFormDialog({
       type: contract?.type ?? draft?.type ?? 'SALE',
       customerId: contract?.customerId ?? draft?.customerId ?? '',
       title: contract?.title ?? draft?.title ?? '',
-      signedDate: contract ? (contract.signedDate ?? '') : today,
+      // Ngày ký là ngày ký thật, chưa biết lúc lập nháp: để trống, hỏi lại khi xác nhận hợp đồng (mặc định hôm nay).
+      signedDate: contract?.signedDate ?? '',
       validFrom: contract?.validFrom ?? (draft?.validFrom || today),
       validTo: contract?.validTo ?? '',
       value: contract ? toCanonical(contract.value) : toCanonical(draft?.value),
@@ -518,7 +519,7 @@ export function ContractFormDialog({
         <section aria-label="Dòng hàng từ báo giá">
           <FormSection
             title={`Mặt hàng từ báo giá ${quotePreview.quoteName || quotePreview.quoteCode}`}
-            hint={`${quotePreview.lines.length} dòng của phiên bản ${quotePreview.versionNo} (dòng trùng mặt hàng được gộp), tổng ${formatMoney(quotePreview.totalAmount)}. Hợp đồng giữ đúng các dòng này.`}
+            hint={`${quotePreview.lines.length} dòng của phiên bản ${quotePreview.versionNo} (dòng trùng mặt hàng cùng giá được gộp), tổng ${formatMoney(quotePreview.totalAmount)}. Hợp đồng giữ đúng các dòng này.`}
             columns={1}
           >
             <div className={local.formTable}>
@@ -537,7 +538,7 @@ export function ContractFormDialog({
         </section>
       ) : null}
       <FormSection title="Hiệu lực & giá trị">
-        <Field label="Ngày ký" hint={contract ? undefined : 'Điền sẵn hôm nay'}>
+        <Field label="Ngày ký" hint="Để trống nếu chưa ký; hỏi lại khi xác nhận hợp đồng">
           <DatePickerInput value={signedDate || undefined} onChange={setSignedDate} height={38} aria-label="Ngày ký" />
         </Field>
         <Field label="Giá trị hợp đồng (VND, gồm VAT)" error={fieldErrors.value} hint={valueHint}>

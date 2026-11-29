@@ -27,6 +27,8 @@ export interface IssueReconcileResult {
   readonly returned: number;
   /** Phiếu nhập trả Kho đã huỷ mà Bán hàng chưa biết. */
   readonly returnCancelled: number;
+  /** Chứng từ xuất, đảo, nhập trả đã ghi sổ ở Kho mà đợt ISSUED chưa áp, vừa áp lại (chỉ có khi > 0). */
+  readonly lateApplied?: number;
 }
 
 /** Áp kết quả như consumer; tách ra để test. */
@@ -48,6 +50,9 @@ const DEFAULT_APPLIERS: IssueReconcileAppliers = {
 
 /** Đợt huỷ theo đơn còn chứng từ xuất chưa áp: chỉ xét trong chừng này ngày (đợt cũ hơn coi như đã xong). */
 export const CANCELLED_ISSUE_RECONCILE_DAYS = 30;
+
+/** Đối soát đợt đã xuất (ISSUED): chỉ xét đợt xuất trong chừng này ngày. */
+export const ISSUED_RECONCILE_DAYS = 30;
 
 const isReturn = (document: IssueRequestStatus) => document.docType === 'RECEIPT_SALES_RETURN';
 const sameId = (left: string | null | undefined, right: string | null | undefined) => !!left && !!right && left.toLowerCase() === right.toLowerCase();
@@ -115,9 +120,23 @@ export async function reconcileIssueRequests(
       LIMIT $2`,
     [afterMinutes, limit, CANCELLED_ISSUE_RECONCILE_DAYS],
   );
+  // Đợt ISSUED trong 30 ngày: có chứng từ đảo, nhập trả đã ghi sổ ở Kho mà sự kiện bị lỡ (consumer chết, DLQ)?
+  const issuedRows = await pool.query<{ id: string }>(
+    `SELECT d.id
+       FROM crm_schema.delivery_plans d
+      WHERE d.status = 'ISSUED' AND d.issued_at > now() - make_interval(days => $1)
+      ORDER BY d.issued_at DESC, d.id
+      LIMIT $2`,
+    [ISSUED_RECONCILE_DAYS, limit],
+  );
   const empty = { checked: 0, issued: 0, cancelled: 0, missing: 0, returned: 0, returnCancelled: 0 };
   const deliveryIds = [
-    ...new Set([...due.rows.map((row) => row.id), ...returns.rows.map((row) => row.delivery_id), ...cancelledIssues.rows.map((row) => row.delivery_id)]),
+    ...new Set([
+      ...due.rows.map((row) => row.id),
+      ...returns.rows.map((row) => row.delivery_id),
+      ...cancelledIssues.rows.map((row) => row.delivery_id),
+      ...issuedRows.rows.map((row) => row.id),
+    ]),
   ];
   if (!deliveryIds.length) return empty;
   const statuses: IssueRequestStatus[] = [];
@@ -201,7 +220,48 @@ export async function reconcileIssueRequests(
       if ((await appliers.returnCancelled(database, tenantId, payload)) === 'applied') returnCancelled += 1;
     }
   }
-  return { checked: due.rows.length + returns.rows.length + cancelledIssues.rows.length, issued, cancelled, missing, returned, returnCancelled };
+
+  // Tổng đã xuất ròng của đợt ISSUED phải khớp Kho: mọi chứng từ POSTED (xuất, đảo, nhập trả) của đợt ở Kho đều đã nằm
+  // trong `delivery_issue_documents`. Chứng từ thiếu thì áp lại bằng đúng hàm của consumer (idempotent theo chứng từ).
+  let lateApplied = 0;
+  if (issuedRows.rows.length) {
+    const appliedRows = await pool.query<{ delivery_id: string; document_id: string }>(
+      `SELECT delivery_id, document_id FROM crm_schema.delivery_issue_documents WHERE delivery_id = ANY($1::uuid[])`,
+      [issuedRows.rows.map((row) => row.id)],
+    );
+    const appliedDocs = new Set(appliedRows.rows.map((row) => `${row.delivery_id}:${String(row.document_id).toLowerCase()}`.toLowerCase()));
+    for (const row of issuedRows.rows) {
+      const posted = documentsOf(row.id).filter(
+        (document) => document.status === 'POSTED' && !appliedDocs.has(`${row.id}:${document.documentId}`.toLowerCase()),
+      );
+      if (!posted.length) continue;
+      // Chứng từ xuất trước, rồi chứng từ đảo, nhập trả theo thứ tự ghi sổ (đảo đến trước bản gốc thì ném lỗi tạm).
+      const rank = (document: IssueRequestStatus) => (isReturn(document) ? 2 : document.reversesDocumentId ? 1 : 0);
+      posted.sort((left, right) => rank(left) - rank(right) || (left.postedAt ?? '').localeCompare(right.postedAt ?? ''));
+      for (const document of posted) {
+        try {
+          const result = isReturn(document)
+            ? appliers.returned && (await appliers.returned(database, tenantId, returnedPayload(document, row.id), balances))
+            : await appliers.issued(database, tenantId, issuedPayload(document, row.id), balances);
+          if (result === 'applied') {
+            lateApplied += 1;
+            logger.warn(`Đối soát đợt đã xuất: áp lại chứng từ ${document.documentCode} của đợt ${row.id} (tenant ${tenantId}) bị lỡ sự kiện.`);
+          }
+        } catch (error) {
+          logger.warn(`Đối soát đợt đã xuất: chưa áp được ${document.documentCode} của đợt ${row.id} (tenant ${tenantId}): ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+  return {
+    checked: due.rows.length + returns.rows.length + cancelledIssues.rows.length,
+    issued,
+    cancelled,
+    missing,
+    returned,
+    returnCancelled,
+    ...(lateApplied ? { lateApplied } : {}),
+  };
 }
 
 /** Phiếu nhập trả đã ghi sổ thành payload như `inventory.stock.returned`. */

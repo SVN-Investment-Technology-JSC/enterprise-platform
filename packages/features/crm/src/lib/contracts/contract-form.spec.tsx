@@ -199,17 +199,17 @@ describe('Lập hợp đồng gắn báo giá', () => {
     await waitFor(() => expect((quoteInput() as HTMLInputElement).value).toBe(''));
   });
 
-  it('lập mới: ngày ký và hiệu lực từ điền sẵn hôm nay, không có ô kho; lưu không gửi kho', async () => {
+  it('lập mới: hiệu lực từ điền sẵn hôm nay, ngày ký để trống (hỏi lại khi xác nhận), không có ô kho; lưu không gửi kho', async () => {
     mocked.listCustomers.mockResolvedValue(page([customer]));
     renderForm({ customerId: CUSTOMER, title: 'Hợp đồng cáp đồng' });
     const today = todayLocalIso();
-    expect(dateInput('Ngày ký').value).toBe(shown(today));
+    expect(dateInput('Ngày ký').value).toBe('');
     expect(dateInput('Hiệu lực từ').value).toBe(shown(today));
     expect(dateInput('Hiệu lực đến').value).toBe('');
     expect(screen.queryByText(/Kho giữ hàng/)).toBeNull();
     // Điền sẵn ngày không tính là đã nhập: chưa hỏi bỏ thay đổi.
     fireEvent.click(screen.getByRole('button', { name: 'Lập hợp đồng' }));
-    await waitFor(() => expect(mocked.createContract).toHaveBeenCalledWith(expect.objectContaining({ signedDate: today, validFrom: today, validTo: null })));
+    await waitFor(() => expect(mocked.createContract).toHaveBeenCalledWith(expect.objectContaining({ signedDate: null, validFrom: today, validTo: null })));
     expect(mocked.createContract.mock.calls[0][0]).not.toHaveProperty('warehouseCode');
   });
 

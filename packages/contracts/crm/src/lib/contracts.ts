@@ -339,6 +339,8 @@ export interface SavePaymentTermsRequest {
 export interface ContractActionRequest {
   readonly revision: number;
   readonly reason?: string | null;
+  /** Chỉ khi xác nhận: ngày ký thực tế; bỏ trống thì giữ ngày đã ghi, chưa có thì lấy hôm nay. */
+  readonly signedDate?: string | null;
 }
 
 /** Một dòng thiếu tồn khi giữ hàng (Q4: giữ tất cả hoặc không), trả kèm lỗi 409. */

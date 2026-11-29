@@ -288,7 +288,9 @@ export class ContractService {
       throw new CrmConflictError('CONTRACT_EXPIRED', 'Hợp đồng đã quá ngày kết thúc; vui lòng sửa thời hạn trước khi xác nhận.');
     }
     assertPaymentTermsBalanced(current.paymentTerms, current.value);
-    await this.contracts.confirm(actor.tenantId, id, revision, null, actor.userId);
+    // Ngày ký ghi lúc xác nhận: người dùng chọn; không chọn thì giữ ngày đã nhập, chưa có thì hôm nay.
+    const signedDate = optionalDate(request?.signedDate, 'ngày ký') ?? current.signedDate ?? today;
+    await this.contracts.confirm(actor.tenantId, id, revision, null, actor.userId, signedDate);
     return this.get(actor, id);
   }
 

@@ -419,6 +419,10 @@ export interface SalesOrderDetail extends SalesOrderSummary {
   readonly infoNote: string | null;
   readonly infoNotedBy: string | null;
   readonly infoNotedAt: string | null;
+  /** Đơn Nháp từ hợp đồng: dòng có tổng số lượng các đơn vượt số lượng hợp đồng (cảnh báo, chỉ tính khi đọc). */
+  readonly quantityWarnings?: readonly string[];
+  /** Đơn Nháp từ hợp đồng lập theo báo giá: giá, thuế suất, mặt hàng đã chốt, không ghi đè được (chỉ tính khi đọc). */
+  readonly contractFromQuote?: boolean;
   readonly priceDate: string | null;
   /** Bảng giá; đơn từ báo giá lấy theo phiên bản báo giá và không đổi được. */
   readonly priceListId: string | null;

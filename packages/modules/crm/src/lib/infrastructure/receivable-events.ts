@@ -4,6 +4,7 @@ import type { InventoryClient } from '../application/fulfillment.port.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE, type FinanceClient } from '../application/receivable-store.port.js';
 import { SalesOrderService } from '../application/sales-order.service.js';
 import type { CrmDatabase } from './crm.database.js';
+import { ModuleNotReadyError } from './module-not-ready.js';
 import {
   applyFinanceVoucherEvent,
   FINANCE_VOUCHER_POSTED,
@@ -86,13 +87,15 @@ export async function handleReceivableEvent(
     const event = (payload ?? {}) as FinanceVoucherEventPayload;
     // Phiếu của nguồn khác (Quy trình, phiếu thường): bỏ qua nhanh, không mở transaction.
     if (!isCrmVoucherEvent(type, event)) return true;
-    if (!(await receivableTablesReady(database, tenantId))) return true;
+    if (!(await receivableTablesReady(database, tenantId)))
+      throw new ModuleNotReadyError(`Bán hàng chưa sẵn sàng nhận ${type} (tenant ${tenantId}): chưa chạy migration công nợ`);
     await applyFinanceVoucherEvent(database, tenantId, type, event);
     return true;
   }
   const procedure = (payload ?? {}) as ProcedureCompletedPayload;
   if (procedure.sourceType === CRM_ORDER_CREDIT_SOURCE_TYPE) {
-    if (!(await receivableTablesReady(database, tenantId))) return true;
+    if (!(await receivableTablesReady(database, tenantId)))
+      throw new ModuleNotReadyError(`Bán hàng chưa sẵn sàng nhận ${type} (tenant ${tenantId}): chưa chạy migration công nợ`);
     const outcome = await applyOrderCreditProcedureResult(database, tenantId, procedure);
     // Duyệt xong mới giữ hàng; lỗi hạ tầng ném ra (job thử lại yêu cầu đã duyệt mà đơn chưa xác nhận).
     if (outcome !== 'ignored' && outcome.approved) await approvals().confirmApproved(tenantId, outcome.orderId, null);

@@ -108,15 +108,24 @@ describe('ContractService', () => {
   it('xác nhận không giữ hàng ở Kho: không cần kho, không gọi Kho, ghi Hiệu lực không kèm phần giữ', async () => {
     const { store, service } = setup(contract({ warehouseCode: null }));
     await service.confirm(actor(), ID, { revision: 3 });
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-27');
     expect(store.reserveAttempt).not.toHaveBeenCalled();
+  });
+
+  it('ngày ký ghi lúc xác nhận: theo ngày người dùng chọn, không chọn thì giữ ngày đã nhập, chưa có thì hôm nay', async () => {
+    const chosen = setup(contract({ warehouseCode: null }));
+    await chosen.service.confirm(actor(), ID, { revision: 3, signedDate: '2026-10-20' });
+    expect(chosen.store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-20');
+    const kept = setup(contract({ warehouseCode: null, signedDate: '2026-10-05' }));
+    await kept.service.confirm(actor(), ID, { revision: 3 });
+    expect(kept.store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-05');
   });
 
   it('hợp đồng có kho cũ và dòng có số lượng: vẫn chỉ ghi Hiệu lực, không giữ hàng', async () => {
     const base = contract();
     const { store, service } = setup(contract({ lines: [{ ...base.lines[0], warehouseCode: 'KHO-2' }, base.lines[1]] }));
     await service.confirm(actor(), ID, { revision: 3 });
-    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER);
+    expect(store.confirm).toHaveBeenCalledWith(TENANT, ID, 3, null, USER, '2026-10-27');
   });
 
   it('đợt thanh toán lệch tổng hoặc đã quá ngày kết thúc thì không xác nhận', async () => {

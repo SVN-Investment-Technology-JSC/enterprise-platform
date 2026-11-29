@@ -82,6 +82,7 @@ import {
   LoadingState,
   MetaItem,
   MoneyCell,
+  Callout,
   NUMERIC_COLUMN,
   PersonById,
   Steps,
@@ -487,6 +488,15 @@ export function OrderDetail({
 
       <StepsCard steps={orderSteps(order)} aria-label="Các bước của đơn" />
       <OrderCreditCallout detail={order} onDecided={setDetail} />
+      {order.quantityWarnings?.length ? (
+        <Callout tone="warning" title="Số lượng vượt hợp đồng" role="status">
+          <ul className={local.warningList}>
+            {order.quantityWarnings.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </Callout>
+      ) : null}
 
       <DetailLayout
         main={
@@ -701,7 +711,8 @@ export function OrderDetail({
       {picking ? (
         <MaterialPickerDialog
           title="Thêm dòng đơn"
-          withOverridePrice
+          // Đơn từ hợp đồng lập theo báo giá dùng đúng giá và thuế suất đã báo: không có ô sửa tay.
+          withOverridePrice={!order.contractFromQuote}
           onClose={() => setPicking(false)}
           onPick={async (picked) => {
             const done = await run(

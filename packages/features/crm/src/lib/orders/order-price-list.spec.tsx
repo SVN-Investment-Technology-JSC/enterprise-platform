@@ -52,8 +52,8 @@ jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
 jest.mock('../components/warehouse-select', () => ({ WarehouseSelect: () => null }));
 // Hộp chọn mặt hàng thay bằng nút trả về sẵn một mặt hàng kèm thuế suất sửa tay.
 jest.mock('../components/material-picker', () => ({
-  MaterialPickerDialog: ({ onPick }: { onPick: (picked: unknown) => Promise<void> }) => (
-    <div role="dialog" aria-label="Thêm dòng đơn">
+  MaterialPickerDialog: ({ onPick, withOverridePrice }: { onPick: (picked: unknown) => Promise<void>; withOverridePrice?: boolean }) => (
+    <div role="dialog" aria-label="Thêm dòng đơn" data-override-price={String(Boolean(withOverridePrice))}>
       <button
         type="button"
         onClick={() => void onPick({ material: { id: 'm9', code: 'VT-09' }, quantity: 2, unitPrice: null, vatRate: null, overrideVatRate: 8.5 })}
@@ -234,6 +234,32 @@ describe('Bảng giá ở đơn bán (C5.1, C5.2)', () => {
         ],
       }),
     );
+  });
+
+  it('đơn từ hợp đồng lập theo báo giá: hộp thêm dòng không có ô sửa giá, thuế suất; hợp đồng độc lập thì có', async () => {
+    const draft = (contractFromQuote: boolean) =>
+      order({ source: 'CONTRACT', contractId: 'ct1', contractCode: 'HĐ-01', contractFromQuote, priceListId: 'pl-105', priceListCode: 'BG-105', priceListName: 'Bảng giá 105', priceListStatus: 'ACTIVE' });
+    mockApi.getOrder.mockResolvedValue(draft(true));
+    const { unmount } = render(<OrderDetail orderId="o1" onBack={jest.fn()} onOpenCustomer={jest.fn()} onOpenContract={jest.fn()} onOpenQuote={jest.fn()} />);
+    await screen.findByText('Dòng hàng');
+    fireEvent.click(addLine());
+    expect(screen.getByRole('dialog', { name: 'Thêm dòng đơn' }).getAttribute('data-override-price')).toBe('false');
+    unmount();
+    mockApi.getOrder.mockResolvedValue(draft(false));
+    render(<OrderDetail orderId="o1" onBack={jest.fn()} onOpenCustomer={jest.fn()} onOpenContract={jest.fn()} onOpenQuote={jest.fn()} />);
+    await screen.findByText('Dòng hàng');
+    fireEvent.click(addLine());
+    expect(screen.getByRole('dialog', { name: 'Thêm dòng đơn' }).getAttribute('data-override-price')).toBe('true');
+  });
+
+  it('đơn Nháp từ hợp đồng có dòng vượt số lượng hợp đồng: hiện hộp cảnh báo nêu mặt hàng', async () => {
+    mockApi.getOrder.mockResolvedValue(
+      order({ source: 'CONTRACT', contractId: 'ct1', contractCode: 'HĐ-01', quantityWarnings: ['VT-01 (Cái): các đơn của hợp đồng HĐ-01 lên tới 11, vượt 10 ghi trong hợp đồng.'] }),
+    );
+    render(<OrderDetail orderId="o1" onBack={jest.fn()} onOpenCustomer={jest.fn()} onOpenContract={jest.fn()} onOpenQuote={jest.fn()} />);
+    await screen.findByText('Dòng hàng');
+    expect(screen.getByText('Số lượng vượt hợp đồng')).toBeTruthy();
+    expect(screen.getByText(/VT-01 \(Cái\): các đơn của hợp đồng HĐ-01 lên tới 11/)).toBeTruthy();
   });
 
   it('C5.2: đơn từ báo giá hiện bảng giá dạng chữ, không có ô chọn', async () => {

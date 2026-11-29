@@ -543,6 +543,19 @@ export class PostgresSalesOrderStore implements SalesOrderStore {
     return new Map(result.rows.map((row) => [row.material_id, num(row.quantity)]));
   }
 
+  async contractOrderedQuantities(tenantId: string, contractId: string, excludeOrderId: string | null): Promise<ReadonlyMap<string, number>> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ material_id: string; unit_key: string; quantity: string }>(
+      `SELECT l.material_id, lower(btrim(l.unit)) AS unit_key, sum(l.quantity) AS quantity
+         FROM crm_schema.sales_order_lines l
+         JOIN crm_schema.sales_orders o ON o.id = l.order_id
+        WHERE o.contract_id = $1 AND o.status <> 'CANCELLED' AND ($2::uuid IS NULL OR o.id <> $2::uuid)
+        GROUP BY l.material_id, lower(btrim(l.unit))`,
+      [contractId, excludeOrderId],
+    );
+    return new Map(result.rows.map((row) => [`${row.material_id}|${row.unit_key}`, num(row.quantity)]));
+  }
+
   saveDelivery(
     tenantId: string,
     orderId: string,

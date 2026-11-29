@@ -2,7 +2,8 @@
  * @jest-environment jsdom
  */
 import { CRM_NO_CAPABILITIES, type ContractDetail as ContractDetailData, type ContractLine } from '@enterprise-platform/contracts-crm';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { todayLocalIso } from '../components/dates';
 import { CrmDataProvider } from '../crm-context';
 import * as api from '../crm-api';
 import { ContractDetail } from './contract-detail';
@@ -129,6 +130,16 @@ describe('Chi tiết hợp đồng', () => {
     expect(within(panel).getByText(/Số lượng không bắt buộc/)).toBeTruthy();
     expect(screen.queryByText(/Kho giữ hàng/)).toBeNull();
     expect(screen.queryByText(/giữ ở Kho khi xác nhận/)).toBeNull();
+  });
+
+  it('xác nhận hợp đồng Nháp: hộp hỏi ngày ký, điền sẵn hôm nay, gửi kèm ngày ký khi xác nhận', async () => {
+    mocked.contractAction.mockResolvedValue(contract({ status: 'ACTIVE' }));
+    renderDetail(contract());
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hợp đồng' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xác nhận hợp đồng' });
+    expect(within(dialog).getByLabelText('Ngày ký')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+    await waitFor(() => expect(mocked.contractAction).toHaveBeenCalledWith('k-1', 'confirm', { revision: 2, signedDate: todayLocalIso() }));
   });
 
   it('thẻ thông tin và tóm tắt giá trị: đã lên đơn, còn lại, thanh toán theo từng đơn xuất kho', async () => {

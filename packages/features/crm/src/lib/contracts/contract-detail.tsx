@@ -15,7 +15,7 @@ import {
   type SalesOrderStatus,
   type SavePaymentTermRequest,
 } from '@enterprise-platform/contracts-crm';
-import { Popconfirm, SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, Info, Plus, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -156,6 +156,8 @@ export function ContractDetail({
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   const [reasonFor, setReasonFor] = useState<Exclude<ContractAction, 'confirm'>>();
+  /** Hộp xác nhận hợp đồng đang mở: giá trị là ngày ký đang chọn. */
+  const [confirmDate, setConfirmDate] = useState<string>();
   const [terms, setTerms] = useState<TermDraft[]>([]);
   const [triggering, setTriggering] = useState<PaymentTerm>();
   const [triggerDate, setTriggerDate] = useState('');
@@ -552,22 +554,15 @@ export function ContractDetail({
                 </button>
               ) : null}
               {primary === 'confirm' ? (
-                <Popconfirm
-                  title="Xác nhận hợp đồng?"
-                  description="Hợp đồng chuyển Hiệu lực và không sửa được nữa. Hợp đồng không giữ hàng; đơn bán lập từ hợp đồng tự giữ hàng khi xác nhận."
-                  okText="Xác nhận"
-                  cancelText="Huỷ"
-                  onConfirm={() => act('confirm').then(() => undefined)}
+                <button
+                  type="button"
+                  className={styles.buttonPrimary}
+                  disabled={busy || termsDirty}
+                  title={termsDirty ? 'Lưu đợt thanh toán trước khi xác nhận' : undefined}
+                  onClick={() => setConfirmDate(current.signedDate ?? todayLocalIso())}
                 >
-                  <button
-                    type="button"
-                    className={styles.buttonPrimary}
-                    disabled={busy || termsDirty}
-                    title={termsDirty ? 'Lưu đợt thanh toán trước khi xác nhận' : undefined}
-                  >
-                    Xác nhận hợp đồng
-                  </button>
-                </Popconfirm>
+                  Xác nhận hợp đồng
+                </button>
               ) : null}
             </>
           ) : null
@@ -836,6 +831,32 @@ export function ContractDetail({
             if (done) setPicking(false);
           }}
         />
+      ) : null}
+      {confirmDate !== undefined ? (
+        <CrmDialog
+          open
+          title="Xác nhận hợp đồng"
+          subtitle={`${current.code} · ${current.title}`}
+          submitLabel="Xác nhận"
+          submitting={busy}
+          dirty={confirmDate !== (current.signedDate ?? todayLocalIso())}
+          onClose={() => setConfirmDate(undefined)}
+          onSubmit={() =>
+            void run(
+              () => contractAction(current.id, 'confirm', { revision: current.revision, signedDate: confirmDate || null }),
+              ACTION_DONE.confirm,
+            ).then((done) => {
+              if (done) setConfirmDate(undefined);
+            })
+          }
+        >
+          <Field label="Ngày ký" hint="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
+            <DatePickerInput value={confirmDate || undefined} onChange={setConfirmDate} height={38} aria-label="Ngày ký" />
+          </Field>
+          <p>
+            Hợp đồng chuyển Hiệu lực và không sửa được nữa. Hợp đồng không giữ hàng; đơn bán lập từ hợp đồng tự giữ hàng khi xác nhận.
+          </p>
+        </CrmDialog>
       ) : null}
       {reasonFor ? (
         <ReasonDialog

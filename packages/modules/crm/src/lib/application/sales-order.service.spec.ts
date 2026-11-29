@@ -141,6 +141,7 @@ function setup(detail = order(), contract?: ContractDetail) {
     reserveAttempt: jest.fn().mockResolvedValue(1),
     bumpReserveAttempt: jest.fn().mockResolvedValue(undefined),
     contractReservationUsage: jest.fn().mockResolvedValue(new Map()),
+    contractOrderedQuantities: jest.fn().mockResolvedValue(new Map()),
     saveDelivery: jest.fn().mockResolvedValue(DELIVERY),
     cancelDelivery: jest.fn(),
     markDeliveryRequested: jest.fn().mockResolvedValue(undefined),
@@ -281,7 +282,7 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
       validTo: null,
       warehouseCode: 'KHO-1',
       reservation: { reservationId: 'rc', reservationCode: 'GHK', status: 'HELD', expiresAt: null },
-      lines: [{ materialId: CAP, materialKind: 'STOCK', quantity: 15 }],
+      lines: [{ materialId: CAP, unit: 'Cái', materialKind: 'STOCK', quantity: 15 }],
     } as unknown as ContractDetail;
     const { store, inventory, service } = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), contract);
     store.contractReservationUsage.mockResolvedValue(new Map([[CAP, 5]]));
@@ -303,7 +304,7 @@ describe('SalesOrderService: xác nhận và giữ hàng (T4-09)', () => {
       validTo: null,
       warehouseCode: 'KHO-1',
       reservation: { reservationId: 'rc', reservationCode: 'GHK', status: 'HELD', expiresAt: null },
-      lines: [{ materialId: CAP, materialKind: 'STOCK', quantity: 10 }],
+      lines: [{ materialId: CAP, unit: 'Cái', materialKind: 'STOCK', quantity: 10 }],
     } as unknown as ContractDetail;
     const draft = order({ contractId: CONTRACT, source: 'QUOTE', warehouseCode: null });
     const { store, inventory, service } = setup(draft, contract);
@@ -707,6 +708,39 @@ describe('SalesOrderService: thuế suất sửa tay ở dòng', () => {
     expect(store.createOrder).not.toHaveBeenCalled();
   });
 
+  it('đơn từ hợp đồng lập theo báo giá: tổng số lượng các đơn vượt hợp đồng thì không lưu, nêu mặt hàng và số lượng', async () => {
+    const fromQuote = {
+      ...contract,
+      quoteId: 'q-1',
+      lines: [{ materialId: CAP, materialCode: 'QA-KHO-CAP', unit: 'Cái', unitPrice: 900_000, vatRate: 8, quantity: 10, materialKind: 'STOCK' }],
+    } as unknown as ContractDetail;
+    const { store, service } = setup(order(), fromQuote);
+    store.contractOrderedQuantities.mockResolvedValue(new Map([[`${CAP}|cái`, 8]]));
+    await expect(service.create(actor(), { contractId: CONTRACT, priceListId: PL, lines: [{ materialId: CAP, quantity: 3 }] })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONTRACT_QUANTITY_EXCEEDED',
+      message: expect.stringContaining('QA-KHO-CAP (Cái): các đơn của hợp đồng HD1 lên tới 11, vượt 10'),
+    });
+    expect(store.createOrder).not.toHaveBeenCalled();
+    // Đủ số lượng còn lại thì lưu được.
+    await service.create(actor(), { contractId: CONTRACT, priceListId: PL, lines: [{ materialId: CAP, quantity: 2 }] });
+    expect(store.createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('đơn từ hợp đồng độc lập: vượt số lượng hợp đồng vẫn lưu được, đơn Nháp chỉ hiện cảnh báo', async () => {
+    const standalone = {
+      ...contract,
+      quoteId: null,
+      lines: [{ materialId: CAP, materialCode: 'QA-KHO-CAP', unit: 'Cái', unitPrice: 900_000, vatRate: 10, quantity: 1, materialKind: 'STOCK' }],
+    } as unknown as ContractDetail;
+    const { store, service } = setup(order({ contractId: CONTRACT, source: 'CONTRACT' }), standalone);
+    store.contractOrderedQuantities.mockResolvedValue(new Map([[`${CAP}|cái`, 5]]));
+    await service.create(actor(), { contractId: CONTRACT, priceListId: PL, lines: [{ materialId: CAP, quantity: 3 }] });
+    expect(store.createOrder).toHaveBeenCalledTimes(1);
+    const detail = await service.get(actor(), ORDER);
+    expect(detail.quantityWarnings?.[0]).toContain('QA-KHO-CAP (Cái)');
+  });
+
   it('đơn từ hợp đồng: thuế suất sửa tay thay thuế suất hợp đồng', async () => {
     const { store, service } = setup(order(), contract);
     await service.create(actor(), { contractId: CONTRACT, priceListId: PL2, lines: [{ materialId: CAP, quantity: 1, overrideVatRate: 0 }] });
@@ -779,7 +813,7 @@ describe('SalesOrderService: kho giữ hàng theo từng dòng (D3-37)', () => {
       validTo: null,
       warehouseCode: 'KHO-1',
       reservation: { reservationId: 'rc', reservationCode: 'GHK', status: 'HELD', expiresAt: null },
-      lines: [{ materialId: CAP, materialKind: 'STOCK', quantity: 15, warehouseCode: 'KHO-2' }],
+      lines: [{ materialId: CAP, unit: 'Cái', materialKind: 'STOCK', quantity: 15, warehouseCode: 'KHO-2' }],
     } as unknown as ContractDetail;
     const sameWarehouse = setup(order({ contractId: CONTRACT, source: 'CONTRACT', lines: [line('l1', CAP, 'QA-KHO-CAP', 'STOCK', 10, { warehouseCode: 'KHO-2' })] }), contract);
     sameWarehouse.store.contractReservationUsage.mockResolvedValue(new Map());
