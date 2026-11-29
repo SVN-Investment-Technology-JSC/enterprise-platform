@@ -101,8 +101,9 @@ function validateOvertime(
     body.monthlyLimitMinutes,
     body.yearlyLimitMinutes,
   ])
-    if (!Number.isInteger(n) || n < 0 || n > 525600)
-      throw new BadRequestException('Giới hạn OT phải là số phút không âm');
+    // null là không giới hạn.
+    if (n != null && (!Number.isInteger(n) || n < 0 || n > 525600))
+      throw new BadRequestException('Giới hạn OT phải là số phút không âm hoặc để trống (không giới hạn)');
   for (const n of [
     body.weekdayRate,
     body.offRate,
@@ -316,10 +317,11 @@ export class HrmPayrollSettingsController {
     @Body()
     body: {
       effectiveFrom: string;
-      dailyLimitMinutes: number;
-      weeklyLimitMinutes: number;
-      monthlyLimitMinutes: number;
-      yearlyLimitMinutes: number;
+      /** Trần OT theo phút; null là không giới hạn. */
+      dailyLimitMinutes: number | null;
+      weeklyLimitMinutes: number | null;
+      monthlyLimitMinutes: number | null;
+      yearlyLimitMinutes: number | null;
       weekdayRate: number;
       offRate: number;
       holidayRate: number;

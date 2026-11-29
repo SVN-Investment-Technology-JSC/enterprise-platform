@@ -25,7 +25,7 @@ function VersionDetails({ v, lock }: { v: Version; lock: string }) {
           {OT_FIELDS.map(([key, label]) => (
             <div key={key} className="rounded-md border border-slate-200 bg-white p-2">
               <dt className="text-[12px] text-slate-500">{label}</dt>
-              <dd className="font-semibold text-slate-800">{String(v.config_json[key] ?? 'Chưa cấu hình')}</dd>
+              <dd className="font-semibold text-slate-800">{String(v.config_json[key] ?? (key.endsWith('Minutes') ? 'Không giới hạn' : 'Chưa cấu hình'))}</dd>
             </div>
           ))}
           {(

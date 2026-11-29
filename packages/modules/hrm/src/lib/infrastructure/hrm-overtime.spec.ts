@@ -202,6 +202,39 @@ describe('validateOt: quy tắc của đơn từ giữ lại', () => {
     const { db } = makeDb({ totals: 300 });
     await expect(validateOt(db, 't', at('18:00', '20:00'))).rejects.toThrow(/Vượt giới hạn OT/);
   });
+
+  const withLimits = (limits: Record<string, unknown>) =>
+    policyOf.mockImplementation(async (_db: unknown, _t: string, type: string) =>
+      type === 'OT'
+        ? { id: 'pol-ot', config_json: { ...OT_POLICY.config_json, ...limits } }
+        : { id: 'pol-att', config_json: { timezone: 'Asia/Ho_Chi_Minh' } },
+    );
+  const NO_LIMITS = {
+    dailyLimitMinutes: null,
+    weeklyLimitMinutes: null,
+    monthlyLimitMinutes: null,
+    yearlyLimitMinutes: null,
+  };
+
+  it('bốn trần đều null: không giới hạn, đơn Chủ nhật 07:00-18:00 (660 phút) hợp lệ', async () => {
+    withLimits(NO_LIMITS);
+    dayKind.mockResolvedValue('OFF');
+    const { db } = makeDb({ totals: 100000 });
+    const result = await validateOt(db, 't', { ...at('07:00', '18:00'), workDate: '2026-11-29' });
+    expect(result).toMatchObject({ kind: 'WEEKEND', rate: 2, duration: 660 });
+  });
+
+  it('chỉ một trần null: trần còn lại vẫn áp dụng', async () => {
+    withLimits({ ...NO_LIMITS, dailyLimitMinutes: 240 });
+    const { db } = makeDb({ totals: 300 });
+    await expect(validateOt(db, 't', at('18:00', '20:00'))).rejects.toThrow(/Vượt giới hạn OT day/);
+  });
+
+  it('trần không phải null thì vẫn phải là số phút nguyên không âm', async () => {
+    withLimits({ ...NO_LIMITS, monthlyLimitMinutes: -1 });
+    const { db } = makeDb();
+    await expect(validateOt(db, 't', at('18:00', '20:00'))).rejects.toThrow(/monthlyLimitMinutes không hợp lệ/);
+  });
 });
 
 describe('createOvertime và approveOvertime', () => {
