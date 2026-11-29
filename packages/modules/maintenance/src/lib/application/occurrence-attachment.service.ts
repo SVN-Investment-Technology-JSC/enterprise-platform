@@ -1,4 +1,4 @@
-import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
+import { PostgresPoolRegistry, TenantDatabaseRegistry, inTransaction } from '@enterprise-platform/adapter-database';
 import { S3ObjectStorage, TENANT_UPLOAD_URL_TTL_SECONDS, type ObjectStoragePort } from '@enterprise-platform/adapter-storage';
 import { Injectable } from '@nestjs/common';
 import {
@@ -11,6 +11,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { QueryResultRow } from 'pg';
 import { MaintenanceError } from '../domain/maintenance.error.js';
+import { actorLabel, writeOccurrenceEvent } from './occurrence-events.js';
 import type { MaintenanceActor } from './maintenance-store.port.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -75,16 +76,30 @@ export class OccurrenceAttachmentService {
     const safeName = fileName.replace(/[^a-zA-Z0-9._-]+/g, '-');
     const objectKey = `tenants/${actor.tenantId}/maintenance/${occurrenceId}/${id}-${safeName}`;
 
-    const result = await pool.query<Row>(
-      `INSERT INTO maintenance_schema.occurrence_attachments
-         (id, occurrence_id, object_key, file_name, content_type, size_bytes, note, uploaded_by)
-       SELECT $1, o.id, $3, $4, $5, $6, $7, $8
-         FROM maintenance_schema.occurrences o
-        WHERE o.id = $2
-    RETURNING *`,
-      [id, occurrenceId, objectKey, fileName, contentType, input.sizeBytes ?? null, input.note?.trim() || null, actor.userId],
-    );
-    const row = result.rows[0];
+    // Thêm tệp và ghi dòng lịch sử phiếu trong cùng một transaction.
+    const row = await inTransaction(pool, async (client) => {
+      const result = await client.query<Row>(
+        `INSERT INTO maintenance_schema.occurrence_attachments
+           (id, occurrence_id, object_key, file_name, content_type, size_bytes, note, uploaded_by)
+         SELECT $1, o.id, $3, $4, $5, $6, $7, $8
+           FROM maintenance_schema.occurrences o
+          WHERE o.id = $2
+      RETURNING *`,
+        [id, occurrenceId, objectKey, fileName, contentType, input.sizeBytes ?? null, input.note?.trim() || null, actor.userId],
+      );
+      const inserted = result.rows[0];
+      if (inserted) {
+        await writeOccurrenceEvent(client, {
+          occurrenceId,
+          type: 'attachment_added',
+          actorId: actor.userId,
+          actorName: actor.displayName,
+          summary: `${actorLabel(actor)} đính kèm tệp “${fileName}”${input.note?.trim() ? `: ${input.note.trim()}` : ''}`,
+          detail: { attachmentId: id, fileName, contentType, sizeBytes: input.sizeBytes ?? null },
+        });
+      }
+      return inserted;
+    });
     if (!row) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
 
     const expiresInSeconds = TENANT_UPLOAD_URL_TTL_SECONDS;
@@ -114,14 +129,26 @@ export class OccurrenceAttachmentService {
       throw new MaintenanceError('forbidden', 'Bạn không có quyền xoá tệp đính kèm.');
     }
     const pool = await this.pools.forTenant(this.references.require(actor.tenantId));
-    const result = await pool.query(
-      `DELETE FROM maintenance_schema.occurrence_attachments
-        WHERE occurrence_id = $1 AND id = $2`,
-      [occurrenceId, attachmentId],
-    );
-    if ((result.rowCount ?? 0) === 0) {
-      throw new MaintenanceError('not_found', 'Không tìm thấy tài liệu cần xoá.');
-    }
+    const removed = await inTransaction(pool, async (client) => {
+      const result = await client.query<Row>(
+        `DELETE FROM maintenance_schema.occurrence_attachments
+          WHERE occurrence_id = $1 AND id = $2
+      RETURNING file_name`,
+        [occurrenceId, attachmentId],
+      );
+      const row = result.rows[0];
+      if (!row) return false;
+      await writeOccurrenceEvent(client, {
+        occurrenceId,
+        type: 'attachment_removed',
+        actorId: actor.userId,
+        actorName: actor.displayName,
+        summary: `${actorLabel(actor)} gỡ tệp “${String(row.file_name)}”`,
+        detail: { attachmentId, fileName: String(row.file_name) },
+      });
+      return true;
+    });
+    if (!removed) throw new MaintenanceError('not_found', 'Không tìm thấy tài liệu cần xoá.');
   }
 }
 

@@ -57,6 +57,7 @@ export type MaintenanceOccurrenceStatus =
   | 'generated'
   | 'completed'
   | 'failed'
+  /** Chỉ có trong ràng buộc DB và kiểu này; hiện chưa có luồng nào đặt trạng thái 'blocked'. */
   | 'blocked';
 
 /** Định kỳ do lịch sinh ra; sự cố do người dùng ghi nhận đột xuất. */
@@ -91,6 +92,141 @@ export interface MaintenanceOccurrence {
   readonly createdByName?: string;
   readonly createdAt: string;
   readonly completedAt?: string;
+  /**
+   * Bản chiếu từ hồ sơ Quy trình (Bảo trì tự giữ, cập nhật theo sự kiện của Quy trình; không đọc DB của Quy trình).
+   * Chỉ có ở phiếu gắn quy trình.
+   */
+  readonly procedure?: OccurrenceProcedureSummary;
+  /** Cách phiếu được đóng: `procedure` do hồ sơ Quy trình hoàn thành, `manual` đóng tay (phiếu không gắn quy trình), `override` quản trị đóng tay có lý do. */
+  readonly completionMode?: 'procedure' | 'manual' | 'override';
+}
+
+/** Tóm tắt hồ sơ Quy trình của phiếu, đủ để hiện trên danh sách mà không gọi sang Quy trình. */
+export interface OccurrenceProcedureSummary {
+  /** Lần gửi sang Quy trình: 1 là lần đầu, tăng khi gửi lại sau khi bị từ chối. */
+  readonly attempt: number;
+  readonly instanceId: string;
+  readonly instanceCode: string;
+  readonly status: 'running' | 'completed' | 'rejected' | 'cancelled' | 'reversed';
+  readonly currentStepName?: string;
+  /** Người/đơn vị/chức danh đang được giao ở bước hiện tại. */
+  readonly currentAssigneeLabel?: string;
+  /** Số bước đã xong / tổng (tổng chỉ là ước lượng khi quy trình có rẽ nhánh). */
+  readonly stepsDone?: number;
+  readonly stepsTotal?: number;
+  /** Đầu việc (checklist) của thiết bị: số đã xong / tổng. */
+  readonly checklistDone?: number;
+  readonly checklistTotal?: number;
+  /** Lý do khi hồ sơ bị từ chối hoặc huỷ. */
+  readonly rejectionReason?: string;
+  readonly updatedAt: string;
+}
+
+/** Một bước của hồ sơ Quy trình, theo hợp đồng của chính Bảo trì (không dùng kiểu của Quy trình). */
+export interface OccurrenceProcedureStep {
+  readonly id: string;
+  readonly name: string;
+  readonly order: number;
+  readonly status: 'pending' | 'ready' | 'in_progress' | 'completed' | 'rejected' | 'cancelled' | 'skipped';
+  /** Vai/chức danh phụ trách bước ("Thực hiện", "Quản lý xác nhận"...). */
+  readonly roleTitle?: string;
+  readonly assigneeLabel?: string;
+  readonly completedAt?: string;
+  readonly completedByName?: string;
+  readonly slaDueAt?: string;
+}
+
+/** Trạng thái một đầu việc con bên Quy trình: chưa làm, đang làm, xong, đã huỷ. */
+export type OccurrenceChecklistStatus = 'open' | 'in_progress' | 'completed' | 'cancelled';
+
+/**
+ * Đầu việc con của hồ sơ Quy trình (người phụ trách bước Thực hiện phân rã và giao từng người). Bảo trì CHỈ ĐỌC để biết ai
+ * làm gì, ra sao, lúc nào; việc giao và tích xong vẫn ở Quy trình. Mọi trường sau `doneByName` đều tuỳ chọn vì Quy
+ * trình bản cũ không trả.
+ */
+export interface OccurrenceChecklistItem {
+  readonly id: string;
+  readonly title: string;
+  readonly done: boolean;
+  readonly doneAt?: string;
+  readonly doneByName?: string;
+  /** Thiếu thì suy từ `done`. Việc đã huỷ (`cancelled`) vẫn có mặt nhưng không tính vào x/y. */
+  readonly status?: OccurrenceChecklistStatus;
+  readonly assigneeId?: string;
+  readonly assigneeName?: string;
+  /** Tỷ trọng khối lượng, đơn vị %. */
+  readonly weight?: number;
+  readonly dueAt?: string;
+  /** Bước của hồ sơ mà đầu việc thuộc về (bước Thực hiện). */
+  readonly stepName?: string;
+  readonly assignedByName?: string;
+  /** Số tệp minh chứng đính kèm đầu việc. */
+  readonly evidenceCount?: number;
+}
+
+/** `GET occurrences/:id/procedure`: tiến độ đầy đủ đọc trực tiếp từ Quy trình khi mở chi tiết phiếu. */
+export interface OccurrenceProcedureProgress {
+  readonly summary: OccurrenceProcedureSummary;
+  readonly steps: readonly OccurrenceProcedureStep[];
+  /** Quy trình có rẽ nhánh nên tổng số bước chỉ là ước lượng. */
+  readonly stepsEstimated?: boolean;
+  readonly checklist: readonly OccurrenceChecklistItem[];
+  /**
+   * Thiết bị có `count` đầu việc mẫu nhưng người phụ trách bước `stepName` CHƯA "Lưu phân rã" bên Quy trình, nên chưa có
+   * đầu việc nào để giao. Chỉ có khi Quy trình báo; giao diện chỉ cảnh báo khi `checklist` còn rỗng.
+   */
+  readonly plannedTasks?: { readonly stepName: string; readonly count: number };
+  readonly rejection?: {
+    readonly reason: string;
+    readonly byName?: string;
+    readonly at?: string;
+    readonly stepName?: string;
+  };
+  /** `live`: vừa đọc từ Quy trình; `projection`: Quy trình không trả lời, đây là bản đã lưu lần cuối. */
+  readonly source: 'live' | 'projection';
+  readonly fetchedAt: string;
+}
+
+export const OCCURRENCE_EVENT_TYPES = [
+  'created',
+  'assigned',
+  'dispatched',
+  'dispatch_failed',
+  'procedure_step_changed',
+  'procedure_completed',
+  'procedure_rejected',
+  'procedure_cancelled',
+  'procedure_reversed',
+  'resubmitted',
+  'reopened',
+  // Mốc chỉ đọc dựng từ tiến độ hồ sơ Quy trình (đầu việc con xong); không ghi vào bảng lịch sử.
+  'task_completed',
+  'completed',
+  'completion_blocked',
+  'attachment_added',
+  'attachment_removed',
+  'note',
+] as const;
+export type OccurrenceEventType = (typeof OCCURRENCE_EVENT_TYPES)[number];
+
+/** Một dòng lịch sử của phiếu: ai làm gì lúc nào. Chỉ thêm, không sửa, không xoá. */
+export interface OccurrenceEvent {
+  readonly id: string;
+  readonly occurrenceId: string;
+  readonly at: string;
+  readonly type: OccurrenceEventType;
+  /** Người thực hiện; rỗng khi do hệ thống hoặc do sự kiện của Quy trình. */
+  readonly actorId?: string;
+  readonly actorName?: string;
+  /** Một câu cho người đọc ("Quản lý Nguyễn A từ chối: thiếu biên bản đo"). */
+  readonly summary: string;
+  readonly detail?: Readonly<Record<string, unknown>>;
+}
+
+/** `POST occurrences/:id/resubmit`: gửi lại quy trình sau khi hồ sơ bị từ chối hoặc huỷ (lần duyệt kế tiếp). */
+export interface ResubmitMaintenanceOccurrenceRequest {
+  /** Việc đã sửa/bổ sung để người duyệt biết; bắt buộc. */
+  readonly note: string;
 }
 
 export interface MaintenanceHistoryFilter {
@@ -99,6 +235,11 @@ export interface MaintenanceHistoryFilter {
   readonly status?: MaintenanceOccurrenceStatus;
   readonly from?: string;
   readonly to?: string;
+  /**
+   * Tìm trên máy chủ theo tiêu đề, mã sự cố, mã thiết bị, mã hồ sơ Quy trình, người phụ trách (không phân biệt hoa
+   * thường, ký tự `%` `_` `\` được hiểu nguyên văn). Cắt khoảng trắng hai đầu, tối đa 100 ký tự; kết hợp AND với các bộ lọc khác.
+   */
+  readonly q?: string;
   readonly limit?: number;
   /** Con trỏ keyset dạng `<dueAt>|<id>`; ổn định hơn OFFSET khi dữ liệu đang thay đổi. */
   readonly cursor?: string;
@@ -124,6 +265,11 @@ export interface CreateMaintenanceIncidentRequest {
   readonly procedureDefinitionId?: string;
   readonly assigneeId?: string;
   readonly assigneeName?: string;
+  /**
+   * Thời điểm sự cố xảy ra (ISO). Bỏ trống là lúc ghi nhận. Không được ở tương lai (đồng hồ lệch tới 5 phút thì tính là
+   * lúc ghi nhận) và không quá 90 ngày trước, nếu không máy chủ trả 400; hạn của phiếu sự cố chính là mốc này.
+   */
+  readonly occurredAt?: string;
   /** Phương tiện đi hiện trường; xe công ty được giữ chỗ trên Lịch xe của HRM. */
   readonly transport?: MaintenanceTransportInput;
 }
@@ -184,8 +330,20 @@ export interface MaintenanceFleetAvailability {
   }[];
 }
 
+/** `PATCH occurrences/:id/assignee`: giao hoặc đổi người phụ trách một phiếu chưa đóng; `assigneeId: null` là bỏ người. */
+export interface AssignMaintenanceOccurrenceRequest {
+  readonly assigneeId: string | null;
+  readonly assigneeName?: string | null;
+}
+
 export interface CompleteMaintenanceOccurrenceRequest {
+  /** Nội dung đã thực hiện; BẮT BUỘC khi người dùng đóng phiếu (rỗng thì 400). */
   readonly note?: string;
+  /**
+   * Chỉ quản trị: đóng tay phiếu gắn quy trình khi hồ sơ chưa hoàn thành (ví dụ Quy trình hỏng, hồ sơ kẹt). Phải kèm
+   * `note` nêu lý do; ghi vào lịch sử phiếu. Phiếu gắn quy trình mà không có cờ này thì bị chặn (409).
+   */
+  readonly override?: boolean;
 }
 
 /** Phát từ Procedure khi một hồ sơ kết thúc, dù kết thúc theo cách nào. */
@@ -196,6 +354,13 @@ export interface ProcedureInstanceCompletedEventPayload {
   readonly sourceType?: string;
   readonly sourceId?: string;
   readonly completedAt?: string;
+  /** Người thực hiện hành động kết thúc (người xác nhận xong, người từ chối hoặc huỷ). */
+  readonly actorId?: string;
+  readonly actorName?: string;
+  /** Lý do khi từ chối hoặc huỷ; vắng khi hoàn thành. */
+  readonly reason?: string;
+  /** Bước bị từ chối/huỷ, hoặc bước cuối khi hoàn thành. */
+  readonly finalStepName?: string;
 }
 
 export interface MaintenanceProcedureCatalogEntry {
@@ -243,6 +408,10 @@ export interface CreateMaintenanceScheduleRequest {
   readonly procedureDefinitionId?: string;
   readonly frequency: MaintenanceFrequency;
   readonly priority?: MaintenancePriority;
+  /**
+   * Ngày bắt đầu `YYYY-MM-DD`, cũng là ngày neo của nhịp (lịch tháng/quý/năm luôn rơi vào ngày này của tháng, tháng ngắn
+   * thì lấy ngày cuối tháng). Ngày đã qua vẫn được lưu nguyên, nhưng hạn đầu tiên dời tới mốc chu kỳ sắp tới (không sinh bù).
+   */
   readonly startDate: string;
   readonly timezone?: string;
   readonly activate?: boolean;
@@ -301,8 +470,7 @@ export interface MaintenanceMatrixRow {
 
 export interface MaintenanceMatrix {
   /**
-   * Tương thích ngược với phiên bản ma trận chỉ hiển thị thiết bị đã có lịch.
-   * Ma trận hiện hiển thị toàn bộ thiết bị của Kho, nên danh sách này thường rỗng.
+   * Thiết bị của Kho CHƯA có lịch nào (để thêm vào ma trận). Thiết bị đã có lịch nằm ở `rows`.
    */
   readonly availableAssets: readonly MaintenanceMatrixAsset[];
   readonly rows: readonly MaintenanceMatrixRow[];
@@ -314,16 +482,19 @@ export interface MaintenanceMatrix {
 export interface SaveMaintenanceMatrixRequest {
   readonly entries: ReadonlyArray<{
     readonly assetCode: string;
+    /**
+     * Các tần suất đang bật của thiết bị. Tần suất ĐANG BẬT trong danh mục mà vắng mặt ở đây thì lịch bị tạm dừng; lịch
+     * của tần suất đã tắt hoặc đã xoá khỏi danh mục giữ nguyên trạng thái (ma trận không hiện cột đó).
+     */
     readonly frequencies: readonly MaintenanceFrequency[];
     /**
-     * Ngày bảo trì kế tiếp cho từng tần suất, dạng `YYYY-MM-DD`.
+     * Ngày bắt đầu cho từng tần suất, dạng `YYYY-MM-DD` (sai định dạng thì 400).
      *
-     * Thiếu thì server lấy hôm nay. Mặc định "hôm nay" là sai trong hầu hết
-     * trường hợp thật: người ta lập ma trận vào tháng 8 cho đợt bảo trì tháng
-     * 11, và để mặc định thì phiếu sinh ra ngay hôm lập.
+     * Thiếu thì server lấy hôm nay. Ngày đã qua không sinh phiếu bù: hạn dời tới mốc chu kỳ sắp tới, đúng nhịp từ ngày đã
+     * chọn.
      *
-     * Chỉ áp cho lịch MỚI tạo; lịch đang chạy giữ nguyên hạn của nó, nếu không
-     * mỗi lần lưu ma trận là mọi lịch bị đẩy về cùng một ngày.
+     * Chỉ áp cho lịch MỚI tạo hoặc lịch được BẬT LẠI từ tạm dừng; lịch đang chạy giữ nguyên hạn của nó, nếu không mỗi
+     * lần lưu ma trận là mọi lịch bị đẩy về cùng một ngày.
      */
     readonly startDates?: Readonly<Record<string, string>>;
     readonly procedureDefinitionId?: string;

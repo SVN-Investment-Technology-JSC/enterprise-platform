@@ -13,6 +13,7 @@ describe('maintenanceOccurrenceEvent', () => {
     ['assigned', 'maintenance.occurrence.assigned'],
     ['completed', 'maintenance.occurrence.completed'],
     ['dispatch-failed', 'maintenance.dispatch.failed'],
+    ['reopened', 'maintenance.occurrence.reopened'],
   ] as const)('maps %s to %s', (kind, eventType) => {
     expect(maintenanceOccurrenceEvent(kind, occurrence)).toEqual({
       type: eventType,

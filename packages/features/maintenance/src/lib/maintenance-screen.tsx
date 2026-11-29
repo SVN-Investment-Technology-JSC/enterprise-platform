@@ -2,13 +2,14 @@
 
 import type {
   CreateMaintenanceIncidentRequest,
-  MaintenanceFrequency,
+  CreateMaintenanceScheduleRequest,
+  MaintenanceSchedule,
+  UpdateMaintenanceScheduleRequest,
   MaintenanceFrequencyCatalog,
   MaintenanceHistoryFilter,
   MaintenanceHistoryPage,
   MaintenanceMatrix,
   MaintenanceOccurrence,
-  MaintenancePriority,
   MaintenanceSettingsSnapshot,
   MaintenanceWorkspace,
 } from '@enterprise-platform/contracts-maintenance';
@@ -20,32 +21,25 @@ import {
   useHashView,
   type ModuleNavItem,
 } from '@enterprise-platform/feature-module-shell';
-import {
-  AppIcon,
-  MinimalPopupForm,
-  SearchableSelect,
-  formatDateTime as formatSharedDateTime,
-  toast,
-} from '@enterprise-platform/shared-ui';
-import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { CalendarPlus, ListFilter, Plus, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Badge } from './ui/badge';
+import { AppIcon, formatDate, toast } from '@enterprise-platform/shared-ui';
+import { CalendarPlus, Plus, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/button';
-import { Checkbox } from './ui/checkbox';
-import { Input } from './ui/input';
-import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
-import { TablePagerBar } from './ui/table-pager-bar';
-import { cn } from './utils';
-import { AssetTaskPanel } from './components/asset-task-panel';
 import { IncidentForm } from './components/incident-form';
+import { describeIncidentOutcome, incidentAssets } from './incident-outcome';
 import { FrequencyCatalogEditor } from './components/frequency-catalog-editor';
 import { MaintenanceHistory } from './components/maintenance-history';
+import { MaintenanceOccurrences, type OccurrencePreset } from './components/maintenance-occurrences';
 import { MaintenanceSchedulesTable } from './components/maintenance-schedules';
+import { ScheduleCreateDialog } from './components/schedule-dialogs';
+import { DEFAULT_FREQUENCY_OPTIONS, makeFrequencyLookup, todayLocalISO, usageByFrequency } from './schedule-rules';
 import {
+  assignMaintenanceOccurrence,
   completeMaintenanceOccurrence,
   createMaintenanceIncident,
   createMaintenanceSchedule,
+  deleteMaintenanceSchedule,
+  httpStatusOf,
   loadMaintenanceHistory,
   loadTenantMembers,
   loadMaintenanceMatrix,
@@ -53,26 +47,20 @@ import {
   loadMaintenanceOccurrence,
   loadOrganizationUnitNames,
   loadMaintenanceSettings,
-  loadMyDashboardCards,
   loadTenantHomePath,
   removeAssetFromMatrix,
+  resubmitMaintenanceOccurrence,
   runMaintenanceNow,
+  simulateDemoOccurrence,
   saveMaintenanceMatrix,
   loadPerformersByInstanceCode,
   saveMaintenanceSetting,
   retryMaintenanceDispatch,
-  saveMyDashboardCards,
   skipNextOccurrence,
   updateMaintenanceSchedule,
   uploadOccurrenceAttachment,
 } from './maintenance-api';
-import {
-  MAINTENANCE_DASHBOARD_CARDS,
-  MaintenanceDashboardGrid,
-  pickDashboardCards,
-  type MaintenanceDashboardActions,
-  type MaintenanceDashboardData,
-} from './maintenance-dashboard.cards';
+import { MaintenanceOverview, type MaintenanceDashboardActions } from './maintenance-overview';
 import {
   AlertTriangle,
   CalendarClock,
@@ -82,20 +70,8 @@ import {
   Settings,
 } from 'lucide-react';
 import { MaintenanceMatrixBoard } from './components/maintenance-matrix';
-import { SELECT_CLASS } from './ui/select-class';
-import { Tip } from './ui/tooltip';
-import { useFillViewportHeight } from './ui/use-fill-viewport';
-import { MaintenanceCardPicker } from './maintenance-card-picker';
 import { validateFrequencyDraft } from './frequency-validation';
-import { selectableProcedures } from './procedure-options';
-import {
-  matchesQuickFilter,
-  QUICK_FILTER_LABEL,
-  QUICK_FILTER_ORDER,
-  type OccurrenceQuickFilter,
-} from './occurrence-rules';
-import { describeDispatchFailure, describeError } from './maintenance-messages';
-import styles from './maintenance.module.scss';
+import { describeCompletionError, describeDispatchFailure, describeError } from './maintenance-messages';
 
 type View = 'dashboard' | 'matrix' | 'schedules' | 'occurrences' | 'history' | 'settings';
 
@@ -120,63 +96,6 @@ const FALLBACK_FREQUENCY_LABEL: Record<string, string> = {
   year: 'Năm',
 };
 
-const PRIORITY_LABEL: Record<MaintenancePriority, string> = {
-  High: 'Cao',
-  Normal: 'Thường',
-  Low: 'Thấp',
-};
-
-const OCCURRENCE_STATUS_LABELS: Record<string, string> = {
-  planned: 'Đã lên lịch',
-  in_progress: 'Đang xử lý',
-  dispatch_pending: 'Chờ tạo phiếu',
-  generated: 'Đã tạo phiếu',
-  completed: 'Hoàn thành',
-  failed: 'Thất bại',
-  blocked: 'Bị chặn',
-};
-
-const OCC_KIND_OPTIONS = [
-  { value: 'all', label: 'Tất cả loại phát sinh' },
-  { value: 'preventive', label: 'Bảo trì định kỳ' },
-  { value: 'incident', label: 'Sự cố đột xuất' },
-];
-
-const OCC_PRIORITY_OPTIONS = [
-  { value: 'all', label: 'Tất cả mức ưu tiên' },
-  { value: 'High', label: 'Cao' },
-  { value: 'Normal', label: 'Thường' },
-  { value: 'Low', label: 'Thấp' },
-];
-
-const OCC_STATUS_OPTIONS = [
-  { value: 'all', label: 'Tất cả trạng thái' },
-  { value: 'in_progress', label: 'Đang xử lý' },
-  { value: 'completed', label: 'Hoàn thành' },
-  { value: 'failed', label: 'Thất bại' },
-  { value: 'planned', label: 'Đã lên lịch' },
-  { value: 'dispatch_pending', label: 'Chờ tạo phiếu' },
-  { value: 'generated', label: 'Đã tạo phiếu' },
-  { value: 'blocked', label: 'Bị chặn' },
-];
-
-/** Màu chữ + chấm của trạng thái phiếu phát sinh. */
-const OCC_STATUS_TEXT: Record<string, string> = {
-  completed: 'text-green-800',
-  in_progress: 'text-blue-600',
-  planned: 'text-slate-600',
-  dispatch_pending: 'text-amber-600',
-  failed: 'text-red-600',
-  blocked: 'text-purple-600',
-  generated: 'text-sky-600',
-};
-
-const OCC_PAGE_SIZES = [15, 30, 45, 60];
-
-/** Lớp dùng chung cho các ô trong form "Lịch bảo trì mới". */
-const SCHEDULE_FIELD = 'flex flex-col gap-1.5';
-const SCHEDULE_LABEL = 'text-sm font-semibold text-slate-700';
-
 /** Số yêu cầu chạy cùng lúc khi xử lý hàng loạt: đủ nhanh mà không dồn dập lên máy chủ. */
 const BATCH_CONCURRENCY = 4;
 
@@ -185,8 +104,8 @@ const ERROR_TOAST_ID = 'maintenance-error';
 /** Lỗi khiến cả màn trống (không tải được dữ liệu) cần ở lại lâu hơn mặc định. */
 const LOAD_ERROR_DURATION_MS = 12_000;
 
-/** Số dòng mỗi trang của Lịch sử khi người dùng chưa chọn; khớp giá trị mặc định của ô chọn ở màn Lịch sử. */
-const DEFAULT_HISTORY_LIMIT = 15;
+/** Số dòng mỗi lần tải của Lịch sử (máy chủ tối đa 100); bảng tự chia trang 10/20/50/100 trên các dòng đã tải. */
+const DEFAULT_HISTORY_LIMIT = 100;
 
 /** Báo lỗi bằng toast. `title` là việc không làm được, `description` là lý do hoặc việc nên làm tiếp. */
 function showError(title: string, description?: string, duration?: number) {
@@ -196,11 +115,6 @@ function showError(title: string, description?: string, duration?: number) {
 /** Báo lỗi của một thao tác; thông báo kỹ thuật (mã HTTP, lỗi mạng) được đổi thành lời dễ hiểu. */
 function notifyError(cause: unknown, fallback: string, duration?: number) {
   showError(describeError(cause, fallback), undefined, duration);
-}
-
-function formatDateTime(value?: string): string {
-  if (!value) return '—';
-  return formatSharedDateTime(value, '—');
 }
 
 export function MaintenanceScreen() {
@@ -228,13 +142,6 @@ export function MaintenanceScreen() {
   const [workspace, setWorkspace] = useState<MaintenanceWorkspace>();
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [scheduleStartDate, setScheduleStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [assetQuery, setAssetQuery] = useState('');
-  const [procedureDefinitionId, setProcedureDefinitionId] = useState('');
-  const [scheduleFrequency, setScheduleFrequency] = useState<MaintenanceFrequency>('month');
-  const [schedulePriority, setSchedulePriority] = useState<MaintenancePriority>('Normal');
-  const [scheduleActivate, setScheduleActivate] = useState(true);
-  const [taskAsset, setTaskAsset] = useState<string>();
   const [homePath, setHomePath] = useState('/');
   const [history, setHistory] = useState<MaintenanceHistoryPage>();
   const [historyFilter, setHistoryFilter] = useState<MaintenanceHistoryFilter>({});
@@ -249,26 +156,45 @@ export function MaintenanceScreen() {
   }, [view, sub]);
   const [members, setMembers] = useState<readonly { userId: string; displayName: string }[]>([]);
   const [incidentOpen, setIncidentOpen] = useState(false);
+  /** Lỗi khi ghi nhận sự cố, hiện ngay trong form đang mở để sửa rồi gửi lại. */
+  const [incidentError, setIncidentError] = useState<string>();
+  useEffect(() => {
+    if (!incidentOpen) setIncidentError(undefined);
+  }, [incidentOpen]);
   const [performers, setPerformers] = useState<ReadonlyMap<string, string[]>>(new Map());
   const [settings, setSettings] = useState<MaintenanceSettingsSnapshot>();
   /** Thẻ Tổng quan của riêng người dùng; null là chưa tuỳ chỉnh (dùng mặc định), undefined là đang tải. */
-  const [myCards, setMyCards] = useState<readonly string[] | null>();
-  const [savingMyCards, setSavingMyCards] = useState(false);
-  const [myCardsFailed, setMyCardsFailed] = useState(false);
   const [freqDraft, setFreqDraft] = useState<MaintenanceFrequencyCatalog>();
   const [settingsSection, setSettingsSection] = useState('frequencies');
   const [savingSettings, setSavingSettings] = useState(false);
 
+  /** Lỗi nạp dữ liệu lần đầu: màn chưa có gì để hiện nên báo ngay trên màn, kèm nút Thử lại. */
+  const [loadError, setLoadError] = useState<string>();
+  /** Chế độ dữ liệu mẫu (chỉ bản phát triển, `?demo=maintenance`): dữ liệu sinh sẵn, không ghi vào hệ thống. */
+  const [demo, setDemo] = useState(false);
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') return;
+    void import('./maintenance-demo').then((module) => setDemo(module.isDemoMode()));
+  }, []);
+  const [reloading, setReloading] = useState(false);
+  const hasDataRef = useRef(false);
   const reload = useCallback(async () => {
+    setReloading(true);
     try {
       const [nextWorkspace, nextMatrix] = await Promise.all([
         loadMaintenanceWorkspace(),
         loadMaintenanceMatrix(),
       ]);
+      hasDataRef.current = true;
+      setLoadError(undefined);
       setWorkspace(nextWorkspace);
       setMatrix(nextMatrix);
     } catch (cause) {
-      notifyError(cause, 'Không tải được dữ liệu bảo trì.', LOAD_ERROR_DURATION_MS);
+      // Đã có dữ liệu cũ trên màn thì chỉ nhắc bằng thông báo; chưa có gì thì banner trên màn lo.
+      if (hasDataRef.current) notifyError(cause, 'Không tải được dữ liệu bảo trì.', LOAD_ERROR_DURATION_MS);
+      else setLoadError(describeError(cause, 'Không tải được dữ liệu bảo trì.'));
+    } finally {
+      setReloading(false);
     }
   }, []);
 
@@ -277,23 +203,7 @@ export function MaintenanceScreen() {
     void loadTenantHomePath().then(setHomePath);
     void loadOrganizationUnitNames().then(setUnitNames);
     void loadTenantMembers().then(setMembers);
-    void fetchMyCards();
   }, [reload]);
-
-  /**
-   * Nạp thẻ Tổng quan của riêng người dùng. Lỗi nạp KHÔNG được coi là "chưa tuỳ chỉnh": nếu vậy lần chỉnh đầu tiên sẽ
-   * lưu danh sách mặc định đè lên lựa chọn đã lưu. Khi lỗi, lưới vẫn hiện thẻ mặc định nhưng khoá Tuỳ chỉnh và có nút
-   * Thử lại.
-   */
-  const fetchMyCards = useCallback(async () => {
-    setMyCardsFailed(false);
-    try {
-      const mine = await loadMyDashboardCards();
-      setMyCards(mine.cardIds);
-    } catch {
-      setMyCardsFailed(true);
-    }
-  }, []);
 
   // Dữ liệu Tổng quan không tự cập nhật nên dễ cũ (người khác vừa đóng phiếu): nạp lại mỗi lần quay về Tổng quan và khi
   // quay lại tab trình duyệt (tối đa mỗi 60 giây).
@@ -335,69 +245,28 @@ export function MaintenanceScreen() {
   }, [view, settings]);
 
   /**
-   * Mã thiết bị phải là mã có thật bên Kho — gõ tay sinh ra lịch trỏ vào thiết bị
-   * không tồn tại, và lỗi chỉ lộ ra lúc scheduler chạy. Vẫn cho gõ tự do để tìm,
-   * nhưng chặn ngay ở client nếu không khớp mã nào.
+   * Thiết bị chọn được khi tạo lịch: mọi thiết bị của Kho (cả thiết bị chưa có lịch nào, nằm ở `availableAssets`) cộng
+   * các thiết bị đã có lịch. Mã phải là mã có thật bên Kho — gõ tay sinh ra lịch trỏ vào thiết bị không tồn tại, và lỗi
+   * chỉ lộ ra lúc scheduler chạy.
    */
-  const assetOptions = useMemo(
-    () =>
-      [...(matrix?.rows ?? [])]
-        .map((row) => row.asset)
-        .sort((left, right) => left.code.localeCompare(right.code, 'vi')),
-    [matrix],
-  );
-  const assetSelectOptions = useMemo(
-    () => assetOptions.map((asset) => ({ value: asset.code, label: `${asset.code} - ${asset.name}` })),
-    [assetOptions],
-  );
-  const pickedAsset = assetOptions.find(
-    (asset) => asset.code.toLowerCase() === assetQuery.trim().toLowerCase(),
-  );
+  const scheduleAssets = useMemo(() => {
+    const byCode = new Map<string, { code: string; name: string }>();
+    for (const asset of matrix?.availableAssets ?? []) byCode.set(asset.code, { code: asset.code, name: asset.name });
+    for (const row of matrix?.rows ?? []) byCode.set(row.asset.code, { code: row.asset.code, name: row.asset.name });
+    return [...byCode.values()].sort((left, right) => left.name.localeCompare(right.name, 'vi'));
+  }, [matrix]);
+  const assetNames = useMemo(() => new Map(scheduleAssets.map((asset) => [asset.code, asset.name])), [scheduleAssets]);
 
-  const procedureOptions = useMemo(
-    () =>
-      selectableProcedures(workspace?.procedureCatalog).map((entry) => ({
-        value: entry.definitionId,
-        label: `${entry.code} · ${entry.name}`,
-      })),
-    [workspace],
-  );
-
-  /** Đóng form tạo lịch và đưa mọi ô về mặc định cho lần mở sau. */
-  const closeScheduleForm = () => {
-    setCreating(false);
-    setAssetQuery('');
-    setProcedureDefinitionId('');
-    setScheduleFrequency('month');
-    setSchedulePriority('Normal');
-    setScheduleActivate(true);
-    setScheduleStartDate(new Date().toISOString().slice(0, 10));
-  };
-
-  const submitSchedule = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!pickedAsset) {
-      showError(assetQuery.trim() ? `Không có thiết bị nào mã “${assetQuery.trim()}” trong Kho.` : 'Vui lòng chọn thiết bị.');
-      return;
-    }
-    if (!scheduleStartDate) {
-      showError('Vui lòng chọn ngày bắt đầu áp dụng.');
-      return;
-    }
+  /** Tạo lịch mới từ hộp thoại; `true` khi thành công để hộp thoại tự đóng, `false` giữ lại cho người dùng sửa. */
+  const submitSchedule = async (request: CreateMaintenanceScheduleRequest): Promise<boolean> => {
     setBusy(true);
     try {
-      await createMaintenanceSchedule({
-        assetCode: pickedAsset.code,
-        procedureDefinitionId: procedureDefinitionId || undefined,
-        frequency: effectiveFrequency,
-        priority: schedulePriority,
-        startDate: scheduleStartDate,
-        activate: scheduleActivate,
-      });
-      closeScheduleForm();
+      await createMaintenanceSchedule(request);
       await reload();
+      return true;
     } catch (cause) {
       notifyError(cause, 'Không tạo được lịch bảo trì.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -442,14 +311,57 @@ export function MaintenanceScreen() {
     return { done, failed };
   };
 
-  const skipOnce = async (ids: readonly string[]) => {
-    // Hạn mới hiện ngay ở cột "Đến hạn" sau khi nạp lại, nên không cần thông báo thêm.
-    await runBatch(ids, (id) => skipNextOccurrence(id), 'Không bỏ qua được kỳ bảo trì');
+  /**
+   * Chạy một thao tác cho nhiều lịch. Lỗi nêu tên thiết bị và tần suất (người dùng đọc được) thay vì mã nội bộ của lịch.
+   * Trả về `true` khi mọi lịch đều xong.
+   */
+  const runOnSchedules = async (
+    targets: readonly MaintenanceSchedule[],
+    task: (schedule: MaintenanceSchedule) => Promise<unknown>,
+    failure: string,
+  ): Promise<boolean> => {
+    const byLabel = new Map(
+      targets.map((schedule) => [
+        `${assetNames.get(schedule.assetCode) ?? schedule.assetCode} (${frequencyLabel(schedule.frequency)})`,
+        schedule,
+      ]),
+    );
+    const { failed } = await runBatch([...byLabel.keys()], (label) => task(byLabel.get(label) as MaintenanceSchedule), failure);
+    return failed.length === 0;
   };
 
-  const toggleSchedule = async (ids: readonly string[], status: 'active' | 'paused') => {
-    await runBatch(ids, (id) => updateMaintenanceSchedule(id, { status }), 'Không cập nhật được lịch');
+  const skipOnce = async (targets: readonly MaintenanceSchedule[]) => {
+    // Hạn mới hiện ngay ở cột "Đến hạn" sau khi nạp lại, nên không cần thông báo thêm.
+    await runOnSchedules(targets, (schedule) => skipNextOccurrence(schedule.id), 'Không bỏ qua được kỳ bảo trì');
   };
+
+  /** Xoá một lịch chưa sinh phiếu nào. 409 là lịch đã có phiếu (danh sách trên màn chưa kịp cập nhật): nói rõ việc nên làm. */
+  const deleteSchedule = async (schedule: MaintenanceSchedule) => {
+    const name = assetNames.get(schedule.assetCode) ?? schedule.assetCode;
+    setBusy(true);
+    try {
+      await deleteMaintenanceSchedule(schedule.id);
+      toast.success({ title: `Đã xoá lịch của ${name} (${frequencyLabel(schedule.frequency)})` });
+    } catch (cause) {
+      if (httpStatusOf(cause) === 409) {
+        showError('Không xoá được lịch', 'Lịch này đã sinh phiếu bảo trì nên không xoá được. Hãy tạm dừng lịch để giữ lại lịch sử.');
+      } else {
+        notifyError(cause, 'Không xoá được lịch.');
+      }
+    } finally {
+      // Nạp lại cả khi lỗi: dữ liệu trên màn có thể đã cũ (lịch vừa được người khác xoá hoặc vừa sinh phiếu).
+      await reload();
+      setBusy(false);
+    }
+  };
+
+  const toggleSchedule = async (targets: readonly MaintenanceSchedule[], status: 'active' | 'paused') => {
+    await runOnSchedules(targets, (schedule) => updateMaintenanceSchedule(schedule.id, { status }), 'Không cập nhật được lịch');
+  };
+
+  /** Sửa quy trình, người phụ trách, ưu tiên (và chạy lại) cho một hay nhiều lịch; `true` khi tất cả thành công. */
+  const updateSchedules = (targets: readonly MaintenanceSchedule[], patch: UpdateMaintenanceScheduleRequest) =>
+    runOnSchedules(targets, (schedule) => updateMaintenanceSchedule(schedule.id, patch), 'Không cập nhật được lịch');
 
   /**
    * Thêm thiết bị vào ma trận = tạo ngay một lịch tạm dừng, chưa bật chu kỳ nào.
@@ -464,7 +376,7 @@ export function MaintenanceScreen() {
         assetCode,
         frequency: frequencyOptions[0]?.id ?? 'month',
         priority: 'Normal',
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: todayLocalISO(),
         activate: false,
       });
       await reload();
@@ -549,8 +461,17 @@ export function MaintenanceScreen() {
     files?: File[],
   ) => {
     setBusy(true);
+    setIncidentError(undefined);
+    let created: MaintenanceOccurrence;
     try {
-      const created = await createMaintenanceIncident(input);
+      created = await createMaintenanceIncident(input);
+    } catch (cause) {
+      // Chưa có sự cố nào được tạo: form giữ nguyên những gì đã nhập, lỗi hiện ngay trong form.
+      setIncidentError(describeError(cause, 'Không tạo được sự cố.'));
+      setBusy(false);
+      return;
+    }
+    try {
       // Sự cố đã được tạo: từ đây không được để lỗi tải tệp làm form kẹt mở, vì bấm gửi lại sẽ tạo thêm một sự cố
       // trùng. Tải từng tệp độc lập, tệp nào lỗi thì báo riêng và để người dùng tải lại trong chi tiết phiếu.
       const failedFiles: string[] = [];
@@ -565,14 +486,13 @@ export function MaintenanceScreen() {
       navigate('history');
       setHistoryFilter({});
       setSelectedOccurrence(created);
-      if (failedFiles.length > 0) {
-        showError(
-          'Đã tạo sự cố nhưng chưa tải lên được tệp đính kèm',
-          `${failedFiles.join(', ')}. Mở chi tiết sự cố vừa tạo để tải lại các tệp này.`,
-        );
-      }
+      // Quy trình từ chối hoặc tệp chưa tải lên: sự cố vẫn đã lưu, nói rõ lý do và việc cần làm tiếp.
+      const notice = describeIncidentOutcome(created, failedFiles);
+      if (notice) showError(notice.title, notice.description, LOAD_ERROR_DURATION_MS);
     } catch (cause) {
-      notifyError(cause, 'Không tạo được sự cố.');
+      // Sự cố đã lưu rồi, chỉ bước làm mới màn hình lỗi: đừng để người dùng tưởng chưa tạo và bấm lại.
+      setIncidentOpen(false);
+      notifyError(cause, 'Đã ghi nhận sự cố nhưng chưa làm mới được màn hình. Tải lại trang để xem.');
     } finally {
       setBusy(false);
     }
@@ -585,10 +505,37 @@ export function MaintenanceScreen() {
       setSelectedOccurrence(saved);
       await Promise.all([reload(), loadHistory(historyFilter)]);
     } catch (cause) {
-      notifyError(cause, 'Không đánh dấu hoàn thành được.');
+      showError(describeCompletionError(cause, 'Không đánh dấu hoàn thành được.'));
+      // Báo cho nơi gọi biết chưa đóng được để giữ nguyên nội dung người dùng đã nhập.
+      throw cause;
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Cập nhật phiếu vừa đổi (gửi lại quy trình, đóng tay, mô phỏng) ở chi tiết đang mở, danh sách và Lịch sử. */
+  const applySaved = async (saved: MaintenanceOccurrence) => {
+    setSelectedOccurrence((current) => (current?.id === saved.id ? saved : current));
+    await Promise.all([reload(), loadHistory(historyFilter)]);
+  };
+
+  /** Gửi lại quy trình cho phiếu bị từ chối (lần duyệt kế tiếp). Lỗi ném lại để hộp gửi lại tự hiện. */
+  const resubmitOccurrence = async (id: string, note: string) => {
+    const saved = await resubmitMaintenanceOccurrence(id, { note });
+    toast.success({ title: `Đã gửi lại quy trình${saved.procedure ? `, lần gửi thứ ${saved.procedure.attempt}` : ''}` });
+    await applySaved(saved);
+  };
+
+  /** Quản trị đóng tay phiếu khi hồ sơ Quy trình chưa xong; lý do ghi vào lịch sử phiếu. */
+  const overrideComplete = async (id: string, note: string) => {
+    const saved = await completeMaintenanceOccurrence(id, note, { override: true });
+    toast.success({ title: 'Đã đóng tay phiếu và ghi vào lịch sử' });
+    await applySaved(saved);
+  };
+
+  /** Chỉ chế độ dữ liệu mẫu: mô phỏng Quy trình làm việc trên phiếu. */
+  const simulateOccurrence = async (id: string, input: Parameters<typeof simulateDemoOccurrence>[1]) => {
+    await applySaved(await simulateDemoOccurrence(id, input));
   };
 
   /** Thử lại phiếu báo lỗi gửi Quy trình; `onDone` cho từng nơi gọi tự cập nhật phần của mình. */
@@ -610,23 +557,23 @@ export function MaintenanceScreen() {
     }
   };
 
-  const canManage = workspace?.permissions.canManageSchedules ?? false;
-
-  /** Đổi thẻ Tổng quan: áp dụng ngay trên giao diện rồi lưu; lỗi thì trả về bản cũ. */
-  const changeMyCards = async (next: readonly string[] | null) => {
-    const previous = myCards;
-    setMyCards(next);
-    setSavingMyCards(true);
-    try {
-      const saved = await saveMyDashboardCards(next);
-      setMyCards(saved.cardIds);
-    } catch (cause) {
-      setMyCards(previous);
-      notifyError(cause, 'Không lưu được thẻ Tổng quan.');
-    } finally {
-      setSavingMyCards(false);
-    }
+  /**
+   * Giao hoặc đổi người phụ trách một phiếu chưa đóng (`assignee` rỗng là bỏ người). Cập nhật ngay phiếu trong danh sách,
+   * Lịch sử và chi tiết đang mở bằng phiếu máy chủ trả về. Lỗi ném lại để ô chọn hiện ngay dưới ô.
+   */
+  const assignOccurrence = async (id: string, assignee: { userId: string; displayName: string } | null) => {
+    const saved = await assignMaintenanceOccurrence(
+      id,
+      assignee ? { assigneeId: assignee.userId, assigneeName: assignee.displayName } : { assigneeId: null },
+    );
+    const replace = (item: MaintenanceOccurrence) => (item.id === id ? saved : item);
+    setWorkspace((current) => (current ? { ...current, occurrences: current.occurrences.map(replace) } : current));
+    setHistory((current) => (current ? { ...current, items: current.items.map(replace) } : current));
+    setSelectedOccurrence((current) => (current?.id === id ? saved : current));
+    toast.success({ title: assignee ? `Đã giao phiếu cho ${assignee.displayName}` : 'Đã bỏ người phụ trách của phiếu' });
   };
+
+  const canManage = workspace?.permissions.canManageSchedules ?? false;
 
   /**
    * Tần suất đang bật, theo thứ tự admin đã sắp trong Cài đặt. Chưa nạp được
@@ -639,18 +586,20 @@ export function MaintenanceScreen() {
     if (options.length === 0) {
       return Object.entries(FALLBACK_FREQUENCY_LABEL).map(([id, label]) => ({ id, label }));
     }
-    return options.map((option) => ({ id: option.code, label: option.label }));
+    return options.map((option) => ({
+      id: option.code,
+      label: option.label,
+      intervalUnit: option.intervalUnit,
+      intervalCount: option.intervalCount,
+    }));
   }, [settings]);
 
-  /** Tần suất đang chọn nếu còn trong danh mục; không thì lấy mục đầu tiên (danh mục đổi trong Cài đặt). */
-  const effectiveFrequency: MaintenanceFrequency = frequencyOptions.some((option) => option.id === scheduleFrequency)
-    ? scheduleFrequency
-    : (frequencyOptions[0]?.id ?? 'month');
-
-  const frequencyLabel = (code: string) =>
-    frequencyOptions.find((option) => option.id === code)?.label ??
-    FALLBACK_FREQUENCY_LABEL[code] ??
-    code;
+  /** Cả danh mục tần suất, kể cả tần suất đã tắt mà lịch cũ còn dùng; chưa đọc được cấu hình thì dùng năm tần suất dựng sẵn. */
+  const frequencyCatalogOptions = useMemo(
+    () => settings?.['catalog.frequency'].value.options ?? DEFAULT_FREQUENCY_OPTIONS,
+    [settings],
+  );
+  const frequencyLabel = (code: string) => makeFrequencyLookup(frequencyCatalogOptions)(code).label;
 
   const saveFrequencies = async () => {
     if (!settings || !freqDraft) return;
@@ -683,123 +632,37 @@ export function MaintenanceScreen() {
     freqDraft !== undefined &&
     JSON.stringify(freqDraft) !== JSON.stringify(settings?.['catalog.frequency'].value);
 
-  /**
-   * Thẻ Tổng quan đang hiển thị: lựa chọn của người dùng; chưa tuỳ chỉnh (null) thì lưới dùng thẻ mặc định của catalog.
-   * Cấu hình `dashboard.cards` cũ của tenant không còn được đọc: màn chỉnh của admin đã bỏ, và các id trong đó có thể
-   * đã không còn trong catalog (cũ bị gỡ), nên giữ lại chỉ làm Tổng quan thiếu thẻ.
-   */
-  const effectiveCards: readonly string[] | null = myCards ?? null;
-  /** Danh sách tích sẵn trong bảng Tuỳ chỉnh: đúng những thẻ đang hiện, kể cả khi đó là mặc định. */
-  const dashboardSelection = useMemo(
-    () => pickDashboardCards(effectiveCards).map((card) => card.id),
-    [effectiveCards],
-  );
+  /** Số lịch đang dùng từng tần suất — tần suất có lịch dùng thì tắt được nhưng không xoá được. */
+  const frequencyUsage = useMemo(() => usageByFrequency(workspace?.schedules ?? []), [workspace]);
 
-  /** Mã tần suất đang có lịch dùng — tắt được nhưng không xoá được. */
-  const usedFrequencies = useMemo(
-    () => new Set((workspace?.schedules ?? []).map((item) => item.frequency)),
-    [workspace],
-  );
-
-  // Bộ lọc & Phân trang cho Bảng Phiếu Công Việc Phát Sinh (Occurrences)
-  // Khung Phiếu phát sinh chiếm đúng phần cao còn lại của màn hình; đo lại khi chuyển tab hoặc khi dữ liệu tải xong (khung chỉ hiện sau đó).
-  const occSectionRef = useRef<HTMLDivElement>(null);
-  useFillViewportHeight(occSectionRef, 360, `${view}:${workspace ? 'ready' : 'loading'}`, 16);
-  const [occSearch, setOccSearch] = useState('');
-  const [occQuick, setOccQuick] = useState<OccurrenceQuickFilter>('all');
-  const [occKind, setOccKind] = useState('all');
-  const [occPriority, setOccPriority] = useState('all');
-  const [occStatus, setOccStatus] = useState('all');
-  const [occAsset, setOccAsset] = useState('all');
-  const [occPageSize, setOccPageSize] = useState('15');
-  const [occCurrentPage, setOccCurrentPage] = useState(1);
-
-  // Danh sách các thiết bị duy nhất có trong occurrences
-  const occAssetOptions = useMemo(() => {
-    if (!workspace?.occurrences) return [{ value: 'all', label: 'Tất cả thiết bị' }];
-    const map = new Map<string, string>();
-    for (const occ of workspace.occurrences) {
-      if (occ.assetCode && !map.has(occ.assetCode)) {
-        map.set(occ.assetCode, occ.assetName ? `${occ.assetCode} - ${occ.assetName}` : occ.assetCode);
-      }
-    }
-    const list = Array.from(map.entries()).map(([value, label]) => ({ value, label }));
-    return [{ value: 'all', label: 'Tất cả thiết bị' }, ...list];
-  }, [workspace?.occurrences]);
-
-  const filteredOccurrences = useMemo(() => {
-    if (!workspace?.occurrences) return [];
-    const query = occSearch.trim().toLowerCase();
-
-    return workspace.occurrences.filter((occ) => {
-      if (occKind !== 'all' && occ.kind !== occKind) return false;
-      if (occPriority !== 'all' && occ.priority !== occPriority) return false;
-      if (occStatus !== 'all' && occ.status !== occStatus) return false;
-      if (occAsset !== 'all' && occ.assetCode !== occAsset) return false;
-      if (!matchesQuickFilter(occ, occQuick, workspace.actor.id)) return false;
-
-      if (!query) return true;
-
-      const codeMatch = occ.code ? occ.code.toLowerCase().includes(query) : false;
-      const assetMatch = occ.assetCode ? occ.assetCode.toLowerCase().includes(query) : false;
-      const assetNameMatch = occ.assetName ? occ.assetName.toLowerCase().includes(query) : false;
-      const titleMatch = occ.title ? occ.title.toLowerCase().includes(query) : false;
-      const scheduleMatch = occ.scheduleTitle ? occ.scheduleTitle.toLowerCase().includes(query) : false;
-      const procMatch = occ.procedureInstanceCode ? occ.procedureInstanceCode.toLowerCase().includes(query) : false;
-
-      return codeMatch || assetMatch || assetNameMatch || titleMatch || scheduleMatch || procMatch;
-    });
-  }, [workspace?.occurrences, workspace?.actor.id, occSearch, occQuick, occKind, occPriority, occStatus, occAsset]);
-
-  const occTotalRecords = filteredOccurrences.length;
-  const numPageSize = Number(occPageSize) || 15;
-  const occTotalPages = Math.max(1, Math.ceil(occTotalRecords / numPageSize));
-  const safeOccCurrentPage = Math.min(occCurrentPage, occTotalPages);
-
-  const paginatedOccurrences = useMemo(() => {
-    const start = (safeOccCurrentPage - 1) * numPageSize;
-    return filteredOccurrences.slice(start, start + numPageSize);
-  }, [filteredOccurrences, safeOccCurrentPage, numPageSize]);
-
-  const occFilterCount = [occKind, occPriority, occStatus, occAsset].filter((value) => value !== 'all').length;
-  const isOccFilterActive =
-    occSearch.trim() !== '' ||
-    occQuick !== 'all' ||
-    occKind !== 'all' ||
-    occPriority !== 'all' ||
-    occStatus !== 'all' ||
-    occAsset !== 'all';
-
-  const resetOccFilters = () => {
-    setOccSearch('');
-    setOccQuick('all');
-    setOccKind('all');
-    setOccPriority('all');
-    setOccStatus('all');
-    setOccAsset('all');
-    setOccCurrentPage(1);
-  };
+  /** Bộ lọc thẻ Tổng quan đặt sẵn cho màn Phiếu phát sinh; màn đọc một lần rồi xoá. */
+  const [occPreset, setOccPreset] = useState<OccurrencePreset>();
+  const clearOccPreset = useCallback(() => setOccPreset(undefined), []);
 
   /** Việc thẻ Tổng quan làm được: mở phiếu, mở danh sách đã lọc sẵn, đóng phiếu tại chỗ. */
   const dashboardActions: MaintenanceDashboardActions = {
     openOccurrence: (id) => navigate('history', id),
     openOccurrences: (options) => {
-      resetOccFilters();
-      if (options?.kind) setOccKind(options.kind);
-      if (options?.quick) setOccQuick(options.quick);
+      setOccPreset({ kind: options?.kind, quick: options?.quick });
       navigate('occurrences');
     },
     openHistoryByStatus: (status) => {
       setHistoryFilter({ status });
       navigate('history');
     },
+    openHistoryByAsset: (assetCode) => {
+      setHistoryFilter({ assetCode });
+      navigate('history');
+    },
+    openSchedules: () => navigate('schedules'),
     retryDispatch,
+    resubmitOccurrence,
     completeOccurrence: async (id, note) => {
       try {
         await completeMaintenanceOccurrence(id, note);
         await reload();
       } catch (cause) {
-        notifyError(cause, 'Không đánh dấu hoàn thành được.');
+        showError(describeCompletionError(cause, 'Không đánh dấu hoàn thành được.'));
         // Có thể người khác vừa đóng phiếu này: nạp lại để danh sách không còn giữ phiếu đã cũ.
         void reload();
         throw cause;
@@ -823,117 +686,86 @@ export function MaintenanceScreen() {
 
       {incidentOpen && workspace && matrix ? (
         <IncidentForm
-          assets={matrix.rows}
+          assets={incidentAssets(matrix)}
+          assetDirectoryAvailable={matrix.assetDirectoryAvailable}
           catalog={workspace.procedureCatalog}
           members={members}
           unitNames={unitNames}
           busy={busy}
+          error={incidentError}
           onCancel={() => setIncidentOpen(false)}
           onSubmit={submitIncident}
         />
       ) : null}
 
+      {demo ? (
+        <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+          <span>
+            <strong>Đang xem dữ liệu mẫu.</strong> Hàng trăm phiếu sinh sẵn theo đúng quy tắc của module để thử giao diện; thao tác chỉ diễn ra trên trình duyệt này và không ghi vào hệ thống.
+          </span>
+          <Button type="button" variant="outline" size="sm" className="rounded-md bg-white" onClick={() => void import('./maintenance-demo').then((module) => module.leaveDemoMode())}>
+            Thoát chế độ mẫu
+          </Button>
+        </div>
+      ) : null}
+
       {!workspace ? (
-        <p className={styles.empty}>Đang tải dữ liệu bảo trì…</p>
+        loadError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
+          >
+            <div className="min-w-0">
+              <p className="m-0 font-semibold">Chưa mở được phân hệ Bảo trì</p>
+              <p className="m-0 mt-0.5 break-words">{loadError}</p>
+            </div>
+            <Button type="button" variant="outline" size="lg" className="rounded-md bg-white px-3" disabled={reloading} onClick={() => void reload()}>
+              <RotateCcw />
+              {reloading ? 'Đang tải…' : 'Thử lại'}
+            </Button>
+          </div>
+        ) : (
+          <p role="status" className="m-0 px-1 py-6 text-sm text-slate-500">
+            Đang tải dữ liệu bảo trì…
+          </p>
+        )
       ) : (
         <>
           {view === 'dashboard' ? (
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="m-0 text-xl font-bold tracking-tight text-foreground">Tổng quan</h2>
+                <div className="flex flex-col">
+                  <h2 className="m-0 text-xl font-bold tracking-tight text-foreground">Tổng quan bảo trì</h2>
+                  <span className="text-sm text-muted-foreground">Hôm nay, {formatDate(new Date())}</span>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {workspace.permissions.canManageOccurrences ? (
-                    <Button
-                      type="button"
-                      size="lg"
-                      className="gap-1.5 rounded-md px-3"
-                      onClick={() => setIncidentOpen(true)}
-                    >
-                      <Plus />
-                      Ghi nhận sự cố
-                    </Button>
-                  ) : null}
+                  <Button type="button" variant="ghost" size="lg" className="gap-1.5 rounded-md px-3" disabled={reloading} onClick={() => void reload()}>
+                    <RotateCcw className={reloading ? 'animate-spin' : undefined} />
+                    {reloading ? 'Đang làm mới…' : 'Làm mới'}
+                  </Button>
                   {canManage ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="lg"
-                      className="gap-1.5 rounded-md px-3"
-                      onClick={() => setCreating(true)}
-                    >
+                    <Button type="button" variant="outline" size="lg" className="gap-1.5 rounded-md px-3" onClick={() => setCreating(true)}>
                       <CalendarPlus />
                       Tạo lịch bảo trì
                     </Button>
                   ) : null}
-                  {myCards !== null && myCards !== undefined ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="lg"
-                      className="rounded-md px-3"
-                      disabled={savingMyCards}
-                      onClick={() => void changeMyCards(null)}
-                    >
-                      <RotateCcw />
-                      Đặt lại mặc định
+                  {workspace.permissions.canManageOccurrences ? (
+                    <Button type="button" size="lg" className="gap-1.5 rounded-md px-3" onClick={() => setIncidentOpen(true)}>
+                      <Plus />
+                      Ghi nhận sự cố
                     </Button>
                   ) : null}
-                  <Popover>
-                    <PopoverTrigger
-                      render={
-                        <Button
-                          variant="outline"
-                          size="lg"
-                          className="gap-1.5 rounded-md px-3"
-                          aria-label="Tuỳ chỉnh thẻ Tổng quan"
-                          disabled={myCards === undefined || myCardsFailed}
-                        />
-                      }
-                    >
-                      <SlidersHorizontal />
-                      Tuỳ chỉnh
-                      <span className="ml-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-xs font-semibold text-white">
-                        {dashboardSelection.length}
-                      </span>
-                    </PopoverTrigger>
-                    <PopoverContent align="end" className="max-h-[70vh] w-[26rem] overflow-y-auto">
-                      <p className="m-0 mb-3 text-[0.8125rem] text-muted-foreground">
-                        Thay đổi được lưu ngay.
-                      </p>
-                      <MaintenanceCardPicker<MaintenanceDashboardData>
-                        catalog={MAINTENANCE_DASHBOARD_CARDS}
-                        selection={dashboardSelection}
-                        onChange={(next) => void changeMyCards(next)}
-                        disabled={savingMyCards}
-                      />
-                    </PopoverContent>
-                  </Popover>
                 </div>
               </div>
 
-              {myCardsFailed ? (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-                >
-                  <span>Không tải được thẻ Tổng quan đã lưu của bạn nên đang hiện bộ thẻ mặc định.</span>
-                  <Button type="button" variant="outline" size="sm" className="rounded-md" onClick={() => void fetchMyCards()}>
-                    Thử lại
-                  </Button>
-                </div>
-              ) : null}
-
-              {myCards === undefined && !myCardsFailed ? null : (
-                <MaintenanceDashboardGrid
-                  selection={effectiveCards}
-                  data={{
-                    workspace,
-                    matrix,
-                    canHandle: workspace.permissions.canManageOccurrences,
-                    actions: dashboardActions,
-                  }}
-                />
-              )}
+              <MaintenanceOverview
+                data={{
+                  workspace,
+                  canHandle: workspace.permissions.canManageOccurrences,
+                  frequencies: frequencyCatalogOptions,
+                  actions: dashboardActions,
+                }}
+              />
             </div>
           ) : null}
 
@@ -944,16 +776,21 @@ export function MaintenanceScreen() {
                   id: 'frequencies',
                   label: 'Tần suất bảo trì',
                   description:
-                    'Đổi nhãn thì lịch không đổi; số kỳ và đơn vị mới quyết định ngày đến hạn.',
+                    'Tần suất quyết định lịch bảo trì lặp lại bao lâu một lần. Chọn tần suất khi tạo lịch; số kỳ và đơn vị quyết định ngày đến hạn.',
                   render: () =>
                     freqDraft ? (
                       <FrequencyCatalogEditor
                         value={freqDraft}
-                        usedCodes={usedFrequencies}
+                        savedValue={settings?.['catalog.frequency'].value}
+                        usage={frequencyUsage}
                         disabled={!canManage || savingSettings}
                         onChange={setFreqDraft}
                       />
-                    ) : null,
+                    ) : (
+                      <p className="m-0 text-sm text-slate-500">
+                        Đang tải danh mục tần suất… Nếu chờ lâu không thấy, hãy tải lại trang.
+                      </p>
+                    ),
                 },
               ]}
               activeSectionId={settingsSection}
@@ -966,123 +803,20 @@ export function MaintenanceScreen() {
             />
           ) : null}
 
-      {workspace ? (
-        <MinimalPopupForm
-          isOpen={creating}
-          title="Lịch bảo trì mới"
-          maxWidth="680px"
-          // Kích thước cố định; màn thấp hơn thì popup co theo chiều cao màn hình, phần dư cuộn dọc trong form.
-          popupClassName="h-[640px]"
-          onClose={closeScheduleForm}
-        >
-          <form onSubmit={submitSchedule} noValidate className="flex min-h-0 flex-1 flex-col pt-2">
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pb-2 pr-1.5">
-              <div className={SCHEDULE_FIELD}>
-                <span className={SCHEDULE_LABEL}>Thiết bị (từ danh mục Kho) *</span>
-                {/* Danh mục đã nạp sẵn cho ma trận, không cần gọi thêm API. */}
-                <SearchableSelect
-                  className={SELECT_CLASS}
-                  height={36}
-                  options={assetSelectOptions}
-                  value={assetQuery}
-                  placeholder="Gõ để tìm theo mã hoặc tên thiết bị…"
-                  emptyText="Không tìm thấy thiết bị phù hợp"
-                  disabled={busy}
-                  clearable
-                  onChange={(val) => setAssetQuery(val)}
-                />
-                {pickedAsset ? (
-                  <span className="text-[0.8125rem] text-muted-foreground">
-                    <strong className="font-semibold text-emerald-700">{pickedAsset.name}</strong>
-                  </span>
-                ) : null}
-              </div>
-
-              <div className={SCHEDULE_FIELD}>
-                <span className={SCHEDULE_LABEL}>Quy trình nghiệp vụ áp dụng</span>
-                <SearchableSelect
-                  className={SELECT_CLASS}
-                  height={36}
-                  options={procedureOptions}
-                  value={procedureDefinitionId}
-                  placeholder={
-                    procedureOptions.length === 0
-                      ? '— Không có quy trình —'
-                      : 'Gõ mã hoặc tên quy trình để tìm kiếm (tự chọn)…'
-                  }
-                  emptyText="Không tìm thấy quy trình phù hợp"
-                  disabled={busy || procedureOptions.length === 0}
-                  clearable
-                  onChange={(val) => setProcedureDefinitionId(val)}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className={SCHEDULE_FIELD}>
-                  <span className={SCHEDULE_LABEL}>Tần suất bảo trì</span>
-                  <SearchableSelect
-                    className={SELECT_CLASS}
-                    height={36}
-                    searchInDropdown
-                    hideDropdownSearch
-                    clearable={false}
-                    options={frequencyOptions.map((option) => ({ value: option.id, label: option.label }))}
-                    value={effectiveFrequency}
-                    disabled={busy}
-                    onChange={(val) => val && setScheduleFrequency(val as MaintenanceFrequency)}
-                  />
-                </div>
-                <div className={SCHEDULE_FIELD}>
-                  <span className={SCHEDULE_LABEL}>Mức độ ưu tiên</span>
-                  <SearchableSelect
-                    className={SELECT_CLASS}
-                    height={36}
-                    searchInDropdown
-                    hideDropdownSearch
-                    clearable={false}
-                    options={Object.entries(PRIORITY_LABEL).map(([value, label]) => ({ value, label }))}
-                    value={schedulePriority}
-                    disabled={busy}
-                    onChange={(val) => val && setSchedulePriority(val as MaintenancePriority)}
-                  />
-                </div>
-                <div className={SCHEDULE_FIELD}>
-                  <span className={SCHEDULE_LABEL}>Ngày bắt đầu áp dụng</span>
-                  <DatePickerInput value={scheduleStartDate} onChange={setScheduleStartDate} height={36} />
-                </div>
-                <div className={SCHEDULE_FIELD}>
-                  <span className={SCHEDULE_LABEL}>Trạng thái kích hoạt</span>
-                  <label className="flex h-9 cursor-pointer items-center gap-2.5 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900">
-                    <Checkbox
-                      checked={scheduleActivate}
-                      disabled={busy}
-                      onCheckedChange={(checked) => setScheduleActivate(Boolean(checked))}
-                    />
-                    <span>Kích hoạt và theo dõi lịch ngay</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-2 flex shrink-0 justify-end gap-3 border-t border-border pt-4">
-              <Button type="button" variant="outline" size="lg" className="rounded-md px-4" onClick={closeScheduleForm}>
-                Huỷ
-              </Button>
-              <Button
-                type="submit"
-                size="lg"
-                className="rounded-md bg-blue-600 px-5 font-bold text-white hover:bg-blue-700"
-                disabled={busy}
-              >
-                {busy ? 'Đang lưu…' : 'Lưu lịch bảo trì'}
-              </Button>
-            </div>
-          </form>
-        </MinimalPopupForm>
-      ) : null}
+      <ScheduleCreateDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        busy={busy}
+        assets={scheduleAssets}
+        assetDirectoryAvailable={matrix?.assetDirectoryAvailable ?? false}
+        frequencies={frequencyCatalogOptions}
+        schedules={workspace.schedules}
+        procedureCatalog={workspace.procedureCatalog}
+        members={members}
+        onSubmit={submitSchedule}
+      />
 
           {view === 'matrix' && matrix ? (
-            <div className={taskAsset ? styles.matrixWithPanel : undefined}>
             <MaintenanceMatrixBoard
               matrix={matrix}
               frequencies={frequencyOptions}
@@ -1102,13 +836,7 @@ export function MaintenanceScreen() {
               busy={busy}
               unitNames={unitNames}
               onSave={saveMatrix}
-              // Xem tại chỗ; hồ sơ thiết bị vẫn thuộc Kho, Bảo trì chỉ đọc.
-              onEditTasks={setTaskAsset}
             />
-            {taskAsset ? (
-              <AssetTaskPanel assetCode={taskAsset} onClose={() => setTaskAsset(undefined)} />
-            ) : null}
-            </div>
           ) : null}
 
           {view === 'history' ? (
@@ -1123,7 +851,13 @@ export function MaintenanceScreen() {
               onLoadMore={() => void loadHistory({ ...historyFilter, cursor: history?.nextCursor }, true)}
               onSelect={setSelectedOccurrence}
               onComplete={closeOut}
-              onRetryDispatch={(id) => void retryDispatch(id).catch(() => undefined)}
+              onRetryDispatch={retryDispatch}
+              members={members}
+              onAssign={assignOccurrence}
+              onResubmit={resubmitOccurrence}
+              canOverride={canManage}
+              onOverrideComplete={overrideComplete}
+              onSimulate={simulateOccurrence}
             />
           ) : null}
 
@@ -1132,340 +866,39 @@ export function MaintenanceScreen() {
               schedules={workspace.schedules}
               canManage={canManage}
               busy={busy}
-              frequencyLabel={frequencyLabel}
-              onToggle={(ids, nextStatus) => toggleSchedule(ids, nextStatus)}
-              onSkipOnce={(ids) => skipOnce(ids)}
+              assetNames={assetNames}
+              frequencies={frequencyCatalogOptions}
+              procedureCatalog={workspace.procedureCatalog}
+              members={members}
+              onToggle={toggleSchedule}
+              onSkipOnce={skipOnce}
+              onDelete={deleteSchedule}
+              onUpdate={updateSchedules}
               onCreateSchedule={() => setCreating(true)}
+              occurrences={workspace.occurrences}
+              onOpenOccurrence={dashboardActions.openOccurrence}
             />
           ) : null}
 
           {view === 'occurrences' ? (
-            <section className="flex min-h-0 flex-col gap-4">
-              {/* Tiêu đề & hành động: nằm ngoài thẻ bảng, cùng kiểu các trang khác */}
-              <header className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="m-0 text-xl font-bold tracking-tight text-foreground">
-                    Phiếu công việc phát sinh
-                  </h2>
-                </div>
-                {workspace.permissions.canManageOccurrences ? (
-                  <Button
-                    type="button"
-                    size="lg"
-                    className="rounded-md border-red-600 bg-red-600 px-4 text-white hover:bg-red-700"
-                    onClick={() => setIncidentOpen(true)}
-                    disabled={busy}
-                  >
-                    Tạo sự cố
-                  </Button>
-                ) : null}
-              </header>
-
-              {/* Thẻ bảng duy nhất: thanh công cụ, bảng, chân phân trang */}
-              <div
-                ref={occSectionRef}
-                className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-border bg-white shadow-sm"
-              >
-                <div className="flex flex-wrap items-center gap-2.5 border-b border-border bg-muted/40 px-4 py-3">
-                  <div className="relative min-w-[180px] max-w-[320px] flex-1 basis-60">
-                    <Search
-                      size={15}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <Input
-                      type="search"
-                      className="h-9 rounded-md pl-8 text-sm"
-                      placeholder="Tìm mã sự cố, thiết bị, tiêu đề, quy trình…"
-                      value={occSearch}
-                      aria-label="Tìm kiếm phiếu phát sinh"
-                      onChange={(e) => {
-                        setOccSearch(e.target.value);
-                        setOccCurrentPage(1);
-                      }}
-                    />
-                  </div>
-
-                  {/* Lọc nhanh: cùng định nghĩa với các thẻ số trên Tổng quan, nên bấm từ thẻ sang là khớp con số */}
-                  <div role="group" aria-label="Lọc nhanh" className="flex flex-wrap items-center gap-1.5">
-                    {QUICK_FILTER_ORDER.map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        aria-pressed={occQuick === key}
-                        className={cn(
-                          'h-9 cursor-pointer rounded-md border px-3 text-sm font-medium transition-colors',
-                          occQuick === key
-                            ? 'border-blue-600 bg-blue-600 font-semibold text-white'
-                            : 'border-border bg-white text-slate-700 hover:bg-muted',
-                        )}
-                        onClick={() => {
-                          setOccQuick(key);
-                          setOccCurrentPage(1);
-                        }}
-                      >
-                        {QUICK_FILTER_LABEL[key]}
-                      </button>
-                    ))}
-                  </div>
-
-                  <Popover>
-                    <PopoverTrigger
-                      render={
-                        <Button variant="outline" size="lg" className="gap-1.5 rounded-md px-3" aria-label="Bộ lọc" />
-                      }
-                    >
-                      <ListFilter />
-                      Bộ lọc
-                      {occFilterCount > 0 ? (
-                        <span className="ml-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-xs font-semibold text-white">
-                          {occFilterCount}
-                        </span>
-                      ) : null}
-                    </PopoverTrigger>
-                    <PopoverContent className="w-72">
-                      <div className="flex flex-col gap-3">
-                        <div className="flex flex-col gap-1.5">
-                          <span className="text-sm font-semibold text-slate-700">Loại phát sinh</span>
-                          <SearchableSelect
-                            className={SELECT_CLASS}
-                            options={OCC_KIND_OPTIONS}
-                            value={occKind}
-                            height={36}
-                            searchInDropdown
-                            hideDropdownSearch
-                            clearable={false}
-                            onChange={(val) => {
-                              setOccKind(val || 'all');
-                              setOccCurrentPage(1);
-                            }}
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          <span className="text-sm font-semibold text-slate-700">Mức ưu tiên</span>
-                          <SearchableSelect
-                            className={SELECT_CLASS}
-                            options={OCC_PRIORITY_OPTIONS}
-                            value={occPriority}
-                            height={36}
-                            searchInDropdown
-                            hideDropdownSearch
-                            clearable={false}
-                            onChange={(val) => {
-                              setOccPriority(val || 'all');
-                              setOccCurrentPage(1);
-                            }}
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          <span className="text-sm font-semibold text-slate-700">Trạng thái</span>
-                          <SearchableSelect
-                            className={SELECT_CLASS}
-                            options={OCC_STATUS_OPTIONS}
-                            value={occStatus}
-                            height={36}
-                            searchInDropdown
-                            hideDropdownSearch
-                            clearable={false}
-                            onChange={(val) => {
-                              setOccStatus(val || 'all');
-                              setOccCurrentPage(1);
-                            }}
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          <span className="text-sm font-semibold text-slate-700">Thiết bị</span>
-                          <SearchableSelect
-                            className={SELECT_CLASS}
-                            options={occAssetOptions}
-                            value={occAsset}
-                            height={36}
-                            searchInDropdown
-                            clearable={false}
-                            onChange={(val) => {
-                              setOccAsset(val || 'all');
-                              setOccCurrentPage(1);
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-
-                  {isOccFilterActive ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="lg"
-                      className="gap-1.5 rounded-md px-3"
-                      onClick={resetOccFilters}
-                    >
-                      <RotateCcw size={13} />
-                      <span>Xoá bộ lọc</span>
-                    </Button>
-                  ) : null}
-                </div>
-
-              {/* Bảng: chiếm hết chiều cao còn lại của thẻ, quá dài thì chỉ cuộn trong bảng; tiêu đề cột đứng yên */}
-              <div className="min-h-0 flex-1 overflow-auto">
-                <table className="w-full border-collapse text-sm">
-                  <thead>
-                    <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-700 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:border-b [&>th]:border-slate-300 [&>th]:bg-[#e9eef5]">
-                      <th className="w-[28%] px-3 py-2.5">Lịch / Nguồn phát sinh</th>
-                      <th className="w-[14%] px-3 py-2.5">Thiết bị</th>
-                      <th className="w-[15%] px-3 py-2.5">Đến hạn</th>
-                      <th className="w-[11%] px-3 py-2.5">Ưu tiên</th>
-                      <th className="w-[16%] px-3 py-2.5">Trạng thái</th>
-                      <th className="w-[16%] px-3 py-2.5">Hồ sơ quy trình</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paginatedOccurrences.map((occurrence) => {
-                      const isIncident = occurrence.kind === 'incident';
-                      return (
-                        <tr
-                          key={occurrence.id}
-                          className="border-t border-slate-100 align-top hover:bg-slate-50"
-                        >
-                          <td className="px-3 py-2.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                variant="outline"
-                                className={cn(
-                                  'h-5 rounded px-1.5 font-semibold',
-                                  isIncident
-                                    ? 'border-red-300 bg-red-100 text-red-800'
-                                    : 'border-green-200 bg-green-50 text-green-800',
-                                )}
-                              >
-                                {isIncident ? 'Sự cố' : 'Định kỳ'}
-                              </Badge>
-                              <strong className="font-semibold text-slate-900">
-                                {occurrence.scheduleTitle ||
-                                  occurrence.title ||
-                                  (isIncident ? 'Sự cố đột xuất' : 'Phiếu bảo trì')}
-                              </strong>
-                            </div>
-                            {isIncident && occurrence.code ? (
-                              <span className="mt-1 block text-sm text-slate-500">
-                                [{occurrence.code}] {occurrence.title !== occurrence.scheduleTitle ? occurrence.title : ''}
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-700">
-                              {occurrence.assetCode}
-                            </span>
-                            {occurrence.assetName ? (
-                              <span className="mt-1 block text-sm text-slate-500">
-                                {occurrence.assetName}
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="px-3 py-2.5 tabular-nums">{formatDateTime(occurrence.dueAt)}</td>
-                          <td className="px-3 py-2.5">
-                            <Badge
-                              variant="outline"
-                              className={
-                                occurrence.priority === 'High'
-                                  ? 'border-red-200 bg-red-50 font-bold text-red-700'
-                                  : occurrence.priority === 'Normal'
-                                  ? 'border-blue-200 bg-blue-50 font-bold text-blue-700'
-                                  : 'border-slate-200 bg-slate-100 font-bold text-slate-600'
-                              }
-                            >
-                              {PRIORITY_LABEL[occurrence.priority] ?? occurrence.priority}
-                            </Badge>
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <span
-                              className={cn(
-                                'inline-flex items-center gap-1.5 text-xs font-semibold',
-                                OCC_STATUS_TEXT[occurrence.status] ?? 'text-slate-600',
-                              )}
-                            >
-                              <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-                              {OCCURRENCE_STATUS_LABELS[occurrence.status] ?? occurrence.status}
-                            </span>
-                            {occurrence.failureReason ? (
-                              <span className="mt-1 block text-sm text-red-600">
-                                {describeDispatchFailure(occurrence.failureReason)}
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono text-xs">
-                            {occurrence.procedureInstanceCode ? (
-                              <strong className="font-bold">{occurrence.procedureInstanceCode}</strong>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {paginatedOccurrences.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
-                          {isOccFilterActive
-                            ? 'Không tìm thấy phiếu phát sinh nào khớp với bộ lọc hiện tại.'
-                            : 'Chưa có phiếu công việc phát sinh.'}
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-
-              <TablePagerBar
-                summary={
-                  <>
-                    Hiển thị{' '}
-                    <strong>
-                      {occTotalRecords > 0 ? (safeOccCurrentPage - 1) * numPageSize + 1 : 0}–
-                      {Math.min(safeOccCurrentPage * numPageSize, occTotalRecords)}
-                    </strong>{' '}
-                    / <strong>{occTotalRecords}</strong> phiếu
-                  </>
-                }
-                pageSize={numPageSize}
-                pageSizeOptions={OCC_PAGE_SIZES}
-                onPageSizeChange={(n) => {
-                  setOccPageSize(String(n));
-                  setOccCurrentPage(1);
-                }}
-              >
-                <Tip content="Trang trước">
-                  <span className="inline-flex">
-                    <Button
-                      variant="outline"
-                      size="lg"
-                      className="rounded-md px-3"
-                      disabled={safeOccCurrentPage <= 1}
-                      onClick={() => setOccCurrentPage((p) => Math.max(1, p - 1))}
-                    >
-                      ← Trước
-                    </Button>
-                  </span>
-                </Tip>
-                <span className="px-1 text-sm font-bold text-foreground">
-                  {safeOccCurrentPage} / {occTotalPages}
-                </span>
-                <Tip content="Trang sau">
-                  <span className="inline-flex">
-                    <Button
-                      variant="outline"
-                      size="lg"
-                      className="rounded-md px-3"
-                      disabled={safeOccCurrentPage >= occTotalPages}
-                      onClick={() => setOccCurrentPage((p) => Math.min(occTotalPages, p + 1))}
-                    >
-                      Sau →
-                    </Button>
-                  </span>
-                </Tip>
-              </TablePagerBar>
-              </div>
-            </section>
+            <MaintenanceOccurrences
+              occurrences={workspace.occurrences}
+              actorId={workspace.actor.id}
+              canHandle={workspace.permissions.canManageOccurrences}
+              busy={busy}
+              preset={occPreset}
+              onPresetApplied={clearOccPreset}
+              onCreateIncident={() => setIncidentOpen(true)}
+              onRefresh={() => void reload()}
+              onComplete={dashboardActions.completeOccurrence}
+              onRetryDispatch={retryDispatch}
+              members={members}
+              onAssign={assignOccurrence}
+              onResubmit={resubmitOccurrence}
+              canOverride={canManage}
+              onOverrideComplete={overrideComplete}
+              onSimulate={simulateOccurrence}
+            />
           ) : null}
         </>
       )}

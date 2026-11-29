@@ -11,17 +11,27 @@ export function selectableProcedures(
 }
 
 /**
- * Như `selectableProcedures` nhưng giữ thêm các quy trình đã ngừng dùng mà hàng nào đó đang gắn (`inUseIds`), gắn nhãn
- * "không còn dùng" để người dùng thấy và đổi, thay vì ô chọn trống không rõ lý do.
+ * Ô chọn quy trình của ma trận: CHỈ bản đang công bố. Quy trình đã ngừng dùng hoặc đã xoá không hiện trong danh sách; lịch
+ * nào còn gắn nó thì ô chọn để trống kèm cảnh báo "chọn lại" (xem `isProcedureUsable`).
  */
-export function procedureOptionsKeepingInUse(
+export function publishedProcedureOptions(
   catalog: readonly MaintenanceProcedureCatalogEntry[] | undefined,
-  inUseIds: ReadonlySet<string>,
 ): { value: string; label: string }[] {
-  return (catalog ?? [])
-    .filter((entry) => entry.status === 'published' || inUseIds.has(entry.definitionId))
-    .map((entry) => ({
-      value: entry.definitionId,
-      label: `${entry.code} — ${entry.name}${entry.status === 'published' ? '' : ' (không còn dùng)'}`,
-    }));
+  return selectableProcedures(catalog).map((entry) => ({ value: entry.definitionId, label: `${entry.code} — ${entry.name}` }));
+}
+
+/** Quy trình (theo id) còn dùng được cho lịch: có trong danh mục và đang công bố. Rỗng (không gắn quy trình) coi là dùng được. */
+export function isProcedureUsable(
+  definitionId: string | undefined,
+  catalog: readonly MaintenanceProcedureCatalogEntry[] | undefined,
+): boolean {
+  if (!definitionId) return true;
+  return (catalog ?? []).some((entry) => entry.definitionId === definitionId && entry.status === 'published');
+}
+
+/** Danh sách quy trình cho ô chọn của lịch: chỉ các bản đang công bố. */
+export function procedureChoices(
+  catalog: readonly MaintenanceProcedureCatalogEntry[] | undefined,
+): { value: string; label: string }[] {
+  return selectableProcedures(catalog).map((entry) => ({ value: entry.definitionId, label: `${entry.name} (${entry.code})` }));
 }

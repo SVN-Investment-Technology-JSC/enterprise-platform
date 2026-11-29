@@ -5,7 +5,7 @@ import { PostgresMaintenanceStore } from './postgres-maintenance-store.js';
  * Pool giả: trả lời theo nội dung câu SQL. Đủ để kiểm tra luồng gửi phiếu sang Quy trình (claim lượt gửi, thử lại lỗi
  * tạm thời, báo lỗi vĩnh viễn, không đè phiếu đã đóng) mà không cần DB thật.
  */
-function setup(options: { claim: number | null; reconcileRows?: number }) {
+function setup(options: { claim: number | null; reconcileRows?: number; assignee?: { id: string; name: string } }) {
   const statements: string[] = [];
   const clientQuery = jest.fn(async (sql: string) => {
     statements.push(sql);
@@ -25,6 +25,8 @@ function setup(options: { claim: number | null; reconcileRows?: number }) {
           title: 'Phiếu',
           procedure_definition_id: 'def-1',
           asset_code: 'MBA-T1',
+          assignee_id: options.assignee?.id ?? null,
+          assignee_name: options.assignee?.name ?? null,
         })),
         rowCount: 1,
       };
@@ -109,6 +111,26 @@ describe('gửi phiếu bảo trì sang Quy trình', () => {
   });
 });
 
+describe('người khởi tạo hồ sơ Quy trình', () => {
+  const sentBody = () => JSON.parse(String((global.fetch as jest.Mock).mock.calls[0][1].body)) as Record<string, unknown>;
+
+  it('phiếu có người được giao: hồ sơ mở với người đó làm người khởi tạo, để bước "quản lý trực tiếp của người khởi tạo" ra đúng quản lý của họ', async () => {
+    const { store } = setup({ claim: 1, assignee: { id: '632ee275-2508-4acf-ab20-aa586a3b0afb', name: 'Hồ Thọ' } });
+    respondWith(201, { id: 'inst-1', code: 'PR-1' });
+    await store.reconcileStuckDispatches('tenant', new Date('2026-11-29T05:00:00Z'));
+    expect(sentBody()).toMatchObject({ sourceType: 'maintenance_occurrence', sourceId: 'occ-1', initiatedBy: '632ee275-2508-4acf-ab20-aa586a3b0afb', initiatedByName: 'Hồ Thọ' });
+  });
+
+  it('phiếu chưa giao người: không gửi người khởi tạo (hồ sơ do hệ thống mở như trước)', async () => {
+    const { store } = setup({ claim: 1 });
+    respondWith(201, { id: 'inst-1', code: 'PR-1' });
+    await store.reconcileStuckDispatches('tenant', new Date('2026-11-29T05:00:00Z'));
+    const body = sentBody();
+    expect(body).not.toHaveProperty('initiatedBy');
+    expect(body).not.toHaveProperty('initiatedByName');
+  });
+});
+
 describe('lưu trữ và bật lại lịch', () => {
   function pool(current: Record<string, unknown>[] = []) {
     // Hàng đủ cột để mapSchedule dựng được lịch trả về sau UPDATE.
@@ -133,20 +155,46 @@ describe('lưu trữ và bật lại lịch', () => {
     expect(sql).not.toMatch(/DELETE/i);
   });
 
-  it('bật lại lịch với ngày người dùng chọn: đặt hạn và ngày bắt đầu theo ngày đó', async () => {
+  const NOW = new Date('2026-11-29T05:00:00.000Z'); // 29/11/2026 12:00 giờ Việt Nam
+
+  it('bật lại lịch với ngày chọn còn ở tương lai: đặt hạn và ngày bắt đầu theo ngày đó', async () => {
     const { store, query } = pool([{ status: 'paused', frequency: 'week', next_due_at: '2026-03-01T00:00:00Z' }]);
-    await store.updateSchedule('tenant', 'sch-1', { status: 'active' }, { nextDueAt: '2026-11-20' });
+    await store.updateSchedule('tenant', 'sch-1', { status: 'active' }, { nextDueAt: '2026-12-20', now: NOW });
     const update = query.mock.calls.find(([sql]) => String(sql).includes('UPDATE maintenance_schema.schedules SET'));
-    expect(update?.[1]?.[5]).toEqual(new Date('2026-11-20'));
-    expect(update?.[1]?.[6]).toBe('2026-11-20');
+    expect(update?.[1]?.[5]).toBe('2026-12-20');
+    expect(update?.[1]?.[6]).toBe('2026-12-20');
+    expect(String(update?.[0])).toContain("AT TIME ZONE 'Asia/Ho_Chi_Minh'");
   });
 
-  it('bật lại lịch có hạn cũ đã qua và không có ngày chọn: dời sang kỳ kế tiếp trong tương lai', async () => {
+  it('bật lại lịch với ngày chọn trong quá khứ: giữ ngày chọn làm ngày bắt đầu, hạn dời tới kỳ sắp tới đúng nhịp', async () => {
     const { store, query } = pool([{ status: 'paused', frequency: 'week', next_due_at: '2026-03-01T00:00:00Z' }]);
-    await store.updateSchedule('tenant', 'sch-1', { status: 'active' });
+    // 05/10/2026 là thứ Hai; hôm nay 29/11 (Chủ nhật) -> thứ Hai kế tiếp 30/11.
+    await store.updateSchedule('tenant', 'sch-1', { status: 'active' }, { nextDueAt: '2026-10-05', now: NOW });
     const update = query.mock.calls.find(([sql]) => String(sql).includes('UPDATE maintenance_schema.schedules SET'));
-    const nextDueAt = update?.[1]?.[5] as Date;
-    expect(nextDueAt.getTime()).toBeGreaterThan(Date.now());
+    expect(update?.[1]?.[5]).toBe('2026-11-30');
+    expect(update?.[1]?.[6]).toBe('2026-10-05');
+  });
+
+  it('bật lại lịch có hạn cũ đã qua và không có ngày chọn: dời tới kỳ sắp tới theo nhịp của ngày bắt đầu hiện có', async () => {
+    // start_date mẫu 2026-01-01 (thứ Năm), lịch tuần -> thứ Năm kế tiếp kể từ 29/11 là 03/12.
+    const { store, query } = pool([{ status: 'paused', frequency: 'week', next_due_at: '2026-03-01T00:00:00Z' }]);
+    await store.updateSchedule('tenant', 'sch-1', { status: 'active' }, { now: NOW });
+    const update = query.mock.calls.find(([sql]) => String(sql).includes('UPDATE maintenance_schema.schedules SET'));
+    expect(update?.[1]?.[5]).toBe('2026-12-03');
+    expect(update?.[1]?.[6]).toBeNull();
+  });
+
+  it('bật lại lịch mà hạn còn ở tương lai và không có ngày chọn: không đổi hạn', async () => {
+    const { store, query } = pool([{ status: 'paused', frequency: 'week', next_due_at: '2026-12-10T00:00:00Z' }]);
+    await store.updateSchedule('tenant', 'sch-1', { status: 'active' }, { now: NOW });
+    const update = query.mock.calls.find(([sql]) => String(sql).includes('UPDATE maintenance_schema.schedules SET'));
+    expect(update?.[1]?.[5]).toBeNull();
+  });
+
+  it('ngày chọn sai định dạng bị từ chối trước khi ghi', async () => {
+    const { store, query } = pool([{ status: 'paused', frequency: 'week' }]);
+    await expect(store.updateSchedule('tenant', 'sch-1', { status: 'active' }, { nextDueAt: '20/11/2026' })).rejects.toMatchObject({ code: 'validation' });
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('lịch đang chạy sửa ưu tiên thì không đổi hạn', async () => {

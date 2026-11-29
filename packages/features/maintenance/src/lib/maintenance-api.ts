@@ -1,4 +1,8 @@
 import type {
+  AssignMaintenanceOccurrenceRequest,
+  OccurrenceEvent,
+  OccurrenceProcedureProgress,
+  ResubmitMaintenanceOccurrenceRequest,
   CompleteMaintenanceOccurrenceRequest,
   CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
@@ -23,10 +27,34 @@ import type {
   UpdateMaintenanceScheduleRequest,
 } from '@enterprise-platform/contracts-maintenance';
 import { authFetch } from '@enterprise-platform/shared-ui';
+import { uniqueMembers } from './members';
 
 const API = '/api/maintenance/v1';
 
+/** Mã lỗi nghiệp vụ máy chủ trả kèm (vd `PROCEDURE_NOT_COMPLETED`); `undefined` khi không có. */
+export function errorCodeOf(cause: unknown): string | undefined {
+  const code = (cause as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/** Mã HTTP của lỗi do máy chủ trả về (vd 409); `undefined` với lỗi mạng hoặc lỗi khác. */
+export function httpStatusOf(cause: unknown): number | undefined {
+  const status = (cause as { status?: unknown } | null)?.status;
+  return typeof status === 'number' ? status : undefined;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Chế độ dữ liệu mẫu (chỉ bản phát triển, bật bằng ?demo=maintenance): trả từ bộ nhớ, không ghi vào hệ thống.
+  if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+    const demo = await import('./maintenance-demo');
+    if (demo.isDemoMode()) {
+      return demo.demoRequest<T>(path, init, () => requestReal<MaintenanceWorkspace>('/workspace'));
+    }
+  }
+  return requestReal<T>(path, init);
+}
+
+async function requestReal<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await authFetch(`${API}${path}`, {
     ...init,
     headers: { 'content-type': 'application/json', ...init?.headers },
@@ -42,8 +70,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error('Phiên đăng nhập đã hết hạn.');
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({})) as { message?: string };
-    throw new Error(body.message ?? 'Không thể hoàn tất yêu cầu bảo trì.');
+    const body = await response.json().catch(() => ({})) as { message?: string; code?: string; error?: { code?: string } };
+    const code = typeof body.code === 'string' ? body.code : typeof body.error?.code === 'string' ? body.error.code : undefined;
+    throw Object.assign(new Error(body.message ?? 'Không thể hoàn tất yêu cầu bảo trì.'), { status: response.status, ...(code && { code }) });
   }
   /**
    * 204 và mọi phản hồi rỗng: KHÔNG gọi `response.json()`.
@@ -198,14 +227,49 @@ export function retryMaintenanceDispatch(id: string): Promise<MaintenanceOccurre
   return request<MaintenanceOccurrence>(`/occurrences/${id}/redispatch`, { method: 'POST' });
 }
 
+/** Giao hoặc đổi người phụ trách một phiếu chưa đóng (`assigneeId: null` là bỏ người). */
+export function assignMaintenanceOccurrence(id: string, input: AssignMaintenanceOccurrenceRequest): Promise<MaintenanceOccurrence> {
+  return request<MaintenanceOccurrence>(`/occurrences/${encodeURIComponent(id)}/assignee`, { method: 'PATCH', body: JSON.stringify(input) });
+}
+
+/** Tiến độ đầy đủ của hồ sơ Quy trình gắn với phiếu (các bước, checklist đầu việc, lý do từ chối). */
+export function loadOccurrenceProcedure(id: string): Promise<OccurrenceProcedureProgress> {
+  return request<OccurrenceProcedureProgress>(`/occurrences/${encodeURIComponent(id)}/procedure`, { cache: 'no-store' });
+}
+
+/** Lịch sử từng thao tác của một phiếu, cũ trước. */
+export function loadOccurrenceEvents(id: string): Promise<OccurrenceEvent[]> {
+  return request<OccurrenceEvent[]>(`/occurrences/${encodeURIComponent(id)}/events`, { cache: 'no-store' });
+}
+
+/** Gửi lại quy trình cho phiếu bị từ chối hoặc huỷ (lần duyệt kế tiếp). */
+export function resubmitMaintenanceOccurrence(id: string, input: ResubmitMaintenanceOccurrenceRequest): Promise<MaintenanceOccurrence> {
+  return request<MaintenanceOccurrence>(`/occurrences/${encodeURIComponent(id)}/resubmit`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Xoá một lịch. Chỉ xoá được lịch chưa sinh phiếu nào; đã có phiếu thì tạm dừng. */
+export function deleteMaintenanceSchedule(id: string): Promise<void> {
+  return request<void>(`/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** Hoàn thành phiếu. `override: true` là quản trị đóng tay phiếu gắn quy trình khi hồ sơ chưa xong (bắt buộc kèm lý do ở `note`). */
 export function completeMaintenanceOccurrence(
   id: string,
   note?: string,
+  options?: { readonly override?: boolean },
 ): Promise<MaintenanceOccurrence> {
   return request<MaintenanceOccurrence>(`/occurrences/${id}/complete`, {
     method: 'POST',
-    body: JSON.stringify({ note } satisfies CompleteMaintenanceOccurrenceRequest),
+    body: JSON.stringify({ note, ...(options?.override && { override: true }) } satisfies CompleteMaintenanceOccurrenceRequest),
   });
+}
+
+/** Thao tác mô phỏng Quy trình của chế độ dữ liệu mẫu (không có ở máy chủ thật). */
+export type DemoSimulateAction = 'checklist' | 'approve' | 'reject' | 'undo';
+
+/** Chỉ dùng ở chế độ dữ liệu mẫu: mô phỏng Quy trình làm việc trên phiếu để thử luồng đầu-cuối. */
+export function simulateDemoOccurrence(id: string, input: { action: DemoSimulateAction; reason?: string }): Promise<MaintenanceOccurrence> {
+  return request<MaintenanceOccurrence>(`/__demo/occurrences/${encodeURIComponent(id)}/simulate`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 /** Nhân sự của tenant, cho ô chọn kỹ thuật viên chịu trách nhiệm. */
@@ -214,7 +278,7 @@ export async function loadTenantMembers(): Promise<
 > {
   try {
     const snapshot = await request<MaintenanceOrganizationContext>('/organization-context');
-    return (snapshot.members ?? []).map(({ userId, displayName }) => ({ userId, displayName }));
+    return uniqueMembers(snapshot.members);
   } catch {
     return [];
   }

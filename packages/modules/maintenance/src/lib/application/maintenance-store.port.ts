@@ -1,4 +1,5 @@
 import type {
+  AssignMaintenanceOccurrenceRequest,
   CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
   MaintenanceHistoryFilter,
@@ -9,6 +10,7 @@ import type {
   MaintenanceSettingsEntry,
   MaintenanceTransport,
   MaintenanceTransportMode,
+  OccurrenceEvent,
   UpdateMaintenanceScheduleRequest,
 } from '@enterprise-platform/contracts-maintenance';
 
@@ -56,6 +58,39 @@ export interface MaintenanceActor {
   readonly canHandleOccurrences?: boolean;
 }
 
+/** Các trường bản chiếu hồ sơ Quy trình cập nhật khi đọc tiến độ trực tiếp; `undefined` là giữ nguyên, `null` là xoá. */
+export interface ProcedureProjectionUpdate {
+  readonly status: 'running' | 'completed' | 'rejected' | 'cancelled' | 'reversed';
+  readonly stepName?: string | null;
+  readonly assigneeLabel?: string | null;
+  readonly stepsDone?: number | null;
+  readonly stepsTotal?: number | null;
+  readonly checklistDone?: number | null;
+  readonly checklistTotal?: number | null;
+  readonly rejectionReason?: string | null;
+}
+
+/** Phiếu còn mở có hồ sơ Quy trình cần đối chiếu kết quả (sự kiện kết thúc của Quy trình có thể đã bị lỡ). */
+export interface ProcedureReconcileCandidate {
+  readonly occurrenceId: string;
+  readonly instanceId: string;
+  readonly instanceCode?: string;
+  /** Bản chiếu đang lưu trên phiếu (null: chưa có). */
+  readonly procedureStatus?: string | null;
+}
+
+/** Kết quả kết thúc của hồ sơ Quy trình cần áp lên phiếu (cùng ý nghĩa với sự kiện `procedure.instance.completed`). */
+export interface ProcedureOutcome {
+  readonly occurrenceId: string;
+  readonly instanceId: string;
+  readonly instanceCode?: string;
+  readonly status: 'completed' | 'rejected' | 'cancelled';
+  readonly completedAt?: string;
+  readonly actorName?: string;
+  readonly reason?: string;
+  readonly finalStepName?: string;
+}
+
 export interface MaintenanceSnapshot {
   readonly schedules: MaintenanceSchedule[];
   readonly occurrences: MaintenanceOccurrence[];
@@ -80,31 +115,100 @@ export interface MaintenanceStore {
     actor: MaintenanceActor,
     input: CreateMaintenanceIncidentRequest,
   ): Promise<MaintenanceOccurrence>;
+  /**
+   * `note` không bắt buộc ở tầng lưu trữ; đường do người dùng gọi bắt buộc ở `MaintenanceApplication.completeOccurrence`.
+   *
+   * Phiếu gắn hồ sơ Quy trình (có `procedure_instance_id`, đã có bản chiếu hồ sơ hoặc đã gửi lại) mà hồ sơ chưa hoàn thành
+   * thì bị chặn: 409 mã `PROCEDURE_NOT_COMPLETED` và ghi dòng lịch sử `completion_blocked`, trừ khi `options.override`
+   * (quyền quản trị đã kiểm ở tầng ứng dụng) thì đóng với `completion_mode = 'override'`. Kiểm trong cùng transaction với
+   * việc đóng nên không có khe hở giữa kiểm và ghi.
+   */
   completeOccurrence(
     tenantId: string,
     actor: MaintenanceActor,
     id: string,
     note?: string,
+    options?: { readonly override?: boolean },
   ): Promise<MaintenanceOccurrence>;
-  createSchedule(tenantId: string, input: CreateMaintenanceScheduleRequest): Promise<MaintenanceSchedule>;
   /**
-   * `options.nextDueAt` (YYYY-MM-DD) chỉ có tác dụng khi lịch chuyển sang 'active': đặt hạn kế tiếp và ngày bắt đầu theo
-   * ngày người dùng chọn. Không truyền mà hạn cũ đã qua thì store tự dời sang kỳ kế tiếp tính từ hôm nay.
+   * Lịch sử các thao tác của phiếu, CŨ TRƯỚC. `undefined` khi không có phiếu. Phiếu cũ chưa có dòng 'created' thì thêm
+   * một dòng tổng hợp dựng từ ngày tạo (id bắt đầu bằng `synthetic:`) để giao diện không trống.
+   */
+  listOccurrenceEvents(tenantId: string, id: string): Promise<OccurrenceEvent[] | undefined>;
+  /**
+   * Gửi lại Quy trình cho phiếu có hồ sơ bị từ chối hoặc huỷ (và chưa đóng): tăng lần gửi, xoá bản chiếu cũ (lịch sử giữ
+   * lý do), ghi dòng 'resubmitted' rồi mở hồ sơ MỚI với idempotencyKey `<key cũ>:attempt-<n>`. Không phải trạng thái đó
+   * thì 409 mã `NOT_RESUBMITTABLE`.
+   */
+  resubmitOccurrence(
+    tenantId: string,
+    actor: MaintenanceActor,
+    id: string,
+    note: string,
+  ): Promise<MaintenanceOccurrence>;
+  /**
+   * Ghi lại tiến độ vừa đọc trực tiếp từ Quy trình vào bản chiếu (chỉ khi `instanceId` vẫn là hồ sơ hiện tại của phiếu).
+   * Không ghi lịch sử và không đổi trạng thái phiếu.
+   */
+  saveProcedureProjection(
+    tenantId: string,
+    id: string,
+    instanceId: string,
+    projection: ProcedureProjectionUpdate,
+  ): Promise<void>;
+  /**
+   * Phiếu còn mở có hồ sơ mà bản chiếu chưa ghi nhận kết thúc (chưa có, đang chạy, hoặc 'completed' mà phiếu chưa đóng vì
+   * sự kiện bị lỡ). Cũ nhất trước, tối đa `limit`. Dùng để đối chiếu định kỳ với Quy trình.
+   */
+  listProcedureResultsToReconcile(tenantId: string, limit: number): Promise<ProcedureReconcileCandidate[]>;
+  /**
+   * Áp kết quả kết thúc của hồ sơ lên phiếu: hoàn thành thì đóng phiếu (mode 'procedure'), từ chối/huỷ thì mở lại phiếu.
+   * Dùng đúng đường xử lý của sự kiện Quy trình nên chạy lặp an toàn.
+   */
+  applyProcedureOutcome(tenantId: string, outcome: ProcedureOutcome): Promise<'applied' | 'ignored' | 'not_ready'>;
+  /**
+   * Ngày bắt đầu đã qua thì `start_date` vẫn giữ ngày đã chọn nhưng hạn đầu tiên dời tới mốc chu kỳ đầu tiên từ hôm nay
+   * (giờ Việt Nam) trở đi, đúng nhịp từ ngày đã chọn; không sinh phiếu bù cho các kỳ đã qua. `options.now` để kiểm thử.
+   */
+  createSchedule(
+    tenantId: string,
+    input: CreateMaintenanceScheduleRequest,
+    options?: { readonly now?: Date },
+  ): Promise<MaintenanceSchedule>;
+  /**
+   * `options.nextDueAt` (YYYY-MM-DD) chỉ có tác dụng khi lịch chuyển sang 'active': đặt ngày bắt đầu theo ngày người dùng
+   * chọn và hạn kế tiếp là mốc chu kỳ đầu tiên từ hôm nay trở đi tính từ ngày đó (ngày đã qua không sinh phiếu bù).
+   * Không truyền mà hạn cũ đã qua thì store tự dời tới mốc chu kỳ đầu tiên từ hôm nay, theo nhịp của ngày bắt đầu hiện có.
    */
   updateSchedule(
     tenantId: string,
     id: string,
     input: UpdateMaintenanceScheduleRequest,
-    options?: { readonly nextDueAt?: string },
+    options?: { readonly nextDueAt?: string; readonly now?: Date },
   ): Promise<MaintenanceSchedule>;
+  /**
+   * Xoá thật một lịch chưa sinh phiếu nào. Lịch đã có phiếu thì `conflict` (giữ lịch sử; hãy tạm dừng thay vì xoá);
+   * không có lịch thì `not_found`.
+   */
+  deleteSchedule(tenantId: string, id: string): Promise<void>;
+  /**
+   * Giao, đổi hoặc bỏ (`assigneeId: null`, xoá cả tên) người phụ trách của phiếu chưa đóng. Phiếu đã hoàn thành thì
+   * `conflict`. Sự kiện 'assigned' chỉ phát cho người mới được giao (không phát khi bỏ người hoặc giao lại người cũ).
+   */
+  assignOccurrence(
+    tenantId: string,
+    actor: MaintenanceActor,
+    id: string,
+    input: AssignMaintenanceOccurrenceRequest,
+  ): Promise<MaintenanceOccurrence>;
   generateDueOccurrences(tenantId: string, now: Date): Promise<number>;
   /** Retries occurrences stranded in 'dispatch_pending' by a crash mid-dispatch. */
   reconcileStuckDispatches(tenantId: string, now: Date): Promise<number>;
   /** Trạng thái của một quy trình trong danh mục đã đồng bộ; `undefined` khi không có trong danh mục. */
   getProcedureStatus(tenantId: string, definitionId: string): Promise<'published' | 'archived' | undefined>;
-  /** Thử lại tay phiếu 'failed' đã gắn quy trình; trả phiếu sau lần gửi mới. */
-  retryDispatch(tenantId: string, id: string): Promise<MaintenanceOccurrence>;
-  /** Xoá mọi lịch của một thiết bị, kèm phiếu đã sinh ra từ chúng. Trả về số lịch đã xoá. */
+  /** Thử lại tay phiếu 'failed' đã gắn quy trình; trả phiếu sau lần gửi mới. `actor` (nếu có) được ghi vào lịch sử phiếu. */
+  retryDispatch(tenantId: string, id: string, actor?: MaintenanceActor): Promise<MaintenanceOccurrence>;
+  /** Lưu trữ (không xoá) mọi lịch của một thiết bị: lịch ẩn khỏi ma trận, ngừng sinh phiếu; phiếu đã sinh vẫn giữ. Trả về số lịch đã lưu trữ. */
   removeSchedulesForAsset(tenantId: string, assetCode: string): Promise<number>;
   /** Đẩy hạn của các lịch đang chạy của một thiết bị về hiện tại. Trả về số lịch bị đẩy. */
   markSchedulesDueNow(tenantId: string, assetCode: string, frequency?: string): Promise<number>;

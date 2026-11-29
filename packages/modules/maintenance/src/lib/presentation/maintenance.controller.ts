@@ -1,4 +1,5 @@
 import type {
+  AssignMaintenanceOccurrenceRequest,
   CompleteMaintenanceOccurrenceRequest,
   CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
@@ -6,6 +7,7 @@ import type {
   MaintenanceOccurrenceKind,
   MaintenanceOccurrenceStatus,
   MaintenanceSettingsKey,
+  ResubmitMaintenanceOccurrenceRequest,
   SaveMaintenanceMatrixRequest,
   SetOccurrenceTransportRequest,
   UpdateMaintenanceScheduleRequest,
@@ -45,6 +47,13 @@ export class MaintenanceController {
     return this.execute(() => this.maintenance.skipNextOccurrence(this.actor(request), id));
   }
 
+  /** Xoá thật một lịch chưa sinh phiếu nào; đã sinh phiếu thì 409 (hãy tạm dừng lịch). Quyền sửa cấu hình bảo trì. */
+  @Delete('schedules/:id')
+  @HttpCode(204)
+  deleteSchedule(@Req() request: MaintenanceRequest, @Param('id') id: string) {
+    return this.execute(() => this.maintenance.deleteSchedule(this.actor(request), id));
+  }
+
   @Patch('schedules/:id') updateSchedule(@Req() request: MaintenanceRequest, @Param('id') id: string, @Body() input: UpdateMaintenanceScheduleRequest) {
     return this.execute(() => this.maintenance.updateSchedule(this.actor(request), id, input));
   }
@@ -70,12 +79,15 @@ export class MaintenanceController {
     @Query('status') status?: MaintenanceOccurrenceStatus,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('q') q?: string,
     @Query('limit') limit?: string,
     @Query('cursor') cursor?: string,
   ) {
     return this.execute(() =>
       this.maintenance.readHistory(this.actor(request), {
         assetCode, kind, status, from, to, cursor,
+        // `?q=a&q=b` ra mảng: chỉ nhận chuỗi.
+        q: typeof q === 'string' ? q : undefined,
         limit: limit ? Number(limit) : undefined,
       }),
     );
@@ -132,8 +144,53 @@ export class MaintenanceController {
     @Body() input: CompleteMaintenanceOccurrenceRequest,
   ) {
     return this.execute(() =>
-      this.maintenance.completeOccurrence(this.actor(request), id, input?.note),
+      this.maintenance.completeOccurrence(
+        this.actor(request),
+        id,
+        input?.note,
+        // Chỉ `true` thật mới là đóng tay có lý do; giá trị khác bị coi là không có cờ.
+        input?.override === true ? { override: true } : undefined,
+      ),
     );
+  }
+
+  /**
+   * Gửi lại Quy trình cho phiếu có hồ sơ bị từ chối hoặc huỷ (body `{ note }` bắt buộc). Đường dẫn chứa `/occurrences`
+   * nên cần quyền xử lý phiếu như đóng phiếu.
+   */
+  @Post('occurrences/:id/resubmit')
+  @HttpCode(200)
+  resubmitOccurrence(
+    @Req() request: MaintenanceRequest,
+    @Param('id') id: string,
+    @Body() input: ResubmitMaintenanceOccurrenceRequest,
+  ) {
+    return this.execute(() => this.maintenance.resubmitOccurrence(this.actor(request), id, input));
+  }
+
+  /** Lịch sử từng thao tác của phiếu (cũ trước). Quyền xem như `GET occurrences/:id`. */
+  @Get('occurrences/:id/events')
+  occurrenceEvents(@Req() request: MaintenanceRequest, @Param('id') id: string) {
+    return this.execute(() => this.maintenance.getOccurrenceEvents(this.actor(request), id));
+  }
+
+  /** Tiến độ đầy đủ của hồ sơ Quy trình gắn với phiếu; Quy trình lỗi thì trả bản chiếu đã lưu (200). Phiếu không gắn hồ sơ: 404. */
+  @Get('occurrences/:id/procedure')
+  occurrenceProcedure(@Req() request: MaintenanceRequest, @Param('id') id: string) {
+    return this.execute(() => this.maintenance.getProcedureProgress(this.actor(request), id));
+  }
+
+  /**
+   * Giao, đổi hoặc bỏ (`assigneeId: null`) người phụ trách của phiếu chưa đóng. Đường dẫn chứa `/occurrences` nên cần
+   * quyền xử lý phiếu như đóng phiếu.
+   */
+  @Patch('occurrences/:id/assignee')
+  assignOccurrence(
+    @Req() request: MaintenanceRequest,
+    @Param('id') id: string,
+    @Body() input: AssignMaintenanceOccurrenceRequest,
+  ) {
+    return this.execute(() => this.maintenance.assignOccurrence(this.actor(request), id, input));
   }
 
   /** Gửi lại phiếu báo lỗi sang Quy trình. Đường dẫn chứa `/occurrences` nên cần quyền xử lý phiếu. */
@@ -285,7 +342,7 @@ export class MaintenanceController {
     catch (error) {
       if (!(error instanceof MaintenanceError)) throw error;
       const status = { validation: 400, forbidden: 403, not_found: 404, conflict: 409, unavailable: 503 }[error.code];
-      throw new HttpException({ statusCode: status, code: error.code.toUpperCase(), message: error.message }, status);
+      throw new HttpException({ statusCode: status, code: error.detailCode ?? error.code.toUpperCase(), message: error.message }, status);
     }
   }
 }

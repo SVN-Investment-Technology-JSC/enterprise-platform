@@ -1,7 +1,9 @@
 export type MaintenanceNotificationKind =
   | 'assigned'
   | 'completed'
-  | 'dispatch-failed';
+  | 'dispatch-failed'
+  /** Phiếu quay lại mở vì hồ sơ Quy trình bị từ chối, huỷ hoặc huỷ hiệu lực; `summary` nêu lý do. */
+  | 'reopened';
 
 export interface MaintenanceOccurrenceNotificationInput {
   readonly occurrenceId: string;
@@ -28,6 +30,7 @@ export function maintenanceOccurrenceEvent(
     assigned: 'maintenance.occurrence.assigned',
     completed: 'maintenance.occurrence.completed',
     'dispatch-failed': 'maintenance.dispatch.failed',
+    reopened: 'maintenance.occurrence.reopened',
   }[kind];
   return {
     type: eventType,

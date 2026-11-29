@@ -1,4 +1,5 @@
 import type {
+  AssignMaintenanceOccurrenceRequest,
   CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
   MaintenanceHistoryFilter,
@@ -10,6 +11,8 @@ import type {
   MaintenanceTransport,
   MaintenanceTransportInput,
   MaintenanceWorkspace,
+  OccurrenceEvent,
+  OccurrenceProcedureProgress,
   SaveMaintenanceMatrixRequest,
   SaveMaintenanceMatrixResult,
   UpdateMaintenanceScheduleRequest,
@@ -23,6 +26,10 @@ import {
   type UpdateMaintenanceSettingsRequest,
 } from '@enterprise-platform/contracts-maintenance';
 import { MaintenanceError } from '../domain/maintenance.error.js';
+import { resolveIncidentOccurredAt } from '../domain/incident-time.js';
+import { isDateOnly } from '../domain/next-due.js';
+import { isUuid } from '../domain/uuid.js';
+import { todayInVietnam } from '../domain/vietnam-date.js';
 import {
   MAINTENANCE_SETTINGS_DEFAULTS,
   isMaintenanceSettingsKey,
@@ -32,6 +39,8 @@ import { validateFrequencyCatalog } from './frequency-catalog-validation.js';
 import type { AssetDirectory } from './asset-directory.port.js';
 import { parseTransport, type FleetTransportService } from './fleet-transport.service.js';
 import type { MaintenanceActor, MaintenanceStore } from './maintenance-store.port.js';
+import { mapProcedureProgress, projectionProgress } from './procedure-progress-mapper.js';
+import type { ProcedureProgressReader, ProcedureProgressSnapshot } from './procedure-progress.port.js';
 
 /** Khoá tuỳ chọn cá nhân lưu danh sách thẻ Tổng quan (bảng `user_preferences`). */
 const DASHBOARD_CARDS_PREFERENCE = 'dashboard.cards';
@@ -58,6 +67,8 @@ export class MaintenanceApplication {
     private readonly store: MaintenanceStore,
     private readonly assets?: AssetDirectory,
     private readonly fleet?: FleetTransportService,
+    /** Đọc tiến độ hồ sơ từ API nội bộ của Quy trình; thiếu thì chi tiết tiến độ chỉ trả bản chiếu đã lưu. */
+    private readonly procedureProgress?: ProcedureProgressReader,
   ) {}
 
   /** Xe và tài xế còn trống (kèm khoảng bận) trong một khung giờ; dữ liệu do HRM trả lời. */
@@ -293,7 +304,7 @@ export class MaintenanceApplication {
     if (!Array.isArray(rows)) {
       throw new MaintenanceError('validation', 'Thiếu danh sách “entries” trong yêu cầu lưu ma trận.');
     }
-    for (const row of rows as { assetCode?: string; frequencies?: unknown }[]) {
+    for (const row of rows as { assetCode?: string; frequencies?: unknown; startDates?: Record<string, unknown> }[]) {
       if (!row?.assetCode?.trim()) {
         throw new MaintenanceError('validation', 'Mỗi dòng ma trận phải có mã thiết bị.');
       }
@@ -303,10 +314,19 @@ export class MaintenanceApplication {
           `Dòng “${row.assetCode}” thiếu danh sách tần suất.`,
         );
       }
+      // Kiểm trước khi ghi bất cứ dòng nào, để một ngày sai không làm lưu dở dang.
+      for (const [frequency, date] of Object.entries(row.startDates ?? {})) {
+        if (date !== undefined && date !== null && !isDateOnly(date)) {
+          throw new MaintenanceError(
+            'validation',
+            `Thiết bị ${row.assetCode}: ngày bắt đầu của tần suất “${frequency}” phải là ngày hợp lệ dạng YYYY-MM-DD.`,
+          );
+        }
+      }
     }
 
     const state = await this.store.read(actor.tenantId);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInVietnam();
     const procedureStatus = new Map(state.procedureCatalog.map((entry) => [entry.definitionId, entry]));
     /** Quy trình gắn vào lịch phải là bản đang công bố; bản nháp hoặc đã ngừng dùng thì lịch sinh phiếu ra cũng lỗi. */
     const assertPublished = (definitionId: string | undefined | null, assetCode: string) => {
@@ -320,6 +340,19 @@ export class MaintenanceApplication {
       }
     };
     const result = { created: 0, reactivated: 0, paused: 0, updated: 0 };
+    // Ma trận chỉ hiện cột của các tần suất đang BẬT trong danh mục, nên chỉ những tần suất đó mới được tạm dừng khi
+    // vắng mặt trong danh sách gửi lên. Lịch của tần suất đã tắt hoặc đã bị xoá khỏi danh mục giữ nguyên trạng thái:
+    // người dùng không thấy cột đó nên không thể "bỏ tick" nó. Đọc một lần, và chỉ khi thật sự cần.
+    let activeFrequencies: Promise<ReadonlySet<string>> | undefined;
+    const activeFrequencyCodes = () =>
+      (activeFrequencies ??= this.getSettings(actor).then(
+        (settings) =>
+          new Set(
+            settings['catalog.frequency'].value.options
+              .filter((option) => option.isActive)
+              .map((option) => option.code.trim().toLowerCase()),
+          ),
+      ));
 
     for (const entry of input.entries) {
       const wanted = new Set(entry.frequencies);
@@ -377,6 +410,7 @@ export class MaintenanceApplication {
 
       for (const schedule of existing) {
         if (wanted.has(schedule.frequency) || schedule.status === 'paused') continue;
+        if (!(await activeFrequencyCodes()).has(schedule.frequency.trim().toLowerCase())) continue;
         await this.store.updateSchedule(actor.tenantId, schedule.id, { status: 'paused' });
         result.paused += 1;
       }
@@ -417,24 +451,174 @@ export class MaintenanceApplication {
     return occurrence;
   }
 
-  async completeOccurrence(actor: MaintenanceActor, id: string, note?: string) {
+  /**
+   * Đóng phiếu do NGƯỜI DÙNG bấm: bắt buộc ghi nội dung đã thực hiện (giao diện cũng đòi, nhưng gọi API trực tiếp thì
+   * không qua giao diện). Chưa có đường tự động nào đóng phiếu từ sự kiện Quy trình; nếu sau này có thì gọi thẳng
+   * `store.completeOccurrence` (nội dung không bắt buộc) thay vì đi qua hàm này.
+   *
+   * Phiếu gắn hồ sơ Quy trình chỉ hoàn thành khi hồ sơ hoàn thành: bấm đóng tay khi hồ sơ chưa xong là 409
+   * `PROCEDURE_NOT_COMPLETED` (store kiểm trong transaction và ghi lịch sử). Ngoại lệ `override: true` chỉ cho người có quyền
+   * quản trị bảo trì (không phải người chỉ có quyền xử lý phiếu), bắt buộc kèm lý do ở `note`.
+   */
+  async completeOccurrence(actor: MaintenanceActor, id: string, note?: string, options: { readonly override?: boolean } = {}) {
     this.requireOccurrenceHandler(actor);
-    return this.store.completeOccurrence(actor.tenantId, actor, id, note);
+    if (options.override && !actor.canManage) {
+      throw new MaintenanceError(
+        'forbidden',
+        'Chỉ quản trị bảo trì mới được đóng tay phiếu khi hồ sơ Quy trình chưa hoàn thành.',
+      );
+    }
+    const trimmed = typeof note === 'string' ? note.trim() : '';
+    if (!trimmed) {
+      throw new MaintenanceError(
+        'validation',
+        options.override ? 'Phải ghi lý do đóng tay khi hồ sơ Quy trình chưa hoàn thành.' : 'Phải ghi nội dung đã thực hiện.',
+      );
+    }
+    return options.override
+      ? this.store.completeOccurrence(actor.tenantId, actor, id, trimmed, { override: true })
+      : this.store.completeOccurrence(actor.tenantId, actor, id, trimmed);
+  }
+
+  /** Lịch sử từng thao tác của phiếu, cũ trước. Ai xem được phiếu đều xem được. */
+  async getOccurrenceEvents(actor: MaintenanceActor, id: string): Promise<OccurrenceEvent[]> {
+    const events = await this.store.listOccurrenceEvents(actor.tenantId, id);
+    if (!events) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    return events;
+  }
+
+  /**
+   * Gửi lại Quy trình cho phiếu có hồ sơ bị từ chối hoặc huỷ (lần duyệt kế tiếp). `note` (việc đã sửa/bổ sung) bắt buộc.
+   * Quyền như đóng phiếu. Điều kiện trạng thái do store kiểm trong transaction (409 `NOT_RESUBMITTABLE`).
+   */
+  async resubmitOccurrence(actor: MaintenanceActor, id: string, input: { readonly note?: string }) {
+    this.requireOccurrenceHandler(actor);
+    const note = typeof input?.note === 'string' ? input.note.trim() : '';
+    if (!note) throw new MaintenanceError('validation', 'Phải ghi việc đã sửa hoặc bổ sung trước khi gửi lại Quy trình.');
+    return this.store.resubmitOccurrence(actor.tenantId, actor, id, note);
+  }
+
+  /**
+   * Tiến độ đầy đủ của hồ sơ Quy trình gắn với phiếu, đọc trực tiếp từ Quy trình (server-với-server). Quy trình lỗi hoặc tắt
+   * KHÔNG làm vỡ: trả bản chiếu đã lưu với `source: 'projection'`. Đọc được thì ghi nhẹ vào bản chiếu nếu khác.
+   * Phiếu không gắn hồ sơ: 404 `PROCEDURE_NOT_ATTACHED`.
+   */
+  async getProcedureProgress(actor: MaintenanceActor, id: string, now: Date = new Date()): Promise<OccurrenceProcedureProgress> {
+    const occurrence = await this.getOccurrence(actor, id);
+    if (!occurrence.procedureInstanceId) {
+      throw new MaintenanceError('not_found', 'Phiếu này không gắn hồ sơ Quy trình.', 'PROCEDURE_NOT_ATTACHED');
+    }
+    let raw = null;
+    try {
+      raw = (await this.procedureProgress?.read(actor.tenantId, occurrence.procedureInstanceId)) ?? null;
+    } catch {
+      raw = null;
+    }
+    if (!raw) return projectionProgress(occurrence, now);
+    // Hồ sơ đã kết thúc mà phiếu chưa biết (sự kiện của Quy trình bị lỡ): áp luôn, phiếu tự hoàn thành / mở lại.
+    if (occurrence.status !== 'completed') {
+      await this.applyOutcomeFrom(actor.tenantId, occurrence.id, occurrence.procedureInstanceId, occurrence.procedureInstanceCode, raw);
+    }
+    const mapped = mapProcedureProgress(raw, occurrence, now);
+    if (mapped.projection) {
+      try {
+        await this.store.saveProcedureProjection(actor.tenantId, occurrence.id, occurrence.procedureInstanceId, mapped.projection);
+      } catch {
+        // Ghi bản chiếu chỉ là tiện ích; đọc tiến độ vẫn thành công.
+      }
+    }
+    return mapped.progress;
+  }
+
+  /**
+   * Đối chiếu định kỳ kết quả hồ sơ Quy trình với các phiếu còn mở: hồ sơ đã hoàn thành thì phiếu tự hoàn thành, bị từ chối
+   * hoặc huỷ thì phiếu mở lại. Là lưới an toàn cho sự kiện của Quy trình bị lỡ (worker tắt, hàng đợi chưa có binding...);
+   * đường chính vẫn là sự kiện. Chạy lặp an toàn. Trả số phiếu đã áp.
+   */
+  async reconcileProcedureResults(tenantId: string, limit = 20): Promise<number> {
+    if (!this.procedureProgress) return 0;
+    let applied = 0;
+    for (const candidate of await this.store.listProcedureResultsToReconcile(tenantId, limit)) {
+      let raw = null;
+      try {
+        raw = (await this.procedureProgress.read(tenantId, candidate.instanceId)) ?? null;
+      } catch {
+        raw = null;
+      }
+      if (!raw) continue;
+      if (await this.applyOutcomeFrom(tenantId, candidate.occurrenceId, candidate.instanceId, candidate.instanceCode, raw)) {
+        applied += 1;
+      } else if (candidate.procedureStatus !== 'completed' && raw.status === 'running') {
+        // Còn chạy: ghi nhận đã kiểm để lượt sau xét phiếu khác, không để một nhóm phiếu chiếm hết lượt đối chiếu.
+        try {
+          await this.store.saveProcedureProjection(tenantId, candidate.occurrenceId, candidate.instanceId, { status: 'running' });
+        } catch {
+          // Chỉ là dấu thời gian.
+        }
+      }
+    }
+    return applied;
+  }
+
+  /** Hồ sơ kết thúc (hoàn thành, từ chối, huỷ) thì áp lên phiếu. Trả `true` khi đã áp. */
+  private async applyOutcomeFrom(
+    tenantId: string,
+    occurrenceId: string,
+    instanceId: string,
+    instanceCode: string | undefined,
+    raw: ProcedureProgressSnapshot,
+  ): Promise<boolean> {
+    const status = raw.status;
+    if (status !== 'completed' && status !== 'rejected' && status !== 'cancelled') return false;
+    const doneSteps = (raw.steps ?? []).filter((step) => step.status === 'completed' && step.completedByName);
+    const last = doneSteps[doneSteps.length - 1];
+    try {
+      const outcome = await this.store.applyProcedureOutcome(tenantId, {
+        occurrenceId,
+        instanceId,
+        instanceCode: instanceCode ?? raw.instanceCode,
+        status,
+        completedAt: raw.completedAt,
+        actorName: status === 'completed' ? last?.completedByName : raw.rejection?.byName,
+        reason: status === 'completed' ? undefined : raw.rejection?.reason,
+        finalStepName: status === 'completed' ? last?.name : raw.rejection?.stepName,
+      });
+      return outcome === 'applied';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Giao, đổi hoặc bỏ người phụ trách của một phiếu chưa đóng. `assigneeId` là uuid hợp lệ hoặc `null` (bỏ người, xoá
+   * cả tên); tên hiển thị lấy từ yêu cầu.
+   */
+  async assignOccurrence(actor: MaintenanceActor, id: string, input: AssignMaintenanceOccurrenceRequest) {
+    this.requireOccurrenceHandler(actor);
+    const assigneeId: unknown = input?.assigneeId;
+    if (assigneeId !== null && !isUuid(assigneeId)) {
+      throw new MaintenanceError('validation', 'Người phụ trách không hợp lệ.');
+    }
+    return this.store.assignOccurrence(actor.tenantId, actor, id, {
+      assigneeId: assigneeId as string | null,
+      assigneeName: assigneeId === null || typeof input.assigneeName !== 'string' ? null : input.assigneeName.trim() || null,
+    });
   }
 
   /** Gửi lại phiếu đã báo lỗi sang Quy trình (nút "Thử lại tạo phiếu"). */
   async retryDispatch(actor: MaintenanceActor, id: string) {
     this.requireOccurrenceHandler(actor);
-    return this.store.retryDispatch(actor.tenantId, id);
+    return this.store.retryDispatch(actor.tenantId, id, actor);
   }
 
-  async createIncident(actor: MaintenanceActor, input: CreateMaintenanceIncidentRequest) {
+  async createIncident(actor: MaintenanceActor, input: CreateMaintenanceIncidentRequest, now: Date = new Date()) {
     this.requireOccurrenceHandler(actor);
     const assetCode = input.assetCode?.trim();
     if (!assetCode || !input.title?.trim()) {
       throw new MaintenanceError('validation', 'Mã thiết bị và tiêu đề sự cố là bắt buộc.');
     }
     requirePriority(input.priority);
+    const occurredAt = resolveIncidentOccurredAt(input.occurredAt, now);
     await this.requirePublishedProcedure(actor.tenantId, input.procedureDefinitionId);
 
     // Mã thiết bị phải có thật (AC-INC-02). Kho hỏng thì bỏ qua kiểm thay vì chặn
@@ -454,7 +638,7 @@ export class MaintenanceApplication {
     // Kiểm hình thức phương tiện trước khi lưu phiếu để lỗi nhập liệu không để lại phiếu dở dang.
     const { transport, ...incidentInput } = input;
     const parsedTransport = transport ? parseTransport(transport) : undefined;
-    const created = await this.store.createIncident(actor.tenantId, actor, { ...incidentInput, assetCode });
+    const created = await this.store.createIncident(actor.tenantId, actor, { ...incidentInput, assetCode, occurredAt });
     await this.fleet?.apply(
       actor,
       { id: created.id, label: `${created.code ?? ''} ${created.title ?? ''}`.trim() },
@@ -492,12 +676,30 @@ export class MaintenanceApplication {
     return this.store.createSchedule(actor.tenantId, input);
   }
 
-  updateSchedule(actor: MaintenanceActor, id: string, input: UpdateMaintenanceScheduleRequest) {
+  /**
+   * Xoá một lịch chưa sinh phiếu nào (nhập nhầm, tạo thử). Lịch đã sinh phiếu thì 409: phải giữ lịch sử, hãy tạm dừng.
+   * Module chưa có bảng nhật ký thao tác nên không ghi thêm gì ngoài việc xoá dòng.
+   */
+  async deleteSchedule(actor: MaintenanceActor, id: string): Promise<void> {
+    this.requireManager(actor);
+    await this.store.deleteSchedule(actor.tenantId, id);
+  }
+
+  async updateSchedule(actor: MaintenanceActor, id: string, input: UpdateMaintenanceScheduleRequest) {
     this.requireManager(actor);
     requirePriority(input.priority);
-    return this.requirePublishedProcedure(actor.tenantId, input.procedureDefinitionId).then(() =>
-      this.store.updateSchedule(actor.tenantId, id, input),
-    );
+    await this.requirePublishedProcedure(actor.tenantId, input.procedureDefinitionId);
+    // Bật lại một lịch mà không đổi quy trình: quy trình đang gắn vẫn phải còn công bố. Nếu không, lịch chạy lại sẽ
+    // sinh phiếu rồi lỗi tạo hồ sơ (`saveMatrix` đã chặn từ trước; đường sửa lịch thì chưa).
+    if (input.status === 'active' && input.procedureDefinitionId === undefined) {
+      const state = await this.store.read(actor.tenantId);
+      const definitionId = state.schedules.find((schedule) => schedule.id === id)?.procedureDefinitionId;
+      if (definitionId) {
+        const entry = state.procedureCatalog.find((candidate) => candidate.definitionId === definitionId);
+        if (entry?.status !== 'published') throw new MaintenanceError('validation', procedureNotUsableMessage(entry));
+      }
+    }
+    return this.store.updateSchedule(actor.tenantId, id, input);
   }
 
   async generateDueOccurrences(tenantId: string, now = new Date()) {

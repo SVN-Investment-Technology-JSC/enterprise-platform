@@ -9,6 +9,9 @@ const PROCEDURE_REASON = /^Procedure API trả về (\d{3})(?:\s*:\s*([\s\S]*?))
 const NETWORK_FAILURE = /fetch failed|failed to fetch|networkerror|load failed|econnrefused|econnreset|enotfound|etimedout|socket hang up|timed? ?out|aborted|network request failed/i;
 const TECHNICAL = /^(?:[A-Za-z]*Error\b|HTTP \d{3}|Unexpected token|Request failed|status code \d{3})|\b(?:HTTP|status code) \d{3}\b|<!doctype|<html/i;
 
+/** Máy chủ ghi `Đang thử lại (2/5): fetch failed` khi phiếu còn chờ gửi lại sang Quy trình. */
+const RETRY_PREFIX = /^Đang thử lại\s*\(\s*(\d+)\s*\/\s*(\d+)\s*\)\s*:?\s*([\s\S]*)$/;
+
 const PROCEDURE_RETRY_LATER = 'Hệ thống tự thử lại; bạn cũng có thể bấm Thử lại sau ít phút.';
 
 const hasText = (value: string | undefined | null): value is string => typeof value === 'string' && value.trim() !== '';
@@ -22,6 +25,13 @@ const isReadableVietnamese = (text: string) => /[À-ỹ]/.test(text) && !TECHNIC
 export function describeDispatchFailure(reason: string | undefined | null): string {
   if (!hasText(reason)) return '';
   const text = reason.trim();
+
+  const retry = RETRY_PREFIX.exec(text);
+  if (retry) {
+    const head = `Đang thử lại lần ${retry[1]}/${retry[2]}.`;
+    const rest = describeDispatchFailure(retry[3]);
+    return rest ? `${head} ${rest}` : head;
+  }
 
   const match = PROCEDURE_REASON.exec(text);
   if (match) {
@@ -61,4 +71,21 @@ export function describeError(cause: unknown, fallback: string): string {
   if (NETWORK_FAILURE.test(text)) return 'Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.';
   if (TECHNICAL.test(text)) return `${fallback.replace(/[.。]$/, '')}. Máy chủ chưa xử lý được yêu cầu, hãy thử lại sau ít phút.`;
   return text;
+}
+
+/** Mã lỗi máy chủ trả khi phiếu gắn quy trình mà hồ sơ chưa hoàn thành (409). */
+export const PROCEDURE_NOT_COMPLETED = 'PROCEDURE_NOT_COMPLETED';
+
+/**
+ * Lời báo khi hoàn thành phiếu không được. Phiếu gắn quy trình bị chặn (409 `PROCEDURE_NOT_COMPLETED`) thì hướng dẫn
+ * việc cần làm thay vì lỗi chung; lỗi khác dùng `describeError`.
+ */
+export function describeCompletionError(cause: unknown, fallback: string): string {
+  const status = (cause as { status?: unknown } | null)?.status;
+  const code = (cause as { code?: unknown } | null)?.code;
+  const message = cause instanceof Error ? cause.message : '';
+  if (code === PROCEDURE_NOT_COMPLETED || (status === 409 && message.includes(PROCEDURE_NOT_COMPLETED))) {
+    return 'Hồ sơ Quy trình của phiếu chưa hoàn thành nên chưa đóng được phiếu. Hãy làm xong các đầu việc và bước duyệt bên Quy trình (hoặc gửi lại quy trình nếu hồ sơ bị từ chối): phiếu sẽ tự hoàn thành. Quản trị có thể đóng tay kèm lý do.';
+  }
+  return describeError(cause, fallback);
 }
