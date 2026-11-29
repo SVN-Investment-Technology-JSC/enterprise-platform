@@ -24,6 +24,8 @@ import type {
 import {
   evaluateInstanceSla,
   evaluateStepSla,
+  undecomposedTemplateCount,
+  undecomposedTemplateMessage,
   type ProcedureSlaView,
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
@@ -2409,6 +2411,12 @@ function ActionPanel({
   const stepSubtasks = (instance.subtasks ?? []).filter(
     (s) => s.stepInstanceId === current?.id,
   );
+  // Bước có đầu việc mẫu của thiết bị mà chưa "Lưu phân rã": server chặn Hoàn thành / Phê duyệt (409). Hiện lý do ngay cạnh
+  // nút thay vì để bấm rồi mới lỗi; quản trị override được bỏ qua nên nút vẫn bấm được (ghi chú vẫn hiện).
+  const undecomposedCount = undecomposedTemplateCount(instance, current);
+  const decompositionNote =
+    undecomposedCount > 0 && current ? undecomposedTemplateMessage(current.name, undecomposedCount) : undefined;
+  const decompositionBlocksPrimary = Boolean(decompositionNote) && !authorization?.isOverride;
   const mySubtaskIdSet = new Set(authorization?.mySubtaskIds ?? []);
   const myOpenSubtaskCount = stepSubtasks.filter(
     (s) => mySubtaskIdSet.has(s.id) && s.status !== 'completed' && s.status !== 'cancelled',
@@ -2535,7 +2543,7 @@ function ActionPanel({
           if (e.ctrlKey && e.key === 'Enter') {
             const primaryAction = effectiveActions.find((a) => a === 'approve' || a === 'complete');
             // QT-L3: vẫn đi qua bước xác nhận modal thay vì chạy thẳng.
-            if (primaryAction && !isActionBusy(primaryAction)) {
+            if (primaryAction && !isActionBusy(primaryAction) && !decompositionBlocksPrimary) {
               setConfirmPrimary(primaryAction);
             }
           }
@@ -2849,7 +2857,9 @@ function ActionPanel({
                         key={action}
                         type="button"
                         className={styles.primary}
-                        disabled={isActionBusy(action)}
+                        disabled={isActionBusy(action) || decompositionBlocksPrimary}
+                        title={decompositionNote}
+                        aria-describedby={decompositionNote ? 'procedure-decomposition-note' : undefined}
                         // QT-L3: mở modal xác nhận lớn, nền mờ trước khi thực thi.
                         onClick={() => setConfirmPrimary(action)}
                       >
@@ -2863,6 +2873,12 @@ function ActionPanel({
                       </button>
                     ))}
                 </div>
+                {decompositionNote && effectiveActions.some((action) => action === 'approve' || action === 'complete') ? (
+                  <p id="procedure-decomposition-note" className={styles.panelHint} role="note">
+                    {decompositionNote}
+                    {authorization?.isOverride ? ' (Quản trị vẫn có thể bỏ qua; việc bỏ qua được ghi vào lịch sử.)' : ''}
+                  </p>
+                ) : null}
               </>
             )}
           </div>

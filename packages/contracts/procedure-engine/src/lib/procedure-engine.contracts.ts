@@ -547,6 +547,11 @@ export interface ProcedureInstance {
   subtasks?: ProcedureSubtask[];
   /** Các đơn vật tư đã mở từ hồ sơ này; dùng để chỉ đặt THÊM phần khai mới. */
   materialOrders?: ProcedureMaterialOrder[];
+  /**
+   * Mã phiếu giữ chỗ vật tư của Kho cần nhả nhưng CHƯA nhả được (bước xong / huỷ / bị trả lại mà Kho lỗi).
+   * Giữ lại để thử lại ở lần hồ sơ đổi trạng thái sau hoặc khi quét định kỳ; nhả xong mới xoá khỏi danh sách.
+   */
+  pendingReservationReleases?: string[];
   /** Luật rẽ nhánh và thuộc tính quy trình, chụp lúc khởi tạo. Vắng mặt ở hồ sơ cũ = tuyến tính. */
   flow?: ProcedureFlowSnapshot;
   /** Chức danh của người khởi tạo lúc mở hồ sơ — gốc để tìm quản lý trực tiếp. */

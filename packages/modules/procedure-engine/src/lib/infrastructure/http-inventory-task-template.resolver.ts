@@ -1,4 +1,9 @@
-import type { InventoryTaskTemplateResolver } from '../application/inventory-task-template.port.js';
+import { PROCEDURE_INVENTORY_SOURCE_TYPE } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  InventoryReservationKeyConflictError,
+  InventoryReservationShortageError,
+  type InventoryTaskTemplateResolver,
+} from '../application/inventory-task-template.port.js';
 
 /** Calls the Inventory module's internal task-template endpoint over HTTP. */
 export class HttpInventoryTaskTemplateResolver implements InventoryTaskTemplateResolver {
@@ -69,15 +74,69 @@ export class HttpInventoryTaskTemplateResolver implements InventoryTaskTemplateR
     return body.byWarehouse ?? [];
   }
 
+  async reserveMaterials(
+    tenantId: string,
+    input: {
+      idempotencyKey: string;
+      instanceId: string;
+      notes?: string;
+      items: { materialCode: string; warehouseCode: string; quantityReserved: number }[];
+    },
+  ): Promise<{ reservationCode: string; status: string }> {
+    const response = await this.post(tenantId, 'reservations', {
+      idempotencyKey: input.idempotencyKey,
+      sourceType: PROCEDURE_INVENTORY_SOURCE_TYPE,
+      sourceId: input.instanceId,
+      referenceType: PROCEDURE_INVENTORY_SOURCE_TYPE,
+      referenceId: input.instanceId,
+      notes: input.notes,
+      items: input.items,
+    });
+    if (!response.ok) {
+      const body = await this.errorBody(response);
+      if (response.status === 409 && body.code === 'RESERVATION_INSUFFICIENT_STOCK') {
+        throw new InventoryReservationShortageError(
+          body.message ?? 'Kho không đủ tồn khả dụng để giữ vật tư.',
+          Array.isArray(body.shortages) ? (body.shortages as never) : [],
+        );
+      }
+      if (response.status === 409 && body.code === 'IDEMPOTENCY_KEY_CONFLICT') {
+        throw new InventoryReservationKeyConflictError(body.message ?? 'Khoá giữ chỗ đã dùng cho nội dung khác.');
+      }
+      throw new Error(`Inventory reservations trả về ${response.status}${body.message ? `: ${body.message}` : ''}.`);
+    }
+    const body = (await response.json()) as { reservationCode?: unknown; status?: unknown };
+    if (typeof body.reservationCode !== 'string' || !body.reservationCode) {
+      throw new Error('Kho không trả về mã phiếu giữ chỗ.');
+    }
+    return { reservationCode: body.reservationCode, status: typeof body.status === 'string' ? body.status : 'RESERVED' };
+  }
+
   async releaseReservation(tenantId: string, reservationCode: string): Promise<void> {
     const response = await this.post(
       tenantId,
       `reservations/${encodeURIComponent(reservationCode)}/release`,
       {},
     );
-    // 404 nghĩa là phiếu không còn — mục tiêu (không giữ hàng nữa) vẫn đạt.
-    if (!response.ok && response.status !== 404) {
-      throw new Error(`Inventory release trả về ${response.status}.`);
+    if (response.ok) return;
+    // Phiếu không còn (404, hoặc 400 INVALID_RESERVATION "không tìm thấy phiếu") thì mục tiêu — không giữ hàng nữa —
+    // đã đạt; nếu cứ coi là lỗi thì mã sẽ nằm trong hàng đợi thử lại mãi.
+    if (response.status === 404) return;
+    const body = await this.errorBody(response);
+    if (response.status === 400 && body.code === 'INVALID_RESERVATION') return;
+    throw new Error(`Inventory release trả về ${response.status}${body.message ? `: ${body.message}` : ''}.`);
+  }
+
+  private async errorBody(response: Response): Promise<{ code?: string; message?: string; shortages?: unknown }> {
+    try {
+      const body = (await response.json()) as { code?: unknown; message?: unknown; shortages?: unknown };
+      return {
+        code: typeof body.code === 'string' ? body.code : undefined,
+        message: typeof body.message === 'string' ? body.message : undefined,
+        shortages: body.shortages,
+      };
+    } catch {
+      return {};
     }
   }
 

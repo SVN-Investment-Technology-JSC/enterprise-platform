@@ -3,6 +3,8 @@ import {
   evaluateStepSla,
   isBlankAttributeValue,
   procedureBulkPlan,
+  undecomposedTemplateCount,
+  undecomposedTemplateMessage,
   type ProcedureAttributeDefinition,
   type ProcedureBulkAction,
   type ProcedureDefinition,
@@ -188,6 +190,10 @@ export function inlineBlocker(instance: OverviewInstance): string | undefined {
   if (subtasks.some((subtask) => subtask.status !== 'completed' && subtask.status !== 'cancelled')) {
     return 'Còn đầu việc chưa xong';
   }
+  // Bước có đầu việc mẫu của thiết bị mà chưa "Lưu phân rã" thì server chặn (409) — hiện lý do ngay thay vì để bấm rồi mới
+  // lỗi. Quản trị override được bỏ qua nên không bị chặn ở đây.
+  const planned = undecomposedTemplateCount(instance, step);
+  if (planned > 0 && !instance.authorization?.isOverride) return undecomposedTemplateMessage(step.name, planned);
   const authorization = instance.authorization;
   if (
     authorization?.currentRoleStage === 'E' &&

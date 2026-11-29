@@ -25,5 +25,8 @@ export class ProcedureInventoryEvents {
   async handle(tenantId: string, type: string, payload: unknown): Promise<void> {
     if (type !== PROCEDURE_INVENTORY_STOCK_ISSUED_EVENT || !isIssuedPayload(payload)) return;
     await this.procedures.applyInventoryStockIssued(tenantId, payload);
+    // Kho vừa ghi sổ nghĩa là Kho đang sống: nhân dịp này nhả nốt các phiếu giữ chỗ trước đó nhả lỗi.
+    // Chỉ best-effort — lỗi đã được ghi log trong ứng dụng, không được làm hỏng việc ghi lời báo đã cấp.
+    await this.procedures.sweepPendingReservationReleases?.(tenantId).catch(() => undefined);
   }
 }
