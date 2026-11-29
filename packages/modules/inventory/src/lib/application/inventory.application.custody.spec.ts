@@ -160,6 +160,12 @@ describe('InventoryApplication khóa tài sản đang cấp phát', () => {
     await expect(app.retireAsset(manager, 'TS-001')).rejects.toMatchObject({ code: 'ASSET_IN_CUSTODY' });
     expect(asset.update).not.toHaveBeenCalled();
   });
+
+  it('thanh lý chuyển người thực hiện cho store để sự kiện đổi trạng thái ghi được actor', async () => {
+    const { app, asset } = setup(material());
+    await app.retireAsset(manager, 'TS-001');
+    expect(asset.update).toHaveBeenCalledWith('t1', 'TS-001', { status: 'DISPOSED' }, undefined, { actorUserId: 'u1' });
+  });
 });
 
 describe('InventoryApplication khai báo tài sản ở tab Tài sản', () => {

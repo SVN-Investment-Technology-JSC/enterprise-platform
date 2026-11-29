@@ -130,9 +130,10 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
     },
     {
       provide: STOCKTAKE_STORE,
-      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
-        new PostgresStocktakeStore(references, pools),
-      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+      // Ghi sổ kiểm kê dùng chính kho chứng từ để tạo chứng từ điều chỉnh trên transaction của đợt.
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry, documents: PostgresStockDocumentStore) =>
+        new PostgresStocktakeStore(references, pools, documents),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry, STOCK_DOCUMENT_STORE],
     },
     {
       provide: StocktakeService,

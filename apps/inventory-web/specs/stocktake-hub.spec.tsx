@@ -188,9 +188,71 @@ describe('StocktakeHub', () => {
     expect(mockApi.postStocktake).toHaveBeenCalledTimes(1);
     expect(mockApi.postStocktake).toHaveBeenCalledWith('st-1');
     expect(mockApi.approveAndPostStocktake).not.toHaveBeenCalled();
-    resolvePost(session({ status: 'POSTED', documentCode: 'DC-0001' }));
+    resolvePost({ session: session({ status: 'POSTED', documentCode: 'DC-0001' }) });
     await waitFor(() => expect(onNotice).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /^Ghi sổ$/ })).toBeNull();
+    // Không có giữ chỗ thiếu hàng thì không có dải cảnh báo.
+    expect(screen.queryByText(/giữ chỗ không còn đủ hàng/)).toBeNull();
+  });
+
+  const shortfall = (patch: Record<string, unknown> = {}) => ({
+    materialCode: 'VT-001',
+    materialName: 'Cáp điện 3x2.5',
+    unit: 'Mét',
+    warehouseCode: 'KHO-1',
+    quantity: 5,
+    reserved: 8,
+    shortfall: 3,
+    reservationCodes: ['GH-0001'],
+    ...patch,
+  });
+
+  it('ghi sổ xong mà có giữ chỗ không còn đủ hàng: hiện cảnh báo vàng nêu mã, số thiếu, mã giữ chỗ; đóng được', async () => {
+    mockApi.approveAndPostStocktake.mockResolvedValue({
+      session: session({ status: 'POSTED', documentCode: 'DC-0001' }),
+      reservationShortfalls: [shortfall(), shortfall({ materialCode: 'VT-002', shortfall: 1.5, reservationCodes: [] })],
+    });
+    const { onNotice } = await setup({ viewerId: 'u-approver' });
+    fireEvent.click(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ }));
+    const confirmButtons = await screen.findAllByRole('button', { name: /Duyệt & Ghi sổ/ });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    const banner = await screen.findByRole('status');
+    expect(banner.textContent).toContain('Có 2 giữ chỗ không còn đủ hàng sau điều chỉnh:');
+    expect(banner.textContent).toContain('VT-001 (kho KHO-1) thiếu 3 Mét: giữ 8, tồn thực tế 5, giữ chỗ GH-0001');
+    expect(banner.textContent).toContain('VT-002');
+    expect(banner.textContent).toContain('không tự hủy giữ chỗ');
+    expect(banner.className).toContain('bg-amber-50');
+    expect(onNotice).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng cảnh báo giữ chỗ' }));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('ghi sổ lại (đợt đã duyệt) cũng hiện cảnh báo giữ chỗ thiếu hàng', async () => {
+    mockApi.postStocktake.mockResolvedValue({
+      session: session({ status: 'POSTED' }),
+      reservationShortfalls: [shortfall()],
+    });
+    await setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Ghi sổ$/ }));
+    expect((await screen.findByRole('status')).textContent).toContain('Có 1 giữ chỗ không còn đủ hàng sau điều chỉnh');
+  });
+
+  it('cảnh báo gọn khi nhiều mã: nêu 5 mã đầu rồi "và n mã khác"', async () => {
+    mockApi.approveAndPostStocktake.mockResolvedValue({
+      session: session({ status: 'POSTED' }),
+      reservationShortfalls: Array.from({ length: 7 }, (_, index) => shortfall({ materialCode: `VT-${index + 1}` })),
+    });
+    await setup({ viewerId: 'u-approver' });
+    fireEvent.click(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ }));
+    const confirmButtons = await screen.findAllByRole('button', { name: /Duyệt & Ghi sổ/ });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    const banner = await screen.findByRole('status');
+    expect(banner.textContent).toContain('Có 7 giữ chỗ');
+    expect(banner.textContent).toContain('VT-5 ');
+    expect(banner.textContent).not.toContain('VT-6 ');
+    expect(banner.textContent).toContain('và 2 mã khác');
   });
 
   it('không có quyền duyệt thì không có nút "Ghi sổ" cho đợt APPROVED', async () => {

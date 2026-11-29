@@ -50,7 +50,8 @@ const MAX_SCOPE_ITEMS = 2000;
  *
  * Ghi sổ không cập nhật tồn trực tiếp: tạo một chứng từ điều chỉnh (ADJUSTMENT,
  * nguồn `stocktake`) qua đúng đường ghi sổ của chứng từ kho, nên giá vốn, lô,
- * serial, sự kiện và sổ kho đều theo một luật.
+ * serial, sự kiện và sổ kho đều theo một luật. Chứng từ và việc đánh dấu đợt Đã
+ * ghi sổ nằm trong cùng một transaction của store (`postAtomically`).
  *
  * Không dùng decorator của Nest ở tầng application: module dựng service bằng
  * `useFactory` (xem `inventory.module.ts`).
@@ -229,66 +230,48 @@ export class StocktakeService {
   }
 
   /**
-   * Ghi sổ cân kho: tạo và ghi sổ một chứng từ điều chỉnh cho các dòng chênh
-   * lệch rồi đánh dấu đợt Đã ghi sổ. Gọi lại an toàn: chứng từ có khoá chống lặp
-   * theo đợt nên không bao giờ điều chỉnh hai lần; đợt đã ghi sổ trả kết quả cũ.
+   * Ghi sổ cân kho NGUYÊN TỬ: store khoá đợt rồi trong MỘT transaction tạo và ghi sổ chứng từ điều chỉnh cho các dòng
+   * chênh lệch và đánh dấu đợt Đã ghi sổ; lỗi ở đâu thì không gì được ghi. Gọi lại an toàn: chứng từ còn khoá chống
+   * lặp theo đợt nên không bao giờ điều chỉnh hai lần; đợt đã ghi sổ trả kết quả cũ.
+   *
+   * Kiểm kê phản ánh tồn thực tế nên điều chỉnh giảm không bị chặn bởi giữ chỗ: khi sau điều chỉnh có giữ chỗ không
+   * còn đủ hàng, kết quả mang `reservationShortfalls` để giao diện cảnh báo người bán. Không tự huỷ giữ chỗ.
    */
   async post(actor: InventoryActor, key: string): Promise<StocktakePostResult> {
     requireApprover(actor);
-    const session = await this.get(actor, key);
-    if (session.status === 'POSTED') {
-      const document = session.documentId
-        ? await this.documents.get(actor.tenantId, session.documentId)
-        : null;
-      return { session, document: document ?? undefined };
-    }
-    assertStocktakeTransition(session, 'post');
-
-    const lines = await this.stocktakes.lines(actor.tenantId, session.id);
-    const adjustments = buildAdjustmentLines(session.code, lines);
-
-    let documentId: string | undefined;
-    let document: StocktakePostResult['document'];
-    if (adjustments.length > 0) {
-      const drafts: StockDocumentLineDraft[] = adjustments.map((line) => ({
-        materialCode: line.materialCode,
-        quantity: line.quantity,
-        direction: line.direction,
-        unitCost: line.unitCost,
-        lot: line.lotNo ? { lotNo: line.lotNo } : undefined,
-        serials: line.serials,
-        note: line.note,
-      }));
-      const posted = await this.documents.createAndPost(
-        actor.tenantId,
-        {
+    const outcome = await this.stocktakes.postAtomically(actor.tenantId, key, {
+      actorId: actor.userId,
+      // Hai người ghi sổ cùng lúc: người sau thấy đợt đã Đã ghi sổ thì store trả kết quả, không gọi hàm này.
+      check: (current) => assertStocktakeTransition(current, 'post'),
+      buildDocument: (current, lines) => {
+        const adjustments = buildAdjustmentLines(current.code, lines);
+        if (adjustments.length === 0) return undefined;
+        const drafts: StockDocumentLineDraft[] = adjustments.map((line) => ({
+          materialCode: line.materialCode,
+          quantity: line.quantity,
+          direction: line.direction,
+          unitCost: line.unitCost,
+          lot: line.lotNo ? { lotNo: line.lotNo } : undefined,
+          serials: line.serials,
+          note: line.note,
+        }));
+        return {
           docType: 'ADJUSTMENT',
-          warehouseCode: session.warehouseCode,
+          warehouseCode: current.warehouseCode,
           sourceType: 'stocktake',
-          sourceId: session.id,
-          idempotencyKey: `stocktake:${session.id}`,
-          note: `Cân kho đợt kiểm kê ${session.code}`,
+          sourceId: current.id,
+          idempotencyKey: `stocktake:${current.id}`,
+          note: `Cân kho đợt kiểm kê ${current.code}`,
           createdBy: actor.userId,
           lines: drafts,
-        },
-        actor.userId,
-        // Đợt đã Đã duyệt (kiểm ở trên): ghi sổ cân kho không qua duyệt chứng từ lần nữa.
-        { origin: 'stocktake' },
-      );
-      document = posted.document;
-      documentId = posted.document.id;
-    }
-
-    const updated = await this.stocktakes.markPosted(
-      actor.tenantId,
-      session.id,
-      { documentId, actorId: actor.userId },
-      (current) => {
-        // Hai người ghi sổ cùng lúc: người sau thấy đợt đã Đã ghi sổ thì trả kết quả, không báo lỗi.
-        if (current.status !== 'POSTED') assertStocktakeTransition(current, 'post');
+        };
       },
-    );
-    return { session: updated, document };
+    });
+    let document = outcome.document;
+    if (!document && outcome.replayed && outcome.session.documentId) {
+      document = (await this.documents.get(actor.tenantId, outcome.session.documentId)) ?? undefined;
+    }
+    return { session: outcome.session, document, reservationShortfalls: outcome.reservationShortfalls };
   }
 
   private async allowSelfApproval(tenantId: string): Promise<boolean> {

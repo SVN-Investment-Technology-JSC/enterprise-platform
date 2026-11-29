@@ -94,6 +94,8 @@ describe('bộ lọc trạng thái và sắp xếp chu kỳ', () => {
     expect(matchesStatusFilter(running, toDraft(running), 'idle')).toBe(false);
     expect(matchesStatusFilter(paused, toDraft(paused), 'paused')).toBe(true);
     expect(matchesStatusFilter(running, toDraft(running), 'paused')).toBe(false);
+    const disposed = row({ cells: {}, pausedReason: 'ASSET_DISPOSED' });
+    expect(matchesStatusFilter(disposed, toDraft(disposed), 'paused')).toBe(true);
     expect(matchesStatusFilter(running, toDraft(running), 'unsaved')).toBe(false);
     expect(matchesStatusFilter(running, toggleFrequency(toDraft(running), 'week', '2026-11-29'), 'unsaved')).toBe(true);
     expect(matchesStatusFilter(running, toDraft(running), 'all')).toBe(true);

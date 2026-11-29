@@ -88,6 +88,8 @@ const MATRIX_IMPORT_HEADERS = ['Mã thiết bị', 'Tần suất', 'Ngày đến
 const PAUSED_REASON_LABEL: Record<NonNullable<MaintenanceMatrixRow['pausedReason']>, string> = {
   PROCEDURE_ENTITLEMENT_DISABLED: 'Tạm dừng: chưa bật module Quy trình',
   PROCEDURE_DEFINITION_UNAVAILABLE: 'Tạm dừng: quy trình đã ngừng dùng, hãy chọn quy trình khác',
+  ASSET_DISPOSED: 'Thiết bị đã thanh lý',
+  ASSET_RESTORED: 'Thiết bị đã khôi phục, lịch còn tạm dừng',
 };
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];

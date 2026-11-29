@@ -10,6 +10,7 @@ import type {
   StocktakeListQuery,
   StocktakeLotAllocation,
   StocktakePage,
+  StocktakeReservationShortfall,
   StocktakeSerialAllocation,
   StocktakeSession,
   UpdateStocktakeLineInput,
@@ -19,6 +20,8 @@ import type {
   NewStocktakeInput,
   StocktakeActor,
   StocktakeLineFilter,
+  StocktakePostOutcome,
+  StocktakePostPlan,
   StocktakeStore,
   StocktakeTransition,
 } from '../application/stocktake-store.port.js';
@@ -30,6 +33,7 @@ import {
 } from '../domain/inventory.error.js';
 import { stocktakePendingEvent } from './inventory-notification-events.js';
 import { writeInventoryOutbox } from './postgres-inventory-store.js';
+import { PostgresStockDocumentStore } from './postgres-stock-document.store.js';
 import { lineFigures, nextStocktakeCode, round3 } from '../domain/stocktake-policy.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -178,6 +182,11 @@ export class PostgresStocktakeStore implements StocktakeStore {
   constructor(
     private readonly references: TenantDatabaseRegistry,
     private readonly pools: PostgresPoolRegistry,
+    /** Ghi sổ chứng từ điều chỉnh trên transaction của đợt (`postAtomically`). */
+    private readonly documentStore: Pick<PostgresStockDocumentStore, 'createAndPostIn'> = new PostgresStockDocumentStore(
+      references,
+      pools,
+    ),
   ) {}
 
   protected poolFor(tenantId: string): Promise<Pool> {
@@ -490,6 +499,63 @@ export class PostgresStocktakeStore implements StocktakeStore {
     });
   }
 
+  async postAtomically(tenantId: string, key: string, plan: StocktakePostPlan): Promise<StocktakePostOutcome> {
+    const pool = await this.poolFor(tenantId);
+    // MỘT transaction: khoá đợt, dựng và ghi sổ chứng từ điều chỉnh, đánh dấu đợt Đã ghi sổ. Ném lỗi ở đâu thì
+    // `inTransaction` rollback tất cả: không có chứng từ mồ côi, không có đợt Đã ghi sổ mà thiếu chứng từ.
+    return inTransaction(pool, async (client) => {
+      const current = await this.loadSession(client, key, true);
+      if (!current) throw new StocktakeNotFoundError(key);
+      const lines = await this.loadLines(client, current.id);
+      // Đã ghi sổ (người khác vừa xong, hoặc gọi lại): không làm gì, báo lại giữ chỗ còn thiếu theo tồn hiện tại.
+      if (current.status === 'POSTED') {
+        return {
+          session: current,
+          replayed: true,
+          reservationShortfalls: await this.reservationShortfalls(client, current, lines),
+        };
+      }
+      plan.check(current);
+
+      const input = plan.buildDocument(current, lines);
+      let documentId: string | undefined;
+      let document: StocktakePostOutcome['document'];
+      if (input) {
+        // Ghi sổ theo tồn thực tế: giữ chỗ không chặn điều chỉnh giảm. Đợt đã Đã duyệt nên không qua duyệt chứng từ.
+        // Khoá chống lặp `stocktake:<id>`: đợt còn dang dở do lỗi cũ (chứng từ đã ghi sổ mà đợt chưa đánh dấu) thì
+        // nhận lại chứng từ đó, không tạo thêm.
+        const posted = await this.documentStore.createAndPostIn(client, tenantId, input, plan.actorId, {
+          origin: 'stocktake',
+          physicalCount: true,
+        });
+        if (posted.document.status !== 'POSTED') {
+          throw new InventoryError(
+            'STOCKTAKE_DOCUMENT_NOT_POSTED',
+            `Chứng từ điều chỉnh ${posted.document.code} của đợt ${current.code} chưa ghi sổ được (đang ${posted.document.status}).`,
+            409,
+          );
+        }
+        document = posted.document;
+        documentId = posted.document.id;
+      }
+
+      await client.query(
+        `UPDATE inventory_schema.stocktake_sessions
+            SET status = 'POSTED', document_id = $2, posted_by = $3, posted_at = now(), updated_at = now()
+          WHERE id = $1`,
+        [current.id, documentId ?? null, plan.actorId],
+      );
+      const session = await this.loadSession(client, current.id, false);
+      if (!session) throw new StocktakeNotFoundError(key);
+      return {
+        session,
+        document,
+        replayed: false,
+        reservationShortfalls: await this.reservationShortfalls(client, session, lines),
+      };
+    });
+  }
+
   async markPosted(
     tenantId: string,
     key: string,
@@ -516,6 +582,62 @@ export class PostgresStocktakeStore implements StocktakeStore {
   }
 
   // ------------------------------------------------------------------ nội bộ
+
+  /**
+   * Vật tư bị điều chỉnh giảm mà phần giữ chỗ không còn đủ hàng (khả dụng = tồn − giữ − không Đạt âm). Chỉ đọc, không
+   * đụng giữ chỗ nào: người bán tự quyết định giữ, đổi hay huỷ.
+   */
+  private async reservationShortfalls(
+    client: Queryable,
+    session: StocktakeSession,
+    lines: readonly StocktakeLine[],
+  ): Promise<StocktakeReservationShortfall[]> {
+    const materialIds = [
+      ...new Set(
+        lines.filter((line) => line.status !== 'UNCOUNTED' && line.difference < 0).map((line) => line.materialId),
+      ),
+    ];
+    if (materialIds.length === 0) return [];
+    const short = await client.query<Row>(
+      `SELECT b.material_id, m.code, m.name, m.unit, b.quantity, b.quantity_reserved, b.quantity_blocked
+         FROM inventory_schema.material_inventory b
+         JOIN inventory_schema.materials m ON m.id = b.material_id
+        WHERE b.warehouse_id = $1 AND b.location_id IS NULL AND b.material_id = ANY($2::uuid[])
+          AND b.quantity_reserved > 0
+          AND b.quantity - b.quantity_reserved - b.quantity_blocked < 0
+        ORDER BY m.code`,
+      [session.warehouseId, materialIds],
+    );
+    if (short.rows.length === 0) return [];
+    const open = await client.query<Row>(
+      `SELECT i.material_id, r.reservation_code
+         FROM inventory_schema.reservation_items i
+         JOIN inventory_schema.reservations r ON r.id = i.reservation_id
+        WHERE i.warehouse_id = $1 AND i.material_id = ANY($2::uuid[])
+          AND r.status IN ('RESERVED', 'PARTIALLY_ISSUED')
+          AND i.quantity_reserved > i.quantity_issued
+        ORDER BY r.created_at, r.reservation_code`,
+      [session.warehouseId, short.rows.map((row) => str(row.material_id))],
+    );
+    const codesByMaterial = groupBy(open.rows, (row) => str(row.material_id));
+    return short.rows.map((row) => {
+      const quantity = round3(num(row.quantity));
+      const reserved = round3(num(row.quantity_reserved));
+      const available = round3(quantity - reserved - num(row.quantity_blocked));
+      return {
+        materialCode: str(row.code),
+        materialName: opt(row.name),
+        unit: opt(row.unit),
+        warehouseCode: session.warehouseCode,
+        quantity,
+        reserved,
+        shortfall: round3(Math.min(reserved, -available)),
+        reservationCodes: (codesByMaterial.get(str(row.material_id)) ?? [])
+          .map((item) => str(item.reservation_code))
+          .slice(0, 20),
+      };
+    });
+  }
 
   /** Đọc đợt theo id hoặc mã; `lock` khoá hàng đợt (không khoá bảng join) cho thao tác đổi dữ liệu. */
   private async loadSession(client: Queryable, key: string, lock: boolean): Promise<StocktakeSession | null> {

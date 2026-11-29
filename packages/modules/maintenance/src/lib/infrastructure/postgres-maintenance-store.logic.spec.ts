@@ -104,6 +104,15 @@ describe('sinh phiếu và bỏ qua kỳ giữ ngày neo của lịch tháng', (
     expect((update?.params[1] as Date).toISOString()).toBe('2026-03-30T17:00:00.000Z'); // 31/03 00:00 giờ Việt Nam
   });
 
+  it('chỉ chọn lịch đang chạy (active): lịch tạm dừng vì thiết bị thanh lý không sinh phiếu, và bị khoá dòng khi chọn', async () => {
+    const { store, log } = setup((sql) => (sql.includes('pg_try_advisory_xact_lock') ? { rows: [{ acquired: true }] } : undefined));
+    await expect(store.generateDueOccurrences('tenant', NOW)).resolves.toBe(0);
+    const select = log.find((entry) => entry.sql.includes('FROM maintenance_schema.schedules s'));
+    expect(select?.sql).toMatch(/s\.status='active'/);
+    expect(select?.sql).toMatch(/FOR UPDATE OF s SKIP LOCKED/);
+    expect(log.some((entry) => entry.sql.includes('INSERT INTO maintenance_schema.occurrences'))).toBe(false);
+  });
+
   it('bỏ qua một kỳ: 30/04 -> 31/05 với neo 31', async () => {
     const { store, log } = setup((sql) => {
       if (sql.includes('SELECT * FROM maintenance_schema.schedules WHERE id')) {

@@ -1324,29 +1324,28 @@ export function submitStocktakeForApproval(sessionId: string): Promise<Stocktake
 }
 
 /**
- * Duyệt rồi ghi sổ cân kho. Server tạo chứng từ điều chỉnh trong một transaction
- * (nguồn `stocktake`), nên giao diện không còn tự gọi nhập xuất từng dòng.
+ * Duyệt rồi ghi sổ cân kho. Server tạo chứng từ điều chỉnh, ghi sổ và đánh dấu đợt Đã ghi sổ trong MỘT transaction
+ * (nguồn `stocktake`), nên giao diện không còn tự gọi nhập xuất từng dòng. Trả cả kết quả để hiện cảnh báo giữ chỗ
+ * thiếu hàng (`reservationShortfalls`): kiểm kê phản ánh tồn thực tế nên vẫn ghi sổ dù giữ chỗ không còn đủ hàng.
  * Đợt đã duyệt từ lần trước (ghi sổ lỗi giữa chừng) chỉ cần ghi sổ lại.
  */
-export async function approveAndPostStocktake(sessionId: string): Promise<StocktakeSession> {
+export async function approveAndPostStocktake(sessionId: string): Promise<StocktakePostResult> {
   const key = encodeURIComponent(sessionId);
   const current = await request<StocktakeSession>(`/stocktakes/${key}`, { cache: 'no-store' });
   if (current.status === 'PENDING_APPROVAL') {
     await request<StocktakeSession>(`/stocktakes/${key}/approve`, { method: 'POST' });
   }
-  const result = await request<StocktakePostResult>(`/stocktakes/${key}/post`, { method: 'POST' });
-  return result.session;
+  return request<StocktakePostResult>(`/stocktakes/${key}/post`, { method: 'POST' });
 }
 
 /**
  * Ghi sổ lại đợt đã duyệt (lần trước ghi sổ lỗi). Server có khoá chống lặp theo
  * đợt nên bấm lặp không điều chỉnh tồn hai lần; đợt đã ghi sổ trả kết quả cũ.
  */
-export async function postStocktake(sessionId: string): Promise<StocktakeSession> {
-  const result = await request<StocktakePostResult>(`/stocktakes/${encodeURIComponent(sessionId)}/post`, {
+export function postStocktake(sessionId: string): Promise<StocktakePostResult> {
+  return request<StocktakePostResult>(`/stocktakes/${encodeURIComponent(sessionId)}/post`, {
     method: 'POST',
   });
-  return result.session;
 }
 
 export function cancelStocktakeSession(sessionId: string, reason?: string): Promise<StocktakeSession> {

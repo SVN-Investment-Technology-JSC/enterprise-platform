@@ -36,10 +36,16 @@ export interface MaintenanceSchedule {
   readonly frequency: MaintenanceFrequency;
   readonly priority: MaintenancePriority;
   readonly status: MaintenanceScheduleStatus;
+  /**
+   * Vì sao lịch đang tạm dừng. `ASSET_DISPOSED`: Kho đã thanh lý thiết bị nên lịch tự dừng (không sinh phiếu nữa);
+   * `ASSET_RESTORED`: thiết bị đã được khôi phục sau thanh lý, lịch vẫn dừng cho tới khi người dùng bật lại bằng tay.
+   */
   readonly pausedReason?:
     | 'MANUAL'
     | 'PROCEDURE_ENTITLEMENT_DISABLED'
-    | 'PROCEDURE_DEFINITION_UNAVAILABLE';
+    | 'PROCEDURE_DEFINITION_UNAVAILABLE'
+    | 'ASSET_DISPOSED'
+    | 'ASSET_RESTORED';
   readonly startDate: string;
   readonly timezone: string;
   readonly nextDueAt?: string;
@@ -458,10 +464,15 @@ export interface MaintenanceMatrixRow {
   readonly assigneeId?: string;
   readonly assigneeName?: string;
   /**
-   * Có lịch của thiết bị bị tự tạm dừng vì quy trình: `PROCEDURE_DEFINITION_UNAVAILABLE` (quy trình đã ngừng dùng) hoặc
-   * `PROCEDURE_ENTITLEMENT_DISABLED` (tenant chưa bật module Quy trình). Để giao diện giải thích vì sao ô tick đang trống.
+   * Có lịch của thiết bị bị hệ thống tự tạm dừng: `PROCEDURE_DEFINITION_UNAVAILABLE` (quy trình đã ngừng dùng),
+   * `PROCEDURE_ENTITLEMENT_DISABLED` (tenant chưa bật module Quy trình), `ASSET_DISPOSED` (Kho đã thanh lý thiết bị) hoặc
+   * `ASSET_RESTORED` (thiết bị đã khôi phục, chờ bật lại lịch bằng tay). Để giao diện giải thích vì sao ô tick đang trống.
    */
-  readonly pausedReason?: 'PROCEDURE_DEFINITION_UNAVAILABLE' | 'PROCEDURE_ENTITLEMENT_DISABLED';
+  readonly pausedReason?:
+    | 'PROCEDURE_DEFINITION_UNAVAILABLE'
+    | 'PROCEDURE_ENTITLEMENT_DISABLED'
+    | 'ASSET_DISPOSED'
+    | 'ASSET_RESTORED';
   /** Chu kỳ đang bật; một thiết bị có thể có nhiều chu kỳ cùng lúc. */
   readonly cells: Readonly<Partial<Record<MaintenanceFrequency, MaintenanceMatrixCell>>>;
   readonly procedureDefinitionId?: string;

@@ -38,6 +38,7 @@ import { randomUUID } from 'node:crypto';
 import type { InventoryActor } from '../application/inventory.application.js';
 import type {
   AppendTransactionInput,
+  AssetChangeContext,
   CreateReservationInput,
   InstalledTracking,
   InventoryStore,
@@ -55,6 +56,7 @@ import {
 import { assetStatusEquivalents, normalizeAssetStatus } from '../domain/asset-status.js';
 import { likePattern } from '../domain/stock-movement.js';
 import type { LegacySupplierValue } from '../domain/supplier-catalog.js';
+import { assetStatusChangedEvent } from './inventory-asset-events.js';
 import { reservationCreatedEvent } from './inventory-reservation-events.js';
 import {
   EXPIRABLE_RESERVATION_SQL,
@@ -73,6 +75,40 @@ import {
 import { loadNotificationRouting, notificationKeyOf } from './inventory-notification-routing.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
+
+/**
+ * Sửa hồ sơ thiết bị có đổi trạng thái: khoá dòng, đọc trạng thái trước, sửa, rồi ghi sự kiện
+ * `inventory.asset.status-changed` vào outbox TRONG CÙNG transaction. Chỉ dòng `kind = 'ASSET'` mới phát sự kiện
+ * (mã vật tư trong kho cũng có cột trạng thái nhưng không phải thiết bị).
+ */
+async function updateAssetWithStatusEvent(
+  client: PoolClient,
+  tenantId: string,
+  code: string,
+  runUpdate: (db: Pick<Pool, 'query'>) => Promise<{ rows: Row[] }>,
+  context?: AssetChangeContext,
+): Promise<Asset | null> {
+  const before = (
+    await client.query<Row>(
+      `SELECT status, kind FROM inventory_schema.materials WHERE code = $1 FOR UPDATE`,
+      [code],
+    )
+  ).rows[0];
+  const row = (await runUpdate(client)).rows[0];
+  if (!row) return null;
+  if (before && before.kind === 'ASSET') {
+    const event = assetStatusChangedEvent({
+      assetId: str(row.id),
+      assetCode: str(row.code),
+      assetName: str(row.name),
+      previousStatus: before.status,
+      status: row.status,
+      actorUserId: context?.actorUserId,
+    });
+    if (event) await writeInventoryOutbox(client, tenantId, event);
+  }
+  return mapAsset(row);
+}
 
 const str = (value: unknown): string => String(value);
 const opt = (value: unknown): string | undefined =>
@@ -953,6 +989,7 @@ export class PostgresInventoryStore implements InventoryStore {
       code: string,
       patch: UpdateAssetRequest,
       parentId?: string | null,
+      context?: AssetChangeContext,
     ): Promise<Asset | null> => {
       const pool = await this.poolFor(tenantId);
       // COALESCE trên tham số NULL: bỏ trống một trường nghĩa là giữ nguyên,
@@ -960,7 +997,7 @@ export class PostgresInventoryStore implements InventoryStore {
       // (parentId === undefined) với "gỡ lên gốc" (parentCode === null), nên
       // dùng thêm một cờ boolean.
       const clearParent = patch.parentCode === null;
-      const result = await pool.query<Row>(
+      const runUpdate = (db: Pick<Pool, 'query'>) => db.query<Row>(
         `UPDATE inventory_schema.assets
             SET specs = COALESCE($2::jsonb, specs),
                 task_template = COALESCE($3::jsonb, task_template),
@@ -1008,7 +1045,15 @@ export class PostgresInventoryStore implements InventoryStore {
           patch.type?.trim() || null,
         ],
       );
-      return result.rows[0] ? mapAsset(result.rows[0]) : null;
+      // Đổi trạng thái (thanh lý, khôi phục...) phải phát sự kiện cùng transaction với thay đổi, để Bảo trì không
+      // bao giờ thấy thiết bị đã thanh lý mà sự kiện lại mất (hay sự kiện đi mà thay đổi bị huỷ).
+      if (normalizeAssetStatus(patch.status) === undefined) {
+        const result = await runUpdate(pool);
+        return result.rows[0] ? mapAsset(result.rows[0]) : null;
+      }
+      return inTransaction(pool, (client) =>
+        updateAssetWithStatusEvent(client, tenantId, code, runUpdate, context),
+      );
     },
   };
 
@@ -1143,10 +1188,11 @@ export class PostgresInventoryStore implements InventoryStore {
       code: string,
       patch: UpdateAssetRequest,
       parentId?: string | null,
+      context?: AssetChangeContext,
     ): Promise<Asset | null> => {
       const pool = await this.poolFor(tenantId);
       const clearParent = parentId === null;
-      const result = await pool.query<Row>(
+      const runUpdate = (db: Pick<Pool, 'query'>) => db.query<Row>(
         `UPDATE inventory_schema.materials
             SET specs = COALESCE($2::jsonb, specs),
                 task_template = COALESCE($3::jsonb, task_template),
@@ -1194,7 +1240,13 @@ export class PostgresInventoryStore implements InventoryStore {
           patch.type?.trim() || null,
         ],
       );
-      return result.rows[0] ? mapAsset(result.rows[0]) : null;
+      if (normalizeAssetStatus(patch.status) === undefined) {
+        const result = await runUpdate(pool);
+        return result.rows[0] ? mapAsset(result.rows[0]) : null;
+      }
+      return inTransaction(pool, (client) =>
+        updateAssetWithStatusEvent(client, tenantId, code, runUpdate, context),
+      );
     },
 
     createInstalledUnit: async (

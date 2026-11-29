@@ -1940,10 +1940,31 @@ export interface StocktakeLinesResult {
   readonly lines: readonly StocktakeLine[];
 }
 
+/**
+ * Vật tư có giữ chỗ không còn đủ hàng sau khi ghi sổ kiểm kê. Kiểm kê phản ánh tồn
+ * thực tế nên vẫn ghi sổ được; hệ thống KHÔNG tự huỷ giữ chỗ, người bán xử lý.
+ */
+export interface StocktakeReservationShortfall {
+  readonly materialCode: string;
+  readonly materialName?: string;
+  readonly unit?: string;
+  readonly warehouseCode: string;
+  /** Tồn thực tế sau điều chỉnh. */
+  readonly quantity: number;
+  /** Số lượng đang giữ chỗ. */
+  readonly reserved: number;
+  /** Số lượng giữ chỗ không còn hàng bảo đảm (luôn dương). */
+  readonly shortfall: number;
+  /** Mã các giữ chỗ còn mở của vật tư tại kho (tối đa 20, cũ nhất trước). */
+  readonly reservationCodes: readonly string[];
+}
+
 export interface StocktakePostResult {
   readonly session: StocktakeSession;
   /** Chứng từ điều chỉnh đã ghi sổ; trống khi đợt không có dòng chênh lệch. */
   readonly document?: StockDocument;
+  /** Giữ chỗ thiếu hàng sau điều chỉnh; trống hoặc vắng khi không có. */
+  readonly reservationShortfalls?: readonly StocktakeReservationShortfall[];
 }
 
 export interface CreateStocktakeRequest {

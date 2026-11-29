@@ -67,6 +67,19 @@ describe('Ma trận bảo trì', () => {
   afterAll(() => jest.useRealTimers());
   beforeEach(() => window.localStorage.clear());
 
+  it('thiết bị đã thanh lý hiện nhãn lý do tạm dừng ngay trên dòng', () => {
+    renderBoard({
+      matrix: {
+        ...MATRIX,
+        rows: [
+          { asset: { code: 'MBA-T1', name: 'MBA-T1', type: 'UNKNOWN' }, cells: {}, priority: 'Normal', pausedReason: 'ASSET_DISPOSED' },
+          ...MATRIX.rows,
+        ],
+      },
+    });
+    expect(screen.getByText('Thiết bị đã thanh lý')).toBeTruthy();
+  });
+
   it('sắp xếp theo tên thiết bị khi bấm tiêu đề cột, không có cột mã bản ghi riêng', () => {
     renderBoard();
     expect(deviceNames()).toEqual(['Bơm tuần hoàn 2', expect.stringContaining('Máy biến áp'), 'Quạt làm mát 3']);

@@ -216,17 +216,17 @@ export class MaintenanceApplication {
           };
         }
         const assigned = own.find((schedule) => schedule.assigneeId);
-        const pausedByProcedure = own.find(
-          (schedule) =>
-            schedule.status === 'paused' &&
-            (schedule.pausedReason === 'PROCEDURE_DEFINITION_UNAVAILABLE' ||
-              schedule.pausedReason === 'PROCEDURE_ENTITLEMENT_DISABLED'),
-        );
+        // Thiết bị đã thanh lý/khôi phục là lý do nặng nhất nên đứng trước lý do về quy trình.
+        const autoPaused = (reasons: readonly string[]) =>
+          own.find((schedule) => schedule.status === 'paused' && reasons.includes(String(schedule.pausedReason)));
+        const autoPausedSchedule =
+          autoPaused(['ASSET_DISPOSED', 'ASSET_RESTORED']) ??
+          autoPaused(['PROCEDURE_DEFINITION_UNAVAILABLE', 'PROCEDURE_ENTITLEMENT_DISABLED']);
         return {
           asset,
           assigneeId: assigned?.assigneeId,
           assigneeName: assigned?.assigneeName,
-          pausedReason: pausedByProcedure?.pausedReason as MaintenanceMatrixRow['pausedReason'],
+          pausedReason: autoPausedSchedule?.pausedReason as MaintenanceMatrixRow['pausedReason'],
           cells,
           procedureDefinitionId: own.find((schedule) => schedule.procedureDefinitionId)
             ?.procedureDefinitionId,

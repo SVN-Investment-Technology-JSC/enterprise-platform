@@ -6,3 +6,4 @@ export * from './lib/maintenance-jobs.factory.js';
 export * from './lib/infrastructure/maintenance-procedure-events.js';
 export * from './lib/application/procedure-progress.port.js';
 export * from './lib/infrastructure/http-procedure-progress.js';
+export * from './lib/infrastructure/maintenance-asset-events.js';

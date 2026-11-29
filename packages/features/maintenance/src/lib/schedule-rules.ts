@@ -359,6 +359,18 @@ export function describeStatus(schedule: MaintenanceSchedule, health: ProcedureH
       };
     case 'PROCEDURE_ENTITLEMENT_DISABLED':
       return { label: 'Tạm dừng', tone: 'paused', note: 'Tự dừng vì module Quy trình đang tắt.' };
+    case 'ASSET_DISPOSED':
+      return {
+        label: 'Tạm dừng',
+        tone: 'paused',
+        note: 'Thiết bị đã thanh lý nên lịch tự dừng, không sinh phiếu mới. Nếu thiết bị được khôi phục, bạn có thể chạy lại.',
+      };
+    case 'ASSET_RESTORED':
+      return {
+        label: 'Tạm dừng',
+        tone: 'paused',
+        note: 'Thiết bị đã được khôi phục sau thanh lý. Lịch vẫn dừng, bấm Chạy lại nếu cần bảo trì tiếp.',
+      };
     case 'MANUAL':
       return { label: 'Tạm dừng', tone: 'paused', note: 'Đã được tạm dừng thủ công.' };
     default:

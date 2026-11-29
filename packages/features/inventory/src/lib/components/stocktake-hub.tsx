@@ -5,6 +5,7 @@ import { useInventoryPermissions } from '../inventory-permissions';
 import type {
   StocktakeSession,
   StocktakeLine,
+  StocktakeReservationShortfall,
   StocktakeStatus,
 } from '@enterprise-platform/contracts-inventory';
 import type { InventoryWorkspace } from '../inventory-api';
@@ -83,6 +84,48 @@ function errorMessage(err: unknown, fallback = 'Lỗi không xác định'): str
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
+/** Số mã nêu tên trong dải cảnh báo; phần còn lại gộp thành "và n mã khác". */
+const SHORTFALL_LISTED = 5;
+
+/**
+ * Cảnh báo vàng sau ghi sổ kiểm kê: điều chỉnh giảm đã trừ vào tồn thực tế nên một số giữ chỗ không còn đủ hàng.
+ * Hệ thống không tự huỷ giữ chỗ; người bán xử lý (đổi, giảm hoặc huỷ giữ chỗ).
+ */
+export function ReservationShortfallBanner({
+  shortfalls,
+  onDismiss,
+}: {
+  shortfalls: readonly StocktakeReservationShortfall[];
+  onDismiss: () => void;
+}) {
+  const listed = shortfalls.slice(0, SHORTFALL_LISTED);
+  const rest = shortfalls.length - listed.length;
+  const detail = listed
+    .map((item) => {
+      const codes = item.reservationCodes.length ? `, giữ chỗ ${item.reservationCodes.slice(0, 3).join(', ')}` : '';
+      return `${item.materialCode} (kho ${item.warehouseCode}) thiếu ${formatNumber(item.shortfall)}${item.unit ? ` ${item.unit}` : ''}: giữ ${formatNumber(item.reserved)}, tồn thực tế ${formatNumber(item.quantity)}${codes}`;
+    })
+    .join('; ');
+  return (
+    <div
+      role="status"
+      className="flex flex-none items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800"
+    >
+      <AlertTriangle size={16} className="mt-0.5 flex-none text-amber-600" aria-hidden="true" />
+      <p className="m-0 min-w-0 flex-1 break-words">
+        <strong>
+          Có {shortfalls.length} giữ chỗ không còn đủ hàng sau điều chỉnh:
+        </strong>{' '}
+        {detail}
+        {rest > 0 ? ` và ${rest} mã khác` : ''}. Hệ thống không tự hủy giữ chỗ; hãy trao đổi với bộ phận bán hàng để xử lý.
+      </p>
+      <Button type="button" variant="ghost" size="icon" aria-label="Đóng cảnh báo giữ chỗ" title="Đóng cảnh báo" onClick={onDismiss}>
+        <X size={14} />
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Người xem là người lập hoặc người gửi duyệt đợt, và cấu hình không cho tự duyệt.
  * Chỉ để ẩn nút: server vẫn chặn tự duyệt (`SELF_APPROVAL_FORBIDDEN`).
@@ -138,6 +181,8 @@ export function StocktakeHub({
   const [cancelReasonInput, setCancelReasonInput] = useState('');
   const [cancelReasonError, setCancelReasonError] = useState<string>();
   const [posting, setPosting] = useState(false);
+  // Giữ chỗ không còn đủ hàng sau ghi sổ kiểm kê: hiện dải cảnh báo vàng cho đến khi người dùng đóng.
+  const [postWarning, setPostWarning] = useState<{ sessionId: string; shortfalls: readonly StocktakeReservationShortfall[] }>();
 
   // Ai đang xem và cấu hình tự duyệt: để ẩn nút duyệt với chính người lập/gửi duyệt.
   const [viewerId, setViewerId] = useState<string>();
@@ -383,10 +428,17 @@ export function StocktakeHub({
     try {
       // Server duyệt rồi tạo chứng từ điều chỉnh (nguồn kiểm kê) trong một transaction.
       // Đợt đã duyệt (ghi sổ lần trước lỗi) chỉ ghi sổ lại; server chống ghi lặp.
-      const updated = retryOnly
+      const result = retryOnly
         ? await postStocktake(selectedSessionId)
         : await approveAndPostStocktake(selectedSessionId);
+      const updated = result.session;
       setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      // Kiểm kê ghi sổ theo tồn thực tế nên không bị giữ chỗ chặn; giữ chỗ nào không còn đủ hàng thì báo người bán xử lý.
+      setPostWarning(
+        result.reservationShortfalls?.length
+          ? { sessionId: updated.id, shortfalls: result.reservationShortfalls }
+          : undefined,
+      );
       setLines(await loadStocktakeLines(selectedSessionId, workspace));
       if (onNotice) {
         onNotice(
@@ -920,6 +972,10 @@ export function StocktakeHub({
               ) : null}
             </div>
           </div>
+
+          {postWarning && postWarning.sessionId === selectedSession.id ? (
+            <ReservationShortfallBanner shortfalls={postWarning.shortfalls} onDismiss={() => setPostWarning(undefined)} />
+          ) : null}
 
           {/* Dải chỉ số tổng hợp đợt kiểm kê (một dòng) */}
           <dl className="m-0 flex flex-none flex-wrap items-baseline gap-x-6 gap-y-1 border-b border-slate-200 bg-slate-50 px-4 py-2 text-sm">

@@ -3,19 +3,29 @@ import type {
   SettingsEntry,
   StockDocument,
   StocktakeLine,
+  StocktakeReservationShortfall,
   StocktakeSession,
 } from '@enterprise-platform/contracts-inventory';
 import type { InventoryActor } from './inventory.application.js';
 import type { InventoryStore } from './inventory-store.port.js';
-import type { NewStockDocumentInput, StockDocumentStore } from './stock-document-store.port.js';
+import type { NewStockDocumentInput, PostOptions, StockDocumentStore } from './stock-document-store.port.js';
 import { StocktakeService } from './stocktake.service.js';
-import type { StocktakeStore, StocktakeTransition } from './stocktake-store.port.js';
+import type {
+  StocktakePostOutcome,
+  StocktakePostPlan,
+  StocktakeStore,
+  StocktakeTransition,
+} from './stocktake-store.port.js';
 
 /** Store kiểm kê giả trong bộ nhớ: chạy `check` trên bản ghi hiện có rồi mới đổi, như store thật làm sau khi khoá. */
 class FakeStocktakeStore {
   readonly sessions = new Map<string, StocktakeSession>();
   readonly lineMap = new Map<string, StocktakeLine[]>();
-  markPostedCalls = 0;
+  postCalls = 0;
+  /** Lỗi mô phỏng ở bước đánh dấu đợt, sau khi chứng từ đã ghi sổ trong cùng giao dịch. */
+  failAfterDocument?: Error;
+  shortfalls: StocktakeReservationShortfall[] = [];
+  documents!: FakeStockDocumentStore;
 
   async get(_tenantId: string, key: string): Promise<StocktakeSession | null> {
     return this.sessions.get(key) ?? null;
@@ -44,36 +54,80 @@ class FakeStocktakeStore {
     return next;
   }
 
-  async markPosted(
-    _tenantId: string,
-    key: string,
-    input: { readonly documentId?: string; readonly actorId: string },
-    check: (current: StocktakeSession) => void,
-  ): Promise<StocktakeSession> {
-    this.markPostedCalls += 1;
+  /**
+   * Giao dịch giả: chụp trạng thái đợt và chứng từ trước, lỗi ở bất kỳ bước nào (dựng chứng từ, ghi sổ, đánh dấu đợt)
+   * thì khôi phục cả hai như ROLLBACK của store thật.
+   */
+  async postAtomically(_tenantId: string, key: string, plan: StocktakePostPlan): Promise<StocktakePostOutcome> {
+    this.postCalls += 1;
     const current = this.sessions.get(key);
     if (!current) throw new Error('not found');
-    check(current);
-    if (current.status === 'POSTED') return current;
-    const next: StocktakeSession = { ...current, status: 'POSTED', documentId: input.documentId, documentCode: input.documentId ? `DC-${input.documentId}` : undefined };
-    this.sessions.set(key, next);
-    return next;
+    if (current.status === 'POSTED') {
+      return { session: current, replayed: true, reservationShortfalls: this.shortfalls };
+    }
+    plan.check(current);
+    const snapshot = this.documents.snapshot();
+    try {
+      const input = plan.buildDocument(current, this.lineMap.get(key) ?? []);
+      let document: StockDocument | undefined;
+      if (input) {
+        document = (await this.documents.createAndPost('tenant', input, plan.actorId, { origin: 'stocktake', physicalCount: true }))
+          .document;
+      }
+      if (this.failAfterDocument) throw this.failAfterDocument;
+      const next: StocktakeSession = {
+        ...current,
+        status: 'POSTED',
+        documentId: document?.id,
+        documentCode: document?.code,
+      };
+      this.sessions.set(key, next);
+      return { session: next, document, replayed: false, reservationShortfalls: this.shortfalls };
+    } catch (error) {
+      this.documents.restore(snapshot);
+      throw error;
+    }
   }
 }
 
 /** Store chứng từ giả: ghi lại mỗi lần tạo và ghi sổ; `failWith` mô phỏng ghi sổ lỗi (âm tồn...). */
 class FakeStockDocumentStore {
   readonly documents = new Map<string, StockDocument>();
-  readonly posted: NewStockDocumentInput[] = [];
+  readonly byKey = new Map<string, StockDocument>();
+  posted: NewStockDocumentInput[] = [];
+  /** Tuỳ chọn ghi sổ của từng lần gọi, để kiểm kiểm kê ghi sổ theo tồn thực tế. */
+  readonly options: PostOptions[] = [];
   failWith?: Error;
 
   async get(_tenantId: string, key: string): Promise<StockDocument | null> {
     return this.documents.get(key) ?? null;
   }
 
-  async createAndPost(_tenantId: string, input: NewStockDocumentInput): Promise<PostedStockDocument> {
+  snapshot() {
+    return { documents: new Map(this.documents), byKey: new Map(this.byKey), posted: [...this.posted], options: [...this.options] };
+  }
+
+  restore(snapshot: ReturnType<FakeStockDocumentStore['snapshot']>): void {
+    this.documents.clear();
+    snapshot.documents.forEach((value, key) => this.documents.set(key, value));
+    this.byKey.clear();
+    snapshot.byKey.forEach((value, key) => this.byKey.set(key, value));
+    this.posted = snapshot.posted;
+    this.options.splice(0, this.options.length, ...snapshot.options);
+  }
+
+  /** Khoá chống lặp đã có chứng từ thì trả chứng từ cũ, như `insertDocument` của store thật. */
+  async createAndPost(
+    _tenantId: string,
+    input: NewStockDocumentInput,
+    _postedBy: string,
+    options: PostOptions = {},
+  ): Promise<PostedStockDocument> {
     if (this.failWith) throw this.failWith;
+    const existing = input.idempotencyKey ? this.byKey.get(input.idempotencyKey) : undefined;
+    if (existing) return { document: existing, transactions: [] };
     this.posted.push(input);
+    this.options.push(options);
     const id = `doc-${this.posted.length}`;
     const document: StockDocument = {
       id,
@@ -89,6 +143,7 @@ class FakeStockDocumentStore {
       lines: [],
     };
     this.documents.set(id, document);
+    if (input.idempotencyKey) this.byKey.set(input.idempotencyKey, document);
     return { document, transactions: [] };
   }
 }
@@ -187,6 +242,7 @@ describe('StocktakeService duyệt và ghi sổ', () => {
   beforeEach(() => {
     stocktakes = new FakeStocktakeStore();
     documents = new FakeStockDocumentStore();
+    stocktakes.documents = documents;
     stocktakes.sessions.set('st-1', session());
     stocktakes.lineMap.set('st-1', [
       line({ materialCode: 'VT-A', systemQuantity: 10, actualQuantity: 12 }),
@@ -255,26 +311,55 @@ describe('StocktakeService duyệt và ghi sổ', () => {
     const first = await service().post(approver, 'st-1');
     const second = await service().post(approver, 'st-1');
     expect(documents.posted).toHaveLength(1);
-    expect(stocktakes.markPostedCalls).toBe(1);
+    expect(stocktakes.postCalls).toBe(2);
     expect(second.session).toEqual(first.session);
     expect(second.document?.id).toBe(first.document?.id);
   });
 
-  it('người ghi sổ sau trong lúc tranh chấp thấy đợt đã ghi sổ thì không báo lỗi', async () => {
+  it('người ghi sổ sau trong lúc tranh chấp thấy đợt đã ghi sổ thì trả kết quả, không báo lỗi', async () => {
+    // Người thứ hai đã ghi sổ xong khi người thứ nhất còn chờ khoá đợt: store trả đợt Đã ghi sổ kèm chứng từ.
     stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
-    const svc = service();
-    // Người thứ nhất đã đọc đợt APPROVED; trước khi người đó đánh dấu, người thứ hai đã ghi sổ xong.
-    const originalMark = stocktakes.markPosted.bind(stocktakes);
-    let raced = false;
-    stocktakes.markPosted = async (tenantId, key, input, check) => {
-      if (!raced) {
-        raced = true;
-        stocktakes.sessions.set(key, session({ status: 'POSTED', documentId: 'doc-1' }));
-      }
-      return originalMark(tenantId, key, input, check);
-    };
-    const result = await svc.post(approver, 'st-1');
+    const done = await service().post(approver, 'st-1');
+    const result = await service().post(approver, 'st-1');
     expect(result.session.status).toBe('POSTED');
+    expect(result.document?.id).toBe(done.document?.id);
+    expect(documents.posted).toHaveLength(1);
+  });
+
+  it('ghi sổ theo tồn thực tế: chứng từ điều chỉnh khai origin stocktake và physicalCount', async () => {
+    stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
+    await service().post(approver, 'st-1');
+    expect(documents.options).toEqual([{ origin: 'stocktake', physicalCount: true }]);
+  });
+
+  it('giữ chỗ thiếu hàng sau điều chỉnh giảm: vẫn ghi sổ và trả cảnh báo cho giao diện', async () => {
+    stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
+    const shortfall: StocktakeReservationShortfall = {
+      materialCode: 'VT-B',
+      materialName: 'Vật tư B',
+      unit: 'Cái',
+      warehouseCode: 'KHO-1',
+      quantity: 4,
+      reserved: 5,
+      shortfall: 1,
+      reservationCodes: ['GH-0001'],
+    };
+    stocktakes.shortfalls = [shortfall];
+    const result = await service().post(approver, 'st-1');
+    expect(result.session.status).toBe('POSTED');
+    expect(result.reservationShortfalls).toEqual([shortfall]);
+    // Không tự huỷ giữ chỗ: service chỉ gọi store kiểm kê và chứng từ, không có đường nào đụng giữ chỗ.
+    expect(documents.posted).toHaveLength(1);
+
+    // Gọi lại cùng đợt vẫn báo giữ chỗ còn thiếu.
+    const again = await service().post(approver, 'st-1');
+    expect(again.reservationShortfalls).toEqual([shortfall]);
+  });
+
+  it('không có giữ chỗ thiếu thì danh sách cảnh báo rỗng', async () => {
+    stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
+    const result = await service().post(approver, 'st-1');
+    expect(result.reservationShortfalls).toEqual([]);
   });
 
   it('đợt không chênh lệch: ghi sổ không sinh chứng từ', async () => {
@@ -300,22 +385,85 @@ describe('StocktakeService duyệt và ghi sổ', () => {
     const error = await rejection(service().post(approver, 'st-1'));
     expect(error).toMatchObject({ statusCode: 409, code: 'STOCKTAKE_SERIAL_MISMATCH' });
     expect(documents.posted).toHaveLength(0);
-    expect(stocktakes.markPostedCalls).toBe(0);
     expect(stocktakes.sessions.get('st-1')?.status).toBe('APPROVED');
   });
 
-  it('ghi sổ chứng từ lỗi (ví dụ âm tồn) thì đợt giữ Đã duyệt, gọi lại được sau khi sửa', async () => {
+  it('ghi sổ chứng từ lỗi (ví dụ âm tồn thực tế) thì đợt giữ Đã duyệt, gọi lại được sau khi sửa', async () => {
     stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
     documents.failWith = Object.assign(new Error('Tồn kho không đủ để xuất VT-B.'), { statusCode: 400 });
     await expect(service().post(approver, 'st-1')).rejects.toThrow('Tồn kho không đủ để xuất VT-B.');
     expect(documents.posted).toHaveLength(0);
-    expect(stocktakes.markPostedCalls).toBe(0);
     expect(stocktakes.sessions.get('st-1')?.status).toBe('APPROVED');
 
     documents.failWith = undefined;
     const retried = await service().post(approver, 'st-1');
     expect(retried.session.status).toBe('POSTED');
     expect(documents.posted).toHaveLength(1);
+  });
+
+  it('nguyên tử: lỗi ở bước đánh dấu đợt (sau khi chứng từ đã ghi sổ) rollback cả chứng từ', async () => {
+    stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
+    stocktakes.failAfterDocument = new Error('mất kết nối khi đánh dấu đợt');
+    await expect(service().post(approver, 'st-1')).rejects.toThrow('mất kết nối khi đánh dấu đợt');
+    // Không chứng từ mồ côi, không khoá chống lặp còn sót, đợt vẫn Đã duyệt.
+    expect(documents.posted).toHaveLength(0);
+    expect(documents.documents.size).toBe(0);
+    expect(documents.byKey.size).toBe(0);
+    expect(stocktakes.sessions.get('st-1')?.status).toBe('APPROVED');
+
+    // Gọi lại sau lỗi: đúng một chứng từ, đợt Đã ghi sổ gắn đúng chứng từ đó.
+    stocktakes.failAfterDocument = undefined;
+    const retried = await service().post(approver, 'st-1');
+    expect(retried.session.status).toBe('POSTED');
+    expect(documents.posted).toHaveLength(1);
+    expect(retried.session.documentId).toBe(retried.document?.id);
+  });
+
+  it('lỗi ở mọi điểm giữa các bước đều phục hồi: không nhân đôi chứng từ, không bỏ sót đánh dấu', async () => {
+    const failures: Array<() => void> = [
+      () => { documents.failWith = new Error('lỗi khi ghi sổ chứng từ'); },
+      () => { stocktakes.failAfterDocument = new Error('lỗi khi đánh dấu đợt'); },
+    ];
+    for (const inject of failures) {
+      stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
+      documents.restore({ documents: new Map(), byKey: new Map(), posted: [], options: [] });
+      inject();
+      await expect(service().post(approver, 'st-1')).rejects.toThrow();
+      expect(documents.posted).toHaveLength(0);
+      expect(stocktakes.sessions.get('st-1')?.status).toBe('APPROVED');
+      documents.failWith = undefined;
+      stocktakes.failAfterDocument = undefined;
+      // Thử lại hai lần liên tiếp (người dùng bấm lại): vẫn một chứng từ, một lần đánh dấu.
+      const first = await service().post(approver, 'st-1');
+      const second = await service().post(approver, 'st-1');
+      expect(documents.posted).toHaveLength(1);
+      expect(first.session.status).toBe('POSTED');
+      expect(second.document?.id).toBe(first.document?.id);
+    }
+  });
+
+  it('đợt còn dang dở do lỗi cũ (chứng từ đã ghi sổ theo khoá mà đợt chưa đánh dấu): gọi lại nhận chứng từ cũ, không tạo thêm', async () => {
+    stocktakes.sessions.set('st-1', session({ status: 'APPROVED' }));
+    // Trạng thái do đường hai giao dịch cũ để lại: chứng từ có khoá stocktake:st-1 đã POSTED.
+    const legacy: StockDocument = {
+      id: 'doc-legacy',
+      code: 'PDC-LEGACY',
+      docType: 'ADJUSTMENT',
+      status: 'POSTED',
+      warehouseId: 'w1',
+      warehouseCode: 'KHO-1',
+      documentDate: '2026-11-20',
+      createdBy: 'approver',
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+      lines: [],
+    };
+    documents.documents.set(legacy.id, legacy);
+    documents.byKey.set('stocktake:st-1', legacy);
+    const result = await service().post(approver, 'st-1');
+    expect(result.session).toMatchObject({ status: 'POSTED', documentId: 'doc-legacy' });
+    expect(result.document?.id).toBe('doc-legacy');
+    expect(documents.posted).toHaveLength(0);
   });
 
   it('chưa duyệt thì không ghi sổ được', async () => {

@@ -136,7 +136,7 @@ export type MatrixStatusFilter = 'all' | 'idle' | 'paused' | 'unsaved';
 export const STATUS_FILTER_LABEL: Readonly<Record<MatrixStatusFilter, string>> = {
   all: 'Mọi trạng thái',
   idle: 'Chưa bật chu kỳ nào',
-  paused: 'Bị tạm dừng do quy trình',
+  paused: 'Bị tạm dừng tự động (quy trình, thiết bị thanh lý)',
   unsaved: 'Có thay đổi chưa lưu',
 };
 

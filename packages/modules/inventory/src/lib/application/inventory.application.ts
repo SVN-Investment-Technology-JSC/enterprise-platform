@@ -565,7 +565,9 @@ export class InventoryApplication {
       }
     }
 
-    const updated = await this.store.item.updateProfile(actor.tenantId, code, patch, parentId);
+    const updated = await this.store.item.updateProfile(actor.tenantId, code, patch, parentId, {
+      actorUserId: actor.userId,
+    });
     if (!updated) throw new AssetNotFoundError(code);
     return updated;
   }
@@ -871,7 +873,9 @@ export class InventoryApplication {
       await this.assertNotInCustody(actor, code);
     }
 
-    const updated = await this.store.asset.update(actor.tenantId, code, patch, parentId);
+    const updated = await this.store.asset.update(actor.tenantId, code, patch, parentId, {
+      actorUserId: actor.userId,
+    });
     if (!updated) throw new AssetNotFoundError(code);
     return updated;
   }
@@ -1893,7 +1897,9 @@ export class InventoryApplication {
       );
     }
     await this.assertNotInCustody(actor, code);
-    await this.store.asset.update(actor.tenantId, code, { status: 'DISPOSED' });
+    await this.store.asset.update(actor.tenantId, code, { status: 'DISPOSED' }, undefined, {
+      actorUserId: actor.userId,
+    });
     return {
       code,
       mode: 'deactivated',

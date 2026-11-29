@@ -220,6 +220,15 @@ describe('quy trình của lịch', () => {
     expect(describeStatus(schedule({ status: 'draft' }), 'none').label).toBe('Bản nháp');
     expect(describeStatus(schedule(), 'none').tone).toBe('running');
   });
+
+  it('lịch tự dừng vì thiết bị bị Kho thanh lý nói rõ lý do; thiết bị khôi phục thì nhắc bật lại bằng tay', () => {
+    const disposed = describeStatus(schedule({ status: 'paused', pausedReason: 'ASSET_DISPOSED' }), 'none');
+    expect(disposed).toMatchObject({ label: 'Tạm dừng', tone: 'paused' });
+    expect(disposed.note).toContain('Thiết bị đã thanh lý');
+    const restored = describeStatus(schedule({ status: 'paused', pausedReason: 'ASSET_RESTORED' }), 'none');
+    expect(restored.note).toContain('đã được khôi phục');
+    expect(restored.note).toContain('Chạy lại');
+  });
 });
 
 describe('kiểm biểu mẫu tạo lịch', () => {
