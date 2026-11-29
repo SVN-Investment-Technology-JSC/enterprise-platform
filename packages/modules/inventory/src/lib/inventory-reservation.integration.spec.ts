@@ -9,7 +9,7 @@ import { StockDocumentService } from './application/stock-document.service.js';
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { createInventoryJobs, type InventoryJobs } from './inventory-jobs.factory.js';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, projectSource, purchaseSource, documentSource } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, projectSource, costedPurchaseSource, documentSource } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -44,7 +44,7 @@ integration('Giữ hàng trên PostgreSQL (INV-07, INV-08, T1-07 đến T1-11)',
     sequence += 1;
     const code = `GH-${sequence}`;
     await app.createMaterial(admin, { code, name: `Vật tư ${code}`, category: 'CONSUMABLE', unit: 'Cái' });
-    if (quantity > 0) await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode, materialCode: code, quantity });
+    if (quantity > 0) await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode, materialCode: code, quantity });
     return code;
   }
 
@@ -234,7 +234,7 @@ integration('Giữ hàng trên PostgreSQL (INV-07, INV-08, T1-07 đến T1-11)',
       items: [{ materialCode: code, quantityReserved: 3 }],
     };
     expect((await rejection(app.createStockReservation(sales, request))).statusCode).toBe(409);
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: code, quantity: 2 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: code, quantity: 2 });
     const created = await app.createStockReservation(sales, request);
     expect(created.status).toBe('RESERVED');
     expect(await balance(code)).toEqual({ quantity: 3, reserved: 3 });

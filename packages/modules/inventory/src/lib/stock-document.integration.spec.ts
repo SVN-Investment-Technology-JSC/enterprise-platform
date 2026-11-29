@@ -6,7 +6,7 @@ import { StockDocumentService } from './application/stock-document.service.js';
 import { PostgresInventoryStore } from './infrastructure/postgres-inventory-store.js';
 import { PostgresStockDocumentStore } from './infrastructure/postgres-stock-document.store.js';
 import { isPendingStockMovement } from '@enterprise-platform/contracts-inventory';
-import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, projectSource, purchaseSource, documentSource, posted } from './inventory-test-support.js';
+import { INVENTORY_TEST_ADMIN_URL, TestInventoryDatabase, projectSource, costedPurchaseSource, documentSource, posted } from './inventory-test-support.js';
 
 const integration = INVENTORY_TEST_ADMIN_URL ? describe : describe.skip;
 
@@ -73,9 +73,9 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     for (const code of ['VT-1', 'VT-2', 'VT-3']) {
       await app.createMaterial(admin, { code, name: `Vật tư ${code}`, category: 'CONSUMABLE', unit: 'Cái' });
     }
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-1', quantity: 100, unitCost: 1000 });
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 50 });
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-3', quantity: 5 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-1', quantity: 100, unitCost: 1000 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 50 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-3', quantity: 5 });
   }, 120_000);
 
   afterAll(async () => {
@@ -323,7 +323,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('TC-REG-01: API cũ nhập, xuất, điều chuyển giữ response, bút toán có document_id', async () => {
-    const receipt = posted(await app.receiveStock(clerk, { ...purchaseSource(),
+    const receipt = posted(await app.receiveStock(clerk, { ...costedPurchaseSource(),
       warehouseCode: 'KHO-B',
       materialCode: 'VT-1',
       quantity: 4,
@@ -360,7 +360,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('xuất tự do không lấy phần đã giữ: kiểm theo tồn khả dụng', async () => {
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-C', materialCode: 'VT-3', quantity: 20 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-C', materialCode: 'VT-3', quantity: 20 });
     await app.createStockReservation(clerk, {
       warehouseCode: 'KHO-C',
       referenceType: 'test',
@@ -406,8 +406,8 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('điều chuyển ngược chiều đồng thời không khoá chéo (khoá theo thứ tự warehouse_id, material_id)', async () => {
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-B', materialCode: 'VT-2', quantity: 50 });
-    await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-C', materialCode: 'VT-2', quantity: 50 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-B', materialCode: 'VT-2', quantity: 50 });
+    await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-C', materialCode: 'VT-2', quantity: 50 });
     const total = async () =>
       (await onHand('KHO-B', 'VT-2')).quantity + (await onHand('KHO-C', 'VT-2')).quantity;
     const before = await total();
@@ -530,7 +530,7 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
   });
 
   it('TC-INV-25: sổ kho và chứng từ đã ghi sổ chặn UPDATE, DELETE ở DB', async () => {
-    const receipt = posted(await app.receiveStock(clerk, { ...purchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 1 }));
+    const receipt = posted(await app.receiveStock(clerk, { ...costedPurchaseSource(), warehouseCode: 'KHO-A', materialCode: 'VT-2', quantity: 1 }));
     await expect(
       pool.query(`UPDATE inventory_schema.inventory_transactions SET quantity = 999 WHERE id = $1`, [receipt.id]),
     ).rejects.toThrow(/Sổ kho chỉ ghi thêm/);
