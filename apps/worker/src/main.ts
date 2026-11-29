@@ -83,7 +83,11 @@ import {
   CRM_INTEGRATION_QUEUE,
 } from '@enterprise-platform/module-crm';
 import { createInventoryJobs } from '@enterprise-platform/module-inventory';
-import { createMaintenanceJobs } from '@enterprise-platform/module-maintenance';
+import {
+  applyProcedureEvent as applyMaintenanceProcedureEvent,
+  createMaintenanceJobs,
+  isMaintenanceProcedureEvent,
+} from '@enterprise-platform/module-maintenance';
 import {
   ChatPushDispatcher,
   CORE_CHAT_MESSAGE_EVENT,
@@ -127,6 +131,10 @@ const consumer = new RabbitMqConsumer(
       'procedure.definition.published',
       'procedure.definition.archived',
       'procedure.instance.started',
+      // Bản chiếu hồ sơ Quy trình trên phiếu: đổi bước, hồ sơ kết thúc (hoàn thành/từ chối/huỷ), huỷ hiệu lực.
+      'procedure.instance.step_changed',
+      'procedure.instance.completed',
+      'procedure.instance.reversed',
       'platform.entitlement.changed',
       // HRM trả lời yêu cầu đặt xe của phiếu sự cố.
       ...FLEET_BOOKING_RESULT_EVENTS,
@@ -232,6 +240,8 @@ async function handleLinkEvent(
   target: { moduleKey: string; queue: string },
   handler: {
     ready(tenantId: string): Promise<boolean>;
+    /** Có thì: sự kiện liên quan mà module chưa sẵn sàng sẽ thử lại thay vì bị ack mất. */
+    relevant?(type: string, payload: unknown): boolean;
     handle(tenantId: string, type: string, payload: unknown): Promise<void>;
   },
 ) {
@@ -245,10 +255,25 @@ async function handleLinkEvent(
       const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
       moduleDatabases.register(database);
       // Module tự trả lời bảng của nó đã sẵn sàng chưa; worker không đọc schema của module.
-      if (!(await handler.ready(event.tenantId))) return;
-      await new IdempotentInbox(pool, target.queue).process(event, () =>
-        handler.handle(event.tenantId, event.type, event.payload),
-      );
+      if (!(await handler.ready(event.tenantId))) {
+        // Sự kiện thuộc loại module đã biết mà bảng chưa sẵn sàng (worker chạy trước migration): KHÔNG ack, thử lại
+        // (hết lượt thì vào DLQ để phát lại). Loại không liên quan thì bỏ qua như cũ.
+        if (handler.relevant?.(event.type, event.payload)) {
+          console.warn(`[${target.queue}] Chưa sẵn sàng nhận ${event.type} (tenant ${event.tenantId}); thử lại.`);
+          throw new TransientConsumerError(`Module ${target.moduleKey} chưa sẵn sàng nhận ${event.type} (tenant ${event.tenantId})`);
+        }
+        return;
+      }
+      try {
+        await new IdempotentInbox(pool, target.queue).process(event, () =>
+          handler.handle(event.tenantId, event.type, event.payload),
+        );
+      } catch (error) {
+        // Handler báo "biết loại này nhưng chưa xử lý được" (thiếu migration con): lỗi tạm, không ghi inbox "xong".
+        if (error instanceof Error && error.name === 'ModuleNotReadyError')
+          throw new TransientConsumerError(error.message);
+        throw error;
+      }
     },
     { mode: 'shared' },
   );
@@ -792,11 +817,13 @@ async function handleMaintenanceEvent(event: IntegrationEventEnvelope) {
             `UPDATE maintenance_schema.schedules SET status='paused',paused_reason='PROCEDURE_DEFINITION_UNAVAILABLE',updated_at=now() WHERE procedure_definition_id=$1 AND status='active'`,
             [payload.definitionId],
           );
-        } else if (event.type === 'procedure.instance.started') {
-          await pool.query(
-            `UPDATE maintenance_schema.occurrences SET status='generated',procedure_instance_id=$2,procedure_instance_code=$3,failure_reason=NULL WHERE id=$1 AND status IN ('dispatch_pending','failed')`,
-            [payload.occurrenceId, payload.instanceId, payload.instanceCode],
-          );
+        } else if (isMaintenanceProcedureEvent(event.type)) {
+          // Chỉ xử lý hồ sơ gắn với phiếu bảo trì (sourceType 'maintenance_occurrence'); còn lại bỏ qua.
+          const outcome = await applyMaintenanceProcedureEvent(pool, event.tenantId, event.type, payload);
+          if (outcome === 'not_ready')
+            throw new TransientConsumerError(
+              `Tenant ${event.tenantId} chưa chạy migration 0012 của Bảo trì`,
+            );
         } else if (
           event.type === 'platform.entitlement.changed' &&
           payload.moduleKey === 'procedure-engine'

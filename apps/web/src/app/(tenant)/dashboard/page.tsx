@@ -10,7 +10,6 @@ import { CollapsibleGroup } from '../collapsible-group';
 import {
   ApplicationsQuickIcon,
   ApprovalsCardIcon,
-  LowStockCardIcon,
   MaintenanceIncidentsCardIcon,
   OrganizationQuickIcon,
   ProcedureTasksCardIcon,
@@ -68,7 +67,9 @@ type Maintenance = {
     assetCode: string;
     assetName?: string;
     priority: string;
+    assigneeId?: string;
     assigneeName?: string;
+    createdBy?: string;
     dueAt: string;
   }[];
 };
@@ -340,8 +341,14 @@ export default async function TenantPortalPage() {
       href: `/modules/workspace?${RETURN_HOME}#tasks/${encodeURIComponent(entry.task.id)}`,
     })),
   ].sort((left, right) => bucketRank(left.bucket) - bucketRank(right.bucket));
+  // Trang chủ là việc CỦA BẠN: chỉ sự cố được giao cho mình hoặc do mình ghi nhận. Không hiện sự cố của người khác;
+  // xem toàn bộ thì vào module Bảo trì.
+  const sameUser = (left: string | undefined, right: string) => left?.toLowerCase() === right.toLowerCase();
   const incidents = (maintenance?.occurrences ?? []).filter(
-    (item) => item.kind === 'incident' && item.status !== 'completed',
+    (item) =>
+      item.kind === 'incident' &&
+      item.status !== 'completed' &&
+      (sameUser(item.assigneeId, principal.userId) || sameUser(item.createdBy, principal.userId)),
   );
   const runningInstances = (procedure?.instances ?? []).filter(
     (item) => item.status === 'running',
@@ -404,10 +411,7 @@ export default async function TenantPortalPage() {
       ? [<><Strong>{workToDo.length} công việc</Strong> cần xử lý</>]
       : []),
     ...(maintenance
-      ? [<><Strong>{incidents.length} sự cố</Strong> bảo trì đang mở</>]
-      : []),
-    ...(materials
-      ? [<><Strong>{lowStock.length} vật tư</Strong> dưới mức tối thiểu</>]
+      ? [<><Strong>{incidents.length} sự cố</Strong> bảo trì của bạn đang mở</>]
       : []),
   ];
 
@@ -712,7 +716,7 @@ export default async function TenantPortalPage() {
 
       {maintenance ? (
         <CollapsibleGroup
-          title="Sự cố bảo trì đang mở"
+          title="Sự cố bảo trì của bạn"
           count={incidents.length}
           tone="bg-amber-100 text-amber-700"
           icon={<MaintenanceIncidentsCardIcon />}
@@ -724,7 +728,7 @@ export default async function TenantPortalPage() {
               footer={
                 incidents.length > GROUP_ROWS ? (
                   <a href="/modules/maintenance#history" className="font-semibold text-blue-700 hover:text-blue-800">
-                    Xem đủ {incidents.length} sự cố trong Bảo trì
+                    Xem đủ {incidents.length} sự cố của bạn trong Bảo trì
                   </a>
                 ) : undefined
               }
@@ -752,59 +756,7 @@ export default async function TenantPortalPage() {
               })}
             </GroupTable>
           ) : (
-            <Empty>Không có sự cố nào đang mở.</Empty>
-          )}
-        </CollapsibleGroup>
-      ) : null}
-
-      {materials ? (
-        <CollapsibleGroup
-          title="Vật tư dưới mức tối thiểu"
-          count={lowStock.length}
-          tone="bg-blue-100 text-blue-800"
-          icon={<LowStockCardIcon />}
-        >
-          {lowStock.length > 0 ? (
-            <GroupTable
-              columns="22px minmax(220px,1fr) 170px 340px 190px"
-              headings={['VẬT TƯ', 'MÃ VẬT TƯ', 'TỒN KHẢ DỤNG / MỨC TỐI THIỂU', 'TRẠNG THÁI']}
-              footer={
-                lowStock.length > GROUP_ROWS ? (
-                  <a href="/modules/inventory#stock" className="font-semibold text-blue-700 hover:text-blue-800">
-                    Xem đủ {lowStock.length} vật tư trong Kho
-                  </a>
-                ) : undefined
-              }
-            >
-              {lowStock.slice(0, GROUP_ROWS).map((item) => {
-                const available = availableByMaterial.get(item.id) ?? 0;
-                const ratio = Math.max(0, Math.min(1, available / item.minStock));
-                return (
-                  <GroupRow
-                    key={item.id}
-                    columns="22px minmax(220px,1fr) 170px 340px 190px"
-                    href={`/modules/inventory#stock/${encodeURIComponent(item.id)}`}
-                  >
-                    <Dot className="bg-red-500 shadow-[0_0_0_4px_rgba(239,68,68,.12)]" />
-                    <Cell strong title={item.name}>{item.name}</Cell>
-                    <Cell muted>{item.code}</Cell>
-                    <span className="flex items-center gap-2.5 text-[13px] text-slate-700">
-                      <span aria-hidden className="h-1.5 w-[120px] shrink-0 overflow-hidden rounded-full bg-[#f1f3f6]">
-                        <span className="block h-full bg-red-500" style={{ width: `${ratio * 100}%` }} />
-                      </span>
-                      Tồn khả dụng: {available} · Mức tối thiểu: {item.minStock}
-                    </span>
-                    <span>
-                      <Pill className="bg-red-100 text-red-700">
-                        Dưới mức tối thiểu ({available}/{item.minStock})
-                      </Pill>
-                    </span>
-                  </GroupRow>
-                );
-              })}
-            </GroupTable>
-          ) : (
-            <Empty>Không có vật tư nào dưới mức tối thiểu.</Empty>
+            <Empty>Không có sự cố nào giao cho bạn hoặc do bạn ghi nhận.</Empty>
           )}
         </CollapsibleGroup>
       ) : null}
