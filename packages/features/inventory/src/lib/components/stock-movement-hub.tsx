@@ -148,13 +148,17 @@ function MovementList({
   const [form, setForm] = useState<{ draft: DocumentDraft; id?: string; key: number }>();
 
   // Gõ xong mới tìm, để không gọi server theo từng phím.
+  // Chỉ về trang 1 khi từ khoá thật sự đổi: lần chạy đầu lúc mở màn (từ khoá rỗng như cũ) không được kéo người
+  // dùng đang bấm "Trang sau" về lại trang 1.
   useEffect(() => {
+    const next = searchText.trim();
+    if (next === search) return undefined;
     const timer = setTimeout(() => {
-      setSearch(searchText.trim());
+      setSearch(next);
       setPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [searchText]);
+  }, [searchText, search]);
 
   const query = useMemo<StockMovementListQuery>(
     () => ({

@@ -201,6 +201,20 @@ describe('Xuất/nhập kho: danh sách gộp phân trang ở máy chủ', () =>
     await waitFor(() => expect(document.body.textContent).toContain('Hiển thị 21–40 / 45 dòng'));
   });
 
+  it('ô tìm không kéo về trang 1 khi từ khoá thật sự không đổi (chỉ thêm khoảng trắng)', async () => {
+    window.history.replaceState(null, '', '/#documents');
+    mockFetch();
+    render(<Page />);
+    const table = await screen.findByRole('table', { name: 'Danh sách xuất/nhập kho' });
+    await waitFor(() => expect(within(table).getAllByRole('row').length).toBe(21));
+    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+    await waitFor(() => expect(document.body.textContent).toContain('Hiển thị 21–40 / 45 dòng'));
+    // Chỉ gõ khoảng trắng: bỏ khoảng trắng thì từ khoá vẫn rỗng như cũ, phải ở nguyên trang 2.
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Tìm kiếm' }), { target: { value: '   ' } });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(document.body.textContent).toContain('Hiển thị 21–40 / 45 dòng');
+  });
+
   it('số lượng căn phải chỉ có số, đơn vị ở cột ĐVT riêng; mã chứng từ là cột đầu', async () => {
     window.history.replaceState(null, '', '/#documents');
     mockFetch();

@@ -69,7 +69,9 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
   ) {
     // Nhập mua, xuất dự án ghi sổ thẳng cần chứng từ nguồn (ISS-BE-006).
     const source = docType === 'RECEIPT_PURCHASE' || docType === 'ISSUE_PROJECT' ? documentSource() : {};
-    const draft = await documents.create(clerk, { docType, warehouseCode, lines, ...source, ...extra });
+    // Nhập kèm đơn giá mặc định để hàng có giá vốn: xuất bán hàng giá vốn 0 bị chặn (ISSUE_ZERO_COST).
+    const costed = docType === 'RECEIPT_PURCHASE' ? lines.map((line) => ({ unitCost: 1000, ...line })) : lines;
+    const draft = await documents.create(clerk, { docType, warehouseCode, lines: costed, ...source, ...extra });
     return documents.post(clerk, draft.id);
   }
 
