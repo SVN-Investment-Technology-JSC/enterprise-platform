@@ -101,6 +101,40 @@ describe('NotificationPolicyRegistry', () => {
       'PR-1: Nga đã hoàn duyệt, quay lại “Kế toán kiểm tra”.',
     );
   });
+  it('báo người được giao đầu việc: một việc nêu tên việc, nhiều việc nêu số lượng; không báo chính người giao', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = (payload: Record<string, unknown>) =>
+      registry.resolve(
+        {
+          ...event({
+            instanceId: 'i1',
+            instanceCode: 'PR-1',
+            title: 'Sửa máy nén khí',
+            stepInstanceId: 's1',
+            stepName: 'Thực hiện sửa chữa',
+            recipientUserIds: ['khoa', 'tho'],
+            actorUserId: 'tho',
+            ...payload,
+          }),
+          type: 'procedure.subtask.assigned',
+        },
+        directory,
+      );
+    const one = await resolve({ subtaskCount: 1, subtaskTitles: ['Tháo vỏ máy'] });
+    expect(one?.recipients).toEqual(['khoa']);
+    expect(one?.template.title).toBe('Bạn được giao đầu việc');
+    expect(one?.template.body).toBe('Bạn được giao đầu việc “Tháo vỏ máy” của hồ sơ Sửa máy nén khí (bước Thực hiện sửa chữa).');
+    expect(one?.template.deepLink).toBe('/modules/procedure#workspace/i1');
+    expect(one?.policy).toMatchObject({ module: 'procedure', category: 'assignment', priority: 'actionable' });
+    const many = await resolve({ subtaskCount: 5, subtaskTitles: ['A', 'B', 'C'] });
+    expect(many?.template.title).toBe('Bạn được giao 5 đầu việc');
+    expect(many?.template.body).toBe(
+      'Bạn được giao 5 đầu việc của hồ sơ Sửa máy nén khí (bước Thực hiện sửa chữa): “A”, “B”, “C” và 2 việc khác.',
+    );
+    // Mỗi lần lưu là một thông báo riêng, lưu lại sau đó phát sự kiện mới thì báo tiếp.
+    const next = await registry.resolve({ ...event({ instanceId: 'i1', recipientUserIds: ['khoa'], subtaskCount: 1, subtaskTitles: ['X'] }), type: 'procedure.subtask.assigned', id: '10000000-0000-4000-8000-000000000099' }, directory);
+    expect(next?.template.sourceId).not.toBe(one?.template.sourceId);
+  });
   it('báo người tạo hồ sơ khi hồ sơ được đổi dự án / công việc; không báo chính người đổi', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const resolved = await registry.resolve(
@@ -191,6 +225,82 @@ describe('NotificationPolicyRegistry', () => {
     );
   });
 
+  describe('Kho: gửi theo cài đặt người nhận, không gửi cho người có quyền ghi', () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const directory = (holders: Record<string, string[]> = {}): RecipientDirectory & { usersWithPermission: jest.Mock } => ({
+      usersWithPermission: jest.fn(async () => ['writer-1', 'writer-2']),
+      activeUsers: jest.fn(async (ids) => ids),
+      usersForProcedureAssignments: jest.fn(async (assignments) =>
+        assignments.flatMap((assignment) => holders[assignment.subjectId] ?? []),
+      ),
+    });
+    const inventoryEvent = (type: string, payload: Record<string, unknown>): IntegrationEventEnvelope => ({
+      ...event({}),
+      type,
+      payload,
+    });
+
+    it('yêu cầu xuất mới: gộp nhân viên được chọn và người giữ chức danh được chọn', async () => {
+      const dir = directory({ 'position-thu-kho': ['holder-1', 'user-2'] });
+      const resolved = await registry.resolve(
+        inventoryEvent('inventory.issue-request.created', {
+          documentId: 'doc-1',
+          documentCode: 'PXK-001',
+          summary: 'Có yêu cầu xuất mới PXK-001.',
+          deepLink: '/modules/inventory#stock/movements/doc-1',
+          recipientUserIds: ['user-2', 'user-3'],
+          assignments: [{ subjectType: 'position', subjectId: 'position-thu-kho', role: 'S' }],
+        }),
+        dir,
+      );
+      expect([...(resolved?.recipients ?? [])].sort()).toEqual(['holder-1', 'user-2', 'user-3']);
+      expect(dir.usersWithPermission).not.toHaveBeenCalled();
+      expect(resolved?.template).toEqual(
+        expect.objectContaining({
+          title: 'Có yêu cầu xuất kho mới từ đơn bán',
+          body: 'Có yêu cầu xuất mới PXK-001.',
+          deepLink: '/modules/inventory#stock/movements/doc-1',
+        }),
+      );
+    });
+
+    it.each([
+      'inventory.issue-request.created',
+      'inventory.document.pending-approval',
+      'inventory.return-request.created',
+      'inventory.stocktake.pending',
+      'inventory.stock.low',
+      'inventory.reservation.expiring',
+    ])('%s: chưa cấu hình người nhận thì không gửi cho ai (không rơi về quyền ghi)', async (type) => {
+      const dir = directory();
+      const resolved = await registry.resolve(
+        inventoryEvent(type, { documentId: 'doc-1', sessionId: 's-1', materialId: 'm-1', sourceId: 'x-1', recipientUserIds: [], assignments: [] }),
+        dir,
+      );
+      expect(resolved?.recipients).toEqual([]);
+      expect(dir.usersWithPermission).not.toHaveBeenCalled();
+    });
+
+    it('người lập/gửi duyệt không tự nhận thông báo của chính mình', async () => {
+      const resolved = await registry.resolve(
+        inventoryEvent('inventory.document.pending-approval', {
+          documentId: 'doc-2',
+          actorUserId: 'user-1',
+          recipientUserIds: ['user-1', 'user-2'],
+          assignments: [],
+        }),
+        directory(),
+      );
+      expect(resolved?.recipients).toEqual(['user-2']);
+    });
+
+    it('CRM phát return-pending-warehouse với người nhận rỗng không còn policy (Kho tự phát return-request.created)', async () => {
+      expect(registry.find('crm.delivery.return-pending-warehouse', 1)).toBeUndefined();
+      expect(registry.find('inventory.return-request.created', 1)).toBeDefined();
+      expect(registry.find('inventory.stocktake.variance', 1)).toBeUndefined();
+    });
+  });
+
   it('aggregates repeated low-stock alerts by material, not event source', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const lowStockEvent: IntegrationEventEnvelope = {
@@ -200,6 +310,7 @@ describe('NotificationPolicyRegistry', () => {
         sourceId: 'ledger-99',
         materialId: 'material-42',
         summary: 'Vật tư dưới ngưỡng.',
+        recipientUserIds: ['user-1'],
       },
     };
 

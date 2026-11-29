@@ -59,6 +59,18 @@ describe('maintenance notification content', () => {
     const failed = await resolve('maintenance.dispatch.failed', { title: 'Bảo trì định kỳ', summary: 'Procedure API lỗi 502' });
     expect(failed.template.body).toBe('Phiếu "Bảo trì định kỳ" không thể điều phối: Procedure API lỗi 502');
   });
+
+  it('báo phiếu được mở lại kèm lý do hồ sơ Quy trình bị từ chối', async () => {
+    const reopened = await resolve('maintenance.occurrence.reopened', {
+      code: 'INC-2026-0001',
+      title: 'Máy biến áp rung',
+      summary: 'Hồ sơ Quy trình PR-0007 bị từ chối: Thiếu biên bản đo. Phiếu đã mở lại để xử lý.',
+    });
+    expect(reopened.template.title).toBe('Phiếu bảo trì được mở lại');
+    expect(reopened.template.body).toBe(
+      'Phiếu INC-2026-0001: Máy biến áp rung: Hồ sơ Quy trình PR-0007 bị từ chối: Thiếu biên bản đo. Phiếu đã mở lại để xử lý.',
+    );
+  });
 });
 
 describe('workspace chat message notifications', () => {

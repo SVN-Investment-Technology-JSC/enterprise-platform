@@ -1,4 +1,4 @@
-import type { NotificationPolicy, NotificationRecipientRule } from './notification-policy.js';
+import type { NotificationPolicy, NotificationRecipientRule, NotificationTemplateContext } from './notification-policy.js';
 
 type Payload = Readonly<Record<string, unknown>>;
 
@@ -73,6 +73,10 @@ function maintenanceBody(eventType: string, payload: Payload): string {
       return `${subject} đã quá hạn${due ? ` (hạn ${due})` : ''}.`;
     case 'maintenance.occurrence.completed':
       return `${subject} đã được hoàn thành.`;
+    case 'maintenance.occurrence.reopened': {
+      const reason = text(payload, 'summary', '');
+      return reason ? `${subject}: ${reason}` : `${subject} đã được mở lại để xử lý.`;
+    }
     case 'maintenance.dispatch.failed': {
       const reason = text(payload, 'summary', '');
       return `${subject} không thể điều phối${reason ? `: ${reason}` : '.'}`;
@@ -139,6 +143,41 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceType: 'procedure_instance',
       sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${event.id}`,
     }),
+  }),
+  directPolicy({
+    // Vai E lưu phân rã và giao đầu việc cho một người (thường ngoài phòng ban, không giữ vai RACI nào nên không nhận
+    // "Đến lượt bạn xử lý"). Quy trình đã gộp một sự kiện cho MỖI người nhận trong một lần lưu, chỉ gồm phần mới giao,
+    // và loại sẵn người giao khỏi `recipientUserIds`; `actorUserId` loại thêm một lớp nữa.
+    eventType: 'procedure.subtask.assigned',
+    module: 'procedure',
+    category: 'assignment',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => {
+      const subject = procedureCase(payload);
+      const step = text(payload, 'stepName', '');
+      const where = step ? ` (bước ${step})` : '';
+      const count = typeof payload.subtaskCount === 'number' && payload.subtaskCount > 0 ? payload.subtaskCount : 1;
+      const titles = Array.isArray(payload.subtaskTitles)
+        ? payload.subtaskTitles.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : [];
+      const quoted = titles.map((item) => `“${item}”`);
+      const more = count - titles.length;
+      const body =
+        count === 1 && quoted.length === 1
+          ? `Bạn được giao đầu việc ${quoted[0]} của hồ sơ ${subject}${where}.`
+          : `Bạn được giao ${count} đầu việc của hồ sơ ${subject}${where}${
+              quoted.length > 0 ? `: ${quoted.join(', ')}${more > 0 ? ` và ${more} việc khác` : ''}` : ''
+            }.`;
+      return {
+        title: count === 1 ? 'Bạn được giao đầu việc' : `Bạn được giao ${count} đầu việc`,
+        body,
+        deepLink: text(payload, 'deepLink', `/procedures/instances/${id(payload, 'instanceId')}`),
+        sourceType: 'procedure_instance',
+        sourceId: `${id(payload, 'instanceId')}:subtask:${event.id}`,
+      };
+    },
   }),
   directPolicy({
     // Người tạo hồ sơ luôn biết hồ sơ của mình vừa được xử lý ở bước nào: xong một pha, xong cả bước, bị trả lại, hoặc
@@ -1035,33 +1074,86 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: `${id(payload, 'voucherId')}:${event.id}`,
     }),
   }),
+  // Thông báo của Kho gửi đúng người theo CÀI ĐẶT NGƯỜI NHẬN của Kho (Cài đặt Kho, mục "Người nhận thông báo"): Kho ghi
+  // vào payload `recipientUserIds` (nhân viên được chọn) và `assignments` (chức danh được chọn, worker giải ra người
+  // đang giữ chức danh bằng sơ đồ tổ chức). Chưa chọn ai thì KHÔNG gửi cho ai, không rơi về "người có quyền ghi".
   ...[
-    ['inventory.stock.low', 'low-stock', 'Tồn kho dưới ngưỡng', 'inventory.manage'],
-    ['inventory.stocktake.pending', 'stocktake', 'Đợt kiểm kê đang chờ xử lý', 'inventory.manage'],
-    ['inventory.stocktake.variance', 'stocktake', 'Kiểm kê có chênh lệch', 'inventory.manage'],
-    ['inventory.reservation.expiring', 'reservation', 'Giữ chỗ vật tư sắp hết hạn', 'inventory.transaction.write'],
-  ].map(([eventType, category, title, permission]) =>
+    {
+      eventType: 'inventory.issue-request.created',
+      category: 'task',
+      title: 'Có yêu cầu xuất kho mới từ đơn bán',
+      fallback: 'Có yêu cầu xuất kho mới chờ thủ kho xử lý.',
+      sourceType: 'inventory_stock_document',
+      idField: 'documentId',
+    },
+    {
+      eventType: 'inventory.document.pending-approval',
+      category: 'approval',
+      title: 'Chứng từ kho chờ duyệt',
+      fallback: 'Có chứng từ kho đang chờ duyệt.',
+      sourceType: 'inventory_stock_document',
+      idField: 'documentId',
+    },
+    {
+      eventType: 'inventory.return-request.created',
+      category: 'task',
+      title: 'Có phiếu nhập trả hàng bán chờ ghi sổ',
+      fallback: 'Có phiếu nhập trả hàng của đơn bán đã huỷ chờ ghi sổ khi hàng về kho.',
+      sourceType: 'inventory_stock_document',
+      idField: 'documentId',
+    },
+    {
+      eventType: 'inventory.stocktake.pending',
+      category: 'stocktake',
+      title: 'Đợt kiểm kê chờ duyệt',
+      fallback: 'Có đợt kiểm kê đã gửi duyệt.',
+      sourceType: 'inventory_stocktake',
+      idField: 'sessionId',
+    },
+    {
+      eventType: 'inventory.stock.low',
+      category: 'low-stock',
+      title: 'Tồn kho dưới ngưỡng',
+      fallback: 'Kho vật tư có vật tư dưới mức tối thiểu.',
+      sourceType: 'inventory_material',
+      idField: 'materialId',
+    },
+    {
+      eventType: 'inventory.reservation.expiring',
+      category: 'reservation',
+      title: 'Giữ chỗ vật tư sắp hết hạn',
+      fallback: 'Có giữ chỗ vật tư sắp hết hạn.',
+      sourceType: 'inventory_reservation',
+      idField: 'sourceId',
+    },
+  ].map((spec) =>
     directPolicy({
-      eventType,
+      eventType: spec.eventType,
       module: 'inventory',
-      category,
-      priority: eventType.endsWith('variance') ? 'required' : 'actionable',
-      recipients: { kind: 'permission', permission },
-      template: ({ payload }) => ({
-        title,
-        body: text(payload, 'summary', 'Kho vật tư có cập nhật cần xử lý.'),
-        deepLink: text(payload, 'deepLink', '/inventory'),
-        sourceType: text(payload, 'sourceType', 'inventory_alert'),
-        sourceId: id(payload, 'sourceId'),
-      }),
-      aggregation: {
-        windowMinutes: 15,
-        key: ({ payload }) =>
-          `inventory:${eventType}:${id(
-            payload,
-            eventType === 'inventory.stock.low' ? 'materialId' : 'sourceId',
-          )}`,
+      category: spec.category,
+      priority: 'actionable',
+      recipients: {
+        kind: 'procedure-assignments',
+        userFields: ['recipientUserIds'],
+        assignmentsField: 'assignments',
       },
+      actorField: 'actorUserId',
+      template: ({ payload, event }) => ({
+        title: spec.title,
+        body: text(payload, 'summary', spec.fallback),
+        deepLink: text(payload, 'deepLink', '/modules/inventory'),
+        sourceType: text(payload, 'sourceType', spec.sourceType),
+        // Mỗi sự kiện một thông báo riêng: cùng chứng từ chờ duyệt lại (sau khi bị trả về) vẫn báo lần nữa.
+        sourceId: spec.eventType === 'inventory.stock.low' ? id(payload, 'sourceId') : `${id(payload, spec.idField)}:${event.id}`,
+      }),
+      ...(spec.eventType === 'inventory.stock.low'
+        ? {
+            aggregation: {
+              windowMinutes: 15,
+              key: ({ payload }: NotificationTemplateContext) => `inventory:${spec.eventType}:${id(payload, 'materialId')}`,
+            },
+          }
+        : {}),
     }),
   ),
   // Nhắc hoạt động Bán hàng (gọi điện, email, gặp mặt, công việc): notification-worker quét
@@ -1294,22 +1386,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       }),
     }),
   ),
-  // Phiếu nhập trả nháp từ đơn bán đã huỷ: báo thủ kho (mọi người có quyền ghi phiếu Kho), mở màn Kho để ghi sổ khi hàng về.
-  directPolicy({
-    eventType: 'crm.delivery.return-pending-warehouse',
-    module: 'inventory',
-    category: 'task',
-    priority: 'actionable',
-    recipients: { kind: 'permission', permission: 'inventory.transaction.write' },
-    actorField: 'actorUserId',
-    template: ({ payload }) => ({
-      title: 'Có phiếu nhập trả hàng bán chờ ghi sổ',
-      body: text(payload, 'summary', 'Có phiếu nhập trả hàng của đơn bán đã huỷ chờ ghi sổ khi hàng về kho.'),
-      deepLink: text(payload, 'deepLink', '/modules/inventory#issue-requests'),
-      sourceType: 'crm_delivery',
-      sourceId: `${id(payload, 'deliveryId')}:crm.delivery.return-pending-warehouse:${text(payload, 'returnDocumentId', '')}`,
-    }),
-  }),
+  // `crm.delivery.return-pending-warehouse` không còn policy: CRM phát với người nhận rỗng. Kho tự phát
+  // `inventory.return-request.created` (khi lập phiếu nhập trả nháp) tới người nhận cài đặt ở Kho.
   // Duyệt vượt hạn mức qua Quy trình lỗi vĩnh viễn: yêu cầu chuyển sang duyệt trực tiếp trong Bán hàng, báo người lập đơn.
   directPolicy({
     eventType: 'crm.order.credit-approval-redirected',
@@ -1488,6 +1566,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     ['maintenance.occurrence.overdue', 'deadline', 'Phiếu bảo trì đã quá hạn'],
     ['maintenance.dispatch.failed', 'dispatch', 'Không thể điều phối phiếu bảo trì'],
     ['maintenance.occurrence.completed', 'result', 'Phiếu bảo trì đã hoàn thành'],
+    ['maintenance.occurrence.reopened', 'result', 'Phiếu bảo trì được mở lại'],
   ].map(([eventType, category, title]) =>
     directPolicy({
       eventType,
