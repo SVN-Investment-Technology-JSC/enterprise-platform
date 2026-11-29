@@ -59,7 +59,7 @@ export function PayrollOtDialog({ base, editing, onSubmit, onClose }: OtDialogPr
   const config = base?.config_json ?? {};
   const [numbers, setNumbers] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      otNumberFields.map(([key]) => [key, config[key] === undefined ? '' : String(config[key])]),
+      otNumberFields.map(([key]) => [key, config[key] == null ? '' : String(config[key])]),
     ),
   );
   const [nightStart, setNightStart] = useState(
@@ -107,7 +107,7 @@ export function PayrollOtDialog({ base, editing, onSubmit, onClose }: OtDialogPr
           step={key.endsWith('Minutes') ? '1' : '0.01'}
           value={numbers[key]}
           onChange={(e) => setNumbers({ ...numbers, [key]: e.target.value })}
-          placeholder={ref ? `Tham chiếu: ${ref.value}` : undefined}
+          placeholder={key.endsWith('Minutes') ? 'Để trống: không giới hạn' : ref ? `Tham chiếu: ${ref.value}` : undefined}
           className={`h-9 text-xs ${warn ? 'border-amber-400' : ''}`}
         />
       </SettingsField>
@@ -136,7 +136,8 @@ export function PayrollOtDialog({ base, editing, onSubmit, onClose }: OtDialogPr
               return setError('Cần chọn giờ bắt đầu và kết thúc khung đêm (HH:mm)');
             if (!reason.trim()) return setError('Cần nhập lý do thay đổi');
             for (const [key, label] of otNumberFields)
-              if (key.endsWith('Minutes') || ['weekdayRate', 'offRate', 'holidayRate', 'nightRate'].includes(key))
+              // Trần OT để trống là không giới hạn; chỉ hệ số bắt buộc nhập.
+              if (['weekdayRate', 'offRate', 'holidayRate', 'nightRate'].includes(key))
                 if (numbers[key] === '' || !Number.isFinite(Number(numbers[key])))
                   return setError(`Cần nhập ${label}`);
             setBusy(true);
@@ -144,8 +145,8 @@ export function PayrollOtDialog({ base, editing, onSubmit, onClose }: OtDialogPr
               const body: Record<string, unknown> = {
                 ...Object.fromEntries(
                   otNumberFields
-                    .filter(([key]) => numbers[key] !== '')
-                    .map(([key]) => [key, Number(numbers[key])]),
+                    .filter(([key]) => numbers[key] !== '' || key.endsWith('Minutes'))
+                    .map(([key]) => [key, numbers[key] === '' ? null : Number(numbers[key])]),
                 ),
                 nightStartMinute: startMinute,
                 nightEndMinute: endMinute,
@@ -171,7 +172,7 @@ export function PayrollOtDialog({ base, editing, onSubmit, onClose }: OtDialogPr
             )}
 
             <section aria-label="Giới hạn OT" className="space-y-3">
-              <GroupTitle icon={Timer} title="Giới hạn OT" />
+              <GroupTitle icon={Timer} title="Giới hạn OT" hint="Để trống một ô là không giới hạn theo kỳ đó." />
               <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">{LIMIT_FIELDS.map(numberField)}</div>
             </section>
 

@@ -156,8 +156,12 @@ export async function validateOt(
     'monthlyLimitMinutes',
     'yearlyLimitMinutes',
   ])
-    if (!Number.isInteger(config[field]) || Number(config[field]) < 0)
-      throw new BadRequestException(`Chính sách OT thiếu giới hạn ${field}`);
+    // null (hoặc không khai báo) là không giới hạn; có giá trị thì phải là số phút nguyên không âm.
+    if (
+      config[field] != null &&
+      (!Number.isInteger(config[field]) || Number(config[field]) < 0)
+    )
+      throw new BadRequestException(`Chính sách OT có giới hạn ${field} không hợp lệ`);
   // Loại ngày nhận biết lịch phân ca (ngày nghỉ/lễ theo lịch), rồi mới tới lịch làm việc chung và ngày nghỉ hằng tuần.
   let dayKind =
     (await dayKindOf(db, tenant, body.workDate, body.employeeId)) || 'WORK';
@@ -357,7 +361,10 @@ export async function validateOt(
     year: 'yearlyLimitMinutes',
   };
   for (const row of totals.rows)
-    if (Number(row.total) > Number(config[limits[row.unit]]))
+    if (
+      config[limits[row.unit]] != null &&
+      Number(row.total) > Number(config[limits[row.unit]])
+    )
       throw new BadRequestException(
         `Vượt giới hạn OT ${row.unit} (kể cả đơn chờ duyệt)`,
       );
