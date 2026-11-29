@@ -10,7 +10,6 @@ import type {
   Material,
 } from '@enterprise-platform/contracts-inventory';
 import {
-  DashboardCardPicker,
   ModuleSettingsView,
   ModuleShell,
   useHashView,
@@ -27,7 +26,11 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApprovalPolicySection } from './components/approval-policy-section';
-import { InventoryDashboard } from './components/inventory-dashboard';
+import {
+  NotificationRecipientsSection,
+  notificationRecipientsSectionKey,
+} from './components/notification-recipients-section';
+import { InventoryOverview } from './components/inventory-overview';
 import { TransactionHub } from './components/transaction-hub';
 import { StocktakeHub } from './components/stocktake-hub';
 import { SerialHub } from './components/serial-hub';
@@ -45,7 +48,7 @@ import { SupplierCatalogSection, supplierCatalogSectionKey } from './components/
 import { SupplierInputProvider, supplierInputState } from './supplier-input';
 import { WarehouseEditor } from './components/warehouse-editor';
 import { AssetForm } from './components/asset-form';
-import { AssetTree } from './components/asset-tree';
+import { AssetTree, AssetWorkspaceFrame } from './components/asset-tree';
 import { CustodyPanel } from './components/custody-panel';
 import { InstallMaterialDialog } from './components/install-material-dialog';
 import { ReturnToStockDialog } from './components/return-to-stock-dialog';
@@ -89,10 +92,6 @@ import {
   type InventoryReservationRow,
   type InventoryWorkspace,
 } from './inventory-api';
-import {
-  INVENTORY_DASHBOARD_CARDS,
-  type InventoryDashboardData,
-} from './inventory-dashboard.cards';
 import { usageLabel } from './trade-items.model';
 import { Button } from './ui/button';
 import { cn } from './ui/cn';
@@ -110,7 +109,7 @@ type Tab =
   | 'reports'
   | 'settings';
 
-/** Năm tab con của trang Kho hàng. */
+/** Các tab con của trang Kho hàng. */
 type StockSubTab = 'goods' | 'warehouse' | 'serials' | 'movements' | 'history' | 'stocktakes';
 
 const STOCK_SUB_TABS: readonly { id: StockSubTab; label: string }[] = [
@@ -154,6 +153,9 @@ const LEGACY_TAB: Readonly<Record<string, Tab>> = {
   vouchers: 'stock',
 };
 
+/** Phần đường dẫn sau `#stock/` mở Nhà kho với bộ lọc "Cần nhập" đã bật. */
+const NEED_ORDER_HASH = 'warehouse/need-order';
+
 const LAST_STOCK_SUB_TAB_KEY = 'inventory:last-stock-subtab';
 
 function isStockSubTab(value: string): value is StockSubTab {
@@ -195,6 +197,8 @@ function initialStockSubTab(): StockSubTab {
   // Hash mới dạng #stock/warehouse, #stock/goods, #stock/movements, #stock/history, #stock/stocktakes
   if (head === 'stock') {
     if (second && isStockSubTab(second)) return second;
+    // Liên kết cũ tới tab "Định mức tồn" nay là Nhà kho với bộ lọc "Cần nhập".
+    if (second === 'reorder') return 'warehouse';
     const stored = getStoredStockSubTab();
     if (stored) return stored;
     return 'goods';
@@ -253,7 +257,9 @@ export function InventoryScreen() {
     if (tab !== 'stock') return;
     if (hashAsset) {
       const subKey = hashAsset.split('/')[0];
-      if (isStockSubTab(subKey)) {
+      if (subKey === 'reorder') {
+        navigate('stock', NEED_ORDER_HASH);
+      } else if (isStockSubTab(subKey)) {
         setStockSubTab(subKey);
         lastStockSubTabRef.current = subKey;
         setStoredStockSubTab(subKey);
@@ -328,9 +334,8 @@ export function InventoryScreen() {
   const [showStocktakeDialog, setShowStocktakeDialog] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState<Material>();
   const [settings, setSettings] = useState<InventorySettingsSnapshot>();
-  const [cardDraft, setCardDraft] = useState<readonly string[]>([]);
   const [savingCards, setSavingCards] = useState(false);
-  const [settingsSection, setSettingsSection] = useState('dashboard');
+  const [settingsSection, setSettingsSection] = useState('asset-fields');
   const [assetCatalogDraft, setAssetCatalogDraft] = useState<InventoryCatalogSettings>();
   const [unitDraft, setUnitDraft] = useState<readonly string[]>([]);
   /** Mẫu tên cấp vị trí lưu trữ của tenant (thứ tự có ý nghĩa: cấp đầu là lớn nhất). */
@@ -387,6 +392,12 @@ export function InventoryScreen() {
 
   /** Nạp lại thất bại một phần: hiện nút "Tải lại" cạnh thông báo lỗi. */
   const [loadFailed, setLoadFailed] = useState(false);
+  /** Chế độ dữ liệu mẫu (chỉ bản phát triển, `?demo=inventory`): dữ liệu sinh sẵn, không ghi vào hệ thống. */
+  const [demo, setDemo] = useState(false);
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') return;
+    void import('./inventory-demo').then((module) => setDemo(module.isDemoMode()));
+  }, []);
 
   /**
    * Đưa các giao dịch server vừa trả về lên đầu sổ cái ngay, không chờ nạp lại.
@@ -801,7 +812,6 @@ export function InventoryScreen() {
     void loadInventorySettings()
       .then((loaded) => {
         setSettings(loaded);
-        setCardDraft(loaded['dashboard.cards'].value.cardIds);
         setAssetCatalogDraft(loaded['catalog.asset'].value);
         setUnitDraft(loaded['catalog.unit'].value.units ?? []);
         setLevelsDraft(loaded['warehouse.location.levels']?.value.levels ?? []);
@@ -810,12 +820,6 @@ export function InventoryScreen() {
       })
       .catch(() => setSettings(undefined));
   }, [tab, form, settings]);
-
-  const materialByCode = useMemo(() => {
-    const map = new Map<string, Material>();
-    for (const material of workspace?.materials ?? []) map.set(material.code, material);
-    return map;
-  }, [workspace]);
 
   const materialById = useMemo(() => {
     const map = new Map<string, Material>();
@@ -844,28 +848,6 @@ export function InventoryScreen() {
   }, [tab, hashAsset, workspace]);
 
   const selectedAsset = workspace?.assets.find((asset) => asset.id === selectedAssetId);
-
-  const saveCards = async () => {
-    if (!settings) return;
-    setSavingCards(true);
-    try {
-      const saved = await saveInventorySetting(
-        'dashboard.cards',
-        { cardIds: cardDraft },
-        settings['dashboard.cards'].version,
-      );
-      setSettings({
-        ...settings,
-        'dashboard.cards': saved as InventorySettingsSnapshot['dashboard.cards'],
-      });
-      setError(undefined);
-    } catch (cause) {
-      // The API rechecks capabilities even if the screen has stale permissions.
-      notifyError(cause instanceof Error ? cause.message : 'Không lưu được cấu hình.');
-    } finally {
-      setSavingCards(false);
-    }
-  };
 
   const saveAssetCatalog = async () => {
     if (!settings || !assetCatalogDraft) return;
@@ -1018,10 +1000,6 @@ export function InventoryScreen() {
     assetCatalogDraft !== undefined &&
     JSON.stringify(assetCatalogDraft) !== JSON.stringify(settings?.['catalog.asset'].value);
 
-  const storedCards = settings?.['dashboard.cards'].value.cardIds ?? [];
-  const cardsDirty =
-    cardDraft.length !== storedCards.length ||
-    cardDraft.some((id, index) => id !== storedCards[index]);
 
   return (
     <InventoryPermissionsContext.Provider value={uiPermissions}>
@@ -1037,6 +1015,16 @@ export function InventoryScreen() {
       actions={null}
       banner={
         <>
+          {demo ? (
+            <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+              <span>
+                <strong>Đang xem dữ liệu mẫu.</strong> Hàng trăm chứng từ, vật tư và tồn kho sinh sẵn theo đúng quy tắc của module để thử giao diện; thao tác chỉ diễn ra trên trình duyệt này và không ghi vào hệ thống.
+              </span>
+              <Button type="button" variant="outline" size="sm" className="rounded-md bg-white" onClick={() => void import('./inventory-demo').then((module) => module.leaveDemoMode())}>
+                Thoát chế độ mẫu
+              </Button>
+            </div>
+          ) : null}
           {error ? (
             <p role="alert" className="mb-4 rounded-[0.65rem] border border-[#f0c2c2] bg-[#fdf2f2] px-4 py-[0.8rem] text-[#a12b2b]">
               {error}
@@ -1304,19 +1292,29 @@ export function InventoryScreen() {
           ) : null}
 
           {tab === 'dashboard' ? (
-            <InventoryDashboard
+            <InventoryOverview
               workspace={workspace}
               ledger={ledger ?? []}
-              materialByCode={materialByCode}
-              cardSelection={settings ? settings['dashboard.cards'].value.cardIds : undefined}
               onNavigate={(target) => {
                 if (target === 'transactions') {
                   handleSelectSubTab('history');
                   return;
                 }
+                if (target === 'reorder') {
+                  setStockSubTab('warehouse');
+                  lastStockSubTabRef.current = 'warehouse';
+                  setStoredStockSubTab('warehouse');
+                  navigate('stock', NEED_ORDER_HASH);
+                  return;
+                }
                 navigate(target);
               }}
               onOpenMovement={canWriteTransactions ? () => setForm('movement') : undefined}
+              onOpenDocument={(id) => {
+                window.location.hash = `#stock/movements/${encodeURIComponent(id)}`;
+              }}
+              onStockChanged={() => void reload()}
+              onRefresh={() => void reload()}
             />
           ) : null}
 
@@ -1325,19 +1323,6 @@ export function InventoryScreen() {
           {tab === 'settings' ? (
             <ModuleSettingsView
               sections={[
-                {
-                  id: 'dashboard',
-                  label: 'Thẻ tổng quan',
-                  render: () => (
-                    <DashboardCardPicker<InventoryDashboardData>
-                      catalog={INVENTORY_DASHBOARD_CARDS}
-                      selection={cardDraft}
-                      onChange={setCardDraft}
-                      max={6}
-                      disabled={!canManage || savingCards}
-                    />
-                  ),
-                },
                 {
                   id: 'asset-fields',
                   label: 'Hồ sơ vật tư',
@@ -1407,6 +1392,23 @@ export function InventoryScreen() {
                   ),
                 },
                 {
+                  id: 'notification-recipients',
+                  label: 'Người nhận thông báo',
+                  description:
+                    'Chọn chức danh hoặc nhân viên nhận từng loại thông báo của Kho (yêu cầu xuất mới, chứng từ chờ duyệt, phiếu nhập trả, kiểm kê, tồn thấp...). Chưa chọn thì không gửi tới ai.',
+                  render: () => (
+                    <NotificationRecipientsSection
+                      key={notificationRecipientsSectionKey(settings)}
+                      settings={settings}
+                      canManage={canManage}
+                      onSaved={(message) => {
+                        notify(message);
+                        void loadInventorySettings().then(setSettings).catch(() => undefined);
+                      }}
+                    />
+                  ),
+                },
+                {
                   id: 'suppliers',
                   label: 'Nhà cung cấp',
                   description:
@@ -1430,7 +1432,7 @@ export function InventoryScreen() {
                     tradeDraft ? (
                       <div className="flex flex-col gap-5">
                         <div>
-                          <h4 className="m-0 mb-2 text-[14px]">Phân loại hàng hóa</h4>
+                          <h4 className="m-0 mb-2 text-sm">Phân loại hàng hóa</h4>
                           <UnitCatalogEditor
                             units={tradeDraft.goodsCategories}
                             usedUnits={usedTrade.goods}
@@ -1441,7 +1443,7 @@ export function InventoryScreen() {
                           />
                         </div>
                         <div>
-                          <h4 className="m-0 mb-2 text-[14px]">Phân loại dịch vụ</h4>
+                          <h4 className="m-0 mb-2 text-sm">Phân loại dịch vụ</h4>
                           <UnitCatalogEditor
                             units={tradeDraft.serviceCategories}
                             usedUnits={usedTrade.services}
@@ -1452,7 +1454,7 @@ export function InventoryScreen() {
                           />
                         </div>
                         <div>
-                          <h4 className="m-0 mb-2 text-[14px]">Sử dụng</h4>
+                          <h4 className="m-0 mb-2 text-sm">Sử dụng</h4>
                           <UnitCatalogEditor
                             units={tradeDraft.usageModes}
                             usedUnits={usedTrade.usage}
@@ -1498,7 +1500,7 @@ export function InventoryScreen() {
                         ? levelsDirty
                         : settingsSection === 'trade'
                           ? tradeDirty
-                          : cardsDirty
+                          : false
               }
               saving={savingCards}
               onSave={
@@ -1514,7 +1516,7 @@ export function InventoryScreen() {
                         ? saveLocationLevels
                         : settingsSection === 'trade'
                           ? saveTradeCatalog
-                          : saveCards
+                          : () => undefined
               }
               onReset={() =>
                 settingsSection === 'tracking'
@@ -1527,7 +1529,7 @@ export function InventoryScreen() {
                       ? setLevelsDraft(settings?.['warehouse.location.levels']?.value.levels ?? [])
                       : settingsSection === 'trade'
                         ? setTradeDraft(settings?.['catalog.trade']?.value)
-                        : setCardDraft(storedCards)
+                        : undefined
               }
             />
           ) : null}
@@ -1571,6 +1573,10 @@ export function InventoryScreen() {
                   materials={workspace.materials}
                   warehouses={workspace.warehouses}
                   stock={workspace.stock}
+                  canManage={canManage}
+                  categories={settings?.['catalog.trade']?.value.goodsCategories}
+                  needOrderRequested={hashAsset === NEED_ORDER_HASH}
+                  onLevelsChanged={() => void reload()}
                   statuses={settings?.['catalog.asset']?.value.enabledStatuses ?? []}
                   usageStates={settings?.['catalog.asset']?.value.usageStates ?? []}
                   onOpenBulkImport={canWriteTransactions ? () => setShowBulkImport(true) : undefined}
@@ -1637,7 +1643,7 @@ export function InventoryScreen() {
           ) : null}
 
           {tab === 'assets' ? (
-            <div className="grid grid-cols-1 items-start gap-5 min-[60.01rem]:grid-cols-[minmax(18rem,23rem)_minmax(0,1fr)]">
+            <AssetWorkspaceFrame>
               <AssetTree
                 assets={workspace.assets}
                 installed={installed}
@@ -1711,12 +1717,14 @@ export function InventoryScreen() {
                        khỏi cây rồi nhập về kho, không phải xoá. */
                     onRetire={canManage ? (asset) => setReturnTarget(asset) : undefined}
                     onAddChild={canManage ? (asset) => setInstallTarget(asset) : undefined}
+                    installed={installed}
+                    onSelectAsset={setSelectedAssetId}
                   />
                 ) : (
-                  <p className="m-0 py-8 text-center text-slate-500">Chọn một tài sản.</p>
+                  <p className="m-0 rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500 shadow-sm">Chọn một thiết bị trong cây để xem chi tiết.</p>
                 )}
               </section>
-            </div>
+            </AssetWorkspaceFrame>
           ) : null}
 
           {tab === 'custody' ? (

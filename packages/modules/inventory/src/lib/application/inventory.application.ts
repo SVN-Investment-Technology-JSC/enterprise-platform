@@ -34,6 +34,7 @@ import type {
   InternalWarehouseCatalogPage,
   InternalWarehouseCatalogQuery,
   InventoryItem,
+  InventorySettings,
   InventorySettingsKey,
   InventorySettingsSnapshot,
   InventoryDocumentApprovalSettings,
@@ -100,6 +101,7 @@ import {
   INVENTORY_SETTINGS_KEYS,
   MOVEMENT_COUNTERPARTY_TYPES,
 } from '@enterprise-platform/contracts-inventory';
+import { isOperatingStatus, normalizeAssetStatus } from '../domain/asset-status.js';
 import { assertSerializedLine } from '../domain/stock-document-policy.js';
 import {
   assertSerialsUniqueAcrossLines,
@@ -172,6 +174,8 @@ export class InventoryApplication {
     private readonly traceability?: TraceabilityStore,
     /** Sơ đồ tổ chức để chọn và kiểm chức danh người duyệt; thiếu thì không khai báo được người duyệt. */
     private readonly organization?: InventoryOrganizationPort,
+    /** Kiểm lại cảnh báo sắp hết sau khi đổi tối thiểu/tối đa; thiếu thì bỏ qua bước này. */
+    private readonly levels?: { onLevelsChanged(tenantId: string, materialCode: string): Promise<void> },
   ) {}
 
   /**
@@ -863,7 +867,7 @@ export class InventoryApplication {
       parentId = parent.id;
     }
 
-    if (patch.status !== undefined && patch.status !== 'OPERATING') {
+    if (patch.status !== undefined && normalizeAssetStatus(patch.status) !== 'OPERATING') {
       await this.assertNotInCustody(actor, code);
     }
 
@@ -1794,6 +1798,8 @@ export class InventoryApplication {
       ? await this.store.material.update(actor.tenantId, code, effective, history)
       : await this.store.material.update(actor.tenantId, code, effective);
     if (!updated) throw new MaterialNotFoundError(code);
+    // Đổi định mức: nếu mặt hàng đã dưới tối thiểu thì báo ngay (một lần cho mỗi mức), không chờ lần xuất kế tiếp.
+    if (touchesBounds && kind !== 'SERVICE') await this.levels?.onLevelsChanged(actor.tenantId, updated.code);
     return updated;
   }
 
@@ -1974,6 +1980,24 @@ export class InventoryApplication {
     }
   }
 
+  /** Chức danh nhận thông báo phải có thật trong sơ đồ tổ chức (nhân viên: id đã chuẩn hoá dạng UUID). */
+  private async requireKnownNotificationPositions(
+    tenantId: string,
+    value: InventorySettings['notifications.recipients'],
+  ): Promise<void> {
+    const wanted = new Set(Object.values(value.routes).flatMap((route) => route?.positionIds ?? []));
+    if (wanted.size === 0) return;
+    if (!this.organization) {
+      throw new InventoryError('ORGANIZATION_UNAVAILABLE', 'Chưa kết nối sơ đồ tổ chức nên chưa chọn được chức danh nhận thông báo.', 503);
+    }
+    const known = new Set((await this.organization.positions(tenantId)).map((position) => position.id));
+    for (const id of wanted) {
+      if (!known.has(id)) {
+        throw new InventoryError('VALIDATION', 'Chức danh nhận thông báo không còn trong sơ đồ tổ chức. Hãy chọn lại.');
+      }
+    }
+  }
+
   /** Lịch sử đổi chính sách duyệt chứng từ, mới nhất trước (quản trị Kho). */
   async listApprovalPolicyLog(actor: InventoryActor): Promise<ApprovalPolicyChange[]> {
     this.requireManager(actor);
@@ -2016,6 +2040,12 @@ export class InventoryApplication {
     // Chuẩn hoá trước khi ghi: bảng là khoá–giá trị nên đây là chỗ duy nhất
     // ngăn một payload lạ nằm nguyên trạng trong database.
     const value = normalizeInventorySetting(key, input?.value);
+    if (key === 'notifications.recipients') {
+      await this.requireKnownNotificationPositions(
+        actor.tenantId,
+        value as InventorySettings['notifications.recipients'],
+      );
+    }
     // version 0 nghĩa là "lúc đọc chưa có dòng nào". Vẫn phải gửi xuống SQL chứ
     // không được bỏ qua: không dòng nào mang version 0, nên mệnh đề WHERE sẽ
     // chặn đúng trường hợp hai admin cùng đọc "chưa có" rồi cùng ghi. Chỉ khi
@@ -2103,7 +2133,7 @@ export class InventoryApplication {
           409,
         );
       }
-      if ((asset.status ?? 'OPERATING') !== 'OPERATING') {
+      if (!isOperatingStatus(asset.status)) {
         throw new InventoryError(
           'CUSTODY_ASSET_UNAVAILABLE',
           `Tài sản ${materialCode} không ở trạng thái hoạt động nên chưa thể cấp phát.`,

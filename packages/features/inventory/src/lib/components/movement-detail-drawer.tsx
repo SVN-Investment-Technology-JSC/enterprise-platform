@@ -39,8 +39,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from '../ui/sheet';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../ui/table';
+import { DataTable, type DataColumn } from '../ui/data-table';
 import { useUserLabel } from '../user-names';
+import { MovementTypeTag, QuantityText, UnitTag, unitColumn } from './movement-cells';
 
 /** Màu theo chiều biến động: nhập (xanh lá), xuất (đỏ), điều chỉnh (hổ phách). */
 const MOVEMENT_TONE = {
@@ -162,6 +163,52 @@ export function MovementDetailDrawer({
     kind: movementKind,
   };
 
+  // Bảng ngắn (tối đa 5 dòng) nên không phân trang; vẫn sắp xếp mọi cột, kéo co giãn cột, chữ xuống dòng.
+  const recentColumns: DataColumn<InventoryLedgerRow>[] = [
+    {
+      key: 'code',
+      header: 'Mã chứng từ',
+      width: 150,
+      minWidth: 110,
+      sortValue: (row) => row.transactionCode,
+      render: (row) => <span className="break-words font-semibold text-blue-700">{row.transactionCode}</span>,
+    },
+    {
+      key: 'type',
+      header: 'Loại',
+      width: 150,
+      minWidth: 110,
+      sortValue: (row) => TRANSACTION_KIND_MAP[row.type]?.label ?? row.type,
+      render: (row) => <MovementTypeTag label={TRANSACTION_KIND_MAP[row.type]?.label ?? row.type} direction={row.quantity > 0 ? 'in' : 'out'} />,
+    },
+    {
+      key: 'warehouse',
+      header: 'Kho',
+      width: 90,
+      minWidth: 64,
+      sortValue: (row) => row.warehouseId,
+      render: (row) => workspace.warehouses.find((w) => w.id === row.warehouseId || w.code === row.warehouseId)?.code ?? row.warehouseId,
+    },
+    {
+      key: 'quantity',
+      header: 'Số lượng',
+      width: 110,
+      minWidth: 104,
+      align: 'right',
+      sortValue: (row) => row.quantity,
+      render: (row) => <QuantityText direction={row.quantity > 0 ? 'in' : 'out'} value={row.quantity} />,
+    },
+    unitColumn(() => material?.unit),
+    {
+      key: 'createdAt',
+      header: 'Thời gian',
+      width: 140,
+      minWidth: 108,
+      sortValue: (row) => row.createdAt,
+      render: (row) => formatDateTime(row.createdAt),
+    },
+  ];
+
   const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(transaction.transactionCode);
@@ -204,7 +251,7 @@ export function MovementDetailDrawer({
       >
         <SheetHeader>
           <div className="flex flex-col gap-[0.3rem] flex-1 min-w-0">
-            <div className="flex items-center gap-2 text-[0.75rem] font-bold uppercase tracking-[0.04em] text-blue-600">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.04em] text-blue-600">
               <Receipt size={14} strokeWidth={2.2} />
               <span>Chứng từ kho · Sổ cái xuất nhập</span>
             </div>
@@ -212,7 +259,7 @@ export function MovementDetailDrawer({
             <div
               className="flex items-center gap-2 flex-wrap"
             >
-              <SheetTitle className="m-0 text-[1.25rem] font-bold text-slate-900 leading-[1.3]">
+              <SheetTitle className="m-0 text-xl font-bold text-slate-900 leading-[1.3]">
                 {transaction.transactionCode}
               </SheetTitle>
               <Button
@@ -236,7 +283,7 @@ export function MovementDetailDrawer({
               {/* Badge Loại giao dịch */}
               <Badge
                 variant="outline"
-                className={cn('h-auto px-2 py-0.5 text-[12px] font-semibold', MOVEMENT_TONE[movementKind].badge)}
+                className={cn('h-auto px-2 py-0.5 text-xs font-semibold', MOVEMENT_TONE[movementKind].badge)}
               >
                 {typeConfig.label}
               </Badge>
@@ -245,7 +292,7 @@ export function MovementDetailDrawer({
 
               {/* Badge Trạng thái dòng công việc */}
               <span
-                className="inline-flex items-center gap-1 text-[12px] font-semibold text-green-700"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-green-700"
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full bg-green-600"
@@ -258,7 +305,7 @@ export function MovementDetailDrawer({
               <span>·</span>
 
               {/* Thời gian */}
-              <span className="text-[12px] text-slate-500">
+              <span className="text-xs text-slate-500">
                 {formatDateTime(transaction.createdAt)}
               </span>
             </div>
@@ -291,7 +338,7 @@ export function MovementDetailDrawer({
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div
                   className={cn(
-                    'inline-flex items-center gap-2 text-[0.875rem] font-bold',
+                    'inline-flex items-center gap-2 text-sm font-bold',
                     MOVEMENT_TONE[movementKind].kind,
                   )}
                 >
@@ -321,22 +368,23 @@ export function MovementDetailDrawer({
                 {/* Con số biến động lớn */}
                 <div
                   className={cn(
-                    'text-[1.6rem] font-extrabold leading-[1.2] tracking-[-0.02em]',
+                    'text-2xl font-extrabold leading-[1.2] tracking-[-0.02em]',
                     MOVEMENT_TONE[movementKind].amount,
                   )}
                 >
                   {isReceipt ? '+' : ''}
-                  {formatNumber(quantity)} {material?.unit ?? ''}
+                  {formatNumber(quantity)}
+                  <UnitTag unit={material?.unit} className="text-sm" />
                 </div>
               </div>
 
               {/* Chi tiết giá trị và kho */}
               <div className="grid grid-cols-[repeat(3,_minmax(0,_1fr))] gap-3 pt-3 border-t border-dashed border-t-slate-200">
                 <div className="flex flex-col gap-[0.2rem]">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Đơn giá ghi sổ
                   </span>
-                  <span className="text-[0.95rem] font-bold text-slate-800">
+                  <span className="text-base font-bold text-slate-800">
                     {unitCost > 0
                       ? `${formatNumber(unitCost)} ₫`
                       : 'Chưa ghi nhận'}
@@ -344,20 +392,20 @@ export function MovementDetailDrawer({
                 </div>
 
                 <div className="flex flex-col gap-[0.2rem]">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Tổng giá trị
                   </span>
-                  <span className="text-[0.95rem] font-bold text-slate-800">
+                  <span className="text-base font-bold text-slate-800">
                     {totalValue > 0 ? `${formatNumber(totalValue)} ₫` : '—'}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-[0.2rem]">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Kho ghi nhận
                   </span>
                   <span
-                    className="text-[0.95rem] font-bold text-slate-800"
+                    className="text-base font-bold text-slate-800"
                     title={warehouse?.name}
                   >
                     {warehouse?.code ?? '—'}
@@ -368,16 +416,16 @@ export function MovementDetailDrawer({
 
             {/* Card 1: Thông tin vật tư chi tiết */}
             <div className="bg-white border border-slate-200 rounded-lg py-4 px-5 flex flex-col gap-[0.85rem]">
-              <h4 className="m-0 text-[0.875rem] font-bold text-slate-700 flex items-center gap-2">
+              <h4 className="m-0 text-sm font-bold text-slate-700 flex items-center gap-2">
                 <Package size={16} color="#2563eb" />
                 <span>Vật tư / Thiết bị liên quan</span>
               </h4>
 
               <div className="grid grid-cols-[repeat(2,_minmax(0,_1fr))] gap-[0.85rem]">
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">Tên vật tư</span>
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">Tên vật tư</span>
                   <span
-                    className="text-[0.875rem] font-semibold text-slate-900 break-words text-slate-900"
+                    className="text-sm font-semibold text-slate-900 break-words text-slate-900"
                     
                   >
                     {material?.name ?? 'Chưa xác định tên'}
@@ -385,7 +433,7 @@ export function MovementDetailDrawer({
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Mã định danh (Code)
                   </span>
                   <div
@@ -398,7 +446,7 @@ export function MovementDetailDrawer({
                     </code>
                     {material && material.isActive === false ? (
                       <span
-                        className="text-[11px] py-[1px] px-[5px] rounded-sm bg-slate-100 text-slate-500 border border-slate-300 font-medium"
+                        className="text-xs py-[1px] px-[5px] rounded-sm bg-slate-100 text-slate-500 border border-slate-300 font-medium"
                       >
                         Ngừng dùng
                       </span>
@@ -407,15 +455,15 @@ export function MovementDetailDrawer({
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">Đơn vị tính</span>
-                  <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">Đơn vị tính</span>
+                  <span className="text-sm font-semibold text-slate-900 break-words">
                     {material?.unit ?? '—'}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">Phân loại</span>
-                  <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">Phân loại</span>
+                  <span className="text-sm font-semibold text-slate-900 break-words">
                     {material?.tradeCategory || 'Chưa phân loại'}
                   </span>
                 </div>
@@ -425,7 +473,7 @@ export function MovementDetailDrawer({
                     className="flex flex-col gap-1 col-[span_2]"
                     
                   >
-                    <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                       Số Sê-ri định danh (SN)
                     </span>
                     <code
@@ -440,44 +488,44 @@ export function MovementDetailDrawer({
               {/* Khối thống kê tồn kho tức thời tại kho này */}
               <div className="mt-1">
                 <span
-                  className="text-[12px] font-semibold text-slate-600 block mb-1.5"
+                  className="text-xs font-semibold text-slate-600 block mb-1.5"
                 >
                   Tình trạng tồn kho hiện tại tại kho {warehouse?.code ?? ''}:
                 </span>
                 <div className="grid grid-cols-[repeat(3,_minmax(0,_1fr))] gap-[0.65rem] py-3 px-[0.85rem] bg-slate-50 border border-slate-200 rounded-md">
                   <div className="flex flex-col gap-[0.2rem]">
-                    <span className="text-[0.75rem] text-slate-500 font-medium">
+                    <span className="text-xs text-slate-500 font-medium">
                       Tồn thực tế
                     </span>
-                    <span className="text-[1rem] font-bold text-slate-900">
-                      {formatNumber(currentStock?.quantity ?? 0)}{' '}
-                      {material?.unit ?? ''}
+                    <span className="text-base font-bold text-slate-900">
+                      {formatNumber(currentStock?.quantity ?? 0)}
+                      <UnitTag unit={material?.unit} />
                     </span>
                   </div>
                   <div className="flex flex-col gap-[0.2rem]">
-                    <span className="text-[0.75rem] text-slate-500 font-medium">
+                    <span className="text-xs text-slate-500 font-medium">
                       Đang giữ chỗ
                     </span>
                     <span
                       className={cn(
-                        'text-[1rem] font-bold',
+                        'text-base font-bold',
                         (currentStock?.quantityReserved ?? 0) > 0 ? 'text-amber-700' : 'text-slate-500',
                       )}
                     >
-                      {formatNumber(currentStock?.quantityReserved ?? 0)}{' '}
-                      {material?.unit ?? ''}
+                      {formatNumber(currentStock?.quantityReserved ?? 0)}
+                      <UnitTag unit={material?.unit} />
                     </span>
                   </div>
                   <div className="flex flex-col gap-[0.2rem]">
-                    <span className="text-[0.75rem] text-slate-500 font-medium">
+                    <span className="text-xs text-slate-500 font-medium">
                       Khả dụng xuất
                     </span>
                     <span
-                      className="text-[1rem] font-bold text-slate-900 text-green-700"
+                      className="text-base font-bold text-slate-900 text-green-700"
                       
                     >
-                      {formatNumber(currentStock?.available ?? 0)}{' '}
-                      {material?.unit ?? ''}
+                      {formatNumber(currentStock?.available ?? 0)}
+                      <UnitTag unit={material?.unit} />
                     </span>
                   </div>
                 </div>
@@ -486,23 +534,23 @@ export function MovementDetailDrawer({
 
             {/* Card 2: Kho bãi & Vị trí lưu kho */}
             <div className="bg-white border border-slate-200 rounded-lg py-4 px-5 flex flex-col gap-[0.85rem]">
-              <h4 className="m-0 text-[0.875rem] font-bold text-slate-700 flex items-center gap-2">
+              <h4 className="m-0 text-sm font-bold text-slate-700 flex items-center gap-2">
                 <WarehouseIcon size={16} color="#0284c7" />
                 <span>Kho bãi &amp; Vị trí lưu trữ</span>
               </h4>
 
               <div className="grid grid-cols-[repeat(2,_minmax(0,_1fr))] gap-[0.85rem]">
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Tên kho hàng
                   </span>
-                  <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                  <span className="text-sm font-semibold text-slate-900 break-words">
                     {warehouse?.name ?? '—'}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">Mã kho</span>
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">Mã kho</span>
                   <code
                     className="font-mono font-bold text-sky-700 bg-sky-50 py-0.5 px-1.5 rounded-sm"
                   >
@@ -514,14 +562,14 @@ export function MovementDetailDrawer({
                   className="flex flex-col gap-1 col-[span_2]"
                   
                 >
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Vị trí ô kệ / Bin Location
                   </span>
                   <div
                     className="flex items-center gap-1.5"
                   >
                     <MapPin size={14} color="#64748b" />
-                    <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                    <span className="text-sm font-semibold text-slate-900 break-words">
                       {transaction.locationId ||
                         'Kho chung (Không phân chia ô kệ)'}
                     </span>
@@ -532,7 +580,7 @@ export function MovementDetailDrawer({
 
             {/* Card: Nơi nhập đến từ / nơi xuất đi đến */}
             <div className="bg-white border border-slate-200 rounded-lg py-4 px-5 flex flex-col gap-[0.85rem]">
-              <h4 className="m-0 text-[0.875rem] font-bold text-slate-700 flex items-center gap-2">
+              <h4 className="m-0 text-sm font-bold text-slate-700 flex items-center gap-2">
                 <MapPin size={16} color="#059669" />
                 <span>{counterpartyHeading}</span>
               </h4>
@@ -540,10 +588,10 @@ export function MovementDetailDrawer({
               {hasCounterparty ? (
                 <div className="grid grid-cols-[repeat(2,_minmax(0,_1fr))] gap-[0.85rem]">
                   <div className="flex flex-col gap-1">
-                    <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                       Loại đối tượng
                     </span>
-                    <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                    <span className="text-sm font-semibold text-slate-900 break-words">
                       {transaction.counterpartyType
                         ? (COUNTERPARTY_TYPE_LABEL[
                             transaction.counterpartyType
@@ -553,8 +601,8 @@ export function MovementDetailDrawer({
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">Tên</span>
-                    <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">Tên</span>
+                    <span className="text-sm font-semibold text-slate-900 break-words">
                       {counterpartyName ?? '—'}
                     </span>
                   </div>
@@ -564,8 +612,8 @@ export function MovementDetailDrawer({
                       className="flex flex-col gap-1 col-[span_2]"
                       
                     >
-                      <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">Địa chỉ</span>
-                      <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                      <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">Địa chỉ</span>
+                      <span className="text-sm font-semibold text-slate-900 break-words">
                         {transaction.counterpartyAddress}
                       </span>
                     </div>
@@ -576,7 +624,7 @@ export function MovementDetailDrawer({
                       className="flex flex-col gap-1 col-[span_2]"
                       
                     >
-                      <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                      <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                         Số hoá đơn / Chứng từ gốc
                       </span>
                       <code
@@ -588,7 +636,7 @@ export function MovementDetailDrawer({
                   ) : null}
                 </div>
               ) : (
-                <div className="py-3 px-4 bg-slate-50 border-l-3 border-l-blue-600 rounded-[0_6px_6px_0] text-[0.875rem] text-slate-700 leading-[1.5]">
+                <div className="py-3 px-4 bg-slate-50 border-l-3 border-l-blue-600 rounded-[0_6px_6px_0] text-sm text-slate-700 leading-[1.5]">
                   Chưa ghi nhận.
                 </div>
               )}
@@ -596,35 +644,35 @@ export function MovementDetailDrawer({
 
             {/* Card 3: Thông tin chứng từ & Tham chiếu kiểm toán */}
             <div className="bg-white border border-slate-200 rounded-lg py-4 px-5 flex flex-col gap-[0.85rem]">
-              <h4 className="m-0 text-[0.875rem] font-bold text-slate-700 flex items-center gap-2">
+              <h4 className="m-0 text-sm font-bold text-slate-700 flex items-center gap-2">
                 <FileText size={16} color="#475569" />
                 <span>Chứng từ &amp; Tham chiếu nghiệp vụ</span>
               </h4>
 
               <div className="grid grid-cols-[repeat(2,_minmax(0,_1fr))] gap-[0.85rem]">
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Người lập phiếu / Người thao tác
                   </span>
                   <div
                     className="flex items-center gap-1.5"
                   >
                     <User size={14} color="#64748b" />
-                    <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                    <span className="text-sm font-semibold text-slate-900 break-words">
                       {userName(transaction.createdBy, 'Hệ thống')}
                     </span>
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                     Thời điểm ghi nhận
                   </span>
                   <div
                     className="flex items-center gap-1.5"
                   >
                     <Calendar size={14} color="#64748b" />
-                    <span className="text-[0.875rem] font-semibold text-slate-900 break-words">
+                    <span className="text-sm font-semibold text-slate-900 break-words">
                       {formatDateTime(transaction.createdAt)}
                     </span>
                   </div>
@@ -635,20 +683,20 @@ export function MovementDetailDrawer({
                     className="flex flex-col gap-1 col-[span_2]"
                     
                   >
-                    <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                       Tham chiếu nguồn
                     </span>
                     <div
                       className="flex items-center gap-2 flex-wrap"
                     >
                       <span
-                        className="py-0.5 px-1.5 rounded-sm bg-slate-100 text-slate-600 text-[12px] font-semibold"
+                        className="py-0.5 px-1.5 rounded-sm bg-slate-100 text-slate-600 text-xs font-semibold"
                       >
                         {referenceLabel(transaction.referenceType)}
                       </span>
                       {transaction.referenceId ? (
                         <code
-                          className="font-mono text-blue-600 text-[12px] font-semibold"
+                          className="font-mono text-blue-600 text-xs font-semibold"
                         >
                           {transaction.referenceId}
                         </code>
@@ -660,10 +708,10 @@ export function MovementDetailDrawer({
 
               {/* Ghi chú / Diễn giải nghiệp vụ */}
               <div className="flex flex-col gap-1">
-                <span className="text-[0.75rem] font-semibold text-slate-500 uppercase tracking-[0.03em]">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.03em]">
                   Diễn giải / Ghi chú
                 </span>
-                <div className="py-3 px-4 bg-slate-50 border-l-3 border-l-blue-600 rounded-[0_6px_6px_0] text-[0.875rem] text-slate-700 leading-[1.5]">
+                <div className="py-3 px-4 bg-slate-50 border-l-3 border-l-blue-600 rounded-[0_6px_6px_0] text-sm text-slate-700 leading-[1.5]">
                   {transaction.note
                     ? formatNoteDates(transaction.note)
                     : 'Không có ghi chú thêm cho giao dịch này.'}
@@ -674,7 +722,7 @@ export function MovementDetailDrawer({
             {/* Card 4: Các lần xuất nhập gần đây của vật tư này */}
             {recentMovements.length > 0 ? (
               <div className="bg-white border border-slate-200 rounded-lg py-4 px-5 flex flex-col gap-[0.85rem]">
-                <h4 className="m-0 text-[0.875rem] font-bold text-slate-700 flex items-center gap-2">
+                <h4 className="m-0 text-sm font-bold text-slate-700 flex items-center gap-2">
                   <Clock size={16} color="#64748b" />
                   <span>
                     Lịch sử các lần xuất nhập khác của vật tư này (
@@ -682,73 +730,16 @@ export function MovementDetailDrawer({
                   </span>
                 </h4>
 
-                <div
-                  className="overflow-x-auto border border-slate-200 rounded-md"
-                >
-                  <Table className="text-[0.8125rem]">
-                    <TableHead className="text-slate-600">
-                      <TableRow className="border-slate-200 hover:bg-transparent">
-                        <TableHeaderCell className="px-2 py-1.5 font-bold">Mã chứng từ</TableHeaderCell>
-                        <TableHeaderCell className="px-2 py-1.5 font-bold">Loại</TableHeaderCell>
-                        <TableHeaderCell className="px-2 py-1.5 font-bold">Kho</TableHeaderCell>
-                        <TableHeaderCell className="px-2 py-1.5 font-bold text-center">Số lượng</TableHeaderCell>
-                        <TableHeaderCell className="px-2 py-1.5 font-bold text-right">Thời gian</TableHeaderCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {recentMovements.map((otherRow) => {
-                        const otherIsReceipt = otherRow.quantity > 0;
-                        const otherWh = workspace.warehouses.find(
-                          (w) =>
-                            w.id === otherRow.warehouseId ||
-                            w.code === otherRow.warehouseId,
-                        );
-                        return (
-                          <TableRow
-                            key={otherRow.id}
-                            className={cn('hover:bg-slate-100', onSelectTransaction ? 'cursor-pointer' : 'cursor-default')}
-                            onClick={() => {
-                              if (onSelectTransaction) {
-                                onSelectTransaction(otherRow);
-                              }
-                            }}
-                            title={
-                              onSelectTransaction
-                                ? 'Xem chi tiết giao dịch này'
-                                : undefined
-                            }
-                          >
-                            <TableCell className="px-2 py-1.5 font-semibold text-blue-600">
-                              {otherRow.transactionCode}
-                            </TableCell>
-                            <TableCell className="px-2 py-1.5 text-slate-800">
-                              <Badge
-                                variant="secondary"
-                                className={cn(
-                                  'h-auto rounded-sm px-1.5 py-[1px] text-[11px] font-semibold',
-                                  otherIsReceipt ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700',
-                                )}
-                              >
-                                {TRANSACTION_KIND_MAP[otherRow.type]?.label ??
-                                  otherRow.type}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="px-2 py-1.5 text-slate-800">{otherWh?.code ?? otherRow.warehouseId}</TableCell>
-                            <TableCell
-                              className={cn('px-2 py-1.5 text-center font-bold', otherIsReceipt ? 'text-green-700' : 'text-red-700')}
-                            >
-                              {otherIsReceipt ? '+' : ''}
-                              {formatNumber(otherRow.quantity)}
-                            </TableCell>
-                            <TableCell className="px-2 py-1.5 text-right text-[11px] text-slate-500">
-                              {formatDateTime(otherRow.createdAt)}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
+                <DataTable<InventoryLedgerRow>
+                  tableId="inventory.movement-detail.recent"
+                  aria-label="Các lần xuất nhập khác của vật tư"
+                  columns={recentColumns}
+                  rows={recentMovements}
+                  rowKey={(row) => row.id}
+                  onRowClick={onSelectTransaction}
+                  pagination={false}
+                  className="rounded-md border border-slate-200"
+                />
               </div>
             ) : null}
           </div>

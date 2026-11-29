@@ -56,12 +56,21 @@ import {
 import { HttpProcedureInstanceReader } from './infrastructure/http-procedure-instance.reader.js';
 import { RequisitionController } from './presentation/requisition.controller.js';
 import { LinkableController } from './presentation/linkable.controller.js';
+import { InventoryInsightService } from './application/inventory-insight.service.js';
+import {
+  INVENTORY_INSIGHT_STORE,
+  type InventoryInsightStore,
+} from './application/inventory-insight-store.port.js';
+import { PostgresInventoryInsightStore } from './infrastructure/postgres-inventory-insight.store.js';
+import { InventoryInsightController } from './presentation/inventory-insight.controller.js';
 
 @Module({
   controllers: [
     // Trước InventoryController: route tĩnh `internal/materials/fingerprint` phải
     // khớp trước `internal/materials/:code` (Express khớp theo thứ tự đăng ký).
     InternalCatalogController,
+    // Định mức tồn và tra cứu theo mã quét: tuyến tĩnh (`stock-levels`, `lookup/:code`, `internal/lookup/:code`).
+    InventoryInsightController,
     InventoryController,
     StockDocumentController,
     StocktakeController,
@@ -91,14 +100,26 @@ import { LinkableController } from './presentation/linkable.controller.js';
       inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
     },
     {
+      provide: INVENTORY_INSIGHT_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresInventoryInsightStore(references, pools),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: InventoryInsightService,
+      useFactory: (store: InventoryInsightStore) => new InventoryInsightService(store),
+      inject: [INVENTORY_INSIGHT_STORE],
+    },
+    {
       provide: InventoryApplication,
       useFactory: (
         store: InventoryStore,
         documents: StockDocumentStore,
         traceability: TraceabilityStore,
         organization: InventoryOrganizationPort,
-      ) => new InventoryApplication(store, documents, traceability, organization),
-      inject: [INVENTORY_STORE, STOCK_DOCUMENT_STORE, TRACEABILITY_STORE, INVENTORY_ORGANIZATION],
+        insight: InventoryInsightService,
+      ) => new InventoryApplication(store, documents, traceability, organization, insight),
+      inject: [INVENTORY_STORE, STOCK_DOCUMENT_STORE, TRACEABILITY_STORE, INVENTORY_ORGANIZATION, InventoryInsightService],
     },
     { provide: INVENTORY_ORGANIZATION, useFactory: () => new HttpInventoryOrganizationReader() },
     {
@@ -194,6 +215,7 @@ import { LinkableController } from './presentation/linkable.controller.js';
   ],
   exports: [
     InventoryApplication,
+    InventoryInsightService,
     StockDocumentService,
     StocktakeService,
     LotService,

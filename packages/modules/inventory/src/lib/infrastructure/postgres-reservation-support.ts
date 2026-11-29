@@ -23,6 +23,23 @@ const round3 = (value: number): number => Math.round(value * 1000) / 1000;
 /** Giữ hàng ở trạng thái này còn phần chưa xuất để nhả hoặc để xuất theo. */
 export const OPEN_RESERVATION_STATUSES = ['RESERVED', 'PARTIALLY_ISSUED'] as const;
 
+/**
+ * Giữ hàng hết hạn mà vẫn nhả được: loại giữ hàng đang được chứng từ xuất NHÁP, CHỜ DUYỆT, ĐÃ DUYỆT (chưa ghi sổ,
+ * chưa huỷ) tham chiếu qua dòng chứng từ. Giữ hàng đó bỏ qua, lượt sau xét lại khi chứng từ đã ghi sổ hoặc bị huỷ.
+ */
+export const EXPIRABLE_RESERVATION_SQL = `SELECT r.* FROM inventory_schema.reservations r
+              WHERE r.status IN ('RESERVED', 'PARTIALLY_ISSUED')
+                AND r.expires_at IS NOT NULL AND r.expires_at < now()
+                AND NOT EXISTS (
+                  SELECT 1
+                    FROM inventory_schema.stock_document_lines l
+                    JOIN inventory_schema.stock_documents d ON d.id = l.document_id
+                   WHERE l.reservation_id = r.id
+                     AND d.status IN ('DRAFT', 'PENDING', 'APPROVED'))
+              ORDER BY r.expires_at, r.id
+              LIMIT 1
+              FOR UPDATE OF r SKIP LOCKED`;
+
 export function mapReservationItem(row: Row): ReservationItem {
   return {
     id: str(row.id),

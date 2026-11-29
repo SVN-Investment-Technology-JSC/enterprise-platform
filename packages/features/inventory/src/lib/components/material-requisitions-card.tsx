@@ -16,13 +16,21 @@ import {
   ArrowLeftRight,
 } from 'lucide-react';
 import type { InventoryWorkspace, ProcedureRequisition } from '../inventory-api';
+
+type RequisitionLine = ProcedureRequisition['lines'][number];
+type StockTier = 'single_ready' | 'transfer_needed' | 'shortage';
+interface LineRow {
+  readonly line: RequisitionLine;
+  readonly index: number;
+}
 import { generateRequisitionCsvContent, isRequisitionApproved } from '../inventory-api';
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { formatNumber } from '../inventory-labels';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../ui/table';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { unitColumn } from './movement-cells';
 
 export function MaterialRequisitionsCard({
   requisitions,
@@ -64,6 +72,121 @@ export function MaterialRequisitionsCard({
     URL.revokeObjectURL(url);
   };
 
+  /** Tồn khả dụng của một dòng vật tư: đủ ở một kho, đủ nếu gom kho, hay thiếu toàn hệ thống. */
+  const stockOf = (line: RequisitionLine) => {
+    const matchingStocks = workspace?.stock?.filter((s) => s.materialCode === line.materialCode) || [];
+    const warehouseBreakdown = matchingStocks.map((s) => {
+      const wh = workspace?.warehouses?.find((w) => w.code === s.warehouseCode);
+      return {
+        warehouseCode: s.warehouseCode || 'Kho',
+        warehouseName: wh?.name || s.warehouseCode || 'Kho',
+        available: s.available,
+        quantity: s.quantity,
+      };
+    });
+    const totalAvail =
+      matchingStocks.length > 0 ? matchingStocks.reduce((sum, s) => sum + s.available, 0) : (availableByCode?.get(line.materialCode) ?? 0);
+    const singleWhSufficient = matchingStocks.some((s) => s.available >= line.quantity);
+    // 3 mức: đủ xuất ngay ở một kho (xanh), đủ nếu gộp các kho (vàng, cần chuyển hoặc tách kho), toàn hệ thống thiếu (đỏ).
+    const tier: StockTier = totalAvail >= line.quantity ? (singleWhSufficient ? 'single_ready' : 'transfer_needed') : 'shortage';
+    const tooltip =
+      warehouseBreakdown.length > 0
+        ? warehouseBreakdown
+            .map((w) => `• ${w.warehouseName} (${w.warehouseCode}): khả dụng ${formatNumber(w.available)} / tồn ${formatNumber(w.quantity)}`)
+            .join('\n')
+        : `Tổng khả dụng: ${formatNumber(totalAvail)}`;
+    return { totalAvail, tier, tooltip };
+  };
+
+  /** Cột bảng vật tư chi tiết của một yêu cầu (sắp xếp được mọi cột trừ thao tác). */
+  const lineColumns = (req: ProcedureRequisition, approved: boolean): DataColumn<LineRow>[] => [
+    {
+      key: 'code',
+      header: 'Mã vật tư',
+      width: 140,
+      minWidth: 110,
+      sortValue: (row) => row.line.materialCode,
+      render: (row) => <span className="font-mono text-sm font-semibold text-slate-800">{row.line.materialCode}</span>,
+    },
+    { key: 'name', header: 'Tên vật tư', width: 240, minWidth: 150, sortValue: (row) => row.line.materialName ?? '', render: (row) => row.line.materialName || '—' },
+    unitColumn((row) => row.line.unit),
+    {
+      key: 'quantity',
+      header: 'Cần xuất',
+      width: 100,
+      minWidth: 80,
+      align: 'right',
+      sortValue: (row) => row.line.quantity,
+      render: (row) => <span className="font-semibold tabular-nums text-slate-900">{formatNumber(row.line.quantity)}</span>,
+    },
+    {
+      key: 'available',
+      header: 'Khả dụng trong kho',
+      width: 210,
+      minWidth: 150,
+      align: 'right',
+      sortValue: (row) => stockOf(row.line).totalAvail,
+      render: (row) => {
+        const { totalAvail, tier, tooltip } = stockOf(row.line);
+        return (
+          <span title={tooltip} className="cursor-help">
+            {tier === 'single_ready' ? (
+              <Badge variant="outline" className="h-auto gap-1 border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                ● {formatNumber(totalAvail)} (Sẵn sàng 1 kho)
+              </Badge>
+            ) : tier === 'transfer_needed' ? (
+              <Badge variant="outline" className="h-auto gap-1 border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                ▲ {formatNumber(totalAvail)} (Đủ nếu gom kho)
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="h-auto gap-1 border-red-200 bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
+                ✕ {formatNumber(totalAvail)} (Thiếu toàn kho)
+              </Badge>
+            )}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Thao tác',
+      width: 330,
+      minWidth: 220,
+      align: 'right',
+      sortValue: false,
+      render: (row) => {
+        const { tier } = stockOf(row.line);
+        return (
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {onCheckStock ? (
+              <Button type="button" variant="outline" size="xs" className="gap-[3px] bg-slate-50 text-xs font-semibold text-slate-600" onClick={() => onCheckStock(row.line.materialCode)}>
+                <Eye size={11} />
+                Soi kho
+              </Button>
+            ) : null}
+            {/* Nút Tạo phiếu Chuyển kho khi trạng thái là Vàng (Đủ nếu gom kho) */}
+            {tier === 'transfer_needed' && onOpenTransfer && canWriteTransactions ? (
+              <Button type="button" variant="outline" size="xs" className="gap-[3px] border-amber-300 bg-amber-50 text-xs font-semibold text-amber-700 hover:bg-amber-100" onClick={() => onOpenTransfer(row.line.materialCode)}>
+                <ArrowLeftRight size={11} />
+                Chuyển kho ⇄
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className={cn('px-1.5 text-xs font-semibold', tier === 'single_ready' ? 'text-green-600' : tier === 'transfer_needed' ? 'text-amber-600' : 'text-blue-600')}
+              onClick={() => onOpenIssueFromRequisition(req, row.index)}
+              disabled={!canWriteTransactions || !approved}
+            >
+              {tier === 'single_ready' ? 'Xuất kho món này →' : tier === 'transfer_needed' ? 'Tách kho xuất →' : 'Đề xuất mua sắm →'}
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white px-[clamp(1rem,2vw,1.5rem)] py-[1.2rem] shadow-sm border-l-4 border-l-blue-600">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -74,7 +197,7 @@ export function MaterialRequisitionsCard({
             <FileSpreadsheet size={20} strokeWidth={2.2} />
           </div>
           <div>
-            <h2 className="m-0 text-[16px] font-bold text-slate-900">
+            <h2 className="m-0 text-base font-bold text-slate-900">
               Nhu cầu cấp phát vật tư từ Quy trình (Bảng kê CSV)
             </h2>
           </div>
@@ -83,7 +206,7 @@ export function MaterialRequisitionsCard({
         <Badge
           variant="secondary"
           className={cn(
-            'h-auto px-2.5 py-[3px] text-[13px] font-bold',
+            'h-auto px-2.5 py-[3px] text-sm font-bold',
             requisitions.length > 0 ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500',
           )}
         >
@@ -92,14 +215,14 @@ export function MaterialRequisitionsCard({
       </div>
 
       {loading ? (
-        <p className="p-4 text-slate-500 text-[14px] m-0">
+        <p className="p-4 text-slate-500 text-sm m-0">
           Đang quét dữ liệu bảng kê từ Quy trình…
         </p>
       ) : requisitions.length === 0 ? (
         <div
           className="py-6 px-4 text-center bg-slate-50 rounded-lg border border-dashed border-slate-300 mt-2 mx-0 mb-1"
         >
-          <p className="m-0 text-[14px] text-slate-500">
+          <p className="m-0 text-sm text-slate-500">
             Chưa có yêu cầu vật tư chờ xử lý.
           </p>
         </div>
@@ -124,38 +247,34 @@ export function MaterialRequisitionsCard({
                   onClick={() => setExpandedId(isExpanded ? null : req.code)}
                 >
                   <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <span
-                      className="py-[3px] px-2 rounded-md text-[12px] font-bold font-mono bg-blue-50 text-blue-700 border border-blue-200"
-                    >
-                      {req.code}
-                    </span>
+                    <span className="text-sm font-semibold font-mono text-blue-700">{req.code}</span>
 
                     <div className="min-w-0 flex-1">
                       <div
-                        className="font-semibold text-[14px] text-slate-800 flex items-center gap-1.5 whitespace-nowrap overflow-hidden text-ellipsis"
+                        className="font-semibold text-sm text-slate-800 flex flex-wrap items-center gap-1.5"
                       >
                         <span>{req.title}</span>
                         {req.assetCode ? (
-                          <span className="text-[12px] text-slate-500 font-medium">
+                          <span className="text-xs text-slate-500 font-medium">
                             (Thiết bị: {req.assetCode})
                           </span>
                         ) : null}
                         {req.fulfilment?.status === 'PARTIAL' ? (
-                          <Badge variant="outline" className="h-auto py-[1px] px-1.5 text-[12px] font-semibold bg-amber-50 text-amber-700 border-amber-200">
+                          <Badge variant="outline" className="h-auto py-[1px] px-1.5 text-xs font-semibold bg-amber-50 text-amber-700 border-amber-200">
                             Cấp dở, cấp lại để hoàn tất
                           </Badge>
                         ) : approved ? (
-                          <Badge variant="outline" className="h-auto py-[1px] px-1.5 text-[12px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200">
+                          <Badge variant="outline" className="h-auto py-[1px] px-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border-emerald-200">
                             Đã duyệt, chờ cấp
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="h-auto py-[1px] px-1.5 text-[12px] font-semibold bg-slate-100 text-slate-600 border-slate-200">
+                          <Badge variant="outline" className="h-auto py-[1px] px-1.5 text-xs font-semibold bg-slate-100 text-slate-600 border-slate-200">
                             Đang duyệt ở Quy trình
                           </Badge>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-3 text-[12px] text-slate-500 mt-[3px]">
+                      <div className="flex items-center gap-3 text-xs text-slate-500 mt-[3px]">
                         <span className="inline-flex items-center gap-1">
                           <Boxes size={13} /> {req.lines.length} dòng vật tư (tổng {formatNumber(totalItems)})
                         </span>
@@ -188,7 +307,7 @@ export function MaterialRequisitionsCard({
                             <div className="inline-flex items-center gap-[5px] ml-1.5">
                               {singleCount > 0 ? (
                                 <Badge variant="outline"
-                                  className="h-auto gap-[3px] py-[1px] px-1.5 text-[12px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  className="h-auto gap-[3px] py-[1px] px-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border-emerald-200"
                                   title={`${singleCount}/${req.lines.length} vật tư có sẵn tại 1 kho`}
                                 >
                                   ● {singleCount} sẵn sàng
@@ -196,7 +315,7 @@ export function MaterialRequisitionsCard({
                               ) : null}
                               {transferCount > 0 ? (
                                 <Badge variant="outline"
-                                  className="h-auto gap-[3px] py-[1px] px-1.5 text-[12px] font-semibold bg-amber-50 text-amber-700 border-amber-200"
+                                  className="h-auto gap-[3px] py-[1px] px-1.5 text-xs font-semibold bg-amber-50 text-amber-700 border-amber-200"
                                   title={`${transferCount}/${req.lines.length} vật tư đủ nếu gom/chuyển kho`}
                                 >
                                   ▲ {transferCount} cần gom kho
@@ -204,7 +323,7 @@ export function MaterialRequisitionsCard({
                               ) : null}
                               {shortageCount > 0 ? (
                                 <Badge variant="outline"
-                                  className="h-auto gap-[3px] py-[1px] px-1.5 text-[12px] font-semibold bg-red-50 text-red-700 border-red-200"
+                                  className="h-auto gap-[3px] py-[1px] px-1.5 text-xs font-semibold bg-red-50 text-red-700 border-red-200"
                                   title={`${shortageCount}/${req.lines.length} vật tư thiếu toàn bộ các kho`}
                                 >
                                   ✕ {shortageCount} thiếu hàng
@@ -226,7 +345,7 @@ export function MaterialRequisitionsCard({
  type="button"
  variant="outline"
  size="sm"
- className="h-8 gap-[5px] px-3 text-[13px] font-semibold"
+ className="h-8 gap-[5px] px-3 text-sm font-semibold"
                       onClick={() => setExpandedId(isExpanded ? null : req.code)}
                     >
                       <span>{isExpanded ? 'Đóng chi tiết' : 'Xem chi tiết'}</span>
@@ -245,14 +364,14 @@ export function MaterialRequisitionsCard({
                       className="flex items-center justify-between flex-wrap gap-2.5 pb-2.5 border-b border-b-slate-200"
                     >
                       <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-bold text-slate-700">
+                        <span className="text-sm font-bold text-slate-700">
                           Danh sách {req.lines.length} hạng mục vật tư chi tiết:
                         </span>
                         <a
                           href={`/modules/procedure#workspace`}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-blue-600 no-underline text-[13px] inline-flex items-center gap-1 ml-2"
+                          className="text-blue-600 no-underline text-sm inline-flex items-center gap-1 ml-2"
                         >
                           Xem hồ sơ gốc <ExternalLink size={12} />
                         </a>
@@ -264,7 +383,7 @@ export function MaterialRequisitionsCard({
  type="button"
  variant="outline"
  size="sm"
- className="h-8 gap-[5px] px-3 text-[13px] font-semibold"
+ className="h-8 gap-[5px] px-3 text-sm font-semibold"
                           onClick={() => handleDownloadCsv(req)}
                           title={`Tải xuống tệp ${req.csvFileName}`}
                         >
@@ -277,7 +396,7 @@ export function MaterialRequisitionsCard({
  type="button"
  variant="outline"
  size="sm"
- className="h-8 gap-[5px] px-3 text-[13px] font-semibold"
+ className="h-8 gap-[5px] px-3 text-sm font-semibold"
                             onClick={() => onCheckStock(req.lines[0]?.materialCode || '')}
                           >
                             <PackageCheck size={13} className="text-emerald-600" />
@@ -288,7 +407,7 @@ export function MaterialRequisitionsCard({
                         <Button
                           type="button"
                           size="sm"
-                          className="h-8 gap-1.5 px-3.5 text-[13px] font-semibold"
+                          className="h-8 gap-1.5 px-3.5 text-sm font-semibold"
                           onClick={() => onOpenIssueFromRequisition(req)}
                           disabled={!canWriteTransactions || !approved}
                         >
@@ -303,175 +422,19 @@ export function MaterialRequisitionsCard({
                     </div>
 
                     {req.lines.length === 0 ? (
-                      <p className="m-0 text-[13px] text-slate-400 italic">
+                      <p className="m-0 text-sm text-slate-400 italic">
                         Chưa có dòng vật tư chi tiết.
                       </p>
                     ) : (
-                      <Table
-                        className="w-full border-collapse text-[13px] bg-white rounded-md overflow-hidden border border-slate-200"
-                      >
-                        <TableHead>
-                          <TableRow className="bg-slate-100 text-left text-slate-600 hover:bg-slate-100">
-                            <TableHeaderCell className="py-1.5 px-2.5 border-b border-b-slate-200">Mã vật tư</TableHeaderCell>
-                            <TableHeaderCell className="py-1.5 px-2.5 border-b border-b-slate-200">Tên vật tư</TableHeaderCell>
-                            <TableHeaderCell className="py-1.5 px-2.5 border-b border-b-slate-200">
-                              Cần xuất
-                            </TableHeaderCell>
-                            <TableHeaderCell className="py-1.5 px-2.5 border-b border-b-slate-200">
-                              Khả dụng trong kho
-                            </TableHeaderCell>
-                            <TableHeaderCell className="py-1.5 px-2.5 border-b border-b-slate-200">ĐVT</TableHeaderCell>
-                            <TableHeaderCell className="py-1.5 px-2.5 border-b border-b-slate-200 text-center">
-                              Thao tác
-                            </TableHeaderCell>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {req.lines.map((line, idx) => {
-                            // Bóc tách tồn kho chi tiết trên từng kho
-                            const matchingStocks = workspace?.stock?.filter(
-                              (s) => s.materialCode === line.materialCode,
-                            ) || [];
-
-                            // Tồn khả dụng từng kho
-                            const warehouseBreakdown = matchingStocks.map((s) => {
-                              const wh = workspace?.warehouses?.find((w) => w.code === s.warehouseCode);
-                              return {
-                                warehouseCode: s.warehouseCode || 'Kho',
-                                warehouseName: wh?.name || s.warehouseCode || 'Kho',
-                                available: s.available,
-                                quantity: s.quantity,
-                              };
-                            });
-
-                            // Tổng khả dụng gộp cả 3 kho
-                            const totalAvail =
-                              matchingStocks.length > 0
-                                ? matchingStocks.reduce((sum, s) => sum + s.available, 0)
-                                : (availableByCode?.get(line.materialCode) ?? 0);
-
-                            // Có ít nhất 1 kho đơn lẻ có tồn >= số lượng yêu cầu không?
-                            const singleWhSufficient = matchingStocks.some(
-                              (s) => s.available >= line.quantity,
-                            );
-
-                            // Phân loại 3 mức trạng thái:
-                            // 1. 'single_ready': Đủ xuất ngay tại 1 kho đơn lẻ (Xanh lá)
-                            // 2. 'transfer_needed': Đủ nếu gộp các kho (Vàng cam - cần chuyển kho hoặc tách kho)
-                            // 3. 'shortage': Toàn hệ thống thiếu hàng (Đỏ)
-                            let stockTier: 'single_ready' | 'transfer_needed' | 'shortage' = 'shortage';
-                            if (totalAvail >= line.quantity) {
-                              stockTier = singleWhSufficient ? 'single_ready' : 'transfer_needed';
-                            } else {
-                              stockTier = 'shortage';
-                            }
-
-                            // Tooltip hiển thị tồn từng kho khi hover
-                            const breakdownTooltip =
-                              warehouseBreakdown.length > 0
-                                ? warehouseBreakdown
-                                    .map(
-                                      (w) =>
-                                        `• ${w.warehouseName} (${w.warehouseCode}): khả dụng ${formatNumber(w.available)} / tồn ${formatNumber(w.quantity)}`,
-                                    )
-                                    .join('\n')
-                                : `Tổng khả dụng: ${formatNumber(totalAvail)}`;
-
-                            return (
-                              <TableRow key={`${line.materialCode}-${idx}`} className="border-b border-b-slate-100">
-                                <TableCell className="py-2 px-2.5 font-semibold text-blue-600">
-                                  {line.materialCode}
-                                </TableCell>
-                                <TableCell className="py-2 px-2.5 text-slate-800">
-                                  {line.materialName || '—'}
-                                </TableCell>
-                                <TableCell className="py-2 px-2.5 font-bold text-slate-900">
-                                  {formatNumber(line.quantity)}
-                                </TableCell>
-                                <TableCell
-                                  className="py-2 px-2.5"
-                                  title={breakdownTooltip}
-                                >
-                                  {stockTier === 'single_ready' ? (
-                                    <Badge variant="outline"
-                                      className="h-auto gap-1 py-0.5 px-2 text-[12px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200 cursor-help"
-                                    >
-                                      ● {formatNumber(totalAvail)} (Sẵn sàng 1 kho)
-                                    </Badge>
-                                  ) : stockTier === 'transfer_needed' ? (
-                                    <Badge variant="outline"
-                                      className="h-auto gap-1 py-0.5 px-2 text-[12px] font-semibold bg-amber-50 text-amber-700 border-amber-200 cursor-help"
-                                    >
-                                      ▲ {formatNumber(totalAvail)} (Đủ nếu gom kho)
-                                    </Badge>
-                                  ) : (
-                                    <Badge variant="outline"
-                                      className="h-auto gap-1 py-0.5 px-2 text-[12px] font-semibold bg-red-50 text-red-700 border-red-200 cursor-help"
-                                    >
-                                      ✕ {formatNumber(totalAvail)} (Thiếu toàn kho)
-                                    </Badge>
-                                  )}
-                                </TableCell>
-                                <TableCell className="py-2 px-2.5 text-slate-500">
-                                  {line.unit || '—'}
-                                </TableCell>
-                                <TableCell className="py-2 px-2.5 text-center">
-                                  <div className="inline-flex items-center gap-1.5">
-                                    {onCheckStock ? (
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="xs"
-                                        className="gap-[3px] bg-slate-50 text-[12px] font-semibold text-slate-600"
-                                        onClick={() => onCheckStock(line.materialCode)}
-                                      >
-                                        <Eye size={11} />
-                                        Soi kho
-                                      </Button>
-                                    ) : null}
-
-                                    {/* Nút Tạo phiếu Chuyển kho khi trạng thái là Vàng (Đủ nếu gom kho) */}
-                                    {stockTier === 'transfer_needed' && onOpenTransfer && canWriteTransactions ? (
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="xs"
-                                        className="gap-[3px] border-amber-300 bg-amber-50 text-[12px] font-semibold text-amber-700 hover:bg-amber-100"
-                                        onClick={() => onOpenTransfer(line.materialCode)}
-                                      >
-                                        <ArrowLeftRight size={11} />
-                                        Chuyển kho ⇄
-                                      </Button>
-                                    ) : null}
-
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="xs"
-                                      className={cn(
-                                        'px-1.5 text-[12px] font-semibold',
-                                        stockTier === 'single_ready'
-                                          ? 'text-green-600'
-                                          : stockTier === 'transfer_needed'
-                                            ? 'text-amber-600'
-                                            : 'text-blue-600',
-                                      )}
-                                      onClick={() => onOpenIssueFromRequisition(req, idx)}
-                                      disabled={!canWriteTransactions || !approved}
-                                    >
-                                      {stockTier === 'single_ready'
-                                        ? 'Xuất kho món này →'
-                                        : stockTier === 'transfer_needed'
-                                          ? 'Tách kho xuất →'
-                                          : 'Đề xuất mua sắm →'}
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            );
-                          })}
-                        </TableBody>
-                      </Table>
+                      <DataTable<LineRow>
+                        tableId="inventory.requisition.lines"
+                        aria-label={`Vật tư của yêu cầu ${req.code}`}
+                        columns={lineColumns(req, approved)}
+                        rows={req.lines.map((line, index) => ({ line, index }))}
+                        rowKey={(row) => `${row.line.materialCode}-${row.index}`}
+                        pagination={req.lines.length > 10 ? { defaultPageSize: 10 } : false}
+                        className="overflow-hidden rounded-md border border-slate-200 bg-white"
+                      />
                     )}
                   </div>
                 ) : null}

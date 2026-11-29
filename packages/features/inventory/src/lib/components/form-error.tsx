@@ -13,7 +13,7 @@ export function FormError({ error, style }: { error?: string; style?: CSSPropert
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-[13px] leading-normal text-red-700"
+      className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs leading-normal text-red-700"
       style={style}
     >
       <AlertTriangle aria-hidden="true" size={15} className="mt-0.5 shrink-0" />

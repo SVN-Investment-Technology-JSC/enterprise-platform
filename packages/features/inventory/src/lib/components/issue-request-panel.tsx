@@ -8,8 +8,7 @@ import type {
   StockDocumentType,
   Warehouse,
 } from '@enterprise-platform/contracts-inventory';
-import { Popconfirm, SearchableSelect, formatDate } from '@enterprise-platform/shared-ui';
-import { Table, type TableColumnsType } from 'antd';
+import { Popconfirm, formatDate } from '@enterprise-platform/shared-ui';
 import { PackageCheck, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -38,9 +37,12 @@ import {
   type DraftLine,
 } from '../stock-document.model';
 import { DocumentStatusBadge, LotPickerDrawer, SerialPickerDrawer, errorMessage } from './stock-document-parts';
+import { DocumentQuantityText, ListHeader, QuantityText, documentQuantity, unitColumn } from './movement-cells';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
-import { Label } from '../ui/label';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterReset, FilterSelect } from '../ui/filter-bar';
 
 const TYPE_OPTIONS = [
   { value: '', label: 'Xuất bán và xuất bảo hành' },
@@ -118,101 +120,118 @@ export function IssueRequestPanel({
   const visible = documents.filter((item) => !sourceType || item.sourceType === sourceType);
   const selected = documents.find((item) => item.id === selectedId);
 
-  const columns: TableColumnsType<StockDocument> = [
+  const columns: DataColumn<StockDocument>[] = [
     {
-      title: 'Chứng từ',
       key: 'code',
-      render: (_value, document) => (
-        <>
-          <strong className="font-bold text-blue-600">{document.code}</strong>
-          <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">
+      header: 'Chứng từ',
+      width: 200,
+      minWidth: 112,
+      sortValue: (document) => document.code,
+      render: (document) => (
+        <span className="flex flex-col">
+          <span className="break-words font-semibold text-blue-700">{document.code}</span>
+          <span className="break-words text-xs text-slate-500">
             {STOCK_DOCUMENT_TYPE_LABEL[document.docType]} · {formatDate(document.documentDate)}
           </span>
-        </>
+        </span>
       ),
     },
-    { title: 'Kho', dataIndex: 'warehouseCode', key: 'warehouse', width: 110 },
     {
-      title: 'Nguồn',
+      key: 'warehouse',
+      header: 'Kho',
+      width: 100,
+      minWidth: 64,
+      sortValue: (document) => document.warehouseCode,
+      render: (document) => document.warehouseCode,
+    },
+    {
       key: 'source',
-      width: 150,
-      render: (_value, document) => (
-        <>
-          {sourceTypeLabel(document.sourceType)}
+      header: 'Nguồn',
+      width: 160,
+      minWidth: 88,
+      sortValue: (document) => sourceTypeLabel(document.sourceType),
+      render: (document) => (
+        <span className="flex flex-col">
+          <span className="break-words">{sourceTypeLabel(document.sourceType)}</span>
           {/* Ghi chú của phân hệ nguồn ("Giao hàng đơn DH…, đợt DH…-01") dễ đọc hơn mảnh mã nguồn. */}
-          {document.note || document.sourceId ? (
-            <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">{issueSourceText(document)}</span>
-          ) : null}
-        </>
+          {document.note || document.sourceId ? <span className="break-words text-xs text-slate-500">{issueSourceText(document)}</span> : null}
+        </span>
       ),
     },
     {
-      title: 'Số lượng',
       key: 'qty',
-      width: 90,
-      render: (_value, document) => formatNumber(document.lines.reduce((sum, line) => sum + line.quantity, 0)),
+      header: 'Số lượng',
+      width: 100,
+      minWidth: 80,
+      align: 'right',
+      sortValue: (document) => documentQuantity(document).total,
+      render: (document) => <DocumentQuantityText direction="out" document={document} />,
     },
+    unitColumn((document) => documentQuantity(document).unit, { isMixed: (document) => documentQuantity(document).mixed }),
   ];
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 min-[1201px]:grid-cols-[minmax(0,42fr)_minmax(0,58fr)]">
-      <section className="rounded-2xl border border-slate-200 bg-white p-[clamp(1rem,2vw,1.5rem)] shadow-sm">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="m-0 text-base font-bold tracking-[-0.02em] text-slate-900">Yêu cầu xuất từ đơn bán</h2>
-            <span className="text-[13px] tabular-nums text-slate-500">{visible.length} chứng từ nháp chờ xuất</span>
-          </div>
+    <div className="grid grid-cols-1 items-stretch gap-4 min-[1201px]:grid-cols-[minmax(0,44fr)_minmax(0,56fr)]">
+      <FillCard>
+        <ListHeader title="Yêu cầu xuất từ đơn bán" subtitle={`${visible.length} chứng từ nháp chờ xuất`}>
           <Button type="button" variant="outline" onClick={() => void reload()} disabled={loading}>
             <RotateCw size={15} /> Tải lại
           </Button>
-        </div>
-        <div className="mb-[0.85rem] flex flex-wrap items-end gap-[0.7rem]">
-          <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-            <span>Loại</span>
-            <SearchableSelect options={TYPE_OPTIONS} value={docType} height={36} onChange={setDocType} />
-          </Label>
-          <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-            <span>Nguồn</span>
-            <SearchableSelect options={sourceOptions} value={sourceType} height={36} onChange={setSourceType} />
-          </Label>
-          <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
-            <span>Kho</span>
-            <SearchableSelect
-              options={[{ value: '', label: 'Mọi kho' }, ...warehouses.map((item) => ({ value: item.code, label: `${item.code} - ${item.name}` }))]}
-              value={warehouseCode}
-              height={36}
-              onChange={setWarehouseCode}
+        </ListHeader>
+        <FilterBar>
+          <FilterSelect aria-label="Loại yêu cầu" className="w-[150px]" value={docType} options={TYPE_OPTIONS} onChange={setDocType} />
+          <FilterSelect aria-label="Nguồn" className="w-[110px]" value={sourceType} options={sourceOptions} onChange={setSourceType} />
+          <FilterSelect
+            aria-label="Kho"
+            className="w-[110px]"
+            searchable
+            value={warehouseCode}
+            options={[{ value: '', label: 'Mọi kho' }, ...warehouses.map((item) => ({ value: item.code, label: `${item.code} - ${item.name}` }))]}
+            onChange={setWarehouseCode}
+          />
+          {docType || sourceType || warehouseCode ? (
+            <FilterReset
+              onClick={() => {
+                setDocType('');
+                setSourceType('');
+                setWarehouseCode('');
+              }}
             />
-          </Label>
-        </div>
+          ) : null}
+        </FilterBar>
         {error ? (
-          <p role="alert" className="mb-4 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-3 text-red-800">
+          <p role="alert" className="m-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
             {error}
           </p>
         ) : null}
-        <Table<StockDocument>
-          rowKey="id"
-          size="small"
-          loading={loading}
+        <DataTable<StockDocument>
+          tableId="inventory.issue-requests.list"
+          aria-label="Yêu cầu xuất từ đơn bán"
           columns={columns}
-          dataSource={visible}
-          pagination={{ pageSize: 15, showSizeChanger: false, hideOnSinglePage: true }}
-          rowClassName={(document) => (document.id === selectedId ? 'bg-blue-50!' : '')}
-          onRow={(document) => ({ onClick: () => setSelectedId(document.id), style: { cursor: 'pointer' } })}
-          locale={{ emptyText: 'Không có yêu cầu xuất nào đang chờ.' }}
+          rows={visible}
+          rowKey={(document) => document.id}
+          loading={loading}
+          selectedKey={selectedId ?? null}
+          onRowClick={(document) => setSelectedId(document.id)}
+          className="min-h-0 flex-1"
+          empty="Không có yêu cầu xuất nào đang chờ."
+          pagination={{ defaultPageSize: 20 }}
         />
         {returnDrafts.length ? (
-          <div className="mt-4 border-t border-slate-200 pt-3" aria-label="Phiếu nhập trả chờ ghi sổ">
-            <h3 className="m-0 text-sm font-bold text-slate-900">Phiếu nhập trả từ đơn bán đã huỷ</h3>
-            <p className="my-1 text-[13px] text-slate-500">
+          // Danh sách phụ, mặc định thu gọn để bảng yêu cầu xuất giữ đủ chỗ trong một khung hình.
+          <details className="flex-none border-t border-slate-200 px-4 py-2" aria-label="Phiếu nhập trả chờ ghi sổ">
+            <summary className="cursor-pointer text-sm font-bold text-slate-900">
+              Phiếu nhập trả từ đơn bán đã huỷ ({returnDrafts.length})
+            </summary>
+            <p className="my-1 text-xs text-slate-500">
               Hàng đã xuất của đơn bị huỷ. Mở phiếu để sửa số lượng (trả một phần) hoặc kho nhận rồi ghi sổ; Bán hàng nhận số đã trả.
             </p>
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            <ul className="m-0 flex max-h-32 list-none flex-col gap-1 overflow-y-auto p-0">
               {returnDrafts.map((document) => {
                 const original = salesReturnOriginalCode(document);
                 return (
-                  <li key={document.id} className="text-[13px]">
-                    <a className="font-bold text-blue-600" href={`#stock/movements/${encodeURIComponent(document.id)}`}>
+                  <li key={document.id} className="text-sm">
+                    <a className="font-semibold text-blue-700" href={`#stock/movements/${encodeURIComponent(document.id)}`}>
                       {document.code}
                     </a>{' '}
                     · kho {document.warehouseCode} · {formatNumber(document.lines.reduce((sum, line) => sum + line.quantity, 0))}
@@ -221,30 +240,32 @@ export function IssueRequestPanel({
                 );
               })}
             </ul>
-          </div>
+          </details>
         ) : null}
-      </section>
+      </FillCard>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-[clamp(1rem,2vw,1.5rem)] shadow-sm">
-        {selected ? (
-          <IssueRequestWorkbench
-            key={`${selected.id}:${selected.updatedAt}`}
-            document={selected}
-            reservations={reservations}
-            warehouses={warehouses}
-            materials={materials}
-            canWrite={canWriteTransactions}
-            onSaved={(document, message) => {
-              onNotice(message);
-              if (document.status !== 'DRAFT') setSelectedId(undefined);
-              if (document.status === 'POSTED') onStockChanged?.();
-              void reload();
-            }}
-          />
-        ) : (
-          <p className="m-0 py-8 text-center text-slate-500">Chọn một yêu cầu xuất ở danh sách bên trái.</p>
-        )}
-      </section>
+      <FillCard className="min-w-0">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {selected ? (
+            <IssueRequestWorkbench
+              key={`${selected.id}:${selected.updatedAt}`}
+              document={selected}
+              reservations={reservations}
+              warehouses={warehouses}
+              materials={materials}
+              canWrite={canWriteTransactions}
+              onSaved={(document, message) => {
+                onNotice(message);
+                if (document.status !== 'DRAFT') setSelectedId(undefined);
+                if (document.status === 'POSTED') onStockChanged?.();
+                void reload();
+              }}
+            />
+          ) : (
+            <p className="m-0 px-4 py-14 text-center text-sm text-slate-500">Chọn một yêu cầu xuất ở danh sách bên trái.</p>
+          )}
+        </div>
+      </FillCard>
     </div>
   );
 }
@@ -345,70 +366,83 @@ function IssueRequestWorkbench({
     }
   };
 
-  const columns: TableColumnsType<StockDocumentLine> = [
-    { title: '#', dataIndex: 'lineNo', key: 'lineNo', width: 40 },
+  const pickButton = 'h-auto w-full justify-start whitespace-normal border-dashed border-blue-300 bg-blue-50 px-2 py-1 text-left text-sm font-normal text-blue-700 hover:bg-blue-100';
+  const columns: DataColumn<StockDocumentLine>[] = [
+    { key: 'lineNo', header: '#', width: 40, minWidth: 32, align: 'right', sortValue: (line) => line.lineNo, render: (line) => line.lineNo },
     {
-      title: 'Mặt hàng',
       key: 'material',
-      render: (_value, line) => (
-        <>
-          <strong>{line.materialCode}</strong>
-          <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">{line.materialName}</span>
-        </>
+      header: 'Mặt hàng',
+      width: 180,
+      minWidth: 100,
+      sortValue: (line) => line.materialCode,
+      render: (line) => (
+        <span className="flex flex-col">
+          <span className="break-words font-medium">{line.materialCode}</span>
+          <span className="break-words text-xs text-slate-500">{line.materialName}</span>
+        </span>
       ),
     },
     {
-      title: 'Xuất',
       key: 'quantity',
+      header: 'Xuất',
       width: 80,
-      render: (_value, line) => `${formatNumber(line.quantity)} ${line.unit ?? ''}`,
+      minWidth: 80,
+      align: 'right',
+      sortValue: (line) => line.quantity,
+      render: (line) => <QuantityText direction="out" value={line.quantity} />,
     },
+    unitColumn((line) => line.unit),
     {
-      title: 'Giữ hàng / còn chưa xuất',
       key: 'reservation',
+      header: 'Giữ hàng / còn chưa xuất',
       width: 190,
-      render: (_value, line, index) => {
-        const item = progress[index];
-        if (!line.reservationId) return <span className="my-[0.35rem] text-[13px] text-slate-500">Không gắn giữ hàng</span>;
+      minWidth: 110,
+      sortValue: (line) => progress[line.lineNo - 1]?.outstanding ?? -1,
+      render: (line) => {
+        const item = progress[line.lineNo - 1];
+        if (!line.reservationId) return <span className="text-xs text-slate-500">Không gắn giữ hàng</span>;
         return (
-          <>
-            <strong>{item?.reservationCode ?? line.reservationId.slice(0, 8)}</strong>
+          <span className="flex flex-col">
+            <span className="break-words font-medium">{item?.reservationCode ?? line.reservationId.slice(0, 8)}</span>
             {item?.outstanding !== undefined ? (
-              <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">
-                Giữ {formatNumber(item.reserved ?? 0)}, đã xuất {formatNumber(item.issued ?? 0)}, còn{' '}
-                {formatNumber(item.outstanding)}
+              <span className="break-words text-xs text-slate-500">
+                Giữ {formatNumber(item.reserved ?? 0)}, đã xuất {formatNumber(item.issued ?? 0)}, còn {formatNumber(item.outstanding)}
               </span>
             ) : null}
-          </>
+          </span>
         );
       },
     },
     {
-      title: 'Lô',
       key: 'lot',
-      width: 170,
-      render: (_value, line) => {
-        if (serializedCodes.has(line.materialCode)) return <span className="my-[0.35rem] text-[13px] text-slate-500">Theo serial</span>;
+      header: 'Lô',
+      width: 150,
+      minWidth: 88,
+      sortValue: (line) => line.lotNo ?? '',
+      render: (line) => {
+        if (serializedCodes.has(line.materialCode)) return <span className="text-xs text-slate-500">Theo serial</span>;
         return (
-          <Button type="button" variant="outline" size="xs" className="h-auto whitespace-nowrap border-dashed border-blue-300 bg-blue-50 px-[0.55rem] py-1 text-[13px] font-normal text-blue-700 hover:bg-blue-100" disabled={!canWrite} onClick={() => setLotLine(line.id)}>
+          <Button type="button" variant="outline" size="xs" className={pickButton} disabled={!canWrite} onClick={() => setLotLine(line.id)}>
             {line.lotNo ? `${line.lotNo}${line.lotExpiresOn ? ` · HSD ${formatDate(line.lotExpiresOn)}` : ''}` : 'Chọn lô (FEFO)'}
           </Button>
         );
       },
     },
     {
-      title: 'Serial',
       key: 'serial',
-      width: 130,
-      render: (_value, line, index) => {
-        if (!serializedCodes.has(line.materialCode)) return <span className="my-[0.35rem] text-[13px] text-slate-500">—</span>;
-        const missing = progress[index]?.missingSerials ?? 0;
+      header: 'Serial',
+      width: 110,
+      minWidth: 92,
+      sortValue: (line) => line.serials?.length ?? 0,
+      render: (line) => {
+        if (!serializedCodes.has(line.materialCode)) return <span className="text-slate-400">—</span>;
+        const missing = progress[line.lineNo - 1]?.missingSerials ?? 0;
         return (
           <Button
             type="button"
             variant="outline"
             size="xs"
-            className={cn('h-auto whitespace-nowrap border-dashed border-blue-300 bg-blue-50 px-[0.55rem] py-1 text-[13px] font-normal text-blue-700 hover:bg-blue-100', missing > 0 && 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100')}
+            className={cn(pickButton, missing > 0 && 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100')}
             disabled={!canWrite}
             onClick={() => setSerialLine(line.id)}
           >
@@ -423,13 +457,14 @@ function IssueRequestWorkbench({
   const lotTarget = draft.lines.find((line) => line.key === lotLine);
 
   return (
-    <>
+    <div className="flex min-h-full flex-col">
+      <div className="flex-1 px-3 pt-3">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="m-0 text-base font-bold tracking-[-0.02em] text-slate-900">
+          <h3 className="m-0 flex flex-wrap items-center gap-2 text-base font-bold tracking-tight text-slate-900">
             {document.code} <DocumentStatusBadge status={document.status} />
           </h3>
-          <span className="text-[13px] tabular-nums text-slate-500">
+          <span className="text-sm tabular-nums text-slate-500">
             {STOCK_DOCUMENT_TYPE_LABEL[document.docType]} · kho {document.warehouseCode} · {formatDate(document.documentDate)}
           </span>
         </div>
@@ -450,19 +485,20 @@ function IssueRequestWorkbench({
           </div>
         ))}
       </div>
-      {document.note ? <p className="my-[0.35rem] text-[13px] text-slate-500">Ghi chú: {document.note}</p> : null}
+      {document.note ? <p className="my-[0.35rem] text-xs text-slate-500">Ghi chú: {document.note}</p> : null}
 
-      <Table<StockDocumentLine>
-        rowKey="id"
-        size="small"
+      <DataTable<StockDocumentLine>
+        tableId="inventory.issue-requests.lines"
+        aria-label="Dòng hàng của yêu cầu xuất"
         columns={columns}
-        dataSource={workingLines}
+        rows={workingLines}
+        rowKey={(line) => line.id}
         pagination={false}
-        scroll={{ x: 820 }}
+        className="rounded-lg border border-slate-200"
       />
 
       {problems.length && !showErrors ? (
-        <p className="my-[0.6rem] rounded-lg border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-[13px] text-amber-800">{problems.join(' ')}</p>
+        <p className="my-[0.6rem] rounded-lg border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-xs text-amber-800">{problems.join(' ')}</p>
       ) : null}
       {messages.length || error ? (
         <div role="alert" className="mt-3 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-3 text-red-800">
@@ -473,8 +509,11 @@ function IssueRequestWorkbench({
         </div>
       ) : null}
 
+      </div>
+
+      <div className="sticky bottom-0 z-10 border-t border-slate-200 bg-white px-3 py-3">
       {canWrite ? (
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Popconfirm
             title="Huỷ yêu cầu xuất?"
             description="Chứng từ chuyển sang Đã huỷ; giữ hàng của đơn vẫn còn đến khi CRM nhả."
@@ -510,8 +549,9 @@ function IssueRequestWorkbench({
           </Popconfirm>
         </div>
       ) : (
-        <p className="my-[0.35rem] text-[13px] text-slate-500">Cần quyền ghi phát sinh tồn kho để xử lý yêu cầu xuất.</p>
+        <p className="m-0 text-sm text-slate-500">Cần quyền ghi phát sinh tồn kho để xử lý yêu cầu xuất.</p>
       )}
+      </div>
 
       {serialTarget ? (
         <SerialPickerDrawer
@@ -549,6 +589,6 @@ function IssueRequestWorkbench({
           onClose={() => setLotLine(undefined)}
         />
       ) : null}
-    </>
+    </div>
   );
 }

@@ -54,6 +54,20 @@ describe('InventoryApplication cấp phát tài sản cho nhân sự', () => {
     expect(custody.assign).toHaveBeenCalledWith('t1', 'TS-001', EMP_A);
   });
 
+  it('cấp được tài sản có trạng thái tiếng Việt cũ (Đang vận hành), vẫn từ chối Đang dừng', async () => {
+    const legacy = setup(material({ status: 'Đang vận hành' as never }));
+    await legacy.app.assignCustody(stockKeeper, 'TS-001', EMP_A);
+    expect(legacy.custody.assign).toHaveBeenCalledWith('t1', 'TS-001', EMP_A);
+    const stopped = setup(material({ status: 'Đang dừng' as never }));
+    await expect(stopped.app.assignCustody(stockKeeper, 'TS-001', EMP_A)).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('không coi nhãn tiếng Việt khác Đang vận hành là đổi trạng thái khi cập nhật', async () => {
+    const { app, asset } = setup(material({ assignedEmployeeId: EMP_A }));
+    await app.updateAsset(stockKeeper, 'TS-001', { status: 'Đang vận hành' as never });
+    expect(asset.update).toHaveBeenCalled();
+  });
+
   it('từ chối người chỉ đọc', async () => {
     const { app, custody } = setup(material());
     await expect(app.assignCustody(reader, 'TS-001', EMP_A)).rejects.toThrow('quyền');

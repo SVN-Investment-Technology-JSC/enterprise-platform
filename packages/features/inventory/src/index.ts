@@ -2,6 +2,8 @@ export * from './lib/inventory-screen';
 export * from './lib/inventory-api';
 export * from './lib/stock-document.model';
 export * from './lib/stock-movement.model';
+export * from './lib/inventory-overview.model';
+export { InventoryOverview } from './lib/components/inventory-overview';
 export { TradeItemsPage } from './lib/components/trade-items-page';
 export { WarehouseStockTab } from './lib/components/warehouse-stock-tab';
 export { SerialHub } from './lib/components/serial-hub';
@@ -18,6 +20,10 @@ export { BulkReturnToStockDialog } from './lib/components/bulk-return-dialog';
 export { FormError, useFormSubmit } from './lib/components/form-error';
 export { MaterialForm } from './lib/components/material-form';
 export { MaterialHistorySection } from './lib/components/material-drawer-sections';
+export { MaterialHistory } from './lib/components/material-history';
+export { LotPanel } from './lib/components/lot-panel';
+export { MaterialRequisitionsCard } from './lib/components/material-requisitions-card';
+export { WarehouseEditor } from './lib/components/warehouse-editor';
 export { loadUserNames, resetUserNamesForTest, userLabel } from './lib/user-names';
 export {
   EMPTY_FILTER,

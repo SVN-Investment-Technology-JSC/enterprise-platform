@@ -30,8 +30,9 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { formatNumber } from '../inventory-labels';
-import { Button, Input, Label, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui';
+import { Button, Input, Label } from '../ui';
 import { cn } from '../ui/cn';
+import { DataTable, type DataColumn } from '../ui/data-table';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -137,20 +138,20 @@ function AuditorPicker({
 
         <div className="flex min-w-0 flex-1 flex-col leading-[1.35]">
           <div className="flex items-center gap-1.5">
-            <span className="overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-slate-800">{c.name}</span>
+            <span className="break-words text-sm font-semibold text-slate-800">{c.name}</span>
             {c.code ? (
               <small className="font-mono text-slate-400">({c.code})</small>
             ) : null}
             {isLead ? (
-              <span className="inline-flex items-center rounded-[10px] border border-blue-200 bg-blue-50 px-1.5 py-px text-[10.5px] font-bold text-blue-700">Trưởng nhóm</span>
+              <span className="inline-flex items-center rounded-[10px] border border-blue-200 bg-blue-50 px-1.5 py-px text-xs font-bold text-blue-700">Trưởng nhóm</span>
             ) : null}
             {c.hasWarehouseAccess ? (
-              <span className="inline-flex items-center gap-[3px] rounded-[10px] border border-green-200 bg-green-50 px-1.5 py-px text-[10.5px] font-semibold text-green-800 [&_svg]:size-[11px] [&_svg]:text-green-600">
+              <span className="inline-flex items-center gap-[3px] rounded-[10px] border border-green-200 bg-green-50 px-1.5 py-px text-xs font-semibold text-green-800 [&_svg]:size-[11px] [&_svg]:text-green-600">
                 <ShieldCheck size={11} /> Có quyền kho
               </span>
             ) : null}
           </div>
-          <small className="overflow-hidden text-ellipsis whitespace-nowrap text-xs text-slate-500">
+          <small className="break-words text-xs text-slate-500">
             {[
               c.position,
               c.department,
@@ -169,14 +170,14 @@ function AuditorPicker({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
           <Users size={15} className="text-blue-600" />
-          <span className="text-[13px] font-semibold text-slate-700">
+          <span className="text-sm font-semibold text-slate-700">
             Thành viên tham gia kiểm kê
           </span>
         </div>
         <span
           className={
             selectedNames.length > 0
-              ? 'rounded-xl border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11.5px] font-semibold text-blue-600'
+              ? 'rounded-xl border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600'
               : 'text-xs text-slate-400'
           }
         >
@@ -193,10 +194,10 @@ function AuditorPicker({
             const candidate = candidates.find((c) => c.name === name);
             const isWh = candidate?.hasWarehouseAccess;
             return (
-              <span key={name} className="inline-flex h-7 items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 pl-1.5 pr-1 text-[12.5px] leading-none text-blue-800">
-                <span className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-blue-600 text-[9.5px] font-bold text-white">{getInitials(name)}</span>
+              <span key={name} className="inline-flex h-7 items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 pl-1.5 pr-1 text-xs leading-none text-blue-800">
+                <span className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">{getInitials(name)}</span>
                 <span
-                  className="max-w-[150px] overflow-hidden text-ellipsis whitespace-nowrap font-medium"
+                  className="max-w-[220px] break-words font-medium"
                   title={candidate?.position ? `${name} (${candidate.position})` : name}
                 >
                   {name}
@@ -225,7 +226,7 @@ function AuditorPicker({
       <div className="flex h-[38px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-[10px] text-slate-500 transition-[border-color,box-shadow] focus-within:border-blue-600 focus-within:ring-[3px] focus-within:ring-blue-600/10 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-slate-400">
         <Search size={16} aria-hidden="true" />
         <Input
-          className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[13px] text-slate-800 focus-visible:ring-0"
+          className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-sm text-slate-800 focus-visible:ring-0"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Tìm nhân sự theo tên, mã NV hoặc phòng ban..."
@@ -262,13 +263,13 @@ function AuditorPicker({
       {/* Danh sách chọn nhân sự chia thành 2 khu vực rõ ràng */}
       <div className="max-h-[220px] overflow-y-auto rounded-lg border border-slate-200 bg-white" role="listbox" aria-multiselectable="true">
         {totalVisibleCount === 0 && !query.trim() ? (
-          <p className="m-0 p-4 text-center text-[13px] text-slate-400">
+          <p className="m-0 p-4 text-center text-sm text-slate-400">
             {candidates.length === 0 ? 'Chưa có nhân viên kho' : 'Không có nhân sự nào trong danh sách.'}
           </p>
         ) : null}
 
         {totalVisibleCount === 0 && query.trim() ? (
-          <p className="m-0 px-4 py-3 text-center text-[12.5px] text-slate-500">
+          <p className="m-0 px-4 py-3 text-center text-xs text-slate-500">
             Không tìm thấy nhân sự phù hợp với từ khoá "{query}".
           </p>
         ) : null}
@@ -277,11 +278,11 @@ function AuditorPicker({
         {warehouseGroup.length > 0 ? (
           <>
             <div className="sticky top-0 z-[2] flex items-center justify-between border-y border-slate-200 bg-slate-50 px-3 py-1.5 first:border-t-0">
-              <div className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.03em] text-slate-700">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.03em] text-slate-700">
                 <ShieldCheck size={13} className="text-green-600" />
                 <span>Khu 1: Có nhiệm vụ / quyền kho (inventory.*)</span>
               </div>
-              <span className="rounded-[10px] border border-green-200 bg-green-100 px-[7px] py-px text-[11px] font-semibold text-green-700">
+              <span className="rounded-[10px] border border-green-200 bg-green-100 px-[7px] py-px text-xs font-semibold text-green-700">
                 {warehouseGroup.length} nhân sự
               </span>
             </div>
@@ -293,11 +294,11 @@ function AuditorPicker({
         {externalGroup.length > 0 ? (
           <>
             <div className="sticky top-0 z-[2] flex items-center justify-between border-y border-slate-200 bg-slate-50 px-3 py-1.5 first:border-t-0">
-              <div className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.03em] text-slate-700">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.03em] text-slate-700">
                 <Users size={13} className="text-slate-500" />
                 <span>Khu 2: Người ngoài thẩm quyền kho</span>
               </div>
-              <span className="rounded-[10px] bg-slate-200 px-[7px] py-px text-[11px] font-semibold text-slate-600">
+              <span className="rounded-[10px] bg-slate-200 px-[7px] py-px text-xs font-semibold text-slate-600">
                 {externalGroup.length} nhân sự
               </span>
             </div>
@@ -309,7 +310,7 @@ function AuditorPicker({
         {query.trim() && !hasExactMatch ? (
           <button
             type="button"
-            className="flex w-full cursor-pointer items-center gap-2 border-0 border-t border-dashed border-green-200 bg-green-50 px-3 py-[9px] text-left text-[12.5px] font-semibold text-green-800 transition-colors hover:bg-green-100"
+            className="flex w-full cursor-pointer items-center gap-2 border-0 border-t border-dashed border-green-200 bg-green-50 px-3 py-[9px] text-left text-xs font-semibold text-green-800 transition-colors hover:bg-green-100"
             onClick={() => {
               onAddCustomName(query.trim());
               setQuery('');
@@ -591,6 +592,35 @@ export function CreateStocktakeDialog({
     );
   }, [selectedItems, stockByCodeInSelectedWh]);
 
+  // Cột bảng vật tư sẽ kiểm đếm: số căn phải, chữ xuống dòng không cắt
+  const itemColumns: DataColumn<InventoryItem>[] = [
+    { key: 'code', header: 'Mã vật tư', width: 120, minWidth: 96, sortValue: (item) => item.code, render: (item) => <span className="break-all font-mono text-sm text-slate-800">{item.code}</span> },
+    { key: 'name', header: 'Tên hàng', width: 270, minWidth: 140, sortValue: (item) => item.name, render: (item) => item.name },
+    {
+      key: 'book',
+      header: 'Tồn sổ sách',
+      width: 112,
+      minWidth: 90,
+      align: 'right',
+      sortValue: (item) => stockByCodeInSelectedWh.get(item.code) ?? 0,
+      render: (item) => <span className="font-semibold tabular-nums">{formatNumber(stockByCodeInSelectedWh.get(item.code) ?? 0)}</span>,
+    },
+    { key: 'unit', header: 'ĐVT', width: 80, minWidth: 72, sortValue: (item) => item.unit || 'Cái', render: (item) => item.unit || 'Cái' },
+    {
+      key: 'remove',
+      header: 'Xoá',
+      width: 60,
+      minWidth: 52,
+      align: 'right',
+      sortValue: false,
+      render: (item) => (
+        <Button type="button" variant="ghost" size="icon-xs" onClick={() => handleRemoveItem(item.code)} className="text-slate-400" title="Loại khỏi đợt kiểm" aria-label={`Loại ${item.code} khỏi đợt kiểm`}>
+          <Trash2 size={14} />
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <div
       className="fixed inset-0 z-[1060] flex items-center justify-center bg-slate-900/55 backdrop-blur-[4px]"
@@ -620,7 +650,7 @@ export function CreateStocktakeDialog({
           className="flex flex-col gap-[14px] overflow-y-auto px-[22px] py-5"
         >
           {error ? (
-            <div className="flex items-center gap-2 rounded-md border border-red-300 bg-red-100 px-[14px] py-[10px] text-[13px] text-red-700">
+            <div className="flex items-center gap-2 rounded-md border border-red-300 bg-red-100 px-[14px] py-[10px] text-sm text-red-700">
               <AlertCircle size={16} className="shrink-0" />
               <span>{error}</span>
             </div>
@@ -673,7 +703,7 @@ export function CreateStocktakeDialog({
                 type="button"
                 onClick={() => setScopeType('ALL')}
                 className={cn(
-                  'cursor-pointer rounded-lg px-3 py-[10px] text-left text-[13px] font-semibold transition-all',
+                  'cursor-pointer rounded-lg px-3 py-[10px] text-left text-sm font-semibold transition-all',
                   scopeType === 'ALL'
                     ? 'border-2 border-blue-600 bg-blue-50 text-blue-700'
                     : 'border border-slate-300 bg-white text-slate-600',
@@ -689,7 +719,7 @@ export function CreateStocktakeDialog({
                 type="button"
                 onClick={() => setScopeType('CATEGORY')}
                 className={cn(
-                  'cursor-pointer rounded-lg px-3 py-[10px] text-left text-[13px] font-semibold transition-all',
+                  'cursor-pointer rounded-lg px-3 py-[10px] text-left text-sm font-semibold transition-all',
                   scopeType === 'CATEGORY'
                     ? 'border-2 border-blue-600 bg-blue-50 text-blue-700'
                     : 'border border-slate-300 bg-white text-slate-600',
@@ -701,7 +731,7 @@ export function CreateStocktakeDialog({
                     <span>Theo nhóm vật tư</span>
                   </div>
                   {selectedCategories.length > 0 ? (
-                    <span className="rounded-[10px] bg-blue-600 px-1.5 py-px text-[11px] font-bold text-white">
+                    <span className="rounded-[10px] bg-blue-600 px-1.5 py-px text-xs font-bold text-white">
                       {selectedCategories.length}
                     </span>
                   ) : null}
@@ -712,7 +742,7 @@ export function CreateStocktakeDialog({
                 type="button"
                 onClick={() => setScopeType('SPECIFIC_ITEMS')}
                 className={cn(
-                  'cursor-pointer rounded-lg px-3 py-[10px] text-left text-[13px] font-semibold transition-all',
+                  'cursor-pointer rounded-lg px-3 py-[10px] text-left text-sm font-semibold transition-all',
                   scopeType === 'SPECIFIC_ITEMS'
                     ? 'border-2 border-blue-600 bg-blue-50 text-blue-700'
                     : 'border border-slate-300 bg-white text-slate-600',
@@ -729,7 +759,7 @@ export function CreateStocktakeDialog({
                   {selectedItems.length > 0 ? (
                     <span
                       className={cn(
-                        'rounded-[10px] px-1.5 py-px text-[11px] font-bold text-white',
+                        'rounded-[10px] px-1.5 py-px text-xs font-bold text-white',
                         scopeType === 'SPECIFIC_ITEMS' ? 'bg-blue-600' : 'bg-slate-400',
                       )}
                     >
@@ -743,7 +773,7 @@ export function CreateStocktakeDialog({
 
           {/* Chi tiết phạm vi: ALL */}
           {scopeType === 'ALL' ? (
-            <div className="flex items-center gap-[10px] rounded-lg border border-slate-200 bg-slate-50 px-[14px] py-[10px] text-[12.5px] text-slate-600">
+            <div className="flex items-center gap-[10px] rounded-lg border border-slate-200 bg-slate-50 px-[14px] py-[10px] text-xs text-slate-600">
               <Info size={16} className="shrink-0 text-blue-600" />
               <span>
                 Hệ thống sẽ lấy toàn bộ mặt hàng có ghi nhận số dư tồn kho tại <strong>{warehouseCode}</strong> khi bắt đầu kiểm đếm.
@@ -755,7 +785,7 @@ export function CreateStocktakeDialog({
           {scopeType === 'CATEGORY' ? (
             <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-[14px] py-3">
               <div className="flex items-center justify-between">
-                <span className="text-[13px] font-semibold text-slate-700">
+                <span className="text-sm font-semibold text-slate-700">
                   Chọn các nhóm vật tư cần kiểm ({selectedCategories.length}/{categoryOptions.length} nhóm)
                 </span>
                 <div className="flex items-center gap-2">
@@ -790,7 +820,7 @@ export function CreateStocktakeDialog({
                       type="button"
                       onClick={() => handleToggleCategory(cat.value)}
                       className={cn(
-                        'inline-flex cursor-pointer items-center gap-1.5 rounded-[20px] border px-3 py-1.5 text-[12.5px] transition-all',
+                        'inline-flex cursor-pointer items-center gap-1.5 rounded-[20px] border px-3 py-1.5 text-xs transition-all',
                         isSelected
                           ? 'border-blue-600 bg-blue-50 font-semibold text-blue-700'
                           : 'border-slate-300 bg-white font-medium text-slate-700',
@@ -858,7 +888,7 @@ export function CreateStocktakeDialog({
                     size="lg"
                     onClick={() => handleAddMaterial(materialToAdd)}
                     disabled={!materialToAdd}
-                    className="px-3.5 text-[13px] font-semibold"
+                    className="px-3.5 text-sm font-semibold"
                   >
                     <Plus size={15} />
                     <span>Thêm</span>
@@ -867,7 +897,7 @@ export function CreateStocktakeDialog({
               </div>
 
               {/* Bảng xem trước danh sách vật tư đã chọn */}
-              <div className="flex items-center justify-between text-[12.5px] text-slate-600">
+              <div className="flex items-center justify-between text-xs text-slate-600">
                 <span>
                   Danh sách vật tư sẽ kiểm đếm (<strong>{selectedItems.length}</strong> mặt hàng)
                 </span>
@@ -876,58 +906,16 @@ export function CreateStocktakeDialog({
                 </span>
               </div>
 
-              <TableWrap className="max-h-[160px] rounded-md border border-slate-300 bg-white">
-                <Table className="text-[12.5px]">
-                  <TableHead>
-                    <tr className="border-b border-slate-300 bg-slate-100 text-left text-slate-600">
-                      <TableHeaderCell className="w-[35px] px-2 py-1.5 text-center">STT</TableHeaderCell>
-                      <TableHeaderCell className="px-2 py-1.5">Mã &amp; Tên hàng</TableHeaderCell>
-                      <TableHeaderCell className="w-[60px] px-2 py-1.5 text-center">ĐVT</TableHeaderCell>
-                      <TableHeaderCell className="w-[110px] px-2 py-1.5">Tồn sổ sách</TableHeaderCell>
-                      <TableHeaderCell className="w-[40px] px-2 py-1.5 text-center">Xoá</TableHeaderCell>
-                    </tr>
-                  </TableHead>
-                  <TableBody>
-                    {selectedItems.map((item, idx) => {
-                      const bookQty = stockByCodeInSelectedWh.get(item.code) ?? 0;
-                      return (
-                        <TableRow key={item.code}>
-                          <TableCell className="px-2 py-1.5 text-center text-slate-500">{idx + 1}</TableCell>
-                          <TableCell className="px-2 py-1.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-bold text-blue-600">{item.code}</span>
-                              <span className="text-slate-300">—</span>
-                              <span className="font-semibold text-slate-800">{item.name}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="px-2 py-1.5 text-center text-slate-600">{item.unit || 'Cái'}</TableCell>
-                          <TableCell className="px-2 py-1.5 font-semibold text-slate-900">
-                            {formatNumber(bookQty)}
-                          </TableCell>
-                          <TableCell className="px-2 py-1.5 text-center">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              onClick={() => handleRemoveItem(item.code)}
-                              className="text-slate-400"
-                              title="Loại khỏi đợt kiểm"
-                            >
-                              <Trash2 size={14} />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-
-                    {selectedItems.length === 0 ? (
-                      <TableEmpty colSpan={5}>
-                        Chưa có vật tư nào được chọn.
-                      </TableEmpty>
-                    ) : null}
-                  </TableBody>
-                </Table>
-              </TableWrap>
+              <DataTable<InventoryItem>
+                tableId="inventory.stocktake.create-items"
+                aria-label="Vật tư sẽ kiểm đếm"
+                columns={itemColumns}
+                rows={selectedItems}
+                rowKey={(item) => item.code}
+                className="max-h-[340px] rounded-md border border-slate-200 bg-white"
+                pagination={{ defaultPageSize: 10 }}
+                empty="Chưa có vật tư nào được chọn."
+              />
             </div>
           ) : null}
 
@@ -969,7 +957,7 @@ export function CreateStocktakeDialog({
           />
 
           {/* Ghi chú thông báo về Snapshot và kiểm đếm ngay */}
-          <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-[14px] py-[10px] text-[12.5px] leading-normal text-blue-800">
+          <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-[14px] py-[10px] text-xs leading-normal text-blue-800">
             <Info size={16} className="shrink-0 text-blue-600" />
             <span>
               Hệ thống sẽ <strong>chốt tồn sổ sách (snapshot)</strong> tại kho ngay khi tạo và chuyển thẳng sang bảng nhập kết quả kiểm đếm thực tế.

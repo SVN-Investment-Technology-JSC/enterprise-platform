@@ -77,6 +77,8 @@ import type {
   StockApprovalReportQuery,
   StockMovementReport,
   StockMovementReportQuery,
+  StockLevelPage,
+  StockLevelQuery,
   StockReport,
   StockReportQuery,
   StorageLocationInput,
@@ -88,6 +90,28 @@ import { authFetch } from '@enterprise-platform/shared-ui';
 const API = '/api/inventory/v1';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Chế độ dữ liệu mẫu (chỉ bản phát triển, bật bằng ?demo=inventory): trả từ bộ nhớ, không ghi vào hệ thống.
+  if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
+    const demo = await import('./inventory-demo');
+    if (demo.isDemoMode()) {
+      return demo.demoRequest<T>(path, init, readRealCapabilities);
+    }
+  }
+  return requestReal<T>(path, init);
+}
+
+/** Quyền thật của người đang đăng nhập, cho chế độ dữ liệu mẫu; không đọc được thì để chế độ mẫu tự cấp đủ quyền. */
+async function readRealCapabilities(): Promise<NonNullable<InventoryWorkspace['permissions']> | undefined> {
+  try {
+    const response = await authFetch(`${API}/capabilities`, { cache: 'no-store' });
+    if (!response.ok) return undefined;
+    return (await response.json()) as NonNullable<InventoryWorkspace['permissions']>;
+  } catch {
+    return undefined;
+  }
+}
+
+async function requestReal<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await authFetch(`${API}${path}`, {
     ...init,
     headers: { 'content-type': 'application/json', ...init?.headers },
@@ -1365,4 +1389,11 @@ export function loadMovementReport(query: StockMovementReportQuery): Promise<Sto
 /** Lịch sử chứng từ phải duyệt: người lập, người duyệt, thời điểm, lý do. */
 export function loadApprovalReport(query: StockApprovalReportQuery): Promise<StockApprovalReport> {
   return request<StockApprovalReport>(`/reports/approvals${reportQuery(query)}`);
+}
+
+// ---------------------------------------------------------------- Định mức tồn và tra cứu theo mã quét
+
+/** Định mức tồn: số liệu tính ở máy chủ, lọc/sắp xếp/phân trang ở máy chủ. */
+export function loadStockLevels(query: StockLevelQuery): Promise<StockLevelPage> {
+  return request<StockLevelPage>(`/stock-levels${reportQuery(query)}`);
 }

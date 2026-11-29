@@ -1,5 +1,5 @@
 'use client';
-import { formatDateTime as formatSharedDateTime, toast } from '@enterprise-platform/shared-ui';
+import { formatDate, formatDateTime as formatSharedDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useInventoryPermissions } from '../inventory-permissions';
 
 import type {
@@ -25,8 +25,8 @@ import {
 import { formatNumber } from '../inventory-labels';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  ArrowLeft,
   Plus,
-  Search,
   Download,
   Upload,
   Save,
@@ -40,11 +40,14 @@ import {
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { SearchableSelect, Popconfirm, VnNumberInput, formatCurrencyVn } from '@enterprise-platform/shared-ui';
+import { Popconfirm, VnNumberInput, formatCurrencyVn } from '@enterprise-platform/shared-ui';
 import { CreateStocktakeDialog } from './create-stocktake-dialog';
 import { StocktakeLotSerialDrawer } from './stocktake-lot-serial-drawer';
-import { Button, Card, Input, Label, Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow, TableWrap, Textarea } from '../ui';
+import { Badge, Button, Input, Label, Textarea } from '../ui';
 import { cn } from '../ui/cn';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterChips, FilterReset, FilterSearch, FilterSelect } from '../ui/filter-bar';
 
 const STATUS_BADGE: Record<StocktakeStatus, { label: string; className: string }> = {
   DRAFT: { label: 'Bản nháp', className: 'border-slate-300 bg-slate-100 text-slate-600' },
@@ -54,6 +57,18 @@ const STATUS_BADGE: Record<StocktakeStatus, { label: string; className: string }
   POSTED: { label: 'Đã ghi sổ', className: 'border-green-300 bg-green-50 text-green-700' },
   CANCELLED: { label: 'Đã hủy', className: 'border-red-200 bg-red-50 text-red-700' },
 };
+
+type GridFilter = 'all' | 'uncounted' | 'diff' | 'lot_serial';
+
+/** Nhãn trạng thái đợt kiểm kê: cùng một kiểu ở danh sách và hồ sơ đợt. */
+function StocktakeStatusBadge({ status }: { status: StocktakeStatus }) {
+  const badge = STATUS_BADGE[status] || STATUS_BADGE.DRAFT;
+  return (
+    <Badge variant="outline" className={cn('h-auto border px-2 py-0.5 text-xs font-semibold', badge.className)}>
+      {badge.label}
+    </Badge>
+  );
+}
 
 function formatCurrency(value?: number): string {
   return formatCurrencyVn(value, { showUnit: true });
@@ -93,6 +108,7 @@ export function StocktakeHub({
   onNotice,
 }: StocktakeHubProps) {
   const [sessions, setSessions] = useState<StocktakeSession[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(true);
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [lines, setLines] = useState<StocktakeLine[]>([]);
   const [loadingLines, setLoadingLines] = useState(false);
@@ -105,8 +121,7 @@ export function StocktakeHub({
 
   // Filter Detail Table
   const [gridSearch, setGridSearch] = useState('');
-  const [gridFilter, setGridFilter] = useState<'all' | 'uncounted' | 'diff' | 'lot_serial'>('all');
-  const [sortByLocation, setSortByLocation] = useState(false);
+  const [gridFilter, setGridFilter] = useState<GridFilter>('all');
   const [viewChangedLocations, setViewChangedLocations] = useState(false);
 
   // Modals & Drawers
@@ -132,15 +147,25 @@ export function StocktakeHub({
 
   // Nạp danh sách đợt kiểm kê
   const reloadSessions = async (preferSelectedId?: string) => {
-    const list = await loadStocktakes(workspace);
-    setSessions(list);
-    if (list.length > 0) {
+    try {
+      const list = await loadStocktakes(workspace);
+      setSessions(list);
+      // Màn mở ở danh sách đợt; chỉ vào thẳng hồ sơ khi vừa tạo/chọn một đợt cụ thể.
       if (preferSelectedId && list.some((s) => s.id === preferSelectedId)) {
         setSelectedSessionId(preferSelectedId);
-      } else if (!selectedSessionId || !list.some((s) => s.id === selectedSessionId)) {
-        setSelectedSessionId(list[0].id);
+      } else if (selectedSessionId && !list.some((s) => s.id === selectedSessionId)) {
+        setSelectedSessionId(undefined);
       }
+    } finally {
+      setLoadingSessions(false);
     }
+  };
+
+  // Về danh sách đợt; hỏi lại khi còn số đếm chưa lưu.
+  const handleBackToList = () => {
+    if (dirty && !window.confirm('Đợt này còn số liệu chưa lưu. Rời khỏi và bỏ các thay đổi?')) return;
+    setSelectedSessionId(undefined);
+    setDirty(false);
   };
 
   useEffect(() => {
@@ -209,7 +234,7 @@ export function StocktakeHub({
 
   // Lọc Grid lines
   const filteredLines = useMemo(() => {
-    const list = lines.filter((l) => {
+    return lines.filter((l) => {
       if (gridFilter === 'uncounted' && l.actualQuantity !== undefined && l.actualQuantity !== null) {
         return false;
       }
@@ -228,15 +253,7 @@ export function StocktakeHub({
       }
       return true;
     });
-
-    if (sortByLocation) {
-      return [...list].sort(
-        (a, b) =>
-          (a.binLocation || '').localeCompare(b.binLocation || '') || a.materialCode.localeCompare(b.materialCode),
-      );
-    }
-    return list;
-  }, [lines, gridFilter, gridSearch, sortByLocation]);
+  }, [lines, gridFilter, gridSearch]);
 
   const locationChangedLines = useMemo(() => {
     return lines.filter(
@@ -501,6 +518,249 @@ export function StocktakeHub({
     reader.readAsBinaryString(file);
   };
 
+  // ---- Cột bảng danh sách đợt
+  const sessionColumns: DataColumn<StocktakeSession>[] = [
+    {
+      key: 'title',
+      header: 'Đợt kiểm kê',
+      width: 320,
+      minWidth: 180,
+      sortValue: (session) => session.title,
+      render: (session) => (
+        <>
+          <div className="font-medium text-slate-800">{session.title}</div>
+          <div className="font-mono text-xs text-slate-500">{session.code}</div>
+        </>
+      ),
+    },
+    { key: 'warehouse', header: 'Kho', width: 150, minWidth: 90, sortValue: (session) => session.warehouseName || session.warehouseCode, render: (session) => session.warehouseName || session.warehouseCode },
+    { key: 'date', header: 'Ngày kiểm', width: 110, minWidth: 92, sortValue: (session) => session.stocktakeDate, render: (session) => formatDate(session.stocktakeDate, '—') },
+    { key: 'leadAuditor', header: 'Người lập', width: 140, minWidth: 90, sortValue: (session) => session.leadAuditor, render: (session) => session.leadAuditor || '—' },
+    { key: 'status', header: 'Trạng thái', width: 140, minWidth: 120, sortValue: (session) => STATUS_BADGE[session.status]?.label, render: (session) => <StocktakeStatusBadge status={session.status} /> },
+    {
+      key: 'counted',
+      header: 'Đã đếm / tổng mã',
+      width: 130,
+      minWidth: 90,
+      align: 'right',
+      sortValue: (session) => session.countedItems,
+      render: (session) => (session.totalItems > 0 ? <span className="tabular-nums">{session.countedItems}/{session.totalItems}</span> : <span className="text-slate-500">Chưa snapshot</span>),
+    },
+    {
+      key: 'differenceItems',
+      header: 'Mã lệch',
+      width: 96,
+      minWidth: 80,
+      align: 'right',
+      sortValue: (session) => session.differenceItems,
+      render: (session) => <span className={cn('tabular-nums', session.differenceItems > 0 ? 'font-semibold text-red-700' : 'text-slate-500')}>{session.differenceItems}</span>,
+    },
+    {
+      key: 'variance',
+      header: 'Giá trị lệch',
+      width: 160,
+      minWidth: 124,
+      align: 'right',
+      sortValue: (session) => session.totalVarianceValue,
+      render: (session) => (
+        <span className={cn('tabular-nums', session.totalVarianceValue > 0 ? 'text-blue-700' : session.totalVarianceValue < 0 ? 'text-red-700' : 'text-slate-500')}>
+          {formatCurrency(session.totalVarianceValue)}
+        </span>
+      ),
+    },
+  ];
+
+  // ---- Cột bảng kiểm đếm (ô nhập số căn phải, chữ xuống dòng không cắt)
+  const lineColumns: DataColumn<StocktakeLine>[] = [
+    {
+      key: 'code',
+      header: 'Mã vật tư',
+      width: 124,
+      minWidth: 96,
+      sortValue: (line) => line.materialCode,
+      render: (line) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="break-all font-mono text-sm text-slate-800">{line.materialCode}</span>
+          {line.isLotTracked ? (
+            <span title="Vật tư theo dõi theo Lô" className="rounded-[3px] bg-indigo-100 px-1 py-px text-xs font-semibold text-indigo-800">
+              Lô
+            </span>
+          ) : null}
+          {line.isSerialized ? (
+            <span title="Vật tư quản lý theo Sê-ri" className="rounded-[3px] bg-green-100 px-1 py-px text-xs font-semibold text-green-800">
+              SN
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'name',
+      header: 'Tên vật tư & quy cách',
+      width: 240,
+      minWidth: 130,
+      sortValue: (line) => line.materialName,
+      render: (line) => (
+        <>
+          <div className="text-slate-800">{line.materialName}</div>
+          {line.unitCost ? <div className="text-xs text-slate-500">Đơn giá: {formatCurrency(line.unitCost)}</div> : null}
+        </>
+      ),
+    },
+    {
+      key: 'bin',
+      header: 'Vị trí kệ',
+      width: 156,
+      minWidth: 112,
+      sortValue: (line) => line.binLocation,
+      render: (line) => {
+        const moved =
+          Boolean(line.binLocation) &&
+          Boolean(line.binLocationOriginal) &&
+          line.binLocation?.trim().toLowerCase() !== line.binLocationOriginal?.trim().toLowerCase();
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            {isReadOnly ? (
+              <span className="break-words">{line.binLocation || '—'}</span>
+            ) : (
+              <Input
+                type="text"
+                aria-label={`Vị trí kệ của ${line.materialCode}`}
+                value={line.binLocation || ''}
+                placeholder="Vị trí kệ"
+                onChange={(e) => handleLineLocationChange(line.id, e.target.value)}
+                className="h-8 text-sm"
+              />
+            )}
+            {moved ? (
+              <span className="rounded bg-amber-100 px-1 py-0.5 text-xs font-semibold text-amber-800" title={`Gốc: ${line.binLocationOriginal}`}>
+                Đổi VT
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'system',
+      header: 'Tồn sổ',
+      width: 96,
+      minWidth: 84,
+      align: 'right',
+      sortValue: (line) => line.systemQuantity,
+      render: (line) => <span className="tabular-nums">{formatNumber(line.systemQuantity)}</span>,
+    },
+    {
+      key: 'actual',
+      header: 'Thực đếm',
+      width: 128,
+      minWidth: 104,
+      align: 'right',
+      sortValue: (line) => line.actualQuantity,
+      render: (line) =>
+        isReadOnly || line.isLotTracked || line.isSerialized ? (
+          line.isLotTracked || line.isSerialized ? (
+            <button
+              type="button"
+              onClick={() => setDrawerLine(line)}
+              className={cn('cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold tabular-nums underline', line.actualQuantity !== undefined ? 'text-slate-900' : 'text-slate-400')}
+            >
+              {line.actualQuantity !== undefined ? formatNumber(line.actualQuantity) : '— Chưa đếm —'}
+            </button>
+          ) : (
+            <span className={cn('font-semibold tabular-nums', line.actualQuantity !== undefined ? 'text-slate-900' : 'text-slate-400')}>
+              {line.actualQuantity !== undefined ? formatNumber(line.actualQuantity) : '— Chưa đếm —'}
+            </span>
+          )
+        ) : (
+          <VnNumberInput
+            maxDecimals={3}
+            aria-label={`Thực đếm của ${line.materialCode}`}
+            value={line.actualQuantity !== undefined ? String(line.actualQuantity) : ''}
+            placeholder="Nhập SL"
+            onChange={(value) => handleLineCountChange(line.id, value)}
+            className="h-8 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm font-semibold outline-none focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-100"
+            style={{ textAlign: 'right' }}
+          />
+        ),
+    },
+    {
+      key: 'difference',
+      header: 'Lệch',
+      width: 92,
+      minWidth: 76,
+      align: 'right',
+      sortValue: (line) => (line.actualQuantity !== undefined ? line.difference : undefined),
+      render: (line) =>
+        line.actualQuantity !== undefined ? (
+          <span className={cn('font-semibold tabular-nums', line.difference === 0 ? 'text-emerald-700' : line.difference > 0 ? 'text-blue-700' : 'text-red-700')}>
+            {line.difference > 0 ? `+${formatNumber(line.difference)}` : formatNumber(line.difference)}
+          </span>
+        ) : (
+          <span className="text-slate-400">—</span>
+        ),
+    },
+    { key: 'unit', header: 'ĐVT', width: 80, minWidth: 72, sortValue: (line) => line.unit, render: (line) => line.unit },
+    {
+      key: 'reason',
+      header: 'Lý do chênh lệch',
+      width: 240,
+      minWidth: 150,
+      sortValue: (line) => line.reason,
+      render: (line) =>
+        isReadOnly ? (
+          <span className="break-words">{line.reason || '—'}</span>
+        ) : (
+          <Input
+            type="text"
+            aria-label={`Lý do chênh lệch của ${line.materialCode}`}
+            value={line.reason || ''}
+            placeholder={line.difference !== 0 ? 'Ghi rõ lý do lệch...' : 'Ghi chú...'}
+            onChange={(e) => handleReasonChange(line.id, e.target.value)}
+            className={cn('h-8 text-sm', line.difference !== 0 && !line.reason && 'border-red-400')}
+          />
+        ),
+    },
+    {
+      key: 'actions',
+      header: 'Thao tác',
+      width: 104,
+      minWidth: 84,
+      align: 'right',
+      sortValue: false,
+      render: (line) => (
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {line.isLotTracked || line.isSerialized ? (
+            <Button type="button" variant="outline" size="xs" onClick={() => setDrawerLine(line)} className="border-blue-200 bg-blue-50 font-semibold text-blue-700 hover:bg-blue-100">
+              Chi tiết
+            </Button>
+          ) : null}
+          {line.audits && line.audits.length > 0 ? (
+            <Button type="button" variant="outline" size="icon-xs" onClick={() => setAuditLine(line)} className="text-slate-500" title="Xem lịch sử thay đổi số đếm" aria-label="Xem lịch sử thay đổi số đếm">
+              <History size={13} />
+            </Button>
+          ) : null}
+        </div>
+      ),
+    },
+  ];
+
+  // ---- Cột bảng vị trí thay đổi (hộp thoại)
+  const changedLocationColumns: DataColumn<StocktakeLine>[] = [
+    { key: 'code', header: 'Mã vật tư', width: 120, minWidth: 90, sortValue: (line) => line.materialCode, render: (line) => <span className="break-all font-mono text-sm text-slate-800">{line.materialCode}</span> },
+    { key: 'name', header: 'Tên vật tư', width: 220, minWidth: 130, sortValue: (line) => line.materialName, render: (line) => line.materialName },
+    { key: 'from', header: 'Vị trí gốc', width: 130, minWidth: 90, sortValue: (line) => line.binLocationOriginal, render: (line) => line.binLocationOriginal || <span className="italic text-slate-400">(Trống)</span> },
+    { key: 'to', header: 'Vị trí mới', width: 130, minWidth: 90, sortValue: (line) => line.binLocation, render: (line) => <span className="font-semibold text-emerald-700">{line.binLocation}</span> },
+    {
+      key: 'sync',
+      header: 'Thao tác đồng bộ',
+      width: 160,
+      minWidth: 110,
+      sortValue: (line) => (line.binLocationOriginal ? 1 : 0),
+      render: (line) => <span className="text-xs text-slate-500">{line.binLocationOriginal ? 'Cập nhật vị trí chính' : 'Gán vị trí chính mới'}</span>,
+    },
+  ];
+
   return (
     <div className="flex flex-col gap-[14px]">
       {/* Hidden file input for Excel import */}
@@ -512,588 +772,276 @@ export function StocktakeHub({
         onChange={handleImportExcel}
       />
 
-      {/* Header chính của Hub */}
-      <div className="flex flex-wrap items-center justify-between gap-[0.85rem]">
-        <div>
-          <span className="inline-flex items-center rounded-full border border-blue-100 bg-blue-50 px-[0.65rem] py-[0.2rem] text-[0.8125rem] font-bold text-blue-600">
-            Đối soát &amp; Cân đối kho
-          </span>
-          <h1 className="m-0 text-xl font-bold tracking-[-0.02em] text-slate-900">Kiểm kê kho &amp; Đối soát số sách</h1>
-        </div>
-      </div>
-
-      {/* BỐ CỤC MASTER-DETAIL 16:9 SPLIT GRID */}
-      <div className="grid min-h-[680px] grid-cols-[380px_minmax(0,1fr)] items-start gap-4">
-        {/* CỘT TRÁI (MASTER LIST): DANH SÁCH ĐỢT KIỂM KÊ */}
-        <Card className="gap-3 overflow-visible rounded-2xl p-4">
-          {/* Action & Search */}
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              onClick={() => setOpenCreateDialog(true)}
-              disabled={!canCreateStocktake}
-              className="font-bold"
-            >
-              <Plus size={15} /> Tạo đợt
-            </Button>
-            <div className="relative flex-1">
-              <Search size={14} className="pointer-events-none absolute left-[10px] top-[11px] text-slate-400" />
-              <Input
-                type="text"
-                placeholder="Tìm mã / tên đợt..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-8 pl-[30px] text-[13px]"
-              />
-            </div>
-          </div>
-
-          {/* Bộ lọc Kho & Trạng thái */}
-          <div className="grid grid-cols-2 gap-2">
-            <SearchableSelect
-              options={[
-                { value: 'all', label: 'Tất cả kho' },
-                ...workspace.warehouses.map((w) => ({ value: w.code, label: w.code })),
-              ]}
-              value={warehouseFilter}
-              onChange={(val) => setWarehouseFilter(val)}
-              clearable={false}
-              placeholder="Kho hàng"
-            />
-            <SearchableSelect
-              options={[
-                { value: 'all', label: 'Tất cả trạng thái' },
-                { value: 'DRAFT', label: 'Bản nháp' },
-                { value: 'COUNTING', label: 'Đang kiểm đếm' },
-                { value: 'PENDING_APPROVAL', label: 'Chờ duyệt' },
-                { value: 'APPROVED', label: 'Đã duyệt' },
-                { value: 'POSTED', label: 'Đã ghi sổ' },
-                { value: 'CANCELLED', label: 'Đã hủy' },
-              ]}
-              value={statusFilter}
-              onChange={(val) => setStatusFilter(val)}
-              clearable={false}
-              placeholder="Trạng thái"
-            />
-          </div>
-
-          {/* Danh sách đợt (Master Cards) */}
-          <div className="flex max-h-[560px] flex-col gap-2 overflow-y-auto">
-            {filteredSessions.map((session) => {
-              const isSelected = session.id === selectedSessionId;
-              const badge = STATUS_BADGE[session.status] || STATUS_BADGE.DRAFT;
-              return (
-                <div
-                  key={session.id}
-                  onClick={() => setSelectedSessionId(session.id)}
-                  className={cn(
-                    'flex cursor-pointer flex-col gap-1.5 rounded-md p-3 transition-all',
-                    isSelected ? 'border-2 border-blue-600 bg-blue-50' : 'border border-slate-200 bg-white',
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className={cn('font-mono text-[13px] font-bold', isSelected ? 'text-blue-700' : 'text-slate-900')}>
-                      {session.code}
-                    </span>
-                    <span className={cn('rounded border px-1.5 py-px text-xs font-semibold', badge.className)}>
-                      {badge.label}
-                    </span>
-                  </div>
-
-                  <div className="text-sm font-semibold leading-[1.3] text-slate-800">{session.title}</div>
-
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>{session.warehouseCode}{session.stocktakeDate ? ` · ${session.stocktakeDate}` : ''}</span>
-                    <span>{session.totalItems > 0 ? `Đếm ${session.countedItems}/${session.totalItems} mã` : 'Chưa snapshot'}</span>
-                  </div>
-
-                  {session.differenceItems > 0 ? (
-                    <div className="flex items-center gap-1 text-xs font-semibold text-red-600">
-                      <AlertTriangle size={12} /> Có {session.differenceItems} mặt hàng lệch
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-
-            {filteredSessions.length === 0 ? (
-              <div className="px-[10px] py-[30px] text-center text-sm text-slate-400">
-                Không tìm thấy đợt kiểm kê nào phù hợp.
-              </div>
-            ) : null}
-          </div>
-        </Card>
-
-        {/* CỘT PHẢI (DETAIL WORKSPACE): HỒ SƠ ĐỢT & BẢNG DATA GRID ĐA HÀNG HÓA */}
-        {selectedSession ? (
-          <Card className="gap-4 overflow-visible rounded-2xl p-5">
-            {/* Header chi tiết đợt */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-[14px]">
-              <div>
-                <div className="flex items-center gap-[10px]">
-                  <h2 className="m-0 text-xl font-extrabold text-slate-900">{selectedSession.code}</h2>
-                  <span
-                    className={cn(
-                      'rounded-full border px-2 py-0.5 text-[13px] font-bold',
-                      STATUS_BADGE[selectedSession.status]?.className,
-                    )}
-                  >
-                    {STATUS_BADGE[selectedSession.status]?.label}
-                  </span>
+      {selectedSession ? (
+        /* CHI TIẾT MỘT ĐỢT: hồ sơ đợt, thao tác, chỉ số và bảng kiểm đếm trong một khung hình */
+        <FillCard key="detail" minHeight={420} trigger={selectedSessionId}>
+          <div className="flex flex-none flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <Button type="button" variant="outline" size="icon" aria-label="Về danh sách đợt kiểm kê" title="Về danh sách đợt kiểm kê" onClick={handleBackToList}>
+                <ArrowLeft size={15} />
+              </Button>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="m-0 text-lg font-bold text-slate-900">{selectedSession.code}</h2>
+                  <StocktakeStatusBadge status={selectedSession.status} />
                   <span className="text-sm font-semibold text-slate-600">
                     {selectedSession.warehouseName || selectedSession.warehouseCode}
                   </span>
                 </div>
-                <div className="mb-0 mt-1 text-sm text-slate-500">
+                <div className="mt-0.5 break-words text-sm text-slate-500">
                   {selectedSession.title} · Người lập: <strong>{selectedSession.leadAuditor}</strong>
                   {selectedSession.stocktakeDate ? (
                     <> · Ngày kiểm: <strong>{selectedSession.stocktakeDate}</strong></>
                   ) : null}
                 </div>
               </div>
+            </div>
 
-              {/* Action Toolbar buttons */}
-              <div className="flex flex-wrap items-center gap-2">
-                {/* 1. Nút bắt đầu đếm nếu DRAFT */}
-                {canCreateStocktake && selectedSession.status === 'DRAFT' ? (
-                  <Button type="button" onClick={handleStartCounting} className="font-bold">
-                    <Sparkles size={14} /> Chốt snapshot &amp; Bắt đầu đếm
-                  </Button>
-                ) : null}
+            {/* Thanh thao tác của đợt */}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* 1. Nút bắt đầu đếm nếu DRAFT */}
+              {canCreateStocktake && selectedSession.status === 'DRAFT' ? (
+                <Button type="button" onClick={handleStartCounting} className="font-bold">
+                  <Sparkles size={14} /> Chốt snapshot &amp; Bắt đầu đếm
+                </Button>
+              ) : null}
 
-                {/* 2. Lưu nháp */}
-                {!isReadOnly ? (
-                  <Button
-                    type="button"
-                    variant={dirty ? 'default' : 'outline'}
-                    onClick={handleSaveDraft}
-                    className={cn(dirty && 'bg-amber-500 text-white hover:bg-amber-600')}
-                  >
-                    <Save size={14} /> {dirty ? 'Lưu thay đổi *' : 'Lưu nháp'}
-                  </Button>
-                ) : null}
-
-                {/* 3. Xuất mẫu Excel */}
+              {/* 2. Lưu nháp */}
+              {!isReadOnly ? (
                 <Button
                   type="button"
-                  variant="outline"
-                  onClick={handleExportExcel}
+                  variant={dirty ? 'default' : 'outline'}
+                  onClick={handleSaveDraft}
+                  className={cn(dirty && 'bg-amber-500 text-white hover:bg-amber-600')}
                 >
-                  <Download size={14} /> Xuất Excel
+                  <Save size={14} /> {dirty ? 'Lưu thay đổi *' : 'Lưu nháp'}
                 </Button>
+              ) : null}
 
-                {/* 4. Nhập Excel */}
-                {!isReadOnly ? (
+              {/* 3. Xuất mẫu Excel */}
+              <Button type="button" variant="outline" onClick={handleExportExcel}>
+                <Download size={14} /> Xuất Excel
+              </Button>
+
+              {/* 4. Nhập Excel */}
+              {!isReadOnly ? (
+                <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
+                  <Upload size={14} /> Nhập Excel
+                </Button>
+              ) : null}
+
+              {/* 5. Gửi duyệt (khi đang COUNTING) */}
+              {canCreateStocktake && selectedSession.status === 'COUNTING' ? (
+                <Button
+                  type="button"
+                  onClick={handleSubmitApproval}
+                  className="bg-emerald-700 font-bold text-white hover:bg-emerald-800"
+                >
+                  <Send size={14} /> Gửi trình duyệt
+                </Button>
+              ) : null}
+
+              {/* 6. Phê duyệt & Ghi sổ (khi PENDING_APPROVAL) */}
+              {canApproveStocktake && selectedSession.status === 'PENDING_APPROVAL' ? (
+                <>
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={handleOpenRejectDialog}
+                    className="border-amber-300 text-amber-700"
                   >
-                    <Upload size={14} /> Nhập Excel
+                    <RotateCcw size={14} /> Yêu cầu đếm lại
                   </Button>
-                ) : null}
-
-                {/* 5. Gửi duyệt (khi đang COUNTING) */}
-                {canCreateStocktake && selectedSession.status === 'COUNTING' ? (
-                  <Button
-                    type="button"
-                    onClick={handleSubmitApproval}
-                    className="bg-emerald-700 font-bold text-white hover:bg-emerald-800"
-                  >
-                    <Send size={14} /> Gửi trình duyệt
-                  </Button>
-                ) : null}
-
-                {/* 6. Phê duyệt & Ghi sổ (khi PENDING_APPROVAL) */}
-                {canApproveStocktake && selectedSession.status === 'PENDING_APPROVAL' ? (
-                  <>
+                  {isSelfApprovalBlocked(selectedSession, viewerId, allowSelfApproval) ? (
+                    <span className="text-sm text-slate-500">
+                      Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.
+                    </span>
+                  ) : (
+                    <Popconfirm
+                      title="Phê duyệt & Ghi sổ cân kho?"
+                      description={
+                        locationChangedLines.length > 0
+                          ? `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Có ${locationChangedLines.length} mặt hàng thay đổi vị trí sẽ được tự động đồng bộ vào danh mục lưu trữ của kho ${selectedSession.warehouseCode}, cùng bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
+                          : `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Hệ thống sẽ tự động tạo bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
+                      }
+                      okText="Duyệt & Ghi sổ"
+                      cancelText="Hủy"
+                      okType="primary"
+                      placement="bottom-end"
+                      onConfirm={() => handleApproveAndPost()}
+                    >
+                      <Button
+                        type="button"
+                        disabled={posting}
+                        className="bg-green-700 font-bold text-white hover:bg-green-800"
+                      >
+                        <CheckCircle2 size={14} /> Duyệt &amp; Ghi sổ
+                      </Button>
+                    </Popconfirm>
+                  )}
+                  {locationChangedLines.length > 0 ? (
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={handleOpenRejectDialog}
-                      className="border-amber-300 text-amber-700"
+                      size="sm"
+                      onClick={() => setViewChangedLocations(true)}
+                      className="border-amber-300 text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                      title="Xem danh sách các mặt hàng có vị trí thực tế khác so với danh mục"
                     >
-                      <RotateCcw size={14} /> Yêu cầu đếm lại
+                      {locationChangedLines.length} vị trí đổi
                     </Button>
-                    {isSelfApprovalBlocked(selectedSession, viewerId, allowSelfApproval) ? (
-                      <span className="text-[13px] text-slate-500">
-                        Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.
-                      </span>
-                    ) : (
-                      <Popconfirm
-                        title="Phê duyệt & Ghi sổ cân kho?"
-                        description={
-                          locationChangedLines.length > 0
-                            ? `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Có ${locationChangedLines.length} mặt hàng thay đổi vị trí sẽ được tự động đồng bộ vào danh mục lưu trữ của kho ${selectedSession.warehouseCode}, cùng bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
-                            : `Xác nhận phê duyệt đợt kiểm kê ${selectedSession.code}. Hệ thống sẽ tự động tạo bút toán điều chỉnh tồn kho cho ${selectedSession.differenceItems} mặt hàng có chênh lệch và khóa hồ sơ chỉ đọc.`
-                        }
-                        okText="Duyệt & Ghi sổ"
-                        cancelText="Hủy"
-                        okType="primary"
-                        placement="bottom-end"
-                        onConfirm={() => handleApproveAndPost()}
-                      >
-                        <Button
-                          type="button"
-                          disabled={posting}
-                          className="bg-green-700 font-bold text-white hover:bg-green-800"
-                        >
-                          <CheckCircle2 size={14} /> Duyệt &amp; Ghi sổ
-                        </Button>
-                      </Popconfirm>
-                    )}
-                    {locationChangedLines.length > 0 ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setViewChangedLocations(true)}
-                        className="border-amber-300 text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                        title="Xem danh sách các mặt hàng có vị trí thực tế khác so với danh mục"
-                      >
-                        {locationChangedLines.length} vị trí đổi
-                      </Button>
-                    ) : null}
-                  </>
-                ) : null}
-
-                {/* 6b. Ghi sổ lại khi đợt đã duyệt mà lần ghi sổ trước lỗi */}
-                {canApproveStocktake && selectedSession.status === 'APPROVED' ? (
-                  <Button
-                    type="button"
-                    disabled={posting}
-                    onClick={() => void handleApproveAndPost(true)}
-                    className="bg-green-700 font-bold text-white hover:bg-green-800"
-                    title="Đợt đã duyệt nhưng chưa ghi sổ. Ghi sổ lại an toàn, không điều chỉnh tồn hai lần."
-                  >
-                    <CheckCircle2 size={14} /> {posting ? 'Đang ghi sổ...' : 'Ghi sổ'}
-                  </Button>
-                ) : null}
-
-                {/* 7. Hủy đợt nếu chưa POSTED */}
-                {canCreateStocktake && selectedSession.status !== 'POSTED' && selectedSession.status !== 'CANCELLED' ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleOpenCancelDialog}
-                    className="border-red-300 text-red-600"
-                  >
-                    Hủy đợt
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-
-            {/* Dải chỉ số tổng hợp đợt kiểm kê */}
-            <div className="grid grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-              <div>
-                <span className="text-[13px] text-slate-500">Tổng số mã kiểm kê:</span>
-                <div className="text-xl font-extrabold text-slate-900">{selectedSession.totalItems} mã</div>
-              </div>
-              <div>
-                <span className="text-[13px] text-slate-500">Đã hoàn tất đếm:</span>
-                <div className="text-xl font-extrabold text-blue-600">
-                  {selectedSession.countedItems} / {selectedSession.totalItems}
-                </div>
-              </div>
-              <div>
-                <span className="text-[13px] text-slate-500">Số mã phát hiện lệch:</span>
-                <div
-                  className={cn(
-                    'text-xl font-extrabold',
-                    selectedSession.differenceItems > 0 ? 'text-red-600' : 'text-green-700',
-                  )}
-                >
-                  {selectedSession.differenceItems} mặt hàng
-                </div>
-              </div>
-              <div>
-                <span className="text-[13px] text-slate-500">Tổng giá trị chênh lệch:</span>
-                <div
-                  className={cn(
-                    'text-xl font-extrabold',
-                    selectedSession.totalVarianceValue === 0
-                      ? 'text-green-700'
-                      : selectedSession.totalVarianceValue > 0
-                        ? 'text-blue-600'
-                        : 'text-red-600',
-                  )}
-                >
-                  {formatCurrency(selectedSession.totalVarianceValue)}
-                </div>
-              </div>
-            </div>
-
-            {/* Toolbar lọc Bảng kiểm đếm */}
-            <div className="flex flex-wrap items-center justify-between gap-[10px]">
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setGridFilter('all')}
-                  className={cn(gridFilter === 'all' && 'border-blue-600 bg-blue-50 font-semibold text-blue-600')}
-                >
-                  Tất cả ({lines.length})
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setGridFilter('uncounted')}
-                  className={cn(gridFilter === 'uncounted' && 'border-blue-600 bg-blue-50 font-semibold text-blue-600')}
-                >
-                  Chưa đếm ({lines.filter((l) => l.actualQuantity === undefined || l.actualQuantity === null).length})
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setGridFilter('diff')}
-                  className={cn(gridFilter === 'diff' && 'border-red-600 bg-red-50 font-semibold text-red-600')}
-                >
-                  Có chênh lệch ({lines.filter((l) => l.difference !== 0 && l.actualQuantity !== undefined).length})
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setGridFilter('lot_serial')}
-                  className={cn(gridFilter === 'lot_serial' && 'border-blue-600 bg-blue-50 font-semibold text-blue-600')}
-                >
-                  Hàng theo Lô / Sê-ri
-                </Button>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none whitespace-nowrap">
-                  <input
-                    type="checkbox"
-                    checked={sortByLocation}
-                    onChange={(e) => setSortByLocation(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span>Sắp xếp theo vị trí kệ</span>
-                </label>
-                <div className="relative w-[220px]">
-                  <Search size={13} className="pointer-events-none absolute left-2 top-[10px] text-slate-400" />
-                  <Input
-                    type="text"
-                    placeholder="Tìm mã, tên VT, vị trí..."
-                    value={gridSearch}
-                    onChange={(e) => setGridSearch(e.target.value)}
-                    className="h-8 pl-[26px] text-[13px]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* BẢNG KIỂM ĐẾM ĐA HÀNG HÓA (DATA GRID) */}
-            <TableWrap className="overflow-x-auto rounded-md border border-slate-200">
-              <Table className="text-[13px]">
-                <TableHead>
-                  <tr className="border-b border-slate-200 text-slate-600">
-                    <TableHeaderCell className="w-[130px] px-3 py-[10px]">Mã VT</TableHeaderCell>
-                    <TableHeaderCell className="px-3 py-[10px]">Tên vật tư &amp; Quy cách</TableHeaderCell>
-                    <TableHeaderCell className="w-[65px] px-2 py-[10px] text-center">ĐVT</TableHeaderCell>
-                    <TableHeaderCell className="w-[130px] px-2 py-[10px]">Vị trí kệ</TableHeaderCell>
-                    <TableHeaderCell className="w-[90px] bg-slate-100 px-2 py-[10px] text-center">Tồn sổ</TableHeaderCell>
-                    <TableHeaderCell className="w-[110px] px-2 py-[10px] text-center">Thực đếm</TableHeaderCell>
-                    <TableHeaderCell className="w-[85px] px-2 py-[10px] text-center">Lệch</TableHeaderCell>
-                    <TableHeaderCell className="w-[220px] px-3 py-[10px]">Lý do chênh lệch</TableHeaderCell>
-                    <TableHeaderCell className="w-[110px] px-3 py-[10px] text-right">Thao tác</TableHeaderCell>
-                  </tr>
-                </TableHead>
-                <TableBody>
-                  {filteredLines.map((line) => {
-                    const isDiff = line.difference !== 0 && line.actualQuantity !== undefined;
-                    return (
-                      <TableRow key={line.id} className={isDiff ? 'bg-amber-50' : 'bg-white'}>
-                        {/* Mã VT */}
-                        <TableCell className="px-3 py-2 font-bold text-blue-700">
-                          <div className="flex items-center gap-1.5">
-                            <span>{line.materialCode}</span>
-                            {line.isLotTracked ? (
-                              <span
-                                title="Vật tư theo dõi theo Lô"
-                                className="rounded-[3px] bg-indigo-100 px-1 py-px text-xs font-semibold text-indigo-800"
-                              >
-                                Lô
-                              </span>
-                            ) : null}
-                            {line.isSerialized ? (
-                              <span
-                                title="Vật tư quản lý theo Sê-ri"
-                                className="rounded-[3px] bg-green-100 px-1 py-px text-xs font-semibold text-green-800"
-                              >
-                                SN
-                              </span>
-                            ) : null}
-                          </div>
-                        </TableCell>
-
-                        {/* Tên VT */}
-                        <TableCell className="px-3 py-2">
-                          <div className="font-semibold text-slate-800">{line.materialName}</div>
-                          {line.unitCost ? (
-                            <div className="text-xs text-slate-500">Đơn giá: {formatCurrency(line.unitCost)}</div>
-                          ) : null}
-                        </TableCell>
-
-                        {/* ĐVT */}
-                        <TableCell className="p-2 text-center text-slate-500">{line.unit}</TableCell>
-
-                        {/* Vị trí kệ */}
-                        <TableCell className="p-2 text-[13px] text-slate-600">
-                          {isReadOnly ? (
-                            <div className="flex items-center gap-1">
-                              <span>{line.binLocation || '-----'}</span>
-                              {line.binLocation &&
-                              line.binLocationOriginal &&
-                              line.binLocation.trim().toLowerCase() !==
-                                line.binLocationOriginal.trim().toLowerCase() ? (
-                                <span
-                                  className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800 whitespace-nowrap"
-                                  title={`Gốc: ${line.binLocationOriginal}`}
-                                >
-                                  Đổi VT
-                                </span>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="text"
-                                value={line.binLocation || ''}
-                                placeholder="Vị trí kệ"
-                                onChange={(e) => handleLineLocationChange(line.id, e.target.value)}
-                                className="h-8 w-24 min-w-0 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[12px] font-medium outline-none focus-visible:border-blue-600 focus-visible:ring-1 focus-visible:ring-blue-100"
-                              />
-                              {line.binLocation &&
-                              line.binLocationOriginal &&
-                              line.binLocation.trim().toLowerCase() !==
-                                line.binLocationOriginal.trim().toLowerCase() ? (
-                                <span
-                                  className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800 whitespace-nowrap"
-                                  title={`Gốc: ${line.binLocationOriginal}`}
-                                >
-                                  Đổi VT
-                                </span>
-                              ) : null}
-                            </div>
-                          )}
-                        </TableCell>
-
-                        {/* Tồn sổ sách */}
-                        <TableCell className="bg-slate-50 p-2 text-center font-bold text-slate-700">
-                          {formatNumber(line.systemQuantity)}
-                        </TableCell>
-
-                        {/* Thực đếm */}
-                        <TableCell className="p-2 text-center">
-                          {isReadOnly || line.isLotTracked || line.isSerialized ? (
-                            <div
-                              onClick={() => {
-                                if (line.isLotTracked || line.isSerialized) {
-                                  setDrawerLine(line);
-                                }
-                              }}
-                              className={cn(
-                                'font-extrabold',
-                                line.actualQuantity !== undefined ? 'text-slate-900' : 'text-slate-400',
-                                line.isLotTracked || line.isSerialized ? 'cursor-pointer underline' : 'cursor-default no-underline',
-                              )}
-                            >
-                              {line.actualQuantity !== undefined ? formatNumber(line.actualQuantity) : '— Chưa đếm —'}
-                            </div>
-                          ) : (
-                            <VnNumberInput
-                              maxDecimals={3}
-                              value={line.actualQuantity !== undefined ? String(line.actualQuantity) : ''}
-                              placeholder="Nhập SL"
-                              onChange={(value) => handleLineCountChange(line.id, value)}
-                              className="h-8 w-20 min-w-0 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[13px] font-bold outline-none focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-100"
-                              style={{ textAlign: 'left' }}
-                            />
-                          )}
-                        </TableCell>
-
-                        {/* Chênh lệch */}
-                        <TableCell
-                          className={cn(
-                            'p-2 text-center font-extrabold',
-                            line.difference === 0 ? 'text-green-700' : line.difference > 0 ? 'text-blue-600' : 'text-red-600',
-                          )}
-                        >
-                          {line.actualQuantity !== undefined
-                            ? line.difference > 0
-                              ? `+${line.difference}`
-                              : line.difference
-                            : '—'}
-                        </TableCell>
-
-                        {/* Lý do chênh lệch */}
-                        <TableCell className="px-3 py-2">
-                          {isReadOnly ? (
-                            <span className="text-[13px] text-slate-600">{line.reason || '—'}</span>
-                          ) : (
-                            <Input
-                              type="text"
-                              value={line.reason || ''}
-                              placeholder={line.difference !== 0 ? 'Ghi rõ lý do lệch...' : 'Ghi chú...'}
-                              onChange={(e) => handleReasonChange(line.id, e.target.value)}
-                              className={cn(
-                                'h-8 text-[13px]',
-                                line.difference !== 0 && !line.reason && 'border-red-400',
-                              )}
-                            />
-                          )}
-                        </TableCell>
-
-                        {/* Thao tác */}
-                        <TableCell className="px-3 py-2 text-right">
-                          <div className="flex justify-end gap-1.5">
-                            {line.isLotTracked || line.isSerialized ? (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                onClick={() => setDrawerLine(line)}
-                                className="border-blue-200 bg-blue-50 font-semibold text-blue-700 hover:bg-blue-100"
-                              >
-                                Chi tiết
-                              </Button>
-                            ) : null}
-
-                            {line.audits && line.audits.length > 0 ? (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon-xs"
-                                onClick={() => setAuditLine(line)}
-                                className="text-slate-500"
-                                title="Xem lịch sử thay đổi số đếm"
-                              >
-                                <History size={13} />
-                              </Button>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-
-                  {loadingLines ? (
-                    <TableEmpty colSpan={9}>Đang tải danh sách mặt hàng kiểm kê...</TableEmpty>
-                  ) : filteredLines.length === 0 ? (
-                    <TableEmpty colSpan={9}>Không có mặt hàng nào khớp bộ lọc.</TableEmpty>
                   ) : null}
-                </TableBody>
-              </Table>
-            </TableWrap>
-          </Card>
-        ) : (
-          <Card className="overflow-visible rounded-2xl p-10 text-center text-slate-500">
-            Vui lòng chọn một đợt kiểm kê từ danh sách bên trái hoặc bấm <strong>+ Tạo đợt</strong>.
-          </Card>
-        )}
-      </div>
+                </>
+              ) : null}
+
+              {/* 6b. Ghi sổ lại khi đợt đã duyệt mà lần ghi sổ trước lỗi */}
+              {canApproveStocktake && selectedSession.status === 'APPROVED' ? (
+                <Button
+                  type="button"
+                  disabled={posting}
+                  onClick={() => void handleApproveAndPost(true)}
+                  className="bg-green-700 font-bold text-white hover:bg-green-800"
+                  title="Đợt đã duyệt nhưng chưa ghi sổ. Ghi sổ lại an toàn, không điều chỉnh tồn hai lần."
+                >
+                  <CheckCircle2 size={14} /> {posting ? 'Đang ghi sổ...' : 'Ghi sổ'}
+                </Button>
+              ) : null}
+
+              {/* 7. Hủy đợt nếu chưa POSTED */}
+              {canCreateStocktake && selectedSession.status !== 'POSTED' && selectedSession.status !== 'CANCELLED' ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleOpenCancelDialog}
+                  className="border-red-300 text-red-600"
+                >
+                  Hủy đợt
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Dải chỉ số tổng hợp đợt kiểm kê (một dòng) */}
+          <dl className="m-0 flex flex-none flex-wrap items-baseline gap-x-6 gap-y-1 border-b border-slate-200 bg-slate-50 px-4 py-2 text-sm">
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-slate-500">Tổng số mã kiểm kê:</dt>
+              <dd className="m-0 font-bold tabular-nums text-slate-900">{selectedSession.totalItems} mã</dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-slate-500">Đã hoàn tất đếm:</dt>
+              <dd className="m-0 font-bold tabular-nums text-blue-700">
+                {selectedSession.countedItems} / {selectedSession.totalItems}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-slate-500">Số mã phát hiện lệch:</dt>
+              <dd className={cn('m-0 font-bold tabular-nums', selectedSession.differenceItems > 0 ? 'text-red-700' : 'text-emerald-700')}>
+                {selectedSession.differenceItems} mặt hàng
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-slate-500">Tổng giá trị chênh lệch:</dt>
+              <dd
+                className={cn(
+                  'm-0 font-bold tabular-nums',
+                  selectedSession.totalVarianceValue === 0 ? 'text-emerald-700' : selectedSession.totalVarianceValue > 0 ? 'text-blue-700' : 'text-red-700',
+                )}
+              >
+                {formatCurrency(selectedSession.totalVarianceValue)}
+              </dd>
+            </div>
+          </dl>
+
+          {/* Thanh lọc bảng kiểm đếm */}
+          <FilterBar>
+            <FilterChips<GridFilter>
+              aria-label="Lọc dòng kiểm đếm"
+              value={gridFilter}
+              onChange={setGridFilter}
+              options={[
+                { id: 'all', label: 'Tất cả', count: lines.length },
+                { id: 'uncounted', label: 'Chưa đếm', count: lines.filter((l) => l.actualQuantity === undefined || l.actualQuantity === null).length },
+                { id: 'diff', label: 'Có chênh lệch', count: lines.filter((l) => l.difference !== 0 && l.actualQuantity !== undefined).length },
+                { id: 'lot_serial', label: 'Hàng theo Lô / Sê-ri', count: lines.filter((l) => l.isLotTracked || l.isSerialized).length },
+              ]}
+            />
+            <FilterSearch type="text" aria-label="Tìm trong bảng kiểm đếm" placeholder="Tìm mã, tên VT, vị trí..." value={gridSearch} onChange={setGridSearch} />
+            {gridFilter !== 'all' || gridSearch ? (
+              <FilterReset
+                onClick={() => {
+                  setGridFilter('all');
+                  setGridSearch('');
+                }}
+              />
+            ) : null}
+          </FilterBar>
+
+          {/* BẢNG KIỂM ĐẾM (nhập số thực đếm ngay trên dòng) */}
+          <DataTable<StocktakeLine>
+            tableId="inventory.stocktake.lines"
+            aria-label="Bảng kiểm đếm"
+            columns={lineColumns}
+            rows={filteredLines}
+            rowKey={(line) => line.id}
+            loading={loadingLines}
+            className="min-h-0 flex-1"
+            pagination={{ defaultPageSize: 20 }}
+            empty={lines.length === 0 ? 'Đợt này chưa có mặt hàng kiểm kê.' : 'Không có mặt hàng nào khớp bộ lọc.'}
+          />
+        </FillCard>
+      ) : (
+        /* DANH SÁCH ĐỢT KIỂM KÊ */
+        <FillCard key="list" minHeight={420}>
+          <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+            <div className="min-w-0">
+              <h1 className="m-0 text-lg font-bold text-slate-900">Kiểm kê kho &amp; Đối soát số sách</h1>
+              <p className="m-0 mt-0.5 text-sm text-slate-500">Bấm một đợt để xem và nhập số đếm.</p>
+            </div>
+            <Button type="button" onClick={() => setOpenCreateDialog(true)} disabled={!canCreateStocktake} className="font-bold">
+              <Plus size={15} /> Tạo đợt
+            </Button>
+          </div>
+          <FilterBar>
+            <FilterSearch type="text" aria-label="Tìm đợt kiểm kê" placeholder="Tìm mã / tên đợt..." value={searchQuery} onChange={setSearchQuery} />
+            <FilterSelect
+              aria-label="Lọc theo kho"
+              value={warehouseFilter}
+              onChange={setWarehouseFilter}
+              options={[{ value: 'all', label: 'Tất cả kho' }, ...workspace.warehouses.map((w) => ({ value: w.code, label: w.code }))]}
+            />
+            <FilterSelect
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: 'Tất cả trạng thái' },
+                ...(Object.keys(STATUS_BADGE) as StocktakeStatus[]).map((status) => ({ value: status, label: STATUS_BADGE[status].label })),
+              ]}
+            />
+            {statusFilter !== 'all' || warehouseFilter !== 'all' || searchQuery ? (
+              <FilterReset
+                onClick={() => {
+                  setStatusFilter('all');
+                  setWarehouseFilter('all');
+                  setSearchQuery('');
+                }}
+              />
+            ) : null}
+          </FilterBar>
+          <DataTable<StocktakeSession>
+            tableId="inventory.stocktake.sessions"
+            aria-label="Danh sách đợt kiểm kê"
+            columns={sessionColumns}
+            rows={filteredSessions}
+            rowKey={(session) => session.id}
+            onRowClick={(session) => setSelectedSessionId(session.id)}
+            loading={loadingSessions}
+            className="min-h-0 flex-1"
+            pagination={{ defaultPageSize: 20 }}
+            empty={sessions.length === 0 ? 'Chưa có đợt kiểm kê nào. Bấm "Tạo đợt" để bắt đầu.' : 'Không tìm thấy đợt kiểm kê nào phù hợp.'}
+          />
+        </FillCard>
+      )}
 
       {/* Popup Form Tạo đợt kiểm kê mới */}
       {openCreateDialog && canCreateStocktake ? (
@@ -1176,7 +1124,7 @@ export function StocktakeHub({
             <div className="max-h-[350px] overflow-y-auto p-4">
               <div className="flex flex-col gap-[10px]">
                 {auditLine.audits?.map((audit, idx) => (
-                  <div key={idx} className="rounded-md border border-slate-200 bg-slate-50 p-[10px] text-[13px]">
+                  <div key={idx} className="rounded-md border border-slate-200 bg-slate-50 p-[10px] text-sm">
                     <div className="flex justify-between text-slate-500">
                       <span>{audit.operator}</span>
                       <span>{formatDateTime(audit.timestamp)}</span>
@@ -1251,7 +1199,7 @@ export function StocktakeHub({
                 onChange={(e) => setRejectReasonInput(e.target.value)}
                 placeholder="Nhập chi tiết lý do yêu cầu kiểm đếm lại..."
               />
-              <span className="text-[13px] text-slate-500">
+              <span className="text-sm text-slate-500">
                 Hồ sơ đợt kiểm kê sẽ được chuyển từ <strong>Chờ duyệt</strong> trở về trạng thái <strong>Đang kiểm đếm</strong> để nhân viên sửa số liệu.
               </span>
             </div>
@@ -1275,7 +1223,7 @@ export function StocktakeHub({
       {/* DIALOG XEM DANH SÁCH VỊ TRÍ THAY ĐỔI */}
       {viewChangedLocations ? (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[3px]">
-          <div className="flex max-h-[85vh] w-full max-w-[650px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
+          <div className="flex max-h-[85vh] w-full max-w-[820px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <div className="flex items-center gap-2">
                 <MapPin size={18} className="text-amber-600" />
@@ -1292,45 +1240,20 @@ export function StocktakeHub({
                 <X size={18} />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-5">
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
               <p className="mb-3 text-xs text-slate-500">
                 Khi phê duyệt đợt kiểm kê, các vị trí mới dưới đây sẽ được tự động đồng bộ vào danh mục vị trí lưu trữ của kho{' '}
                 <strong>{selectedSession?.warehouseCode}</strong>.
               </p>
-              <TableWrap className="rounded-md border border-slate-200">
-                <Table className="text-[13px]">
-                  <TableHead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                      <TableHeaderCell className="px-3 py-2">Mã VT</TableHeaderCell>
-                      <TableHeaderCell className="px-3 py-2">Tên vật tư</TableHeaderCell>
-                      <TableHeaderCell className="px-3 py-2">Vị trí gốc</TableHeaderCell>
-                      <TableHeaderCell className="px-3 py-2">Vị trí mới</TableHeaderCell>
-                      <TableHeaderCell className="px-3 py-2">Thao tác đồng bộ</TableHeaderCell>
-                    </tr>
-                  </TableHead>
-                  <TableBody>
-                    {locationChangedLines.map((line) => (
-                      <TableRow key={line.id} className="hover:bg-slate-50">
-                        <TableCell className="px-3 py-2 font-mono font-bold text-blue-700">
-                          {line.materialCode}
-                        </TableCell>
-                        <TableCell className="px-3 py-2 text-slate-800">
-                          {line.materialName}
-                        </TableCell>
-                        <TableCell className="px-3 py-2 text-slate-500">
-                          {line.binLocationOriginal || <span className="italic text-slate-400">(Trống)</span>}
-                        </TableCell>
-                        <TableCell className="px-3 py-2 font-semibold text-emerald-700">
-                          {line.binLocation}
-                        </TableCell>
-                        <TableCell className="px-3 py-2 text-xs text-slate-600">
-                          {line.binLocationOriginal ? 'Cập nhật vị trí chính' : 'Gán vị trí chính mới'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableWrap>
+              <DataTable<StocktakeLine>
+                tableId="inventory.stocktake.changed-locations"
+                aria-label="Vị trí kệ thay đổi"
+                columns={changedLocationColumns}
+                rows={locationChangedLines}
+                rowKey={(line) => line.id}
+                className="max-h-[52vh] rounded-md border border-slate-200"
+                pagination={{ defaultPageSize: 10 }}
+              />
             </div>
             <div className="flex justify-end border-t border-slate-200 bg-slate-50 px-5 py-3">
               <Button type="button" onClick={() => setViewChangedLocations(false)}>
@@ -1373,11 +1296,11 @@ export function StocktakeHub({
                 placeholder="Nhập lý do hủy đợt kiểm kê..."
               />
               {cancelReasonError ? (
-                <span id="stocktake-cancel-reason-error" role="alert" className="text-[13px] text-red-600">
+                <span id="stocktake-cancel-reason-error" role="alert" className="text-sm text-red-600">
                   {cancelReasonError}
                 </span>
               ) : null}
-              <span className="text-[13px] text-slate-500">
+              <span className="text-sm text-slate-500">
                 Đợt kiểm kê sẽ chuyển sang <strong>Đã hủy</strong>, không ghi sổ và lưu lý do vào lịch sử.
               </span>
             </div>

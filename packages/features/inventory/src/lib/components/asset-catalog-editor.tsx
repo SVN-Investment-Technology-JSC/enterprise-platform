@@ -51,7 +51,7 @@ export function AssetCatalogEditor({
         {/* Danh sách MỞ, không phải bốn ô tích cố định. Bốn giá trị dựng sẵn chỉ
             là điểm khởi đầu: đơn vị nào cần "chờ nghiệm thu" hay "niêm cất" thì
             tự thêm, không phải chờ bản mới. */}
-        <p className="m-0 mb-1 text-[13px] leading-normal text-slate-500">
+        <p className="m-0 mb-1 text-sm leading-normal text-slate-500">
           Để trống thì dùng bốn trạng thái dựng sẵn.
         </p>
         <UnitCatalogEditor
@@ -81,7 +81,7 @@ export function AssetCatalogEditor({
         {/* Câu hỏi ĐỘC LẬP với tình trạng: một máy có thể vừa còn tốt vừa đang
             cho mượn. Danh sách do tenant tự khai vì mỗi đơn vị gọi tên các
             trạng thái này một khác — không có bộ dựng sẵn nào đúng cho tất cả. */}
-        <p className="m-0 mb-1 text-[13px] leading-normal text-slate-500">
+        <p className="m-0 mb-1 text-sm leading-normal text-slate-500">
           Để trống thì ô này không hiện trong hồ sơ vật tư.
         </p>
         <UnitCatalogEditor

@@ -18,6 +18,8 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   ...jest.requireActual('../../../packages/shared/ui/src/lib/close-guard'),
   authFetch: (...args: unknown[]) => mockAuthFetch(...args),
   formatDateTime: (value: string) => value,
+  // Chân phân trang của bảng chuẩn dùng ô chọn số dòng; bản giả đủ cho test này (không thao tác với nó).
+  SearchableSelect: () => null,
 }));
 
 jest.mock('../../../packages/features/inventory/src/lib/inventory-api', () => ({

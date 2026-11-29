@@ -36,7 +36,13 @@ import type {
   ProcedureWorkOrder,
 } from '../inventory-api';
 import { loadLots, loadSerialCoverage, loadSerials, loadStorageLocations, loadWarehouseStock } from '../inventory-api';
-import { QUALITY_STATUS_LABEL, formatNumber, getUnitQuantityConfig } from '../inventory-labels';
+import {
+  QUALITY_STATUS_LABEL,
+  ZERO_UNIT_COST_WARNING,
+  formatNumber,
+  getUnitQuantityConfig,
+  isMissingUnitCost,
+} from '../inventory-labels';
 import { ExcelImportDialog } from './excel-import-dialog';
 import { SerialEnableDialog } from './serial-enable-dialog';
 import {
@@ -52,12 +58,21 @@ import { cn } from '../ui/cn';
 import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../ui/table';
+import { EntryCell, EntryEmpty, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Textarea } from '../ui/textarea';
 
-/** Ô nhập số trong bảng dòng phiếu: có viền và nền rõ để nhận ra đây là ô nhập, số căn trái cùng phía với chữ. */
+/** Ô nhập số trong bảng dòng phiếu: có viền và nền rõ để nhận ra đây là ô nhập, số căn phải cùng phía với cột số. */
 const NUMBER_FIELD_CLASS =
-  'h-8 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-[13px] outline-none placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-100 disabled:bg-slate-100 disabled:opacity-60';
+  'h-8 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm tabular-nums outline-none placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-100 disabled:bg-slate-100 disabled:opacity-60';
+
+const LOT_CHOICE_COLUMNS: EntryColumn[] = [
+  { key: 'lot', header: 'Số lô', width: 120 },
+  { key: 'expiry', header: 'Hạn sử dụng', width: 96 },
+  { key: 'quality', header: 'Chất lượng', width: 88 },
+  { key: 'available', header: 'Khả dụng', width: 90, align: 'right' },
+  { key: 'take', header: 'Số lượng lấy', width: 104, align: 'right' },
+  { key: 'unit', header: 'ĐVT', width: 64 },
+];
 
 const TRACKING_SHORT_LABEL: Record<MaterialTrackingMode, string> = {
   NONE: 'Thông thường',
@@ -384,7 +399,7 @@ function SearchableMaterialCombobox({
             <li
               key={item.code}
               className={cn(
-                'flex cursor-pointer items-center justify-between gap-3 px-3 py-[9px] text-[13px] transition-colors hover:bg-slate-100',
+                'flex cursor-pointer items-center justify-between gap-3 px-3 py-[9px] text-sm transition-colors hover:bg-slate-100',
                 idx === activeIndex && 'bg-slate-100',
               )}
               onMouseDown={() => handleSelect(item)}
@@ -392,12 +407,12 @@ function SearchableMaterialCombobox({
               
             >
               <span
-                className="font-semibold text-slate-900 text-[13.5px] overflow-hidden text-ellipsis whitespace-nowrap"
+                className="min-w-0 break-words font-semibold text-slate-900 text-sm"
               >
                 {item.name}
               </span>
               <span
-                className="font-bold text-blue-600 font-mono text-[12px] text-blue-600 bg-slate-100 py-0.5 px-2 rounded-sm shrink-0 tracking-[0.02em]"
+                className="shrink-0 font-mono text-xs text-slate-600"
                 
               >
                 {item.code}
@@ -407,7 +422,7 @@ function SearchableMaterialCombobox({
 
           {filtered.length === 0 ? (
             <li
-              className="p-3 text-center text-slate-500 text-[13px]"
+              className="p-3 text-center text-slate-500 text-sm"
             >
               {query
                 ? `Không tìm thấy vật tư nào khớp với từ khoá "${query}" (hoặc đã có trên phiếu)`
@@ -417,7 +432,7 @@ function SearchableMaterialCombobox({
 
           {onOpenNewMaterial ? (
             <li
-              className="border-t border-t-slate-100 py-2 px-3 bg-slate-50 cursor-pointer flex items-center gap-1.5 text-blue-600 font-semibold text-[13px]"
+              className="border-t border-t-slate-100 py-2 px-3 bg-slate-50 cursor-pointer flex items-center gap-1.5 text-blue-600 font-semibold text-sm"
               onMouseDown={() => {
                 setOpen(false);
                 onOpenNewMaterial();
@@ -1178,6 +1193,24 @@ export function MovementForm({
   const isDirty = dirtySnapshot !== initialSnapshot;
 
   const FooterTag = isDialog ? DialogFooter : 'div';
+  // Cột bảng vật tư trên phiếu: số căn phải, tiêu đề căn cùng dữ liệu; tổng bề rộng vừa hộp thoại.
+  const itemColumns: EntryColumn[] = [
+    { key: 'no', header: 'STT', width: 56, align: 'center' },
+    { key: 'material', header: 'Vật tư', width: 210 },
+    { key: 'quantity', header: 'Số lượng', width: 104, align: 'right' },
+    { key: 'unit', header: 'ĐVT', width: 64 },
+    { key: 'status', header: 'Tình trạng kho', width: 130 },
+    ...(kind === 'receipt'
+      ? [
+          { key: 'unitCost', header: 'Đơn giá (VNĐ)', width: 116, align: 'right' as const },
+          { key: 'lineTotal', header: 'Thành tiền', width: 116, align: 'right' as const },
+        ]
+      : []),
+    { key: 'tracking', header: 'Theo dõi định danh', width: 160 },
+    { key: 'note', header: 'Ghi chú dòng', width: 120 },
+    { key: 'remove', header: 'Xoá', width: 52, align: 'center' },
+  ];
+
   const BodyTag = isDialog ? DialogBody : 'div';
 
   const formContent = (
@@ -1193,7 +1226,7 @@ export function MovementForm({
       ) : (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="m-0 text-[20px] font-bold text-slate-900">
+            <h2 className="m-0 text-xl font-bold text-slate-900">
               {resolvedTitle}
             </h2>
           </div>
@@ -1415,12 +1448,12 @@ export function MovementForm({
             >
               {selectedFile ? (
                 <div
-                  className="flex items-center justify-between py-1.5 px-3 bg-blue-50 border border-blue-200 rounded-md text-[13px] text-blue-700"
+                  className="flex items-center justify-between py-1.5 px-3 bg-blue-50 border border-blue-200 rounded-md text-sm text-blue-700"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <Paperclip size={15} color="#2563eb" />
                   <span className="font-semibold text-slate-800">{selectedFile.name}</span>
-                  <span className="text-slate-500 text-[12px]">
+                  <span className="text-slate-500 text-xs">
                     ({Math.round(selectedFile.size / 1024)} KB)
                   </span>
                   <Button
@@ -1438,13 +1471,13 @@ export function MovementForm({
                   </Button>
                 </div>
               ) : (
-                <div className="flex items-center gap-2 text-slate-500 text-[13px]">
+                <div className="flex items-center gap-2 text-slate-500 text-sm">
                   <Upload size={16} color="#64748b" />
                   <span>Kéo thả tệp chứng từ vào đây hoặc </span>
                   <Button type="button" variant="link" size="xs" className="h-auto p-0 font-semibold">
                     chọn từ máy tính
                   </Button>
-                  <span className="text-slate-400 text-[12px]">(Hỗ trợ PDF, Excel, JPG, PNG tối đa 25MB)</span>
+                  <span className="text-slate-400 text-xs">(Hỗ trợ PDF, Excel, JPG, PNG tối đa 25MB)</span>
                 </div>
               )}
             </div>
@@ -1456,10 +1489,10 @@ export function MovementForm({
           {/* Tiêu đề danh sách vật tư */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <h3 className="m-0 text-[14px] font-bold text-slate-800">
+              <h3 className="m-0 text-sm font-bold text-slate-800">
                 Danh sách vật tư / hàng hoá trên phiếu
               </h3>
-              <Badge variant="secondary" className="h-auto bg-sky-100 px-2 py-0.5 text-[13px] font-semibold text-sky-700">
+              <Badge variant="secondary" className="h-auto bg-sky-100 px-2 py-0.5 text-sm font-semibold text-sky-700">
                 {items.length} vật tư
               </Badge>
             </div>
@@ -1479,7 +1512,7 @@ export function MovementForm({
             <Button
               type="button"
               variant="outline"
-              className="h-9 shrink-0 gap-1.5 border-green-200 bg-green-50 px-3.5 text-[13px] font-semibold text-green-700 hover:border-green-300 hover:bg-green-100 hover:text-green-800"
+              className="h-9 shrink-0 gap-1.5 border-green-200 bg-green-50 px-3.5 text-sm font-semibold text-green-700 hover:border-green-300 hover:bg-green-100 hover:text-green-800"
 
               onClick={() => setShowExcelImport(true)}
             >
@@ -1490,7 +1523,7 @@ export function MovementForm({
             <Button
               type="button"
               variant="outline"
-              className="h-9 shrink-0 gap-1.5 border-blue-200 bg-blue-50 px-3.5 text-[13px] font-semibold text-blue-700 hover:border-blue-300 hover:bg-blue-100 hover:text-blue-800"
+              className="h-9 shrink-0 gap-1.5 border-blue-200 bg-blue-50 px-3.5 text-sm font-semibold text-blue-700 hover:border-blue-300 hover:bg-blue-100 hover:text-blue-800"
 
               onClick={() => setShowNewMaterialModal(true)}
             >
@@ -1502,7 +1535,7 @@ export function MovementForm({
           {/* Cảnh báo nếu có mặt hàng đang bị giữ chỗ cho Work Order */}
           {reservedAlerts.length > 0 ? (
             <div
-              className="flex items-center gap-2 py-2 px-3 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[13px]"
+              className="flex items-center gap-2 py-2 px-3 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-sm"
             >
               <AlertTriangle size={16} color="#d97706" className="shrink-0" />
               <span>
@@ -1512,231 +1545,201 @@ export function MovementForm({
           ) : null}
 
           {warehouseNotice ? (
-            <p role="status" className="m-0 py-2 px-3 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-[13px]">
+            <p role="status" className="m-0 py-2 px-3 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-sm">
               {warehouseNotice}
             </p>
           ) : null}
 
           {/* Bảng Danh sách vật tư (Multi-item Grid Table) */}
-          <div className="relative max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white [scrollbar-color:#cbd5e1_#f8fafc] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-track]:rounded [&::-webkit-scrollbar-track]:bg-slate-50">
-            <Table className="min-w-[980px] border-separate border-spacing-0 text-[13px]">
-              <TableHead>
-                <TableRow className="group/row hover:bg-transparent">
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 w-10 text-center">STT</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 min-w-50">Mã &amp; Tên vật tư</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 w-[65px] text-center">ĐVT</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 w-28">Số lượng</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 min-w-32.5">Thuộc nhóm</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 w-35">Tình trạng kho</TableHeaderCell>
-                  {kind === 'receipt' ? (
-                    <>
-                      <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 min-w-44">Đơn giá (VNĐ)</TableHeaderCell>
-                      <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 min-w-52">Thành tiền</TableHeaderCell>
-                    </>
-                  ) : null}
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 min-w-[290px] text-left">Theo dõi định danh</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 min-w-32.5">Ghi chú dòng</TableHeaderCell>
-                  <TableHeaderCell className="whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-[9px] text-[12px] font-bold uppercase tracking-[0.04em] text-slate-600 w-12.5 text-center">Xoá</TableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {items.map((item, index) => {
-                  const analysis = lineStockAnalysis[index];
-                  const lineTotal = (Number(item.quantity) || 0) * (Number(item.unitCost) || 0);
-                  const serialCount = item.serialNumbers?.length || 0;
-                  const lotCount = item.lotAllocations?.length || (item.receiptLot ? 1 : 0);
-                  const allocatedLotQuantity = item.lotAllocations?.reduce((sum, lot) => sum + lot.quantity, 0) ?? 0;
-                  const trackingMode = trackingOf(item);
-                  const itemUnitConfig = getUnitQuantityConfig(item.unit);
-                  const itemMaterial = workspace.materials.find((m) => m.code === item.materialCode);
-                  const itemType = item.materialType || itemMaterial?.type || '—';
+          <div className="max-w-full overflow-hidden rounded-lg border border-slate-200 bg-white">
+            <EntryTable aria-label="Danh sách vật tư trên phiếu" columns={itemColumns} className="rounded-none border-0">
+              {items.map((item, index) => {
+                const analysis = lineStockAnalysis[index];
+                const lineTotal = (Number(item.quantity) || 0) * (Number(item.unitCost) || 0);
+                const serialCount = item.serialNumbers?.length || 0;
+                const lotCount = item.lotAllocations?.length || (item.receiptLot ? 1 : 0);
+                const allocatedLotQuantity = item.lotAllocations?.reduce((sum, lot) => sum + lot.quantity, 0) ?? 0;
+                const trackingMode = trackingOf(item);
+                const itemUnitConfig = getUnitQuantityConfig(item.unit);
+                const itemMaterial = workspace.materials.find((m) => m.code === item.materialCode);
+                const itemType = item.materialType || itemMaterial?.type || '—';
 
-                  return (
-                    <TableRow
-                      key={item.id}
-                      className={cn('group/row hover:bg-transparent', analysis?.isOverdraw && 'bg-red-50')}
-                    >
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa] text-center text-slate-500 font-semibold text-[13px]">
-                        {index + 1}
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa]">
-                        <div className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-slate-900 text-[14px]">
-                              {item.materialCode}
-                            </span>
-                            {item.newMaterial ? (
-                              <span className="text-[12px] bg-green-100 text-green-700 py-[1px] px-[5px] rounded-sm font-semibold">
-                                MỚI
-                              </span>
-                            ) : null}
-                          </div>
-                          <span className="text-[13px] text-slate-600">
-                            {item.materialName}
-                          </span>
-                          {outbound && sourceLocations.get(item.materialCode) ? (
-                            <span className="mt-0.5 w-fit rounded bg-blue-50/80 px-1.5 py-0.5 text-[11px] font-medium text-blue-700">
-                              Vị trí: <strong>{sourceLocations.get(item.materialCode)}</strong>
-                            </span>
+                return (
+                  <EntryRow key={item.id} className={cn(analysis?.isOverdraw && 'bg-red-50')}>
+                    <EntryCell align="center" className="tabular-nums text-slate-500">
+                      {index + 1}
+                    </EntryCell>
+                    <EntryCell>
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="break-all font-mono text-sm font-semibold text-slate-800">{item.materialCode}</span>
+                          {item.newMaterial ? (
+                            <span className="rounded-sm bg-green-100 px-1.5 py-px text-xs font-semibold text-green-700">MỚI</span>
                           ) : null}
                         </div>
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa] text-center text-slate-600 text-[13px]">
-                        {item.unit}
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa]">
-                        <VnNumberInput
-                          maxDecimals={itemUnitConfig.step === '1' ? 0 : 2}
-                          className={cn(NUMBER_FIELD_CLASS, 'font-semibold', analysis?.isOverdraw && 'border-red-500 focus-visible:border-red-500 focus-visible:ring-red-100')}
-                          placeholder="Nhập SL"
-                          value={item.quantity === 0 ? '' : String(item.quantity)}
-                          onChange={(value) => handleUpdateQuantity(index, Number(value))}
-                        />
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa] min-w-32.5">
-                        <span className="text-[12px] text-slate-600 bg-slate-100 py-0.5 px-2 rounded-sm inline-block">
-                          {itemType}
-                        </span>
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa]">
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            'h-auto px-[7px] py-0.5 text-[12px] font-semibold',
-                            analysis?.badgeType === 'ok'
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-600'
-                              : analysis?.badgeType === 'shared'
-                                ? 'border-amber-200 bg-amber-50 text-amber-600'
-                                : 'border-red-200 bg-red-50 text-red-600',
-                          )}
-                          title={analysis?.badgeLabel}
-                        >
-                          {analysis?.badgeLabel}
-                        </Badge>
-                      </TableCell>
-                      {kind === 'receipt' ? (
-                        <>
-                          <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa]">
-                            <VnNumberInput
-                              placeholder="0"
-                              className={NUMBER_FIELD_CLASS}
-                              value={item.unitCost === undefined ? '' : String(item.unitCost)}
-                              onChange={(value) => handleUpdateUnitCost(index, value ? Number(value) : undefined)}
+                        <span className="text-slate-800">{item.materialName}</span>
+                        <span className="text-xs text-slate-500">Nhóm: {itemType}</span>
+                        {outbound && sourceLocations.get(item.materialCode) ? (
+                          <span className="text-xs text-blue-700">
+                            Vị trí: <strong>{sourceLocations.get(item.materialCode)}</strong>
+                          </span>
+                        ) : null}
+                      </div>
+                    </EntryCell>
+                    <EntryCell align="right">
+                      <VnNumberInput
+                        maxDecimals={itemUnitConfig.step === '1' ? 0 : 2}
+                        aria-label={`Số lượng ${item.materialCode}`}
+                        className={cn(NUMBER_FIELD_CLASS, 'font-semibold', analysis?.isOverdraw && 'border-red-500 focus-visible:border-red-500 focus-visible:ring-red-100')}
+                        style={{ textAlign: 'right' }}
+                        placeholder="Nhập SL"
+                        value={item.quantity === 0 ? '' : String(item.quantity)}
+                        onChange={(value) => handleUpdateQuantity(index, Number(value))}
+                      />
+                    </EntryCell>
+                    <EntryCell>{item.unit}</EntryCell>
+                    <EntryCell>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          'h-auto whitespace-normal px-[7px] py-0.5 text-left text-xs font-semibold',
+                          analysis?.badgeType === 'ok'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : analysis?.badgeType === 'shared'
+                              ? 'border-amber-200 bg-amber-50 text-amber-700'
+                              : 'border-red-200 bg-red-50 text-red-700',
+                        )}
+                        title={analysis?.badgeLabel}
+                      >
+                        {analysis?.badgeLabel}
+                      </Badge>
+                    </EntryCell>
+                    {kind === 'receipt' ? (
+                      <>
+                        <EntryCell align="right">
+                          <VnNumberInput
+                            placeholder="0"
+                            aria-label={`Đơn giá ${item.materialCode}`}
+                            className={NUMBER_FIELD_CLASS}
+                            style={{ textAlign: 'right' }}
+                            value={item.unitCost === undefined ? '' : String(item.unitCost)}
+                            onChange={(value) => handleUpdateUnitCost(index, value ? Number(value) : undefined)}
+                          />
+                          {isMissingUnitCost(item.unitCost) ? (
+                            <p role="alert" className="mt-1 text-left text-xs text-amber-700" data-testid="zero-unit-cost-warning">
+                              {ZERO_UNIT_COST_WARNING}
+                            </p>
+                          ) : null}
+                        </EntryCell>
+                        <EntryCell align="right" className="font-semibold tabular-nums">
+                          {formatNumber(lineTotal)} đ
+                        </EntryCell>
+                      </>
+                    ) : null}
+                    <EntryCell>
+                      {/* Cách theo dõi và nút nhập xếp dọc trong một cột: mọi dòng thẳng hàng dù thông thường, lô hay serial. */}
+                      <div className="flex flex-col items-start gap-1.5">
+                        {item.newMaterial ? (
+                          <div className="w-full">
+                            <SearchableSelect
+                              options={TRACKING_OPTIONS}
+                              value={trackingMode}
+                              placeholder="Cách theo dõi"
+                              onChange={(value) => handleSetNewMaterialTracking(index, (value || 'NONE') as MaterialTrackingMode)}
+                              clearable={false}
+                              height={32}
+                              className="w-full"
                             />
-                          </TableCell>
-                          <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa] whitespace-nowrap font-semibold text-slate-800 text-[13px]">
-                            {formatNumber(lineTotal)} đ
-                          </TableCell>
-                        </>
-                      ) : null}
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa]">
-                        {/* Hai khe cố định: [cách theo dõi | nút nhập] để mọi dòng thẳng hàng dù thông thường, lô hay serial. */}
-                        <div className="flex items-center gap-2">
-                          <div className="w-[150px] shrink-0">
-                            {item.newMaterial ? (
-                              <SearchableSelect
-                                options={TRACKING_OPTIONS}
-                                value={trackingMode}
-                                placeholder="Cách theo dõi"
-                                onChange={(value) => handleSetNewMaterialTracking(index, (value || 'NONE') as MaterialTrackingMode)}
-                                clearable={false}
-                                height={32}
-                                className="w-full"
-                              />
-                            ) : (
-                              <span className="block truncate text-[13px] text-slate-600">{TRACKING_SHORT_LABEL[trackingMode]}</span>
-                            )}
                           </div>
-                          <div className="flex w-[104px] shrink-0 flex-col items-start justify-center">
-                            {trackingMode === 'LOT' ? (
-                              <>
-                                <Button
-                                  type="button"
-                                  onClick={() => handleOpenLotModal(index)}
-                                  variant="outline"
-                                  size="xs"
-                                  className={cn(
-                                    'h-auto gap-1 rounded-sm px-2 py-[3px] text-[12px] font-semibold',
-                                    lotCount > 0 ? 'border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100' : 'bg-slate-50 text-slate-500',
-                                  )}
-                                  title={kind === 'receipt' ? 'Khai báo lô hàng nhận vào' : 'Chọn lô hàng để xuất / điều chuyển'}
-                                >
-                                  <Layers size={13} />
-                                  <span>{lotCount > 0 ? `${lotCount} lô` : 'Lô hàng'}</span>
-                                </Button>
-                                {outbound && lotCount > 0 && allocatedLotQuantity !== item.quantity ? <div className="mt-[3px] text-[12px] text-amber-700">Theo lô {formatNumber(allocatedLotQuantity)}/{formatNumber(item.quantity)}</div> : null}
-                              </>
-                            ) : trackingMode === 'SERIAL' ? (
-                              <Button
-                                type="button"
-                                onClick={() => handleOpenSerialModal(index)}
-                                variant="outline"
-                                size="xs"
-                                className={cn(
-                                  'h-auto gap-1 rounded-sm px-2 py-[3px] text-[12px] font-semibold',
-                                  serialCount > 0 ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100' : 'bg-slate-50 text-slate-500',
-                                )}
-                                title="Nhập danh sách số sê-ri / barcode cho dòng này"
-                              >
-                                <Barcode size={13} />
-                                <span>{serialCount > 0 ? `${serialCount} Sê-ri` : 'Sê-ri'}</span>
-                              </Button>
-                            ) : !item.newMaterial && workspace.permissions?.canManage && itemMaterial && itemMaterial.kind !== 'SERVICE' ? (
-                              <button
-                                type="button"
-                                onClick={() => handleEnableSerial(item)}
-                                className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold text-blue-600 hover:underline"
-                                title="Bật theo dõi theo serial cho mã này (kèm serial cho tồn hiện có)"
-                              >
-                                Bật serial
-                              </button>
+                        ) : (
+                          <span className="text-slate-800">{TRACKING_SHORT_LABEL[trackingMode]}</span>
+                        )}
+                        {trackingMode === 'LOT' ? (
+                          <>
+                            <Button
+                              type="button"
+                              onClick={() => handleOpenLotModal(index)}
+                              variant="outline"
+                              size="xs"
+                              className={cn(
+                                'h-auto gap-1 rounded-sm px-2 py-[3px] text-xs font-semibold',
+                                lotCount > 0 ? 'border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100' : 'bg-slate-50 text-slate-500',
+                              )}
+                              title={kind === 'receipt' ? 'Khai báo lô hàng nhận vào' : 'Chọn lô hàng để xuất / điều chuyển'}
+                            >
+                              <Layers size={13} />
+                              <span>{lotCount > 0 ? `${lotCount} lô` : 'Lô hàng'}</span>
+                            </Button>
+                            {outbound && lotCount > 0 && allocatedLotQuantity !== item.quantity ? (
+                              <div className="text-xs text-amber-700">Theo lô {formatNumber(allocatedLotQuantity)}/{formatNumber(item.quantity)}</div>
                             ) : null}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa]">
-                        <Input
-                          type="text"
-                          placeholder="Ghi chú dòng…"
-                          className="h-8 px-2 text-[13px]"
-                          value={item.lineNote ?? ''}
-                          onChange={(e) => handleUpdateLineNote(index, e.target.value)}
-                        />
-                      </TableCell>
-                      <TableCell className="border-b border-slate-100 bg-white px-2.5 py-2 align-middle group-hover/row:bg-[#fafafa] text-center">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          className="text-slate-400 hover:bg-red-100 hover:text-red-600"
-                          onClick={() => handleRemoveItem(index)}
-                          title="Xoá dòng này khỏi phiếu"
-                        >
-                          <Trash2 size={15} />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                          </>
+                        ) : trackingMode === 'SERIAL' ? (
+                          <Button
+                            type="button"
+                            onClick={() => handleOpenSerialModal(index)}
+                            variant="outline"
+                            size="xs"
+                            className={cn(
+                              'h-auto gap-1 rounded-sm px-2 py-[3px] text-xs font-semibold',
+                              serialCount > 0 ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100' : 'bg-slate-50 text-slate-500',
+                            )}
+                            title="Nhập danh sách số sê-ri / barcode cho dòng này"
+                          >
+                            <Barcode size={13} />
+                            <span>{serialCount > 0 ? `${serialCount} Sê-ri` : 'Sê-ri'}</span>
+                          </Button>
+                        ) : !item.newMaterial && workspace.permissions?.canManage && itemMaterial && itemMaterial.kind !== 'SERVICE' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleEnableSerial(item)}
+                            className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-blue-600 hover:underline"
+                            title="Bật theo dõi theo serial cho mã này (kèm serial cho tồn hiện có)"
+                          >
+                            Bật serial
+                          </button>
+                        ) : null}
+                      </div>
+                    </EntryCell>
+                    <EntryCell>
+                      <Input
+                        type="text"
+                        placeholder="Ghi chú dòng…"
+                        aria-label={`Ghi chú dòng ${item.materialCode}`}
+                        className="h-8 px-2 text-sm"
+                        value={item.lineNote ?? ''}
+                        onChange={(e) => handleUpdateLineNote(index, e.target.value)}
+                      />
+                    </EntryCell>
+                    <EntryCell align="center">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        className="text-slate-400 hover:bg-red-100 hover:text-red-600"
+                        onClick={() => handleRemoveItem(index)}
+                        title="Xoá dòng này khỏi phiếu"
+                        aria-label={`Xoá ${item.materialCode} khỏi phiếu`}
+                      >
+                        <Trash2 size={15} />
+                      </Button>
+                    </EntryCell>
+                  </EntryRow>
+                );
+              })}
 
-                {items.length === 0 ? (
-                  <TableRow className="group/row hover:bg-transparent">
-                    <TableCell
-                      colSpan={kind === 'receipt' ? 10 : 8}
-                      className="px-4 py-8 text-center text-[14px] text-slate-500"
-                    >
-                      <Layers size={28} color="#94a3b8" className="mb-1.5 inline-block" />
-                      <div>Chưa có vật tư nào trên phiếu.</div>
-                    </TableCell>
-                  </TableRow>
-                ) : null}
-              </TableBody>
-            </Table>
+              {items.length === 0 ? (
+                <EntryEmpty colSpan={itemColumns.length}>
+                  <Layers size={28} color="#94a3b8" className="mb-1.5 inline-block" />
+                  <div>Chưa có vật tư nào trên phiếu.</div>
+                </EntryEmpty>
+              ) : null}
+            </EntryTable>
 
             {/* Bảng tổng kết số liệu (Grid Footer Summary) */}
             {items.length > 0 ? (
-              <div className="flex items-center justify-between py-2.5 px-4 bg-slate-50 border-t border-t-slate-200 text-[13px] text-slate-600 flex-wrap gap-2">
-                <div className="flex flex-wrap items-center gap-4 text-[13px] [&_strong]:font-bold [&_strong]:text-slate-900">
+              <div className="flex items-center justify-between py-2.5 px-4 bg-slate-50 border-t border-t-slate-200 text-sm text-slate-600 flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-4 text-sm [&_strong]:font-bold [&_strong]:text-slate-900">
                   <span>Số loại vật tư: <strong>{totalItemCount}</strong></span>
                   <span>Tổng số lượng xuất/nhập: <strong>{formatNumber(totalQuantity)}</strong></span>
                   {kind === 'receipt' ? (
@@ -1747,22 +1750,22 @@ export function MovementForm({
                 </div>
 
                 {stockBlockReason ? (
-                  <div className={cn('flex items-center gap-1.5 text-[13px] font-semibold', stockStatus?.status === 'loading' || !stockStatus ? 'text-amber-700' : 'text-red-600')}>
+                  <div className={cn('flex items-center gap-1.5 text-sm font-semibold', stockStatus?.status === 'loading' || !stockStatus ? 'text-amber-700' : 'text-red-600')}>
                     <AlertTriangle size={15} />
                     <span>{stockBlockReason}</span>
                   </div>
                 ) : hasInvalidLotAllocation ? (
-                  <div className="flex items-center gap-1.5 text-amber-700 text-[13px] font-semibold">
+                  <div className="flex items-center gap-1.5 text-amber-700 text-sm font-semibold">
                     <AlertTriangle size={15} />
                     <span>Phiếu nhập phải khai báo lô; phiếu xuất không được phân bổ lô vượt số lượng.</span>
                   </div>
                 ) : hasInvalidSerialSelection ? (
-                  <div className="flex items-center gap-1.5 text-amber-700 text-[13px] font-semibold">
+                  <div className="flex items-center gap-1.5 text-amber-700 text-sm font-semibold">
                     <AlertTriangle size={15} />
                     <span>Vật tư quản lý theo sê-ri phải khai đủ một số sê-ri cho mỗi đơn vị trên phiếu.</span>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 text-green-800 text-[13px] font-semibold">
+                  <div className="flex items-center gap-1.5 text-green-800 text-sm font-semibold">
                     <CheckCircle2 size={15} />
                     <span>Dữ liệu hợp lệ, sẵn sàng ghi sổ kho</span>
                   </div>
@@ -1845,15 +1848,41 @@ export function MovementForm({
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col gap-2 max-h-82.5 overflow-y-auto">
-                {lotChoices(lotsByMaterial[items[lotModalIndex].materialCode] ?? [], items[lotModalIndex].warehouseCode || warehouseCode, kind).map(({ lot, available }) => (
-                  <div key={lot.id} className="grid grid-cols-[1fr_110px] gap-3 items-center p-2.5 border border-slate-200 rounded-md bg-slate-50">
-                    <div><strong className="text-violet-800">{lot.lotNo}</strong><div className="text-slate-500 text-[12px] mt-0.5">Khả dụng: {formatNumber(available)} {items[lotModalIndex].unit}{lot.expiresOn ? ` · HSD ${formatDate(lot.expiresOn)}` : ''}{lot.qualityStatus !== 'PASSED' ? ` · ${QUALITY_STATUS_LABEL[lot.qualityStatus]}` : ''}</div></div>
-                    <Input type="number" min={0} max={available} className="h-8 px-2 text-[13px]"  value={lotDraft[lot.id] ?? ''} placeholder="0" onChange={(event) => setLotDraft((draft) => ({ ...draft, [lot.id]: Math.min(available, Math.max(0, Number(event.target.value) || 0)) }))} />
+              (() => {
+                const modalItem = items[lotModalIndex];
+                const choices = lotChoices(lotsByMaterial[modalItem.materialCode] ?? [], modalItem.warehouseCode || warehouseCode, kind);
+                return (
+                  <div className="flex flex-col gap-2">
+                    <EntryTable aria-label="Lô có thể chọn" columns={LOT_CHOICE_COLUMNS} className="max-h-82.5">
+                      {choices.map(({ lot, available }) => (
+                        <EntryRow key={lot.id}>
+                          <EntryCell className="font-semibold text-violet-800">{lot.lotNo}</EntryCell>
+                          <EntryCell>{lot.expiresOn ? formatDate(lot.expiresOn) : '—'}</EntryCell>
+                          <EntryCell>{lot.qualityStatus !== 'PASSED' ? QUALITY_STATUS_LABEL[lot.qualityStatus] : 'Đạt'}</EntryCell>
+                          <EntryCell align="right" className="tabular-nums">{formatNumber(available)}</EntryCell>
+                          <EntryCell align="right">
+                            <VnNumberInput
+                              maxDecimals={3}
+                              aria-label={`Số lượng lấy từ lô ${lot.lotNo}`}
+                              className={NUMBER_FIELD_CLASS}
+                              style={{ textAlign: 'right' }}
+                              value={lotDraft[lot.id] === undefined ? '' : String(lotDraft[lot.id])}
+                              placeholder="0"
+                              onChange={(value) => setLotDraft((draft) => ({ ...draft, [lot.id]: Math.min(available, Math.max(0, Number(value) || 0)) }))}
+                            />
+                          </EntryCell>
+                          <EntryCell>{modalItem.unit}</EntryCell>
+                        </EntryRow>
+                      ))}
+                      {choices.length === 0 ? (
+                        <EntryEmpty colSpan={LOT_CHOICE_COLUMNS.length}>
+                          Chưa có lô dùng được tại kho này. Phần không chọn lô sẽ lấy từ tồn không theo lô.
+                        </EntryEmpty>
+                      ) : null}
+                    </EntryTable>
                   </div>
-                ))}
-                {lotChoices(lotsByMaterial[items[lotModalIndex].materialCode] ?? [], items[lotModalIndex].warehouseCode || warehouseCode, kind).length === 0 ? <p className="my-2 mx-0 text-slate-500 text-[14px]">Chưa có lô dùng được tại kho này. Phần không chọn lô sẽ lấy từ tồn không theo lô.</p> : null}
-              </div>
+                );
+              })()
             )}
             </DialogBody>
             <DialogFooter>
@@ -1908,18 +1937,18 @@ export function MovementForm({
                 value={serialDraft}
                 onChange={(e) => setSerialDraft(e.target.value)}
               />
-              <div className="flex justify-between items-center text-[13px] text-slate-500">
+              <div className="flex justify-between items-center text-sm text-slate-500">
                 <span>
                   Đã nhận diện: <strong>{parseSerialTokens(serialDraft).length}</strong> sê-ri / Cần: <strong>{items[serialModalIndex].quantity}</strong> cái
                 </span>
                 {parseSerialTokens(serialDraft).length !== items[serialModalIndex].quantity ? (
-                  <span className="text-amber-600 text-[12px]">
+                  <span className="text-amber-600 text-xs">
                     ℹ Lưu sẽ tự động đồng bộ số lượng dòng
                   </span>
                 ) : null}
               </div>
               {serialProblems(serialModalIndex, serialDraft).map((problem) => (
-                <p key={problem} role="alert" className="m-0 text-[13px] text-red-600">
+                <p key={problem} role="alert" className="m-0 text-sm text-red-600">
                   {problem}
                 </p>
               ))}
@@ -2025,7 +2054,7 @@ export function MovementForm({
                   onChange={(val) => setDraftMaterial((prev) => ({ ...prev, tracking: (val || 'NONE') as MaterialTrackingMode }))}
                   clearable={false}
                 />
-                <span className="text-[12px] text-slate-500">
+                <span className="text-xs text-slate-500">
                   {draftMaterial.tracking === 'SERIAL'
                     ? 'Nhập kho phải kèm đủ số serial cho từng cái.'
                     : draftMaterial.tracking === 'LOT'
@@ -2101,7 +2130,7 @@ export function MovementForm({
       >
         <div className="flex items-center gap-2">
           <Info size={15} color="#64748b" />
-          <span className="text-[13px] text-slate-500">
+          <span className="text-sm text-slate-500">
             Phiếu có <strong>{items.length}</strong> vật tư · Tổng <strong>{formatNumber(totalQuantity)}</strong> đơn vị.
           </span>
         </div>
@@ -2138,7 +2167,7 @@ export function MovementForm({
   if (isDialog) {
     return (
       <Dialog>
-        <DialogContent className="w-[95vw] max-w-265" aria-label={resolvedTitle}>
+        <DialogContent className="w-[95vw] max-w-300" aria-label={resolvedTitle}>
           <form onSubmit={submit} className="flex min-h-0 flex-col">
             {formContent}
           </form>

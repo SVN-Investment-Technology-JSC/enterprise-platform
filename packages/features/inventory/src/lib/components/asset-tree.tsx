@@ -2,133 +2,41 @@
 
 import type { Asset, InstalledMaterial, Warehouse } from '@enterprise-platform/contracts-inventory';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
-import React, { useCallback, useMemo, useState } from 'react';
+import { ChevronsDownUp, ChevronsUpDown, Network, Plus, Table as TableIcon, Unlink } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildAssetTree } from '../asset-tree.model';
+import { formatNumber } from '../inventory-labels';
 import { AssetListModal } from './asset-list-modal';
 import type { BulkReturnItemEntry } from './bulk-return-dialog';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
-import { Input } from '../ui/input';
+import { FilterBar, FilterSearch } from '../ui/filter-bar';
+import { TreeRow, TreeView } from '../ui/tree';
+import { useFillViewportHeight } from '../ui/use-fill-viewport';
+import { useMediaQuery } from '../ui/use-media-query';
 
 /**
- * Helper: Tính toán thụt lề cấp độ sâu (indentation)
- * - Tỷ lệ co giãn mượt mà giữa các cấp độ
- * - Cấp 0: 4px, mỗi cấp con thụt lề thêm 20px
+ * Khung hai cột của màn Cây tài sản: thanh trên (tiêu đề, công tắc Cây/Dạng bảng, nút Thêm) trải hai cột, dưới là cây bên
+ * trái và chi tiết bên phải. Từ 960px khung chiếm đúng phần màn hình còn lại để cả trang vừa một khung hình; cây và chi
+ * tiết mỗi bên tự cuộn trong khung. Hẹp hơn thì xếp một cột và trang cuộn như thường.
  */
-function getIndentationRem(depth: number): string {
-  return `${depth * 1.25 + 0.25}rem`;
-}
-
-/**
- * Helper: Định nghĩa màu sắc phân cấp (Depth-based badge styling)
- */
-interface DepthBadgeStyle {
-  readonly bg: string;
-  readonly text: string;
-  readonly label: string;
-}
-
-function getDepthBadgeStyle(depth: number): DepthBadgeStyle {
-  switch (depth) {
-    case 0:
-      return { bg: '#eff6ff', text: '#1d4ed8', label: 'Gốc' };
-    case 1:
-      return { bg: '#fef3c7', text: '#b45309', label: 'Cấp 1' };
-    case 2:
-      return { bg: '#f0fdf4', text: '#15803d', label: 'Cấp 2' };
-    default:
-      return { bg: '#f5f3ff', text: '#6d28d9', label: `Cấp ${depth}` };
-  }
-}
-
-/**
- * Component hiển thị thẻ tài sản theo từng cấp (AssetNodeCard)
- * - Styling theo độ sâu (depth-based visual styling)
- * - Hỗ trợ kéo thả (Drag & Drop)
- * - Hỗ trợ thao tác phím (Enter / Space để chọn)
- */
-interface AssetNodeCardProps {
-  readonly asset: Asset;
-  readonly depth: number;
-  readonly isSelected: boolean;
-  readonly isDragging: boolean;
-  readonly isDropTarget: boolean;
-  readonly installedLine?: InstalledMaterial;
-  readonly disabled?: boolean;
-  readonly onSelect: (id: string) => void;
-  readonly onDragStart?: (e: React.DragEvent) => void;
-  readonly onDragOver?: (e: React.DragEvent) => void;
-  readonly onDragLeave?: (e: React.DragEvent) => void;
-  readonly onDrop?: (e: React.DragEvent) => void;
-  readonly onDragEnd?: (e: React.DragEvent) => void;
-}
-
-function AssetNodeCard({
-  asset,
-  depth,
-  isSelected,
-  isDragging,
-  isDropTarget,
-  installedLine,
-  disabled,
-  onSelect,
-  onDragStart,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-  onDragEnd,
-}: AssetNodeCardProps) {
-  const badgeStyle = getDepthBadgeStyle(depth);
-
+export function AssetWorkspaceFrame({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const idle = useRef<HTMLDivElement>(null);
+  const wide = useMediaQuery('(min-width: 60.01rem)');
+  useEffect(() => {
+    if (!wide && ref.current) {
+      ref.current.style.height = '';
+      ref.current.style.marginBottom = '';
+    }
+  }, [wide]);
+  useFillViewportHeight(wide ? ref : idle, 420, wide, 16);
   return (
     <div
-      role="button"
-      tabIndex={0}
-      aria-selected={isSelected}
-      aria-label={`${asset.name} (${asset.code})`}
-      draggable={!disabled && !!onDragStart}
-      className={cn(
-        'flex min-w-0 flex-1 cursor-grab select-none items-center gap-2 rounded-md border border-slate-200 bg-white px-[0.6rem] py-[0.35rem] text-left shadow-sm transition-all duration-150 hover:border-slate-300 hover:bg-slate-50 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-200 focus-visible:outline-none active:cursor-grabbing',
-        isSelected && 'border-blue-300 bg-blue-50 shadow-[0_0_0_1px_#3b82f6] hover:border-blue-300 hover:bg-blue-50',
-        isDragging && 'border-dashed border-slate-400 bg-slate-100 opacity-45',
-        isDropTarget && 'translate-x-1 border-blue-600 bg-blue-50 shadow-[0_0_0_2px_rgba(37,99,235,0.3)] hover:border-blue-600 hover:bg-blue-50',
-      )}
-      onClick={() => onSelect(asset.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect(asset.id);
-        }
-      }}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-      onDragEnd={onDragEnd}
+      ref={ref}
+      className="grid grid-cols-1 items-start gap-x-4 gap-y-3 min-[60.01rem]:grid-cols-[clamp(19rem,27vw,28rem)_minmax(0,1fr)] min-[60.01rem]:grid-rows-[auto_minmax(0,1fr)] min-[60.01rem]:items-stretch min-[60.01rem]:[&>aside]:h-full min-[60.01rem]:[&>section]:min-h-0 min-[60.01rem]:[&>section]:overflow-y-auto"
     >
-      {/* Badge định danh phân cấp độ sâu */}
-      <span
-        className="inline-flex size-[18px] shrink-0 items-center justify-center rounded text-xs font-bold"
-        style={{
-          background: badgeStyle.bg,
-          color: badgeStyle.text,
-        }}
-        title={`Vị trí: ${badgeStyle.label}`}
-      >
-        {depth === 0 ? 'R' : depth}
-      </span>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <strong className="truncate text-sm font-semibold text-slate-900">{asset.name}</strong>
-        <div className="flex items-center gap-[0.35rem] text-xs">
-          <span className="font-mono font-semibold text-blue-600">{asset.code}</span>
-          {installedLine ? (
-            <span className="rounded bg-green-100 px-[0.35rem] py-[0.05rem] text-xs font-semibold text-green-800">
-              Lắp: {installedLine.quantity} {installedLine.unit ?? ''}
-            </span>
-          ) : null}
-        </div>
-      </div>
+      {children}
     </div>
   );
 }
@@ -144,7 +52,6 @@ export function AssetTree({
   onUninstall,
   onReturn,
   onBulkReturn,
-  onRename,
   onMove,
   onAddAsset,
 }: {
@@ -163,16 +70,16 @@ export function AssetTree({
   onAddAsset?: (parentCode?: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  /** Trạng thái mở popup bảng liệt kê danh sách thiết bị đồng cấp */
+  /** Trạng thái mở hộp thoại Danh mục thiết bị (dạng bảng). */
   const [isTableModalOpen, setIsTableModalOpen] = useState(false);
 
   /** Nhánh đang THU. Mặc định rỗng nghĩa là mọi nhánh đều mở. */
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  /** State kéo thả node */
+  /** Trạng thái kéo thả nút. */
   const [draggedAsset, setDraggedAsset] = useState<Asset | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
 
-  /** Kiểm tra xem targetId có phải là con cháu của draggedAsset hay không để chống lặp vòng */
+  /** Kiểm tra `targetId` có phải con cháu của `parentCandidateId` không, để chống lặp vòng khi kéo thả. */
   const isDescendant = useCallback(
     (targetId: string, parentCandidateId: string): boolean => {
       let current = assets.find((a) => a.id === targetId);
@@ -190,25 +97,26 @@ export function AssetTree({
     if (!needle) return new Set(assets.map((asset) => asset.id));
     return new Set(
       assets
-        .filter(
-          (asset) =>
-            asset.code.toLowerCase().includes(needle) || asset.name.toLowerCase().includes(needle),
-        )
+        .filter((asset) => asset.code.toLowerCase().includes(needle) || asset.name.toLowerCase().includes(needle))
         .map((asset) => asset.id),
     );
   }, [assets, query]);
 
-  // buildAssetTree đã được đơn giản hóa, không còn isLastFlags
+  // Đang tìm thì bỏ qua trạng thái thu: cây tự mở đường tới mọi kết quả.
   const nodes = useMemo(
     () => buildAssetTree(assets, visibleIds, query.trim() ? new Set() : collapsed),
     [assets, visibleIds, collapsed, query],
   );
 
-  /** Tra theo id node: node này là một đơn vị đã lắp, và đang lắp bao nhiêu. */
-  const installedByUnit = useMemo(
-    () => new Map((installed ?? []).map((line) => [line.unitId, line])),
-    [installed],
-  );
+  /** Tra theo id nút: nút này là một đơn vị đã lắp, và đang lắp bao nhiêu. */
+  const installedByUnit = useMemo(() => new Map((installed ?? []).map((line) => [line.unitId, line])), [installed]);
+
+  /** Số nút con trực tiếp của từng nút. */
+  const childCountOf = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const asset of assets) if (asset.parentId) counts.set(asset.parentId, (counts.get(asset.parentId) ?? 0) + 1);
+    return counts;
+  }, [assets]);
 
   const toggle = useCallback((id: string) => {
     setCollapsed((current) => {
@@ -219,197 +127,180 @@ export function AssetTree({
     });
   }, []);
 
-  // Tìm tất cả các node cha có con
-  const parentNodeIds = useMemo(() => {
-    const parentIds = new Set<string>();
-    for (const a of assets) {
-      if (a.parentId) parentIds.add(a.parentId);
-    }
-    return parentIds;
-  }, [assets]);
-
+  const parentNodeIds = useMemo(() => new Set(childCountOf.keys()), [childCountOf]);
   const allCollapsed = parentNodeIds.size > 0 && parentNodeIds.size === collapsed.size;
-
   const expandAll = () => setCollapsed(new Set());
   const collapseAll = () => setCollapsed(new Set(parentNodeIds));
 
-  // Keyboard navigation hỗ trợ điều hướng danh sách tài sản (Mũi tên lên/xuống)
-  const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (nodes.length === 0) return;
-    const currentIndex = nodes.findIndex((n) => n.asset.id === selectedId);
-
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const nextIndex = currentIndex < nodes.length - 1 ? currentIndex + 1 : 0;
-      onSelect(nodes[nextIndex].asset.id);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prevIndex = currentIndex > 0 ? currentIndex - 1 : nodes.length - 1;
-      onSelect(nodes[prevIndex].asset.id);
-    } else if (e.key === 'ArrowRight' && currentIndex >= 0) {
-      const currentNode = nodes[currentIndex];
-      if (currentNode.hasChildren && collapsed.has(currentNode.asset.id)) {
-        e.preventDefault();
-        toggle(currentNode.asset.id);
-      }
-    } else if (e.key === 'ArrowLeft' && currentIndex >= 0) {
-      const currentNode = nodes[currentIndex];
-      if (currentNode.hasChildren && !collapsed.has(currentNode.asset.id)) {
-        e.preventDefault();
-        toggle(currentNode.asset.id);
-      }
-    }
-  };
-
   return (
-    <aside className="flex flex-col rounded-[10px] border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-3">
-        <div className="flex items-center gap-2">
-          <div>
-            <h3 className="m-0 text-base font-bold text-slate-900">Cây cấu trúc thiết bị</h3>
-            <span className="text-xs text-slate-500">{nodes.length} vị trí / thiết bị</span>
+    <>
+      {/* Thanh trên: tiêu đề, công tắc Cây / Dạng bảng và nút chính */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm min-[60.01rem]:col-span-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 className="m-0 text-base font-bold tracking-tight text-slate-900">Cây tài sản</h2>
+          <div role="group" aria-label="Chế độ xem" className="flex gap-1">
+            <button
+              type="button"
+              aria-pressed="true"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-primary px-3 text-sm font-semibold text-primary-foreground"
+            >
+              <Network size={15} aria-hidden="true" />
+              Cây
+            </button>
+            <button
+              type="button"
+              aria-pressed="false"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              onClick={() => setIsTableModalOpen(true)}
+            >
+              <TableIcon size={15} aria-hidden="true" />
+              Dạng bảng
+            </button>
           </div>
+          <span className="text-xs text-slate-500">
+            {formatNumber(nodes.length)} vị trí / thiết bị{query.trim() ? ` khớp tìm kiếm (tổng ${formatNumber(assets.length)})` : ''}
+          </span>
         </div>
-        <div className="flex items-center gap-1">
+        {onAddAsset ? (
           <Button
             type="button"
-            variant="outline"
-            size="sm"
-            className="text-xs"
-            onClick={() => setIsTableModalOpen(true)}
+            size="lg"
+            className="whitespace-nowrap"
+            title="Thêm thiết bị gốc cấp cao nhất"
+            aria-label="Thêm thiết bị gốc"
+            onClick={() => onAddAsset(undefined)}
           >
-            Dạng bảng
-          </Button>
-          {parentNodeIds.size > 0 ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="text-xs"
-              title={allCollapsed ? 'Mở rộng toàn bộ cây' : 'Thu gọn toàn bộ cây'}
-              onClick={allCollapsed ? expandAll : collapseAll}
-            >
-              {allCollapsed ? '⊞ Mở' : '⊟ Thu'}
-            </Button>
-          ) : null}
-          {onAddAsset ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="text-xs"
-              title="Thêm thiết bị gốc cấp cao nhất"
-              onClick={() => onAddAsset(undefined)}
-            >
-              + Gốc
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="relative mb-3 flex items-center">
-        <span className="pointer-events-none absolute left-[0.65rem] z-10 text-[13px] text-slate-400"></span>
-        <Input
-          className="pr-7 pl-[1.85rem]"
-          placeholder="Tìm theo mã hoặc tên thiết bị… (Phím ↑↓ điều hướng)"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        {query ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="absolute right-2 h-auto px-1 py-0.5 text-[13px] text-slate-400 hover:bg-transparent hover:text-slate-900"
-            onClick={() => setQuery('')}
-            title="Xóa tìm kiếm"
-          >
-            ✕
+            <Plus size={14} aria-hidden="true" />
+            Thêm
           </Button>
         ) : null}
       </div>
 
-      {/* 
-        TODO (Mobile Optimization):
-        1. Thêm gesture vuốt ngang (swipe) để đóng/mở sidebar trên màn hình nhỏ (<768px).
-        2. Tự động thu gọn các nhánh cấp sâu (depth > 2) trên viewport điện thoại để tránh tràn ngang.
-        3. Tăng touch target kích thước nút toggle và action buttons lên tối thiểu 36px khi trên mobile.
-      */}
-      <div
-        role="tree"
-        aria-label="Cây cấu trúc thiết bị"
-        tabIndex={0}
-        className="flex max-h-[calc(100vh-18rem)] flex-col gap-[0.2rem] overflow-x-hidden overflow-y-auto pr-1 [scrollbar-color:transparent_transparent] [scrollbar-width:thin] hover:[scrollbar-color:#cbd5e1_transparent] [&::-webkit-scrollbar]:h-[5px] [&::-webkit-scrollbar]:w-[5px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent [&::-webkit-scrollbar-track]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-slate-300"
-        onKeyDown={handleTreeKeyDown}
-      >
-        {nodes.map(({ asset, depth, hasChildren }) => {
-          const line = installedByUnit.get(asset.id);
-          const open = hasChildren && !collapsed.has(asset.id);
-          const isSelected = asset.id === selectedId;
-
-          return (
-            <div
-              key={asset.id}
-              role="treeitem"
-              aria-expanded={hasChildren ? open : undefined}
-              aria-level={depth + 1}
-              className={cn(
-                'group/node flex flex-col rounded-md transition-colors hover:bg-slate-50',
-                isSelected && 'bg-blue-50 hover:bg-blue-50',
-              )}
+      <aside aria-label="Cây cấu trúc thiết bị" className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <FilterBar className="flex-none flex-nowrap">
+          <FilterSearch
+            className="max-w-none basis-auto"
+            value={query}
+            placeholder="Tìm theo mã hoặc tên thiết bị…"
+            aria-label="Tìm thiết bị trong cây"
+            onChange={setQuery}
+          />
+          {parentNodeIds.size > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-lg"
+              className="rounded-md"
+              title={allCollapsed ? 'Mở rộng toàn bộ cây' : 'Thu gọn toàn bộ cây'}
+              aria-label={allCollapsed ? 'Mở rộng toàn bộ cây' : 'Thu gọn toàn bộ cây'}
+              onClick={allCollapsed ? expandAll : collapseAll}
             >
-              <div
-                className="flex min-h-[2.2rem] items-center gap-[0.35rem] py-1 pr-[0.4rem]"
-                style={{ paddingLeft: getIndentationRem(depth) }}
-              >
-                {/* Nút đóng/mở nhánh */}
-                {hasChildren ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className={cn(
-                      'inline-flex size-[18px] shrink-0 items-center justify-center rounded border border-slate-200 bg-white p-0 text-slate-500 transition-all hover:border-slate-300 hover:bg-slate-50 hover:text-slate-800',
-                      open && 'bg-slate-50 text-blue-600',
-                    )}
-                    aria-expanded={open}
-                    aria-label={open ? `Thu gọn ${asset.name}` : `Mở rộng ${asset.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggle(asset.id);
-                    }}
-                  >
-                    <svg
-                      className={cn('size-[11px] transition-transform duration-150', open && 'rotate-90')}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </Button>
-                ) : (
-                  <span className="inline-flex size-[18px] shrink-0" aria-hidden="true" />
-                )}
+              {allCollapsed ? <ChevronsUpDown size={16} aria-hidden="true" /> : <ChevronsDownUp size={16} aria-hidden="true" />}
+            </Button>
+          ) : null}
+        </FilterBar>
 
-                {/* Thẻ Node chính (AssetNodeCard) có depth styling, kéo thả và keyboard accessible */}
-                <AssetNodeCard
-                  asset={asset}
-                  depth={depth}
-                  isSelected={isSelected}
-                  isDragging={draggedAsset?.id === asset.id}
-                  isDropTarget={dropTargetId === asset.id}
-                  installedLine={line}
-                  disabled={busy}
-                  onSelect={onSelect}
-                  onDragStart={(e) => {
+        <TreeView
+          aria-label="Cây cấu trúc thiết bị"
+          className="max-h-[60vh] min-[60.01rem]:max-h-none"
+          empty={nodes.length === 0 ? 'Không có tài sản khớp tìm kiếm.' : undefined}
+        >
+          {nodes.map(({ asset, depth, hasChildren, expanded }) => {
+            const line = installedByUnit.get(asset.id);
+            const hasActions = Boolean(onInstall) || (Boolean(line) && Boolean(onUninstall)) || (!line && Boolean(onReturn));
+            return (
+              <TreeRow
+                key={asset.id}
+                depth={depth}
+                label={asset.name}
+                code={asset.code}
+                hasChildren={hasChildren}
+                expanded={expanded}
+                selected={asset.id === selectedId}
+                childCount={childCountOf.get(asset.id)}
+                query={query}
+                dragging={draggedAsset?.id === asset.id}
+                dropTarget={dropTargetId === asset.id}
+                onToggle={() => toggle(asset.id)}
+                onSelect={() => onSelect(asset.id)}
+                actions={
+                  hasActions ? (
+                    <>
+                      {onInstall ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
+                          disabled={busy}
+                          title={`Lắp vật tư vào ${asset.name}`}
+                          aria-label={`Lắp vật tư vào ${asset.name}`}
+                          onClick={() => onInstall(asset)}
+                        >
+                          <Plus aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                      {line && onUninstall ? (
+                        <Popconfirm
+                          title={`Tháo ${asset.name}?`}
+                          description={`Xác nhận để mở form tháo dỡ và hoàn kho cho vật tư ${line.materialCode} (${line.quantity} ${line.unit ?? ''}).`}
+                          okText="Tiếp tục"
+                          okType="danger"
+                          placement="left"
+                          disabled={busy}
+                          onConfirm={() => onUninstall(asset, line)}
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            disabled={busy}
+                            title={`Tháo ${asset.name} (${line.materialCode})`}
+                            aria-label={`Tháo ${asset.name}`}
+                          >
+                            <Unlink aria-hidden="true" />
+                          </Button>
+                        </Popconfirm>
+                      ) : !line && onReturn ? (
+                        <Popconfirm
+                          title={hasChildren ? `Gỡ cụm ${asset.name}?` : `Gỡ ${asset.name}?`}
+                          description={
+                            hasChildren
+                              ? 'Thiết bị này đang chứa các thiết bị/chi tiết con. Xác nhận để mở form tháo dỡ cụm.'
+                              : `Xác nhận để mở form tháo dỡ và hoàn kho cho thiết bị ${asset.code}.`
+                          }
+                          okText="Tiếp tục"
+                          okType="danger"
+                          placement="left"
+                          disabled={busy}
+                          onConfirm={() => onReturn(asset)}
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            disabled={busy}
+                            title={`Gỡ ${asset.name} khỏi cây`}
+                            aria-label={`Gỡ ${asset.name} khỏi cây`}
+                          >
+                            <Unlink aria-hidden="true" />
+                          </Button>
+                        </Popconfirm>
+                      ) : null}
+                    </>
+                  ) : undefined
+                }
+                rowProps={{
+                  draggable: !busy && Boolean(onMove),
+                  onDragStart: (e: React.DragEvent) => {
                     if (busy || !onMove) return;
                     setDraggedAsset(asset);
                     e.dataTransfer.setData('text/plain', asset.code);
                     e.dataTransfer.effectAllowed = 'move';
-                  }}
-                  onDragOver={(e) => {
+                  },
+                  onDragOver: (e: React.DragEvent) => {
                     if (!draggedAsset || draggedAsset.id === asset.id || !onMove) return;
                     if (isDescendant(asset.id, draggedAsset.id)) {
                       e.dataTransfer.dropEffect = 'none';
@@ -417,132 +308,47 @@ export function AssetTree({
                     }
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
-                    if (dropTargetId !== asset.id) {
-                      setDropTargetId(asset.id);
-                    }
-                  }}
-                  onDragLeave={() => {
-                    if (dropTargetId === asset.id) {
-                      setDropTargetId(null);
-                    }
-                  }}
-                  onDrop={(e) => {
+                    if (dropTargetId !== asset.id) setDropTargetId(asset.id);
+                  },
+                  onDragLeave: () => {
+                    if (dropTargetId === asset.id) setDropTargetId(null);
+                  },
+                  onDrop: (e: React.DragEvent) => {
                     e.preventDefault();
                     setDropTargetId(null);
-                    if (
-                      !draggedAsset ||
-                      draggedAsset.id === asset.id ||
-                      !onMove ||
-                      isDescendant(asset.id, draggedAsset.id)
-                    ) {
-                      return;
-                    }
-                    if (draggedAsset.parentId !== asset.id) {
-                      onMove(draggedAsset, asset.code);
-                    }
+                    if (!draggedAsset || draggedAsset.id === asset.id || !onMove || isDescendant(asset.id, draggedAsset.id)) return;
+                    if (draggedAsset.parentId !== asset.id) onMove(draggedAsset, asset.code);
                     setDraggedAsset(null);
-                  }}
-                  onDragEnd={() => {
+                  },
+                  onDragEnd: () => {
                     setDraggedAsset(null);
                     setDropTargetId(null);
-                  }}
-                />
+                  },
+                }}
+              />
+            );
+          })}
+        </TreeView>
 
-                {/* Cụm nút hành động nhanh (+/−) */}
-                <div className={cn('flex shrink-0 items-center gap-1 opacity-70 transition-opacity group-hover/node:opacity-100', isSelected && 'opacity-100')}>
-                  {onInstall ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="size-5 min-w-0 rounded border-green-200 bg-green-50 p-0 text-sm font-bold text-green-800 hover:scale-105 hover:border-green-300 hover:bg-green-100"
-                      disabled={busy}
-                      title={`Lắp vật tư vào ${asset.name}`}
-                      aria-label={`Lắp vật tư vào ${asset.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onInstall(asset);
-                      }}
-                    >
-                      +
-                    </Button>
-                  ) : null}
-
-                  {line && onUninstall ? (
-                    <Popconfirm
-                      title={`Tháo ${asset.name}?`}
-                      description={`Xác nhận để mở form tháo dỡ và hoàn kho cho vật tư ${line.materialCode} (${line.quantity} ${line.unit ?? ''}).`}
-                      okText="Tiếp tục"
-                      okType="danger"
-                      placement="left"
-                      disabled={busy}
-                      onConfirm={() => onUninstall(asset, line)}
-                    >
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="size-5 min-w-0 rounded border-red-200 bg-red-50 p-0 text-sm font-bold text-red-700 hover:scale-105 hover:border-red-300 hover:bg-red-100"
-                        disabled={busy}
-                        title={`Tháo ${asset.name} (${line.materialCode})`}
-                        aria-label={`Tháo ${asset.name}`}
-                      >
-                        −
-                      </Button>
-                    </Popconfirm>
-                  ) : !line && onReturn ? (
-                    <Popconfirm
-                      title={hasChildren ? `Gỡ cụm ${asset.name}?` : `Gỡ ${asset.name}?`}
-                      description={
-                        hasChildren
-                          ? `Thiết bị này đang chứa các thiết bị/chi tiết con. Xác nhận để mở form tháo dỡ cụm.`
-                          : `Xác nhận để mở form tháo dỡ và hoàn kho cho thiết bị ${asset.code}.`
-                      }
-                      okText="Tiếp tục"
-                      okType="danger"
-                      placement="left"
-                      disabled={busy}
-                      onConfirm={() => onReturn(asset)}
-                    >
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="size-5 min-w-0 rounded border-red-200 bg-red-50 p-0 text-sm font-bold text-red-700 hover:scale-105 hover:border-red-300 hover:bg-red-100"
-                        disabled={busy}
-                        title={`Gỡ ${asset.name} khỏi cây`}
-                        aria-label={`Gỡ ${asset.name} khỏi cây`}
-                      >
-                        −
-                      </Button>
-                    </Popconfirm>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Khu vực thả để đưa thiết bị lên làm Node Gốc (Cấp 0) */}
+        {/* Vùng thả để đưa thiết bị lên làm nút gốc (cấp 0) */}
         {draggedAsset && onMove && draggedAsset.parentId ? (
           <div
-            className="mx-2.5 my-2 flex cursor-copy items-center justify-center gap-1.5 rounded-md border-[1.5px] border-dashed border-blue-500 bg-blue-50 px-3 py-2 text-center text-[13px] font-semibold text-blue-700"
+            className={cn('mx-3 my-2 flex flex-none cursor-copy items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-600 bg-blue-50 px-3 py-2 text-center text-sm font-semibold text-blue-700')}
             onDragOver={(e) => {
               e.preventDefault();
               e.dataTransfer.dropEffect = 'move';
             }}
             onDrop={(e) => {
               e.preventDefault();
-              if (draggedAsset && onMove) {
-                onMove(draggedAsset, null);
-                setDraggedAsset(null);
-                setDropTargetId(null);
-              }
+              onMove(draggedAsset, null);
+              setDraggedAsset(null);
+              setDropTargetId(null);
             }}
           >
-            Thả vào đây để đưa “{draggedAsset.name}” lên làm Node Gốc
+            Thả vào đây để đưa “{draggedAsset.name}” lên làm nút gốc
           </div>
         ) : null}
-
-        {nodes.length === 0 ? <p className="m-0 py-8 text-center text-slate-500">Không có tài sản khớp tìm kiếm.</p> : null}
-      </div>
+      </aside>
 
       {isTableModalOpen ? (
         <AssetListModal
@@ -560,6 +366,6 @@ export function AssetTree({
           onClose={() => setIsTableModalOpen(false)}
         />
       ) : null}
-    </aside>
+    </>
   );
 }

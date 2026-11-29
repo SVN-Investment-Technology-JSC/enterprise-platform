@@ -56,6 +56,31 @@ function mockFetch(capabilities: Record<string, boolean>, overrides: Record<stri
                   createdAt: '',
                 },
               ]
+            : path.includes('/stock-levels')
+              ? {
+                  rows: [
+                    {
+                      materialId: 'm1',
+                      code: 'QA-KHO-MUC',
+                      name: 'QA Mực in',
+                      unit: 'Hộp',
+                      onHand: 100,
+                      reserved: 10,
+                      blocked: 15,
+                      available: 75,
+                      minStock: 0,
+                      maxStock: 0,
+                      shortage: 0,
+                      suggestedOrder: 0,
+                      status: 'NO_NORM',
+                    },
+                  ],
+                  total: 1,
+                  summary: { OK: 0, NEAR_MIN: 0, BELOW_MIN: 0, OUT: 0, NO_NORM: 1 },
+                  limit: 20,
+                  offset: 0,
+                  asOf: '2026-11-29T00:00:00Z',
+                }
             : path.includes('/materials')
               ? [
                   {
@@ -155,14 +180,14 @@ describe('Duyệt chứng từ kho và bốn loại tồn', () => {
     errorSpy.mockRestore();
   });
 
-  it('tab Nhà kho: bảng gọn, drawer có bốn loại tồn kèm giải thích và không có đang vận chuyển', async () => {
+  it('tab Nhà kho: bảng có định mức, drawer có bốn loại tồn kèm giải thích và không có đang vận chuyển', async () => {
     window.history.replaceState(null, '', '/#stock');
     mockFetch({ canManage: false, canWriteTransactions: false });
     render(<Page />);
     fireEvent.click(await screen.findByRole('button', { name: 'Nhà kho' }));
     expect(
       (await screen.findAllByRole('columnheader')).map((th) => th.textContent),
-    ).toEqual(['Mã', 'Tên', 'Kho', 'Đơn vị', 'Số lượng']);
+    ).toEqual(['Mã vật tư', 'Tên vật tư', 'ĐVT', 'Tồn thực tế', 'Khả dụng', 'Tối thiểu', 'Tối đa', 'Thiếu', 'Đề xuất nhập', 'Trạng thái']);
     fireEvent.click(await screen.findByText('QA Mực in'));
     const drawer = await screen.findByRole('dialog', { name: 'Tồn QA-KHO-MUC' });
     const hinted = (label: string, pattern: RegExp) =>

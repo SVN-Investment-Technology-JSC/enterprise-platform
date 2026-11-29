@@ -20,20 +20,21 @@ import {
   ASSET_STATUS_LABEL,
   ASSET_TYPE_LABEL,
 } from '../inventory-labels';
+import { AssetCriticalityBadge, AssetStatusBadge } from './asset-badges';
 import { AssetDocumentPanel } from './asset-document-panel';
+import { AssetStructurePanel } from './asset-structure-panel';
+import { DrawerField } from './material-drawer-sections';
 import { SparePartPanel } from './spare-part-panel';
 import { IncidentRecordDialog, type IncidentLogRecord } from './incident-record-dialog';
-import { Popconfirm, SearchableSelect, formatDate, toast } from '@enterprise-platform/shared-ui';
-import { Folder, Link2, Printer, X } from 'lucide-react';
+import { Popconfirm, SearchableSelect, VnNumberInput, formatDate, toast } from '@enterprise-platform/shared-ui';
+import { Folder, Link2, Plus, QrCode, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
-import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { PrintQrDialog } from './print-qr-dialog';
 
-const EYEBROW =
-  'inline-flex items-center rounded-full border border-blue-100 bg-blue-50 px-[0.65rem] py-[0.2rem] text-[0.8125rem] font-bold text-blue-600';
 const PILL = 'inline-flex items-center rounded-full border px-[0.55rem] py-[0.15rem] text-xs font-bold tracking-[0.02em]';
 const PILL_TONE = {
   success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
@@ -41,27 +42,28 @@ const PILL_TONE = {
   warn: 'border-amber-200 bg-amber-50 text-amber-700',
   danger: 'border-red-200 bg-red-50 text-red-700',
 } as const;
-const CARD = 'rounded-2xl border border-slate-200 bg-white p-[1.2rem] shadow-sm';
-const CARD_HEAD = 'mb-4 flex flex-wrap items-center justify-between gap-3 [&_h3]:m-0 [&_h3]:text-base [&_h3]:font-bold [&_h3]:text-slate-900';
-const EDIT_BOX = 'flex flex-col gap-[0.85rem] rounded-lg border-[1.5px] border-blue-300 bg-slate-50 p-4 shadow-sm';
+/** Khung nội dung của tab: nền trắng viền slate-200 bo xl, tiêu đề text-sm font-bold như Panel của Tổng quan. */
+const CARD = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
+const CARD_HEAD = 'mb-3 flex flex-wrap items-center justify-between gap-3 [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-slate-800';
+const EDIT_BOX = 'flex flex-col gap-3 rounded-lg border border-blue-300 bg-slate-50 p-4';
 const EDIT_HEAD = 'flex flex-col gap-1 border-b border-dashed border-slate-300 pb-2';
 const EDIT_BADGE = 'inline-flex items-center gap-[0.35rem] text-sm font-bold text-blue-700';
 const EDIT_ACTIONS = 'flex flex-wrap items-center justify-between gap-3 pt-1';
 
-type AssetSubTab = 'overview' | 'documents' | 'history' | 'bom' | 'maintenance-plan';
+type AssetSubTab = 'overview' | 'structure' | 'documents' | 'history' | 'bom' | 'maintenance-plan';
 
 interface SubTabItem {
   id: AssetSubTab;
   label: string;
-  icon: string;
 }
 
 const SUB_TABS: readonly SubTabItem[] = [
-  { id: 'overview', label: 'Tổng quan tham số', icon: '' },
-  { id: 'documents', label: 'Tài liệu', icon: '' },
-  { id: 'history', label: 'Lịch sử vận hành - sự cố', icon: '' },
-  { id: 'bom', label: 'Phụ tùng (BOM)', icon: '' },
-  { id: 'maintenance-plan', label: 'Kế hoạch bảo trì', icon: '' },
+  { id: 'overview', label: 'Thông số' },
+  { id: 'structure', label: 'Cấu trúc' },
+  { id: 'bom', label: 'Phụ tùng (BOM)' },
+  { id: 'documents', label: 'Tài liệu' },
+  { id: 'history', label: 'Lịch sử vận hành' },
+  { id: 'maintenance-plan', label: 'Kế hoạch bảo trì' },
 ];
 
 /** Trạng thái lệnh bảo trì (module Bảo trì) hiển thị trong kế hoạch bảo dưỡng. */
@@ -108,6 +110,8 @@ export function AssetDetail({
   onRename,
   onRetire,
   onAddChild,
+  installed,
+  onSelectAsset,
 }: {
   asset: Asset;
   /** Toàn bộ tài sản đã tải, để hiện vị trí theo chuỗi tài sản cha. */
@@ -124,6 +128,10 @@ export function AssetDetail({
   onRename?: (asset: Asset, name: string) => void;
   onRetire?: (asset: Asset) => void;
   onAddChild?: (asset: Asset) => void;
+  /** Mọi vật tư đã lắp (cả cây), để tab Cấu trúc hiện số lượng và ĐVT của từng phần tử. */
+  installed?: readonly InstalledMaterial[];
+  /** Chọn một phần tử khác trong cây (bấm dòng ở tab Cấu trúc). */
+  onSelectAsset?: (id: string) => void;
 }) {
   const [activeSubTab, setActiveSubTab] = useState<AssetSubTab>('overview');
   const { canManage } = useInventoryPermissions();
@@ -363,17 +371,14 @@ export function AssetDetail({
   }));
 
   return (
-    <div className="flex flex-col gap-[1.1rem] rounded-2xl border border-slate-200 bg-white p-[1.35rem] shadow-sm">
-      {/* Top Banner / Asset 360 Head */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-        <div className="flex-1 min-w-0">
-          {editingBasic ? (
-            <div className="flex max-w-[680px] flex-col gap-2.5 rounded-lg border-[1.5px] border-blue-300 bg-slate-50 px-3.5 py-3">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      {/* Đầu chi tiết: tên, mã, tình trạng, cấp trọng yếu, vị trí; nút thao tác */}
+      <header className="flex-none border-b border-slate-200 px-4 py-3">
+        {editingBasic ? (
+            <div className="flex flex-col gap-3 rounded-lg border border-blue-300 bg-slate-50 p-4">
               <div className="flex items-center gap-2">
-                <span className={EYEBROW}>{ASSET_TYPE_LABEL[asset.type]}</span>
-                <span className="text-sm font-semibold text-slate-700">
-                  Mã thiết bị: <strong className="text-blue-600">{asset.code}</strong>
-                </span>
+                <span className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{ASSET_TYPE_LABEL[asset.type] ?? asset.type}</span>
+                <span className="font-mono text-xs text-slate-500">{asset.code}</span>
               </div>
 
               {/* Tên thiết bị */}
@@ -385,7 +390,7 @@ export function AssetDetail({
                   autoFocus
                   type="text"
                   value={editName}
-                  className="text-base font-bold text-slate-900"
+                  className="text-sm"
                   onChange={(e) => setEditName(e.target.value)}
                 />
               </div>
@@ -462,128 +467,116 @@ export function AssetDetail({
                 </Button>
               </div>
             </div>
-          ) : (
-            <>
-              <div className="flex items-center gap-2 mb-1">
-                <span className={EYEBROW}>{ASSET_TYPE_LABEL[asset.type]}</span>
-                <span
-                  className={cn(
-                    PILL,
-                    asset.status === 'OPERATING'
-                      ? PILL_TONE.success
-                      : asset.status === 'MAINTENANCE'
-                        ? PILL_TONE.warn
-                        : PILL_TONE.danger,
-                  )}
-                >
-                  {ASSET_STATUS_LABEL[asset.status]}
-                </span>
-                <span className={cn(PILL, PILL_TONE.info)}>
-                  Cấp {ASSET_CRITICALITY_LABEL[asset.criticality]}
-                </span>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <div className="flex min-w-[16rem] flex-1 flex-col gap-1">
+                <span className="text-xs font-bold uppercase tracking-[0.04em] text-slate-500">{ASSET_TYPE_LABEL[asset.type] ?? asset.type}</span>
+                <h2 className="m-0 break-words text-xl font-bold leading-snug text-slate-900">{asset.name}</h2>
               </div>
-              <h2 className="my-1 mx-0 text-xl font-extrabold text-slate-900">
-                {asset.name}
-              </h2>
-              <p className="m-0 text-sm text-slate-500">
-                Mã thiết bị: <strong className="text-blue-600">{asset.code}</strong>
-                {asset.serialNumber ? ` · Serial: ${asset.serialNumber}` : ''}
-              </p>
-            </>
-          )}
-        </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canManage ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditName(asset.name);
+                      setEditSerialNumber(asset.serialNumber ?? '');
+                      setEditStatus(asset.status);
+                      setEditCriticality(asset.criticality);
+                      setEditingBasic(true);
+                    }}
+                  >
+                    Chỉnh sửa
+                  </Button>
+                ) : null}
+                {onAddChild ? (
+                  <Button type="button" size="lg" disabled={busy} onClick={() => onAddChild(asset)}>
+                    <Plus aria-hidden="true" />
+                    Thêm thiết bị con
+                  </Button>
+                ) : null}
+                <Button type="button" variant="outline" size="lg" onClick={() => setShowQrModal(true)}>
+                  In mã QR
+                </Button>
+                {onRetire ? (
+                  <Popconfirm
+                    title={childMaterials.length > 0 ? `Thanh lý cụm ${asset.name}?` : `Thanh lý ${asset.name}?`}
+                    description={
+                      childMaterials.length > 0
+                        ? 'Thiết bị này đang chứa các chi tiết/vật tư con. Xác nhận để mở form tháo dỡ và thanh lý hoàn kho.'
+                        : `Xác nhận để mở form tháo dỡ và thanh lý hoàn kho cho thiết bị ${asset.code}.`
+                    }
+                    okText="Tiếp tục"
+                    okType="danger"
+                    placement="bottom-end"
+                    disabled={busy}
+                    onConfirm={() => onRetire(asset)}
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      className="border-red-300 text-red-600 hover:text-red-600"
+                      disabled={busy}
+                      aria-label={`Tháo dỡ / Thanh lý ${asset.name}`}
+                    >
+                      Thanh lý
+                    </Button>
+                  </Popconfirm>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-3">
+              <DrawerField label="Mã thiết bị">
+                <span className="font-mono text-sm">{asset.code}</span>
+              </DrawerField>
+              <DrawerField label="Tình trạng">
+                <AssetStatusBadge status={asset.status} />
+              </DrawerField>
+              <DrawerField label="Cấp trọng yếu">
+                <AssetCriticalityBadge criticality={asset.criticality} />
+              </DrawerField>
+              <div className="min-w-[9rem] flex-1">
+                <DrawerField label="Vị trí lắp đặt">
+                  <span data-testid="asset-location">{locationChain.length > 0 ? locationChain.join(' › ') : 'Chưa có vị trí'}</span>
+                </DrawerField>
+              </div>
+            </div>
+          </div>
+        )}
+      </header>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {!editingBasic && canManage ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setEditName(asset.name);
-                setEditSerialNumber(asset.serialNumber ?? '');
-                setEditStatus(asset.status);
-                setEditCriticality(asset.criticality);
-                setEditingBasic(true);
-              }}
-            >
-              Chỉnh sửa
-            </Button>
-          ) : null}
-          {onAddChild ? (
-            <Button
-              type="button"
-             
-              disabled={busy}
-              onClick={() => onAddChild(asset)}
-            >
-              <span>+</span> Thêm thiết bị con
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setShowQrModal(true)}
-          >
-            In mã QR
-          </Button>
-          {onRetire ? (
-            <Popconfirm
-              title={childMaterials.length > 0 ? `Thanh lý cụm ${asset.name}?` : `Thanh lý ${asset.name}?`}
-              description={
-                childMaterials.length > 0
-                  ? 'Thiết bị này đang chứa các chi tiết/vật tư con. Xác nhận để mở form tháo dỡ và thanh lý hoàn kho.'
-                  : `Xác nhận để mở form tháo dỡ và thanh lý hoàn kho cho thiết bị ${asset.code}.`
-              }
-              okText="Tiếp tục"
-              okType="danger"
-              placement="bottom-end"
-              disabled={busy}
-              onConfirm={() => onRetire(asset)}
-            >
-              <Button
-                type="button"
-                variant="outline"
-                className="border-red-300 text-red-600 hover:text-red-600"
-                disabled={busy}
-                aria-label={`Tháo dỡ / Thanh lý ${asset.name}`}
-              >
-                Thanh lý
-              </Button>
-            </Popconfirm>
-          ) : null}
-        </div>
-      </div>
-
-      {/* 5 SUB-TABS NAVIGATION IN WORKSPACE */}
-      <div className="flex items-center gap-[0.35rem] overflow-x-auto rounded-[0.65rem] border border-slate-200 bg-slate-100 p-[0.35rem]" role="tablist">
+      {/* Các tab con của chi tiết: cùng kiểu với tab của Kho hàng */}
+      <div className="flex flex-none flex-wrap gap-0.5 border-b border-slate-200 px-3 py-2" role="tablist" aria-label="Thông tin thiết bị">
         {SUB_TABS.map((tab) => {
           const isActive = activeSubTab === tab.id;
           return (
-            <Button
+            <button
               key={tab.id}
               type="button"
               role="tab"
-              variant="ghost"
               aria-selected={isActive}
               className={cn(
-                'h-auto gap-[0.45rem] rounded-lg px-[0.85rem] py-[0.45rem] text-sm font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900',
-                isActive && 'border-slate-300 bg-white font-semibold text-blue-700 shadow-sm hover:bg-white hover:text-blue-700',
+                'inline-flex h-9 cursor-pointer items-center whitespace-nowrap rounded-md border-0 px-2 text-sm font-medium transition-colors',
+                isActive ? 'bg-primary font-semibold text-primary-foreground' : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900',
               )}
               onClick={() => setActiveSubTab(tab.id)}
             >
-              <span>{tab.icon}</span>
-              <span>{tab.label}</span>
-            </Button>
+              {tab.label}
+            </button>
           );
         })}
       </div>
 
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4" role="tabpanel">
       {/* ========================================================================= */}
       {/* TAB 1: TỔNG QUAN THAM SỐ                                                  */}
       {/* ========================================================================= */}
       {activeSubTab === 'overview' ? (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-4">
+        <div className="grid gap-4">
           {/* Technical Specs Card */}
           <section className={CARD}>
             <div className={CARD_HEAD}>
@@ -592,7 +585,7 @@ export function AssetDetail({
                 <Button
                   type="button"
                   variant="outline"
-                  className="py-1 px-2.5 text-[13px]"
+                  size="sm"
                   onClick={openSpecs}
                 >
                   {specs.length === 0 ? 'Khai báo' : 'Chỉnh sửa'}
@@ -620,8 +613,7 @@ export function AssetDetail({
                         <TableRow key={index}>
                           <TableCell className="py-1.5 px-2">
                             <Input
-                              className="h-8 text-[13px]"
-                              placeholder="VD: Điện áp định mức, Công suất…"
+                                                            placeholder="VD: Điện áp định mức, Công suất…"
                               value={row.key}
                               onChange={(event) =>
                                 setSpecRows((rows) =>
@@ -634,8 +626,7 @@ export function AssetDetail({
                           </TableCell>
                           <TableCell className="py-1.5 px-2">
                             <Input
-                              className="h-8 text-[13px]"
-                              placeholder="VD: 110kV, 40MVA, 50Hz…"
+                                                            placeholder="VD: 110kV, 40MVA, 50Hz…"
                               value={row.value}
                               onChange={(event) =>
                                 setSpecRows((rows) =>
@@ -663,7 +654,7 @@ export function AssetDetail({
                       ))}
                       {specRows.length === 0 ? (
                         <TableRow className="hover:bg-transparent">
-                          <TableCell colSpan={3} className="p-5 text-center text-[13px] text-slate-500">
+                          <TableCell colSpan={3} className="p-5 text-center text-sm text-slate-500">
                             Chưa có thông số nào. Nhấn <strong>+ Thêm thông số mới</strong> để bắt đầu khai báo.
                           </TableCell>
                         </TableRow>
@@ -713,64 +704,50 @@ export function AssetDetail({
             ) : specs.length === 0 ? (
               <p className="m-0 py-4 text-center text-sm text-slate-500">Chưa nhập thông số kỹ thuật</p>
             ) : (
-              <div className="grid gap-2">
+              <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
                 {specs.map(([key, value]) => (
-                  <div
-                    key={key}
-                    className="flex justify-between py-2 px-3 rounded-md bg-slate-50 text-sm"
-                  >
-                    <span className="text-slate-600 font-medium">{key}</span>
-                    <strong className="text-slate-900">{String(value)}</strong>
-                  </div>
+                  <DrawerField key={key} label={key}>
+                    {String(value)}
+                  </DrawerField>
                 ))}
               </div>
             )}
           </section>
 
-          {/* Operational Status & QR Card */}
+          {/* Định danh: mã QR, hãng, serial, năm sản xuất (vị trí lắp đặt nằm ở đầu chi tiết) */}
           <section className={CARD}>
             <div className={CARD_HEAD}>
-              <h3>Định danh số &amp; Vị trí hiện trường</h3>
+              <h3>Định danh số</h3>
             </div>
-            <div className="grid gap-3">
-              <div className="flex items-center gap-3.5 p-3 bg-slate-50 rounded-lg">
-                <div className="w-[60px] h-[60px] bg-white border border-slate-200 rounded-lg grid place-items-center text-[28px]">
-                  
+            <div className="grid gap-4">
+              <div className="flex items-center gap-3">
+                <div className="grid size-12 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500">
+                  <QrCode size={24} aria-hidden="true" />
                 </div>
-                <div>
-                  <div className="text-sm font-bold">Mã phản hồi nhanh (QR Code)</div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-sm font-semibold text-slate-800">Mã phản hồi nhanh (QR Code)</span>
                   {asset.qrCode ? (
-                    <div className="text-[13px] text-slate-500">Mã quét: {asset.qrCode}</div>
+                    <span className="text-xs text-slate-500">Mã quét: {asset.qrCode}</span>
                   ) : (
-                    <div className="text-[13px] text-slate-500">Chưa có mã QR</div>
+                    <span className="text-xs text-slate-500">Chưa có mã QR</span>
                   )}
                 </div>
               </div>
-
-              <div className="p-2.5 bg-slate-50 rounded-md">
-                <span className="text-xs text-slate-500 uppercase font-semibold">Vị trí lắp đặt</span>
-                <div className="text-sm font-bold mt-0.5" data-testid="asset-location">
-                  {locationChain.length > 0 ? locationChain.join(' › ') : 'Chưa có vị trí'}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="p-2.5 bg-slate-50 rounded-md">
-                  <span className="text-xs text-slate-500 uppercase font-semibold">Hãng sản xuất</span>
-                  <div className="text-sm font-bold mt-0.5">{asset.manufacturer?.trim() || '—'}</div>
-                </div>
-                <div className="p-2.5 bg-slate-50 rounded-md">
-                  <span className="text-xs text-slate-500 uppercase font-semibold">Số serial</span>
-                  <div className="text-sm font-bold mt-0.5">{asset.serialNumber?.trim() || '—'}</div>
-                </div>
-                <div className="p-2.5 bg-slate-50 rounded-md">
-                  <span className="text-xs text-slate-500 uppercase font-semibold">Năm sản xuất</span>
-                  <div className="text-sm font-bold mt-0.5">{asset.manufactureYear ?? '—'}</div>
-                </div>
+              <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-3">
+                <DrawerField label="Hãng sản xuất">{asset.manufacturer?.trim() || '—'}</DrawerField>
+                <DrawerField label="Số serial">{asset.serialNumber?.trim() || '—'}</DrawerField>
+                <DrawerField label="Năm sản xuất">{asset.manufactureYear ?? '—'}</DrawerField>
               </div>
             </div>
           </section>
         </div>
+      ) : null}
+
+      {/* ========================================================================= */}
+      {/* TAB: CẤU TRÚC (cây phần tử, vật tư lắp đặt, phụ tùng bên dưới)             */}
+      {/* ========================================================================= */}
+      {activeSubTab === 'structure' ? (
+        <AssetStructurePanel asset={asset} assets={assets} installed={installed} onHandByCode={onHandByCode} onSelectAsset={onSelectAsset} />
       ) : null}
 
       {/* ========================================================================= */}
@@ -788,7 +765,7 @@ export function AssetDetail({
           {/* Chế độ vận hành: Độc lập hay Tích hợp Bảo trì */}
           <div
             className={cn(
-              'flex items-center justify-between rounded-lg border px-4 py-2.5',
+              'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border px-4 py-2.5',
               hasMaintenanceModule ? 'border-green-200 bg-green-50' : 'border-slate-200 bg-slate-50',
             )}
           >
@@ -796,7 +773,7 @@ export function AssetDetail({
               <span className="inline-flex items-center">
                 {hasMaintenanceModule ? <Link2 size={16} color="#166534" /> : <Folder size={16} color="#475569" />}
               </span>
-              <span className={cn('text-[13px] font-semibold', hasMaintenanceModule ? 'text-green-800' : 'text-slate-600')}>
+              <span className={cn('text-sm font-semibold', hasMaintenanceModule ? 'text-green-800' : 'text-slate-600')}>
                 {hasMaintenanceModule
                   ? 'Chế độ Tích hợp CMMS: Tự động đồng bộ với module Bảo trì thiết bị'
                   : 'Chế độ Độc lập (Standalone AMM): Quản lý nhật ký vận hành & sự cố nội bộ tài sản'}
@@ -817,44 +794,20 @@ export function AssetDetail({
             </div>
           </div>
 
-          {/* Quick Stats Grid - KPIs tính toán tự động */}
-          <div className="grid grid-cols-[repeat(4,minmax(0,1fr))] gap-3">
-            <div className="p-3.5 bg-white rounded-[10px] border border-slate-200 shadow-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-xs text-slate-600 uppercase font-semibold">Giờ chạy tích luỹ</span>
-                <span className="text-xs text-slate-500">Mã số máy</span>
+          {/* Chỉ số tính tự động từ dữ liệu thật: nhãn nhỏ phía trên, số lớn, chú thích phía dưới */}
+          <div className="grid grid-cols-2 gap-3 min-[1500px]:grid-cols-4">
+            {[
+              { label: 'Giờ chạy tích luỹ', value: `${computedStats.meterHours} giờ`, hint: 'Theo công tơ giờ máy', tone: 'text-blue-700' },
+              { label: 'Tỷ lệ sẵn sàng', value: computedStats.availabilityRate, hint: 'Availability', tone: 'text-emerald-700' },
+              { label: 'Chỉ số MTBF', value: computedStats.mtbf, hint: 'Thời gian giữa hai sự cố', tone: 'text-slate-900' },
+              { label: 'Chỉ số MTTR', value: computedStats.mttr, hint: 'Thời gian sửa trung bình', tone: 'text-slate-900' },
+            ].map((stat) => (
+              <div key={stat.label} className="flex min-w-0 flex-col gap-1 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                <div className="text-xs font-bold text-slate-500">{stat.label}</div>
+                <div className={cn('break-words text-xl font-bold tabular-nums', stat.tone)}>{stat.value}</div>
+                <div className="text-xs text-slate-500">{stat.hint}</div>
               </div>
-              <div className="text-xl font-extrabold text-blue-600 mt-1">
-                {computedStats.meterHours} giờ
-              </div>
-            </div>
-            <div className="p-3.5 bg-white rounded-[10px] border border-slate-200 shadow-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-xs text-slate-600 uppercase font-semibold">Tỷ lệ sẵn sàng</span>
-                <span className="text-xs text-green-700 font-semibold">Availability</span>
-              </div>
-              <div className="text-xl font-extrabold text-green-700 mt-1">
-                {computedStats.availabilityRate}
-              </div>
-            </div>
-            <div className="p-3.5 bg-white rounded-[10px] border border-slate-200 shadow-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-xs text-slate-600 uppercase font-semibold">Chỉ số MTBF</span>
-                <span className="text-xs text-slate-500">Giữa 2 sự cố</span>
-              </div>
-              <div className="text-xl font-extrabold text-slate-900 mt-1">
-                {computedStats.mtbf}
-              </div>
-            </div>
-            <div className="p-3.5 bg-white rounded-[10px] border border-slate-200 shadow-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-xs text-slate-600 uppercase font-semibold">Chỉ số MTTR</span>
-                <span className="text-xs text-slate-500">Thời gian sửa</span>
-              </div>
-              <div className="text-xl font-extrabold text-slate-900 mt-1">
-                {computedStats.mttr}
-              </div>
-            </div>
+            ))}
           </div>
 
           {/* Timeline Card */}
@@ -886,7 +839,7 @@ export function AssetDetail({
                   >
                     <span className="absolute top-1 -left-[0.41rem] size-3 rounded-full border-2 border-white bg-blue-600 shadow-[0_0_0_2px_#bfdbfe]" />
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span className="text-[13px] font-bold text-blue-600">
+                      <span className="text-sm font-bold text-blue-700">
                         {item.date}
                       </span>
                       <strong className="text-sm">{item.title}</strong>
@@ -909,27 +862,14 @@ export function AssetDetail({
                       </span>
 
                       {/* Tag nguồn gốc dữ liệu */}
-                      <span
-                        className={cn(
-                          'rounded border px-1.5 py-px text-xs font-semibold',
-                          item.source === 'maintenance_module'
-                            ? 'border-blue-200 bg-blue-50 text-blue-700'
-                            : 'border-slate-300 bg-slate-100 text-slate-500',
-                        )}
-                      >
+                      <span className={cn(PILL, 'px-2 py-0.5', item.source === 'maintenance_module' ? PILL_TONE.info : 'border-slate-200 bg-slate-50 text-slate-600')}>
                         {item.source === 'maintenance_module' ? 'Lệnh Bảo trì CMMS' : 'Nhật ký nội bộ'}
                       </span>
 
-                      {/* Mã phiếu liên kết (nếu có) */}
-                      {item.code ? (
-                        <span
-                          className="text-xs font-bold text-sky-600 bg-sky-100 py-px px-1.5 rounded"
-                        >
-                          {item.code}
-                        </span>
-                      ) : null}
+                      {/* Mã phiếu liên kết (nếu có): chữ mono, không nền màu */}
+                      {item.code ? <span className="font-mono text-xs text-slate-500">{item.code}</span> : null}
                     </div>
-                    <p className="mt-0 mx-0 mb-1.5 text-[13px] text-slate-600">
+                    <p className="mt-0 mx-0 mb-1.5 text-sm text-slate-600">
                       {item.desc}
                     </p>
                     <small className="text-slate-500 text-xs">
@@ -977,12 +917,12 @@ export function AssetDetail({
                 </p>
               ) : (
                 maintenancePlans.map((plan) => (
-                  <div key={plan.id} className="p-4 rounded-[10px] bg-slate-50 border border-slate-200">
+                  <div key={plan.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                     <div className="flex justify-between items-center mb-2">
                       <div>
                         <strong className="text-sm text-slate-900">{plan.title}</strong>
                         {plan.code ? (
-                          <span className="ml-2 text-[13px] text-blue-600 font-semibold">({plan.code})</span>
+                          <span className="ml-2 font-mono text-xs text-slate-500">({plan.code})</span>
                         ) : null}
                       </div>
                       <span className={cn(PILL, PILL_TONE.info)}>
@@ -990,9 +930,9 @@ export function AssetDetail({
                       </span>
                     </div>
                     {plan.description ? (
-                      <p className="mt-1.5 mx-0 mb-2.5 text-[13px] text-slate-600">{plan.description}</p>
+                      <p className="mt-1.5 mx-0 mb-2.5 text-sm text-slate-600">{plan.description}</p>
                     ) : null}
-                    <div className="text-[13px] text-slate-500">
+                    <div className="text-xs text-slate-500">
                       Hạn thực hiện: <strong>{plan.dueAt ? formatDate(plan.dueAt) : '—'}</strong>
                       {plan.assigneeName ? (
                         <>
@@ -1016,7 +956,7 @@ export function AssetDetail({
                 <Button
                   type="button"
                   variant="outline"
-                  className="py-1 px-2.5 text-[13px]"
+                  size="sm"
                   onClick={openTasks}
                 >
                   {taskTemplate.length === 0 ? '+ Khai báo' : 'Chỉnh sửa'}
@@ -1036,7 +976,7 @@ export function AssetDetail({
                       <TableRow>
                         <TableHeaderCell className="w-[18%] py-2 px-2.5">Mã bước</TableHeaderCell>
                         <TableHeaderCell className="w-[54%] py-2 px-2.5">Tên đầu việc bảo trì</TableHeaderCell>
-                        <TableHeaderCell className="w-[20%] py-2 px-2.5">Thời lượng (phút)</TableHeaderCell>
+                        <TableHeaderCell className="w-[20%] py-2 px-2.5 text-right">Thời lượng (phút)</TableHeaderCell>
                         <TableHeaderCell className="w-[8%] text-center py-2 px-1.5">Xoá</TableHeaderCell>
                       </TableRow>
                     </TableHead>
@@ -1045,8 +985,7 @@ export function AssetDetail({
                         <TableRow key={index}>
                           <TableCell className="py-1.5 px-2">
                             <Input
-                              className="h-8 text-[13px]"
-                              placeholder="Mã (T1, T2…)"
+                                                            placeholder="Mã (T1, T2…)"
                               value={task.key}
                               onChange={(event) =>
                                 setTaskRows((rows) =>
@@ -1059,8 +998,7 @@ export function AssetDetail({
                           </TableCell>
                           <TableCell className="py-1.5 px-2">
                             <Input
-                              className="h-8 text-[13px]"
-                              placeholder="Mô tả công việc bảo trì chi tiết…"
+                                                            placeholder="Mô tả công việc bảo trì chi tiết…"
                               value={task.name}
                               onChange={(event) =>
                                 setTaskRows((rows) =>
@@ -1072,21 +1010,15 @@ export function AssetDetail({
                             />
                           </TableCell>
                           <TableCell className="py-1.5 px-2">
-                            <Input
-                              className="h-8 text-[13px]"
+                            <VnNumberInput
+                              className="h-9 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-right text-sm tabular-nums outline-none placeholder:text-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-100"
                               placeholder="Phút"
-                              type="number"
-                              min="1"
-                              value={task.durationMinutes ?? ''}
-                              onChange={(event) =>
+                              maxDecimals={0}
+                              value={task.durationMinutes ? String(task.durationMinutes) : ''}
+                              onChange={(canonical) =>
                                 setTaskRows((rows) =>
                                   rows.map((item, position) =>
-                                    position === index
-                                      ? {
-                                          ...item,
-                                          durationMinutes: Number(event.target.value) || 0,
-                                        }
-                                      : item,
+                                    position === index ? { ...item, durationMinutes: Number(canonical) || 0 } : item,
                                   ),
                                 )
                               }
@@ -1109,7 +1041,7 @@ export function AssetDetail({
                       ))}
                       {taskRows.length === 0 ? (
                         <TableRow className="hover:bg-transparent">
-                          <TableCell colSpan={4} className="p-5 text-center text-[13px] text-slate-500">
+                          <TableCell colSpan={4} className="p-5 text-center text-sm text-slate-500">
                             Chưa có đầu việc nào. Nhấn <strong>+ Thêm đầu việc</strong> để bắt đầu thiết lập quy trình.
                           </TableCell>
                         </TableRow>
@@ -1175,12 +1107,12 @@ export function AssetDetail({
                     className="flex items-center justify-between py-2 px-3 rounded-md bg-slate-50 text-sm"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-blue-600 text-[13px]">
+                      <span className="font-mono text-xs font-bold text-slate-600">
                         {task.key}
                       </span>
                       <span>{task.name}</span>
                     </div>
-                    <span className="text-slate-500 text-[13px]">
+                    <span className="text-xs text-slate-500">
                       {task.durationMinutes ? `${task.durationMinutes} phút` : '—'}
                     </span>
                   </div>
@@ -1191,6 +1123,8 @@ export function AssetDetail({
         </div>
       ) : null}
 
+      </div>
+
       {/* Dialog Ghi nhận sự cố thiết bị */}
       {isIncidentOpen ? (
         <IncidentRecordDialog
@@ -1200,90 +1134,12 @@ export function AssetDetail({
         />
       ) : null}
 
-      {/* Modal Xem trước & In Tem QR Code thiết bị chuẩn 50x30mm */}
+      {/* In mã QR thật: nội dung là chính mã thiết bị; dùng chung hộp thoại in của Kho. */}
       {showQrModal ? (
-        <Dialog onEscape={() => setShowQrModal(false)}>
-          <DialogContent className="max-w-[480px]" aria-label="Tem nhãn thiết bị">
-            <DialogHeader>
-              <div>
-                <DialogTitle>Tem nhãn thiết bị (Khổ 50×30mm)</DialogTitle>
-              </div>
-              <DialogCloseButton title="Đóng (ESC)" onClick={() => setShowQrModal(false)} />
-            </DialogHeader>
-
-            <DialogBody>
-            {/* Khung Tem mẫu chuẩn công nghiệp */}
-            <div
-              className="border-2 border-dashed border-slate-400 rounded-lg p-4 bg-neutral-50 flex items-center gap-4 mb-5"
-            >
-              <div
-                className="w-[85px] h-[85px] bg-white border border-slate-300 rounded p-1.25 flex items-center justify-center shrink-0"
-              >
-                <svg viewBox="0 0 100 100" width="75" height="75">
-                  <rect width="100" height="100" fill="#ffffff" />
-                  <rect x="5" y="5" width="28" height="28" fill="#0f172a" />
-                  <rect x="9" y="9" width="20" height="20" fill="#ffffff" />
-                  <rect x="13" y="13" width="12" height="12" fill="#0f172a" />
-                  <rect x="67" y="5" width="28" height="28" fill="#0f172a" />
-                  <rect x="71" y="9" width="20" height="20" fill="#ffffff" />
-                  <rect x="75" y="13" width="12" height="12" fill="#0f172a" />
-                  <rect x="5" y="67" width="28" height="28" fill="#0f172a" />
-                  <rect x="9" y="71" width="20" height="20" fill="#ffffff" />
-                  <rect x="13" y="75" width="12" height="12" fill="#0f172a" />
-                  <rect x="40" y="40" width="20" height="20" fill="#2563eb" />
-                  <rect x="42" y="15" width="16" height="8" fill="#0f172a" />
-                  <rect x="15" y="42" width="8" height="16" fill="#0f172a" />
-                  <rect x="75" y="42" width="12" height="8" fill="#0f172a" />
-                  <rect x="42" y="75" width="16" height="10" fill="#0f172a" />
-                  <rect x="68" y="68" width="18" height="18" fill="#0f172a" />
-                </svg>
-              </div>
-
-              <div className="flex flex-col gap-0.75 flex-1 min-w-0">
-                <span
-                  className="text-xs uppercase text-slate-500 font-bold tracking-[0.5px]"
-                >
-                  TÀI SẢN KỸ THUẬT
-                </span>
-                <strong className="text-base text-slate-900 tracking-[-0.2px]">
-                  {asset.code}
-                </strong>
-                <span
-                  className="line-clamp-2 overflow-hidden text-[13px] leading-[1.3] font-semibold text-slate-700"
-                  title={asset.name}
-                >
-                  {asset.name}
-                </span>
-                {asset.serialNumber ? (
-                  <span className="text-xs text-slate-600">
-                    S/N: <code>{asset.serialNumber}</code>
-                  </span>
-                ) : null}
-                <span className="text-xs text-blue-600 font-semibold">
-                  Loại: {asset.type ?? 'Thiết bị'} · {asset.status ?? 'Sẵn sàng'}
-                </span>
-              </div>
-            </div>
-
-            </DialogBody>
-
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setShowQrModal(false)}>
-                Đóng
-              </Button>
-              <Button
-                type="button"
-                onClick={() => {
-                  window.print();
-                  setShowQrModal(false);
-                }}
-              >
-                <Printer size={15} />
-                <span>In ra máy in tem</span>
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <PrintQrDialog
+          items={[{ code: asset.code, name: asset.name, unit: asset.unit }]}
+          onClose={() => setShowQrModal(false)}
+        />
       ) : null}
     </div>
   );

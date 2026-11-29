@@ -2,24 +2,13 @@
 
 import type { TransactionType } from '@enterprise-platform/contracts-inventory';
 import { useState, useMemo } from 'react';
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  ArrowRightLeft,
-  RotateCcw,
-  SlidersHorizontal,
-  Search,
-  Filter,
-  Warehouse as WarehouseIcon,
-  Calendar,
-  Layers,
-} from 'lucide-react';
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { ArrowDownLeft, ArrowUpRight, SlidersHorizontal, Calendar, Layers } from 'lucide-react';
 import { formatDateTime, formatNoteDates, formatNumber } from '../inventory-labels';
 import type { InventoryLedgerRow } from '../inventory-api';
-import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
-import { Input } from '../ui/input';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FilterBar, FilterReset, FilterSearch, FilterSelect } from '../ui/filter-bar';
+import { unitColumn } from './movement-cells';
 
 const METRIC_CARD = 'flex flex-col gap-[0.35rem] rounded-[7px] border border-slate-200 bg-white px-[0.85rem] py-[0.65rem]';
 const METRIC_NUMBER = 'text-xl font-bold tabular-nums text-slate-900';
@@ -120,6 +109,60 @@ export function MaterialHistory(props: {
     });
   }, [rows, filterType, filterWarehouse, searchQuery, props.warehouseCodeById]);
 
+  const columns = useMemo<DataColumn<InventoryLedgerRow>[]>(
+    () => [
+      { key: 'time', header: 'Thời gian', width: 150, minWidth: 120, sortValue: (entry) => entry.createdAt, render: (entry) => formatDateTime(entry.createdAt) },
+      { key: 'type', header: 'Loại', width: 160, minWidth: 110, sortValue: (entry) => TYPE_LABEL[entry.type] ?? entry.type, render: (entry) => TYPE_LABEL[entry.type] ?? entry.type },
+      {
+        key: 'warehouse',
+        header: 'Kho',
+        width: 100,
+        minWidth: 80,
+        sortValue: (entry) => props.warehouseCodeById.get(entry.warehouseId) ?? entry.warehouseId,
+        render: (entry) => <span className="font-mono text-sm">{props.warehouseCodeById.get(entry.warehouseId) ?? entry.warehouseId}</span>,
+      },
+      {
+        key: 'code',
+        header: 'Mã bút toán',
+        width: 190,
+        minWidth: 130,
+        sortValue: (entry) => entry.transactionCode ?? '',
+        render: (entry) => <span className="font-mono text-sm text-slate-700">{entry.transactionCode || '—'}</span>,
+      },
+      {
+        key: 'note',
+        header: 'Diễn giải',
+        width: 280,
+        minWidth: 160,
+        sortValue: (entry) => entry.note ?? '',
+        render: (entry) => (
+          <span className="flex flex-col">
+            {entry.note ? <span>{formatNoteDates(entry.note)}</span> : null}
+            {entry.serialNumber ? <span className="text-xs text-slate-500">Sê-ri: {entry.serialNumber}</span> : null}
+            {entry.referenceId ? <span className="text-xs text-slate-500">Mã tham chiếu: {entry.referenceId}</span> : null}
+            {!entry.note && !entry.serialNumber && !entry.referenceId ? '—' : null}
+          </span>
+        ),
+      },
+      {
+        key: 'quantity',
+        header: 'Số lượng',
+        width: 120,
+        minWidth: 90,
+        align: 'right',
+        sortValue: (entry) => entry.quantity,
+        render: (entry) => (
+          <span className={cn('font-semibold tabular-nums', entry.quantity > 0 ? 'text-emerald-700' : 'text-red-700')}>
+            {entry.quantity > 0 ? '+' : '−'}
+            {formatNumber(Math.abs(entry.quantity))}
+          </span>
+        ),
+      },
+      unitColumn(() => props.unit),
+    ],
+    [props.warehouseCodeById, props.unit],
+  );
+
   if (props.state === undefined || props.state === 'loading') {
     return (
       <div className="flex flex-col items-center justify-center gap-[0.6rem] rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 py-9 text-center">
@@ -194,176 +237,34 @@ export function MaterialHistory(props: {
         </div>
       </div>
 
-      {/* 2. THANH CÔNG CỤ TÌM KIẾM & BỘ LỌC */}
-      <div className="flex flex-wrap items-center justify-between gap-[0.65rem] rounded-lg border border-slate-200 bg-slate-50 px-3 py-[0.55rem]">
-        <div className="relative flex min-w-[220px] flex-1 items-center">
-          <Search size={14} className="pointer-events-none absolute left-[0.65rem] text-slate-400" />
-          <Input
-            type="text"
-            className="h-8 pl-8 text-[13px]"
-            placeholder="Tìm theo nội dung, mã kiểm kê, phiếu xuất/lắp..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[155px]">
-            <SearchableSelect
-              options={typeOptions}
-              value={filterType}
-              onChange={(val) => setFilterType(val || 'ALL')}
-              placeholder="Loại giao dịch"
-            />
-          </div>
-
-          {warehouseOptions.length > 2 ? (
-            <div className="min-w-[145px]">
-              <SearchableSelect
-                options={warehouseOptions}
-                value={filterWarehouse}
-                onChange={(val) => setFilterWarehouse(val || 'ALL')}
-                placeholder="Chọn kho"
-              />
-            </div>
-          ) : null}
-
-          {(filterType !== 'ALL' || filterWarehouse !== 'ALL' || searchQuery) ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setFilterType('ALL');
-                setFilterWarehouse('ALL');
-                setSearchQuery('');
-              }}
-            >
-              <RotateCcw size={12} />
-              <span>Xóa lọc</span>
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* 3. DANH SÁCH GIAO DỊCH DẠNG THẺ DÒNG THỜI GIAN HIỆN ĐẠI */}
-      <div className="flex max-h-[480px] flex-col gap-[0.55rem] overflow-y-auto pr-0.5">
-        {filteredRows.map((entry) => {
-          const isPositive = entry.quantity > 0;
-          const warehouseCode = props.warehouseCodeById.get(entry.warehouseId) ?? entry.warehouseId;
-          const typeText = TYPE_LABEL[entry.type] ?? entry.type;
-
-          return (
-            <div
-              key={entry.id}
-              className="flex items-start gap-3 rounded-lg border border-slate-200 bg-white px-[0.95rem] py-3 transition-[border-color,box-shadow] hover:border-blue-200 hover:shadow-[0_2px_6px_rgba(37,99,235,0.05)]"
-            >
-              {/* Cột trái: Biểu tượng & Trực quan luồng */}
-              <div
-                className={cn(
-                  'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border',
-                  isPositive ? 'border-green-200 bg-green-100 text-green-700' : 'border-red-200 bg-red-100 text-red-700',
-                )}
-                title={isPositive ? 'Nhập / Tăng tồn kho' : 'Xuất / Giảm tồn kho'}
-              >
-                {entry.type === 'ADJUST' ? (
-                  <SlidersHorizontal size={15} />
-                ) : entry.type === 'TRANSFER_IN' || entry.type === 'TRANSFER_OUT' ? (
-                  <ArrowRightLeft size={15} />
-                ) : isPositive ? (
-                  <ArrowDownLeft size={15} />
-                ) : (
-                  <ArrowUpRight size={15} />
-                )}
-              </div>
-
-              {/* Cột giữa: Nội dung chi tiết */}
-              <div className="flex min-w-0 flex-1 flex-col gap-[0.35rem]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-[0.45rem]">
-                    <span
-                      className={cn(
-                        'inline-flex items-center rounded border px-[7px] py-px text-xs font-bold',
-                        isPositive ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-rose-200 bg-rose-50 text-rose-700',
-                      )}
-                    >
-                      {typeText}
-                    </span>
-
-                    {warehouseCode ? (
-                      <span className="inline-flex items-center gap-[3px] rounded border border-slate-300 bg-slate-100 px-1.5 py-px text-xs font-semibold text-slate-700">
-                        <WarehouseIcon size={11} />
-                        <span>{warehouseCode}</span>
-                      </span>
-                    ) : null}
-
-                    {entry.transactionCode ? (
-                      <span className="rounded border border-slate-200 bg-slate-50 px-[5px] py-px font-mono text-xs text-slate-500" title="Mã bút toán sổ cái">
-                        {entry.transactionCode}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-slate-500">
-                    <Calendar size={12} />
-                    <span>{formatDateTime(entry.createdAt)}</span>
-                  </div>
-                </div>
-
-                {/* Diễn giải chi tiết hoặc lý do giao dịch */}
-                {entry.note ? (
-                  <div className="rounded-r border-l-[2.5px] border-primary bg-slate-50 px-[0.65rem] py-[0.35rem]">
-                    <p className="m-0 text-[13px] leading-[1.45] text-slate-800 [word-break:break-word]">{formatNoteDates(entry.note)}</p>
-                  </div>
-                ) : null}
-
-                {/* Phụ lục: Sê-ri hoặc Tham chiếu */}
-                {entry.serialNumber || entry.referenceId ? (
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                    {entry.serialNumber ? (
-                      <span className="rounded bg-slate-100 px-1.5 py-px text-xs text-slate-600 [&_strong]:font-semibold [&_strong]:text-slate-900">
-                        Sê-ri: <strong>{entry.serialNumber}</strong>
-                      </span>
-                    ) : null}
-                    {entry.referenceId ? (
-                      <span className="rounded bg-slate-100 px-1.5 py-px text-xs text-slate-600 [&_strong]:font-semibold [&_strong]:text-slate-900">
-                        Mã tham chiếu: <strong>{entry.referenceId}</strong>
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Cột phải: Số lượng biến động */}
-              <div className="flex min-w-[90px] shrink-0 flex-col items-end justify-center">
-                <div
-                  className={cn(
-                    'inline-flex items-baseline gap-0.5 tabular-nums',
-                    isPositive ? 'text-green-700' : 'text-red-700',
-                  )}
-                >
-                  <span className="text-sm font-extrabold">{isPositive ? '+' : '−'}</span>
-                  <span className="text-xl font-extrabold">{formatNumber(Math.abs(entry.quantity))}</span>
-                  <span className="ml-0.5 text-xs font-semibold text-slate-500">{props.unit ?? ''}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        {filteredRows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-10 text-[13px] text-slate-500">
-            <Filter size={24} strokeWidth={1.5} color="#94a3b8" />
-            <span>Không tìm thấy giao dịch nào khớp với điều kiện lọc hiện tại.</span>
-          </div>
+      {/* 2. THANH LỌC */}
+      <FilterBar className="rounded-lg border">
+        <FilterSearch value={searchQuery} onChange={setSearchQuery} placeholder="Tìm theo nội dung, mã phiếu, sê-ri…" aria-label="Tìm trong lịch sử" type="text" />
+        <FilterSelect aria-label="Loại giao dịch" value={filterType} options={typeOptions} onChange={(val) => setFilterType(val || 'ALL')} className="w-[190px]" />
+        {warehouseOptions.length > 2 ? (
+          <FilterSelect aria-label="Kho" value={filterWarehouse} options={warehouseOptions} onChange={(val) => setFilterWarehouse(val || 'ALL')} />
         ) : null}
-      </div>
+        {filterType !== 'ALL' || filterWarehouse !== 'ALL' || searchQuery ? (
+          <FilterReset
+            onClick={() => {
+              setFilterType('ALL');
+              setFilterWarehouse('ALL');
+              setSearchQuery('');
+            }}
+          />
+        ) : null}
+      </FilterBar>
 
-      {/* 4. FOOTER ĐẾM SỐ DÒNG */}
-      <div className="flex items-center justify-end pt-1 text-xs text-slate-500 [&_strong]:text-slate-900">
-        <span>
-          Hiển thị <strong>{filteredRows.length}</strong> / <strong>{rows.length}</strong> giao dịch
-        </span>
-      </div>
+      {/* 3. BẢNG GIAO DỊCH */}
+      <DataTable<InventoryLedgerRow>
+        tableId="inventory.material.ledger-history"
+        aria-label="Lịch sử xuất nhập của vật tư"
+        columns={columns}
+        rows={filteredRows}
+        rowKey={(entry) => entry.id}
+        pagination={filteredRows.length > 10 ? { defaultPageSize: 10 } : false}
+        empty="Không tìm thấy giao dịch nào khớp với điều kiện lọc hiện tại."
+      />
     </div>
   );
 }

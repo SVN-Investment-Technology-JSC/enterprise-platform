@@ -18,3 +18,4 @@ export { Sheet, SheetBody, SheetClose, SheetContent, SheetDescription, SheetFoot
 export { Label } from './label';
 export { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeaderCell, TableRow, TableWrap } from './table';
 export { Textarea } from './textarea';
+export { TreeKindIcon, TreeRow, TreeView, highlightMatch, type TreeColumn, type TreeKind } from './tree';

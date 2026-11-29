@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import type { BulkStorageLocationItem, BulkStorageLocationsResult } from '@enterprise-platform/contracts-inventory';
 import { bulkUpsertStorageLocations } from '../inventory-api';
 import { Button } from '../ui/button';
+import { DataTable, type DataColumn } from '../ui/data-table';
 
 interface ParsedRow {
   readonly materialCode: string;
@@ -16,6 +17,25 @@ interface ParsedRow {
   readonly note?: string;
   readonly error?: string;
 }
+
+type PreviewRow = ParsedRow & { readonly line: number };
+
+/** Cột bảng xem trước: chữ xuống dòng không cắt; mã vật tư/mã kho chữ mono không nền. */
+const PREVIEW_COLUMNS: DataColumn<PreviewRow>[] = [
+  { key: 'line', header: 'Dòng', width: 64, minWidth: 56, align: 'right', sortValue: (row) => row.line, render: (row) => <span className="tabular-nums text-slate-500">{row.line}</span> },
+  { key: 'material', header: 'Mã vật tư', width: 130, minWidth: 96, sortValue: (row) => row.materialCode, render: (row) => <span className="break-all font-mono text-sm">{row.materialCode || '—'}</span> },
+  { key: 'warehouse', header: 'Mã kho', width: 110, minWidth: 84, sortValue: (row) => row.warehouseCode, render: (row) => <span className="break-all font-mono text-sm">{row.warehouseCode || '—'}</span> },
+  { key: 'location', header: 'Vị trí lưu trữ', width: 220, minWidth: 130, sortValue: (row) => row.locationText, render: (row) => row.locationText || '—' },
+  { key: 'primary', header: 'Chính', width: 80, minWidth: 64, sortValue: (row) => (row.isPrimary ? 1 : 0), render: (row) => (row.isPrimary ? 'Có' : 'Không') },
+  {
+    key: 'status',
+    header: 'Trạng thái',
+    width: 160,
+    minWidth: 100,
+    sortValue: (row) => row.error ?? '',
+    render: (row) => (row.error ? <span className="font-medium text-red-700">{row.error}</span> : <span className="font-medium text-emerald-700">Hợp lệ</span>),
+  },
+];
 
 export function StorageLocationBulkImportDialog({
   open,
@@ -206,43 +226,21 @@ export function StorageLocationBulkImportDialog({
                 <span>
                   Đã đọc <strong>{rows.length}</strong> dòng ({validRows.length} hợp lệ, {rows.length - validRows.length} lỗi).
                 </span>
-                {validRows.length > 50 ? <span className="text-slate-400">Hiển thị trước 50 dòng</span> : null}
               </div>
 
-              <div className="max-h-56 overflow-y-auto rounded border border-slate-200">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="sticky top-0 bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
-                    <tr>
-                      <th className="p-2 w-10 text-center">STT</th>
-                      <th className="p-2">Mã VT</th>
-                      <th className="p-2">Mã kho</th>
-                      <th className="p-2">Vị trí lưu trữ</th>
-                      <th className="p-2 text-center">Chính</th>
-                      <th className="p-2">Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {rows.slice(0, 50).map((r, idx) => (
-                      <tr key={idx} className={r.error ? 'bg-red-50/60' : undefined}>
-                        <td className="p-2 text-center text-slate-400">{idx + 1}</td>
-                        <td className="p-2 font-mono font-medium">{r.materialCode || '—'}</td>
-                        <td className="p-2 font-mono">{r.warehouseCode || '—'}</td>
-                        <td className="p-2 font-medium">{r.locationText || '—'}</td>
-                        <td className="p-2 text-center text-slate-600">{r.isPrimary ? 'Có' : 'Không'}</td>
-                        <td className="p-2">
-                          {r.error ? (
-                            <span className="text-red-600 font-medium">{r.error}</span>
-                          ) : (
-                            <span className="text-emerald-700 font-medium">Hợp lệ</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable<PreviewRow>
+                tableId="inventory.settings.location-import-preview"
+                aria-label="Xem trước vị trí lưu trữ"
+                columns={PREVIEW_COLUMNS}
+                rows={rows.map((row, index) => ({ ...row, line: index + 1 }))}
+                rowKey={(row) => String(row.line)}
+                className="max-h-[320px] rounded-md border border-slate-200"
+                pagination={{ defaultPageSize: 10 }}
+              />
             </div>
           ) : null}
+
+          {/* Kết quả nạp
 
           {/* Kết quả nạp */}
           {importResult ? (

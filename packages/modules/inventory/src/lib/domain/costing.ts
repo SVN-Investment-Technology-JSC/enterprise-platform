@@ -143,3 +143,26 @@ export function outboundUnitCost(input: {
 }): number {
   return input.isReversal && input.entered > 0 ? input.entered : input.currentAverage;
 }
+
+/** Xuất bán, xuất bảo hành ghi sổ vào giá vốn; giá vốn bằng 0 làm sai lãi lỗ nên bị chặn. */
+const COSTED_ISSUE_DOC_TYPES: readonly string[] = ['ISSUE_SALES', 'ISSUE_WARRANTY'];
+
+/**
+ * Chặn ghi sổ xuất bán, xuất bảo hành khi giá vốn bình quân của dòng bằng 0 (hàng nhập không giá). Chỉ áp cho vật tư
+ * quản lý tồn kho (kind STOCK); tài sản, dịch vụ không bị chặn. Chứng từ đảo không đi qua đây (lấy giá dòng gốc).
+ * Trả thông báo tiếng Việt cho người dùng, hoặc `null` nếu hợp lệ.
+ */
+export function zeroCostIssueMessage(input: {
+  readonly docType: StockDocumentType | string;
+  readonly materialKind: string | undefined;
+  readonly materialCode: string;
+  readonly unitCost: number;
+  readonly isReversal: boolean;
+}): string | null {
+  if (input.isReversal || !COSTED_ISSUE_DOC_TYPES.includes(String(input.docType))) return null;
+  if (input.materialKind !== 'STOCK' || input.unitCost > 0) return null;
+  return (
+    `Vật tư ${input.materialCode} có giá vốn bình quân bằng 0 nên chưa thể xuất bán, xuất bảo hành ` +
+    `(giá vốn 0 làm sai lãi lỗ). Hãy nhập lại phiếu nhập kho có đơn giá, hoặc điều chỉnh giá vốn của vật tư rồi xuất lại.`
+  );
+}

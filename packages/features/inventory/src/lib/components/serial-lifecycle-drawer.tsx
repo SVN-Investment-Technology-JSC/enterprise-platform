@@ -1,6 +1,6 @@
 'use client';
 
-import type { SerialHistory, SerialTracking } from '@enterprise-platform/contracts-inventory';
+import type { SerialHistory, SerialMovement, SerialTracking } from '@enterprise-platform/contracts-inventory';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { useEffect, useState, type FormEvent } from 'react';
 import { loadSerialHistory, updateSerial } from '../inventory-api';
@@ -13,6 +13,7 @@ import {
 import { FormError, useFormSubmit } from './form-error';
 import { DrawerField, DrawerSection } from './material-drawer-sections';
 import { Button } from '../ui/button';
+import { DataTable, type DataColumn } from '../ui/data-table';
 import { DialogCloseButton } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -71,6 +72,41 @@ export function SerialLifecycleDrawer({
     if (!dirty) onClose();
   };
 
+  const movementColumns: DataColumn<SerialMovement>[] = [
+    { key: 'time', header: 'Thời điểm', width: 150, minWidth: 120, sortValue: (movement) => movement.occurredAt, render: (movement) => formatDateTime(movement.occurredAt) },
+    { key: 'type', header: 'Sự kiện', width: 120, minWidth: 90, sortValue: (movement) => SERIAL_MOVEMENT_LABEL[movement.movementType], render: (movement) => <span className="font-semibold">{SERIAL_MOVEMENT_LABEL[movement.movementType]}</span> },
+    {
+      key: 'route',
+      header: 'Kho',
+      width: 130,
+      minWidth: 90,
+      sortValue: (movement) => `${movement.fromWarehouseCode ?? ''}${movement.toWarehouseCode ?? ''}`,
+      render: (movement) =>
+        movement.fromWarehouseCode || movement.toWarehouseCode ? (
+          <span className="font-mono text-sm">{movement.fromWarehouseCode ?? '—'} → {movement.toWarehouseCode ?? '—'}</span>
+        ) : (
+          '—'
+        ),
+    },
+    {
+      key: 'document',
+      header: 'Chứng từ, ghi chú',
+      width: 220,
+      minWidth: 140,
+      sortValue: (movement) => movement.documentCode ?? '',
+      render: (movement) => (
+        <span className="flex flex-col">
+          {movement.documentCode ? <span>{movement.documentCode}</span> : null}
+          {movement.movementType === 'QUALITY_CHANGE' && movement.previousQualityStatus ? (
+            <span className="text-xs text-slate-500">{QUALITY_STATUS_LABEL[movement.previousQualityStatus]} → {QUALITY_STATUS_LABEL[movement.qualityStatus]}</span>
+          ) : null}
+          {movement.reason ? <span className="text-xs text-slate-500">{movement.reason}</span> : null}
+          {!movement.documentCode && !movement.reason && movement.movementType !== 'QUALITY_CHANGE' ? '—' : null}
+        </span>
+      ),
+    },
+  ];
+
   return (
     <Sheet onEscape={close} onBackdropClick={close}>
       <SheetContent aria-label={`Serial ${serialNumber}`}>
@@ -83,9 +119,7 @@ export function SerialLifecycleDrawer({
               {serialNumber}
             </h2>
             <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-slate-500">
-              <code className="rounded bg-slate-100 px-[0.35rem] py-[0.1rem] font-mono font-bold text-slate-700">
-                {materialCode}
-              </code>
+              <span className="font-mono font-semibold text-slate-700">{materialCode}</span>
               {materialName ?? history?.materialName}
             </p>
           </div>
@@ -167,30 +201,14 @@ export function SerialLifecycleDrawer({
                 {history.movements.length === 0 ? (
                   <p className="m-0 text-sm text-slate-500">Serial này chưa có phát sinh nào.</p>
                 ) : (
-                  <ol className="m-0 flex list-none flex-col gap-3 p-0">
-                    {[...history.movements].reverse().map((movement) => (
-                      <li key={movement.id} className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <strong className="text-sm text-slate-900">
-                            {SERIAL_MOVEMENT_LABEL[movement.movementType]}
-                          </strong>
-                          <span className="text-xs text-slate-500">{formatDateTime(movement.occurredAt)}</span>
-                        </div>
-                        <div className="mt-1 text-[13px] text-slate-600">
-                          {movement.fromWarehouseCode || movement.toWarehouseCode
-                            ? `${movement.fromWarehouseCode ?? '—'} → ${movement.toWarehouseCode ?? '—'}`
-                            : null}
-                          {movement.documentCode ? ` · Chứng từ ${movement.documentCode}` : ''}
-                          {movement.movementType === 'QUALITY_CHANGE' && movement.previousQualityStatus
-                            ? ` · ${QUALITY_STATUS_LABEL[movement.previousQualityStatus]} → ${QUALITY_STATUS_LABEL[movement.qualityStatus]}`
-                            : ''}
-                        </div>
-                        {movement.reason ? (
-                          <div className="mt-1 text-[13px] text-slate-500">{movement.reason}</div>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ol>
+                  <DataTable<SerialMovement>
+                    tableId="inventory.serial.lifecycle"
+                    aria-label={`Vòng đời của serial ${serialNumber}`}
+                    columns={movementColumns}
+                    rows={[...history.movements].reverse()}
+                    rowKey={(movement) => movement.id}
+                    pagination={history.movements.length > 10 ? { defaultPageSize: 10 } : false}
+                  />
                 )}
               </DrawerSection>
             </>
@@ -256,7 +274,7 @@ function SerialEditSection({
             onChange={(event) => setSerialNumber(event.target.value)}
           />
           {locked ? (
-            <span className="text-[13px] text-slate-500">
+            <span className="text-sm text-slate-500">
               Serial đã phát sinh (đã vào kho hoặc gắn thiết bị) nên không đổi số. Sai thì dùng chứng từ đảo hoặc điều chỉnh.
             </span>
           ) : null}

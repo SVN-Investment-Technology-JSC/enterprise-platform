@@ -79,21 +79,36 @@ describe('CustodyPanel', () => {
   it('hiện cột Trạng thái cho mọi tài sản kèm số lượng ở ô lọc', async () => {
     setup();
     await screen.findByText('Laptop Dell');
-    expect(screen.getByRole('columnheader', { name: 'Trạng thái' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /Trạng thái/ })).toBeTruthy();
     expect(screen.getByTestId('custody-state-IN_USE').textContent).toBe('Đang sử dụng');
     expect(screen.getByTestId('custody-state-MAINTENANCE').textContent).toBe('Bảo trì');
     expect(screen.getByTestId('custody-state-IN_STOCK').textContent).toBe('Tồn kho');
-    expect(screen.getByRole('button', { name: 'Tất cả (4)' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Đang sử dụng (1)' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Bảo trì (1)' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Tồn kho (1)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tất cả 4' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Đang sử dụng 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bảo trì 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tồn kho 1' })).toBeTruthy();
     expect(screen.getByText('Bùi Công Quyền (SVN-001)')).toBeTruthy();
+  });
+
+  it('bảng chuẩn: sắp xếp được mọi cột dữ liệu, cột thao tác không sắp xếp, tiêu đề Ngày cấp và thao tác đúng lề', async () => {
+    setup();
+    await screen.findByText('Laptop Dell');
+    for (const label of ['Mã tài sản', 'Tên tài sản', 'Nhóm', 'Trạng thái', 'Người nhận', 'Ngày cấp']) {
+      expect(screen.getByRole('button', { name: `Sắp xếp theo ${label}` })).toBeTruthy();
+    }
+    expect(screen.queryByRole('button', { name: 'Sắp xếp theo Thao tác' })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: /Thao tác/ }).className).toContain('text-right');
+    const codes = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1].textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'Sắp xếp theo Mã tài sản' }));
+    expect(codes()).toEqual(['TS-IND-001', 'TS-LAP-001', 'TS-MON-001', 'TS-OLD-001']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sắp xếp theo Mã tài sản' }));
+    expect(codes()).toEqual(['TS-OLD-001', 'TS-MON-001', 'TS-LAP-001', 'TS-IND-001']);
   });
 
   it('lọc theo tình trạng', async () => {
     setup();
     await screen.findByText('Laptop Dell');
-    fireEvent.click(screen.getByRole('button', { name: 'Bảo trì (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bảo trì 1' }));
     expect(screen.getByText('Màn hình Dell')).toBeTruthy();
     expect(screen.queryByText('Laptop Dell')).toBeNull();
     expect(screen.queryByText('Máy đo Megger')).toBeNull();
@@ -233,7 +248,7 @@ describe('CustodyPanel', () => {
     await screen.findByText('Laptop Dell');
     expect(screen.queryByRole('button', { name: 'Khai báo tài sản' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cấp phát' })).toBeNull();
-    expect(screen.queryByRole('columnheader', { name: 'Thao tác' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: /Thao tác/ })).toBeNull();
   });
 
   it('nút Thu hồi vẫn ẩn', async () => {

@@ -1,11 +1,15 @@
 'use client';
 
 import type { StocktakeLotAllocation, StocktakeSerialAllocation } from '@enterprise-platform/contracts-inventory';
-import { formatDate } from '@enterprise-platform/shared-ui';
+import { VnNumberInput, formatDate } from '@enterprise-platform/shared-ui';
 import { useState } from 'react';
 import { X, Plus, Trash2, Layers, QrCode } from 'lucide-react';
-import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../ui';
+import { Button, Input } from '../ui';
 import { cn } from '../ui/cn';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { ENTRY_NUMBER_INPUT_CLASS, EntryCell, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
+
+type SerialRow = StocktakeSerialAllocation & { readonly index: number };
 
 export interface StocktakeLotSerialDrawerProps {
   materialCode: string;
@@ -123,6 +127,73 @@ export function StocktakeLotSerialDrawer({
     onClose();
   };
 
+  const lotColumns: EntryColumn[] = [
+    { key: 'lot', header: 'Số lô', width: 150 },
+    { key: 'system', header: 'Tồn sổ', width: 90, align: 'right' },
+    { key: 'actual', header: 'Thực đếm', width: 116, align: 'right' },
+    { key: 'difference', header: 'Lệch', width: 80, align: 'right' },
+    { key: 'unit', header: 'ĐVT', width: 68 },
+    ...(!readOnly ? [{ key: 'actions', header: 'Thao tác', width: 100, align: 'right' as const }] : []),
+  ];
+
+  const serialColumns: DataColumn<SerialRow>[] = [
+    { key: 'serial', header: 'Số sê-ri', width: 240, minWidth: 140, sortValue: (serial) => serial.serialNumber, render: (serial) => <span className="break-all font-mono text-sm text-slate-800">{serial.serialNumber}</span> },
+    {
+      key: 'status',
+      header: 'Đối soát',
+      width: 150,
+      minWidth: 110,
+      sortValue: (serial) => serial.status,
+      render: (serial) =>
+        serial.status === 'EXTRA' ? (
+          <span className="rounded bg-blue-100 px-1.5 py-px text-xs font-semibold text-blue-700">Phát hiện thừa</span>
+        ) : serial.status === 'MISSING' ? (
+          <span className="rounded bg-red-100 px-1.5 py-px text-xs font-semibold text-red-700">Không tìm thấy</span>
+        ) : (
+          <span className="rounded bg-green-100 px-1.5 py-px text-xs font-semibold text-green-700">Khớp sổ sách</span>
+        ),
+    },
+    ...(!readOnly
+      ? [
+          {
+            key: 'actions',
+            header: 'Thao tác',
+            width: 160,
+            minWidth: 130,
+            align: 'right' as const,
+            sortValue: false as const,
+            render: (serial: SerialRow) => (
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    setSerials((prev) =>
+                      prev.map((item, i) => (i === serial.index ? { ...item, status: item.status === 'FOUND' ? 'MISSING' : 'FOUND' } : item)),
+                    );
+                  }}
+                >
+                  {serial.status === 'FOUND' ? 'Báo mất' : 'Đã tìm thấy'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setSerials((prev) => prev.filter((_, i) => i !== serial.index))}
+                  className="text-slate-400"
+                  title="Xóa sê-ri này"
+                  aria-label={`Xóa sê-ri ${serial.serialNumber}`}
+                >
+                  <Trash2 size={13} />
+                </Button>
+              </div>
+            ),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div
       className="fixed inset-0 z-[1050] flex justify-end bg-black/45 backdrop-blur-[4px]"
@@ -134,14 +205,12 @@ export function StocktakeLotSerialDrawer({
         <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-4">
           <div>
             <div className="flex items-center gap-2">
-              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-bold text-indigo-700">
-                {materialCode}
-              </span>
+              <span className="font-mono text-sm font-semibold text-slate-800">{materialCode}</span>
               <h3 className="m-0 text-base font-bold text-slate-900">
                 Đối soát chi tiết {isLotTracked && isSerialized ? 'Lô & Sê-ri' : isLotTracked ? 'Theo Lô hàng' : 'Cá thể Sê-ri'}
               </h3>
             </div>
-            <p className="mb-0 mt-[3px] text-[13px] text-slate-500">
+            <p className="mb-0 mt-[3px] text-sm text-slate-500">
               {materialName} · Sổ sách: <strong>{systemQuantity} {unit}</strong>
             </p>
           </div>
@@ -183,13 +252,13 @@ export function StocktakeLotSerialDrawer({
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between rounded-md border border-green-200 bg-green-50 px-[14px] py-3">
                 <div>
-                  <span className="text-[13px] text-green-800">Tổng thực đếm các Lô:</span>
+                  <span className="text-sm text-green-800">Tổng thực đếm các Lô:</span>
                   <div className="text-xl font-extrabold text-green-700">
                     {totalLotActual} {unit}
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-[13px] text-green-800">Chênh lệch sổ sách:</span>
+                  <span className="text-sm text-green-800">Chênh lệch sổ sách:</span>
                   <div
                     className={cn(
                       'text-base font-bold',
@@ -212,90 +281,76 @@ export function StocktakeLotSerialDrawer({
                     placeholder="Mã số Lô mới..."
                     value={newLotNumber}
                     onChange={(e) => setNewLotNumber(e.target.value)}
-                    className="h-8 flex-[2] text-[13px]"
+                    className="h-8 flex-[2] text-sm"
                   />
-                  <Input
-                    type="number"
+                  <VnNumberInput
+                    maxDecimals={3}
+                    aria-label="Số lượng thực đếm của lô mới"
                     placeholder="SL thực đếm"
-                    value={newLotQty || ''}
-                    onChange={(e) => setNewLotQty(Number(e.target.value) || 0)}
-                    className="h-8 flex-1 text-[13px]"
+                    value={newLotQty ? String(newLotQty) : ''}
+                    onChange={(value) => setNewLotQty(Number(value) || 0)}
+                    className={cn(ENTRY_NUMBER_INPUT_CLASS, 'flex-1')}
+                    style={{ textAlign: 'right' }}
                   />
-                  <Button type="button" onClick={handleAddLot} className="text-[13px] font-semibold">
+                  <Button type="button" onClick={handleAddLot} className="text-sm font-semibold">
                     <Plus size={14} /> Thêm Lô
                   </Button>
                 </div>
               ) : null}
 
-              <Table className="text-[13px]">
-                <TableHead>
-                  <tr className="border-b border-slate-200">
-                    <TableHeaderCell className="px-[10px] py-2">Số Lô</TableHeaderCell>
-                    <TableHeaderCell className="p-2 text-center">Tồn sổ</TableHeaderCell>
-                    <TableHeaderCell className="p-2 text-center">Thực đếm</TableHeaderCell>
-                    <TableHeaderCell className="p-2 text-center">Lệch</TableHeaderCell>
-                    {!readOnly ? <TableHeaderCell className="px-[10px] py-2 text-right">Thao tác</TableHeaderCell> : null}
-                  </tr>
-                </TableHead>
-                <TableBody>
-                  {lots.map((lot, idx) => {
-                    const diff = (Number(lot.actualQty) || 0) - (Number(lot.systemQty) || 0);
-                    return (
-                      <TableRow key={idx}>
-                        <TableCell className="px-[10px] py-2 font-semibold text-slate-800">
-                          <div className="flex items-center gap-1.5">
-                            <Layers size={13} color="#64748b" />
-                            {lot.lotNumber}
-                          </div>
-                          {lot.expiryDate ? (
-                            <span className="text-xs text-slate-500">HSD: {formatDate(lot.expiryDate)}</span>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="p-2 text-center text-slate-600">{lot.systemQty}</TableCell>
-                        <TableCell className="p-2 text-center">
-                          {readOnly ? (
-                            <strong>{lot.actualQty}</strong>
-                          ) : (
-                            <Input
-                              type="number"
-                              value={lot.actualQty}
-                              onChange={(e) => {
-                                const val = Number(e.target.value) || 0;
-                                setLots((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, actualQty: val } : item)),
-                                );
-                              }}
-                              className="mx-auto h-8 w-[70px] px-1.5 text-center text-[13px] font-bold"
-                            />
-                          )}
-                        </TableCell>
-                        <TableCell
-                          className={cn(
-                            'p-2 text-center font-bold',
-                            diff === 0 ? 'text-green-600' : diff > 0 ? 'text-blue-600' : 'text-red-600',
-                          )}
-                        >
-                          {diff > 0 ? `+${diff}` : diff}
-                        </TableCell>
-                        {!readOnly ? (
-                          <TableCell className="px-[10px] py-2 text-right">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              onClick={() => setLots((prev) => prev.filter((_, i) => i !== idx))}
-                              className="text-slate-400"
-                              title="Xóa dòng lô này"
-                            >
-                              <Trash2 size={13} />
-                            </Button>
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+              <EntryTable aria-label="Số lượng thực đếm theo lô" columns={lotColumns}>
+                {lots.map((lot, idx) => {
+                  const diff = (Number(lot.actualQty) || 0) - (Number(lot.systemQty) || 0);
+                  return (
+                    <EntryRow key={idx}>
+                      <EntryCell>
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <Layers size={13} color="#64748b" className="shrink-0" />
+                          <span className="break-all">{lot.lotNumber}</span>
+                        </div>
+                        {lot.expiryDate ? <span className="text-xs text-slate-500">HSD: {formatDate(lot.expiryDate)}</span> : null}
+                      </EntryCell>
+                      <EntryCell align="right" className="tabular-nums">{lot.systemQty}</EntryCell>
+                      <EntryCell align="right">
+                        {readOnly ? (
+                          <span className="font-semibold tabular-nums">{lot.actualQty}</span>
+                        ) : (
+                          <VnNumberInput
+                            maxDecimals={3}
+                            aria-label={`Thực đếm lô ${lot.lotNumber}`}
+                            value={String(lot.actualQty)}
+                            onChange={(value) => {
+                              const val = Number(value) || 0;
+                              setLots((prev) => prev.map((item, i) => (i === idx ? { ...item, actualQty: val } : item)));
+                            }}
+                            className={ENTRY_NUMBER_INPUT_CLASS}
+                            style={{ textAlign: 'right' }}
+                          />
+                        )}
+                      </EntryCell>
+                      <EntryCell align="right" className={cn('font-semibold tabular-nums', diff === 0 ? 'text-emerald-700' : diff > 0 ? 'text-blue-700' : 'text-red-700')}>
+                        {diff > 0 ? `+${diff}` : diff}
+                      </EntryCell>
+                      <EntryCell>{unit}</EntryCell>
+                      {!readOnly ? (
+                        <EntryCell align="right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() => setLots((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-slate-400"
+                            title="Xóa dòng lô này"
+                            aria-label={`Xóa lô ${lot.lotNumber}`}
+                          >
+                            <Trash2 size={13} />
+                          </Button>
+                        </EntryCell>
+                      ) : null}
+                    </EntryRow>
+                  );
+                })}
+              </EntryTable>
             </div>
           ) : null}
 
@@ -304,13 +359,13 @@ export function StocktakeLotSerialDrawer({
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-[14px] py-3">
                 <div>
-                  <span className="text-[13px] text-slate-500">Tổng sê-ri xác nhận có mặt:</span>
+                  <span className="text-sm text-slate-500">Tổng sê-ri xác nhận có mặt:</span>
                   <div className="text-xl font-extrabold text-blue-600">
                     {totalFoundSerials} / {serials.length} chiếc
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-[13px] text-slate-500">So với sổ sách:</span>
+                  <span className="text-sm text-slate-500">So với sổ sách:</span>
                   <div
                     className={cn(
                       'text-base font-bold',
@@ -332,74 +387,28 @@ export function StocktakeLotSerialDrawer({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleAddSerial();
                     }}
-                    className="h-8 flex-1 text-[13px]"
+                    className="h-8 flex-1 text-sm"
                   />
                   <Button
                     type="button"
                     onClick={handleAddSerial}
-                    className="bg-green-600 text-[13px] font-semibold text-white hover:bg-green-700"
+                    className="bg-green-600 text-sm font-semibold text-white hover:bg-green-700"
                   >
                     <QrCode size={14} /> Quét / Thêm
                   </Button>
                 </div>
               ) : null}
 
-              <div className="flex flex-col gap-1.5">
-                {serials.map((serial, idx) => (
-                  <div
-                    key={idx}
-                    className={cn(
-                      'flex items-center justify-between rounded-md border border-slate-200 px-3 py-2',
-                      serial.status === 'FOUND' ? 'bg-white' : serial.status === 'EXTRA' ? 'bg-blue-50' : 'bg-red-50',
-                    )}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[13px] font-bold text-slate-800">{serial.serialNumber}</span>
-                      {serial.status === 'EXTRA' ? (
-                        <span className="rounded bg-blue-100 px-[5px] py-px text-xs font-semibold text-blue-700">
-                          Phát hiện thừa
-                        </span>
-                      ) : serial.status === 'MISSING' ? (
-                        <span className="rounded bg-red-100 px-[5px] py-px text-xs font-semibold text-red-700">
-                          Không tìm thấy
-                        </span>
-                      ) : (
-                        <span className="rounded bg-green-100 px-[5px] py-px text-xs font-semibold text-green-700">
-                          Khớp sổ sách
-                        </span>
-                      )}
-                    </div>
-
-                    {!readOnly ? (
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => {
-                            setSerials((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, status: item.status === 'FOUND' ? 'MISSING' : 'FOUND' } : item,
-                              ),
-                            );
-                          }}
-                        >
-                          {serial.status === 'FOUND' ? 'Báo mất' : 'Đã tìm thấy'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => setSerials((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-slate-400"
-                        >
-                          <Trash2 size={13} />
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
+              <DataTable<SerialRow>
+                tableId="inventory.stocktake.serials"
+                aria-label="Sê-ri đối soát"
+                columns={serialColumns}
+                rows={serials.map((serial, index) => ({ ...serial, index }))}
+                rowKey={(serial) => serial.serialNumber}
+                pagination={{ defaultPageSize: 10 }}
+                empty="Chưa có sê-ri nào. Quét hoặc gõ số sê-ri để thêm."
+                className="rounded-md border border-slate-200"
+              />
             </div>
           ) : null}
         </div>

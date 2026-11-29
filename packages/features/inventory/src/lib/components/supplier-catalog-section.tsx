@@ -144,7 +144,7 @@ export function SupplierCatalogSection({
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
-        <h4 className="m-0 text-[14px]">Cách nhập nhà cung cấp</h4>
+        <h4 className="m-0 text-sm">Cách nhập nhà cung cấp</h4>
         <div role="radiogroup" aria-label="Cách nhập nhà cung cấp" className="flex flex-col gap-2">
           {MODE_OPTIONS.map((option) => (
             <label
@@ -165,7 +165,7 @@ export function SupplierCatalogSection({
               />
               <span className="flex flex-col">
                 <span className="text-sm font-medium">{option.label}</span>
-                <span className="text-[13px] text-slate-500">{option.hint}</span>
+                <span className="text-sm text-slate-500">{option.hint}</span>
               </span>
             </label>
           ))}
@@ -173,8 +173,8 @@ export function SupplierCatalogSection({
       </div>
 
       <div className="flex flex-col gap-2">
-        <h4 className="m-0 text-[14px]">Danh mục nhà cung cấp</h4>
-        <p className="m-0 text-[13px] text-slate-500">
+        <h4 className="m-0 text-sm">Danh mục nhà cung cấp</h4>
+        <p className="m-0 text-sm text-slate-500">
           Xóa một mục khỏi danh mục không đổi lô và phiếu đã lưu; mục đó chỉ không chọn được nữa.
         </p>
         <UnitCatalogEditor
@@ -190,8 +190,8 @@ export function SupplierCatalogSection({
       <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="m-0 text-[14px]">Nhập từ dữ liệu cũ</h4>
-            <p className="m-0 text-[13px] text-slate-500">
+            <h4 className="m-0 text-sm">Nhập từ dữ liệu cũ</h4>
+            <p className="m-0 text-sm text-slate-500">
               Nhà cung cấp đã gõ tay ở hồ sơ mặt hàng, lô và phiếu nhập, đã gộp các cách viết khác nhau. Duyệt rồi thêm
               vào danh mục; dữ liệu cũ không bị sửa.
             </p>
@@ -224,7 +224,7 @@ export function SupplierCatalogSection({
                 <Button type="button" size="sm" variant="outline" onClick={() => setPicked(new Set())}>
                   Bỏ chọn
                 </Button>
-                <span className="text-[13px] text-slate-500">
+                <span className="text-sm text-slate-500">
                   Đã chọn {picked.size} trên {addable.length}
                 </span>
               </div>
@@ -266,7 +266,7 @@ export function SupplierCatalogSection({
 
       <FormError error={error} />
       {notice ? (
-        <p role="status" className="m-0 text-[13px] text-emerald-700">
+        <p role="status" className="m-0 text-sm text-emerald-700">
           {notice}
         </p>
       ) : null}

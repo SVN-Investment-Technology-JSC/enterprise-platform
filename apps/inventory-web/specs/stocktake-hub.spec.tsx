@@ -62,15 +62,34 @@ function settings(allowSelfApproval: boolean) {
   return { 'documents.approval': { value: { allowSelfApproval }, version: 1 } };
 }
 
-function setup(options: {
+function line(patch: Record<string, unknown> = {}) {
+  return {
+    id: 'l-1',
+    sessionId: 'st-1',
+    materialId: 'm1',
+    materialCode: 'VT-001',
+    materialName: 'Cáp điện 3x2.5',
+    unit: 'Mét',
+    binLocation: 'Khu A / Kệ 1',
+    systemQuantity: 10,
+    difference: 0,
+    status: 'UNCOUNTED',
+    ...patch,
+  };
+}
+
+async function setup(options: {
+  lines?: Record<string, unknown>[];
+  sessions?: Record<string, unknown>[];
+  open?: boolean;
   session?: Record<string, unknown>;
   viewerId?: string;
   allowSelfApproval?: boolean;
   canApprove?: boolean;
   canCreate?: boolean;
 }) {
-  mockApi.loadStocktakes.mockResolvedValue([session(options.session)]);
-  mockApi.loadStocktakeLines.mockResolvedValue([]);
+  mockApi.loadStocktakes.mockResolvedValue(options.sessions ?? [session(options.session)]);
+  mockApi.loadStocktakeLines.mockResolvedValue(options.lines ?? []);
   mockApi.loadCurrentUserId.mockResolvedValue(options.viewerId);
   mockApi.loadInventorySettings.mockResolvedValue(settings(options.allowSelfApproval ?? false));
   const onNotice = jest.fn();
@@ -88,6 +107,11 @@ function setup(options: {
       <StocktakeHub workspace={WORKSPACE as never} onNotice={onNotice} />
     </InventoryPermissionsContext.Provider>,
   );
+  // Màn mở ở danh sách đợt; bấm dòng để vào hồ sơ đợt.
+  if (options.open !== false) {
+    fireEvent.click(await screen.findByText('KK-0001'));
+    await screen.findByText('KK-0001', { selector: 'h2' });
+  }
   return { onNotice };
 }
 
@@ -120,13 +144,13 @@ describe('StocktakeHub', () => {
   });
 
   it('người lập đợt không thấy nút "Duyệt & Ghi sổ" khi tắt tự duyệt', async () => {
-    setup({ viewerId: 'u-creator' });
+    await setup({ viewerId: 'u-creator' });
     await screen.findByText('Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.');
     expect(screen.queryByRole('button', { name: /Duyệt & Ghi sổ/ })).toBeNull();
   });
 
   it('người lập thấy nút duyệt khi cấu hình cho tự duyệt', async () => {
-    setup({ viewerId: 'u-creator', allowSelfApproval: true });
+    await setup({ viewerId: 'u-creator', allowSelfApproval: true });
     await waitForSettings();
     expect(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ })).toBeTruthy();
     expect(screen.queryByText('Bạn đã lập hoặc gửi duyệt đợt này, cần người khác duyệt.')).toBeNull();
@@ -135,7 +159,7 @@ describe('StocktakeHub', () => {
   it('người duyệt khác thấy nút, lỗi duyệt hiện bằng toast thay vì alert', async () => {
     const errorSpy = jest.spyOn(toast, 'error').mockImplementation(() => 'toast-id');
     mockApi.approveAndPostStocktake.mockRejectedValue(new Error('Bạn không có quyền duyệt và ghi sổ kiểm kê kho.'));
-    setup({ viewerId: 'u-approver' });
+    await setup({ viewerId: 'u-approver' });
     await waitForSettings();
     fireEvent.click(await screen.findByRole('button', { name: /Duyệt & Ghi sổ/ }));
     // Popconfirm hỏi lại; nút xác nhận cùng nhãn.
@@ -157,7 +181,7 @@ describe('StocktakeHub', () => {
         resolvePost = resolve;
       }),
     );
-    const { onNotice } = setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver' });
+    const { onNotice } = await setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver' });
     const button = await screen.findByRole('button', { name: /^Ghi sổ$/ });
     fireEvent.click(button);
     fireEvent.click(button);
@@ -170,14 +194,14 @@ describe('StocktakeHub', () => {
   });
 
   it('không có quyền duyệt thì không có nút "Ghi sổ" cho đợt APPROVED', async () => {
-    setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver', canApprove: false });
+    await setup({ session: { status: 'APPROVED' }, viewerId: 'u-approver', canApprove: false });
     await screen.findByText('KK-0001', { selector: 'h2' });
     expect(screen.queryByRole('button', { name: /^Ghi sổ$/ })).toBeNull();
   });
 
   it('huỷ đợt bắt buộc nhập lý do và gửi đúng lý do người dùng nhập', async () => {
     mockApi.cancelStocktakeSession.mockResolvedValue(session({ status: 'CANCELLED', cancelReason: 'Sai phạm vi kho' }));
-    const { onNotice } = setup({ session: { status: 'DRAFT' }, canCreate: true, viewerId: 'u-creator' });
+    const { onNotice } = await setup({ session: { status: 'DRAFT' }, canCreate: true, viewerId: 'u-creator' });
     fireEvent.click(await screen.findByRole('button', { name: 'Hủy đợt' }));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy đợt' }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Vui lòng nhập lý do hủy đợt kiểm kê.');
@@ -188,5 +212,75 @@ describe('StocktakeHub', () => {
     await waitFor(() => expect(mockApi.cancelStocktakeSession).toHaveBeenCalledWith('st-1', 'Sai phạm vi kho'));
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith('Đã hủy đợt kiểm kê KK-0001.'));
     expect(screen.queryByRole('button', { name: 'Xác nhận hủy đợt' })).toBeNull();
+  });
+  it('màn mở ở danh sách đợt dạng bảng chuẩn: bấm tiêu đề để sắp xếp, có chân phân trang', async () => {
+    await setup({
+      open: false,
+      sessions: [
+        session({ id: 'st-1', code: 'KK-0001', title: 'Đợt Bắc', status: 'COUNTING' }),
+        session({ id: 'st-2', code: 'KK-0002', title: 'Đợt An', status: 'POSTED' }),
+        session({ id: 'st-3', code: 'KK-0003', title: 'Đợt Cường', status: 'DRAFT' }),
+      ],
+    });
+    const table = await screen.findByRole('table', { name: 'Danh sách đợt kiểm kê' });
+    const titles = () => Array.from(table.querySelectorAll('tbody tr')).map((row) => row.querySelector('td')?.textContent ?? '');
+    expect(titles()[0]).toContain('Đợt Bắc');
+    fireEvent.click(screen.getByRole('button', { name: 'Sắp xếp theo Đợt kiểm kê' }));
+    expect(titles()[0]).toContain('Đợt An');
+    expect(titles()[2]).toContain('Đợt Cường');
+    fireEvent.click(screen.getByRole('button', { name: 'Sắp xếp theo Đợt kiểm kê' }));
+    expect(titles()[0]).toContain('Đợt Cường');
+    // Chân phân trang chuẩn và tay nắm kéo co giãn cột.
+    expect(screen.getByText('Trang 1 / 1')).toBeTruthy();
+    expect(screen.getByRole('separator', { name: 'Đổi độ rộng cột Đợt kiểm kê' })).toBeTruthy();
+  });
+
+  it('lọc danh sách đợt theo ô tìm và bỏ lọc bằng "Xoá bộ lọc"', async () => {
+    await setup({
+      open: false,
+      sessions: [
+        session({ id: 'st-1', code: 'KK-0001', title: 'Đợt Bắc' }),
+        session({ id: 'st-2', code: 'KK-0002', title: 'Đợt An' }),
+      ],
+    });
+    await screen.findByText('Đợt Bắc');
+    fireEvent.change(screen.getByLabelText('Tìm đợt kiểm kê'), { target: { value: 'KK-0002' } });
+    expect(screen.queryByText('Đợt Bắc')).toBeNull();
+    expect(screen.getByText('Đợt An')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá bộ lọc' }));
+    expect(screen.getByText('Đợt Bắc')).toBeTruthy();
+  });
+
+  it('bảng kiểm đếm: ô thực đếm căn phải, nhập số tính ngay chênh lệch và đánh dấu có thay đổi', async () => {
+    await setup({ session: { status: 'COUNTING' }, canCreate: true, viewerId: 'u-creator', lines: [line()] });
+    const table = await screen.findByRole('table', { name: 'Bảng kiểm đếm' });
+    // Tiêu đề cột số cùng căn phải với ô dữ liệu.
+    expect(screen.getByRole('columnheader', { name: /Thực đếm/ }).className).toContain('text-right');
+    expect(screen.getByRole('columnheader', { name: /Tồn sổ/ }).className).toContain('text-right');
+    // ĐVT là cột riêng (chữ căn trái), cột số chỉ có số.
+    expect(screen.getByRole('columnheader', { name: /ĐVT/ }).className).toContain('text-left');
+    expect(screen.getByText('Mét').closest('td')?.className).toContain('text-left');
+    const input = (await screen.findByLabelText('Thực đếm của VT-001')) as HTMLInputElement;
+    expect(input.style.textAlign).toBe('right');
+    fireEvent.change(input, { target: { value: '8' } });
+    // Lệch -2 hiện đỏ ở cột Lệch; nút Lưu chuyển sang "Lưu thay đổi *".
+    expect(table.querySelector('tbody tr')?.textContent).toContain('-2');
+    expect(screen.getByRole('button', { name: /Lưu thay đổi/ })).toBeTruthy();
+  });
+
+  it('bảng kiểm đếm không cắt chữ "…" và chuyển lọc theo trạng thái đếm', async () => {
+    await setup({
+      session: { status: 'COUNTING' },
+      canCreate: true,
+      lines: [
+        line({ id: 'l-1', materialCode: 'VT-001', actualQuantity: 10, status: 'MATCHED' }),
+        line({ id: 'l-2', materialCode: 'VT-002', materialName: 'Tên vật tư rất dài '.repeat(8) }),
+      ],
+    });
+    const table = await screen.findByRole('table', { name: 'Bảng kiểm đếm' });
+    expect(table.querySelectorAll('.truncate, .text-ellipsis, .whitespace-nowrap').length).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: /Chưa đếm/ }));
+    expect(screen.queryByText('VT-001')).toBeNull();
+    expect(screen.getByText('VT-002')).toBeTruthy();
   });
 });

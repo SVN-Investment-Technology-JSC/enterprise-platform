@@ -1449,9 +1449,55 @@ export const INVENTORY_SETTINGS_KEYS = [
   'costing.method',
   'warehouse.location.levels',
   'tracking.defaultByCategory',
+  'notifications.recipients',
 ] as const;
 
 export type InventorySettingsKey = (typeof INVENTORY_SETTINGS_KEYS)[number];
+
+// ------------------------------------------------- Người nhận thông báo của Kho
+
+/**
+ * Loại thông báo của Kho mà quản trị chọn người nhận. Mỗi loại ứng với một sự kiện outbox của Kho (`eventType`);
+ * Kho chỉ gửi tới chức danh/nhân viên đã chọn, KHÔNG gửi cho "mọi người có quyền ghi".
+ */
+export const INVENTORY_NOTIFICATION_KEYS = [
+  'ISSUE_REQUEST_CREATED',
+  'DOCUMENT_PENDING_APPROVAL',
+  'RETURN_PENDING',
+  'STOCKTAKE_PENDING',
+  'STOCK_LOW',
+  'RESERVATION_EXPIRING',
+] as const;
+export type InventoryNotificationKey = (typeof INVENTORY_NOTIFICATION_KEYS)[number];
+
+export const INVENTORY_NOTIFICATION_EVENT_TYPE: Readonly<Record<InventoryNotificationKey, string>> = {
+  ISSUE_REQUEST_CREATED: 'inventory.issue-request.created',
+  DOCUMENT_PENDING_APPROVAL: 'inventory.document.pending-approval',
+  RETURN_PENDING: 'inventory.return-request.created',
+  STOCKTAKE_PENDING: 'inventory.stocktake.pending',
+  STOCK_LOW: 'inventory.stock.low',
+  RESERVATION_EXPIRING: 'inventory.reservation.expiring',
+};
+
+export const INVENTORY_NOTIFICATION_LABEL: Readonly<Record<InventoryNotificationKey, { readonly label: string; readonly description: string }>> = {
+  ISSUE_REQUEST_CREATED: { label: 'Yêu cầu xuất mới từ đơn bán', description: 'Bán hàng gửi yêu cầu xuất kho (chứng từ xuất nháp) cần thủ kho xử lý.' },
+  DOCUMENT_PENDING_APPROVAL: { label: 'Chứng từ chờ duyệt', description: 'Chứng từ kho vừa được gửi duyệt, cần người duyệt xử lý.' },
+  RETURN_PENDING: { label: 'Phiếu nhập trả chờ thủ kho', description: 'Có phiếu nhập trả hàng bán (nháp) chờ ghi sổ khi hàng về kho.' },
+  STOCKTAKE_PENDING: { label: 'Kiểm kê chờ duyệt', description: 'Đợt kiểm kê đã gửi duyệt (kèm số dòng chênh lệch).' },
+  STOCK_LOW: { label: 'Hàng dưới mức tối thiểu', description: 'Tồn khả dụng của vật tư xuống dưới mức tối thiểu.' },
+  RESERVATION_EXPIRING: { label: 'Giữ chỗ sắp hết hạn', description: 'Giữ chỗ vật tư sắp hết hạn, cần gia hạn hoặc nhả.' },
+};
+
+/** Người nhận một loại thông báo: các chức danh (người đang giữ chức danh nhận) và/hoặc nhân viên cụ thể. */
+export interface InventoryNotificationRoute {
+  readonly positionIds: readonly string[];
+  readonly userIds: readonly string[];
+}
+
+/** Loại chưa có dòng (hoặc cả hai danh sách rỗng) nghĩa là CHƯA có người nhận: thông báo không gửi tới ai. */
+export interface InventoryNotificationRecipientsSettings {
+  readonly routes: Partial<Record<InventoryNotificationKey, InventoryNotificationRoute>>;
+}
 
 /** Danh sách id thẻ dashboard admin đã chọn. Thứ tự trong mảng là thứ tự hiển thị. */
 export interface DashboardCardSelection {
@@ -1668,6 +1714,7 @@ export interface InventorySettings {
   readonly 'costing.method': InventoryCostingSettings;
   readonly 'warehouse.location.levels': WarehouseLocationLevelsSettings;
   readonly 'tracking.defaultByCategory': TrackingDefaultsByCategory;
+  readonly 'notifications.recipients': InventoryNotificationRecipientsSettings;
 }
 
 export interface SettingsEntry<TValue> {

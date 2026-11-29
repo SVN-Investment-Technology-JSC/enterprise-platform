@@ -52,10 +52,12 @@ import {
   ServiceMaterialNotStockedError,
   WarehouseNotFoundError,
 } from '../domain/inventory.error.js';
+import { assetStatusEquivalents, normalizeAssetStatus } from '../domain/asset-status.js';
 import { likePattern } from '../domain/stock-movement.js';
 import type { LegacySupplierValue } from '../domain/supplier-catalog.js';
 import { reservationCreatedEvent } from './inventory-reservation-events.js';
 import {
+  EXPIRABLE_RESERVATION_SQL,
   OPEN_RESERVATION_STATUSES,
   loadReservationItems,
   mapReservation,
@@ -68,6 +70,7 @@ import {
   lowStockNotificationEvent,
   type InventoryNotificationEvent,
 } from './inventory-notification-events.js';
+import { loadNotificationRouting, notificationKeyOf } from './inventory-notification-routing.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -138,7 +141,7 @@ function mapMaterial(row: Row): Material {
       : Number(row.manufacture_year),
     supplier: opt(row.supplier),
     manufacturer: opt(row.manufacturer),
-    status: row.status ? (String(row.status) as Material['status']) : undefined,
+    status: row.status ? (normalizeAssetStatus(String(row.status)) as Material['status']) : undefined,
     usageState: opt(row.usage_state),
     type: opt(row.type),
     purchasePrice: row.purchase_price === null || row.purchase_price === undefined
@@ -201,7 +204,7 @@ function mapAsset(row: Row): Asset {
     type: row.type as Asset['type'],
     orgUnitId: opt(row.org_unit_id),
     serialNumber: opt(row.serial_number),
-    status: row.status as Asset['status'],
+    status: normalizeAssetStatus(opt(row.status)) as Asset['status'],
     criticality: row.criticality as Asset['criticality'],
     specs: (row.specs as Record<string, unknown>) ?? undefined,
     taskTemplate: (row.task_template as Asset['taskTemplate']) ?? [],
@@ -554,7 +557,7 @@ export class PostgresInventoryStore implements InventoryStore {
           patch.currency?.trim() || null,
           patch.isActive ?? null,
           patch.isSerialized ?? null,
-          patch.status ?? null,
+          normalizeAssetStatus(patch.status) ?? null,
           patch.usageState?.trim() || null,
           patch.type?.trim() || null,
           patch.kind ?? null,
@@ -883,7 +886,8 @@ export class PostgresInventoryStore implements InventoryStore {
     list: async (tenantId: string): Promise<Asset[]> => {
       const pool = await this.poolFor(tenantId);
       const result = await pool.query<Row>(
-        `SELECT * FROM inventory_schema.assets WHERE status <> 'DISPOSED' ORDER BY code`,
+        `SELECT * FROM inventory_schema.assets WHERE NOT (status = ANY($1::text[])) ORDER BY code`,
+        [assetStatusEquivalents('DISPOSED')],
       );
       return result.rows.map(mapAsset);
     },
@@ -907,7 +911,7 @@ export class PostgresInventoryStore implements InventoryStore {
           input.name,
           input.type,
           parentId ?? null,
-          input.status ?? 'OPERATING',
+          normalizeAssetStatus(input.status) ?? 'OPERATING',
           input.criticality ?? 'MEDIUM',
           input.internalCode ?? null,
           input.serialNumber ?? null,
@@ -985,7 +989,7 @@ export class PostgresInventoryStore implements InventoryStore {
           patch.specs === undefined ? null : JSON.stringify(patch.specs),
           patch.taskTemplate === undefined ? null : JSON.stringify(patch.taskTemplate),
           patch.name ?? null,
-          patch.status ?? null,
+          normalizeAssetStatus(patch.status) ?? null,
           patch.criticality ?? null,
           patch.internalCode ?? null,
           patch.serialNumber ?? null,
@@ -1171,7 +1175,7 @@ export class PostgresInventoryStore implements InventoryStore {
           patch.specs === undefined ? null : JSON.stringify(patch.specs),
           patch.taskTemplate === undefined ? null : JSON.stringify(patch.taskTemplate),
           patch.name ?? null,
-          patch.status ?? null,
+          normalizeAssetStatus(patch.status) ?? null,
           patch.criticality ?? null,
           patch.internalCode ?? null,
           patch.serialNumber ?? null,
@@ -1780,15 +1784,9 @@ export class PostgresInventoryStore implements InventoryStore {
         const reservation = await inTransaction(pool, async (client) => {
           // SKIP LOCKED: giữ hàng đang bị đường xuất khoá thì để lượt sau, không
           // chờ. Postgres kiểm lại điều kiện trên bản đã khoá, nên giữ hàng vừa
-          // được xuất đủ (COMPLETED) không bị chọn.
-          const header = await client.query<Row>(
-            `SELECT * FROM inventory_schema.reservations
-              WHERE status IN ('RESERVED', 'PARTIALLY_ISSUED')
-                AND expires_at IS NOT NULL AND expires_at < now()
-              ORDER BY expires_at, id
-              LIMIT 1
-              FOR UPDATE SKIP LOCKED`,
-          );
+          // được xuất đủ (COMPLETED) không bị chọn. Giữ hàng còn được chứng từ nháp, chờ duyệt, đã duyệt tham chiếu
+          // thì bỏ qua (không hết hạn dưới chân người đang làm phiếu xuất); lượt sau xét lại.
+          const header = await client.query<Row>(EXPIRABLE_RESERVATION_SQL);
           if (!header.rows[0]) return null;
           return releaseLockedReservation(
             client,
@@ -2028,8 +2026,9 @@ export class PostgresInventoryStore implements InventoryStore {
       const result = await pool.query<Row>(
         `SELECT * FROM inventory_schema.materials
           WHERE kind = 'ASSET' AND is_active = true AND assigned_employee_id IS NULL
-            AND COALESCE(status, 'OPERATING') = 'OPERATING'
+            AND (status IS NULL OR status = ANY($1::text[]))
           ORDER BY code`,
+        [assetStatusEquivalents('OPERATING')],
       );
       return result.rows.map(mapMaterial);
     },
@@ -2052,10 +2051,10 @@ export class PostgresInventoryStore implements InventoryStore {
           WHERE code = $1 AND kind = 'ASSET'
             AND ($2::uuid IS NULL
                  OR (is_active = true
-                     AND COALESCE(status, 'OPERATING') = 'OPERATING'
+                     AND (status IS NULL OR status = ANY($3::text[]))
                      AND (assigned_employee_id IS NULL OR assigned_employee_id = $2::uuid)))
          RETURNING *`,
-        [materialCode, employeeId],
+        [materialCode, employeeId, assetStatusEquivalents('OPERATING')],
       );
       return result.rows[0] ? mapMaterial(result.rows[0]) : null;
     },
@@ -2463,6 +2462,11 @@ export async function writeInventoryOutbox(
   tenantId: string,
   input: InventoryNotificationEvent,
 ): Promise<void> {
+  // Thông báo của Kho chỉ gửi tới người nhận đã cấu hình (chức danh/nhân viên); chưa cấu hình thì không ai nhận.
+  const routingKey = notificationKeyOf(input.type);
+  const payload = routingKey
+    ? { ...input.payload, ...(await loadNotificationRouting(client, routingKey)) }
+    : input.payload;
   const event = {
     id: randomUUID(),
     type: input.type,
@@ -2471,7 +2475,7 @@ export async function writeInventoryOutbox(
     tenantId,
     source: 'inventory',
     correlationId: input.aggregateId,
-    payload: input.payload,
+    payload,
   };
   await client.query(
     `INSERT INTO integration_schema.outbox_events

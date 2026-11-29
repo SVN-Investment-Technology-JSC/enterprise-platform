@@ -43,6 +43,7 @@ import {
   costAmount,
   inboundUnitCost,
   outboundUnitCost,
+  zeroCostIssueMessage,
 } from '../domain/costing.js';
 import {
   assertPostable,
@@ -53,7 +54,12 @@ import {
   stockEventKind,
 } from '../domain/stock-document-policy.js';
 import { assertReturnWithinIssued, type IssuedSourceLine } from '../domain/sales-return-policy.js';
-import { lowStockNotificationEvent } from './inventory-notification-events.js';
+import {
+  documentPendingApprovalEvent,
+  issueRequestCreatedEvent,
+  lowStockNotificationEvent,
+  returnRequestCreatedEvent,
+} from './inventory-notification-events.js';
 import { stockDocumentCancelledEvent, stockDocumentPostedEvent } from './inventory-stock-events.js';
 import { mapTransaction, writeInventoryOutbox } from './postgres-inventory-store.js';
 import { StockDocumentTracking } from './postgres-stock-tracking.js';
@@ -270,6 +276,27 @@ const RESERVATION_STATUS_LABELS:Readonly<Record<string, string>> = {
  * `FOR UPDATE` trước, nên hai người cùng bấm ghi sổ thì người sau chờ, đọc thấy
  * Đã ghi sổ và bị từ chối — tồn chỉ đổi một lần.
  */
+/** Yêu cầu xuất nháp từ phân hệ nguồn (Bán hàng, Bảo hành) chứ không phải phiếu lập tay. */
+function isIssueRequestDraft(document: StockDocument): boolean {
+  return (
+    document.status === 'DRAFT' &&
+    Boolean(document.sourceType && document.sourceId) &&
+    (document.docType === 'ISSUE_SALES' || document.docType === 'ISSUE_WARRANTY')
+  );
+}
+
+function documentEventInput(document: StockDocument, actorUserId: string | null | undefined) {
+  return {
+    documentId: document.id,
+    documentCode: document.code,
+    docType: document.docType,
+    warehouseCode: document.warehouseCode,
+    sourceType: document.sourceType ?? null,
+    sourceId: document.sourceId ?? null,
+    actorUserId: actorUserId ?? null,
+  };
+}
+
 export class PostgresStockDocumentStore implements StockDocumentStore {
   constructor(
     private readonly references: TenantDatabaseRegistry,
@@ -400,11 +427,26 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
   async create(tenantId: string, input: NewStockDocumentInput): Promise<StockDocument> {
     const pool = await this.poolFor(tenantId);
     return inTransaction(pool, async (client) => {
+      const replayed = await this.keyExists(client, input.idempotencyKey);
       const id = await this.insertDocument(client, input);
       const document = await this.load(client, id, false);
       if (!document) throw new StockDocumentNotFoundError(id);
+      // Yêu cầu xuất mới từ Bán hàng/Bảo hành (chứng từ nháp có nguồn): báo người nhận đã cấu hình, đúng một lần.
+      if (!replayed && isIssueRequestDraft(document)) {
+        await writeInventoryOutbox(client as PoolClient, tenantId, issueRequestCreatedEvent(documentEventInput(document, input.createdBy)));
+      }
       return document;
     });
+  }
+
+  /** Khoá chống lặp đã có chứng từ (lần gọi lại): không phát lại thông báo. */
+  private async keyExists(client: Queryable, key: string | undefined): Promise<boolean> {
+    if (!key) return false;
+    const found = await client.query<Row>(
+      `SELECT 1 FROM inventory_schema.stock_documents WHERE idempotency_key = $1`,
+      [key],
+    );
+    return found.rows.length > 0;
   }
 
   async change(
@@ -432,6 +474,13 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
           RETURNING ${atColumn} AS changed_at`,
           [current.id, change.to, change.actorId, change.reason ?? null],
         );
+        if (change.to === 'PENDING') {
+          await writeInventoryOutbox(
+            client as PoolClient,
+            tenantId,
+            documentPendingApprovalEvent(documentEventInput(current, change.actorId)),
+          );
+        }
         if (change.to === 'CANCELLED') {
           // Chứng từ có nguồn (yêu cầu xuất của đơn bán, bảo hành...) bị huỷ: báo phân hệ nguồn trong cùng transaction.
           const cancelled = stockDocumentCancelledEvent({
@@ -477,6 +526,11 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
                 SET status = 'PENDING', submitted_by = $2, submitted_at = now(), updated_at = now()
               WHERE id = $1`,
             [id, postedBy],
+          );
+          await writeInventoryOutbox(
+            client as PoolClient,
+            tenantId,
+            documentPendingApprovalEvent(documentEventInput(created, postedBy)),
           );
         }
         const pending = await this.load(client, id, false);
@@ -527,6 +581,8 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       const id = await this.insertDocument(client, input);
       const document = await this.load(client, id, false);
       if (!document) throw new StockDocumentNotFoundError(id);
+      // Báo người nhận "Phiếu nhập trả chờ thủ kho" đã cấu hình (thay cho việc báo mọi người có quyền ghi phiếu).
+      await writeInventoryOutbox(client as PoolClient, tenantId, returnRequestCreatedEvent(documentEventInput(document, input.createdBy)));
       return document;
     });
   }
@@ -1115,7 +1171,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       approvalWaived: options.approvalWaivedFor?.(document.docType),
     });
     const isReversal = Boolean(document.reversesDocumentId);
-    await this.assertPostableMaterials(client, document);
+    const materialKinds = await this.assertPostableMaterials(client, document);
 
     // ISS-BE-066: lô mới, hạn dùng còn thiếu của dòng nhập chỉ ghi vào bảng lô lúc này.
     document = await this.materializeDraftLots(client, document, postedBy);
@@ -1208,6 +1264,18 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
       const quantity = Math.abs(movement.delta);
       // Giá vốn tính trên số dư TRƯỚC movement này, rồi cập nhật bình quân (D4).
       costs[index] = this.priceMovement(document, movement, balance, costs, sourceLineCosts, isReversal);
+      // Thiếu dòng tồn thì để lỗi thiếu tồn bên dưới báo; có tồn mà giá vốn bình quân 0 thì chặn xuất bán, bảo hành.
+      const zeroCost =
+        movement.delta < 0 && balance && balance.quantity > 0
+          ? zeroCostIssueMessage({
+              docType: document.docType,
+              materialKind: materialKinds.get(movement.materialId),
+              materialCode: movement.materialCode,
+              unitCost: costs[index].unitCost,
+              isReversal,
+            })
+          : null;
+      if (zeroCost) throw new InventoryError('ISSUE_ZERO_COST', `Dòng ${movement.lineNo}: ${zeroCost}`, 409);
       if (movement.lotId && lotTotals.has(key)) {
         lotTotals.set(key, round3((lotTotals.get(key) ?? 0) + movement.delta));
       }
@@ -1531,7 +1599,10 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
    * serial ở mọi loại chứng từ, dòng nhập lẫn dòng xuất (ISS-BE-005). Điều chuyển
    * chỉ có dòng xuất; vế nhập ở kho đích dùng đúng serial của dòng xuất.
    */
-  private async assertPostableMaterials(client: Queryable, document: StockDocument): Promise<void> {
+  private async assertPostableMaterials(
+    client: Queryable,
+    document: StockDocument,
+  ): Promise<ReadonlyMap<string, string>> {
     const result = await client.query<Row>(
       `SELECT id, code, kind, is_serialized FROM inventory_schema.materials WHERE id = ANY($1::uuid[])`,
       [[...new Set(document.lines.map((line) => line.materialId))]],
@@ -1547,6 +1618,7 @@ export class PostgresStockDocumentStore implements StockDocumentStore {
         assertSerializedLine(line, line.serials?.length ?? 0, 'posting');
       }
     }
+    return new Map([...materials].map(([id, row]) => [id, str(row.kind)]));
   }
 
   /** Tổng tồn các lô theo (kho, vật tư); chỉ trả cặp đang có lô. */

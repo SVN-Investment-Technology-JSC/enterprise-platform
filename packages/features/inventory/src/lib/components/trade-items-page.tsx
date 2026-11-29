@@ -10,8 +10,8 @@ import type {
   UpdateMaterialRequest,
   Warehouse,
 } from '@enterprise-platform/contracts-inventory';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Download, Plus, Search, Upload } from 'lucide-react';
+import { toast } from '@enterprise-platform/shared-ui';
+import { Download, Plus, QrCode, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   createMaterial,
@@ -28,13 +28,11 @@ import {
 import {
   EMPTY_FILTER,
   TRADE_STATUS_LABEL,
-  PAGE_SIZES,
   TRADE_GROUP_LABEL,
   categoryChoices,
   exportTradeItems,
   filterTradeItems,
   formatSalePrice,
-  paginate,
   tradeGroupOf,
   usageChoices,
   usageLabel,
@@ -43,7 +41,7 @@ import {
   type TradeStatus,
 } from '../trade-items.model';
 import type { StockRow } from './material-drawer-sections';
-import { TablePager } from './table-pager';
+import { PrintQrDialog } from './print-qr-dialog';
 import { TradeItemDrawer } from './trade-item-drawer';
 import { TradeItemFormDialog } from './trade-item-form-dialog';
 import { TradeStatusBadge } from './trade-status-badge';
@@ -51,8 +49,9 @@ import { TradeItemImportDialog } from './trade-item-import-dialog';
 import type { CatalogAdditions } from '../trade-import.model';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
-import { Input } from '../ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterReset, FilterSearch, FilterSelect } from '../ui/filter-bar';
 
 /** Số dòng mỗi yêu cầu nhập Excel; 50 dòng dài nhất cũng còn xa mức 100 KB. */
 const IMPORT_BATCH_SIZE = 50;
@@ -95,10 +94,13 @@ export function TradeItemsPage({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string>();
   const [filter, setFilter] = useState<TradeFilter>(EMPTY_FILTER);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [selectedCode, setSelectedCode] = useState<string>();
   const [dialog, setDialog] = useState<{ kind: 'form' } | { kind: 'import' }>();
+  /** Mã đang tích chọn để in tem QR (giữ khi đổi bộ lọc). */
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [printing, setPrinting] = useState(false);
+  /** Vị trí kệ chính của từng mã, nạp khi mở hộp thoại in. */
+  const [shelves, setShelves] = useState<ReadonlyMap<string, string>>(new Map());
   const [saving, setSaving] = useState(false);
 
   const reload = useCallback(async () => {
@@ -145,22 +147,15 @@ export function TradeItemsPage({
     };
   }, [filter.search]);
   const filtered = useMemo(() => filterTradeItems(items, filter, locationMatches), [items, filter, locationMatches]);
-  const view = useMemo(() => paginate(filtered, page, pageSize), [filtered, page, pageSize]);
   const selected = items.find((item) => item.code === selectedCode);
 
   const change = (patch: Partial<TradeFilter>) => {
     setFilter((current) => ({ ...current, ...patch }));
-    setPage(1);
   };
 
   const statusOptions = (Object.keys(TRADE_STATUS_LABEL) as TradeStatus[]).map((value) => ({
     value,
     label: TRADE_STATUS_LABEL[value],
-  }));
-
-  const groupOptions = (Object.keys(TRADE_GROUP_LABEL) as TradeGroup[]).map((value) => ({
-    value,
-    label: TRADE_GROUP_LABEL[value],
   }));
 
   /**
@@ -240,148 +235,237 @@ export function TradeItemsPage({
     return { created, updated, skipped, failures };
   };
 
+  const groupOptions = [
+    { value: '', label: 'Mọi nhóm' },
+    ...(Object.keys(TRADE_GROUP_LABEL) as TradeGroup[]).map((value) => ({ value, label: TRADE_GROUP_LABEL[value] })),
+  ];
+  const categoryFilterOptions = [{ value: '', label: 'Mọi phân loại' }, ...categoryOptions];
+  const usageFilterOptions = [{ value: '', label: 'Mọi cách sử dụng' }, ...usageOptions];
+  const isFiltered =
+    filter.search !== EMPTY_FILTER.search ||
+    filter.group !== EMPTY_FILTER.group ||
+    filter.category !== EMPTY_FILTER.category ||
+    filter.usage !== EMPTY_FILTER.usage ||
+    filter.status !== EMPTY_FILTER.status;
+
+  const allChecked = filtered.length > 0 && filtered.every((item) => checked.has(item.code));
+  const someChecked = !allChecked && filtered.some((item) => checked.has(item.code));
+  const toggleOne = (code: string) =>
+    setChecked((current) => {
+      const next = new Set(current);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  const toggleAll = () =>
+    setChecked((current) => {
+      const next = new Set(current);
+      if (allChecked) for (const item of filtered) next.delete(item.code);
+      else for (const item of filtered) next.add(item.code);
+      return next;
+    });
+  const openPrint = () => {
+    setPrinting(true);
+    // Vị trí kệ chỉ để in thêm trên tem: lỗi thì in không có kệ.
+    loadStorageLocations({ limit: 5000 })
+      .then((rows) => {
+        const map = new Map<string, string>();
+        for (const row of rows) if (row.isPrimary || !map.has(row.materialCode)) map.set(row.materialCode, row.locationText);
+        setShelves(map);
+      })
+      .catch(() => undefined);
+  };
+  const printItems = useMemo(
+    () =>
+      items
+        .filter((item) => checked.has(item.code))
+        .map((item) => ({ code: item.code, name: item.name, unit: item.unit, location: shelves.get(item.code) })),
+    [items, checked, shelves],
+  );
+
+  const columns = useMemo<DataColumn<Material>[]>(() => {
+    // Mã đã ngừng dùng: chữ xám hơn để phân biệt ngay trong danh sách "Tất cả trạng thái".
+    const tone = (item: Material) => (item.isActive ? undefined : 'text-slate-500');
+    return [
+      {
+        key: 'select',
+        header: (
+          <input
+            type="checkbox"
+            aria-label="Chọn tất cả hàng hóa đang lọc"
+            title="Chọn tất cả đang lọc để in mã QR"
+            className="cursor-pointer"
+            checked={allChecked}
+            ref={(element) => {
+              if (element) element.indeterminate = someChecked;
+            }}
+            onChange={toggleAll}
+          />
+        ),
+        label: 'Chọn',
+        width: 44,
+        minWidth: 44,
+        align: 'center',
+        sortValue: false,
+        render: (item) => (
+          <span className="inline-flex" onClick={(event) => event.stopPropagation()}>
+            <input
+              type="checkbox"
+              aria-label={`Chọn ${item.code}`}
+              className="cursor-pointer"
+              checked={checked.has(item.code)}
+              onChange={() => toggleOne(item.code)}
+            />
+          </span>
+        ),
+      },
+      {
+        key: 'code',
+        header: 'Mã',
+        width: 140,
+        minWidth: 100,
+        sortValue: (item) => item.code,
+        render: (item) => <span className={cn('font-mono text-sm', tone(item))}>{item.code}</span>,
+      },
+      {
+        key: 'name',
+        header: 'Tên',
+        width: 280,
+        minWidth: 160,
+        sortValue: (item) => item.name,
+        render: (item) => <span className={tone(item)}>{item.name}</span>,
+      },
+      {
+        key: 'group',
+        header: 'Nhóm',
+        width: 100,
+        minWidth: 84,
+        sortValue: (item) => TRADE_GROUP_LABEL[tradeGroupOf(item)],
+        render: (item) => <span className={tone(item)}>{TRADE_GROUP_LABEL[tradeGroupOf(item)]}</span>,
+      },
+      {
+        key: 'category',
+        header: 'Phân loại',
+        width: 150,
+        minWidth: 100,
+        sortValue: (item) => item.tradeCategory,
+        render: (item) => <span className={tone(item)}>{item.tradeCategory || '—'}</span>,
+      },
+      {
+        key: 'unit',
+        header: 'ĐVT',
+        width: 76,
+        minWidth: 72,
+        sortValue: (item) => item.unit,
+        render: (item) => <span className={cn('text-sm text-slate-600', tone(item))}>{item.unit || '—'}</span>,
+      },
+      {
+        key: 'usage',
+        header: 'Sử dụng',
+        width: 140,
+        minWidth: 100,
+        sortValue: (item) => usageLabel(item.tradeMode),
+        render: (item) => <span className={tone(item)}>{usageLabel(item.tradeMode) || '—'}</span>,
+      },
+      {
+        key: 'price',
+        header: 'Giá',
+        width: 120,
+        minWidth: 90,
+        align: 'right',
+        sortValue: (item) => item.salePrice,
+        render: (item) => <span className={cn('tabular-nums', tone(item))}>{formatSalePrice(item.salePrice)}</span>,
+      },
+      {
+        key: 'status',
+        header: 'Trạng thái',
+        width: 140,
+        minWidth: 124,
+        sortValue: (item) => (item.isActive ? 1 : 0),
+        render: (item) => <TradeStatusBadge active={item.isActive} />,
+      },
+    ];
+  }, [checked, allChecked, someChecked]);
+
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-[1_1_480px] flex-wrap items-center gap-2">
-          <div className="relative flex min-w-[180px] flex-[0_1_280px] items-center">
-            <Search size={14} className="pointer-events-none absolute left-[0.65rem] text-slate-400" />
-            <Input
-              className="pl-8"
-              value={filter.search}
-              placeholder="Tìm mã, tên, barcode hoặc vị trí…"
-              aria-label="Tìm hàng hóa"
-              onChange={(event) => change({ search: event.target.value })}
-            />
-          </div>
-          <div className="w-[150px]">
-            <SearchableSelect
-              options={groupOptions}
-              value={filter.group}
-              placeholder="Nhóm"
-              onChange={(value) =>
-                // Phân loại thuộc danh sách của từng nhóm: đổi nhóm thì bỏ phân loại đang lọc.
-                change({ group: (value || '') as TradeGroup | '', category: '' })
-              }
-              clearable
-              height={36}
-            />
-          </div>
-          <div className="w-[190px]">
-            <SearchableSelect
-              options={categoryOptions}
-              value={filter.category}
-              placeholder="Phân loại"
-              onChange={(value) => change({ category: value || '' })}
-              clearable
-              height={36}
-            />
-          </div>
-          <div className="w-[170px]">
-            <SearchableSelect
-              options={usageOptions}
-              value={filter.usage}
-              placeholder="Sử dụng"
-              onChange={(value) => change({ usage: value || '' })}
-              clearable
-              height={36}
-            />
-          </div>
-          <div className="w-[170px]">
-            <SearchableSelect
-              options={statusOptions}
-              value={filter.status}
-              placeholder="Trạng thái"
-              onChange={(value) => change({ status: (value || 'ACTIVE') as TradeStatus })}
-              clearable={false}
-              height={36}
-            />
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {canManage ? (
-            <Button type="button" variant="outline" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'import' })}>
-              <Upload size={14} className="mr-1.5 -mt-px" />
-              Nhập Excel
+      <FillCard>
+        <FilterBar>
+          <FilterSearch
+            value={filter.search}
+            placeholder="Tìm mã, tên, barcode hoặc vị trí…"
+            aria-label="Tìm hàng hóa"
+            onChange={(value) => change({ search: value })}
+          />
+          <FilterSelect
+            aria-label="Lọc theo nhóm"
+            value={filter.group}
+            options={groupOptions}
+            // Phân loại thuộc danh sách của từng nhóm: đổi nhóm thì bỏ phân loại đang lọc.
+            onChange={(value) => change({ group: (value || '') as TradeGroup | '', category: '' })}
+          />
+          <FilterSelect
+            aria-label="Lọc theo phân loại"
+            value={filter.category}
+            options={categoryFilterOptions}
+            searchable
+            onChange={(value) => change({ category: value || '' })}
+          />
+          <FilterSelect
+            aria-label="Lọc theo cách sử dụng"
+            value={filter.usage}
+            options={usageFilterOptions}
+            onChange={(value) => change({ usage: value || '' })}
+          />
+          <FilterSelect
+            aria-label="Lọc theo trạng thái"
+            value={filter.status}
+            options={statusOptions}
+            onChange={(value) => change({ status: (value || 'ACTIVE') as TradeStatus })}
+          />
+          {isFiltered ? <FilterReset onClick={() => change(EMPTY_FILTER)} /> : null}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {canManage ? (
+              <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'import' })}>
+                <Upload size={14} />
+                Nhập Excel
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={checked.size === 0} onClick={openPrint}>
+              <QrCode size={14} />
+              In mã QR{checked.size > 0 ? ` (${checked.size})` : ''}
             </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            className="whitespace-nowrap"
-            disabled={filtered.length === 0}
-            onClick={() => exportTradeItems(filtered)}
-          >
-            <Download size={14} className="mr-1.5 -mt-px" />
-            Xuất Excel
-          </Button>
-          {canManage ? (
-            <Button type="button" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'form' })}>
-              <Plus size={14} className="mr-1.5 -mt-px" />
-              Tạo mới
+            <Button type="button" variant="outline" size="lg" className="whitespace-nowrap" disabled={filtered.length === 0} onClick={() => exportTradeItems(filtered)}>
+              <Download size={14} />
+              Xuất Excel
             </Button>
-          ) : null}
-        </div>
-      </div>
+            {canManage ? (
+              <Button type="button" size="lg" className="whitespace-nowrap" onClick={() => setDialog({ kind: 'form' })}>
+                <Plus size={14} />
+                Tạo mới
+              </Button>
+            ) : null}
+          </div>
+        </FilterBar>
 
-      {view.total === 0 ? (
-        <p className="m-0 py-8 text-center text-slate-500" role={loadError ? 'alert' : undefined}>
-          {loading
-            ? 'Đang tải…'
-            : (loadError ?? (items.length === 0 ? 'Chưa có hàng hóa nào.' : 'Không có hàng hóa phù hợp bộ lọc.'))}
-        </p>
-      ) : (
-        <TableWrap className="rounded-xl border border-slate-200 bg-white">
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableHeaderCell>Mã</TableHeaderCell>
-                <TableHeaderCell>Tên</TableHeaderCell>
-                <TableHeaderCell>Nhóm</TableHeaderCell>
-                <TableHeaderCell>Phân loại</TableHeaderCell>
-                <TableHeaderCell>Đơn vị</TableHeaderCell>
-                <TableHeaderCell>Sử dụng</TableHeaderCell>
-                <TableHeaderCell className="text-left">Giá</TableHeaderCell>
-                <TableHeaderCell>Trạng thái</TableHeaderCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {view.rows.map((item) => (
-                <TableRow
-                  key={item.id}
-                  tabIndex={0}
-                  className={cn('cursor-pointer', !item.isActive && 'bg-slate-100 text-slate-500')}
-                  onClick={() => setSelectedCode(item.code)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') setSelectedCode(item.code);
-                  }}
-                >
-                  <TableCell>{item.code}</TableCell>
-                  <TableCell>{item.name}</TableCell>
-                  <TableCell>{TRADE_GROUP_LABEL[tradeGroupOf(item)]}</TableCell>
-                  <TableCell>{item.tradeCategory || '—'}</TableCell>
-                  <TableCell>{item.unit}</TableCell>
-                  <TableCell>{usageLabel(item.tradeMode) || '—'}</TableCell>
-                  <TableCell className="text-left">{formatSalePrice(item.salePrice)}</TableCell>
-                  <TableCell>
-                    <TradeStatusBadge active={item.isActive} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableWrap>
-      )}
-
-      <TablePager
-        view={view}
-        pageSize={pageSize}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(1);
-        }}
-        onPageChange={setPage}
-      />
+        <DataTable<Material>
+          tableId="inventory.goods.items"
+          aria-label="Danh sách hàng hóa"
+          className="min-h-0 flex-1"
+          columns={columns}
+          rows={filtered}
+          rowKey={(item) => item.id}
+          selectedKey={selected?.id ?? null}
+          onRowClick={(item) => setSelectedCode(item.code)}
+          loading={loading}
+          pagination={{ defaultPageSize: 20 }}
+          empty={
+            <span role={loadError ? 'alert' : undefined}>
+              {loadError ?? (items.length === 0 ? 'Chưa có hàng hóa nào.' : 'Không có hàng hóa phù hợp bộ lọc.')}
+            </span>
+          }
+        />
+      </FillCard>
 
       {selected ? (
         <TradeItemDrawer
@@ -425,6 +509,7 @@ export function TradeItemsPage({
         />
       ) : null}
 
+      {printing ? <PrintQrDialog items={printItems} onClose={() => setPrinting(false)} /> : null}
       {dialog?.kind === 'form' ? (
         <TradeItemFormDialog
           catalog={catalog}

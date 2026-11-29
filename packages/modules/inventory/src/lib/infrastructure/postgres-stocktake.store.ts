@@ -28,6 +28,8 @@ import {
   StocktakeNotFoundError,
   WarehouseNotFoundError,
 } from '../domain/inventory.error.js';
+import { stocktakePendingEvent } from './inventory-notification-events.js';
+import { writeInventoryOutbox } from './postgres-inventory-store.js';
 import { lineFigures, nextStocktakeCode, round3 } from '../domain/stocktake-policy.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -440,6 +442,18 @@ export class PostgresStocktakeStore implements StocktakeStore {
                     reject_reason = NULL, updated_at = now()
               WHERE id = $1`,
             [current.id, change.actorId],
+          );
+          // Báo người nhận "Kiểm kê chờ duyệt" đã cấu hình, kèm số dòng chênh lệch.
+          await writeInventoryOutbox(
+            client as PoolClient,
+            tenantId,
+            stocktakePendingEvent({
+              sessionId: current.id,
+              sessionCode: current.code,
+              warehouseCode: current.warehouseCode,
+              varianceLines: lines.filter((line) => line.status === 'SURPLUS' || line.status === 'DEFICIT').length,
+              actorUserId: change.actorId,
+            }),
           );
           break;
         case 'COUNTING':

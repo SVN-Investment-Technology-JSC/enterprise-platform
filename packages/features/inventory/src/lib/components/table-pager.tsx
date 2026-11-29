@@ -20,7 +20,7 @@ export function TablePager({
   const pageSizeOptions = PAGE_SIZES.map((value) => ({ value: String(value), label: `${value} / trang` }));
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-slate-600">
+    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
       <div className="flex items-center gap-2">
         <span>Số bản ghi mỗi trang</span>
         <div className="w-[120px]">

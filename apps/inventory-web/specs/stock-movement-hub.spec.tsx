@@ -209,7 +209,7 @@ describe('Tab Xuất/nhập kho', () => {
     expect(calls.some((call) => call.includes('/stock-movements?'))).toBe(true);
     // Giao diện không tự ghép danh sách chứng từ với sổ giao dịch.
     expect(calls.some((call) => /\/stock-documents\?/.test(call))).toBe(false);
-    expect(screen.getByRole('columnheader', { name: 'Nguồn phát sinh' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: /Nguồn phát sinh/ })).toBeTruthy();
     expect(screen.getAllByText('Kiểm kê').length).toBeGreaterThan(0);
     expect(screen.getByText('Bút toán cũ')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Chờ duyệt (3)' })).toBeTruthy();

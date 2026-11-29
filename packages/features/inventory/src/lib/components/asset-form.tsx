@@ -117,7 +117,7 @@ export function AssetForm({
                 <Button
                   type="button"
                   variant="link"
-                  className="h-auto p-0 text-[13px]"
+                  className="h-auto p-0 text-sm"
                   onClick={() => {
                     setIsCustomCode((prev) => !prev);
                   }}

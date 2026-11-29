@@ -1,6 +1,6 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Asset } from '@enterprise-platform/contracts-inventory';
+import type { Asset, InstalledMaterial } from '@enterprise-platform/contracts-inventory';
 import {
   AssetDetail,
   InventoryPermissionsContext,
@@ -50,7 +50,14 @@ function asset(patch: Partial<Asset> = {}): Asset {
   };
 }
 
-function renderDetail(props: { asset: Asset; assets?: Asset[]; canManage?: boolean }) {
+function renderDetail(props: {
+  asset: Asset;
+  assets?: Asset[];
+  canManage?: boolean;
+  installed?: InstalledMaterial[];
+  onHandByCode?: ReadonlyMap<string, number>;
+  onSelectAsset?: (id: string) => void;
+}) {
   const onSaved = jest.fn();
   const view = render(
     <InventoryPermissionsContext.Provider
@@ -63,7 +70,14 @@ function renderDetail(props: { asset: Asset; assets?: Asset[]; canManage?: boole
         canApproveStocktake: false,
       }}
     >
-      <AssetDetail asset={props.asset} assets={props.assets} onSaved={onSaved} />
+      <AssetDetail
+        asset={props.asset}
+        assets={props.assets}
+        installed={props.installed}
+        onHandByCode={props.onHandByCode}
+        onSelectAsset={props.onSelectAsset}
+        onSaved={onSaved}
+      />
     </InventoryPermissionsContext.Provider>,
   );
   return { ...view, onSaved };
@@ -177,6 +191,72 @@ describe('AssetDetail', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Kế hoạch bảo trì/ }));
     expect(await screen.findByText('Bảo dưỡng quý IV')).toBeTruthy();
     expect(screen.getByText('Đã lên lịch')).toBeTruthy();
+  });
+
+  it('đầu chi tiết: tên, mã mono, nhãn tình trạng và cấp trọng yếu, vị trí; không cắt chữ, không cỡ chữ lẻ', async () => {
+    const root = asset({ id: 'a-root', code: 'TRAM-1', name: 'Trạm biến áp Savina', type: 'PLANT' });
+    const child = asset({ parentId: 'a-root', status: 'MAINTENANCE', criticality: 'CRITICAL' });
+    const { container } = renderDetail({ asset: child, assets: [root, child] });
+    await waitFor(() => expect(mockLoadHistory).toHaveBeenCalled());
+    expect(screen.getByRole('heading', { name: 'Máy bơm 22323' })).toBeTruthy();
+    const code = screen.getByText('22323', { selector: 'span.font-mono' });
+    expect(code.className).not.toMatch(/\bbg-/);
+    expect(screen.getByText('Đang bảo trì')).toBeTruthy();
+    expect(screen.getByText('Trọng yếu')).toBeTruthy();
+    expect(screen.getByTestId('asset-location').textContent).toBe('Trạm biến áp Savina');
+    expect(container.innerHTML).not.toMatch(/truncate|line-clamp|text-ellipsis|text-\[\d+px\]/);
+  });
+
+  it('các tab con theo thứ tự thống nhất và chỉ một tab đang chọn', async () => {
+    renderDetail({ asset: asset() });
+    await waitFor(() => expect(mockLoadHistory).toHaveBeenCalled());
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      'Thông số',
+      'Cấu trúc',
+      'Phụ tùng (BOM)',
+      'Tài liệu',
+      'Lịch sử vận hành',
+      'Kế hoạch bảo trì',
+    ]);
+    expect(tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true')).toHaveLength(1);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tabs[1]);
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(tabs[0].getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('tab Cấu trúc: cây phần tử bên dưới, số lượng lắp, ĐVT và tồn kho ở các cột riêng', async () => {
+    const root = asset({ id: 'a-root', code: 'TRAM-1', name: 'Trạm biến áp Savina' });
+    const sys = asset({ id: 'a-sys', code: 'HT-1', name: 'Hệ thống tự dùng', parentId: 'a-root' });
+    const cable = asset({ id: 'a-cable', code: 'CAP-01', name: 'Cáp trung thế 24kV', type: 'COMPONENT', parentId: 'a-sys' });
+    const installed: InstalledMaterial[] = [
+      { unitId: 'a-cable', unitCode: 'CAP-01', materialCode: 'CAP-TT-01', materialName: 'Cáp trung thế', quantity: 120, unit: 'Mét' },
+    ];
+    const onSelectAsset = jest.fn();
+    renderDetail({ asset: root, assets: [root, sys, cable], installed, onHandByCode: new Map([['CAP-TT-01', 3000]]), onSelectAsset });
+    await waitFor(() => expect(mockLoadHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('tab', { name: 'Cấu trúc' }));
+    const tree = screen.getByRole('tree', { name: 'Cấu trúc của Trạm biến áp Savina' });
+    expect(within(tree).getAllByRole('treeitem')).toHaveLength(3);
+    // Tiêu đề cột: số lượng, ĐVT, tồn kho là ba cột tách biệt.
+    for (const header of ['Số lượng lắp', 'ĐVT', 'Tồn kho']) expect(screen.getByText(header)).toBeTruthy();
+    const row = within(tree).getByTitle(/ · CAP-01$/) as HTMLElement;
+    const quantity = within(row).getByText('120');
+    expect(quantity.className).toContain('text-right');
+    expect(within(row).getByText('Mét')).not.toBe(quantity);
+    expect(row.textContent).not.toContain('120 Mét');
+    expect(within(row).getByText('3.000')).toBeTruthy();
+    // Bấm dòng của phần tử khác thì chuyển sang xem phần tử đó.
+    fireEvent.click(row);
+    expect(onSelectAsset).toHaveBeenCalledWith('a-cable');
+  });
+
+  it('tab Cấu trúc của thiết bị không có phần tử con: báo trống', async () => {
+    renderDetail({ asset: asset() });
+    await waitFor(() => expect(mockLoadHistory).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('tab', { name: 'Cấu trúc' }));
+    expect(screen.getByText('Thiết bị này chưa có phần tử, vật tư hay phụ tùng bên dưới.')).toBeTruthy();
   });
 
   it('assetLocationChain dừng khi gặp vòng lặp hoặc cha không có trong danh sách', () => {

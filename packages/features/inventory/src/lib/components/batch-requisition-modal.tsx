@@ -11,9 +11,19 @@ import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../ui/table';
+import { ENTRY_NUMBER_INPUT_CLASS, EntryCell, EntryRow, EntryTable, type EntryColumn } from '../ui/entry-table';
 import { Textarea } from '../ui/textarea';
 import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+
+/** Cột bảng vật tư của phiếu yêu cầu: tổng bề rộng vừa hộp thoại, số lượng căn phải. */
+const ITEM_COLUMNS: EntryColumn[] = [
+  { key: 'no', header: 'STT', width: 56, align: 'center' },
+  { key: 'material', header: 'Vật tư', width: 180 },
+  { key: 'quantity', header: 'Số lượng xuất', width: 120, align: 'right' },
+  { key: 'unit', header: 'ĐVT', width: 64 },
+  { key: 'serial', header: 'Serial xuất', width: 180 },
+  { key: 'status', header: 'Tồn kho & Trạng thái', width: 190 },
+];
 
 export interface BatchItemState {
   materialCode: string;
@@ -227,7 +237,7 @@ export function BatchRequisitionModal({
             </div>
             <div>
               <DialogTitle>Xử lý Phiếu yêu cầu cấp phát vật tư ({req.lines.length} hạng mục)</DialogTitle>
-              <p className="mt-0.5 mx-0 mb-0 text-[13px] text-slate-500">
+              <p className="mt-0.5 mx-0 mb-0 text-sm text-slate-500">
                 Hồ sơ <strong>{req.code}</strong> • Bảng kê: <code>{req.csvFileName}</code>
                 {req.assetCode ? ` • Thiết bị nhận: ${req.assetCode}` : ''}
               </p>
@@ -246,7 +256,7 @@ export function BatchRequisitionModal({
           <DialogBody className="flex flex-col gap-4">
             {errorMessage ? (
               <div
-                className="py-2.5 px-3.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-[14px] flex items-center gap-2"
+                className="py-2.5 px-3.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2"
               >
                 <AlertTriangle size={16} />
                 <span>{errorMessage}</span>
@@ -254,14 +264,14 @@ export function BatchRequisitionModal({
             ) : null}
 
             {!approved ? (
-              <div className="py-2.5 px-3.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[14px] flex items-center gap-2">
+              <div className="py-2.5 px-3.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-center gap-2">
                 <AlertTriangle size={16} />
                 <span>Hồ sơ {req.code} chưa được duyệt xong ở Quy trình nên chưa cấp vật tư được.</span>
               </div>
             ) : null}
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-[13px] font-semibold text-slate-700 whitespace-nowrap">Kho xuất cho cả yêu cầu:</span>
+              <span className="text-sm font-semibold text-slate-700 whitespace-nowrap">Kho xuất cho cả yêu cầu:</span>
               <SearchableSelect
                 className="max-w-95 flex-1"
                 height={32}
@@ -286,7 +296,7 @@ export function BatchRequisitionModal({
                 />
                 <div>
                   <div
-                    className={cn('text-[14px] font-bold', stockSummary.allReady ? 'text-green-700' : 'text-slate-900')}
+                    className={cn('text-sm font-bold', stockSummary.allReady ? 'text-green-700' : 'text-slate-900')}
                   >
                     {stockSummary.allReady
                       ? 'Kho đã có đủ hàng sẵn sàng xuất cho toàn bộ danh sách!'
@@ -299,7 +309,7 @@ export function BatchRequisitionModal({
               <div className="flex items-center gap-1.5 flex-wrap">
                 {stockSummary.singleCount > 0 ? (
                   <span
-                    className="py-0.5 px-2 rounded-xl text-[12px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    className="py-0.5 px-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
                     title="Vật tư có đủ hàng tại 1 kho đơn lẻ"
                   >
                     ● {stockSummary.singleCount} sẵn sàng
@@ -308,7 +318,7 @@ export function BatchRequisitionModal({
 
                 {stockSummary.transferCount > 0 ? (
                   <span
-                    className="py-0.5 px-2 rounded-xl text-[12px] font-semibold bg-amber-50 text-amber-700 border border-amber-200"
+                    className="py-0.5 px-2 rounded-xl text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200"
                     title="Vật tư đủ nếu gom hoặc điều chuyển giữa các kho"
                   >
                     ▲ {stockSummary.transferCount} cần gom kho
@@ -317,7 +327,7 @@ export function BatchRequisitionModal({
 
                 {stockSummary.shortageCount > 0 ? (
                   <span
-                    className="py-0.5 px-2 rounded-xl text-[12px] font-semibold bg-red-50 text-red-700 border border-red-200"
+                    className="py-0.5 px-2 rounded-xl text-xs font-semibold bg-red-50 text-red-700 border border-red-200"
                     title="Vật tư thiếu trên toàn bộ hệ thống kho"
                   >
                     ✕ {stockSummary.shortageCount} thiếu hàng
@@ -331,12 +341,12 @@ export function BatchRequisitionModal({
               className="py-3 px-3.5 rounded-lg bg-green-50 border border-green-200 flex flex-col gap-2"
             >
               <div className="flex items-center justify-between">
-                <span className="text-[14px] font-bold text-green-800">
+                <span className="text-sm font-bold text-green-800">
                   Phân loại hạch toán & Gán thiết bị bảo trì:
                 </span>
               </div>
               <div className="flex items-center gap-5">
-                <Label className="inline-flex cursor-pointer items-center gap-1.5 text-[14px] font-semibold text-slate-800">
+                <Label className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-slate-800">
                   <input
                     type="radio"
                     name="batch_purpose"
@@ -345,7 +355,7 @@ export function BatchRequisitionModal({
                   />
                   Lắp đặt / Thay thế cho thiết bị <span className="text-green-600">(Cộng vào "Đang sử dụng")</span>
                 </Label>
-                <Label className="inline-flex cursor-pointer items-center gap-1.5 text-[14px] font-semibold text-slate-500">
+                <Label className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-slate-500">
                   <input
                     type="radio"
                     name="batch_purpose"
@@ -358,7 +368,7 @@ export function BatchRequisitionModal({
 
               {isAssignToAsset ? (
                 <div className="flex items-center gap-2.5 mt-1">
-                  <span className="text-[13px] font-semibold text-slate-700 whitespace-nowrap">
+                  <span className="text-sm font-semibold text-slate-700 whitespace-nowrap">
                     Thiết bị tiếp nhận:
                   </span>
                   <SearchableSelect
@@ -372,7 +382,7 @@ export function BatchRequisitionModal({
                     value={selectedAssetCode}
                     onChange={setSelectedAssetCode}
                   />
-                  <span className="text-[12px] text-green-700">
+                  <span className="text-xs text-green-700">
                     Các vật tư xuất ra sẽ được tự động cộng vào cột <strong>"Đang sử dụng"</strong>.
                   </span>
                 </div>
@@ -380,142 +390,119 @@ export function BatchRequisitionModal({
             </div>
 
             {/* Bảng danh sách vật tư */}
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <Table className="bg-white text-[13px]">
-                <TableHead>
-                  <TableRow className="bg-slate-100 text-left text-slate-600 hover:bg-slate-100">
-                    <TableHeaderCell className="px-3 py-2 border-b border-b-slate-200 w-[35px]">
-                      STT
-                    </TableHeaderCell>
-                    <TableHeaderCell className="px-3 py-2 border-b border-b-slate-200">Vật tư</TableHeaderCell>
-                    <TableHeaderCell className="px-3 py-2 border-b border-b-slate-200 w-[125px]">
-                      Số lượng xuất
-                    </TableHeaderCell>
-                    <TableHeaderCell className="px-3 py-2 border-b border-b-slate-200 w-57.5">
-                      Serial xuất
-                    </TableHeaderCell>
-                    <TableHeaderCell className="px-3 py-2 border-b border-b-slate-200 w-52.5">
-                      Tồn kho & Trạng thái
-                    </TableHeaderCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {items.map((item, idx) => {
-                    const status = itemStatuses[idx];
-                    return (
-                      <TableRow
-                        key={`${item.materialCode}-${idx}`}
-                        className={cn(
-                          'border-b border-b-slate-100',
-                          status.overdraw ? 'bg-rose-50 hover:bg-rose-50' : idx % 2 === 1 ? 'bg-slate-50/60' : 'bg-white',
-                        )}
-                      >
-                        <TableCell className="px-3 py-2 text-slate-500 text-center">
-                          {idx + 1}
-                        </TableCell>
-                        <TableCell className="px-3 py-2">
-                          <div className="font-semibold text-blue-600">{item.materialCode}</div>
-                          <div className="text-[12px] text-slate-600">{item.materialName}</div>
-                        </TableCell>
-                        <TableCell className="px-3 py-2">
-                          <div className="flex items-center justify-end gap-1">
-                            <VnNumberInput
-                              maxDecimals={getUnitQuantityConfig(item.unit).step === '1' ? 0 : 2}
-                              value={String(item.quantity)}
-                              onChange={(value) => handleItemChange(idx, { quantity: Number(value) || 0 })}
-                              className={cn(
-                                'w-[75px] rounded-sm border px-2 py-[5px] text-[13px] font-bold',
-                                status.overdraw ? 'border-red-500' : 'border-slate-300',
-                              )}
-                            />
-                            <span className="text-[12px] text-slate-500 min-w-[25px]">
-                              {item.unit}
-                            </span>
+            <EntryTable aria-label="Vật tư của phiếu yêu cầu" columns={ITEM_COLUMNS}>
+              {items.map((item, idx) => {
+                const status = itemStatuses[idx];
+                return (
+                  <EntryRow key={`${item.materialCode}-${idx}`} className={cn(status.overdraw && 'bg-rose-50')}>
+                    <EntryCell align="center" className="tabular-nums text-slate-500">
+                      {idx + 1}
+                    </EntryCell>
+                    <EntryCell>
+                      <div className="break-all font-mono text-sm font-semibold text-slate-800">{item.materialCode}</div>
+                      <div className="text-slate-800">{item.materialName}</div>
+                    </EntryCell>
+                    <EntryCell align="right">
+                      <div className="flex items-center justify-end">
+                        <VnNumberInput
+                          maxDecimals={getUnitQuantityConfig(item.unit).step === '1' ? 0 : 2}
+                          aria-label={`Số lượng xuất của ${item.materialCode}`}
+                          value={String(item.quantity)}
+                          onChange={(value) => handleItemChange(idx, { quantity: Number(value) || 0 })}
+                          className={cn(
+                            ENTRY_NUMBER_INPUT_CLASS,
+                            'font-semibold',
+                            status.overdraw && 'border-red-500',
+                          )}
+                          style={{ textAlign: 'right' }}
+                        />
+                      </div>
+                      {status.overdraw && status.available > 0 ? (
+                        <div className="mt-[3px]">
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="xs"
+                            className="h-auto p-0 text-xs underline"
+                            onClick={() => handleItemChange(idx, { quantity: status.available })}
+                          >
+                            Lấy tồn ({status.available})
+                          </Button>
+                        </div>
+                      ) : null}
+                    </EntryCell>
+                    <EntryCell>{item.unit}</EntryCell>
+                    <EntryCell>
+                      {status.serialized ? (
+                        <>
+                          <Input
+                            value={item.serialText}
+                            onChange={(e) => handleItemChange(idx, { serialText: e.target.value })}
+                            placeholder="Nhập serial, cách nhau bằng dấu phẩy"
+                            aria-label={`Serial xuất của ${item.materialCode}`}
+                            className={cn('h-8 text-sm', status.serialsMissing && 'border-red-500')}
+                          />
+                          <div className={cn('mt-0.5 text-xs', status.serialsMissing ? 'text-red-700' : 'text-slate-500')}>
+                            Đã nhập {status.serialCount}/{formatNumber(item.quantity)} serial
                           </div>
-                          {status.overdraw && status.available > 0 ? (
-                            <div className="mt-[3px]">
-                              <Button
-                                type="button"
-                                variant="link"
-                                size="xs"
-                                className="h-auto p-0 text-[12px] underline"
-                                onClick={() => handleItemChange(idx, { quantity: status.available })}
-                              >
-                                Lấy tồn ({status.available})
-                              </Button>
-                            </div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="px-3 py-2">
-                          {status.serialized ? (
-                            <>
-                              <Input
-                                value={item.serialText}
-                                onChange={(e) => handleItemChange(idx, { serialText: e.target.value })}
-                                placeholder="Nhập serial, cách nhau bằng dấu phẩy"
-                                aria-label={`Serial xuất của ${item.materialCode}`}
-                                className={cn('h-8 text-[13px]', status.serialsMissing && 'border-red-500')}
-                              />
-                              <div className={cn('mt-0.5 text-[12px]', status.serialsMissing ? 'text-red-600' : 'text-slate-500')}>
-                                Đã nhập {status.serialCount}/{formatNumber(item.quantity)} serial
-                              </div>
-                            </>
-                          ) : (
-                            <span className="text-[12px] text-slate-400">Không theo dõi serial</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="px-3 py-2">
-                          {status.tier === 'single_ready' ? (
-                            <Badge variant="outline"
-                              className="h-auto gap-[3px] py-0.5 px-[7px] text-[12px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200"
-                            >
-                              ● Sẵn sàng (tồn {formatNumber(status.onHand)})
-                            </Badge>
-                          ) : status.tier === 'transfer_needed' ? (
-                            <Badge variant="outline"
-                              className="h-auto gap-[3px] py-0.5 px-[7px] text-[12px] font-semibold bg-amber-50 text-amber-700 border-amber-200"
-                              title={`Kho chọn có ${formatNumber(status.onHand)}, tổng liên kho có ${formatNumber(status.totalAvail)}`}
-                            >
-                              ▲ Gom kho (kho {formatNumber(status.onHand)} / gom {formatNumber(status.totalAvail)})
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline"
-                              className="h-auto gap-[3px] py-0.5 px-[7px] text-[12px] font-semibold bg-red-50 text-red-700 border-red-200"
-                              title={`Toàn hệ thống chỉ còn ${formatNumber(status.totalAvail)}`}
-                            >
-                              ✕ Thiếu hàng (tổng còn {formatNumber(status.totalAvail)})
-                            </Badge>
-                          )}
-                          {status.overdraw ? (
-                            <div className="text-[12px] text-red-600 mt-0.5 font-medium">
-                              Kho chọn chỉ còn {formatNumber(status.available)} khả dụng.
-                            </div>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                        </>
+                      ) : (
+                        <span className="text-xs text-slate-500">Không theo dõi serial</span>
+                      )}
+                    </EntryCell>
+                    <EntryCell>
+                      {status.tier === 'single_ready' ? (
+                        <Badge
+                          variant="outline"
+                          className="h-auto gap-[3px] whitespace-normal border-emerald-200 bg-emerald-50 px-[7px] py-0.5 text-left text-xs font-semibold text-emerald-700"
+                        >
+                          ● Sẵn sàng (tồn {formatNumber(status.onHand)})
+                        </Badge>
+                      ) : status.tier === 'transfer_needed' ? (
+                        <Badge
+                          variant="outline"
+                          className="h-auto gap-[3px] whitespace-normal border-amber-200 bg-amber-50 px-[7px] py-0.5 text-left text-xs font-semibold text-amber-700"
+                          title={`Kho chọn có ${formatNumber(status.onHand)}, tổng liên kho có ${formatNumber(status.totalAvail)}`}
+                        >
+                          ▲ Gom kho (kho {formatNumber(status.onHand)} / gom {formatNumber(status.totalAvail)})
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="h-auto gap-[3px] whitespace-normal border-red-200 bg-red-50 px-[7px] py-0.5 text-left text-xs font-semibold text-red-700"
+                          title={`Toàn hệ thống chỉ còn ${formatNumber(status.totalAvail)}`}
+                        >
+                          ✕ Thiếu hàng (tổng còn {formatNumber(status.totalAvail)})
+                        </Badge>
+                      )}
+                      {status.overdraw ? (
+                        <div className="mt-0.5 text-xs font-medium text-red-700">
+                          Kho chọn chỉ còn {formatNumber(status.available)} khả dụng.
+                        </div>
+                      ) : null}
+                    </EntryCell>
+                  </EntryRow>
+                );
+              })}
+            </EntryTable>
 
             {/* Ghi chú chứng từ chung */}
             <div className="flex flex-col gap-[5px]">
-              <Label className="text-[14px] text-slate-700">
+              <Label className="text-sm text-slate-700">
                 Ghi chú chứng từ xuất / tham chiếu quy trình:
               </Label>
               <Textarea
                 rows={2}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                className="text-[13px]"
+                className="text-sm"
               />
             </div>
           </DialogBody>
 
           {/* Modal Footer */}
           <DialogFooter className="justify-between">
-            <div className="flex items-center gap-1.5 text-[13px] text-slate-500">
+            <div className="flex items-center gap-1.5 text-sm text-slate-500">
               <CheckCircle2 size={15} color="#16a34a" />
               <span>
                 {isAssignToAsset ? (

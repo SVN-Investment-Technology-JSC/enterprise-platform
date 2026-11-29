@@ -17,6 +17,7 @@ import { ShieldAlert, Workflow, History } from 'lucide-react';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { loadApprovalPolicyLog, loadApprovalPositions, saveInventorySetting } from '../inventory-api';
 import { Button } from '../ui/button';
+import { DataTable, type DataColumn } from '../ui/data-table';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 
@@ -50,6 +51,25 @@ const GROUP_OPTIONS = [{ value: INHERIT, label: 'Theo mặc định' }, ...MODE_
 const SELF_OPTIONS = [
   { value: 'no', label: 'Chặn: người lập không tự duyệt' },
   { value: 'yes', label: 'Cho phép người lập tự duyệt' },
+];
+
+/** Lịch sử thay đổi chính sách: thời gian, nội dung đổi (trước → sau), lý do. */
+const LOG_COLUMNS: DataColumn<ApprovalPolicyChange>[] = [
+  { key: 'changedAt', header: 'Thời gian', width: 120, minWidth: 96, sortValue: (change) => change.changedAt, render: (change) => formatDate(change.changedAt) },
+  {
+    key: 'change',
+    header: 'Thay đổi',
+    width: 420,
+    minWidth: 220,
+    sortValue: (change) => describe(change.current),
+    render: (change) => (
+      <>
+        {describe(change.previous)}
+        <br />→ <strong>{describe(change.current)}</strong>
+      </>
+    ),
+  },
+  { key: 'reason', header: 'Lý do', width: 280, minWidth: 160, sortValue: (change) => change.reason, render: (change) => change.reason },
 ];
 
 const CARD = 'flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-[1.1rem] shadow-sm';
@@ -146,8 +166,8 @@ function Note({ tone, children }: { tone: 'amber' | 'red'; children: ReactNode }
       role={tone === 'red' ? 'alert' : 'note'}
       className={
         tone === 'red'
-          ? 'm-0 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700'
-          : 'm-0 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] leading-normal text-amber-800'
+          ? 'm-0 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700'
+          : 'm-0 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-normal text-amber-800'
       }
     >
       {children}
@@ -216,7 +236,7 @@ function SaveBar({
             onChange={(event) => setReason(event.target.value)}
             className="h-9"
           />
-          <span className={reasonError ? 'text-[13px] text-red-600' : 'text-[13px] text-slate-500'}>
+          <span className={reasonError ? 'text-sm text-red-600' : 'text-sm text-slate-500'}>
             {reasonError || 'Tối thiểu 10 ký tự.'}
           </span>
         </div>
@@ -316,14 +336,18 @@ export function ApprovalPolicySection({
               : 'Đang bắt buộc duyệt'}
           </span>
         </header>
-        <p className="m-0 text-[13px] leading-normal text-slate-500">
+        <p className="m-0 text-sm leading-normal text-slate-500">
           Chọn cách duyệt cho từng nhóm chứng từ. Nhóm chọn "Theo mặc định" dùng cách ở dòng đầu. Chuyển kho tính chung cả
           hai vế; kiểm kê và chứng từ đảo có luật duyệt riêng, chưa theo bảng này.
         </p>
 
         <div className="overflow-hidden rounded-md border border-slate-200">
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,18rem)] items-center gap-3 border-b border-slate-100 bg-slate-50 px-3 py-2 max-sm:grid-cols-1">
-            <span className="text-[13px] font-semibold text-slate-800">Mặc định cho mọi chứng từ</span>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,18rem)] gap-3 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-600 max-sm:hidden">
+            <span>Nhóm chứng từ</span>
+            <span>Cách duyệt</span>
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,18rem)] items-center gap-3 border-b border-slate-100 px-3 py-2 max-sm:grid-cols-1">
+            <span className="text-sm font-semibold text-slate-800">Mặc định cho mọi chứng từ</span>
             <SearchableSelect
               options={MODE_OPTIONS}
               value={mode}
@@ -347,7 +371,7 @@ export function ApprovalPolicySection({
               key={group}
               className="grid grid-cols-[minmax(0,1fr)_minmax(0,18rem)] items-center gap-3 border-b border-slate-100 px-3 py-2 last:border-b-0 max-sm:grid-cols-1"
             >
-              <span className="text-[13px] text-slate-700">{INVENTORY_APPROVAL_GROUP_LABEL[group]}</span>
+              <span className="text-sm text-slate-800">{INVENTORY_APPROVAL_GROUP_LABEL[group]}</span>
               <SearchableSelect
                 options={GROUP_OPTIONS}
                 value={overrides[group] ?? INHERIT}
@@ -417,7 +441,7 @@ export function ApprovalPolicySection({
             {saved.allowSelfApproval ? 'Đang cho phép tự duyệt' : 'Đang chặn tự duyệt'}
           </span>
         </header>
-        <p className="m-0 text-[13px] leading-normal text-slate-500">
+        <p className="m-0 text-sm leading-normal text-slate-500">
           Mặc định người lập không được tự duyệt chứng từ của chính mình. Chỉ bật ngoại lệ khi tổ chức không có người duyệt
           thay thế.
         </p>
@@ -459,20 +483,18 @@ export function ApprovalPolicySection({
             Lịch sử thay đổi
           </h3>
           {log.length === 0 ? (
-            <p className="m-0 text-[13px] text-slate-500">Chưa có thay đổi nào.</p>
+            <p className="m-0 text-sm text-slate-500">Chưa có thay đổi nào.</p>
           ) : (
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {log.map((change) => (
-                <li key={change.id} className="rounded-md border border-slate-100 bg-slate-50 px-3 py-2 text-[13px]">
-                  <div className="text-slate-800">
-                    {describe(change.previous)}
-                    <br />→ <strong>{describe(change.current)}</strong>
-                  </div>
-                  <div className="text-slate-600">Lý do: {change.reason}</div>
-                  <div className="text-xs text-slate-400">{formatDate(change.changedAt)}</div>
-                </li>
-              ))}
-            </ul>
+            <DataTable<ApprovalPolicyChange>
+              tableId="inventory.settings.approval-log"
+              aria-label="Lịch sử thay đổi chính sách duyệt"
+              columns={LOG_COLUMNS}
+              rows={log}
+              rowKey={(change) => change.id}
+              className="max-h-[420px] rounded-md border border-slate-200"
+              pagination={{ defaultPageSize: 10 }}
+              defaultSort={{ key: 'changedAt', direction: 'desc' }}
+            />
           )}
         </section>
       ) : null}

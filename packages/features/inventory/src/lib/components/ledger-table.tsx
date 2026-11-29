@@ -1,8 +1,6 @@
 'use client';
 
 import type { Material, TransactionType } from '@enterprise-platform/contracts-inventory';
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Download } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { InventoryLedgerRow } from '../inventory-api';
@@ -16,10 +14,10 @@ import {
 } from '../inventory-labels';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
-import { Card, CardHeader, CardTitle } from '../ui/card';
-import { cn } from '../ui/cn';
-import { Label } from '../ui/label';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
+import { DataTable, type DataColumn } from '../ui/data-table';
+import { FillCard } from '../ui/fill-card';
+import { FilterBar, FilterDateRange, FilterReset, FilterSelect } from '../ui/filter-bar';
+import { DateTimeCell, ListHeader, MovementTypeTag, QuantityText, unitColumn } from './movement-cells';
 
 export function LedgerTable({
   rows,
@@ -77,132 +75,124 @@ export function LedgerTable({
     });
   };
 
-  return (
-    <Card className="gap-0">
-      <CardHeader className="mb-4 flex-row flex-wrap items-center justify-between gap-3">
-        <CardTitle className="m-0 text-base font-bold tracking-[-0.02em] text-slate-900">Nhật ký giao dịch</CardTitle>
-        <div className="flex items-center gap-3">
-          <span className="text-[0.8125rem] tabular-nums text-slate-500">
-            {formatNumber(visible.length)}
-            {filtered ? ` / ${formatNumber(all.length)}` : ''} giao dịch
+  const columns: DataColumn<InventoryLedgerRow>[] = [
+    {
+      key: 'code',
+      header: 'Chứng từ',
+      width: 210,
+      minWidth: 184,
+      sortValue: (entry) => entry.transactionCode,
+      render: (entry) => <span className="break-words font-semibold text-blue-700">{entry.transactionCode}</span>,
+    },
+    {
+      key: 'createdAt',
+      header: 'Thời gian',
+      width: 120,
+      minWidth: 108,
+      sortValue: (entry) => entry.createdAt,
+      render: (entry) => <DateTimeCell value={entry.createdAt} format={formatDateTime} />,
+    },
+    {
+      key: 'type',
+      header: 'Loại',
+      width: 124,
+      minWidth: 112,
+      sortValue: (entry) => TRANSACTION_TYPE_LABEL[entry.type as TransactionType] ?? entry.type,
+      render: (entry) => (
+        <MovementTypeTag label={TRANSACTION_TYPE_LABEL[entry.type as TransactionType] ?? entry.type} direction={entry.quantity < 0 ? 'out' : 'in'} />
+      ),
+    },
+    {
+      key: 'material',
+      header: 'Vật tư',
+      width: 230,
+      minWidth: 150,
+      sortValue: (entry) => materialById.get(entry.materialId)?.code ?? '',
+      render: (entry) => {
+        const material = materialById.get(entry.materialId);
+        return (
+          <span className="flex flex-col">
+            <span className="break-words font-medium">
+              {material?.code ?? '—'}
+              {material?.isActive === false ? (
+                <Badge variant="outline" className="ml-1.5 h-auto rounded px-1.5 py-px text-xs font-medium text-slate-500">
+                  Ngừng dùng
+                </Badge>
+              ) : null}
+            </span>
+            {material?.name ? <span className="break-words text-xs text-slate-500">{material.name}</span> : null}
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            className="gap-1.5"
-            onClick={handleExport}
-          >
-            <Download size={15} />
-            <span>Xuất Excel</span>
-          </Button>
-        </div>
-      </CardHeader>
+        );
+      },
+    },
+    {
+      key: 'warehouse',
+      header: 'Kho',
+      width: 120,
+      minWidth: 84,
+      sortValue: (entry) => warehouseById.get(entry.warehouseId) ?? '',
+      render: (entry) => warehouseById.get(entry.warehouseId) ?? '—',
+    },
+    {
+      key: 'quantity',
+      header: 'Biến động',
+      width: 124,
+      minWidth: 104,
+      align: 'right',
+      sortValue: (entry) => entry.quantity,
+      render: (entry) => <QuantityText direction={entry.quantity < 0 ? 'out' : 'in'} value={entry.quantity} />,
+    },
+    unitColumn((entry) => materialById.get(entry.materialId)?.unit),
+    {
+      key: 'reference',
+      header: 'Nguồn',
+      width: 220,
+      minWidth: 130,
+      sortValue: (entry) => referenceLabel(entry.referenceType),
+      render: (entry) => (
+        <span className="flex flex-col">
+          <span className="break-words">{referenceLabel(entry.referenceType)}</span>
+          {entry.note ? <span className="break-words text-xs text-slate-500">{formatNoteDates(entry.note)}</span> : null}
+        </span>
+      ),
+    },
+  ];
 
-      <div className="mb-[0.35rem] mt-[0.9rem] flex flex-wrap items-end gap-[0.7rem]">
-        <div className="flex min-w-[13rem] flex-col gap-1">
-          <Label className="text-xs font-bold text-slate-500">Loại giao dịch</Label>
-          <SearchableSelect
-            options={typeOptions}
-            value={type}
-            placeholder="Tất cả"
-            onChange={(val) => setType(val)}
-            clearable
-          />
-        </div>
-        <div className="flex min-w-[11rem] flex-col gap-1">
-          <Label className="text-xs font-bold text-slate-500">Kho</Label>
-          <SearchableSelect
-            options={warehouseOptions}
-            value={warehouseId}
-            placeholder="Tất cả"
-            onChange={(val) => setWarehouseId(val)}
-            clearable
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-bold text-slate-500">Từ ngày</Label>
-          <div className="min-w-[9.5rem]">
-            <DatePickerInput value={from} onChange={setFrom} height={34} />
-          </div>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-bold text-slate-500">Đến ngày</Label>
-          <div className="min-w-[9.5rem]">
-            <DatePickerInput value={to} onChange={setTo} height={34} />
-          </div>
-        </div>
+  return (
+    <FillCard>
+      <ListHeader title="Nhật ký giao dịch" subtitle={`${formatNumber(visible.length)}${filtered ? ` / ${formatNumber(all.length)}` : ''} giao dịch`}>
+        <Button type="button" variant="outline" onClick={handleExport}>
+          <Download size={15} />
+          Xuất Excel
+        </Button>
+      </ListHeader>
+
+      <FilterBar>
+        <FilterSelect aria-label="Loại giao dịch" value={type} options={typeOptions} onChange={setType} />
+        <FilterSelect aria-label="Kho" searchable value={warehouseId} options={warehouseOptions} onChange={setWarehouseId} />
+        <FilterDateRange fromLabel="Từ ngày" toLabel="Đến ngày" from={from} to={to} onFromChange={setFrom} onToChange={setTo} />
         {filtered ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
+          <FilterReset
             onClick={() => {
               setType('');
               setWarehouseId('');
               setFrom('');
               setTo('');
             }}
-          >
-            Xoá lọc
-          </Button>
+          />
         ) : null}
-      </div>
+      </FilterBar>
 
-      <TableWrap className="rounded-[0.85rem] border border-slate-200 bg-white">
-        <Table>
-          <TableHead>
-            <tr>
-              <TableHeaderCell>Chứng từ</TableHeaderCell>
-              <TableHeaderCell>Thời gian</TableHeaderCell>
-              <TableHeaderCell>Loại</TableHeaderCell>
-              <TableHeaderCell>Vật tư</TableHeaderCell>
-              <TableHeaderCell>Kho</TableHeaderCell>
-              <TableHeaderCell className="text-center">Biến động</TableHeaderCell>
-              <TableHeaderCell>Nguồn</TableHeaderCell>
-            </tr>
-          </TableHead>
-          <TableBody>
-            {visible.map((entry) => (
-              <TableRow key={entry.id}>
-                <TableCell className="font-bold text-slate-900">{entry.transactionCode}</TableCell>
-                <TableCell>{formatDateTime(entry.createdAt)}</TableCell>
-                <TableCell>{TRANSACTION_TYPE_LABEL[entry.type as TransactionType] ?? entry.type}</TableCell>
-                <TableCell className="font-bold text-slate-900">
-                  <div className="flex items-center gap-[6px]">
-                    <span>{materialById.get(entry.materialId)?.code ?? '—'}</span>
-                    {materialById.get(entry.materialId)?.isActive === false ? (
-                      <Badge variant="outline" className="h-auto rounded px-[5px] py-px text-[12px] font-medium text-slate-500">
-                        Ngừng dùng
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <span className="mt-[0.2rem] block text-[0.8125rem] font-normal text-slate-500">{materialById.get(entry.materialId)?.name}</span>
-                </TableCell>
-                <TableCell>{warehouseById.get(entry.warehouseId) ?? '—'}</TableCell>
-                <TableCell
-                  className={cn(
-                    'text-center font-bold tabular-nums',
-                    entry.quantity < 0 ? 'text-red-700' : 'text-green-700',
-                  )}
-                >
-                  {entry.quantity > 0 ? '+' : ''}
-                  {formatNumber(entry.quantity)}
-                </TableCell>
-                <TableCell>
-                  {referenceLabel(entry.referenceType)}
-                  {entry.note ? <span className="mt-[0.2rem] block text-[0.8125rem] font-normal text-slate-500">{formatNoteDates(entry.note)}</span> : null}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {visible.length === 0 ? (
-          <p className="m-0 py-8 text-center text-slate-500">
-            {all.length === 0 ? 'Chưa có giao dịch.' : 'Không có giao dịch nào khớp bộ lọc.'}
-          </p>
-        ) : null}
-      </TableWrap>
-    </Card>
+      <DataTable<InventoryLedgerRow>
+        tableId="inventory.ledger.table"
+        aria-label="Nhật ký giao dịch kho"
+        columns={columns}
+        rows={visible}
+        rowKey={(entry) => entry.id}
+        className="min-h-0 flex-1"
+        empty={all.length === 0 ? 'Chưa có giao dịch.' : 'Không có giao dịch nào khớp bộ lọc.'}
+        pagination={{ defaultPageSize: 20 }}
+      />
+    </FillCard>
   );
 }

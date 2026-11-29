@@ -232,7 +232,7 @@ export function TradeItemImportDialog({
           {sheet && !result ? (
             <>
               <section aria-label="Ghép cột">
-                <h3 className="m-0 mb-2 text-[15px]">Ghép cột ({sheet.rows.length} dòng trong tệp)</h3>
+                <h3 className="m-0 mb-2 text-base">Ghép cột ({sheet.rows.length} dòng trong tệp)</h3>
                 <div className="grid gap-2">
                   {IMPORT_FIELDS.map((field) => (
                     <div key={field.key} className="grid grid-cols-[minmax(0,1fr)_260px] items-center gap-2">
@@ -273,7 +273,7 @@ export function TradeItemImportDialog({
 
               {values && values.categories.length + values.usages.length > 0 ? (
                 <section aria-label="Giá trị chưa khai báo">
-                  <h3 className="m-0 mb-2 text-[15px]">Giá trị chưa có trong Cài đặt</h3>
+                  <h3 className="m-0 mb-2 text-base">Giá trị chưa có trong Cài đặt</h3>
                   <div className="grid gap-2">
                     {values.categories.map((value) =>
                       valueRow(`Phân loại: ${value}`, value, categoryChoice[value] ?? '', allCategories, (next) =>
@@ -291,8 +291,8 @@ export function TradeItemImportDialog({
 
               {values && values.authors.length > 0 ? (
                 <section aria-label="Người tạo">
-                  <h3 className="m-0 mb-1 text-[15px]">Người tạo ở hệ cũ</h3>
-                  <p className="m-0 mb-2 text-[13px] text-slate-600">
+                  <h3 className="m-0 mb-1 text-base">Người tạo ở hệ cũ</h3>
+                  <p className="m-0 mb-2 text-xs text-slate-600">
                     Đánh dấu người đã nghỉ việc để để trống.
                   </p>
                   <div className="grid max-h-[160px] gap-1 overflow-y-auto">
@@ -311,8 +311,8 @@ export function TradeItemImportDialog({
 
               {conflicts.length > 0 ? (
                 <section aria-label="Mã trùng">
-                  <h3 className="m-0 mb-1 text-[15px]">Mã đã có trong Kho</h3>
-                  <p className="m-0 mb-2 text-[13px] text-slate-600">
+                  <h3 className="m-0 mb-1 text-base">Mã đã có trong Kho</h3>
+                  <p className="m-0 mb-2 text-xs text-slate-600">
                     {conflicts.length} dòng trùng mã với hàng đang có (
                     {conflicts
                       .slice(0, 5)
@@ -329,7 +329,7 @@ export function TradeItemImportDialog({
                     className="w-full"
                   />
                   {conflictPolicy === 'UPDATE' ? (
-                    <p className="m-0 mt-2 text-[13px] text-slate-600">
+                    <p className="m-0 mt-2 text-xs text-slate-600">
                       Chỉ ghi các ô có giá trị trong tệp; ô trống không xoá dữ liệu đang có. Mã đã ngừng dùng được bỏ qua.
                     </p>
                   ) : null}

@@ -140,7 +140,7 @@ export function ReturnToStockDialog({
           <DialogBody className="flex flex-col gap-3.5">
           {/* Cảnh báo khi tháo gỡ cụm thiết bị có nhánh con */}
           {hasChildren ? (
-            <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-[13px] text-amber-700">
+            <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-700">
               <AlertTriangle size={18} color="#b45309" className="shrink-0" />
               <span>
                 <strong>Cảnh báo gỡ cụm thiết bị:</strong> Thiết bị này đang chứa các thiết bị/chi tiết con. Việc tháo dỡ sẽ gỡ toàn bộ cấu trúc nhánh con bên dưới khỏi cây vận hành.
@@ -156,7 +156,7 @@ export function ReturnToStockDialog({
                 <Button type="button" variant="outline" onClick={() => setSerialPickerOpen(true)}>
                   {`Ghi serial (${serials.length}/${valid ? amount : 0})`}
                 </Button>
-                <span className={cn('text-[13px]', serialsMissing ? 'text-red-700' : 'text-slate-600')}>
+                <span className={cn('text-sm', serialsMissing ? 'text-red-700' : 'text-slate-600')}>
                   {serials.length > 0
                     ? serials.join(', ')
                     : `${serialMaterialCode} theo dõi theo serial: quét hoặc gõ đủ serial của hàng nhập về.`}
@@ -193,7 +193,7 @@ export function ReturnToStockDialog({
                 </div>
                 <div className="box-border flex h-[38px] items-center justify-between rounded-md border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-900">
                   <span>1 {unit || 'thiết bị'}</span>
-                  <span className="text-[13px] font-medium text-slate-500">Cố định</span>
+                  <span className="text-sm font-medium text-slate-500">Cố định</span>
                 </div>
               </div>
             ) : (
@@ -203,7 +203,7 @@ export function ReturnToStockDialog({
                     Số lượng {unit ? `(${unit})` : ''}
                   </Label>
                   {maxQuantity !== undefined ? (
-                    <span className="whitespace-nowrap text-[13px] font-semibold text-sky-700">
+                    <span className="whitespace-nowrap text-sm font-semibold text-sky-700">
                       (Đang lắp: {maxQuantity} {unit ?? ''})
                     </span>
                   ) : null}
@@ -223,7 +223,7 @@ export function ReturnToStockDialog({
                     <Button
                       type="button"
                       variant="secondary"
-                      className="h-9 whitespace-nowrap px-2.5 text-[13px] font-semibold"
+                      className="h-9 whitespace-nowrap px-2.5 text-sm font-semibold"
                       onClick={() => setQuantity(String(maxQuantity))}
                     >
                       Dỡ hết ({maxQuantity})
@@ -236,7 +236,7 @@ export function ReturnToStockDialog({
 
           {/* Cảnh báo số lượng vượt quá đang lắp */}
           {over ? (
-            <div className="flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] leading-[1.4] text-red-700">
+            <div className="flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm leading-[1.4] text-red-700">
               <span></span>
               <span>
                 Chỉ đang lắp <strong>{maxQuantity} {unit ?? ''}</strong> trên thiết bị — không thể tháo/gỡ {amount} {unit ?? ''}.

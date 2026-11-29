@@ -155,7 +155,7 @@ export function StorageLocationPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="m-0 text-[13px] leading-normal text-slate-500">
+      <p className="m-0 text-sm leading-normal text-slate-500">
         Thông tin tùy chọn để người kiểm kê và người lấy hàng biết đi đâu. Không ảnh hưởng tồn kho, nhập chuỗi tự do.
       </p>
 
@@ -188,7 +188,7 @@ export function StorageLocationPanel({
                     Array.from({ length: Math.max(levels.length, draft.parts.length) }, (_, at) => (
                       <Input
                         key={at}
-                        className="h-8 min-w-[110px] flex-[1_1_110px] text-[13px]"
+                        className="min-w-[110px] flex-[1_1_110px]"
                         value={draft.parts[at] ?? ''}
                         disabled={!canManage || busy}
                         placeholder={levels[at] ?? `Cấp ${at + 1}`}
@@ -211,7 +211,7 @@ export function StorageLocationPanel({
                     ))
                   ) : (
                     <Input
-                      className="h-8 min-w-[220px] flex-[1_1_220px] text-[13px]"
+                      className="min-w-[220px] flex-[1_1_220px]"
                       value={draft.text}
                       disabled={!canManage || busy}
                       maxLength={255}

@@ -101,7 +101,7 @@ export function SerialCheckboxSelect({
         <span className={cn('min-w-0 flex-1 [overflow-wrap:anywhere]', value.length === 0 && 'text-slate-400')}>
           {value.length === 0 ? '— Chọn serial —' : value.join(', ')}
         </span>
-        <span className="flex shrink-0 items-center gap-2 text-[13px] font-semibold text-slate-600">
+        <span className="flex shrink-0 items-center gap-2 text-xs font-semibold text-slate-600">
           {value.length}/{max}
           <ChevronDown size={16} className={cn('transition-transform', open && 'rotate-180')} />
         </span>
@@ -109,11 +109,11 @@ export function SerialCheckboxSelect({
 
       {open ? (
         <div className="rounded-lg border border-slate-200 bg-white p-2">
-          {loadError ? <p className="m-0 px-1 py-2 text-[13px] text-red-700">{loadError}</p> : null}
-          {!options && !loadError ? <p className="m-0 px-1 py-2 text-[13px] text-slate-500">Đang tải serial…</p> : null}
+          {loadError ? <p className="m-0 px-1 py-2 text-xs text-red-700">{loadError}</p> : null}
+          {!options && !loadError ? <p className="m-0 px-1 py-2 text-xs text-slate-500">Đang tải serial…</p> : null}
           {options ? (
             options.length === 0 ? (
-              <p className="m-0 px-1 py-2 text-[13px] text-slate-500">
+              <p className="m-0 px-1 py-2 text-xs text-slate-500">
                 Kho {warehouse?.code ?? ''} không có serial nào đang Trong kho và Đạt.
               </p>
             ) : (
@@ -121,14 +121,14 @@ export function SerialCheckboxSelect({
                 <div className="relative flex items-center">
                   <Search size={14} className="pointer-events-none absolute left-[0.65rem] text-slate-400" />
                   <Input
-                    className="h-8 pl-8 text-[13px]"
+                    className="h-8 pl-8 text-xs"
                     value={filter}
                     placeholder="Tìm serial…"
                     aria-label="Tìm serial"
                     onChange={(event) => setFilter(event.target.value)}
                   />
                 </div>
-                <div className="mt-1.5 flex items-center justify-between px-1 text-[12px] text-slate-500">
+                <div className="mt-1.5 flex items-center justify-between px-1 text-xs text-slate-500">
                   <span>{options.length} serial sẵn có</span>
                   <span className="flex items-center gap-3">
                     <button
@@ -151,7 +151,7 @@ export function SerialCheckboxSelect({
                 </div>
                 <div className="mt-1.5 max-h-56 overflow-y-auto">
                   {visible.length === 0 ? (
-                    <p className="m-0 px-1 py-2 text-[13px] text-slate-500">Không có serial khớp.</p>
+                    <p className="m-0 px-1 py-2 text-xs text-slate-500">Không có serial khớp.</p>
                   ) : (
                     visible.map((serial) => {
                       const checked = value.includes(serial);
@@ -160,7 +160,7 @@ export function SerialCheckboxSelect({
                         <label
                           key={serial}
                           className={cn(
-                            'flex items-center gap-2 rounded-md px-2 py-1.5 font-mono text-[13px]',
+                            'flex items-center gap-2 rounded-md px-2 py-1.5 font-mono text-xs',
                             blocked ? 'cursor-not-allowed text-slate-400' : 'cursor-pointer hover:bg-slate-50',
                             checked && 'bg-blue-50 text-blue-800',
                           )}

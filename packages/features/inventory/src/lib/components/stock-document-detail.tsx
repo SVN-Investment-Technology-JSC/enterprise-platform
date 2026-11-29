@@ -5,9 +5,9 @@ import type {
   StockDocumentLine,
 } from '@enterprise-platform/contracts-inventory';
 import { Popconfirm, formatDate, toast } from '@enterprise-platform/shared-ui';
-import { Table, type TableColumnsType } from 'antd';
 import { useState } from 'react';
 import { Button } from '../ui/button';
+import { DataTable, type DataColumn } from '../ui/data-table';
 import { DialogCloseButton } from '../ui/dialog';
 import {
   Sheet,
@@ -40,6 +40,7 @@ import {
   errorMessage,
 } from './stock-document-parts';
 import { useUserLabel } from '../user-names';
+import { QuantityText, unitColumn } from './movement-cells';
 
 /** Chạy một thao tác trạng thái trên server; trả chứng từ mới và câu thông báo. */
 export async function runDocumentAction(
@@ -240,7 +241,7 @@ function audit(
 ) {
   if (!who && !when) return null;
   return (
-    <div className="flex flex-col gap-[0.1rem] rounded-lg border border-slate-200 px-[0.65rem] py-2 text-[13px] [&_span]:text-xs [&_span]:font-bold [&_span]:text-slate-500 [&_small]:text-slate-500">
+    <div className="flex flex-col gap-[0.1rem] rounded-lg border border-slate-200 px-[0.65rem] py-2 text-xs [&_span]:text-xs [&_span]:font-bold [&_span]:text-slate-500 [&_small]:text-slate-500">
       <span>{label}</span>
       <strong>{formatDateTime(when)}</strong>
       {who ? <small title={who}>Người thực hiện: {userName(who)}</small> : null}
@@ -267,80 +268,90 @@ export function StockDocumentDetail({
 }) {
   const userName = useUserLabel();
   const posted = document.status === 'POSTED';
-  const columns: TableColumnsType<StockDocumentLine> = [
-    { title: '#', dataIndex: 'lineNo', key: 'lineNo', width: 44 },
+  // Bảng dòng chỉ xem, ngắn nên không phân trang; vẫn sắp xếp mọi cột, kéo co giãn cột, chữ xuống dòng.
+  const columns: DataColumn<StockDocumentLine>[] = [
+    { key: 'lineNo', header: '#', width: 44, minWidth: 36, align: 'right', sortValue: (line) => line.lineNo, render: (line) => line.lineNo },
     {
-      title: 'Mặt hàng',
       key: 'material',
-      render: (_value, line) => (
-        <>
-          <strong>{line.materialCode}</strong>
-          <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">{line.materialName}</span>
-        </>
+      header: 'Mặt hàng',
+      width: 240,
+      minWidth: 140,
+      sortValue: (line) => line.materialCode,
+      render: (line) => (
+        <span className="flex flex-col">
+          <span className="break-words font-medium">{line.materialCode}</span>
+          <span className="break-words text-xs text-slate-500">{line.materialName}</span>
+        </span>
       ),
     },
     {
-      title: 'Chiều',
-      dataIndex: 'direction',
       key: 'direction',
-      width: 70,
-      render: (value: StockDocumentLine['direction']) =>
-        value === 'IN' ? 'Nhập' : 'Xuất',
+      header: 'Chiều',
+      width: 90,
+      minWidth: 80,
+      sortValue: (line) => line.direction,
+      render: (line) => (
+        <span className={line.direction === 'IN' ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
+          {line.direction === 'IN' ? 'Nhập' : 'Xuất'}
+        </span>
+      ),
     },
     {
-      title: 'Số lượng',
       key: 'quantity',
+      header: 'Số lượng',
       width: 100,
-      render: (_value, line) =>
-        `${formatNumber(line.quantity)} ${line.unit ?? ''}`,
+      minWidth: 84,
+      align: 'right',
+      sortValue: (line) => line.quantity,
+      render: (line) => <QuantityText direction={line.direction === 'IN' ? 'in' : 'out'} value={line.quantity} />,
     },
+    unitColumn((line) => line.unit),
     {
-      title: 'Đơn giá',
       key: 'unitCost',
+      header: 'Đơn giá',
       width: 120,
-      render: (_value, line) =>
-        line.unitCost ? formatNumber(line.unitCost) : '—',
+      minWidth: 90,
+      align: 'right',
+      sortValue: (line) => line.unitCost ?? 0,
+      render: (line) => <span className="tabular-nums">{line.unitCost ? formatNumber(line.unitCost) : '—'}</span>,
     },
     {
-      title: 'Giá vốn dòng',
       key: 'costAmount',
+      header: 'Giá vốn dòng',
       width: 130,
-      render: (_value, line) =>
+      minWidth: 92,
+      align: 'right',
+      sortValue: (line) => (posted ? (line.costAmount ?? -1) : -1),
+      render: (line) =>
         posted && line.costAmount !== undefined ? (
-          formatNumber(line.costAmount)
+          <span className="tabular-nums">{formatNumber(line.costAmount)}</span>
         ) : (
-          <span className="my-[0.35rem] text-[13px] text-slate-500">Sau ghi sổ</span>
+          <span className="text-xs text-slate-500">Sau ghi sổ</span>
         ),
     },
     {
-      title: 'Lô / hạn dùng',
       key: 'lot',
+      header: 'Lô / hạn dùng',
       width: 160,
-      render: (_value, line) =>
+      minWidth: 110,
+      sortValue: (line) => line.lotNo ?? '',
+      render: (line) =>
         line.lotNo ? (
-          <>
-            <strong>{line.lotNo}</strong>
-            {line.lotExpiresOn ? (
-              <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">
-                HSD {formatDate(line.lotExpiresOn)}
-              </span>
-            ) : null}
-          </>
-        ) : (
-          '—'
-        ),
-    },
-    {
-      title: 'Serial',
-      key: 'serials',
-      render: (_value, line) =>
-        line.serials?.length ? (
-          <span className="break-words font-mono text-[13px]">
-            {line.serials.join(', ')}
+          <span className="flex flex-col">
+            <span className="break-words font-medium">{line.lotNo}</span>
+            {line.lotExpiresOn ? <span className="text-xs text-slate-500">HSD {formatDate(line.lotExpiresOn)}</span> : null}
           </span>
         ) : (
           '—'
         ),
+    },
+    {
+      key: 'serials',
+      header: 'Serial',
+      width: 200,
+      minWidth: 110,
+      sortValue: (line) => line.serials?.length ?? 0,
+      render: (line) => (line.serials?.length ? <span className="break-all font-mono text-xs">{line.serials.join(', ')}</span> : '—'),
     },
   ];
   const totalCost = document.lines.reduce(
@@ -403,21 +414,22 @@ export function StockDocumentDetail({
             ) : null}
           </div>
           {document.note ? (
-            <p className="my-[0.35rem] text-[13px] text-slate-500">Ghi chú: {document.note}</p>
+            <p className="my-[0.35rem] text-xs text-slate-500">Ghi chú: {document.note}</p>
           ) : null}
           {document.rejectReason ? (
-            <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-[13px] text-amber-800">
+            <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-xs text-amber-800">
               Lý do từ chối: {document.rejectReason}
             </p>
           ) : null}
 
-          <Table<StockDocumentLine>
-            rowKey="id"
-            size="small"
+          <DataTable<StockDocumentLine>
+            tableId="inventory.document-detail.lines"
+            aria-label="Dòng hàng của chứng từ"
             columns={columns}
-            dataSource={[...document.lines]}
+            rows={document.lines}
+            rowKey={(line) => line.id}
             pagination={false}
-            scroll={{ x: 900 }}
+            className="rounded-lg border border-slate-200"
           />
 
           <h4 className="mb-2 mt-4 text-sm font-bold text-slate-900">Lịch sử</h4>

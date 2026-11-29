@@ -9,13 +9,19 @@ type NameMap = ReadonlyMap<string, string>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NONE: NameMap = new Map();
 
-let pending: Promise<NameMap> | undefined;
+export interface DirectoryPerson {
+  readonly userId: string;
+  readonly name: string;
+}
 
-/**
- * Danh bạ id người dùng → tên hiển thị, nạp một lần cho cả phiên. Lỗi (không có quyền, mạng) thì trả
- * danh bạ rỗng và lần sau thử lại; màn hình vẫn dùng được với id rút gọn.
- */
-export function loadUserNames(): Promise<NameMap> {
+interface Directory {
+  readonly names: NameMap;
+  readonly people: readonly DirectoryPerson[];
+}
+
+let pending: Promise<Directory | undefined> | undefined;
+
+function loadDirectory(): Promise<Directory | undefined> {
   pending ??= (async () => {
     try {
       const response = await authFetch('/api/workspace/v1/directory');
@@ -24,17 +30,37 @@ export function loadUserNames(): Promise<NameMap> {
         people?: readonly { userId?: string; displayName?: string; name?: string }[];
       };
       const names = new Map<string, string>();
+      const people: DirectoryPerson[] = [];
       for (const person of body.people ?? []) {
         const name = (person.displayName || person.name || '').trim();
-        if (person.userId && name) names.set(person.userId, name);
+        if (person.userId && name) {
+          names.set(person.userId, name);
+          people.push({ userId: person.userId, name });
+        }
       }
-      return names as NameMap;
+      people.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+      return { names: names as NameMap, people };
     } catch {
       pending = undefined;
-      return NONE;
+      return undefined;
     }
   })();
   return pending;
+}
+
+/**
+ * Danh bạ id người dùng → tên hiển thị, nạp một lần cho cả phiên. Lỗi (không có quyền, mạng) thì trả
+ * danh bạ rỗng và lần sau thử lại; màn hình vẫn dùng được với id rút gọn.
+ */
+export async function loadUserNames(): Promise<NameMap> {
+  return (await loadDirectory())?.names ?? NONE;
+}
+
+/** Danh sách nhân viên (theo tên) để chọn người nhận; lỗi thì ném để màn báo "không tải được danh sách". */
+export async function loadDirectoryPeople(): Promise<readonly DirectoryPerson[]> {
+  const directory = await loadDirectory();
+  if (!directory) throw new Error('Không tải được danh sách nhân viên.');
+  return directory.people;
 }
 
 /** Xoá bộ nhớ đệm; dùng cho test. */

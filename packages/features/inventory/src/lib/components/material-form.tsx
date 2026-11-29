@@ -413,7 +413,7 @@ export function MaterialForm({
               </span>
 
               {visibleCards.length < 2 ? (
-                <p className="m-0 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-[13px] leading-normal text-slate-600">
+                <p className="m-0 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs leading-normal text-slate-600">
                   Đơn vị chưa bật quản lý theo lô hoặc theo serial nên vật tư được quản lý theo số lượng. Quản trị viên bật ở
                   Cài đặt, mục Theo dõi lô và serial.
                 </p>

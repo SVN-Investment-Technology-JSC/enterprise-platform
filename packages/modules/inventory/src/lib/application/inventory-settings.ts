@@ -2,6 +2,7 @@ import {
   COSTING_METHODS,
   DEFAULT_TRACKING_BY_CATEGORY,
   INVENTORY_APPROVAL_GROUPS,
+  INVENTORY_NOTIFICATION_KEYS,
   INVENTORY_SETTINGS_KEYS,
   isMaterialTrackingMode,
   SUPPLIER_CATALOG_MAX_ITEMS,
@@ -14,6 +15,8 @@ import {
   type InventoryApprovalMode,
   type InventoryCatalogSettings,
   type InventoryDocumentApprovalSettings,
+  type InventoryNotificationRecipientsSettings,
+  type InventoryNotificationRoute,
   type InventorySettings,
   type InventorySettingsKey,
   type MaterialCategory,
@@ -95,6 +98,8 @@ export const INVENTORY_SETTINGS_DEFAULTS: InventorySettings = {
   // Dãy, Kệ, Tầng, Ô chứa để chọn nhanh).
   'warehouse.location.levels': { levels: [] },
   'tracking.defaultByCategory': DEFAULT_TRACKING_BY_CATEGORY,
+  // Chưa chọn ai: thông báo của Kho không gửi tới ai (không rơi về người có quyền ghi).
+  'notifications.recipients': { routes: {} },
 };
 
 export function isInventorySettingsKey(value: string): value is InventorySettingsKey {
@@ -234,6 +239,7 @@ const NORMALIZERS: {
     levels: normalizeLevelNames((value as { levels?: unknown } | null)?.levels),
   }),
   'tracking.defaultByCategory': normalizeTrackingDefaults,
+  'notifications.recipients': normalizeNotificationRecipients,
 };
 
 /**
@@ -248,6 +254,28 @@ export function normalizeInventorySetting<K extends InventorySettingsKey>(
   value: unknown,
 ): InventorySettings[K] {
   return NORMALIZERS[key](value);
+}
+
+
+const MAX_ROUTE_ENTRIES = 50;
+
+/** Chỉ giữ loại thông báo hợp lệ, id dạng UUID, bỏ trùng; loại không còn ai nhận thì bỏ dòng. */
+function normalizeNotificationRecipients(value: unknown): InventoryNotificationRecipientsSettings {
+  const routes: Partial<Record<(typeof INVENTORY_NOTIFICATION_KEYS)[number], InventoryNotificationRoute>> = {};
+  const raw = (value as { routes?: unknown } | null)?.routes;
+  if (!raw || typeof raw !== 'object') return { routes };
+  const ids = (list: unknown): string[] =>
+    normalizeStringList(list, MAX_ROUTE_ENTRIES)
+      .filter((id) => UUID_PATTERN.test(id))
+      .map((id) => id.toLowerCase())
+      .filter((id, index, all) => all.indexOf(id) === index);
+  for (const key of INVENTORY_NOTIFICATION_KEYS) {
+    const entry = (raw as Record<string, unknown>)[key] as { positionIds?: unknown; userIds?: unknown } | undefined;
+    const positionIds = ids(entry?.positionIds);
+    const userIds = ids(entry?.userIds);
+    if (positionIds.length || userIds.length) routes[key] = { positionIds, userIds };
+  }
+  return { routes };
 }
 
 /** Chỉ giữ nhóm và chế độ hợp lệ; giá trị lạ bị bỏ để nhóm đó theo mặc định. */

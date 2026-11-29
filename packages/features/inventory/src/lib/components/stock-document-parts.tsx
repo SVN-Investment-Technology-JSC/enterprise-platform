@@ -30,6 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog';
+import { cn } from '../ui/cn';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import {
@@ -40,9 +41,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from '../ui/sheet';
-import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableWrap } from '../ui/table';
+import { DataTable, type DataColumn } from '../ui/data-table';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
+import { UnitTag, unitColumn } from './movement-cells';
 
 /** Nhãn trạng thái chứng từ: nền màu và chấm tròn CSS, không dùng emoji. */
 export function DocumentStatusBadge({
@@ -202,7 +204,7 @@ export function SerialPickerDrawer({
         </SheetHeader>
         <SheetBody className="bg-white">
           {materialName ? (
-            <p className="my-[0.35rem] text-[13px] text-slate-500">{materialName}</p>
+            <p className="my-[0.35rem] text-xs text-slate-500">{materialName}</p>
           ) : null}
           {readOnly ? null : (
             <Label className="flex min-w-44 flex-col gap-1 text-xs font-bold text-slate-600">
@@ -243,15 +245,15 @@ export function SerialPickerDrawer({
               />
             </Label>
           )}
-          {feedback ? <p className="my-[0.35rem] text-[13px] text-slate-500">{feedback}</p> : null}
+          {feedback ? <p className="my-[0.35rem] text-xs text-slate-500">{feedback}</p> : null}
 
           <h4 className="mb-2 mt-4 text-sm font-bold text-slate-900">Đã chọn</h4>
           {selected.length === 0 ? (
-            <p className="my-[0.35rem] text-[13px] text-slate-500">Chưa chọn serial nào.</p>
+            <p className="my-[0.35rem] text-xs text-slate-500">Chưa chọn serial nào.</p>
           ) : (
             <div className="flex flex-wrap gap-[0.35rem]">
               {selected.map((serial) => (
-                <span key={serial} className="inline-flex items-center gap-[0.35rem] rounded-full border border-blue-200 bg-blue-50 px-2 py-[0.2rem] font-mono text-[13px] text-blue-800">
+                <span key={serial} className="inline-flex items-center gap-[0.35rem] rounded-full border border-blue-200 bg-blue-50 px-2 py-[0.2rem] font-mono text-xs text-blue-800">
                   {serial}
                   {readOnly ? null : (
                     <button
@@ -277,7 +279,7 @@ export function SerialPickerDrawer({
               </h4>
               {loadError ? <p className="mb-4 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800">{loadError}</p> : null}
               {!available && !loadError ? (
-                <p className="my-[0.35rem] text-[13px] text-slate-500">Đang tải serial…</p>
+                <p className="my-[0.35rem] text-xs text-slate-500">Đang tải serial…</p>
               ) : null}
               {available ? (
                 <>
@@ -292,7 +294,7 @@ export function SerialPickerDrawer({
                   </Label>
                   <div className="mt-2 grid max-h-88 grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-[0.35rem] overflow-y-auto">
                     {visible.map((serial) => (
-                      <label key={serial} className="flex cursor-pointer items-center gap-[0.4rem] rounded-[0.4rem] border border-slate-200 px-[0.45rem] py-[0.3rem] font-mono text-[13px]">
+                      <label key={serial} className="flex cursor-pointer items-center gap-[0.4rem] rounded-[0.4rem] border border-slate-200 px-[0.45rem] py-[0.3rem] font-mono text-xs">
                         <input
                           type="checkbox"
                           checked={selected.includes(serial)}
@@ -303,7 +305,7 @@ export function SerialPickerDrawer({
                       </label>
                     ))}
                     {visible.length === 0 ? (
-                      <p className="my-[0.35rem] text-[13px] text-slate-500">Không có serial phù hợp.</p>
+                      <p className="my-[0.35rem] text-xs text-slate-500">Không có serial phù hợp.</p>
                     ) : null}
                   </div>
                 </>
@@ -313,7 +315,7 @@ export function SerialPickerDrawer({
         </SheetBody>
         <SheetFooter className="[&>div]:w-full">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[13px] tabular-nums text-slate-500">
+            <span className="text-xs tabular-nums text-slate-500">
               Đã chọn {selected.length}/{limit}
             </span>
             <div className="flex flex-wrap items-center gap-2">
@@ -430,6 +432,65 @@ export function LotPickerDrawer({
         ? `Tổng theo lô ${formatNumber(total)} khác số lượng dòng ${formatNumber(quantity)}; áp dụng sẽ đổi số lượng theo lô.`
         : undefined;
 
+  const lotColumns: DataColumn<LotOption>[] = [
+    {
+      key: 'lotNo',
+      header: 'Số lô',
+      width: 150,
+      minWidth: 100,
+      sortValue: (option) => option.lotNo,
+      render: (option) => (
+        <span className={cn('flex flex-col', option.blockedReason && 'opacity-60')}>
+          <span className="break-words font-medium">{option.lotNo}</span>
+          {option.blockedReason ? (
+            <span className="break-words text-xs text-slate-500">
+              {option.blockedReason}
+              {option.qualityStatus !== 'PASSED' ? ` (${QUALITY_STATUS_LABEL[option.qualityStatus]})` : ''}
+            </span>
+          ) : null}
+        </span>
+      ),
+    },
+    {
+      key: 'expiresOn',
+      header: 'Hạn dùng',
+      width: 110,
+      minWidth: 92,
+      sortValue: (option) => option.expiresOn ?? '9999-12-31',
+      render: (option) => (option.expiresOn ? formatDate(option.expiresOn) : 'Không thời hạn'),
+    },
+    {
+      key: 'available',
+      header: 'Khả dụng',
+      width: 100,
+      minWidth: 96,
+      align: 'right',
+      sortValue: (option) => option.available,
+      render: (option) => <span className="tabular-nums">{formatNumber(option.available)}</span>,
+    },
+    {
+      key: 'take',
+      header: 'Lấy',
+      width: 110,
+      minWidth: 90,
+      align: 'right',
+      sortValue: false,
+      render: (option) => (
+        <Input
+          type="number"
+          min={0}
+          step="any"
+          aria-label={`Số lượng lấy từ lô ${option.lotNo}`}
+          className="h-8 text-right text-sm tabular-nums"
+          disabled={Boolean(option.blockedReason)}
+          value={amounts[option.lotNo] ?? ''}
+          onChange={(event) => setAmounts({ ...amounts, [option.lotNo]: Math.max(Number(event.target.value) || 0, 0) })}
+        />
+      ),
+    },
+    unitColumn(() => unit),
+  ];
+
   if (!open) return null;
 
   return (
@@ -450,82 +511,31 @@ export function LotPickerDrawer({
         <SheetBody className="bg-white">
           {loadError ? <p className="mb-4 rounded-[0.65rem] border border-red-200 bg-red-50 px-4 py-[0.8rem] text-red-800">{loadError}</p> : null}
           {!options && !loadError ? (
-            <p className="my-[0.35rem] text-[13px] text-slate-500">Đang tải lô…</p>
+            <p className="my-[0.35rem] text-xs text-slate-500">Đang tải lô…</p>
           ) : null}
           {options && options.length === 0 ? (
-            <p className="my-[0.35rem] text-[13px] text-slate-500">
+            <p className="my-[0.35rem] text-xs text-slate-500">
               Mặt hàng chưa có lô nào ở kho {warehouseCode}.
             </p>
           ) : null}
           {options && options.length > 0 ? (
-            <TableWrap>
-              <Table>
-                <TableHead>
-                  <tr>
-                    <TableHeaderCell>Số lô</TableHeaderCell>
-                    <TableHeaderCell>Hạn dùng</TableHeaderCell>
-                    <TableHeaderCell className="text-left">Khả dụng</TableHeaderCell>
-                    <TableHeaderCell className="text-left">Lấy</TableHeaderCell>
-                  </tr>
-                </TableHead>
-                <TableBody>
-                  {options.map((option) => (
-                    <TableRow
-                      key={option.lotNo}
-                      style={{ opacity: option.blockedReason ? 0.55 : 1 }}
-                    >
-                      <TableCell>
-                        <strong>{option.lotNo}</strong>
-                        {option.blockedReason ? (
-                          <span className="mt-[0.2rem] block text-[13px] font-normal text-slate-500">
-                            {option.blockedReason}
-                            {option.qualityStatus !== 'PASSED'
-                              ? ` (${QUALITY_STATUS_LABEL[option.qualityStatus]})`
-                              : ''}
-                          </span>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        {option.expiresOn
-                          ? formatDate(option.expiresOn)
-                          : 'Không thời hạn'}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {formatNumber(option.available)}
-                      </TableCell>
-                      <TableCell className="text-left">
-                        <Input
-                          type="number"
-                          min={0}
-                          step="any"
-                          aria-label={`Số lượng lấy từ lô ${option.lotNo}`}
-                          className="h-8 text-[13px] tabular-nums"
-                          disabled={Boolean(option.blockedReason)}
-                          value={amounts[option.lotNo] ?? ''}
-                          onChange={(event) =>
-                            setAmounts({
-                              ...amounts,
-                              [option.lotNo]: Math.max(
-                                Number(event.target.value) || 0,
-                                0,
-                              ),
-                            })
-                          }
-                        />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableWrap>
+            <DataTable<LotOption>
+              tableId="inventory.lot-picker"
+              aria-label={`Lô của ${materialCode} tại ${warehouseCode}`}
+              columns={lotColumns}
+              rows={options}
+              rowKey={(option) => option.lotNo}
+              pagination={false}
+              className="rounded-lg border border-slate-200"
+            />
           ) : null}
-          {problem ? <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-[13px] text-amber-800">{problem}</p> : null}
+          {problem ? <p className="my-[0.6rem] rounded-[0.55rem] border border-amber-200 bg-amber-50 px-[0.8rem] py-[0.6rem] text-xs text-amber-800">{problem}</p> : null}
         </SheetBody>
         <SheetFooter className="[&>div]:w-full">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[13px] tabular-nums text-slate-500">
-              Cần {formatNumber(quantity)} {unit ?? ''}, đã chia{' '}
-              {formatNumber(total)}
+            <span className="text-xs tabular-nums text-slate-500">
+              Cần {formatNumber(quantity)}
+              <UnitTag unit={unit} className="text-xs font-normal" />, đã chia {formatNumber(total)}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Button

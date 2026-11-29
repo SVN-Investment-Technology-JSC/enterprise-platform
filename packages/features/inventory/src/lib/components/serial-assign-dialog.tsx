@@ -87,7 +87,7 @@ export function SerialAssignDialog({
                 onChange={(event) => setText(event.target.value)}
                 aria-invalid={over}
               />
-              <span className={over ? 'text-[13px] text-red-600' : 'text-[13px] text-slate-500'} role={over ? 'alert' : undefined}>
+              <span className={over ? 'text-xs text-red-600' : 'text-xs text-slate-500'} role={over ? 'alert' : undefined}>
                 {over
                   ? `Nhập ${serials.length} serial, vượt ${unassigned} cái chưa có serial.`
                   : `${serials.length}/${unassigned} serial`}
