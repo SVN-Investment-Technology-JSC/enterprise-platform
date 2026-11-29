@@ -11,9 +11,11 @@ import type {
   ProcedureSubtaskInput,
   RequestProcedureMaterialsRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { Download, ExternalLink, FileText, PanelRightOpen, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { AssetCatalogItem, MaterialCatalogItem } from '../procedure-api';
+import { subtaskAssigneeOptions, type SubtaskAssigneeOption } from '../subtask-assignees';
 import styles from './workspace-board.module.scss';
 
 const STATUS_LABEL: Record<ProcedureSubtask['status'], string> = {
@@ -133,6 +135,50 @@ function MaterialRows({
   );
 }
 
+/**
+ * Ô chọn người nhận một đầu việc: gõ để tìm theo tên (không dấu cũng được) hoặc theo đơn vị / chức danh. Mỗi dòng ghi
+ * đơn vị cạnh tên để phân biệt hai người trùng tên; người cùng đơn vị với vai E nằm đầu danh sách, có nhãn "Cùng đơn vị".
+ */
+function AssigneeSelect({
+  candidates,
+  value,
+  currentName,
+  onChange,
+}: {
+  candidates: readonly SubtaskAssigneeOption[];
+  value?: string;
+  /** Tên đã lưu của người đang nhận: giữ hiển thị được khi người đó không còn trong sơ đồ tổ chức. */
+  currentName?: string;
+  onChange: (member: SubtaskAssigneeOption | undefined) => void;
+}) {
+  const hasPreferred = candidates.some((member) => member.preferred) && candidates.some((member) => !member.preferred);
+  const options = useMemo(() => {
+    const list = candidates.map((member) => ({
+      value: member.userId,
+      label: member.displayName,
+      ...(member.affiliation ? { description: member.affiliation } : {}),
+      ...(hasPreferred && member.preferred ? { badge: 'Cùng đơn vị' } : {}),
+    }));
+    if (value && !candidates.some((member) => member.userId === value)) {
+      list.unshift({ value, label: currentName?.trim() || 'Đã giao' });
+    }
+    return list;
+  }, [candidates, hasPreferred, value, currentName]);
+
+  return (
+    <SearchableSelect
+      className={styles.assigneeCombo}
+      options={options}
+      value={value ?? ''}
+      placeholder="— Chưa giao cho ai —"
+      searchPlaceholder="Tìm nhân viên theo tên, đơn vị…"
+      emptyText="Không có nhân viên phù hợp"
+      clearable
+      onChange={(next) => onChange(candidates.find((member) => member.userId === next))}
+    />
+  );
+}
+
 /** Nhãn của một đầu việc trong template lấy từ Kho — template không có kiểu chặt. */
 function templateLabel(entry: Record<string, unknown>, index: number): string {
   for (const key of ['name', 'title', 'step', 'label']) {
@@ -211,33 +257,13 @@ export function SubtaskPanel({
   );
 
   /**
-   * Người có thể nhận đầu việc: thành viên của đơn vị mà vai trò E đại diện, cộng
-   * thành viên của mọi đơn vị mà chính người đang xem đang phụ trách.
-   *
-   * Vế thứ hai là cần thiết: một trưởng đơn vị giữ E vẫn phải giao được việc cho
-   * cấp dưới của mình, kể cả khi E được gán đích danh họ thay vì gán ở cấp đơn vị.
+   * Người có thể nhận đầu việc: MỌI nhân viên trong tổ chức, không giới hạn theo phòng ban (vai E hay giao việc cho người
+   * ngoài đơn vị mình). Người cùng đơn vị của vai E, và đơn vị mà chính người đang xem phụ trách, xếp lên đầu.
    */
-  const candidates = useMemo(() => {
-    const members = organization?.members ?? [];
-    if (members.length === 0) return [];
-
-    const unitIds = new Set<string>();
-    if (eAssignment?.subjectType === 'organization_unit') unitIds.add(eAssignment.subjectId);
-    for (const member of members) {
-      if (member.isHead && member.userId === actorId && member.unitId) unitIds.add(member.unitId);
-    }
-    if (unitIds.size === 0) return [];
-
-    const seen = new Set<string>();
-    return members
-      .filter((member) => {
-        if (!member.unitId || !unitIds.has(member.unitId)) return false;
-        if (seen.has(member.userId)) return false;
-        seen.add(member.userId);
-        return true;
-      })
-      .sort((left, right) => left.displayName.localeCompare(right.displayName, 'vi'));
-  }, [organization, eAssignment, actorId]);
+  const candidates = useMemo(
+    () => subtaskAssigneeOptions(organization, eAssignment, actorId),
+    [organization, eAssignment, actorId],
+  );
 
   const evidenceOf = (subtaskId: string) =>
     attachments.filter((item) => item.subtaskId === subtaskId);
@@ -872,25 +898,14 @@ export function SubtaskPanel({
                         ×
                       </button>
                     </div>
-                    <select
-                      className={styles.assigneeSelect}
-                      value={item.assigneeId ?? ''}
-                      onChange={(event) => {
-                        const member = candidates.find((c) => c.userId === event.target.value);
-                        patchDraft(index, {
-                          assigneeId: member?.userId,
-                          assigneeName: member?.displayName,
-                        });
-                      }}
-                    >
-                      <option value="">— Chưa giao cho ai —</option>
-                      {candidates.map((member) => (
-                        <option key={member.userId} value={member.userId}>
-                          {member.displayName}
-                          {member.positionName ? ` · ${member.positionName}` : ''}
-                        </option>
-                      ))}
-                    </select>
+                    <AssigneeSelect
+                      candidates={candidates}
+                      value={item.assigneeId}
+                      currentName={item.assigneeName}
+                      onChange={(member) =>
+                        patchDraft(index, { assigneeId: member?.userId, assigneeName: member?.displayName })
+                      }
+                    />
 
                     <MaterialRows
                       rows={item.materials ?? []}
@@ -1034,25 +1049,14 @@ export function SubtaskPanel({
                     ×
                   </button>
                 </div>
-                <select
-                  className={styles.assigneeSelect}
-                  value={item.assigneeId ?? ''}
-                  onChange={(event) => {
-                    const member = candidates.find((c) => c.userId === event.target.value);
-                    patchDraft(index, {
-                      assigneeId: member?.userId,
-                      assigneeName: member?.displayName,
-                    });
-                  }}
-                >
-                  <option value="">— Chưa giao cho ai —</option>
-                  {candidates.map((member) => (
-                    <option key={member.userId} value={member.userId}>
-                      {member.displayName}
-                      {member.positionName ? ` · ${member.positionName}` : ''}
-                    </option>
-                  ))}
-                </select>
+                <AssigneeSelect
+                  candidates={candidates}
+                  value={item.assigneeId}
+                  currentName={item.assigneeName}
+                  onChange={(member) =>
+                    patchDraft(index, { assigneeId: member?.userId, assigneeName: member?.displayName })
+                  }
+                />
 
                 <MaterialRows
                   rows={item.materials ?? []}

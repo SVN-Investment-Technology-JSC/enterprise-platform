@@ -448,3 +448,114 @@ describe('procedureMentionEvents (thông báo "bạn được nhắc")', () => {
     expect((event.payload.excerpt as string).length).toBe(160);
   });
 });
+
+describe('procedureSubtaskAssignmentEvents (thông báo "bạn được giao đầu việc")', () => {
+  const STEP_ID = '50000000-0000-4000-8000-000000000003';
+  const subtask = (title: string, assigneeId: string | undefined, extra: Record<string, unknown> = {}) => ({
+    id: `${title}-${assigneeId}-${Math.random()}`,
+    instanceId: '50000000-0000-4000-8000-000000000001',
+    stepInstanceId: STEP_ID,
+    title,
+    order: 1,
+    assigneeId,
+    weight: 25,
+    status: 'open' as const,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    assignedById: 'user-e',
+    assignedByName: 'Hồ Thọ',
+    ...extra,
+  });
+  const assigned = (before: ProcedureInstance, after: ProcedureInstance) =>
+    procedureNotificationEvents([before], [after]).filter((event) => event.type === 'procedure.subtask.assigned');
+
+  it('mỗi người nhận một thông báo cho cả lần lưu, kèm số việc, tên việc, tên bước và đường dẫn mở hồ sơ', () => {
+    const after = instance({
+      subtasks: [
+        subtask('Tháo vỏ máy', 'user-khoa'),
+        subtask('Thay dây curoa', 'user-khoa'),
+        subtask('Lắp lại', 'user-nam'),
+        subtask('Chạy thử', undefined),
+      ],
+    });
+    const events = assigned(instance(), after);
+    expect(events).toHaveLength(2);
+    const khoa = events.find((event) => (event.payload.recipientUserIds as string[])[0] === 'user-khoa');
+    expect(khoa?.payload).toMatchObject({
+      instanceId: after.id,
+      instanceCode: 'QT-001',
+      title: 'Đề nghị mua sắm',
+      stepInstanceId: STEP_ID,
+      stepName: 'Phê duyệt',
+      subtaskCount: 2,
+      subtaskTitles: ['Tháo vỏ máy', 'Thay dây curoa'],
+      recipientUserIds: ['user-khoa'],
+      actorUserId: 'user-e',
+      actorName: 'Hồ Thọ',
+      deepLink: `/procedures/instances/${after.id}`,
+    });
+    const nam = events.find((event) => (event.payload.recipientUserIds as string[])[0] === 'user-nam');
+    expect(nam?.payload).toMatchObject({ subtaskCount: 1, subtaskTitles: ['Lắp lại'] });
+  });
+
+  it('không báo lại khi lưu phân rã mà người nhận không đổi (dù id đầu việc đổi hết)', () => {
+    const first = instance({ subtasks: [subtask('Tháo vỏ máy', 'user-khoa'), subtask('Lắp lại', 'user-nam')] });
+    const resaved = instance({ subtasks: [subtask('Tháo vỏ máy', 'user-khoa'), subtask('Lắp lại', 'user-nam')] });
+    expect(assigned(first, resaved)).toEqual([]);
+    // Người nhận đã làm xong việc rồi lưu lại phân rã (đầu việc về lại "mở") cũng không bị báo lại.
+    const done = instance({
+      subtasks: [subtask('Tháo vỏ máy', 'user-khoa', { status: 'completed' }), subtask('Lắp lại', 'user-nam')],
+    });
+    expect(assigned(done, resaved)).toEqual([]);
+  });
+
+  it('báo người mới khi đổi người nhận, và chỉ báo phần việc thêm khi giao thêm', () => {
+    const before = instance({ subtasks: [subtask('Tháo vỏ máy', 'user-khoa'), subtask('Lắp lại', 'user-nam')] });
+    const after = instance({
+      subtasks: [
+        subtask('Tháo vỏ máy', 'user-khoa'),
+        subtask('Lắp lại', 'user-binh'),
+        subtask('Vệ sinh', 'user-khoa'),
+      ],
+    });
+    const events = assigned(before, after);
+    const byUser = Object.fromEntries(
+      events.map((event) => [(event.payload.recipientUserIds as string[])[0], event.payload]),
+    );
+    expect(Object.keys(byUser).sort()).toEqual(['user-binh', 'user-khoa']);
+    expect(byUser['user-binh']).toMatchObject({ subtaskCount: 1, subtaskTitles: ['Lắp lại'] });
+    expect(byUser['user-khoa']).toMatchObject({ subtaskCount: 1, subtaskTitles: ['Vệ sinh'] });
+  });
+
+  it('không báo chính người lưu phân rã khi họ tự nhận việc, không báo việc đã xong / bỏ / chưa giao ai', () => {
+    const after = instance({
+      subtasks: [
+        subtask('Chạy thử', 'user-e'),
+        subtask('Đã bỏ', 'user-khoa', { status: 'cancelled' }),
+        subtask('Đã xong', 'user-khoa', { status: 'completed' }),
+        subtask('Chưa giao', undefined),
+      ],
+    });
+    expect(assigned(instance(), after)).toEqual([]);
+  });
+
+  it('hai việc trùng tên giao cùng người: chỉ việc thêm ra mới được tính là mới', () => {
+    const before = instance({ subtasks: [subtask('Siết bu lông', 'user-khoa')] });
+    const after = instance({ subtasks: [subtask('Siết bu lông', 'user-khoa'), subtask('Siết bu lông', 'user-khoa')] });
+    const [event] = assigned(before, after);
+    expect(event?.payload).toMatchObject({ subtaskCount: 1 });
+  });
+
+  it('hồ sơ mới tạo (chưa có bản trước) hay hồ sơ đã kết thúc thì không phát', () => {
+    const withTasks = instance({ subtasks: [subtask('Tháo vỏ máy', 'user-khoa')] });
+    expect(procedureNotificationEvents([], [withTasks]).filter((e) => e.type === 'procedure.subtask.assigned')).toEqual([]);
+    expect(assigned(instance(), { ...withTasks, status: 'completed' })).toEqual([]);
+  });
+
+  it('cắt danh sách tên việc ở 3 tên nhưng vẫn ghi đủ số lượng', () => {
+    const after = instance({
+      subtasks: ['A', 'B', 'C', 'D', 'E'].map((title) => subtask(title, 'user-khoa')),
+    });
+    const [event] = assigned(instance(), after);
+    expect(event?.payload).toMatchObject({ subtaskCount: 5, subtaskTitles: ['A', 'B', 'C'] });
+  });
+});

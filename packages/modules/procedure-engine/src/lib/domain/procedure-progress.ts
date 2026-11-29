@@ -6,10 +6,16 @@ import type {
   ProcedureInstanceStep,
   ProcedureInstanceStatusEntry,
   ProcedureInstanceStepChangedPayload,
+  ProcedureInstanceProgressSubtask,
+  ProcedureInstanceRejection,
+  ProcedureProgress,
 } from '@enterprise-platform/contracts-procedure-engine';
 
-/** Nguồn được phát sự kiện step_changed: chỉ đơn HRM, tránh ồn cho Bảo trì / thủ công. */
-export const STEP_CHANGED_SOURCE_TYPES: readonly string[] = ['hrm_request'];
+/**
+ * Nguồn được phát sự kiện step_changed: đơn HRM và phiếu Bảo trì (hai module tiêu thụ), tránh ồn cho
+ * hồ sơ thủ công / nguồn khác không ai nghe.
+ */
+export const STEP_CHANGED_SOURCE_TYPES: readonly string[] = ['hrm_request', 'maintenance_occurrence'];
 
 /** Nhãn người xử lý ở pha hiện tại của bước hiện tại. */
 export function currentAssigneeLabels(instance: ProcedureInstance): string[] {
@@ -156,8 +162,168 @@ function actualActorNames(
   );
 }
 
-export function buildInstanceProgress(instance: ProcedureInstance): ProcedureInstanceProgress {
+/** Nhãn người/chức danh vai E của bước (người thực hiện đầu việc), khi stepRoleTitle bỏ vai E. */
+function executorLabels(step: ProcedureInstanceStep): string[] {
+  return unique(
+    step.assignments
+      .filter((assignment) => assignment.role === 'E')
+      .map((assignment) => assignment.subjectLabel?.trim() ?? ''),
+  );
+}
+
+/**
+ * Người/chức danh phụ trách bước: bước đang chạy thì pha hiện tại; bước khác thì như `stepRoleTitle`;
+ * bước chỉ có vai E (thực hiện đầu việc) thì nhãn vai E. Không có ai được phân công thì vắng (undefined).
+ */
+export function stepAssigneeLabel(instance: ProcedureInstance, step: ProcedureInstanceStep): string | undefined {
+  if (instance.status === 'running' && step.id === instance.currentStepId) {
+    const stage = currentAssigneeLabels(instance).join(', ');
+    if (stage) return stage;
+  }
+  return stepRoleTitle(instance, step) || executorLabels(step).join(', ') || undefined;
+}
+
+/** Người thật đã duyệt/hoàn thành bước (nhật ký mới nhất trước); chỉ bước đã xong. */
+function stepCompletedByName(instance: ProcedureInstance, step: ProcedureInstanceStep): string | undefined {
+  if (step.status !== 'completed') return undefined;
+  const entry = instance.activity.find(
+    (item) =>
+      item.stepInstanceId === step.id &&
+      ['approve', 'complete'].includes(item.action) &&
+      item.actorId !== SYSTEM_ACTOR_ID &&
+      !!item.actorName?.trim(),
+  );
+  return entry?.actorName.trim();
+}
+
+/**
+ * Đầu việc của hồ sơ cho bên ngoài, theo thứ tự rồi thời điểm tạo. Giữ cả đầu việc đã huỷ (status 'cancelled', done=false):
+ * bên tiêu thụ tự loại nó khỏi mẫu số khi đếm. `evidenceCounts` (id đầu việc -> số tệp minh chứng) là tuỳ chọn;
+ * không có thì vắng `evidenceCount`.
+ */
+export function buildProgressSubtasks(
+  instance: ProcedureInstance,
+  evidenceCounts?: ReadonlyMap<string, number>,
+): ProcedureInstanceProgressSubtask[] {
+  const stepNames = new Map(instance.steps.map((step) => [step.id, step.name]));
+  return (instance.subtasks ?? [])
+    .slice()
+    .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt))
+    .map((subtask) => {
+      const done = subtask.status === 'completed';
+      const stepName = subtask.stepInstanceId ? stepNames.get(subtask.stepInstanceId) : undefined;
+      const assigneeName = subtask.assigneeName?.trim();
+      const assignedByName = subtask.assignedByName?.trim();
+      const evidenceCount = evidenceCounts?.get(subtask.id);
+      return {
+        id: subtask.id,
+        title: subtask.title,
+        done,
+        ...(done && subtask.completedAt ? { doneAt: subtask.completedAt } : {}),
+        ...(done && subtask.completedByName ? { doneByName: subtask.completedByName } : {}),
+        status: subtask.status,
+        ...(subtask.assigneeId ? { assigneeId: subtask.assigneeId } : {}),
+        ...(assigneeName ? { assigneeName } : {}),
+        weight: subtask.weight,
+        ...(subtask.dueAt ? { dueAt: subtask.dueAt } : {}),
+        ...(stepName ? { stepName } : {}),
+        ...(assignedByName ? { assignedByName } : {}),
+        ...(evidenceCount !== undefined ? { evidenceCount } : {}),
+      };
+    });
+}
+
+/**
+ * Bước có đầu việc mẫu (vai E, `eTaskConfig.taskTemplate`) nhưng người E chưa "Lưu phân rã" (hồ sơ chưa có đầu việc
+ * nào, kể cả đã huỷ, cho bước đó). Ưu tiên bước hiện tại, sau đó bước chưa xong gần nhất theo thứ tự.
+ * Hồ sơ không còn chạy thì không nhắc. Undefined khi không có.
+ */
+export function buildPlannedTasks(instance: ProcedureInstance): { stepName: string; count: number } | undefined {
+  if (instance.status !== 'running') return undefined;
+  const decomposed = new Set((instance.subtasks ?? []).map((subtask) => subtask.stepInstanceId));
+  const open = instance.steps.filter((step) => ['pending', 'active', 'ready', 'returned'].includes(step.status));
+  const current = open.filter((step) => step.id === instance.currentStepId);
+  const rest = open.filter((step) => step.id !== instance.currentStepId).sort((a, b) => a.order - b.order);
+  for (const step of [...current, ...rest]) {
+    if (decomposed.has(step.id)) continue;
+    const count = step.assignments
+      .filter((assignment) => assignment.role === 'E')
+      .reduce((max, assignment) => Math.max(max, assignment.eTaskConfig?.taskTemplate?.length ?? 0), 0);
+    if (count > 0) return { stepName: step.name, count };
+  }
+  return undefined;
+}
+
+/**
+ * Mục nhật ký kết thúc hồ sơ: hành động từ chối (hồ sơ rejected) hoặc huỷ (cancelled), mới nhất trước.
+ * Hồ sơ hoàn thành thì lấy hành động quyết định cuối của người.
+ */
+export function resolveFinalActivity(
+  instance: Pick<ProcedureInstance, 'activity' | 'status'>,
+): ProcedureInstance['activity'][number] | undefined {
+  const wanted =
+    instance.status === 'rejected'
+      ? ['reject']
+      : instance.status === 'cancelled'
+        ? ['cancel']
+        : ['approve', 'reject', 'complete', 'cancel', 'return'];
+  return (
+    instance.activity.find((entry) => wanted.includes(entry.action) && entry.actorId && entry.actorId !== SYSTEM_ACTOR_ID) ??
+    instance.activity.find((entry) => wanted.includes(entry.action))
+  );
+}
+
+/** Bước gắn với hành động kết thúc; rơi về bước bị từ chối/huỷ, hoặc bước xong sau cùng khi hồ sơ hoàn thành. */
+export function resolveFinalStepName(instance: ProcedureInstance): string | undefined {
+  const entry = resolveFinalActivity(instance);
+  const byActivity = entry?.stepInstanceId
+    ? instance.steps.find((step) => step.id === entry.stepInstanceId)
+    : undefined;
+  if (byActivity) return byActivity.name;
+  const terminalStatus = instance.status === 'rejected' ? 'rejected' : instance.status === 'cancelled' ? 'cancelled' : 'completed';
+  const candidates = instance.steps.filter((step) => step.status === terminalStatus);
+  const latest = candidates.sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '') || b.order - a.order)[0];
+  return latest?.name;
+}
+
+/** Nguyên nhân hồ sơ bị từ chối/huỷ; undefined khi hồ sơ không ở hai trạng thái này. */
+export function buildInstanceRejection(instance: ProcedureInstance): ProcedureInstanceRejection | undefined {
+  if (instance.status !== 'rejected' && instance.status !== 'cancelled') return undefined;
+  const entry = resolveFinalActivity(instance);
+  const reason = entry?.comment?.trim() || entry?.summary?.trim() || '';
+  const stepName = resolveFinalStepName(instance);
+  return {
+    reason,
+    ...(entry?.actorName?.trim() ? { byName: entry.actorName.trim() } : {}),
+    ...((entry?.createdAt ?? instance.completedAt) ? { at: entry?.createdAt ?? instance.completedAt } : {}),
+    ...(stepName ? { stepName } : {}),
+  };
+}
+
+/** Số bước đã xong / tổng: dùng số đã tính của hồ sơ, hồ sơ cũ chưa có thì đếm từ các bước. */
+export function buildInstanceStepProgress(instance: ProcedureInstance): ProcedureProgress {
+  if (instance.progress) {
+    return {
+      completed: instance.progress.completed,
+      total: instance.progress.total,
+      isEstimate: instance.progress.isEstimate,
+    };
+  }
+  return {
+    completed: instance.steps.filter((step) => step.status === 'completed').length,
+    total: instance.steps.length,
+    isEstimate: false,
+  };
+}
+
+export function buildInstanceProgress(
+  instance: ProcedureInstance,
+  evidenceCounts?: ReadonlyMap<string, number>,
+): ProcedureInstanceProgress {
   const entry = buildInstanceStatusEntry(instance);
+  const subtasks = buildProgressSubtasks(instance, evidenceCounts);
+  const plannedTasks = buildPlannedTasks(instance);
+  const rejection = buildInstanceRejection(instance);
   return {
     instanceId: entry.instanceId,
     instanceCode: entry.instanceCode,
@@ -166,18 +332,28 @@ export function buildInstanceProgress(instance: ProcedureInstance): ProcedureIns
     currentStepName: entry.currentStepName,
     currentAssigneeName: entry.currentAssigneeName,
     completedAt: instance.completedAt,
-    steps: instance.steps.map((step) => ({
-      id: step.id,
-      name: step.name,
-      status: step.status,
-      order: step.order,
-      currentRoleStage: step.currentRoleStage,
-      slaHours: step.slaHours,
-      slaDueAt: step.slaDueAt,
-      completedAt: step.completedAt,
-      roleTitle: stepRoleTitle(instance, step),
-    })),
+    steps: instance.steps.map((step) => {
+      const assigneeLabel = stepAssigneeLabel(instance, step);
+      const completedByName = stepCompletedByName(instance, step);
+      return {
+        id: step.id,
+        name: step.name,
+        status: step.status,
+        order: step.order,
+        currentRoleStage: step.currentRoleStage,
+        slaHours: step.slaHours,
+        slaDueAt: step.slaDueAt,
+        completedAt: step.completedAt,
+        roleTitle: stepRoleTitle(instance, step),
+        ...(assigneeLabel ? { assigneeLabel } : {}),
+        ...(completedByName ? { completedByName } : {}),
+      };
+    }),
     activity: instance.activity,
+    ...(subtasks.length > 0 ? { subtasks } : {}),
+    ...(plannedTasks ? { plannedTasks } : {}),
+    ...(rejection ? { rejection } : {}),
+    progress: buildInstanceStepProgress(instance),
   };
 }
 
@@ -282,5 +458,26 @@ export function resolveFinalActorId(instance: Pick<ProcedureInstance, 'activity'
     (entry) => decisive.includes(entry.action) && entry.actorId && entry.actorId !== SYSTEM_ACTOR_ID,
   );
   return human?.actorId ?? instance.activity[0]?.actorId;
+}
+
+/**
+ * Thông tin kết thúc hồ sơ cho sự kiện `procedure.instance.completed`: lý do (bình luận của hành động từ chối/huỷ),
+ * người thực hiện và bước. Chỉ có `reason` khi hồ sơ bị từ chối/huỷ và hành động có nội dung.
+ */
+export function buildCompletionDetails(instance: ProcedureInstance): {
+  reason?: string;
+  actorName?: string;
+  finalStepName?: string;
+} {
+  const entry = resolveFinalActivity(instance);
+  const reason =
+    instance.status === 'rejected' || instance.status === 'cancelled' ? entry?.comment?.trim() || undefined : undefined;
+  const actorName = entry?.actorName?.trim() || undefined;
+  const finalStepName = resolveFinalStepName(instance);
+  return {
+    ...(reason ? { reason } : {}),
+    ...(actorName ? { actorName } : {}),
+    ...(finalStepName ? { finalStepName } : {}),
+  };
 }
 const SYSTEM_ACTOR_ID = '00000000-0000-4000-8000-000000000001';

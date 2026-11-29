@@ -2408,7 +2408,23 @@ export class ProcedureEngineApplication {
     if (!instance || instance.deletion) {
       throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ quy trình.');
     }
-    const progress = buildInstanceProgress(instance);
+    // Số tệp minh chứng theo đầu việc (bảng đính kèm riêng); lỗi/không có kho tệp thì bỏ evidenceCount.
+    const evidenceCounts = new Map<string, number>();
+    if (this.attachments) {
+      const counter = this.attachments;
+      await Promise.all(
+        (instance.subtasks ?? [])
+          .filter((subtask) => subtask.status !== 'cancelled')
+          .map(async (subtask) => {
+            try {
+              evidenceCounts.set(subtask.id, await counter.countForSubtask(tenantId, instance.id, subtask.id));
+            } catch {
+              // Không đếm được thì vắng trường, không làm hỏng API tiến độ.
+            }
+          }),
+      );
+    }
+    const progress = buildInstanceProgress(instance, evidenceCounts);
     if (!actorUserId?.trim() || !this.initiatorActors) return progress;
     // canAct: người dùng này đang được giao bước hiện tại (có thao tác duyệt/hoàn thành/trả lại).
     // Không xác định được người dùng trong sơ đồ tổ chức thì canAct=false (không đoán).
@@ -2961,6 +2977,9 @@ export class ProcedureEngineApplication {
           order: index + 1,
           assigneeId: item.assigneeId,
           assigneeName: item.assigneeName?.trim() || undefined,
+          // Người lưu phân rã: thông báo giao việc dùng để không báo lại cho chính họ.
+          assignedById: actor.userId,
+          assignedByName: actor.displayName,
           weight: item.weight,
           status: 'open' as const,
           dueAt: item.dueAt,
@@ -3302,7 +3321,14 @@ export class ProcedureEngineApplication {
       const now = this.clock.now().toISOString();
       instance.subtasks = (instance.subtasks ?? []).map((candidate) =>
         candidate.id === subtaskId
-          ? { ...candidate, status, completedAt: status === 'completed' ? now : undefined }
+          ? {
+              ...candidate,
+              status,
+              completedAt: status === 'completed' ? now : undefined,
+              // Ai bấm xong: để hồ sơ tiến độ cho module nguồn (Bảo trì) hiện đúng người thực hiện.
+              completedById: status === 'completed' ? actor.userId : undefined,
+              completedByName: status === 'completed' ? actor.displayName : undefined,
+            }
           : candidate,
       );
       return instance;
