@@ -325,6 +325,13 @@ export interface SalesOrderLine {
   readonly reservationCode: string | null;
   readonly reservationStatus: CrmReservationStatus | null;
   readonly reservationSource: ReservationSource | null;
+  /**
+   * Mặt hàng đã bị xoá khỏi Kho (chỉ tính khi đọc đơn, chỉ có khi `true`): dòng không giữ hàng, không xuất kho được.
+   * Kho không trả lời thì không đánh dấu.
+   */
+  readonly materialMissing?: boolean;
+  /** Kèm `materialMissing`: mã vẫn còn ở Kho nhưng là bản ghi khác (mặt hàng được tạo lại với id mới). */
+  readonly materialCodeInKho?: boolean;
 }
 
 export interface DeliveryLine {

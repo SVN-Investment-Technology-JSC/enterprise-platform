@@ -104,6 +104,19 @@ export class HttpInventoryCatalogReader implements CatalogReader, CatalogSyncRea
     return result;
   }
 
+  /** `GET /v1/internal/materials?codes=`: khớp đúng mã, cả mặt hàng ngừng dùng; khoá kết quả là mã in hoa. */
+  async materialsByCode(tenantId: string, codes: readonly string[]): Promise<ReadonlyMap<string, CatalogMaterial>> {
+    const unique = [...new Set(codes.map((code) => code.trim()).filter(Boolean))];
+    const result = new Map<string, CatalogMaterial>();
+    for (let index = 0; index < unique.length; index += IDS_PER_REQUEST) {
+      const chunk = unique.slice(index, index + IDS_PER_REQUEST);
+      for (const material of await this.fetch(tenantId, { codes: chunk.join(','), kind: ALL_KINDS })) {
+        result.set(material.code.toUpperCase(), material);
+      }
+    }
+    return result;
+  }
+
   search(
     tenantId: string,
     query: string,

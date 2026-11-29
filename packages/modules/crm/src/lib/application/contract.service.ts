@@ -7,6 +7,7 @@ import {
   DEFAULT_VAT_RATE,
   type ContractActionRequest,
   type ContractDetail,
+  type ContractLine,
   type ContractListQuery,
   type ContractQuotePreview,
   type ContractSummary,
@@ -38,9 +39,10 @@ import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import type { QuoteStore } from './quote-store.port.js';
 import type { ContractLineRecord, ContractRecord, ContractStore } from './contract-store.port.js';
 import type { IntegrationDispatcher } from './fulfillment.port.js';
+import { flagMissingMaterials, MaterialPresence } from './material-presence.js';
 import { boundedNumber } from './price-list.service.js';
 import { vietnamToday } from './pricing.service.js';
-import type { CatalogReader } from './pricing-store.port.js';
+import type { CatalogMaterial, CatalogReader } from './pricing-store.port.js';
 import type { CustomerStore } from './sales-store.port.js';
 
 const CONTRACT_NOT_FOUND = 'Không tìm thấy hợp đồng.';
@@ -101,6 +103,9 @@ export function shortageError(
  *   (đóng tay khi chưa có sổ công nợ), thanh lý (pháp chế xác nhận).
  */
 export class ContractService {
+  /** Kiểm vật tư của dòng còn trong Kho không (theo lô, cache ngắn; Kho không trả lời thì không đánh dấu). */
+  private readonly presence: MaterialPresence;
+
   constructor(
     private readonly contracts: ContractStore,
     private readonly customers: Pick<CustomerStore, 'getCustomer'>,
@@ -110,7 +115,9 @@ export class ContractService {
     private readonly now: () => Date = () => new Date(),
     /** Đọc báo giá trong phạm vi dữ liệu khi lập hợp đồng gắn báo giá. */
     private readonly quotes?: Pick<QuoteStore, 'getQuote'>,
-  ) {}
+  ) {
+    this.presence = new MaterialPresence(catalog);
+  }
 
   private today(): string {
     return vietnamToday(this.now());
@@ -139,7 +146,14 @@ export class ContractService {
     const scope = await this.scopes.resolve(actor);
     const detail = await this.contracts.getContract(actor.tenantId, scope, id);
     if (!detail) throw new CrmNotFoundError(CONTRACT_NOT_FOUND);
-    return detail;
+    return this.withMaterialFlags(actor.tenantId, detail);
+  }
+
+  /** Đánh dấu dòng dùng vật tư đã bị xoá khỏi Kho (`materialMissing`); Kho không trả lời thì giữ nguyên. */
+  private async withMaterialFlags(tenantId: string, detail: ContractDetail): Promise<ContractDetail> {
+    if (!detail.lines.length) return detail;
+    const missing = await this.presence.missing(tenantId, detail.lines);
+    return missing.size ? { ...detail, lines: flagMissingMaterials(detail.lines, missing) } : detail;
   }
 
   async create(actor: CrmActor, request: SaveContractRequest): Promise<ContractDetail> {
@@ -214,7 +228,7 @@ export class ContractService {
     const lines =
       request?.lines === undefined
         ? current.lines.map((line) => ({ ...line }))
-        : await this.buildLines(actor.tenantId, request.lines);
+        : await this.buildLines(actor.tenantId, request.lines, current.lines);
     // Trường không gửi thì giữ giá trị đang có; đổi dòng mà không gửi giá trị thì tính lại từ dòng.
     const keep = <K extends keyof SaveContractRequest & keyof ContractDetail>(key: K) =>
       request?.[key] === undefined ? current[key] : request[key];
@@ -378,7 +392,12 @@ export class ContractService {
    * Dòng giá khung: mặt hàng phải có trong danh mục Kho; số lượng không bắt buộc với mọi loại hợp đồng. Kho gửi kèm
    * (client cũ) bị bỏ qua: hợp đồng không giữ hàng.
    */
-  private async buildLines(tenantId: string, raw: readonly SaveContractLineRequest[] | unknown): Promise<ContractLineRecord[]> {
+  private async buildLines(
+    tenantId: string,
+    raw: readonly SaveContractLineRequest[] | unknown,
+    /** Dòng đang có của hợp đồng (khi sửa): dòng đã bị đánh dấu mất vật tư giữ nguyên bản chụp để sửa được dòng khác. */
+    previous: readonly ContractLine[] = [],
+  ): Promise<ContractLineRecord[]> {
     if (!Array.isArray(raw)) throw new CrmValidationError('INVALID_LINES', 'Danh sách dòng hợp đồng không hợp lệ.');
     if (raw.length > CONTRACT_LINES_MAX) {
       throw new CrmValidationError('TOO_MANY_LINES', `Hợp đồng tối đa ${CONTRACT_LINES_MAX} dòng.`);
@@ -390,7 +409,7 @@ export class ContractService {
     return requests.map((line, index): ContractLineRecord => {
       const fail = (message: string) => new CrmValidationError('INVALID_LINE', `Dòng ${index + 1}: ${message}`, { line: index + 1 });
       if (!isUuid(line?.materialId)) throw fail('vui lòng chọn mặt hàng.');
-      const material = known.get(line.materialId.toLowerCase());
+      const material = known.get(line.materialId.toLowerCase()) ?? retainedMaterial(previous, line.materialId);
       if (!material) throw fail('mặt hàng không có trong danh mục Kho.');
       let unit: string;
       let quantity: number | null;
@@ -433,6 +452,13 @@ export class ContractService {
       };
     });
   }
+}
+
+/** Bản chụp mặt hàng của dòng đã bị đánh dấu mất vật tư (Kho không còn), để dòng đi qua lần lưu như cũ. */
+function retainedMaterial(previous: readonly ContractLine[], materialId: string): CatalogMaterial | undefined {
+  const own = previous.find((line) => line.materialId === materialId.toLowerCase() && line.materialMissing === true);
+  if (!own) return undefined;
+  return { id: own.materialId, code: own.materialCode, name: own.materialName, unit: own.unit, kind: own.materialKind, category: null };
 }
 
 function contractType(value: unknown): ContractType {

@@ -164,6 +164,10 @@ export interface ContractLine {
    * không dùng.
    */
   readonly warehouseCode?: string | null;
+  /** Mặt hàng đã bị xoá khỏi Kho (chỉ tính khi đọc hợp đồng, chỉ có khi `true`); Kho không trả lời thì không đánh dấu. */
+  readonly materialMissing?: boolean;
+  /** Kèm `materialMissing`: mã vẫn còn ở Kho nhưng là bản ghi khác (mặt hàng được tạo lại với id mới). */
+  readonly materialCodeInKho?: boolean;
 }
 
 export interface PaymentTerm {

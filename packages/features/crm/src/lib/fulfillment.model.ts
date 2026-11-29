@@ -2,11 +2,15 @@ import {
   CONTRACT_STATUS_TRANSITIONS,
   DELIVERY_ISSUE_CANCELLED_LABEL,
   DELIVERY_STATUS_LABELS,
+  SALES_ORDER_STATUS_LABELS,
   SALES_ORDER_STATUS_TRANSITIONS,
   canRequestDeliveryReturn,
   deliveriesToReturn,
   deliveryReturnLabel,
+  contractMaterialMissingWarning,
   lineWarehouseCode,
+  missingMaterialLines,
+  orderMaterialMissingWarning,
   type ContractDetail,
   type ContractStatus,
   type CrmCapabilities,
@@ -366,4 +370,80 @@ export function formatDay(value: string | null | undefined): string {
 /** Số lượng kiểu Việt Nam, tối đa 3 chữ số thập phân. */
 export function formatQuantity(value: number | null | undefined): string {
   return value === null || value === undefined ? '' : value.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
+}
+
+/** Cảnh báo "dòng dùng vật tư đã bị xoá khỏi Kho" ở đầu trang chi tiết đơn bán, hợp đồng. */
+export interface MaterialMissingNotice {
+  /** Số dòng bị đánh dấu. */
+  readonly count: number;
+  /** "Có n dòng dùng vật tư đã bị xoá khỏi Kho. ..." */
+  readonly text: string;
+  /** Mã vật tư các dòng bị đánh dấu, đúng thứ tự dòng. */
+  readonly lines: readonly string[];
+  /** Cách xử lý khi không đổi vật tư ngay trên trang được (luật hiện hành không cho sửa dòng); rỗng nếu đổi được. */
+  readonly help: string | null;
+}
+
+/**
+ * Đơn có dòng mất vật tư: lời cảnh báo và hướng xử lý. `canEditLines`: đổi vật tư, bỏ dòng ngay trên trang được (đơn
+ * Nháp, không lập từ báo giá, có quyền ghi đơn). Không đổi dòng được thì nói rõ vì sao và cách xử lý (huỷ, lập đơn mới);
+ * không đụng các luật khoá dòng, giá của đơn.
+ */
+export function orderMaterialMissingNotice(
+  order: Pick<SalesOrderDetail, 'status' | 'source' | 'lines'>,
+  canEditLines: boolean,
+  canWrite: boolean,
+): MaterialMissingNotice | null {
+  const missing = missingMaterialLines(order.lines);
+  if (!missing.length) return null;
+  let help: string | null = null;
+  if (!canEditLines) {
+    if (order.status === 'DONE' || order.status === 'CANCELLED') {
+      help = `Đơn đã ở trạng thái "${SALES_ORDER_STATUS_LABELS[order.status]}", chỉ để tra cứu; không cần xử lý.`;
+    } else if (!canWrite) {
+      help = 'Bạn không có quyền sửa đơn; nhờ người có quyền lập đơn bán đổi vật tư hoặc xoá dòng.';
+    } else if (order.status === 'DRAFT') {
+      help = 'Đơn lập từ báo giá giữ đúng dòng của báo giá nên không đổi vật tư tại đây: huỷ đơn này, đổi vật tư ở báo giá rồi lập đơn mới.';
+    } else if (order.status === 'CREDIT_PENDING' || order.status === 'CONFIRMED') {
+      help = `Đơn đang "${SALES_ORDER_STATUS_LABELS[order.status]}" nên không sửa dòng được: huỷ đơn (phần giữ hàng được nhả) rồi lập đơn mới với vật tư thay thế.`;
+    } else {
+      help =
+        'Đơn đã có hoặc đang xuất kho nên không sửa dòng được: nhờ quản lý kinh doanh huỷ đơn (hàng đã xuất được nhập trả) rồi lập đơn mới với vật tư thay thế.';
+    }
+  }
+  return {
+    count: missing.length,
+    text: orderMaterialMissingWarning(missing.length),
+    lines: missing.map((line) => `Dòng ${line.lineNo}: ${line.materialCode}`),
+    help,
+  };
+}
+
+/** Như `orderMaterialMissingNotice` cho hợp đồng: chỉ hợp đồng Nháp không lập từ báo giá mới sửa được dòng. */
+export function contractMaterialMissingNotice(
+  contract: Pick<ContractDetail, 'status' | 'quoteId' | 'lines'>,
+  canEditLines: boolean,
+  canWrite: boolean,
+): MaterialMissingNotice | null {
+  const missing = missingMaterialLines(contract.lines);
+  if (!missing.length) return null;
+  let help: string | null = null;
+  if (!canEditLines) {
+    if (contract.status === 'DRAFT' && contract.quoteId) {
+      help = 'Hợp đồng lập từ báo giá giữ đúng dòng của báo giá: đổi vật tư ở báo giá rồi lập lại hợp đồng.';
+    } else if (!canWrite) {
+      help = 'Bạn không có quyền sửa hợp đồng; nhờ người có quyền quản lý hợp đồng đổi vật tư hoặc xoá dòng.';
+    } else if (contract.status === 'ACTIVE') {
+      help =
+        'Hợp đồng đã hiệu lực nên không sửa dòng được: nếu chưa có đơn giao hàng thì huỷ hợp đồng rồi lập hợp đồng mới với vật tư thay thế; đơn bán mới nên chọn vật tư thay thế.';
+    } else {
+      help = 'Hợp đồng không còn ở trạng thái Nháp nên không sửa dòng được; chỉ để tra cứu.';
+    }
+  }
+  return {
+    count: missing.length,
+    text: contractMaterialMissingWarning(missing.length),
+    lines: missing.map((line) => `Dòng ${line.lineNo}: ${line.materialCode}`),
+    help,
+  };
 }

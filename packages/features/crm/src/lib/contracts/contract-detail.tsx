@@ -3,6 +3,7 @@
 import {
   CONTRACT_STATUS_LABELS,
   CONTRACT_TYPE_LABELS,
+  MATERIAL_MISSING_LABEL,
   PAYMENT_TERM_CONDITION_LABELS,
   PAYMENT_TERM_STATUS_LABELS,
   RESERVATION_STATUS_LABELS,
@@ -31,6 +32,7 @@ import {
   ORDER_STATUS_TONE,
   canTriggerPaymentTerm,
   contractActions,
+  contractMaterialMissingNotice,
   formatDay,
   formatQuantity,
   paymentTermTotals,
@@ -155,6 +157,8 @@ export function ContractDetail({
   const [tab, setTab] = useState<ContractTab>('lines');
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
+  /** Dòng mất vật tư đang chọn vật tư thay thế. */
+  const [replacing, setReplacing] = useState<ContractLine>();
   const [reasonFor, setReasonFor] = useState<Exclude<ContractAction, 'confirm'>>();
   /** Hộp xác nhận hợp đồng đang mở: giá trị là ngày ký đang chọn. */
   const [confirmDate, setConfirmDate] = useState<string>();
@@ -246,6 +250,7 @@ export function ContractDetail({
   };
   const savedTerm = (key: string) => current.paymentTerms.find((term) => term.id === key);
   const summary = contractValueSummary(current);
+  const missingNotice = contractMaterialMissingNotice(current, linesEditable, capabilities.isTenantAdmin || capabilities.canWriteContract);
 
   function updateTerm(key: string, patch: Partial<TermDraft>) {
     setTerms((rows) => rows.map((term) => (term.key === key ? { ...term, ...patch } : term)));
@@ -279,7 +284,17 @@ export function ContractDetail({
       key: 'material',
       width: 320,
       sortValue: (row) => row.materialName,
-      render: (_: unknown, row) => <MaterialCell code={row.materialCode} name={row.materialName} kind={row.materialKind} />,
+      render: (_: unknown, row) => (
+        <MaterialCell
+          code={row.materialCode}
+          name={row.materialName}
+          kind={row.materialKind}
+          missing={row.materialMissing === true}
+          recreated={row.materialCodeInKho === true}
+          onReplace={linesEditable ? () => setReplacing(row) : undefined}
+          replaceDisabled={busy}
+        />
+      ),
     },
     {
       title: 'Số lượng',
@@ -571,6 +586,14 @@ export function ContractDetail({
 
       <StepsCard steps={contractSteps(current)} aria-label="Các bước hợp đồng" />
 
+      {missingNotice ? (
+        <Callout tone="danger" title={MATERIAL_MISSING_LABEL} role="alert">
+          <p>{missingNotice.text}</p>
+          <p className={local.sub}>{missingNotice.lines.join(' · ')}</p>
+          {missingNotice.help ? <p>{missingNotice.help}</p> : null}
+        </Callout>
+      ) : null}
+
       {termsDirty && actions.includes('confirm') ? (
         <Callout tone="warning" title="Đợt thanh toán chưa lưu">
           Lưu hoặc bỏ thay đổi ở tab Đợt thanh toán trước khi xác nhận hợp đồng.
@@ -829,6 +852,45 @@ export function ContractDetail({
               'Đã thêm dòng.',
             );
             if (done) setPicking(false);
+          }}
+        />
+      ) : null}
+      {replacing ? (
+        <MaterialPickerDialog
+          title={`Đổi vật tư dòng ${replacing.lineNo}`}
+          subtitle={`Chọn vật tư thay cho ${replacing.materialCode} (đã bị xoá khỏi Kho). Số lượng, giá khung và thuế suất của dòng cũ được điền sẵn; sửa hoặc xoá nếu không muốn giữ.`}
+          submitLabel="Đổi vật tư"
+          withPrice
+          quantityOptional
+          initial={{
+            search: replacing.materialCodeInKho ? replacing.materialCode : undefined,
+            quantity: replacing.quantity,
+            price: replacing.unitPrice,
+            vat: replacing.vatRate,
+          }}
+          onClose={() => setReplacing(undefined)}
+          onPick={async (picked) => {
+            const target = replacing;
+            const done = await run(
+              () =>
+                updateContract(current.id, {
+                  revision: current.revision,
+                  lines: current.lines.map((line) =>
+                    line.id !== target.id
+                      ? contractLineRequest(line)
+                      : {
+                          ...contractLineRequest(line),
+                          materialId: picked.material.id,
+                          quantity: picked.quantity,
+                          unit: picked.material.unit,
+                          unitPrice: picked.unitPrice ?? 0,
+                          vatRate: picked.vatRate,
+                        },
+                  ),
+                }),
+              `Đã đổi vật tư dòng ${target.lineNo} sang ${picked.material.code}.`,
+            );
+            if (done) setReplacing(undefined);
           }}
         />
       ) : null}
