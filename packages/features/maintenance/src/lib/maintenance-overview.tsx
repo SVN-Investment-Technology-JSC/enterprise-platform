@@ -522,6 +522,8 @@ export function MaintenanceOverview({ data }: { data: MaintenanceOverviewData })
   const gridRef = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
   useEffect(() => {
+    // Môi trường không có matchMedia (jsdom khi kiểm thử, trình duyệt rất cũ): coi như màn hẹp.
+    if (typeof window.matchMedia !== 'function') return undefined;
     const query = window.matchMedia('(min-width: 1280px)');
     const update = () => setWide(query.matches);
     update();

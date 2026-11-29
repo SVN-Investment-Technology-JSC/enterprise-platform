@@ -199,7 +199,7 @@ describe('WarehouseStockTab', () => {
   });
 
   it('không còn tab riêng "Quét mã" hay "Định mức tồn" trong màn Kho hàng', async () => {
-    const source = jest.requireActual('fs').readFileSync(require.resolve('../../../packages/features/inventory/src/lib/inventory-screen.tsx'), 'utf8') as string;
+    const source = jest.requireActual('fs').readFileSync(jest.requireActual('path').join(__dirname, '../../../packages/features/inventory/src/lib/inventory-screen.tsx'), 'utf8') as string;
     expect(source).not.toMatch(/label: 'Quét mã'/);
     expect(source).not.toMatch(/label: 'Định mức tồn'/);
     expect(source).not.toMatch(/scan-page|camera-scanner|stock-levels-page/);
