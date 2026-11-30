@@ -74,7 +74,7 @@ export interface MenuContext {
  * Quyền của người dùng ở một thư mục, ghép quyền phân hệ (`capabilities`) với
  * quyền ở thư mục (`role`) đúng như service phía server: ghi cần quyền ghi của
  * phân hệ và quyền Sửa ở thư mục; xoá cần quyền xoá và quyền Sửa; chia sẻ cần
- * quyền Quản lý ở thư mục kèm quyền ghi. Quản trị kho làm được ở mọi thư mục.
+ * quyền riêng của phân hệ và thẩm quyền quản lý thư mục.
  */
 export function rightsOf(capabilities: SharedCapabilities, role?: SharedFolderRole) {
   const keeper = capabilities.isTenantAdmin || capabilities.canManage;
@@ -86,7 +86,8 @@ export function rightsOf(capabilities: SharedCapabilities, role?: SharedFolderRo
     remove: editor && (capabilities.canDeleteDocuments || capabilities.isTenantAdmin),
     /** Xoá vĩnh viễn không có đường lùi: quản trị kho có quyền xoá. */
     purge: capabilities.isTenantAdmin || (capabilities.canDeleteDocuments && capabilities.canManage && capabilities.canPurgeTrash === true),
-    share: keeper || (role === 'manager' && capabilities.canWriteDocuments),
+    share: capabilities.isTenantAdmin ||
+      (capabilities.canShareFolders === true && (capabilities.canManage || role === 'manager')),
     /** Mở khoá người khác đang giữ. */
     unlockOthers: keeper || role === 'manager',
   };

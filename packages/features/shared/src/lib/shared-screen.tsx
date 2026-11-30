@@ -34,6 +34,7 @@ const VIEWS: readonly Tab[] = ['library', 'nas', 'storage'];
 const NO_RIGHTS: SharedCapabilities = {
   isTenantAdmin: false,
   canManage: false,
+  canShareFolders: false,
   canWriteDocuments: false,
   canDeleteDocuments: false,
 };

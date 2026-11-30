@@ -126,13 +126,9 @@ export function canDeleteIn(actor: SharedActor, role: SharedFolderRole | undefin
   return roleAtLeast(role, 'editor') && (actor.canDeleteDocuments || actor.isTenantAdmin);
 }
 
-/**
- * Chia sẻ thư mục: quản trị kho, hoặc quyền Quản lý ở thư mục (chủ sở hữu có
- * sẵn) kèm quyền ghi của phân hệ — người chỉ có quyền xem thì không đổi gì
- * trong kho, kể cả quyền vào.
- */
+/** Chia sẻ cần quyền riêng của phân hệ và thẩm quyền quản lý thư mục. */
 export function canShare(actor: SharedActor, role: SharedFolderRole | undefined): boolean {
-  return isSharedManager(actor) || (role === 'manager' && actor.canWriteDocuments);
+  return actor.isTenantAdmin || (actor.canShareFolders === true && (actor.canManage || role === 'manager'));
 }
 
 /**

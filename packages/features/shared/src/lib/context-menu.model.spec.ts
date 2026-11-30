@@ -19,6 +19,8 @@ const caps = (overrides: Partial<SharedCapabilities> = {}): SharedCapabilities =
 
 const READER = caps();
 const WRITER = caps({ canWriteDocuments: true });
+const SHARER = caps({ canShareFolders: true });
+const WRITER_AND_SHARER = caps({ canWriteDocuments: true, canShareFolders: true });
 const DELETER = caps({ canWriteDocuments: true, canDeleteDocuments: true });
 const MANAGER = caps({ canWriteDocuments: true, canManage: true });
 const KEEPER = caps({ canWriteDocuments: true, canManage: true, canDeleteDocuments: true, canPurgeTrash: true });
@@ -117,13 +119,13 @@ describe('rightsOf', () => {
     expect(rightsOf(ADMIN, 'editor')).toMatchObject({ remove: true, purge: true });
   });
 
-  it('ghi và xoá cần cả quyền Sửa ở thư mục; chia sẻ cần quyền Quản lý kèm quyền ghi', () => {
+  it('ghi và xoá cần cả quyền Sửa ở thư mục; chia sẻ cần quyền Quản lý và quyền chia sẻ riêng', () => {
     expect(rightsOf(DELETER, 'viewer')).toMatchObject({ write: false, remove: false, share: false });
     expect(rightsOf(DELETER, undefined)).toMatchObject({ write: false, remove: false });
-    expect(rightsOf(DELETER, 'manager')).toMatchObject({ write: true, remove: true, share: true, unlockOthers: true });
+    expect(rightsOf(DELETER, 'manager')).toMatchObject({ write: true, remove: true, share: false, unlockOthers: true });
     expect(rightsOf(READER, 'manager')).toMatchObject({ write: false, share: false, unlockOthers: true });
-    // Quản trị kho làm được ở mọi thư mục, kể cả thư mục chưa ai chia sẻ cho họ.
-    expect(rightsOf(MANAGER, undefined)).toMatchObject({ write: true, share: true, unlockOthers: true });
+    expect(rightsOf(MANAGER, undefined)).toMatchObject({ write: true, share: false, unlockOthers: true });
+    expect(rightsOf({ ...MANAGER, canShareFolders: true }, undefined)).toMatchObject({ share: true });
   });
 });
 
@@ -229,17 +231,19 @@ describe('menu thư mục', () => {
 
   it('quyền Xem ở thư mục chỉ còn Mở; quyền Quản lý thêm Chia sẻ thành một nhóm riêng', () => {
     expect(shape(build({ kind: 'folder', folder: folder() }, DELETER, role('viewer')))).toBe('Mở');
-    expect(shape(build({ kind: 'folder', folder: folder() }, WRITER, role('manager')))).toBe(
+    expect(shape(build({ kind: 'folder', folder: folder() }, WRITER_AND_SHARER, role('manager')))).toBe(
       'Mở · | · Tạo thư mục · Tải file lên · Tải thư mục lên · | · Chia sẻ · | · Cập nhật mô tả · Thay đổi tên · Thông tin hồ sơ',
     );
     expect(entry(build({ kind: 'folder', folder: folder() }, WRITER, role('editor')), 'share')).toBeUndefined();
     expect(entry(build({ kind: 'folder', folder: folder() }, READER, role('manager')), 'share')).toBeUndefined();
-    expect(entry(build({ kind: 'folder', folder: folder() }, MANAGER, role(undefined)), 'share')).toBeDefined();
+    expect(entry(build({ kind: 'folder', folder: folder() }, MANAGER, role(undefined)), 'share')).toBeUndefined();
+    expect(entry(build({ kind: 'folder', folder: folder() }, SHARER, role('manager')), 'share')).toBeDefined();
+    expect(entry(build({ kind: 'folder', folder: folder() }, SHARER, role('editor')), 'share')).toBeUndefined();
   });
 
   it('thư mục không có trong danh sách quyền thì dùng `access` server gửi kèm', () => {
     const owned = folder({ access: 'manager' });
-    expect(entry(build({ kind: 'folder', folder: owned }, WRITER, role(undefined)), 'share')).toBeDefined();
+    expect(entry(build({ kind: 'folder', folder: owned }, SHARER, role(undefined)), 'share')).toBeDefined();
   });
 });
 

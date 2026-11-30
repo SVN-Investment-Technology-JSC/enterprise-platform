@@ -10,7 +10,7 @@ export interface SharedActor {
   readonly isTenantAdmin: boolean;
   /**
    * `shared.manage` (quản trị kho): thấy cả kho dù chưa ai chia sẻ, dựng cây
-   * thư mục gốc, chuyển thư mục, gỡ khoá hộ, chia sẻ mọi thư mục.
+   * thư mục gốc, chuyển thư mục và gỡ khoá hộ.
    */
   readonly canManage: boolean;
   /**
@@ -25,6 +25,7 @@ export interface SharedActor {
    * Tách khỏi quyền ghi như Workspace: dọn kho là thao tác khó đảo ngược.
    */
   readonly canDeleteDocuments: boolean;
+  readonly canShareFolders?: boolean;
   readonly canPurgeTrash?: boolean;
   readonly canDeleteNas?: boolean;
 }

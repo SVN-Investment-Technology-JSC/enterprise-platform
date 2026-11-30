@@ -1,3 +1,4 @@
+import { jwtVerify } from 'jose';
 import type { ExecutionContext } from '@nestjs/common';
 import type { TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import {
@@ -81,6 +82,37 @@ describe('SharedAccessGuard route nội bộ', () => {
 
   it('route người dùng không nhận service token: thiếu CSRF thì 403', async () => {
     const { guard, context } = setup({ 'x-service-token': 'dung', 'x-tenant-id': 't1' }, '/api/shared/v1/folders');
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('SharedAccessGuard chia sẻ thư mục', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  it('quyền chia sẻ chỉ mở PUT chia sẻ và không cấp quyền ghi tài liệu', async () => {
+    jest.mocked(jwtVerify).mockResolvedValue({
+      payload: { principal: { kind: 'tenant-user', userId: 'u1', sessionId: 's1', tenantId: 't1' } },
+    } as Awaited<ReturnType<typeof jwtVerify>>);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        allowed: true,
+        database: { tenantId: 't1' },
+        principal: { tenantId: 't1', userId: 'u1', roles: [], permissions: ['shared.folder.share'] },
+      }),
+    });
+    const guard = new SharedAccessGuard({ register: jest.fn() } as unknown as TenantDatabaseRegistry, router);
+    const request = {
+      method: 'PUT', path: '/api/shared/v1/folders/f1/shares',
+      headers: { authorization: 'Bearer token', 'x-csrf-token': 'csrf' },
+      cookies: { ep_csrf: 'csrf' },
+      sharedActor: undefined,
+    };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.sharedActor).toMatchObject({ canShareFolders: true, canWriteDocuments: false });
+    request.path = '/api/shared/v1/folders/f1';
     await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
   });
 });

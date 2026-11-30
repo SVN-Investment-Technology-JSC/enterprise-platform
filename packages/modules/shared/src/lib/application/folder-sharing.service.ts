@@ -37,8 +37,7 @@ const keyOf = (grant: Pick<SharedShareGrant, 'principalType' | 'principalId'>) =
  * mỗi dòng là một đối tượng (mọi người, phòng ban, chức danh, nhân sự), một
  * quyền (Xem, Sửa, Quản lý) và một thời hạn tuỳ chọn.
  *
- * Người chia sẻ được: quản trị kho và ai có quyền Quản lý ở thư mục — chủ sở
- * hữu (người tạo) có sẵn quyền này.
+ * Người chia sẻ cần quyền của phân hệ và được quản lý thư mục.
  */
 export class FolderSharingService {
   constructor(
@@ -78,10 +77,10 @@ export class FolderSharingService {
   /** Danh bạ cho ô chọn đối tượng: người dùng còn hoạt động, phòng ban và chức danh. */
   async directory(actor: SharedActor): Promise<SharedDirectory> {
     const access = await this.access.forActor(actor);
-    const sharesAny = access.folders.some(
+    const managesSharing = canShare(actor, undefined) || access.folders.some(
       (folder) => folder.isActive && canShare(actor, access.roleOf(folder.id)),
     );
-    if (!access.everything && !sharesAny) {
+    if (!managesSharing) {
       throw new SharedForbiddenError('Bạn không quản lý thư mục nào để chia sẻ.');
     }
 
@@ -117,7 +116,7 @@ export class FolderSharingService {
     const role = access.roleOf(folderId);
     if (!folder || !folder.isActive || !role) throw new SharedFolderNotFoundError(folderId);
     if (!canShare(actor, role)) {
-      throw new SharedForbiddenError('Chỉ người quản lý thư mục mới chia sẻ được thư mục này.');
+      throw new SharedForbiddenError('Bạn cần quyền chia sẻ của phân hệ và quyền quản lý thư mục này.');
     }
     return folder;
   }
