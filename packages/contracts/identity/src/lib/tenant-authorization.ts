@@ -505,6 +505,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Xem và thao tác toàn bộ dự án',
   },
   { key: 'workspace.project.delete', group: 'Dự án & Công việc', label: 'Huỷ dự án' },
+  { key: 'workspace.work_item.reverse', group: 'Dự án & Công việc', label: 'Huỷ hiệu lực công việc và đơn từ' },
   { key: 'workspace.work_item.delete', group: 'Dự án & Công việc', label: 'Xoá hẳn công việc' },
   ...FINANCE_PERMISSION_ACTIONS,
   { key: 'finance.receipt.delete', group: 'Tài chính · Phiếu thu', label: 'Xoá hoặc huỷ phiếu thu chưa ghi sổ' },
@@ -676,6 +677,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // Xem và thao tác mọi dự án (kể cả dự án mình không là thành viên): cần xem được module và ghi
   // công việc. Cố ý không gồm quyền tài liệu, `workspace.project.create` hay `workspace.manage`.
   'workspace.project.delete': ['workspace.read'],
+  'workspace.work_item.reverse': ['workspace.read'],
   'workspace.work_item.delete': ['workspace.read'],
   'workspace.project.admin': ['workspace.read', 'workspace.task.write'],
   // Các quyền đảo, xoá, khoá sổ và xử lý phiếu nguồn phải được cấp riêng.

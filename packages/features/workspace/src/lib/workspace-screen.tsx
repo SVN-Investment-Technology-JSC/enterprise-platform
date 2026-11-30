@@ -495,6 +495,7 @@ export function WorkspaceScreen() {
               canDelete={canDelete}
               canCancelProjects={status?.capabilities?.canCancelProjects}
               canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
+              canReverseWorkItems={status?.capabilities?.canReverseWorkItems}
               canWriteDocuments={canSeeDocuments}
               notificationTarget={sub}
               onOpenProjectChange={onOpenProjectChange}

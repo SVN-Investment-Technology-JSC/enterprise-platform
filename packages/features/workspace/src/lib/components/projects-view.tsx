@@ -183,6 +183,7 @@ export interface ProjectsViewProps {
   readonly canDelete?: boolean;
   readonly canCancelProjects?: boolean;
   readonly canDeleteWorkItems?: boolean;
+  readonly canReverseWorkItems?: boolean;
   /**
    * Được ghi tài liệu (quyền tenant `workspace.document.write`). Tắt thì tab Tài liệu và phần tài liệu của công việc
    * chỉ đọc: server vẫn từ chối mọi thao tác ghi, nút ẩn đi để khỏi bấm rồi mới báo lỗi. Mặc định bật.
@@ -234,6 +235,7 @@ export function ProjectsView({
   canDelete = false,
   canCancelProjects = false,
   canDeleteWorkItems = false,
+  canReverseWorkItems = false,
   canWriteDocuments = true,
   notificationTarget,
   onOpenProjectChange,
@@ -1034,7 +1036,7 @@ export function ProjectsView({
         disabled: !canDeleteItem || !item,
       },
       // Việc đã hoàn thành không mở lại; chủ nhiệm hoặc quản trị huỷ hiệu lực.
-      ...(item?.status === 'done' && canOwn
+      ...(canReverseWorkItems && item?.status === 'done' && canOwn
         ? [{ id: 'reverse-item', label: 'Huỷ hiệu lực…', danger: true }]
         : []),
       ...(item?.reversal &&
@@ -1509,6 +1511,7 @@ export function ProjectsView({
               ) : null}
               {tab === 'requests' ? (
                 <TabRequests
+                  canReverseWorkItems={canReverseWorkItems && !archived}
                   projectId={detail.project.id}
                   projectCode={detail.project.code}
                   currentUserId={me}

@@ -31,6 +31,7 @@ import {
   StandaloneTaskForbiddenError,
   StandaloneTaskNotFoundError,
   WorkspaceValidationError,
+  WorkItemReversalForbiddenError,
 } from '../domain/workspace.error.js';
 import { parseBlockedReason } from '../domain/blocked-reason.rules.js';
 import { parseManualPercent } from '../domain/progress.rules.js';
@@ -646,6 +647,7 @@ export class StandaloneTaskService {
     taskId: string,
     input: ReverseStandaloneTaskRequest,
   ): Promise<StandaloneTaskDetail> {
+    if (!actor.isTenantAdmin && actor.canReverseWorkItems !== true) throw new WorkItemReversalForbiddenError();
     const { task, role } = await this.load(actor, taskId);
     if (role !== 'assigner') {
       throw new StandaloneTaskForbiddenError('Chỉ người giao việc được huỷ hiệu lực công việc.');
@@ -762,7 +764,7 @@ export class StandaloneTaskService {
         (role === 'assigner' || role === 'assignee') &&
         !CLOSED_WORK_ITEM_STATUSES.includes(task.status) &&
         task.depth + 1 < MAX_WORK_ITEM_DEPTH,
-      canReverse: role === 'assigner' && task.status === 'done' && !task.reversal,
+      canReverse: (actor.isTenantAdmin || actor.canReverseWorkItems === true) && role === 'assigner' && task.status === 'done' && !task.reversal,
       canCreateAdjustment:
         role === 'assigner' &&
         Boolean(task.reversal) &&

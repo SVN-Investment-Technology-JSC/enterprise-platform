@@ -182,6 +182,7 @@ export interface WorkspaceStatus {
     readonly canWriteTasks: boolean;
     readonly canCancelProjects?: boolean;
     readonly canDeleteWorkItems?: boolean;
+    readonly canReverseWorkItems?: boolean;
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */

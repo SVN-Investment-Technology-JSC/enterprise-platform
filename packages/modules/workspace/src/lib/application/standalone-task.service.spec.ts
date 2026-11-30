@@ -28,6 +28,7 @@ const actor = (userId: string, isTenantAdmin = false): WorkspaceActor => ({
   isTenantAdmin,
   canManage: isTenantAdmin,
   canWriteTasks: true,
+  canReverseWorkItems: true,
   canDeleteWorkItems: true,
   canWriteDocuments: false,
   canDeleteDocuments: false,
@@ -659,6 +660,7 @@ describe('StandaloneTaskService theo quy trình', () => {
 describe('StandaloneTaskService.reverse (huỷ hiệu lực)', () => {
   it('người giao huỷ hiệu lực việc đã hoàn thành; sau đó không mở lại, không xoá được', async () => {
     const { service, id, reversals } = await seeded('done');
+    await expect(service.reverse({ ...actor(BOSS), canReverseWorkItems: false }, id, { reason: 'Khách huỷ hợp đồng' })).rejects.toMatchObject({ code: 'WORK_ITEM_REVERSAL_FORBIDDEN' });
     const reversed = await service.reverse(actor(BOSS), id, { reason: 'Khách huỷ hợp đồng' });
     expect(reversed.task.status).toBe('cancelled');
     expect(reversed.task.reversal?.reason).toBe('Khách huỷ hợp đồng');
