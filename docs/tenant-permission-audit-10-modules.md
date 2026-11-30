@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Còn 29 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Còn 28 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -120,6 +120,10 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | Action đợt Kho | Ranh giới kiểm tra |
 |---|---|
 | `inventory.document.reverse` | Đảo chứng từ kho đã ghi sổ. Cần quyền duyệt chứng từ và giữ điều kiện về người lập chứng từ gốc. |
+
+| Action đợt Quy trình | Ranh giới kiểm tra |
+|---|---|
+| `procedure.definition.delete` | Cần quyền thiết kế. Bản lưu trữ được xóa mềm, còn bản khác chỉ được xóa khi chưa có hồ sơ tham chiếu. |
 
 ### Trung bình (68)
 

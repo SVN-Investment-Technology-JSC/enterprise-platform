@@ -80,6 +80,7 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 | `finance.voucher.source.take_over` | Cần cả quyền xử lý phiếu có nguồn, quyền duyệt loại phiếu và thẩm quyền ở bước hiện tại. |
 | `workspace.work_item.reverse` | Cần quyền ghi và quyền nghiệp vụ theo dự án, người giao việc hoặc người có thẩm quyền yêu cầu hủy hiệu lực đơn. Module nguồn vẫn quyết định có thể hủy hiệu lực đơn hay không. |
 | `inventory.document.reverse` | Đảo chứng từ kho đã ghi sổ. Cần cả `inventory.document.approve` và tuân thủ quy định về tự đảo chứng từ do mình lập. |
+| `procedure.definition.delete` | Cần quyền thiết kế quy trình. Bản lưu trữ được xoá mềm để giữ hồ sơ cũ. Chỉ xoá hẳn bản chưa có hồ sơ tham chiếu. |
 
 ## Hướng dẫn thao tác
 
