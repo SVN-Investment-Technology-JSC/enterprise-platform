@@ -29,11 +29,17 @@ const planFigures = (row: PlanFigureRow): SourcePlanFigures => ({
   marginPercent: toNumber(row.margin_percent),
 });
 
-/** Tên người phụ trách theo danh bạ; danh bạ lỗi hoặc không có thì bỏ dòng, không chặn việc gửi. */
+/**
+ * Tên người phụ trách theo danh bạ; danh bạ lỗi hoặc không có thì bỏ dòng, không chặn việc gửi.
+ * Người đã nghỉ (dữ liệu cũ) hiện kèm "(đã nghỉ)".
+ */
 async function personName(people: PeopleDirectory | undefined, tenantId: string, userId: string): Promise<string | null> {
   if (!people) return null;
   try {
-    return (await people.people(tenantId)).find((person) => person.userId === userId)?.displayName ?? null;
+    const active = (await people.people(tenantId)).find((person) => person.userId === userId);
+    if (active) return active.displayName;
+    const former = (await people.formerPeople?.(tenantId))?.find((person) => person.userId === userId);
+    return former ? `${former.displayName} (đã nghỉ)` : null;
   } catch {
     return null;
   }
