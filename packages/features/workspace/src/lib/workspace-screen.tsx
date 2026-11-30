@@ -330,6 +330,7 @@ export function WorkspaceScreen() {
    */
   const canSeeDocuments =
     !status?.capabilities ||
+    status.capabilities.canReadDocuments ||
     status.capabilities.canWriteDocuments ||
     status.capabilities.isTenantAdmin;
   const nav = NAV.filter((item) => item.id !== 'documents' || canSeeDocuments).map((item) =>

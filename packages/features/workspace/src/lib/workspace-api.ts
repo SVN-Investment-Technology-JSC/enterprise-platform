@@ -185,6 +185,8 @@ export interface WorkspaceStatus {
     readonly canReverseWorkItems?: boolean;
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
+    readonly canReadDocuments?: boolean;
+    readonly canReadFinance?: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */
     readonly customersManagedByCrm?: boolean;
   };
