@@ -96,6 +96,10 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 - `hrm.payroll.run.cancel` cho phép hủy lần tính lương theo trạng thái hiện hành, có lý do và lưu lịch sử.
 - Cấp riêng hai quyền cho vai trò chịu trách nhiệm tương ứng. Quyền tính lương vẫn dùng để tạo lần tính và tính lương.
 
+## Quyền tải xuống tài liệu
+
+`shared.document.download` cho phép dùng tính năng tải xuống từ kho tài liệu công ty và NAS khi người dùng được xem tệp. Xem trước vẫn dùng quyền xem hiện hành. Trình duyệt nhận nội dung tệp được xem trước, nên quyền này chỉ kiểm soát tính năng tải xuống của hệ thống.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

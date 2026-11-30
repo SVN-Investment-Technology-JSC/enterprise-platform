@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Còn 24 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Đợt tải xuống tài liệu triển khai thêm 1 action. Còn 23 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -137,6 +137,10 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 |---|---|
 | `hrm.payroll.period.manage` | Tạo kỳ lương, sửa hoặc xóa kỳ trống, xem danh sách kỳ công đã khóa chưa có kỳ lương. |
 | `hrm.payroll.run.cancel` | Hủy lần tính lương thuộc kỳ chưa chốt, giữ lý do và lịch sử. |
+
+| Action đợt tải xuống tài liệu | Ranh giới kiểm tra |
+|---|---|
+| `shared.document.download` | Yêu cầu tải tệp trong kho tài liệu công ty và NAS. Giữ quyền xem theo thư mục, tệp và ACL NAS. |
 
 ### Trung bình (68)
 
@@ -1462,7 +1466,7 @@ Hiện tại `packages/contracts/identity/src/lib/tenant-authorization.ts` mới
 | `shared.document.write` | `Hồ sơ & Tài liệu` | Tải lên và sửa tài liệu công ty | **Đã có** | `SharedAccessGuard` (`canWriteDocuments`). Dùng cho `POST /v1/folders` (thư mục con), `PATCH /v1/folders/:id` (đổi tên/meta), `POST /v1/documents`, `PATCH /v1/documents/:id`, `POST /v1/documents/:id/versions`, `POST .../complete`, `POST .../duplicate`, `POST .../lock`, `DELETE .../lock`, ghi lên Kho NAS (`/v1/nas/shares/:share/uploads\|folders\|rename\|move\|delete`). |
 | `shared.document.delete` | `Hồ sơ & Tài liệu` | Lưu trữ và xoá tài liệu công ty | **Đã có** | `SharedAccessGuard` (`canDeleteDocuments`). Hiện đang gộp chung cho xoá vào Thùng rác (`DELETE /v1/folders/:id`, `DELETE /v1/documents/:id`), xem/khôi phục Thùng rác (`GET /v1/trash`, `POST /v1/trash/:kind/:id/restore`), và cả lưu trữ/khôi phục trạng thái (`POST /v1/documents/:id/archive`, `POST /v1/documents/:id/restore`). |
 | `shared.manage` | `Hồ sơ & Tài liệu` | Quản trị kho tài liệu công ty | **Đã có** | `SharedAccessGuard` (`canManage`). Cho phép thấy toàn bộ thư mục/tài liệu (kể cả mật), tạo/chuyển/xoá thư mục gốc (`depth === 0`), gỡ khoá hộ, chia sẻ mọi thư mục, xem tab `Dung lượng` và cấu hình Kho ngoài / Kết nối NAS / Tài khoản NAS, kích hoạt `POST /v1/settings/nas/sync`, và kết hợp với `shared.document.delete` để xoá vĩnh viễn Thùng rác. |
-| `shared.document.download` | `Hồ sơ & Tài liệu` | Tải xuống tệp tài liệu công ty | **Đề xuất mới** | Tách khỏi `shared.read` để hỗ trợ trường hợp "chỉ cho xem trên trình duyệt (`mode=preview`), không cho tải file gốc (`mode=download`)" tại `GET /v1/documents/:id/download` và `GET /v1/nas/shares/:share/download` (cùng nút `Tải xuống` ở `DocumentDetail`, `Preview`, `NasView`). |
+| `shared.document.download` | `Hồ sơ & Tài liệu` | Tải xuống tệp tài liệu công ty và NAS | **Đã triển khai** | Kiểm quyền khi cấp vé tải, còn vé xem trước dùng quyền xem hiện hành. |
 | `shared.document.archive` | `Hồ sơ & Tài liệu` | Lưu trữ và khôi phục trạng thái tài liệu | **Đề xuất tách chi tiết** | Tách khỏi `shared.document.delete`. Hiện `POST /v1/documents/:id/archive`, `POST /v1/documents/:id/restore` (nút `Lưu trữ`, `Khôi phục` ở `DocumentDetail` và menu chuột phải) đang yêu cầu quyền xoá, khiến người làm công tác lưu trữ văn bản hết hiệu lực bắt buộc phải có quyền xoá vào Thùng rác. |
 | `shared.document.lock` | `Hồ sơ & Tài liệu` | Khoá và mở khoá tài liệu (kể cả mở khoá hộ) | **Đề xuất tách chi tiết** | Hiện `POST /v1/documents/:id/lock` dùng `shared.document.write`, `DELETE /v1/documents/:id/lock` kiểm `canWriteDocuments \|\| canDeleteDocuments` ở Guard và quyền `manager` thư mục để mở khoá hộ. Tách riêng giúp phân quyền rõ cho người kiểm soát phiên bản / gỡ khoá khi nhân sự nghỉ việc mà không cần cấp `shared.manage`. |
 | `shared.document.confidential` | `Hồ sơ & Tài liệu` | Xem tài liệu có độ mật Hạn chế và Mật toàn kho | **Đề xuất mới** | Hiện quyền xem tài liệu `confidential` chỉ phụ thuộc `role === 'manager'` trên thư mục hoặc `shared.manage` (dẫn tới muốn đọc công văn mật phải trao quyền quản trị cả kho). Bổ sung tương tự `correspondence.letter.confidential` để kiểm soát tập trung trong `canSee()`. |
