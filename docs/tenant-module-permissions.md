@@ -79,6 +79,7 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 | `finance.voucher.source.process` | Sửa, ghi sổ hoặc trả phiếu có nguồn. Cần quyền duyệt loại phiếu và phải được giao bước nếu nguồn là Quy trình. Thử lại đảo phiếu còn cần quyền đảo đúng loại. |
 | `finance.voucher.source.take_over` | Cần cả quyền xử lý phiếu có nguồn, quyền duyệt loại phiếu và thẩm quyền ở bước hiện tại. |
 | `workspace.work_item.reverse` | Cần quyền ghi và quyền nghiệp vụ theo dự án, người giao việc hoặc người có thẩm quyền yêu cầu hủy hiệu lực đơn. Module nguồn vẫn quyết định có thể hủy hiệu lực đơn hay không. |
+| `inventory.document.reverse` | Đảo chứng từ kho đã ghi sổ. Cần cả `inventory.document.approve` và tuân thủ quy định về tự đảo chứng từ do mình lập. |
 
 ## Hướng dẫn thao tác
 
