@@ -34,6 +34,8 @@ export interface WorkspaceActor {
    * người khác phải được Platform cấp `workspace.document.delete`.
    */
   readonly canDeleteDocuments: boolean;
+  readonly canReadFinance?: boolean;
+  readonly canReadDocuments?: boolean;
   /**
    * Được xem và thao tác mọi dự án như thành viên có đủ quyền, kể cả dự án mình không tham gia
    * (`workspace.project.admin`). Hẹp hơn `isTenantAdmin`: không kéo theo quyền quản trị danh mục
@@ -64,6 +66,8 @@ export interface WorkspaceStatus {
     readonly canReverseWorkItems?: boolean;
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
+    readonly canReadFinance?: boolean;
+    readonly canReadDocuments?: boolean;
     readonly canAdminProjects: boolean;
     /**
      * Tenant bật Bán hàng (D1): khách hàng do Bán hàng quản lý, màn khách hàng
@@ -103,6 +107,8 @@ export class WorkspaceApplication {
         canReverseWorkItems: actor.canWriteTasks && (actor.isTenantAdmin || actor.canReverseWorkItems === true),
         canWriteDocuments: actor.canWriteDocuments,
         canDeleteDocuments: actor.canDeleteDocuments,
+        canReadFinance: actor.isTenantAdmin || actor.canReadFinance === true,
+        canReadDocuments: actor.isTenantAdmin || actor.canReadDocuments === true,
         canAdminProjects: actor.canAdminProjects === true,
         customersManagedByCrm: (await this.crmSource?.enabled(actor.tenantId)) === true,
       },
