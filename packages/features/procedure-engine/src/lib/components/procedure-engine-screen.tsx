@@ -45,6 +45,7 @@ import {
   type MaterialCatalogItem,
   recheckStepMaterials,
   loadProcedureSettings,
+  loadProcedureHistory,
   loadProcedureInstance,
   loadProcedureWorkspace,
   loadTenantHomePath,
@@ -659,6 +660,9 @@ export function ProcedureEngineScreen() {
           attachments={attachments}
           definitions={workspace.definitions}
           instances={workspace.instances}
+          // Lịch sử 1Office: server cắt trang, không đi kèm `/workspace` (Dashboard và các module khác không nạp nó).
+          loadHistory={loadProcedureHistory}
+          loadInstance={loadProcedureInstance}
           onAction={action}
           onSaveAttributes={(instanceId, values) =>
             perform('attributes', () => saveProcedureAttributeValues(instanceId, values))

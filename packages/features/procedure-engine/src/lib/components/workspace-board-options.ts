@@ -49,6 +49,8 @@ export const SOURCE_FILTER_OPTIONS = [
   { value: 'manual', label: 'Thủ công' },
   { value: 'maintenance_occurrence', label: 'Bảo trì' },
   { value: 'auto_from_parent', label: 'Tự động' },
+  // Hồ sơ lịch sử chuyển từ 1Office (`PROCEDURE_HISTORY_SOURCE_TYPE`), chỉ có ở các tab hồ sơ đã đóng.
+  { value: 'oneoffice_history', label: '1Office (lịch sử)' },
 ];
 
 export const DATE_SORT_OPTIONS = [
