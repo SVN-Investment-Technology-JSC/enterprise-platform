@@ -91,6 +91,8 @@ export class SharedAccessGuard implements CanActivate {
       canManage,
       canWriteDocuments,
       canDeleteDocuments,
+      canPurgeTrash: tenantAdmin || held.includes('shared.trash.purge'),
+      canDeleteNas: tenantAdmin || held.includes('shared.nas.delete'),
     };
     return true;
   }

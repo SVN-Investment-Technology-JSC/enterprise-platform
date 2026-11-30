@@ -507,6 +507,8 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'shared.read', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu công ty' },
   { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu công ty' },
   { key: 'shared.document.write', group: 'Hồ sơ & Tài liệu', label: 'Tải lên và sửa tài liệu công ty' },
+  { key: 'shared.trash.purge', group: 'Hồ sơ & Tài liệu', label: 'Xoá vĩnh viễn trong Thùng rác' },
+  { key: 'shared.nas.delete', group: 'Hồ sơ & Tài liệu', label: 'Xoá tệp và thư mục trên Kho NAS' },
   { key: 'shared.document.delete', group: 'Hồ sơ & Tài liệu', label: 'Lưu trữ và xoá tài liệu công ty' },
   { key: 'correspondence.read', group: 'Văn thư', label: 'Xem công văn mình liên quan (được giao, được trình, phòng mình)' },
   { key: 'correspondence.letter.read-all', group: 'Văn thư', label: 'Xem mọi công văn (trừ công văn mật)' },
@@ -659,6 +661,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'shared.manage': ['shared.read', 'shared.document.write'],
   'shared.document.write': ['shared.read'],
   'shared.document.delete': ['shared.read'],
+  'shared.trash.purge': ['shared.read'],
+  'shared.nas.delete': ['shared.read'],
   // Văn thư: mọi quyền đều cần vào được phân hệ. Quản trị gồm mọi việc của văn thư và cấu hình, nhưng không
   // biến người đó thành lãnh đạo nhận chỉ đạo: quyền chỉ đạo cấp đích danh.
   'correspondence.manage': [

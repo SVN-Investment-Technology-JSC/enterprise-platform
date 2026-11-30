@@ -279,13 +279,14 @@ describe('NasService – duyệt và thao tác tệp', () => {
     await expect(service.uploadTicket(actor(), 'SAVINA', { fileName: 'a.pdf', sizeBytes: 6 * 1024 ** 3 })).rejects.toThrow(/5 GB/);
     await service.createFolder(actor(), 'SAVINA', { path: 'HỢP ĐỒNG', name: 'Năm 2026' });
     await service.rename(actor(), 'SAVINA', { path: 'HỢP ĐỒNG/Năm 2026', name: 'Năm 2027' });
-    await service.remove(actor(), 'SAVINA', { path: 'HỢP ĐỒNG/Năm 2027' });
+    await expect(service.remove(actor(), 'SAVINA', { path: 'HỢP ĐỒNG/Năm 2027' })).rejects.toThrow(/quyền xoá/);
+    await service.remove(actor({ canDeleteNas: true }), 'SAVINA', { path: 'HỢP ĐỒNG/Năm 2027' });
     expect(calls.slice(-3)).toEqual([
       'mkdir /SAVINA/HỢP ĐỒNG Năm 2026',
       'rename /SAVINA/HỢP ĐỒNG/Năm 2026 Năm 2027',
       'remove /SAVINA/HỢP ĐỒNG/Năm 2027',
     ]);
-    await expect(service.remove(actor(), 'SAVINA', { path: '' })).rejects.toThrow(/thư mục chia sẻ/);
+    await expect(service.remove(actor({ canDeleteNas: true }), 'SAVINA', { path: '' })).rejects.toThrow(/thư mục chia sẻ/);
   });
 
   it('chuyển mục: cần quyền ghi; không chuyển thư mục vào chính nó; mục đã ở đích thì bỏ qua; ghi nhật ký', async () => {

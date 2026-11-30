@@ -21,7 +21,7 @@ const READER = caps();
 const WRITER = caps({ canWriteDocuments: true });
 const DELETER = caps({ canWriteDocuments: true, canDeleteDocuments: true });
 const MANAGER = caps({ canWriteDocuments: true, canManage: true });
-const KEEPER = caps({ canWriteDocuments: true, canManage: true, canDeleteDocuments: true });
+const KEEPER = caps({ canWriteDocuments: true, canManage: true, canDeleteDocuments: true, canPurgeTrash: true });
 const ADMIN = caps({ isTenantAdmin: true, canWriteDocuments: true, canManage: true, canDeleteDocuments: true });
 
 /** Mặc định mọi thư mục người dùng có quyền Sửa: các ca cũ chỉ còn xét quyền phân hệ. */

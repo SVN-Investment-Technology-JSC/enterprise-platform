@@ -85,7 +85,7 @@ export function rightsOf(capabilities: SharedCapabilities, role?: SharedFolderRo
     manage: capabilities.canManage,
     remove: editor && (capabilities.canDeleteDocuments || capabilities.isTenantAdmin),
     /** Xoá vĩnh viễn không có đường lùi: quản trị kho có quyền xoá. */
-    purge: capabilities.isTenantAdmin || (capabilities.canDeleteDocuments && capabilities.canManage),
+    purge: capabilities.isTenantAdmin || (capabilities.canDeleteDocuments && capabilities.canManage && capabilities.canPurgeTrash === true),
     share: keeper || (role === 'manager' && capabilities.canWriteDocuments),
     /** Mở khoá người khác đang giữ. */
     unlockOthers: keeper || role === 'manager',

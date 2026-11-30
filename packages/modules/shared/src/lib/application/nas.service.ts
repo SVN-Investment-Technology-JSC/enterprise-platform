@@ -285,6 +285,7 @@ export class NasService {
       path,
       access: context.access,
       canWrite: context.canWrite,
+      canDelete: context.canWrite && (actor.isTenantAdmin || actor.canDeleteNas === true),
       entries: result.entries
         .filter((entry) => !hiddenNasEntry(entry.name))
         .map((entry) => ({
@@ -389,6 +390,7 @@ export class NasService {
   }
 
   async remove(actor: SharedActor, share: string, input: { path?: unknown }): Promise<void> {
+    if (!actor.isTenantAdmin && actor.canDeleteNas !== true) throw new SharedForbiddenError('Bạn không có quyền xoá trên Kho NAS.');
     const context = await this.resolve(actor, share, 'write');
     const path = normalizeNasPath(input?.path);
     if (!path) throw new SharedValidationError('Không xoá được thư mục chia sẻ từ ERP.');

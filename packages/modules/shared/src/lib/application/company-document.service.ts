@@ -891,7 +891,7 @@ export class CompanyDocumentService {
 
   /** Xoá vĩnh viễn không có đường lùi: cần cả quyền xoá lẫn quyền quản trị kho. */
   private requirePurge(actor: SharedActor): void {
-    const allowed = actor.isTenantAdmin || (actor.canDeleteDocuments && actor.canManage);
+    const allowed = actor.isTenantAdmin || (actor.canDeleteDocuments && actor.canManage && actor.canPurgeTrash === true);
     if (!allowed) throw new SharedForbiddenError('Chỉ quản trị kho có quyền xoá mới xoá vĩnh viễn được.');
   }
 

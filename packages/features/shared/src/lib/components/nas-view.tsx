@@ -378,16 +378,18 @@ export function NasView() {
                           <button type="button" className={styles.buttonSmall} onClick={() => openDialog({ kind: 'rename', entry })}>
                             Đổi tên
                           </button>
-                          <Popconfirm
-                            title={`Xoá ${entry.isDir ? 'thư mục' : 'tệp'} ${entry.name}?`}
-                            description="Thư mục chia sẻ bật Thùng rác thì vẫn khôi phục được trên NAS."
-                            okText="Xoá"
-                            onConfirm={() => void remove(entry)}
-                          >
-                            <button type="button" className={styles.buttonSmall}>
-                              Xoá
-                            </button>
-                          </Popconfirm>
+                          {listing?.canDelete ? (
+                            <Popconfirm
+                              title={`Xoá ${entry.isDir ? 'thư mục' : 'tệp'} ${entry.name}?`}
+                              description="Thư mục chia sẻ bật Thùng rác thì vẫn khôi phục được trên NAS."
+                              okText="Xoá"
+                              onConfirm={() => void remove(entry)}
+                            >
+                              <button type="button" className={styles.buttonSmall}>
+                                Xoá
+                              </button>
+                            </Popconfirm>
+                          ) : null}
                         </>
                       ) : null}
                     </div>

@@ -20,11 +20,13 @@ export interface SharedActor {
   readonly canWriteDocuments: boolean;
   /**
    * `shared.document.delete`: lưu trữ, xoá tài liệu và thư mục (vào Thùng rác),
-   * khôi phục. Xoá vĩnh viễn cần thêm `canManage`.
+   * khôi phục. Xoá vĩnh viễn còn cần quyền riêng và quyền quản trị kho.
    *
    * Tách khỏi quyền ghi như Workspace: dọn kho là thao tác khó đảo ngược.
    */
   readonly canDeleteDocuments: boolean;
+  readonly canPurgeTrash?: boolean;
+  readonly canDeleteNas?: boolean;
 }
 
 export function isSharedManager(actor: SharedActor): boolean {

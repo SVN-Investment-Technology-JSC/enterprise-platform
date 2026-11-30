@@ -61,7 +61,7 @@ const reader = actor({ userId: 'user-reader', canWriteDocuments: false });
 /** Có quyền xoá nhưng không quản trị kho: xoá vào Thùng rác được, xoá vĩnh viễn thì không. */
 const deleter = actor({ userId: 'user-deleter', canDeleteDocuments: true });
 /** Quản trị kho có quyền xoá, không phải quản trị tenant. */
-const keeper = actor({ userId: 'user-keeper', canManage: true, canDeleteDocuments: true });
+const keeper = actor({ userId: 'user-keeper', canManage: true, canDeleteDocuments: true, canPurgeTrash: true });
 
 /**
  * Kho giả trong bộ nhớ, đủ cho các luật của tầng application.
@@ -987,6 +987,7 @@ describe('CompanyDocumentService – xoá và Thùng rác', () => {
     await expect(service.purge(actor({ canManage: true }), 'document', documentId)).rejects.toBeInstanceOf(
       SharedForbiddenError,
     );
+    await expect(service.purge({ ...keeper, canPurgeTrash: false }, 'document', documentId)).rejects.toBeInstanceOf(SharedForbiddenError);
     await expect(service.purge(keeper, 'document', documentId)).resolves.toBeUndefined();
     await expect(service.emptyTrash(deleter)).rejects.toBeInstanceOf(SharedForbiddenError);
   });
