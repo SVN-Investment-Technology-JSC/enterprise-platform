@@ -14,7 +14,6 @@ import type {
   RecurrenceScope,
   UpdateEventRequest,
   UpdateProjectRequest,
-  UnreadSummary,
   UpdateWorkItemRequest,
   WorkItem,
   WorkItemDependency,
@@ -22,11 +21,11 @@ import type {
   WorkItemProcedureRequest,
 } from '@enterprise-platform/contracts-workspace';
 import { WORK_ITEM_STATUS_TRANSITIONS } from '@enterprise-platform/contracts-workspace';
-import { CHAT_UNREAD_POLL_MS, WORKSPACE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-workspace';
+import { WORKSPACE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-workspace';
 import { useAssistantSaved } from '@enterprise-platform/feature-module-shell';
-import { toast, useRealtimeEvent, type WorkspaceChatSignal } from '@enterprise-platform/shared-ui';
+import { toast } from '@enterprise-platform/shared-ui';
 import { ArchiveRestore, MessageSquare, MoreHorizontal, Plus } from 'lucide-react';
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   loadInstance,
@@ -35,7 +34,6 @@ import {
   type ProcedureInstanceView,
   type ProcedureOption,
 } from '../procedure-api';
-import { sameUnread } from '../chat.model';
 import type { OverviewTab } from '../overview-tabs';
 import { procedureProgressToWrite } from '../procedure-progress-pull';
 import { branchOf, parentCandidateOptions, reopenChainForMove } from '../project-tree.model';
@@ -76,6 +74,7 @@ import { finishProjectCreate } from '../related-objects-link';
 import { TabOverview } from './tab-overview';
 import { TabWork } from './tab-work';
 import { useProgressReport } from './use-progress-report';
+import { useProjectChatWrite, useProjectUnread } from './use-project-chat';
 import { useWorkItemStatusActions, workItemQuickAction } from './use-work-item-status-actions';
 import { useDirectory } from './use-directory';
 import { ChildItems, WorkItemDialog } from './work-item-dialog';
@@ -289,7 +288,6 @@ export function ProjectsView({
   const [relatedToken, setRelatedToken] = useState(0);
   // Chỗ trên hàng tab dành cho công tắc và thanh lọc của tab Trao đổi (null cho tới khi hàng đó được dựng).
   const [chatToolsSlot, setChatToolsSlot] = useState<HTMLElement | null>(null);
-  const [unread, setUnread] = useState<UnreadSummary>();
   const [me, setMe] = useState('');
   const [projectDocuments, setProjectDocuments] = useState<readonly DocumentSummary[]>([]);
   /** Loại hồ sơ gắn được ở tab Liên quan; rỗng khi công ty không dùng module nào cung cấp hồ sơ. */
@@ -557,17 +555,8 @@ export function ProjectsView({
     }
   }, []);
 
-  const refreshUnread = useCallback(async (projectId: string) => {
-    try {
-      const next = await api.loadUnread(projectId);
-      // Không gán lại khi không đổi (khỏi vẽ lại cả bảng), và nếu có đổi thì đánh dấu là cập
-      // nhật không khẩn cấp để không chặn khung hình ngay lúc ngăn Trao đổi đang trượt vào.
-      startTransition(() => setUnread((current) => (sameUnread(current, next) ? current : next)));
-    } catch {
-      // Chấm đỏ là phụ trợ: hỏng thì bỏ qua, không phá cả màn hình.
-      setUnread(undefined);
-    }
-  }, []);
+  /** Tin chưa đọc của dự án đang mở (chấm đỏ trên cây, số trên nút Trao đổi) — xem `useProjectUnread`. */
+  const { unread, refresh: refreshUnread } = useProjectUnread(openId);
 
   useEffect(() => {
     void refreshList();
@@ -629,37 +618,6 @@ export function ProjectsView({
       alive = false;
     };
   }, [openId, relatedProbe]);
-
-  // Chấm đỏ cập nhật ngay khi có tín hiệu realtime của dự án đang mở; nhịp hỏi
-  // lại 30 giây chỉ còn là lưới an toàn khi mất kết nối hoặc broker chậm.
-  useEffect(() => {
-    if (!openId) return;
-    void refreshUnread(openId);
-    const timer = setInterval(() => void refreshUnread(openId), CHAT_UNREAD_POLL_MS);
-    return () => clearInterval(timer);
-  }, [openId, refreshUnread]);
-
-  // Nhiều tín hiệu dồn trong chốc lát chỉ cần một lần hỏi lại.
-  const unreadDebounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const scheduleUnreadRefresh = useCallback(
-    (projectId: string) => {
-      clearTimeout(unreadDebounce.current);
-      unreadDebounce.current = setTimeout(() => void refreshUnread(projectId), 300);
-    },
-    [refreshUnread],
-  );
-  useEffect(() => () => clearTimeout(unreadDebounce.current), []);
-  useRealtimeEvent(
-    'workspace.chat.changed',
-    (event) => {
-      const signal = event.data as Partial<WorkspaceChatSignal> | undefined;
-      if (openId && signal?.projectId === openId) scheduleUnreadRefresh(openId);
-    },
-    (connected) => {
-      // Nối lại: có thể đã lỡ tín hiệu trong lúc mất kết nối.
-      if (connected && openId) scheduleUnreadRefresh(openId);
-    },
-  );
 
   /**
    * Quy trình người dùng khởi tạo được, lọc theo vai S.
@@ -901,25 +859,12 @@ export function ProjectsView({
       alive = false;
     };
   }, [selectedItem, procedureRef, detail, canWrite, openId, refreshDetail]);
-  /** Tenant chọn vẫn cho nhắn trong dự án đã lưu trữ (Cấu hình chung); mặc định chặn. */
-  const [chatOnArchivedAllowed, setChatOnArchivedAllowed] = useState(false);
-  useEffect(() => {
-    if (!archived) return undefined;
-    let alive = true;
-    api
-      .loadProjectArchiveSettings()
-      .then((settings) => {
-        if (alive) setChatOnArchivedAllowed(settings.chatOnArchived === 'allow');
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [archived]);
-  const chatCanWrite = archived
-    ? chatOnArchivedAllowed &&
-      (grantedPermissions.has('project.update_all') || grantedPermissions.has('project.update_related'))
-    : canWrite;
+  /** Quyền nhắn tin (dự án lưu trữ theo Cấu hình chung) — xem `useProjectChatWrite`. */
+  const { canWrite: chatCanWrite, readOnlyNote: chatReadOnlyNote } = useProjectChatWrite({
+    archived,
+    canWrite,
+    granted: grantedPermissions,
+  });
 
   /**
    * Tin chưa đọc của CHÍNH luồng chat cấp dự án. Nút Trao đổi ở đầu trang mở đúng luồng này, nên số trên
@@ -1641,11 +1586,7 @@ export function ProjectsView({
                 members={detail.members}
                 canWrite={chatCanWrite}
                 canUpload={!archived}
-                readOnlyNote={
-                  archived && !chatCanWrite && !chatOnArchivedAllowed
-                    ? 'Dự án đã lưu trữ nên không nhắn tin được. Quản trị viên có thể bật nhắn tin trong Cài đặt, mục Cấu hình chung.'
-                    : undefined
-                }
+                readOnlyNote={chatReadOnlyNote}
                 documents={projectDocuments}
                 folders={projectFolders}
                 projectId={openId}
@@ -1655,7 +1596,7 @@ export function ProjectsView({
                 onClose={() => undefined}
                 onChanged={() => {
                   if (!openId) return;
-                  void refreshUnread(openId);
+                  void refreshUnread();
                   invalidateChatFeed(openId, [selectedItem.id]);
                 }}
               />
@@ -1680,11 +1621,7 @@ export function ProjectsView({
         members={detail?.members ?? []}
         canWrite={chatCanWrite}
         canUpload={!archived}
-        readOnlyNote={
-          archived && !chatCanWrite && !chatOnArchivedAllowed
-            ? 'Dự án đã lưu trữ nên không nhắn tin được. Quản trị viên có thể bật nhắn tin trong Cài đặt, mục Cấu hình chung.'
-            : undefined
-        }
+        readOnlyNote={chatReadOnlyNote}
         documents={projectDocuments}
         folders={projectFolders}
         projectId={openId}
@@ -1697,7 +1634,7 @@ export function ProjectsView({
         }}
         onChanged={() => {
           if (!openId) return;
-          void refreshUnread(openId);
+          void refreshUnread();
           // Tín hiệu realtime không gửi cho chính người nhắn, nên màn "Trao đổi công việc" phải được báo tại chỗ.
           invalidateChatFeed(openId, selected.kind === 'work-item' ? [selected.id] : []);
         }}

@@ -2,6 +2,8 @@
 
 import {
   canTransitionWorkItem,
+  type DocumentFolder,
+  type DocumentSummary,
   type ExternalReference,
   type ProjectMember,
   type ProjectSummary,
@@ -26,6 +28,7 @@ import {
 } from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { BlockedReasonNotice } from './blocked-reason-dialog';
+import { ChatDrawer } from './chat-drawer';
 import { ChecklistPanel } from './checklist-panel';
 import { DocumentPanel } from './document-panel';
 import { ChipSelect, DateChip } from './inline-cells';
@@ -266,6 +269,27 @@ function useItemExtras(projectId: string, version: string): ItemExtras & { reado
   return { ...extras, reloadDependencies };
 }
 
+/** Trao đổi của công việc trong hộp: cùng quyền và nguồn tệp đính kèm như trang dự án. */
+export interface QuickItemChat {
+  /** Được nhắn tin (dự án lưu trữ theo Cấu hình chung). */
+  readonly canWrite: boolean;
+  /** Lời báo khi không nhắn được vì dự án đã lưu trữ. */
+  readonly readOnlyNote?: string;
+  /** Được tải tệp mới lên (dự án đã lưu trữ thì không). */
+  readonly canUpload: boolean;
+  /** Tài liệu và thư mục của dự án để đính kèm. */
+  readonly documents: readonly DocumentSummary[];
+  readonly folders: readonly DocumentFolder[];
+  /** Tin chưa đọc của riêng công việc này, cho số trên tab Trao đổi. */
+  readonly unread: number;
+  readonly onDocumentUploaded: () => void;
+  /** Vừa gửi / đọc tin: nạp lại số chưa đọc và báo màn Trao đổi của dự án. */
+  readonly onChanged: () => void;
+  /** Mở hộp thẳng ở tab Trao đổi (vd. bấm công việc trong phần trao đổi của dự án); báo lại khi đã chuyển tab. */
+  readonly openChat?: boolean;
+  readonly onOpenChatHandled?: () => void;
+}
+
 export interface QuickWorkItemDialogProps {
   readonly project: ProjectSummary;
   readonly items: readonly WorkItem[];
@@ -291,13 +315,15 @@ export interface QuickWorkItemDialogProps {
   readonly escapeBlocked: boolean;
   readonly canWriteDocuments: boolean;
   readonly canDeleteDocuments: boolean;
+  /** Trao đổi của công việc (tab đầu của hộp, như trang dự án). */
+  readonly chat: QuickItemChat;
 }
 
 /**
  * Hộp chi tiết của một công việc, mở ngay trong khung xem nhanh dự án (không rời danh sách). Dựng lại đúng các khối của
  * hộp chi tiết ở trang dự án — `WorkItemDialog`, `NodeHeader`, `ChildItems`, `ChecklistPanel`, `TabOverview` (chi tiết,
- * lịch sử tiến độ, phụ thuộc, tài liệu), `TabActivity` — cùng quy tắc quyền. Trao đổi và quy trình liên kết chỉ có ở trang
- * dự án ("Mở trong trang dự án").
+ * lịch sử tiến độ, phụ thuộc, tài liệu, Trao đổi bằng `ChatDrawer` như trang dự án), `TabActivity` — cùng quy tắc quyền.
+ * Quy trình liên kết chỉ có ở trang dự án ("Mở trong trang dự án").
  */
 export function QuickWorkItemDialog({
   project,
@@ -318,6 +344,7 @@ export function QuickWorkItemDialog({
   escapeBlocked,
   canWriteDocuments,
   canDeleteDocuments,
+  chat,
 }: QuickWorkItemDialogProps) {
   const { me, canWrite, canManage, archived } = access;
   const extras = useItemExtras(project.id, `${item.id}|${item.updatedAt}`);
@@ -430,6 +457,31 @@ export function QuickWorkItemDialog({
             toast.error(messageOf(cause, 'Không gỡ được liên kết.'));
           }
         }}
+        // Trao đổi của công việc: một tab riêng (mặc định mở trước, như trang dự án), chỉ dựng khi tab đang mở.
+        chatUnread={chat.unread}
+        tabRequest={chat.openChat ? 'chat' : undefined}
+        onTabRequestHandled={chat.onOpenChatHandled}
+        renderChat={() => (
+          <ChatDrawer
+            key={item.id}
+            inline
+            open
+            entityType="work_item"
+            entityId={item.id}
+            title={`${item.code} · ${item.title}`}
+            members={members}
+            canWrite={chat.canWrite}
+            canUpload={chat.canUpload}
+            readOnlyNote={chat.readOnlyNote}
+            documents={chat.documents}
+            folders={chat.folders}
+            projectId={project.id}
+            onDocumentUploaded={chat.onDocumentUploaded}
+            currentUserId={me}
+            onClose={() => undefined}
+            onChanged={chat.onChanged}
+          />
+        )}
         renderDocuments={(onCount) => (
           <DocumentPanel
             projectId={project.id}

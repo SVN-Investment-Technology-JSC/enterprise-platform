@@ -256,8 +256,9 @@ function TabChatsBody({
           {'message' in list.error ? list.error.message : 'Không tải được danh sách trao đổi của dự án.'}
         </p>
       ) : null}
-      <div ref={feed} className={styles.chatFeed}>
-        <aside className={styles.chatFeedList} aria-label="Công việc">
+      {/* `data-chat-feed`: móc để khung xem nhanh dự án xếp danh sách và luồng chồng nhau khi hẹp; trang dự án không dùng. */}
+      <div ref={feed} className={styles.chatFeed} data-chat-feed="">
+        <aside className={styles.chatFeedList} aria-label="Công việc" data-chat-feed-list="">
           <div className={styles.chatFeedTools}>
             <label className={styles.searchField}>
               <Search size={14} aria-hidden />

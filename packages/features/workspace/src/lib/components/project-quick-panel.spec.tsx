@@ -26,6 +26,12 @@ jest.mock('../workspace-api', () => ({
   changeWorkItemStatus: jest.fn(),
   updateWorkItem: jest.fn(),
   updateProject: jest.fn(),
+  loadUnread: jest.fn(),
+  loadProjectArchiveSettings: jest.fn().mockResolvedValue({ chatOnArchived: 'block' }),
+  listDocuments: jest.fn().mockResolvedValue({ items: [] }),
+  listFolders: jest.fn().mockResolvedValue({ items: [] }),
+  loadChatThread: jest.fn().mockResolvedValue({ messages: [], hasMore: false }),
+  sendChatMessage: jest.fn(),
 }));
 
 // Các form và khối nặng của khung không thuộc phạm vi các ca này (và kéo theo nhiều API khác).
@@ -33,7 +39,11 @@ jest.mock('./project-form', () => ({ ProjectForm: () => null }));
 jest.mock('./work-item-form', () => ({
   WorkItemForm: ({ open }: { open: boolean }) => (open ? <div role="form" aria-label="Thêm công việc" /> : null),
 }));
-jest.mock('./document-panel', () => ({ DocumentPanel: () => <p>Danh sách tài liệu</p> }));
+jest.mock('./document-panel', () => ({
+  DocumentPanel: () => <p>Danh sách tài liệu</p>,
+  // Hộp tải tệp của khung trao đổi: chỉ dựng khi bấm tải lên.
+  UploadDialog: () => null,
+}));
 jest.mock('./tab-finance', () => ({ TabFinance: () => <p>Sổ chi phí</p> }));
 // Lịch chọn ngày (antd) không chạy được trong jsdom: thay bằng ô nhập đơn giản, vẫn đi qua DateChip của khung.
 jest.mock('./inline-cells', () => ({
@@ -45,7 +55,33 @@ jest.mock('./inline-cells', () => ({
 jest.mock('./members-dialog', () => ({ MembersDialog: () => null }));
 // Các khối bên trong hộp chi tiết công việc của trang dự án (dùng lại nguyên): thay bằng bản rút gọn, chỉ đánh dấu có mặt.
 jest.mock('./tab-overview', () => ({
-  TabOverview: ({ selected }: { selected?: { code: string } }) => <p>Chi tiết và lịch sử tiến độ của {selected?.code}</p>,
+  // Giữ đúng điểm nối của tab Trao đổi: số chưa đọc trên tab và phần trao đổi do khung truyền vào.
+  TabOverview: ({
+    selected,
+    renderChat,
+    chatUnread,
+    tabRequest,
+  }: {
+    selected?: { code: string };
+    renderChat?: () => unknown;
+    chatUnread?: number;
+    tabRequest?: string;
+  }) => (
+    <div>
+      <p>Chi tiết và lịch sử tiến độ của {selected?.code}</p>
+      <p>Tab Trao đổi · chưa đọc {chatUnread ?? 0}</p>
+      {tabRequest ? <p>Mở thẳng tab {tabRequest}</p> : null}
+      {renderChat ? (renderChat() as never) : null}
+    </div>
+  ),
+}));
+// Trao đổi của cả dự án dùng lại nguyên TabChats của trang dự án: ở đây chỉ ghi lại props để kiểm điểm nối.
+const tabChatsProps: Array<Record<string, unknown>> = [];
+jest.mock('./tab-chats', () => ({
+  TabChats: (props: Record<string, unknown>) => {
+    tabChatsProps.push(props);
+    return <p>Dòng thời gian trao đổi của {String(props.projectId)}</p>;
+  },
 }));
 jest.mock('./checklist-panel', () => ({ ChecklistPanel: () => <p>Checklist của công việc</p> }));
 
@@ -123,6 +159,9 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  tabChatsProps.length = 0;
+  mocked.loadUnread.mockResolvedValue({ byNode: { 'p-1': 1, 'w-1': 2 }, rolledUp: { 'w-1': 2 }, total: 3 });
+  mocked.sendChatMessage.mockResolvedValue({ droppedMentions: [] } as never);
   window.localStorage.clear();
   window.history.replaceState(null, '', '/workspace#projects');
   mocked.listAllProjects.mockResolvedValue([ALPHA, BETA]);
@@ -277,7 +316,7 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
     const tabs = within(aside)
       .getAllByRole('tab')
       .map((tab) => tab.textContent?.replace(/\d+$/, ''));
-    expect(tabs).toEqual(['Tổng quan', 'Công việc', 'Tài liệu', 'Nhật ký', 'Thành viên']);
+    expect(tabs).toEqual(['Tổng quan', 'Công việc', 'Tài liệu', 'Nhật ký', 'Thành viên', 'Trao đổi']);
 
     mocked.getProject.mockResolvedValue(project({ finance: { contractValue: 10_000 } as never }));
     fireEvent.click(plainCellOf('Dự án Beta'));
@@ -413,6 +452,75 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
     fireEvent.click(within(aside).getByRole('button', { name: 'Hiện thêm (còn 15 dòng)' }));
     expect(within(list).getAllByRole('listitem')).toHaveLength(75);
     expect(within(aside).queryByRole('button', { name: /Hiện thêm/ })).toBeNull();
+  });
+
+  it('tab Trao đổi: kênh chung của dự án (đọc + gửi) và phần trao đổi các công việc; chỉ dựng khi mở tab', async () => {
+    mocked.listDocuments.mockClear();
+    mocked.listFolders.mockClear();
+    mocked.loadChatThread.mockClear();
+    mocked.sendChatMessage.mockClear();
+    await renderList();
+    fireEvent.click(plainCellOf('Dự án Alpha'));
+    const aside = await screen.findByRole('complementary', { name: /Dự án Alpha/ });
+    const chatTab = await within(aside).findByRole('tab', { name: /^Trao đổi/ });
+    await waitFor(() => expect(chatTab.textContent).toBe('Trao đổi3'));
+    expect(mocked.loadChatThread).not.toHaveBeenCalled();
+    expect(mocked.listDocuments).not.toHaveBeenCalled();
+
+    fireEvent.click(chatTab);
+    // Mặc định là kênh chung của dự án: tải đúng luồng `project`, có ô soạn tin.
+    const projectSwitch = within(aside).getByRole('button', { name: /Chung của dự án/ });
+    expect(projectSwitch.getAttribute('aria-pressed')).toBe('true');
+    expect(projectSwitch.textContent).toBe('Chung của dự án 1');
+    expect(within(aside).getByRole('button', { name: /Các công việc/ }).textContent).toBe('Các công việc 2');
+    await waitFor(() => expect(mocked.loadChatThread).toHaveBeenCalledWith('project', 'p-1', undefined, undefined));
+    await waitFor(() => expect(mocked.listDocuments).toHaveBeenCalledWith({ projectId: 'p-1' }));
+    expect(mocked.listFolders).toHaveBeenCalledWith('p-1');
+    // Nút trao đổi nổi của khung ứng dụng ẩn đi để không che ô soạn tin.
+    expect(document.body.getAttribute('data-side-drawer')).toBe('open');
+
+    const box = await within(aside).findByPlaceholderText(/Nhập nội dung/);
+    fireEvent.change(box, { target: { value: 'Chào cả dự án' } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' });
+    });
+    await waitFor(() =>
+      expect(mocked.sendChatMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ entityType: 'project', entityId: 'p-1', body: 'Chào cả dự án' }),
+      ),
+    );
+
+    // Phần trao đổi của các công việc: dùng lại TabChats; bấm một công việc mở hộp ở tab Trao đổi của việc đó.
+    expect(tabChatsProps).toHaveLength(0);
+    fireEvent.click(within(aside).getByRole('button', { name: /Các công việc/ }));
+    expect(await within(aside).findByText('Dòng thời gian trao đổi của p-1')).toBeTruthy();
+    const props = tabChatsProps.at(-1) as { canUpload: boolean; onOpen: (item: unknown) => void };
+    expect(props.canUpload).toBe(true);
+    act(() => props.onOpen(workItem({})));
+    const dialog = await screen.findByRole('dialog', { name: 'CV-1 · Khảo sát hiện trường' });
+    expect(within(dialog).getByText('Mở thẳng tab chat')).toBeTruthy();
+  });
+
+  it('hộp công việc có tab Trao đổi của riêng công việc: số chưa đọc, gửi tin gọi đúng API', async () => {
+    await renderList();
+    fireEvent.click(plainCellOf('Dự án Alpha'));
+    const aside = await screen.findByRole('complementary', { name: /Dự án Alpha/ });
+    await within(aside).findByRole('list', { name: 'Công việc của dự án' });
+    fireEvent.click(within(aside).getByRole('button', { name: /CV-1 Khảo sát hiện trường/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'CV-1 · Khảo sát hiện trường' });
+    await within(dialog).findByText('Tab Trao đổi · chưa đọc 2');
+    await waitFor(() => expect(mocked.loadChatThread).toHaveBeenCalledWith('work_item', 'w-1', undefined, undefined));
+
+    const box = await within(dialog).findByPlaceholderText(/Nhập nội dung/);
+    fireEvent.change(box, { target: { value: 'Đã khảo sát xong' } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' });
+    });
+    await waitFor(() =>
+      expect(mocked.sendChatMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ entityType: 'work_item', entityId: 'w-1', body: 'Đã khảo sát xong' }),
+      ),
+    );
   });
 
   it('chân khung có lối "Xem chi tiết dự án" vào trang dự án đầy đủ', async () => {
