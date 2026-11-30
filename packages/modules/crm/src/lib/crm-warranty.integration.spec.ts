@@ -396,7 +396,14 @@ integration('Bán hàng GĐ6: bảo hành, đổi trả (PostgreSQL)', () => {
     expect(restock?.request).toMatchObject({ docType: 'TRANSFER', warehouseCode: 'QA-KHO-CL', targetWarehouseCode: 'QA-KHO', lines: [expect.objectContaining({ serials: ['SN041'] })] });
     await expect(warranty.close(ktv, created.id, { revision: detail.revision })).rejects.toMatchObject({ code: 'DOCUMENTS_NOT_POSTED' });
     // TC-WAR-11: sổ công nợ có điều chỉnh giảm trừ Chờ duyệt đúng giá trị dòng; quản lý duyệt rồi gửi lại thì Đã ghi sổ.
-    const manager = actor(randomUUID(), { canReadAll: true, canManage: true, canWriteReceivable: true });
+    // Duyệt điều chỉnh công nợ là quyền riêng, crm.manage không kéo theo.
+  const manager = actor(randomUUID(), {
+    canReadAll: true,
+    canManage: true,
+    canWriteReceivable: true,
+    canReadReceivable: true,
+    canApproveReceivableAdjustment: true,
+  });
     const adjustment = await adjustments.get(manager, credit?.documentId as string);
     expect(adjustment).toMatchObject({ status: 'DRAFT', direction: 'DECREASE', amount: 11_000_000, sourceType: 'crm_warranty', customerId });
     await adjustments.approve(manager, adjustment.id, { revision: adjustment.revision });

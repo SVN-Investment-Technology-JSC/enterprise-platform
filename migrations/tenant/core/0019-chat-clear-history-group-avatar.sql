@@ -1,4 +1,4 @@
--- 0018: chat nội bộ của core — xoá lịch sử phía mình, mục chia sẻ trong hội thoại và ảnh đại diện nhóm.
+-- 0019: chat nội bộ của core — xoá lịch sử phía mình, mục chia sẻ trong hội thoại và ảnh đại diện nhóm.
 -- * `members.cleared_at`: người dùng bấm "Xoá lịch sử trò chuyện" thì chỉ đặt mốc; với người đó mọi danh sách (tin,
 --   tin cuối, chưa đọc, mục chia sẻ) chỉ tính tin tạo sau mốc. Không xoá dữ liệu thật, người khác vẫn thấy đủ.
 -- * `conversations.avatar_attachment_id`/`avatar_version`: ảnh đại diện nhóm lấy từ một ảnh đã gửi trong chính nhóm;

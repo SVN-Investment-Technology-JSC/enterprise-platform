@@ -832,6 +832,7 @@ export interface SharedNasEntry {
 }
 
 export interface SharedNasListing {
+  readonly canDelete?: boolean;
   readonly share: string;
   readonly path: string;
   readonly access: Exclude<SharedNasAccess, 'none'>;
@@ -872,6 +873,11 @@ export interface SharedCapabilities {
   readonly canManage: boolean;
   readonly canWriteDocuments: boolean;
   readonly canDeleteDocuments: boolean;
+  readonly canPurgeTrash?: boolean;
+  readonly canShareFolders?: boolean;
+  readonly canReadConfidential?: boolean;
+  readonly canConfigureStorage?: boolean;
+  readonly canDownloadDocuments?: boolean;
 }
 
 export interface SharedStatus {

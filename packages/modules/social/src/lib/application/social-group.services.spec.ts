@@ -79,7 +79,7 @@ function actor(userId: string, flags: Partial<SocialActor> = {}): SocialActor {
 const alice = actor(ALICE);
 const bob = actor(BOB);
 const carol = actor(CAROL);
-const dave = actor(DAVE, { canManage: true });
+const dave = actor(DAVE, { canAdminGroups: true });
 const erin = actor(ERIN);
 
 class FakeDirectory implements OrganizationDirectory {
@@ -1570,7 +1570,7 @@ describe('SocialReportService', () => {
     await expectError(reports.listForGroup(mod, closed.id), 'GROUP_NOT_FOUND', 404);
     await expectError(reports.listForGroup(bob, closed.id), 'FORBIDDEN', 403);
     expect((await reports.listForGroup(alice, closed.id)).items.map((item) => item.id)).toEqual([report.id]);
-    const byGlobalAdmin = await reports.resolveForGroup(actor(DAVE, { canManage: true }), closed.id, report.id, { status: 'dismissed' });
+    const byGlobalAdmin = await reports.resolveForGroup(actor(DAVE, { canAdminGroups: true }), closed.id, report.id, { status: 'dismissed' });
     expect(byGlobalAdmin.status).toBe('dismissed');
   });
 

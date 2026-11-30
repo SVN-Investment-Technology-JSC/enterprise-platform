@@ -209,7 +209,7 @@ beforeEach(() => {
 
 describe('Huỷ đơn đã xuất kho và yêu cầu nhập trả', () => {
   it('quản lý: hộp "Huỷ đơn và yêu cầu nhập trả" liệt kê phiếu nhập trả, dịch vụ giữ công nợ, bút đảo, số đã thu; gửi confirmReturn', async () => {
-    mockContext.capabilities = { ...CRM_NO_CAPABILITIES, canWriteOrder: true, canReadAll: true };
+    mockContext.capabilities = { ...CRM_NO_CAPABILITIES, canWriteOrder: true, canCancelShippedOrder: true };
     mockApi.getOrder.mockResolvedValue(deliveredOrder());
     mockApi.orderAction.mockResolvedValue(deliveredOrder({ status: 'CANCELLED', revision: 5 }));
     renderDetail();
@@ -256,7 +256,7 @@ describe('Huỷ đơn đã xuất kho và yêu cầu nhập trả', () => {
   });
 
   it('đợt của đơn đã huỷ: nhãn và ghi chú nhập trả; nhập trả một phần thì quản lý có nút "Yêu cầu nhập trả phần còn lại"', async () => {
-    mockContext.capabilities = { ...CRM_NO_CAPABILITIES, canWriteOrder: true, canManage: true };
+    mockContext.capabilities = { ...CRM_NO_CAPABILITIES, canWriteOrder: true, canCancelShippedOrder: true };
     const partial = delivery({
       status: 'ISSUED',
       returnStatus: 'POSTED',

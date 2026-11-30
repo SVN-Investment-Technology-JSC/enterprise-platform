@@ -68,6 +68,7 @@ export function MaintenanceHistory({
   onAssign,
   onResubmit,
   canOverride,
+  canDeleteAttachments,
   onOverrideComplete,
   onSimulate,
 }: {
@@ -91,6 +92,7 @@ export function MaintenanceHistory({
   /** Gửi lại quy trình cho phiếu bị từ chối; ném lỗi nếu không gửi được. */
   onResubmit?: (id: string, note: string) => Promise<void>;
   canOverride?: boolean;
+  readonly canDeleteAttachments?: boolean;
   onOverrideComplete?: (id: string, note: string) => Promise<void>;
   onSimulate?: (id: string, input: { action: DemoSimulateAction; reason?: string }) => Promise<void>;
 }) {
@@ -278,6 +280,7 @@ export function MaintenanceHistory({
           onAssign={onAssign}
           onResubmit={onResubmit}
           canOverride={canOverride}
+          canDeleteAttachments={canDeleteAttachments}
           onOverrideComplete={onOverrideComplete}
           onSimulate={onSimulate}
         />

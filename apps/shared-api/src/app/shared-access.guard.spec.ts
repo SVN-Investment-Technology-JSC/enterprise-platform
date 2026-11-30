@@ -1,3 +1,4 @@
+import { jwtVerify } from 'jose';
 import type { ExecutionContext } from '@nestjs/common';
 import type { TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import {
@@ -85,6 +86,37 @@ describe('SharedAccessGuard route nội bộ', () => {
   });
 });
 
+describe('SharedAccessGuard chia sẻ thư mục', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  it('quyền chia sẻ chỉ mở PUT chia sẻ và không cấp quyền ghi tài liệu', async () => {
+    jest.mocked(jwtVerify).mockResolvedValue({
+      payload: { principal: { kind: 'tenant-user', userId: 'u1', sessionId: 's1', tenantId: 't1' } },
+    } as unknown as Awaited<ReturnType<typeof jwtVerify>>);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        allowed: true,
+        database: { tenantId: 't1' },
+        principal: { tenantId: 't1', userId: 'u1', roles: [], permissions: ['shared.folder.share'] },
+      }),
+    });
+    const guard = new SharedAccessGuard({ register: jest.fn() } as unknown as TenantDatabaseRegistry, router);
+    const request = {
+      method: 'PUT', path: '/api/shared/v1/folders/f1/shares',
+      headers: { authorization: 'Bearer token', 'x-csrf-token': 'csrf' },
+      cookies: { ep_csrf: 'csrf' },
+      sharedActor: undefined,
+    };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.sharedActor).toMatchObject({ canShareFolders: true, canWriteDocuments: false });
+    request.path = '/api/shared/v1/folders/f1';
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
 describe('SharedAccessGuard route chuyển tiếp tệp', () => {
   const originalFetch = global.fetch;
   const originalToken = process.env.INTERNAL_SERVICE_TOKEN;
@@ -128,7 +160,11 @@ describe('SharedAccessGuard route chuyển tiếp tệp', () => {
   });
 
   it('phiếu sai chữ ký, hết hạn, hay dùng sai thao tác thì 403', async () => {
-    const forged = ticket('get').replace(/.$/, (last) => (last === 'A' ? 'B' : 'A'));
+    // Đổi ký tự ĐẦU của chữ ký (6 bit có nghĩa). Không đổi ký tự cuối: chữ ký HMAC-SHA256 dài 43 ký tự base64url và ký
+    // tự cuối chỉ có 4 bit có nghĩa, nên đổi A/B/C/D cho nhau vẫn giải mã ra đúng chuỗi byte cũ và phiếu vẫn hợp lệ
+    // (khoảng 6% số lần chạy), làm test lúc đỏ lúc xanh.
+    const [payload, signature] = ticket('get').split('.');
+    const forged = `${payload}.${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
     for (const [method, token] of [
       ['GET', forged],
       ['GET', ticket('get', -10)],

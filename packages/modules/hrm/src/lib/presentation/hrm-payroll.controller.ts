@@ -39,7 +39,7 @@ import {
   timestamp,
 } from '../infrastructure/hrm-lifecycle.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
-import { lockEmptyPayrollPeriod } from '../infrastructure/hrm-payroll-lifecycle.js';
+import { listEligiblePayrollTimesheets, lockEmptyPayrollPeriod } from '../infrastructure/hrm-payroll-lifecycle.js';
 import {
   assertPayrollSod,
   recordPayrollActor,
@@ -189,14 +189,22 @@ export class HrmPayrollController {
     };
   }
 
+  @Get('payroll-periods/eligible-timesheets')
+  @RequirePermission('hrm.payroll.period.manage')
+  async listEligibleTimesheets(@Req() req: Request) {
+    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.payroll.period.manage');
+    return { data: await listEligiblePayrollTimesheets(pool, tenantId) };
+  }
+
   @Post('payroll-periods')
+  @RequirePermission('hrm.payroll.period.manage')
   async createPeriod(
     @Req() req: Request,
     @Body() body: CreatePayrollPeriodRequest,
   ) {
     const { pool, tenantId } = await this.ctx.getContext(
       req,
-      'hrm.payroll.calculate',
+      'hrm.payroll.period.manage',
     );
 
     requireDate(body.fromDate, 'fromDate');
@@ -260,6 +268,7 @@ export class HrmPayrollController {
   // --------------------------------------------------------------------------
 
   @Patch('payroll-periods/:id')
+  @RequirePermission('hrm.payroll.period.manage')
   async updatePeriod(
     @Req() req: Request,
     @Param('id') id: string,
@@ -273,7 +282,7 @@ export class HrmPayrollController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.payroll.calculate',
+      'hrm.payroll.period.manage',
     );
     requireText(body.reason, 'Lý do', 2000);
     const row = await hrmTransaction(pool, async (db) => {
@@ -316,6 +325,7 @@ export class HrmPayrollController {
   }
 
   @Delete('payroll-periods/:id')
+  @RequirePermission('hrm.payroll.period.manage')
   async deletePeriod(
     @Req() req: Request,
     @Param('id') id: string,
@@ -323,7 +333,7 @@ export class HrmPayrollController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.payroll.calculate',
+      'hrm.payroll.period.manage',
     );
     requireText(body.reason, 'Lý do', 2000);
     await hrmTransaction(pool, async (db) => {
@@ -350,6 +360,7 @@ export class HrmPayrollController {
   }
 
   @Post('payroll-runs/:runId/cancel')
+  @RequirePermission('hrm.payroll.run.cancel')
   async cancelRun(
     @Req() req: Request,
     @Param('runId') runId: string,
@@ -357,7 +368,7 @@ export class HrmPayrollController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.payroll.calculate',
+      'hrm.payroll.run.cancel',
     );
     requireText(body.reason, 'Lý do hủy', 2000);
     const row = await hrmTransaction(pool, async (db) => {

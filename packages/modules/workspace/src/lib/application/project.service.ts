@@ -772,6 +772,9 @@ export class ProjectService {
 
   /** Huỷ dự án: chuyển trạng thái, không xoá dòng. Lịch sử phải giữ lại. */
   async cancel(actor: WorkspaceActor, projectId: string): Promise<Project> {
+    if (!actor.isTenantAdmin && actor.canCancelProjects !== true) {
+      throw new ProjectPermissionForbiddenError('Huỷ dự án');
+    }
     const access = await this.access(actor, projectId);
     requireProjectRole(access, 'owner');
     assertProjectWritable(access.project);

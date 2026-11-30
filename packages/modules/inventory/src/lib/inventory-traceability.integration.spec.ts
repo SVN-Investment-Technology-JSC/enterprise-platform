@@ -44,7 +44,7 @@ integration('Serial, lô, trạng thái chất lượng trên PostgreSQL (INV-04
     canWriteQuality: false,
     ...rights,
   });
-  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true });
+  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true, canReverseDocuments: true });
   const clerk = actor('Thủ kho', {});
   const inspector = actor('Kiểm định', { canWriteTransactions: false, canWriteQuality: true });
 

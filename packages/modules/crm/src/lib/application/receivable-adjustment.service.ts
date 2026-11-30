@@ -12,10 +12,10 @@ import { CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../doma
 import { isUuid, optionalEnum, optionalId, optionalText, requiredText, requiredVersion } from '../domain/fields.js';
 import { decodeCursor, pageLimit, pageNumber, sortParam } from '../domain/pagination.js';
 import { positiveAmount } from '../domain/receivables.js';
-import { crmSeesEverything, type CrmActor } from './crm-actor.js';
+import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import { vietnamToday } from './pricing.service.js';
-import { requireReceivableWriter } from './receivable.service.js';
+import { requireReceivableRead, requireReceivableWriter } from './receivable.service.js';
 import type { ReceivableStore } from './receivable-store.port.js';
 
 const ADJUSTMENT_NOT_FOUND = 'Không tìm thấy điều chỉnh công nợ.';
@@ -40,20 +40,20 @@ export interface CreateAdjustmentCommand {
   readonly direction?: AdjustmentDirection;
 }
 
-/** Người duyệt điều chỉnh công nợ: quản lý bán hàng (thấy toàn bộ dữ liệu Bán hàng). */
+/** Quyền duyệt điều chỉnh công nợ trực tiếp. */
 export function isAdjustmentApprover(actor: CrmActor): boolean {
-  return crmSeesEverything(actor);
+  return actor.isTenantAdmin || actor.canApproveReceivableAdjustment === true;
 }
 
-/** Duyệt được điều chỉnh do `createdBy` lập: quản lý bán hàng và không phải người lập (AR-05). Dùng chung cho `approve` và "Việc cần xử lý". */
+/** Duyệt được điều chỉnh do `createdBy` lập: có quyền duyệt và không phải người lập (AR-05). Dùng chung cho `approve` và "Việc cần xử lý". */
 export function canApproveAdjustment(actor: CrmActor, createdBy: string | null): boolean {
   return isAdjustmentApprover(actor) && createdBy !== actor.userId;
 }
 
 /**
  * Chứng từ điều chỉnh công nợ (AR-05, T5-08): giảm trừ (trả hàng, chiết khấu
- * thanh toán, xoá nợ) hoặc tăng nợ, có lý do; người duyệt là quản lý bán hàng
- * (`crm.manage` hoặc thấy toàn bộ dữ liệu) và không phải người lập. Duyệt mới ghi
+ * thanh toán, xoá nợ) hoặc tăng nợ, có lý do. Người duyệt cần quyền riêng,
+ * thấy điều chỉnh trong phạm vi dữ liệu và không phải người lập. Duyệt mới ghi
  * dòng ADJUSTMENT vào sổ; dòng gốc không đổi (TC-AR-07).
  */
 export class ReceivableAdjustmentService {
@@ -64,6 +64,7 @@ export class ReceivableAdjustmentService {
   ) {}
 
   async list(actor: CrmActor, query: AdjustmentListQuery): Promise<CrmPage<ReceivableAdjustment>> {
+    requireReceivableRead(actor);
     const scope = await this.scopes.resolve(actor);
     return this.store.listAdjustments(actor.tenantId, scope, {
       customerId: optionalId(query?.customerId, 'khách hàng') ?? undefined,
@@ -76,6 +77,7 @@ export class ReceivableAdjustmentService {
   }
 
   async get(actor: CrmActor, id: string): Promise<ReceivableAdjustment> {
+    requireReceivableRead(actor);
     if (!isUuid(id)) throw new CrmNotFoundError(ADJUSTMENT_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
     const adjustment = await this.store.getAdjustment(actor.tenantId, scope, id);
@@ -141,9 +143,9 @@ export class ReceivableAdjustmentService {
     return { adjustment, created: result.created };
   }
 
-  /** Duyệt: quản lý bán hàng, không phải người lập (AR-05). */
+  /** Duyệt: người có quyền, không phải người lập (AR-05). */
   async approve(actor: CrmActor, id: string, request: AdjustmentActionRequest): Promise<ReceivableAdjustment> {
-    if (!isAdjustmentApprover(actor)) throw new CrmForbiddenError('Chỉ quản lý bán hàng mới được duyệt điều chỉnh công nợ.');
+    if (!isAdjustmentApprover(actor)) throw new CrmForbiddenError('Bạn không có quyền duyệt điều chỉnh công nợ.');
     const current = await this.get(actor, id);
     if (!canApproveAdjustment(actor, current.createdBy)) {
       throw new CrmForbiddenError('Người lập điều chỉnh không được tự duyệt.');
@@ -152,11 +154,11 @@ export class ReceivableAdjustmentService {
     return this.get(actor, id);
   }
 
-  /** Huỷ điều chỉnh Chờ duyệt: người lập hoặc quản lý bán hàng, có lý do. */
+  /** Huỷ điều chỉnh Chờ duyệt: người lập hoặc người có quyền duyệt, có lý do. */
   async cancel(actor: CrmActor, id: string, request: AdjustmentActionRequest): Promise<ReceivableAdjustment> {
     const current = await this.get(actor, id);
-    if (current.createdBy !== actor.userId && !crmSeesEverything(actor)) {
-      throw new CrmForbiddenError('Chỉ người lập hoặc quản lý bán hàng mới huỷ được điều chỉnh.');
+    if (current.createdBy !== actor.userId && !isAdjustmentApprover(actor)) {
+      throw new CrmForbiddenError('Chỉ người lập hoặc người có quyền duyệt mới huỷ được điều chỉnh.');
     }
     const reason = optionalText(request?.reason, 2000, 'lý do');
     if (!reason) throw new CrmValidationError('REASON_REQUIRED', 'Phải ghi lý do huỷ điều chỉnh.');

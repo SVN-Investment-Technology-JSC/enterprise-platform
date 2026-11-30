@@ -74,6 +74,7 @@ const actorOf = (userId: string, isTenantAdmin = false): WorkspaceActor => ({
   isTenantAdmin,
   canManage: false,
   canWriteTasks: true,
+  canReverseWorkItems: true,
   canWriteDocuments: true,
   canDeleteDocuments: true,
 });
@@ -91,6 +92,7 @@ describe('WorkItemService.reverse', () => {
       service(store).reverse(actorOf('u-mgr'), 'w1', { reason: 'Sai khối lượng', createAdjustment: false }),
     ).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
 
+    await expect(service(store).reverse({ ...actorOf('u-owner'), canReverseWorkItems: false }, 'w1', { reason: 'Sai khối lượng', createAdjustment: false })).rejects.toMatchObject({ code: 'WORK_ITEM_REVERSAL_FORBIDDEN' });
     const reversed = await service(store).reverse(actorOf('u-owner'), 'w1', {
       reason: 'Sai khối lượng',
       createAdjustment: true,

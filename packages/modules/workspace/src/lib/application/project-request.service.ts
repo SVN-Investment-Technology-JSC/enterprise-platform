@@ -7,6 +7,7 @@ import {
   ProjectRoleForbiddenError,
   WorkspaceError,
   WorkspaceValidationError,
+  WorkItemReversalForbiddenError,
 } from '../domain/workspace.error.js';
 import type { ProcedureReversalChecker } from './procedure-reversal-check.port.js';
 import { assertProjectWritable, hasProjectRole, type ProjectService } from './project.service.js';
@@ -44,6 +45,7 @@ export class ProjectRequestService {
     projectRequestId: string,
     input: ReverseProjectRequestRequest,
   ): Promise<ProjectRequest> {
+    if (!actor.isTenantAdmin && actor.canReverseWorkItems !== true) throw new WorkItemReversalForbiddenError();
     const request = await this.store.projectRequest.findById(actor.tenantId, projectRequestId);
     if (!request) throw new WorkspaceValidationError('Không tìm thấy đơn từ.');
     const access = await this.projects.access(actor, request.projectId);

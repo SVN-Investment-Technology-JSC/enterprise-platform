@@ -165,10 +165,12 @@ export function isOverdue(activity: Pick<Activity, 'status' | 'dueAt'>, now = Da
   return activity.status === 'OPEN' && !!activity.dueAt && Date.parse(activity.dueAt) < now;
 }
 
-/** Tên người theo id; không có trong danh bạ thì hiện "Người dùng khác". */
+/** Tên người theo id; người đã nghỉ kèm "(đã nghỉ)"; không có trong danh bạ thì hiện "Người dùng khác". */
 export function personName(people: readonly CrmPerson[], userId: string | null | undefined): string {
   if (!userId) return '';
-  return people.find((person) => person.userId === userId)?.displayName ?? 'Người dùng khác';
+  const person = people.find((item) => item.userId === userId);
+  if (!person) return 'Người dùng khác';
+  return person.inactive ? `${person.displayName} (đã nghỉ)` : person.displayName;
 }
 
 const MONEY = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });

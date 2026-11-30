@@ -169,6 +169,9 @@ export interface ProjectsViewProps {
   readonly notificationTarget?: string;
   /** Được xoá tài liệu và thư mục; mặc định tắt, chỉ quản trị tenant có. */
   readonly canDelete?: boolean;
+  readonly canCancelProjects?: boolean;
+  readonly canDeleteWorkItems?: boolean;
+  readonly canReverseWorkItems?: boolean;
   /**
    * Được ghi tài liệu (quyền tenant `workspace.document.write`). Tắt thì tab Tài liệu và phần tài liệu của công việc
    * chỉ đọc: server vẫn từ chối mọi thao tác ghi, nút ẩn đi để khỏi bấm rồi mới báo lỗi. Mặc định bật.
@@ -218,6 +221,9 @@ export interface ProjectsViewProps {
 
 export function ProjectsView({
   canDelete = false,
+  canCancelProjects = false,
+  canDeleteWorkItems = false,
+  canReverseWorkItems = false,
   canWriteDocuments = true,
   notificationTarget,
   onOpenProjectChange,
@@ -846,11 +852,13 @@ export function ProjectsView({
     canWrite,
     canManage,
     canCancelItem,
-    canDeleteItem,
+    canDeleteItem: roleCanDeleteItem,
     canChangeStatus: canChangeProjectStatus,
     canManageMembers,
     canOwn,
   } = projectAccess(detail?.project, grantedPermissions);
+  // Xoá hẳn cần cả cờ của tenant (`canDeleteWorkItems`) lẫn vai có quyền xoá trong dự án — quản trị tenant không đi tắt.
+  const canDeleteItem = canDeleteWorkItems && roleCanDeleteItem;
   // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
   // được chi tiết dự án đều thuộc một trong các diện đó (người ngoài đã nhận 403), server vẫn kiểm lại.
   const canChangeReportGroup = Boolean(detail);
@@ -941,7 +949,7 @@ export function ProjectsView({
           id: 'cancel-project',
           label: 'Huỷ dự án',
           danger: true,
-          disabled: !canOwn,
+          disabled: !canOwn || !canCancelProjects,
           separatorBefore: true,
         },
       ];
@@ -1000,7 +1008,7 @@ export function ProjectsView({
         disabled: !canDeleteItem || !item,
       },
       // Việc đã hoàn thành không mở lại; chủ nhiệm hoặc quản trị huỷ hiệu lực.
-      ...(item?.status === 'done' && canOwn
+      ...(canReverseWorkItems && item?.status === 'done' && canOwn
         ? [{ id: 'reverse-item', label: 'Huỷ hiệu lực…', danger: true }]
         : []),
       ...(item?.reversal &&
@@ -1411,6 +1419,7 @@ export function ProjectsView({
               ) : null}
               {tab === 'requests' ? (
                 <TabRequests
+                  canReverseWorkItems={canReverseWorkItems && !archived}
                   projectId={detail.project.id}
                   projectCode={detail.project.code}
                   currentUserId={me}

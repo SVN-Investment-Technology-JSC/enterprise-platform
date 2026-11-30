@@ -135,6 +135,7 @@ export interface InventoryActor {
   readonly displayName: string;
   /** Sửa danh mục: thêm/sửa/ngừng vật tư và thiết bị. */
   readonly canManage: boolean;
+  readonly canDeleteMaterial?: boolean;
   /**
    * Ghi phát sinh tồn kho: nhập, xuất, chuyển kho, giữ chỗ.
    *
@@ -148,6 +149,8 @@ export interface InventoryActor {
    * theo `canManage`, như `canWriteTransactions`.
    */
   readonly canApproveDocuments?: boolean;
+  readonly canReadCost?: boolean;
+  readonly canReverseDocuments?: boolean;
   /**
    * Đổi trạng thái chất lượng của lô, serial (`inventory.quality.write`). Bỏ
    * trống = suy theo `canManage`.
@@ -1837,6 +1840,7 @@ export class InventoryApplication {
    */
   async deleteMaterial(actor: InventoryActor, code: string): Promise<MaterialDeleteResult> {
     this.requireManager(actor);
+    if (actor.canDeleteMaterial !== true) throw new InventoryError('FORBIDDEN', 'Bạn không có quyền xoá mã vật tư.', 403);
     const material = await this.store.material.findAnyByCode(actor.tenantId, code);
     if (!material) throw new MaterialNotFoundError(code);
     const links = await this.store.material.listLinks(actor.tenantId, code);

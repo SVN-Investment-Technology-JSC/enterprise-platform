@@ -10,6 +10,7 @@ import type {
   ProcedureDefinition,
   ProcedureAttachment,
   ProcedureInstance,
+  ProcedureInstanceExportRow,
   ProcedureApplyAction,
   PostProcedureCommentRequest,
   ProcedureBulkAction,
@@ -22,6 +23,8 @@ import type {
   ProcedureSubtaskExecutionMode,
   ProcedureSubtaskInput,
   ProcedureWorkspace,
+  ProcedureHistoryPage,
+  ProcedureHistoryQuery,
   ProcedureAttributeValue,
   ProcedureValidationReport,
   RequestProcedureMaterialsRequest,
@@ -98,8 +101,26 @@ async function request<TValue>(
   return (await response.json()) as TValue;
 }
 
+export async function exportProcedureInstances(instanceIds: readonly string[]): Promise<ProcedureInstanceExportRow[]> {
+  const response = await request<{ data: ProcedureInstanceExportRow[] }>('/instances/export', {
+    method: 'POST',
+    body: JSON.stringify({ instanceIds }),
+  });
+  return response.data;
+}
+
 export function loadProcedureWorkspace(): Promise<ProcedureWorkspace> {
   return request<ProcedureWorkspace>('/workspace', { cache: 'no-store' });
+}
+
+/** Một trang hồ sơ lịch sử 1Office người dùng được xem (server lọc và cắt trang); không nằm trong `/workspace`. */
+export function loadProcedureHistory(query: ProcedureHistoryQuery = {}): Promise<ProcedureHistoryPage> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  const suffix = params.toString();
+  return request<ProcedureHistoryPage>(`/history${suffix ? `?${suffix}` : ''}`, { cache: 'no-store' });
 }
 
 /**

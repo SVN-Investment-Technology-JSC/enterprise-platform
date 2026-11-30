@@ -86,6 +86,7 @@ import {
   WorkItemAssigneeOnlyError,
   WorkItemNotFoundError,
   WorkspaceValidationError,
+  WorkItemReversalForbiddenError,
 } from '../domain/workspace.error.js';
 import {
   hasProjectPermission,
@@ -1169,6 +1170,7 @@ export class WorkItemService {
     workItemId: string,
     input: ReverseWorkItemRequest,
   ): Promise<WorkItem> {
+    if (!actor.isTenantAdmin && actor.canReverseWorkItems !== true) throw new WorkItemReversalForbiddenError();
     const { item, access } = await this.load(actor, workItemId);
     assertProjectWritable(access.project);
     if (!hasProjectRole(access, 'owner')) {

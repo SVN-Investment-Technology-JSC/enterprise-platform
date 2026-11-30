@@ -339,11 +339,20 @@ export class CrmTaskService implements AwaitingApprovalReader {
     }
   }
 
-  /** Tên người theo danh bạ; danh bạ lỗi thì để trống tên, vẫn trả việc. */
+  /**
+   * Tên người theo danh bạ; danh bạ lỗi thì để trống tên, vẫn trả việc. Người đã nghỉ (dữ liệu cũ)
+   * hiện kèm "(đã nghỉ)"; danh sách người đã nghỉ lỗi thì chỉ thiếu tên của họ.
+   */
   private async names(tenantId: string): Promise<Map<string, string>> {
     if (!this.people) return new Map();
     try {
-      return new Map((await this.people.people(tenantId)).map((person) => [person.userId, person.displayName]));
+      const [active, former] = await Promise.all([
+        this.people.people(tenantId),
+        this.people.formerPeople?.(tenantId).catch(() => []) ?? [],
+      ]);
+      const names = new Map(former.map((person) => [person.userId, `${person.displayName} (đã nghỉ)`]));
+      for (const person of active) names.set(person.userId, person.displayName);
+      return names;
     } catch {
       return new Map();
     }

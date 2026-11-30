@@ -162,6 +162,7 @@ integration('Annual leave by labor contract (PostgreSQL)', () => {
       'hrm/0044-hrm-annual-leave-single-policy.sql',
       'hrm/0028-hrm-approval-policy.sql',
       'hrm/0075-hrm-last-resort-approver.sql',
+      'hrm/0088-hrm-leave-carryover-from-year.sql',
     ])
       await migrate(path);
     shiftId = (
@@ -374,6 +375,36 @@ integration('Annual leave by labor contract (PostgreSQL)', () => {
     // Chạy lại không ghi thêm.
     await hrmTransaction(pool, (db) => carryoverYear(db, tenantId, actor, 2026));
     expect(await ledger(id, reset)).toHaveLength(1);
+  });
+
+  it('bật lũy kế giữa năm: chỉ chuyển khi qua năm, không cộng ngay phép năm trước vào quỹ năm hiện tại', async () => {
+    const carry = await leaveType('AL-CARRY-LATE', { carryover: true, maxCarry: 4 });
+    await pool.query(
+      'UPDATE hrm_schema.leave_types SET carryover_from_year=2026 WHERE id=$1',
+      [carry],
+    );
+    const id = await employee('NV-CARRY-LATE', '2020-01-01');
+    await pool.query(
+      `INSERT INTO hrm_schema.leave_balances (tenant_id,employee_id,leave_type_id,year,accrued,remaining) VALUES ($1,$2,$3,2025,3,3)`,
+      [tenantId, id, carry],
+    );
+    // Lũy kế bật từ năm 2026: chạy chốt vào 2026 không cộng dồn, phần dư 2025 theo luồng không chuyển.
+    await hrmTransaction(pool, (db) => carryoverYear(db, tenantId, actor, 2026));
+    expect(await balance(id, carry, 2026)).toBeUndefined();
+    expect((await ledger(id, carry)).map((r) => r.transaction_type)).toEqual(['YEAR_END_RESET']);
+    const opened = await pool.query(
+      `SELECT 1 FROM hrm_schema.leave_balances WHERE tenant_id=$1 AND employee_id=$2 AND leave_type_id=$3 AND year=2026 AND opening_balance<>0`,
+      [tenantId, id, carry],
+    );
+    expect(opened.rowCount).toBe(0);
+    // Qua năm 2027: quỹ 2026 còn dư thì được chuyển.
+    await pool.query(
+      `INSERT INTO hrm_schema.leave_balances (tenant_id,employee_id,leave_type_id,year,accrued,remaining) VALUES ($1,$2,$3,2026,2,2) ON CONFLICT (tenant_id,employee_id,leave_type_id,year) DO UPDATE SET accrued=2,remaining=2`,
+      [tenantId, id, carry],
+    );
+    const next = await hrmTransaction(pool, (db) => carryoverYear(db, tenantId, actor, 2027, '2027-06-01'));
+    expect(next.count).toBeGreaterThanOrEqual(1);
+    expect(await balance(id, carry, 2027)).toMatchObject({ opening: 2, remaining: 2 });
   });
 
   it('nghỉ việc sau khi ứng phép: thu hồi phần dùng vượt và tạo khoản khấu trừ lương', async () => {

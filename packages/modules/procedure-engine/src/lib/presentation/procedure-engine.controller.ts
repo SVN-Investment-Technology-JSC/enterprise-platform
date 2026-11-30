@@ -1,5 +1,6 @@
 import type {
   ApplyProcedureActionRequest,
+  ExportProcedureInstancesRequest,
   ReverseProcedureInstanceRequest,
   DeleteProcedureInstanceRequest,
   RelinkProcedureWorkspaceRequest,
@@ -11,6 +12,7 @@ import type {
   ProcedureBulkActionRequest,
   ProcedureDefinitionBulkActions,
   ProcedureFinanceStepCanActRequest,
+  ProcedureHistoryQuery,
   ProcedureSettingsKey,
   RequestProcedureMaterialsRequest,
   SaveProcedureAttributeValuesRequest,
@@ -85,6 +87,14 @@ export class ProcedureEngineController {
     return this.execute(() =>
       this.procedures.updateSetting(this.actor(request), key as ProcedureSettingsKey, body),
     );
+  }
+
+  @Post('instances/export')
+  @HttpCode(200)
+  exportInstances(@Req() request: ProcedureRequest, @Body() input: ExportProcedureInstancesRequest) {
+    return this.execute(async () => ({
+      data: await this.procedures.exportInstances(this.actor(request), input),
+    }));
   }
 
   @Get('workspace')
@@ -426,7 +436,27 @@ export class ProcedureEngineController {
     );
   }
 
-  /** Một hồ sơ của người tham gia: để làm mới đúng hồ sơ đang mở khi có trao đổi mới. */
+  /**
+   * Hồ sơ lịch sử chuyển từ 1Office, theo trang: tab `status` (completed | cancelled | all), tìm `q`, ngày mở `from`/`to`
+   * (YYYY-MM-DD), `sort` (newest | oldest), `offset`, `limit` (tối đa 100). Không nằm trong `/workspace`.
+   */
+  @Get('history')
+  history(@Req() request: ProcedureRequest, @Query() query: Record<string, string | undefined>) {
+    const number = (value: string | undefined) => (value === undefined || value === '' ? undefined : Number(value));
+    return this.execute(() =>
+      this.procedures.listHistory(this.actor(request), {
+        status: (query['status'] || undefined) as ProcedureHistoryQuery['status'],
+        q: query['q'],
+        from: query['from'] || undefined,
+        to: query['to'] || undefined,
+        sort: (query['sort'] || undefined) as ProcedureHistoryQuery['sort'],
+        offset: number(query['offset']),
+        limit: number(query['limit']),
+      }),
+    );
+  }
+
+  /** Một hồ sơ của người tham gia (kể cả hồ sơ lịch sử 1Office, chỉ đọc): để mở / làm mới đúng hồ sơ đó. */
   @Get('instances/:instanceId')
   getInstance(@Req() request: ProcedureRequest, @Param('instanceId') instanceId: string) {
     return this.execute(() => this.procedures.getInstance(this.actor(request), instanceId));

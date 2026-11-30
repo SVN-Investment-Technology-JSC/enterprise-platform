@@ -45,6 +45,8 @@ integration('Bán hàng GĐ D: tổng giá trị và giá vốn dự toán của
     displayName: 'Nhân viên',
     canWriteOpportunity: true,
     canWriteDocument: true,
+    // Như quyền thật: crm.document.write kéo theo crm.document.internal.read (TENANT_ACTION_IMPLIES).
+    canReadInternalDocument: true,
   };
   const query = async <T>(text: string, values: unknown[] = []): Promise<T[]> => (await handle.pool.query(text, values)).rows as T[];
 

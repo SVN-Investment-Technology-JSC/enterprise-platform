@@ -22,6 +22,9 @@ export interface WorkspaceActor {
   readonly isTenantAdmin: boolean;
   readonly canManage: boolean;
   readonly canWriteTasks: boolean;
+  readonly canCancelProjects?: boolean;
+  readonly canDeleteWorkItems?: boolean;
+  readonly canReverseWorkItems?: boolean;
   readonly canWriteDocuments: boolean;
   /**
    * Được xoá tài liệu và thư mục.
@@ -31,6 +34,8 @@ export interface WorkspaceActor {
    * người khác phải được Platform cấp `workspace.document.delete`.
    */
   readonly canDeleteDocuments: boolean;
+  readonly canReadFinance?: boolean;
+  readonly canReadDocuments?: boolean;
   /**
    * Được xem và thao tác mọi dự án như thành viên có đủ quyền, kể cả dự án mình không tham gia
    * (`workspace.project.admin`). Hẹp hơn `isTenantAdmin`: không kéo theo quyền quản trị danh mục
@@ -56,8 +61,13 @@ export interface WorkspaceStatus {
     readonly isTenantAdmin: boolean;
     readonly canManage: boolean;
     readonly canWriteTasks: boolean;
+    readonly canCancelProjects?: boolean;
+    readonly canDeleteWorkItems?: boolean;
+    readonly canReverseWorkItems?: boolean;
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
+    readonly canReadFinance?: boolean;
+    readonly canReadDocuments?: boolean;
     readonly canAdminProjects: boolean;
     /**
      * Tenant bật Bán hàng (D1): khách hàng do Bán hàng quản lý, màn khách hàng
@@ -92,8 +102,13 @@ export class WorkspaceApplication {
         isTenantAdmin: actor.isTenantAdmin,
         canManage: actor.canManage,
         canWriteTasks: actor.canWriteTasks,
+        canCancelProjects: actor.canWriteTasks && (actor.isTenantAdmin || actor.canCancelProjects === true),
+        canDeleteWorkItems: actor.canWriteTasks && (actor.isTenantAdmin || actor.canDeleteWorkItems === true),
+        canReverseWorkItems: actor.canWriteTasks && (actor.isTenantAdmin || actor.canReverseWorkItems === true),
         canWriteDocuments: actor.canWriteDocuments,
         canDeleteDocuments: actor.canDeleteDocuments,
+        canReadFinance: actor.isTenantAdmin || actor.canReadFinance === true,
+        canReadDocuments: actor.isTenantAdmin || actor.canReadDocuments === true,
         canAdminProjects: actor.canAdminProjects === true,
         customersManagedByCrm: (await this.crmSource?.enabled(actor.tenantId)) === true,
       },

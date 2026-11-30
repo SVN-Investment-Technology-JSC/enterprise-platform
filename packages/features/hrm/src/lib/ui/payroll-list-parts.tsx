@@ -178,7 +178,7 @@ export function PayrollEmptyState({ onCreate }: { onCreate: () => void }) {
         </span>
       </div>
       <h2 className="text-lg font-bold text-slate-900">Chưa có kỳ lương</h2>
-      <Button permission="hrm.payroll.calculate" onClick={onCreate} className="mt-4 h-9 px-4 text-sm font-semibold">
+      <Button permission="hrm.payroll.period.manage" onClick={onCreate} className="mt-4 h-9 px-4 text-sm font-semibold">
         <Plus className="size-4" />
         Tạo kỳ lương đầu tiên
       </Button>

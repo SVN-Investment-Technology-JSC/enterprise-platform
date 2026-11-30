@@ -857,6 +857,7 @@ export interface LetterActions {
   /** Nơi trả về mặc định của bước hiện tại (cấu hình của bước duyệt). */
   readonly defaultReturnTarget?: ReturnTarget;
   readonly comment: boolean;
+  readonly mention?: boolean;
   /** Tạo công văn đi trả lời công văn đến này. */
   readonly reply: boolean;
   readonly attachKinds: readonly AttachmentKind[];
@@ -1336,8 +1337,11 @@ export interface CorrespondenceCapabilities {
   readonly canDirect: boolean;
   readonly canReadAll: boolean;
   readonly canReadConfidential: boolean;
+  readonly canRevokeLetter?: boolean;
+  readonly canExportLedger?: boolean;
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
+  readonly canManageDelegations?: boolean;
 }
 
 export interface CorrespondenceStatus {

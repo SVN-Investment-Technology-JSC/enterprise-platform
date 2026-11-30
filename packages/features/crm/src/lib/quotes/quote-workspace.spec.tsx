@@ -212,7 +212,7 @@ jest.mock('../crm-api', () => ({
   ),
 }));
 
-const WRITER: CrmCapabilities = { ...CRM_NO_CAPABILITIES, canRead: true, canWriteQuote: true } as CrmCapabilities;
+const WRITER: CrmCapabilities = { ...CRM_NO_CAPABILITIES, canRead: true, canWriteQuote: true, canDeleteQuote: true } as CrmCapabilities;
 const READER: CrmCapabilities = { ...CRM_NO_CAPABILITIES, canRead: true } as CrmCapabilities;
 let mockCrm = { capabilities: WRITER, people: [{ userId: 'u1', displayName: 'Nguyễn Văn An' }], currentUserId: 'u9' };
 jest.mock('../crm-context', () => ({

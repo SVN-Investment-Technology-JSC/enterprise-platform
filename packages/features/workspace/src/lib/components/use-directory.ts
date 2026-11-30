@@ -25,6 +25,9 @@ function loadOnce(): Promise<DirectoryResponse> {
   return pending;
 }
 
+/** Đuôi tên người đã nghỉ (tài khoản bị khoá) trên dữ liệu cũ. */
+const FORMER_SUFFIX = '(đã nghỉ)';
+
 export interface DirectoryView {
   readonly people: readonly DirectoryPerson[];
   /** Cây cơ cấu (đơn vị, chức danh) trả phẳng; rỗng khi server chưa trả. */
@@ -32,7 +35,10 @@ export interface DirectoryView {
   readonly degraded: boolean;
   /** Đã có kết quả từ server (kể cả rỗng); trước đó danh sách rỗng chưa có nghĩa gì. */
   readonly loaded: boolean;
-  /** Tên hiển thị; không có trong danh bạ thì rơi về chính userId. */
+  /**
+   * Tên hiển thị; người đã nghỉ hiện kèm "(đã nghỉ)"; không có ở đâu thì rơi về chính userId.
+   * Người đã nghỉ chỉ có ở đây: `people` và `find` vẫn chỉ gồm người đang làm.
+   */
   readonly nameOf: (userId: string | undefined) => string;
   readonly find: (userId: string) => DirectoryPerson | undefined;
 }
@@ -53,12 +59,20 @@ export function useDirectory(): DirectoryView {
   return useMemo(() => {
     const people = snapshot?.people ?? [];
     const byId = new Map(people.map((person) => [person.userId, person]));
+    const former = new Map(
+      (snapshot?.formerPeople ?? []).map((person) => [person.userId, person.displayName?.trim()]),
+    );
+    const formerName = (userId: string) => {
+      const name = former.get(userId);
+      return name ? `${name} ${FORMER_SUFFIX}` : undefined;
+    };
     return {
       people,
       orgNodes: snapshot?.orgNodes ?? [],
       degraded: snapshot?.degraded ?? false,
       loaded: snapshot !== undefined,
-      nameOf: (userId) => (userId ? (byId.get(userId)?.displayName?.trim() || userId) : '—'),
+      nameOf: (userId) =>
+        userId ? byId.get(userId)?.displayName?.trim() || formerName(userId) || userId : '—',
       find: (userId) => byId.get(userId),
     };
   }, [snapshot]);

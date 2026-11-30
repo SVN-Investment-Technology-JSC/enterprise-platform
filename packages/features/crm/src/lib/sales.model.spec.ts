@@ -132,6 +132,7 @@ describe('tiện ích hiển thị', () => {
   it('tên người, tiền, MST', () => {
     expect(personName([{ userId: 'u1', displayName: 'Nguyễn Văn A' }], 'u1')).toBe('Nguyễn Văn A');
     expect(personName([], 'u2')).toBe('Người dùng khác');
+    expect(personName([{ userId: 'u3', displayName: 'Trần Thị B', inactive: true }], 'u3')).toBe('Trần Thị B (đã nghỉ)');
     expect(formatMoney(1234567)).toMatch(/^1\.234\.567/);
     expect(formatMoney(null)).toBe('');
     expect(taxCodeLooksValid('0101234567-001')).toBe(true);

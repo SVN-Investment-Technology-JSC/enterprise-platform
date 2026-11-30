@@ -53,9 +53,9 @@ export function canWriteReceivable(capabilities: CrmCapabilities): boolean {
   return capabilities.isTenantAdmin || capabilities.canWriteReceivable;
 }
 
-/** Được duyệt điều chỉnh, duyệt vượt hạn mức: quản lý kinh doanh (thấy toàn bộ dữ liệu). */
+/** Được duyệt hoặc huỷ điều chỉnh công nợ trong phạm vi dữ liệu. */
 export function canApproveReceivable(capabilities: CrmCapabilities): boolean {
-  return capabilities.isTenantAdmin || capabilities.canManage || capabilities.canReadAll;
+  return capabilities.isTenantAdmin || capabilities.canApproveReceivableAdjustment === true;
 }
 
 /** Thao tác trên lần thu theo trạng thái: lần thu bị trả lại hoặc bị Tài chính từ chối thì sửa gửi lại hoặc huỷ. */

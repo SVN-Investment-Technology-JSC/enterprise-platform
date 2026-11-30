@@ -21,7 +21,11 @@ type Loaded =
  * Xem PDF và ảnh ngay trong trang qua URL ký sẵn chế độ `preview` — nhật ký
  * ghi là "xem", không phải "tải xuống".
  */
-export function Preview({ target, onClose }: { readonly target?: PreviewTarget; readonly onClose: () => void }) {
+export function Preview({ target, canDownload, onClose }: {
+  readonly target?: PreviewTarget;
+  readonly canDownload: boolean;
+  readonly onClose: () => void;
+}) {
   const [loaded, setLoaded] = useState<Loaded>();
 
   useEffect(() => {
@@ -67,15 +71,17 @@ export function Preview({ target, onClose }: { readonly target?: PreviewTarget; 
       >
         <header className={styles.previewHead}>
           <h3 title={target.title}>{target.title}</h3>
-          <button
-            type="button"
-            className={styles.buttonGhost}
-            onClick={() =>
-              void api.openDocumentFile(target.documentId, target.versionId).catch(() => undefined)
-            }
-          >
-            <Download size={15} /> Tải xuống
-          </button>
+          {canDownload ? (
+            <button
+              type="button"
+              className={styles.buttonGhost}
+              onClick={() =>
+                void api.openDocumentFile(target.documentId, target.versionId).catch(() => undefined)
+              }
+            >
+              <Download size={15} /> Tải xuống
+            </button>
+          ) : null}
           <button type="button" className={styles.iconButton} aria-label="Đóng" onClick={onClose}>
             <X size={15} />
           </button>

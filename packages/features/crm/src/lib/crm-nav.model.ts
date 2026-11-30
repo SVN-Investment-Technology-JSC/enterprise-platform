@@ -122,6 +122,11 @@ export const CRM_PAGES: readonly CrmPage[] = [
     id: 'receivables',
     label: 'Công nợ',
     group: 'Giao dịch',
+    visible: (capabilities) =>
+      capabilities.isTenantAdmin ||
+      capabilities.canReadReceivable === true ||
+      capabilities.canWriteReceivable ||
+      capabilities.canManage,
   },
   {
     id: 'warranty',

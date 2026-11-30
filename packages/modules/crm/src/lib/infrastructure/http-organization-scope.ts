@@ -27,7 +27,7 @@ const TIMEOUT_MS = 5_000;
 export class HttpOrganizationScope implements ReportingLineReader, PeopleDirectory {
   private readonly cache = new Map<
     string,
-    { expiresAt: number; snapshot: ReportingLineSnapshot; people: CrmPerson[] }
+    { expiresAt: number; snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[] }
   >();
   private readonly logger = new Logger(HttpOrganizationScope.name);
 
@@ -48,7 +48,14 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
     return (await this.load(tenantId)).people;
   }
 
-  private async load(tenantId: string): Promise<{ snapshot: ReportingLineSnapshot; people: CrmPerson[] }> {
+  /** Người đã nghỉ, chỉ để tra tên; cùng payload và cùng bản cache. */
+  async formerPeople(tenantId: string): Promise<CrmPerson[]> {
+    return (await this.load(tenantId)).formerPeople;
+  }
+
+  private async load(
+    tenantId: string,
+  ): Promise<{ snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[] }> {
     const cached = this.cache.get(tenantId);
     if (cached && cached.expiresAt > this.now()) return cached;
     try {
@@ -58,7 +65,13 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
       });
       if (!response.ok) throw new Error(`Tenant Core organization context returned ${response.status}.`);
       const payload: unknown = await response.json();
-      const entry = { expiresAt: this.now() + CACHE_TTL_MS, snapshot: parseReportingLines(payload), people: parsePeople(payload) };
+      const people = parsePeople(payload);
+      const entry = {
+        expiresAt: this.now() + CACHE_TTL_MS,
+        snapshot: parseReportingLines(payload),
+        people,
+        formerPeople: parseFormerPeople(payload, people),
+      };
       this.cache.set(tenantId, entry);
       return entry;
     } catch (error) {
@@ -122,6 +135,26 @@ export function parsePeople(payload: unknown): CrmPerson[] {
     people.set(userId, { userId, displayName: text(member?.['displayName']) ?? text(member?.['email']) ?? userId });
   }
   return [...people.values()].sort((left, right) => left.displayName.localeCompare(right.displayName, 'vi'));
+}
+
+/**
+ * Người đã nghỉ từ `formerMembers` (tài khoản khoá, còn liên kết nhân viên): `inactive: true`, chỉ để
+ * tra tên. Không gộp vào `parsePeople`, vì danh sách đó dùng để chọn và kiểm tra người. Id đã có trong
+ * `people` thì bỏ.
+ */
+export function parseFormerPeople(payload: unknown, people: readonly CrmPerson[] = []): CrmPerson[] {
+  const root = asRecord(payload);
+  const entries = Array.isArray(root?.['formerMembers']) ? (root['formerMembers'] as unknown[]) : [];
+  const active = new Set(people.map((person) => person.userId));
+  const former = new Map<string, CrmPerson>();
+  for (const entry of entries) {
+    const member = asRecord(entry);
+    const userId = text(member?.['userId']);
+    const displayName = text(member?.['displayName']);
+    if (!userId || !displayName || active.has(userId) || former.has(userId)) continue;
+    former.set(userId, { userId, displayName, inactive: true });
+  }
+  return [...former.values()].sort((left, right) => left.displayName.localeCompare(right.displayName, 'vi'));
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

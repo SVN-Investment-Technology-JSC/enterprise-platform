@@ -2896,6 +2896,15 @@ export interface DirectoryPerson {
   readonly orgNodeIds?: readonly string[];
 }
 
+/**
+ * Người đã nghỉ (tài khoản bị khoá, còn liên kết hồ sơ nhân viên). Chỉ để hiện tên theo id trên dữ
+ * liệu cũ; không bao giờ vào ô chọn người, danh sách mời hay kiểm tra người lạ.
+ */
+export interface DirectoryFormerPerson {
+  readonly userId: string;
+  readonly displayName: string;
+}
+
 /** Một node của cây cơ cấu tổ chức: đơn vị hoặc chức danh. */
 export interface DirectoryOrgNode {
   readonly id: string;
@@ -2906,6 +2915,8 @@ export interface DirectoryOrgNode {
 
 export interface DirectoryResponse {
   readonly people: readonly DirectoryPerson[];
+  /** Người đã nghỉ, chỉ để tra tên; tách khỏi `people`. Có thể vắng ở bản cũ. */
+  readonly formerPeople?: readonly DirectoryFormerPerson[];
   /**
    * Cây cơ cấu tổ chức, trả phẳng kèm `parentId`. Dùng để thêm người theo
    * đơn vị hay chức danh. Có thể vắng ở bản cũ hoặc khi không đọc được.

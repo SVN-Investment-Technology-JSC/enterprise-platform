@@ -288,4 +288,32 @@ integration('Core applyAppointment PostgreSQL integration', () => {
     const member = (await snapshotMembers()).find((item) => item.positionId === posLead);
     expect(member).toMatchObject({ userId, employeeCode: 'NV0001' });
   });
+
+  it('người đã nghỉ (tài khoản khoá, còn liên kết nhân viên) chỉ nằm trong formerMembers', async () => {
+    const formerId = randomUUID();
+    const formerEmployeeId = randomUUID();
+    const unlinkedId = randomUUID();
+    await pool.query(
+      `INSERT INTO core_schema.users (id, full_name, email, password_hash, status, is_active)
+       VALUES ($1, 'Bình', 'binh@inactive.invalid', '!disabled', 'disabled', false),
+              ($2, 'Không liên kết', 'khong@inactive.invalid', '!disabled', 'disabled', false)`,
+      [formerId, unlinkedId],
+    );
+    await pool.query(
+      `INSERT INTO core_schema.employees (id, tenant_id, user_id, full_name) VALUES ($1, $2, $3, 'Bình')`,
+      [formerEmployeeId, tenantId, formerId],
+    );
+    await pool.query(
+      `INSERT INTO hrm_schema.employee_profiles (employee_id, employee_code, employment_status) VALUES ($1, 'NV0002', 'RESIGNED')`,
+      [formerEmployeeId],
+    );
+    const snapshot = (await service.tenantOrganizationSnapshot(tenantId)) as {
+      members: SnapshotMember[];
+      formerMembers: unknown[];
+    };
+    expect(snapshot.formerMembers).toEqual([
+      { userId: formerId, displayName: 'Bình', employeeCode: 'NV0002', inactive: true },
+    ]);
+    expect(snapshot.members.some((member) => member.userId === formerId)).toBe(false);
+  });
 });

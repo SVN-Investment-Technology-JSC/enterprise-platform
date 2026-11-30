@@ -240,10 +240,13 @@ export class StockDocumentService {
   /**
    * Sửa sai chứng từ đã ghi sổ: chứng từ đảo tham chiếu gốc, ghi sổ ngay; gốc giữ
    * nguyên. Đảo là quyết định của người duyệt (ISS-BE-006, Q2 = a): cần quyền duyệt
-   * chứng từ kho và người đảo khác người lập chứng từ gốc, trừ khi cài đặt cho tự duyệt.
+   * và quyền đảo chứng từ kho. Người đảo phải khác người lập chứng từ gốc, trừ khi cài đặt cho tự duyệt.
    */
   async reverse(actor: InventoryActor, key: string): Promise<PostedStockDocument> {
     requireApprover(actor);
+    if (actor.canReverseDocuments !== true) {
+      throw new InventoryError('FORBIDDEN', 'Bạn không có quyền đảo chứng từ kho.', 403);
+    }
     const allowSelfApproval = await this.allowSelfApproval(actor.tenantId);
     return this.documents.reverse(actor.tenantId, key, actor.userId, (original) => {
       assertReversible(original);

@@ -1,5 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import type { PoolClient } from 'pg';
+import type { HrmPayrollEligibleTimesheet } from '@enterprise-platform/contracts-hrm';
+import type { Pool, PoolClient } from 'pg';
+import { isoDate } from './hrm-time.js';
 import { assertLifecycleVersion } from './hrm-lifecycle.js';
 
 /** Lock periods before runs, consistently with calculation/finalization. */
@@ -29,6 +31,28 @@ export async function invalidatePayrollRange(
     `UPDATE hrm_schema.payroll_runs SET status='DRAFT',calculated_at=NULL,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status NOT IN ('FINALIZED','CANCELLED')`,
     [tenant, runs.rows.map((row) => row.id)],
   );
+}
+
+export async function listEligiblePayrollTimesheets(
+  pool: Pick<Pool, 'query'>,
+  tenantId: string,
+): Promise<HrmPayrollEligibleTimesheet[]> {
+  const { rows } = await pool.query(
+    `SELECT t.id, t.period_code, t.from_date, t.to_date
+     FROM hrm_schema.timesheet_periods t
+     WHERE t.tenant_id = $1 AND t.status = 'LOCKED' AND NOT EXISTS (
+       SELECT 1 FROM hrm_schema.payroll_periods p
+       WHERE p.tenant_id = t.tenant_id AND p.timesheet_period_id = t.id
+     )
+     ORDER BY t.from_date DESC`,
+    [tenantId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    periodCode: row.period_code,
+    fromDate: isoDate(row.from_date),
+    toDate: isoDate(row.to_date),
+  }));
 }
 
 export async function lockEmptyPayrollPeriod(

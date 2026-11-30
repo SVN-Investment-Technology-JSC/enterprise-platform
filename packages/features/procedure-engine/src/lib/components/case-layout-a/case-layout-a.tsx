@@ -97,6 +97,7 @@ export function CaseLayoutA<F extends string>({
   detail,
   overlaysTop,
   overlaysBottom,
+  history,
 }: {
   toolbar: CaseLayoutAToolbar<F>;
   board: CaseLayoutABoard;
@@ -104,6 +105,8 @@ export function CaseLayoutA<F extends string>({
   detail?: CaseLayoutADetail;
   overlaysTop: ReactNode;
   overlaysBottom: ReactNode;
+  /** Bảng hồ sơ lịch sử 1Office (server cắt trang), dưới bảng hồ sơ; vắng ở các tab không có lịch sử. */
+  history?: ReactNode;
 }) {
   const rootRef = useRef<HTMLElement>(null);
   const { mode, toolbar: toolbarLayout } = useWidthLayout(rootRef);
@@ -289,6 +292,7 @@ export function CaseLayoutA<F extends string>({
             onPageSize={board.onPageSize}
           />
         ) : null}
+        {history}
       </section>
 
       {detail ? (

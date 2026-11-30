@@ -522,9 +522,9 @@ describe('PUT /annual-leave-policy: lần đầu chọn lý do phép năm', () =
     expect(order).toEqual([...order].sort((a, b) => a - b));
     const typeUpdate = calls[indexOfCall(calls, 'UPDATE hrm_schema.leave_types SET is_annual=true')];
     expect(typeUpdate.sql).toContain('paid=true,deduct_balance=true');
-    expect(typeUpdate.params).toEqual([TENANT, SICK, 3, false, 0]);
-    const insert = calls[indexOfCall(calls, 'INSERT INTO hrm_schema.leave_accrual_schedules')];
     const year = new Date().getUTCFullYear();
+    expect(typeUpdate.params).toEqual([TENANT, SICK, 3, false, 0, false, year]);
+    const insert = calls[indexOfCall(calls, 'INSERT INTO hrm_schema.leave_accrual_schedules')];
     expect(insert.params).toEqual([
       TENANT, SICK, null, 'MONTHLY', 1.17, 'HALF_MONTH', 0, 0, `${year}-01-01`, null,
       'CONTRACT_SIGN_DATE', 2, true, 14,

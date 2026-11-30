@@ -94,6 +94,11 @@ export class SharedController {
           canManage: actor.canManage,
           canWriteDocuments: actor.canWriteDocuments,
           canDeleteDocuments: actor.canDeleteDocuments,
+          canShareFolders: actor.canShareFolders === true,
+          canReadConfidential: actor.canReadConfidential === true || actor.isTenantAdmin,
+          canConfigureStorage: actor.canConfigureStorage === true || actor.isTenantAdmin,
+          canDownloadDocuments: actor.canDownloadDocuments === true,
+          canPurgeTrash: actor.canPurgeTrash === true,
         },
       };
     });

@@ -7,6 +7,10 @@ import {
   type InventoryTaskTemplateResolver,
 } from './inventory-task-template.port.js';
 import {
+  PROCEDURE_HISTORY_DEFAULT_LIMIT,
+  PROCEDURE_HISTORY_MAX_LIMIT,
+  type ProcedureHistoryPage,
+  type ProcedureHistoryQuery,
   PROCEDURE_INVENTORY_SOURCE_TYPE,
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInventoryStockIssuedPayload,
@@ -30,6 +34,8 @@ import {
   type ProcedureApplyAction,
   type ProcedureStartableDefinition,
   type ProcedureWorkspace,
+  type ExportProcedureInstancesRequest,
+  type ProcedureInstanceExportRow,
   type PostProcedureCommentRequest,
   type ProcedureInstanceSourceType,
   type ReverseProcedureInstanceRequest,
@@ -57,6 +63,7 @@ import {
   type ProcedureDeleteLinkedMode,
   canRelinkProcedureWorkspace,
   deriveProcedureAuthorization,
+  historyReadOnlyAuthorization,
   evaluateFinanceStepActor,
   holdsProcedureRole,
   linkedWorkItemId,
@@ -485,6 +492,33 @@ export class ProcedureEngineApplication {
     return { ...saved, value: normalizeProcedureSetting(key, saved.value) };
   }
 
+  async exportInstances(
+    actor: ProcedureActor,
+    input: ExportProcedureInstancesRequest,
+  ): Promise<ProcedureInstanceExportRow[]> {
+    if (actor.canExportInstances !== true) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có quyền xuất danh sách hồ sơ.');
+    }
+    if (!Array.isArray(input?.instanceIds) || input.instanceIds.some(
+      (id) => typeof id !== 'string' || !id.trim(),
+    )) {
+      throw new ProcedureEngineError('validation', 'Danh sách hồ sơ cần xuất không hợp lệ.');
+    }
+    if (input.instanceIds.length === 0) return [];
+
+    const ids = new Set(input.instanceIds);
+    const { instances } = await this.store.read(actor.tenantId);
+    const visible = new Map(instances
+      .filter((instance) => ids.has(instance.id) && isProcedureParticipant(instance, actor))
+      .map((instance) => [instance.id, instance]));
+    return [...ids].flatMap((id) => {
+      const instance = visible.get(id);
+      if (!instance) return [];
+      const { code, title, definitionName, status, startedAt } = instance;
+      return [{ code, title, definitionName, status, startedAt }];
+    });
+  }
+
   async getWorkspace(actor: ProcedureActor): Promise<ProcedureWorkspace> {
     const state = await this.store.read(actor.tenantId);
 
@@ -506,8 +540,14 @@ export class ProcedureEngineApplication {
       actor: { id: actor.userId, name: actor.displayName },
       permissions: {
         canManageDefinitions: actor.canDesign,
+        canDeleteDefinitions: actor.canDesign && actor.canDeleteDefinitions === true,
         canPublishDefinitions: actor.canPublish,
         canCreateInstances: actor.canCreateInstances,
+        canExportInstances: actor.canExportInstances === true,
+        canReadAllInstances: actor.canReadAllInstances === true,
+        canReverseInstances: actor.canReverseInstances === true,
+        canDeleteInstances: actor.canDeleteInstances === true,
+        canReadSensitive: actor.canReadSensitive === true,
         canOverrideActions: actor.isOverride,
       },
       // The process matrix is a design artefact: participants execute work orders
@@ -1530,8 +1570,9 @@ export class ProcedureEngineApplication {
     const linkSettings = linked
       ? await this.getProcedureLinkSettings(actor.tenantId)
       : DEFAULT_PROCEDURE_ENGINE_SETTINGS;
+    const canReverse = actor.canReverseInstances === true || (actor.canReverseInstances === undefined && actor.isOverride);
     if (
-      !actor.isOverride &&
+      !canReverse &&
       !(
         linkSettings.engineReverseWho === 'admin_or_approver' &&
         reversalTarget &&
@@ -1760,36 +1801,24 @@ export class ProcedureEngineApplication {
    */
   async deleteDefinition(actor: ProcedureActor, definitionId: string): Promise<void> {
     this.requireDesigner(actor);
-    if (!actor.isOverride) {
-      throw new ProcedureEngineError('forbidden', 'Chỉ quản trị mới xoá được quy trình.');
+    if (actor.canDeleteDefinitions !== true) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có quyền xoá định nghĩa quy trình.');
     }
-    const state = await this.store.read(actor.tenantId);
-    const target = state.definitions.find((candidate) => candidate.id === definitionId);
-    if (!target || target.deletedAt) {
-      throw new ProcedureEngineError('not_found', 'Không tìm thấy quy trình.');
-    }
-    if (target.status === 'archived') {
-      await this.store.transaction(actor.tenantId, (draft) => {
-        const definition = this.requireDefinition(draft.definitions, definitionId);
-        if (definition.status !== 'archived') {
-          throw new ProcedureEngineError('conflict', 'Chỉ xoá được quy trình đã lưu trữ.');
-        }
+    await this.store.transaction(actor.tenantId, (draft) => {
+      const definition = this.requireDefinition(draft.definitions, definitionId);
+      if (definition.status === 'archived') {
         const now = this.clock.now().toISOString();
         definition.deletedAt = now;
         definition.updatedAt = now;
-        return definition;
-      });
-      return;
-    }
-    const used = state.instances.filter((item) => item.definitionId === definitionId).length;
-    if (used > 0) {
-      throw new ProcedureEngineError(
-        'conflict',
-        `Còn ${used} hồ sơ dùng quy trình này; xoá hoặc huỷ các hồ sơ đó trước.`,
-      );
-    }
-
-    await this.store.transaction(actor.tenantId, (draft) => {
+        return;
+      }
+      const used = draft.instances.filter((item) => item.definitionId === definitionId).length;
+      if (used > 0) {
+        throw new ProcedureEngineError(
+          'conflict',
+          `Còn ${used} hồ sơ dùng quy trình này; xoá hoặc huỷ các hồ sơ đó trước.`,
+        );
+      }
       // Gỡ mọi liên kết "bước nối tiếp" trỏ vào quy trình sắp xoá. Không gỡ thì
       // `steps_linked_definition_id_fkey` vỡ ngay lúc dựng lại bảng chuẩn hoá —
       // và lỗi hiện ra là 500 khó hiểu chứ không phải thông báo nghiệp vụ.
@@ -1805,7 +1834,6 @@ export class ProcedureEngineApplication {
       }
 
       draft.definitions = draft.definitions.filter((candidate) => candidate.id !== definitionId);
-      return draft.instances[0] ?? ({ id: definitionId } as ProcedureInstance);
     });
   }
 
@@ -3845,8 +3873,50 @@ export class ProcedureEngineApplication {
    */
   async getInstance(actor: ProcedureActor, instanceId: string): Promise<ProcedureInstance> {
     const instance = await this.participantInstance(actor, instanceId);
-    if (isWorkspaceLinkedInstance(instance)) await this.getProcedureLinkSettings(actor.tenantId);
-    return this.withAuthorization(instance, actor);
+    if (instance.kind === 'history') return this.withHistoryAuthorization(instance.instance);
+    if (isWorkspaceLinkedInstance(instance.instance)) await this.getProcedureLinkSettings(actor.tenantId);
+    return this.withAuthorization(instance.instance, actor);
+  }
+
+  /**
+   * Hồ sơ lịch sử chuyển từ 1Office mà người gọi được xem, theo trang (`GET /v1/history`). Đọc thẳng bằng SQL, không
+   * qua state trong bộ nhớ: quản trị can thiệp xem tất cả, người khác xem hồ sơ mình khởi tạo hoặc có tên ở một bước
+   * (đúng luật `isProcedureParticipant`). Hồ sơ trả về chỉ đọc.
+   */
+  async listHistory(actor: ProcedureActor, query: ProcedureHistoryQuery = {}): Promise<ProcedureHistoryPage> {
+    const limit = clampInteger(query.limit, PROCEDURE_HISTORY_DEFAULT_LIMIT, 1, PROCEDURE_HISTORY_MAX_LIMIT);
+    const offset = clampInteger(query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+    if (query.status !== undefined && !['completed', 'cancelled', 'all'].includes(query.status)) {
+      throw new ProcedureEngineError('validation', 'Trạng thái lọc lịch sử không hợp lệ.');
+    }
+    if (query.sort !== undefined && query.sort !== 'newest' && query.sort !== 'oldest') {
+      throw new ProcedureEngineError('validation', 'Cách sắp xếp lịch sử không hợp lệ.');
+    }
+    const text = query.q?.trim().normalize('NFC') ?? '';
+    if (text.length > 200) throw new ProcedureEngineError('validation', 'Chuỗi tìm tối đa 200 ký tự.');
+    const empty = { completed: 0, cancelled: 0, total: 0 };
+    if (!this.store.listHistory) return { items: [], total: 0, offset, limit, counts: empty };
+    const rows = await this.store.listHistory(actor.tenantId, {
+      participantId: actor.isOverride ? undefined : actor.userId,
+      status: query.status === 'completed' || query.status === 'cancelled' ? query.status : undefined,
+      query: text || undefined,
+      startedFrom: query.from ? vietnamDayStart(query.from, 'from') : undefined,
+      startedBefore: query.to ? vietnamDayStart(query.to, 'to', 1) : undefined,
+      sort: query.sort ?? 'newest',
+      offset,
+      limit,
+    });
+    return {
+      items: rows.items.map((instance) => this.withHistoryAuthorization(instance)),
+      total: rows.total,
+      offset,
+      limit,
+      counts: rows.counts,
+    };
+  }
+
+  private withHistoryAuthorization(instance: ProcedureInstance): ProcedureInstance {
+    return { ...instance, sourceSummary: instance.sourceSummary ?? null, authorization: historyReadOnlyAuthorization() };
   }
 
   /**
@@ -3857,20 +3927,25 @@ export class ProcedureEngineApplication {
     actor: ProcedureActor,
     instanceId: string,
   ): Promise<{ readonly canComment: boolean }> {
-    const instance = await this.participantInstance(actor, instanceId);
-    return { canComment: instance.status === 'running' };
+    const found = await this.participantInstance(actor, instanceId);
+    // Hồ sơ lịch sử chỉ đọc: vào phòng để xem được, nhưng không gửi trao đổi.
+    return { canComment: found.kind === 'engine' && found.instance.status === 'running' };
   }
 
+  /**
+   * Hồ sơ người gọi được xem: trong máy chạy quy trình, không có thì tìm trong lịch sử 1Office (một dòng, đọc theo
+   * khoá chính). Mọi lệnh ghi vẫn chỉ tìm trong state nên không bao giờ đụng tới hồ sơ lịch sử.
+   */
   private async participantInstance(
     actor: ProcedureActor,
     instanceId: string,
-  ): Promise<ProcedureInstance> {
+  ): Promise<{ kind: 'engine' | 'history'; instance: ProcedureInstance }> {
     const state = await this.store.read(actor.tenantId);
     const instance = state.instances.find((candidate) => candidate.id === instanceId);
-    if (!instance || !isProcedureParticipant(instance, actor)) {
-      throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
-    }
-    return instance;
+    if (instance && isProcedureParticipant(instance, actor)) return { kind: 'engine', instance };
+    const history = instance ? undefined : await this.store.readHistoryInstance?.(actor.tenantId, instanceId);
+    if (history && isProcedureParticipant(history, actor)) return { kind: 'history', instance: history };
+    throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
   }
 
   async applyAction(
@@ -5125,4 +5200,21 @@ export class ProcedureEngineApplication {
     };
     return labels[action];
   }
+}
+
+/** Số nguyên trong [min, max]; thiếu hay không phải số thì lấy `fallback`. */
+function clampInteger(value: number | undefined, fallback: number, min: number, max: number): number {
+  const number = Number(value);
+  if (value === undefined || !Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(number)));
+}
+
+/** `YYYY-MM-DD` (giờ Việt Nam) → mốc đầu ngày (cộng `plusDays`) dạng ISO; sai dạng thì báo lỗi nhập. */
+function vietnamDayStart(day: string, field: 'from' | 'to', plusDays = 0): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  const time = match ? Date.parse(`${day}T00:00:00+07:00`) : Number.NaN;
+  if (!match || Number.isNaN(time) || new Date(time + 7 * 3_600_000).toISOString().slice(0, 10) !== day) {
+    throw new ProcedureEngineError('validation', `Ngày ${field === 'from' ? 'bắt đầu' : 'kết thúc'} không hợp lệ.`);
+  }
+  return new Date(time + plusDays * 86_400_000).toISOString();
 }

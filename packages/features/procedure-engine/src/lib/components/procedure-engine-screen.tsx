@@ -45,6 +45,7 @@ import {
   type MaterialCatalogItem,
   recheckStepMaterials,
   loadProcedureSettings,
+  loadProcedureHistory,
   loadProcedureInstance,
   loadProcedureWorkspace,
   loadTenantHomePath,
@@ -624,6 +625,7 @@ export function ProcedureEngineScreen() {
           onError={setError}
           initialInstanceId={sub}
           canCreateInstances={workspace.permissions.canCreateInstances}
+          canExportInstances={workspace.permissions.canExportInstances === true}
           busy={busy}
           groups={activeGroups}
           handoffTitle={handoffTitle}
@@ -658,6 +660,9 @@ export function ProcedureEngineScreen() {
           attachments={attachments}
           definitions={workspace.definitions}
           instances={workspace.instances}
+          // Lịch sử 1Office: server cắt trang, không đi kèm `/workspace` (Dashboard và các module khác không nạp nó).
+          loadHistory={loadProcedureHistory}
+          loadInstance={loadProcedureInstance}
           onAction={action}
           onSaveAttributes={(instanceId, values) =>
             perform('attributes', () => saveProcedureAttributeValues(instanceId, values))
@@ -719,7 +724,7 @@ export function ProcedureEngineScreen() {
               });
             }, { reloadInBackground: true })
           : undefined}
-          onDeleteArchivedDefinition={canDesign && workspace.permissions.canOverrideActions ? (definitionId) =>
+          onDeleteArchivedDefinition={canDesign && workspace.permissions.canDeleteDefinitions ? (definitionId) =>
             perform('delete-definition', async () => {
               await deleteProcedureDefinition(definitionId);
               setWorkspace((current) => current && {

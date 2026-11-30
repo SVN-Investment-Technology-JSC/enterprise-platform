@@ -16,11 +16,13 @@ type ReportTab = 'incoming' | 'outgoing' | 'stats';
 export function ReportView({
   refreshKey,
   canReadStats = true,
+  canExportLedger = false,
   onOpenLetter,
 }: {
   readonly refreshKey: number;
   /** Người có quyền xem báo cáo mới thấy thẻ thống kê; văn thư xem sổ theo dõi. */
   readonly canReadStats?: boolean;
+  readonly canExportLedger?: boolean;
   readonly onOpenLetter?: (letterId: string) => void;
 }) {
   const thisYear = new Date().getFullYear();
@@ -81,7 +83,7 @@ export function ReportView({
         </div>
       </div>
       {tab !== 'stats' ? (
-        <LedgerView direction={tab} year={year} refreshKey={refreshKey} onOpen={(id) => onOpenLetter?.(id)} />
+        <LedgerView canExportLedger={canExportLedger} direction={tab} year={year} refreshKey={refreshKey} onOpen={(id) => onOpenLetter?.(id)} />
       ) : null}
       {tab === 'stats' && error ? (
         <p role="alert" className={styles.alert}>

@@ -30,6 +30,7 @@ const actor = (overrides: Partial<SocialActor> = {}): SocialActor => ({
   canWrite: true,
   canModerate: false,
   canManage: false,
+  canReadDirectory: true,
   ...overrides,
 });
 

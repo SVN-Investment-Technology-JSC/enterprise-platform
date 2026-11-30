@@ -76,6 +76,8 @@ export class HrmEmployeeController {
     @Req() req: Request,
     @Query('page') pageStr?: string,
     @Query('page_size') sizeStr?: string,
+    // Tham số cuối: Linkable gọi hàm này theo vị trí. Màn Đơn từ/Phê duyệt bật để tra tên người đã nghỉ.
+    @Query('include_inactive') includeInactiveStr?: string,
   ) {
     const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.read');
     const page = Math.max(1, Number.parseInt(pageStr || '1', 10) || 1),
@@ -83,8 +85,10 @@ export class HrmEmployeeController {
         100,
         Math.max(1, Number.parseInt(sizeStr || '100', 10) || 100),
       );
+    const includeInactive = includeInactiveStr === '1' || includeInactiveStr === 'true';
+    const activeOnly = includeInactive ? '' : ` AND employment_status NOT IN ('RESIGNED','TERMINATED')`;
     const result = await pool.query(
-      `SELECT employee_id AS "employeeId",employee_code AS "employeeCode",full_name AS "fullName",department_name AS "department",user_id AS "userId",count(*) OVER()::int AS total FROM hrm_schema.employee_directory WHERE tenant_id=$1 AND deleted_at IS NULL AND employment_status NOT IN ('RESIGNED','TERMINATED') ORDER BY full_name,employee_id LIMIT $2 OFFSET $3`,
+      `SELECT employee_id AS "employeeId",employee_code AS "employeeCode",full_name AS "fullName",department_name AS "department",user_id AS "userId",count(*) OVER()::int AS total FROM hrm_schema.employee_directory WHERE tenant_id=$1 AND deleted_at IS NULL${activeOnly} ORDER BY full_name,employee_id LIMIT $2 OFFSET $3`,
       [tenantId, size, (page - 1) * size],
     );
     return {
@@ -152,7 +156,10 @@ export class HrmEmployeeController {
     );
     const result = await pool.query(
       `SELECT u.id, u.full_name, u.email FROM core_schema.users u
-      WHERE u.status='active' AND u.is_active = true AND NOT EXISTS (
+      WHERE u.status='active' AND u.is_active = true
+        AND (u.username IS NULL OR u.username NOT IN ('admin', 'superadmin'))
+        AND (u.email IS NULL OR u.email NOT LIKE 'admin@%')
+        AND NOT EXISTS (
         SELECT 1 FROM core_schema.employees e WHERE e.tenant_id = $1 AND e.user_id = u.id)
       ORDER BY u.full_name, u.id`,
       [tenantId],
@@ -183,6 +190,8 @@ export class HrmEmployeeController {
        SELECT NULL, u.id, u.full_name, u.email, 'user'
          FROM core_schema.users u
         WHERE u.status = 'active' AND u.is_active = true
+          AND (u.username IS NULL OR u.username NOT IN ('admin', 'superadmin'))
+          AND (u.email IS NULL OR u.email NOT LIKE 'admin@%')
           AND NOT EXISTS (SELECT 1 FROM core_schema.employees e WHERE e.user_id = u.id AND e.deleted_at IS NULL)
         ORDER BY 3, 2`,
       [tenantId],
@@ -1171,7 +1180,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     const date = requireDate(body.effectiveDate, 'effectiveDate'),
       reason = requireText(body.reason, 'reason', 2000);

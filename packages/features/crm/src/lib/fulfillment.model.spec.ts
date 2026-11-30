@@ -89,7 +89,8 @@ describe('màn hợp đồng, đơn bán', () => {
     // Đã giao đủ: huỷ được (nhập trả); có đợt đã xuất thì chỉ quản lý thấy nút huỷ.
     expect(orderActions({ status: 'DELIVERED', lines: [line] }, writer)).toEqual(['cancel']);
     expect(orderActions({ status: 'DELIVERED', lines: [line], deliveries: [issuedDelivery()] }, writer)).toEqual([]);
-    expect(orderActions({ status: 'DELIVERED', lines: [line], deliveries: [issuedDelivery()] }, { ...writer, canReadAll: true })).toEqual(['cancel', 'close']);
+    expect(orderActions({ status: 'DELIVERED', lines: [line], deliveries: [issuedDelivery()] }, { ...writer, canReadAll: true })).toEqual([]);
+    expect(orderActions({ status: 'DELIVERED', lines: [line], deliveries: [issuedDelivery()] }, { ...writer, canCancelShippedOrder: true, canCloseOrder: true })).toEqual(['cancel', 'close']);
     expect(orderActions({ status: 'DONE', lines: [line] }, { ...writer, canReadAll: true })).toEqual([]);
     expect(canRequestDelivery({ status: 'CONFIRMED' }, { status: 'PLANNED' })).toBe(true);
     expect(canRequestDelivery({ status: 'DRAFT' }, { status: 'PLANNED' })).toBe(false);
@@ -184,7 +185,7 @@ describe('yêu cầu xuất kho toàn bộ, huỷ yêu cầu xuất', () => {
   });
 
   it('"Yêu cầu nhập trả phần còn lại": đơn đã huỷ, đợt còn hàng, không đang chờ, quản lý', () => {
-    const manager = { ...writer, canManage: true };
+    const manager = { ...writer, canCancelShippedOrder: true };
     expect(canRequestReturn({ status: 'CANCELLED' }, issuedDelivery({ returnStatus: 'POSTED' }), manager)).toBe(true);
     expect(canRequestReturn({ status: 'CANCELLED' }, issuedDelivery({ returnStatus: 'POSTED' }), writer)).toBe(false);
     expect(canRequestReturn({ status: 'CANCELLED' }, issuedDelivery({ returnStatus: 'REQUESTED' }), manager)).toBe(false);

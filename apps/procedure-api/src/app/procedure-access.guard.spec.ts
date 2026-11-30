@@ -20,6 +20,7 @@ describe('Procedure capability mapping', () => {
     [['procedure.definition.publish'], false, true, false, false],
     [['procedure.instance.create'], false, false, true, false],
     [['procedure.instance.override'], false, false, false, true],
+    [['procedure.definition.delete'], false, false, false, false],
   ])('maps only fresh action grants: %j', async (permissions, canDesign, canPublish, canCreateInstances, isOverride) => {
     global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({
       allowed: true, database: { tenantId: 'tenant' },
@@ -32,7 +33,10 @@ describe('Procedure capability mapping', () => {
     const request = { method: 'GET', path: '/api/procedure/v1/workspace', headers: { authorization: 'Bearer token' }, procedureActor: undefined as ProcedureActor | undefined };
     const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
     await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect(request.procedureActor).toMatchObject({ canDesign, canPublish, canCreateInstances, isOverride });
+    expect(request.procedureActor).toMatchObject({
+      canDesign, canPublish, canCreateInstances, isOverride,
+      canDeleteDefinitions: permissions.includes('procedure.definition.delete'),
+    });
   });
 });
 

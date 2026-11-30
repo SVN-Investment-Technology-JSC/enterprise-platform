@@ -53,6 +53,7 @@ export class FinanceService {
 
   /** `member` và `viewer` gọi thẳng vào đây nhận `403 FINANCE_FORBIDDEN`. */
   async forProject(actor: WorkspaceActor, projectId: string): Promise<ProjectFinance> {
+    requireTenantFinanceRead(actor);
     const access = await this.projects.access(actor, projectId);
     requireFinanceAccess(access);
     return this.compute(actor, projectId);
@@ -252,6 +253,12 @@ export class FinanceService {
 
 export function canSeeFinance(access: ProjectAccess): boolean {
   return hasProjectRole(access, 'manager');
+}
+
+function requireTenantFinanceRead(actor: WorkspaceActor): void {
+  if (!actor.isTenantAdmin && actor.canReadFinance === false) {
+    throw new FinanceForbiddenError();
+  }
 }
 
 function requireFinanceAccess(access: ProjectAccess): void {

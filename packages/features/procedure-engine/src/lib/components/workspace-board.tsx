@@ -24,8 +24,14 @@ import type {
 import {
   evaluateInstanceSla,
   evaluateStepSla,
+  isProcedureHistoryInstance,
+  PROCEDURE_HISTORY_SOURCE_TYPE,
   undecomposedTemplateCount,
   undecomposedTemplateMessage,
+  type ProcedureHistoryCounts,
+  type ProcedureHistoryPage,
+  type ProcedureHistoryQuery,
+  type ProcedureHistoryStatusFilter,
   type ProcedureSlaView,
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
@@ -46,7 +52,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Check, Download, FileText, Paperclip, Plus, X } from 'lucide-react';
-import type { AssetCatalogItem, MaterialCatalogItem } from '../procedure-api';
+import { exportProcedureInstances, type AssetCatalogItem, type MaterialCatalogItem } from '../procedure-api';
 import { AttachmentPanel } from './attachment-panel';
 import { DeleteInstanceDialog, RelinkWorkspaceDialog } from './instance-admin-dialogs';
 import { AttributeForm, AttributeValues, attributeSlots, type AttributeDraft } from './attribute-form';
@@ -61,6 +67,7 @@ import { chatPeopleOf } from '../chat-people';
 import { ChatPanel } from './chat-panel';
 import { FinanceVoucherCard, FinanceWaitingNote } from './finance-voucher-card';
 import { HistoryPanel } from './history-panel';
+import { HISTORY_PAGE_SIZE, HistorySection } from './history-section';
 import {
   InstanceProjectValue,
   InstanceSourceValue,
@@ -244,6 +251,7 @@ export function WorkspaceBoard({
   onOpenDefinitions,
   onStart,
   canCreateInstances,
+  canExportInstances = false,
   attachments = [],
   onSeedSubtasks,
   onRecheckMaterials,
@@ -265,7 +273,16 @@ export function WorkspaceBoard({
   onChanged,
   onNotice,
   onError,
+  loadHistory,
+  loadInstance,
 }: {
+  /**
+   * Hồ sơ lịch sử 1Office theo trang (`GET /v1/history`): hiện dưới danh sách ở các tab Hoàn thành / Đã huỷ / Tất cả.
+   * Vắng (nhúng, test) thì không có phần lịch sử.
+   */
+  loadHistory?: (query: ProcedureHistoryQuery) => Promise<ProcedureHistoryPage>;
+  /** Nạp một hồ sơ theo id: mở thẳng hồ sơ lịch sử qua đường dẫn (`#workspace/<id>`), vì nó không có trong `instances`. */
+  loadInstance?: (instanceId: string) => Promise<ProcedureInstance>;
   /**
    * Giao diện mới: nạp lại danh sách sau khi duyệt / không duyệt hàng loạt trên bảng (vắng thì nạp lại từng hồ sơ đã chọn
    * bằng `onRefreshInstance`).
@@ -307,6 +324,7 @@ export function WorkspaceBoard({
   onOpenDefinitions: () => void;
   onStart: (definition: ProcedureDefinition, input: StartProcedureInput) => Promise<void>;
   canCreateInstances: boolean;
+  canExportInstances?: boolean;
   attachments?: readonly ProcedureAttachment[];
   onSeedSubtasks?: (instanceId: string) => void;
   onRecheckMaterials?: (instanceId: string) => void;
@@ -340,7 +358,9 @@ export function WorkspaceBoard({
   const [filter, setFilter] = useState<Filter>(embedded ? 'all' : 'running');
   const [query, setQuery] = useState('');
   const [slaFilter, setSlaFilter] = useState<'all' | ProcedureSlaView['state']>('all');
-  const [source, setSource] = useState<'all' | 'manual' | 'maintenance_occurrence' | 'auto_from_parent'>('all');
+  const [source, setSource] = useState<
+    'all' | 'manual' | 'maintenance_occurrence' | 'auto_from_parent' | typeof PROCEDURE_HISTORY_SOURCE_TYPE
+  >('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
@@ -435,6 +455,94 @@ export function WorkspaceBoard({
     return [...matched].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
   }, [filter, layoutA, instances, actorId, query, source, slaFilter, from, to]);
 
+  // Lịch sử 1Office: không nằm trong `instances` (máy chạy quy trình không nạp chúng); server lọc theo người xem và cắt
+  // trang. Chỉ có ở các tab hồ sơ đã đóng, và khi bộ lọc phụ không loại chúng (lịch sử không có SLA, nguồn riêng).
+  const [historyCounts, setHistoryCounts] = useState<ProcedureHistoryCounts>();
+  const [historyPage, setHistoryPage] = useState<ProcedureHistoryPage>();
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string>();
+  /** Hồ sơ lịch sử đang mở (bấm từ bảng lịch sử hay mở qua đường dẫn): giữ khi trang lịch sử đổi. */
+  const [historyOpened, setHistoryOpened] = useState<ProcedureInstance>();
+  const showHistory =
+    Boolean(loadHistory) &&
+    !embedded &&
+    (filter === 'completed' || filter === 'cancelled' || filter === 'all') &&
+    (source === 'all' || source === PROCEDURE_HISTORY_SOURCE_TYPE) &&
+    (slaFilter === 'all' || slaFilter === 'none');
+  useEffect(() => {
+    if (!loadHistory || embedded) return;
+    let live = true;
+    // Số đếm cho các tab ngay khi mở màn, trước khi người dùng vào tab có lịch sử.
+    loadHistory({ limit: 1 })
+      .then((page) => live && setHistoryCounts(page.counts))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [loadHistory, embedded]);
+  useEffect(() => {
+    setHistoryOffset(0);
+  }, [filter, query, from, to, source, slaFilter]);
+  useEffect(() => {
+    if (!loadHistory || !showHistory) return;
+    let live = true;
+    // Chờ người dùng gõ xong ô tìm rồi mới hỏi server.
+    const timer = setTimeout(() => {
+      setHistoryLoading(true);
+      loadHistory({
+        status: filter as ProcedureHistoryStatusFilter,
+        q: query.trim() || undefined,
+        from: from || undefined,
+        to: to || undefined,
+        sort: 'newest',
+        offset: historyOffset,
+        limit: HISTORY_PAGE_SIZE,
+      })
+        .then((page) => {
+          if (!live) return;
+          setHistoryPage(page);
+          setHistoryCounts(page.counts);
+          setHistoryError(undefined);
+        })
+        .catch((cause) => {
+          if (live) setHistoryError(cause instanceof Error ? cause.message : 'Không tải được lịch sử 1Office.');
+        })
+        .finally(() => {
+          if (live) setHistoryLoading(false);
+        });
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [loadHistory, showHistory, filter, query, from, to, historyOffset]);
+  // Mở thẳng một hồ sơ lịch sử qua đường dẫn: không có trong `instances` nên hỏi riêng, rồi đưa về đúng tab của nó.
+  useEffect(() => {
+    if (!initialInstanceId || !loadInstance || deepLinked.current === initialInstanceId) return;
+    if (instances.some((instance) => instance.id === initialInstanceId)) return;
+    let live = true;
+    loadInstance(initialInstanceId)
+      .then((found) => {
+        if (!live || !isProcedureHistoryInstance(found)) return;
+        deepLinked.current = initialInstanceId;
+        setHistoryOpened(found);
+        setFilter(found.status as Filter);
+        setSource('all');
+        setSlaFilter('all');
+        setFrom('');
+        setTo('');
+        setQuery('');
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [initialInstanceId, instances, loadInstance]);
+  const historyById = (instanceId: string) =>
+    historyPage?.items.find((instance) => instance.id === instanceId) ??
+    (historyOpened?.id === instanceId ? historyOpened : undefined);
+
   const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
   useEffect(() => {
     if (!jumpToPageOf) return;
@@ -467,7 +575,7 @@ export function WorkspaceBoard({
   // nhảy sang hồ sơ khác. Chưa chọn gì, hoặc hồ sơ đã chọn không còn, mới lấy hồ sơ đầu trang.
   // Giao diện mới: chỉ có hồ sơ đang chọn khi cửa sổ hồ sơ mở (không tự lấy hồ sơ đầu trang).
   const selected =
-    (selectedId ? instances.find((instance) => instance.id === selectedId) : undefined) ??
+    (selectedId ? instances.find((instance) => instance.id === selectedId) ?? historyById(selectedId) : undefined) ??
     (layoutA ? undefined : (paged[0] ?? visible[0]));
   const drawerStep = activeStepDrawer
     ? selected?.steps.find((step) => step.id === activeStepDrawer.stepId)
@@ -530,25 +638,37 @@ export function WorkspaceBoard({
     }
   };
 
-  const exportExcel = () => {
-    const csvContent = [
-      ['Mã hồ sơ', 'Tiêu đề', 'Quy trình', 'Trạng thái', 'Ngày bắt đầu'].join(','),
-      ...visible.map((i) => [
-        `"${i.code}"`,
-        `"${i.title.replace(/"/g, '""')}"`,
-        `"${i.definitionName.replace(/"/g, '""')}"`,
-        `"${STATUS_LABEL[i.status]}"`,
-        `"${formatDateTime(i.startedAt)}"`,
-      ].join(',')),
-    ].join('\n');
-
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Workspace_Ho_So_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const exportExcel = async () => {
+    try {
+      const rows = await exportProcedureInstances(visible.map((instance) => instance.id));
+      if (rows.length === 0) {
+        onNotice?.('Không có hồ sơ trong phạm vi được xuất.');
+        return;
+      }
+      const csvCell = (value: string) => {
+        const safe = /^[=+\-@\t\r\n]/.test(value) ? "'" + value : value;
+        return '"' + safe.replace(/"/g, '""') + '"';
+      };
+      const csvContent = [
+        ['Mã hồ sơ', 'Tiêu đề', 'Quy trình', 'Trạng thái', 'Ngày bắt đầu'].join(','),
+        ...rows.map((row) => [
+          row.code,
+          row.title,
+          row.definitionName,
+          STATUS_LABEL[row.status],
+          formatDateTime(row.startedAt),
+        ].map(csvCell).join(',')),
+      ].join('\n');
+      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Workspace_Ho_So_' + new Date().toISOString().slice(0, 10) + '.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      onError?.(error instanceof Error ? error.message : 'Không xuất được danh sách hồ sơ.');
+    }
   };
 
   // Số đếm trên các tab trạng thái.
@@ -604,9 +724,11 @@ export function WorkspaceBoard({
   // Xuất Excel và Tạo đơn ở thanh công cụ.
   const exportCreateActions = (
     <>
-      <button type="button" className={styles.ghost} onClick={exportExcel}>
-        <Download size={15} aria-hidden /> Xuất Excel
-      </button>
+      {canExportInstances ? (
+        <button type="button" className={styles.ghost} disabled={!visible.length} onClick={() => void exportExcel()}>
+          <Download size={15} aria-hidden /> Xuất Excel
+        </button>
+      ) : null}
       {published.length > 0 && canCreateInstances ? (
         <button
           type="button"
@@ -760,6 +882,26 @@ export function WorkspaceBoard({
     setQuery('');
     setPage(1);
   };
+  // Bảng lịch sử 1Office (dưới danh sách): bấm một dòng mở cùng khung chi tiết như hồ sơ thường, chỉ đọc.
+  const openHistory = (instance: ProcedureInstance) => {
+    setHistoryOpened(instance);
+    openCase(instance.id, 'push');
+  };
+  const historySection = showHistory ? (
+    <HistorySection
+      page={historyPage}
+      loading={historyLoading}
+      error={historyError}
+      offset={historyOffset}
+      onOffset={setHistoryOffset}
+      onOpen={openHistory}
+      openId={selected?.id}
+    />
+  ) : null;
+  // Số đếm các tab hồ sơ đã đóng gồm cả lịch sử 1Office người xem được thấy.
+  const historyCompleted = historyCounts?.completed ?? 0;
+  const historyCancelled = historyCounts?.cancelled ?? 0;
+  const historyTotal = historyCounts?.total ?? 0;
   // Các tab trạng thái của thanh lọc: "Đang xử lý" / "Duyệt gấp / SLA" đếm hồ sơ tới lượt mình, "Đang theo dõi" cho phần
   // còn lại và "Bạn đã xử lý" cho hồ sơ mình đã làm xong phần mình.
   const statusTabItems: ReadonlyArray<readonly [Filter, string, number]> = [
@@ -767,11 +909,11 @@ export function WorkspaceBoard({
     ['urgent', 'Duyệt gấp / SLA', stats.myUrgent],
     ['watching', 'Đang theo dõi', stats.watching],
     ['mine-done', 'Bạn đã xử lý', stats.myDone],
-    ['completed', 'Hoàn thành', stats.completed],
+    ['completed', 'Hoàn thành', stats.completed + historyCompleted],
     ['rejected', 'Từ chối', stats.rejected],
-    ['cancelled', 'Đã huỷ', stats.cancelled],
+    ['cancelled', 'Đã huỷ', stats.cancelled + historyCancelled],
     ['reversed', 'Đã huỷ hiệu lực', stats.reversed],
-    ['all', 'Tất cả', stats.total],
+    ['all', 'Tất cả', stats.total + historyTotal],
   ];
 
   // Hộp thoại của màn (tạo đơn, xoá đơn, đổi công việc, huỷ hiệu lực): dùng chung cho màn chính và chế độ nhúng.
@@ -1009,6 +1151,7 @@ export function WorkspaceBoard({
       {/* Huỷ hiệu lực: hồ sơ đã hoàn thành hoặc đã từ chối, chỉ Quản trị viên Quy trình */}
       {canReverse &&
       onReverse &&
+      !isProcedureHistoryInstance(selected) &&
       (selected.status === 'completed' || selected.status === 'rejected') ? (
         <button
           type="button"
@@ -1718,6 +1861,7 @@ export function WorkspaceBoard({
         }
         overlaysTop={overlaysTop}
         overlaysBottom={overlaysBottom}
+        history={historySection}
       />
     );
   }

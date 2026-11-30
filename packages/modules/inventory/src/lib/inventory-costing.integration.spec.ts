@@ -35,7 +35,7 @@ integration('Giá vốn bình quân trên PostgreSQL (INV-09, INV-10, D4, D6)', 
     canApproveDocuments: false,
     ...rights,
   });
-  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true });
+  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true, canReverseDocuments: true });
   const clerk = actor('Thủ kho', {});
   let seq = 0;
 

@@ -11,6 +11,7 @@ import {
   PROCEDURE_ATTACHMENT_MAX_BYTES,
   PROCEDURE_ATTACHMENT_TYPES,
   PROCEDURE_SYSTEM_ACTOR_ID,
+  isProcedureHistoryInstance,
   type CreateProcedureAttachmentRequest,
   type CreateProcedureAttachmentResponse,
   type ProcedureAttachment,
@@ -57,12 +58,16 @@ export class ProcedureAttachmentService {
    * Đọc thẳng bảng thay vì gọi ProcedureEngineApplication: application đã phụ
    * thuộc service này (làm SubtaskEvidenceCounter), gọi ngược lại sẽ thành vòng.
    */
-  private async loadInstance(pool: Pool, instanceId: string): Promise<ProcedureInstance> {
+  private async loadInstance(pool: Pool, instanceId: string, purpose: 'read' | 'write' = 'write'): Promise<ProcedureInstance> {
     const result = await pool.query<{ snapshot: ProcedureInstance }>(
       `SELECT snapshot FROM procedure_schema.instances WHERE id = $1`, [instanceId]);
     const instance = result.rows[0]?.snapshot;
     // Đơn đã xoá (xoá mềm) coi như không tồn tại: không đọc, không đính kèm thêm.
     if (!instance || instance.deletion) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+    // Hồ sơ lịch sử 1Office chỉ để xem: liệt kê được, không đính kèm thêm.
+    if (purpose === 'write' && isProcedureHistoryInstance(instance)) {
+      throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+    }
     return instance;
   }
 
@@ -287,7 +292,7 @@ export class ProcedureAttachmentService {
     // Tệp thuộc về từng hồ sơ: chỉ người có mặt trong hồ sơ mới xem được. Quản trị
     // thấy mọi hồ sơ nên vị từ này đã bao gồm họ. Cố ý KHÔNG đòi hồ sơ còn chạy —
     // hồ sơ đóng rồi vẫn phải tra cứu lại được tài liệu.
-    const instance = await this.loadInstance(pool, instanceId);
+    const instance = await this.loadInstance(pool, instanceId, 'read');
     if (!isProcedureParticipant(instance, actor)) {
       throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
     }

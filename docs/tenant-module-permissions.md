@@ -26,6 +26,84 @@ Xóa định nghĩa quy trình cần cả `procedure.definition.manage` và `pro
 
 Tenant admin có toàn bộ action được hỗ trợ, nhưng vẫn chịu điều kiện tenant/module đang kích hoạt. Quyền vào module không cấp thêm action. Riêng Procedure, người có `procedure.access` (hoặc bất kỳ action Procedure nào) có thể xem định nghĩa đã công bố và xử lý hồ sơ trong phạm vi RACI của mình mà không cần quyền thiết kế.
 
+## Quyền duyệt công nợ, đảo phiếu và xóa
+
+| Thao tác | Action cần cấp | Phạm vi và điều kiện còn áp dụng |
+|---|---|---|
+| Quyết định trực tiếp yêu cầu vượt hạn mức đơn bán | `crm.order.credit.approve` | Đơn trong phạm vi dữ liệu. Yêu cầu đi Quy trình vẫn được quyết định ở Quy trình. |
+| Duyệt hoặc hủy điều chỉnh công nợ | `crm.receivable.adjustment.approve` | Điều chỉnh trong phạm vi dữ liệu. Người lập không tự duyệt và vẫn có thể hủy bản chờ duyệt của mình. |
+| Đảo phiếu thu, chi hoặc chuyển tiền | `finance.receipt.reverse`, `finance.payment.reverse`, `finance.transfer.reverse` tương ứng | Quyền đảo cho phép xem phiếu đã ghi sổ của loại được cấp. Phiếu nguồn Quy trình vẫn phải đi qua luồng hủy hiệu lực hồ sơ. |
+| Chuyển tài liệu công ty vào Thùng rác | `shared.document.delete` | Giữ điều kiện quyền trên thư mục. |
+| Xóa vĩnh viễn trong Thùng rác | `shared.trash.purge` | Với người dùng thường, cấp cùng `shared.document.delete` và `shared.manage` để giữ phạm vi quản trị kho hiện có. |
+| Xóa trên Kho NAS | `shared.nas.delete` | Cần cả quyền ghi tài liệu ở ERP và quyền ghi trên thư mục chia sẻ NAS. |
+| Xóa công văn đã hủy | `correspondence.letter.delete` | Công văn phải ở trạng thái đã hủy và người dùng phải xem được công văn đó. |
+
+Cấp từng action cho Permission và vai trò cần thao tác. Vai trò đang giữ quyền đọc toàn bộ CRM, ghi sổ Tài chính, quản trị kho hoặc nghiệp vụ Văn thư cần được rà soát lại nếu công việc của họ bao gồm các thao tác mới tách. Quản trị tenant tiếp tục có quyền nghiệp vụ theo cơ chế hiện hành.
+
+## Quyền ưu tiên bổ sung
+
+| Action | Khi cấp |
+|---|---|
+| `crm.customer.credit.write` | Cho phép người có quyền sửa khách hàng đổi hạn mức tín dụng và thời hạn thanh toán trong phạm vi khách được phép sửa. |
+| `finance.books.lock` | Cho phép khóa hoặc mở kỳ sổ. Người chỉ giữ quyền này thấy mục khóa sổ, còn cấu hình tự duyệt và hạch toán dự án cần `finance.settings.manage`. |
+| `social.group.admin` | Cho phép xem và quản trị mọi nhóm, kể cả nhóm riêng tư. Quản lý chuyên mục dùng `social.manage`. Quyền quản trị của thành viên trên nhóm được giao vẫn áp dụng. |
+| `correspondence.letter.mention-confidential` | Cho phép nhắc tên để chia sẻ công văn mật mà người dùng đã được xem. Quyền này không mở thêm công văn cho chính người được cấp. |
+
+Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem [thứ tự triển khai các đề xuất còn lại](./tenant-permission-audit-10-modules.md#ưu-tiên-cho-136-đề-xuất-sau-đợt-đầu).
+
+## Quyền xóa, đóng tay và thu hồi
+
+| Action | Điều kiện áp dụng |
+|---|---|
+| `maintenance.schedule.delete` | Xóa lịch chưa sinh phiếu và gỡ kế hoạch khỏi ma trận; cần quyền quản trị Bảo trì. |
+| `maintenance.occurrence.override` | Đóng tay phiếu; cần quyền xử lý phiếu và lý do đóng tay. |
+| `maintenance.attachment.delete` | Xóa tệp đính kèm; cần quyền xử lý phiếu. |
+| `inventory.material.delete` | Xóa vĩnh viễn mã vật tư chưa có liên kết; cần quyền quản trị Kho. |
+| `crm.quote.delete` | Xóa báo giá một phiên bản ở trạng thái Nháp hoặc Chờ duyệt. Giữ điều kiện người phụ trách có quyền lập báo giá hoặc quản trị CRM. |
+| `crm.order.cancel.returned` | Hủy đơn còn hàng đã xuất và yêu cầu nhập trả, kể cả yêu cầu nhập trả lại sau hủy; cần quyền ghi đơn và phạm vi dữ liệu phù hợp. |
+| `crm.order.close` | Đóng đơn bán bằng tay; cần quyền ghi đơn, đúng trạng thái, đúng phạm vi và có lý do. |
+| `correspondence.letter.revoke` | Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất; giữ quyền nghiệp vụ theo chiều công văn và thẩm quyền duyệt. |
+
+## Quyền hủy dự án và xóa phiếu, công việc
+
+| Action | Điều kiện áp dụng |
+|---|---|
+| `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Cấp theo loại phiếu. Áp dụng cho Xóa hoặc Hủy trước khi ghi sổ, gồm phiếu có nguồn nếu đủ điều kiện nghiệp vụ. Người lập hoặc người duyệt vẫn phải đủ quyền theo luồng hiện hành. Phiếu đã ghi sổ dùng quyền đảo. |
+| `workspace.project.delete` | Chuyển dự án sang trạng thái Đã hủy. Cần quyền ghi và thẩm quyền hủy dự án như trước. |
+| `workspace.work_item.delete` | Xóa hẳn công việc trong hoặc ngoài dự án. Cần quyền ghi và quyền xóa của vai trò dự án hoặc tư cách người giao việc. |
+
+## Quyền xử lý phiếu có nguồn và hủy hiệu lực
+
+| Action | Điều kiện áp dụng |
+|---|---|
+| `finance.voucher.source.process` | Sửa, ghi sổ hoặc trả phiếu có nguồn. Cần quyền duyệt loại phiếu và phải được giao bước nếu nguồn là Quy trình. Thử lại đảo phiếu còn cần quyền đảo đúng loại. |
+| `finance.voucher.source.take_over` | Cần cả quyền xử lý phiếu có nguồn, quyền duyệt loại phiếu và thẩm quyền ở bước hiện tại. |
+| `workspace.work_item.reverse` | Cần quyền ghi và quyền nghiệp vụ theo dự án, người giao việc hoặc người có thẩm quyền yêu cầu hủy hiệu lực đơn. Module nguồn vẫn quyết định có thể hủy hiệu lực đơn hay không. |
+| `inventory.document.reverse` | Đảo chứng từ kho đã ghi sổ. Cần cả `inventory.document.approve` và tuân thủ quy định về tự đảo chứng từ do mình lập. |
+| `procedure.definition.delete` | Cần quyền thiết kế quy trình. Bản lưu trữ được xoá mềm để giữ hồ sơ cũ. Chỉ xoá hẳn bản chưa có hồ sơ tham chiếu. |
+
+## Quyền chia sẻ thư mục Hồ sơ & Tài liệu
+
+`shared.folder.share` cho phép xem, cập nhật quyền chia sẻ và mở danh bạ chia sẻ. Người được cấp cần có quyền Quản lý ở thư mục hoặc quyền quản trị kho. Quản trị tenant có sẵn quyền này.
+
+## Quyền xuất sổ Văn thư
+
+`correspondence.ledger.export` cho phép xuất Excel từ danh sách công văn và sổ theo dõi. Dữ liệu xuất vẫn theo phạm vi xem công văn và các bộ lọc đang dùng.
+
+## Quyền quản lý kỳ lương và hủy lần tính
+
+- `hrm.payroll.period.manage` cho phép tạo kỳ lương, sửa hoặc xóa kỳ trống. API riêng chỉ trả mã và khoảng ngày của kỳ công đã khóa chưa có kỳ lương.
+- `hrm.payroll.run.cancel` cho phép hủy lần tính lương theo trạng thái hiện hành, có lý do và lưu lịch sử.
+- Cấp riêng hai quyền cho vai trò chịu trách nhiệm tương ứng. Quyền tính lương vẫn dùng để tạo lần tính và tính lương.
+
+## Quyền tải xuống tài liệu
+
+`shared.document.download` cho phép dùng tính năng tải xuống từ kho tài liệu công ty và NAS khi người dùng được xem tệp. Xem trước vẫn dùng quyền xem hiện hành. Trình duyệt nhận nội dung tệp được xem trước, nên quyền này chỉ kiểm soát tính năng tải xuống của hệ thống.
+
+## Quyền xuất hồ sơ Quy trình
+
+`procedure.instance.export` mở nút xuất CSV theo bộ lọc đang dùng. Máy chủ kiểm tra phạm vi xem trước khi trả mã, tiêu đề, quy trình, trạng thái và ngày bắt đầu của hồ sơ.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

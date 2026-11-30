@@ -52,6 +52,7 @@ function actor(overrides: Partial<SharedActor> = {}): SharedActor {
     canManage: false,
     canWriteDocuments: true,
     canDeleteDocuments: false,
+    canDownloadDocuments: true,
     ...overrides,
   };
 }
@@ -61,7 +62,7 @@ const reader = actor({ userId: 'user-reader', canWriteDocuments: false });
 /** Có quyền xoá nhưng không quản trị kho: xoá vào Thùng rác được, xoá vĩnh viễn thì không. */
 const deleter = actor({ userId: 'user-deleter', canDeleteDocuments: true });
 /** Quản trị kho có quyền xoá, không phải quản trị tenant. */
-const keeper = actor({ userId: 'user-keeper', canManage: true, canDeleteDocuments: true });
+const keeper = actor({ userId: 'user-keeper', canManage: true, canShareFolders: true, canDeleteDocuments: true, canPurgeTrash: true });
 
 /**
  * Kho giả trong bộ nhớ, đủ cho các luật của tầng application.
@@ -798,7 +799,9 @@ describe('CompanyDocumentService – tài liệu', () => {
 
     const created = await service.create(actor(), { folderId: folder.id, name: 'HĐ', ...pdf });
     await service.completeUpload(actor(), created.document.id, created.version.id, pdf.sizeBytes);
-    await service.download(actor(), created.document.id, undefined, 'preview');
+    const previewOnly = actor({ canDownloadDocuments: false });
+    await expect(service.download(previewOnly, created.document.id)).rejects.toBeInstanceOf(SharedForbiddenError);
+    await service.download(previewOnly, created.document.id, undefined, 'preview');
     expect(files.downloads.at(-1)?.options).toEqual({ inline: true, contentType: 'application/pdf', fileName: pdf.fileName });
   });
 });
@@ -987,6 +990,7 @@ describe('CompanyDocumentService – xoá và Thùng rác', () => {
     await expect(service.purge(actor({ canManage: true }), 'document', documentId)).rejects.toBeInstanceOf(
       SharedForbiddenError,
     );
+    await expect(service.purge({ ...keeper, canPurgeTrash: false }, 'document', documentId)).rejects.toBeInstanceOf(SharedForbiddenError);
     await expect(service.purge(keeper, 'document', documentId)).resolves.toBeUndefined();
     await expect(service.emptyTrash(deleter)).rejects.toBeInstanceOf(SharedForbiddenError);
   });
@@ -1156,7 +1160,7 @@ describe('Chia sẻ thư mục', () => {
   const LEFT_USER = '0b000000-0000-4000-8000-000000000003';
 
   /** Người của phòng thí nghiệm: ghi được, chưa có quyền xoá. */
-  const lab = actor({ userId: LAB_USER, displayName: 'Trần Thí Nghiệm' });
+  const lab = actor({ userId: LAB_USER, displayName: 'Trần Thí Nghiệm', canShareFolders: true });
   const sales = actor({ userId: SALES_USER, displayName: 'Lê Kinh Doanh' });
 
   async function organized() {
@@ -1290,6 +1294,23 @@ describe('Chia sẻ thư mục', () => {
     );
     await expect(sharing.sharing(viewerOnly, labRoot.id)).rejects.toBeInstanceOf(SharedForbiddenError);
     await expect(sharing.directory(viewerOnly)).rejects.toBeInstanceOf(SharedForbiddenError);
+  });
+
+  it('tách quyền chia sẻ khỏi quyền ghi và giữ phạm vi thư mục', async () => {
+    const { service, sharing, labRoot, contracts } = await organized();
+    const writer = actor({ userId: LAB_USER });
+    const shareOnly = actor({ userId: LAB_USER, canWriteDocuments: false, canShareFolders: true });
+    const storeManager = actor({ canManage: true });
+    const change = {
+      shares: [{ principalType: 'user' as const, principalId: LAB_USER, role: 'manager' as const }],
+    };
+    await sharing.updateSharing(admin, labRoot.id, change);
+    await expect(sharing.sharing(writer, labRoot.id)).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(sharing.updateSharing(writer, labRoot.id, change)).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(sharing.directory(storeManager)).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(sharing.updateSharing(shareOnly, contracts.id, change)).rejects.toBeInstanceOf(SharedFolderNotFoundError);
+    await expect(sharing.updateSharing(shareOnly, labRoot.id, change)).resolves.toMatchObject({ folderId: labRoot.id });
+    await expect(service.create(shareOnly, { folderId: labRoot.id, name: 'X', ...pdf })).rejects.toBeInstanceOf(SharedForbiddenError);
   });
 
   it('độ mật theo quyền ở thư mục: Hạn chế cần Sửa, Mật cần Quản lý', async () => {

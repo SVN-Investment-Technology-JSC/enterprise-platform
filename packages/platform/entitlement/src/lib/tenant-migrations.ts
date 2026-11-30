@@ -109,10 +109,14 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
     version: '0017-fcm-device-tokens',
     path: 'tenant/core/0017-fcm-device-tokens.sql',
   },
+  {
+    version: '0018-allow-null-user-in-assignments',
+    path: 'tenant/core/0018-allow-null-user-in-assignments.sql',
+  },
   // Chat: xoá lịch sử phía mình, mục chia sẻ, ảnh đại diện nhóm (cần 0015-core-chat).
   {
-    version: '0018-chat-clear-history-group-avatar',
-    path: 'tenant/core/0018-chat-clear-history-group-avatar.sql',
+    version: '0019-chat-clear-history-group-avatar',
+    path: 'tenant/core/0019-chat-clear-history-group-avatar.sql',
   },
 ];
 
@@ -573,6 +577,18 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0087-hrm-fleet-soft-delete',
       path: 'tenant/hrm/0087-hrm-fleet-soft-delete.sql',
+    },
+    {
+      version: '0088-hrm-leave-carryover-from-year',
+      path: 'tenant/hrm/0088-hrm-leave-carryover-from-year.sql',
+    },
+    {
+      version: '0089-hrm-comp-off-yearly-balances',
+      path: 'tenant/hrm/0089-hrm-comp-off-yearly-balances.sql',
+    },
+    {
+      version: '0090-hrm-employee-directory-resigned-support',
+      path: 'tenant/hrm/0090-hrm-employee-directory-resigned-support.sql',
     },
   ],
   inventory: [

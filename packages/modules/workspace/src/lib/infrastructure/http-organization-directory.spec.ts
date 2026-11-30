@@ -1,4 +1,8 @@
-import { HttpOrganizationDirectory, parseDirectory } from './http-organization-directory.js';
+import {
+  HttpOrganizationDirectory,
+  parseDirectory,
+  parseFormerPeople,
+} from './http-organization-directory.js';
 
 const payload = {
   tenantId: 't1',
@@ -55,6 +59,41 @@ describe('parseDirectory', () => {
     expect(parseDirectory(null)).toEqual([]);
     expect(parseDirectory({ members: 'không phải mảng' })).toEqual([]);
   });
+
+  it('người đã nghỉ (formerMembers) không vào danh bạ người đang làm', () => {
+    const people = parseDirectory({
+      ...payload,
+      formerMembers: [{ userId: 'u9', displayName: 'Lê Văn Cũ', inactive: true }],
+    });
+    expect(people.map((person) => person.userId)).toEqual(['u2', 'u1']);
+  });
+});
+
+describe('parseFormerPeople', () => {
+  it('chỉ lấy id và tên; bỏ dòng thiếu dữ liệu, dòng trùng và người đang làm', () => {
+    const active = parseDirectory(payload);
+    expect(
+      parseFormerPeople(
+        {
+          formerMembers: [
+            { userId: 'u9', displayName: ' Lê Văn Cũ ', employeeCode: 'NV009', inactive: true },
+            { userId: 'u9', displayName: 'Trùng' },
+            { userId: 'u1', displayName: 'Trần Quốc Khánh', inactive: true },
+            { userId: 'u8' },
+            { displayName: 'Không có userId' },
+            'rác',
+          ],
+        },
+        active,
+      ),
+    ).toEqual([{ userId: 'u9', displayName: 'Lê Văn Cũ' }]);
+  });
+
+  it('payload cũ không có formerMembers thì rỗng', () => {
+    expect(parseFormerPeople(payload)).toEqual([]);
+    expect(parseFormerPeople(null)).toEqual([]);
+    expect(parseFormerPeople({ formerMembers: 'x' })).toEqual([]);
+  });
 });
 
 describe('HttpOrganizationDirectory', () => {
@@ -72,6 +111,16 @@ describe('HttpOrganizationDirectory', () => {
     await directory.list('t1');
     await directory.list('t1');
     expect(calls).toEqual([{ url: 'http://core/ctx/t1', token: 'secret' }]);
+  });
+
+  it('trả người đã nghỉ ở formerPeople, tách khỏi people', async () => {
+    const withFormer = { ...payload, formerMembers: [{ userId: 'u9', displayName: 'Lê Văn Cũ', inactive: true }] };
+    const fetcher = (() =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve(withFormer) } as Response)) as unknown as typeof fetch;
+    const directory = new HttpOrganizationDirectory('http://core/ctx', 'secret', fetcher);
+    const result = await directory.list('t1');
+    expect(result.people.map((person) => person.userId)).toEqual(['u2', 'u1']);
+    expect(result.formerPeople).toEqual([{ userId: 'u9', displayName: 'Lê Văn Cũ' }]);
   });
 
   it('lỗi mạng trả degraded, không ném', async () => {

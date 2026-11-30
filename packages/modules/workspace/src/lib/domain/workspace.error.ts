@@ -459,6 +459,13 @@ export class ContractCodeConflictError extends WorkspaceError {
 }
 
 /** Người gọi có liên quan tới việc nhưng vai của họ không làm được thao tác này. */
+export class WorkItemReversalForbiddenError extends WorkspaceError {
+  constructor() {
+    super('WORK_ITEM_REVERSAL_FORBIDDEN', 'Bạn không có quyền huỷ hiệu lực công việc hoặc đơn từ.', 403);
+    Object.setPrototypeOf(this, WorkItemReversalForbiddenError.prototype);
+  }
+}
+
 export class StandaloneTaskForbiddenError extends WorkspaceError {
   constructor(message: string) {
     super('STANDALONE_TASK_FORBIDDEN', message, 403);

@@ -36,7 +36,8 @@ describe('social-group-rules', () => {
     const base = { userId: ID_A, isTenantAdmin: false, canRead: false, canWrite: false, canModerate: false, canManage: false };
     expect(isGlobalGroupAdmin(base)).toBe(false);
     expect(isGlobalGroupAdmin({ ...base, canModerate: true })).toBe(false);
-    expect(isGlobalGroupAdmin({ ...base, canManage: true })).toBe(true);
+    expect(isGlobalGroupAdmin({ ...base, canManage: true })).toBe(false);
+    expect(isGlobalGroupAdmin({ ...base, canAdminGroups: true })).toBe(true);
     expect(isGlobalGroupAdmin({ ...base, isTenantAdmin: true })).toBe(true);
   });
 

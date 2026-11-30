@@ -138,8 +138,17 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
     ...extra,
   });
   const nv = actor(NV);
-  const kt = actor(KT, { canWriteReceivable: true, canReadAll: true });
-  const ql = actor(QL, { canManage: true, canReadAll: true, canWriteReceivable: true });
+  // Như quyền thật: crm.receivable.write kéo theo crm.receivable.read; crm.manage cũng kéo theo crm.receivable.read.
+  const kt = actor(KT, { canWriteReceivable: true, canReadReceivable: true, canReadAll: true });
+  // Duyệt vượt hạn mức và duyệt điều chỉnh công nợ là quyền riêng, crm.manage không kéo theo: cấp đích danh cho người quản lý.
+  const ql = actor(QL, {
+    canManage: true,
+    canReadAll: true,
+    canWriteReceivable: true,
+    canReadReceivable: true,
+    canApproveOrderCredit: true,
+    canApproveReceivableAdjustment: true,
+  });
 
   const inventory = new FakeInventory();
   const finance = new FakeFinance();

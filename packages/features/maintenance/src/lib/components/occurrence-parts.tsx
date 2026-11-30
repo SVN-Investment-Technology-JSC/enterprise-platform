@@ -323,6 +323,7 @@ export function OccurrenceDetail(props: {
   occurrence: MaintenanceOccurrence;
   /** Có quyền xử lý phiếu (đóng phiếu, thử lại, gỡ tệp). */
   canManage: boolean;
+  canDeleteAttachments?: boolean;
   /** Mã hồ sơ Quy trình → người thực hiện. */
   performers?: ReadonlyMap<string, string[]>;
   onClose: () => void;
@@ -554,7 +555,7 @@ export function OccurrenceDetail(props: {
                   <Download />
                   Mở / Tải
                 </Button>
-                {canManage && open ? (
+                {props.canDeleteAttachments && open ? (
                   <Button type="button" variant="ghost" size="icon-sm" aria-label={`Gỡ tệp ${attachment.fileName}`} className="text-red-600" onClick={() => setRemoving(attachment)}>
                     <Trash2 />
                   </Button>

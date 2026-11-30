@@ -3,7 +3,7 @@
 import type { TenantRole } from '@enterprise-platform/contracts-identity';
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
-import { UserMinus, UserPlus, Users } from 'lucide-react';
+import { Loader2, UserMinus, UserPlus, Users } from 'lucide-react';
 import { toast } from '@/components/ui/sonner';
 import { panelButton } from '../side-panel';
 import { authorizationRequest, searchText } from './authorization-client';
@@ -124,22 +124,20 @@ export function RoleMembers({ role, users, onChanged }: RoleMembersProps) {
         </button>
       </div>
 
-      {members.length > 8 ? (
-        <input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Lọc trong danh sách đang giữ vai trò"
-          aria-label="Lọc người đang giữ vai trò"
-          className="h-8 w-full rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[13px] outline-none focus:border-[#ffc90a]"
-        />
-      ) : null}
+      <input
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        placeholder="Lọc trong danh sách đang giữ vai trò"
+        aria-label="Lọc người đang giữ vai trò"
+        className="h-8 w-full rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[13px] outline-none focus:border-[#ffc90a] focus-visible:ring-2 focus-visible:ring-blue-600"
+      />
 
       {members.length === 0 ? (
         <p className="m-0 rounded-[10px] border border-dashed border-[#e5e7eb] bg-white p-3.5 text-center text-[14px] text-slate-500">
           Chưa có người dùng nào giữ vai trò này.
         </p>
       ) : (
-        <ul className="m-0 flex max-h-64 list-none flex-col gap-1.5 overflow-y-auto p-0 pr-1">
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
           {shown.map(({ id, user }) => (
             <li
               key={id}
@@ -164,7 +162,8 @@ export function RoleMembers({ role, users, onChanged }: RoleMembersProps) {
                   Vô hiệu
                 </span>
               ) : null}
-              <Popconfirm placement='left'
+              <Popconfirm
+                placement="bottom-end"
                 title="Gỡ vai trò khỏi người dùng này?"
                 description="Quyền của vai trò sẽ bị thu hồi ngay; quyền từ các vai trò khác vẫn giữ nguyên."
                 okText="Gỡ vai trò"
@@ -176,9 +175,14 @@ export function RoleMembers({ role, users, onChanged }: RoleMembersProps) {
                   type="button"
                   disabled={!!busyId}
                   aria-label={`Gỡ vai trò khỏi ${user?.fullName ?? id}`}
+                  aria-busy={busyId === id}
                   className="grid size-7 cursor-pointer place-items-center rounded-[6px] text-slate-500 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <UserMinus className="size-3.5" />
+                  {busyId === id ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <UserMinus className="size-3.5" />
+                  )}
                 </button>
               </Popconfirm>
             </li>

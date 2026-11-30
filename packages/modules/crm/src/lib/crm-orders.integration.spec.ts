@@ -473,7 +473,8 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     const releasedBefore = inventory.released.length;
     // Đơn có hàng đã xuất: người ghi đơn thường không huỷ được; quản lý phải xác nhận nhập trả.
     await expect(orders.cancel(nv, order.id, { revision: order.revision, reason: 'Khách dừng phần còn lại' })).rejects.toMatchObject({ statusCode: 403 });
-    const manager = actor(NV, { canReadAll: true });
+    // Huỷ đơn đã xuất kho là quyền riêng (crm.order.cancel.returned), không đi theo xem toàn bộ.
+    const manager = actor(NV, { canReadAll: true, canCancelShippedOrder: true });
     await expect(orders.cancel(manager, order.id, { revision: order.revision, reason: 'Khách dừng phần còn lại' })).rejects.toMatchObject({
       code: 'RETURN_CONFIRMATION_REQUIRED',
     });

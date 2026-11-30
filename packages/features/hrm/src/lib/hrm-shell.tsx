@@ -32,6 +32,7 @@ const HRM_NAV_SLOT: Partial<Record<string, AppIconProps['slot']>> = {
   profile: 'sidebar.hrm.profile',
   timekeeping: 'sidebar.hrm.timekeeping',
   leave: 'sidebar.hrm.leave',
+  reports: 'sidebar.hrm.reports',
   fleet: 'sidebar.hrm.fleet',
 };
 

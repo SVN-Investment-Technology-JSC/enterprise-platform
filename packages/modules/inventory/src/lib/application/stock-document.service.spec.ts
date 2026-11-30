@@ -190,7 +190,7 @@ const actor = (userId: string, rights: Partial<InventoryActor> = {}): InventoryA
 });
 
 const clerk = actor('clerk');
-const manager = actor('manager', { canApproveDocuments: true });
+const manager = actor('manager', { canApproveDocuments: true, canReverseDocuments: true });
 
 async function rejection(promise: Promise<unknown>): Promise<{ statusCode: number; code: string; message: string }> {
   try {
@@ -379,6 +379,12 @@ describe('StockDocumentService', () => {
     await service.post(clerk, byClerk.id);
     const denied = await rejection(service.reverse(clerk, byClerk.id));
     expect([denied.statusCode, denied.message]).toEqual([403, 'Bạn không có quyền duyệt chứng từ kho.']);
+
+    const approver = { ...manager, canReverseDocuments: false };
+    await expect(service.reverse(approver, byClerk.id)).rejects.toMatchObject({
+      statusCode: 403,
+      message: 'Bạn không có quyền đảo chứng từ kho.',
+    });
 
     const byManager = await service.create(manager, { docType: 'RECEIPT_PURCHASE', warehouseCode: 'KHO', ...source, lines: [{ materialCode: 'VT', quantity: 1 }] });
     await service.post(manager, byManager.id);

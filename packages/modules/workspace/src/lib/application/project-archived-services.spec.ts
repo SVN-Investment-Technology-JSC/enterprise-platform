@@ -19,6 +19,8 @@ const actor: WorkspaceActor = {
   isTenantAdmin: true,
   canManage: true,
   canWriteTasks: true,
+  canCancelProjects: true,
+  canDeleteWorkItems: true,
   canWriteDocuments: true,
   canDeleteDocuments: true,
 };
@@ -95,8 +97,21 @@ describe('Mọi đường ghi vào dự án đã lưu trữ bị từ chối', (
     await expect(
       projects.setMembers(actor, 'p1', { members: [{ userId: 'owner', role: 'owner' }] }),
     ).rejects.toMatchObject({ code: 'PROJECT_ARCHIVED' });
+    await expect(projects.cancel({ ...actor, isTenantAdmin: false, canCancelProjects: false }, 'p1')).rejects.toMatchObject({ code: 'PROJECT_PERMISSION_FORBIDDEN' });
     await expect(projects.cancel(actor, 'p1')).rejects.toMatchObject({ code: 'PROJECT_ARCHIVED' });
     expect(writes).toEqual([]);
+  });
+
+  it('chủ nhiệm có quyền tenant được huỷ dự án đang hoạt động', async () => {
+    const { store } = archivedStore();
+    const original = await store.project.findById('t1', 'p1');
+    const update = jest.fn().mockResolvedValue({ ...original, status: 'cancelled', archivedAt: undefined });
+    const activeStore = {
+      ...store,
+      project: { ...store.project, findById: async () => original && { ...original, archivedAt: undefined }, update },
+    } as WorkspaceStore;
+    await expect(new ProjectService(activeStore).cancel({ ...actor, isTenantAdmin: false }, 'p1')).resolves.toMatchObject({ status: 'cancelled' });
+    expect(update).toHaveBeenCalledWith('t1', 'p1', { status: 'cancelled' }, actor.userId);
   });
 
   it('sửa tài chính dự án và chi phí công việc', async () => {
