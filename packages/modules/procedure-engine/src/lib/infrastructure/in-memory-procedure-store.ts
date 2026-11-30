@@ -1,10 +1,13 @@
 import type {
   ProcedureDefinition,
+  ProcedureInstance,
   ProcedureRaciAssignment,
   ProcedureSettingsEntry,
   ProcedureStepDefinition,
 } from '@enterprise-platform/contracts-procedure-engine';
 import type {
+  ProcedureHistoryFilter,
+  ProcedureHistoryRows,
   ProcedureStore,
   ProcedureTenantState,
 } from '../application/procedure-store.port.js';
@@ -14,6 +17,49 @@ export class InMemoryProcedureStore implements ProcedureStore {
   private readonly queues = new Map<string, Promise<void>>();
 
   private readonly settings = new Map<string, Map<string, ProcedureSettingsEntry<unknown>>>();
+
+  /** Hồ sơ lịch sử (chỉ xem) theo tenant: nằm ngoài state như bản Postgres. */
+  private readonly history = new Map<string, ProcedureInstance[]>();
+
+  /** Nạp hồ sơ lịch sử cho test (bản Postgres đọc từ bảng do lần nhập 1Office ghi). */
+  seedHistory(tenantId: string, instances: readonly ProcedureInstance[]): void {
+    this.history.set(tenantId, [...(this.history.get(tenantId) ?? []), ...structuredClone(instances)]);
+  }
+
+  async listHistory(tenantId: string, filter: ProcedureHistoryFilter): Promise<ProcedureHistoryRows> {
+    // Cùng luật với bản Postgres: người khởi tạo, hoặc có tên (chủ thể user, vai khác S) ở một bước.
+    const visible = (this.history.get(tenantId) ?? []).filter(
+      (item) =>
+        !filter.participantId ||
+        item.initiatedBy === filter.participantId ||
+        item.steps.some((step) =>
+          step.assignments.some(
+            (entry) => entry.role !== 'S' && entry.subjectType === 'user' && entry.subjectId === filter.participantId,
+          ),
+        ),
+    );
+    const needle = filter.query?.trim().toLowerCase();
+    const matched = visible
+      .filter((item) => !filter.status || item.status === filter.status)
+      .filter((item) => !needle || [item.code, item.title, item.definitionName].some((text) => text.toLowerCase().includes(needle)))
+      .filter((item) => !filter.startedFrom || item.startedAt >= filter.startedFrom)
+      .filter((item) => !filter.startedBefore || item.startedAt < filter.startedBefore)
+      .sort((left, right) => (filter.sort === 'oldest' ? 1 : -1) * left.startedAt.localeCompare(right.startedAt));
+    return {
+      items: structuredClone(matched.slice(filter.offset, filter.offset + filter.limit)),
+      total: matched.length,
+      counts: {
+        completed: visible.filter((item) => item.status === 'completed').length,
+        cancelled: visible.filter((item) => item.status === 'cancelled').length,
+        total: visible.length,
+      },
+    };
+  }
+
+  async readHistoryInstance(tenantId: string, instanceId: string): Promise<ProcedureInstance | undefined> {
+    const found = (this.history.get(tenantId) ?? []).find((item) => item.id === instanceId);
+    return found ? structuredClone(found) : undefined;
+  }
 
   async listSettings(tenantId: string): Promise<ProcedureSettingsEntry<unknown>[]> {
     return [...(this.settings.get(tenantId)?.values() ?? [])];

@@ -955,7 +955,9 @@ export type ProcedureInstanceSourceType =
   /** Duyệt phương án chào thầu của Bán hàng; sourceId là id vòng duyệt (`crm_schema.tender_plan_rounds`). */
   | 'crm_tender_plan'
   /** Duyệt phương án kinh doanh (PAKD) trình riêng của Bán hàng; sourceId là id lần gửi duyệt (CRM phase 3, D3-30). */
-  | 'crm_business_plan';
+  | 'crm_business_plan'
+  /** Hồ sơ lịch sử chuyển từ 1Office: chỉ xem, nằm ngoài máy chạy quy trình (xem `PROCEDURE_HISTORY_SOURCE_TYPE`). */
+  | 'oneoffice_history';
 
 /**
  * Các trường của công việc sẽ được Workspace tạo khi hồ sơ gắn một dự án.
@@ -1024,6 +1026,58 @@ export interface ProcedureWorkspaceLink {
  * instances.initiated_by is a uuid column, so service callers need a real id.
  */
 export const PROCEDURE_SYSTEM_ACTOR_ID = '00000000-0000-4000-8000-000000000001';
+
+/**
+ * Hồ sơ lịch sử chuyển từ 1Office (`instances.source_type`). Chỉ để xem: máy chạy quy trình không bao giờ nạp, ghi,
+ * so sánh hay ghi lại chúng (state trong bộ nhớ, `runtime_state`, ghi lại toàn bộ khi đổi quy trình). Danh sách đọc
+ * thẳng bằng SQL có phân trang (`GET /v1/history`), chi tiết đọc một dòng snapshot.
+ */
+export const PROCEDURE_HISTORY_SOURCE_TYPE = 'oneoffice_history';
+
+/** Nhóm (`definitions.category`) của các quy trình chỉ dùng để giữ hồ sơ lịch sử; cũng nằm ngoài máy chạy quy trình. */
+export const PROCEDURE_HISTORY_DEFINITION_CATEGORY = 'oneoffice_history';
+
+/** Hồ sơ lịch sử chỉ xem (chuyển từ 1Office). */
+export function isProcedureHistoryInstance(instance: Pick<ProcedureInstance, 'sourceType'>): boolean {
+  return instance.sourceType === PROCEDURE_HISTORY_SOURCE_TYPE;
+}
+
+/** Tab của danh sách lịch sử: lịch sử chỉ có hồ sơ đã đóng. */
+export type ProcedureHistoryStatusFilter = 'completed' | 'cancelled' | 'all';
+
+/** Truy vấn `GET /v1/history`. Thiếu thì: tab `all`, mới nhất trước, trang đầu 20 dòng. */
+export interface ProcedureHistoryQuery {
+  readonly status?: ProcedureHistoryStatusFilter;
+  /** Tìm theo mã, tên hồ sơ, tên quy trình. */
+  readonly q?: string;
+  /** Ngày mở hồ sơ, `YYYY-MM-DD` theo giờ Việt Nam, gồm cả hai đầu. */
+  readonly from?: string;
+  readonly to?: string;
+  readonly sort?: 'newest' | 'oldest';
+  readonly offset?: number;
+  /** Tối đa `PROCEDURE_HISTORY_MAX_LIMIT`. */
+  readonly limit?: number;
+}
+
+export const PROCEDURE_HISTORY_DEFAULT_LIMIT = 20;
+export const PROCEDURE_HISTORY_MAX_LIMIT = 100;
+
+/** Số hồ sơ lịch sử người gọi được xem, theo tab; không tính bộ lọc tìm kiếm / ngày (như số đếm các tab). */
+export interface ProcedureHistoryCounts {
+  readonly completed: number;
+  readonly cancelled: number;
+  readonly total: number;
+}
+
+export interface ProcedureHistoryPage {
+  /** Hồ sơ đầy đủ (bước, nhật ký) kèm `authorization` chỉ đọc. */
+  readonly items: ProcedureInstance[];
+  /** Số dòng khớp truy vấn (để phân trang). */
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly counts: ProcedureHistoryCounts;
+}
 
 export interface CreateProcedureInstanceRequest {
   readonly definitionId: string;

@@ -1,10 +1,21 @@
 import { PostgresPoolRegistry, TenantDatabaseRegistry, inTransaction } from '@enterprise-platform/adapter-database';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
-import type { ProcedureDefinition, ProcedureInstance, ProcedureSettingsEntry } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  PROCEDURE_HISTORY_DEFINITION_CATEGORY,
+  PROCEDURE_HISTORY_SOURCE_TYPE,
+  type ProcedureDefinition,
+  type ProcedureInstance,
+  type ProcedureSettingsEntry,
+} from '@enterprise-platform/contracts-procedure-engine';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { buildStepChangedPayload, instancesWithStepChange } from '../domain/procedure-progress.js';
-import type { ProcedureStore, ProcedureTenantState } from '../application/procedure-store.port.js';
+import type {
+  ProcedureHistoryFilter,
+  ProcedureHistoryRows,
+  ProcedureStore,
+  ProcedureTenantState,
+} from '../application/procedure-store.port.js';
 import { procedureCommentSignals } from './procedure-comment-signals.js';
 import { procedureInstanceSignals } from './procedure-instance-signals.js';
 import { procedureNotificationEvents } from './procedure-notification-events.js';
@@ -25,6 +36,22 @@ function mapSettingsEntry(row: Record<string, unknown>): ProcedureSettingsEntry<
 }
 
 interface StateRow { state: ProcedureTenantState }
+
+/**
+ * Hồ sơ lịch sử chuyển từ 1Office và quy trình giữ chúng nằm NGOÀI máy chạy quy trình: mọi câu đọc / so sánh / xoá
+ * của state dưới đây đều lọc chúng ra ($1 của từng câu). Thiếu một chỗ lọc là hoặc nạp hàng nghìn snapshot vào mỗi
+ * request, hoặc lần ghi lại toàn bộ (khi đổi quy trình) xoá mất lịch sử. Lịch sử chỉ đọc qua `listHistory` /
+ * `readHistoryInstance`.
+ */
+const HISTORY_SOURCE = PROCEDURE_HISTORY_SOURCE_TYPE;
+const HISTORY_CATEGORY = PROCEDURE_HISTORY_DEFINITION_CATEGORY;
+const ENGINE_INSTANCE_IDS = 'SELECT id FROM procedure_schema.instances WHERE source_type IS DISTINCT FROM $1';
+const ENGINE_VERSION_IDS = `SELECT v.id FROM procedure_schema.versions v
+  JOIN procedure_schema.definitions d ON d.id=v.definition_id WHERE d.category IS DISTINCT FROM $1`;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Chữ người dùng gõ vào ILIKE: thoát %, _ và \ để tìm đúng chữ. */
+const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+
 interface SnapshotRow<T> { snapshot: T }
 
 export class PostgresProcedureStore implements ProcedureStore {
@@ -103,9 +130,12 @@ export class PostgresProcedureStore implements ProcedureStore {
       const [definitions, instances] = await Promise.all([
         client.query<SnapshotRow<ProcedureDefinition>>(`SELECT v.snapshot
           FROM procedure_schema.definitions d JOIN procedure_schema.versions v ON v.id=d.current_version_id
-          ORDER BY d.name`),
+          WHERE d.category IS DISTINCT FROM $1
+          ORDER BY d.name`, [HISTORY_CATEGORY]),
         client.query<SnapshotRow<ProcedureInstance> & { definition_id?: string }>(
-          `SELECT snapshot, definition_id FROM procedure_schema.instances ORDER BY started_at DESC`,
+          `SELECT snapshot, definition_id FROM procedure_schema.instances
+            WHERE source_type IS DISTINCT FROM $1 ORDER BY started_at DESC`,
+          [HISTORY_SOURCE],
         ),
       ]);
       if (definitions.rowCount === 0 && instances.rowCount === 0) return legacy;
@@ -140,9 +170,10 @@ export class PostgresProcedureStore implements ProcedureStore {
     if (JSON.stringify(before.definitions) !== JSON.stringify(state.definitions)) return false;
     const [versions, stored] = await Promise.all([
       client.query<{ id: string; current_version_id: string | null }>(
-        'SELECT id, current_version_id FROM procedure_schema.definitions',
+        'SELECT id, current_version_id FROM procedure_schema.definitions WHERE category IS DISTINCT FROM $1',
+        [HISTORY_CATEGORY],
       ),
-      client.query<{ id: string }>('SELECT id FROM procedure_schema.instances'),
+      client.query<{ id: string }>(ENGINE_INSTANCE_IDS, [HISTORY_SOURCE]),
     ]);
     const versionByDefinition = new Map<string, string>();
     for (const row of versions.rows) if (row.current_version_id) versionByDefinition.set(row.id, row.current_version_id);
@@ -177,19 +208,35 @@ export class PostgresProcedureStore implements ProcedureStore {
     before?: ProcedureTenantState,
   ): Promise<void> {
     if (before && (await this.synchronizeChanged(client, state, before))) return;
-    await client.query('UPDATE procedure_schema.definitions SET current_version_id=NULL');
-    await client.query('DELETE FROM procedure_schema.subtasks');
-    await client.query('DELETE FROM procedure_schema.delegations');
-    await client.query('DELETE FROM procedure_schema.activity_logs');
-    await client.query('DELETE FROM procedure_schema.actions');
-    await client.query('DELETE FROM procedure_schema.step_instances');
-    await client.query('DELETE FROM procedure_schema.instances');
-    await client.query('DELETE FROM procedure_schema.raci_assignments');
-    await client.query('DELETE FROM procedure_schema.steps');
-    await client.query('DELETE FROM procedure_schema.versions');
-    await client.query('DELETE FROM procedure_schema.definitions');
+    // Chỉ xoá phần của máy chạy quy trình: lịch sử 1Office (cùng quy trình giữ nó) không có trong `state` nên phải
+    // giữ nguyên dòng của nó ở đây.
+    await client.query(
+      'UPDATE procedure_schema.definitions SET current_version_id=NULL WHERE category IS DISTINCT FROM $1',
+      [HISTORY_CATEGORY],
+    );
+    for (const table of ['subtasks', 'delegations', 'activity_logs', 'actions', 'step_instances']) {
+      await client.query(`DELETE FROM procedure_schema.${table} WHERE instance_id IN (${ENGINE_INSTANCE_IDS})`, [
+        HISTORY_SOURCE,
+      ]);
+    }
+    await client.query('DELETE FROM procedure_schema.instances WHERE source_type IS DISTINCT FROM $1', [HISTORY_SOURCE]);
+    await client.query(`DELETE FROM procedure_schema.raci_assignments WHERE version_id IN (${ENGINE_VERSION_IDS})`, [
+      HISTORY_CATEGORY,
+    ]);
+    await client.query(`DELETE FROM procedure_schema.steps WHERE version_id IN (${ENGINE_VERSION_IDS})`, [
+      HISTORY_CATEGORY,
+    ]);
+    await client.query(
+      `DELETE FROM procedure_schema.versions WHERE definition_id IN
+        (SELECT id FROM procedure_schema.definitions WHERE category IS DISTINCT FROM $1)`,
+      [HISTORY_CATEGORY],
+    );
+    await client.query('DELETE FROM procedure_schema.definitions WHERE category IS DISTINCT FROM $1', [
+      HISTORY_CATEGORY,
+    ]);
 
     const versionByDefinition = new Map<string, string>();
+    for (const definition of state.definitions) assertEngineDefinition(definition);
     for (const definition of state.definitions) {
       // `category` ở đây chỉ là hình chiếu để lọc bằng SQL; giá trị thật đi theo
       // `versions.snapshot` bên dưới cùng toàn bộ object định nghĩa.
@@ -245,6 +292,7 @@ export class PostgresProcedureStore implements ProcedureStore {
     versionId: string,
     liveStepIds: ReadonlySet<string>,
   ): Promise<void> {
+    assertEngineInstance(instance);
     const liveStep = (id: string | undefined) => (id && liveStepIds.has(id) ? id : null);
     const currentDefinitionStep = liveStep(
       instance.steps.find((step) => step.id === instance.currentStepId)?.definitionStepId,
@@ -313,6 +361,64 @@ export class PostgresProcedureStore implements ProcedureStore {
         activity.createdAt,
       ]);
     }
+  }
+
+  async listHistory(tenantId: string, filter: ProcedureHistoryFilter): Promise<ProcedureHistoryRows> {
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    // $1 nguồn lịch sử, $2 người xem (NULL = mọi hồ sơ). Người tham gia = người khởi tạo hoặc có tên ở một bước, chép
+    // sẵn vào context.participants lúc nhập (đúng luật isProcedureParticipant trên snapshot), để không phải mở snapshot.
+    const visible = `i.source_type = $1 AND ($2::text IS NULL OR i.initiated_by::text = $2
+      OR coalesce(i.context->'participants', '[]'::jsonb) ? $2)`;
+    // $3 trạng thái, $4 mẫu tìm (mã, tên hồ sơ, tên quy trình; không mở snapshot), $5/$6 khoảng ngày mở hồ sơ.
+    // Tên quy trình chỉ tra khi có chữ tìm, để trang thường không phải nối bảng definitions.
+    const matches = `($3::text IS NULL OR i.status = $3)
+      AND ($4::text IS NULL OR i.code ILIKE $4 OR i.title ILIKE $4 OR EXISTS (SELECT 1 FROM procedure_schema.definitions d
+        WHERE d.id = i.definition_id AND d.name ILIKE $4))
+      AND ($5::timestamptz IS NULL OR i.started_at >= $5) AND ($6::timestamptz IS NULL OR i.started_at < $6)`;
+    const query = filter.query?.trim() ? likePattern(filter.query.trim()) : null;
+    const params = [HISTORY_SOURCE, filter.participantId ?? null, filter.status ?? null, query,
+      filter.startedFrom ?? null, filter.startedBefore ?? null];
+    const counted = await pool.query<{ completed: string; cancelled: string; total: string; matched: string }>(
+      `SELECT count(*) FILTER (WHERE i.status = 'completed') AS completed,
+              count(*) FILTER (WHERE i.status = 'cancelled') AS cancelled,
+              count(*) AS total,
+              count(*) FILTER (WHERE ${matches}) AS matched
+         FROM procedure_schema.instances i
+        WHERE ${visible}`,
+      params,
+    );
+    const direction = filter.sort === 'oldest' ? 'ASC' : 'DESC';
+    // Chọn id của trang trước rồi mới lấy snapshot: chỉ mở snapshot của đúng các dòng trả về.
+    const page = await pool.query<SnapshotRow<ProcedureInstance>>(
+      `WITH page AS (
+         SELECT i.id, i.started_at FROM procedure_schema.instances i
+          WHERE ${visible} AND ${matches}
+          ORDER BY i.started_at ${direction}, i.id ${direction}
+          OFFSET $7 LIMIT $8)
+       SELECT x.snapshot FROM page p JOIN procedure_schema.instances x ON x.id = p.id
+        ORDER BY p.started_at ${direction}, p.id ${direction}`,
+      [...params, filter.offset, filter.limit],
+    );
+    const row = counted.rows[0];
+    return {
+      items: page.rows.map((item) => item.snapshot),
+      total: Number(row?.matched ?? 0),
+      counts: {
+        completed: Number(row?.completed ?? 0),
+        cancelled: Number(row?.cancelled ?? 0),
+        total: Number(row?.total ?? 0),
+      },
+    };
+  }
+
+  async readHistoryInstance(tenantId: string, instanceId: string): Promise<ProcedureInstance | undefined> {
+    if (!UUID_PATTERN.test(instanceId)) return undefined;
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    const result = await pool.query<SnapshotRow<ProcedureInstance>>(
+      'SELECT snapshot FROM procedure_schema.instances WHERE id = $1 AND source_type = $2',
+      [instanceId, HISTORY_SOURCE],
+    );
+    return result.rows[0]?.snapshot;
   }
 
   /** Phát một sự kiện tích hợp ngoài luồng đổi trạng thái (ví dụ báo từ chối cho Workspace). */
@@ -429,3 +535,19 @@ export class PostgresProcedureStore implements ProcedureStore {
 }
 
 function emptyState(): ProcedureTenantState { return { definitions: [], instances: [], idempotency: {} }; }
+
+/**
+ * Máy chạy quy trình không được sinh ra dòng mang dấu lịch sử: dòng đó sẽ biến khỏi mọi lần đọc sau và không bao giờ
+ * bị ghi lại, nên chặn ngay ở đây thay vì để mất dữ liệu âm thầm.
+ */
+function assertEngineDefinition(definition: ProcedureDefinition): void {
+  if (definition.category === HISTORY_CATEGORY) {
+    throw new Error(`Nhóm "${HISTORY_CATEGORY}" dành riêng cho quy trình lịch sử 1Office (${definition.code}).`);
+  }
+}
+
+function assertEngineInstance(instance: ProcedureInstance): void {
+  if (instance.sourceType === HISTORY_SOURCE) {
+    throw new Error(`Nguồn "${HISTORY_SOURCE}" dành riêng cho hồ sơ lịch sử 1Office (${instance.code}).`);
+  }
+}

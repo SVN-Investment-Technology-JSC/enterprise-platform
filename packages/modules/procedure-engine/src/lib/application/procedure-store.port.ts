@@ -39,6 +39,33 @@ export interface ProcedureStore {
     updatedBy: string,
     expectedVersion?: number,
   ): Promise<ProcedureSettingsEntry<unknown> | undefined>;
+  /**
+   * Hồ sơ lịch sử chỉ xem (chuyển từ 1Office), đọc thẳng bằng truy vấn có phân trang. Chúng KHÔNG có trong
+   * `read()`/`transaction()`: state trong bộ nhớ chỉ gồm hồ sơ của máy chạy quy trình. Kho không có lịch sử thì bỏ trống.
+   */
+  listHistory?(tenantId: string, filter: ProcedureHistoryFilter): Promise<ProcedureHistoryRows>;
+  /** Một hồ sơ lịch sử theo id (snapshot đầy đủ), hoặc `undefined`. Chưa soát quyền: bên gọi soát. */
+  readHistoryInstance?(tenantId: string, instanceId: string): Promise<ProcedureInstance | undefined>;
+}
+
+export interface ProcedureHistoryFilter {
+  /** Vắng: mọi hồ sơ (quản trị can thiệp). Có: chỉ hồ sơ người này khởi tạo hoặc có tên ở một bước (vai khác S). */
+  readonly participantId?: string;
+  /** Vắng: cả hoàn thành lẫn đã huỷ. */
+  readonly status?: 'completed' | 'cancelled';
+  readonly query?: string;
+  /** Mốc mở hồ sơ, ISO; `to` là mốc loại trừ. */
+  readonly startedFrom?: string;
+  readonly startedBefore?: string;
+  readonly sort: 'newest' | 'oldest';
+  readonly offset: number;
+  readonly limit: number;
+}
+
+export interface ProcedureHistoryRows {
+  readonly items: ProcedureInstance[];
+  readonly total: number;
+  readonly counts: { readonly completed: number; readonly cancelled: number; readonly total: number };
 }
 
 export interface ProcedureClock {
