@@ -74,6 +74,10 @@ export async function loadLedgerRows(db: Db, tenant: string, employeeId: string)
 }
 
 async function loadLedgerByEmployee(db: Db, tenant: string): Promise<Map<string, LedgerRow[]>> {
+  const ready = await db.query(
+    `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`,
+  );
+  if (!ready.rows[0]?.ok) return new Map();
   const res = await db.query(
     `SELECT employee_id,kind,days,lot_id,expires_on,occurred_on,request_id FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1 ORDER BY created_at,id`,
     [tenant],
@@ -179,6 +183,7 @@ export async function reserveCompOff(
        VALUES ($1,$2,'RESERVE',$3,$4::date,$5,$6,$7,$8) ON CONFLICT (tenant_id,idempotency_key) DO NOTHING`,
       [tenant, input.employeeId, -part.days, today(), part.lotId, input.requestId, reserveKey(input.requestId, part.lotId), actor],
     );
+  await syncCompOffYearlyBalance(db, tenant, input.employeeId, Number(today().slice(0, 4)));
 }
 
 /**
@@ -212,12 +217,84 @@ export async function settleCompOffRequest(
       await insert('RELEASE', net.held, net.lotId, refundKey(input.requestId, net.lotId, input.target));
     }
   }
+  await syncCompOffYearlyBalance(db, tenant, input.employeeId, Number(today().slice(0, 4)));
 }
 
-/** Số dư của mọi nhân viên có phát sinh quỹ, kèm tên. */
-export async function listCompOffBalances(db: Db, tenant: string, asOf: string = today()): Promise<HrmCompOffBalanceRow[]> {
+/** Đồng bộ một dòng `hrm_schema.comp_off_balances` cho `(tenant, employeeId, year)` từ sổ `comp_off_ledger`. */
+export async function syncCompOffYearlyBalance(
+  db: Db,
+  tenant: string,
+  employeeId: string,
+  year: number,
+): Promise<void> {
+  const ready = await db.query(
+    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
+  );
+  if (!ready.rows[0]?.ok) return;
+  await db.query(
+    `WITH req_nets AS (
+       SELECT request_id, -sum(days) AS held, bool_or(kind = 'USAGE') AS is_used
+       FROM hrm_schema.comp_off_ledger
+       WHERE tenant_id = $1 AND employee_id = $2
+         AND EXTRACT(YEAR FROM occurred_on)::int = $3
+         AND request_id IS NOT NULL AND kind IN ('RESERVE', 'USAGE', 'RELEASE')
+       GROUP BY request_id
+     ),
+     req_agg AS (
+       SELECT COALESCE(sum(held) FILTER (WHERE is_used), 0) AS used,
+              COALESCE(sum(held) FILTER (WHERE NOT is_used), 0) AS reserved
+       FROM req_nets
+     ),
+     ledger_agg AS (
+       SELECT COALESCE(sum(days) FILTER (WHERE kind = 'ACCRUAL'), 0) AS accrued,
+              COALESCE(sum(days) FILTER (WHERE kind = 'ADJUST'), 0) AS adjusted,
+              -COALESCE(sum(days) FILTER (WHERE kind = 'EXPIRE'), 0) AS expired
+       FROM hrm_schema.comp_off_ledger
+       WHERE tenant_id = $1 AND employee_id = $2
+         AND COALESCE(NULLIF(split_part(period_month, '-', 1), '')::int, EXTRACT(YEAR FROM occurred_on)::int) = $3
+     )
+     INSERT INTO hrm_schema.comp_off_balances (
+       tenant_id, employee_id, year, accrued, adjusted, used, reserved, expired, remaining
+     )
+     SELECT $1, $2, $3, l.accrued, l.adjusted, r.used, r.reserved, l.expired,
+            l.accrued + l.adjusted - r.used - l.expired
+     FROM ledger_agg l, req_agg r
+     ON CONFLICT (tenant_id, employee_id, year) DO UPDATE SET
+       accrued = EXCLUDED.accrued,
+       adjusted = EXCLUDED.adjusted,
+       used = EXCLUDED.used,
+       reserved = EXCLUDED.reserved,
+       expired = EXCLUDED.expired,
+       remaining = hrm_schema.comp_off_balances.opening_balance + EXCLUDED.accrued + EXCLUDED.adjusted - EXCLUDED.used - EXCLUDED.expired,
+       updated_at = now()`,
+    [tenant, employeeId, year],
+  );
+}
+
+/** Số dư của mọi nhân viên có phát sinh quỹ theo năm, kèm thông tin chuyển phép năm trước. */
+export async function listCompOffBalances(
+  db: Db,
+  tenant: string,
+  asOf: string = today(),
+  year = Number(asOf.slice(0, 4)),
+): Promise<HrmCompOffBalanceRow[]> {
   const byEmployee = await loadLedgerByEmployee(db, tenant);
-  const ids = [...byEmployee.keys()];
+  const yearlyMap = new Map<string, any>();
+  const balancesReady = await db.query(
+    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
+  );
+  if (balancesReady.rows[0]?.ok) {
+    const yearly = await db.query(
+      `SELECT * FROM hrm_schema.comp_off_balances WHERE tenant_id = $1 AND year = $2`,
+      [tenant, year],
+    );
+    for (const r of yearly.rows) {
+      yearlyMap.set(r.employee_id as string, r);
+    }
+  }
+  const ids = Array.from(new Set([...byEmployee.keys(), ...yearlyMap.keys()]));
+  if (ids.length === 0) return [];
+
   const names = await db.query(
     `SELECT employee_id,employee_code,full_name FROM hrm_schema.employee_directory WHERE tenant_id=$1 AND employee_id=ANY($2::uuid[])`,
     [tenant, ids],
@@ -225,17 +302,26 @@ export async function listCompOffBalances(db: Db, tenant: string, asOf: string =
   const nameOf = new Map(names.rows.map((r) => [r.employee_id as string, r]));
   return ids
     .map((employeeId) => {
-      const s = summarizeLedger(byEmployee.get(employeeId) ?? [], asOf);
+      const rows = byEmployee.get(employeeId) ?? [];
+      const s = summarizeLedger(rows, asOf);
+      const b = yearlyMap.get(employeeId);
+      const opening = Number(b?.opening_balance || 0);
+      const carryRem = Number(b?.carryover_remaining || 0);
+      const carryExp = b?.carryover_expiry_date ? isoDate(b.carryover_expiry_date) : null;
       return {
         employeeId,
         employeeCode: (nameOf.get(employeeId)?.employee_code as string | undefined) ?? null,
         employeeName: (nameOf.get(employeeId)?.full_name as string | undefined) ?? null,
+        year,
+        openingBalance: opening,
         accrued: s.accrued,
         used: s.used,
         reserved: s.reserved,
         expired: s.expired,
         adjusted: s.adjusted,
         available: s.available,
+        carryoverRemaining: carryRem,
+        carryoverExpiryDate: carryExp,
         nextExpiry: s.nextExpiry,
       };
     })
@@ -505,6 +591,7 @@ export async function writeCompOffAccruals(
       continue;
     }
     result.created++;
+    await syncCompOffYearlyBalance(db, tenant, row.employeeId, Number(accrualOn.slice(0, 4)));
     await lifecycleAudit(db, tenant, actor, 'COMP_OFF_ACCRUED', row.employeeId, {
       month: body.month,
       days,
@@ -599,6 +686,7 @@ export async function adjustCompOff(
       );
     }
   }
+  await syncCompOffYearlyBalance(db, tenant, body.employeeId, Number(date.slice(0, 4)));
   await lifecycleAudit(db, tenant, actor, 'COMP_OFF_ADJUSTED', body.employeeId, { days, reason, source, batchId });
   const after = summarizeLedger(await loadLedgerRows(db, tenant, body.employeeId), date);
   return { available: after.available };
@@ -741,6 +829,7 @@ export async function reverseCompOffAdjustment(
       [reversalId, tenant, employeeId, delta, date, expiresOn, reason, key, actor, entryId],
     );
   }
+  await syncCompOffYearlyBalance(db, tenant, employeeId, Number(date.slice(0, 4)));
   await lifecycleAudit(db, tenant, actor, 'COMP_OFF_ADJUST_REVERSED', entryId, {
     reason,
     reversalId,
@@ -756,6 +845,11 @@ export async function reverseCompOffAdjustment(
  * Trả số lô đã hết hạn. Chưa gắn lịch chạy tự động: gọi qua API của HR hoặc tác vụ nền.
  */
 export async function expireCompOffLots(db: PoolClient, tenant: string, actor: string | null, asOf: string = today()): Promise<number> {
+  const ready = await db.query(
+    `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`,
+  );
+  if (!ready.rows[0]?.ok) return 0;
+
   const due = await db.query(
     `SELECT employee_id,lot_id,sum(days)::numeric AS remaining
        FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1
@@ -772,7 +866,26 @@ export async function expireCompOffLots(db: PoolClient, tenant: string, actor: s
        ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING id`,
       [tenant, lot.employee_id, lot.lot_id, asOf, `${expireKey(lot.lot_id)}:${asOf}`, actor],
     );
-    if (inserted.rows[0]) expired++;
+    if (inserted.rows[0]) {
+      expired++;
+      await syncCompOffYearlyBalance(db, tenant, lot.employee_id, Number(asOf.slice(0, 4)));
+    }
+  }
+
+  const balancesReady = await db.query(
+    `SELECT to_regclass('hrm_schema.comp_off_balances') IS NOT NULL AS ok`,
+  );
+  if (balancesReady.rows[0]?.ok) {
+    await db.query(
+      `UPDATE hrm_schema.comp_off_balances
+          SET expired = expired + carryover_remaining,
+              remaining = remaining - carryover_remaining,
+              carryover_remaining = 0,
+              updated_at = now()
+        WHERE tenant_id = $1 AND carryover_expiry_date IS NOT NULL
+          AND carryover_expiry_date < $2::date AND carryover_remaining > 0`,
+      [tenant, asOf],
+    );
   }
   return expired;
 }

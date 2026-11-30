@@ -22,10 +22,16 @@ export interface OvertimeCompPolicy {
   readonly usageStepDays: number;
   /** 0: cộng quỹ vào chính tháng phát sinh; 1: vào tháng kế tiếp. */
   readonly accrualMonthOffset: 0 | 1;
-  /** Hạn dùng theo số tháng từ tháng cộng quỹ; 0 là không hạn. */
+  /** Hạn dùng theo số tháng từ tháng cộng quỹ; 0 là không hạn (legacy, dùng carryover theo năm). */
   readonly expiryMonths: number;
   /** Trần số ngày nghỉ bù tích lũy; null là không giới hạn. */
   readonly accumulationCapDays: number | null;
+  /** Bật/tắt lũy kế số dư nghỉ bù sang năm sau (tương tự phép năm). */
+  readonly carryoverAllowed: boolean;
+  /** Số ngày nghỉ bù tối đa chuyển sang năm sau; null là không giới hạn. */
+  readonly maxCarryoverDays: number | null;
+  /** Tháng hết hạn phần chuyển từ năm trước (1-12, cuối tháng đó ở năm sau). */
+  readonly carryoverExpiryMonth: number;
 }
 
 export const DEFAULT_OVERTIME_COMP_POLICY: OvertimeCompPolicy = {
@@ -43,6 +49,9 @@ export const DEFAULT_OVERTIME_COMP_POLICY: OvertimeCompPolicy = {
   accrualMonthOffset: 1,
   expiryMonths: 0,
   accumulationCapDays: null,
+  carryoverAllowed: false,
+  maxCarryoverDays: null,
+  carryoverExpiryMonth: 3,
 };
 
 const ROUNDINGS: readonly RoundingMethod[] = ['HALF_UP', 'DOWN', 'UP'];
@@ -86,6 +95,9 @@ export function parseOvertimeCompPolicy(config: Record<string, unknown> | null |
     accrualMonthOffset: raw.accrualMonthOffset === 0 ? 0 : 1,
     expiryMonths: num(raw.expiryMonths, d.expiryMonths),
     accumulationCapDays: numOrNull(raw.accumulationCapDays, d.accumulationCapDays),
+    carryoverAllowed: typeof raw.carryoverAllowed === 'boolean' ? raw.carryoverAllowed : d.carryoverAllowed,
+    maxCarryoverDays: numOrNull(raw.maxCarryoverDays, d.maxCarryoverDays),
+    carryoverExpiryMonth: num(raw.carryoverExpiryMonth, d.carryoverExpiryMonth),
   };
 }
 
@@ -115,6 +127,7 @@ export function validateOvertimeCompPolicy(input: unknown): string | null {
   if (has('enabled') && typeof input.enabled !== 'boolean') return 'Ô áp dụng quy tắc phải là đúng hoặc sai';
   if (has('fundEnabled') && typeof input.fundEnabled !== 'boolean') return 'Ô bật quản lý quỹ nghỉ bù phải là đúng hoặc sai';
   if (has('autoAccrue') && typeof input.autoAccrue !== 'boolean') return 'Ô tự cộng quỹ nghỉ bù phải là đúng hoặc sai';
+  if (has('carryoverAllowed') && typeof input.carryoverAllowed !== 'boolean') return 'Ô bật lũy kế nghỉ bù phải là đúng hoặc sai';
   if (has('rounding') && !ROUNDINGS.includes(input.rounding as RoundingMethod))
     return 'Phương pháp làm tròn phải là HALF_UP, DOWN hoặc UP';
   const errors = [
@@ -128,6 +141,8 @@ export function validateOvertimeCompPolicy(input: unknown): string | null {
     check('accrualMonthOffset', (n) => n === 0 || n === 1, 'Tháng cộng quỹ phải là cùng tháng (0) hoặc tháng kế tiếp (1)'),
     check('expiryMonths', (n) => Number.isInteger(n) && n >= 0 && n <= 120, 'Hạn dùng phải từ 0 đến 120 tháng'),
     check('accumulationCapDays', (n) => n > 0 && n <= 1000, 'Trần tích lũy nghỉ bù phải lớn hơn 0'),
+    check('maxCarryoverDays', (n) => n >= 0 && n <= 365, 'Số ngày chuyển sang năm sau phải từ 0 đến 365'),
+    check('carryoverExpiryMonth', (n) => Number.isInteger(n) && n >= 1 && n <= 12, 'Tháng hết hạn phép bù chuyển sang năm sau phải từ 1 đến 12'),
   ];
   return errors.find((e): e is string => e !== null) ?? null;
 }

@@ -353,7 +353,9 @@ describe('thẻ quỹ nghỉ bù ở Chính sách phép', () => {
     expect(s.cap).toBe('40 giờ/tháng trả lương làm thêm, tối đa 200 giờ/năm');
     expect(s.conversion).toBe('Giờ dư × hệ số 1,5 ÷ 8 giờ/ngày');
     expect(s.accumulation).toBe('Tối đa 15 ngày');
-    expect(s.expiry).toBe('Không hết hạn');
+    expect(s.expiry).toBe('Hết hạn cuối năm (không lũy kế)');
+    expect(buildCompOffFundSummary({ ...config, carryoverAllowed: true, maxCarryoverDays: 5, carryoverExpiryMonth: 3 }).expiry)
+      .toBe('Lũy kế sang năm sau tối đa 5 ngày, hết hạn cuối tháng 3');
     expect(s.example).toContain('1,9 ngày nghỉ bù');
   });
   it('hiện thẻ cho người có quyền xem chính sách và ẩn khi không có quyền', async () => {

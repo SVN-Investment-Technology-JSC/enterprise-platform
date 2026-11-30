@@ -190,7 +190,10 @@ export default function EmployeesManagementPage() {
       const payload = await hrmFetch<{ data: HrmCorePerson[] }>(
         '/employees/core-people',
       );
-      setPendingCoreCount(payload.data?.length ?? 0);
+      const list = (payload.data ?? []).filter(
+        (p) => !p.email?.startsWith('admin@') && p.fullName?.toLowerCase() !== 'admin',
+      );
+      setPendingCoreCount(list.length);
     } catch {
       setPendingCoreCount(0);
     }
