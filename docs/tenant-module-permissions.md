@@ -86,6 +86,10 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 
 `shared.folder.share` cho phép xem, cập nhật quyền chia sẻ và mở danh bạ chia sẻ. Người được cấp cần có quyền Quản lý ở thư mục hoặc quyền quản trị kho. Quản trị tenant có sẵn quyền này.
 
+## Quyền xuất sổ Văn thư
+
+`correspondence.ledger.export` cho phép xuất Excel từ danh sách công văn và sổ theo dõi. Dữ liệu xuất vẫn theo phạm vi xem công văn và các bộ lọc đang dùng.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

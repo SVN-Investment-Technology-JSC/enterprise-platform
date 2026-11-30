@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Còn 27 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Còn 26 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -128,6 +128,10 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | Action đợt Hồ sơ & Tài liệu | Ranh giới kiểm tra |
 |---|---|
 | `shared.folder.share` | Xem và cập nhật quyền chia sẻ, mở danh bạ chia sẻ. Cần quyền Quản lý trên thư mục hoặc quyền quản trị kho. |
+
+| Action đợt Văn thư | Ranh giới kiểm tra |
+|---|---|
+| `correspondence.ledger.export` | Xuất Excel sổ đăng ký và sổ theo dõi theo quyền xem và bộ lọc hiện hành. |
 
 ### Trung bình (68)
 
@@ -1970,7 +1974,7 @@ Tất cả danh sách công văn, tổng quan, sổ theo dõi, báo cáo và câ
 | `correspondence.letter.revoke` | Văn thư | Đề nghị thu hồi, sửa đổi công văn đã ban hành hoặc hoàn tất | Đề xuất tách chi tiết | Tách khỏi `correspondence.letter.publish` / `correspondence.letter.archive` cho nút `Đề nghị huỷ công văn` (`POST /v1/letters/:id/revoke`) và `Rút đề nghị` (`POST /v1/letters/:id/revoke/withdraw`). |
 | `correspondence.letter.delete` | Văn thư | Xóa công văn đã hủy khỏi hệ thống | Đề xuất tách chi tiết | Hiện cho phép bất kỳ ai giữ `register`, `publish` hoặc `archive` xóa mềm (`DELETE /v1/letters/:id` và đẩy tệp sang Thùng rác). Cần tách riêng và không tự suy ra từ quyền nghiệp vụ thường (tương tự `workspace.document.delete`). |
 | `correspondence.letter.remind` | Văn thư | Theo dõi tiến độ và đôn đốc xử lý công văn | Đề xuất mới | Phục vụ menu `Theo dõi đôn đốc` (`TrackingView`) và nút `Đôn đốc` (`POST /v1/letters/:id/remind`) cho bộ phận tổng hợp/văn thư mà không cần cấp nhầm quyền tiếp nhận (`register`) hay quyền xem báo cáo (`report.read`). |
-| `correspondence.ledger.export` | Văn thư | Xuất sổ đăng ký và sổ theo dõi công văn ra Excel | Đề xuất mới | Hiện nút `Xuất sổ đăng ký` (`LetterListView`) không kiểm quyền, còn `Xuất Excel` (`LedgerView`) gộp chung điều kiện mở tab sổ. Nên có action riêng để kiểm soát việc tải toàn bộ sổ văn bản ra tệp Excel. |
+| `correspondence.ledger.export` | Văn thư | Xuất sổ đăng ký và sổ theo dõi công văn ra Excel | **Đã triển khai** | Kiểm tra riêng khi yêu cầu dữ liệu để xuất Excel. Giữ phạm vi xem sổ và từng công văn. |
 | `correspondence.catalog.quick-add` | Văn thư | Thêm nhanh mục danh mục khi nhập công văn | Đề xuất tách chi tiết | Hiện nút `+` (`CatalogField`, `POST /v1/catalog/quick`) gộp vào `correspondence.letter.register`. Tách riêng giúp tránh người nhập liệu làm phình danh mục loại văn bản/độ khẩn/độ mật dùng chung. |
 | `correspondence.delegation.manage` | Văn thư | Quản lý ủy quyền duyệt công văn | Đề xuất tách chi tiết | Tách phần `Ủy quyền duyệt` (`settings.delegations` trong `SettingsView` / `PUT /v1/settings`) khỏi `correspondence.config` hoặc `clerkUserIds`, vì thay đổi người duyệt thay lãnh đạo có rủi ro nghiệp vụ cao. |
 | `correspondence.letter.mention-confidential` | Văn thư | Nhắc tên và chia sẻ quyền xem công văn mật | Đề xuất mới | Hiện mọi người xem được công văn mật có thể `@mention` người bất kỳ trong `CommentsSection` (`POST /v1/letters/:id/comments`) để mở quyền đọc công văn mật đó cho người không có `correspondence.letter.confidential`. |
