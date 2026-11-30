@@ -143,9 +143,8 @@ export function warehouseOptions(
 
 export type OrderUiAction = 'edit' | 'confirm' | 'plan' | 'cancel' | 'close';
 
-/** Quản lý kinh doanh (thấy toàn bộ): đóng tay, huỷ đơn đã có hàng xuất kho, yêu cầu nhập trả lại. */
-export function isSalesManager(capabilities: CrmCapabilities): boolean {
-  return capabilities.isTenantAdmin || capabilities.canReadAll || capabilities.canManage;
+function canCancelShippedOrder(capabilities: CrmCapabilities): boolean {
+  return capabilities.isTenantAdmin || capabilities.canCancelShippedOrder === true;
 }
 
 export function orderActions(
@@ -161,8 +160,8 @@ export function orderActions(
   if (['DRAFT', 'CREDIT_PENDING', 'CONFIRMED', 'DELIVERING', 'PARTIAL'].includes(detail.status)) actions.push('plan');
   // Đơn đã có hàng xuất kho (phải nhập trả): chỉ quản lý kinh doanh huỷ được (server kiểm lại).
   const hasReturns = deliveriesToReturn({ deliveries: detail.deliveries ?? [] }).length > 0;
-  if (next.includes('CANCELLED') && (!hasReturns || isSalesManager(capabilities))) actions.push('cancel');
-  if (next.includes('DONE') && isSalesManager(capabilities)) actions.push('close');
+  if (next.includes('CANCELLED') && (!hasReturns || canCancelShippedOrder(capabilities))) actions.push('cancel');
+  if (next.includes('DONE') && (capabilities.isTenantAdmin || capabilities.canCloseOrder === true)) actions.push('close');
   return actions;
 }
 
@@ -250,7 +249,7 @@ export function canRequestReturn(
   delivery: Pick<DeliveryPlan, 'status' | 'issueDocumentId' | 'returnStatus' | 'lines'>,
   capabilities: CrmCapabilities,
 ): boolean {
-  return (capabilities.isTenantAdmin || capabilities.canWriteOrder) && isSalesManager(capabilities) && canRequestDeliveryReturn(order, delivery);
+  return (capabilities.isTenantAdmin || capabilities.canWriteOrder) && canCancelShippedOrder(capabilities) && canRequestDeliveryReturn(order, delivery);
 }
 
 /**

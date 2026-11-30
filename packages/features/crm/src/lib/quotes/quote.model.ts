@@ -36,7 +36,9 @@ export function canDeleteQuote(
   currentUserId?: string,
 ): boolean {
   if (detail.versions.length !== 1 || !['DRAFT', 'PENDING'].includes(detail.version.status)) return false;
-  if (capabilities.isTenantAdmin || capabilities.canManage) return true;
+  if (capabilities.isTenantAdmin) return true;
+  if (capabilities.canDeleteQuote !== true) return false;
+  if (capabilities.canManage) return true;
   return capabilities.canWriteQuote && !!currentUserId && detail.ownerUserId === currentUserId;
 }
 

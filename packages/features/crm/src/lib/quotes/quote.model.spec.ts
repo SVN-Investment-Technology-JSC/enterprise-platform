@@ -41,8 +41,9 @@ describe('canDeleteQuote', () => {
     version: { status },
   });
   it('người phụ trách xoá được báo giá Nháp, Chờ duyệt có một phiên bản', () => {
-    expect(canDeleteQuote(one('DRAFT'), writer, 'u1')).toBe(true);
-    expect(canDeleteQuote(one('PENDING'), writer, 'u1')).toBe(true);
+    expect(canDeleteQuote(one('DRAFT'), writer, 'u1')).toBe(false);
+    expect(canDeleteQuote(one('DRAFT'), { ...writer, canDeleteQuote: true }, 'u1')).toBe(true);
+    expect(canDeleteQuote(one('PENDING'), { ...writer, canDeleteQuote: true }, 'u1')).toBe(true);
   });
   it('đã duyệt, đã gửi, hoặc có phiên bản trước: không xoá', () => {
     expect(canDeleteQuote(one('APPROVED'), writer, 'u1')).toBe(false);
@@ -51,7 +52,8 @@ describe('canDeleteQuote', () => {
   });
   it('người khác chỉ xoá được khi có quyền quản trị bán hàng', () => {
     expect(canDeleteQuote(one('DRAFT'), writer, 'u2')).toBe(false);
-    expect(canDeleteQuote(one('DRAFT'), { ...writer, canManage: true }, 'u2')).toBe(true);
+    expect(canDeleteQuote(one('DRAFT'), { ...writer, canManage: true }, 'u2')).toBe(false);
+    expect(canDeleteQuote(one('DRAFT'), { ...writer, canManage: true, canDeleteQuote: true }, 'u2')).toBe(true);
     expect(canDeleteQuote(one('DRAFT'), { ...CRM_NO_CAPABILITIES }, 'u1')).toBe(false);
   });
 });
