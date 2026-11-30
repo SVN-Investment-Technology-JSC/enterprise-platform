@@ -571,6 +571,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt bài viết và bình luận' },
   { key: 'social.group.admin', group: 'Mạng nội bộ', label: 'Quản trị mọi nhóm, kể cả nhóm riêng tư' },
   { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục' },
+  { key: 'social.directory.read', group: 'Mạng nội bộ', label: 'Xem hồ sơ đồng nghiệp, danh bạ và lịch sinh nhật' },
   { key: 'crm.read', group: 'Kinh doanh', label: 'Xem CRM trong phạm vi dữ liệu của mình' },
   { key: 'crm.order.cancel.returned', group: 'Kinh doanh', label: 'Huỷ đơn đã xuất kho và yêu cầu nhập trả' },
   { key: 'crm.order.close', group: 'Kinh doanh', label: 'Đóng đơn bán bằng tay' },
@@ -741,7 +742,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.delegation.manage': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.
   'social.group.admin': ['social.read'],
-  'social.manage': ['social.read', 'social.post.write', 'social.post.moderate'],
+  'social.manage': ['social.read', 'social.post.write', 'social.post.moderate', 'social.directory.read'],
+  'social.directory.read': ['social.read'],
   'social.post.moderate': ['social.read', 'social.post.write'],
   'social.post.write': ['social.read'],
   // Bán hàng: mọi quyền nghiệp vụ đều cần xem được phân hệ. `crm.manage` là quản trị cấu hình,

@@ -63,6 +63,7 @@ export class SocialAccessGuard implements CanActivate {
       canModerate,
       canManage,
       canAdminGroups: tenantAdmin || tenantActionHeld(held, 'social.group.admin'),
+      canReadDirectory: tenantAdmin || tenantActionHeld(held, 'social.directory.read'),
     };
     return true;
   }

@@ -1,6 +1,8 @@
 import type { SocialPersonProfile } from '@enterprise-platform/contracts-social';
+import { mayReadDirectory } from '../domain/social-principal.js';
 import { isUuid } from '../domain/social-rules.js';
 import { SocialPersonNotFoundError } from '../domain/social-discovery.error.js';
+import { SocialForbiddenError } from '../domain/social.error.js';
 import type { PeopleProfilePort } from './ports/people-profile.port.js';
 import type { PostVisibilityPort } from './ports/post-visibility.port.js';
 import type { SocialActor } from './social-actor.js';
@@ -20,6 +22,9 @@ export class SocialProfileService {
   async profile(actor: SocialActor, userId: string): Promise<SocialPersonProfile> {
     // Id không phải UUID thì không thể là người nào đó.
     if (!isUuid(userId)) throw new SocialPersonNotFoundError();
+    if (userId.toLowerCase() !== actor.userId.toLowerCase() && !mayReadDirectory(actor)) {
+      throw new SocialForbiddenError('Bạn không có quyền xem hồ sơ đồng nghiệp.');
+    }
     const record = await this.people.profileOf(actor.tenantId, userId);
     if (!record) throw new SocialPersonNotFoundError();
 
