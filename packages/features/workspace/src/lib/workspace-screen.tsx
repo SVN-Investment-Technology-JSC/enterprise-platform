@@ -49,6 +49,7 @@ import { ProjectRoleSettings } from './components/project-role-settings';
 import { TagSettings } from './components/tag-settings';
 import { ProjectsView } from './components/projects-view';
 import { ProjectsListView } from './components/projects-list-view';
+import { QUICK_PROJECT_PARAM } from './components/use-quick-project';
 import { CustomersView } from './components/customers-view';
 import { StandaloneTasksView } from './components/standalone-tasks-view';
 import styles from './workspace.module.scss';
@@ -167,9 +168,10 @@ export function WorkspaceScreen() {
   const openInProject = useCallback((projectId: string, target: string) => {
     const url = new URL(window.location.href);
     url.searchParams.set('project', projectId);
-    // Việc và tab của dự án trước không áp sang dự án vừa chọn.
+    // Việc và tab của dự án trước không áp sang dự án vừa chọn; khung xem nhanh của trang danh sách cũng đóng lại.
     url.searchParams.delete('item');
     url.searchParams.delete('tab');
+    url.searchParams.delete(QUICK_PROJECT_PARAM);
     url.hash = `projects/${target}`;
     window.history.pushState(null, '', url);
     // pushState không phát `hashchange`, nên báo cho useHashView tự đọc lại.
@@ -187,6 +189,7 @@ export function WorkspaceScreen() {
     url.searchParams.delete('project');
     url.searchParams.delete('item');
     url.searchParams.delete('tab');
+    url.searchParams.delete(QUICK_PROJECT_PARAM);
     url.hash = 'projects';
     window.history.pushState(null, '', url);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -499,7 +502,14 @@ export function WorkspaceScreen() {
               actionsSlot={actionsSlot}
             />
           ) : view === 'projects' ? (
-            <ProjectsListView onOpenProject={openProject} actionsSlot={listActionsSlot} />
+            <ProjectsListView
+              currentUserId={me}
+              onOpenProject={openProject}
+              onOpenWorkItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)}
+              actionsSlot={listActionsSlot}
+              canWriteDocuments={canSeeDocuments}
+              canDeleteDocuments={canDelete}
+            />
           ) : (
             <CustomersView onOpenProject={openProject} customersReadOnly={customersManagedByCrm} />
           )}

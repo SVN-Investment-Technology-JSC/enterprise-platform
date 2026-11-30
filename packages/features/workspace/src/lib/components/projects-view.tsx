@@ -18,26 +18,13 @@ import type {
   UpdateWorkItemRequest,
   WorkItem,
   WorkItemDependency,
-  WorkItemStatus,
   WorkItemStatusHistoryEntry,
   WorkItemProcedureRequest,
 } from '@enterprise-platform/contracts-workspace';
-import {
-  DEFAULT_ROLE_PERMISSIONS,
-  PROJECT_PERMISSIONS,
-  WORK_ITEM_STATUS_TRANSITIONS,
-  type ProjectPermission,
-  type SystemProjectRole,
-} from '@enterprise-platform/contracts-workspace';
+import { WORK_ITEM_STATUS_TRANSITIONS } from '@enterprise-platform/contracts-workspace';
 import { CHAT_UNREAD_POLL_MS, WORKSPACE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-workspace';
 import { useAssistantSaved } from '@enterprise-platform/feature-module-shell';
-import {
-  returnPathFor,
-  toast,
-  useRealtimeEvent,
-  type WorkspaceChatSignal,
-} from '@enterprise-platform/shared-ui';
-import { RETURN_AFTER_TOAST_MS, toastStatusChanged } from '../status-toast';
+import { toast, useRealtimeEvent, type WorkspaceChatSignal } from '@enterprise-platform/shared-ui';
 import { ArchiveRestore, MessageSquare, MoreHorizontal, Plus } from 'lucide-react';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -51,15 +38,15 @@ import {
 import { sameUnread } from '../chat.model';
 import type { OverviewTab } from '../overview-tabs';
 import { procedureProgressToWrite } from '../procedure-progress-pull';
-import { branchOf, mergeNewProjectMembers, parentCandidateOptions, reopenChainForMove } from '../project-tree.model';
+import { branchOf, parentCandidateOptions, reopenChainForMove } from '../project-tree.model';
+import { grantedProjectPermissions, projectAccess } from '../project-access';
+import { createProjectWorkItem, saveProjectEdit, updateProjectWorkItem } from '../project-writes';
 import * as api from '../workspace-api';
 import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { ErrorToast } from './error-toast';
 import { CancelProjectDialog } from './cancel-project-dialog';
-import { BlockedReasonNotice, useBlockedReasonPrompt } from './blocked-reason-dialog';
-import { CancelWorkItemDialog } from './cancel-work-item-dialog';
-import { CompleteWorkItemDialog } from './complete-work-item-dialog';
+import { BlockedReasonNotice } from './blocked-reason-dialog';
 import { Confirm } from './confirm-box';
 import { initialTasksWarning } from '../project-created';
 import { DeleteWorkItemDialog } from './delete-work-item-dialog';
@@ -89,6 +76,7 @@ import { finishProjectCreate } from '../related-objects-link';
 import { TabOverview } from './tab-overview';
 import { TabWork } from './tab-work';
 import { useProgressReport } from './use-progress-report';
+import { useWorkItemStatusActions, workItemQuickAction } from './use-work-item-status-actions';
 import { useDirectory } from './use-directory';
 import { ChildItems, WorkItemDialog } from './work-item-dialog';
 import { ChecklistPanel } from './checklist-panel';
@@ -311,11 +299,6 @@ export function ProjectsView({
   const [procedureView, setProcedureView] = useState<ProcedureInstanceView>();
   const [retryFor, setRetryFor] = useState<WorkItem>();
   const [cancelling, setCancelling] = useState<ProjectSummary>();
-  /** Công việc đang chờ xác nhận huỷ, từ menu chuột phải, bảng hay Kanban. */
-  const [cancellingItem, setCancellingItem] = useState<WorkItem>();
-  const blockedPrompt = useBlockedReasonPrompt();
-  /** Việc đang hỏi xác nhận hoàn thành (kèm điều kiện hoàn thành nếu có). */
-  const [completingItem, setCompletingItem] = useState<WorkItem>();
   const [deletingItem, setDeletingItem] = useState<WorkItem>();
   const [reversingItem, setReversingItem] = useState<WorkItem>();
   const [membersOpen, setMembersOpen] = useState(false);
@@ -849,37 +832,25 @@ export function ProjectsView({
     }
   }, [selected, detail, selectedItem]);
 
-  // `myRole` rỗng chỉ xảy ra với quản trị viên tenant: người không phải thành
-  // viên và không phải quản trị đã nhận 403 ngay ở lời gọi chi tiết.
-  const role = detail?.project.myRole;
-  // Quyền theo vai trò do tenant cấu hình. Server bản cũ chưa trả
-  // `myPermissions` thì dùng quyền mặc định của vai hệ thống.
-  const archived = Boolean(detail?.project.archivedAt);
-  const grantedPermissions = useMemo<ReadonlySet<ProjectPermission>>(() => {
-    const given =
-      detail?.project.myPermissions ??
-      (role
-        ? ((DEFAULT_ROLE_PERMISSIONS[role as SystemProjectRole] as
-            | readonly ProjectPermission[]
-            | undefined) ?? [])
-        : PROJECT_PERMISSIONS);
-    return new Set(given);
-  }, [detail?.project.myPermissions, role]);
-  // Dự án đã lưu trữ chỉ xem: không còn quyền ghi nào, nên mọi nút chức năng bên dưới tự ẩn. Việc duy nhất còn lại là
-  // "Mở lưu trữ", dành cho người có quyền đổi trạng thái dự án.
-  const permissions = useMemo<ReadonlySet<ProjectPermission>>(
-    () => (archived ? new Set<ProjectPermission>() : grantedPermissions),
-    [archived, grantedPermissions],
+  // Quyền theo vai trò do tenant cấu hình (xem `projectAccess`). `myRole` rỗng chỉ xảy ra với quản trị viên tenant: người
+  // không phải thành viên và không phải quản trị đã nhận 403 ngay ở lời gọi chi tiết. Dự án đã lưu trữ chỉ xem: không còn
+  // quyền ghi nào, nên mọi nút chức năng bên dưới tự ẩn; việc duy nhất còn lại là "Mở lưu trữ", dành cho người có quyền
+  // đổi trạng thái dự án.
+  const grantedPermissions = useMemo(
+    () => grantedProjectPermissions(detail?.project.myPermissions, detail?.project.myRole),
+    [detail?.project.myPermissions, detail?.project.myRole],
   );
-  const canUnarchive = archived && grantedPermissions.has('project.update_status');
-  const canWrite =
-    permissions.has('project.update_all') || permissions.has('project.update_related');
-  const canManage = permissions.has('project.update_all');
-  const canCancelItem = permissions.has('work_item.cancel');
-  // Xoá hẳn cần giữ vai có quyền xoá trong dự án — quản trị tenant không đi tắt.
-  const canDeleteItem = Boolean(role) && permissions.has('work_item.delete');
-  const canChangeProjectStatus = permissions.has('project.update_status');
-  const canManageMembers = permissions.has('project.manage_members');
+  const {
+    archived,
+    canUnarchive,
+    canWrite,
+    canManage,
+    canCancelItem,
+    canDeleteItem,
+    canChangeStatus: canChangeProjectStatus,
+    canManageMembers,
+    canOwn,
+  } = projectAccess(detail?.project, grantedPermissions);
   // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
   // được chi tiết dự án đều thuộc một trong các diện đó (người ngoài đã nhận 403), server vẫn kiểm lại.
   const canChangeReportGroup = Boolean(detail);
@@ -922,7 +893,6 @@ export function ProjectsView({
       alive = false;
     };
   }, [selectedItem, procedureRef, detail, canWrite, openId, refreshDetail]);
-  const canOwn = (role === 'owner' || !role) && !archived;
   /** Tenant chọn vẫn cho nhắn trong dự án đã lưu trữ (Cấu hình chung); mặc định chặn. */
   const [chatOnArchivedAllowed, setChatOnArchivedAllowed] = useState(false);
   useEffect(() => {
@@ -1069,51 +1039,30 @@ export function ProjectsView({
   };
 
   /**
-   * Đổi trạng thái một việc rồi báo ngay bằng toast: thành công thì "Đã bắt đầu / Đã hoàn tác…", thất bại thì lời của
-   * server. Dùng cho Bắt đầu và Hoàn tác (không qua hộp xác nhận), nên toast là phản hồi chính.
+   * Đổi trạng thái công việc (Bắt đầu, Hoàn tác, Hoàn thành, Vướng mắc, Huỷ) kèm các hộp xác nhận — dùng chung với khung
+   * xem nhanh dự án ở trang danh sách (xem `useWorkItemStatusActions`).
    */
-  const changeStatusWithToast = async (item: WorkItem, next: WorkItemStatus, fallback: string): Promise<void> => {
-    try {
-      await api.changeWorkItemStatus(item.id, { status: next });
+  const statusActions = useWorkItemStatusActions({
+    items: detail?.items ?? [],
+    canCancel: canCancelItem,
+    reload: async () => {
       if (openId) await refreshDetail(openId);
+    },
+    onTotalsChanged: async () => {
       await refreshList();
       onProjectsChanged?.();
       setError(undefined);
-      toastStatusChanged(item.status, next, item.code);
-    } catch (cause) {
-      toast.error(message(cause, fallback));
-    }
-  };
+    },
+    onError: setError,
+  });
+  const { changeStatusWithToast, promptBlockedReason, changeStatus: changeItemStatus } = statusActions;
 
   /**
    * Nút nhanh trên đầu trang công việc cho người thực hiện (phụ trách hoặc cùng làm): bắt đầu khi chưa
    * làm, hoàn thành khi đang làm / chờ duyệt. Việc đã huỷ hiệu lực hay không phải của mình thì không hiện.
    */
-  const quickActionFor = (item: WorkItem) => {
-    const performer =
-      item.assigneeUserId === me || (item.participantUserIds ?? []).includes(me);
-    if (archived || item.reversal || item.itemType === 'phase') return undefined;
-    // Việc đã hoàn thành: "Hoàn tác" đưa về Đang làm, theo quy định người tạo việc đã chọn (server kiểm lại).
-    if (item.status === 'done') {
-      const policy = item.reopenPolicy ?? 'assignee';
-      const allowed = policy !== 'none' && canWrite && (canManage || (policy === 'assignee' && performer));
-      return allowed
-        ? {
-            label: 'Hoàn tác',
-            onClick: () => void changeStatusWithToast(item, 'in_progress', 'Không hoàn tác được công việc.'),
-          }
-        : undefined;
-    }
-    if (!performer) return undefined;
-    const target = { kind: 'work-item' as const, id: item.id };
-    if (item.status === 'todo') {
-      return { label: 'Bắt đầu làm', onClick: () => onAction('start', target) };
-    }
-    if (item.status === 'in_progress' || item.status === 'review') {
-      return { label: 'Hoàn thành', onClick: () => setCompletingItem(item) };
-    }
-    return undefined;
-  };
+  const quickActionFor = (item: WorkItem) =>
+    workItemQuickAction(item, { userId: me, archived, canWrite, canManage }, statusActions);
 
   const onAction = (actionId: string, node: SelectedNode) => {
     const item =
@@ -1172,11 +1121,11 @@ export function ProjectsView({
         return;
       case 'complete':
         // Hỏi xác nhận (và điều kiện hoàn thành nếu có) — xem CompleteWorkItemDialog.
-        if (item) setCompletingItem(item);
+        if (item) statusActions.requestComplete(item);
         return;
       case 'cancel-item':
         // Hỏi lại kèm lý do — xem CancelWorkItemDialog.
-        if (item) setCancellingItem(item);
+        if (item) statusActions.requestCancel(item);
         return;
       case 'delete-item':
         // Xoá hẳn: hỏi lại trước — xem DeleteWorkItemDialog.
@@ -1216,21 +1165,6 @@ export function ProjectsView({
     [],
   );
   const openProjectId = detail?.project.id;
-  const askBlockedReason = blockedPrompt.ask;
-  /**
-   * Chuyển sang Vướng mắc (hoặc sửa lý do khi việc đã vướng mắc) luôn qua hộp ghi lý do: server từ chối nếu thiếu `note`.
-   * Lỗi ném ra để hộp tự hiện, giữ hộp mở cho người dùng gửi lại.
-   */
-  const promptBlockedReason = useCallback(
-    (item: WorkItem) => {
-      askBlockedReason(item, async (reason) => {
-        await api.changeWorkItemStatus(item.id, { status: 'blocked', note: reason });
-        if (openProjectId) await refreshDetail(openProjectId);
-        toastStatusChanged(item.status, 'blocked', item.code);
-      });
-    },
-    [askBlockedReason, openProjectId, refreshDetail],
-  );
   /**
    * Cập nhật tiến độ một việc (`null`: về tự động) qua luồng báo cáo tiến độ: dưới 100% lưu ngay, 100% mở hộp báo cáo,
    * server đổi trạng thái theo con số. Nạp lại chi tiết dự án sau đó để số và trạng thái trên màn khớp.
@@ -1243,34 +1177,6 @@ export function ProjectsView({
     reportQuantity,
     dialog: progressDialog,
   } = useProgressReport(reloadAfterProgress);
-  const changeItemStatus = useCallback(
-    async (item: WorkItem, next: WorkItemStatus) => {
-      // Vướng mắc phải kèm lý do — hỏi trước, kể cả khi kéo thẻ Kanban sang cột Vướng mắc.
-      if (next === 'blocked') {
-        promptBlockedReason(item);
-        return;
-      }
-      // Kéo sang cột Đã huỷ cũng phải qua bước xác nhận.
-      if (next === 'cancelled') {
-        if (!canCancelItem) {
-          setError('Vai trò của bạn trong dự án chưa có quyền huỷ công việc.');
-          return;
-        }
-        setCancellingItem(item);
-        return;
-      }
-      // Hoàn thành luôn qua hộp xác nhận (kèm điều kiện hoàn thành nếu việc có đặt), kể cả khi kéo thẻ Kanban.
-      if (next === 'done' && item.status !== 'done') {
-        setCompletingItem(item);
-        return;
-      }
-      await api.changeWorkItemStatus(item.id, { status: next });
-      if (openProjectId) await refreshDetail(openProjectId);
-      toastStatusChanged(item.status, next, item.code);
-    },
-    [canCancelItem, openProjectId, promptBlockedReason, refreshDetail],
-  );
-
   /** Con số nhỏ cạnh tên tab, như bản thiết kế: số công việc, số tài liệu. */
   const tabCount = (id: TabId) =>
     id === 'work-items'
@@ -1808,10 +1714,7 @@ export function ProjectsView({
         }}
         onUpdate={async (input: UpdateProjectRequest, contractValue) => {
           if (!detail) return;
-          await api.updateProject(detail.project.id, input);
-          if (contractValue !== undefined) {
-            await api.updateProjectFinance(detail.project.id, { contractValue });
-          }
+          await saveProjectEdit(detail.project.id, input, contractValue);
           await refreshDetail(detail.project.id);
           await refreshList();
           onProjectsChanged?.();
@@ -1839,40 +1742,15 @@ export function ProjectsView({
           addMemberUserIds?: string[],
         ) => {
           if (!detail) return;
-          // Thêm người ngoài dự án vào dự án trước, để server chấp nhận họ làm
-          // người phụ trách / cùng làm khi tạo công việc.
-          if (addMemberUserIds && addMemberUserIds.length > 0) {
-            const existing = await api.listMembers(detail.project.id);
-            await api.setMembers(detail.project.id, {
-              members: mergeNewProjectMembers(
-                existing.items,
-                addMemberUserIds.map((userId) => ({ userId, role: 'member' })),
-              ),
-            });
-          }
-          // Tạo công việc; chọn "Theo quy trình" thì gửi kèm quy trình — Workspace
-          // ghi yêu cầu và phát sự kiện, hồ sơ do Quy trình tự mở rồi báo về.
-          const created = await api.createWorkItem({
-            ...input,
-            projectId: detail.project.id,
-            procedureDefinitionId,
-          });
+          // Người ngoài dự án được thêm vào dự án trước; "Theo quy trình" gửi kèm quy trình — xem `createProjectWorkItem`.
+          const created = await createProjectWorkItem(detail.project.id, input, procedureDefinitionId, addMemberUserIds);
           await refreshDetail(detail.project.id);
           return created;
         }}
         onUpdate={async (input: UpdateWorkItemRequest, addMemberUserIds?: string[]) => {
           if (!itemForm.edit || !detail) return;
           // Người phụ trách mới ngoài dự án: thêm vào dự án trước, như khi tạo công việc.
-          if (addMemberUserIds && addMemberUserIds.length > 0) {
-            const existing = await api.listMembers(detail.project.id);
-            await api.setMembers(detail.project.id, {
-              members: mergeNewProjectMembers(
-                existing.items,
-                addMemberUserIds.map((userId) => ({ userId, role: 'member' })),
-              ),
-            });
-          }
-          await api.updateWorkItem(itemForm.edit.id, input);
+          await updateProjectWorkItem(detail.project.id, itemForm.edit.id, input, addMemberUserIds);
           await refreshDetail(detail.project.id);
         }}
       />
@@ -1882,7 +1760,7 @@ export function ProjectsView({
         occurrence={eventForm.occurrence}
         defaultDate={eventForm.date}
         currentUserId={me}
-        // `myRole` rỗng chỉ xảy ra với quản trị viên tenant — xem `role` ở trên.
+        // `myRole` rỗng chỉ xảy ra với quản trị viên tenant — xem `projectAccess`.
         isTenantAdmin={Boolean(detail) && !detail?.project.myRole}
         memberUserIds={detail?.members.map((member) => member.userId)}
         loadDetail={api.getEvent}
@@ -1951,49 +1829,9 @@ export function ProjectsView({
         }}
       />
 
-      <CompleteWorkItemDialog
-        target={completingItem}
-        onClose={() => setCompletingItem(undefined)}
-        onConfirm={async (confirmedConditionIds) => {
-          const item = completingItem;
-          if (!item) return;
-          // Lỗi ném ra để hộp thoại tự hiện, giữ hộp mở cho người dùng sửa rồi bấm lại.
-          await api.changeWorkItemStatus(item.id, { status: 'done', confirmedConditionIds });
-          setCompletingItem(undefined);
-          if (openId) await refreshDetail(openId);
-          await refreshList();
-          onProjectsChanged?.();
-          setError(undefined);
-          toastStatusChanged(item.status, 'done', item.code);
-          // Mở công việc từ trang chủ (`?returnTo=`): hoàn thành xong thì tự quay về, sau một nhịp để kịp đọc toast.
-          const back = returnPathFor(item.id);
-          if (back) setTimeout(() => window.location.assign(back), RETURN_AFTER_TOAST_MS);
-        }}
-      />
-
-      {blockedPrompt.dialog}
+      {/* Hoàn thành, Vướng mắc, Huỷ công việc — xem `useWorkItemStatusActions`. */}
+      {statusActions.dialogs}
       {progressDialog}
-
-      <CancelWorkItemDialog
-        item={cancellingItem}
-        openChildren={
-          cancellingItem
-            ? (detail?.items ?? []).filter(
-                (candidate) =>
-                  candidate.id !== cancellingItem.id &&
-                  branchOf(detail?.items ?? [], cancellingItem.id).has(candidate.id) &&
-                  candidate.status !== 'done' &&
-                  candidate.status !== 'cancelled',
-              ).length
-            : 0
-        }
-        onClose={() => setCancellingItem(undefined)}
-        onConfirm={async (item, note) => {
-          await api.changeWorkItemStatus(item.id, { status: 'cancelled', note: note || undefined });
-          setCancellingItem(undefined);
-          if (openId) await refreshDetail(openId);
-        }}
-      />
 
       <DeleteWorkItemDialog
         item={deletingItem}

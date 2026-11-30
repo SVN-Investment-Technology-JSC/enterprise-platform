@@ -66,7 +66,13 @@ import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
 const DEFAULT_PAGE_SIZE = 30;
-const MAX_PAGE_SIZE = 60;
+/**
+ * Trần số dòng mỗi trang của `GET /projects` (khớp `PROJECT_LIST_MAX_PAGE_SIZE` ở workspace-api.ts phía trình duyệt).
+ * Màn "Dự án" cần đủ mọi dự án người dùng thấy (lọc, gom nhóm ở trình duyệt): trang lớn để 1000 dự án chỉ còn vài
+ * lượt gọi; vẫn có trần để một request không kéo cả bảng. Vai trò, số liệu, giá trị HĐ đều lấy theo lô nên chi phí mỗi
+ * trang gần như không tăng theo số dòng.
+ */
+export const MAX_PAGE_SIZE = 500;
 
 /** Khoá của tuỳ chọn "tự đóng hồ sơ" trong `workspace_settings`. Mặc định tắt. */
 const AUTO_ARCHIVE_KEY = 'project_auto_archive';
@@ -259,12 +265,14 @@ export class ProjectService {
       pageSize,
     });
 
-    // Số liệu tổng hợp và vai trò lấy theo lô cho cả trang, không lặp từng dòng.
+    // Số liệu tổng hợp và vai trò lấy theo lô cho cả trang, không lặp từng dòng; hai truy vấn độc lập nên chạy song song.
     const ids = items.map((project) => project.id);
     const today = todayKey(timezoneOf(actor.tenantId));
-    const rollups = await this.store.project.rollup(actor.tenantId, ids, today);
+    const [rollups, myRoles] = await Promise.all([
+      this.store.project.rollup(actor.tenantId, ids, today),
+      this.rolesOf(actor, ids),
+    ]);
     const byProject = new Map(rollups.map((entry) => [entry.projectId, entry]));
-    const myRoles = await this.rolesOf(actor, ids);
 
     return {
       items: items.map((project) => ({
@@ -880,29 +888,37 @@ export class ProjectService {
     return result;
   }
 
-  /** Vai trò và quyền của người gọi trong nhiều dự án cùng lúc. */
+  /**
+   * Vai trò và quyền của người gọi trong nhiều dự án cùng lúc: MỘT truy vấn vai cho cả lô (trước đây mỗi dự án một
+   * `roleOf`, 60 truy vấn mỗi trang dồn vào pool 10 kết nối), quyền tính một lần cho mỗi vai khác nhau.
+   */
   private async rolesOf(
     actor: WorkspaceActor,
     projectIds: readonly string[],
   ): Promise<Map<string, { role?: ProjectRole; permissions: ProjectPermission[] }>> {
     const roles = new Map<string, { role?: ProjectRole; permissions: ProjectPermission[] }>();
-    await Promise.all(
-      projectIds.map(async (projectId) => {
-        const role = await this.store.member.roleOf(actor.tenantId, projectId, actor.userId);
-        if (!role && !seesAllProjects(actor)) return;
-        const permissions =
-          role && this.roles ? await this.roles.permissionsOf(actor.tenantId, role) : undefined;
-        roles.set(projectId, {
-          role,
-          permissions: effectivePermissions({
-            role,
-            isTenantAdmin: actor.isTenantAdmin,
-            canAdminProjects: actor.canAdminProjects,
-            permissions,
-          }),
-        });
-      }),
-    );
+    if (projectIds.length === 0) return roles;
+    const held = await this.store.member.rolesIn(actor.tenantId, actor.userId, projectIds);
+    const byRole = new Map<ProjectRole | undefined, ProjectPermission[]>();
+    const permissionsFor = async (role: ProjectRole | undefined) => {
+      const known = byRole.get(role);
+      if (known) return known;
+      const permissions =
+        role && this.roles ? await this.roles.permissionsOf(actor.tenantId, role) : undefined;
+      const effective = effectivePermissions({
+        role,
+        isTenantAdmin: actor.isTenantAdmin,
+        canAdminProjects: actor.canAdminProjects,
+        permissions,
+      });
+      byRole.set(role, effective);
+      return effective;
+    };
+    for (const projectId of projectIds) {
+      const role = held.get(projectId);
+      if (!role && !seesAllProjects(actor)) continue;
+      roles.set(projectId, { role, permissions: await permissionsFor(role) });
+    }
     return roles;
   }
 }

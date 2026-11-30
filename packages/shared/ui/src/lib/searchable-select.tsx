@@ -97,7 +97,7 @@ export interface SearchableSelectExtra {
 /** Danh sách không hẹp hơn mức này, để nhãn dài vẫn đọc được trong ô hẹp. */
 const DROPDOWN_MIN_WIDTH = 280;
 /** Chiều cao tối đa của danh sách, như trước. */
-const DROPDOWN_MAX_HEIGHT = 220;
+const DROPDOWN_MAX_HEIGHT = 320;
 /** Khoảng cách giữ với mép cửa sổ. */
 const VIEWPORT_GAP = 8;
 

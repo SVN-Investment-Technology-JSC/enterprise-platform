@@ -1770,16 +1770,49 @@ export const ALLOWED_DOCUMENT_CONTENT_TYPES: readonly string[] = [
 ];
 
 /**
- * Loại tệp xem trước được ngay trong trang: PDF bằng trình xem của trình
- * duyệt, ảnh hiện thẳng, Word (.docx) dựng thành trang tại trình duyệt. Word
- * đời cũ (.doc), Excel, PowerPoint thì vẫn phải tải xuống.
+ * Loại tệp xem trước được ngay trong trang. Server chỉ ký URL `preview` cho
+ * các loại này; giao diện quyết định cách dựng theo loại và đuôi tệp:
+ *
+ * - PDF bằng trình xem của trình duyệt, ảnh hiện thẳng;
+ * - Word (.docx) và Excel (.xlsx) dựng tại trình duyệt, tệp không rời hệ thống;
+ * - CSV thành bảng, văn bản thuần (txt, log, md, json, xml) dạng chữ mono;
+ * - video, âm thanh bằng trình phát của trình duyệt.
+ *
+ * `application/vnd.ms-excel` có ở đây vì Windows gắn nhãn này cho cả tệp
+ * .csv; giao diện chỉ mở xem trước khi đuôi tệp là .csv hoặc .xlsx, còn Excel
+ * đời cũ (.xls, định dạng nhị phân) vẫn phải tải xuống. Word đời cũ (.doc) và
+ * PowerPoint cũng vậy.
+ *
+ * Không bao giờ thêm loại trình duyệt chạy được mã (text/html, image/svg+xml…):
+ * URL ký sẵn mở `inline` trên tên miền của kho lưu trữ.
+ *
+ * Một số loại ở đây (markdown, json, xml, video, âm thanh) chưa nằm trong
+ * `ALLOWED_DOCUMENT_CONTENT_TYPES` nên hiện chưa tải lên được; khung xem trước
+ * đã sẵn cho chúng khi danh sách đó mở rộng.
  */
 export const PREVIEWABLE_DOCUMENT_CONTENT_TYPES: readonly string[] = [
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
   'image/jpeg',
   'image/png',
   'image/webp',
+  'text/csv',
+  'text/plain',
+  'text/markdown',
+  'application/json',
+  'application/xml',
+  'text/xml',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/wav',
+  'audio/ogg',
+  'audio/webm',
 ];
 
 export interface DocumentFolder {

@@ -229,27 +229,101 @@ export const listProjects = (params: {
   return request<Paged<ProjectSummary>>(`/projects${suffix}`, { cache: 'no-store' });
 };
 
-/** Trần số dòng mỗi trang của danh sách dự án, khớp `MAX_PAGE_SIZE` ở server. */
+/** Một trang dự án "thường" (trang chi tiết lấy trang đầu để biết dự án nào mở sẵn). */
 export const PROJECT_PAGE_SIZE = 60;
+
+/** Trần số dòng mỗi trang của `GET /projects`, khớp `MAX_PAGE_SIZE` ở server (module workspace). */
+export const PROJECT_LIST_MAX_PAGE_SIZE = 500;
+
+/**
+ * Cỡ trang khi gom ĐỦ danh sách dự án: 1000 dự án = 4 lượt gọi (trang đầu, rồi 3 trang song song) thay vì 17 lượt nối
+ * đuôi nhau như với trang 60 dòng. Không lấy hẳn trần 500 để trang đầu về sớm (hiện dần được ngay).
+ */
+export const PROJECT_BULK_PAGE_SIZE = 250;
+
+/** Số trang tải cùng lúc sau trang đầu: đủ nhanh mà không dồn cả pool kết nối DB của tenant (10) vào một người. */
+export const PROJECT_PAGE_CONCURRENCY = 4;
+
+export interface ListAllProjectsOptions {
+  /**
+   * Gọi mỗi khi về thêm một trang, với các dự án đã có theo đúng thứ tự trang (trang chưa về thì bỏ qua) và tổng số.
+   * Để màn hình hiện dần, không phải chờ trang cuối.
+   */
+  readonly onProgress?: (items: readonly ProjectSummary[], total: number) => void;
+  /** Huỷ: không gọi thêm trang nào, promise bị từ chối với `AbortError`. */
+  readonly signal?: AbortSignal;
+  readonly pageSize?: number;
+  readonly concurrency?: number;
+}
+
+const abortError = () => {
+  const error = new Error('Đã huỷ tải danh sách dự án.');
+  error.name = 'AbortError';
+  return error;
+};
 
 /**
  * Mọi dự án người dùng thấy được, gom qua từng trang.
  *
- * Dùng cho các ô lọc (Báo cáo, Tài liệu): ô lọc cần đủ danh sách, còn server
- * chỉ trả tối đa `PROJECT_PAGE_SIZE` dòng một lần. Có trần số trang để một
- * tenant cực lớn không làm treo trang.
+ * Trang đầu cho biết tổng số; các trang còn lại tải SONG SONG (tối đa `concurrency` lượt cùng lúc) rồi ghép lại đúng thứ
+ * tự trang, bỏ dòng trùng (dự án vừa tạo đẩy dòng sang trang sau giữa hai lượt gọi). Một trang lỗi thì cả lần gom lỗi
+ * (không trả danh sách thiếu mà tưởng là đủ) và không gọi thêm trang nào. Có trần số trang để một tenant cực lớn không
+ * làm treo trang. Cỡ trang thật lấy theo server trả về: server cũ còn trần 60 thì tự chia trang theo 60.
  */
 export async function listAllProjects(
   maxPages = 20,
   filter: { projectType?: string; archived?: 'exclude' | 'only' } = {},
+  options: ListAllProjectsOptions = {},
 ): Promise<ProjectSummary[]> {
-  const items: ProjectSummary[] = [];
-  for (let page = 1; page <= maxPages; page += 1) {
-    const result = await listProjects({ ...filter, page, pageSize: PROJECT_PAGE_SIZE });
-    items.push(...result.items);
-    if (result.items.length === 0 || items.length >= result.total) break;
+  const { onProgress, signal } = options;
+  const requested = Math.min(
+    Math.max(Math.trunc(options.pageSize ?? PROJECT_BULK_PAGE_SIZE) || 1, 1),
+    PROJECT_LIST_MAX_PAGE_SIZE,
+  );
+  const concurrency = Math.max(Math.trunc(options.concurrency ?? PROJECT_PAGE_CONCURRENCY) || 1, 1);
+  if (signal?.aborted) throw abortError();
+
+  const first = await listProjects({ ...filter, page: 1, pageSize: requested });
+  if (signal?.aborted) throw abortError();
+  const pageSize = first.pageSize > 0 ? first.pageSize : requested;
+  const lastPage = Math.min(Math.max(maxPages, 1), Math.max(Math.ceil(first.total / pageSize), 1));
+  const pages: (readonly ProjectSummary[] | undefined)[] = [first.items];
+
+  const collect = () => {
+    const seen = new Set<string>();
+    const items: ProjectSummary[] = [];
+    for (const page of pages) {
+      for (const project of page ?? []) {
+        if (seen.has(project.id)) continue;
+        seen.add(project.id);
+        items.push(project);
+      }
+    }
+    return items;
+  };
+
+  if (lastPage > 1) {
+    onProgress?.(collect(), first.total);
+    let next = 2;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && next <= lastPage) {
+        if (signal?.aborted) throw abortError();
+        const page = next;
+        next += 1;
+        try {
+          pages[page - 1] = (await listProjects({ ...filter, page, pageSize })).items;
+        } catch (cause) {
+          failed = true;
+          throw cause;
+        }
+        if (signal?.aborted) throw abortError();
+        if (!failed) onProgress?.(collect(), first.total);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, lastPage - 1) }, worker));
   }
-  return items;
+  return collect();
 }
 
 /** Cài đặt đóng hồ sơ: tự đóng khi mọi công việc đã xong (Có / Không). */

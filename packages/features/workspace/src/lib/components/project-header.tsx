@@ -141,9 +141,9 @@ export function ProjectHeader({
 
 /**
  * Huy hiệu trạng thái bấm được: mở danh sách trạng thái ngay dưới, chọn là
- * lưu luôn. Bấm ra ngoài hoặc Esc thì đóng.
+ * lưu luôn. Bấm ra ngoài hoặc Esc thì đóng. Dùng ở đầu trang dự án và khung xem nhanh dự án.
  */
-function StatusPicker({
+export function StatusPicker({
   status,
   onChange,
 }: {

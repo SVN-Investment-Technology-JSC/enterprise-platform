@@ -20,3 +20,16 @@
   --fs-heading: 20px;
   --fs-display: 24px;
 }
+
+/*
+ * Tiêu đề nhóm trong bảng/danh sách (nhóm dự án, nhóm hồ sơ...): MỌI module dùng chung một kiểu để đồng bộ.
+ * Cỡ nằm trên thang trên (--fs-body, lớn hơn một bậc so với dòng con 13px); màu đen, rê chuột thì xanh liên kết.
+ * Các module đọc biến này kèm giá trị dự phòng giống hệt, nên ứng dụng chưa nạp tệp này vẫn ra đúng kiểu.
+ */
+:root {
+  --group-head-size: var(--fs-body);
+  --group-head-weight: 700;
+  --group-head-color: #18181b;
+  --group-head-hover: #1d4ed8;
+  --group-head-height: 40px;
+}

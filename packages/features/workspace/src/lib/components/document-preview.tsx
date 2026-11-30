@@ -4,15 +4,71 @@ import { PREVIEWABLE_DOCUMENT_CONTENT_TYPES } from '@enterprise-platform/contrac
 import { Download, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { parseCsvGrid, readWorkbookPreview, type SheetSource } from '../spreadsheet-preview';
 import * as api from '../workspace-api';
 import styles from '../workspace.module.scss';
+import { SheetPreview } from './sheet-preview';
 import { Tooltip } from './tooltip';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/** Excel đời cũ; Windows cũng gắn nhãn này cho tệp .csv. */
+const XLS = 'application/vnd.ms-excel';
+const TEXT_TYPES = ['text/plain', 'text/markdown', 'application/json', 'application/xml', 'text/xml'];
 
-/** Loại tệp mở được trong khung xem trước. */
-export function isPreviewable(contentType: string | undefined): boolean {
-  return Boolean(contentType && PREVIEWABLE_DOCUMENT_CONTENT_TYPES.includes(contentType));
+export type PreviewKind = 'pdf' | 'image' | 'docx' | 'spreadsheet' | 'csv' | 'text' | 'video' | 'audio';
+
+const MB = 1024 * 1024;
+
+/**
+ * Trần dung lượng tệp mở xem trước theo loại: các loại này phải tải trọn tệp
+ * về rồi dựng ngay trong trình duyệt, tệp quá lớn sẽ làm treo trang. PDF, ảnh,
+ * video, âm thanh do trình duyệt tự mở dần nên không đặt trần.
+ */
+export const PREVIEW_MAX_BYTES: Partial<Record<PreviewKind, number>> = {
+  spreadsheet: 15 * MB,
+  csv: 5 * MB,
+  text: 5 * MB,
+};
+
+/** Văn bản thuần chỉ hiện chừng này byte đầu. */
+export const TEXT_PREVIEW_BYTES = 1 * MB;
+
+function extensionOf(fileName: string | undefined): string {
+  const dot = fileName?.lastIndexOf('.') ?? -1;
+  return fileName && dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+}
+
+/**
+ * Cách xem trước một tệp, theo loại nội dung và đuôi tệp; rỗng là phải tải
+ * xuống.
+ *
+ * Chỉ các loại trong `PREVIEWABLE_DOCUMENT_CONTENT_TYPES` — server cũng chỉ ký
+ * URL xem trước cho các loại đó. Tệp `application/octet-stream` hay loại rỗng
+ * không có ở đây: danh sách loại được tải lên không nhận chúng, và server sẽ
+ * từ chối xem trước. Đuôi tệp chỉ dùng để phân biệt các loại nhập nhằng:
+ * `application/vnd.ms-excel` là .csv (Windows gắn nhãn vậy), .xlsx, hay .xls
+ * đời cũ (định dạng nhị phân, không có thư viện đọc an toàn nên phải tải
+ * xuống).
+ */
+export function previewKindOf(contentType: string | undefined, fileName?: string): PreviewKind | undefined {
+  if (!contentType || !PREVIEWABLE_DOCUMENT_CONTENT_TYPES.includes(contentType)) return undefined;
+  const extension = extensionOf(fileName);
+  if (contentType === 'application/pdf') return 'pdf';
+  if (contentType.startsWith('image/')) return 'image';
+  if (contentType === DOCX) return 'docx';
+  if (contentType === XLSX) return 'spreadsheet';
+  if (contentType === XLS) return extension === 'csv' ? 'csv' : extension === 'xlsx' ? 'spreadsheet' : undefined;
+  if (contentType === 'text/csv' || (TEXT_TYPES.includes(contentType) && extension === 'csv')) return 'csv';
+  if (TEXT_TYPES.includes(contentType)) return 'text';
+  if (contentType.startsWith('video/')) return 'video';
+  if (contentType.startsWith('audio/')) return 'audio';
+  return undefined;
+}
+
+/** Tệp mở được trong khung xem trước. Nên truyền tên tệp để phân biệt .csv/.xls. */
+export function isPreviewable(contentType: string | undefined, fileName?: string): boolean {
+  return previewKindOf(contentType, fileName) !== undefined;
 }
 
 /** Tài liệu và phiên bản đang xem trước. */
@@ -23,6 +79,13 @@ export interface PreviewTarget {
   readonly title: string;
   /** Ví dụ "Bản 3". */
   readonly subtitle?: string;
+  /**
+   * Thông tin phiên bản nơi gọi đã có: biết trước tệp quá lớn thì báo ngay,
+   * không xin URL (và không ghi nhật ký "xem") cho một lần xem không thành.
+   */
+  readonly fileName?: string;
+  readonly contentType?: string;
+  readonly sizeBytes?: number;
 }
 
 export interface DocumentPreviewProps {
@@ -32,17 +95,100 @@ export interface DocumentPreviewProps {
 }
 
 type Loaded =
-  | { readonly kind: 'pdf' | 'image'; readonly url: string }
+  | { readonly kind: 'pdf' | 'image' | 'video' | 'audio'; readonly url: string }
   | { readonly kind: 'docx'; readonly blob: Blob }
+  | { readonly kind: 'sheet'; readonly sheets: readonly SheetSource[] }
+  | { readonly kind: 'text'; readonly text: string; readonly truncated: boolean }
   | { readonly kind: 'error'; readonly message: string };
+
+class PreviewTooLargeError extends Error {}
+
+function tooLargeMessage(limit: number): string {
+  return `Tệp lớn hơn ${Math.round(limit / MB)} MB, quá nặng để xem trước trong trình duyệt. Hãy tải xuống để mở.`;
+}
+
+/**
+ * Tải tệp về trình duyệt, không quá `max` byte. `cutAt`: chỉ lấy chừng đó byte
+ * đầu rồi dừng (văn bản dài); không có thì vượt `max` là lỗi.
+ */
+async function fetchBytes(
+  url: string,
+  max: number,
+  cutAt?: number,
+): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Không tải được tệp (HTTP ${response.status}).`);
+  const declared = Number(response.headers?.get('content-length'));
+  if (declared > max) throw new PreviewTooLargeError(tooLargeMessage(max));
+  const limit = cutAt ?? max;
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > limit && !cutAt) throw new PreviewTooLargeError(tooLargeMessage(max));
+    return { bytes: bytes.byteLength > limit ? bytes.slice(0, limit) : bytes, truncated: bytes.byteLength > limit };
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      if (!cutAt) throw new PreviewTooLargeError(tooLargeMessage(max));
+      truncated = true;
+      break;
+    }
+  }
+  const bytes = new Uint8Array(Math.min(total, limit));
+  let offset = 0;
+  for (const chunk of chunks) {
+    const part = chunk.subarray(0, Math.min(chunk.byteLength, bytes.byteLength - offset));
+    bytes.set(part, offset);
+    offset += part.byteLength;
+    if (offset >= bytes.byteLength) break;
+  }
+  return { bytes, truncated };
+}
+
+/** UTF-8; tệp bị cắt giữa một ký tự nhiều byte thì bỏ phần dở đó. */
+function decodeText(bytes: Uint8Array, truncated: boolean): string {
+  const decoder = new TextDecoder('utf-8');
+  const text = decoder.decode(bytes, { stream: truncated });
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+/** JSON trọn vẹn thì dàn lại cho dễ đọc; hỏng hay bị cắt thì để nguyên. */
+function prettyText(text: string, fileName: string, contentType: string, truncated: boolean): string {
+  if (truncated || !(contentType === 'application/json' || extensionOf(fileName) === 'json')) return text;
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+function isZip(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
 
 /**
  * Khung xem trước tài liệu, phủ gần kín màn hình.
  *
  * - PDF: trình xem PDF có sẵn của trình duyệt, qua URL ký sẵn mở tại chỗ.
- * - Ảnh: hiện thẳng.
+ * - Ảnh: hiện thẳng. Video, âm thanh: trình phát của trình duyệt.
  * - Word (.docx): tải tệp về trình duyệt rồi dựng thành trang bằng
- *   `docx-preview`. Tệp không đi qua dịch vụ xem trước bên ngoài nào.
+ *   `docx-preview`.
+ * - Excel (.xlsx): đọc bằng `exceljs` rồi dựng bảng, chuyển sheet bằng tab ở
+ *   dưới. CSV cũng thành bảng.
+ * - Văn bản thuần: chữ mono, 1 MB đầu.
+ *
+ * Tệp không đi qua dịch vụ xem trước bên ngoài nào. PowerPoint, Word/Excel đời
+ * cũ không có thư viện đọc tin cậy trong trình duyệt nên vẫn phải tải xuống.
  *
  * URL lấy theo chế độ `preview`, nên nhật ký truy cập ghi là "xem" chứ không
  * phải "tải xuống".
@@ -58,17 +204,52 @@ export function DocumentPreview({ target, onClose, onDownload }: DocumentPreview
 
     void (async () => {
       try {
+        // Biết trước loại và cỡ tệp thì chặn tệp quá lớn trước khi xin URL.
+        const expected = previewKindOf(target.contentType, target.fileName);
+        const expectedLimit = expected ? PREVIEW_MAX_BYTES[expected] : undefined;
+        if (expectedLimit && target.sizeBytes != null && target.sizeBytes > expectedLimit) {
+          setLoaded({ kind: 'error', message: tooLargeMessage(expectedLimit) });
+          return;
+        }
+
         const ticket = await api.getDownloadTicket(target.documentId, target.versionId, 'preview');
         if (!alive) return;
-        if (ticket.contentType === 'application/pdf') {
-          setLoaded({ kind: 'pdf', url: ticket.downloadUrl });
-        } else if (ticket.contentType.startsWith('image/')) {
-          setLoaded({ kind: 'image', url: ticket.downloadUrl });
-        } else if (ticket.contentType === DOCX) {
+        const kind = previewKindOf(ticket.contentType, ticket.fileName);
+        const limit = kind ? PREVIEW_MAX_BYTES[kind] ?? Infinity : Infinity;
+        if (kind === 'pdf' || kind === 'image' || kind === 'video' || kind === 'audio') {
+          setLoaded({ kind, url: ticket.downloadUrl });
+        } else if (kind === 'docx') {
           const response = await fetch(ticket.downloadUrl);
           if (!response.ok) throw new Error(`Không tải được tệp (HTTP ${response.status}).`);
           const blob = await response.blob();
           if (alive) setLoaded({ kind: 'docx', blob });
+        } else if (kind === 'spreadsheet') {
+          const { bytes } = await fetchBytes(ticket.downloadUrl, limit);
+          if (!alive) return;
+          // .xlsx là tệp zip; tệp mang nhãn Excel mà không phải zip là .xls đời cũ.
+          if (!isZip(bytes)) {
+            setLoaded({ kind: 'error', message: 'Tệp Excel đời cũ (.xls) chưa xem trước được, hãy tải xuống để mở.' });
+            return;
+          }
+          try {
+            const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+            const sheets = await readWorkbookPreview(buffer);
+            if (alive) setLoaded({ kind: 'sheet', sheets });
+          } catch {
+            if (alive) {
+              setLoaded({ kind: 'error', message: 'Không đọc được tệp Excel này. Hãy tải xuống để mở bằng Excel.' });
+            }
+          }
+        } else if (kind === 'csv') {
+          const { bytes } = await fetchBytes(ticket.downloadUrl, limit);
+          if (!alive) return;
+          const grid = parseCsvGrid(decodeText(bytes, false));
+          setLoaded({ kind: 'sheet', sheets: [{ name: ticket.fileName, build: () => grid }] });
+        } else if (kind === 'text') {
+          const { bytes, truncated } = await fetchBytes(ticket.downloadUrl, limit, TEXT_PREVIEW_BYTES);
+          if (!alive) return;
+          const text = prettyText(decodeText(bytes, truncated), ticket.fileName, ticket.contentType, truncated);
+          setLoaded({ kind: 'text', text, truncated });
         } else {
           setLoaded({
             kind: 'error',
@@ -174,6 +355,27 @@ export function DocumentPreview({ target, onClose, onDownload }: DocumentPreview
             <img className={styles.previewImage} src={loaded.url} alt={target.title} />
           ) : null}
           {loaded?.kind === 'docx' ? <div ref={docxRef} className={styles.previewDocx} /> : null}
+          {loaded?.kind === 'sheet' ? <SheetPreview key={target.documentId + (target.versionId ?? '')} sheets={loaded.sheets} /> : null}
+          {loaded?.kind === 'text' ? (
+            <div className={styles.previewTextWrap}>
+              {loaded.truncated ? (
+                <p className={styles.sheetPreviewNote} role="note">
+                  Chỉ hiển thị 1 MB đầu của tệp, tải xuống để xem đầy đủ.
+                </p>
+              ) : null}
+              <pre className={styles.previewText}>{loaded.text}</pre>
+            </div>
+          ) : null}
+          {loaded?.kind === 'video' ? (
+            <video className={styles.previewMedia} src={loaded.url} controls preload="metadata" aria-label={target.title}>
+              Trình duyệt không phát được video này, hãy tải xuống để xem.
+            </video>
+          ) : null}
+          {loaded?.kind === 'audio' ? (
+            <audio className={styles.previewAudio} src={loaded.url} controls preload="metadata" aria-label={target.title}>
+              Trình duyệt không phát được tệp âm thanh này, hãy tải xuống để nghe.
+            </audio>
+          ) : null}
         </div>
       </div>
     </div>,
