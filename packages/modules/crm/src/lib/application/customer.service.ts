@@ -13,7 +13,7 @@ import {
   type UpdateCustomerRequest,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmCustomerReference } from '@enterprise-platform/contracts-integration';
-import { CrmConflictError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
+import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { normalizeCustomerCode } from '../domain/customer-code.js';
 import {
   isUuid,
@@ -101,6 +101,7 @@ export class CustomerService {
     const scope = await this.scopes.resolve(actor);
     const code = normalizeCustomerCode(request.code);
     const record = this.record(request, actor.userId);
+    assertCreditChangeAllowed(actor, record);
     assertOwnerInScope(scope, record.ownerUserId);
     await this.assertTaxCodeConfirmed(actor.tenantId, record.taxCode, request.confirmDuplicateTaxCode);
     const id = await this.customers.createCustomer(actor.tenantId, code, record, actor.userId);
@@ -114,6 +115,7 @@ export class CustomerService {
     const code = normalizeCustomerCode(request.code) ?? current.code;
     // Trường không gửi (undefined) giữ giá trị cũ; gửi `null` là xoá.
     const record = this.record(withDefaults(request, current), current.ownerUserId);
+    assertCreditChangeAllowed(actor, record, current);
     if (record.ownerUserId !== current.ownerUserId) assertOwnerInScope(scope, record.ownerUserId);
     if (record.taxCode !== current.taxCode) {
       await this.assertTaxCodeConfirmed(actor.tenantId, record.taxCode, request.confirmDuplicateTaxCode, id);
@@ -241,6 +243,18 @@ export class CustomerService {
       note: optionalText(request.note, 2000, 'ghi chú'),
       ownerUserId: optionalId(request.ownerUserId, 'người phụ trách') ?? defaultOwner,
     };
+  }
+}
+
+function assertCreditChangeAllowed(
+  actor: CrmActor,
+  next: Pick<CustomerRecord, 'creditLimit' | 'paymentTermDays'>,
+  current?: Pick<CustomerDetail, 'creditLimit' | 'paymentTermDays'>,
+): void {
+  const changed = next.creditLimit !== (current?.creditLimit ?? null) ||
+    next.paymentTermDays !== (current?.paymentTermDays ?? null);
+  if (changed && !actor.isTenantAdmin && actor.canWriteCustomerCredit !== true) {
+    throw new CrmForbiddenError('Bạn không có quyền đổi hạn mức tín dụng hoặc thời hạn thanh toán.');
   }
 }
 

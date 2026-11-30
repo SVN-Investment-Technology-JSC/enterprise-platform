@@ -95,6 +95,7 @@ describe('CrmAccessGuard', () => {
       canWriteContract: false,
       canWriteReceivable: false,
       canApproveOrderCredit: false,
+      canWriteCustomerCredit: false,
       canApproveReceivableAdjustment: false,
       canWriteWarranty: false,
       canReadReport: false,

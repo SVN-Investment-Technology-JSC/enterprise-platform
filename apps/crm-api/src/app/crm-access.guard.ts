@@ -69,6 +69,7 @@ export class CrmAccessGuard implements CanActivate {
       canWriteContract: can('crm.contract.write'),
       canWriteReceivable: can('crm.receivable.write'),
       canApproveOrderCredit: can('crm.order.credit.approve'),
+      canWriteCustomerCredit: can('crm.customer.credit.write'),
       canApproveReceivableAdjustment: can('crm.receivable.adjustment.approve'),
       canWriteWarranty: can('crm.warranty.write'),
       canReadReport: can('crm.report.read'),

@@ -28,6 +28,7 @@ export function crmCapabilities(actor: CrmActor): CrmCapabilities {
     canWriteContract: actor.canWriteContract,
     canWriteReceivable: actor.canWriteReceivable,
     canApproveOrderCredit: actor.canApproveOrderCredit === true,
+    canWriteCustomerCredit: actor.canWriteCustomerCredit === true,
     canApproveReceivableAdjustment: actor.canApproveReceivableAdjustment === true,
     canWriteWarranty: actor.canWriteWarranty,
     canReadReport: actor.canReadReport,
