@@ -27,6 +27,9 @@ export const canApprove = (actor: FinanceActor, kind: FinanceVoucherKind) =>
 export const canReverse = (actor: FinanceActor, kind: FinanceVoucherKind) =>
   can(actor, FINANCE_KIND_PERMISSIONS[kind].reverse);
 
+export const canDeleteVoucher = (actor: FinanceActor, kind: FinanceVoucherKind) =>
+  can(actor, FINANCE_KIND_PERMISSIONS[kind].delete);
+
 export const approvableKinds = (actor: FinanceActor): FinanceVoucherKind[] =>
   FINANCE_VOUCHER_KINDS.filter((kind) => canApprove(actor, kind));
 export const creatableKinds = (actor: FinanceActor): FinanceVoucherKind[] =>

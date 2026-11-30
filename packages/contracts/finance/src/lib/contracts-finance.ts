@@ -777,9 +777,9 @@ export interface SaveFinanceSettingsRequest {
 export interface FinanceCapabilities {
   canManage: boolean;
   canReadAll: boolean;
-  receipt: { create: boolean; approve: boolean; reverse?: boolean };
-  payment: { create: boolean; approve: boolean; reverse?: boolean };
-  transfer: { create: boolean; approve: boolean; reverse?: boolean };
+  receipt: { create: boolean; approve: boolean; reverse?: boolean; delete?: boolean };
+  payment: { create: boolean; approve: boolean; reverse?: boolean; delete?: boolean };
+  transfer: { create: boolean; approve: boolean; reverse?: boolean; delete?: boolean };
   canManageAccounts: boolean;
   canReadReports: boolean;
   canManageSettings: boolean;
@@ -789,11 +789,11 @@ export interface FinanceCapabilities {
 
 /** Quyền tạo/duyệt theo loại phiếu. */
 export const FINANCE_KIND_PERMISSIONS: Readonly<
-  Record<FinanceVoucherKind, { create: string; approve: string; reverse: string }>
+  Record<FinanceVoucherKind, { create: string; approve: string; reverse: string; delete: string }>
 > = {
-  RECEIPT: { create: 'finance.receipt.create', approve: 'finance.receipt.approve', reverse: 'finance.receipt.reverse' },
-  PAYMENT: { create: 'finance.payment.create', approve: 'finance.payment.approve', reverse: 'finance.payment.reverse' },
-  TRANSFER: { create: 'finance.transfer.create', approve: 'finance.transfer.approve', reverse: 'finance.transfer.reverse' },
+  RECEIPT: { create: 'finance.receipt.create', approve: 'finance.receipt.approve', reverse: 'finance.receipt.reverse', delete: 'finance.receipt.delete' },
+  PAYMENT: { create: 'finance.payment.create', approve: 'finance.payment.approve', reverse: 'finance.payment.reverse', delete: 'finance.payment.delete' },
+  TRANSFER: { create: 'finance.transfer.create', approve: 'finance.transfer.approve', reverse: 'finance.transfer.reverse', delete: 'finance.transfer.delete' },
 };
 
 /* --------------------------- Hàm tính dùng chung --------------------------- */

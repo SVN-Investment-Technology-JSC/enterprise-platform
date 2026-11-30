@@ -20,7 +20,7 @@ import {
   type FinanceVoucherSource,
   type FinanceVoucherSourceStatus,
 } from '@enterprise-platform/contracts-finance';
-import { canApprove, type FinanceActor } from '../domain/finance.access.js';
+import { canApprove, canDeleteVoucher, type FinanceActor } from '../domain/finance.access.js';
 import { FinanceError, conflict, forbidden, invalid, invalidMany, notFound } from '../domain/finance.error.js';
 import { FINANCE_SYSTEM_ACTOR_ID } from '../domain/procedure-attributes.js';
 import { isValidDate, type NormalizedVoucher } from '../domain/voucher.rules.js';
@@ -596,7 +596,7 @@ export async function cancelSourcedVoucher(
   const kind = row.kind as FinanceVoucherKind;
   const source = await loadSourceRow(db, tenantId, voucherId, true);
   if (row.approval_mode !== 'INHERITED' || !source) throw conflict('FINANCE_VOUCHER_STATE', 'Phiếu không tạo từ hồ sơ quy trình.');
-  if (!canApprove(actor, kind)) throw forbidden('Bạn không có quyền huỷ loại phiếu này.');
+  if (!canApprove(actor, kind) || !canDeleteVoucher(actor, kind)) throw forbidden('Bạn không có quyền huỷ loại phiếu này.');
   if (row.status !== 'DRAFT' || (source.status !== 'OPEN' && source.status !== 'RETURNED'))
     throw conflict('FINANCE_SOURCE_STATE', row.status === 'CANCELLED' ? 'Phiếu đã huỷ.' : 'Phiếu không còn chờ ghi sổ.');
   const reason = `Kế toán huỷ phiếu ${String(row.code)}${note?.trim() ? `: ${note.trim()}` : ''}`.slice(0, 2000);

@@ -96,7 +96,7 @@ const sourceRow = (over: Partial<Row> = {}): Row => ({
   ...over,
 });
 
-const accountant: FinanceActor = { tenantId: TENANT, userId: ACCOUNTANT, displayName: 'Kế toán Lan', permissions: ['finance.receipt.approve', 'finance.receipt.reverse'] };
+const accountant: FinanceActor = { tenantId: TENANT, userId: ACCOUNTANT, displayName: 'Kế toán Lan', permissions: ['finance.receipt.approve', 'finance.receipt.reverse', 'finance.receipt.delete'] };
 
 describe('phiếu thu từ CRM vào hàng chờ: báo người duyệt phiếu thu trong cùng giao dịch', () => {
   it('tạo mới: người lập là hệ thống, người đề nghị lưu ở snapshot, phát finance.approval.requested với quyền duyệt phiếu thu', async () => {

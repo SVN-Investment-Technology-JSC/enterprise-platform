@@ -259,6 +259,7 @@ describe('computeVoucherPermissions', () => {
     createdBy: 'u1',
     actorId: 'u1',
     canCreate: true,
+    canDelete: true,
     canApprove: false,
     allowSelfApproval: false,
     approvalMode: 'DIRECT',
@@ -281,6 +282,7 @@ describe('computeVoucherPermissions', () => {
   });
 
   it('chủ phiếu sửa, gửi duyệt, huỷ, xoá được khi còn nháp; người khác thì không', () => {
+    expect(computeVoucherPermissions({ ...base, canDelete: false })).toMatchObject({ canEdit: true, canCancel: false, canDelete: false });
     expect(computeVoucherPermissions(base)).toMatchObject({ canEdit: true, canSubmit: true, canCancel: true, canDelete: true, canApprove: false });
     expect(computeVoucherPermissions({ ...base, actorId: 'u2' })).toMatchObject({ canEdit: false, canSubmit: false, canDelete: false });
   });

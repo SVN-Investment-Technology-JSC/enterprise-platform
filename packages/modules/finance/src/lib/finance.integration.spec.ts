@@ -12,6 +12,7 @@ import { FakeFinanceStorage, TestFinanceDatabase, dropTestDatabase } from './fin
 const integration = process.env.FINANCE_TEST_ADMIN_URL ? describe : describe.skip;
 
 const CREATE_ALL = ['finance.receipt.create', 'finance.payment.create', 'finance.transfer.create'];
+const DELETE_ALL = ['finance.receipt.delete', 'finance.payment.delete', 'finance.transfer.delete'];
 const APPROVE_ALL = ['finance.receipt.approve', 'finance.payment.approve', 'finance.transfer.approve', 'finance.read', 'finance.report.read'];
 
 integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (PostgreSQL)', () => {
@@ -26,13 +27,13 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
   /** Không có phiên Procedure: các test dùng duyệt trực tiếp nên không gọi sang Procedure. */
   const session = {};
-  const accountant = actor('Kế toán viên', CREATE_ALL);
-  const approver = actor('Kế toán trưởng', APPROVE_ALL);
+  const accountant = actor('Kế toán viên', [...CREATE_ALL, ...DELETE_ALL]);
+  const approver = actor('Kế toán trưởng', [...APPROVE_ALL, ...DELETE_ALL]);
   const reverser = actor('Người đảo phiếu', ['finance.payment.reverse', 'finance.receipt.reverse']);
   const admin2 = actor('Quản trị tài chính', ['finance.manage']);
   const bookLocker = actor('Phụ trách khoá sổ', ['finance.books.lock']);
   // Kế toán kiêm nhiệm vừa lập vừa có quyền duyệt: dùng để kiểm quy tắc không tự duyệt.
-  const maker = actor('Kế toán kiêm nhiệm', [...CREATE_ALL, ...APPROVE_ALL]);
+  const maker = actor('Kế toán kiêm nhiệm', [...CREATE_ALL, ...APPROVE_ALL, ...DELETE_ALL]);
   const outsider = actor('Nhân viên khác', ['finance.receipt.create']);
 
   let accountA: string;
@@ -794,6 +795,18 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect((await app.voucher(maker, mine.id)).permissions.approveBlockedReason).toMatch(/tự duyệt/);
     await app.cancel(accountant, session, incomplete.id);
     await app.cancel(maker, session, mine.id);
+  });
+
+  it.each(['RECEIPT', 'PAYMENT', 'TRANSFER'] as const)('xoá %s cần quyền đúng loại phiếu', async (kind) => {
+    const draft = await app.createVoucher(accountant, { kind, voucherDate: today, postingDate: today, content: 'Kiểm quyền xoá' });
+    const creator = { ...accountant, permissions: [...CREATE_ALL, 'finance.manage'] };
+    const key = 'finance.' + kind.toLowerCase() + '.delete';
+    expect((await app.voucher(creator, draft.id)).permissions).toMatchObject({ canEdit: true, canCancel: false, canDelete: false });
+    await rejects(app.deleteVoucher(creator, draft.id), 'FINANCE_FORBIDDEN');
+    await rejects(app.cancel(creator, session, draft.id), 'FINANCE_FORBIDDEN');
+    const deleter = { ...creator, permissions: [...CREATE_ALL, key] };
+    await app.deleteVoucher(deleter, draft.id);
+    await rejects(app.voucher(creator, draft.id), 'FINANCE_NOT_FOUND');
   });
 
   it('Huỷ: phiếu chưa ghi sổ bị xoá hẳn (dấu vết ở sự kiện status-changed); phiếu đã ghi sổ được đảo bút toán rồi ẩn khỏi danh sách', async () => {
