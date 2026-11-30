@@ -70,7 +70,7 @@ export function ConfigView({
   readonly canManageDelegations?: boolean;
   readonly onChanged: () => void;
 }) {
-  const [tab, setTab] = useState<ConfigTab>(canConfigure ? 'workflows' : 'settings');
+  const [tab, setTab] = useState<ConfigTab>(canConfigure ? 'workflows' : 'register');
   return (
     <div className={styles.page}>
       <div className={styles.tabs} role="tablist">

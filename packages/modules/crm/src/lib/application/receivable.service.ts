@@ -36,7 +36,7 @@ export function requireReceivableRead(actor: CrmActor): void {
   throw new CrmForbiddenError('Bạn không có quyền xem sổ công nợ và phiếu thu.');
 }
 
-function requireReceivableWriter(actor: CrmActor): void {
+export function requireReceivableWriter(actor: CrmActor): void {
   if (!actor.canWriteReceivable) throw new CrmForbiddenError('Bạn không có quyền thu tiền, điều chỉnh công nợ.');
 }
 

@@ -86,10 +86,10 @@ describe('CustomerService', () => {
   it('hạn mức và hạn thanh toán cần quyền riêng khi tạo, sửa hoặc xóa giá trị', async () => {
     const { store, service } = setup();
     await expect(service.create(writer, { name: 'A', creditLimit: 1 })).rejects.toMatchObject({ statusCode: 403 });
-    await expect(service.update(writer, CUSTOMER_ID, { version: 3, paymentTermDays: null })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.update(writer, CUSTOMER_ID, { version: 3, code: 'KH-01', name: 'Công ty A', paymentTermDays: null })).rejects.toMatchObject({ statusCode: 403 });
     expect(store.createCustomer).not.toHaveBeenCalled();
     expect(store.updateCustomer).not.toHaveBeenCalled();
-    await service.update({ ...writer, canWriteCustomerCredit: true }, CUSTOMER_ID, { version: 3, paymentTermDays: null });
+    await service.update({ ...writer, canWriteCustomerCredit: true }, CUSTOMER_ID, { version: 3, code: 'KH-01', name: 'Công ty A', paymentTermDays: null });
     expect(store.updateCustomer.mock.calls[0][3]).toMatchObject({ paymentTermDays: null, creditLimit: 1000 });
   });
 

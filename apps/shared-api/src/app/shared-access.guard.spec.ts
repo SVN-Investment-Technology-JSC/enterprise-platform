@@ -93,7 +93,7 @@ describe('SharedAccessGuard chia sẻ thư mục', () => {
   it('quyền chia sẻ chỉ mở PUT chia sẻ và không cấp quyền ghi tài liệu', async () => {
     jest.mocked(jwtVerify).mockResolvedValue({
       payload: { principal: { kind: 'tenant-user', userId: 'u1', sessionId: 's1', tenantId: 't1' } },
-    } as Awaited<ReturnType<typeof jwtVerify>>);
+    } as unknown as Awaited<ReturnType<typeof jwtVerify>>);
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({

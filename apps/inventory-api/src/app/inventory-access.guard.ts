@@ -1,6 +1,6 @@
 import { TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
 import type { InventoryActor } from '@enterprise-platform/module-inventory';
-import { tenantActionHeld } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionHeld } from '@enterprise-platform/contracts-identity';
 import { ModuleAccess } from '@enterprise-platform/platform-module-access';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
@@ -106,6 +106,7 @@ export class InventoryAccessGuard implements CanActivate {
     }
 
     const held = decision.principal.permissions;
+    const tenantAdmin = isTenantAdmin(decision.principal.roles);
     const required = requiredInventoryPermission(request);
     if (required && !tenantActionHeld(held, required)) {
       throw new ForbiddenException({
