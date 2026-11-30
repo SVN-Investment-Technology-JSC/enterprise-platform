@@ -683,7 +683,7 @@ describe('TradeItemsPage', () => {
       fireEvent.change(filterSelect('Lọc theo trạng thái'), { target: { value } });
 
     it('mặc định chỉ hiện mặt hàng đang dùng; chọn Ngừng dùng thì hiện mã ngừng kèm nhãn trạng thái', async () => {
-      render(<TradeItemsPage canManage warehouses={warehouses} />);
+      render(<TradeItemsPage canManage canDeleteMaterial warehouses={warehouses} />);
       await screen.findByText('Cáp điện', { selector: 'td span' });
       expect(screen.queryByText('Mã cũ', { selector: 'td span' })).toBeNull();
       expect(screen.getAllByText('Đang dùng').length).toBeGreaterThan(0);
@@ -695,7 +695,7 @@ describe('TradeItemsPage', () => {
 
     it('mã ngừng dùng: drawer chỉ đọc (không có Sửa), có Dùng lại; dùng lại gọi Kho và báo bằng toast', async () => {
       const onChanged = jest.fn();
-      render(<TradeItemsPage canManage warehouses={warehouses} onChanged={onChanged} />);
+      render(<TradeItemsPage canManage canDeleteMaterial warehouses={warehouses} onChanged={onChanged} />);
       await screen.findByText('Cáp điện', { selector: 'td span' });
       chooseStatus('INACTIVE');
       fireEvent.click(await screen.findByText('Mã cũ', { selector: 'td span' }));
@@ -710,7 +710,7 @@ describe('TradeItemsPage', () => {
     });
 
     it('mã đang dùng không có nút Dùng lại nhưng vẫn sửa được', async () => {
-      render(<TradeItemsPage canManage warehouses={warehouses} />);
+      render(<TradeItemsPage canManage canDeleteMaterial warehouses={warehouses} />);
       fireEvent.click(await screen.findByText('Cáp điện', { selector: 'td span' }));
       const drawer = screen.getByRole('dialog', { name: 'Chi tiết VT-001' });
       expect(within(drawer).queryByRole('button', { name: 'Dùng lại' })).toBeNull();
@@ -719,7 +719,7 @@ describe('TradeItemsPage', () => {
 
     it('xóa mã chưa có liên kết: gọi Kho, đóng drawer, báo bằng toast', async () => {
       const onChanged = jest.fn();
-      render(<TradeItemsPage canManage warehouses={warehouses} onChanged={onChanged} />);
+      render(<TradeItemsPage canManage canDeleteMaterial warehouses={warehouses} onChanged={onChanged} />);
       fireEvent.click(await screen.findByText('Cáp điện', { selector: 'td span' }));
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Chi tiết VT-001' })).getByRole('button', { name: 'Xóa' }));
       await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('VT-001'));
@@ -730,7 +730,7 @@ describe('TradeItemsPage', () => {
 
     it('xóa mã đã có liên kết: Kho từ chối, lý do hiện trong drawer và drawer vẫn mở', async () => {
       mockDelete.mockRejectedValue(new Error('Mã VT-001 đã có liên kết nên không xoá được: bút toán kho (7).'));
-      render(<TradeItemsPage canManage warehouses={warehouses} />);
+      render(<TradeItemsPage canManage canDeleteMaterial warehouses={warehouses} />);
       fireEvent.click(await screen.findByText('Cáp điện', { selector: 'td span' }));
       const drawer = screen.getByRole('dialog', { name: 'Chi tiết VT-001' });
       fireEvent.click(within(drawer).getByRole('button', { name: 'Xóa' }));
