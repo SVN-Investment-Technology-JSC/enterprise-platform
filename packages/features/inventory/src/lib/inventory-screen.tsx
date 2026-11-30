@@ -1558,6 +1558,7 @@ export function InventoryScreen() {
               {stockSubTab === 'goods' ? (
                 <TradeItemsPage
                   canManage={canManage}
+                  canDeleteMaterial={workspace.permissions?.canDeleteMaterial}
                   warehouses={workspace.warehouses}
                   stock={workspace.stock}
                   catalog={settings?.['catalog.trade']?.value}

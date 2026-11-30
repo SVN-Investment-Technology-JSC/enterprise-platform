@@ -129,6 +129,7 @@ export class InventoryAccessGuard implements CanActivate {
       userId: decision.principal.userId,
       displayName: decision.principal.displayName,
       canManage: tenantActionHeld(held, 'inventory.manage'),
+      canDeleteMaterial: tenantActionHeld(held, 'inventory.material.delete'),
       canWriteTransactions: tenantActionHeld(held, 'inventory.transaction.write'),
       canApproveDocuments: tenantActionHeld(held, 'inventory.document.approve'),
       canWriteQuality: tenantActionHeld(held, 'inventory.quality.write'),

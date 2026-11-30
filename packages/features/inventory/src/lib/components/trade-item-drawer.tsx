@@ -135,7 +135,7 @@ export function TradeItemDrawer({
    * Xoá hẳn mã chưa có liên kết nào (dữ liệu rác, tạo nhầm). Kho từ chối và nêu từng liên kết khi mã đã được dùng;
    * lúc đó lỗi hiện trong drawer.
    */
-  onDelete: () => Promise<void> | void;
+  onDelete?: () => Promise<void> | void;
   onClose: () => void;
 }) {
   const userName = useUserLabel();
@@ -166,7 +166,7 @@ export function TradeItemDrawer({
   const remove = async () => {
     setError(undefined);
     try {
-      await onDelete();
+      await onDelete?.();
     } catch (cause) {
       setError(submitErrorMessage(cause, 'Không xóa được mặt hàng.'));
     }
@@ -260,7 +260,7 @@ export function TradeItemDrawer({
                 Dùng lại
               </Button>
             ) : null}
-            {canManage && !editing ? (
+            {canManage && onDelete && !editing ? (
               <Popconfirm
                 title="Xóa mặt hàng?"
                 description={`Xóa hẳn "${item.name}" (${item.code}). Chỉ xóa được khi mã chưa có tồn, bút toán, chứng từ hay liên kết nào; nếu đã dùng, hãy chọn Ngừng dùng.`}

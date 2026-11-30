@@ -52,6 +52,7 @@ export class InventoryController {
     const actor = this.actor(request);
     return {
       canManage: actor.canManage,
+      canDeleteMaterial: actor.canManage && actor.canDeleteMaterial === true,
       canWriteTransactions: actor.canManage || actor.canWriteTransactions === true,
       canWriteQuality: actor.canWriteQuality ?? actor.canManage,
       canApproveDocuments: actor.canApproveDocuments ?? actor.canManage,

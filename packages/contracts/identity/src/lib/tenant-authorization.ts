@@ -398,6 +398,7 @@ export type FinanceAction = (typeof FINANCE_PERMISSION_ACTIONS)[number]['key'];
 
 export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
+  { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết' },
   { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Xem kho và tài sản' },
   {
     key: 'inventory.manage',
@@ -643,6 +644,7 @@ export function isTenantAdmin(roles: readonly string[] | undefined): boolean {
  * Cố ý KHÔNG gồm `workspace.document.delete`: xóa tài liệu phải được cấp đích danh.
  */
 export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> = {
+  'inventory.material.delete': ['inventory.read'],
   'inventory.manage': [
     'inventory.read',
     'inventory.transaction.write',
