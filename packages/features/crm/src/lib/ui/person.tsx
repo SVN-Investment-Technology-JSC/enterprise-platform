@@ -7,9 +7,9 @@ import styles from './kit.module.scss';
 
 const PALETTE = ['#2563eb', '#0891b2', '#059669', '#7c3aed', '#db2777', '#ea580c', '#4f46e5', '#0d9488', '#9333ea', '#c2410c'];
 
-/** Hai chữ cái đầu: chữ đầu của họ (từ đầu) và của tên (từ cuối), viết hoa. */
+/** Hai chữ cái đầu: chữ đầu của họ (từ đầu) và của tên (từ cuối), viết hoa; bỏ đuôi trong ngoặc như "(đã nghỉ)". */
 export function initialsOf(name: string | null | undefined): string {
-  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  const words = (name ?? '').replace(/\s*\([^()]*\)\s*$/, '').trim().split(/\s+/).filter(Boolean);
   if (!words.length) return '?';
   const first = words[0][0] ?? '';
   const last = words.length > 1 ? (words[words.length - 1][0] ?? '') : (words[0][1] ?? '');
@@ -58,7 +58,7 @@ export function PersonChip({
   );
 }
 
-/** Tên người theo `userId` trong danh bạ CRM; người đã rời danh bạ thì hiện "Người dùng khác". */
+/** Tên người theo `userId` trong danh bạ CRM; người đã nghỉ kèm "(đã nghỉ)"; không có thì "Người dùng khác". */
 export function PersonById({
   people,
   userId,
@@ -77,7 +77,8 @@ export function PersonById({
 }) {
   if (!userId) return fallbackName ? <PersonChip name={fallbackName} sub={sub} size={size} /> : <PersonChip name={undefined} emptyText={emptyText} />;
   const person = people.find((item) => item.userId === userId);
-  return <PersonChip name={person?.displayName ?? fallbackName ?? 'Người dùng khác'} userId={userId} sub={sub} size={size} />;
+  const name = person?.inactive ? `${person.displayName} (đã nghỉ)` : person?.displayName;
+  return <PersonChip name={name ?? fallbackName ?? 'Người dùng khác'} userId={userId} sub={sub} size={size} />;
 }
 
 /** Nhiều người chồng lên nhau (tối đa `max`, còn lại "+n"), tên đủ ở tooltip. */
@@ -98,9 +99,9 @@ export function AvatarStack({ names, max = 4, size = 24 }: { names: readonly str
   );
 }
 
-/** Tuỳ chọn người cho `SearchableSelect`: tên, kèm chữ cái đầu ở ô huy hiệu để dễ nhận ra. */
+/** Tuỳ chọn người cho `SearchableSelect`: tên, kèm chữ cái đầu ở ô huy hiệu để dễ nhận ra. Bỏ người đã nghỉ. */
 export function personOptions(people: readonly CrmPerson[], currentUserId?: string): SearchableSelectOption[] {
-  const options = people.map((person) => ({
+  const options = people.filter((person) => !person.inactive).map((person) => ({
     value: person.userId,
     label: person.displayName,
     description: person.userId === currentUserId ? 'Tôi' : undefined,

@@ -53,6 +53,18 @@ export interface OrganizationMember {
   readonly reportsToPositionOverrideId?: string;
 }
 
+/**
+ * Người đã nghỉ: tài khoản bị khoá hoặc ngừng hoạt động nhưng còn liên kết hồ sơ nhân viên
+ * (`core_schema.employees.user_id`). Chỉ để tra tên theo id cho dữ liệu lịch sử; không đưa vào ô
+ * chọn người, người duyệt, người nhận thông báo hay phạm vi tổ chức.
+ */
+export interface OrganizationFormerMember {
+  readonly userId: string;
+  readonly displayName: string;
+  readonly employeeCode?: string;
+  readonly inactive: true;
+}
+
 export interface OrganizationUnit {
   readonly id: string;
   readonly treeId?: string;
@@ -88,6 +100,8 @@ export interface TenantOrganizationSnapshot {
   readonly units: readonly OrganizationUnit[];
   readonly positions: readonly OrganizationPosition[];
   readonly members: readonly OrganizationMember[];
+  /** Chỉ để tra tên; không phải thành viên. Bản cũ của Tenant Core không có trường này. */
+  readonly formerMembers?: readonly OrganizationFormerMember[];
   readonly trees?: readonly OrganizationTreeInfo[];
   readonly membershipSubjects: Readonly<
     Record<

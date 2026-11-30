@@ -230,9 +230,9 @@ function StatusPicker({
   );
 }
 
-/** "Nguyễn Văn An" → "NA": chữ đầu của họ và của tên gọi. */
+/** "Nguyễn Văn An" → "NA": chữ đầu của họ và của tên gọi; bỏ đuôi trong ngoặc như "(đã nghỉ)". */
 export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  const words = name.replace(/\s*\([^()]*\)\s*$/, '').trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return '?';
   const first = words[0].charAt(0);
   const last = words.length > 1 ? words[words.length - 1].charAt(0) : '';

@@ -633,9 +633,9 @@ function DependencyPanel({
   );
 }
 
-/** Chữ cái đầu của họ và tên, ví dụ "Nguyễn Quản Lý" → "NL". */
+/** Chữ cái đầu của họ và tên, ví dụ "Nguyễn Quản Lý" → "NL"; bỏ đuôi trong ngoặc như "(đã nghỉ)". */
 function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const parts = name.replace(/\s*\([^()]*\)\s*$/, '').trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
   const first = parts[0][0] ?? '';
   const last = parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : '';
