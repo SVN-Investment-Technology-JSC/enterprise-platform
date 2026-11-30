@@ -117,6 +117,10 @@ const openGroup = async () => fireEvent.click(await screen.findByRole('button', 
 /** Tay nắm đổi độ rộng cột nhắc tên; các tiêu đề bảng cũng có tay nắm role separator nên phải gọi theo tên. */
 const SIDE_HANDLE = 'Kéo để đổi độ rộng cột nhắc tên';
 
+// Máy chạy CI chậm hơn nhiều khi nhiều dự án web chạy song song: các ca dựng cả trang Công việc của tôi có lúc vượt
+// 5 giây mặc định dù cục bộ chỉ mất khoảng 1 giây (CI PR 219: ca 'đổi trạng thái xong...' quá giờ, nx dừng cả lượt).
+jest.setTimeout(15000);
+
 describe('Công việc của tôi: phân trang theo nhóm', () => {
   it('chỉ vẽ một trang dòng của nhóm; đổi trang gọi API trang 2, về trang 1 lấy từ bộ nhớ', async () => {
     render(<MyWorkView />);
