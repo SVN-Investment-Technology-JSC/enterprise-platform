@@ -533,6 +533,8 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt bài viết và bình luận' },
   { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục' },
   { key: 'crm.read', group: 'Kinh doanh', label: 'Xem CRM trong phạm vi dữ liệu của mình' },
+  { key: 'crm.order.credit.approve', group: 'Kinh doanh', label: 'Duyệt vượt hạn mức công nợ đơn bán' },
+  { key: 'crm.receivable.adjustment.approve', group: 'Kinh doanh', label: 'Duyệt và huỷ điều chỉnh công nợ' },
   { key: 'crm.read.all', group: 'Kinh doanh', label: 'Xem toàn bộ dữ liệu CRM' },
   {
     key: 'crm.opportunity.write',
@@ -693,6 +695,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'crm.order.write': ['crm.read'],
   'crm.contract.write': ['crm.read'],
   'crm.receivable.write': ['crm.read'],
+  'crm.order.credit.approve': ['crm.read'],
+  'crm.receivable.adjustment.approve': ['crm.read'],
   'crm.warranty.write': ['crm.read'],
   'crm.report.read': ['crm.read'],
   'crm.document.write': ['crm.read'],

@@ -23,7 +23,7 @@ jest.mock('../crm-context', () => ({
   useCrm: () => ({ capabilities: mockCapabilities, people: [{ userId: 'ql1', displayName: 'Trần Quản Lý' }], currentUserId: 'u1' }),
 }));
 
-const MANAGER = { ...CRM_NO_CAPABILITIES, canRead: true, canManage: true } as CrmCapabilities;
+const APPROVER: CrmCapabilities = { ...CRM_NO_CAPABILITIES, canApproveOrderCredit: true };
 
 function credit(patch: Partial<OrderCreditRequest> = {}): OrderCreditRequest {
   return {
@@ -48,7 +48,7 @@ const order = (patch: Partial<OrderCreditRequest> = {}, status: SalesOrderDetail
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockCapabilities = MANAGER;
+  mockCapabilities = APPROVER;
 });
 
 describe('Duyệt vượt hạn mức trên đơn (khối duyệt chung)', () => {
@@ -90,13 +90,13 @@ describe('Duyệt vượt hạn mức trên đơn (khối duyệt chung)', () =>
   });
 
   it('không có quyền hoặc duyệt qua Quy trình: chỉ thấy đang chờ ai, không có nút', () => {
-    mockCapabilities = { ...CRM_NO_CAPABILITIES, canRead: true } as CrmCapabilities;
+    mockCapabilities = { ...CRM_NO_CAPABILITIES, canReadAll: true, canManage: true, canApproveReceivableAdjustment: true };
     const { unmount } = render(<OrderCreditCallout detail={order()} onDecided={jest.fn()} />);
     expect(screen.getByText(/Người có quyền duyệt công nợ/)).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     unmount();
 
-    mockCapabilities = MANAGER;
+    mockCapabilities = APPROVER;
     render(<OrderCreditCallout detail={order({ mode: 'PROCEDURE', procedureInstanceCode: 'HS-0012' })} onDecided={jest.fn()} />);
     expect(screen.getByText(/hồ sơ HS-0012/)).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();

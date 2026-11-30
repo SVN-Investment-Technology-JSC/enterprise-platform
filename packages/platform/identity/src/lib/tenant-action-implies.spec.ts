@@ -54,6 +54,15 @@ describe('luật manage bao hàm quyền hẹp', () => {
     }
   });
 
+  it.each([
+    ['crm.manage', 'crm.order.credit.approve'],
+    ['crm.read.all', 'crm.receivable.adjustment.approve'],
+  ])('%s không cấp %s', (existing, sensitive) => {
+    expect(catalog.has(sensitive)).toBe(true);
+    expect(expandTenantActions([existing])).not.toContain(sensitive);
+    expect(tenantActionHeld([existing], sensitive)).toBe(false);
+  });
+
   it('quyền hẹp không kéo ngược lên manage', () => {
     expect(tenantActionHeld(['inventory.read'], 'inventory.manage')).toBe(false);
     expect(

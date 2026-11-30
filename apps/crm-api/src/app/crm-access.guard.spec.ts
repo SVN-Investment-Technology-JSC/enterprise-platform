@@ -94,6 +94,8 @@ describe('CrmAccessGuard', () => {
       canWriteOrder: false,
       canWriteContract: false,
       canWriteReceivable: false,
+      canApproveOrderCredit: false,
+      canApproveReceivableAdjustment: false,
       canWriteWarranty: false,
       canReadReport: false,
       canWriteDocument: false,
@@ -120,6 +122,20 @@ describe('CrmAccessGuard', () => {
     const { guard, context, request } = user(['crm.manage']);
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(request.crmActor).toMatchObject({ canManage: true, canReadAll: true, canWriteQuote: false });
+  });
+
+  it.each([
+    ['crm.order.credit.approve', true, false],
+    ['crm.receivable.adjustment.approve', false, true],
+    ['crm.read.all', false, false],
+  ])('quyền công nợ cấp riêng: %s', async (action, order, adjustment) => {
+    const { guard, context, request } = user([action]);
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.crmActor).toMatchObject({
+      canApproveOrderCredit: order,
+      canApproveReceivableAdjustment: adjustment,
+      canWriteReceivable: false,
+    });
   });
 
   it('quyền tài liệu: crm.document.write và crm.document.delete tách riêng; crm.manage kéo theo ghi, không kéo theo xoá', async () => {
