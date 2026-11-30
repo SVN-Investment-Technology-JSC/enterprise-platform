@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Còn 28 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Còn 27 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -124,6 +124,10 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | Action đợt Quy trình | Ranh giới kiểm tra |
 |---|---|
 | `procedure.definition.delete` | Cần quyền thiết kế. Bản lưu trữ được xóa mềm, còn bản khác chỉ được xóa khi chưa có hồ sơ tham chiếu. |
+
+| Action đợt Hồ sơ & Tài liệu | Ranh giới kiểm tra |
+|---|---|
+| `shared.folder.share` | Xem và cập nhật quyền chia sẻ, mở danh bạ chia sẻ. Cần quyền Quản lý trên thư mục hoặc quyền quản trị kho. |
 
 ### Trung bình (68)
 
@@ -1454,7 +1458,7 @@ Hiện tại `packages/contracts/identity/src/lib/tenant-authorization.ts` mới
 | `shared.document.lock` | `Hồ sơ & Tài liệu` | Khoá và mở khoá tài liệu (kể cả mở khoá hộ) | **Đề xuất tách chi tiết** | Hiện `POST /v1/documents/:id/lock` dùng `shared.document.write`, `DELETE /v1/documents/:id/lock` kiểm `canWriteDocuments \|\| canDeleteDocuments` ở Guard và quyền `manager` thư mục để mở khoá hộ. Tách riêng giúp phân quyền rõ cho người kiểm soát phiên bản / gỡ khoá khi nhân sự nghỉ việc mà không cần cấp `shared.manage`. |
 | `shared.document.confidential` | `Hồ sơ & Tài liệu` | Xem tài liệu có độ mật Hạn chế và Mật toàn kho | **Đề xuất mới** | Hiện quyền xem tài liệu `confidential` chỉ phụ thuộc `role === 'manager'` trên thư mục hoặc `shared.manage` (dẫn tới muốn đọc công văn mật phải trao quyền quản trị cả kho). Bổ sung tương tự `correspondence.letter.confidential` để kiểm soát tập trung trong `canSee()`. |
 | `shared.folder.manage` | `Hồ sơ & Tài liệu` | Tạo, chuyển và xoá thư mục gốc của kho | **Đề xuất tách chi tiết** | Tách phần quản trị cấu trúc khung cây thư mục gốc (`POST /v1/folders` không có `parentId`, `PATCH /v1/folders/:id` đổi `parentId`, `DELETE /v1/folders/:id` khi `depth === 0`) ra khỏi `shared.manage` tổng quát nếu cần phân tách giữa người quản lý cấu trúc kho và người quản trị hạ tầng lưu trữ. |
-| `shared.folder.share` | `Hồ sơ & Tài liệu` | Chia sẻ và phân quyền thư mục | **Đề xuất tách chi tiết** | Hiện `GET /v1/folders/:id/shares`, `PUT /v1/folders/:id/shares`, `GET /v1/directory` và nút `Chia sẻ` chỉ kiểm `shared.manage \|\| (role === 'manager' && shared.document.write)`. Tách quyền riêng giúp kiểm soát ai được phép cấp quyền chia sẻ (tránh người tạo thư mục tự ý chia sẻ ra `Mọi người`). |
+| `shared.folder.share` | `Hồ sơ & Tài liệu` | Chia sẻ và phân quyền thư mục | **Đã triển khai** | Kiểm tra quyền riêng ở màn chia sẻ, API đọc và cập nhật quyền chia sẻ, và API danh bạ. Giữ phạm vi quản lý theo thư mục. |
 | `shared.trash.purge` | `Hồ sơ & Tài liệu` | Xoá vĩnh viễn và dọn sạch Thùng rác | **Đề xuất tách chi tiết** | Hiện `DELETE /v1/trash/:kind/:id` và `DELETE /v1/trash` (`requirePurge`) bắt buộc đồng thời `shared.document.delete && shared.manage`. Nên tách thành action đích danh (không tự implied bởi `shared.manage` hay `shared.document.delete`) vì đây là thao tác mất dữ liệu vật lý không thể khôi phục. |
 | `shared.nas.write` | `Hồ sơ & Tài liệu` | Tạo, sửa, di chuyển và tải tệp lên Kho NAS | **Đề xuất tách chi tiết** | Hiện thao tác ghi trên `NasView` (`/v1/nas/shares/:share/uploads\|folders\|rename\|move`) dùng chung `shared.document.write`. Tách riêng để kiểm soát việc đẩy tệp trực tiếp lên NAS nội bộ độc lập với kho tài liệu công ty trên ERP. |
 | `shared.nas.delete` | `Hồ sơ & Tài liệu` | Xoá tệp và thư mục trên Kho NAS | **Đề xuất mới** | Hiện `POST /v1/nas/shares/:share/delete` và nút `Xoá` trên `NasView` chỉ kiểm `shared.document.write` (bỏ qua hoàn toàn `shared.document.delete`!), đây là rủi ro mất dữ liệu trên NAS. Cần tách quyền xoá NAS riêng biệt. |

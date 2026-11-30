@@ -82,6 +82,10 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 | `inventory.document.reverse` | Đảo chứng từ kho đã ghi sổ. Cần cả `inventory.document.approve` và tuân thủ quy định về tự đảo chứng từ do mình lập. |
 | `procedure.definition.delete` | Cần quyền thiết kế quy trình. Bản lưu trữ được xoá mềm để giữ hồ sơ cũ. Chỉ xoá hẳn bản chưa có hồ sơ tham chiếu. |
 
+## Quyền chia sẻ thư mục Hồ sơ & Tài liệu
+
+`shared.folder.share` cho phép xem, cập nhật quyền chia sẻ và mở danh bạ chia sẻ. Người được cấp cần có quyền Quản lý ở thư mục hoặc quyền quản trị kho. Quản trị tenant có sẵn quyền này.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới
