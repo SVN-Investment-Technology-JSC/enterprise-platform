@@ -117,6 +117,8 @@ integration('Bán hàng GĐ C: tài liệu, phạm vi, quyền và điều kiệ
     displayName: 'Người dùng',
     canWriteOpportunity: true,
     canWriteDocument: true,
+    // Như quyền thật: crm.document.write kéo theo crm.document.internal.read (TENANT_ACTION_IMPLIES).
+    canReadInternalDocument: true,
     ...extra,
   });
   const nv1 = actorOf(NV1);

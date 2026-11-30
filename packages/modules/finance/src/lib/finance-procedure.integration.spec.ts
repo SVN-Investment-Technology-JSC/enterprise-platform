@@ -34,8 +34,8 @@ integration('Tài chính: duyệt phiếu qua quy trình (PostgreSQL, Procedure 
   const originalFetch = global.fetch;
 
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
-  const accountant = actor('Kế toán viên', ['finance.payment.create', 'finance.receipt.create']);
-  const chief = actor('Kế toán trưởng', ['finance.payment.approve', 'finance.receipt.approve', 'finance.read', 'finance.report.read']);
+  const accountant = actor('Kế toán viên', ['finance.payment.create', 'finance.receipt.create', 'finance.payment.delete', 'finance.receipt.delete']);
+  const chief = actor('Kế toán trưởng', ['finance.payment.approve', 'finance.payment.reverse', 'finance.receipt.approve', 'finance.read', 'finance.report.read']);
   const manager = actor('Quản trị tài chính', ['finance.manage']);
   const session = { cookie: 'ep_access=abc', csrf: 'csrf' };
 

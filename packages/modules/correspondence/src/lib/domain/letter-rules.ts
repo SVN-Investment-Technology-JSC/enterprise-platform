@@ -20,6 +20,9 @@ export interface LetterViewer {
   readonly canCreateOutgoing: boolean;
   readonly canPublish: boolean;
   readonly canArchive: boolean;
+  readonly canDeleteLetter?: boolean;
+  readonly canRevokeLetter?: boolean;
+  readonly canMentionConfidential?: boolean;
   readonly canReadAll: boolean;
   readonly canReadConfidential: boolean;
   /** Đơn vị người đó trực tiếp thuộc về theo sơ đồ tổ chức (không tính đơn vị cha). */
@@ -346,17 +349,18 @@ export function letterActions(viewer: LetterViewer, letter: LetterFacts): Letter
     publish: !incoming && stage === 'publishing' && closesLetter(viewer, letter),
     updateDelivery: !incoming && stage === 'archived' && viewer.canPublish,
     cancel: open && (viewer.canRegister || (stage === 'drafting' && letter.authorUserId === viewer.userId)),
-    requestRevoke: stage === 'archived' && clerkOfDirection(viewer, letter.direction),
+    requestRevoke: stage === 'archived' && (viewer.isTenantAdmin || viewer.canRevokeLetter === true) && clerkOfDirection(viewer, letter.direction),
     decideRevoke: stage === 'revoking' && (Boolean(letter.revokeApproverIds?.includes(viewer.userId)) || viewer.isTenantAdmin),
     withdrawRevoke:
-      stage === 'revoking' && (letter.revokeRequestedBy === viewer.userId || clerkOfDirection(viewer, letter.direction)),
+      stage === 'revoking' && (letter.revokeRequestedBy === viewer.userId || ((viewer.isTenantAdmin || viewer.canRevokeLetter === true) && clerkOfDirection(viewer, letter.direction))),
     remind: open && stage !== 'received' && (Boolean(viewer.canTrack || viewer.isTenantAdmin) || waitsOnCurrentStep(viewer, letter)),
-    remove: stage === 'cancelled' && (viewer.isTenantAdmin || viewer.canRegister || viewer.canPublish || viewer.canArchive),
+    remove: stage === 'cancelled' && (viewer.isTenantAdmin || viewer.canDeleteLetter === true),
     returnTargets: targets,
     returnSteps,
     defaultReturnTarget:
       active?.rejectTo && targets.includes(active.rejectTo) ? active.rejectTo : targets.includes('previous-step') ? 'previous-step' : targets[0],
     comment: letter.stage !== 'cancelled',
+    mention: letter.stage !== 'cancelled' && (!letter.restricted || viewer.isTenantAdmin || viewer.canMentionConfidential === true),
     reply: incoming && viewer.canCreateOutgoing && letter.stage !== 'cancelled',
     attachKinds: [...attachKinds],
   };

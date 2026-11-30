@@ -25,7 +25,7 @@ describe('phân bổ lần thu', () => {
 
 describe('thao tác theo quyền', () => {
   const writer = { ...CRM_NO_CAPABILITIES, canWriteReceivable: true };
-  const manager = { ...CRM_NO_CAPABILITIES, canManage: true };
+  const manager = { ...CRM_NO_CAPABILITIES, canApproveReceivableAdjustment: true };
 
   it('lần thu bị trả lại hoặc bị từ chối thì sửa gửi lại, huỷ', () => {
     expect(receiptActions({ status: 'RETURNED', voucherError: null }, writer)).toEqual(['resend', 'cancel']);

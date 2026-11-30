@@ -2618,6 +2618,7 @@ export interface DemoCapabilities {
   canWriteTransactions: boolean;
   canWriteQuality?: boolean;
   canApproveDocuments?: boolean;
+  canReverseDocuments?: boolean;
   canCreateStocktake?: boolean;
   canApproveStocktake?: boolean;
 }
@@ -2627,6 +2628,7 @@ const FULL_CAPABILITIES: DemoCapabilities = {
   canWriteTransactions: true,
   canWriteQuality: true,
   canApproveDocuments: true,
+  canReverseDocuments: true,
   canCreateStocktake: true,
   canApproveStocktake: true,
 };

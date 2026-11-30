@@ -264,15 +264,17 @@ export function DocumentDetail({
               ) : isCurrent ? (
                 <span className={`${styles.badge} ${styles.badgeSuccess}`}>Hiện hành</span>
               ) : null}
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label={`Tải xuống v${version.versionNo}`}
-                disabled={!done}
-                onClick={() => onDownload(version.id)}
-              >
-                <Download size={13} />
-              </button>
+              {rights.download ? (
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  aria-label={`Tải xuống v${version.versionNo}`}
+                  disabled={!done}
+                  onClick={() => onDownload(version.id)}
+                >
+                  <Download size={13} />
+                </button>
+              ) : null}
             </div>
           );
         })}
@@ -299,9 +301,11 @@ export function DocumentDetail({
             Xem
           </button>
         ) : null}
-        <button type="button" className={styles.buttonGhost} disabled={!uploaded} onClick={() => onDownload()}>
-          Tải xuống
-        </button>
+        {rights.download ? (
+          <button type="button" className={styles.buttonGhost} disabled={!uploaded} onClick={() => onDownload()}>
+            Tải xuống
+          </button>
+        ) : null}
         {canEdit ? (
           <>
             <button type="button" className={styles.buttonGhost} disabled={busy} onClick={onNewVersion}>

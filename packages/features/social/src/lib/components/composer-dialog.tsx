@@ -311,7 +311,7 @@ export function ComposerDialog({
     ? groups.find((item) => item.id === destination)
     : undefined;
   const inGroup = Boolean(destination);
-  const canManageGroupTopics = group?.myMembership?.role === 'admin' || canManageTopics;
+  const canManageGroupTopics = group?.myMembership?.role === 'admin' || me.canAdminGroups === true;
 
   // Nạp chủ đề của nhóm đang chọn; đổi nơi đăng thì bỏ chủ đề đã chọn (chủ đề thuộc về từng nhóm).
   useEffect(() => {

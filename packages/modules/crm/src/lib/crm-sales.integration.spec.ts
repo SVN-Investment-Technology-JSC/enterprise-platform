@@ -108,8 +108,16 @@ integration('Bán hàng GĐ2: khách hàng, lead, cơ hội, hoạt động (Pos
     (await handle.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM crm_schema.${table}`)).rows[0].n;
 
   describe('khách hàng', () => {
+    it('đặt hạn mức tín dụng hoặc thời hạn thanh toán cần crm.customer.credit.write; thiếu thì 403, không tạo khách', async () => {
+      const before = await count('customers');
+      await expect(customers.create(seller(NV1), { name: 'Khách xin hạn mức', creditLimit: 1_000_000 })).rejects.toMatchObject({ statusCode: 403 });
+      await expect(customers.create(seller(NV1), { name: 'Khách xin hạn thanh toán', paymentTermDays: 15 })).rejects.toMatchObject({ statusCode: 403 });
+      expect(await count('customers')).toBe(before);
+    });
+
     it('TC-CUS-01: mã tự sinh KH000001, mọi trường lưu đúng, người phụ trách mặc định là người tạo', async () => {
-      const created = await customers.create(seller(NV1), {
+      // Hạn mức tín dụng là quyền riêng (crm.customer.credit.write), không đi theo quyền ghi khách hàng.
+      const created = await customers.create({ ...seller(NV1), canWriteCustomerCredit: true }, {
         name: 'Công ty TNHH Minh Anh',
         taxCode: '0109999999',
         address: '12 Láng Hạ',

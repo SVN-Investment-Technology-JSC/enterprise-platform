@@ -1180,7 +1180,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     const date = requireDate(body.effectiveDate, 'effectiveDate'),
       reason = requireText(body.reason, 'reason', 2000);

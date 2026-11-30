@@ -12,6 +12,7 @@ import { FakeFinanceStorage, TestFinanceDatabase, dropTestDatabase } from './fin
 const integration = process.env.FINANCE_TEST_ADMIN_URL ? describe : describe.skip;
 
 const CREATE_ALL = ['finance.receipt.create', 'finance.payment.create', 'finance.transfer.create'];
+const DELETE_ALL = ['finance.receipt.delete', 'finance.payment.delete', 'finance.transfer.delete'];
 const APPROVE_ALL = ['finance.receipt.approve', 'finance.payment.approve', 'finance.transfer.approve', 'finance.read', 'finance.report.read'];
 
 integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (PostgreSQL)', () => {
@@ -26,11 +27,13 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
   /** Không có phiên Procedure: các test dùng duyệt trực tiếp nên không gọi sang Procedure. */
   const session = {};
-  const accountant = actor('Kế toán viên', CREATE_ALL);
-  const approver = actor('Kế toán trưởng', APPROVE_ALL);
+  const accountant = actor('Kế toán viên', [...CREATE_ALL, ...DELETE_ALL]);
+  const approver = actor('Kế toán trưởng', [...APPROVE_ALL, ...DELETE_ALL]);
+  const reverser = actor('Người đảo phiếu', ['finance.payment.reverse', 'finance.receipt.reverse']);
   const admin2 = actor('Quản trị tài chính', ['finance.manage']);
+  const bookLocker = actor('Phụ trách khoá sổ', ['finance.books.lock']);
   // Kế toán kiêm nhiệm vừa lập vừa có quyền duyệt: dùng để kiểm quy tắc không tự duyệt.
-  const maker = actor('Kế toán kiêm nhiệm', [...CREATE_ALL, ...APPROVE_ALL]);
+  const maker = actor('Kế toán kiêm nhiệm', [...CREATE_ALL, ...APPROVE_ALL, ...DELETE_ALL]);
   const outsider = actor('Nhân viên khác', ['finance.receipt.create']);
 
   let accountA: string;
@@ -333,22 +336,24 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   it('đảo phiếu đã ghi sổ: bút toán đảo giữ nguyên số liệu; đảo phiếu thu đã tiêu hết tiền bị chặn', async () => {
     const paid = await post(payment(500_000));
     const after = await balance(accountA);
-    // Huỷ phiếu đã ghi sổ (đảo bút toán) chỉ dành cho người có quyền duyệt.
+    // Duyệt ghi sổ và đảo phiếu là hai quyền riêng.
     await rejects(app.cancel(accountant, session, paid.id, 'x'), 'FINANCE_FORBIDDEN');
-    await rejects(app.reverse(approver, paid.id, undefined), 'FINANCE_INVALID', /lý do/);
+    await rejects(app.cancel(approver, session, paid.id, 'x'), 'FINANCE_FORBIDDEN');
+    await rejects(app.reverse(approver, paid.id, 'x'), 'FINANCE_FORBIDDEN');
+    await rejects(app.reverse(reverser, paid.id, undefined), 'FINANCE_INVALID', /lý do/);
     await rejects(app.reverse(accountant, paid.id, 'Nhầm'), 'FINANCE_FORBIDDEN');
-    const reversed = await app.reverse(approver, paid.id, 'Chi nhầm đối tượng');
+    const reversed = await app.reverse(reverser, paid.id, 'Chi nhầm đối tượng');
     expect(reversed.status).toBe('CANCELLED');
     expect(reversed.events.at(-1)?.action).toBe('REVERSED');
     expect(await balance(accountA)).toBe(after! + 500_000);
-    await rejects(app.reverse(approver, paid.id, 'lần hai'), 'FINANCE_VOUCHER_STATE');
+    await rejects(app.reverse(reverser, paid.id, 'lần hai'), 'FINANCE_VOUCHER_STATE');
 
     // Thu vào quỹ rồi chi hết: đảo phiếu thu sẽ làm âm quỹ nên bị chặn.
     const incoming = await post(receipt({ accountId: cash, lines: [line('Thu mới', 1, 300_000)] }));
     const cashNow = (await balance(cash))!;
     await post(payment(cashNow, { accountId: cash }));
     expect(await balance(cash)).toBe(0);
-    await rejects(app.reverse(approver, incoming.id, 'Đảo thử'), 'FINANCE_INSUFFICIENT_BALANCE');
+    await rejects(app.reverse(reverser, incoming.id, 'Đảo thử'), 'FINANCE_INSUFFICIENT_BALANCE');
   });
 
   it('sổ cái chỉ thêm: không sửa hay xoá được bút toán; sổ tài khoản có số dư sau từng dòng', async () => {
@@ -367,10 +372,12 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   it('khoá sổ: không duyệt phiếu có ngày hạch toán trong kỳ đã khoá và không duyệt phiếu ngày tương lai', async () => {
     const old = await app.createVoucher(accountant, receipt({ voucherDate: '2026-03-10', postingDate: '2026-03-10', content: 'Thu bổ sung kỳ cũ' }));
     await app.submit(accountant, old.id);
-    await app.saveSettings(admin2, { booksLockedUntil: '2026-03-31' });
+    await rejects(app.saveSettings(admin2, { booksLockedUntil: '2026-03-31' }), 'FINANCE_FORBIDDEN');
+    await rejects(app.saveSettings(bookLocker, { booksLockedUntil: '2026-03-31', allowSelfApproval: true }), 'FINANCE_FORBIDDEN');
+    await app.saveSettings(bookLocker, { booksLockedUntil: '2026-03-31' });
     await rejects(app.approve(approver, old.id), 'FINANCE_INVALID', /khoá đến ngày 2026-03-31/);
     await rejects(app.saveSettings(accountant, { booksLockedUntil: null }), 'FINANCE_FORBIDDEN');
-    await app.saveSettings(admin2, { booksLockedUntil: null });
+    await app.saveSettings(bookLocker, { booksLockedUntil: null });
     expect((await app.approve(approver, old.id)).status).toBe('APPROVED');
 
     const future = await app.createVoucher(accountant, receipt({ postingDate: '2099-01-01', voucherDate: '2099-01-01' }));
@@ -379,9 +386,9 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     await app.cancel(accountant, session, future.id);
 
     // Khoá đến hôm nay: không đảo được phiếu vì bút toán đảo ghi vào hôm nay.
-    await app.saveSettings(admin2, { booksLockedUntil: today });
-    await rejects(app.reverse(approver, old.id, 'Đảo kỳ khoá'), 'FINANCE_INVALID', /khoá/);
-    await app.saveSettings(admin2, { booksLockedUntil: null });
+    await app.saveSettings(bookLocker, { booksLockedUntil: today });
+    await rejects(app.reverse(reverser, old.id, 'Đảo kỳ khoá'), 'FINANCE_INVALID', /khoá/);
+    await app.saveSettings(bookLocker, { booksLockedUntil: null });
   });
 
   it('tài khoản đã có bút toán vẫn đổi được số dư đầu kỳ (đồng bộ tay từ MISA); không đổi được ngày bắt đầu sử dụng hay loại tài khoản; không ngừng dùng khi còn phiếu chờ duyệt', async () => {
@@ -612,7 +619,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect(String(approved.p['summary'])).toContain('Kế toán trưởng đã duyệt và ghi sổ phiếu');
     expect(String(approved.p['summary'])).toContain('Ghi chú: Đã đối chiếu');
 
-    await app.reverse(approver, draft.id, 'Chi nhầm');
+    await app.reverse(reverser, draft.id, 'Chi nhầm');
     const reversed = (await outbox(posted.code, 'finance.voucher.status-changed')).at(-1);
     expect(reversed?.p).toMatchObject({ status: 'REVERSED', requesterUserId: accountant.userId });
 
@@ -790,6 +797,18 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     await app.cancel(maker, session, mine.id);
   });
 
+  it.each(['RECEIPT', 'PAYMENT', 'TRANSFER'] as const)('xoá %s cần quyền đúng loại phiếu', async (kind) => {
+    const draft = await app.createVoucher(accountant, { kind, voucherDate: today, postingDate: today, content: 'Kiểm quyền xoá' });
+    const creator = { ...accountant, permissions: [...CREATE_ALL, 'finance.manage'] };
+    const key = 'finance.' + kind.toLowerCase() + '.delete';
+    expect((await app.voucher(creator, draft.id)).permissions).toMatchObject({ canEdit: true, canCancel: false, canDelete: false });
+    await rejects(app.deleteVoucher(creator, draft.id), 'FINANCE_FORBIDDEN');
+    await rejects(app.cancel(creator, session, draft.id), 'FINANCE_FORBIDDEN');
+    const deleter = { ...creator, permissions: [...CREATE_ALL, key] };
+    await app.deleteVoucher(deleter, draft.id);
+    await rejects(app.voucher(creator, draft.id), 'FINANCE_NOT_FOUND');
+  });
+
   it('Huỷ: phiếu chưa ghi sổ bị xoá hẳn (dấu vết ở sự kiện status-changed); phiếu đã ghi sổ được đảo bút toán rồi ẩn khỏi danh sách', async () => {
     const draft = await app.createVoucher(accountant, payment(7_000, { content: 'Chi để huỷ' }));
     await app.submit(accountant, draft.id);
@@ -808,7 +827,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     const before = await balance(accountA);
     const paid = await post(payment(9_000, { content: 'Chi rồi huỷ' }));
     expect(await balance(accountA)).toBe((before ?? 0) - 9_000);
-    const result = await app.cancel(approver, session, paid.id);
+    const result = await app.cancel(reverser, session, paid.id);
     expect(result).toMatchObject({ id: paid.id, deleted: false });
     expect(await balance(accountA)).toBe(before);
     // Sổ cái chỉ thêm: còn bút toán gốc và bút toán đảo; phiếu ẩn khỏi danh sách, không tính vào số đếm theo trạng thái.

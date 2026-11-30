@@ -14,6 +14,8 @@ export interface SocialPrincipal {
   readonly canModerate: boolean;
   /** `social.manage` */
   readonly canManage: boolean;
+  readonly canAdminGroups?: boolean;
+  readonly canReadDirectory?: boolean;
 }
 
 export function mayRead(actor: SocialPrincipal): boolean {
@@ -46,4 +48,8 @@ export function mayPinPost(actor: SocialPrincipal): boolean {
 
 export function mayCommentOnPost(actor: SocialPrincipal): boolean {
   return mayWrite(actor);
+}
+
+export function mayReadDirectory(actor: SocialPrincipal): boolean {
+  return actor.isTenantAdmin || actor.canReadDirectory === true;
 }

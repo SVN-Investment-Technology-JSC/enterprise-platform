@@ -395,14 +395,15 @@ describe('SalesOrderService: huỷ, đóng, đợt giao, yêu cầu xuất', () 
 
   it('hoàn tất không huỷ được; đóng tay cần quản lý và lý do', async () => {
     const done = setup(order({ status: 'DONE' }));
-    await expect(done.service.cancel(actor({ canReadAll: true }), ORDER, { revision: 5, reason: 'x', confirmReturn: true })).rejects.toMatchObject({
+    await expect(done.service.cancel(actor({ canCancelShippedOrder: true }), ORDER, { revision: 5, reason: 'x', confirmReturn: true })).rejects.toMatchObject({
       statusCode: 409,
       code: 'ORDER_NOT_CANCELLABLE',
     });
     const delivered = setup(order({ status: 'DELIVERED' }));
     await expect(delivered.service.close(actor(), ORDER, { revision: 5, reason: 'Xoá nợ' })).rejects.toMatchObject({ statusCode: 403 });
-    await expect(delivered.service.close(actor({ canReadAll: true }), ORDER, { revision: 5 })).rejects.toMatchObject({ code: 'REASON_REQUIRED' });
-    await delivered.service.close(actor({ canReadAll: true }), ORDER, { revision: 5, reason: 'Xoá nợ bằng điều chỉnh' });
+    await expect(delivered.service.close(actor({ canReadAll: true }), ORDER, { revision: 5, reason: 'x' })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(delivered.service.close(actor({ canCloseOrder: true }), ORDER, { revision: 5 })).rejects.toMatchObject({ code: 'REASON_REQUIRED' });
+    await delivered.service.close(actor({ canCloseOrder: true }), ORDER, { revision: 5, reason: 'Xoá nợ bằng điều chỉnh' });
     expect(delivered.store.transition).toHaveBeenCalledWith(TENANT, ORDER, 5, expect.objectContaining({ to: 'DONE', action: 'close' }), USER);
   });
 
@@ -444,7 +445,7 @@ describe('SalesOrderService: huỷ, đóng, đợt giao, yêu cầu xuất', () 
 
     it('đơn Đã giao đủ huỷ được: quản lý kinh doanh, có xác nhận nhập trả', async () => {
       const { store, dispatcher, service } = setup(deliveredOrder());
-      await service.cancel(actor({ canReadAll: true }), ORDER, { revision: 5, reason: 'Khách trả hàng', confirmReturn: true });
+      await service.cancel(actor({ canCancelShippedOrder: true }), ORDER, { revision: 5, reason: 'Khách trả hàng', confirmReturn: true });
       expect(store.cancel).toHaveBeenCalledWith(TENANT, ORDER, 5, 'DELIVERED', 'Khách trả hàng', USER);
       expect(dispatcher.dispatch).toHaveBeenCalledWith(TENANT);
     });
@@ -452,7 +453,7 @@ describe('SalesOrderService: huỷ, đóng, đợt giao, yêu cầu xuất', () 
     it('có đợt đã xuất: người ghi đơn thường bị chặn 403; quản lý chưa xác nhận thì 409 RETURN_CONFIRMATION_REQUIRED', async () => {
       const { store, service } = setup(order({ status: 'PARTIAL', deliveries: [issuedDelivery()] }));
       await expect(service.cancel(actor(), ORDER, { revision: 5, reason: 'x', confirmReturn: true })).rejects.toMatchObject({ statusCode: 403 });
-      await expect(service.cancel(actor({ canManage: true }), ORDER, { revision: 5, reason: 'x' })).rejects.toMatchObject({
+      await expect(service.cancel(actor({ canCancelShippedOrder: true }), ORDER, { revision: 5, reason: 'x' })).rejects.toMatchObject({
         statusCode: 409,
         code: 'RETURN_CONFIRMATION_REQUIRED',
         details: { deliveries: ['DH2600001-01'] },
@@ -477,19 +478,19 @@ describe('SalesOrderService: huỷ, đóng, đợt giao, yêu cầu xuất', () 
       const cancelled = (delivery = issuedDelivery({ returnStatus: 'CANCELLED' })) => order({ status: 'CANCELLED', deliveries: [delivery] });
       const ok = setup(cancelled());
       await expect(ok.service.requestDeliveryReturn(actor(), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({ statusCode: 403 });
-      await ok.service.requestDeliveryReturn(actor({ canReadAll: true }), ORDER, DELIVERY, { revision: 5, reason: 'Khách đồng ý trả' });
+      await ok.service.requestDeliveryReturn(actor({ canCancelShippedOrder: true }), ORDER, DELIVERY, { revision: 5, reason: 'Khách đồng ý trả' });
       expect(ok.store.requestDeliveryReturn).toHaveBeenCalledWith(TENANT, ORDER, 5, DELIVERY, { reason: 'Khách đồng ý trả', actorId: USER });
       expect(ok.dispatcher.dispatch).toHaveBeenCalledWith(TENANT);
 
       const waiting = setup(cancelled(issuedDelivery({ returnStatus: 'REQUESTED' })));
-      await expect(waiting.service.requestDeliveryReturn(actor({ canReadAll: true }), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({
+      await expect(waiting.service.requestDeliveryReturn(actor({ canCancelShippedOrder: true }), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({
         code: 'RETURN_NOT_REQUESTABLE',
       });
       const live = setup(deliveredOrder());
-      await expect(live.service.requestDeliveryReturn(actor({ canReadAll: true }), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({
+      await expect(live.service.requestDeliveryReturn(actor({ canCancelShippedOrder: true }), ORDER, DELIVERY, { revision: 5 })).rejects.toMatchObject({
         code: 'RETURN_NOT_REQUESTABLE',
       });
-      await expect(ok.service.requestDeliveryReturn(actor({ canReadAll: true }), ORDER, 'khac', { revision: 5 })).rejects.toMatchObject({ statusCode: 404 });
+      await expect(ok.service.requestDeliveryReturn(actor({ canCancelShippedOrder: true }), ORDER, 'khac', { revision: 5 })).rejects.toMatchObject({ statusCode: 404 });
     });
   });
 

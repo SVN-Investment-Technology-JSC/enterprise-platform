@@ -24,6 +24,12 @@ export const canCreate = (actor: FinanceActor, kind: FinanceVoucherKind) =>
 export const canApprove = (actor: FinanceActor, kind: FinanceVoucherKind) =>
   can(actor, FINANCE_KIND_PERMISSIONS[kind].approve);
 
+export const canReverse = (actor: FinanceActor, kind: FinanceVoucherKind) =>
+  can(actor, FINANCE_KIND_PERMISSIONS[kind].reverse);
+
+export const canDeleteVoucher = (actor: FinanceActor, kind: FinanceVoucherKind) =>
+  can(actor, FINANCE_KIND_PERMISSIONS[kind].delete);
+
 export const approvableKinds = (actor: FinanceActor): FinanceVoucherKind[] =>
   FINANCE_VOUCHER_KINDS.filter((kind) => canApprove(actor, kind));
 export const creatableKinds = (actor: FinanceActor): FinanceVoucherKind[] =>
@@ -50,9 +56,11 @@ export function hasAnyFinanceAccess(actor: FinanceActor): boolean {
   return (
     can(actor, 'finance.read') ||
     creatableKinds(actor).length > 0 ||
+    FINANCE_VOUCHER_KINDS.some((kind) => canReverse(actor, kind)) ||
     approvableKinds(actor).length > 0 ||
     can(actor, 'finance.account.manage') ||
     can(actor, 'finance.report.read') ||
-    can(actor, 'finance.settings.manage')
+    can(actor, 'finance.settings.manage') ||
+    can(actor, 'finance.books.lock')
   );
 }

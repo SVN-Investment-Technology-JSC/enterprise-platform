@@ -2063,6 +2063,8 @@ export interface HrmPayrollPeriod {
   readonly updatedAt: string;
 }
 
+export type HrmPayrollEligibleTimesheet = Pick<HrmTimesheetPeriod, 'id' | 'periodCode' | 'fromDate' | 'toDate'>;
+
 export interface CreatePayrollPeriodRequest {
   readonly periodCode: string;
   readonly fromDate: string;

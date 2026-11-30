@@ -60,7 +60,17 @@ Lỗi chính: `400` dữ liệu không hợp lệ; `401` phiên/user không ho�
 
 ## Giao diện
 
-- `/authorization`: danh sách–chi tiết, tab Vai trò/Permission, tìm kiếm, lọc, phân trang, popup tạo/sửa và xác nhận xóa tại nút.
+- `/authorization`: danh sách–chi tiết, tab Vai trò/Permission, tìm kiếm, lọc, phân trang, form tạo/sửa chiếm toàn bộ chiều ngang (thay cột danh sách, không dùng popup) và xác nhận xóa tại nút.
+
+### Trang `/authorization`: cách dùng và hành vi
+
+- Dải "Cách phân quyền hoạt động" dưới tiêu đề giải thích chuỗi Hành động, Permission, Vai trò (kèm số lượng thật, bấm để mở tab tương ứng); thu gọn được và nhớ lựa chọn trong `localStorage`. Dưới thanh tab có một dòng mô tả cho tab đang chọn.
+- Tạo/sửa mở form chiếm toàn bộ chiều ngang, thay cho cột danh sách; nút "Quay lại danh sách" ở đầu form. Form gồm thẻ "1. Thông tin định danh" và thẻ "2. Danh mục hành động" (Permission, chọn theo module bằng `ActionPicker`) hoặc "2. Chọn Permission" (vai trò). Thanh lưu dính đáy hiện "Chưa có thay đổi" hoặc "Thay đổi: +N / -M"; "Lưu lại" chỉ bật khi form hợp lệ và (đang tạo mới hoặc có thay đổi).
+- Còn thay đổi chưa lưu thì Hủy bỏ, Quay lại, đổi tab, tạo mục khác hay mở người dùng từ thẻ KPI đều hỏi xác nhận, và trình duyệt cảnh báo khi đóng tab hoặc tải lại.
+- Permission còn giữ khóa hành động không còn trong `TENANT_PERMISSION_ACTIONS` (ví dụ `hrm.device.manage`) thì form hiện nhóm "Không còn trong danh mục" với chính khóa đó, đếm vào "Đã chọn"; bỏ chọn để gỡ khỏi permission.
+- Vai trò chưa có Permission nào thì form vai trò hiện trạng thái trống kèm nút mở form tạo Permission.
+- Lưu hoặc xóa xong chỉ hiện thông báo thành công (tải lại ngầm); nút "Làm mới" vẫn báo "Đã làm mới". Xóa xong chọn mục liền kề. Mục đang được dùng không xóa được và hiện lý do ngay cạnh nút Xóa.
+- API và dữ liệu gửi đi không đổi: Permission gửi `{ name, description, actionKeys }`, vai trò gửi `{ name, description, permissionIds }`.
 - `/users`: popup gán nhiều role, xem quyền tổng hợp; nút "Bổ sung quyền hạn ngoài vai trò" mở popup chọn action (chip trong khối "Bổ sung ngoài vai trò", gỡ bằng nút ✕, báo "Trùng với vai trò" khi trùng) và huy hiệu quyền bổ sung ở bảng; CRUD user hiển thị theo quyền được cấp.
 - Menu, trang organization và các thao tác liên quan kiểm tra quyền hiển thị; backend vẫn là nơi quyết định cho phép.
 - Giữ component, màu và bố cục hiện tại của hệ thống; áp dụng SearchableSelect, Dialog và Popconfirm theo skill UI. Tham chiếu Stitch qua MCP, không thay đổi dự án Stitch.

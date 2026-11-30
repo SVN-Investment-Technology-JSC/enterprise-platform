@@ -201,6 +201,7 @@ export function StockDocumentList({
   const capabilities = {
     canWriteTransactions: permissions.canWriteTransactions,
     canApproveDocuments: permissions.canApproveDocuments,
+    canReverseDocuments: permissions.canReverseDocuments,
   };
   const [docType, setDocType] = useState('');
   const [status, setStatus] = useState('');
@@ -418,6 +419,7 @@ export function StockDocumentApproval({
   const capabilities = {
     canWriteTransactions: permissions.canWriteTransactions,
     canApproveDocuments: permissions.canApproveDocuments,
+    canReverseDocuments: permissions.canReverseDocuments,
   };
   const [docType, setDocType] = useState('');
   const [warehouseCode, setWarehouseCode] = useState('');

@@ -35,22 +35,37 @@ import { CorrespondenceCore } from '../core/correspondence-core.js';
 /** Cấu hình: cài đặt, danh mục, quy trình, sổ đăng ký. */
 export class CorrespondenceConfiguration extends CorrespondenceCore {
   async saveSettings(actor: CorrespondenceActor, input: CorrespondenceSettings): Promise<CorrespondenceSettings> {
-    this.requireConfigure(actor);
-    const days = Number(input?.defaultDueDays);
-    if (!Number.isInteger(days) || days < 0 || days > 365) {
-      throw new CorrespondenceValidationError('Hạn xử lý mặc định là số ngày từ 0 đến 365.');
+    const canConfig = actor.isTenantAdmin || actor.canConfigure;
+    const canManageDelegations = actor.isTenantAdmin || actor.canManageDelegations === true;
+    if (!canConfig && !canManageDelegations) {
+      throw new CorrespondenceForbiddenError('Bạn không có quyền cấu hình văn thư.');
     }
-    const settings: CorrespondenceSettings = {
-      incomingSuffix: requireText(input?.incomingSuffix, 'Ký hiệu số đến', 30),
-      outgoingSuffix: requireText(input?.outgoingSuffix, 'Ký hiệu số đi', 30),
-      archivePrefix: requireText(input?.archivePrefix, 'Tiền tố số hồ sơ', 20),
-      defaultDueDays: days,
-      dispatchMode: parseOptional(input?.dispatchMode, DISPATCH_MODES, 'Cách giao phòng ban') ?? 'all',
-      clerkUserIds: await this.clerkList(actor.tenantId, input?.clerkUserIds),
-      delegations: await this.delegationList(actor.tenantId, input?.delegations),
-      orgCode: optionalText(input?.orgCode, 'Ký hiệu cơ quan', 20) ?? '',
-      unitCodes: unitCodeList(input?.unitCodes),
-    };
+    const current = await this.store.settings(actor.tenantId);
+    const nextDelegations = await this.delegationList(actor.tenantId, input?.delegations);
+    const delegationsChanged = JSON.stringify(nextDelegations) !== JSON.stringify(current.delegations ?? []);
+    if (delegationsChanged && !canManageDelegations) {
+      throw new CorrespondenceForbiddenError('Bạn không có quyền quản lý ủy quyền duyệt công văn.');
+    }
+    let settings: CorrespondenceSettings;
+    if (!canConfig) {
+      settings = { ...current, delegations: nextDelegations };
+    } else {
+      const days = Number(input?.defaultDueDays);
+      if (!Number.isInteger(days) || days < 0 || days > 365) {
+        throw new CorrespondenceValidationError('Hạn xử lý mặc định là số ngày từ 0 đến 365.');
+      }
+      settings = {
+        incomingSuffix: requireText(input?.incomingSuffix, 'Ký hiệu số đến', 30),
+        outgoingSuffix: requireText(input?.outgoingSuffix, 'Ký hiệu số đi', 30),
+        archivePrefix: requireText(input?.archivePrefix, 'Tiền tố số hồ sơ', 20),
+        defaultDueDays: days,
+        dispatchMode: parseOptional(input?.dispatchMode, DISPATCH_MODES, 'Cách giao phòng ban') ?? 'all',
+        clerkUserIds: await this.clerkList(actor.tenantId, input?.clerkUserIds),
+        delegations: nextDelegations,
+        orgCode: optionalText(input?.orgCode, 'Ký hiệu cơ quan', 20) ?? '',
+        unitCodes: unitCodeList(input?.unitCodes),
+      };
+    }
     await this.store.saveSettings(actor.tenantId, actor.userId, settings);
     return settings;
   }

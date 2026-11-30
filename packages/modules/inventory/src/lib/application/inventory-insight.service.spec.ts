@@ -8,7 +8,7 @@ import { InventoryInsightService, canSeeCost } from './inventory-insight.service
 import { InventoryError } from '../domain/inventory.error.js';
 
 const reader: InventoryActor = { tenantId: 't1', userId: 'u1', displayName: 'Người xem', canManage: false };
-const keeper: InventoryActor = { ...reader, canWriteTransactions: true };
+const keeper: InventoryActor = { ...reader, canWriteTransactions: true, canReadCost: true };
 
 const core = (over: Partial<InventoryItemProfileCore> = {}): InventoryItemProfileCore => ({
   kind: 'MATERIAL',
@@ -205,10 +205,11 @@ describe('kiểm lại cảnh báo khi đổi định mức', () => {
 });
 
 describe('canSeeCost', () => {
-  it('quản lý, thủ kho, người duyệt thấy; người chỉ đọc không', () => {
+  it('quản trị hoặc người có quyền xem giá vốn mới thấy; người chỉ ghi/duyệt hoặc chỉ đọc không thấy', () => {
     expect(canSeeCost({ ...reader, canManage: true })).toBe(true);
-    expect(canSeeCost(keeper)).toBe(true);
-    expect(canSeeCost({ ...reader, canApproveDocuments: true })).toBe(true);
+    expect(canSeeCost({ ...reader, canReadCost: true })).toBe(true);
+    expect(canSeeCost({ ...keeper, canReadCost: false })).toBe(false);
+    expect(canSeeCost({ ...reader, canApproveDocuments: true, canReadCost: false })).toBe(false);
     expect(canSeeCost(reader)).toBe(false);
   });
 });

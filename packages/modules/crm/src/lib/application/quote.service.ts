@@ -817,6 +817,7 @@ export class QuoteService {
    * giữa chừng không áp vào); không huỷ được hoặc xoá lỗi thì mở lại liên kết, báo giá giữ nguyên.
    */
   async remove(actor: CrmActor, id: string): Promise<void> {
+    if (!actor.isTenantAdmin && actor.canDeleteQuote !== true) throw new CrmForbiddenError('Bạn không có quyền xoá báo giá.');
     const manager = actor.isTenantAdmin || actor.canManage;
     if (!manager) requireQuoteWriter(actor);
     const detail = await this.require(actor, id);

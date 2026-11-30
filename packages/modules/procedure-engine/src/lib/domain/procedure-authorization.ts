@@ -16,8 +16,14 @@ export interface ProcedureActor {
   displayName: string;
   /** Can design and publish definitions, and see the process matrix. */
   canDesign: boolean;
+  canDeleteDefinitions?: boolean;
   canPublish: boolean;
   canCreateInstances: boolean;
+  canExportInstances?: boolean;
+  canReadAllInstances?: boolean;
+  canReverseInstances?: boolean;
+  canDeleteInstances?: boolean;
+  canReadSensitive?: boolean;
   /**
    * Can act on any step regardless of RACI assignment. Deliberately separate
    * from the ability to act at all: if every actor were an override, the RACI
@@ -181,7 +187,7 @@ export function isProcedureParticipant(
 ): boolean {
   // Đơn đã xoá biến mất với mọi người, kể cả quản trị: đây là cửa chung của mọi lần đọc đơn.
   if (instance.deletion) return false;
-  if (actor.isOverride) return true;
+  if (actor.isOverride || actor.canReadAllInstances === true) return true;
   if (instance.initiatedBy === actor.userId) return true;
   if (
     instance.steps.some((step) =>
@@ -276,7 +282,7 @@ export function canDeleteProcedureInstance(
 ): boolean {
   if (instance.deletion || !DELETABLE_STATUSES.includes(instance.status)) return false;
   const effective = isWorkspaceLinkedInstance(instance) ? mode : 'initiator_approver_admin';
-  if (actor.isOverride) return true;
+  if (actor.canDeleteInstances === true || (actor.canDeleteInstances === undefined && actor.isOverride)) return true;
   if (effective === 'admin_only') return false;
   if (holdsProcedureRole(instance, actor, 'A')) return true;
   if (effective === 'approver_admin') return false;

@@ -67,6 +67,7 @@ function errorMessage(error: unknown, fallback: string): string {
  */
 export function TradeItemsPage({
   canManage,
+  canDeleteMaterial,
   warehouses,
   stock = [],
   catalog,
@@ -76,6 +77,7 @@ export function TradeItemsPage({
   onCatalogChanged,
 }: {
   canManage: boolean;
+  canDeleteMaterial?: boolean;
   warehouses: readonly Warehouse[];
   /** Tồn theo kho của mọi mặt hàng, để drawer hiện nhóm Tồn kho. */
   stock?: readonly StockRow[];
@@ -492,13 +494,13 @@ export function TradeItemsPage({
               return `Đã dùng lại ${selected.code}`;
             })
           }
-          onDelete={() =>
+          onDelete={canDeleteMaterial ? () =>
             save(async () => {
               await deleteMaterial(selected.code);
               setSelectedCode(undefined);
               return `Đã xóa ${selected.code}`;
             })
-          }
+          : undefined}
           onClose={() => setSelectedCode(undefined)}
           catalog={catalog}
           units={units}

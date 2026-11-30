@@ -17,9 +17,9 @@ export const STOCK_LEVEL_DEFAULT_PAGE_SIZE = 50;
 export const STOCK_LEVEL_MAX_PAGE_SIZE = 5000;
 const SEARCH_MAX = 100;
 
-/** Người có quyền ghi kho hoặc duyệt chứng từ thấy được giá vốn; người chỉ đọc thì không. */
+/** Người có quyền xem giá vốn (hoặc quản trị viên) mới thấy được giá vốn. */
 export function canSeeCost(actor: InventoryActor): boolean {
-  return actor.canManage || actor.canWriteTransactions === true || actor.canApproveDocuments === true;
+  return actor.canReadCost === true || (actor.canReadCost === undefined && actor.canManage === true);
 }
 
 /** Định mức tồn và tra cứu theo mã quét. Chỉ đọc (quyền `inventory.read` của guard), trừ việc kiểm lại cảnh báo. */

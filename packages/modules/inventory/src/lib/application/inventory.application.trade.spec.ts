@@ -284,7 +284,8 @@ describe('InventoryApplication xoá mã chưa có liên kết', () => {
   it('xoá được khi không còn liên kết nào', async () => {
     const { app, material } = setup();
     material.findAnyByCode.mockResolvedValue(found);
-    await expect(app.deleteMaterial(manager, 'VT-1')).resolves.toEqual({ code: 'VT-1', mode: 'deleted' });
+    await expect(app.deleteMaterial(manager, 'VT-1')).rejects.toThrow(/quyền xoá/);
+    await expect(app.deleteMaterial({ ...manager, canDeleteMaterial: true }, 'VT-1')).resolves.toEqual({ code: 'VT-1', mode: 'deleted' });
     expect(material.delete).toHaveBeenCalledWith('t1', 'VT-1');
   });
 
@@ -295,7 +296,7 @@ describe('InventoryApplication xoá mã chưa có liên kết', () => {
       { label: 'bút toán kho', count: 7 },
       { label: 'crm_schema.quote_lines', count: 2 },
     ]);
-    await expect(app.deleteMaterial(manager, 'VT-1')).rejects.toThrow(
+    await expect(app.deleteMaterial({ ...manager, canDeleteMaterial: true }, 'VT-1')).rejects.toThrow(
       /bút toán kho \(7\), crm_schema\.quote_lines \(2\).*Ngừng dùng/,
     );
     expect(material.delete).not.toHaveBeenCalled();
@@ -305,7 +306,7 @@ describe('InventoryApplication xoá mã chưa có liên kết', () => {
     const { app, material } = setup();
     await expect(app.deleteMaterial({ ...manager, canManage: false }, 'VT-1')).rejects.toThrow();
     expect(material.delete).not.toHaveBeenCalled();
-    await expect(app.deleteMaterial(manager, 'KHONG-CO')).rejects.toThrow();
+    await expect(app.deleteMaterial({ ...manager, canDeleteMaterial: true }, 'KHONG-CO')).rejects.toThrow();
     expect(material.delete).not.toHaveBeenCalled();
   });
 });

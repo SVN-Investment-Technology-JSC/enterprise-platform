@@ -79,6 +79,18 @@ export class WorkspaceAccessGuard implements CanActivate {
      * `workspace.document.delete` được cấp đích danh — `workspace.manage` không kéo theo nó.
      */
     const canDeleteDocuments = tenantAdmin || held.includes('workspace.document.delete');
+    const canReadDocuments = tenantAdmin || tenantActionHeld(held, 'workspace.document.read');
+    const canReadFinance = tenantAdmin || tenantActionHeld(held, 'workspace.finance.read');
+    if (
+      request.method === 'GET' &&
+      (request.path.includes('/documents') || request.path.includes('/folders')) &&
+      !canReadDocuments
+    ) {
+      throw new ForbiddenException({
+        code: 'ACCESS_DENIED',
+        message: 'Bạn không có quyền xem tài liệu.',
+      });
+    }
     const required = requiredWorkspacePermission(request);
     if (required === 'workspace.document.delete') {
       if (!canDeleteDocuments) {
@@ -109,8 +121,13 @@ export class WorkspaceAccessGuard implements CanActivate {
       isTenantAdmin: tenantAdmin,
       canManage: tenantActionHeld(held, 'workspace.manage'),
       canWriteTasks: tenantActionHeld(held, 'workspace.task.write'),
+      canCancelProjects: tenantAdmin || tenantActionHeld(held, 'workspace.project.delete'),
+      canDeleteWorkItems: tenantAdmin || tenantActionHeld(held, 'workspace.work_item.delete'),
+      canReverseWorkItems: tenantAdmin || tenantActionHeld(held, 'workspace.work_item.reverse'),
       canWriteDocuments: tenantActionHeld(held, 'workspace.document.write'),
       canDeleteDocuments,
+      canReadDocuments,
+      canReadFinance,
       canAdminProjects: tenantActionHeld(held, 'workspace.project.admin'),
     };
     return true;

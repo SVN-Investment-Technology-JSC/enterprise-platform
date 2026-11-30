@@ -59,7 +59,7 @@ import {
   reservationIdempotencyKey,
 } from '../domain/sales-order.js';
 import { assertOwnerInScope, requireSalesManager } from './crm-access.js';
-import { crmSeesEverything, type CrmActor } from './crm-actor.js';
+import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import type { ContractStore, SalesSettingsStore } from './contract-store.port.js';
 import { shortageError } from './contract.service.js';
@@ -608,8 +608,8 @@ export class SalesOrderService {
     if (!reason) throw new CrmValidationError('REASON_REQUIRED', 'Phải ghi lý do huỷ đơn.');
     const returns = deliveriesToReturn(order);
     if (returns.length) {
-      if (!crmSeesEverything(actor)) {
-        throw new CrmForbiddenError('Đơn đã có hàng xuất kho; chỉ quản lý kinh doanh mới được huỷ đơn và yêu cầu nhập trả.');
+      if (!actor.isTenantAdmin && actor.canCancelShippedOrder !== true) {
+        throw new CrmForbiddenError('Bạn không có quyền huỷ đơn đã xuất kho và yêu cầu nhập trả.');
       }
       if (request?.confirmReturn !== true) {
         const codes = returns.map((delivery) => delivery.code);
@@ -632,7 +632,7 @@ export class SalesOrderService {
    */
   async requestDeliveryReturn(actor: CrmActor, orderId: string, deliveryId: string, request: SalesOrderActionRequest): Promise<SalesOrderDetail> {
     requireOrderWriter(actor);
-    if (!crmSeesEverything(actor)) throw new CrmForbiddenError('Chỉ quản lý kinh doanh mới được yêu cầu nhập trả.');
+    if (!actor.isTenantAdmin && actor.canCancelShippedOrder !== true) throw new CrmForbiddenError('Bạn không có quyền yêu cầu nhập trả.');
     const order = await this.get(actor, orderId);
     const revision = this.expect(order, request?.revision);
     const delivery = order.deliveries.find((entry) => entry.id === deliveryId);
@@ -656,8 +656,8 @@ export class SalesOrderService {
   /** Đã giao đủ → Hoàn tất bằng tay (Q8): quản lý kinh doanh, có lý do. */
   async close(actor: CrmActor, id: string, request: SalesOrderActionRequest): Promise<SalesOrderDetail> {
     requireOrderWriter(actor);
-    if (!crmSeesEverything(actor)) {
-      throw new CrmForbiddenError('Chỉ quản lý kinh doanh mới được đóng đơn bằng tay.');
+    if (!actor.isTenantAdmin && actor.canCloseOrder !== true) {
+      throw new CrmForbiddenError('Bạn không có quyền đóng đơn bằng tay.');
     }
     const order = await this.get(actor, id);
     const revision = this.expect(order, request?.revision);

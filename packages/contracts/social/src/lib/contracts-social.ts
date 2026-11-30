@@ -561,6 +561,8 @@ export interface SocialAttachmentStatusResponse {
 }
 
 export interface SocialMe {
+  readonly canAdminGroups?: boolean;
+  readonly canReadDirectory?: boolean;
   readonly user: SocialUserRef;
   readonly permissions: readonly SocialPermission[];
 }

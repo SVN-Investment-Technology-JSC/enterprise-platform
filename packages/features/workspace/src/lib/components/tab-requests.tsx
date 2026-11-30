@@ -168,10 +168,12 @@ export function TabRequests({
   projectId,
   projectCode,
   currentUserId,
+  canReverseWorkItems = false,
 }: {
   readonly projectId: string;
   readonly projectCode: string;
   readonly currentUserId: string;
+  readonly canReverseWorkItems?: boolean;
 }) {
   const directory = useDirectory();
   const columns = useColumnOrder('project-requests', currentUserId, REQUEST_COLUMNS, REQUEST_PINNED);
@@ -796,7 +798,7 @@ export function TabRequests({
                   <ExternalLink size={12} aria-hidden /> Mở đơn ở module gốc
                 </a>
               ) : null}
-              {selected.status === 'APPROVED' &&
+              {canReverseWorkItems && selected.status === 'APPROVED' &&
               (!selected.reversalRequest || selected.reversalRequest.error) ? (
                 <button
                   type="button"

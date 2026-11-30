@@ -160,17 +160,16 @@ export async function loadSettings(db: Db, tenantId: string): Promise<FinanceSet
 export async function saveSettings(db: Db, tenantId: string, actorId: string, input: SaveFinanceSettingsRequest): Promise<FinanceSettings> {
   if (input.booksLockedUntil !== undefined && input.booksLockedUntil !== null && !isValidDate(input.booksLockedUntil))
     throw invalid('Ngày khoá sổ không hợp lệ.');
-  const current = await loadSettings(db, tenantId);
-  const lock = input.booksLockedUntil === undefined ? current.booksLockedUntil : input.booksLockedUntil;
-  // Mở lại sổ (lùi hoặc bỏ ngày khoá) là thao tác nhạy cảm nhưng hợp lệ: kế toán trưởng có thể sửa sai kỳ.
-  const self = input.allowSelfApproval ?? current.allowSelfApproval;
-  const requireAllocation = input.requireAllocation ?? current.requireAllocation;
+  // Chỉ ghi các trường được gửi, kể cả khi hai người lưu các mục khác nhau cùng lúc.
   await db.query(
-    `INSERT INTO finance_schema.settings (tenant_id, books_locked_until, allow_self_approval, require_allocation, updated_by, updated_at)
-     VALUES ($1,$2,$3,$4,$5,now())
-     ON CONFLICT (tenant_id) DO UPDATE SET books_locked_until=EXCLUDED.books_locked_until, allow_self_approval=EXCLUDED.allow_self_approval,
-       require_allocation=EXCLUDED.require_allocation, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-    [tenantId, lock, self, requireAllocation, actorId],
+    `INSERT INTO finance_schema.settings AS settings (tenant_id, books_locked_until, allow_self_approval, require_allocation, updated_by, updated_at)
+     VALUES ($1,$2,COALESCE($3,false),COALESCE($4,false),$5,now())
+     ON CONFLICT (tenant_id) DO UPDATE SET
+       books_locked_until=CASE WHEN $6::boolean THEN EXCLUDED.books_locked_until ELSE settings.books_locked_until END,
+       allow_self_approval=COALESCE($3, settings.allow_self_approval),
+       require_allocation=COALESCE($4, settings.require_allocation),
+       updated_by=EXCLUDED.updated_by, updated_at=now()`,
+    [tenantId, input.booksLockedUntil ?? null, input.allowSelfApproval ?? null, input.requireAllocation ?? null, actorId, input.booksLockedUntil !== undefined],
   );
-  return { booksLockedUntil: lock, allowSelfApproval: self, requireAllocation };
+  return loadSettings(db, tenantId);
 }

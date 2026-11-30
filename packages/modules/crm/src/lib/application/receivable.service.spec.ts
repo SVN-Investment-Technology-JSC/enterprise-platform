@@ -18,6 +18,7 @@ const actor = (extra: Partial<CrmActor> = {}): CrmActor => ({
   tenantId: TENANT,
   userId: 'kt-1',
   displayName: 'Kế toán',
+  canReadReceivable: true,
   canWriteReceivable: true,
   ...extra,
 });
@@ -121,16 +122,16 @@ describe('ReceivableAdjustmentService', () => {
   const adjustment = (createdBy: string): ReceivableAdjustment =>
     ({ id: ADJUSTMENT, createdBy, status: 'DRAFT', revision: 1 }) as ReceivableAdjustment;
 
-  it('người lập không tự duyệt; người không thấy toàn bộ không duyệt được (AR-05)', async () => {
+  it('người lập không tự duyệt; quyền đọc toàn bộ không cho phép duyệt (AR-05)', async () => {
     const store = fakeStore();
     store.getAdjustment.mockResolvedValue(adjustment('kt-1'));
     const service = new ReceivableAdjustmentService(store, scopes);
-    await expect(service.approve(actor(), ADJUSTMENT, { revision: 1 })).rejects.toMatchObject({ statusCode: 403 });
-    await expect(service.approve(actor({ canManage: true }), ADJUSTMENT, { revision: 1 })).rejects.toMatchObject({
+    await expect(service.approve(actor({ canReadAll: true }), ADJUSTMENT, { revision: 1 })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.approve(actor({ canApproveReceivableAdjustment: true }), ADJUSTMENT, { revision: 1 })).rejects.toMatchObject({
       statusCode: 403,
       message: 'Người lập điều chỉnh không được tự duyệt.',
     });
-    await service.approve(actor({ userId: 'ql-1', canReadAll: true }), ADJUSTMENT, { revision: 1 });
+    await service.approve(actor({ userId: 'ql-1', canApproveReceivableAdjustment: true }), ADJUSTMENT, { revision: 1 });
     expect(store.approveAdjustment).toHaveBeenCalledWith(TENANT, ADJUSTMENT, 1, 'ql-1', expect.any(String), 'Kế toán');
   });
 
@@ -205,7 +206,8 @@ describe('Hạn mức công nợ', () => {
     };
     const service = new CreditApprovalService(store, orders);
     await expect(service.decide(actor(), ORDER, true, {})).rejects.toMatchObject({ statusCode: 403 });
-    await service.decide(actor({ canReadAll: true }), ORDER, true, {});
+    await expect(service.decide(actor({ canReadAll: true }), ORDER, true, {})).rejects.toMatchObject({ statusCode: 403 });
+    await service.decide(actor({ canApproveOrderCredit: true }), ORDER, true, {});
     expect(store.decide).toHaveBeenCalledWith(TENANT, 'r-1', { approve: true, actorId: 'kt-1', note: null });
     expect(store.returnToDraft).toHaveBeenCalledWith(TENANT, ORDER, expect.stringContaining('Không đủ tồn.'), 'kt-1');
   });
@@ -215,9 +217,9 @@ describe('Hạn mức công nợ', () => {
     store.latestRequest.mockResolvedValue(pending);
     const orders = { get: jest.fn().mockResolvedValue({ id: ORDER, status: 'CREDIT_PENDING' }), confirmAfterCreditApproval: jest.fn() };
     const service = new CreditApprovalService(store, orders);
-    await expect(service.decide(actor({ canManage: true }), ORDER, false, {})).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.decide(actor({ canApproveOrderCredit: true }), ORDER, false, {})).rejects.toMatchObject({ statusCode: 400 });
     store.latestRequest.mockResolvedValue({ ...pending, mode: 'PROCEDURE', procedureInstanceCode: 'QT01' });
-    await expect(service.decide(actor({ canManage: true }), ORDER, true, {})).rejects.toMatchObject({ code: 'CREDIT_VIA_PROCEDURE' });
+    await expect(service.decide(actor({ canApproveOrderCredit: true }), ORDER, true, {})).rejects.toMatchObject({ code: 'CREDIT_VIA_PROCEDURE' });
   });
 
   it('lỗi hạ tầng khi giữ hàng sau duyệt thì ném ra để thử lại, không đưa đơn về Nháp', async () => {

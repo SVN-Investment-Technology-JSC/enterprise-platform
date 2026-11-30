@@ -136,17 +136,21 @@ export class DocumentService {
     const entityId = requiredText(query?.entityId, 64, 'Đối tượng');
     await this.requireEntity(actor, entityType, entityId);
     const audience = query.audience === undefined || query.audience === null ? undefined : parseAudience(query.audience);
-    return this.store.listDocuments(actor.tenantId, {
+    const rows = await this.store.listDocuments(actor.tenantId, {
       entityType,
       entityId,
       folderId: optionalId(query.folderId, 'Thư mục') ?? undefined,
       documentTypeId: optionalId(query.documentTypeId, 'Loại tài liệu') ?? undefined,
       audience,
     });
+    return canReadInternalDocument(actor) ? rows : rows.filter((row) => row.audience !== 'internal');
   }
 
   async get(actor: CrmActor, documentId: string): Promise<CrmDocumentDetail> {
     const document = await this.requireDocument(actor, documentId);
+    if (document.audience === 'internal' && !canReadInternalDocument(actor)) {
+      throw new CrmForbiddenError('Bạn không có quyền xem tài liệu nội bộ CRM.');
+    }
     const detail = await this.store.documentDetail(actor.tenantId, document.id);
     if (!detail) throw new CrmNotFoundError(DOCUMENT_NOT_FOUND);
     return detail;
@@ -289,7 +293,10 @@ export class DocumentService {
 
   /** URL tải xuống ký 300 giây; `versionNo` rỗng là phiên bản hiện hành. Cần `crm.read` trong phạm vi. */
   async download(actor: CrmActor, documentId: string, versionNo?: number): Promise<DocumentDownloadTicket> {
-    await this.requireDocument(actor, documentId);
+    const document = await this.requireDocument(actor, documentId);
+    if (document.audience === 'internal' && !canReadInternalDocument(actor)) {
+      throw new CrmForbiddenError('Bạn không có quyền xem tài liệu nội bộ CRM.');
+    }
     const stored = await this.store.findDownloadVersion(actor.tenantId, documentId, versionNo);
     if (!stored) {
       throw new CrmNotFoundError(versionNo ? 'Không tìm thấy phiên bản này hoặc phiên bản chưa tải lên xong.' : 'Tài liệu chưa có phiên bản tải lên xong.');
@@ -462,6 +469,11 @@ export class DocumentTypeService {
     if (!updated) throw new CrmNotFoundError('Không tìm thấy loại tài liệu.');
     return updated;
   }
+}
+
+function canReadInternalDocument(actor: CrmActor): boolean {
+  if (actor.isTenantAdmin || actor.canReadInternalDocument === true) return true;
+  return actor.canReadInternalDocument === undefined && (actor.canWriteDocument || actor.canManage);
 }
 
 function sortOrderOf(value: unknown): number {

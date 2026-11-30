@@ -107,6 +107,7 @@ export interface MaintenanceOccurrencesProps {
   readonly onResubmit?: (id: string, note: string) => Promise<void>;
   /** Quản trị: đóng tay phiếu khi hồ sơ Quy trình chưa xong (kèm lý do). */
   readonly canOverride?: boolean;
+  readonly canDeleteAttachments?: boolean;
   readonly onOverrideComplete?: (id: string, note: string) => Promise<void>;
   /** Chỉ chế độ dữ liệu mẫu: mô phỏng Quy trình. */
   readonly onSimulate?: (id: string, input: { action: DemoSimulateAction; reason?: string }) => Promise<void>;
@@ -338,6 +339,7 @@ export function MaintenanceOccurrences(props: MaintenanceOccurrencesProps) {
           onAssign={props.onAssign}
           onResubmit={props.onResubmit}
           canOverride={props.canOverride}
+          canDeleteAttachments={props.canDeleteAttachments}
           onOverrideComplete={props.onOverrideComplete}
           onSimulate={props.onSimulate}
         />

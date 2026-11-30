@@ -9,9 +9,10 @@ import {
   type SocialSearchPeopleResponse,
   type SocialSearchPostsQuery,
 } from '@enterprise-platform/contracts-social';
+import { mayReadDirectory } from '../domain/social-principal.js';
 import { normalizeSearchQuery } from '../domain/social-search-text.js';
 import { decodeCursor, encodeCursor, normalizeLimit, requireUuid, toIso } from '../domain/social-rules.js';
-import { SocialValidationError } from '../domain/social.error.js';
+import { SocialForbiddenError, SocialValidationError } from '../domain/social.error.js';
 import type { OrganizationDirectory } from './organization-directory.port.js';
 import type { ExtendedPostRow } from './ports/post-read-model.js';
 import type { PostViewAssembler } from './ports/post-view-assembler.port.js';
@@ -41,7 +42,9 @@ export class SocialSearchService {
     const scope = await this.visibility.scopeFor(actor);
     const [rows, people, groups] = await Promise.all([
       this.store.searchPosts(actor.tenantId, scope, { tokens: query.tokens, limit: SOCIAL_SEARCH_OVERVIEW_LIMIT }),
-      this.directory.search(actor.tenantId, query.text, SOCIAL_SEARCH_OVERVIEW_LIMIT),
+      mayReadDirectory(actor)
+        ? this.directory.search(actor.tenantId, query.text, SOCIAL_SEARCH_OVERVIEW_LIMIT)
+        : Promise.resolve([]),
       this.store.searchGroups(actor.tenantId, scope, { tokens: query.tokens, limit: SOCIAL_SEARCH_OVERVIEW_LIMIT }),
     ]);
     return {
@@ -77,6 +80,9 @@ export class SocialSearchService {
   }
 
   async people(actor: SocialActor, request: SocialSearchPeopleQuery): Promise<SocialSearchPeopleResponse> {
+    if (!mayReadDirectory(actor)) {
+      throw new SocialForbiddenError('Bạn không có quyền tìm kiếm danh bạ đồng nghiệp.');
+    }
     const query = normalizeSearchQuery(request.q);
     const limit = Math.min(normalizeLimit(request.limit, PEOPLE_DEFAULT_LIMIT), PEOPLE_MAX_LIMIT);
     return { items: [...(await this.directory.search(actor.tenantId, query.text, limit))] };

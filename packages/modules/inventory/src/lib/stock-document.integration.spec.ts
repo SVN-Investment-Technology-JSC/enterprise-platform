@@ -26,9 +26,9 @@ integration('Chứng từ kho trên PostgreSQL (INV-01, INV-02)', () => {
     canApproveDocuments: false,
     ...rights,
   });
-  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true });
+  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true, canReverseDocuments: true });
   const clerk = actor('Thủ kho', {});
-  const keeper = actor('Quản lý kho', { canApproveDocuments: true });
+  const keeper = actor('Quản lý kho', { canApproveDocuments: true, canReverseDocuments: true });
 
   async function onHand(warehouseCode: string, materialCode: string): Promise<{ quantity: number; reserved: number }> {
     const { rows } = await pool.query(

@@ -181,6 +181,9 @@ export interface ProjectsViewProps {
   readonly notificationTarget?: string;
   /** Được xoá tài liệu và thư mục; mặc định tắt, chỉ quản trị tenant có. */
   readonly canDelete?: boolean;
+  readonly canCancelProjects?: boolean;
+  readonly canDeleteWorkItems?: boolean;
+  readonly canReverseWorkItems?: boolean;
   /**
    * Được ghi tài liệu (quyền tenant `workspace.document.write`). Tắt thì tab Tài liệu và phần tài liệu của công việc
    * chỉ đọc: server vẫn từ chối mọi thao tác ghi, nút ẩn đi để khỏi bấm rồi mới báo lỗi. Mặc định bật.
@@ -230,6 +233,9 @@ export interface ProjectsViewProps {
 
 export function ProjectsView({
   canDelete = false,
+  canCancelProjects = false,
+  canDeleteWorkItems = false,
+  canReverseWorkItems = false,
   canWriteDocuments = true,
   notificationTarget,
   onOpenProjectChange,
@@ -877,7 +883,7 @@ export function ProjectsView({
   const canManage = permissions.has('project.update_all');
   const canCancelItem = permissions.has('work_item.cancel');
   // Xoá hẳn cần giữ vai có quyền xoá trong dự án — quản trị tenant không đi tắt.
-  const canDeleteItem = Boolean(role) && permissions.has('work_item.delete');
+  const canDeleteItem = canDeleteWorkItems && Boolean(role) && permissions.has('work_item.delete');
   const canChangeProjectStatus = permissions.has('project.update_status');
   const canManageMembers = permissions.has('project.manage_members');
   // Nhóm báo cáo: mọi thành viên (vai nào cũng được), người tạo và quản trị đều đổi được, kể cả dự án đã lưu trữ. Ai mở
@@ -971,7 +977,7 @@ export function ProjectsView({
           id: 'cancel-project',
           label: 'Huỷ dự án',
           danger: true,
-          disabled: !canOwn,
+          disabled: !canOwn || !canCancelProjects,
           separatorBefore: true,
         },
       ];
@@ -1030,7 +1036,7 @@ export function ProjectsView({
         disabled: !canDeleteItem || !item,
       },
       // Việc đã hoàn thành không mở lại; chủ nhiệm hoặc quản trị huỷ hiệu lực.
-      ...(item?.status === 'done' && canOwn
+      ...(canReverseWorkItems && item?.status === 'done' && canOwn
         ? [{ id: 'reverse-item', label: 'Huỷ hiệu lực…', danger: true }]
         : []),
       ...(item?.reversal &&
@@ -1505,6 +1511,7 @@ export function ProjectsView({
               ) : null}
               {tab === 'requests' ? (
                 <TabRequests
+                  canReverseWorkItems={canReverseWorkItems && !archived}
                   projectId={detail.project.id}
                   projectCode={detail.project.code}
                   currentUserId={me}

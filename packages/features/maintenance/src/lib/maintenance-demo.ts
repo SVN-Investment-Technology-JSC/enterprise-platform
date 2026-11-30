@@ -884,11 +884,17 @@ export async function demoRequest<T>(path: string, init: RequestInit | undefined
     const real = await realWorkspace().catch(() => undefined);
     const actor = real?.actor ?? { id: memberId('u01'), name: 'Người dùng mẫu' };
     if (!store || store.actor.id !== actor.id) store = build(actor, new Date());
-    store.canOverride = (real?.permissions ?? { canManageSchedules: true }).canManageSchedules;
+    store.canOverride = real ? real.permissions.canOverrideOccurrences === true : true;
     const workspace: MaintenanceWorkspace = {
       tenantId: real?.tenantId ?? 'demo',
       actor,
-      permissions: real?.permissions ?? { canManageSchedules: true, canManageOccurrences: true },
+      permissions: real?.permissions ?? {
+        canManageSchedules: true,
+        canManageOccurrences: true,
+        canDeleteSchedules: true,
+        canOverrideOccurrences: true,
+        canDeleteAttachments: true,
+      },
       // Bản sao: màn hình dùng tham chiếu mảng để biết dữ liệu đã đổi sau khi giao người, xoá lịch, ghi sự cố.
       schedules: [...store.schedules],
       occurrences: [...store.occurrences],

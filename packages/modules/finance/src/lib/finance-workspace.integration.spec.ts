@@ -24,7 +24,7 @@ integration('Tài chính: hạch toán cho dự án/công việc và dự án li
 
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
   const accountant = actor('Kế toán viên', ['finance.receipt.create', 'finance.payment.create', 'finance.transfer.create']);
-  const chief = actor('Kế toán trưởng', ['finance.receipt.approve', 'finance.payment.approve', 'finance.read', 'finance.report.read']);
+  const chief = actor('Kế toán trưởng', ['finance.receipt.approve', 'finance.payment.approve', 'finance.payment.reverse', 'finance.read', 'finance.report.read']);
   const manager = actor('Quản trị tài chính', ['finance.manage']);
   const stranger = actor('Nhân viên lập phiếu', ['finance.payment.create']);
   const session = { cookie: 'ep_access=abc' };

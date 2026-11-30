@@ -392,6 +392,9 @@ export interface MaintenanceWorkspace {
   readonly actor: { readonly id: string; readonly name: string };
   readonly permissions: {
     readonly canManageSchedules: boolean;
+    readonly canDeleteSchedules?: boolean;
+    readonly canOverrideOccurrences?: boolean;
+    readonly canDeleteAttachments?: boolean;
     readonly canManageOccurrences: boolean;
   };
   readonly schedules: readonly MaintenanceSchedule[];

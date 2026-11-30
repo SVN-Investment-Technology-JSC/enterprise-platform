@@ -30,6 +30,8 @@ import {
   type ProcedureApplyAction,
   type ProcedureStartableDefinition,
   type ProcedureWorkspace,
+  type ExportProcedureInstancesRequest,
+  type ProcedureInstanceExportRow,
   type PostProcedureCommentRequest,
   type ProcedureInstanceSourceType,
   type ReverseProcedureInstanceRequest,
@@ -485,6 +487,33 @@ export class ProcedureEngineApplication {
     return { ...saved, value: normalizeProcedureSetting(key, saved.value) };
   }
 
+  async exportInstances(
+    actor: ProcedureActor,
+    input: ExportProcedureInstancesRequest,
+  ): Promise<ProcedureInstanceExportRow[]> {
+    if (actor.canExportInstances !== true) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có quyền xuất danh sách hồ sơ.');
+    }
+    if (!Array.isArray(input?.instanceIds) || input.instanceIds.some(
+      (id) => typeof id !== 'string' || !id.trim(),
+    )) {
+      throw new ProcedureEngineError('validation', 'Danh sách hồ sơ cần xuất không hợp lệ.');
+    }
+    if (input.instanceIds.length === 0) return [];
+
+    const ids = new Set(input.instanceIds);
+    const { instances } = await this.store.read(actor.tenantId);
+    const visible = new Map(instances
+      .filter((instance) => ids.has(instance.id) && isProcedureParticipant(instance, actor))
+      .map((instance) => [instance.id, instance]));
+    return [...ids].flatMap((id) => {
+      const instance = visible.get(id);
+      if (!instance) return [];
+      const { code, title, definitionName, status, startedAt } = instance;
+      return [{ code, title, definitionName, status, startedAt }];
+    });
+  }
+
   async getWorkspace(actor: ProcedureActor): Promise<ProcedureWorkspace> {
     const state = await this.store.read(actor.tenantId);
 
@@ -506,8 +535,14 @@ export class ProcedureEngineApplication {
       actor: { id: actor.userId, name: actor.displayName },
       permissions: {
         canManageDefinitions: actor.canDesign,
+        canDeleteDefinitions: actor.canDesign && actor.canDeleteDefinitions === true,
         canPublishDefinitions: actor.canPublish,
         canCreateInstances: actor.canCreateInstances,
+        canExportInstances: actor.canExportInstances === true,
+        canReadAllInstances: actor.canReadAllInstances === true,
+        canReverseInstances: actor.canReverseInstances === true,
+        canDeleteInstances: actor.canDeleteInstances === true,
+        canReadSensitive: actor.canReadSensitive === true,
         canOverrideActions: actor.isOverride,
       },
       // The process matrix is a design artefact: participants execute work orders
@@ -1530,8 +1565,9 @@ export class ProcedureEngineApplication {
     const linkSettings = linked
       ? await this.getProcedureLinkSettings(actor.tenantId)
       : DEFAULT_PROCEDURE_ENGINE_SETTINGS;
+    const canReverse = actor.canReverseInstances === true || (actor.canReverseInstances === undefined && actor.isOverride);
     if (
-      !actor.isOverride &&
+      !canReverse &&
       !(
         linkSettings.engineReverseWho === 'admin_or_approver' &&
         reversalTarget &&
@@ -1760,36 +1796,24 @@ export class ProcedureEngineApplication {
    */
   async deleteDefinition(actor: ProcedureActor, definitionId: string): Promise<void> {
     this.requireDesigner(actor);
-    if (!actor.isOverride) {
-      throw new ProcedureEngineError('forbidden', 'Chỉ quản trị mới xoá được quy trình.');
+    if (actor.canDeleteDefinitions !== true) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có quyền xoá định nghĩa quy trình.');
     }
-    const state = await this.store.read(actor.tenantId);
-    const target = state.definitions.find((candidate) => candidate.id === definitionId);
-    if (!target || target.deletedAt) {
-      throw new ProcedureEngineError('not_found', 'Không tìm thấy quy trình.');
-    }
-    if (target.status === 'archived') {
-      await this.store.transaction(actor.tenantId, (draft) => {
-        const definition = this.requireDefinition(draft.definitions, definitionId);
-        if (definition.status !== 'archived') {
-          throw new ProcedureEngineError('conflict', 'Chỉ xoá được quy trình đã lưu trữ.');
-        }
+    await this.store.transaction(actor.tenantId, (draft) => {
+      const definition = this.requireDefinition(draft.definitions, definitionId);
+      if (definition.status === 'archived') {
         const now = this.clock.now().toISOString();
         definition.deletedAt = now;
         definition.updatedAt = now;
-        return definition;
-      });
-      return;
-    }
-    const used = state.instances.filter((item) => item.definitionId === definitionId).length;
-    if (used > 0) {
-      throw new ProcedureEngineError(
-        'conflict',
-        `Còn ${used} hồ sơ dùng quy trình này; xoá hoặc huỷ các hồ sơ đó trước.`,
-      );
-    }
-
-    await this.store.transaction(actor.tenantId, (draft) => {
+        return;
+      }
+      const used = draft.instances.filter((item) => item.definitionId === definitionId).length;
+      if (used > 0) {
+        throw new ProcedureEngineError(
+          'conflict',
+          `Còn ${used} hồ sơ dùng quy trình này; xoá hoặc huỷ các hồ sơ đó trước.`,
+        );
+      }
       // Gỡ mọi liên kết "bước nối tiếp" trỏ vào quy trình sắp xoá. Không gỡ thì
       // `steps_linked_definition_id_fkey` vỡ ngay lúc dựng lại bảng chuẩn hoá —
       // và lỗi hiện ra là 500 khó hiểu chứ không phải thông báo nghiệp vụ.
@@ -1805,7 +1829,6 @@ export class ProcedureEngineApplication {
       }
 
       draft.definitions = draft.definitions.filter((candidate) => candidate.id !== definitionId);
-      return draft.instances[0] ?? ({ id: definitionId } as ProcedureInstance);
     });
   }
 

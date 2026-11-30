@@ -126,6 +126,7 @@ function MovementList({
   const capabilities = {
     canWriteTransactions: permissions.canWriteTransactions,
     canApproveDocuments: permissions.canApproveDocuments,
+    canReverseDocuments: permissions.canReverseDocuments,
   };
   const userName = useUserLabel();
   const [searchText, setSearchText] = useState('');

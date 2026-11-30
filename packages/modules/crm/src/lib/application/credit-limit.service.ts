@@ -2,7 +2,7 @@ import type { CreditDecisionRequest, SalesOrderDetail } from '@enterprise-platfo
 import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalText } from '../domain/fields.js';
 import { evaluateCreditLimit } from '../domain/receivables.js';
-import { crmSeesEverything, type CrmActor } from './crm-actor.js';
+import type { CrmActor } from './crm-actor.js';
 import type { CreditDecision, CreditLimitCheck } from './fulfillment.port.js';
 import type { ApprovalLinks } from './quote-store.port.js';
 import type { CreditStore } from './receivable-store.port.js';
@@ -54,17 +54,16 @@ export class CreditLimitService implements CreditLimitCheck {
 }
 
 /**
- * Ai ra quyết định trực tiếp (trong Bán hàng) được với yêu cầu duyệt vượt hạn mức: người thấy toàn bộ dữ liệu Bán
- * hàng (quản lý kinh doanh). Yêu cầu đi Quy trình thì chỉ Quy trình quyết. Dùng chung cho `decide` và "Việc cần xử lý".
+ * Quyền quyết định trực tiếp, dùng chung cho API và màn Việc cần xử lý.
+ * Yêu cầu đi Quy trình vẫn do Quy trình quyết định.
  */
 export function canDecideOrderCreditDirect(actor: CrmActor): boolean {
-  return crmSeesEverything(actor);
+  return actor.isTenantAdmin || actor.canApproveOrderCredit === true;
 }
 
 /**
- * Quyết định yêu cầu duyệt vượt hạn mức (D5). Duyệt trực tiếp: người thấy toàn
- * bộ dữ liệu Bán hàng (quản lý kinh doanh); đơn đi duyệt qua Quy trình thì chỉ
- * Quy trình quyết. Duyệt xong mới giữ hàng; không giữ được hàng (thiếu tồn, hợp
+ * Quyết định yêu cầu duyệt vượt hạn mức (D5). Người duyệt trực tiếp phải có
+ * quyền duyệt và thấy đơn trong phạm vi dữ liệu. Yêu cầu qua Quy trình do Quy trình quyết. Duyệt xong mới giữ hàng; không giữ được hàng (thiếu tồn, hợp
  * đồng hết hiệu lực...) thì đơn về Nháp kèm lý do để người lập xử lý rồi xác
  * nhận lại (không phải duyệt lại nếu giá trị đơn không tăng).
  */
@@ -75,7 +74,7 @@ export class CreditApprovalService {
   ) {}
 
   async decide(actor: CrmActor, orderId: string, approve: boolean, request: CreditDecisionRequest): Promise<SalesOrderDetail> {
-    if (!canDecideOrderCreditDirect(actor)) throw new CrmForbiddenError('Chỉ quản lý kinh doanh mới được duyệt vượt hạn mức công nợ.');
+    if (!canDecideOrderCreditDirect(actor)) throw new CrmForbiddenError('Bạn không có quyền duyệt vượt hạn mức công nợ.');
     if (!isUuid(orderId)) throw new CrmNotFoundError('Không tìm thấy đơn bán.');
     const order = await this.orders.get(actor, orderId);
     const pending = await this.store.latestRequest(actor.tenantId, orderId);

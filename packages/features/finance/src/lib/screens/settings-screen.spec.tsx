@@ -9,6 +9,9 @@ jest.mock('../finance-api', () => {
   return { ...actual, financeFetch: jest.fn(), financePost: jest.fn(), financePut: jest.fn() };
 });
 
+let mockCapabilities = { canManageSettings: true, canLockBooks: true };
+jest.mock('../finance-permissions', () => ({ useFinancePermissions: () => ({ capabilities: mockCapabilities }) }));
+
 const fetchMock = financeFetch as jest.MockedFunction<typeof financeFetch>;
 const putMock = financePut as jest.MockedFunction<typeof financePut>;
 
@@ -25,6 +28,7 @@ let bindings: FinanceApprovalBinding[];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCapabilities = { canManageSettings: true, canLockBooks: true };
   bindings = [binding('RECEIPT'), binding('PAYMENT', { mode: 'PROCEDURE', procedureDefinitionId: 'd1', procedureDefinitionName: 'Duyệt phiếu chi' }), binding('TRANSFER')];
   fetchMock.mockImplementation(async (path: string) => {
     if (path.startsWith('/catalogs')) return { reasons: [{ id: 'r1', kind: 'RECEIPT', code: 'THU', name: 'Thu tiền hàng', isActive: true, note: null }, { id: 'r2', kind: 'PAYMENT', code: 'VPP', name: 'Văn phòng phẩm', isActive: false, note: null }], counterpartyGroups: [] } as never;
@@ -46,6 +50,17 @@ describe('Tùy chỉnh', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Lý do chi' }));
     expect(screen.getByText('Văn phòng phẩm')).toBeTruthy();
     expect(screen.getByText('Ngừng dùng')).toBeTruthy(); // lý do đã ngừng dùng vẫn hiện để cấu hình lại
+  });
+
+  it('chỉ có quyền khoá sổ: chỉ gửi ngày khoá', async () => {
+    mockCapabilities = { canManageSettings: false, canLockBooks: true };
+    putMock.mockResolvedValue({ booksLockedUntil: '2026-09-30', allowSelfApproval: false, requireAllocation: false } as never);
+    render(<SettingsScreen />);
+    expect(await screen.findByText(/Hiện đang khoá đến/)).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Lý do thu' })).toBeNull();
+    expect(screen.queryByLabelText(/Cho phép người lập tự duyệt/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình' }));
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith('/settings', { booksLockedUntil: '2026-09-30' }));
   });
 
   it('khoá sổ và tự duyệt: lưu đúng giá trị', async () => {
