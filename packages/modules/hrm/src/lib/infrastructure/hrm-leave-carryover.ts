@@ -193,7 +193,14 @@ export async function carryoverYear(
       if (!exists.rowCount) continue;
       const carryKey = `carry:${employee.employee_id}:${type.id}:${targetYear}`;
       const resetKey = `yearend-reset:${employee.employee_id}:${type.id}:${targetYear}`;
-      const alreadyCarried = type.carryover_allowed
+      // Lũy kế bật giữa năm N (carryover_from_year = N): chỉ chuyển khi qua năm, nên bỏ qua năm đích <= N.
+      const carryActive =
+        Boolean(type.carryover_allowed) &&
+        !(
+          type.carryover_from_year != null &&
+          targetYear <= Number(type.carryover_from_year)
+        );
+      const alreadyCarried = carryActive
         ? (
             await db.query(
               `SELECT id FROM hrm_schema.leave_carryovers WHERE tenant_id=$1 AND employee_id=$2 AND leave_type_id=$3 AND target_year=$4`,
@@ -218,12 +225,12 @@ export async function carryoverYear(
         continue;
       }
       const remaining = Number(before.remaining);
-      const carry = type.carryover_allowed
+      const carry = carryActive
         ? Math.max(0, Math.min(remaining, Number(type.max_carryover_days)))
         : 0;
       const resetAmount =
         Math.round(Math.max(0, remaining - carry) * 100) / 100;
-      if (type.carryover_allowed) {
+      if (carryActive) {
         const month = Number(type.carryover_expiry_month);
         if (!Number.isInteger(month) || month < 1 || month > 12)
           throw new BadRequestException(
@@ -300,7 +307,7 @@ export async function carryoverYear(
           updated.remaining,
           sourceYear,
           resetKey,
-          type.carryover_allowed
+          carryActive
             ? `Reset phần vượt mức chuyển tối đa cuối năm ${sourceYear}`
             : `Reset quỹ phép cuối năm ${sourceYear} (không cho chuyển phép)`,
         );

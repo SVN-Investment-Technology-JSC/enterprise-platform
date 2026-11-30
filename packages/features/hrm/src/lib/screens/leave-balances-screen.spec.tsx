@@ -161,7 +161,7 @@ const transactions = [
 function route(rows: unknown[] = balances, carryover?: { allowed: boolean; expiryMonth: number }) {
   fetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
     if (path === '/annual-leave-policy')
-      return { policy: carryover ? { carryover: { maxDays: 5, ...carryover } } : null };
+      return { data: { policy: carryover ? { carryover: { maxDays: 5, ...carryover } } : null } };
     if (path.startsWith('/leave-balances')) return { data: rows };
     if (path.startsWith('/leave-transactions/') && init?.method === 'POST')
       return { data: {} };
@@ -193,6 +193,7 @@ describe('LeaveBalancesScreen', () => {
     render(<LeaveBalancesScreen />);
     await screen.findByText('Nguyễn Văn An');
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).not.toContain('Lũy kế');
+    expect(screen.queryByRole('button', { name: 'Giải thích Lũy kế' })).toBeNull();
   });
 
   it('chính sách bật lũy kế: có cột Lũy kế, hiện phép dư năm cũ và gắn giải thích hết hạn sau X tháng', async () => {
@@ -232,7 +233,7 @@ describe('LeaveBalancesScreen', () => {
     // Chưa có HĐLĐ chính thức: nói rõ vì sao chưa có phép.
     expect(
       within(screen.getByTestId('leave-row-e2')).getAllByText('Chưa có HĐLĐ'),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 
   it('hiển thị tiêu đề và bảng quỹ phép năm đủ các cột, không còn phân trang', async () => {
@@ -251,18 +252,17 @@ describe('LeaveBalancesScreen', () => {
       'Có thể ứng',
       'Tổng',
       'Đã điều chỉnh',
-      'Trạng thái quỹ',
     ])
       expect(headers).toContain(title);
     for (const gone of ['Thao tác', 'Chờ duyệt', 'Tổng quỹ năm', 'Có thể dùng', 'Thâm niên'])
       expect(headers).not.toContain(gone);
+    expect(headers).not.toContain('Trạng thái quỹ');
     for (const name of [
       'Còn tồn',
       'Đã dùng',
       'Có thể ứng',
       'Tổng',
       'Đã điều chỉnh',
-      'Trạng thái quỹ',
     ])
       expect(
         screen.getByRole('button', { name: `Giải thích ${name}` }),
@@ -369,7 +369,7 @@ describe('LeaveBalancesScreen', () => {
       expect(screen.queryByRole('group', { name })).toBeNull();
   });
 
-  it('tô màu Còn tồn: xanh khi còn phép, cam khi hết, đỏ khi âm; trạng thái quỹ diễn giải tình trạng', async () => {
+  it('tô màu Còn tồn: xanh khi còn phép, cam khi hết, đỏ khi âm; không còn cột trạng thái quỹ', async () => {
     mockActions.add('hrm.leave.read');
     render(<LeaveBalancesScreen />);
     await screen.findByText('Nguyễn Văn An');
@@ -382,60 +382,8 @@ describe('LeaveBalancesScreen', () => {
     expect(chip(firstRow, '10', 'text-emerald-700')).toBeTruthy();
     expect(chip(screen.getByTestId('leave-row-e2'), '0', 'text-amber-700')).toBeTruthy();
     expect(chip(screen.getByTestId('leave-row-e3'), '-1,5', 'text-red-700')).toBeTruthy();
-    expect(within(firstRow).getByText('Còn phép')).toBeTruthy();
-    expect(
-      within(screen.getByTestId('leave-row-e2')).getByText('Đã hết phép'),
-    ).toBeTruthy();
-    expect(
-      within(screen.getByTestId('leave-row-e3')).getByText('Vượt quỹ'),
-    ).toBeTruthy();
-    expect(
-      within(screen.getByTestId('leave-row-e4')).getAllByText('Chưa có quỹ'),
-    ).toHaveLength(1);
+    expect(within(firstRow).queryByText('Còn phép')).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
-  });
-
-  it('phân biệt chính xác giữa Còn phép và Đang ứng phép theo Phương án A', async () => {
-    mockActions.add('hrm.leave.read');
-    route([
-      // Nhân viên 1: advanceAllowed = true, nhưng đã dùng (2) <= tích luỹ (3) -> Còn phép
-      balance({
-        id: 'b1',
-        employeeId: 'e1',
-        employeeCode: 'NV001',
-        employeeName: 'Nguyễn Văn An',
-        entitledToDate: 3,
-        accrued: 3,
-        entitlement: 12,
-        used: 2,
-        pending: 0,
-        remaining: 10,
-        advanceAllowed: true,
-      }),
-      // Nhân viên 2: advanceAllowed = true, đã dùng (5) > tích luỹ (3) -> Đang ứng phép
-      balance({
-        id: 'b2',
-        employeeId: 'e2',
-        employeeCode: 'NV002',
-        employeeName: 'Trần Thị Bình',
-        entitledToDate: 3,
-        accrued: 3,
-        entitlement: 12,
-        used: 4,
-        pending: 1,
-        remaining: 7,
-        advanceAllowed: true,
-      }),
-    ]);
-
-    render(<LeaveBalancesScreen />);
-    await screen.findByText('Nguyễn Văn An');
-
-    const row1 = screen.getByTestId('leave-row-e1');
-    expect(within(row1).getByText('Còn phép')).toBeTruthy();
-
-    const row2 = screen.getByTestId('leave-row-e2');
-    expect(within(row2).getByText('Đang ứng phép')).toBeTruthy();
   });
 
   it('đổi năm tải lại đúng tham số year và annual_only=1', async () => {
@@ -551,15 +499,15 @@ describe('LeaveBalancesScreen', () => {
     expect(fileName).toBe(`phep-nam-${year}`);
     expect(sheet.rows[0][0]).toBe(`QUỸ PHÉP NĂM ${year}`);
     expect(sheet.rows[1]).toEqual([
-      'STT', 'Mã NV', 'Họ và tên', 'Phòng ban', 'Năm', 'Còn tồn', 'Đã dùng', 'Có thể ứng', 'Tổng', 'Đã điều chỉnh', 'Trạng thái quỹ',
+      'STT', 'Mã NV', 'Họ và tên', 'Phòng ban', 'Năm', 'Còn tồn', 'Đã dùng', 'Có thể ứng', 'Tổng', 'Đã điều chỉnh',
     ]);
     const body = sheet.rows.slice(2);
     expect(body).toHaveLength(4);
     // Thứ tự theo nhóm: Kế toán, Kinh doanh, Nhân sự, Chưa có phòng ban.
-    expect(body[0]).toEqual([1, 'NV002', 'Trần Thị Bình', 'Phòng Kế toán', year, 0, 12, 0, 0, 0, 'Đã hết phép']);
-    expect(body[1]).toEqual([2, 'NV001', 'Nguyễn Văn An', 'Phòng Kinh doanh', year, 10, 5, 0, 10, 0, 'Còn phép']);
-    expect(body[2]).toEqual([3, 'NV004', 'Phạm Thị Dung', 'Phòng Nhân sự', year, '', '', '', '', '', 'Chưa có quỹ']);
-    expect(body[3]).toEqual([4, 'NV003', 'Lê Văn Cường', 'Chưa có phòng ban', year, -1.5, 13.5, 0, -1.5, 0, 'Vượt quỹ']);
+    expect(body[0]).toEqual([1, 'NV002', 'Trần Thị Bình', 'Phòng Kế toán', year, 0, 12, 0, 0, 0]);
+    expect(body[1]).toEqual([2, 'NV001', 'Nguyễn Văn An', 'Phòng Kinh doanh', year, 10, 5, 0, 10, 0]);
+    expect(body[2]).toEqual([3, 'NV004', 'Phạm Thị Dung', 'Phòng Nhân sự', year, '', '', '', '', '']);
+    expect(body[3]).toEqual([4, 'NV003', 'Lê Văn Cường', 'Chưa có phòng ban', year, -1.5, 13.5, 0, -1.5, 0]);
   });
 
   it('Xuất Excel chỉ gồm kết quả đang lọc và những nhân viên đã tick chọn', async () => {
@@ -764,13 +712,13 @@ describe('LeaveBalancesScreen', () => {
     expect(callsTo('/leave-adjustments')).toHaveLength(0);
   });
 
-  it('nhân viên chưa có quỹ: hiện thẻ Chưa có quỹ, số liệu gạch ngang, không còn cột thao tác', async () => {
+  it('nhân viên chưa có quỹ: số liệu gạch ngang, không còn cột thao tác', async () => {
     mockActions.add('hrm.leave.read');
     mockActions.add('hrm.leave.manage');
     render(<LeaveBalancesScreen />);
     await screen.findByText('Phạm Thị Dung');
     const row = screen.getByTestId('leave-row-e4');
-    expect(within(row).getAllByText('Chưa có quỹ')).toHaveLength(1);
+    expect(within(row).queryByText('Chưa có quỹ')).toBeNull();
     expect(within(row).getAllByText('—').length).toBeGreaterThanOrEqual(5);
     // Không cảnh báo "hết phép" cho dòng chưa có quỹ.
     expect(within(row).queryByTitle('Đã hết phép')).toBeNull();
