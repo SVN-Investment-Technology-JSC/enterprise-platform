@@ -1,5 +1,6 @@
 import {
   isInternalPath,
+  PROCEDURE_HISTORY_SOURCE_TYPE,
   type ProcedureInstance,
   type ProcedureInstanceSourceType,
   type ProcedureSourceSummary,
@@ -16,6 +17,9 @@ export const CRM_SOURCE_LABEL: Partial<Record<ProcedureInstanceSourceType, strin
 };
 
 const DEFAULT_URL_LABEL = 'Mở chứng từ gốc';
+
+/** Nhãn hàng "Nguồn" của hồ sơ lịch sử chuyển từ 1Office (chỉ xem). */
+const HISTORY_SOURCE_LABEL = 'Lịch sử 1Office';
 
 /** Đường dẫn về chứng từ gốc, chỉ khi là đường dẫn nội bộ (phía server đã kiểm, kiểm lại cho chắc). */
 export function sourceSummaryHref(summary: ProcedureSourceSummary | null | undefined): string | undefined {
@@ -122,6 +126,17 @@ export function InstanceSourceValue({ instance }: { instance: ProcedureInstance 
       </a>
     ) : (
       crm
+    );
+  }
+  if (instance.sourceType === PROCEDURE_HISTORY_SOURCE_TYPE) {
+    // Hồ sơ lịch sử chuyển từ 1Office: mở công việc / việc đã nhập bên Workspace khi có.
+    const href = sourceSummaryHref(instance.sourceSummary);
+    return href ? (
+      <a className="text-blue-600 underline" href={href}>
+        {HISTORY_SOURCE_LABEL}
+      </a>
+    ) : (
+      HISTORY_SOURCE_LABEL
     );
   }
   if (instance.sourceType === 'maintenance_occurrence') return 'Lịch bảo trì';

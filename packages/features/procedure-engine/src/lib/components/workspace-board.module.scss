@@ -5044,3 +5044,14 @@ a.stepDocChip:hover {
   background: #fff8db;
   color: #5c4500;
 }
+
+/* ---- Lịch sử 1Office: dưới danh sách hồ sơ, server cắt trang (`history-section.tsx`) ---- */
+.historySection {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.historySection .masterTable th:nth-child(3) { width: auto; }
+.historySection .masterTable th:nth-child(4) { width: 150px; }
+.historySection .masterTable th:nth-child(5) { width: 100px; }
+.historySection .masterTable th:nth-child(6) { width: 104px; }

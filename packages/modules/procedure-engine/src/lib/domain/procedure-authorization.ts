@@ -508,6 +508,31 @@ export function deriveProcedureAuthorization(
   };
 }
 
+/**
+ * Quyền trên hồ sơ lịch sử chuyển từ 1Office: chỉ đọc, với mọi người kể cả quản trị can thiệp. Không thao tác, không
+ * trao đổi, không xoá, không huỷ hiệu lực, không bổ sung tài liệu: hồ sơ không nằm trong máy chạy quy trình nên không
+ * lệnh ghi nào tìm thấy nó.
+ */
+export function historyReadOnlyAuthorization(): ProcedureRuntimeAuthorization {
+  return {
+    myRoles: [],
+    currentRoleStage: null,
+    availableActions: [],
+    canManageSubtasks: false,
+    isOverride: false,
+    isDelegated: false,
+    isEscalated: false,
+    mySubtaskIds: [],
+    canReadFeed: true,
+    canComment: false,
+    editableAttributeKeys: [],
+    returnTargetStepIds: [],
+    canDelete: false,
+    canRelinkWorkspace: false,
+    canSupplement: false,
+  };
+}
+
 export interface FinanceStepActorCheck {
   readonly allowed: boolean;
   readonly reason?: string;

@@ -23,6 +23,8 @@ import type {
   ProcedureSubtaskExecutionMode,
   ProcedureSubtaskInput,
   ProcedureWorkspace,
+  ProcedureHistoryPage,
+  ProcedureHistoryQuery,
   ProcedureAttributeValue,
   ProcedureValidationReport,
   RequestProcedureMaterialsRequest,
@@ -109,6 +111,16 @@ export async function exportProcedureInstances(instanceIds: readonly string[]): 
 
 export function loadProcedureWorkspace(): Promise<ProcedureWorkspace> {
   return request<ProcedureWorkspace>('/workspace', { cache: 'no-store' });
+}
+
+/** Một trang hồ sơ lịch sử 1Office người dùng được xem (server lọc và cắt trang); không nằm trong `/workspace`. */
+export function loadProcedureHistory(query: ProcedureHistoryQuery = {}): Promise<ProcedureHistoryPage> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  const suffix = params.toString();
+  return request<ProcedureHistoryPage>(`/history${suffix ? `?${suffix}` : ''}`, { cache: 'no-store' });
 }
 
 /**

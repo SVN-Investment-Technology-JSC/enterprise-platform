@@ -1,0 +1,201 @@
+/**
+ * Hồ sơ lịch sử chuyển từ 1Office: nằm ngoài state của máy chạy quy trình, chỉ đọc qua `listHistory` / `getInstance`,
+ * cùng luật người tham gia như hồ sơ thường (quản trị can thiệp thấy tất cả, người có tên thấy hồ sơ của mình).
+ */
+import {
+  PROCEDURE_HISTORY_SOURCE_TYPE,
+  type ProcedureInstance,
+} from '@enterprise-platform/contracts-procedure-engine';
+import { ProcedureEngineApplication } from './procedure-engine.application.js';
+import type { ProcedureClock, ProcedureIdGenerator } from './procedure-store.port.js';
+import type { ProcedureActor } from '../domain/procedure-authorization.js';
+import { InMemoryProcedureStore } from '../infrastructure/in-memory-procedure-store.js';
+
+class FixedClock implements ProcedureClock {
+  now(): Date {
+    return new Date('2026-12-01T03:00:00.000Z');
+  }
+}
+
+class SequentialIds implements ProcedureIdGenerator {
+  private value = 0;
+  next(): string {
+    this.value += 1;
+    return `generated-${this.value.toString().padStart(4, '0')}`;
+  }
+}
+
+const TENANT = 'tenant-history';
+const person = (userId: string, overrides: Partial<ProcedureActor> = {}): ProcedureActor => ({
+  tenantId: TENANT,
+  userId,
+  displayName: `Người ${userId}`,
+  membershipId: userId,
+  canDesign: false,
+  canPublish: false,
+  canCreateInstances: true,
+  isOverride: false,
+  organizationUnitIds: [],
+  positionIds: [],
+  ...overrides,
+});
+const admin = person('user-admin', { canDesign: true, canPublish: true, isOverride: true });
+const requester = person('user-requester');
+const accountant = person('user-accountant');
+const follower = person('user-follower');
+const outsider = person('user-outsider');
+
+function historyInstance(
+  id: string,
+  status: 'completed' | 'cancelled',
+  startedAt: string,
+  initiatedBy: string,
+  people: { performer: string; follower?: string },
+): ProcedureInstance {
+  return {
+    id,
+    code: `1O-${id}`,
+    title: `Thanh toán ${id}`,
+    definitionId: 'definition-1o-wf5',
+    definitionCode: '1O-WF5',
+    definitionName: 'QT-TCKT-03 - Quy trình thanh toán',
+    definitionVersion: 1,
+    status,
+    initiatedBy,
+    sourceType: PROCEDURE_HISTORY_SOURCE_TYPE,
+    sourceSummary: { title: 'Hồ sơ chuyển từ 1Office', items: [{ label: 'Mã trên 1Office', value: `#${id}` }] },
+    startedAt,
+    completedAt: startedAt,
+    steps: [
+      {
+        id: `${id}-step-1`,
+        definitionStepId: 'definition-1o-wf5-step-1',
+        key: 'B1',
+        order: 1,
+        name: 'Kế toán kiểm tra',
+        status: status === 'completed' ? 'completed' : 'cancelled',
+        currentRoleStage: 'R',
+        assignments: [
+          { id: `${id}-a1`, role: 'R', subjectType: 'user', subjectId: people.performer, subjectLabel: 'Kế toán' },
+          ...(people.follower
+            ? [{ id: `${id}-a2`, role: 'I' as const, subjectType: 'user' as const, subjectId: people.follower, subjectLabel: 'Theo dõi' }]
+            : []),
+        ],
+        startedAt,
+        completedAt: startedAt,
+      },
+    ],
+    activity: [
+      { id: `${id}-act-2`, action: 'complete', actorId: people.performer, actorName: 'Kế toán', summary: 'Hành động: Duyệt', createdAt: startedAt, stepInstanceId: `${id}-step-1` },
+      { id: `${id}-act-1`, action: 'start', actorId: initiatedBy, actorName: 'Người tạo', summary: 'Khởi tạo quy trình trên 1Office.', createdAt: startedAt },
+    ],
+  };
+}
+
+const HISTORY = [
+  historyInstance('h1', 'completed', '2025-01-10T02:00:00.000Z', requester.userId, { performer: accountant.userId, follower: follower.userId }),
+  historyInstance('h2', 'cancelled', '2025-03-05T02:00:00.000Z', requester.userId, { performer: accountant.userId }),
+  historyInstance('h3', 'completed', '2026-11-20T02:00:00.000Z', 'user-someone', { performer: accountant.userId }),
+];
+
+function setup() {
+  const store = new InMemoryProcedureStore();
+  store.seedHistory(TENANT, HISTORY);
+  return { store, application: new ProcedureEngineApplication(store, new FixedClock(), new SequentialIds()) };
+}
+
+describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình)', () => {
+  it('không có trong state của máy chạy quy trình, nên /workspace không trả lịch sử', async () => {
+    const { store, application } = setup();
+    expect((await store.read(TENANT)).instances).toHaveLength(0);
+    const workspace = await application.getWorkspace(admin);
+    expect(workspace.instances.map((item) => item.id)).toEqual([]);
+  });
+
+  it('quản trị can thiệp thấy mọi hồ sơ lịch sử, mới nhất trước, có số đếm theo tab', async () => {
+    const { application } = setup();
+    const page = await application.listHistory(admin, {});
+    expect(page.items.map((item) => item.id)).toEqual(['h3', 'h2', 'h1']);
+    expect(page.total).toBe(3);
+    expect(page.counts).toEqual({ completed: 2, cancelled: 1, total: 3 });
+    const cancelled = await application.listHistory(admin, { status: 'cancelled' });
+    expect(cancelled.items.map((item) => item.id)).toEqual(['h2']);
+    // Số đếm các tab không theo bộ lọc của trang.
+    expect(cancelled.counts).toEqual({ completed: 2, cancelled: 1, total: 3 });
+  });
+
+  it('người tham gia chỉ thấy hồ sơ mình khởi tạo hoặc có tên ở một bước; người ngoài không thấy gì', async () => {
+    const { application } = setup();
+    expect((await application.listHistory(requester)).items.map((item) => item.id)).toEqual(['h2', 'h1']);
+    expect((await application.listHistory(accountant)).items.map((item) => item.id)).toEqual(['h3', 'h2', 'h1']);
+    expect((await application.listHistory(follower)).items.map((item) => item.id)).toEqual(['h1']);
+    const none = await application.listHistory(outsider);
+    expect(none.items).toEqual([]);
+    expect(none.counts).toEqual({ completed: 0, cancelled: 0, total: 0 });
+  });
+
+  it('phân trang, sắp xếp, lọc ngày theo giờ Việt Nam, tìm theo mã', async () => {
+    const { application } = setup();
+    const first = await application.listHistory(admin, { limit: 2, offset: 0, sort: 'oldest' });
+    expect(first.items.map((item) => item.id)).toEqual(['h1', 'h2']);
+    expect(first.total).toBe(3);
+    expect((await application.listHistory(admin, { limit: 2, offset: 2, sort: 'oldest' })).items.map((item) => item.id)).toEqual(['h3']);
+    const january = await application.listHistory(admin, { from: '2025-01-10', to: '2025-01-10' });
+    expect(january.items.map((item) => item.id)).toEqual(['h1']);
+    expect((await application.listHistory(admin, { q: '1o-h3' })).items.map((item) => item.id)).toEqual(['h3']);
+    expect((await application.listHistory(admin, { limit: 1000 })).limit).toBe(100);
+  });
+
+  it('báo lỗi nhập với tab, cách sắp xếp hoặc ngày không hợp lệ', async () => {
+    const { application } = setup();
+    await expect(application.listHistory(admin, { status: 'running' as never })).rejects.toMatchObject({ code: 'validation' });
+    await expect(application.listHistory(admin, { sort: 'random' as never })).rejects.toMatchObject({ code: 'validation' });
+    await expect(application.listHistory(admin, { from: '2025-02-30' })).rejects.toMatchObject({ code: 'validation' });
+  });
+
+  it('mọi hồ sơ lịch sử trả về đều chỉ đọc, kể cả với quản trị can thiệp', async () => {
+    const { application } = setup();
+    for (const viewer of [admin, requester, accountant]) {
+      for (const item of (await application.listHistory(viewer)).items) {
+        expect(item.authorization).toMatchObject({
+          availableActions: [],
+          canComment: false,
+          canDelete: false,
+          canRelinkWorkspace: false,
+          canSupplement: false,
+          isOverride: false,
+          canReadFeed: true,
+        });
+      }
+    }
+  });
+
+  it('chi tiết một hồ sơ lịch sử: người tham gia và quản trị mở được, không có thao tác; người ngoài nhận 404', async () => {
+    const { application } = setup();
+    const detail = await application.getInstance(follower, 'h1');
+    expect(detail.code).toBe('1O-h1');
+    expect(detail.steps).toHaveLength(1);
+    expect(detail.activity).toHaveLength(2);
+    expect(detail.authorization?.availableActions).toEqual([]);
+    expect(detail.authorization?.canComment).toBe(false);
+    expect((await application.getInstance(admin, 'h2')).authorization?.canDelete).toBe(false);
+    await expect(application.getInstance(outsider, 'h1')).rejects.toMatchObject({ code: 'not_found' });
+    expect(await application.getChatAccess(requester, 'h1')).toEqual({ canComment: false });
+  });
+
+  it('mọi lệnh ghi không tìm thấy hồ sơ lịch sử (không duyệt, không trao đổi, không xoá, không huỷ hiệu lực)', async () => {
+    const { store, application } = setup();
+    await expect(
+      application.applyAction(admin, 'h1', { action: 'comment', comment: 'x', idempotencyKey: 'k-1' }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      application.postComment(requester, 'h1', { body: 'xin chào', idempotencyKey: 'k-2' }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(application.deleteInstance(admin, 'h2', { reason: 'xoá thử' })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      application.reverseInstance(admin, 'h1', { reason: 'thử huỷ hiệu lực', createAdjustment: false }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    expect((await store.read(TENANT)).instances).toHaveLength(0);
+    expect((await application.listHistory(admin)).total).toBe(3);
+  });
+});
