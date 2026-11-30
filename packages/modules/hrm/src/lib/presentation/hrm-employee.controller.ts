@@ -531,7 +531,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     this.validateProfile(body);
     const raw = body as unknown as Record<string, unknown>;
@@ -870,7 +870,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     requireUuid(employeeId, 'Nhân viên');
     this.validateProfile(body);
@@ -983,7 +983,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     const row = await hrmTransaction(pool, async (db) => {
       await lockEmployee(db, tenantId, employeeId);
@@ -1171,7 +1171,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     const date = requireDate(body.effectiveDate, 'effectiveDate'),
       reason = requireText(body.reason, 'reason', 2000);
@@ -1258,7 +1258,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     requireUuid(positionId, 'positionId');
     const row = await hrmTransaction(pool, async (db) => {
@@ -1321,7 +1321,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     const row = await hrmTransaction(pool, async (db) => {
       await lockLifecycleRow(
@@ -1535,7 +1535,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     await hrmTransaction(pool, async (db) => {
       const before = await lockLifecycleRow(
@@ -1705,7 +1705,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     return {
       data: this.mapDependent(
@@ -1723,7 +1723,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     return {
       data: this.mapDependent(
@@ -1747,7 +1747,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     await deleteFamily(
       pool,
@@ -1808,7 +1808,7 @@ export class HrmEmployeeController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.employee.deactivate',
     );
     const row = await hrmTransaction(pool, (db) =>
       insertContract(db, tenantId, employeeId, principal.userId, body),

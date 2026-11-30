@@ -31,6 +31,31 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Xem hồ sơ nhân viên toàn tenant',
   },
   {
+    key: 'hrm.employee.read.unit',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem hồ sơ nhân viên trong đơn vị được quản lý',
+  },
+  {
+    key: 'hrm.employee.deactivate',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Cho nghỉ việc / ngừng kích hoạt hồ sơ nhân viên',
+  },
+  {
+    key: 'hrm.employee.export',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xuất danh sách hồ sơ nhân viên',
+  },
+  {
+    key: 'hrm.contract.read',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Xem hợp đồng lao động nhân viên',
+  },
+  {
+    key: 'hrm.contract.manage',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Tạo, sửa, kích hoạt, phụ lục và chấm dứt hợp đồng lao động',
+  },
+  {
     key: 'hrm.employee.manage',
     group: 'Nhân sự & Công · Nhân sự',
     label: 'Tạo và sửa hồ sơ, chức danh',
@@ -114,6 +139,16 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.attendance.read',
     group: 'Nhân sự & Công · Ca và công',
     label: 'Xem công toàn tenant',
+  },
+  {
+    key: 'hrm.attendance.read.unit',
+    group: 'Nhân sự & Công · Ca và công',
+    label: 'Xem chấm công và giám sát ngày của đơn vị mình',
+  },
+  {
+    key: 'hrm.attendance.export',
+    group: 'Nhân sự & Công · Ca và công',
+    label: 'Xuất dữ liệu chấm công',
   },
   {
     key: 'hrm.attendance.import',
@@ -209,6 +244,11 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.timesheet.read',
     group: 'Nhân sự & Công · Bảng công',
     label: 'Xem bảng công tổng hợp',
+  },
+  {
+    key: 'hrm.timesheet.read.unit',
+    group: 'Nhân sự & Công · Bảng công',
+    label: 'Xem bảng công tổng hợp của đơn vị mình',
   },
   {
     key: 'hrm.timesheet.calculate',
@@ -334,6 +374,11 @@ export const HRM_PERMISSION_ACTIONS = [
     key: 'hrm.read',
     group: 'Nhân sự & Công · Truy cập',
     label: 'Vào HRM và xem danh mục dùng chung',
+  },
+  {
+    key: 'hrm.role.manage',
+    group: 'Nhân sự & Công · Quản trị',
+    label: 'Xem và đồng bộ vai trò mẫu phân quyền HRM',
   },
   {
     key: 'hrm.manage',
@@ -870,6 +915,11 @@ export function expandTenantActions(actions: readonly string[]): string[] {
     effective.add('hrm.read');
     if (action.startsWith('hrm.self.')) effective.add('hrm.self.read');
     const reads: Record<string, string[]> = {
+      'hrm.employee.read': ['hrm.employee.read.unit'],
+      'hrm.employee.deactivate': ['hrm.employee.read', 'hrm.employee.read.unit'],
+      'hrm.employee.export': ['hrm.employee.read.unit'],
+      'hrm.contract.read': ['hrm.employee.read.unit'],
+      'hrm.contract.manage': ['hrm.contract.read', 'hrm.employee.read', 'hrm.employee.read.unit'],
       'hrm.employee.manage': ['hrm.employee.read', 'hrm.employee.sensitive'],
       'hrm.employee.sensitive': ['hrm.employee.read'],
       'hrm.employee.link-account': ['hrm.employee.read'],
@@ -884,7 +934,10 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       // Quyền duyệt chỉ cho xử lý đơn thuộc phạm vi của người duyệt; KHÔNG kéo theo quyền đọc toàn tenant
       // (hrm.request.read, hrm.attendance.read, hrm.leave.read): những quyền đó phải được cấp riêng.
       'hrm.request.approve.all': ['hrm.request.approve'],
+      'hrm.attendance.read': ['hrm.attendance.read.unit'],
+      'hrm.attendance.export': ['hrm.attendance.read.unit'],
       'hrm.attendance.import': ['hrm.attendance.read'],
+      'hrm.timesheet.read': ['hrm.timesheet.read.unit'],
       'hrm.leave.manage': ['hrm.leave.read'],
       'hrm.comp_off.convert': ['hrm.comp_off.view'],
       'hrm.comp_off.adjust': ['hrm.comp_off.view'],
