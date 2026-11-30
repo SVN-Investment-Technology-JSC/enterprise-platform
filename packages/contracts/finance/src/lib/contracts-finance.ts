@@ -784,6 +784,8 @@ export interface FinanceCapabilities {
   canReadReports: boolean;
   canManageSettings: boolean;
   canLockBooks?: boolean;
+  canProcessVoucherSource?: boolean;
+  canTakeOverVoucherSource?: boolean;
   procedureAvailable: boolean;
 }
 

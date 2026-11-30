@@ -28,9 +28,9 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
 
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
   const requester = actor('Người đề nghị', ['finance.payment.create']);
-  const cashierA = actor('Kế toán A', ['finance.payment.approve', 'finance.payment.reverse', 'finance.payment.delete']);
-  const cashierB = actor('Kế toán B', ['finance.payment.approve']);
-  const outsider = actor('Kế toán ngoài bước', ['finance.payment.approve', 'finance.payment.delete']);
+  const cashierA = actor('Kế toán A', ['finance.payment.approve', 'finance.payment.reverse', 'finance.payment.delete', 'finance.voucher.source.process', 'finance.voucher.source.take_over']);
+  const cashierB = actor('Kế toán B', ['finance.payment.approve', 'finance.voucher.source.process', 'finance.voucher.source.take_over']);
+  const outsider = actor('Kế toán ngoài bước', ['finance.payment.approve', 'finance.payment.delete', 'finance.voucher.source.process']);
   const viewer = actor('Người xem', ['finance.read']);
   const manager = actor('Quản trị tài chính', ['finance.manage']);
 
@@ -288,6 +288,11 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     expect(saved.source).toMatchObject({ handlingBy: cashierA.userId, handlingByName: 'Kế toán A' });
 
     // Người khác thấy "đang xử lý": chỉ được nhận xử lý thay.
+    const approverOnly = { ...cashierB, permissions: ['finance.payment.approve'] };
+    const processorOnly = { ...cashierB, permissions: ['finance.payment.approve', 'finance.voucher.source.process'] };
+    await rejects(app.postSourced(approverOnly, id, {}), 'FINANCE_FORBIDDEN');
+    await rejects(app.takeOverSourced(processorOnly, id), 'FINANCE_FORBIDDEN');
+    expect((await app.voucher(processorOnly, id)).permissions.sourced.canTakeOver).toBe(false);
     const seenByB = await app.voucher(cashierB, id);
     expect(seenByB.permissions.sourced).toEqual({ canEditSourced: false, canPost: false, canReturnSource: false, canTakeOver: true, canRetryReversal: false });
     await rejects(app.postSourced(cashierB, id, {}), 'FINANCE_SOURCE_HANDLED');

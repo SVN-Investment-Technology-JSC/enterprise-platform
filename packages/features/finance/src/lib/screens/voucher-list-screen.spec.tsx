@@ -126,6 +126,18 @@ describe('Danh sách phiếu thu', () => {
     await waitFor(() => expect(paths().some((p) => p.includes('scope=to-approve') && p.includes('kind=PAYMENT'))).toBe(true));
   });
 
+  it('hàng chờ ghi sổ của tôi cần quyền xử lý phiếu có nguồn', async () => {
+    const { unmount } = render(<VoucherListScreen kind="PAYMENT" />);
+    await screen.findAllByText('PT-2610-0001');
+    expect(screen.queryByRole('button', { name: 'Chờ tôi ghi sổ' })).toBeNull();
+    unmount();
+
+    mockCapabilities = { ...mockCapabilities, canProcessVoucherSource: true };
+    render(<VoucherListScreen kind="PAYMENT" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Chờ tôi ghi sổ' }));
+    await waitFor(() => expect(paths().some((p) => p.includes('scope=to-post'))).toBe(true));
+  });
+
   it('xuất Excel đúng các dòng đang hiện', async () => {
     render(<VoucherListScreen kind="RECEIPT" />);
     await screen.findByText('PT-2610-0001');

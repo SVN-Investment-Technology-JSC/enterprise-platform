@@ -462,7 +462,7 @@ export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }
     { id: 'mine', label: 'Của tôi', visible: true },
     { id: 'to-approve', label: 'Chờ tôi duyệt', visible: Boolean(kindCaps?.approve) },
     // Phiếu tạo từ bước Tài chính của quy trình (lệnh chuyển tiền không đi qua quy trình).
-    { id: 'to-post', label: 'Chờ tôi ghi sổ', visible: kind !== 'TRANSFER' && Boolean(kindCaps?.approve) },
+    { id: 'to-post', label: 'Chờ tôi ghi sổ', visible: kind !== 'TRANSFER' && Boolean(kindCaps?.approve && capabilities?.canProcessVoucherSource) },
     { id: 'awaiting-post', label: 'Chờ ghi sổ (tất cả)', visible: kind !== 'TRANSFER' && Boolean(kindCaps?.approve) },
     { id: 'procedure', label: 'Từ quy trình', visible: kind !== 'TRANSFER' },
   ];

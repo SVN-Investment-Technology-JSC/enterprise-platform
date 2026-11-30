@@ -27,8 +27,8 @@ integration('Tài chính: phiếu thu có nguồn Bán hàng qua API nội bộ 
   const originalFetch = global.fetch;
 
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
-  const collector = actor('Kế toán công nợ', ['finance.receipt.approve']); // người ghi nhận lần thu bên Bán hàng
-  const cashier = actor('Thủ quỹ', ['finance.receipt.approve', 'finance.receipt.reverse', 'finance.receipt.delete']);
+  const collector = actor('Kế toán công nợ', ['finance.receipt.approve', 'finance.voucher.source.process', 'finance.voucher.source.take_over']); // người ghi nhận lần thu bên Bán hàng
+  const cashier = actor('Thủ quỹ', ['finance.receipt.approve', 'finance.receipt.reverse', 'finance.receipt.delete', 'finance.voucher.source.process', 'finance.voucher.source.take_over']);
   const creatorOnly = actor('Người lập phiếu thu', ['finance.receipt.create']);
   const reader = actor('Người xem', ['finance.read']);
   const manager = actor('Quản trị tài chính', ['finance.manage']);

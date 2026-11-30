@@ -239,6 +239,8 @@ export class FinanceApplication {
       canReadReports: can(actor, 'finance.report.read') || canReadAll(actor),
       canManageSettings: can(actor, 'finance.settings.manage'),
       canLockBooks: can(actor, 'finance.books.lock'),
+      canProcessVoucherSource: can(actor, 'finance.voucher.source.process'),
+      canTakeOverVoucherSource: can(actor, 'finance.voucher.source.process') && can(actor, 'finance.voucher.source.take_over'),
       procedureAvailable: false,
     };
   }
@@ -363,7 +365,7 @@ export class FinanceApplication {
    * Procedure không trả lời thì phiếu đó không vào danh sách (quyền thật vẫn kiểm khi thao tác).
    */
   private async vouchersAwaitingMe(pool: Pg, actor: FinanceActor, kind: FinanceVoucherKind): Promise<string[]> {
-    if (!canApprove(actor, kind)) return [];
+    if (!canApprove(actor, kind) || !can(actor, 'finance.voucher.source.process')) return [];
     const candidates = await openSourceCandidates(pool, actor.tenantId, kind, TO_POST_CANDIDATE_LIMIT);
     const settings = await loadSettings(pool, actor.tenantId);
     const checks = await Promise.all(
@@ -465,12 +467,13 @@ export class FinanceApplication {
         const handler = activeHandler(sourceRow);
         const heldByOther = Boolean(handler && handler.userId !== actor.userId);
         const act = decision.canAct === true;
+        const canProcessSource = can(actor, 'finance.voucher.source.process');
         permissions.sourced = {
-          canEditSourced: act && !heldByOther,
-          canPost: act && !heldByOther && !selfBlocked,
-          canReturnSource: act && !heldByOther,
-          canTakeOver: act && heldByOther,
-          canRetryReversal: sourceRow.status === 'REVERSAL_PENDING' && summary.status === 'APPROVED' && canReverse(actor, kind),
+          canEditSourced: canProcessSource && act && !heldByOther,
+          canPost: canProcessSource && act && !heldByOther && !selfBlocked,
+          canReturnSource: canProcessSource && act && !heldByOther,
+          canTakeOver: canProcessSource && can(actor, 'finance.voucher.source.take_over') && act && heldByOther,
+          canRetryReversal: canProcessSource && sourceRow.status === 'REVERSAL_PENDING' && summary.status === 'APPROVED' && canReverse(actor, kind),
         };
         // Phiếu nguồn Bán hàng đã ghi sổ: người có quyền đảo xử lý thủ công như phiếu thường (nguồn Quy trình chỉ đảo theo hồ sơ).
         if (!procedureSource) permissions.canReverse = summary.status === 'APPROVED' && canReverse(actor, kind);
@@ -481,7 +484,8 @@ export class FinanceApplication {
           (draft && canDeleteVoucher(actor, kind) && ((sourceRow.status === 'OPEN' && act && !heldByOther) || (sourceRow.status === 'RETURNED' && approver))) ||
           (!procedureSource && summary.status === 'APPROVED' && canReverse(actor, kind));
         if (waiting) {
-          if (!act) permissions.approveBlockedReason = decision.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.';
+          if (!canProcessSource) permissions.approveBlockedReason = 'Bạn không có quyền xử lý phiếu có nguồn.';
+          else if (!act) permissions.approveBlockedReason = decision.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.';
           else if (heldByOther) permissions.approveBlockedReason = `${handler?.name ?? 'Người khác'} đang xử lý phiếu này; dùng "Nhận xử lý thay" nếu cần.`;
           else if (selfBlocked) permissions.approveBlockedReason = SELF_REQUEST_REASON;
           else {
@@ -803,6 +807,10 @@ export class FinanceApplication {
    * Điều kiện chung trước mọi thao tác của kế toán trên phiếu có nguồn, kiểm NGOÀI giao dịch: có quyền duyệt loại phiếu (D8) và
    * Procedure xác nhận đang được giao bước (D8, D9). Trả về lần kích hoạt đã xác nhận; trong giao dịch kiểm lại không đổi.
    */
+  private requireVoucherSourceProcessing(actor: FinanceActor): void {
+    requirePermission(actor, 'finance.voucher.source.process', 'Bạn không có quyền xử lý phiếu có nguồn.');
+  }
+
   private async confirmStep(actor: FinanceActor, id: string): Promise<number> {
     this.capabilities(actor);
     const pool = await this.database.pool(actor.tenantId);
@@ -829,6 +837,7 @@ export class FinanceApplication {
    * lấy từ nguồn vì số tiền đã phân bổ vào công nợ bên đó.
    */
   private async updateSourced(actor: FinanceActor, id: string, input: SaveFinanceVoucherRequest): Promise<FinanceVoucher> {
+    this.requireVoucherSourceProcessing(actor);
     const activation = await this.confirmStep(actor, id);
     const pool = await this.database.pool(actor.tenantId);
     const source = await loadSourceRow(pool, actor.tenantId, id);
@@ -866,6 +875,7 @@ export class FinanceApplication {
 
   /** Ghi sổ phiếu có nguồn và báo Procedure đóng bước Tài chính. */
   async postSourced(actor: FinanceActor, id: string, input: { note?: string; revision?: number }): Promise<FinanceVoucher> {
+    this.requireVoucherSourceProcessing(actor);
     const activation = await this.confirmStep(actor, id);
     await this.database.transaction(actor.tenantId, (db) =>
       postSourcedVoucher(db, actor.tenantId, actor, id, { activation, revision: input.revision }, input.note),
@@ -875,6 +885,7 @@ export class FinanceApplication {
 
   /** Trả hồ sơ về bước đã cấu hình trong quy trình, kèm lý do. */
   async returnSourced(actor: FinanceActor, id: string, input: { reason?: string; revision?: number }): Promise<FinanceVoucher> {
+    this.requireVoucherSourceProcessing(actor);
     if (!input.reason?.trim()) throw invalid('Nhập lý do trả hồ sơ.');
     const activation = await this.confirmStep(actor, id);
     await this.database.transaction(actor.tenantId, (db) =>
@@ -885,6 +896,8 @@ export class FinanceApplication {
 
   /** Nhận xử lý thay người đang giữ khoá mềm. */
   async takeOverSourced(actor: FinanceActor, id: string): Promise<FinanceVoucher> {
+    this.requireVoucherSourceProcessing(actor);
+    requirePermission(actor, 'finance.voucher.source.take_over', 'Bạn không có quyền nhận xử lý thay phiếu có nguồn.');
     const activation = await this.confirmStep(actor, id);
     await this.database.transaction(actor.tenantId, (db) => takeOverSourcedVoucher(db, actor.tenantId, actor, id, { activation }));
     return this.voucher(actor, id);
@@ -1018,6 +1031,7 @@ export class FinanceApplication {
 
   /** Hồ sơ đã huỷ hiệu lực mà phiếu chưa đảo được: người có quyền đảo phiếu thử đảo lại ngay (lỗi thì báo lại cho người dùng). */
   async retrySourceReversal(actor: FinanceActor, id: string): Promise<FinanceVoucher> {
+    this.requireVoucherSourceProcessing(actor);
     this.capabilities(actor);
     const voucher = await this.voucher(actor, id);
     if (!voucher.permissions.sourced.canRetryReversal) throw forbidden('Bạn không thể đảo lại phiếu này.');
