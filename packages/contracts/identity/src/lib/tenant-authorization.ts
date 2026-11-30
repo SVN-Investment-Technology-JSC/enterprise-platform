@@ -268,7 +268,17 @@ export const HRM_PERMISSION_ACTIONS = [
   {
     key: 'hrm.payroll.calculate',
     group: 'Nhân sự & Công · Tiền lương',
-    label: 'Tạo kỳ và tính lương',
+    label: 'Tạo lần tính và tính lương',
+  },
+  {
+    key: 'hrm.payroll.period.manage',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Tạo, sửa và xóa kỳ lương',
+  },
+  {
+    key: 'hrm.payroll.run.cancel',
+    group: 'Nhân sự & Công · Tiền lương',
+    label: 'Hủy lần tính lương',
   },
   {
     key: 'hrm.payroll.adjust',
