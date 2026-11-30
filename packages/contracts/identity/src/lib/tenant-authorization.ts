@@ -410,6 +410,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
   { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ' },
   { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết' },
+  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập và giá trị tồn kho' },
   { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Xem kho và tài sản' },
   {
     key: 'inventory.manage',
@@ -676,8 +677,10 @@ export function isTenantAdmin(roles: readonly string[] | undefined): boolean {
 export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> = {
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
+  'inventory.cost.read': ['inventory.read'],
   'inventory.manage': [
     'inventory.read',
+    'inventory.cost.read',
     'inventory.transaction.write',
     'inventory.stocktake.create',
     'inventory.stocktake.approve',

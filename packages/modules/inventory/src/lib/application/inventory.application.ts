@@ -149,6 +149,7 @@ export interface InventoryActor {
    * theo `canManage`, như `canWriteTransactions`.
    */
   readonly canApproveDocuments?: boolean;
+  readonly canReadCost?: boolean;
   readonly canReverseDocuments?: boolean;
   /**
    * Đổi trạng thái chất lượng của lô, serial (`inventory.quality.write`). Bỏ
