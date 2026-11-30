@@ -62,6 +62,64 @@ Ghi nhận giao diện đến từ phiên Antigravity ngày 30/11/2026 với tà
 
 Với mỗi action được duyệt, chốt người được cấp, phạm vi dữ liệu, điều kiện trạng thái, tác động đến permission và vai trò hiện tại, cùng quyền bao hàm nếu có. Thực thi tại API, trả capability cho giao diện và kiểm thử với người có quyền, người thiếu quyền và người có quyền nhưng nằm ngoài phạm vi dữ liệu. Xem [hướng dẫn phân quyền thao tác](./tenant-module-permissions.md).
 
+## Ưu tiên cho 136 đề xuất sau đợt đầu
+
+Đã loại 8 action có trong danh mục trước đợt này. Bảng dưới đánh giá từng ứng viên dựa trên luồng API, dữ liệu và quyền cũ trong phần chi tiết. Các đề xuất chưa triển khai vẫn cần xác nhận ở mã nguồn trước khi dùng để cấp quyền.
+
+### Cao · đợt đầu (4)
+
+Các quyền có ranh giới rõ và có thể kiểm trực tiếp qua API, không đổi phân công đang lưu.
+
+- **finance** · `finance.books.lock`.
+- **social** · `social.group.admin`.
+- **crm** · `crm.customer.credit.write`.
+- **correspondence** · `correspondence.letter.mention-confidential`.
+
+### Cao · đợt tiếp (46)
+
+Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi cấu hình có ảnh hưởng lớn. Kiểm kê đường gọi và đối chiếu cách chuyển vai trò trước khi bật.
+
+- **hrm** · `hrm.employee.read.unit`, `hrm.employee.deactivate`, `hrm.employee.export`, `hrm.contract.read`, `hrm.contract.manage`, `hrm.attendance.read.unit`, `hrm.attendance.export`, `hrm.timesheet.read.unit`, `hrm.role.manage`, `hrm.payroll.period.manage`, `hrm.payroll.run.cancel`.
+- **procedure** · `procedure.definition.delete`, `procedure.instance.read_all`, `procedure.instance.export`, `procedure.instance.reverse`, `procedure.instance.delete`, `procedure.instance.read_sensitive`.
+- **maintenance** · `maintenance.schedule.delete`, `maintenance.occurrence.override`, `maintenance.attachment.delete`.
+- **inventory** · `inventory.cost.read`, `inventory.material.delete`, `inventory.document.reverse`.
+- **workspace** · `workspace.project.delete`, `workspace.work_item.delete`, `workspace.work_item.reverse`, `workspace.finance.read`, `workspace.document.read`.
+- **finance** · `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete`, `finance.voucher.source.process`, `finance.voucher.source.take_over`.
+- **shared** · `shared.document.download`, `shared.document.confidential`, `shared.folder.share`, `shared.storage.configure`.
+- **social** · `social.directory.read`.
+- **crm** · `crm.quote.delete`, `crm.order.cancel.returned`, `crm.order.close`, `crm.receivable.read`, `crm.document.internal.read`.
+- **correspondence** · `correspondence.letter.revoke`, `correspondence.ledger.export`, `correspondence.delegation.manage`.
+
+### Trung bình (68)
+
+Tách thao tác nghiệp vụ, cấu hình và phạm vi trung gian để giảm cấp thừa. Triển khai theo nhóm chức năng sau khi chốt điều kiện và quyền bao hàm.
+
+- **hrm** · `hrm.leave.read.unit`, `hrm.leave.run`, `hrm.leave.settle`, `hrm.request.read.unit`, `hrm.request.config.manage`, `hrm.report.view.unit`, `hrm.report.export`, `hrm.approval.policy.manage`.
+- **procedure** · `procedure.definition.archive`, `procedure.settings.manage`, `procedure.instance.create_behalf`, `procedure.instance.read_unit`, `procedure.instance.bulk_act`, `procedure.instance.cancel`, `procedure.instance.relink_workspace`, `procedure.instance.delegate`, `procedure.subtask.manage`, `procedure.material.request`.
+- **maintenance** · `maintenance.schedule.write`, `maintenance.schedule.run`, `maintenance.incident.create`, `maintenance.occurrence.assign`, `maintenance.occurrence.complete`, `maintenance.occurrence.dispatch`, `maintenance.attachment.write`, `maintenance.transport.manage`, `maintenance.settings.manage`.
+- **inventory** · `inventory.data.export`, `inventory.catalog.write`, `inventory.asset.write`, `inventory.asset.install`, `inventory.custody.write`, `inventory.document.cancel`, `inventory.settings.manage`.
+- **workspace** · `workspace.project.archive`, `workspace.finance.write`, `workspace.customer.read`, `workspace.customer.write`, `workspace.report.export`, `workspace.settings.manage`.
+- **finance** · `finance.receipt.read`, `finance.receipt.export`, `finance.payment.read`, `finance.payment.export`, `finance.transfer.read`, `finance.transfer.export`, `finance.account.read`, `finance.account.export`, `finance.report.export`, `finance.approval.manage`, `finance.project.read`.
+- **shared** · `shared.document.archive`, `shared.document.lock`, `shared.folder.manage`, `shared.nas.write`.
+- **social** · `social.post.announce`, `social.post.approve`, `social.report.moderate`, `social.group.create`, `social.settings.manage`.
+- **crm** · `crm.opportunity.stage.manage`, `crm.tender.approve`, `crm.quote.export`, `crm.contract.approve`, `crm.report.export`, `crm.pricing.read`.
+- **correspondence** · `correspondence.letter.update`, `correspondence.letter.cancel`.
+
+### Thấp (18)
+
+Danh mục, điều hướng hoặc quyền đọc hỗ trợ. Đối chiếu mức độ trùng với action đang có trước khi thêm mã.
+
+- **hrm** · `hrm.position.read`, `hrm.position.manage`.
+- **procedure** · `procedure.definition.read`, `procedure.audit.read`.
+- **maintenance** · `maintenance.schedule.read`, `maintenance.occurrence.read`, `maintenance.history.read`.
+- **inventory** · `inventory.report.read`, `inventory.serial.write`, `inventory.audit.read`.
+- **workspace** · `workspace.report.read`.
+- **finance** · `finance.catalog.manage`.
+- **shared** · `shared.audit.read`, `shared.storage.read`.
+- **social** · `social.topic.manage`.
+- **crm** · `crm.warranty.resolve`.
+- **correspondence** · `correspondence.letter.remind`, `correspondence.catalog.quick-add`.
+
 ## Phần B. Chi tiết từng phân hệ
 
 Cột trạng thái phân biệt action đã khai báo trong danh mục với ứng viên bổ sung hoặc tách. Đã khai báo và đã áp dụng đầy đủ là hai mốc riêng. Các nhận định về UI và API trong phần này là kết quả rà soát nguồn của phiên Antigravity. Chỉ các key và số liệu tổng hợp được đối chiếu toàn bộ khi đưa báo cáo vào repo.

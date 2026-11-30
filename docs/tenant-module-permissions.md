@@ -40,6 +40,17 @@ Tenant admin có toàn bộ action được hỗ trợ, nhưng vẫn chịu đi�
 
 Cấp từng action cho Permission và vai trò cần thao tác. Vai trò đang giữ quyền đọc toàn bộ CRM, ghi sổ Tài chính, quản trị kho hoặc nghiệp vụ Văn thư cần được rà soát lại nếu công việc của họ bao gồm các thao tác mới tách. Quản trị tenant tiếp tục có quyền nghiệp vụ theo cơ chế hiện hành.
 
+## Quyền ưu tiên bổ sung
+
+| Action | Khi cấp |
+|---|---|
+| `crm.customer.credit.write` | Cho phép người có quyền sửa khách hàng đổi hạn mức tín dụng và thời hạn thanh toán trong phạm vi khách được phép sửa. |
+| `finance.books.lock` | Cho phép khóa hoặc mở kỳ sổ. Người chỉ giữ quyền này thấy mục khóa sổ, còn cấu hình tự duyệt và hạch toán dự án cần `finance.settings.manage`. |
+| `social.group.admin` | Cho phép xem và quản trị mọi nhóm, kể cả nhóm riêng tư. Quản lý chuyên mục dùng `social.manage`. Quyền quản trị của thành viên trên nhóm được giao vẫn áp dụng. |
+| `correspondence.letter.mention-confidential` | Cho phép nhắc tên để chia sẻ công văn mật mà người dùng đã được xem. Quyền này không mở thêm công văn cho chính người được cấp. |
+
+Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem [thứ tự triển khai các đề xuất còn lại](./tenant-permission-audit-10-modules.md#ưu-tiên-cho-136-đề-xuất-sau-đợt-đầu).
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới
