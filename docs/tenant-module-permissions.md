@@ -90,6 +90,12 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 
 `correspondence.ledger.export` cho phép xuất Excel từ danh sách công văn và sổ theo dõi. Dữ liệu xuất vẫn theo phạm vi xem công văn và các bộ lọc đang dùng.
 
+## Quyền quản lý kỳ lương và hủy lần tính
+
+- `hrm.payroll.period.manage` cho phép tạo kỳ lương, sửa hoặc xóa kỳ trống. API riêng chỉ trả mã và khoảng ngày của kỳ công đã khóa chưa có kỳ lương.
+- `hrm.payroll.run.cancel` cho phép hủy lần tính lương theo trạng thái hiện hành, có lý do và lưu lịch sử.
+- Cấp riêng hai quyền cho vai trò chịu trách nhiệm tương ứng. Quyền tính lương vẫn dùng để tạo lần tính và tính lương.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Còn 26 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Còn 24 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -132,6 +132,11 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | Action đợt Văn thư | Ranh giới kiểm tra |
 |---|---|
 | `correspondence.ledger.export` | Xuất Excel sổ đăng ký và sổ theo dõi theo quyền xem và bộ lọc hiện hành. |
+
+| Action đợt Nhân sự & Công | Ranh giới kiểm tra |
+|---|---|
+| `hrm.payroll.period.manage` | Tạo kỳ lương, sửa hoặc xóa kỳ trống, xem danh sách kỳ công đã khóa chưa có kỳ lương. |
+| `hrm.payroll.run.cancel` | Hủy lần tính lương thuộc kỳ chưa chốt, giữ lý do và lịch sử. |
 
 ### Trung bình (68)
 
@@ -457,8 +462,8 @@ Bảng dưới liệt kê đầy đủ **66 action hiện có** trong `HRM_PERMI
 | `hrm.report.export` | Nhân sự & Công · Báo cáo | Xuất file báo cáo nhân sự, phép, OT, công tác | Đề xuất tách chi tiết | Tách quyền xuất Excel tại `/reports` và `/leave` khỏi `hrm.report.view` / `hrm.leave.read` |
 | `hrm.approval.policy.manage` | Nhân sự & Công · Vận hành HRM | Cấu hình luồng duyệt đơn, chính sách tự duyệt và duyệt dự phòng cuối | Đề xuất tách chi tiết | Thống nhất giao diện `/settings?view=approval` hiện đang chia rẽ giữa `hrm.automation.manage` và `hrm.integration.manage` |
 | `hrm.role.manage` | Nhân sự & Công · Quản trị | Xem và đồng bộ vai trò mẫu phân quyền HRM | Đề xuất tách chi tiết | Tách quyền cho tab `/settings?view=permissions` thay vì bắt buộc quyền siêu quản trị `hrm.manage` |
-| `hrm.payroll.period.manage` | Nhân sự & Công · Tiền lương | Tạo, sửa và xóa kỳ lương | Đề xuất tách chi tiết | Tách thao tác quản lý kỳ lương (`POST/PATCH/DELETE /payroll-periods*`) khỏi `hrm.payroll.calculate` |
-| `hrm.payroll.run.cancel` | Nhân sự & Công · Tiền lương | Hủy lần tính lương nháp | Đề xuất tách chi tiết | Tách `POST /payroll-runs/:id/cancel` khỏi `hrm.payroll.calculate` để dễ kiểm soát sai sót |
+| `hrm.payroll.period.manage` | Nhân sự & Công · Tiền lương | Tạo, sửa và xóa kỳ lương | Đã triển khai | Tách thao tác quản lý kỳ lương (`POST/PATCH/DELETE /payroll-periods*`) khỏi `hrm.payroll.calculate` |
+| `hrm.payroll.run.cancel` | Nhân sự & Công · Tiền lương | Hủy lần tính lương nháp | Đã triển khai | Tách `POST /payroll-runs/:id/cancel` khỏi `hrm.payroll.calculate` để dễ kiểm soát sai sót |
 
 ---
 
