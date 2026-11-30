@@ -20,6 +20,7 @@ export interface LetterViewer {
   readonly canCreateOutgoing: boolean;
   readonly canPublish: boolean;
   readonly canArchive: boolean;
+  readonly canDeleteLetter?: boolean;
   readonly canReadAll: boolean;
   readonly canReadConfidential: boolean;
   /** Đơn vị người đó trực tiếp thuộc về theo sơ đồ tổ chức (không tính đơn vị cha). */
@@ -351,7 +352,7 @@ export function letterActions(viewer: LetterViewer, letter: LetterFacts): Letter
     withdrawRevoke:
       stage === 'revoking' && (letter.revokeRequestedBy === viewer.userId || clerkOfDirection(viewer, letter.direction)),
     remind: open && stage !== 'received' && (Boolean(viewer.canTrack || viewer.isTenantAdmin) || waitsOnCurrentStep(viewer, letter)),
-    remove: stage === 'cancelled' && (viewer.isTenantAdmin || viewer.canRegister || viewer.canPublish || viewer.canArchive),
+    remove: stage === 'cancelled' && (viewer.isTenantAdmin || viewer.canDeleteLetter === true),
     returnTargets: targets,
     returnSteps,
     defaultReturnTarget:

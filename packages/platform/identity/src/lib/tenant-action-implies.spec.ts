@@ -63,6 +63,7 @@ describe('luật manage bao hàm quyền hẹp', () => {
     ['finance.payment.approve', 'finance.payment.reverse'],
     ['shared.manage', 'shared.trash.purge'],
     ['shared.document.write', 'shared.nas.delete'],
+    ['correspondence.manage', 'correspondence.letter.delete'],
   ])('%s không cấp %s', (existing, sensitive) => {
     expect(catalog.has(sensitive)).toBe(true);
     expect(expandTenantActions([existing])).not.toContain(sensitive);

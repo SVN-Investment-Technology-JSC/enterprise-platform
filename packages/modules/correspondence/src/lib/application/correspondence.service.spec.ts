@@ -54,6 +54,7 @@ function actor(userId: string, overrides: Partial<CorrespondenceActor> = {}): Co
 }
 
 const clerk = actor('u-clerk', {
+  canDeleteLetter: true,
   canRegister: true,
   canCreateOutgoing: true,
   canPublish: true,
@@ -993,6 +994,7 @@ describe('Huỷ công văn đã ban hành, xoá công văn đã huỷ', () => {
     expect(cancelled.actions.remove).toBe(false);
     expect((await service.detail(clerk, letter.id)).actions.remove).toBe(true);
     await expect(service.remove(accountant, letter.id)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
+    await expect(service.remove({ ...clerk, canDeleteLetter: false }, letter.id)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
     await service.remove(clerk, letter.id);
     await expect(service.detail(clerk, letter.id)).rejects.toBeInstanceOf(LetterNotFoundError);
     expect((await service.list(clerk, { box: 'outgoing' })).map((item) => item.id)).not.toContain(letter.id);

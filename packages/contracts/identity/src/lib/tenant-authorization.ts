@@ -532,6 +532,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Văn thư',
     label: 'Cấu hình văn thư: danh mục, quy trình duyệt, người duyệt, sổ và đánh số',
   },
+  { key: 'correspondence.letter.delete', group: 'Văn thư', label: 'Xoá công văn đã huỷ' },
   { key: 'correspondence.manage', group: 'Văn thư', label: 'Quản trị văn thư: toàn quyền nghiệp vụ và cấu hình' },
   { key: 'social.read', group: 'Mạng nội bộ', label: 'Xem bảng tin và bài viết' },
   { key: 'social.post.write', group: 'Mạng nội bộ', label: 'Đăng bài, bình luận và phản ứng' },
@@ -683,6 +684,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.letter.publish': ['correspondence.read', 'correspondence.letter.read-all'],
   'correspondence.letter.archive': ['correspondence.read', 'correspondence.letter.read-all'],
   'correspondence.letter.direct': ['correspondence.read'],
+  'correspondence.letter.delete': ['correspondence.read'],
   'correspondence.report.read': ['correspondence.read'],
   'correspondence.config': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.

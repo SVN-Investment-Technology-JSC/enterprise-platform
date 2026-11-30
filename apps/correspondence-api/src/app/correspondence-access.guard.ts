@@ -56,6 +56,7 @@ export class CorrespondenceAccessGuard implements CanActivate {
       canCreateOutgoing: can('correspondence.outgoing.create'),
       canPublish: can('correspondence.letter.publish'),
       canArchive: can('correspondence.letter.archive'),
+      canDeleteLetter: can('correspondence.letter.delete'),
       // Quyền lãnh đạo cấp đích danh: quản trị tenant không tự thành lãnh đạo được chọn duyệt công văn.
       canDirect: held.includes('correspondence.letter.direct'),
       canReadAll: can('correspondence.letter.read-all'),
