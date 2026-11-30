@@ -393,6 +393,8 @@ jobs:
             NX_CLOUD_ACCESS_TOKEN=${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
           cache-from: type=registry,ref=ghcr.io/svn-investment-technology-jsc/${{ matrix.imageRepository }}:buildcache-${{ matrix.service }}
           cache-to: type=registry,ref=ghcr.io/svn-investment-technology-jsc/${{ matrix.imageRepository }}:buildcache-${{ matrix.service }},mode=min,ignore-error=true
+          # Như bước verify: stage `build` luôn chạy thật, không lấy lại từ cache registry.
+          no-cache-filters: build
 
   promote-production:
     name: Promote production tags
@@ -499,6 +501,9 @@ jobs:
           secrets: |
             NX_CLOUD_ACCESS_TOKEN=${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
           cache-from: type=registry,ref=ghcr.io/svn-investment-technology-jsc/${{ matrix.imageRepository }}:buildcache-${{ matrix.service }}
+          # Stage `build` luôn chạy thật (không lấy lại kết quả từ cache registry): cache chỉ nên dùng cho các lớp COPY của
+          # stage cuối. Từng gặp finance-web: các lớp cuối khớp cache nhưng .next/static không có trong stage build.
+          no-cache-filters: build
 
       - name: Verify declared Node runtime dependencies
         if: matrix.runtimeCheck != null
