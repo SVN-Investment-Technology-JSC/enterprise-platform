@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Đợt tải xuống tài liệu triển khai thêm 1 action. Đợt xuất hồ sơ Quy trình triển khai thêm 1 action. Còn 22 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Đợt tải xuống tài liệu triển khai thêm 1 action. Đợt xuất hồ sơ Quy trình triển khai thêm 1 action. Đợt Wave 1 (`correspondence.delegation.manage`, `social.directory.read`, `inventory.cost.read`) triển khai thêm 3 action. Còn 19 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
