@@ -57,6 +57,10 @@ describe('luật manage bao hàm quyền hẹp', () => {
   it.each([
     ['crm.manage', 'crm.order.credit.approve'],
     ['crm.read.all', 'crm.receivable.adjustment.approve'],
+    ['finance.manage', 'finance.receipt.reverse'],
+    ['finance.manage', 'finance.payment.reverse'],
+    ['finance.manage', 'finance.transfer.reverse'],
+    ['finance.payment.approve', 'finance.payment.reverse'],
   ])('%s không cấp %s', (existing, sensitive) => {
     expect(catalog.has(sensitive)).toBe(true);
     expect(expandTenantActions([existing])).not.toContain(sensitive);

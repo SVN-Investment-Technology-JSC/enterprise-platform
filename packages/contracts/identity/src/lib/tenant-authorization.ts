@@ -501,6 +501,9 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Xem và thao tác toàn bộ dự án',
   },
   ...FINANCE_PERMISSION_ACTIONS,
+  { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ' },
+  { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },
+  { key: 'finance.transfer.reverse', group: 'Tài chính · Chuyển tiền', label: 'Đảo phiếu chuyển tiền đã ghi sổ' },
   { key: 'shared.read', group: 'Hồ sơ & Tài liệu', label: 'Xem tài liệu công ty' },
   { key: 'shared.manage', group: 'Hồ sơ & Tài liệu', label: 'Quản trị kho tài liệu công ty' },
   { key: 'shared.document.write', group: 'Hồ sơ & Tài liệu', label: 'Tải lên và sửa tài liệu công ty' },
@@ -647,7 +650,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // Xem và thao tác mọi dự án (kể cả dự án mình không là thành viên): cần xem được module và ghi
   // công việc. Cố ý không gồm quyền tài liệu, `workspace.project.create` hay `workspace.manage`.
   'workspace.project.admin': ['workspace.read', 'workspace.task.write'],
-  // Toàn quyền nghiệp vụ Tài chính: gồm mọi action còn lại của module.
+  // Các quyền đảo phiếu trong danh mục chung phải được cấp riêng.
   'finance.manage': FINANCE_PERMISSION_ACTIONS.map((a) => a.key as string).filter(
     (key) => key !== 'finance.manage',
   ),

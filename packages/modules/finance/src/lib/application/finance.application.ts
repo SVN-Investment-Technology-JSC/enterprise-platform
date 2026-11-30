@@ -44,6 +44,7 @@ import {
 import {
   can,
   canApprove,
+  canReverse,
   canCreate,
   canReadAll,
   canSeeBalances,
@@ -159,7 +160,7 @@ function requirePermission(actor: FinanceActor, action: string, message: string)
 /** Dùng được màn hình phiếu của loại này: lập, duyệt, hoặc đọc toàn bộ. */
 function requireKindAccess(actor: FinanceActor, kind: FinanceVoucherKind): void {
   if (!FINANCE_VOUCHER_KINDS.includes(kind)) throw invalid('Loại phiếu không hợp lệ.');
-  if (!canCreate(actor, kind) && !canApprove(actor, kind) && !canReadAll(actor)) throw forbidden('Bạn không có quyền với loại phiếu này.');
+  if (!canCreate(actor, kind) && !canApprove(actor, kind) && !canReverse(actor, kind) && !canReadAll(actor)) throw forbidden('Bạn không có quyền với loại phiếu này.');
 }
 
 /** Lý do người duyệt không "Duyệt ghi sổ" được phiếu do chính mình lập. */
@@ -225,7 +226,7 @@ export class FinanceApplication {
 
   capabilities(actor: FinanceActor): FinanceCapabilities {
     if (!hasAnyFinanceAccess(actor)) throw forbidden('Bạn không có quyền sử dụng Tài chính.');
-    const kind = (k: FinanceVoucherKind) => ({ create: canCreate(actor, k), approve: canApprove(actor, k) });
+    const kind = (k: FinanceVoucherKind) => ({ create: canCreate(actor, k), approve: canApprove(actor, k), reverse: canReverse(actor, k) });
     return {
       canManage: can(actor, 'finance.manage'),
       canReadAll: canReadAll(actor),
@@ -407,6 +408,7 @@ export class FinanceApplication {
       actorId: actor.userId,
       canCreate: canCreate(actor, kind),
       canApprove: approver,
+      canReverse: canReverse(actor, kind),
       allowSelfApproval: settings.allowSelfApproval,
       approvalMode: summary.approvalMode,
       procedureCanAct: procedure?.canAct ?? null,
@@ -459,17 +461,17 @@ export class FinanceApplication {
           canPost: act && !heldByOther && !selfBlocked,
           canReturnSource: act && !heldByOther,
           canTakeOver: act && heldByOther,
-          canRetryReversal: sourceRow.status === 'REVERSAL_PENDING' && summary.status === 'APPROVED' && canApprove(actor, kind),
+          canRetryReversal: sourceRow.status === 'REVERSAL_PENDING' && summary.status === 'APPROVED' && canReverse(actor, kind),
         };
-        // Phiếu nguồn Bán hàng đã ghi sổ: người có quyền duyệt đảo thủ công như phiếu thường (nguồn Quy trình chỉ đảo theo hồ sơ).
-        if (!procedureSource) permissions.canReverse = summary.status === 'APPROVED' && canApprove(actor, kind);
+        // Phiếu nguồn Bán hàng đã ghi sổ: người có quyền đảo xử lý thủ công như phiếu thường (nguồn Quy trình chỉ đảo theo hồ sơ).
+        if (!procedureSource) permissions.canReverse = summary.status === 'APPROVED' && canReverse(actor, kind);
         // Huỷ (xoá phiếu, báo bên nguồn trả về): phiếu đang chờ thì như Trả hồ sơ; phiếu đã trả hồ sơ thì người duyệt loại phiếu.
         // Phiếu nguồn Bán hàng đã ghi sổ: Huỷ là đảo bút toán. Nguồn Quy trình đã ghi sổ: chỉ huỷ hiệu lực hồ sơ.
         const draft = summary.status === 'DRAFT';
         permissions.canCancel =
           (draft && sourceRow.status === 'OPEN' && act && !heldByOther) ||
           (draft && sourceRow.status === 'RETURNED' && approver) ||
-          (!procedureSource && summary.status === 'APPROVED' && approver);
+          (!procedureSource && summary.status === 'APPROVED' && canReverse(actor, kind));
         if (waiting) {
           if (!act) permissions.approveBlockedReason = decision.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.';
           else if (heldByOther) permissions.approveBlockedReason = `${handler?.name ?? 'Người khác'} đang xử lý phiếu này; dùng "Nhận xử lý thay" nếu cần.`;
@@ -1004,7 +1006,7 @@ export class FinanceApplication {
     return found;
   }
 
-  /** Hồ sơ đã huỷ hiệu lực mà phiếu chưa đảo được: người có quyền ghi sổ thử đảo lại ngay (lỗi thì báo lại cho người dùng). */
+  /** Hồ sơ đã huỷ hiệu lực mà phiếu chưa đảo được: người có quyền đảo phiếu thử đảo lại ngay (lỗi thì báo lại cho người dùng). */
   async retrySourceReversal(actor: FinanceActor, id: string): Promise<FinanceVoucher> {
     this.capabilities(actor);
     const voucher = await this.voucher(actor, id);

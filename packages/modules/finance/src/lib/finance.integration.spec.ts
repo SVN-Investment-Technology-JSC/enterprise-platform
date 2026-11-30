@@ -28,6 +28,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   const session = {};
   const accountant = actor('Kế toán viên', CREATE_ALL);
   const approver = actor('Kế toán trưởng', APPROVE_ALL);
+  const reverser = actor('Người đảo phiếu', ['finance.payment.reverse', 'finance.receipt.reverse']);
   const admin2 = actor('Quản trị tài chính', ['finance.manage']);
   // Kế toán kiêm nhiệm vừa lập vừa có quyền duyệt: dùng để kiểm quy tắc không tự duyệt.
   const maker = actor('Kế toán kiêm nhiệm', [...CREATE_ALL, ...APPROVE_ALL]);
@@ -333,22 +334,24 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   it('đảo phiếu đã ghi sổ: bút toán đảo giữ nguyên số liệu; đảo phiếu thu đã tiêu hết tiền bị chặn', async () => {
     const paid = await post(payment(500_000));
     const after = await balance(accountA);
-    // Huỷ phiếu đã ghi sổ (đảo bút toán) chỉ dành cho người có quyền duyệt.
+    // Duyệt ghi sổ và đảo phiếu là hai quyền riêng.
     await rejects(app.cancel(accountant, session, paid.id, 'x'), 'FINANCE_FORBIDDEN');
-    await rejects(app.reverse(approver, paid.id, undefined), 'FINANCE_INVALID', /lý do/);
+    await rejects(app.cancel(approver, session, paid.id, 'x'), 'FINANCE_FORBIDDEN');
+    await rejects(app.reverse(approver, paid.id, 'x'), 'FINANCE_FORBIDDEN');
+    await rejects(app.reverse(reverser, paid.id, undefined), 'FINANCE_INVALID', /lý do/);
     await rejects(app.reverse(accountant, paid.id, 'Nhầm'), 'FINANCE_FORBIDDEN');
-    const reversed = await app.reverse(approver, paid.id, 'Chi nhầm đối tượng');
+    const reversed = await app.reverse(reverser, paid.id, 'Chi nhầm đối tượng');
     expect(reversed.status).toBe('CANCELLED');
     expect(reversed.events.at(-1)?.action).toBe('REVERSED');
     expect(await balance(accountA)).toBe(after! + 500_000);
-    await rejects(app.reverse(approver, paid.id, 'lần hai'), 'FINANCE_VOUCHER_STATE');
+    await rejects(app.reverse(reverser, paid.id, 'lần hai'), 'FINANCE_VOUCHER_STATE');
 
     // Thu vào quỹ rồi chi hết: đảo phiếu thu sẽ làm âm quỹ nên bị chặn.
     const incoming = await post(receipt({ accountId: cash, lines: [line('Thu mới', 1, 300_000)] }));
     const cashNow = (await balance(cash))!;
     await post(payment(cashNow, { accountId: cash }));
     expect(await balance(cash)).toBe(0);
-    await rejects(app.reverse(approver, incoming.id, 'Đảo thử'), 'FINANCE_INSUFFICIENT_BALANCE');
+    await rejects(app.reverse(reverser, incoming.id, 'Đảo thử'), 'FINANCE_INSUFFICIENT_BALANCE');
   });
 
   it('sổ cái chỉ thêm: không sửa hay xoá được bút toán; sổ tài khoản có số dư sau từng dòng', async () => {
@@ -380,7 +383,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
 
     // Khoá đến hôm nay: không đảo được phiếu vì bút toán đảo ghi vào hôm nay.
     await app.saveSettings(admin2, { booksLockedUntil: today });
-    await rejects(app.reverse(approver, old.id, 'Đảo kỳ khoá'), 'FINANCE_INVALID', /khoá/);
+    await rejects(app.reverse(reverser, old.id, 'Đảo kỳ khoá'), 'FINANCE_INVALID', /khoá/);
     await app.saveSettings(admin2, { booksLockedUntil: null });
   });
 
@@ -612,7 +615,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect(String(approved.p['summary'])).toContain('Kế toán trưởng đã duyệt và ghi sổ phiếu');
     expect(String(approved.p['summary'])).toContain('Ghi chú: Đã đối chiếu');
 
-    await app.reverse(approver, draft.id, 'Chi nhầm');
+    await app.reverse(reverser, draft.id, 'Chi nhầm');
     const reversed = (await outbox(posted.code, 'finance.voucher.status-changed')).at(-1);
     expect(reversed?.p).toMatchObject({ status: 'REVERSED', requesterUserId: accountant.userId });
 
@@ -808,7 +811,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     const before = await balance(accountA);
     const paid = await post(payment(9_000, { content: 'Chi rồi huỷ' }));
     expect(await balance(accountA)).toBe((before ?? 0) - 9_000);
-    const result = await app.cancel(approver, session, paid.id);
+    const result = await app.cancel(reverser, session, paid.id);
     expect(result).toMatchObject({ id: paid.id, deleted: false });
     expect(await balance(accountA)).toBe(before);
     // Sổ cái chỉ thêm: còn bút toán gốc và bút toán đảo; phiếu ẩn khỏi danh sách, không tính vào số đếm theo trạng thái.

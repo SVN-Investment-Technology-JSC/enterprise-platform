@@ -59,6 +59,7 @@ export function canSeeBalances(c: FinanceCapabilities | null): boolean {
     c.canManageAccounts ||
     c.canReadReports ||
     c.receipt.approve ||
+    c.receipt.reverse === true || c.payment.reverse === true || c.transfer.reverse === true ||
     c.payment.approve ||
     c.transfer.approve
   );
@@ -68,7 +69,7 @@ export function canSeeBalances(c: FinanceCapabilities | null): boolean {
 export function canOpenKind(c: FinanceCapabilities | null, kind: FinanceVoucherKind): boolean {
   if (!c) return false;
   const k = c[KIND_KEY[kind]];
-  return k.create || k.approve || c.canReadAll;
+  return k.create || k.approve || k.reverse === true || c.canReadAll;
 }
 
 /** Quyền hiện từng trang, dùng chung cho menu và chặn trang. */

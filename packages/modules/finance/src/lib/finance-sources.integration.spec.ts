@@ -28,7 +28,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
 
   const actor = (name: string, permissions: string[]): FinanceActor => ({ tenantId, userId: randomUUID(), displayName: name, permissions });
   const requester = actor('Người đề nghị', ['finance.payment.create']);
-  const cashierA = actor('Kế toán A', ['finance.payment.approve']);
+  const cashierA = actor('Kế toán A', ['finance.payment.approve', 'finance.payment.reverse']);
   const cashierB = actor('Kế toán B', ['finance.payment.approve']);
   const outsider = actor('Kế toán ngoài bước', ['finance.payment.approve']);
   const viewer = actor('Người xem', ['finance.read']);
