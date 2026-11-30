@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Đợt tải xuống tài liệu triển khai thêm 1 action. Còn 23 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Đợt Kho triển khai thêm 1 action. Đợt Quy trình triển khai thêm 1 action. Đợt Hồ sơ & Tài liệu triển khai thêm 1 action. Đợt Văn thư triển khai thêm 1 action. Đợt HRM triển khai thêm 2 action. Đợt tải xuống tài liệu triển khai thêm 1 action. Đợt xuất hồ sơ Quy trình triển khai thêm 1 action. Còn 22 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -141,6 +141,10 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | Action đợt tải xuống tài liệu | Ranh giới kiểm tra |
 |---|---|
 | `shared.document.download` | Yêu cầu tải tệp trong kho tài liệu công ty và NAS. Giữ quyền xem theo thư mục, tệp và ACL NAS. |
+
+| Action đợt xuất hồ sơ Quy trình | Ranh giới kiểm tra |
+|---|---|
+| `procedure.instance.export` | Xuất danh sách CSV từ bộ lọc hiện hành. API kiểm lại phạm vi hồ sơ và chỉ trả các cột của tệp xuất. |
 
 ### Trung bình (68)
 
@@ -615,7 +619,7 @@ Bảng dưới liệt kê đầy đủ **66 action hiện có** trong `HRM_PERMI
 | `procedure.instance.create_behalf` | Quy trình | Khởi tạo hồ sơ hộ người khác | Đề xuất tách chi tiết | Kiểm soát ô chọn `Người submit` khác bản thân trong `StartInstanceForm` và điều kiện `submitterUserId !== actor.userId` tại `POST /v1/instances` (hiện gộp trong `procedure.instance.create`). |
 | `procedure.instance.read_unit` | Quy trình | Xem hồ sơ trong phạm vi đơn vị/phòng ban quản lý | Đề xuất mới | Mở rộng bộ lọc `GET /v1/workspace` và `GET /v1/instances/:id` (chỉ đọc) cho quản lý đơn vị xem hồ sơ của nhân sự thuộc đơn vị mình mà không cần nằm trong RACI. |
 | `procedure.instance.read_all` | Quy trình | Xem toàn bộ hồ sơ toàn đơn vị/tenant (chỉ đọc) | Đề xuất tách chi tiết | Tách quyền xem/giám sát toàn tenant trong `GET /v1/workspace` và `GET /v1/instances/:id` khỏi `procedure.instance.override` để không trao kèm quyền duyệt/xoá. |
-| `procedure.instance.export` | Quy trình | Xuất danh sách hồ sơ ra file CSV/Excel | Đề xuất mới | Kiểm soát nút `Xuất Excel` trên thanh công cụ `CaseTable` (hiện mọi user vào `#workspace` đều bấm được). |
+| `procedure.instance.export` | Quy trình | Xuất danh sách hồ sơ ra CSV | **Đã triển khai** | Kiểm tra quyền riêng khi xuất và lọc lại theo phạm vi xem hồ sơ trên server. |
 | `procedure.instance.bulk_act` | Quy trình | Duyệt hoặc từ chối hồ sơ hàng loạt | Đề xuất mới | Kiểm soát các nút `Duyệt hàng loạt` / `Từ chối hàng loạt` trên `CaseTable` và endpoint `POST /v1/instances/bulk-action` (hiện chỉ kiểm cấu hình quy trình, chưa kiểm quyền user). |
 | `procedure.instance.cancel` | Quy trình | Huỷ hồ sơ đang chạy | Đề xuất tách chi tiết | Tách nút `Huỷ hồ sơ` (`POST /v1/instances/:id/actions` với `action: 'cancel'`) khỏi `procedure.instance.override`. |
 | `procedure.instance.reverse` | Quy trình | Huỷ hiệu lực hồ sơ đã hoàn tất hoặc bị từ chối | Đề xuất tách chi tiết | Tách nút `Huỷ hiệu lực` (`POST /v1/instances/:id/reverse`, có tác động hoàn tác sang Tài chính/HRM/Workspace) khỏi `procedure.instance.override` và đồng bộ hiển thị nút trên UI với cấu hình Workspace. |

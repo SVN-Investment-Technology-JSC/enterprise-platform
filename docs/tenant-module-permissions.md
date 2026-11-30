@@ -100,6 +100,10 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 
 `shared.document.download` cho phép dùng tính năng tải xuống từ kho tài liệu công ty và NAS khi người dùng được xem tệp. Xem trước vẫn dùng quyền xem hiện hành. Trình duyệt nhận nội dung tệp được xem trước, nên quyền này chỉ kiểm soát tính năng tải xuống của hệ thống.
 
+## Quyền xuất hồ sơ Quy trình
+
+`procedure.instance.export` mở nút xuất CSV theo bộ lọc đang dùng. Máy chủ kiểm tra phạm vi xem trước khi trả mã, tiêu đề, quy trình, trạng thái và ngày bắt đầu của hồ sơ.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới
