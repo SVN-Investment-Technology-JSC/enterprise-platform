@@ -801,7 +801,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
       const profileJoin = hasHrmProfiles
         ? `LEFT JOIN hrm_schema.employee_profiles ep ON ep.employee_id = e.id AND ep.deleted_at IS NULL`
         : '';
-      const [nodeTypes, nodes, assignments, trees] = await Promise.all([
+      const [nodeTypes, nodes, assignments, trees, formerUsers] = await Promise.all([
         pool.query(`SELECT id, code AS key, name, category, created_at AS "createdAt" FROM core_schema.organization_node_types WHERE deleted_at IS NULL AND is_active = true ORDER BY sort_order, name`),
         pool.query(`SELECT n.id, n.tree_id AS "treeId", n.code, n.name, n.category, n.node_type_id AS "typeId", n.head_position_id AS "headPositionId", n.reports_to_position_id AS "reportsToPositionId", COALESCE(nt.name, CASE WHEN n.category = 'position' THEN 'Chức danh' ELSE 'Đơn vị' END) AS "typeName", COALESCE(n.category, nt.category, 'unit') AS "typeCategory", n.parent_id AS "parentId", n.sort_order AS "sortOrder", n.created_at AS "createdAt", n.updated_at AS "updatedAt" FROM core_schema.organization_nodes n LEFT JOIN core_schema.organization_node_types nt ON nt.id = n.node_type_id WHERE n.deleted_at IS NULL ORDER BY n.sort_order, n.name`),
         pool.query(`
@@ -816,6 +816,17 @@ export class PlatformIdentityService implements OnModuleDestroy {
           WHERE a.deleted_at IS NULL AND a.status = 'active' AND u.status = 'active' AND u.is_active = true
         `),
         pool.query(`SELECT id, code, name, description, is_primary AS "isPrimary" FROM core_schema.organization_trees WHERE deleted_at IS NULL ORDER BY is_primary DESC, name`),
+        // Người đã nghỉ (tài khoản khoá, còn liên kết nhân viên): chỉ tên và mã để module hiện tên
+        // trên dữ liệu cũ. Không vào `members`, nên không vào ô chọn, phạm vi hay người nhận.
+        pool.query<{ userId: string; displayName: string; employeeCode: string | null }>(`
+          SELECT DISTINCT ON (u.id) u.id AS "userId", COALESCE(NULLIF(btrim(u.full_name), ''), e.full_name) AS "displayName",
+                 ${hasHrmProfiles ? 'ep.employee_code' : 'NULL::text'} AS "employeeCode"
+          FROM core_schema.users u
+          JOIN core_schema.employees e ON e.user_id = u.id AND e.deleted_at IS NULL
+          ${profileJoin}
+          WHERE NOT (u.status = 'active' AND u.is_active = true)
+          ORDER BY u.id
+        `),
       ]);
       // Người được bổ nhiệm vào node CHỨC DANH, nên `unitId` ở đây là id node
       // chức danh. Giữ nguyên tên trường để không phá consumer cũ, đồng thời
@@ -909,6 +920,12 @@ export class PlatformIdentityService implements OnModuleDestroy {
             createdAt: node.createdAt,
           })),
         members,
+        formerMembers: formerUsers.rows.map((user) => ({
+          userId: user.userId,
+          displayName: user.displayName,
+          employeeCode: user.employeeCode ?? undefined,
+          inactive: true as const,
+        })),
         membershipSubjects,
       };
     });

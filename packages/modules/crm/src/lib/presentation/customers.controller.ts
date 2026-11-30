@@ -194,8 +194,11 @@ export class CrmSettingsController {
     return runCrm(() => this.settings.save(crmActor(request), body ?? ({} as never)));
   }
 
+  /** `include_former=1`: thêm người đã nghỉ (`inactive: true`) để tra tên; bên gọi phải tự loại họ khỏi ô chọn. */
   @Get('people')
-  listPeople(@Req() request: CrmRequest): Promise<CrmPerson[]> {
-    return runCrm(() => this.people.list(crmActor(request)));
+  listPeople(@Req() request: CrmRequest, @Query('include_former') includeFormer?: string): Promise<CrmPerson[]> {
+    return runCrm(() =>
+      includeFormer === '1' ? this.people.listWithFormer(crmActor(request)) : this.people.list(crmActor(request)),
+    );
   }
 }

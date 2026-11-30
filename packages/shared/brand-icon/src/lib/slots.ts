@@ -607,6 +607,15 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'sidebar.hrm.reports',
+    group: 'sidebar',
+    label: 'Báo cáo (menu HRM)',
+    description:
+      'Biểu tượng mục menu Báo cáo (đơn từ, nghỉ phép, làm thêm giờ, công tác, bảng chấm công) trong thanh bên trái của phân hệ Nhân sự.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'sidebar.hrm.requests',
     group: 'sidebar',
     label: 'Đơn từ của tôi (menu HRM)',

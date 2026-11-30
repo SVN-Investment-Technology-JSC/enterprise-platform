@@ -279,7 +279,8 @@ export const updateKind = (code: string, body: SaveCustomerKindRequest) =>
 export const deleteKind = (code: string) => send<void>('DELETE', `/customer-kinds/${encodeURIComponent(code)}`);
 export const loadSettings = () => request<CrmSettings>('/settings', { cache: 'no-store' });
 export const saveSettings = (body: Partial<CrmSettings>) => send<CrmSettings>('PUT', '/settings', body);
-export const listPeople = () => request<CrmPerson[]>('/people');
+/** Kèm người đã nghỉ (`inactive: true`) để tra tên; `personOptions`/`peopleOptions` loại họ khỏi ô chọn. */
+export const listPeople = () => request<CrmPerson[]>('/people?include_former=1');
 
 // Lead
 export const listLeads = (query: LeadListQuery) => request<CrmPage<Lead>>(`/leads${toQuery(query)}`, { cache: 'no-store' });

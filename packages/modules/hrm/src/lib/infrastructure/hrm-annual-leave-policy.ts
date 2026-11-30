@@ -463,7 +463,7 @@ export async function saveAnnualLeavePolicy(
       );
   }
   const before = await readAnnualLeavePolicy(db, tenant);
-  // Chuyển phép sang năm sau: bỏ trống thì giữ cấu hình hiện có; lý do mới chọn làm phép năm bắt đầu từ tắt.
+  // Bật lũy kế giữa năm: ghi năm bắt đầu (carryover_from_year), chỉ chuyển phép khi qua năm. Chuyển phép sang năm sau: bỏ trống thì giữ cấu hình hiện có; lý do mới chọn làm phép năm bắt đầu từ tắt.
   const currentCarry = existing ? carryoverOf(existing) : null;
   const maxCarryDays = input.maxCarryoverDays ?? currentCarry?.maxDays ?? 0;
   const carryAllowed = maxCarryDays > 0;
@@ -473,8 +473,16 @@ export async function saveAnnualLeavePolicy(
     DEFAULT_CARRYOVER_EXPIRY_MONTH;
   try {
     await db.query(
-      `UPDATE hrm_schema.leave_types SET is_annual=true,paid=true,deduct_balance=true,active=true,carryover_allowed=$4,max_carryover_days=$5,carryover_expiry_month=$3,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2`,
-      [tenant, type.id, expiryMonth, carryAllowed, maxCarryDays],
+      `UPDATE hrm_schema.leave_types SET is_annual=true,paid=true,deduct_balance=true,active=true,carryover_allowed=$4,max_carryover_days=$5,carryover_expiry_month=$3,carryover_from_year=CASE WHEN NOT $4::boolean THEN NULL WHEN $6::boolean THEN carryover_from_year ELSE $7::int END,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2`,
+      [
+        tenant,
+        type.id,
+        expiryMonth,
+        carryAllowed,
+        maxCarryDays,
+        Boolean(currentCarry?.allowed),
+        new Date().getUTCFullYear(),
+      ],
     );
   } catch (error) {
     if ((error as { code?: string })?.code === '23505')

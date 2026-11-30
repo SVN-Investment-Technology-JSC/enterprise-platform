@@ -26,8 +26,6 @@ import { hrmFetch } from '../hrm-api';
 import { downloadStyledXlsx } from '../hrm-xlsx';
 import { employeeInitials, normalizeSearchText } from '../hrm-employee-view';
 import { useHrmPermissions } from '../hrm-permissions';
-import { cn } from '../utils';
-import { Badge } from '../ui/badge';
 import { Button, buttonVariants } from '../ui/button';
 import { EmployeeAvatar } from '../ui/employee-list-parts';
 import { Input } from '../ui/input';
@@ -35,7 +33,6 @@ import { LeaveBalanceHistoryDrawer } from '../ui/leave-balance-history-drawer';
 import { LeaveImportDialog } from '../ui/leave-import-dialog';
 import { formatLeaveNumber, leaveBalanceFigures } from '../ui/leave-ledger-format';
 import { PageTitle } from '../ui/page-title';
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 
 type Row = HrmLeaveBalanceListItem;
 
@@ -94,98 +91,6 @@ function StockCell({ value }: { value: number }) {
         ? 'bg-amber-50 text-amber-700'
         : 'bg-emerald-50 text-emerald-700';
   return <span className={`${chip} ${tone}`}>{formatLeaveNumber(value)}</span>;
-}
-
-type BalanceState = {
-  readonly label: string;
-  readonly className: string;
-  /** Chỉ có khi trạng thái cần giải thích thêm (ngày hưởng, ứng phép...). */
-  readonly title?: string;
-};
-
-const todayIso = () => new Date().toISOString().slice(0, 10);
-
-/** Trạng thái ưu tiên lý do cần lưu ý nhất, rồi mới đến tình trạng số dư. */
-function getBalanceState(row: Row): BalanceState {
-  if (hasNoBalance(row))
-    return {
-      label: 'Chưa có quỹ',
-      className: 'border-slate-200 bg-slate-50 text-slate-600',
-    };
-  if (row.signDate === null)
-    return {
-      label: 'Chưa có HĐLĐ',
-      className: 'border-amber-200 bg-amber-50 text-amber-700',
-      title: 'Chưa phát sinh phép năm.',
-    };
-  if (row.eligibleFrom && row.eligibleFrom > todayIso())
-    return {
-      label: 'Chưa đến ngày hưởng',
-      className: 'border-amber-200 bg-amber-50 text-amber-700',
-      title: `Bắt đầu hưởng phép từ ${dateVn(row.eligibleFrom)}.`,
-    };
-  if (row.remaining < 0)
-    return {
-      label: 'Vượt quỹ',
-      className: 'border-red-200 bg-red-50 text-red-700',
-      title: 'Đã dùng và chờ duyệt vượt quỹ.',
-    };
-  if (row.remaining === 0)
-    return {
-      label: 'Đã hết phép',
-      className: 'border-amber-200 bg-amber-50 text-amber-700',
-    };
-
-  const accrued = row.entitledToDate ?? row.accrued;
-  const usedAndPending = Number(row.used || 0) + Number(row.pending || 0);
-
-  if (row.advanceAllowed && usedAndPending > accrued && row.remaining > 0) {
-    return {
-      label: 'Đang ứng phép',
-      className: 'border-blue-200 bg-blue-50 text-blue-700',
-      title: 'Đang dùng phép ứng trước của các tháng sau.',
-    };
-  }
-
-  if (row.advanceAllowed) {
-    return {
-      label: 'Còn phép',
-      className: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-      title: 'Được ứng trước phép của các tháng tới.',
-    };
-  }
-
-  return {
-    label: 'Còn phép',
-    className: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  };
-}
-
-function BalanceStateCell({ row }: { row: Row }) {
-  const state = getBalanceState(row);
-  if (!state.title)
-    return (
-      <Badge variant="outline" className={state.className}>
-        {state.label}
-      </Badge>
-    );
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Badge
-            variant="outline"
-            className={cn('cursor-help', state.className)}
-          />
-        }
-      >
-        {state.label}
-      </TooltipTrigger>
-      <TooltipContent side="top">
-        {state.title}
-      </TooltipContent>
-    </Tooltip>
-  );
 }
 
 const dateVn = (iso: string) => iso.split('-').reverse().join('/');
@@ -291,7 +196,7 @@ function sortByDepartment(rows: readonly Row[]): Row[] {
 }
 
 const TH = 'px-3 py-2.5';
-const BASE_COLUMN_COUNT = 9;
+const BASE_COLUMN_COUNT = 8;
 const DASH = <span className="text-slate-400">—</span>;
 
 /**
@@ -339,13 +244,13 @@ export default function LeaveBalancesScreen() {
       const [result, policy] = await Promise.all([
         hrmFetch<{ data: Row[] }>(`/leave-balances?year=${year}&annual_only=1`),
         // Cột Lũy kế phụ thuộc chính sách; không đọc được chính sách thì chỉ ẩn cột, không chặn danh sách.
-        hrmFetch<AnnualLeavePolicyResponse>('/annual-leave-policy').catch(
+        hrmFetch<{ data: AnnualLeavePolicyResponse }>('/annual-leave-policy').catch(
           () => null,
         ),
       ]);
       if (seq === loadSeq.current) {
         setRows(result.data);
-        const carry = policy?.policy?.carryover;
+        const carry = policy?.data?.policy?.carryover;
         setCarryoverMonths(carry?.allowed ? carry.expiryMonth : null);
       }
     } catch (e) {
@@ -442,7 +347,6 @@ export default function LeaveBalancesScreen() {
       'Có thể ứng',
       'Tổng',
       'Đã điều chỉnh',
-      'Trạng thái quỹ',
     ];
     const title: unknown[] = header.map(() => '');
     title[0] = `QUỸ PHÉP NĂM ${year}`;
@@ -464,7 +368,6 @@ export default function LeaveBalancesScreen() {
             hasNoBalance(r) ? '' : leaveBalanceFigures(r).advance,
             hasNoBalance(r) ? '' : leaveBalanceFigures(r).total,
             hasNoBalance(r) ? '' : leaveBalanceFigures(r).adjusted,
-            getBalanceState(r).label,
           ]),
         ],
         merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: header.length - 1 } }],
@@ -626,7 +529,7 @@ export default function LeaveBalancesScreen() {
                         <ColumnHeader
                           className={`${TH} text-right`}
                           label="Lũy kế"
-                          help={`Phép dư của năm cũ, hết hạn sau ${carryoverMonths} tháng.`}
+                          help={`Số ngày phép dư của năm ngoái được cộng sang năm nay. Hết hạn sau ${carryoverMonths} tháng.`}
                         />
                       ) : null}
                       <ColumnHeader
@@ -653,11 +556,6 @@ export default function LeaveBalancesScreen() {
                         className={`${TH} text-right`}
                         label="Đã điều chỉnh"
                         help="Tổng bút toán cộng hoặc trừ thủ công trong năm; số này đã nằm trong quỹ phép."
-                      />
-                      <ColumnHeader
-                        className={TH}
-                        label="Trạng thái quỹ"
-                        help="Cho biết quỹ còn dùng được, đã hết hoặc vượt quỹ, chưa đủ điều kiện, hay chính sách cho ứng phép."
                       />
                     </tr>
                   </thead>
@@ -738,9 +636,6 @@ export default function LeaveBalancesScreen() {
                             </td>
                             <td className="px-3 py-2.5 text-right">
                               {none ? DASH : <AdjustedText value={f.adjusted} />}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <BalanceStateCell row={r} />
                             </td>
                           </tr>
                         );

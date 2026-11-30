@@ -193,6 +193,20 @@ describe('CrmTaskService (plan mục 17.4)', () => {
     expect((await broken.myTasks(actor({ canApproveQuote: true }))).awaitingMe[0].ownerName).toBeNull();
   });
 
+  it('người đã nghỉ hiện tên kèm "(đã nghỉ)"; danh sách người đã nghỉ lỗi thì vẫn có tên người đang làm', async () => {
+    const store = new FakeStore([pending()], [owned()]);
+    const people = {
+      people: async () => [{ userId: ME, displayName: 'Tôi' }],
+      formerPeople: async () => [{ userId: OTHER, displayName: 'Người cũ', inactive: true as const }],
+    };
+    const list = await new CrmTaskService(store, scopes, new FakeProcedures(), people).myTasks(actor({ canApproveQuote: true }));
+    expect(list.awaitingMe[0]).toMatchObject({ ownerName: 'Người cũ (đã nghỉ)', actorName: 'Người cũ (đã nghỉ)' });
+    expect(list.mine[0]).toMatchObject({ ownerName: 'Tôi', actorName: 'Người cũ (đã nghỉ)' });
+    const formerDown = { ...people, formerPeople: async () => Promise.reject(new Error('down')) };
+    const partial = await new CrmTaskService(store, scopes, new FakeProcedures(), formerDown).myTasks(actor({ canApproveQuote: true }));
+    expect(partial.mine[0]).toMatchObject({ ownerName: 'Tôi', actorName: null });
+  });
+
   it('mới nhất trước, mỗi nhóm tối đa 200 dòng', async () => {
     const rows = Array.from({ length: 230 }, () => pending());
     const mine = Array.from({ length: 230 }, () => owned());

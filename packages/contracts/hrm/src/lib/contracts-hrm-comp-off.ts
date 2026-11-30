@@ -27,6 +27,12 @@ export interface HrmOvertimeCompConfig {
   readonly accrualMonthOffset: 0 | 1;
   readonly expiryMonths: number;
   readonly accumulationCapDays: number | null;
+  /** Bật/tắt lũy kế số dư nghỉ bù sang năm sau (tương tự phép năm). */
+  readonly carryoverAllowed?: boolean;
+  /** Số ngày nghỉ bù tối đa được chuyển sang năm sau; null là không giới hạn. */
+  readonly maxCarryoverDays?: number | null;
+  /** Tháng hết hạn phần nghỉ bù chuyển từ năm trước (1-12, cuối tháng đó ở năm sau). */
+  readonly carryoverExpiryMonth?: number;
 }
 
 export interface HrmOvertimeCompVersionSummary {
@@ -157,13 +163,17 @@ export interface HrmCompOffBalanceRow {
   readonly employeeId: string;
   readonly employeeCode: string | null;
   readonly employeeName: string | null;
+  readonly year?: number;
+  readonly openingBalance?: number;
   readonly accrued: number;
   readonly used: number;
   readonly reserved: number;
   readonly expired: number;
   readonly adjusted: number;
-  /** Còn dùng được ngay (đã trừ giữ chỗ, không tính lô hết hạn). */
+  /** Còn dùng được ngay (đã trừ giữ chỗ, không tính phần chuyển phép đã hết hạn). */
   readonly available: number;
+  readonly carryoverRemaining?: number;
+  readonly carryoverExpiryDate?: string | null;
   /** Lô sắp hết hạn gần nhất còn số dư. */
   readonly nextExpiry: { readonly days: number; readonly on: string } | null;
 }
