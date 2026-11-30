@@ -4,6 +4,7 @@ import {
   type SocialPermission,
   type SocialUserRef,
 } from '@enterprise-platform/contracts-social';
+import { isGlobalGroupAdmin } from '../domain/social-group-rules.js';
 import { sliceSafe } from '../domain/safe-text.js';
 import { mayManage, mayModerate, mayRead, mayWrite } from '../domain/social-principal.js';
 import { SocialForbiddenError } from '../domain/social.error.js';
@@ -32,7 +33,7 @@ export class SocialMeService {
       id: actor.userId,
       name: actor.displayName || UNKNOWN_USER_NAME,
     };
-    return { user, permissions: SOCIAL_PERMISSIONS.filter((permission) => held[permission]) };
+    return { user, canAdminGroups: isGlobalGroupAdmin(actor), permissions: SOCIAL_PERMISSIONS.filter((permission) => held[permission]) };
   }
 
   /** Gợi ý người để chọn hoặc nhắc tên. Truy vấn rỗng trả danh sách nhân viên mặc định. */

@@ -201,7 +201,7 @@ describe('SocialFeedService', () => {
       const store = new FakeFeedStore();
       const svc = service(store, { [ALICE]: [PRIVATE_GROUP] });
       await svc.groupFeed(actor(ALICE), PRIVATE_GROUP);
-      await svc.groupFeed(actor(BOB, { canManage: true }), PRIVATE_GROUP);
+      await svc.groupFeed(actor(BOB, { canAdminGroups: true }), PRIVATE_GROUP);
       await svc.groupFeed(actor(BOB, { isTenantAdmin: true }), PRIVATE_GROUP);
       // `social.post.moderate` KHÔNG cho vào nhóm riêng tư.
       await expectCode(svc.groupFeed(actor(BOB, { canModerate: true }), PRIVATE_GROUP), 'GROUP_NOT_FOUND', 404);
@@ -267,7 +267,7 @@ describe('PostVisibilityService', () => {
       memberGroupIds: [PRIVATE_GROUP, PUBLIC_GROUP],
       unitIds: [UNIT_A],
     });
-    expect(await port.scopeFor(actor(BOB, { canManage: true }))).toMatchObject({ seesAllGroups: true, canModerate: false });
+    expect(await port.scopeFor(actor(BOB, { canAdminGroups: true }))).toMatchObject({ seesAllGroups: true, canModerate: false });
     expect(await port.scopeFor(actor(BOB, { canModerate: true }))).toMatchObject({ seesAllGroups: false, canModerate: true });
     expect(await port.scopeFor(actor(BOB, { isTenantAdmin: true }))).toMatchObject({
       seesAllGroups: true,
@@ -296,7 +296,7 @@ describe('PostVisibilityService', () => {
   });
 
   it('canView khớp với luật thuần canViewPostInScope trên mọi tổ hợp', async () => {
-    const viewers = [actor(ALICE), actor(BOB), actor(BOB, { canModerate: true }), actor(BOB, { canManage: true })];
+    const viewers = [actor(ALICE), actor(BOB), actor(BOB, { canModerate: true }), actor(BOB, { canAdminGroups: true })];
     const subjects: PostVisibilitySubject[] = [];
     for (const status of ['published', 'pending', 'scheduled', 'rejected', 'deleted'] as const) {
       for (const authorId of [ALICE, BOB]) {
@@ -323,7 +323,7 @@ describe('PostVisibilityService', () => {
     expect(await port.canView(actor(ALICE), privatePost)).toBe(true);
     expect(await port.canView(actor(BOB), privatePost)).toBe(false); // tác giả đã rời nhóm: không còn thấy
     expect(await port.canView(actor(BOB, { canModerate: true }), { ...privatePost, authorId: ALICE })).toBe(false);
-    expect(await port.canView(actor(ALICE, { canManage: true }), { ...privatePost, authorId: BOB })).toBe(true);
+    expect(await port.canView(actor(ALICE, { canAdminGroups: true }), { ...privatePost, authorId: BOB })).toBe(true);
 
     const pending = { authorId: ALICE, status: 'pending' } as const;
     expect(await port.canView(actor(ALICE), pending)).toBe(true);

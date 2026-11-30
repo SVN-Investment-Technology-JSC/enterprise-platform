@@ -49,7 +49,7 @@ import type { SocialPrincipal } from './social-principal.js';
 
 /** "Quản trị toàn hệ thống": quản trị tenant hoặc `social.manage`. Thấy và quản lý mọi nhóm. */
 export function isGlobalGroupAdmin(actor: SocialPrincipal): boolean {
-  return actor.isTenantAdmin || actor.canManage;
+  return actor.isTenantAdmin || actor.canAdminGroups === true;
 }
 
 /* ------------------------------------------------------------ chuẩn hoá */

@@ -1758,7 +1758,7 @@ describe('cài đặt', () => {
 const FOREIGN_USER = '66666666-6666-4666-8666-666666666666';
 /** Các vai trò có quyền rộng nhưng KHÔNG được ưu tiên ở quyền xem bài (không thuộc phòng ban nào). */
 const tenantAdmin = actor(OUTSIDER, { isTenantAdmin: true });
-const groupManager = actor(FOREIGN_USER, { canManage: true });
+const groupManager = actor(FOREIGN_USER, { canAdminGroups: true });
 
 /** Mọi người trong bộ dữ liệu, để kiểm "ai thấy bài" bằng GET /posts/:id. */
 async function whoSees(h: ReturnType<typeof harness>, postId: string): Promise<string[]> {

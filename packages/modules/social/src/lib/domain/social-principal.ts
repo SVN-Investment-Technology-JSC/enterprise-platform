@@ -14,6 +14,7 @@ export interface SocialPrincipal {
   readonly canModerate: boolean;
   /** `social.manage` */
   readonly canManage: boolean;
+  readonly canAdminGroups?: boolean;
 }
 
 export function mayRead(actor: SocialPrincipal): boolean {

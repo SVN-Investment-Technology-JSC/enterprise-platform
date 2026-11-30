@@ -538,6 +538,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'social.read', group: 'Mạng nội bộ', label: 'Xem bảng tin và bài viết' },
   { key: 'social.post.write', group: 'Mạng nội bộ', label: 'Đăng bài, bình luận và phản ứng' },
   { key: 'social.post.moderate', group: 'Mạng nội bộ', label: 'Kiểm duyệt bài viết và bình luận' },
+  { key: 'social.group.admin', group: 'Mạng nội bộ', label: 'Quản trị mọi nhóm, kể cả nhóm riêng tư' },
   { key: 'social.manage', group: 'Mạng nội bộ', label: 'Quản lý chuyên mục' },
   { key: 'crm.read', group: 'Kinh doanh', label: 'Xem CRM trong phạm vi dữ liệu của mình' },
   { key: 'crm.customer.credit.write', group: 'Kinh doanh', label: 'Thay đổi hạn mức tín dụng và hạn thanh toán' },
@@ -690,6 +691,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.report.read': ['correspondence.read'],
   'correspondence.config': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.
+  'social.group.admin': ['social.read'],
   'social.manage': ['social.read', 'social.post.write', 'social.post.moderate'],
   'social.post.moderate': ['social.read', 'social.post.write'],
   'social.post.write': ['social.read'],
