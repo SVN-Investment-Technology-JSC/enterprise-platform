@@ -80,6 +80,7 @@ export function rightsOf(capabilities: SharedCapabilities, role?: SharedFolderRo
   const keeper = capabilities.isTenantAdmin || capabilities.canManage;
   const editor = keeper || roleAtLeast(role, 'editor');
   return {
+    download: capabilities.isTenantAdmin || capabilities.canDownloadDocuments === true,
     write: editor && (capabilities.canWriteDocuments || capabilities.canManage),
     /** Quản trị kho: dựng và chuyển thư mục gốc, khôi phục về gốc kho. */
     manage: capabilities.canManage,
@@ -117,7 +118,7 @@ function assemble(groups: readonly (readonly Slot[])[]): MenuEntry[] {
 }
 
 function documentMenu(document: SharedDocumentSummary, context: MenuContext): MenuEntry[] {
-  const { write, remove, unlockOthers } = rightsOf(context.capabilities, context.roleOf(document.folderId));
+  const { download, write, remove, unlockOthers } = rightsOf(context.capabilities, context.roleOf(document.folderId));
   const version = document.currentVersion;
   const uploaded = version?.sizeBytes !== undefined;
   const active = document.status === 'active';
@@ -128,7 +129,7 @@ function documentMenu(document: SharedDocumentSummary, context: MenuContext): Me
   const editable = write && active;
 
   return assemble([
-    [previewable && item('view', 'Xem'), item('download', 'Tải xuống', pending)],
+    [previewable && item('view', 'Xem'), download && item('download', 'Tải xuống', pending)],
     [
       context.flat && item('locate', 'Đến vị trí thư mục'),
       editable && item('edit-description', 'Cập nhật mô tả', locked),

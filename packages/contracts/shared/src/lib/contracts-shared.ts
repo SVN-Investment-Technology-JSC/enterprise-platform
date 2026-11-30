@@ -875,6 +875,7 @@ export interface SharedCapabilities {
   readonly canDeleteDocuments: boolean;
   readonly canPurgeTrash?: boolean;
   readonly canShareFolders?: boolean;
+  readonly canDownloadDocuments?: boolean;
 }
 
 export interface SharedStatus {

@@ -95,6 +95,7 @@ export class SharedController {
           canWriteDocuments: actor.canWriteDocuments,
           canDeleteDocuments: actor.canDeleteDocuments,
           canShareFolders: actor.canShareFolders === true,
+          canDownloadDocuments: actor.canDownloadDocuments === true,
           canPurgeTrash: actor.canPurgeTrash === true,
         },
       };

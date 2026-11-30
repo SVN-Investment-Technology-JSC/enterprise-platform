@@ -17,6 +17,7 @@ function actor(patch: Partial<SharedActor> = {}): SharedActor {
     canManage: false,
     canWriteDocuments: true,
     canDeleteDocuments: false,
+    canDownloadDocuments: true,
     ...patch,
   };
 }
@@ -261,7 +262,9 @@ describe('NasService – duyệt và thao tác tệp', () => {
 
   it('tải xuống, xem trước: phiếu trỏ đúng tệp; chỉ PDF, ảnh xem tại chỗ; ghi nhật ký', async () => {
     const { service, state } = await synced();
-    const ticket = await service.download(actor(), 'SAVINA', 'HỢP ĐỒNG/HĐ 01.pdf', 'preview');
+    const previewOnly = actor({ canDownloadDocuments: false });
+    await expect(service.download(previewOnly, 'SAVINA', 'HỢP ĐỒNG/HĐ 01.pdf')).rejects.toMatchObject({ message: 'Bạn không có quyền tải xuống tài liệu.' });
+    const ticket = await service.download(previewOnly, 'SAVINA', 'HỢP ĐỒNG/HĐ 01.pdf', 'preview');
     expect(ticket).toMatchObject({ downloadUrl: '/files/get:/SAVINA/HỢP ĐỒNG/HĐ 01.pdf:inline', fileName: 'HĐ 01.pdf', contentType: 'application/pdf' });
     await expect(service.download(actor(), 'SAVINA', 'Bảng tính.xlsx', 'preview')).rejects.toThrow(/xem trước/);
     await service.download(actor(), 'SAVINA', 'Bảng tính.xlsx');

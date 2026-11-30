@@ -488,6 +488,9 @@ export class CompanyDocumentService {
     versionId?: string,
     mode: SharedDownloadMode = 'download',
   ): Promise<SharedDownloadTicket> {
+    if (mode !== 'preview' && !actor.isTenantAdmin && actor.canDownloadDocuments !== true) {
+      throw new SharedForbiddenError('Bạn không có quyền tải xuống tài liệu.');
+    }
     const document = await this.visibleDocument(actor, await this.access.forActor(actor), documentId);
     const targetId = versionId || document.currentVersionId;
     if (!targetId) throw new SharedDocumentNotFoundError(documentId);

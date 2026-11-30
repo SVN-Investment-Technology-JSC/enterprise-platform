@@ -14,6 +14,7 @@ const caps = (overrides: Partial<SharedCapabilities> = {}): SharedCapabilities =
   canManage: false,
   canWriteDocuments: false,
   canDeleteDocuments: false,
+  canDownloadDocuments: true,
   ...overrides,
 });
 
@@ -111,6 +112,7 @@ describe('rightsOf', () => {
       remove: false,
       purge: false,
       share: false,
+      download: true,
       unlockOthers: false,
     });
     expect(rightsOf(DELETER, 'editor')).toMatchObject({ write: true, remove: true, purge: false });
@@ -130,6 +132,10 @@ describe('rightsOf', () => {
 });
 
 describe('menu tài liệu', () => {
+  it('người có quyền đọc nhưng thiếu quyền tải chỉ thấy mục Xem', () => {
+    const previewOnly = caps({ canDownloadDocuments: false });
+    expect(shape(build({ kind: 'document', document: document() }, previewOnly))).toBe('Xem');
+  });
   it('người chỉ đọc chỉ xem và tải xuống', () => {
     expect(shape(build({ kind: 'document', document: document() }, READER))).toBe('Xem · Tải xuống');
     const docx = document({

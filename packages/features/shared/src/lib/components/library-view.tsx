@@ -850,7 +850,7 @@ export function LibraryView({
         }}
       />
       <ConfirmDialog request={confirm} onClose={() => setConfirm(undefined)} />
-      <Preview target={preview} onClose={() => setPreview(undefined)} />
+      <Preview target={preview} canDownload={rightsOf(capabilities).download} onClose={() => setPreview(undefined)} />
       {menu ? (
         <ContextMenu
           key={menu.id}

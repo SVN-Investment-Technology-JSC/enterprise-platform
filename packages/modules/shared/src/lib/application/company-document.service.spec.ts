@@ -52,6 +52,7 @@ function actor(overrides: Partial<SharedActor> = {}): SharedActor {
     canManage: false,
     canWriteDocuments: true,
     canDeleteDocuments: false,
+    canDownloadDocuments: true,
     ...overrides,
   };
 }
@@ -798,7 +799,9 @@ describe('CompanyDocumentService – tài liệu', () => {
 
     const created = await service.create(actor(), { folderId: folder.id, name: 'HĐ', ...pdf });
     await service.completeUpload(actor(), created.document.id, created.version.id, pdf.sizeBytes);
-    await service.download(actor(), created.document.id, undefined, 'preview');
+    const previewOnly = actor({ canDownloadDocuments: false });
+    await expect(service.download(previewOnly, created.document.id)).rejects.toBeInstanceOf(SharedForbiddenError);
+    await service.download(previewOnly, created.document.id, undefined, 'preview');
     expect(files.downloads.at(-1)?.options).toEqual({ inline: true, contentType: 'application/pdf', fileName: pdf.fileName });
   });
 });

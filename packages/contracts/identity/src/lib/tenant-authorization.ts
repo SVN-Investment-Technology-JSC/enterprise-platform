@@ -535,6 +535,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'shared.trash.purge', group: 'Hồ sơ & Tài liệu', label: 'Xoá vĩnh viễn trong Thùng rác' },
   { key: 'shared.nas.delete', group: 'Hồ sơ & Tài liệu', label: 'Xoá tệp và thư mục trên Kho NAS' },
   { key: 'shared.folder.share', group: 'Hồ sơ & Tài liệu', label: 'Chia sẻ và phân quyền thư mục' },
+  { key: 'shared.document.download', group: 'Hồ sơ & Tài liệu', label: 'Tải xuống tệp tài liệu' },
   { key: 'shared.document.delete', group: 'Hồ sơ & Tài liệu', label: 'Lưu trữ và xoá tài liệu công ty' },
   { key: 'correspondence.read', group: 'Văn thư', label: 'Xem công văn mình liên quan (được giao, được trình, phòng mình)' },
   { key: 'correspondence.letter.read-all', group: 'Văn thư', label: 'Xem mọi công văn (trừ công văn mật)' },
@@ -703,6 +704,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // `shared.manage` không kéo theo quyền xoá hoặc chia sẻ.
   'shared.manage': ['shared.read', 'shared.document.write'],
   'shared.document.write': ['shared.read'],
+  'shared.document.download': ['shared.read'],
   'shared.document.delete': ['shared.read'],
   'shared.folder.share': ['shared.read'],
   'shared.trash.purge': ['shared.read'],

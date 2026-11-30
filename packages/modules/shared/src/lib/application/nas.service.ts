@@ -301,6 +301,9 @@ export class NasService {
   }
 
   async download(actor: SharedActor, share: string, pathValue: unknown, mode: SharedDownloadMode = 'download'): Promise<SharedDownloadTicket> {
+    if (mode !== 'preview' && !actor.isTenantAdmin && actor.canDownloadDocuments !== true) {
+      throw new SharedForbiddenError('Bạn không có quyền tải xuống tài liệu.');
+    }
     await this.resolve(actor, share, 'read');
     const path = normalizeNasPath(pathValue);
     if (!path) throw new SharedValidationError('Chọn một tệp để tải.');

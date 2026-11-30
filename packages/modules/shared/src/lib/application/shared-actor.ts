@@ -26,6 +26,7 @@ export interface SharedActor {
    */
   readonly canDeleteDocuments: boolean;
   readonly canShareFolders?: boolean;
+  readonly canDownloadDocuments?: boolean;
   readonly canPurgeTrash?: boolean;
   readonly canDeleteNas?: boolean;
 }
