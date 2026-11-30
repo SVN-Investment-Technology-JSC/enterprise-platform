@@ -1,0 +1,407 @@
+import {
+  HRM_PERMISSION_ACTIONS,
+  TENANT_ACTION_IMPLIES,
+  type TenantAction,
+} from './tenant-authorization.js';
+
+export type TenantActionTier = 'basic' | 'advanced';
+
+/**
+ * Các hành động chi tiết, ngoại lệ, rủi ro cao (xoá vĩnh viễn, đảo bút toán, khoá sổ) hoặc cấu
+ * hình kỹ thuật ít dùng. Mặc định thu gọn dưới nút "Hiện nâng cao" để quản trị viên tenant tập
+ * trung vào ~100 hành động cốt lõi hàng ngày.
+ */
+export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAction>([
+  // Nhân sự & Công (47 action nâng cao / chi tiết -> giữ ~30 action cơ bản)
+  'hrm.employee.link-account',
+  'hrm.employee.deactivate',
+  'hrm.employee.export',
+  'hrm.custody.manage',
+  'hrm.appointment.read',
+  'hrm.appointment.manage',
+  'hrm.appointment.approve',
+  'hrm.contract.read',
+  'hrm.contract.manage',
+  'hrm.shift.read',
+  'hrm.shift.manage',
+  'hrm.schedule.read',
+  'hrm.schedule.bulk',
+  'hrm.schedule.calendar',
+  'hrm.attendance.import',
+  'hrm.attendance.export',
+  'hrm.time.configure',
+  'hrm.comp_off.view',
+  'hrm.comp_off.convert',
+  'hrm.comp_off.adjust',
+  'hrm.overtime.classify',
+  'hrm.policy.view',
+  'hrm.policy.manage',
+  'hrm.request.manage',
+  'hrm.request.create.behalf',
+  'hrm.request.create.behalf.all',
+  'hrm.request.proxy.configure',
+  'hrm.advance.read',
+  'hrm.advance.disburse',
+  'hrm.timesheet.adjust',
+  'hrm.timesheet.reopen',
+  'hrm.timesheet.export',
+  'hrm.salary.manage',
+  'hrm.dependent.read',
+  'hrm.dependent.manage',
+  'hrm.payroll.configure',
+  'hrm.payroll.period.manage',
+  'hrm.payroll.adjust',
+  'hrm.payroll.run.cancel',
+  'hrm.payroll.publish',
+  'hrm.payroll.pay',
+  'hrm.payroll.export',
+  'hrm.automation.manage',
+  'hrm.integration.manage',
+  'hrm.audit.read',
+  'hrm.role.manage',
+  'hrm.fleet.manage',
+  // Tài chính
+  'finance.receipt.delete',
+  'finance.payment.delete',
+  'finance.transfer.delete',
+  'finance.receipt.reverse',
+  'finance.payment.reverse',
+  'finance.transfer.reverse',
+  'finance.voucher.source.process',
+  'finance.voucher.source.take_over',
+  'finance.books.lock',
+  // Kho & Tài sản
+  'inventory.material.delete',
+  'inventory.document.reverse',
+  'inventory.quality.write',
+  // Bảo trì
+  'maintenance.schedule.delete',
+  'maintenance.occurrence.override',
+  'maintenance.attachment.delete',
+  // Quy trình
+  'procedure.definition.delete',
+  'procedure.instance.export',
+  'procedure.instance.reverse',
+  'procedure.instance.delete',
+  'procedure.instance.read_sensitive',
+  'procedure.instance.override',
+  // Dự án & Công việc
+  'workspace.project.delete',
+  'workspace.work_item.reverse',
+  'workspace.work_item.delete',
+  'workspace.document.delete',
+  'workspace.project.admin',
+  // Hồ sơ & Tài liệu
+  'shared.trash.purge',
+  'shared.nas.delete',
+  'shared.folder.share',
+  'shared.document.confidential',
+  'shared.storage.configure',
+  // Mạng nội bộ
+  'social.group.admin',
+  'social.directory.read',
+  // Kinh doanh
+  'crm.quote.delete',
+  'crm.order.cancel.returned',
+  'crm.order.close',
+  'crm.customer.credit.write',
+  'crm.order.credit.approve',
+  'crm.receivable.adjustment.approve',
+  'crm.document.delete',
+  'crm.document.internal.read',
+  // Văn thư
+  'correspondence.letter.mention-confidential',
+  'correspondence.letter.revoke',
+  'correspondence.letter.delete',
+  'correspondence.ledger.export',
+  'correspondence.delegation.manage',
+]);
+
+export function tenantActionTier(key: string): TenantActionTier {
+  return TENANT_ADVANCED_ACTION_KEYS.has(key) ? 'advanced' : 'basic';
+}
+
+export interface TenantModulePreset {
+  readonly id: string;
+  readonly label: string;
+  readonly moduleName: string;
+  readonly actionKeys: readonly TenantAction[];
+}
+
+/** Gói chọn nhanh theo từng phân hệ để quản trị viên tenant gán quyền chỉ trong 1 lần bấm. */
+export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
+  // Nhân sự & Công
+  {
+    id: 'hrm-self',
+    label: 'Cá nhân',
+    moduleName: 'Nhân sự & Công',
+    actionKeys: [
+      'hrm.self.read',
+      'hrm.self.profile.write',
+      'hrm.self.attendance',
+      'hrm.self.request',
+      'hrm.self.payslip',
+    ],
+  },
+  {
+    id: 'hrm-manager',
+    label: 'Quản lý đơn vị',
+    moduleName: 'Nhân sự & Công',
+    actionKeys: [
+      'hrm.self.read',
+      'hrm.employee.read.unit',
+      'hrm.attendance.read.unit',
+      'hrm.timesheet.read.unit',
+      'hrm.request.approve',
+    ],
+  },
+  {
+    id: 'hrm-admin',
+    label: 'Toàn quyền HRM',
+    moduleName: 'Nhân sự & Công',
+    actionKeys: ['hrm.manage'],
+  },
+  // Tài chính
+  {
+    id: 'finance-read',
+    label: 'Chỉ xem',
+    moduleName: 'Tài chính',
+    actionKeys: ['finance.read', 'finance.report.read'],
+  },
+  {
+    id: 'finance-staff',
+    label: 'Lập phiếu',
+    moduleName: 'Tài chính',
+    actionKeys: [
+      'finance.read',
+      'finance.receipt.create',
+      'finance.payment.create',
+      'finance.transfer.create',
+    ],
+  },
+  {
+    id: 'finance-approve',
+    label: 'Duyệt & Quản lý',
+    moduleName: 'Tài chính',
+    actionKeys: [
+      'finance.read',
+      'finance.receipt.approve',
+      'finance.payment.approve',
+      'finance.transfer.approve',
+      'finance.account.manage',
+      'finance.report.read',
+    ],
+  },
+  {
+    id: 'finance-manage',
+    label: 'Quản trị',
+    moduleName: 'Tài chính',
+    actionKeys: ['finance.manage'],
+  },
+  // Kho & Tài sản
+  {
+    id: 'inventory-read',
+    label: 'Chỉ xem',
+    moduleName: 'Kho & Tài sản',
+    actionKeys: ['inventory.read'],
+  },
+  {
+    id: 'inventory-keeper',
+    label: 'Thủ kho',
+    moduleName: 'Kho & Tài sản',
+    actionKeys: [
+      'inventory.read',
+      'inventory.transaction.write',
+      'inventory.stocktake.create',
+      'inventory.cost.read',
+    ],
+  },
+  {
+    id: 'inventory-manage',
+    label: 'Quản trị kho',
+    moduleName: 'Kho & Tài sản',
+    actionKeys: ['inventory.manage'],
+  },
+  // Bảo trì
+  {
+    id: 'maintenance-read',
+    label: 'Chỉ xem',
+    moduleName: 'Bảo trì',
+    actionKeys: ['maintenance.read'],
+  },
+  {
+    id: 'maintenance-staff',
+    label: 'Xử lý đợt',
+    moduleName: 'Bảo trì',
+    actionKeys: ['maintenance.read', 'maintenance.occurrence.manage'],
+  },
+  {
+    id: 'maintenance-manage',
+    label: 'Quản trị',
+    moduleName: 'Bảo trì',
+    actionKeys: ['maintenance.manage'],
+  },
+  // Quy trình
+  {
+    id: 'procedure-user',
+    label: 'Tham gia & Tạo đơn',
+    moduleName: 'Quy trình',
+    actionKeys: ['procedure.access', 'procedure.instance.create'],
+  },
+  {
+    id: 'procedure-designer',
+    label: 'Thiết kế & Công bố',
+    moduleName: 'Quy trình',
+    actionKeys: [
+      'procedure.access',
+      'procedure.definition.manage',
+      'procedure.definition.publish',
+      'procedure.instance.create',
+    ],
+  },
+  // Dự án & Công việc
+  {
+    id: 'workspace-member',
+    label: 'Thành viên',
+    moduleName: 'Dự án & Công việc',
+    actionKeys: ['workspace.read', 'workspace.task.write', 'workspace.document.read'],
+  },
+  {
+    id: 'workspace-pm',
+    label: 'Chủ nhiệm dự án',
+    moduleName: 'Dự án & Công việc',
+    actionKeys: [
+      'workspace.read',
+      'workspace.task.write',
+      'workspace.project.create',
+      'workspace.finance.read',
+      'workspace.document.read',
+      'workspace.document.write',
+    ],
+  },
+  {
+    id: 'workspace-manage',
+    label: 'Quản trị',
+    moduleName: 'Dự án & Công việc',
+    actionKeys: ['workspace.manage'],
+  },
+  // Hồ sơ & Tài liệu
+  {
+    id: 'shared-read',
+    label: 'Chỉ xem',
+    moduleName: 'Hồ sơ & Tài liệu',
+    actionKeys: ['shared.read'],
+  },
+  {
+    id: 'shared-writer',
+    label: 'Biên tập & Tải xuống',
+    moduleName: 'Hồ sơ & Tài liệu',
+    actionKeys: ['shared.read', 'shared.document.write', 'shared.document.download'],
+  },
+  {
+    id: 'shared-manage',
+    label: 'Quản trị kho',
+    moduleName: 'Hồ sơ & Tài liệu',
+    actionKeys: ['shared.manage'],
+  },
+  // Mạng nội bộ
+  {
+    id: 'social-member',
+    label: 'Thành viên',
+    moduleName: 'Mạng nội bộ',
+    actionKeys: ['social.read', 'social.post.write', 'social.directory.read'],
+  },
+  {
+    id: 'social-mod',
+    label: 'Kiểm duyệt',
+    moduleName: 'Mạng nội bộ',
+    actionKeys: ['social.post.moderate', 'social.directory.read'],
+  },
+  {
+    id: 'social-manage',
+    label: 'Quản trị',
+    moduleName: 'Mạng nội bộ',
+    actionKeys: ['social.manage'],
+  },
+  // Kinh doanh
+  {
+    id: 'crm-sales',
+    label: 'Nhân viên kinh doanh',
+    moduleName: 'Kinh doanh',
+    actionKeys: [
+      'crm.read',
+      'crm.opportunity.write',
+      'crm.quote.write',
+      'crm.order.write',
+    ],
+  },
+  {
+    id: 'crm-manager',
+    label: 'Quản lý bán hàng',
+    moduleName: 'Kinh doanh',
+    actionKeys: [
+      'crm.read.all',
+      'crm.opportunity.write',
+      'crm.quote.write',
+      'crm.quote.approve',
+      'crm.order.write',
+      'crm.contract.write',
+      'crm.report.read',
+    ],
+  },
+  {
+    id: 'crm-manage',
+    label: 'Quản trị CRM',
+    moduleName: 'Kinh doanh',
+    actionKeys: ['crm.manage'],
+  },
+  // Văn thư
+  {
+    id: 'correspondence-user',
+    label: 'Soạn & Xử lý',
+    moduleName: 'Văn thư',
+    actionKeys: ['correspondence.read', 'correspondence.outgoing.create'],
+  },
+  {
+    id: 'correspondence-clerk',
+    label: 'Văn thư',
+    moduleName: 'Văn thư',
+    actionKeys: [
+      'correspondence.letter.register',
+      'correspondence.letter.publish',
+      'correspondence.letter.archive',
+      'correspondence.report.read',
+    ],
+  },
+  {
+    id: 'correspondence-manage',
+    label: 'Quản trị',
+    moduleName: 'Văn thư',
+    actionKeys: ['correspondence.manage'],
+  },
+];
+
+/**
+ * Trả về bản đồ `actionKey -> managerKey` cho những action đã được bao hàm bởi một quyền quản lý
+ * đang được chọn, giúp giao diện báo cho người dùng biết không cần tích trùng.
+ */
+export function impliedBySelection(
+  selectedKeys: readonly string[],
+): ReadonlyMap<string, string> {
+  const implied = new Map<string, string>();
+  const selected = new Set(selectedKeys);
+  for (const [manager, children] of Object.entries(TENANT_ACTION_IMPLIES)) {
+    if (!selected.has(manager)) continue;
+    for (const child of children) {
+      if (!implied.has(child)) implied.set(child, manager);
+    }
+  }
+  if (selected.has('hrm.manage')) {
+    for (const item of HRM_PERMISSION_ACTIONS) {
+      if (item.key !== 'hrm.manage' && !implied.has(item.key)) {
+        implied.set(item.key, 'hrm.manage');
+      }
+    }
+  }
+  return implied;
+}
