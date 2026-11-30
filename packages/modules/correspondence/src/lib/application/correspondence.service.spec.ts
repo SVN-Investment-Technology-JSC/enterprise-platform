@@ -1730,6 +1730,14 @@ describe('Sổ theo dõi công văn (báo cáo)', () => {
     expect(outgoing[0]).toMatchObject({ copyCount: 2, recipient: 'Toàn công ty' });
     await expect(service.ledger(lawyer, 'incoming', 2026)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
     await expect(service.ledger(clerk, 'sideways', 2026)).rejects.toThrow('Luồng công văn');
+    await expect(service.ledger(clerk, 'incoming', 2026, true)).rejects.toThrow('Bạn không có quyền xuất sổ công văn.');
+    await expect(service.list(clerk, { box: 'incoming' }, true)).rejects.toThrow('Bạn không có quyền xuất sổ công văn.');
+    const exporter = { ...clerk, canExportLedger: true };
+    expect(await service.ledger(exporter, 'incoming', 2026, true)).toEqual(incoming);
+    expect(await service.list(exporter, { box: 'incoming' }, true)).toEqual(await service.list(clerk, { box: 'incoming' }));
+    await expect(service.ledger({ ...lawyer, canExportLedger: true }, 'incoming', 2026, true)).rejects.toThrow(
+      'Bạn không có quyền xem sổ theo dõi công văn.',
+    );
   });
 });
 

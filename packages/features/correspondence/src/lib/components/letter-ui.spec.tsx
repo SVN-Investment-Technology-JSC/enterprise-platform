@@ -1270,6 +1270,13 @@ describe('Công văn đi: người gửi', () => {
 });
 
 describe('Sổ theo dõi công văn trong Báo cáo', () => {
+  it.each([false, true])('hiển thị nút xuất khi có quyền: %s', async (canExportLedger) => {
+    mocked.ledger.mockResolvedValue([letter({ receivedOn: '2026-01-05' })]);
+    render(<LedgerView direction="incoming" year={2026} refreshKey={0} canExportLedger={canExportLedger} onOpen={jest.fn()} />);
+    await screen.findByRole('table', { name: 'Sổ công văn đến năm 2026' });
+    expect(Boolean(screen.queryByRole('button', { name: 'Xuất Excel' }))).toBe(canExportLedger);
+  });
+
   it('bảng công văn đến đủ cột như sổ văn thư; lọc theo tháng; bấm dòng mở công văn', async () => {
     const onOpen = jest.fn();
     const row = (id: string, receivedOn: string, extra: Partial<LetterSummary>) =>

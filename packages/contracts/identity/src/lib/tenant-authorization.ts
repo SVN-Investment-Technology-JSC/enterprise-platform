@@ -542,6 +542,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   },
   { key: 'correspondence.letter.publish', group: 'Văn thư', label: 'Đánh số, ban hành công văn đi và theo dõi gửi' },
   { key: 'correspondence.letter.archive', group: 'Văn thư', label: 'Hoàn tất và lưu trữ công văn đến' },
+  { key: 'correspondence.ledger.export', group: 'Văn thư', label: 'Xuất sổ công văn ra Excel' },
   { key: 'correspondence.report.read', group: 'Văn thư', label: 'Xem báo cáo văn thư' },
   {
     key: 'correspondence.config',
@@ -720,6 +721,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.letter.revoke': ['correspondence.read'],
   'correspondence.letter.delete': ['correspondence.read'],
   'correspondence.report.read': ['correspondence.read'],
+  'correspondence.ledger.export': ['correspondence.read'],
   'correspondence.config': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.
   'social.group.admin': ['social.read'],

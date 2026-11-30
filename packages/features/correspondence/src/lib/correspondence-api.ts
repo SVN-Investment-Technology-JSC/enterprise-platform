@@ -87,8 +87,8 @@ export const loadDirectory = () => request<CorrespondenceDirectory>('/directory'
 export const loadOverview = () => request<CorrespondenceOverview>('/overview', { cache: 'no-store' });
 export const loadArchiveTree = () => request<ArchiveTree>('/archive-tree', { cache: 'no-store' });
 export const loadReport = (year: number) => request<CorrespondenceReport>(`/reports?year=${year}`, { cache: 'no-store' });
-export const loadLedger = (direction: LetterDirection, year: number) =>
-  request<{ items: LetterSummary[] }>(`/ledger?direction=${direction}&year=${year}`, { cache: 'no-store' }).then((body) => body.items);
+export const loadLedger = (direction: LetterDirection, year: number, forExport = false) =>
+  request<{ items: LetterSummary[] }>(`/ledger?direction=${direction}&year=${year}${forExport ? '&purpose=export' : ''}`, { cache: 'no-store' }).then((body) => body.items);
 export const loadConfig = () => request<CorrespondenceConfig>('/config', { cache: 'no-store' });
 export const saveSettings = (settings: CorrespondenceSettings) =>
   request<CorrespondenceSettings>('/settings', { method: 'PUT', body: JSON.stringify(settings) });
@@ -122,11 +122,12 @@ export const loadStepChoice = (letterId: string, kind?: string) =>
     { cache: 'no-store' },
   ).then((body) => body.choice);
 
-export function listLetters(query: LetterQuery): Promise<LetterSummary[]> {
+export function listLetters(query: LetterQuery, forExport = false): Promise<LetterSummary[]> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== '') params.set(key, String(value));
   }
+  if (forExport) params.set('purpose', 'export');
   return request<{ items: LetterSummary[] }>(`/letters${params.size ? `?${params}` : ''}`, { cache: 'no-store' }).then(
     (body) => body.items,
   );

@@ -1338,6 +1338,7 @@ export interface CorrespondenceCapabilities {
   readonly canReadAll: boolean;
   readonly canReadConfidential: boolean;
   readonly canRevokeLetter?: boolean;
+  readonly canExportLedger?: boolean;
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
 }

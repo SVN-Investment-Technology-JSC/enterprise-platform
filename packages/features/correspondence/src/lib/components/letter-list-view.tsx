@@ -36,6 +36,7 @@ export function LetterListView({
   today,
   refreshKey,
   activeId,
+  canExportLedger = false,
   registers = [],
   catalog = [],
   onStageChange,
@@ -51,6 +52,7 @@ export function LetterListView({
   /** Đổi giá trị để tải lại sau khi một công văn vừa đổi bước. */
   readonly refreshKey: number;
   readonly activeId?: string;
+  readonly canExportLedger?: boolean;
   readonly onStageChange?: (stage: LetterStage | undefined) => void;
   readonly onOpen: (letterId: string) => void;
 }) {
@@ -177,12 +179,13 @@ export function LetterListView({
           aria-label="Tìm công văn"
           onChange={(event) => setSearch(event.target.value)}
         />
-        {direction && letters ? (
+        {canExportLedger && direction && letters ? (
           <button
             type="button"
             className={styles.buttonGhost}
             onClick={() =>
-              void downloadRegister(direction, visible, today)
+              void listLetters({ box, stage: activeStage, registerId: registerId || undefined, fromDate, toDate, kind: kindCode }, true)
+                .then((items) => downloadRegister(direction, items.filter((letter) => matchesSearch(letter, search)), today))
                 .then((count) => toast.success(`Đã xuất sổ đăng ký: ${count} văn bản.`))
                 .catch((cause) => toast.error(errorMessage(cause, 'Không xuất được sổ đăng ký.')))
             }

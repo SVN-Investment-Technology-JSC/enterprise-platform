@@ -38,8 +38,13 @@ export class LetterQueriesController extends CorrespondenceHttp {
 
   /** Sổ theo dõi công văn đến / đi theo năm (bảng văn thư). */
   @Get('ledger')
-  ledger(@Req() request: CorrespondenceRequest, @Query('direction') direction?: string, @Query('year') year?: string) {
-    return this.execute(async () => ({ items: await this.service.ledger(this.actor(request), direction, year) }));
+  ledger(
+    @Req() request: CorrespondenceRequest,
+    @Query('direction') direction?: string,
+    @Query('year') year?: string,
+    @Query('purpose') purpose?: string,
+  ) {
+    return this.execute(async () => ({ items: await this.service.ledger(this.actor(request), direction, year, purpose === 'export') }));
   }
 
   @Get('letters')
@@ -52,6 +57,7 @@ export class LetterQueriesController extends CorrespondenceHttp {
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
     @Query('kind') kind?: string,
+    @Query('purpose') purpose?: string,
   ) {
     return this.execute(async () => ({
       items: await this.service.list(this.actor(request), {
@@ -62,7 +68,7 @@ export class LetterQueriesController extends CorrespondenceHttp {
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
         kind: kind || undefined,
-      }),
+      }, purpose === 'export'),
     }));
   }
 

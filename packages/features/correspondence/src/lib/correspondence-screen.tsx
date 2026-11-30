@@ -210,9 +210,10 @@ export function CorrespondenceScreen() {
       ) : shown === 'archive' ? (
         <ArchiveView refreshKey={refreshKey} onOpenLetter={openLetter} />
       ) : shown === 'reports' && canLedger ? (
-        <ReportView refreshKey={refreshKey} canReadStats={Boolean(capabilities?.canReadReports || capabilities?.isTenantAdmin)} onOpenLetter={openLetter} />
+        <ReportView refreshKey={refreshKey} canExportLedger={capabilities?.canExportLedger === true} canReadStats={Boolean(capabilities?.canReadReports || capabilities?.isTenantAdmin)} onOpenLetter={openLetter} />
       ) : (
         <LetterListView
+          canExportLedger={capabilities?.canExportLedger === true}
           box={shown === 'mine' ? 'mine' : shown === 'outgoing' ? 'outgoing' : 'incoming'}
           stage={stageFilter}
           today={today}
