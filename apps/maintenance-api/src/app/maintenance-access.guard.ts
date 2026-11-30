@@ -69,6 +69,9 @@ export class MaintenanceAccessGuard implements CanActivate {
       userId: decision.principal.userId,
       displayName: decision.principal.displayName,
       canManage: tenantActionHeld(held, 'maintenance.manage'),
+      canDeleteSchedules: tenantActionHeld(held, 'maintenance.schedule.delete'),
+      canOverrideOccurrences: tenantActionHeld(held, 'maintenance.occurrence.override'),
+      canDeleteAttachments: tenantActionHeld(held, 'maintenance.attachment.delete'),
       canHandleOccurrences: tenantActionHeld(held, 'maintenance.occurrence.manage'),
     };
     return true;

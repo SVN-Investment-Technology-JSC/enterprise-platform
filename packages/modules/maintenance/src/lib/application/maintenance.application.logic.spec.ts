@@ -76,10 +76,11 @@ describe('xoá một lịch', () => {
 
   it('quản lý xoá: gọi store với đúng tenant và id; 409 của store đi qua', async () => {
     const deleteSchedule = jest.fn().mockResolvedValue(undefined);
-    await appWith({ deleteSchedule }).deleteSchedule(manager, UUID_A);
+    await expect(appWith({ deleteSchedule }).deleteSchedule(manager, UUID_A)).rejects.toMatchObject({ code: 'forbidden' });
+    await appWith({ deleteSchedule }).deleteSchedule({ ...manager, canDeleteSchedules: true }, UUID_A);
     expect(deleteSchedule).toHaveBeenCalledWith('tenant', UUID_A);
     const refused = jest.fn().mockRejectedValue(Object.assign(new Error('Lịch đã sinh phiếu'), { code: 'conflict' }));
-    await expect(appWith({ deleteSchedule: refused }).deleteSchedule(manager, UUID_A)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(appWith({ deleteSchedule: refused }).deleteSchedule({ ...manager, canDeleteSchedules: true }, UUID_A)).rejects.toMatchObject({ code: 'conflict' });
   });
 });
 

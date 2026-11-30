@@ -434,6 +434,9 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Bảo trì',
     label: 'Xem lịch và hồ sơ bảo trì',
   },
+  { key: 'maintenance.schedule.delete', group: 'Bảo trì', label: 'Xoá lịch và gỡ kế hoạch bảo trì' },
+  { key: 'maintenance.occurrence.override', group: 'Bảo trì', label: 'Đóng tay phiếu bảo trì' },
+  { key: 'maintenance.attachment.delete', group: 'Bảo trì', label: 'Xoá tệp đính kèm phiếu bảo trì' },
   {
     key: 'maintenance.manage',
     group: 'Bảo trì',
@@ -648,6 +651,9 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
     'inventory.document.approve',
     'inventory.quality.write',
   ],
+  'maintenance.schedule.delete': ['maintenance.read'],
+  'maintenance.occurrence.override': ['maintenance.read'],
+  'maintenance.attachment.delete': ['maintenance.read'],
   'maintenance.manage': ['maintenance.read', 'maintenance.occurrence.manage'],
   'workspace.manage': [
     'workspace.read',

@@ -125,7 +125,7 @@ export class OccurrenceAttachmentService {
 
   async remove(actor: MaintenanceActor, occurrenceId: string, attachmentId: string): Promise<void> {
     const canHandle = actor.canHandleOccurrences ?? actor.canManage;
-    if (!canHandle) {
+    if (!canHandle || actor.canDeleteAttachments !== true) {
       throw new MaintenanceError('forbidden', 'Bạn không có quyền xoá tệp đính kèm.');
     }
     const pool = await this.pools.forTenant(this.references.require(actor.tenantId));

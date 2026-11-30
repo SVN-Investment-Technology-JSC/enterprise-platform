@@ -254,6 +254,7 @@ export class MaintenanceApplication {
    */
   async removeAssetFromMatrix(actor: MaintenanceActor, assetCode: string): Promise<{ removed: number }> {
     this.requireManager(actor);
+    this.requireScheduleDeleter(actor);
     const code = assetCode.trim();
     if (!code) throw new MaintenanceError('validation', 'Thiếu mã thiết bị.');
     return { removed: await this.store.removeSchedulesForAsset(actor.tenantId, code) };
@@ -426,6 +427,9 @@ export class MaintenanceApplication {
       actor: { id: actor.userId, name: actor.displayName },
       permissions: {
         canManageSchedules: actor.canManage,
+        canDeleteSchedules: actor.canManage && actor.canDeleteSchedules === true,
+        canOverrideOccurrences: (actor.canHandleOccurrences ?? actor.canManage) && actor.canOverrideOccurrences === true,
+        canDeleteAttachments: (actor.canHandleOccurrences ?? actor.canManage) && actor.canDeleteAttachments === true,
         canManageOccurrences: actor.canHandleOccurrences ?? actor.canManage,
       },
       ...state,
@@ -458,14 +462,14 @@ export class MaintenanceApplication {
    *
    * Phiếu gắn hồ sơ Quy trình chỉ hoàn thành khi hồ sơ hoàn thành: bấm đóng tay khi hồ sơ chưa xong là 409
    * `PROCEDURE_NOT_COMPLETED` (store kiểm trong transaction và ghi lịch sử). Ngoại lệ `override: true` chỉ cho người có quyền
-   * quản trị bảo trì (không phải người chỉ có quyền xử lý phiếu), bắt buộc kèm lý do ở `note`.
+   * người được cấp quyền đóng tay phiếu, bắt buộc kèm lý do ở `note`.
    */
   async completeOccurrence(actor: MaintenanceActor, id: string, note?: string, options: { readonly override?: boolean } = {}) {
     this.requireOccurrenceHandler(actor);
-    if (options.override && !actor.canManage) {
+    if (options.override && actor.canOverrideOccurrences !== true) {
       throw new MaintenanceError(
         'forbidden',
-        'Chỉ quản trị bảo trì mới được đóng tay phiếu khi hồ sơ Quy trình chưa hoàn thành.',
+        'Bạn không có quyền đóng tay phiếu khi hồ sơ Quy trình chưa hoàn thành.',
       );
     }
     const trimmed = typeof note === 'string' ? note.trim() : '';
@@ -682,6 +686,7 @@ export class MaintenanceApplication {
    */
   async deleteSchedule(actor: MaintenanceActor, id: string): Promise<void> {
     this.requireManager(actor);
+    this.requireScheduleDeleter(actor);
     await this.store.deleteSchedule(actor.tenantId, id);
   }
 
@@ -813,6 +818,10 @@ export class MaintenanceApplication {
     if (!(actor.canHandleOccurrences ?? actor.canManage)) {
       throw new MaintenanceError('forbidden', 'Bạn không có quyền xử lý phiếu bảo trì.');
     }
+  }
+
+  private requireScheduleDeleter(actor: MaintenanceActor): void {
+    if (actor.canDeleteSchedules !== true) throw new MaintenanceError('forbidden', 'Bạn không có quyền xoá lịch bảo trì.');
   }
 
   private requireManager(actor: MaintenanceActor): void {

@@ -366,7 +366,7 @@ describe('dữ liệu mẫu Bảo trì: phiếu gắn quy trình', () => {
   });
 
   it('đóng tay (override): chỉ quản trị, bắt buộc lý do, ghi completionMode override và lịch sử', async () => {
-    const asUser = (canManageSchedules: boolean) => () => Promise.resolve({ actor: { id: '00000000-0000-4000-8000-000000000001', name: 'Người dùng mẫu' }, permissions: { canManageSchedules, canManageOccurrences: true }, tenantId: 't' } as unknown as MaintenanceWorkspace);
+    const asUser = (canManageSchedules: boolean) => () => Promise.resolve({ actor: { id: '00000000-0000-4000-8000-000000000001', name: 'Người dùng mẫu' }, permissions: { canManageSchedules, canManageOccurrences: true, canOverrideOccurrences: canManageSchedules }, tenantId: 't' } as unknown as MaintenanceWorkspace);
     await demoRequest('/workspace', undefined, asUser(false));
     expect((await errorOf(post('/occurrences/demo-mau-e/complete', { note: 'Hồ sơ kẹt', override: true })))?.status).toBe(403);
     await demoRequest('/workspace', undefined, asUser(true));
