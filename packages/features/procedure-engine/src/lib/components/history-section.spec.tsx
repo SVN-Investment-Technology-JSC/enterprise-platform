@@ -184,6 +184,9 @@ describe('Lịch sử 1Office ở "Hồ sơ xử lý"', () => {
     expect(within(dialog).queryByRole('button', { name: 'Xoá đơn' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: /^(Hoàn tất|Phê duyệt|Duyệt|Trả về|Từ chối|Huỷ hồ sơ|Hoàn duyệt|Gửi)$/ })).toBeNull();
     expect(dialog.textContent).toContain('Kế toán kiểm tra');
+    // Thông tin 1Office (biểu mẫu, mã, đường dẫn Workspace) đi trong sourceSummary; hàng "Nguồn" gọi đúng tên.
+    expect(within(dialog).getByLabelText('Thông tin cần duyệt').textContent).toContain('Mã trên 1Office');
+    expect(within(dialog).getByText('Lịch sử 1Office')).toBeTruthy();
   });
 
   it('hồ sơ ERP đã hoàn thành vẫn có Huỷ hiệu lực như cũ', async () => {
