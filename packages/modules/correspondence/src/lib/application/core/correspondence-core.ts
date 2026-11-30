@@ -1050,6 +1050,7 @@ export abstract class CorrespondenceCore {
       canPublish: actor.canPublish || admin,
       canArchive: actor.canArchive || admin,
       canDeleteLetter: actor.canDeleteLetter === true || admin,
+      canMentionConfidential: actor.canMentionConfidential === true || admin,
       canReadAll: actor.canReadAll || admin,
       canReadConfidential: actor.canReadConfidential || admin,
       unitIds: memberUnits(snapshot, actor.userId),

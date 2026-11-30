@@ -872,6 +872,21 @@ describe('Trao đổi, huỷ, quyền xem', () => {
     await expect(service.comment(outsider, letter.id, { body: '' })).rejects.toThrow('Nội dung trao đổi không được để trống.');
   });
 
+  it('công văn mật: quyền bình luận không mặc nhiên cho nhắc tên', async () => {
+    const { service, outbox } = setup();
+    const letter = await dispatched(service, { confidentiality: 'confidential' });
+    const visible = { ...accountant, canReadConfidential: true };
+    expect((await service.detail(visible, letter.id)).actions).toMatchObject({ comment: true, mention: false });
+    await expect(service.comment(visible, letter.id, { body: 'Kiểm tra nội bộ' })).resolves.toMatchObject({ id: letter.id });
+    const input = { body: 'Nhờ xem giúp', mentionedUserIds: ['u-outsider'] };
+    const eventCount = outbox.length;
+    await expect(service.comment(visible, letter.id, input)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
+    expect(outbox).toHaveLength(eventCount);
+    await expect(service.detail(outsider, letter.id)).rejects.toBeInstanceOf(LetterNotFoundError);
+    await service.comment({ ...visible, canMentionConfidential: true }, letter.id, input);
+    await expect(service.detail(outsider, letter.id)).resolves.toMatchObject({ id: letter.id });
+  });
+
   it('huỷ công văn cần lý do; công văn đã huỷ không thao tác tiếp', async () => {
     const { service, outbox } = setup();
     const letter = await reviewing(service);

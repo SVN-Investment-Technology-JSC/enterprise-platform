@@ -857,6 +857,7 @@ export interface LetterActions {
   /** Nơi trả về mặc định của bước hiện tại (cấu hình của bước duyệt). */
   readonly defaultReturnTarget?: ReturnTarget;
   readonly comment: boolean;
+  readonly mention?: boolean;
   /** Tạo công văn đi trả lời công văn đến này. */
   readonly reply: boolean;
   readonly attachKinds: readonly AttachmentKind[];

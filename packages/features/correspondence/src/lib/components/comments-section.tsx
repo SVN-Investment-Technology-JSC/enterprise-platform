@@ -39,10 +39,11 @@ export function CommentsSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
-  const people = directory?.people ?? [];
+  const canMention = letter.actions.mention ?? !letter.restricted;
+  const people = directory?.people;
   const suggestions = useMemo(
-    () => (mention ? suggestPeople(people, mention.query, currentUserId) : []),
-    [mention, people, currentUserId],
+    () => (canMention && mention ? suggestPeople(people ?? [], mention.query, currentUserId) : []),
+    [canMention, mention, people, currentUserId],
   );
 
   useEffect(() => onDirtyChange(body.trim() !== ''), [body, onDirtyChange]);
@@ -71,7 +72,7 @@ export function CommentsSection({
     setBusy(true);
     setError(undefined);
     try {
-      const mentionedUserIds = keptMentions(body, picked);
+      const mentionedUserIds = canMention ? keptMentions(body, picked) : [];
       const next = await commentLetter(letter.id, { body, mentionedUserIds });
       setBody('');
       setPicked(new Map());
@@ -88,7 +89,7 @@ export function CommentsSection({
       <div className={styles.cardHead}>
         <h2>Trao đổi</h2>
         <span className={styles.muted}>
-          {letter.comments.length > 0 ? `${letter.comments.length} ý kiến` : 'Gõ @ để nhắc tên'}
+          {letter.comments.length > 0 ? `${letter.comments.length} ý kiến` : canMention ? 'Gõ @ để nhắc tên' : 'Nhắc tên trong công văn mật cần quyền riêng'}
         </span>
       </div>
       {letter.comments.length > 0 ? (
@@ -126,7 +127,7 @@ export function CommentsSection({
               value={body}
               rows={2}
               maxLength={4000}
-              placeholder="Viết ý kiến trao đổi, gõ @ để nhắc tên người liên quan"
+              placeholder={canMention ? "Viết ý kiến trao đổi, gõ @ để nhắc tên người liên quan" : "Viết ý kiến trao đổi"}
               aria-label="Nội dung trao đổi"
               onChange={(event) => track(event.target.value, event.target.selectionStart ?? event.target.value.length)}
               onClick={(event) => setMention(findMentionQuery(body, event.currentTarget.selectionStart ?? body.length))}

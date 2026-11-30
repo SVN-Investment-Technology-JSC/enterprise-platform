@@ -116,7 +116,7 @@ export class LetterFollowUp extends CorrespondenceCore {
     if (wanted.length > MAX_MENTIONS) throw new CorrespondenceValidationError(`Nhắc tên tối đa ${MAX_MENTIONS} người một lần.`);
     const people = wanted.length > 0 ? new Set((await this.store.people(actor.tenantId)).map((person) => person.userId)) : new Set<string>();
     const mentioned = wanted.filter((id) => people.has(id));
-    await this.transition(actor, letterId, (actions) => actions.comment, async (tx) => {
+    await this.transition(actor, letterId, (actions) => actions.comment && (!mentioned.length || actions.mention === true), async (tx) => {
       const step = tx.steps.find((item) => item.status === 'active');
       await tx.addComment({ stage: tx.letter.stage, stepName: step?.name, body, mentionedUserIds: mentioned, authorId: actor.userId });
       const excerpt = body.length > 160 ? `${body.slice(0, 157)}…` : body;
