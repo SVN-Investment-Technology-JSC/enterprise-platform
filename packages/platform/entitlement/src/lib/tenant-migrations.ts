@@ -109,6 +109,10 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
     version: '0017-fcm-device-tokens',
     path: 'tenant/core/0017-fcm-device-tokens.sql',
   },
+  {
+    version: '0018-allow-null-user-in-assignments',
+    path: 'tenant/core/0018-allow-null-user-in-assignments.sql',
+  },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -572,6 +576,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0088-hrm-leave-carryover-from-year',
       path: 'tenant/hrm/0088-hrm-leave-carryover-from-year.sql',
+    },
+    {
+      version: '0089-hrm-comp-off-yearly-balances',
+      path: 'tenant/hrm/0089-hrm-comp-off-yearly-balances.sql',
+    },
+    {
+      version: '0090-hrm-employee-directory-resigned-support',
+      path: 'tenant/hrm/0090-hrm-employee-directory-resigned-support.sql',
     },
   ],
   inventory: [

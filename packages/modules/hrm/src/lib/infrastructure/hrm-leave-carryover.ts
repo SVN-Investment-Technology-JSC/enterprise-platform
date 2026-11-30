@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { isoDate, lockEmployee } from './hrm-time.js';
 import { requireDate } from './hrm-validation.js';
 import { applyLeaveDelta, ensureLeaveBalance } from './hrm-leave-balance.js';
+import { loadOvertimeCompPolicy } from './hrm-overtime-blocks.js';
+import { expireCompOffLots, syncCompOffYearlyBalance } from './hrm-comp-off.js';
 
 export async function reserveCarryover(
   db: PoolClient,
@@ -315,7 +318,106 @@ export async function carryoverYear(
       }
     }
   }
+  const compResult = await closeCompOffYear(db, tenant, actor, sourceYear, targetYear, employees.rows);
+  count += compResult.count;
+  reset += compResult.reset;
   return { targetYear, count, reset, blocked };
+}
+
+/** Chốt quỹ nghỉ bù cuối năm: bật lũy kế thì chuyển sang năm sau kèm tháng hết hạn; tắt thì hết hạn phần dư. */
+async function closeCompOffYear(
+  db: PoolClient,
+  tenant: string,
+  actor: string,
+  sourceYear: number,
+  targetYear: number,
+  employees: readonly { employee_id: string; employment_status: string }[],
+): Promise<{ count: number; reset: number }> {
+  const balances = await db.query(
+    `SELECT * FROM hrm_schema.comp_off_balances WHERE tenant_id=$1 AND year=$2`,
+    [tenant, sourceYear],
+  );
+  if (!balances.rows.length) return { count: 0, reset: 0 };
+  const { policy } = await loadOvertimeCompPolicy(db, tenant, `${targetYear}-01`);
+  const activeSet = new Set(
+    employees.filter((e) => !['RESIGNED', 'TERMINATED'].includes(e.employment_status)).map((e) => e.employee_id),
+  );
+  let count = 0;
+  let reset = 0;
+  for (const row of balances.rows) {
+    if (Number(row.reserved) > 0) continue;
+    const remaining = Number(row.remaining);
+    const active = activeSet.has(row.employee_id);
+    const carryKey = `comp-carry:${row.employee_id}:${targetYear}`;
+    const resetKey = `comp-yearend-reset:${row.employee_id}:${targetYear}`;
+    const carry = policy.carryoverAllowed
+      ? policy.maxCarryoverDays === null
+        ? Math.max(0, remaining)
+        : Math.max(0, Math.min(remaining, policy.maxCarryoverDays))
+      : 0;
+    const transfer = carry > 0 ? carry : remaining < 0 && active ? remaining : 0;
+    const resetAmount = Math.round(Math.max(0, remaining - carry) * 10) / 10;
+
+    if (transfer !== 0) {
+      const expires =
+        carry > 0
+          ? new Date(Date.UTC(targetYear, policy.carryoverExpiryMonth, 0)).toISOString().slice(0, 10)
+          : null;
+      const id = randomUUID();
+      const inserted = await db.query(
+        `INSERT INTO hrm_schema.comp_off_ledger (id,tenant_id,employee_id,kind,days,occurred_on,lot_id,expires_on,reason,idempotency_key,created_by,source)
+         VALUES ($1,$2,$3,'ADJUST',$4,$5::date,$1,$6::date,$7,$8,$9,'MANUAL')
+         ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING id`,
+        [
+          id,
+          tenant,
+          row.employee_id,
+          transfer,
+          `${targetYear}-01-01`,
+          expires,
+          transfer > 0 ? `Chuyển quỹ nghỉ bù từ năm ${sourceYear}` : `Chuyển nợ nghỉ bù từ năm ${sourceYear}`,
+          carryKey,
+          actor,
+        ],
+      );
+      if (inserted.rows[0]) {
+        await syncCompOffYearlyBalance(db, tenant, row.employee_id, targetYear);
+        await db.query(
+          `UPDATE hrm_schema.comp_off_balances
+              SET opening_balance = $4,
+                  carryover_remaining = $5,
+                  carryover_expiry_date = $6::date,
+                  updated_at = now()
+            WHERE tenant_id = $1 AND employee_id = $2 AND year = $3`,
+          [tenant, row.employee_id, targetYear, transfer, carry, expires],
+        );
+        count++;
+      }
+    }
+    if (resetAmount > 0) {
+      const inserted = await db.query(
+        `INSERT INTO hrm_schema.comp_off_ledger (id,tenant_id,employee_id,kind,days,occurred_on,lot_id,reason,idempotency_key,created_by,source)
+         VALUES (gen_random_uuid(),$1,$2,'EXPIRE',$3,$4::date,gen_random_uuid(),$5,$6,$7,'MANUAL')
+         ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING id`,
+        [
+          tenant,
+          row.employee_id,
+          -resetAmount,
+          `${sourceYear}-12-31`,
+          policy.carryoverAllowed
+            ? `Hết hạn phần vượt mức chuyển tối đa cuối năm ${sourceYear}`
+            : `Hết hạn quỹ nghỉ bù cuối năm ${sourceYear} (không bật lũy kế)`,
+          resetKey,
+          actor,
+        ],
+      );
+      if (inserted.rows[0]) {
+        await syncCompOffYearlyBalance(db, tenant, row.employee_id, sourceYear);
+        reset++;
+      }
+    }
+  }
+  return { count, reset };
 }
 export async function expireCarryovers(
   db: PoolClient,
@@ -375,5 +477,6 @@ export async function expireCarryovers(
     );
     count++;
   }
+  count += await expireCompOffLots(db, tenant, actor, date);
   return { date, count };
 }

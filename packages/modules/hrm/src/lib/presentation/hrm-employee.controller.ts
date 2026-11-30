@@ -152,7 +152,10 @@ export class HrmEmployeeController {
     );
     const result = await pool.query(
       `SELECT u.id, u.full_name, u.email FROM core_schema.users u
-      WHERE u.status='active' AND u.is_active = true AND NOT EXISTS (
+      WHERE u.status='active' AND u.is_active = true
+        AND u.username NOT IN ('admin', 'superadmin')
+        AND u.email NOT LIKE 'admin@%'
+        AND NOT EXISTS (
         SELECT 1 FROM core_schema.employees e WHERE e.tenant_id = $1 AND e.user_id = u.id)
       ORDER BY u.full_name, u.id`,
       [tenantId],
@@ -183,6 +186,8 @@ export class HrmEmployeeController {
        SELECT NULL, u.id, u.full_name, u.email, 'user'
          FROM core_schema.users u
         WHERE u.status = 'active' AND u.is_active = true
+          AND u.username NOT IN ('admin', 'superadmin')
+          AND u.email NOT LIKE 'admin@%'
           AND NOT EXISTS (SELECT 1 FROM core_schema.employees e WHERE e.user_id = u.id AND e.deleted_at IS NULL)
         ORDER BY 3, 2`,
       [tenantId],

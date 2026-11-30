@@ -259,8 +259,30 @@ export default function OvertimeCompSettingsScreen() {
                 onChange={(v) => v && set('accrualMonthOffset', v as OvertimeCompForm['accrualMonthOffset'])}
               />
             </Field>
-            {text('expiryMonths', 'Hạn dùng (số tháng kể từ tháng cộng quỹ)', '0 là không hạn')}
             {text('accumulationCapDays', 'Trần tích lũy tối đa (ngày)', 'Để trống nếu không giới hạn')}
+          </Section>
+          <Section title="Lũy kế cuối năm (tương tự phép năm)">
+            <label className="flex cursor-pointer items-start gap-2.5 sm:col-span-2">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 rounded border-slate-300"
+                checked={form.carryoverAllowed}
+                disabled={!canManage}
+                onChange={(e) => set('carryoverAllowed', e.target.checked)}
+              />
+              <span className="text-xs leading-5 text-slate-700">
+                <strong className="block text-slate-900">Bật lũy kế sang năm sau</strong>
+                {form.carryoverAllowed
+                  ? 'Cuối năm chuyển số ngày nghỉ bù còn lại sang năm sau và hết hạn vào cuối tháng đã chọn.'
+                  : 'Tắt: số ngày nghỉ bù chưa dùng hết sẽ hết hạn vào cuối năm (31/12).'}
+              </span>
+            </label>
+            {form.carryoverAllowed ? (
+              <>
+                {text('maxCarryoverDays', 'Tối đa chuyển sang năm sau (ngày)', 'Để trống nếu không giới hạn')}
+                {text('carryoverExpiryMonth', 'Hết hạn sau (tháng ở năm sau, 1-12)', 'Ví dụ: 3 là hết hạn cuối tháng 3 năm sau')}
+              </>
+            ) : null}
           </Section>
           {canManage ? (
             <section ref={saveSectionRef} className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">

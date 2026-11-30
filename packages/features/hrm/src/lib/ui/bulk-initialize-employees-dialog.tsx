@@ -88,7 +88,9 @@ export function BulkInitializeEmployeesDialog({
     hrmFetch<{ data: HrmCorePerson[] }>('/employees/core-people')
       .then((result) => {
         if (!active) return;
-        const list = result.data ?? [];
+        const list = (result.data ?? []).filter(
+          (p) => !p.email?.startsWith('admin@') && p.fullName?.toLowerCase() !== 'admin',
+        );
         setPeople(list);
         setSelected(new Set(list.map(personKey)));
       })
