@@ -64,11 +64,23 @@ describe('CorrespondenceAccessGuard', () => {
       canCreateOutgoing: true,
       canPublish: true,
       canArchive: true,
+      canDeleteLetter: false,
       canReadAll: true,
       canReadConfidential: true,
       canReadReports: true,
       canConfigure: true,
       canDirect: false,
+    });
+  });
+
+  it('quyền xóa công văn cấp riêng và không mở phạm vi xem toàn bộ', async () => {
+    const { guard, context, request } = setup(allowed(['correspondence.letter.delete']));
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.correspondenceActor).toMatchObject({
+      canDeleteLetter: true,
+      canRegister: false,
+      canReadAll: false,
+      canReadConfidential: false,
     });
   });
 

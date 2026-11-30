@@ -132,6 +132,21 @@ integration('HRM payroll lifecycle PostgreSQL integration', () => {
   }
   it('edits and deletes empty payroll periods and retains every run after cancellation', async () => {
     const c = new HrmPayrollController(ctx());
+    const eligible = await pool.query(
+      "INSERT INTO hrm_schema.timesheet_periods(tenant_id,period_code,from_date,to_date,status) VALUES($1,'ELIGIBLE-ONLY','2038-01-01','2038-01-31','LOCKED'),($1,'OPEN-NOT-ELIGIBLE','2038-02-01','2038-02-28','OPEN') RETURNING id,period_code",
+      [tenantId],
+    );
+    const locked = eligible.rows.find((row) => row.period_code === 'ELIGIBLE-ONLY');
+    const before = (await c.listEligibleTimesheets(req)).data;
+    expect(before).toEqual([{ id: locked.id, periodCode: 'ELIGIBLE-ONLY', fromDate: '2038-01-01', toDate: '2038-01-31' }]);
+    await c.createPeriod(req, {
+      periodCode: 'PAY-ELIGIBLE',
+      timesheetPeriodId: locked.id,
+      fromDate: '2038-01-01',
+      toDate: '2038-01-31',
+      paymentDate: '2038-02-01',
+    });
+    expect((await c.listEligibleTimesheets(req)).data).toEqual([]);
     const p = await period('EMPTY-PAY', '2029-01-01', '2029-01-31');
     const changed = (
       await (c as any).updatePeriod(req, p.id, {

@@ -823,7 +823,7 @@ export function MaintenanceScreen() {
               onAddAsset={addAssetToMatrix}
               members={members}
               onDirtyChange={onMatrixDirtyChange}
-              onRemoveAsset={removeAsset}
+              onRemoveAsset={workspace.permissions.canDeleteSchedules ? removeAsset : undefined}
               onRunNow={runNow}
               onOpenHistory={(assetCode) => {
                 // Đặt bộ lọc TRƯỚC khi đổi màn: effect nạp lịch sử chạy theo
@@ -855,7 +855,8 @@ export function MaintenanceScreen() {
               members={members}
               onAssign={assignOccurrence}
               onResubmit={resubmitOccurrence}
-              canOverride={canManage}
+              canOverride={workspace.permissions.canOverrideOccurrences}
+              canDeleteAttachments={workspace.permissions.canDeleteAttachments}
               onOverrideComplete={overrideComplete}
               onSimulate={simulateOccurrence}
             />
@@ -872,7 +873,7 @@ export function MaintenanceScreen() {
               members={members}
               onToggle={toggleSchedule}
               onSkipOnce={skipOnce}
-              onDelete={deleteSchedule}
+              onDelete={workspace.permissions.canDeleteSchedules ? deleteSchedule : undefined}
               onUpdate={updateSchedules}
               onCreateSchedule={() => setCreating(true)}
               occurrences={workspace.occurrences}
@@ -895,7 +896,8 @@ export function MaintenanceScreen() {
               members={members}
               onAssign={assignOccurrence}
               onResubmit={resubmitOccurrence}
-              canOverride={canManage}
+              canOverride={workspace.permissions.canOverrideOccurrences}
+              canDeleteAttachments={workspace.permissions.canDeleteAttachments}
               onOverrideComplete={overrideComplete}
               onSimulate={simulateOccurrence}
             />

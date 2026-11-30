@@ -74,19 +74,21 @@ export interface MenuContext {
  * Quyền của người dùng ở một thư mục, ghép quyền phân hệ (`capabilities`) với
  * quyền ở thư mục (`role`) đúng như service phía server: ghi cần quyền ghi của
  * phân hệ và quyền Sửa ở thư mục; xoá cần quyền xoá và quyền Sửa; chia sẻ cần
- * quyền Quản lý ở thư mục kèm quyền ghi. Quản trị kho làm được ở mọi thư mục.
+ * quyền riêng của phân hệ và thẩm quyền quản lý thư mục.
  */
 export function rightsOf(capabilities: SharedCapabilities, role?: SharedFolderRole) {
   const keeper = capabilities.isTenantAdmin || capabilities.canManage;
   const editor = keeper || roleAtLeast(role, 'editor');
   return {
+    download: capabilities.isTenantAdmin || capabilities.canDownloadDocuments === true,
     write: editor && (capabilities.canWriteDocuments || capabilities.canManage),
     /** Quản trị kho: dựng và chuyển thư mục gốc, khôi phục về gốc kho. */
     manage: capabilities.canManage,
     remove: editor && (capabilities.canDeleteDocuments || capabilities.isTenantAdmin),
     /** Xoá vĩnh viễn không có đường lùi: quản trị kho có quyền xoá. */
-    purge: capabilities.isTenantAdmin || (capabilities.canDeleteDocuments && capabilities.canManage),
-    share: keeper || (role === 'manager' && capabilities.canWriteDocuments),
+    purge: capabilities.isTenantAdmin || (capabilities.canDeleteDocuments && capabilities.canManage && capabilities.canPurgeTrash === true),
+    share: capabilities.isTenantAdmin ||
+      (capabilities.canShareFolders === true && (capabilities.canManage || role === 'manager')),
     /** Mở khoá người khác đang giữ. */
     unlockOthers: keeper || role === 'manager',
   };
@@ -116,7 +118,7 @@ function assemble(groups: readonly (readonly Slot[])[]): MenuEntry[] {
 }
 
 function documentMenu(document: SharedDocumentSummary, context: MenuContext): MenuEntry[] {
-  const { write, remove, unlockOthers } = rightsOf(context.capabilities, context.roleOf(document.folderId));
+  const { download, write, remove, unlockOthers } = rightsOf(context.capabilities, context.roleOf(document.folderId));
   const version = document.currentVersion;
   const uploaded = version?.sizeBytes !== undefined;
   const active = document.status === 'active';
@@ -127,7 +129,7 @@ function documentMenu(document: SharedDocumentSummary, context: MenuContext): Me
   const editable = write && active;
 
   return assemble([
-    [previewable && item('view', 'Xem'), item('download', 'Tải xuống', pending)],
+    [previewable && item('view', 'Xem'), download && item('download', 'Tải xuống', pending)],
     [
       context.flat && item('locate', 'Đến vị trí thư mục'),
       editable && item('edit-description', 'Cập nhật mô tả', locked),

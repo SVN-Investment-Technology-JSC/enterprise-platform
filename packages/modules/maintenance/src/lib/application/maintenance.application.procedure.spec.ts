@@ -35,7 +35,7 @@ describe('đóng tay phiếu gắn hồ sơ Quy trình', () => {
   it('override: bắt buộc có lý do', async () => {
     const completeOccurrence = jest.fn();
     for (const note of [undefined, '', '   ']) {
-      await expect(appWith({ completeOccurrence }).completeOccurrence(manager, 'occ-1', note, { override: true })).rejects.toMatchObject({
+      await expect(appWith({ completeOccurrence }).completeOccurrence({ ...manager, canOverrideOccurrences: true }, 'occ-1', note, { override: true })).rejects.toMatchObject({
         code: 'validation', message: expect.stringContaining('lý do'),
       });
     }
@@ -44,8 +44,10 @@ describe('đóng tay phiếu gắn hồ sơ Quy trình', () => {
 
   it('override hợp lệ: chuyển cờ cho store kèm lý do đã cắt khoảng trắng', async () => {
     const completeOccurrence = jest.fn().mockResolvedValue({ id: 'occ-1' });
-    await appWith({ completeOccurrence }).completeOccurrence(manager, 'occ-1', '  Quy trình hỏng  ', { override: true });
-    expect(completeOccurrence).toHaveBeenCalledWith('tenant', manager, 'occ-1', 'Quy trình hỏng', { override: true });
+    await expect(appWith({ completeOccurrence }).completeOccurrence(manager, 'occ-1', 'Lý do', { override: true })).rejects.toMatchObject({ code: 'forbidden' });
+    const overrideActor = { ...manager, canOverrideOccurrences: true };
+    await appWith({ completeOccurrence }).completeOccurrence(overrideActor, 'occ-1', '  Quy trình hỏng  ', { override: true });
+    expect(completeOccurrence).toHaveBeenCalledWith('tenant', overrideActor, 'occ-1', 'Quy trình hỏng', { override: true });
   });
 });
 

@@ -87,6 +87,7 @@ export function CustomerFormDialog({
   onSaved: (customer: CustomerDetail) => void;
 }) {
   const { people, groups, kinds, capabilities, currentUserId, reloadGroups, reloadKinds } = useCrm();
+  const canWriteCredit = capabilities.isTenantAdmin || capabilities.canWriteCustomerCredit === true;
   const canManageGroups = capabilities.isTenantAdmin || capabilities.canManage;
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [creatingKind, setCreatingKind] = useState(false);
@@ -142,8 +143,10 @@ export function CustomerFormDialog({
       email: text(form.email),
       groupId: form.groupId || null,
       kind: form.kind,
-      creditLimit: numberOrNull(form.creditLimit),
-      paymentTermDays: numberOrNull(form.paymentTermDays),
+      ...(canWriteCredit ? {
+        creditLimit: numberOrNull(form.creditLimit),
+        paymentTermDays: numberOrNull(form.paymentTermDays),
+      } : {}),
       note: text(form.note),
       ownerUserId: form.ownerUserId || null,
       confirmDuplicateTaxCode: confirmDuplicate,
@@ -281,14 +284,16 @@ export function CustomerFormDialog({
             <input className={styles.input} value={form.address} maxLength={500} onChange={(event) => set('address', event.target.value)} />
           </Field>
         </FormSection>
-        <FormSection title="Điều khoản thương mại" hint="Dùng làm mặc định khi lập báo giá, hợp đồng và theo dõi công nợ.">
-          <Field label="Hạn mức tín dụng (đồng)">
-            <VnNumberInput className={styles.input} maxDecimals={0} value={form.creditLimit} placeholder="0" onChange={(value) => set('creditLimit', value)} />
-          </Field>
-          <Field label="Thời hạn thanh toán (ngày)">
-            <VnNumberInput className={styles.input} maxDecimals={0} value={form.paymentTermDays} placeholder="Ví dụ: 30" onChange={(value) => set('paymentTermDays', value)} />
-          </Field>
-        </FormSection>
+        {canWriteCredit ? (
+          <FormSection title="Điều khoản thương mại" hint="Dùng làm mặc định khi lập báo giá, hợp đồng và theo dõi công nợ.">
+            <Field label="Hạn mức tín dụng (đồng)">
+              <VnNumberInput className={styles.input} maxDecimals={0} value={form.creditLimit} placeholder="0" onChange={(value) => set('creditLimit', value)} />
+            </Field>
+            <Field label="Thời hạn thanh toán (ngày)">
+              <VnNumberInput className={styles.input} maxDecimals={0} value={form.paymentTermDays} placeholder="Ví dụ: 30" onChange={(value) => set('paymentTermDays', value)} />
+            </Field>
+          </FormSection>
+        ) : null}
         <FormSection title="Ghi chú" columns={1}>
           <Field label="Ghi chú">
             <textarea className={styles.textarea} rows={3} value={form.note} maxLength={2000} onChange={(event) => set('note', event.target.value)} />

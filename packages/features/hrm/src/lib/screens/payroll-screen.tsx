@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import type {
   HrmPayrollPeriod,
-  HrmTimesheetPeriod,
+  HrmPayrollEligibleTimesheet,
   HrmPayrollItem,
 } from '@enterprise-platform/contracts-hrm';
 import Link from 'next/link';
@@ -185,14 +185,14 @@ function getRunStatusBadge(status?: string) {
 
 export default function PayrollScreen() {
   const { can, any } = useHrmPermissions();
-  const mayReadTimesheets = can('hrm.timesheet.read');
+  const mayManagePayrollPeriods = can('hrm.payroll.period.manage');
   const mayConfigure = any([
     'hrm.payroll.configure',
     'hrm.salary.read',
     'hrm.salary.manage',
   ]);
   const [periods, setPeriods] = useState<HrmPayrollPeriod[]>([]);
-  const [timesheets, setTimesheets] = useState<HrmTimesheetPeriod[]>([]);
+  const [timesheets, setTimesheets] = useState<HrmPayrollEligibleTimesheet[]>([]);
   const [selected, setSelected] = useState('');
   const [runs, setRuns] = useState<Run[]>([]);
   const [runId, setRunId] = useState('');
@@ -219,12 +219,12 @@ export default function PayrollScreen() {
   const load = useCallback(async () => {
     const [p, t] = await Promise.all([
       hrmFetch<{ data: HrmPayrollPeriod[] }>('/payroll-periods'),
-      mayReadTimesheets
-        ? hrmFetch<{ data: HrmTimesheetPeriod[] }>('/timesheet-periods')
-        : Promise.resolve({ data: [] as HrmTimesheetPeriod[] }),
+      mayManagePayrollPeriods
+        ? hrmFetch<{ data: HrmPayrollEligibleTimesheet[] }>('/payroll-periods/eligible-timesheets')
+        : Promise.resolve({ data: [] }),
     ]);
     setPeriods(p.data);
-    setTimesheets(t.data.filter((r) => r.status === 'LOCKED'));
+    setTimesheets(t.data);
     setSelected((id) =>
       p.data.some((row) => row.id === id) ? id : p.data[0]?.id || '',
     );
@@ -248,7 +248,7 @@ export default function PayrollScreen() {
     const next: PayrollLatestRunStatus = {};
     for (const [id, status] of entries) if (status !== undefined) next[id] = status;
     setLatest(next);
-  }, [mayReadTimesheets]);
+  }, [mayManagePayrollPeriods]);
 
   const loadRuns = useCallback(async () => {
     if (!selected) return;
@@ -458,7 +458,7 @@ export default function PayrollScreen() {
               </Link>
             )}
             <Button
-              permission="hrm.payroll.calculate"
+              permission="hrm.payroll.period.manage"
               onClick={openCreatePeriod}
               className="h-9 px-3.5 text-xs font-semibold"
             >
@@ -577,7 +577,7 @@ export default function PayrollScreen() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
-                      permission="hrm.payroll.calculate"
+                      permission="hrm.payroll.period.manage"
                       variant="outline"
                       disabled={!period || closed || runs.length > 0 || busy}
                       onClick={() => editPeriod()}
@@ -587,7 +587,7 @@ export default function PayrollScreen() {
                       Sửa kỳ trống
                     </Button>
                     <Button
-                      permission="hrm.payroll.calculate"
+                      permission="hrm.payroll.period.manage"
                       variant="outline"
                       disabled={!period || closed || runs.length > 0 || busy}
                       onClick={() => editPeriod(true)}
@@ -597,7 +597,7 @@ export default function PayrollScreen() {
                       Xóa kỳ trống
                     </Button>
                     <Button
-                      permission="hrm.payroll.calculate"
+                      permission="hrm.payroll.run.cancel"
                       variant="outline"
                       disabled={!editable || busy}
                       onClick={() =>

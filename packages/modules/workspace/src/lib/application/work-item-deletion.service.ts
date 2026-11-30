@@ -31,6 +31,9 @@ export class WorkItemDeletionService {
   ) {}
 
   async delete(actor: WorkspaceActor, workItemId: string): Promise<void> {
+    if (!actor.isTenantAdmin && actor.canDeleteWorkItems !== true) {
+      throw new ProjectPermissionForbiddenError(PROJECT_PERMISSION_LABELS['work_item.delete']);
+    }
     const item = await this.store.workItem.findById(actor.tenantId, workItemId);
     if (!item) throw new WorkItemNotFoundError(workItemId);
 

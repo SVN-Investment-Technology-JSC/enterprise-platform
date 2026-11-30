@@ -89,7 +89,7 @@ function setup(opts: {
 }) {
   fetchMock.mockImplementation((async (path: string) => {
     if (path === '/payroll-periods') return { data: opts.periods ?? [] };
-    if (path === '/timesheet-periods') return { data: [] };
+    if (path === '/payroll-periods/eligible-timesheets') return { data: [] };
     const runsOf = path.match(/^\/payroll-periods\/([^/]+)\/runs$/);
     if (runsOf) return { data: opts.runs?.[runsOf[1]] ?? [] };
     const totalsOf = path.match(/^\/payroll-runs\/([^/]+)\/totals$/);
@@ -103,7 +103,7 @@ const stat = (id: string) => screen.getByTestId(id).textContent ?? '';
 
 beforeEach(() => {
   fetchMock.mockReset();
-  mockAllowed = new Set(['hrm.payroll.read', 'hrm.payroll.calculate', 'hrm.payroll.configure']);
+  mockAllowed = new Set(['hrm.payroll.read', 'hrm.payroll.calculate', 'hrm.payroll.configure', 'hrm.payroll.period.manage']);
 });
 
 describe('PayrollScreen: đầu trang và trạng thái rỗng', () => {
@@ -168,6 +168,15 @@ describe('PayrollScreen: đầu trang và trạng thái rỗng', () => {
     expect(screen.queryByRole('link', { name: 'Cấu hình lương/OT' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tạo kỳ lương' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tạo kỳ lương đầu tiên' })).toBeNull();
+  });
+
+  it('người quản lý kỳ lương có thể chọn kỳ công mà không cần quyền tính lương hoặc đọc công', async () => {
+    mockAllowed = new Set(['hrm.payroll.read', 'hrm.payroll.period.manage']);
+    setup({});
+    render(<PayrollScreen />);
+    await screen.findByRole('button', { name: 'Tạo kỳ lương đầu tiên' });
+    expect(fetchMock).toHaveBeenCalledWith('/payroll-periods/eligible-timesheets');
+    expect(fetchMock).not.toHaveBeenCalledWith('/timesheet-periods');
   });
 
   it('có thanh lọc gồm tháng, ô tìm kỳ lương hoặc nhân viên và trạng thái', async () => {
@@ -261,6 +270,8 @@ describe('PayrollScreen: thẻ số liệu và danh sách kỳ lương', () => {
     render(<PayrollScreen />);
     await screen.findByText('Trần Thị Bình');
     expect(screen.getByRole('button', { name: /Tính lương/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Tạo kỳ lương' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Hủy lần tính' })).toBeNull();
     expect(screen.getByRole('button', { name: /Chốt lương/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Phát hành phiếu lương/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Xuất Excel/ })).toBeTruthy();

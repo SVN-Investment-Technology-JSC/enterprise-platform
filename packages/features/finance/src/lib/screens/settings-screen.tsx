@@ -14,6 +14,7 @@ import {
   type SaveFinanceApprovalBindingResponse,
 } from '@enterprise-platform/contracts-finance';
 import { financeErrorMessage, financeFetch, financePost, financePut } from '../finance-api';
+import { useFinancePermissions } from '../finance-permissions';
 import { dateVn } from '../finance-format';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -294,7 +295,12 @@ function ApprovalPanel() {
   );
 }
 
-function BooksPanel({ settings, onSaved }: { settings: FinanceSettings; onSaved: (next: FinanceSettings) => void }) {
+function BooksPanel({ settings, onSaved, canLock, canManage }: {
+  settings: FinanceSettings;
+  onSaved: (next: FinanceSettings) => void;
+  canLock: boolean;
+  canManage: boolean;
+}) {
   const [lock, setLock] = useState(settings.booksLockedUntil ?? '');
   const [selfApproval, setSelfApproval] = useState(settings.allowSelfApproval);
   const [requireAllocation, setRequireAllocation] = useState(Boolean(settings.requireAllocation));
@@ -305,7 +311,10 @@ function BooksPanel({ settings, onSaved }: { settings: FinanceSettings; onSaved:
     setSaving(true);
     setError(null);
     try {
-      const next = await financePut<FinanceSettings>('/settings', { booksLockedUntil: lock || null, allowSelfApproval: selfApproval, requireAllocation });
+      const next = await financePut<FinanceSettings>('/settings', {
+        ...(canLock ? { booksLockedUntil: lock || null } : {}),
+        ...(canManage ? { allowSelfApproval: selfApproval, requireAllocation } : {}),
+      });
       onSaved(next);
       toast.success('Đã lưu cấu hình');
     } catch (e) {
@@ -318,7 +327,7 @@ function BooksPanel({ settings, onSaved }: { settings: FinanceSettings; onSaved:
   return (
     <section aria-label="Khoá sổ và duyệt" className="max-w-2xl space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <ErrorBanner message={error} />
-      <Field
+      {canLock ? <Field
         label="Khoá sổ đến ngày"
         hint={settings.booksLockedUntil ? `Hiện đang khoá đến ${dateVn(settings.booksLockedUntil)}.` : undefined}
       >
@@ -327,7 +336,8 @@ function BooksPanel({ settings, onSaved }: { settings: FinanceSettings; onSaved:
             <DatePickerInput id={id} value={lock} onChange={setLock} placeholder="Chưa khoá" />
           </div>
         )}
-      </Field>
+      </Field> : null}
+      {canManage ? <>
       <label className="flex items-start gap-2 text-sm text-slate-700">
         <input type="checkbox" checked={selfApproval} onChange={(e) => setSelfApproval(e.target.checked)} className="mt-0.5 size-4 rounded border-slate-300" />
         Cho phép người lập tự duyệt phiếu của mình
@@ -339,13 +349,18 @@ function BooksPanel({ settings, onSaved }: { settings: FinanceSettings; onSaved:
           <span className="block text-xs text-slate-500">Áp dụng cả phiếu từ hồ sơ Quy trình. Chỉ bắt buộc vài khoản thì bật ở từng lý do thu/chi.</span>
         </span>
       </label>
+      </> : null}
       <Button type="button" disabled={saving} onClick={() => void save()}>Lưu cấu hình</Button>
     </section>
   );
 }
 
 export default function SettingsScreen() {
-  const [tab, setTab] = useState<TabId>('receipt-reasons');
+  const { capabilities } = useFinancePermissions();
+  const canManage = capabilities?.canManageSettings === true;
+  const canLock = capabilities?.canLockBooks === true;
+  const [selectedTab, setTab] = useState<TabId>('receipt-reasons');
+  const tab = canManage ? selectedTab : 'books';
   const [catalogs, setCatalogs] = useState<FinanceCatalogs | null>(null);
   const [settings, setSettings] = useState<FinanceSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -372,7 +387,7 @@ export default function SettingsScreen() {
       </header>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50 p-4">
         <div role="tablist" aria-label="Nhóm cấu hình" className="flex flex-wrap gap-1 border-b border-slate-200">
-          {TABS.map((item) => (
+          {TABS.filter((item) => canManage || item.id === 'books').map((item) => (
             <button
               key={item.id}
               type="button"
@@ -396,7 +411,7 @@ export default function SettingsScreen() {
             ) : null}
             {tab === 'groups' ? <CatalogPanel title="Đối tượng thu chi" rows={catalogs.counterpartyGroups} basePath="/catalogs/counterparty-groups" onChanged={() => void load()} /> : null}
             {tab === 'approval' ? <ApprovalPanel /> : null}
-            {tab === 'books' ? <BooksPanel settings={settings} onSaved={setSettings} /> : null}
+            {tab === 'books' ? <BooksPanel settings={settings} onSaved={setSettings} canLock={canLock} canManage={canManage} /> : null}
           </>
         ) : !error ? (
           <div role="status" className="p-6 text-sm text-slate-500">Đang tải cấu hình…</div>

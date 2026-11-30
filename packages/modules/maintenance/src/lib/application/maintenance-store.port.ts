@@ -43,6 +43,9 @@ export interface IncidentTransportStore {
 }
 
 export interface MaintenanceActor {
+  readonly canDeleteSchedules?: boolean;
+  readonly canOverrideOccurrences?: boolean;
+  readonly canDeleteAttachments?: boolean;
   readonly tenantId: string;
   readonly userId: string;
   readonly displayName: string;

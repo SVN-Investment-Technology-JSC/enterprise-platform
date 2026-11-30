@@ -101,7 +101,7 @@ export class NasService {
       : undefined;
     return {
       available: this.secrets.available,
-      editable: actor.isTenantAdmin,
+      editable: actor.isTenantAdmin || actor.canConfigureStorage === true,
       configured: Boolean(row),
       enabled: row?.enabled ?? false,
       label: row?.label ?? '',
@@ -285,6 +285,7 @@ export class NasService {
       path,
       access: context.access,
       canWrite: context.canWrite,
+      canDelete: context.canWrite && (actor.isTenantAdmin || actor.canDeleteNas === true),
       entries: result.entries
         .filter((entry) => !hiddenNasEntry(entry.name))
         .map((entry) => ({
@@ -300,6 +301,9 @@ export class NasService {
   }
 
   async download(actor: SharedActor, share: string, pathValue: unknown, mode: SharedDownloadMode = 'download'): Promise<SharedDownloadTicket> {
+    if (mode !== 'preview' && !actor.isTenantAdmin && actor.canDownloadDocuments !== true) {
+      throw new SharedForbiddenError('Bạn không có quyền tải xuống tài liệu.');
+    }
     await this.resolve(actor, share, 'read');
     const path = normalizeNasPath(pathValue);
     if (!path) throw new SharedValidationError('Chọn một tệp để tải.');
@@ -389,6 +393,7 @@ export class NasService {
   }
 
   async remove(actor: SharedActor, share: string, input: { path?: unknown }): Promise<void> {
+    if (!actor.isTenantAdmin && actor.canDeleteNas !== true) throw new SharedForbiddenError('Bạn không có quyền xoá trên Kho NAS.');
     const context = await this.resolve(actor, share, 'write');
     const path = normalizeNasPath(input?.path);
     if (!path) throw new SharedValidationError('Không xoá được thư mục chia sẻ từ ERP.');
@@ -501,7 +506,7 @@ export class NasService {
   }
 
   private requireAdmin(actor: SharedActor): void {
-    if (!actor.isTenantAdmin) throw new SharedForbiddenError('Chỉ quản trị tenant được thay đổi kết nối NAS.');
+    if (!actor.isTenantAdmin && actor.canConfigureStorage !== true) throw new SharedForbiddenError('Chỉ quản trị tenant được thay đổi kết nối NAS.');
   }
 
   /** Thông tin đăng nhập từ form; mật khẩu trống thì dùng mật khẩu đã lưu. */

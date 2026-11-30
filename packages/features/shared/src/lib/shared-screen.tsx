@@ -34,6 +34,7 @@ const VIEWS: readonly Tab[] = ['library', 'nas', 'storage'];
 const NO_RIGHTS: SharedCapabilities = {
   isTenantAdmin: false,
   canManage: false,
+  canShareFolders: false,
   canWriteDocuments: false,
   canDeleteDocuments: false,
 };
@@ -169,7 +170,7 @@ export function SharedScreen() {
       {provisioning || !status ? null : view === 'storage' && capabilities.canManage ? (
         <StorageSettings usage={usage} onChanged={reloadUsage} />
       ) : view === 'nas' && status.nasEnabled ? (
-        <NasView />
+        <NasView canDownload={capabilities.isTenantAdmin || capabilities.canDownloadDocuments === true} />
       ) : (
         <LibraryView
           capabilities={capabilities}

@@ -155,9 +155,11 @@ async function requestReal<T>(path: string, init?: RequestInit): Promise<T> {
 export interface InventoryWorkspace {
   readonly permissions?: {
     canManage: boolean;
+    canDeleteMaterial?: boolean;
     canWriteTransactions: boolean;
     canWriteQuality?: boolean;
     canApproveDocuments?: boolean;
+    canReverseDocuments?: boolean;
     canCreateStocktake?: boolean;
     canApproveStocktake?: boolean;
   };

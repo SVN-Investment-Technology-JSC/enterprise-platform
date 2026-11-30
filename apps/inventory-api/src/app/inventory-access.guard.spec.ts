@@ -110,16 +110,19 @@ describe('inventory module capabilities', () => {
       await expect(reader.guard.canActivate(reader.context)).resolves.toBe(true);
     }
   });
-  it('reversing a stock document needs document.approve, not transaction.write (ISS-BE-006)', async () => {
-    const writer = setup(['inventory.read', 'inventory.transaction.write'], '/stock-documents/abc/reverse');
-    await expect(writer.guard.canActivate(writer.context)).rejects.toMatchObject({
-      status: 403,
-      response: { message: 'Bạn không có quyền duyệt chứng từ kho.' },
-    });
-    const approver = setup(['inventory.read', 'inventory.document.approve'], '/stock-documents/abc/reverse');
-    await expect(approver.guard.canActivate(approver.context)).resolves.toBe(true);
-    expect(approver.request.inventoryActor).toMatchObject({ canApproveDocuments: true });
-  });
+  it.each(['inventory.transaction.write', 'inventory.document.approve', 'inventory.manage'])(
+    'reversing a stock document needs a separate grant from %s', async (permission) => {
+      const path = '/stock-documents/abc/reverse';
+      const denied = setup(['inventory.read', permission], path);
+      await expect(denied.guard.canActivate(denied.context)).rejects.toMatchObject({
+        status: 403,
+        response: { message: 'Bạn không có quyền đảo chứng từ kho.' },
+      });
+      const allowed = setup(['inventory.read', 'inventory.document.approve', 'inventory.document.reverse'], path);
+      await expect(allowed.guard.canActivate(allowed.context)).resolves.toBe(true);
+      expect(allowed.request.inventoryActor).toMatchObject({ canApproveDocuments: true, canReverseDocuments: true });
+    },
+  );
   it('movement batch maps explicitly to transaction.write, not manage (ISS-BE-046)', async () => {
     const writer = setup(['inventory.read', 'inventory.transaction.write'], '/movements/batch');
     await expect(writer.guard.canActivate(writer.context)).resolves.toBe(true);

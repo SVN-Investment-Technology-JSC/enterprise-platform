@@ -16,9 +16,9 @@ import {
   type DraftLine,
 } from '@enterprise-platform/feature-inventory';
 
-const writer = { canWriteTransactions: true, canApproveDocuments: false };
-const approver = { canWriteTransactions: false, canApproveDocuments: true };
-const both = { canWriteTransactions: true, canApproveDocuments: true };
+const writer = { canWriteTransactions: true, canApproveDocuments: false, canReverseDocuments: false };
+const approver = { canWriteTransactions: false, canApproveDocuments: true, canReverseDocuments: false };
+const both = { canWriteTransactions: true, canApproveDocuments: true, canReverseDocuments: false };
 
 const materials = new Map([
   ['QA-KHO-MUC', { code: 'QA-KHO-MUC', isSerialized: false, kind: 'STOCK' as const, isActive: true }],
@@ -84,11 +84,12 @@ describe('Nút chứng từ theo trạng thái và quyền (mục 5.6)', () => {
   it('Đã duyệt ghi sổ hoặc huỷ; Từ chối chỉ sửa; Đã ghi sổ chỉ đảo, trừ chứng từ đảo; Đã huỷ không còn gì', () => {
     expect(availableDocumentActions({ docType: 'ISSUE_OTHER', status: 'APPROVED' }, writer)).toEqual(['post', 'cancel']);
     expect(availableDocumentActions({ docType: 'ISSUE_OTHER', status: 'REJECTED' }, writer)).toEqual(['edit']);
-    // Đảo cần quyền duyệt chứng từ (ISS-BE-006): thủ kho không thấy nút đảo.
+    const reverser = { ...approver, canReverseDocuments: true };
     expect(availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'POSTED' }, writer)).toEqual([]);
-    expect(availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'POSTED' }, approver)).toEqual(['reverse']);
+    expect(availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'POSTED' }, approver)).toEqual([]);
+    expect(availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'POSTED' }, reverser)).toEqual(['reverse']);
     expect(
-      availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'POSTED', reversesDocumentId: 'x' }, both),
+      availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'POSTED', reversesDocumentId: 'x' }, reverser),
     ).toEqual([]);
     expect(availableDocumentActions({ docType: 'RECEIPT_PURCHASE', status: 'CANCELLED' }, both)).toEqual([]);
   });

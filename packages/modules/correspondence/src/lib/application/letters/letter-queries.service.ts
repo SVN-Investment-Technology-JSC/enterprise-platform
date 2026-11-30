@@ -69,8 +69,11 @@ export class LetterQueries extends CorrespondenceCore {
         canDirect: actor.canDirect,
         canReadAll: actor.canReadAll || actor.isTenantAdmin,
         canReadConfidential: actor.canReadConfidential || actor.isTenantAdmin,
+        canRevokeLetter: actor.canRevokeLetter === true || actor.isTenantAdmin,
         canReadReports: actor.canReadReports || actor.isTenantAdmin,
+        canExportLedger: actor.canExportLedger === true || actor.isTenantAdmin,
         canConfigure: actor.canConfigure || actor.isTenantAdmin,
+        canManageDelegations: actor.canManageDelegations === true || actor.isTenantAdmin,
       },
     };
   }
@@ -123,7 +126,8 @@ export class LetterQueries extends CorrespondenceCore {
     return { units, positions, people, leaders, myUnitIds: ownUnits(snapshot, actor.userId), degraded: snapshot.degraded };
   }
 
-  async list(actor: CorrespondenceActor, query: LetterQuery = {}): Promise<LetterSummary[]> {
+  async list(actor: CorrespondenceActor, query: LetterQuery = {}, forExport = false): Promise<LetterSummary[]> {
+    if (forExport) this.requireLedgerExport(actor);
     const viewer = await this.viewer(actor);
     const catalog = await this.catalogMap(actor.tenantId);
     const box = query.box ?? 'incoming';
@@ -208,7 +212,8 @@ export class LetterQueries extends CorrespondenceCore {
    * công văn đến theo số đến, công văn đi theo số đi (chưa ban hành thì theo số dự thảo, xếp cuối).
    * Văn thư, người xem báo cáo, quản trị xem được.
    */
-  async ledger(original: CorrespondenceActor, directionValue: unknown, yearValue?: unknown): Promise<LetterSummary[]> {
+  async ledger(original: CorrespondenceActor, directionValue: unknown, yearValue?: unknown, forExport = false): Promise<LetterSummary[]> {
+    if (forExport) this.requireLedgerExport(original);
     const actor = await this.effective(original);
     if (!actor.canReadReports && !actor.canRegister && !actor.canPublish && !actor.canArchive && !actor.isTenantAdmin) {
       throw new CorrespondenceForbiddenError('Bạn không có quyền xem sổ theo dõi công văn.');
@@ -228,6 +233,12 @@ export class LetterQueries extends CorrespondenceCore {
           ? `0|${row.publishedOn ?? ''}|${row.outgoingNo.padStart(16, '0')}`
           : `1|${row.receivedOn}|${String(row.seq).padStart(8, '0')}`;
     return this.summaries(actor, viewer, catalog, [...rows].sort((left, right) => order(left).localeCompare(order(right))));
+  }
+
+  private requireLedgerExport(actor: CorrespondenceActor): void {
+    if (!actor.isTenantAdmin && actor.canExportLedger !== true) {
+      throw new CorrespondenceForbiddenError('Bạn không có quyền xuất sổ công văn.');
+    }
   }
 
   async report(actor: CorrespondenceActor, yearValue?: unknown): Promise<CorrespondenceReport> {

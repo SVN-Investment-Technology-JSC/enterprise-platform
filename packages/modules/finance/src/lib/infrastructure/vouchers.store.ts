@@ -28,8 +28,8 @@ import {
   type FinanceVoucherSummary,
 } from '@enterprise-platform/contracts-finance';
 import type { QueryResultRow } from 'pg';
-import { approvableKinds, canReadAll, type FinanceActor } from '../domain/finance.access.js';
-import { conflict, invalid, notFound } from '../domain/finance.error.js';
+import { approvableKinds, canCreate, canDeleteVoucher, canReadAll, canReverse, type FinanceActor } from '../domain/finance.access.js';
+import { conflict, forbidden, invalid, notFound } from '../domain/finance.error.js';
 import { FINANCE_SYSTEM_ACTOR_ID, externalSourceCreatorName } from '../domain/procedure-attributes.js';
 import { isValidDate, type NormalizedVoucher } from '../domain/voucher.rules.js';
 import { notificationFacts, notifyApprovalRequested } from './finance-notification-events.js';
@@ -413,10 +413,12 @@ export const sourceManaged = () =>
  * sẽ bỏ sót việc đóng hồ sơ bên Procedure. */
 export async function deleteDraft(db: Db, tenantId: string, actor: FinanceActor, id: string): Promise<void> {
   const current = (
-    await db.query(`SELECT created_by, status, approval_mode FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, id])
+    await db.query(`SELECT kind, created_by, status, approval_mode FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, id])
   ).rows[0] as Row | undefined;
   if (!current || current.created_by !== actor.userId) throw notFound('phiếu');
   if (current.approval_mode === 'INHERITED') throw sourceManaged();
+  const kind = current.kind as FinanceVoucherKind;
+  if (!canCreate(actor, kind) || !canDeleteVoucher(actor, kind)) throw forbidden('Bạn không có quyền xoá loại phiếu này.');
   const deletable = current.status === 'DRAFT' || (current.status === 'PENDING' && current.approval_mode === 'DIRECT');
   if (!deletable) throw conflict('FINANCE_VOUCHER_LOCKED', 'Chỉ xoá được phiếu nháp hoặc đang chờ duyệt trực tiếp; phiếu khác thì huỷ.');
   await db.query(`DELETE FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2`, [tenantId, id]);
@@ -502,7 +504,8 @@ export function canViewVoucher(actor: FinanceActor, row: Row): boolean {
   return (
     canReadAll(actor) ||
     (row.created_by === actor.userId && !externalSourceModuleOf(row)) ||
-    approvableKinds(actor).includes(row.kind as FinanceVoucherKind)
+    approvableKinds(actor).includes(row.kind as FinanceVoucherKind) ||
+    (row.posted_at != null && canReverse(actor, row.kind as FinanceVoucherKind))
   );
 }
 
@@ -529,7 +532,10 @@ export async function listVouchers(
   };
 
   // Phạm vi xem: người đọc toàn bộ hoặc duyệt loại này thấy hết; còn lại chỉ phiếu của mình.
-  if (!canReadAll(actor) && !approvableKinds(actor).includes(query.kind)) add(OWNER_SQL, actor.userId);
+  if (!canReadAll(actor) && !approvableKinds(actor).includes(query.kind)) {
+    const visibility = canReverse(actor, query.kind) ? "(" + OWNER_SQL + " OR v.posted_at IS NOT NULL)" : OWNER_SQL;
+    add(visibility, actor.userId);
+  }
   if (query.scope === 'mine') add(OWNER_SQL, actor.userId);
   if (query.scope === 'to-approve') {
     where.push(`v.status = 'PENDING'`);

@@ -566,8 +566,23 @@ export interface ProcedureInstance {
   authorization?: ProcedureRuntimeAuthorization;
 }
 
+export interface ExportProcedureInstancesRequest {
+  readonly instanceIds: readonly string[];
+}
+
+export type ProcedureInstanceExportRow = Pick<
+  ProcedureInstance,
+  'code' | 'title' | 'definitionName' | 'status' | 'startedAt'
+>;
+
 export interface ProcedureWorkspacePermissions {
   canManageDefinitions: boolean;
+  canDeleteDefinitions?: boolean;
+  canExportInstances?: boolean;
+  canReadAllInstances?: boolean;
+  canReverseInstances?: boolean;
+  canDeleteInstances?: boolean;
+  canReadSensitive?: boolean;
   canPublishDefinitions: boolean;
   canCreateInstances: boolean;
   canOverrideActions: boolean;

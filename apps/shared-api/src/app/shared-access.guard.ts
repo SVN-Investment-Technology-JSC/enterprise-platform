@@ -10,6 +10,8 @@ const SHARED_SYSTEM_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 
 /** Route chuyển tiếp tệp (`/v1/files/<phiếu>`): GET tải xuống, PUT tải lên. */
 const FILE_PROXY_ROUTE = /\/v1\/files\/[^/]+$/;
+const FOLDER_SHARES_ROUTE = /\/folders\/[^/]+\/shares\/?$/;
+const STORAGE_SETTINGS_ROUTE = /\/settings\/(storage|nas)\b/;
 
 interface SharedRequest extends Request {
   sharedActor?: SharedActor;
@@ -21,7 +23,8 @@ interface SharedRequest extends Request {
  *
  * Mọi lời gọi cần `shared.read` (ghi, xoá, quản trị kho đều kéo theo quyền này
  * — xem TENANT_ACTION_IMPLIES); lời gọi thay đổi dữ liệu cần thêm quyền ghi
- * hoặc quyền xoá. Quyền xoá không kéo theo quyền ghi nên người chỉ có quyền xoá
+ * hoặc quyền xoá. Riêng PUT chia sẻ thư mục nhận quyền chia sẻ độc lập.
+ * Quyền xoá không kéo theo quyền ghi nên người chỉ có quyền xoá
  * vẫn dọn được tài liệu. Thao tác cụ thể cần quyền nào, và quyền dựng khung
  * kho, kiểm tiếp ở tầng application, nơi biết thao tác đó là gì.
  *
@@ -69,12 +72,21 @@ export class SharedAccessGuard implements CanActivate {
     // Như Workspace: quyền xoá không đi kèm `manage`, chỉ từ quản trị tenant
     // hoặc được cấp đích danh.
     const canDeleteDocuments = tenantAdmin || held.includes('shared.document.delete');
+    const canShareFolders = tenantAdmin || tenantActionHeld(held, 'shared.folder.share');
+    const canReadConfidential = tenantAdmin || tenantActionHeld(held, 'shared.document.confidential');
+    const canConfigureStorage = tenantAdmin || tenantActionHeld(held, 'shared.storage.configure');
+    const canUpdateFolderShares =
+      canShareFolders && request.method === 'PUT' && FOLDER_SHARES_ROUTE.test(request.path);
+    const canUpdateStorageSettings =
+      canConfigureStorage && STORAGE_SETTINGS_ROUTE.test(request.path);
 
     if (
       request.method !== 'GET' &&
       request.method !== 'HEAD' &&
       !canWriteDocuments &&
-      !canDeleteDocuments
+      !canDeleteDocuments &&
+      !canUpdateFolderShares &&
+      !canUpdateStorageSettings
     ) {
       throw new ForbiddenException({
         code: 'ACCESS_DENIED',
@@ -91,6 +103,12 @@ export class SharedAccessGuard implements CanActivate {
       canManage,
       canWriteDocuments,
       canDeleteDocuments,
+      canShareFolders,
+      canReadConfidential,
+      canConfigureStorage,
+      canDownloadDocuments: tenantAdmin || tenantActionHeld(held, 'shared.document.download'),
+      canPurgeTrash: tenantAdmin || held.includes('shared.trash.purge'),
+      canDeleteNas: tenantAdmin || held.includes('shared.nas.delete'),
     };
     return true;
   }

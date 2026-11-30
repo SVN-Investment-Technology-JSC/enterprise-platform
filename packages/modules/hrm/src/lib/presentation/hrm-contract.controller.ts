@@ -39,7 +39,7 @@ export class HrmContractController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.contract.manage',
     );
     try {
       return await hrmTransaction(pool, async (db) => {
@@ -94,7 +94,7 @@ export class HrmContractController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.contract.manage',
     );
     return hrmTransaction(pool, async (db) => {
       await contractEmployee(db, tenantId, id);
@@ -130,7 +130,7 @@ export class HrmContractController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.contract.manage',
     );
     return hrmTransaction(pool, async (db) => {
       await contractEmployee(db, tenantId, id);
@@ -232,7 +232,7 @@ export class HrmContractController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.contract.manage',
     );
     requireText(body.reason, 'Lý do', 2000);
     return hrmTransaction(pool, async (db) => {
@@ -287,7 +287,7 @@ export class HrmContractController {
   ) {
     const { pool, tenantId, principal } = await this.ctx.getContext(
       req,
-      'hrm.employee.manage',
+      'hrm.contract.manage',
     );
     const date = requireDate(body.effectiveDate, 'Ngày chấm dứt');
     requireText(body.reason, 'Lý do', 2000);

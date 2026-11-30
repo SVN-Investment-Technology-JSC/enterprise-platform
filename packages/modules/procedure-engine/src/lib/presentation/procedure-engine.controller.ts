@@ -1,5 +1,6 @@
 import type {
   ApplyProcedureActionRequest,
+  ExportProcedureInstancesRequest,
   ReverseProcedureInstanceRequest,
   DeleteProcedureInstanceRequest,
   RelinkProcedureWorkspaceRequest,
@@ -86,6 +87,14 @@ export class ProcedureEngineController {
     return this.execute(() =>
       this.procedures.updateSetting(this.actor(request), key as ProcedureSettingsKey, body),
     );
+  }
+
+  @Post('instances/export')
+  @HttpCode(200)
+  exportInstances(@Req() request: ProcedureRequest, @Body() input: ExportProcedureInstancesRequest) {
+    return this.execute(async () => ({
+      data: await this.procedures.exportInstances(this.actor(request), input),
+    }));
   }
 
   @Get('workspace')

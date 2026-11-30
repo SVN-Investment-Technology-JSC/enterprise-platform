@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { canSeeCost } from '../application/inventory-insight.service.js';
 import type {
   AddAssetBomRequest,
   CreateAssetDocumentRequest,
@@ -52,9 +53,12 @@ export class InventoryController {
     const actor = this.actor(request);
     return {
       canManage: actor.canManage,
+      canDeleteMaterial: actor.canManage && actor.canDeleteMaterial === true,
       canWriteTransactions: actor.canManage || actor.canWriteTransactions === true,
       canWriteQuality: actor.canWriteQuality ?? actor.canManage,
       canApproveDocuments: actor.canApproveDocuments ?? actor.canManage,
+      canReadCost: canSeeCost(actor),
+      canReverseDocuments: (actor.canApproveDocuments ?? actor.canManage) && actor.canReverseDocuments === true,
       canCreateStocktake: actor.canCreateStocktake ?? actor.canManage,
       canApproveStocktake: actor.canApproveStocktake ?? actor.canManage,
     };

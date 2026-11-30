@@ -1,8 +1,12 @@
 import {
   TENANT_ACTION_IMPLIES,
+  TENANT_ADVANCED_ACTION_KEYS,
+  TENANT_MODULE_PRESETS,
   TENANT_PERMISSION_ACTIONS,
   expandTenantActions,
+  impliedBySelection,
   tenantActionHeld,
+  tenantActionTier,
   tenantModulePermissions,
 } from '@enterprise-platform/contracts-identity';
 
@@ -54,11 +58,46 @@ describe('luật manage bao hàm quyền hẹp', () => {
     }
   });
 
+  it.each([
+    ['crm.manage', 'crm.order.credit.approve'],
+    ['crm.read.all', 'crm.receivable.adjustment.approve'],
+    ['finance.manage', 'finance.receipt.reverse'],
+    ['finance.manage', 'finance.payment.reverse'],
+    ['finance.manage', 'finance.transfer.reverse'],
+    ['finance.payment.approve', 'finance.payment.reverse'],
+    ['shared.manage', 'shared.trash.purge'],
+    ['shared.document.write', 'shared.nas.delete'],
+    ['correspondence.manage', 'correspondence.letter.delete'],
+  ])('%s không cấp %s', (existing, sensitive) => {
+    expect(catalog.has(sensitive)).toBe(true);
+    expect(expandTenantActions([existing])).not.toContain(sensitive);
+    expect(tenantActionHeld([existing], sensitive)).toBe(false);
+  });
+
   it('quyền hẹp không kéo ngược lên manage', () => {
     expect(tenantActionHeld(['inventory.read'], 'inventory.manage')).toBe(false);
     expect(
       tenantActionHeld(['inventory.transaction.write'], 'inventory.read'),
     ).toBe(false);
+  });
+
+  it('mọi action nâng cao và preset đều hợp lệ trong catalog', () => {
+    for (const key of TENANT_ADVANCED_ACTION_KEYS) {
+      expect(catalog.has(key)).toBe(true);
+      expect(tenantActionTier(key)).toBe('advanced');
+    }
+    const basicCount = TENANT_PERMISSION_ACTIONS.filter(
+      (a) => tenantActionTier(a.key) === 'basic',
+    ).length;
+    expect(basicCount).toBeGreaterThanOrEqual(80);
+    expect(basicCount).toBeLessThanOrEqual(120);
+    for (const preset of TENANT_MODULE_PRESETS) {
+      expect(preset.actionKeys.length).toBeGreaterThan(0);
+      for (const key of preset.actionKeys) expect(catalog.has(key)).toBe(true);
+    }
+    expect(impliedBySelection(['inventory.manage']).get('inventory.read')).toBe(
+      'inventory.manage',
+    );
   });
 });
 

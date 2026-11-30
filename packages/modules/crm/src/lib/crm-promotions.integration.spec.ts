@@ -83,6 +83,8 @@ integration('Bán hàng GĐI: khuyến mãi của báo giá (P2I-11) và tài li
     canWriteOpportunity: true,
     canWriteQuote: true,
     canWriteDocument: true,
+    // Như quyền thật: crm.document.write kéo theo crm.document.internal.read (TENANT_ACTION_IMPLIES).
+    canReadInternalDocument: true,
     ...extra,
   });
   const nv1 = actor(NV1);

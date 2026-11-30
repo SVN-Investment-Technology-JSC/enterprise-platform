@@ -7,6 +7,7 @@ export const InventoryPermissionsContext = createContext({
   canWriteTransactions: false,
   canWriteQuality: false,
   canApproveDocuments: false,
+  canReverseDocuments: false,
   canCreateStocktake: false,
   canApproveStocktake: false,
 });

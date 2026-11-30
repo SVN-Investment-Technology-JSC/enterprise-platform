@@ -68,7 +68,7 @@ export function canSeeBalances(c: FinanceCapabilities | null): boolean {
 export function canOpenKind(c: FinanceCapabilities | null, kind: FinanceVoucherKind): boolean {
   if (!c) return false;
   const k = c[KIND_KEY[kind]];
-  return k.create || k.approve || c.canReadAll;
+  return k.create || k.approve || k.reverse === true || c.canReadAll;
 }
 
 /** Quyền hiện từng trang, dùng chung cho menu và chặn trang. */
@@ -88,7 +88,7 @@ export function canOpenPage(c: FinanceCapabilities | null, path: string): boolea
     case '/reports':
       return c.canReadReports;
     case '/settings':
-      return c.canManageSettings;
+      return c.canManageSettings || c.canLockBooks === true;
     default:
       return true;
   }

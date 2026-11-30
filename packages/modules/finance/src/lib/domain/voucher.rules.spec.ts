@@ -259,6 +259,7 @@ describe('computeVoucherPermissions', () => {
     createdBy: 'u1',
     actorId: 'u1',
     canCreate: true,
+    canDelete: true,
     canApprove: false,
     allowSelfApproval: false,
     approvalMode: 'DIRECT',
@@ -281,6 +282,7 @@ describe('computeVoucherPermissions', () => {
   });
 
   it('chủ phiếu sửa, gửi duyệt, huỷ, xoá được khi còn nháp; người khác thì không', () => {
+    expect(computeVoucherPermissions({ ...base, canDelete: false })).toMatchObject({ canEdit: true, canCancel: false, canDelete: false });
     expect(computeVoucherPermissions(base)).toMatchObject({ canEdit: true, canSubmit: true, canCancel: true, canDelete: true, canApprove: false });
     expect(computeVoucherPermissions({ ...base, actorId: 'u2' })).toMatchObject({ canEdit: false, canSubmit: false, canDelete: false });
   });
@@ -309,7 +311,8 @@ describe('computeVoucherPermissions', () => {
   it('chỉ người có quyền duyệt mới đảo phiếu đã ghi sổ; phiếu đã ghi sổ không sửa/huỷ thường', () => {
     const approved = { ...base, status: 'APPROVED' as const };
     expect(computeVoucherPermissions(approved)).toMatchObject({ canEdit: false, canCancel: false, canReverse: false, canDelete: false });
-    expect(computeVoucherPermissions({ ...approved, canApprove: true }).canReverse).toBe(true);
+    expect(computeVoucherPermissions({ ...approved, canApprove: true }).canReverse).toBe(false);
+    expect(computeVoucherPermissions({ ...approved, canReverse: true }).canReverse).toBe(true);
   });
 
   it('hai trạng thái hiển thị: người duyệt "Duyệt ghi sổ" thẳng phiếu nháp/bị từ chối khi loại phiếu duyệt trực tiếp', () => {
@@ -326,7 +329,8 @@ describe('computeVoucherPermissions', () => {
   it('Huỷ: phiếu chưa ghi sổ như trước; phiếu đã ghi sổ chỉ người có quyền duyệt (đảo bút toán)', () => {
     const approved = { ...base, status: 'APPROVED' as const };
     expect(computeVoucherPermissions(approved).canCancel).toBe(false);
-    expect(computeVoucherPermissions({ ...approved, canApprove: true }).canCancel).toBe(true);
+    expect(computeVoucherPermissions({ ...approved, canApprove: true }).canCancel).toBe(false);
+    expect(computeVoucherPermissions({ ...approved, canReverse: true }).canCancel).toBe(true);
     expect(computeVoucherPermissions({ ...base, status: 'CANCELLED' as const, canApprove: true }).canCancel).toBe(false);
   });
 

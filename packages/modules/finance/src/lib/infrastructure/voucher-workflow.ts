@@ -1,5 +1,5 @@
 import { FINANCE_SOURCE_MODULE_PROCEDURE, type FinanceSourceModule, type FinanceVoucherKind } from '@enterprise-platform/contracts-finance';
-import { canApprove, canCreate, type FinanceActor } from '../domain/finance.access.js';
+import { canApprove, canCreate, canDeleteVoucher, canReverse, type FinanceActor } from '../domain/finance.access.js';
 import { conflict, forbidden, invalid, invalidMany, notFound } from '../domain/finance.error.js';
 import { assertPostingDateAllowed, validateForSubmit, type NormalizedVoucher } from '../domain/voucher.rules.js';
 import { loadSettings } from './catalogs.store.js';
@@ -361,6 +361,14 @@ export async function deleteVoucherRow(
  *   bút toán đảo trên sổ cái (chỉ thêm, không xoá) vẫn trỏ về nó. Chỉ người có quyền duyệt.
  * Phiếu đang chạy quy trình duyệt thì nơi gọi huỷ hồ sơ bên Procedure trước.
  */
+export function assertCanCancelUnposted(actor: FinanceActor, row: { kind: FinanceVoucherKind; created_by: unknown; status: unknown }): void {
+  const owner = row.created_by === actor.userId && canCreate(actor, row.kind);
+  const approver = row.status !== 'DRAFT' && canApprove(actor, row.kind);
+  if (!canDeleteVoucher(actor, row.kind) || (!owner && !approver)) {
+    throw forbidden('Bạn không có quyền huỷ và xoá phiếu chưa ghi sổ.');
+  }
+}
+
 export async function cancelVoucher(
   db: Db,
   tenantId: string,
@@ -374,13 +382,11 @@ export async function cancelVoucher(
   if (row.approval_mode === 'INHERITED') throw sourceManaged();
   if (row.status === 'CANCELLED') throw conflict('FINANCE_VOUCHER_STATE', 'Phiếu đã huỷ.');
   if (row.status === 'APPROVED') {
-    if (!canApprove(actor, kind)) throw forbidden('Bạn không có quyền huỷ phiếu đã ghi sổ.');
+    if (!canReverse(actor, kind)) throw forbidden('Bạn không có quyền đảo phiếu đã ghi sổ.');
     await postReversal(db, tenantId, row, actor, reason);
     return { id, code: String(row.code), deleted: false };
   }
-  const owner = row.created_by === actor.userId && canCreate(actor, kind);
-  const approver = canApprove(actor, kind) && row.status !== 'DRAFT';
-  if (!owner && !approver) throw forbidden('Bạn không có quyền huỷ phiếu này.');
+  assertCanCancelUnposted(actor, { kind, created_by: row.created_by, status: row.status });
   await deleteVoucherRow(db, tenantId, row, actor, reason);
   return { id, code: String(row.code), deleted: true };
 }
@@ -393,7 +399,7 @@ export async function reverseVoucher(db: Db, tenantId: string, actor: FinanceAct
   const row = await lockVoucher(db, tenantId, actor, id);
   const kind = row.kind as FinanceVoucherKind;
   // Phiếu tạo từ hồ sơ quy trình chỉ đảo theo hồ sơ: huỷ hiệu lực hồ sơ thì phiếu tự đảo. Phiếu nguồn phân hệ khác (Bán hàng)
-  // thì người có quyền duyệt đảo thủ công như phiếu thường; sự kiện REVERSED mang nguồn để phân hệ đó đảo phần của mình.
+  // thì người có quyền đảo phiếu xử lý như phiếu thường; sự kiện REVERSED mang nguồn để phân hệ đó đảo phần của mình.
   let external: Row | undefined;
   if (row.approval_mode === 'INHERITED') {
     const source = (
@@ -406,7 +412,7 @@ export async function reverseVoucher(db: Db, tenantId: string, actor: FinanceAct
       );
     external = source;
   }
-  if (!canApprove(actor, kind)) throw forbidden('Bạn không có quyền huỷ phiếu đã ghi sổ.');
+  if (!canReverse(actor, kind)) throw forbidden('Bạn không có quyền đảo phiếu đã ghi sổ.');
   if (row.status !== 'APPROVED') throw conflict('FINANCE_VOUCHER_STATE', 'Chỉ đảo được phiếu đã duyệt và ghi sổ.');
   const reason = note?.trim();
   if (!reason) throw invalid('Nhập lý do huỷ phiếu đã ghi sổ.');

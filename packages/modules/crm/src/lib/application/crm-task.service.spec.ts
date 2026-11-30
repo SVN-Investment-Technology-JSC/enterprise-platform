@@ -332,14 +332,15 @@ describe('CrmTaskService: vượt hạn mức, điều chỉnh công nợ, phư�
   const tender = (extra: Partial<OtherPendingRecord> = {}) =>
     other({ subject: 'TENDER_PLAN', mode: null, revision: 4, title: 'Gói thầu bơm', opportunityId: 'opp-1', reasons: [], ...extra });
 
-  it('vượt hạn mức trực tiếp: quản lý kinh doanh (thấy toàn bộ dữ liệu) duyệt được, như CreditApprovalService.decide', async () => {
+  it('vượt hạn mức trực tiếp: cần quyền duyệt công nợ đơn bán, như CreditApprovalService.decide', async () => {
     const row = credit();
     const service = new CrmTaskService(new FakeStore([], [], [row]), scopes, new FakeProcedures());
-    for (const viewer of [actor({ canManage: true }), actor({ canReadAll: true }), actor({ isTenantAdmin: true })]) {
+    for (const viewer of [actor({ canApproveOrderCredit: true }), actor({ isTenantAdmin: true })]) {
       const list = await service.myTasks(viewer);
       expect(list.awaitingMe).toHaveLength(1);
     }
-    const manager = await service.myTasks(actor({ canReadAll: true }));
+    expect((await service.myTasks(actor({ canReadAll: true }))).awaitingMe).toEqual([]);
+    const manager = await service.myTasks(actor({ canApproveOrderCredit: true }));
     expect(manager.awaitingMe[0]).toMatchObject({
       kind: 'ORDER_CREDIT_APPROVAL',
       subjectType: 'ORDER_CREDIT',
@@ -380,7 +381,7 @@ describe('CrmTaskService: vượt hạn mức, điều chỉnh công nợ, phư�
     const theirs = adjustment();
     const own = adjustment({ submittedBy: ME });
     const service = new CrmTaskService(new FakeStore([], [], [theirs, own]), scopes, new FakeProcedures());
-    const manager = await service.myTasks(actor({ canManage: true }));
+    const manager = await service.myTasks(actor({ canApproveReceivableAdjustment: true }));
     expect(manager.awaitingMe.map((task) => task.subjectId)).toEqual([theirs.subjectId]);
     expect(manager.awaitingMe[0]).toMatchObject({ kind: 'ADJUSTMENT_APPROVAL', revision: 3, adjustmentDirection: 'DECREASE', reasons: ['Trả hàng'] });
     // Điều chỉnh mình lập: theo dõi, chờ quản lý bán hàng khác.

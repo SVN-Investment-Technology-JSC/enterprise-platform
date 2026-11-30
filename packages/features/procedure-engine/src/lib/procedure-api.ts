@@ -10,6 +10,7 @@ import type {
   ProcedureDefinition,
   ProcedureAttachment,
   ProcedureInstance,
+  ProcedureInstanceExportRow,
   ProcedureApplyAction,
   PostProcedureCommentRequest,
   ProcedureBulkAction,
@@ -98,6 +99,14 @@ async function request<TValue>(
   // tác đã thành công trông như thất bại.
   if (response.status === 204) return undefined as TValue;
   return (await response.json()) as TValue;
+}
+
+export async function exportProcedureInstances(instanceIds: readonly string[]): Promise<ProcedureInstanceExportRow[]> {
+  const response = await request<{ data: ProcedureInstanceExportRow[] }>('/instances/export', {
+    method: 'POST',
+    body: JSON.stringify({ instanceIds }),
+  });
+  return response.data;
 }
 
 export function loadProcedureWorkspace(): Promise<ProcedureWorkspace> {

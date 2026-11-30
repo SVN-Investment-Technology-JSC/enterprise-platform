@@ -165,6 +165,7 @@ export type StockDocumentAction =
 export interface StockDocumentCapabilities {
   readonly canWriteTransactions: boolean;
   readonly canApproveDocuments: boolean;
+  readonly canReverseDocuments: boolean;
 }
 
 export const STOCK_DOCUMENT_ACTION_LABEL: Readonly<Record<StockDocumentAction, string>> = {
@@ -208,8 +209,7 @@ export function availableDocumentActions(
       if (writer) actions.push('post', 'cancel');
       break;
     case 'POSTED':
-      // Đảo là quyết định của người duyệt (ISS-BE-006); server còn chặn người lập tự đảo.
-      if (approver && !document.reversesDocumentId) actions.push('reverse');
+      if (approver && capabilities.canReverseDocuments && !document.reversesDocumentId) actions.push('reverse');
       break;
     case 'CANCELLED':
       break;

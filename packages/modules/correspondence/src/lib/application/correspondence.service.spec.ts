@@ -54,6 +54,8 @@ function actor(userId: string, overrides: Partial<CorrespondenceActor> = {}): Co
 }
 
 const clerk = actor('u-clerk', {
+  canDeleteLetter: true,
+  canRevokeLetter: true,
   canRegister: true,
   canCreateOutgoing: true,
   canPublish: true,
@@ -67,7 +69,7 @@ const financeHead = actor('u-fin-head', { canCreateOutgoing: true });
 const lawyer = actor('u-lawyer');
 const legalHead = actor('u-legal-head');
 const outsider = actor('u-outsider');
-const configurer = actor('u-config', { canConfigure: true });
+const configurer = actor('u-config', { canConfigure: true, canManageDelegations: true });
 
 const organization: OrganizationSnapshot = {
   nodes: [
@@ -871,6 +873,21 @@ describe('Trao đổi, huỷ, quyền xem', () => {
     await expect(service.comment(outsider, letter.id, { body: '' })).rejects.toThrow('Nội dung trao đổi không được để trống.');
   });
 
+  it('công văn mật: quyền bình luận không mặc nhiên cho nhắc tên', async () => {
+    const { service, outbox } = setup();
+    const letter = await dispatched(service, { confidentiality: 'confidential' });
+    const visible = { ...accountant, canReadConfidential: true };
+    expect((await service.detail(visible, letter.id)).actions).toMatchObject({ comment: true, mention: false });
+    await expect(service.comment(visible, letter.id, { body: 'Kiểm tra nội bộ' })).resolves.toMatchObject({ id: letter.id });
+    const input = { body: 'Nhờ xem giúp', mentionedUserIds: ['u-outsider'] };
+    const eventCount = outbox.length;
+    await expect(service.comment(visible, letter.id, input)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
+    expect(outbox).toHaveLength(eventCount);
+    await expect(service.detail(outsider, letter.id)).rejects.toBeInstanceOf(LetterNotFoundError);
+    await service.comment({ ...visible, canMentionConfidential: true }, letter.id, input);
+    await expect(service.detail(outsider, letter.id)).resolves.toMatchObject({ id: letter.id });
+  });
+
   it('huỷ công văn cần lý do; công văn đã huỷ không thao tác tiếp', async () => {
     const { service, outbox } = setup();
     const letter = await reviewing(service);
@@ -931,6 +948,7 @@ describe('Huỷ công văn đã ban hành, xoá công văn đã huỷ', () => {
     await expect(service.requestRevoke(clerk, letter.id, { kind: 'recall', reason: '  ' })).rejects.toBeInstanceOf(CorrespondenceValidationError);
     await expect(service.requestRevoke(clerk, letter.id, { kind: 'burn' as never, reason: 'x' })).rejects.toBeInstanceOf(CorrespondenceValidationError);
 
+    await expect(service.requestRevoke({ ...clerk, canRevokeLetter: false }, letter.id, { kind: 'recall', reason: 'x' })).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
     const pending = await service.requestRevoke(clerk, letter.id, { kind: 'recall', reason: 'Sai số liệu mục 2.' });
     expect(pending).toMatchObject({
       stage: 'revoking',
@@ -993,6 +1011,7 @@ describe('Huỷ công văn đã ban hành, xoá công văn đã huỷ', () => {
     expect(cancelled.actions.remove).toBe(false);
     expect((await service.detail(clerk, letter.id)).actions.remove).toBe(true);
     await expect(service.remove(accountant, letter.id)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
+    await expect(service.remove({ ...clerk, canDeleteLetter: false }, letter.id)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
     await service.remove(clerk, letter.id);
     await expect(service.detail(clerk, letter.id)).rejects.toBeInstanceOf(LetterNotFoundError);
     expect((await service.list(clerk, { box: 'outgoing' })).map((item) => item.id)).not.toContain(letter.id);
@@ -1200,6 +1219,33 @@ describe('Quy trình chuẩn văn bản đến: dựng bằng cấu hình', () =
     });
     const later = await service.create(clerk, intake);
     expect((await service.dispatch(clerk, later.id, { kind: 'finance', urgency: 'normal' })).currentAssigneeNames).toEqual(['Nguyễn Văn An']);
+  });
+
+  it('tách quyền quản lý ủy quyền duyệt khỏi cấu hình chung', async () => {
+    const { service } = setup();
+    const configOnly = actor('u-config-only', { canConfigure: true, canManageDelegations: false });
+    const delegator = actor('u-deleg', { canConfigure: false, canManageDelegations: true });
+
+    const saved = await service.saveSettings(configOnly, {
+      ...DEFAULT_CORRESPONDENCE_SETTINGS,
+      incomingSuffix: 'CV-NEW',
+    });
+    expect(saved.incomingSuffix).toBe('CV-NEW');
+
+    await expect(
+      service.saveSettings(configOnly, {
+        ...saved,
+        delegations: [{ fromUserId: 'u-leader', toUserId: 'u-leader-2', fromDate: '2026-11-10', toDate: '2026-11-15' }],
+      }),
+    ).rejects.toThrow('Bạn không có quyền quản lý ủy quyền duyệt công văn.');
+
+    const updated = await service.saveSettings(delegator, {
+      ...saved,
+      incomingSuffix: 'SHOULD-BE-IGNORED',
+      delegations: [{ fromUserId: 'u-leader', toUserId: 'u-leader-2', fromDate: '2026-11-10', toDate: '2026-11-15' }],
+    });
+    expect(updated.incomingSuffix).toBe('CV-NEW');
+    expect(updated.delegations).toHaveLength(1);
   });
 
   it('tiếp nhận: phân loại sơ bộ (bì, niêm phong, số tờ, số bản), văn bản gửi đích danh báo người nhận', async () => {
@@ -1711,6 +1757,14 @@ describe('Sổ theo dõi công văn (báo cáo)', () => {
     expect(outgoing[0]).toMatchObject({ copyCount: 2, recipient: 'Toàn công ty' });
     await expect(service.ledger(lawyer, 'incoming', 2026)).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
     await expect(service.ledger(clerk, 'sideways', 2026)).rejects.toThrow('Luồng công văn');
+    await expect(service.ledger(clerk, 'incoming', 2026, true)).rejects.toThrow('Bạn không có quyền xuất sổ công văn.');
+    await expect(service.list(clerk, { box: 'incoming' }, true)).rejects.toThrow('Bạn không có quyền xuất sổ công văn.');
+    const exporter = { ...clerk, canExportLedger: true };
+    expect(await service.ledger(exporter, 'incoming', 2026, true)).toEqual(incoming);
+    expect(await service.list(exporter, { box: 'incoming' }, true)).toEqual(await service.list(clerk, { box: 'incoming' }));
+    await expect(service.ledger({ ...lawyer, canExportLedger: true }, 'incoming', 2026, true)).rejects.toThrow(
+      'Bạn không có quyền xem sổ theo dõi công văn.',
+    );
   });
 });
 

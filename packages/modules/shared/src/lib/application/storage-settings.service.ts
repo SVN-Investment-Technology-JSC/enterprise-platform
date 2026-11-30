@@ -49,7 +49,7 @@ export class StorageSettingsService {
       : undefined;
     return {
       available: this.storages.available,
-      editable: actor.isTenantAdmin,
+      editable: actor.isTenantAdmin || actor.canConfigureStorage === true,
       configured: Boolean(row),
       enabled: row?.enabled ?? false,
       label: row?.label ?? '',
@@ -185,7 +185,7 @@ export class StorageSettingsService {
   }
 
   private requireAdmin(actor: SharedActor): void {
-    if (!actor.isTenantAdmin) {
+    if (!actor.isTenantAdmin && actor.canConfigureStorage !== true) {
       throw new SharedForbiddenError('Chỉ quản trị tenant được thay đổi kho lưu trữ của công ty.');
     }
   }

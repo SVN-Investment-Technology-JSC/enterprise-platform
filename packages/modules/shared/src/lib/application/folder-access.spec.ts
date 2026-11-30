@@ -156,5 +156,8 @@ describe('canSee', () => {
 
   it('quản trị kho thấy hết', () => {
     expect(canSee({ ...base, canManage: true }, doc('confidential'), undefined)).toBe(true);
+    expect(canSee({ ...base, canReadConfidential: true }, doc('confidential'), 'viewer')).toBe(true);
+    expect(canSee({ ...base, canReadConfidential: true }, doc('restricted'), 'viewer')).toBe(true);
+    expect(canSee({ ...base, canReadConfidential: true }, doc('confidential'), undefined)).toBe(false);
   });
 });

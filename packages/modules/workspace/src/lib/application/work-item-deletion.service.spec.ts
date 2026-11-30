@@ -57,6 +57,7 @@ const actorOf = (userId: string, isTenantAdmin = false): WorkspaceActor => ({
   isTenantAdmin,
   canManage: false,
   canWriteTasks: true,
+  canDeleteWorkItems: true,
   canWriteDocuments: true,
   canDeleteDocuments: true,
 });
@@ -67,6 +68,7 @@ const service = (store: WorkspaceStore) =>
 describe('WorkItemDeletionService.delete (WS-U5)', () => {
   it('chủ nhiệm dự án xoá được công việc', async () => {
     const { store, removed } = makeStore([item({ id: 'w1' })], { 'u-owner': 'owner' });
+    await expect(service(store).delete({ ...actorOf('u-owner'), canDeleteWorkItems: false }, 'w1')).rejects.toMatchObject({ code: 'PROJECT_PERMISSION_FORBIDDEN' });
     await service(store).delete(actorOf('u-owner'), 'w1');
     expect(removed).toEqual(['w1']);
   });

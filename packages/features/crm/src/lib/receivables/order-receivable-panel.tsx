@@ -12,7 +12,6 @@ import local from '../orders/fulfillment.module.scss';
 import { formatMoney, personName } from '../sales.model';
 import styles from '../sales.module.scss';
 import { ApprovalPanel, Card, FlowList, formatDisplayDate } from '../ui';
-import { canApproveReceivable } from './receivables.model';
 
 /**
  * Khối duyệt vượt hạn mức công nợ (D5) ngay dưới đầu trang và thanh bước của đơn: đơn đang chờ duyệt thì hiện dư nợ,
@@ -29,7 +28,7 @@ export function OrderCreditCallout({ detail, onDecided }: { detail: SalesOrderDe
   const pending = credit.status === 'PENDING' && detail.status === 'CREDIT_PENDING';
   const rejected = credit.status === 'REJECTED' && detail.status === 'DRAFT';
   if (!pending && !rejected) return null;
-  const canDecide = credit.mode === 'DIRECT' && canApproveReceivable(capabilities);
+  const canDecide = credit.mode === 'DIRECT' && (capabilities.isTenantAdmin || capabilities.canApproveOrderCredit === true);
   async function decide(decision: 'approve' | 'reject', comment: string) {
     try {
       const next = await decideOrderCredit(detail.id, decision, decision === 'reject' || comment ? { reason: comment } : {});

@@ -13,6 +13,10 @@ import { downloadLedger, LEDGER_COLUMNS, ledgerDate } from '../ledger';
 const STT_WIDTH = 48;
 const columnWidth = (chars: number) => Math.round(chars * 7.2);
 
+function filterLedger(letters: readonly LetterSummary[], month: string, search: string): LetterSummary[] {
+  return letters.filter((letter) => (!month || ledgerDate(letter).slice(5, 7) === month) && matchesSearch(letter, search));
+}
+
 const MONTHS = Array.from({ length: 12 }, (_, index) => ({ value: String(index + 1).padStart(2, '0'), label: `Tháng ${index + 1}` }));
 
 /**
@@ -23,11 +27,13 @@ export function LedgerView({
   direction,
   year,
   refreshKey,
+  canExportLedger = false,
   onOpen,
 }: {
   readonly direction: LetterDirection;
   readonly year: number;
   readonly refreshKey: number;
+  readonly canExportLedger?: boolean;
   readonly onOpen: (letterId: string) => void;
 }) {
   const [letters, setLetters] = useState<LetterSummary[]>();
@@ -51,10 +57,7 @@ export function LedgerView({
   }, [direction, year, refreshKey]);
 
   const visible = useMemo(
-    () =>
-      (letters ?? [])
-        .filter((letter) => !month || ledgerDate(letter).slice(5, 7) === month)
-        .filter((letter) => matchesSearch(letter, search)),
+    () => filterLedger(letters ?? [], month, search),
     [letters, month, search],
   );
   const columns = LEDGER_COLUMNS[direction];
@@ -111,18 +114,21 @@ export function LedgerView({
             100%
           </button>
         </div>
-        <button
-          type="button"
-          className={styles.buttonGhost}
-          disabled={!letters || visible.length === 0}
-          onClick={() =>
-            void downloadLedger(direction, year, visible)
-              .then((count) => toast.success(`Đã xuất ${count} công văn ra Excel.`))
-              .catch((cause) => toast.error(errorMessage(cause, 'Không xuất được Excel.')))
-          }
-        >
-          <FileSpreadsheet size={14} /> Xuất Excel
-        </button>
+        {canExportLedger ? (
+          <button
+            type="button"
+            className={styles.buttonGhost}
+            disabled={!letters || visible.length === 0}
+            onClick={() =>
+              void loadLedger(direction, year, true)
+                .then((items) => downloadLedger(direction, year, filterLedger(items, month, search)))
+                .then((count) => toast.success(`Đã xuất ${count} công văn ra Excel.`))
+                .catch((cause) => toast.error(errorMessage(cause, 'Không xuất được Excel.')))
+            }
+          >
+            <FileSpreadsheet size={14} /> Xuất Excel
+          </button>
+        ) : null}
       </div>
       {error ? (
         <p role="alert" className={styles.alert}>

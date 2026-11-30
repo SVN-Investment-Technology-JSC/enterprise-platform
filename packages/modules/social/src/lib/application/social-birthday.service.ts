@@ -20,7 +20,8 @@ import {
   endOfMonthWindow,
 } from '../domain/social-birthday-rules.js';
 import { foldSearchText } from '../domain/social-search-text.js';
-import { SocialValidationError } from '../domain/social.error.js';
+import { mayReadDirectory } from '../domain/social-principal.js';
+import { SocialForbiddenError, SocialValidationError } from '../domain/social.error.js';
 import type { PeopleProfilePort } from './ports/people-profile.port.js';
 import type { SocialActor } from './social-actor.js';
 
@@ -33,6 +34,9 @@ export class SocialBirthdayService {
   ) {}
 
   async birthdays(actor: SocialActor, query: SocialBirthdaysQuery = {}): Promise<SocialBirthdays> {
+    if (!mayReadDirectory(actor)) {
+      throw new SocialForbiddenError('Bạn không có quyền xem danh bạ và lịch sinh nhật.');
+    }
     const days = normalizeDays(query.days);
     const today = dayInTimeZone(this.clock(), this.timeZone);
     const found = await this.people.birthdays(actor.tenantId, { today, days });
@@ -47,6 +51,9 @@ export class SocialBirthdayService {
 
   /** Trang `/birthday`: từ hôm nay đến hết tháng thứ `months`, nhóm theo tháng, lọc tên/đơn vị bằng `q`. */
   async upcoming(actor: SocialActor, query: SocialBirthdaysUpcomingQuery = {}): Promise<SocialBirthdaysUpcoming> {
+    if (!mayReadDirectory(actor)) {
+      throw new SocialForbiddenError('Bạn không có quyền xem danh bạ và lịch sinh nhật.');
+    }
     const months = normalizeMonths(query.months);
     const needle = normalizeFilter(query.q);
     const today = dayInTimeZone(this.clock(), this.timeZone);

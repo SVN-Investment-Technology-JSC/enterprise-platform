@@ -16,9 +16,14 @@ concurrency:
 env:
   NODE_VERSION: '24.11.0'
   PNPM_VERSION: '10.33.1'
-  # Run up to 3 Nx tasks concurrently on the 4-vCPU / 16 GB runner with a
+  # Run up to 2 Nx tasks concurrently on the 4-vCPU / 16 GB runner with a
   # bounded Node heap per process so ESLint/TSC stay well within memory.
-  NX_PARALLEL: '3'
+  # Every jest process also starts (cores - 1) = 3 workers, so 3 concurrent test
+  # tasks meant about 9 busy workers on 4 vCPUs: jsdom suites took 40 to 90 s
+  # instead of a few seconds and random UI tests crossed jest's 5 s default timeout
+  # (PR 219). 2 tasks keep lint/typecheck overlapping with tests and cut that
+  # oversubscription; raise it again only together with a jest --maxWorkers limit.
+  NX_PARALLEL: '2'
   NODE_OPTIONS: '--max-old-space-size=3072'
 
 jobs:

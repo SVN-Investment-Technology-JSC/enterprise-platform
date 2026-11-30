@@ -330,6 +330,7 @@ export function WorkspaceScreen() {
    */
   const canSeeDocuments =
     !status?.capabilities ||
+    status.capabilities.canReadDocuments ||
     status.capabilities.canWriteDocuments ||
     status.capabilities.isTenantAdmin;
   const nav = NAV.filter((item) => item.id !== 'documents' || canSeeDocuments).map((item) =>
@@ -453,6 +454,7 @@ export function WorkspaceScreen() {
         <MyWorkView onOpen={openInProject} onOpenTask={openTask} target={sub} />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView
+          canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
           focusTaskId={sub}
           onFocusChange={openTask}
           createRequest={createTaskRequest}
@@ -492,6 +494,9 @@ export function WorkspaceScreen() {
                 ) : undefined
               }
               canDelete={canDelete}
+              canCancelProjects={status?.capabilities?.canCancelProjects}
+              canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
+              canReverseWorkItems={status?.capabilities?.canReverseWorkItems}
               canWriteDocuments={canSeeDocuments}
               notificationTarget={sub}
               onOpenProjectChange={onOpenProjectChange}
