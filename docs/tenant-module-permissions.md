@@ -72,6 +72,14 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 | `workspace.project.delete` | Chuyển dự án sang trạng thái Đã hủy. Cần quyền ghi và thẩm quyền hủy dự án như trước. |
 | `workspace.work_item.delete` | Xóa hẳn công việc trong hoặc ngoài dự án. Cần quyền ghi và quyền xóa của vai trò dự án hoặc tư cách người giao việc. |
 
+## Quyền xử lý phiếu có nguồn và hủy hiệu lực
+
+| Action | Điều kiện áp dụng |
+|---|---|
+| `finance.voucher.source.process` | Sửa, ghi sổ hoặc trả phiếu có nguồn. Cần quyền duyệt loại phiếu và phải được giao bước nếu nguồn là Quy trình. Thử lại đảo phiếu còn cần quyền đảo đúng loại. |
+| `finance.voucher.source.take_over` | Cần cả quyền xử lý phiếu có nguồn, quyền duyệt loại phiếu và thẩm quyền ở bước hiện tại. |
+| `workspace.work_item.reverse` | Cần quyền ghi và quyền nghiệp vụ theo dự án, người giao việc hoặc người có thẩm quyền yêu cầu hủy hiệu lực đơn. Module nguồn vẫn quyết định có thể hủy hiệu lực đơn hay không. |
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

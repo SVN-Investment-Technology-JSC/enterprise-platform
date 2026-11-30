@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Còn 33 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Đợt xử lý phiếu có nguồn và hủy hiệu lực công việc triển khai thêm 3 action. Còn 30 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -110,6 +110,12 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Tách theo loại phiếu chưa ghi sổ. Quyền lập hoặc duyệt, quyền theo hồ sơ nguồn và điều kiện trạng thái vẫn áp dụng. |
 | `workspace.project.delete` | Huỷ dự án theo vai trò dự án hiện hành và điều kiện dự án ghi được. |
 | `workspace.work_item.delete` | Xoá hẳn công việc. Giữ quyền vai trò trong dự án hoặc điều kiện người giao việc ngoài dự án. |
+
+| Action đợt xử lý phiếu và hủy hiệu lực | Ranh giới kiểm tra |
+|---|---|
+| `finance.voucher.source.process` | Sửa, ghi sổ, trả hồ sơ và thử lại đảo phiếu có nguồn. Giữ điều kiện quyền loại phiếu và phân công theo nghiệp vụ. |
+| `finance.voucher.source.take_over` | Nhận xử lý thay, cần cả quyền xử lý phiếu nguồn. |
+| `workspace.work_item.reverse` | Hủy hiệu lực công việc trong, ngoài dự án và đề nghị hủy hiệu lực đơn dự án. Giữ quyền theo vai trò và điều kiện của module nguồn. |
 
 ### Trung bình (68)
 
