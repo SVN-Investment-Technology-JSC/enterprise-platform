@@ -148,6 +148,7 @@ export function canSee(
 ): boolean {
   if (isSharedManager(actor)) return true;
   if (!role) return false;
+  if (actor.canReadConfidential === true) return true;
   if (document.createdBy === actor.userId) return true;
   if (document.confidentiality === 'confidential') return role === 'manager';
   if (document.confidentiality === 'restricted') return roleAtLeast(role, 'editor');

@@ -101,7 +101,7 @@ export class NasService {
       : undefined;
     return {
       available: this.secrets.available,
-      editable: actor.isTenantAdmin,
+      editable: actor.isTenantAdmin || actor.canConfigureStorage === true,
       configured: Boolean(row),
       enabled: row?.enabled ?? false,
       label: row?.label ?? '',
@@ -506,7 +506,7 @@ export class NasService {
   }
 
   private requireAdmin(actor: SharedActor): void {
-    if (!actor.isTenantAdmin) throw new SharedForbiddenError('Chỉ quản trị tenant được thay đổi kết nối NAS.');
+    if (!actor.isTenantAdmin && actor.canConfigureStorage !== true) throw new SharedForbiddenError('Chỉ quản trị tenant được thay đổi kết nối NAS.');
   }
 
   /** Thông tin đăng nhập từ form; mật khẩu trống thì dùng mật khẩu đã lưu. */

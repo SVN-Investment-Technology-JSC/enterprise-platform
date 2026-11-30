@@ -875,6 +875,8 @@ export interface SharedCapabilities {
   readonly canDeleteDocuments: boolean;
   readonly canPurgeTrash?: boolean;
   readonly canShareFolders?: boolean;
+  readonly canReadConfidential?: boolean;
+  readonly canConfigureStorage?: boolean;
   readonly canDownloadDocuments?: boolean;
 }
 

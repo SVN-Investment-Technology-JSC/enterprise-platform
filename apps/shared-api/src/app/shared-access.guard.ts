@@ -11,6 +11,7 @@ const SHARED_SYSTEM_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 /** Route chuyển tiếp tệp (`/v1/files/<phiếu>`): GET tải xuống, PUT tải lên. */
 const FILE_PROXY_ROUTE = /\/v1\/files\/[^/]+$/;
 const FOLDER_SHARES_ROUTE = /\/folders\/[^/]+\/shares\/?$/;
+const STORAGE_SETTINGS_ROUTE = /\/settings\/(storage|nas)\b/;
 
 interface SharedRequest extends Request {
   sharedActor?: SharedActor;
@@ -72,15 +73,20 @@ export class SharedAccessGuard implements CanActivate {
     // hoặc được cấp đích danh.
     const canDeleteDocuments = tenantAdmin || held.includes('shared.document.delete');
     const canShareFolders = tenantAdmin || tenantActionHeld(held, 'shared.folder.share');
+    const canReadConfidential = tenantAdmin || tenantActionHeld(held, 'shared.document.confidential');
+    const canConfigureStorage = tenantAdmin || tenantActionHeld(held, 'shared.storage.configure');
     const canUpdateFolderShares =
       canShareFolders && request.method === 'PUT' && FOLDER_SHARES_ROUTE.test(request.path);
+    const canUpdateStorageSettings =
+      canConfigureStorage && STORAGE_SETTINGS_ROUTE.test(request.path);
 
     if (
       request.method !== 'GET' &&
       request.method !== 'HEAD' &&
       !canWriteDocuments &&
       !canDeleteDocuments &&
-      !canUpdateFolderShares
+      !canUpdateFolderShares &&
+      !canUpdateStorageSettings
     ) {
       throw new ForbiddenException({
         code: 'ACCESS_DENIED',
@@ -98,6 +104,8 @@ export class SharedAccessGuard implements CanActivate {
       canWriteDocuments,
       canDeleteDocuments,
       canShareFolders,
+      canReadConfidential,
+      canConfigureStorage,
       canDownloadDocuments: tenantAdmin || tenantActionHeld(held, 'shared.document.download'),
       canPurgeTrash: tenantAdmin || held.includes('shared.trash.purge'),
       canDeleteNas: tenantAdmin || held.includes('shared.nas.delete'),
