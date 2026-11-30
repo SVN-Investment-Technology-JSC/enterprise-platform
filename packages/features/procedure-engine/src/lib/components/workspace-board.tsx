@@ -47,7 +47,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, Download, FileText, Paperclip, Plus, Search, X } from 'lucide-react';
-import type { AssetCatalogItem, MaterialCatalogItem } from '../procedure-api';
+import { exportProcedureInstances, type AssetCatalogItem, type MaterialCatalogItem } from '../procedure-api';
 import { AttachmentPanel } from './attachment-panel';
 import { DeleteInstanceDialog, RelinkWorkspaceDialog } from './instance-admin-dialogs';
 import { AttributeForm, AttributeValues, attributeSlots, type AttributeDraft } from './attribute-form';
@@ -256,6 +256,7 @@ export function WorkspaceBoard({
   onOpenDefinitions,
   onStart,
   canCreateInstances,
+  canExportInstances = false,
   attachments = [],
   onSeedSubtasks,
   onRecheckMaterials,
@@ -325,6 +326,7 @@ export function WorkspaceBoard({
   onOpenDefinitions: () => void;
   onStart: (definition: ProcedureDefinition, input: StartProcedureInput) => Promise<void>;
   canCreateInstances: boolean;
+  canExportInstances?: boolean;
   attachments?: readonly ProcedureAttachment[];
   onSeedSubtasks?: (instanceId: string) => void;
   onRecheckMaterials?: (instanceId: string) => void;
@@ -555,25 +557,37 @@ export function WorkspaceBoard({
     }
   };
 
-  const exportExcel = () => {
-    const csvContent = [
-      ['Mã hồ sơ', 'Tiêu đề', 'Quy trình', 'Trạng thái', 'Ngày bắt đầu'].join(','),
-      ...visible.map((i) => [
-        `"${i.code}"`,
-        `"${i.title.replace(/"/g, '""')}"`,
-        `"${i.definitionName.replace(/"/g, '""')}"`,
-        `"${STATUS_LABEL[i.status]}"`,
-        `"${formatDateTime(i.startedAt)}"`,
-      ].join(',')),
-    ].join('\n');
-
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Workspace_Ho_So_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const exportExcel = async () => {
+    try {
+      const rows = await exportProcedureInstances(visible.map((instance) => instance.id));
+      if (rows.length === 0) {
+        onNotice?.('Không có hồ sơ trong phạm vi được xuất.');
+        return;
+      }
+      const csvCell = (value: string) => {
+        const safe = /^[=+\-@\t\r\n]/.test(value) ? "'" + value : value;
+        return '"' + safe.replace(/"/g, '""') + '"';
+      };
+      const csvContent = [
+        ['Mã hồ sơ', 'Tiêu đề', 'Quy trình', 'Trạng thái', 'Ngày bắt đầu'].join(','),
+        ...rows.map((row) => [
+          row.code,
+          row.title,
+          row.definitionName,
+          STATUS_LABEL[row.status],
+          formatDateTime(row.startedAt),
+        ].map(csvCell).join(',')),
+      ].join('\n');
+      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Workspace_Ho_So_' + new Date().toISOString().slice(0, 10) + '.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      onError?.(error instanceof Error ? error.message : 'Không xuất được danh sách hồ sơ.');
+    }
   };
 
   // Thống kê tổng quan 5 chỉ số
@@ -630,9 +644,11 @@ export function WorkspaceBoard({
   // Xuất Excel và Tạo đơn: dùng ở cả hai giao diện (giao diện cũ thêm nút Thẻ / Bảng phía trước).
   const exportCreateActions = (
     <>
-      <button type="button" className={styles.ghost} onClick={exportExcel}>
-        <Download size={15} aria-hidden /> Xuất Excel
-      </button>
+      {canExportInstances ? (
+        <button type="button" className={styles.ghost} disabled={!visible.length} onClick={() => void exportExcel()}>
+          <Download size={15} aria-hidden /> Xuất Excel
+        </button>
+      ) : null}
       {published.length > 0 && canCreateInstances ? (
         <button
           type="button"

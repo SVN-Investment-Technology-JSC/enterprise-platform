@@ -625,6 +625,7 @@ export function ProcedureEngineScreen() {
           headSlot={headSlot}
           initialInstanceId={sub}
           canCreateInstances={workspace.permissions.canCreateInstances}
+          canExportInstances={workspace.permissions.canExportInstances === true}
           busy={busy}
           groups={activeGroups}
           handoffTitle={handoffTitle}

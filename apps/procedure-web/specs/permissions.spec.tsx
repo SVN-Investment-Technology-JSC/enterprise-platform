@@ -35,7 +35,7 @@ describe('Procedure permission-driven UI', () => {
     render(<Page />);
   }
 
-  const noRights = { canManageDefinitions: false, canDeleteDefinitions: false, canPublishDefinitions: false, canCreateInstances: false, canOverrideActions: false };
+  const noRights = { canManageDefinitions: false, canDeleteDefinitions: false, canExportInstances: false, canPublishDefinitions: false, canCreateInstances: false, canOverrideActions: false };
 
   it('shows the matrix without design or publication controls for employees', async () => {
     setup('raci', noRights);
@@ -56,6 +56,12 @@ describe('Procedure permission-driven UI', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Lưu trữ (1)' }));
     await screen.findByText('Quy trình kiểm tra quyền');
     expect(Boolean(screen.queryByRole('button', { name: 'Xoá quy trình Quy trình kiểm tra quyền' }))).toBe(canDeleteDefinitions);
+  });
+
+  it.each([false, true])('shows case export only with the capability: %s', async (canExportInstances) => {
+    setup('workspace', { ...noRights, canExportInstances }, 'published');
+    await screen.findByRole('tablist', { name: 'Lọc theo trạng thái' });
+    expect(Boolean(screen.queryByRole('button', { name: 'Xuất Excel' }))).toBe(canExportInstances);
   });
 
   it.each([false, true])('shows instance creation only with the capability: %s', async (canCreateInstances) => {

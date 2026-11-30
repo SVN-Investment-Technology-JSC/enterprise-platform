@@ -480,6 +480,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Quy trình',
     label: 'Khởi tạo hồ sơ (vẫn kiểm tra vai S)',
   },
+  { key: 'procedure.instance.export', group: 'Quy trình', label: 'Xuất danh sách hồ sơ quy trình' },
   {
     key: 'procedure.instance.override',
     group: 'Quy trình',

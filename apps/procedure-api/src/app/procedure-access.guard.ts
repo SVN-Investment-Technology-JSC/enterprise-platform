@@ -59,6 +59,7 @@ export class ProcedureAccessGuard implements CanActivate {
       canDeleteDefinitions: decision.principal.permissions.includes('procedure.definition.delete'),
       canPublish: decision.principal.permissions.includes('procedure.definition.publish'),
       canCreateInstances: decision.principal.permissions.includes('procedure.instance.create'),
+      canExportInstances: decision.principal.permissions.includes('procedure.instance.export'),
       isOverride: decision.principal.permissions.includes('procedure.instance.override'),
       organizationUnitIds: subjects.organizationUnitIds,
       positionIds: subjects.positionIds,

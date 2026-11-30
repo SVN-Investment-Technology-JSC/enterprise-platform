@@ -30,6 +30,8 @@ import {
   type ProcedureApplyAction,
   type ProcedureStartableDefinition,
   type ProcedureWorkspace,
+  type ExportProcedureInstancesRequest,
+  type ProcedureInstanceExportRow,
   type PostProcedureCommentRequest,
   type ProcedureInstanceSourceType,
   type ReverseProcedureInstanceRequest,
@@ -485,6 +487,33 @@ export class ProcedureEngineApplication {
     return { ...saved, value: normalizeProcedureSetting(key, saved.value) };
   }
 
+  async exportInstances(
+    actor: ProcedureActor,
+    input: ExportProcedureInstancesRequest,
+  ): Promise<ProcedureInstanceExportRow[]> {
+    if (actor.canExportInstances !== true) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có quyền xuất danh sách hồ sơ.');
+    }
+    if (!Array.isArray(input?.instanceIds) || input.instanceIds.some(
+      (id) => typeof id !== 'string' || !id.trim(),
+    )) {
+      throw new ProcedureEngineError('validation', 'Danh sách hồ sơ cần xuất không hợp lệ.');
+    }
+    if (input.instanceIds.length === 0) return [];
+
+    const ids = new Set(input.instanceIds);
+    const { instances } = await this.store.read(actor.tenantId);
+    const visible = new Map(instances
+      .filter((instance) => ids.has(instance.id) && isProcedureParticipant(instance, actor))
+      .map((instance) => [instance.id, instance]));
+    return [...ids].flatMap((id) => {
+      const instance = visible.get(id);
+      if (!instance) return [];
+      const { code, title, definitionName, status, startedAt } = instance;
+      return [{ code, title, definitionName, status, startedAt }];
+    });
+  }
+
   async getWorkspace(actor: ProcedureActor): Promise<ProcedureWorkspace> {
     const state = await this.store.read(actor.tenantId);
 
@@ -509,6 +538,7 @@ export class ProcedureEngineApplication {
         canDeleteDefinitions: actor.canDesign && actor.canDeleteDefinitions === true,
         canPublishDefinitions: actor.canPublish,
         canCreateInstances: actor.canCreateInstances,
+        canExportInstances: actor.canExportInstances === true,
         canOverrideActions: actor.isOverride,
       },
       // The process matrix is a design artefact: participants execute work orders

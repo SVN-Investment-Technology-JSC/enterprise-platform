@@ -19,6 +19,7 @@ export interface ProcedureActor {
   canDeleteDefinitions?: boolean;
   canPublish: boolean;
   canCreateInstances: boolean;
+  canExportInstances?: boolean;
   /**
    * Can act on any step regardless of RACI assignment. Deliberately separate
    * from the ability to act at all: if every actor were an override, the RACI
