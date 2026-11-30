@@ -2,6 +2,9 @@
 
 import {
   type CreateWorkItemRequest,
+  type DocumentFolder,
+  type DocumentSummary,
+  type UnreadSummary,
   type ProjectMember,
   type ProjectStatus,
   type ProjectSummary,
@@ -24,6 +27,7 @@ import {
   type ReactNode,
 } from 'react';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
+import { invalidateChatFeed } from '../chat-feed-store';
 import { formatVnd } from '../money';
 import { projectAccess } from '../project-access';
 import { parentCandidateOptions } from '../project-tree.model';
@@ -56,12 +60,15 @@ import {
 } from './project-quick-work-item';
 import { ReorderableTh } from './reorderable-th';
 import { TabActivity } from './tab-activity';
+import { ChatDrawer } from './chat-drawer';
+import { TabChats } from './tab-chats';
 import { TabFinance } from './tab-finance';
 import { Tooltip } from './tooltip';
 import { useDirectory } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
 import { useProjectRoles } from './use-project-roles';
 import { useProgressReport } from './use-progress-report';
+import { useHideChatLauncher, useProjectChatWrite, useProjectUnread } from './use-project-chat';
 import { useWorkItemStatusActions, type WorkItemStatusActions } from './use-work-item-status-actions';
 import { WorkItemForm } from './work-item-form';
 
@@ -128,7 +135,7 @@ export function useQuickProjectDetail(projectId: string): {
 
 /* ------------------------------------------------------------------- Khung */
 
-type QuickTab = 'overview' | 'work' | 'documents' | 'finance' | 'activity' | 'members';
+type QuickTab = 'overview' | 'work' | 'documents' | 'finance' | 'activity' | 'members' | 'chats';
 
 const QUICK_TABS: readonly { id: QuickTab; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
@@ -137,6 +144,8 @@ const QUICK_TABS: readonly { id: QuickTab; label: string }[] = [
   { id: 'finance', label: 'Chi phí' },
   { id: 'activity', label: 'Nhật ký' },
   { id: 'members', label: 'Thành viên' },
+  // Như trang dự án: "Trao đổi công việc" đứng cuối hàng tab (trang đầy đủ đặt nó thành nút riêng ở cuối hàng).
+  { id: 'chats', label: 'Trao đổi' },
 ];
 
 /** Khối "Công việc" ở Tổng quan hiện từng đợt chừng này dòng, để dự án nhiều việc không làm khung nặng. */
@@ -243,6 +252,48 @@ export function ProjectQuickPanel({
   );
 
   const openItem = openItemId ? detail?.items.find((item) => item.id === openItemId) : undefined;
+  /** Công việc vừa mở từ phần trao đổi của dự án: hộp mở thẳng tab Trao đổi của việc đó. */
+  const [chatRequestFor, setChatRequestFor] = useState<string>();
+
+  /* -------------------------------------------------------------- Trao đổi */
+  // Cùng nguồn với trang dự án: số tin chưa đọc (realtime), quyền nhắn tin (dự án lưu trữ theo Cấu hình chung).
+  const { unread, refresh: refreshUnread } = useProjectUnread(projectId);
+  const chatAccess = useProjectChatWrite({ archived: access.archived, canWrite, granted: access.granted });
+  const chatInUse = tab === 'chats' || Boolean(openItem);
+  /** Tài liệu và thư mục của dự án để đính kèm vào tin; chỉ tải khi mở Trao đổi (tab hay hộp công việc). */
+  const [chatFiles, setChatFiles] = useState<{
+    projectId: string;
+    documents: readonly DocumentSummary[];
+    folders: readonly DocumentFolder[];
+  }>();
+  const [chatFilesToken, setChatFilesToken] = useState(0);
+  const needFiles = chatInUse && (chatFiles?.projectId !== projectId || chatFilesToken > 0);
+  useEffect(() => {
+    if (!needFiles) return undefined;
+    let alive = true;
+    void Promise.all([
+      api.listDocuments({ projectId }).then(
+        (response) => response.items,
+        () => [] as DocumentSummary[],
+      ),
+      api.listFolders(projectId).then(
+        (response) => response.items.filter((folder) => folder.isActive),
+        () => [] as DocumentFolder[],
+      ),
+    ]).then(([documents, folders]) => {
+      if (!alive) return;
+      setChatFiles({ projectId, documents, folders });
+      setChatFilesToken(0);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needFiles, projectId]);
+  const files = chatFiles?.projectId === projectId ? chatFiles : undefined;
+  /** Vừa tải tệp lên từ khung trao đổi: nạp lại danh sách tài liệu để lần đính kèm sau thấy tệp đó. */
+  const onChatUpload = useCallback(() => setChatFilesToken((value) => value + 1), []);
+  // Nút trao đổi nổi của khung ứng dụng nằm đúng góc ô soạn tin / nút Gửi: ẩn đi khi đang mở Trao đổi trong khung.
+  useHideChatLauncher(chatInUse);
   // Việc đang mở bị xoá (hoặc chuyển dự án) sau khi tải lại: đóng hộp thay vì trỏ vào việc không còn.
   useEffect(() => {
     if (openItemId && detail && !openItem) setOpenItemId(undefined);
@@ -265,6 +316,8 @@ export function ProjectQuickPanel({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Đang gõ (ô soạn tin, ô tìm): Esc là của ô đó, không đóng khung kẻo mất chữ đang soạn.
+      if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')) {
         return;
       }
@@ -296,7 +349,9 @@ export function ProjectQuickPanel({
         ? documentCount
         : id === 'members'
           ? detail?.members.length
-          : undefined;
+          : id === 'chats'
+            ? unread?.total
+            : undefined;
 
   /* ---------------------------------------------------------- Kéo bề rộng */
   const [dragging, setDragging] = useState(false);
@@ -451,7 +506,7 @@ export function ProjectQuickPanel({
         </div>
         </ScrollHint>
 
-        <div className={quick.body} role="tabpanel">
+        <div className={tab === 'chats' ? `${quick.body} ${quick.bodyFill}` : quick.body} role="tabpanel">
           {!detail ? (
             error ? (
               <div className={quick.stateError} role="alert">
@@ -511,6 +566,29 @@ export function ProjectQuickPanel({
             </div>
           ) : tab === 'activity' ? (
             <ActivityTab key={projectId} detail={detail} />
+          ) : tab === 'chats' ? (
+            <div className={`${quick.tabFrame} ${quick.chatFrame}`}>
+              <ChatTab
+                detail={detail}
+                me={me}
+                canWrite={chatAccess.canWrite}
+                readOnlyNote={chatAccess.readOnlyNote}
+                canUpload={!access.archived}
+                documents={files?.documents ?? []}
+                folders={files?.folders ?? []}
+                unread={unread}
+                onDocumentUploaded={onChatUpload}
+                onChanged={() => {
+                  void refreshUnread();
+                  // Tín hiệu realtime không gửi cho chính người nhắn: báo phần tổng hợp tại chỗ.
+                  invalidateChatFeed(projectId, []);
+                }}
+                onOpenItemChat={(item) => {
+                  setChatRequestFor(item.id);
+                  setOpenItemId(item.id);
+                }}
+              />
+            </div>
           ) : tab === 'members' ? (
             <MembersTab
               members={detail.members}
@@ -548,6 +626,22 @@ export function ProjectQuickPanel({
           escapeBlocked={itemForm.open || editOpen || membersOpen}
           canWriteDocuments={canWriteDocuments}
           canDeleteDocuments={canDeleteDocuments}
+          chat={{
+            canWrite: chatAccess.canWrite,
+            readOnlyNote: chatAccess.readOnlyNote,
+            canUpload: !access.archived,
+            documents: files?.documents ?? [],
+            folders: files?.folders ?? [],
+            unread: unread?.byNode[openItem.id] ?? 0,
+            onDocumentUploaded: onChatUpload,
+            onChanged: () => {
+              void refreshUnread();
+              // Tín hiệu realtime không gửi cho chính người nhắn, nên màn "Trao đổi" phải được báo tại chỗ.
+              invalidateChatFeed(projectId, [openItem.id]);
+            },
+            openChat: chatRequestFor === openItem.id,
+            onOpenChatHandled: () => setChatRequestFor(undefined),
+          }}
         />
       ) : null}
 
@@ -1165,6 +1259,108 @@ function WorkTab({
         </div>
       )}
     </>
+  );
+}
+
+/* ------------------------------------------------------------ Tab Trao đổi */
+
+/**
+ * Tab Trao đổi của khung, đúng hai loại trao đổi của trang dự án:
+ *  - "Chung của dự án": kênh trao đổi chung của cả dự án (`entityType: 'project'`), đọc và gửi tin, đính kèm, nhắc tên,
+ *    đánh dấu đã đọc — bằng `ChatDrawer` dạng nhúng, cùng thành phần trang dự án dùng cho kênh này.
+ *  - "Các công việc": tổng hợp trao đổi của từng công việc (`TabChats`: "Theo công việc" / "Theo thời gian", như tab
+ *    "Trao đổi công việc" của trang dự án). Bấm một công việc thì mở hộp công việc ở tab Trao đổi riêng của việc đó.
+ */
+function ChatTab({
+  detail,
+  me,
+  canWrite,
+  readOnlyNote,
+  canUpload,
+  documents,
+  folders,
+  unread,
+  onDocumentUploaded,
+  onChanged,
+  onOpenItemChat,
+}: {
+  detail: QuickProjectDetail;
+  me: string;
+  canWrite: boolean;
+  readOnlyNote?: string;
+  canUpload: boolean;
+  documents: readonly DocumentSummary[];
+  folders: readonly DocumentFolder[];
+  unread?: UnreadSummary;
+  onDocumentUploaded: () => void;
+  onChanged: () => void;
+  onOpenItemChat: (item: WorkItem) => void;
+}) {
+  const { project, items, members } = detail;
+  const [section, setSection] = useState<'project' | 'items'>('project');
+  const channel = useRef<HTMLDivElement>(null);
+  // Kênh chung chiếm đúng phần cao còn lại của khung: ô soạn tin dính đáy, khung không cuộn thêm.
+  useFillViewportHeight(channel, undefined, section);
+  const projectUnread = unread?.byNode[project.id] ?? 0;
+  const itemsUnread = Math.max(0, (unread?.total ?? 0) - projectUnread);
+  const badge = (count: number) => (count > 0 ? <span className={quick.tabCount}>{count}</span> : null);
+
+  return (
+    <div className={quick.chatTab}>
+      <div className={`${styles.segmented} ${quick.chatSwitch}`} role="group" aria-label="Loại trao đổi">
+        <button
+          type="button"
+          aria-pressed={section === 'project'}
+          className={section === 'project' ? styles.segmentActive : styles.segment}
+          onClick={() => setSection('project')}
+        >
+          Chung của dự án {badge(projectUnread)}
+        </button>
+        <button
+          type="button"
+          aria-pressed={section === 'items'}
+          className={section === 'items' ? styles.segmentActive : styles.segment}
+          onClick={() => setSection('items')}
+        >
+          Các công việc {badge(itemsUnread)}
+        </button>
+      </div>
+      {section === 'project' ? (
+        <div ref={channel} className={quick.chatChannel}>
+          <ChatDrawer
+            key={project.id}
+            inline
+            open
+            entityType="project"
+            entityId={project.id}
+            title={`${project.code} · ${project.name}`}
+            members={members}
+            canWrite={canWrite}
+            canUpload={canUpload}
+            readOnlyNote={readOnlyNote}
+            documents={documents}
+            folders={folders}
+            projectId={project.id}
+            onDocumentUploaded={onDocumentUploaded}
+            currentUserId={me}
+            onClose={() => undefined}
+            onChanged={onChanged}
+          />
+        </div>
+      ) : (
+        <TabChats
+          projectId={project.id}
+          items={items}
+          members={members}
+          documents={documents}
+          folders={folders}
+          canUpload={canUpload}
+          onDocumentUploaded={onDocumentUploaded}
+          onOpen={onOpenItemChat}
+          currentUserId={me}
+        />
+      )}
+    </div>
   );
 }
 

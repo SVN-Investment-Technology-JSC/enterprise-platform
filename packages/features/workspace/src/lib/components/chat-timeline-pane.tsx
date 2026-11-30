@@ -343,6 +343,8 @@ export function ChatTimelinePane({
       <div
         ref={columnsRef}
         className={styles.timelineColumns}
+        // Móc để khung xem nhanh dự án xếp hai cột chồng lên nhau khi khung hẹp; trang dự án không dùng.
+        data-timeline-columns=""
         style={{ '--timeline-left': `${leftPct}%` } as CSSProperties}
       >
         <TimelineColumn
@@ -384,6 +386,7 @@ export function ChatTimelinePane({
         <Tooltip content="Kéo để đổi độ rộng; bấm đúp để đặt lại" side="top">
           <div
             className={styles.timelineResizeHandle}
+            data-timeline-handle=""
             role="separator"
             aria-orientation="vertical"
             aria-label="Kéo để đổi độ rộng hai cột trao đổi"

@@ -887,3 +887,72 @@ $fab-clearance: 84px;
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/*
+ * Tab Trao đổi: khung trao đổi tự chiếm đúng phần cao còn lại của thân khung (useFillViewportHeight trong TabChats), nên
+ * thân khung không cuộn thêm; ô soạn tin dính đáy. Thân bỏ đệm dưới lớn (đệm đó để tránh nút trao đổi nổi, nút này đã
+ * được ẩn khi mở Trao đổi trong khung), chỉ chừa một khe nhỏ ở lớp bọc.
+ */
+.body.bodyFill {
+  padding-bottom: 0;
+}
+
+.chatFrame {
+  padding-bottom: 12px;
+}
+
+/* Khung hẹp: hai cột của Trao đổi (công việc | chung của dự án, hay danh sách | luồng) xếp chồng lên nhau. */
+@container quickpanel (max-width: 760px) {
+  .chatFrame.chatFrame [data-timeline-columns] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .chatFrame.chatFrame [data-timeline-columns] > div + div {
+    border-top: 1px solid var(--ep-border);
+    border-left: 0;
+  }
+
+  .chatFrame.chatFrame [data-timeline-handle] {
+    display: none;
+  }
+
+  .chatFrame.chatFrame [data-chat-feed] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(200px, 40%) minmax(0, 1fr);
+  }
+
+  .chatFrame.chatFrame [data-chat-feed-list] {
+    border-right: 0;
+    border-bottom: 1px solid var(--ep-border);
+  }
+}
+
+/* Tab Trao đổi: công tắc hai loại trao đổi ở trên, nội dung bên dưới. */
+.chatTab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chatSwitch {
+  flex: none;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+}
+
+/* Kênh chung của dự án: khung chat nhúng (`ChatDrawer` inline) giãn hết phần cao do useFillViewportHeight đặt. */
+.chatChannel {
+  display: flex;
+  flex-direction: column;
+  min-height: 320px;
+}
