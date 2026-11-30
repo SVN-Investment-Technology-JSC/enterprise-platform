@@ -296,6 +296,7 @@ export function InventoryScreen() {
   const canWriteTransactions = workspace?.permissions?.canWriteTransactions ?? false;
   const canWriteQuality = workspace?.permissions?.canWriteQuality ?? false;
   const canApproveDocuments = workspace?.permissions?.canApproveDocuments ?? false;
+  const canReverseDocuments = workspace?.permissions?.canReverseDocuments ?? false;
   const canCreateStocktake = workspace?.permissions?.canCreateStocktake ?? false;
   const canApproveStocktake = workspace?.permissions?.canApproveStocktake ?? false;
   const uiPermissions = useMemo(
@@ -304,10 +305,11 @@ export function InventoryScreen() {
       canWriteTransactions,
       canWriteQuality,
       canApproveDocuments,
+      canReverseDocuments,
       canCreateStocktake,
       canApproveStocktake,
     }),
-    [canManage, canWriteTransactions, canWriteQuality, canApproveDocuments, canCreateStocktake, canApproveStocktake],
+    [canManage, canWriteTransactions, canWriteQuality, canApproveDocuments, canReverseDocuments, canCreateStocktake, canApproveStocktake],
   );
   const [ledger, setLedger] = useState<InventoryLedgerRow[]>();
   const [reservations, setReservations] = useState<InventoryReservationRow[]>();

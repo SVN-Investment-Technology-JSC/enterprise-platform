@@ -57,7 +57,7 @@ integration('Báo cáo kho trên PostgreSQL (T7-06, T7-07, T4-19)', () => {
     canWriteQuality: false,
     ...rights,
   });
-  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true });
+  const admin = actor('Quản trị kho', { canManage: true, canApproveDocuments: true, canReverseDocuments: true });
   const clerk = actor('Thủ kho', {});
   const inspector = actor('Kiểm định', { canWriteTransactions: false, canWriteQuality: true });
   const viewer = actor('Người xem', { canWriteTransactions: false });

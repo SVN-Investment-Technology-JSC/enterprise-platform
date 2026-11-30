@@ -30,8 +30,10 @@ function requiredInventoryPermission(request: Request): string | undefined {
   }
 
   // Duyệt, từ chối chứng từ kho: quyền riêng, người duyệt không nhất thiết là thủ kho.
-  // Đảo chứng từ đã ghi sổ cũng là quyết định của người duyệt (ISS-BE-006).
-  if (/\/stock-documents\/[^/]+\/(approve|reject|reverse)\/?$/.test(path)) {
+  if (/\/stock-documents\/[^/]+\/reverse\/?$/.test(path)) {
+    return 'inventory.document.reverse';
+  }
+  if (/\/stock-documents\/[^/]+\/(approve|reject)\/?$/.test(path)) {
     return 'inventory.document.approve';
   }
 
@@ -119,7 +121,9 @@ export class InventoryAccessGuard implements CanActivate {
                   ? 'Bạn không có quyền lập và kiểm đếm đợt kiểm kê.'
                   : required === 'inventory.stocktake.approve'
                     ? 'Bạn không có quyền duyệt và ghi sổ kiểm kê kho.'
-                    : 'Bạn không có quyền sửa danh mục kho.',
+                    : required === 'inventory.document.reverse'
+                      ? 'Bạn không có quyền đảo chứng từ kho.'
+                      : 'Bạn không có quyền sửa danh mục kho.',
       });
     }
 
@@ -132,6 +136,7 @@ export class InventoryAccessGuard implements CanActivate {
       canDeleteMaterial: tenantActionHeld(held, 'inventory.material.delete'),
       canWriteTransactions: tenantActionHeld(held, 'inventory.transaction.write'),
       canApproveDocuments: tenantActionHeld(held, 'inventory.document.approve'),
+      canReverseDocuments: tenantActionHeld(held, 'inventory.document.reverse'),
       canWriteQuality: tenantActionHeld(held, 'inventory.quality.write'),
       canCreateStocktake: tenantActionHeld(held, 'inventory.stocktake.create'),
       canApproveStocktake: tenantActionHeld(held, 'inventory.stocktake.approve'),

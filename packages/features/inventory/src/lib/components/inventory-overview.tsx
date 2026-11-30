@@ -218,7 +218,11 @@ const DIRECTION_TONE: Readonly<Record<OverviewRow['direction'], string>> = { in:
 
 export function InventoryOverview({ workspace, ledger, onNavigate, onOpenMovement, onOpenDocument, onStockChanged, onRefresh }: InventoryOverviewProps) {
   const permissions = useInventoryPermissions();
-  const capabilities = { canWriteTransactions: permissions.canWriteTransactions, canApproveDocuments: permissions.canApproveDocuments };
+  const capabilities = {
+    canWriteTransactions: permissions.canWriteTransactions,
+    canApproveDocuments: permissions.canApproveDocuments,
+    canReverseDocuments: permissions.canReverseDocuments,
+  };
   const [lists, setLists] = useState<Lists>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();

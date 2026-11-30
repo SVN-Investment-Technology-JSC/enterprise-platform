@@ -159,6 +159,7 @@ export interface InventoryWorkspace {
     canWriteTransactions: boolean;
     canWriteQuality?: boolean;
     canApproveDocuments?: boolean;
+    canReverseDocuments?: boolean;
     canCreateStocktake?: boolean;
     canApproveStocktake?: boolean;
   };
