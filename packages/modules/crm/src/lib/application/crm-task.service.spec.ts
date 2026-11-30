@@ -197,7 +197,7 @@ describe('CrmTaskService (plan mục 17.4)', () => {
     const store = new FakeStore([pending()], [owned()]);
     const people = {
       people: async () => [{ userId: ME, displayName: 'Tôi' }],
-      formerPeople: async () => [{ userId: OTHER, displayName: 'Người cũ', inactive: true }],
+      formerPeople: async () => [{ userId: OTHER, displayName: 'Người cũ', inactive: true as const }],
     };
     const list = await new CrmTaskService(store, scopes, new FakeProcedures(), people).myTasks(actor({ canApproveQuote: true }));
     expect(list.awaitingMe[0]).toMatchObject({ ownerName: 'Người cũ (đã nghỉ)', actorName: 'Người cũ (đã nghỉ)' });
