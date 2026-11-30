@@ -30,6 +30,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   const approver = actor('Kế toán trưởng', APPROVE_ALL);
   const reverser = actor('Người đảo phiếu', ['finance.payment.reverse', 'finance.receipt.reverse']);
   const admin2 = actor('Quản trị tài chính', ['finance.manage']);
+  const bookLocker = actor('Phụ trách khoá sổ', ['finance.books.lock']);
   // Kế toán kiêm nhiệm vừa lập vừa có quyền duyệt: dùng để kiểm quy tắc không tự duyệt.
   const maker = actor('Kế toán kiêm nhiệm', [...CREATE_ALL, ...APPROVE_ALL]);
   const outsider = actor('Nhân viên khác', ['finance.receipt.create']);
@@ -370,10 +371,12 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
   it('khoá sổ: không duyệt phiếu có ngày hạch toán trong kỳ đã khoá và không duyệt phiếu ngày tương lai', async () => {
     const old = await app.createVoucher(accountant, receipt({ voucherDate: '2026-03-10', postingDate: '2026-03-10', content: 'Thu bổ sung kỳ cũ' }));
     await app.submit(accountant, old.id);
-    await app.saveSettings(admin2, { booksLockedUntil: '2026-03-31' });
+    await rejects(app.saveSettings(admin2, { booksLockedUntil: '2026-03-31' }), 'FINANCE_FORBIDDEN');
+    await rejects(app.saveSettings(bookLocker, { booksLockedUntil: '2026-03-31', allowSelfApproval: true }), 'FINANCE_FORBIDDEN');
+    await app.saveSettings(bookLocker, { booksLockedUntil: '2026-03-31' });
     await rejects(app.approve(approver, old.id), 'FINANCE_INVALID', /khoá đến ngày 2026-03-31/);
     await rejects(app.saveSettings(accountant, { booksLockedUntil: null }), 'FINANCE_FORBIDDEN');
-    await app.saveSettings(admin2, { booksLockedUntil: null });
+    await app.saveSettings(bookLocker, { booksLockedUntil: null });
     expect((await app.approve(approver, old.id)).status).toBe('APPROVED');
 
     const future = await app.createVoucher(accountant, receipt({ postingDate: '2099-01-01', voucherDate: '2099-01-01' }));
@@ -382,9 +385,9 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     await app.cancel(accountant, session, future.id);
 
     // Khoá đến hôm nay: không đảo được phiếu vì bút toán đảo ghi vào hôm nay.
-    await app.saveSettings(admin2, { booksLockedUntil: today });
+    await app.saveSettings(bookLocker, { booksLockedUntil: today });
     await rejects(app.reverse(reverser, old.id, 'Đảo kỳ khoá'), 'FINANCE_INVALID', /khoá/);
-    await app.saveSettings(admin2, { booksLockedUntil: null });
+    await app.saveSettings(bookLocker, { booksLockedUntil: null });
   });
 
   it('tài khoản đã có bút toán vẫn đổi được số dư đầu kỳ (đồng bộ tay từ MISA); không đổi được ngày bắt đầu sử dụng hay loại tài khoản; không ngừng dùng khi còn phiếu chờ duyệt', async () => {

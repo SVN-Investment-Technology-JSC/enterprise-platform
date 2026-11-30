@@ -236,6 +236,7 @@ export class FinanceApplication {
       canManageAccounts: can(actor, 'finance.account.manage'),
       canReadReports: can(actor, 'finance.report.read') || canReadAll(actor),
       canManageSettings: can(actor, 'finance.settings.manage'),
+      canLockBooks: can(actor, 'finance.books.lock'),
       procedureAvailable: false,
     };
   }
@@ -329,7 +330,12 @@ export class FinanceApplication {
     return loadSettings(await this.database.pool(actor.tenantId), actor.tenantId);
   }
   async saveSettings(actor: FinanceActor, input: SaveFinanceSettingsRequest): Promise<FinanceSettings> {
-    requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình Tài chính.');
+    if (input.booksLockedUntil !== undefined) {
+      requirePermission(actor, 'finance.books.lock', 'Bạn không có quyền khoá hoặc mở sổ Tài chính.');
+    }
+    if (input.booksLockedUntil === undefined || input.allowSelfApproval !== undefined || input.requireAllocation !== undefined) {
+      requirePermission(actor, 'finance.settings.manage', 'Bạn không có quyền cấu hình Tài chính.');
+    }
     return this.database.transaction(actor.tenantId, (db) => saveSettings(db, actor.tenantId, actor.userId, input));
   }
 

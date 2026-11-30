@@ -59,7 +59,6 @@ export function canSeeBalances(c: FinanceCapabilities | null): boolean {
     c.canManageAccounts ||
     c.canReadReports ||
     c.receipt.approve ||
-    c.receipt.reverse === true || c.payment.reverse === true || c.transfer.reverse === true ||
     c.payment.approve ||
     c.transfer.approve
   );
@@ -89,7 +88,7 @@ export function canOpenPage(c: FinanceCapabilities | null, path: string): boolea
     case '/reports':
       return c.canReadReports;
     case '/settings':
-      return c.canManageSettings;
+      return c.canManageSettings || c.canLockBooks === true;
     default:
       return true;
   }

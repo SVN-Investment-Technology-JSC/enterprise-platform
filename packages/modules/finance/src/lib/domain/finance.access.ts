@@ -57,6 +57,7 @@ export function hasAnyFinanceAccess(actor: FinanceActor): boolean {
     approvableKinds(actor).length > 0 ||
     can(actor, 'finance.account.manage') ||
     can(actor, 'finance.report.read') ||
-    can(actor, 'finance.settings.manage')
+    can(actor, 'finance.settings.manage') ||
+    can(actor, 'finance.books.lock')
   );
 }

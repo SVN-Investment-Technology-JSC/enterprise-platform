@@ -783,6 +783,7 @@ export interface FinanceCapabilities {
   canManageAccounts: boolean;
   canReadReports: boolean;
   canManageSettings: boolean;
+  canLockBooks?: boolean;
   procedureAvailable: boolean;
 }
 
