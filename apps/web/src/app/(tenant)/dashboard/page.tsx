@@ -2,6 +2,7 @@ import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-iden
 import type { UniversalTaskDto } from '@enterprise-platform/contracts-task-approval';
 import { UserAvatar } from '@enterprise-platform/feature-chat';
 import { isLauncherOnlyModule } from '@enterprise-platform/feature-module-shell';
+import { ChevronRight } from 'lucide-react';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -154,6 +155,7 @@ const WORK_STATUS: Record<string, { label: string; className: string }> = {
   todo: { label: 'Chưa làm', className: 'bg-slate-100 text-slate-700' },
   in_progress: { label: 'Đang làm', className: 'bg-blue-50 text-blue-700' },
   review: { label: 'Chờ duyệt', className: 'bg-[#fff6d6] text-[#8a6400]' },
+  blocked: { label: 'Vướng mắc', className: 'bg-red-50 text-red-700' },
 };
 
 const BUCKET_LABEL: Record<string, string> = {
@@ -322,8 +324,10 @@ export default async function TenantPortalPage() {
       key: `item-${entry.item.id}`,
       code: entry.item.code,
       title: entry.item.title,
-      where: entry.projectCode,
-      whereTitle: entry.projectName,
+      projectKey: entry.item.projectId,
+      projectCode: entry.projectCode,
+      projectName: entry.projectName,
+      projectHref: `/modules/workspace?project=${encodeURIComponent(entry.item.projectId)}&${RETURN_HOME}`,
       priority: entry.item.priority,
       status: entry.item.status,
       bucket: entry.bucket,
@@ -333,14 +337,40 @@ export default async function TenantPortalPage() {
       key: `task-${entry.task.id}`,
       code: entry.task.code,
       title: entry.task.title,
-      where: 'Công việc khác',
-      whereTitle: entry.awaitingMyApproval ? 'Chờ bạn duyệt' : 'Công việc khác',
+      projectKey: 'standalone',
+      projectCode: '',
+      projectName: 'Công việc khác (không thuộc dự án)',
+      projectHref: `/modules/workspace?${RETURN_HOME}#my-work`,
       priority: entry.task.priority,
       status: entry.awaitingMyApproval ? 'review' : entry.task.status,
       bucket: entry.bucket,
       href: `/modules/workspace?${RETURN_HOME}#tasks/${encodeURIComponent(entry.task.id)}`,
     })),
   ].sort((left, right) => bucketRank(left.bucket) - bucketRank(right.bucket));
+  // Gom theo dự án: dự án có việc gấp nhất (quá hạn) lên đầu; trong dự án giữ thứ tự gấp trước. Việc lẻ không thuộc dự án
+  // nào nằm cuối.
+  const workGroups = (() => {
+    const groups = new Map<string, { key: string; code: string; name: string; href: string; rows: typeof workToDo }>();
+    for (const work of workToDo) {
+      const group = groups.get(work.projectKey) ?? {
+        key: work.projectKey,
+        code: work.projectCode,
+        name: work.projectName,
+        href: work.projectHref,
+        rows: [],
+      };
+      group.rows.push(work);
+      groups.set(work.projectKey, group);
+    }
+    return [...groups.values()].sort(
+      (left, right) =>
+        Number(left.key === 'standalone') - Number(right.key === 'standalone') ||
+        bucketRank(left.rows[0]?.bucket ?? '') - bucketRank(right.rows[0]?.bucket ?? '') ||
+        left.name.localeCompare(right.name, 'vi'),
+    );
+  })();
+  // Mỗi dự án là một nhóm gập lại sẵn (chỉ thấy tên dự án và số việc); mở ra mới thấy các việc.
+  const visibleWorkGroups = workGroups;
   // Trang chủ là việc CỦA BẠN: chỉ sự cố được giao cho mình hoặc do mình ghi nhận. Không hiện sự cố của người khác;
   // xem toàn bộ thì vào module Bảo trì.
   const sameUser = (left: string | undefined, right: string) => left?.toLowerCase() === right.toLowerCase();
@@ -573,7 +603,7 @@ export default async function TenantPortalPage() {
                           : 'bg-emerald-500'
                     }
                   />
-                  <Cell strong title={task.title}>{task.title}{task.code ? ` · ${task.code}` : ''}</Cell>
+                  <Cell strong title={task.title}>{task.title}</Cell>
                   <Cell small title={task.requester?.fullName}>
                     {task.requester?.fullName ?? '—'}
                     {task.createdOnBehalf ? ' (tạo hộ)' : ''}
@@ -668,45 +698,64 @@ export default async function TenantPortalPage() {
         >
           {workToDo.length > 0 ? (
             <GroupTable
-              columns="22px minmax(220px,1fr) 150px 130px 120px 110px"
-              headings={['CÔNG VIỆC', 'DỰ ÁN', 'ƯU TIÊN', 'HẠN', 'TRẠNG THÁI']}
+              columns="22px minmax(220px,1fr) 130px 120px 110px"
+              headings={['CÔNG VIỆC', 'ƯU TIÊN', 'HẠN', 'TRẠNG THÁI']}
               footer={
-                workToDo.length > GROUP_ROWS ? (
+                workToDo.length > 0 ? (
                   <a href="/modules/workspace#my-work" className="font-semibold text-blue-700 hover:text-blue-800">
-                    Xem đủ {workToDo.length} công việc trong Workspace
+                    Xem chi tiết
                   </a>
                 ) : undefined
               }
             >
-              {workToDo.slice(0, GROUP_ROWS).map((work) => {
-                const priority = WORK_PRIORITY[work.priority];
-                const status = WORK_STATUS[work.status];
-                return (
-                  <GroupRow
-                    key={work.key}
-                    columns="22px minmax(220px,1fr) 150px 130px 120px 110px"
-                    href={work.href}
+              {visibleWorkGroups.map((group) => (
+                <details key={group.key} className="group/work border-t border-[#f1f3f6]">
+                  <summary
+                    title={group.code ? `${group.code} · ${group.name}` : group.name}
+                    className="flex cursor-pointer list-none items-center gap-2 bg-[#f8fafc] px-5 py-2.5 text-[14px] text-[#18181b] hover:text-blue-700 [&::-webkit-details-marker]:hidden"
                   >
-                    <Dot className={priority?.dot ?? 'bg-amber-500'} />
-                    <Cell strong title={`${work.code} · ${work.title}`}>
-                      <span className="mr-1.5 font-normal text-slate-500">{work.code}</span>
-                      {work.title}
-                    </Cell>
-                    <Cell muted title={work.whereTitle}>{work.where}</Cell>
-                    <Cell small>{priority?.label ?? work.priority}</Cell>
-                    <Cell small>
-                      <span className={work.bucket === 'overdue' ? 'font-semibold text-red-600' : undefined}>
-                        {BUCKET_LABEL[work.bucket] ?? '—'}
-                      </span>
-                    </Cell>
-                    <span>
-                      <Pill className={status?.className ?? 'bg-slate-100 text-slate-700'}>
-                        {status?.label ?? work.status}
-                      </Pill>
+                    <ChevronRight
+                      aria-hidden
+                      className="size-4 shrink-0 text-slate-500 transition-transform group-open/work:rotate-90"
+                    />
+                    {group.code ? <span className="tabular-nums font-normal text-slate-500">{group.code}</span> : null}
+                    <span className="min-w-0 flex-1 truncate font-bold">{group.name}</span>
+                    <span className="whitespace-nowrap text-[13px] font-medium text-slate-500">
+                      {group.rows.length} việc
+                      {group.rows.some((row) => row.bucket === 'overdue') ? (
+                        <span className="ml-2 font-semibold text-red-600">
+                          · Quá hạn {group.rows.filter((row) => row.bucket === 'overdue').length}
+                        </span>
+                      ) : null}
                     </span>
-                  </GroupRow>
-                );
-              })}
+                  </summary>
+                  <div>
+                    {group.rows.map((work) => {
+                      const priority = WORK_PRIORITY[work.priority];
+                      const status = WORK_STATUS[work.status];
+                      return (
+                        <GroupRow key={work.key} columns="22px minmax(220px,1fr) 130px 120px 110px" href={work.href}>
+                          <Dot className={priority?.dot ?? 'bg-amber-500'} />
+                          <Cell strong title={work.title}>
+                            {work.title}
+                          </Cell>
+                          <Cell small>{priority?.label ?? work.priority}</Cell>
+                          <Cell small>
+                            <span className={work.bucket === 'overdue' ? 'font-semibold text-red-600' : undefined}>
+                              {BUCKET_LABEL[work.bucket] ?? '—'}
+                            </span>
+                          </Cell>
+                          <span>
+                            <Pill className={status?.className ?? 'bg-slate-100 text-slate-700'}>
+                              {status?.label ?? work.status}
+                            </Pill>
+                          </span>
+                        </GroupRow>
+                      );
+                    })}
+                  </div>
+                </details>
+              ))}
             </GroupTable>
           ) : (
             <Empty>Không có công việc nào cần bạn xử lý.</Empty>

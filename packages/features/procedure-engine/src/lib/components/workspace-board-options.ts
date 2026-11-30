@@ -53,9 +53,4 @@ export const SOURCE_FILTER_OPTIONS = [
   { value: 'oneoffice_history', label: '1Office (lịch sử)' },
 ];
 
-export const DATE_SORT_OPTIONS = [
-  { value: 'newest', label: 'Mới nhất' },
-  { value: 'oldest', label: 'Cũ nhất' },
-];
-
 export const PAGE_SIZE_OPTIONS = [15, 30, 45, 60].map((size) => ({ value: String(size), label: `${size} / trang` }));

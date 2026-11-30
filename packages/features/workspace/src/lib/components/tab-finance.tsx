@@ -159,14 +159,15 @@ export function TabFinance({ projectId, initial, onChanged }: TabFinanceProps) {
 
   return (
     <div className={styles.tabBody}>
-      <section className={styles.finSummary} aria-label="Tổng quan tài chính dự án">
-        <div className={styles.finKpis}>
+      {/* `data-fin`: móc để khung xem nhanh dự án xếp lại thẻ số khi hẹp (project-quick-panel.module.scss); trang dự án không dùng. */}
+      <section className={styles.finSummary} aria-label="Tổng quan tài chính dự án" data-fin="summary">
+        <div className={styles.finKpis} data-fin="kpis">
           <Tooltip content={formatVnd(contract)}>
-            <div className={styles.finKpi}>
+            <div className={styles.finKpi} data-fin="kpi" data-fin-editable="">
               <span className={styles.finKpiLabel}>Giá trị hợp đồng (trước VAT)</span>
               <span className={styles.finKpiValue}>{formatVndCompact(contract)}</span>
               <span className={styles.finKpiSub}>{contract == null ? 'Chưa nhập hợp đồng' : formatVnd(contract)}</span>
-              <button type="button" className={styles.finKpiEdit} onClick={() => setEditing(true)}>
+              <button type="button" className={styles.finKpiEdit} data-fin="edit" onClick={() => setEditing(true)}>
                 <Pencil size={12} aria-hidden /> Sửa
               </button>
             </div>
@@ -174,7 +175,7 @@ export function TabFinance({ projectId, initial, onChanged }: TabFinanceProps) {
           {data ? (
             <>
               <Tooltip content={`${data.totals.receiptCount} phiếu thu hạch toán cho dự án`}>
-                <div className={styles.finKpi}>
+                <div className={styles.finKpi} data-fin="kpi">
                   <span className={styles.finKpiLabel}>Đã thu</span>
                   <span className={styles.finKpiValue}>{formatVndCompact(data.totals.received)}</span>
                   <span className={styles.finKpiSub}>
@@ -185,7 +186,7 @@ export function TabFinance({ projectId, initial, onChanged }: TabFinanceProps) {
                 </div>
               </Tooltip>
               <Tooltip content={`${data.totals.paymentCount} phiếu chi hạch toán cho dự án`}>
-                <div className={styles.finKpi}>
+                <div className={styles.finKpi} data-fin="kpi">
                   <span className={styles.finKpiLabel}>Đã chi (chi phí thực tế)</span>
                   <span className={styles.finKpiValue}>{formatVndCompact(data.totals.paid)}</span>
                   <span className={styles.finKpiSub}>
@@ -196,9 +197,7 @@ export function TabFinance({ projectId, initial, onChanged }: TabFinanceProps) {
                 </div>
               </Tooltip>
               <Tooltip content="Đã thu trừ đã chi, tính trên phiếu đã ghi sổ; biên lợi nhuận tính trên đã thu">
-                <div
-                  className={styles.finKpi}
-                >
+                <div className={styles.finKpi} data-fin="kpi">
                   <span className={styles.finKpiLabel}>Lợi nhuận</span>
                   <span
                     className={`${styles.finKpiValue} ${profit != null && profit < 0 ? styles.finNegative : profit ? styles.finPositive : ''}`}
@@ -212,10 +211,10 @@ export function TabFinance({ projectId, initial, onChanged }: TabFinanceProps) {
           ) : null}
         </div>
         {data ? (
-          <div className={styles.finFoot}>
+          <div className={styles.finFoot} data-fin="foot">
             {contractPositive ? (
               <Tooltip content={`Đã thu ${formatVnd(received)} / ${formatVnd(contract)}`}>
-                <div className={styles.finCollect}>
+                <div className={styles.finCollect} data-fin="collect">
                   <span className={styles.finFootLabel}>Tiến độ thu tiền</span>
                   <span className={styles.finTrack} role="img" aria-label={`Đã thu ${formatPercent(collected)} giá trị hợp đồng`}>
                     <span className={styles.finFill} style={{ width: `${collected}%` }} />

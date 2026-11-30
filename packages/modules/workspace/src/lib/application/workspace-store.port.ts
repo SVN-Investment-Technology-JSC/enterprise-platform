@@ -466,6 +466,15 @@ export interface WorkspaceStore {
       projectId: string,
       userId: string,
     ): Promise<ProjectRole | undefined>;
+    /**
+     * Vai trò của một người trong nhiều dự án, MỘT câu SQL cho cả lô (danh sách dự án gọi mỗi trang một lần, thay vì
+     * `roleOf` từng dự án). Dự án người đó không phải thành viên thì vắng khỏi Map.
+     */
+    rolesIn(
+      tenantId: string,
+      userId: string,
+      projectIds: readonly string[],
+    ): Promise<ReadonlyMap<string, ProjectRole>>;
     replaceAll(
       tenantId: string,
       projectId: string,

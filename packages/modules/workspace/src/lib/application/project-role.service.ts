@@ -35,6 +35,8 @@ const DEFAULT_MAP: PermissionMap = new Map(
  */
 export class ProjectRoleService {
   private readonly cache = new Map<string, { value: PermissionMap; expiresAt: number }>();
+  /** Lần đọc bảng vai đang chạy theo tenant: nhiều lời gọi cùng lúc khi bộ nhớ đệm nguội dùng chung một truy vấn. */
+  private readonly loading = new Map<string, Promise<PermissionMap>>();
 
   constructor(private readonly store: WorkspaceStore) {}
 
@@ -63,7 +65,7 @@ export class ProjectRoleService {
       name,
       permissions: cleanPermissions(input?.permissions),
     });
-    this.cache.delete(actor.tenantId);
+    this.invalidate(actor.tenantId);
     return this.list(actor);
   }
 
@@ -81,7 +83,7 @@ export class ProjectRoleService {
       name,
       permissions: current.locked ? PROJECT_PERMISSIONS : cleanPermissions(input?.permissions),
     });
-    this.cache.delete(actor.tenantId);
+    this.invalidate(actor.tenantId);
     return this.list(actor);
   }
 
@@ -99,7 +101,7 @@ export class ProjectRoleService {
       );
     }
     await this.store.roleDefinition.remove(actor.tenantId, key);
-    this.cache.delete(actor.tenantId);
+    this.invalidate(actor.tenantId);
     return this.list(actor);
   }
 
@@ -124,16 +126,35 @@ export class ProjectRoleService {
   private async permissionMap(tenantId: string): Promise<PermissionMap> {
     const cached = this.cache.get(tenantId);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
-    try {
-      const rows = await this.store.roleDefinition.list(tenantId);
-      const value: PermissionMap = new Map(
-        rows.map((row) => [row.key, cleanPermissions(row.permissions)]),
-      );
-      this.cache.set(tenantId, { value, expiresAt: Date.now() + CACHE_TTL_MS });
-      return value;
-    } catch {
-      return DEFAULT_MAP;
-    }
+    const pending = this.loading.get(tenantId);
+    if (pending) return pending;
+    // Chuỗi `.then` để mọi bước chạy SAU khi `load` đã được gán (kể cả khi store ném lỗi đồng bộ).
+    const load: Promise<PermissionMap> = Promise.resolve()
+      .then(() => this.store.roleDefinition.list(tenantId))
+      .then(
+        (rows) => {
+          const value: PermissionMap = new Map(
+            rows.map((row) => [row.key, cleanPermissions(row.permissions)]),
+          );
+          // Vai vừa bị sửa trong lúc đang đọc (`invalidate` đã gỡ lần đọc này): không ghi bản cũ vào bộ nhớ đệm.
+          if (this.loading.get(tenantId) === load) {
+            this.cache.set(tenantId, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+          }
+          return value;
+        },
+        () => DEFAULT_MAP,
+      )
+      .finally(() => {
+        if (this.loading.get(tenantId) === load) this.loading.delete(tenantId);
+      });
+    this.loading.set(tenantId, load);
+    return load;
+  }
+
+  /** Bỏ bộ nhớ đệm vai của tenant (kể cả lần đọc đang chạy) sau khi thêm / sửa / xoá vai. */
+  private invalidate(tenantId: string): void {
+    this.cache.delete(tenantId);
+    this.loading.delete(tenantId);
   }
 }
 

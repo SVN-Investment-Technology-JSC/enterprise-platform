@@ -2,11 +2,14 @@ import type { ChatMemberView, ChatMessageView, ChatPerson } from '@enterprise-pl
 import {
   applyMention,
   canEdit,
+  dateTimeLabel,
   dayLabel,
   deliveryStatus,
   findMentionQuery,
   fold,
+  isSafeLink,
   keptMentions,
+  linkHost,
   mergeMessages,
   namePastedFile,
   previewText,
@@ -152,6 +155,33 @@ describe('chữ hiển thị', () => {
   it('tin hệ thống của nhóm', () => {
     expect(systemText({ type: 'members.added', userIds: [AN, BINH] }, 'Bạn', nameOf)).toBe('Bạn đã thêm Nguyễn Văn An, Trần Thị Bình vào nhóm');
     expect(systemText({ type: 'title.changed', title: 'Kế toán' }, 'An', nameOf)).toBe('An đã đổi tên nhóm thành "Kế toán"');
+    expect(systemText({ type: 'avatar.changed' }, 'An', nameOf)).toBe('An đã đổi ảnh nhóm');
+    expect(systemText({ type: 'avatar.changed', removed: true }, 'Bạn', nameOf)).toBe('Bạn đã gỡ ảnh nhóm');
+  });
+
+  it('xem trước tin "đổi ảnh nhóm" ở danh sách', () => {
+    const preview = {
+      id: 'm9',
+      senderId: AN,
+      kind: 'system' as const,
+      excerpt: '',
+      attachmentCount: 0,
+      hasImage: false,
+      isDeleted: false,
+      systemEvent: { type: 'avatar.changed' as const },
+      createdAt: '2026-10-23T08:00:00.000Z',
+    };
+    expect(previewText(preview, { me: ME, kind: 'group', nameOf })).toBe('Nguyễn Văn An đã đổi ảnh nhóm');
+  });
+
+  it('ngày giờ dd/MM/yyyy HH:mm, tên miền và liên kết an toàn của mục chia sẻ', () => {
+    expect(dateTimeLabel(new Date(2026, 10, 5, 8, 7).toISOString())).toBe('05/11/2026 08:07');
+    expect(dateTimeLabel(null)).toBe('');
+    expect(linkHost('https://www.example.com/a?b=1')).toBe('example.com');
+    expect(linkHost('khong-phai-url')).toBe('khong-phai-url');
+    expect(isSafeLink('https://example.com')).toBe(true);
+    expect(isSafeLink('data:text/html,abc')).toBe(false);
+    expect(isSafeLink('ftp://example.com/tep')).toBe(false);
   });
 
   it('ảnh dán từ khay nhớ tạm được đặt tên riêng', () => {

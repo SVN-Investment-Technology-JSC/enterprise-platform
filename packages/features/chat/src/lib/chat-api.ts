@@ -9,11 +9,14 @@ import {
   type ChatMessagePage,
   type ChatMessageView,
   type ChatReaction,
+  type ChatSharedKind,
+  type ChatSharedPage,
   type ChatUnreadSummary,
   type InitiateChatAttachmentResponse,
   type MyProfile,
   type PeopleDirectory,
   type SendChatMessageRequest,
+  type SetChatGroupAvatarRequest,
   type SendChatMessageResponse,
   type UpdateChatConversationRequest,
   type UpdateChatMessageRequest,
@@ -65,6 +68,19 @@ export const chatApi = {
   removeMember: (id: string, userId: string) =>
     request<ChatConversationView>(`${conversation(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
   leave: (id: string) => request<void>(`${conversation(id)}/leave`, { method: 'POST' }),
+  /** Xoá lịch sử trò chuyện phía mình (người khác vẫn thấy đủ). */
+  clearHistory: (id: string) => request<void>(`${conversation(id)}/clear`, { method: 'POST' }),
+  /** Ảnh/video, tệp, liên kết đã gửi trong cuộc (mới đến cũ); `before` là `nextBefore` của trang trước. */
+  shared: (id: string, kind: ChatSharedKind, options: { readonly before?: string | null; readonly limit?: number } = {}) => {
+    const query = new URLSearchParams({ kind });
+    if (options.before) query.set('before', options.before);
+    if (options.limit) query.set('limit', String(options.limit));
+    return request<ChatSharedPage>(`${conversation(id)}/shared?${query.toString()}`);
+  },
+  /** Đặt ảnh nhóm từ một ảnh đã gửi trong chính nhóm đó. */
+  setGroupAvatar: (id: string, attachmentId: string) =>
+    request<ChatConversationView>(`${conversation(id)}/avatar`, json('PUT', { attachmentId } satisfies SetChatGroupAvatarRequest)),
+  removeGroupAvatar: (id: string) => request<ChatConversationView>(`${conversation(id)}/avatar`, { method: 'DELETE' }),
   messages: (id: string, before?: string) =>
     request<ChatMessagePage>(`${conversation(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   send: (id: string, body: SendChatMessageRequest) => request<SendChatMessageResponse>(`${conversation(id)}/messages`, json('POST', body)),

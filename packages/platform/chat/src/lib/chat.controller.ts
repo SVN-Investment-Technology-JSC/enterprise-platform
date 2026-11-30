@@ -6,6 +6,7 @@ import type {
   MarkChatReadRequest,
   ReactChatMessageRequest,
   SendChatMessageRequest,
+  SetChatGroupAvatarRequest,
   UpdateChatConversationRequest,
   UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-chat';
@@ -23,8 +24,9 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { ChatService } from './chat.service.js';
 
 /**
@@ -95,6 +97,73 @@ export class ChatController {
   async leave(@Req() request: Request, @Param('id') id: string) {
     const principal = await this.writer(request);
     await this.chat.leave(principal, id);
+  }
+
+  /** Xoá lịch sử trò chuyện phía mình; chỉ ảnh hưởng người gọi, người khác vẫn thấy đầy đủ. */
+  @Post('conversations/:id/clear')
+  @HttpCode(204)
+  async clear(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    await this.chat.clearHistory(principal, id);
+  }
+
+  /** Mục chia sẻ: `kind` là `media` (ảnh, video), `file` hoặc `link`; `before` là `nextBefore` của trang trước. */
+  @Get('conversations/:id/shared')
+  async shared(
+    @Req() request: Request,
+    @Param('id') id: string,
+    @Query('kind') kind?: string,
+    @Query('before') before?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.chat.shared(await this.access.principal(request), id, { kind, before, limit });
+  }
+
+  @Put('conversations/:id/avatar')
+  async setAvatar(@Req() request: Request, @Param('id') id: string, @Body() body: SetChatGroupAvatarRequest) {
+    const principal = await this.writer(request);
+    return this.chat.setGroupAvatar(principal, id, body?.attachmentId);
+  }
+
+  @Delete('conversations/:id/avatar')
+  async removeAvatar(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    return this.chat.removeGroupAvatar(principal, id);
+  }
+
+  /**
+   * Ảnh đại diện nhóm, chỉ thành viên xem được. Byte đã kiểm chữ ký ảnh, trả kèm `nosniff` và CSP chặn mọi thứ để
+   * trình duyệt chỉ coi đây là ảnh (cùng kiểu ảnh đại diện người dùng). `v` khớp phiên bản hiện tại thì cache lâu dài.
+   */
+  @Get('conversations/:id/avatar')
+  @HttpCode(200)
+  async avatar(
+    @Req() request: Request,
+    @Res() response: Response,
+    @Param('id') id: string,
+    @Query('v') version?: string,
+  ): Promise<void> {
+    const avatar = await this.chat.groupAvatar(await this.access.principal(request), id);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!avatar) {
+      response.setHeader('Cache-Control', 'private, no-cache');
+      response.status(404).end();
+      return;
+    }
+    const etag = `"chat-avatar-${id.toLowerCase()}-${avatar.version}"`;
+    response.setHeader('ETag', etag);
+    response.setHeader(
+      'Cache-Control',
+      version === String(avatar.version) ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+    );
+    if (request.get('if-none-match') === etag) {
+      response.status(304).end();
+      return;
+    }
+    response.setHeader('Content-Type', avatar.contentType);
+    response.setHeader('Content-Security-Policy', "default-src 'none'");
+    response.setHeader('Content-Disposition', 'inline');
+    response.status(200).send(Buffer.from(avatar.body));
   }
 
   @Get('conversations/:id/messages')

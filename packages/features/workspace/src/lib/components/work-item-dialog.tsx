@@ -27,6 +27,8 @@ export interface WorkItemDialogProps {
   readonly children: ReactNode;
   /** Cột phụ bên phải, ví dụ lịch sử hoạt động. */
   readonly aside: ReactNode;
+  /** Lớp thêm cho lớp phủ, ví dụ khi hộp mở từ khung xem nhanh dự án (cần nằm trên khung đó). */
+  readonly overlayClassName?: string;
 }
 
 /**
@@ -44,6 +46,7 @@ export function WorkItemDialog({
   back,
   children,
   aside,
+  overlayClassName,
 }: WorkItemDialogProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -64,7 +67,11 @@ export function WorkItemDialog({
   if (!mounted) return null;
 
   return createPortal(
-    <div className={styles.itemOverlay} role="presentation" onMouseDown={onClose}>
+    <div
+      className={overlayClassName ? `${styles.itemOverlay} ${overlayClassName}` : styles.itemOverlay}
+      role="presentation"
+      onMouseDown={onClose}
+    >
       <div
         className={styles.itemDialog}
         role="dialog"

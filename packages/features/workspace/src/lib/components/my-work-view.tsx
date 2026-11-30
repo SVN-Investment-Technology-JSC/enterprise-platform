@@ -1554,11 +1554,17 @@ function StandaloneBody({
         {renderCells(order, {
           work: (
             <th scope="row">
-              <button type="button" className={styles.groupToggle} aria-expanded={open} onClick={onToggle}>
-                {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-                <ClipboardList size={14} aria-hidden /> Công việc khác
-                <span className={styles.groupSummaryMuted}>· {total} việc</span>
-              </button>
+              <div className={styles.workCell}>
+                <button type="button" className={styles.groupToggle} aria-expanded={open} onClick={onToggle}>
+                  {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                  {/* Cùng bố cục dòng dự án (mã, rồi tên) để các nhóm thẳng hàng; ở đây chỗ của mã là biểu tượng. */}
+                  <span className={styles.treeCode}>
+                    <ClipboardList size={14} aria-hidden />
+                  </span>
+                  <span className={styles.workTitle}>Công việc khác</span>
+                  <span className={styles.groupSummaryMuted}>· {total} việc</span>
+                </button>
+              </div>
             </th>
           ),
           assigner: <td />,

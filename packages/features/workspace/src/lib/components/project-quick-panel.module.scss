@@ -1,0 +1,889 @@
+/*
+ * Khung xem nhanh dự án ("Split Workspace") ở trang danh sách Dự án.
+ *  - Màn rộng: danh sách và khung chia đôi theo chiều ngang, danh sách co lại (bớt cột phụ).
+ *  - Màn hẹp (< 1100px): khung phủ lên danh sách như ngăn kéo trượt từ cạnh phải, có lớp mờ phía sau.
+ * Các khối bên trong (thẻ số, bảng, nhãn trạng thái...) dùng lại lớp của workspace.module.scss; ở đây chỉ có bố cục riêng.
+ */
+
+$narrow: 1099.98px;
+/* Điện thoại và máy tính bảng dọc: khung phủ kín bề ngang. */
+$phone: 768px;
+/* Nút trao đổi nổi ở góc phải dưới (54px, cách mép 22px): chừa chỗ để nó không che nút / ô cuối của khung. */
+$fab-clearance: 84px;
+
+/* Hàng chứa thẻ danh sách và khung xem nhanh. Luôn có mặt (kể cả khi khung đóng) để thẻ danh sách không dựng lại. */
+.split {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.listPane {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Bảng dự án khi chia đôi: chỉ còn các cột chính nên không cần rộng 1380px; hẹp hơn nữa thì cuộn ngang như cũ. */
+.compactTable.compactTable {
+  min-width: 640px;
+}
+
+/* Dòng dự án bấm được để mở khung xem nhanh; dòng đang xem được tô nhẹ. */
+.quickRow {
+  cursor: pointer;
+}
+
+.rowActive td {
+  background: #eff6ff !important;
+}
+
+.rowActive td:first-child {
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.panel {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--quick-panel-w, 560px);
+  min-width: 380px;
+  max-width: calc(100% - 420px);
+  min-height: 320px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-lg);
+  background: var(--ep-surface);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 8%);
+  animation: quickPanelIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Các khối bên trong (thẻ số, hàng công việc) xếp theo bề ngang của CHÍNH khung, ở cả chế độ chia đôi lẫn ngăn kéo. */
+  container: quickpanel / inline-size;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+
+  @media (max-width: $narrow) {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 58;
+    width: min(var(--quick-panel-w, 560px), 100vw);
+    min-width: 0;
+    max-width: 100vw;
+    height: auto !important;
+    margin: 0 !important;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+    box-shadow: -12px 0 30px rgb(0 0 0 / 14%);
+  }
+
+  @media (max-width: $phone) {
+    width: 100vw;
+    border-left-width: 0;
+  }
+}
+
+@keyframes quickPanelIn {
+  from {
+    opacity: 0.6;
+    transform: translateX(20px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Lớp mờ dưới ngăn kéo, chỉ có ở màn hẹp; bấm vào là đóng khung. Dưới hộp thoại (70) và menu (60). */
+.backdrop {
+  display: none;
+
+  @media (max-width: $narrow) {
+    position: fixed;
+    inset: 0;
+    z-index: 57;
+    display: block;
+    background: rgb(15 23 42 / 32%);
+  }
+}
+
+/* Tay nắm ở mép trái để kéo đổi bề rộng khung. */
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  z-index: 2;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+
+  &::after {
+    position: absolute;
+    top: 12px;
+    bottom: 12px;
+    left: 4px;
+    width: 2px;
+    border-radius: 2px;
+    background: transparent;
+    content: '';
+    transition: background-color 0.15s ease;
+  }
+
+  &:hover::after,
+  &:focus-visible::after,
+  &[data-dragging='true']::after {
+    background: #2563eb;
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.head {
+  flex: none;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--ep-border);
+
+  @media (max-width: $phone) {
+    padding: 10px 12px 8px;
+  }
+}
+
+/* Điện thoại: bỏ ô viết tắt của dự án cho tên có thêm chỗ. */
+.avatar {
+  display: inline-flex;
+  flex: none;
+}
+
+@container quickpanel (max-width: 420px) {
+  .avatar {
+    display: none;
+  }
+}
+
+.headTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.titleBox {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 2px;
+  color: var(--ep-text-muted);
+  font-size: 12.5px;
+}
+
+.metaSep {
+  color: var(--ep-border-strong);
+}
+
+.headActions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ep-radius);
+  background: transparent;
+  color: var(--ep-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-hover);
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+  }
+}
+
+.statusRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.dateRange {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ep-text-sub);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* Thanh tab cuộn ngang khi chật; mép còn tab bị khuất thì mờ dần để người dùng biết còn nữa. */
+.tabsWrap {
+  position: relative;
+  flex: none;
+  border-bottom: 1px solid var(--ep-border);
+
+  &::before,
+  &::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 1;
+    width: 28px;
+    content: '';
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+
+  &::before {
+    left: 0;
+    background: linear-gradient(to right, var(--ep-surface), transparent);
+  }
+
+  &::after {
+    right: 0;
+    background: linear-gradient(to left, var(--ep-surface), transparent);
+  }
+
+  &[data-more-start='true']::before,
+  &[data-more-end='true']::after {
+    opacity: 1;
+  }
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 10px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.tab,
+.tabActive {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ep-text-sub);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: -2px;
+  }
+}
+
+.tabActive {
+  border-bottom-color: #2563eb;
+  color: var(--ep-text);
+  font-weight: 600;
+}
+
+.tabCount {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ep-line);
+  color: var(--ep-text-sub);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  &:hover {
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  /* Màn hẹp: nút trao đổi nổi nằm đè góc dưới; chừa thêm chỗ để ô / nút cuối không bị che. */
+  @media (max-width: $narrow) {
+    padding-bottom: 40px;
+  }
+
+  @media (max-width: $phone) {
+    padding: 12px 12px 40px;
+  }
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Khung hẹp: bốn thẻ số xếp 2 × 2. */
+@container quickpanel (max-width: 600px) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.statSub {
+  display: block;
+  margin-top: 2px;
+  color: var(--ep-text-muted);
+  font-size: 12px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+
+  h3 {
+    margin: 0 !important;
+  }
+}
+
+.infoList {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13px;
+
+  dt {
+    color: var(--ep-text-muted);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.description {
+  white-space: pre-wrap;
+}
+
+.recentList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  /* Bấm vào hàng (ngoài ô tích, ô hạn, chip trạng thái) mở hộp chi tiết công việc. */
+  li {
+    display: grid;
+    grid-template-areas: 'check title due status';
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px 10px;
+    min-height: 40px;
+    margin: 0 -8px;
+    padding: 6px 8px;
+    border-top: 1px solid var(--ep-line);
+    border-radius: var(--ep-radius);
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--ep-hover);
+    }
+  }
+
+  li:first-child {
+    border-top: 0;
+  }
+}
+
+.recentCheck {
+  display: inline-flex;
+  grid-area: check;
+}
+
+.recentTitle {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: title;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.recentDue {
+  grid-area: due;
+}
+
+.recentStatus {
+  grid-area: status;
+  justify-self: end;
+}
+
+/* Khung hẹp: tên một dòng riêng, hạn và trạng thái xuống dòng dưới; không tràn ngang. */
+@container quickpanel (max-width: 520px) {
+  .recentList li {
+    grid-template-areas:
+      'check title title'
+      'check due status';
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .recentCheck {
+    align-self: start;
+    padding-top: 2px;
+  }
+}
+
+/* Ô tích hoàn thành: vùng bấm đủ lớn trên màn cảm ứng. */
+.doneBox {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* Tên công việc bấm được (mở hộp chi tiết): trông như chữ thường, gạch chân khi rê chuột. */
+.itemLink {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ep-text);
+  font: inherit;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ep-link);
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+  }
+}
+
+.childBadge {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--ep-line);
+  color: var(--ep-text-sub);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.itemTitle {
+  overflow-wrap: anywhere;
+}
+
+/* Mã chỉ là chữ mờ, không nền màu. */
+.code {
+  color: var(--ep-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.date {
+  color: var(--ep-text-sub);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.overdue {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.footRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tableScroll {
+  overflow-x: auto;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-lg);
+}
+
+/* Bảng công việc trong khung: chữ dài xuống dòng, không cắt "…". Khung hẹp hơn bảng thì cuộn ngang bên trong. */
+.workTable {
+  min-width: 560px;
+
+  th,
+  td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  td {
+    height: auto;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  thead th {
+    white-space: nowrap;
+  }
+}
+
+.workRow {
+  cursor: pointer;
+}
+
+/* Nhóm công việc: dòng nhóm, nền nhạt, chữ đậm; không có chip trạng thái sửa được. */
+.phaseRow td {
+  background: var(--ep-surface-soft);
+}
+
+.phaseTitle {
+  font-weight: 700;
+}
+
+/* Ô tên của cây: thụt theo cấp (đặt bằng style), nút mở / thu nhánh đứng trước tên. */
+.treeCell {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.treeToggle,
+.treeSpacer {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+}
+
+.treeToggle {
+  padding: 0;
+  border: 0;
+  border-radius: var(--ep-radius);
+  background: transparent;
+  color: var(--ep-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-hover);
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: -2px;
+  }
+}
+
+/* Thanh chân khung: lối vào trang dự án đầy đủ, gọn một dòng, không đè nội dung. */
+.foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  /* Căn trái, chừa trống bên phải: nút trao đổi nổi (góc phải dưới màn hình) đè lên đó ở cả màn rộng lẫn hẹp. */
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 4px $fab-clearance calc(4px + env(safe-area-inset-bottom, 0px)) 16px;
+  border-top: 1px solid var(--ep-border);
+  background: var(--ep-surface-soft);
+  border-radius: 0 0 var(--ep-radius-lg) var(--ep-radius-lg);
+
+  @media (max-width: $narrow) {
+    border-radius: 0;
+  }
+
+  @media (max-width: $phone) {
+    padding-left: 12px;
+  }
+}
+
+.footLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Hộp chi tiết công việc mở từ khung: nằm trên khung và lớp mờ của khung (58/57), dưới form và menu (60, 70). */
+.itemOverlay.itemOverlay {
+  z-index: 59;
+
+  @media (max-width: $phone) {
+    > [role='dialog'] {
+      max-height: 92dvh;
+    }
+  }
+}
+
+/* Hàng sửa nhanh trên đầu hộp chi tiết công việc: trạng thái, hạn, lối mở ở trang dự án. */
+.itemToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-lg);
+  background: var(--ep-surface);
+}
+
+.itemToolbarField {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.itemToolbarLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  min-height: 32px;
+}
+
+.memberList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-top: 1px solid var(--ep-line);
+    font-size: 13px;
+  }
+
+  li:first-child {
+    border-top: 0;
+  }
+}
+
+.state {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--ep-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.stateError {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 0;
+  color: #b91c1c;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Khối "Công việc" ở Tổng quan: danh sách cả cây, cuộn ngay trong khối (khoảng 6 hàng), mép mờ khi còn nội dung. */
+.workListWrap {
+  position: relative;
+
+  &::before,
+  &::after {
+    position: absolute;
+    right: 0;
+    left: 0;
+    z-index: 1;
+    height: 22px;
+    content: '';
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+
+  &::before {
+    top: 0;
+    background: linear-gradient(to bottom, var(--ep-surface), transparent);
+  }
+
+  &::after {
+    bottom: 0;
+    background: linear-gradient(to top, var(--ep-surface), transparent);
+  }
+
+  &[data-more-start='true']::before,
+  &[data-more-end='true']::after {
+    opacity: 1;
+  }
+}
+
+.workList {
+  max-height: min(300px, 42dvh);
+  /* Hàng có lề âm để nền hover chạm mép khối: đệm lại để không bị cắt khi cuộn. */
+  padding: 0 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.phaseItem {
+  background: var(--ep-surface-soft);
+}
+
+/* Chỗ của ô tích ở dòng nhóm công việc (không có ô tích), giữ cột thẳng hàng. */
+.checkSpacer {
+  display: inline-block;
+  width: 18px;
+}
+
+/*
+ * Tab dùng lại từ trang dự án: không cho nội dung rộng hơn khung (bảng bên trong đã có vùng cuộn ngang riêng). Không đặt
+ * `overflow` ở đây để menu / bảng lọc xổ ra từ tab không bị cắt.
+ */
+.tabFrame {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/*
+ * Tab Chi phí (`TabFinance`) trong khung: thẻ số mặc định 4 cột cho trang rộng; trong khung xếp 2 cột (1 cột khi rất
+ * hẹp), nhãn và dòng phụ xuống dòng thay vì cắt "…", nút Sửa giữ ở góc thẻ mà không đè nhãn, thanh thu tiền và dòng nháp
+ * xếp dọc. Chỉ áp trong khung (móc `data-fin` của tab-finance.tsx), trang dự án đầy đủ giữ nguyên.
+ */
+.finFrame.finFrame {
+  [data-fin='kpis'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--ep-border);
+  }
+
+  [data-fin='kpi'] {
+    padding: 12px 14px;
+    border-left: 0;
+    background: var(--ep-surface);
+
+    /* Nhãn, số, dòng phụ: đúng thứ tự ba thẻ span của mỗi thẻ số. */
+    > span {
+      overflow: visible;
+      white-space: normal;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+    }
+
+    > span:nth-of-type(2) {
+      font-size: 18px;
+    }
+
+    /* Số thẻ lẻ (chưa tải xong thu chi chỉ còn thẻ hợp đồng): thẻ cuối chiếm cả hàng, không để ô trống. */
+    &:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+
+  [data-fin-editable] > span:first-of-type {
+    padding-right: 52px;
+  }
+
+  [data-fin='edit'] {
+    top: 8px;
+    right: 8px;
+  }
+
+  [data-fin='foot'] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 14px;
+  }
+
+  [data-fin='collect'] {
+    min-width: 0;
+    max-width: none;
+  }
+}
+
+@container quickpanel (min-width: 860px) {
+  .finFrame.finFrame [data-fin='kpis'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container quickpanel (max-width: 360px) {
+  .finFrame.finFrame [data-fin='kpis'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

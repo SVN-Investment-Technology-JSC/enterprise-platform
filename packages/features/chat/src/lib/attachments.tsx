@@ -1,8 +1,10 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, X } from 'lucide-react';
+import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
 import { formatBytes } from './chat-model';
 import styles from './chat.module.scss';
@@ -32,9 +34,11 @@ export function attachmentUrl(id: string): Promise<string> {
   return request;
 }
 
-function useAttachmentUrl(id: string): string | undefined {
+/** URL ký sẵn của một tệp; `enabled = false` thì chưa xin (ví dụ ô ảnh chưa cuộn tới). */
+export function useAttachmentUrl(id: string, enabled = true): string | undefined {
   const [url, setUrl] = useState<string | undefined>(() => urls.get(id)?.url);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     void attachmentUrl(id)
       .then((value) => active && setUrl(value))
@@ -42,7 +46,7 @@ function useAttachmentUrl(id: string): string | undefined {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [enabled, id]);
   return url;
 }
 
@@ -55,41 +59,101 @@ function ImageThumb({ attachment, onOpen }: { attachment: ChatAttachmentView; on
   );
 }
 
-function fileIcon(contentType: string) {
+export function fileIcon(contentType: string) {
   if (contentType.includes('sheet') || contentType.includes('excel') || contentType === 'text/csv') return FileSpreadsheet;
   if (contentType.includes('zip') || contentType.includes('rar') || contentType.includes('7z')) return FileArchive;
   if (contentType.includes('pdf') || contentType.includes('word') || contentType.startsWith('text/')) return FileText;
   return FileIcon;
 }
 
-async function openFile(attachment: ChatAttachmentView): Promise<void> {
+export async function openFile(attachment: ChatAttachmentView): Promise<void> {
   const url = await attachmentUrl(attachment.id);
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-/** Ảnh hiện thành lưới xem nhanh (bấm để phóng to), tệp khác là thẻ có tên và dung lượng (bấm để mở/tải). */
-export function MessageAttachments({ attachments }: { attachments: readonly ChatAttachmentView[] }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const images = attachments.filter((attachment) => attachment.isImage);
-  const files = attachments.filter((attachment) => !attachment.isImage);
+/** Đặt một ảnh đã gửi làm ảnh nhóm; lỗi thì ném ra (nơi gọi đã báo lỗi) để hộp xem ảnh không tự đóng. */
+export type SetGroupAvatar = (attachment: ChatAttachmentView) => Promise<void>;
+
+/**
+ * Xem ảnh lớn (phủ cả màn hình). Ảnh trong nhóm có thêm "Đặt làm ảnh nhóm" (hỏi lại trước khi đặt); đặt xong thì đóng.
+ */
+export function ImageLightbox({
+  url,
+  attachment,
+  onClose,
+  onSetGroupAvatar,
+}: {
+  url: string;
+  attachment: ChatAttachmentView;
+  onClose: () => void;
+  onSetGroupAvatar?: SetGroupAvatar;
+}) {
   useEffect(() => {
-    if (!preview) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        setPreview(null);
+        onClose();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [preview]);
+  }, [onClose]);
+  const setAvatar = async () => {
+    if (!onSetGroupAvatar) return;
+    try {
+      await onSetGroupAvatar(attachment);
+      onClose();
+    } catch {
+      // Nơi gọi đã báo lỗi; giữ hộp xem ảnh để người dùng thử lại.
+    }
+  };
+  // Gắn thẳng vào body: lớp phủ có backdrop-filter hay transform sẽ giam phần tử `position: fixed` trong nó.
+  const view = (
+    <div className={styles.lightbox} role="dialog" aria-label="Xem ảnh" onClick={onClose}>
+      <div className={styles.lightboxBar} onClick={(event) => event.stopPropagation()}>
+        {onSetGroupAvatar && attachment.isImage ? (
+          <Popconfirm
+            title="Đặt ảnh này làm ảnh nhóm?"
+            description="Mọi thành viên trong nhóm sẽ thấy ảnh nhóm mới."
+            okText="Đặt ảnh nhóm"
+            okType="primary"
+            placement="bottom-end"
+            onConfirm={setAvatar}
+          >
+            <button type="button" className={styles.lightboxAction}>
+              <ImageUp aria-hidden="true" /> Đặt làm ảnh nhóm
+            </button>
+          </Popconfirm>
+        ) : null}
+        <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={onClose}>
+          <X aria-hidden="true" />
+        </button>
+      </div>
+      <img src={url} alt={attachment.fileName} onClick={(event) => event.stopPropagation()} />
+    </div>
+  );
+  return typeof document === 'undefined' ? view : createPortal(view, document.body);
+}
+
+/** Ảnh hiện thành lưới xem nhanh (bấm để phóng to), tệp khác là thẻ có tên và dung lượng (bấm để mở/tải). */
+export function MessageAttachments({
+  attachments,
+  onSetGroupAvatar,
+}: {
+  attachments: readonly ChatAttachmentView[];
+  /** Chỉ truyền với ảnh trong nhóm: hiện "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
+  onSetGroupAvatar?: SetGroupAvatar;
+}) {
+  const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
+  const images = attachments.filter((attachment) => attachment.isImage);
+  const files = attachments.filter((attachment) => !attachment.isImage);
   if (attachments.length === 0) return null;
   return (
     <>
       {images.length > 0 ? (
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((attachment) => (
-            <ImageThumb key={attachment.id} attachment={attachment} onOpen={setPreview} />
+            <ImageThumb key={attachment.id} attachment={attachment} onOpen={(url) => setPreview({ url, attachment })} />
           ))}
         </div>
       ) : null}
@@ -111,12 +175,7 @@ export function MessageAttachments({ attachments }: { attachments: readonly Chat
         </div>
       ) : null}
       {preview ? (
-        <div className={styles.lightbox} role="dialog" aria-label="Xem ảnh" onClick={() => setPreview(null)}>
-          <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={() => setPreview(null)}>
-            <X aria-hidden="true" />
-          </button>
-          <img src={preview} alt="" onClick={(event) => event.stopPropagation()} />
-        </div>
+        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
       ) : null}
     </>
   );

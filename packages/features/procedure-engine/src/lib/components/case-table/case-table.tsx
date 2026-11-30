@@ -557,7 +557,7 @@ function GroupRows({
             title={code && code !== name ? `Mã dự án ${code}` : undefined}
             onClick={onToggle}
           >
-            {collapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+            {collapsed ? <ChevronRight size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
             <span className={styles.groupName}>{name}</span>
             <span className={styles.groupCount}>({total})</span>
           </button>

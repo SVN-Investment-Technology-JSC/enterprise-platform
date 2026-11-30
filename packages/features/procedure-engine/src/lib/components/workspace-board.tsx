@@ -51,8 +51,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ChevronRight, Download, FileText, Paperclip, Plus, Search, X } from 'lucide-react';
+import { Check, Download, FileText, Paperclip, Plus, X } from 'lucide-react';
 import { exportProcedureInstances, type AssetCatalogItem, type MaterialCatalogItem } from '../procedure-api';
 import { AttachmentPanel } from './attachment-panel';
 import { DeleteInstanceDialog, RelinkWorkspaceDialog } from './instance-admin-dialogs';
@@ -62,7 +61,6 @@ import { usePayeePicker } from './use-payee-picker';
 import {
   instanceProgress,
   progressLabel,
-  progressPercent,
   timelineEntries,
 } from './instance-flow-view';
 import { chatPeopleOf } from '../chat-people';
@@ -74,7 +72,6 @@ import {
   InstanceProjectValue,
   InstanceSourceValue,
   SourceSummaryCard,
-  instanceWorkspaceProject,
 } from './instance-source';
 import { LinkedPanel } from './linked-panel';
 import { SlaBadge } from './sla-badge';
@@ -83,17 +80,8 @@ import { StepDetailDialog, stepDetail } from './step-detail-dialog';
 import { stepCommentPrompt } from './comment-prompt';
 import { SubtaskPanel } from './subtask-panel';
 import type { TimelineEntry } from './instance-flow-view';
-import {
-  DATE_SORT_OPTIONS,
-  PAGE_SIZE_OPTIONS,
-  ROLE_HUMAN_LABEL,
-  SLA_FILTER_OPTIONS,
-  SOURCE_FILTER_OPTIONS,
-  STATUS_LABEL,
-  STEP_STATUS_LABEL,
-} from './workspace-board-options';
+import { ROLE_HUMAN_LABEL, STATUS_LABEL, STEP_STATUS_LABEL } from './workspace-board-options';
 import { CaseLayoutA, CASE_LAYOUT_A_DOCK, type CaseOpenMode } from './case-layout-a/case-layout-a';
-import { CaseLayoutToggle, useCaseLayout } from './case-layout-a/case-layout';
 import { StepPeopleProgress } from './case-layout-a/case-flow';
 import caseStyles from './case-layout-a/case-layout-a.module.scss';
 import { isMyActive, isMyDone } from '../procedure-overview';
@@ -281,7 +269,6 @@ export function WorkspaceBoard({
   onDeleteInstance,
   onRelinkWorkspace,
   onSupplementFile,
-  headSlot,
   embedded = false,
   onChanged,
   onNotice,
@@ -309,11 +296,6 @@ export function WorkspaceBoard({
    * dùng khi nhúng màn xử lý hồ sơ vào khung khác như drawer ngoài Dashboard.
    */
   embedded?: boolean;
-  /**
-   * Ô trên dòng đường dẫn của khung module. Có thì nút của trang nằm ở đó,
-   * nhường cả chiều cao cho danh sách và chi tiết.
-   */
-  headSlot?: HTMLElement | null;
   busy?: string;
   groups?: readonly { code: string; label: string }[];
   materialCatalog?: readonly MaterialCatalogItem[];
@@ -374,7 +356,6 @@ export function WorkspaceBoard({
 }) {
   // Mặc định mở vào "Đang xử lý" (việc cần làm), "Tất cả" đưa xuống cuối thanh tab.
   const [filter, setFilter] = useState<Filter>(embedded ? 'all' : 'running');
-  const [viewMode, setViewMode] = useState<'list' | 'table'>('list');
   const [query, setQuery] = useState('');
   const [slaFilter, setSlaFilter] = useState<'all' | ProcedureSlaView['state']>('all');
   const [source, setSource] = useState<
@@ -411,17 +392,14 @@ export function WorkspaceBoard({
   // Bước đã đi qua đang mở popup xem lại; lưu id để popup theo dữ liệu mới nhất của hồ sơ.
   const [detailStepId, setDetailStepId] = useState<string | null>(null);
   const [comment, setComment] = useState('');
-  const [dateSort, setDateSort] = useState<'newest' | 'oldest'>('newest');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const [creating, setCreating] = useState(false);
   const [attachQueue, setAttachQueue] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // Giao diện của màn (A mới hoặc cũ), nhớ theo trình duyệt. Nhúng trong khung khác luôn dùng giao diện cũ.
-  const [caseLayout, setCaseLayout] = useCaseLayout();
-  const layoutA = !embedded && caseLayout === 'a';
-  // Tab "Đang theo dõi" và "Bạn đã xử lý" chỉ có ở giao diện mới; sang giao diện cũ thì coi như "Đang xử lý".
-  const activeFilter: Filter = !layoutA && (filter === 'watching' || filter === 'mine-done') ? 'running' : filter;
+  // Màn "Hồ sơ xử lý" luôn dùng giao diện mới (bảng hồ sơ + cửa sổ chi tiết). Nhúng trong khung khác (drawer hồ sơ ngoài
+  // Dashboard / Workspace) chỉ hiện khung chi tiết của MỘT hồ sơ: các nhánh `!layoutA` bên dưới giờ chỉ phục vụ chế độ nhúng.
+  const layoutA = !embedded;
   // Giao diện mới: hồ sơ mở trong cửa sổ theo `#workspace/<id>`; đóng cửa sổ (hay Back về `#workspace`) là bỏ chọn.
   const previousInitialId = useRef(initialInstanceId);
   useEffect(() => {
@@ -445,16 +423,16 @@ export function WorkspaceBoard({
 
     const matched = instances.filter((instance) => {
       // Giao diện mới: "Đang xử lý" và "Duyệt gấp / SLA" chỉ gồm hồ sơ tới lượt mình (`isMyActive`); hồ sơ đang chạy mà
-      // chưa tới lượt nằm ở "Đang theo dõi"; "Bạn đã xử lý" gồm hồ sơ mình đã làm xong phần mình. Giao diện cũ giữ nguyên.
-      if (layoutA && (activeFilter === 'running' || activeFilter === 'urgent') && !isMyActive(instance)) return false;
-      if (activeFilter === 'watching') {
+      // chưa tới lượt nằm ở "Đang theo dõi"; "Bạn đã xử lý" gồm hồ sơ mình đã làm xong phần mình. Chế độ nhúng không lọc thêm.
+      if (layoutA && (filter === 'running' || filter === 'urgent') && !isMyActive(instance)) return false;
+      if (filter === 'watching') {
         if (instance.status !== 'running' || isMyActive(instance)) return false;
-      } else if (activeFilter === 'mine-done') {
+      } else if (filter === 'mine-done') {
         if (!isMyDone(instance, actorId ?? '')) return false;
-      } else if (activeFilter === 'urgent') {
+      } else if (filter === 'urgent') {
         const sla = evaluateInstanceSla(instance);
         if (instance.status !== 'running' || (sla.state !== 'breached' && sla.state !== 'warning')) return false;
-      } else if (activeFilter !== 'all' && instance.status !== activeFilter) {
+      } else if (filter !== 'all' && instance.status !== filter) {
         return false;
       }
 
@@ -473,12 +451,9 @@ export function WorkspaceBoard({
       );
     });
 
-    return [...matched].sort((left, right) =>
-      dateSort === 'newest'
-        ? right.startedAt.localeCompare(left.startedAt)
-        : left.startedAt.localeCompare(right.startedAt),
-    );
-  }, [activeFilter, layoutA, instances, actorId, query, source, slaFilter, from, to, dateSort]);
+    // Mới mở đơn trước (thứ tự mặc định của bảng hồ sơ).
+    return [...matched].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+  }, [filter, layoutA, instances, actorId, query, source, slaFilter, from, to]);
 
   // Lịch sử 1Office: không nằm trong `instances` (máy chạy quy trình không nạp chúng); server lọc theo người xem và cắt
   // trang. Chỉ có ở các tab hồ sơ đã đóng, và khi bộ lọc phụ không loại chúng (lịch sử không có SLA, nguồn riêng).
@@ -492,7 +467,7 @@ export function WorkspaceBoard({
   const showHistory =
     Boolean(loadHistory) &&
     !embedded &&
-    (activeFilter === 'completed' || activeFilter === 'cancelled' || activeFilter === 'all') &&
+    (filter === 'completed' || filter === 'cancelled' || filter === 'all') &&
     (source === 'all' || source === PROCEDURE_HISTORY_SOURCE_TYPE) &&
     (slaFilter === 'all' || slaFilter === 'none');
   useEffect(() => {
@@ -508,7 +483,7 @@ export function WorkspaceBoard({
   }, [loadHistory, embedded]);
   useEffect(() => {
     setHistoryOffset(0);
-  }, [activeFilter, query, from, to, dateSort, source, slaFilter]);
+  }, [filter, query, from, to, source, slaFilter]);
   useEffect(() => {
     if (!loadHistory || !showHistory) return;
     let live = true;
@@ -516,11 +491,11 @@ export function WorkspaceBoard({
     const timer = setTimeout(() => {
       setHistoryLoading(true);
       loadHistory({
-        status: activeFilter as ProcedureHistoryStatusFilter,
+        status: filter as ProcedureHistoryStatusFilter,
         q: query.trim() || undefined,
         from: from || undefined,
         to: to || undefined,
-        sort: dateSort,
+        sort: 'newest',
         offset: historyOffset,
         limit: HISTORY_PAGE_SIZE,
       })
@@ -541,7 +516,7 @@ export function WorkspaceBoard({
       live = false;
       clearTimeout(timer);
     };
-  }, [loadHistory, showHistory, activeFilter, query, from, to, dateSort, historyOffset]);
+  }, [loadHistory, showHistory, filter, query, from, to, historyOffset]);
   // Mở thẳng một hồ sơ lịch sử qua đường dẫn: không có trong `instances` nên hỏi riêng, rồi đưa về đúng tab của nó.
   useEffect(() => {
     if (!initialInstanceId || !loadInstance || deepLinked.current === initialInstanceId) return;
@@ -696,7 +671,7 @@ export function WorkspaceBoard({
     }
   };
 
-  // Thống kê tổng quan 5 chỉ số
+  // Số đếm trên các tab trạng thái.
   const stats = useMemo(() => {
     const total = instances.length;
     const processing = instances.filter((i) => i.status === 'running').length;
@@ -708,13 +683,12 @@ export function WorkspaceBoard({
       const sla = evaluateInstanceSla(inst);
       return inst.status === 'running' && (sla.state === 'breached' || sla.state === 'warning');
     };
-    const urgent = instances.filter(isUrgent).length;
-    // Giao diện mới: tách hồ sơ đang chạy thành tới lượt mình / đang theo dõi.
+    // Tách hồ sơ đang chạy thành tới lượt mình / đang theo dõi.
     const myTurn = instances.filter((i) => i.status === 'running' && isMyActive(i)).length;
     const myUrgent = instances.filter((i) => isUrgent(i) && isMyActive(i)).length;
     const watching = processing - myTurn;
     const myDone = instances.filter((i) => isMyDone(i, actorId ?? '')).length;
-    return { total, processing, completed, rejected, cancelled, reversed, urgent, myTurn, myUrgent, watching, myDone };
+    return { total, completed, rejected, cancelled, reversed, myTurn, myUrgent, watching, myDone };
   }, [instances, actorId]);
 
   // Giao diện mới: mở / chuyển / đóng cửa sổ hồ sơ, ghi theo `#workspace/<id>` để tải lại trang hay gửi đường dẫn vẫn mở
@@ -747,7 +721,7 @@ export function WorkspaceBoard({
     else setSelectedId(instanceId);
   };
 
-  // Xuất Excel và Tạo đơn: dùng ở cả hai giao diện (giao diện cũ thêm nút Thẻ / Bảng phía trước).
+  // Xuất Excel và Tạo đơn ở thanh công cụ.
   const exportCreateActions = (
     <>
       {canExportInstances ? (
@@ -766,30 +740,6 @@ export function WorkspaceBoard({
           <Plus size={15} strokeWidth={2.2} aria-hidden /> Tạo đơn / yêu cầu
         </button>
       ) : null}
-    </>
-  );
-
-  const headActions = (
-    <>
-      <div className={styles.viewToggle} role="group" aria-label="Kiểu xem">
-        <button
-          type="button"
-          className={viewMode === 'list' ? styles.viewToggleOn : undefined}
-          aria-pressed={viewMode === 'list'}
-          onClick={() => setViewMode('list')}
-        >
-          Thẻ
-        </button>
-        <button
-          type="button"
-          className={viewMode === 'table' ? styles.viewToggleOn : undefined}
-          aria-pressed={viewMode === 'table'}
-          onClick={() => setViewMode('table')}
-        >
-          Bảng
-        </button>
-      </div>
-      {exportCreateActions}
     </>
   );
 
@@ -900,10 +850,8 @@ export function WorkspaceBoard({
   const currentInTimeline = entries.some(
     (entry) => entry.kind === 'step' && entry.step.id === selected?.currentStepId,
   );
-  const pageStart = (currentPage - 1) * pageSize + 1;
-  const pageEnd = Math.min(currentPage * pageSize, visible.length);
 
-  // Đổi bộ lọc, tìm kiếm, sắp xếp, cỡ trang: luôn về trang 1 (dùng chung cho cả hai giao diện).
+  // Đổi bộ lọc, tìm kiếm, sắp xếp, cỡ trang: luôn về trang 1.
   const selectFilter = (value: Filter) => {
     setFilter(value);
     setPage(1);
@@ -920,10 +868,6 @@ export function WorkspaceBoard({
     setSource((value || 'all') as typeof source);
     setPage(1);
   };
-  const changeDateSort = (value: string) => {
-    setDateSort((value || 'newest') as 'newest' | 'oldest');
-    setPage(1);
-  };
   const changePageSize = (value: string) => {
     setPageSize(Number(value) || 15);
     setPage(1);
@@ -938,17 +882,10 @@ export function WorkspaceBoard({
     setQuery('');
     setPage(1);
   };
-  // Nút đổi giao diện, hiện ở cả hai giao diện (không có khi nhúng).
-  const layoutToggle = embedded ? null : <CaseLayoutToggle value={caseLayout} onChange={setCaseLayout} />;
-
-  // Các tab trạng thái của thanh lọc (dùng chung cho giao diện cũ và giao diện A).
-  // Giao diện mới: "Đang xử lý" / "Duyệt gấp / SLA" đếm hồ sơ tới lượt mình, thêm "Đang theo dõi" cho phần còn lại và
-  // "Bạn đã xử lý" cho hồ sơ mình đã làm xong phần mình.
   // Bảng lịch sử 1Office (dưới danh sách): bấm một dòng mở cùng khung chi tiết như hồ sơ thường, chỉ đọc.
   const openHistory = (instance: ProcedureInstance) => {
     setHistoryOpened(instance);
-    if (layoutA) openCase(instance.id, 'push');
-    else setSelectedId(instance.id);
+    openCase(instance.id, 'push');
   };
   const historySection = showHistory ? (
     <HistorySection
@@ -965,29 +902,21 @@ export function WorkspaceBoard({
   const historyCompleted = historyCounts?.completed ?? 0;
   const historyCancelled = historyCounts?.cancelled ?? 0;
   const historyTotal = historyCounts?.total ?? 0;
-  const statusTabItems: ReadonlyArray<readonly [Filter, string, number]> = layoutA
-    ? [
-        ['running', 'Đang xử lý', stats.myTurn],
-        ['urgent', 'Duyệt gấp / SLA', stats.myUrgent],
-        ['watching', 'Đang theo dõi', stats.watching],
-        ['mine-done', 'Bạn đã xử lý', stats.myDone],
-        ['completed', 'Hoàn thành', stats.completed + historyCompleted],
-        ['rejected', 'Từ chối', stats.rejected],
-        ['cancelled', 'Đã huỷ', stats.cancelled + historyCancelled],
-        ['reversed', 'Đã huỷ hiệu lực', stats.reversed],
-        ['all', 'Tất cả', stats.total + historyTotal],
-      ]
-    : [
-        ['running', 'Đang xử lý', stats.processing],
-        ['urgent', 'Duyệt gấp / SLA', stats.urgent],
-        ['completed', 'Hoàn thành', stats.completed + historyCompleted],
-        ['rejected', 'Từ chối', stats.rejected],
-        ['cancelled', 'Đã huỷ', stats.cancelled + historyCancelled],
-        ['reversed', 'Đã huỷ hiệu lực', stats.reversed],
-        ['all', 'Tất cả', stats.total + historyTotal],
-      ];
+  // Các tab trạng thái của thanh lọc: "Đang xử lý" / "Duyệt gấp / SLA" đếm hồ sơ tới lượt mình, "Đang theo dõi" cho phần
+  // còn lại và "Bạn đã xử lý" cho hồ sơ mình đã làm xong phần mình.
+  const statusTabItems: ReadonlyArray<readonly [Filter, string, number]> = [
+    ['running', 'Đang xử lý', stats.myTurn],
+    ['urgent', 'Duyệt gấp / SLA', stats.myUrgent],
+    ['watching', 'Đang theo dõi', stats.watching],
+    ['mine-done', 'Bạn đã xử lý', stats.myDone],
+    ['completed', 'Hoàn thành', stats.completed + historyCompleted],
+    ['rejected', 'Từ chối', stats.rejected],
+    ['cancelled', 'Đã huỷ', stats.cancelled + historyCancelled],
+    ['reversed', 'Đã huỷ hiệu lực', stats.reversed],
+    ['all', 'Tất cả', stats.total + historyTotal],
+  ];
 
-  // Hộp thoại của màn (tạo đơn, xoá đơn, đổi công việc, huỷ hiệu lực): dùng chung cho cả hai giao diện.
+  // Hộp thoại của màn (tạo đơn, xoá đơn, đổi công việc, huỷ hiệu lực): dùng chung cho màn chính và chế độ nhúng.
   const overlaysTop = (
     <>
       {canCreateInstances && !embedded ? (
@@ -1124,58 +1053,6 @@ export function WorkspaceBoard({
         </MinimalPopupForm>
       ) : null}
     </>
-  );
-
-  // Bảng danh sách khi xem dạng Bảng.
-  const masterTable = (
-    <table className={styles.masterTable}>
-      <thead>
-        <tr>
-          <th>Mã hồ sơ</th>
-          <th>Tiêu đề</th>
-          <th>Quy trình</th>
-          <th>Tiến độ</th>
-          <th>SLA</th>
-          <th>Trạng thái</th>
-        </tr>
-      </thead>
-      <tbody>
-        {paged.map((instance) => {
-          const isSel = instance.id === selected?.id;
-          // Tiến độ trên đường đi thực tế: bước ở nhánh không đi không tính.
-          const progress = instanceProgress(instance);
-          return (
-            <tr
-              key={instance.id}
-              onClick={() => setSelectedId(instance.id)}
-              className={`${styles.masterTableRow} ${isSel ? styles.masterTableRowActive : ''}`}
-            >
-              <td className={styles.code}>{instance.code}</td>
-              <td className={styles.tdTitle} title={instance.title}>
-                <span className={styles.clamp2}>{instance.title}</span>
-              </td>
-              <td className={styles.tdMuted} title={instance.definitionName}>
-                {instance.definitionCode}
-              </td>
-              <td
-                className={styles.tdNum}
-                title={progress.isEstimate ? 'Còn điểm rẽ nhánh phía trước nên tổng số bước là ước lượng' : undefined}
-              >
-                {progressLabel(progress)}
-              </td>
-              <td>
-                <SlaBadge view={evaluateInstanceSla(instance)} />
-              </td>
-              <td>
-                <span className={`${styles.badge} ${styles[instance.status]}`}>
-                  {STATUS_LABEL[instance.status]}
-                </span>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
   );
 
   // Nút ở đầu khung chi tiết (Hoàn duyệt, Huỷ hồ sơ, Huỷ hiệu lực, Đổi dự án / công việc, Xoá đơn).
@@ -1912,8 +1789,7 @@ export function WorkspaceBoard({
     </>
   );
 
-  // Giao diện mới: cùng state, cùng khối, chỉ sắp lại (bảng + cửa sổ hồ sơ). Bỏ giao diện cũ sau này: giữ nhánh này, xoá
-  // phần `return` cũ bên dưới.
+  // Màn "Hồ sơ xử lý": bảng hồ sơ + cửa sổ chi tiết, cùng state, cùng khối.
   if (layoutA) {
     return (
       <CaseLayoutA
@@ -1930,7 +1806,6 @@ export function WorkspaceBoard({
           canReset,
           onReset: resetFilters,
           headActions: exportCreateActions,
-          layoutToggle,
         }}
         board={{
           instances,
@@ -1939,7 +1814,7 @@ export function WorkspaceBoard({
           definitions,
           actorId,
           // "Bạn đã xử lý": dòng hiện bước mình xử lý gần nhất, như tab "Hoàn thành" của Tổng quan cũ.
-          rowTab: activeFilter === 'mine-done' ? 'mine-done' : 'all',
+          rowTab: filter === 'mine-done' ? 'mine-done' : 'all',
           page: currentPage,
           pageSize,
           onPage: setPage,
@@ -1991,199 +1866,12 @@ export function WorkspaceBoard({
     );
   }
 
+  // Chế độ nhúng (drawer hồ sơ ngoài Dashboard / Workspace): chỉ khung chi tiết của MỘT hồ sơ, không thanh lọc, danh sách.
   return (
-    <section className={`${styles.workspace} ${embedded ? styles.embedded : ''}`}>
-      {embedded ? null : headSlot ? (
-        createPortal(<>{headActions}{layoutToggle}</>, headSlot)
-      ) : (
-        <div className={styles.topBar}>{headActions}{layoutToggle}</div>
-      )}
-
+    <section className={`${styles.workspace} ${styles.embedded}`}>
       {overlaysTop}
 
-      {/* Thanh lọc: trạng thái thành tab có số đếm, bộ lọc khác gọn trên cùng một hàng. */}
-      {embedded ? null : <div className={styles.toolbar}>
-        <div className={styles.statusTabs} role="tablist" aria-label="Lọc theo trạng thái">
-          {statusTabItems.map(([value, label, count]) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={activeFilter === value}
-              className={`${styles.statusTab} ${activeFilter === value ? styles.statusTabOn : ''} ${
-                value === 'urgent' && count > 0 ? styles.statusTabUrgent : ''
-              }`}
-              onClick={() => selectFilter(value)}
-            >
-              {label}
-              <span className={styles.statusTabCount}>{count}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className={styles.toolbarFilters}>
-          <label className={styles.searchWrapper}>
-            <span className={styles.searchIcon}>
-              <Search size={14} strokeWidth={2} aria-hidden />
-            </span>
-            <input
-              className={styles.search}
-              aria-label="Tìm hồ sơ"
-              placeholder="Tìm mã PROC, tiêu đề..."
-              value={query}
-              onChange={(event) => changeQuery(event.target.value)}
-            />
-          </label>
-          <SearchableSelect
-            className={styles.filterCombo}
-            clearable={false}
-            value={slaFilter}
-            options={SLA_FILTER_OPTIONS}
-            onChange={changeSlaFilter}
-          />
-          <SearchableSelect
-            className={styles.filterCombo}
-            clearable={false}
-            value={source}
-            options={SOURCE_FILTER_OPTIONS}
-            onChange={changeSource}
-          />
-          {canReset ? (
-            <button
-              type="button"
-              className={styles.resetBtn}
-              onClick={resetFilters}
-              title="Đặt lại tất cả bộ lọc"
-            >
-              Đặt lại
-            </button>
-          ) : null}
-        </div>
-      </div>}
-
-      {/* Danh sách bên trái, chi tiết bên phải; mỗi bên tự cuộn trong khung của mình. */}
-      <div className={`${styles.split} ${viewMode === 'table' ? styles.splitTable : ''}`}>
-        {embedded ? null : <section className={styles.listPane} aria-label="Danh sách hồ sơ">
-          <div className={styles.listHead}>
-            <span>
-              <strong>{visible.length}</strong> hồ sơ
-            </span>
-            <SearchableSelect
-              className={styles.sortCombo}
-              clearable={false}
-              value={dateSort}
-              options={DATE_SORT_OPTIONS}
-              onChange={changeDateSort}
-            />
-          </div>
-
-          {visible.length === 0 ? (
-            <div className={styles.empty}>
-              <h2>Không có hồ sơ nào khớp bộ lọc</h2>
-            </div>
-          ) : viewMode === 'table' ? (
-            <div className={styles.listBody}>
-              {masterTable}
-            </div>
-          ) : (
-            <div className={styles.listBody}>
-              {paged.map((instance) => {
-                const progress = instanceProgress(instance);
-                const percent = progressPercent(progress);
-                const current = instance.steps.find((step) => step.id === instance.currentStepId);
-                const project = instanceWorkspaceProject(instance);
-                return (
-                  <button
-                    key={instance.id}
-                    type="button"
-                    className={`${styles.caseRow} ${instance.id === selected?.id ? styles.caseRowOn : ''}`}
-                    aria-current={instance.id === selected?.id ? 'true' : undefined}
-                    onClick={() => setSelectedId(instance.id)}
-                  >
-                    {/* QT-U6: ẩn mã hồ sơ VÀ mã quy trình ở thẻ preview (đã có đủ khi mở
-                        chi tiết); vẫn tìm được qua ô tìm kiếm. Chỉ hiện badge SLA khi có. */}
-                    {evaluateInstanceSla(instance).state !== 'none' ? (
-                      <span className={styles.caseRowTop}>
-                        <SlaBadge view={evaluateInstanceSla(instance)} />
-                      </span>
-                    ) : null}
-                    <span className={styles.caseRowTitle} title={instance.title}>
-                      {instance.title}
-                    </span>
-                    <span className={styles.caseRowFoot}>
-                      {/* Hồ sơ của dự án: tên dự án ngay trên thẻ (mã khi hồ sơ cũ chưa lưu tên), mã khi rê chuột. */}
-                      {project ? (
-                        <span
-                          className={styles.caseRowProject}
-                          title={`Dự án ${project.projectName ? `${project.projectName} · ` : ''}${project.projectCode}`}
-                        >
-                          {project.projectName || project.projectCode}
-                        </span>
-                      ) : null}
-                      {instance.status === 'running' ? (
-                        <span
-                          className={styles.caseRowStep}
-                          title={progress.isEstimate ? 'Còn điểm rẽ nhánh phía trước nên tổng số bước là ước lượng' : undefined}
-                        >
-                          Bước {progressLabel(progress)}
-                          {current ? ` · ${current.name}` : ''}
-                        </span>
-                      ) : (
-                        <span className={styles.caseRowStep}>
-                          <span className={`${styles.badge} ${styles[instance.status]}`}>
-                            {STATUS_LABEL[instance.status]}
-                          </span>
-                        </span>
-                      )}
-                      <span className={styles.miniProgressBar} title={`Tiến độ ${percent}%`}>
-                        <span className={styles.miniProgressFill} style={{ width: `${percent}%` }} />
-                      </span>
-                      <span className={styles.caseRowPct}>{percent}%</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {visible.length > 0 ? (
-            <div className={styles.pager}>
-              <span className={styles.pagerInfo}>
-                {pageStart}–{pageEnd} / {visible.length}
-              </span>
-              <SearchableSelect
-                className={styles.pagerCombo}
-                clearable={false}
-                value={String(pageSize)}
-                options={PAGE_SIZE_OPTIONS}
-                onChange={changePageSize}
-              />
-              <button
-                type="button"
-                className={styles.pagerBtn}
-                aria-label="Trang trước"
-                disabled={currentPage <= 1}
-                onClick={() => setPage(currentPage - 1)}
-              >
-                <ChevronLeft size={15} aria-hidden />
-              </button>
-              <span className={styles.pagerPage}>
-                {currentPage}/{pageCount}
-              </span>
-              <button
-                type="button"
-                className={styles.pagerBtn}
-                aria-label="Trang sau"
-                disabled={currentPage >= pageCount}
-                onClick={() => setPage(currentPage + 1)}
-              >
-                <ChevronRight size={15} aria-hidden />
-              </button>
-            </div>
-          ) : null}
-          {historySection}
-        </section>}
-
+      <div className={styles.split}>
         <section
           className={styles.detailPane}
           aria-label={selected ? `Chi tiết hồ sơ ${selected.code}` : 'Chi tiết hồ sơ'}
@@ -2430,7 +2118,7 @@ function ActionPanel({
   leading,
 }: {
   /**
-   * Chỉ đổi cách trình bày (không đổi logic, nút, xác nhận): cửa sổ hồ sơ của giao diện mới. Bỏ chữ giải thích dài; khung
+   * Chỉ đổi cách trình bày (không đổi logic, nút, xác nhận): cửa sổ hồ sơ của màn chính (không nhúng). Bỏ chữ giải thích dài; khung
    * thành một khung "Việc cần làm" có một dòng đầu (tên bước, vai của bạn; hạn đã có ở đầu cửa sổ, không có Lưu nháp: giá
    * trị vừa nhập đi cùng Hoàn tất / Phê duyệt), ô nhập một lưới co giãn, ô ý kiến một dòng có nút "Đính kèm tệp" bên phải
    * (pha khởi tạo S không có ô ý kiến, nút đính kèm ở đầu trái hàng nút), tệp đã chọn dạng chip.
@@ -2823,7 +2511,7 @@ function ActionPanel({
           <div className={classNames?.dock ? `${styles.actionDock} ${classNames.dock}` : styles.actionDock}>
             {/* 2. Textarea (Adaptable by RACIE role) */}
             {/* 3. Đính kèm: giao diện mới là ô ý kiến một dòng + nút mở chọn tệp ngay bên phải, tệp đã chọn dạng chip bên
-                dưới; giao diện cũ là ô ý kiến rồi khung thả tệp. */}
+                dưới; chế độ nhúng (không `concise`) là ô ý kiến rồi khung thả tệp. */}
             {hideComment ? (
               queuedChips ? <div className={caseStyles.taskComposer}>{queuedChips}</div> : null
             ) : concise ? (

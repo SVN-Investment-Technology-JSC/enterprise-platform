@@ -823,24 +823,31 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       }
       const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
-      const totalResult = await pool.query<{ total: string }>(
-        `SELECT COUNT(*)::text AS total FROM workspace_schema.projects p ${clause}`,
-        values,
-      );
-
       // LIMIT và OFFSET đi qua tham số, không nội suy chuỗi: tầng application
       // đã kẹp giá trị, nhưng store không được phụ thuộc vào điều đó.
       const limit = Math.max(Math.trunc(options.pageSize) || 1, 1);
       const offset = (Math.max(Math.trunc(options.page) || 1, 1) - 1) * limit;
+      // Tổng đếm bằng hàm cửa sổ ngay trong câu lấy trang: bớt một lượt đi-về DB mỗi trang. `p.id` phá thế hoà
+      // khi nhiều dự án cùng `created_at` (nhập lô): thiếu nó, OFFSET có thể trả trùng / sót dòng giữa các trang.
       const rows = await pool.query<Row>(
-        `SELECT ${PROJECT_COLUMNS} FROM workspace_schema.projects p ${clause}
-          ORDER BY p.created_at DESC
+        `SELECT ${PROJECT_COLUMNS}, COUNT(*) OVER () AS total_count
+           FROM workspace_schema.projects p ${clause}
+          ORDER BY p.created_at DESC, p.id DESC
           LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, limit, offset],
       );
+      let total = Number(rows.rows[0]?.total_count ?? 0);
+      if (rows.rows.length === 0 && offset > 0) {
+        // Trang vượt quá cuối danh sách: không còn dòng nào mang tổng, đếm riêng.
+        const totalResult = await pool.query<{ total: string }>(
+          `SELECT COUNT(*)::text AS total FROM workspace_schema.projects p ${clause}`,
+          values,
+        );
+        total = Number(totalResult.rows[0]?.total ?? 0);
+      }
       return {
         items: await withProjectTags(pool, rows.rows.map(mapProject)),
-        total: Number(totalResult.rows[0]?.total ?? 0),
+        total,
       };
     },
 
@@ -1452,6 +1459,18 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       );
       const row = result.rows[0];
       return row ? (row.role as ProjectRole) : undefined;
+    },
+
+    rolesIn: async (tenantId: string, userId: string, projectIds: readonly string[]) => {
+      if (projectIds.length === 0) return new Map<string, ProjectRole>();
+      const pool = await this.poolFor(tenantId);
+      // Đi theo UNIQUE (project_id, user_id) / idx_project_members_user; một lượt cho cả trang danh sách.
+      const result = await pool.query<{ project_id: string; role: string }>(
+        `SELECT project_id, role FROM workspace_schema.project_members
+          WHERE user_id = $1 AND project_id = ANY($2::uuid[])`,
+        [userId, projectIds],
+      );
+      return new Map(result.rows.map((row) => [str(row.project_id), row.role as ProjectRole]));
     },
 
     replaceAll: async (

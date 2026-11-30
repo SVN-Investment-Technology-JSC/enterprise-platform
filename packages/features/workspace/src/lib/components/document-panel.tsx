@@ -660,7 +660,9 @@ export function DocumentPanel({
                 </Button>
               </span>
             </Tooltip>
-            {currentVersion && currentVersion.sizeBytes != null && isPreviewable(currentVersion.contentType) ? (
+            {currentVersion &&
+            currentVersion.sizeBytes != null &&
+            isPreviewable(currentVersion.contentType, currentVersion.fileName) ? (
               <Button variant="outline"
                 type="button"
                 onClick={() =>
@@ -668,6 +670,9 @@ export function DocumentPanel({
                     documentId: selected.id,
                     title: selected.name,
                     subtitle: `Bản ${currentVersion.versionNo}`,
+                    fileName: currentVersion.fileName,
+                    contentType: currentVersion.contentType,
+                    sizeBytes: currentVersion.sizeBytes,
                   })
                 }
               >
@@ -889,7 +894,7 @@ export function DocumentPanel({
                     {directory.nameOf(version.uploadedBy)} · {formatDateTime(version.createdAt)}
                   </span>
                 </span>
-                {version.sizeBytes != null && isPreviewable(version.contentType) ? (
+                {version.sizeBytes != null && isPreviewable(version.contentType, version.fileName) ? (
                   <Tooltip content="Xem trước">
                     <Button variant="ghost" size="icon-sm"
                       type="button"
@@ -900,6 +905,9 @@ export function DocumentPanel({
                           versionId: version.id,
                           title: selected.name,
                           subtitle: `Bản ${version.versionNo}`,
+                          fileName: version.fileName,
+                          contentType: version.contentType,
+                          sizeBytes: version.sizeBytes,
                         })
                       }
                     >
@@ -1535,7 +1543,8 @@ export function DocumentPanel({
                     }
                   })}
                   <td className={styles.docRowActions}>
-                    {!pending && isPreviewable(document.currentVersion?.contentType) ? (
+                    {!pending &&
+                    isPreviewable(document.currentVersion?.contentType, document.currentVersion?.fileName) ? (
                       <Tooltip content="Xem trước">
                         <Button variant="ghost" size="icon-sm"
                           type="button"
@@ -1545,6 +1554,9 @@ export function DocumentPanel({
                               documentId: document.id,
                               title: document.name,
                               subtitle: `Bản ${document.currentVersion?.versionNo ?? 1}`,
+                              fileName: document.currentVersion?.fileName,
+                              contentType: document.currentVersion?.contentType,
+                              sizeBytes: document.currentVersion?.sizeBytes,
                             })
                           }
                         >

@@ -13,7 +13,7 @@ import {
 } from '@enterprise-platform/contracts-workspace';
 import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, Plus, RefreshCw, Tag as TagIcon, MoreHorizontal, TextWrap } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
 import { matchProjectFilter, type ProjectFilter } from '../project-filter.model';
@@ -30,6 +30,7 @@ import {
 } from '../project-list-memory';
 import { initialTasksWarning } from '../project-created';
 import type { ProjectListScope } from '../project-list-memory';
+import { readProjectListCache, writeProjectListCache } from '../project-list-cache';
 import {
   DEFAULT_PROJECT_EXPORT_KEYS,
   PROJECT_EXPORT_COLUMNS,
@@ -62,6 +63,9 @@ import { Tooltip } from './tooltip';
 import { ProjectFilterButton } from './project-filter-panel';
 import { useDirectory } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
+import { ProjectQuickPanel } from './project-quick-panel';
+import quickStyles from './project-quick-panel.module.scss';
+import { useQuickProject } from './use-quick-project';
 
 const messageOf = (cause: unknown, fallback: string): string =>
   (cause as { message?: string })?.message ?? fallback;
@@ -83,6 +87,14 @@ const UNCLASSIFIED = 'Chưa phân loại';
 
 /** Khoá của "nhóm" duy nhất trong tab Tất cả (danh sách phẳng, không có hàng nhóm). */
 const FLAT_GROUP = '';
+
+/** Danh sách tab Tất cả tải đủ chưa quá chừng này (ms) thì xuất Excel dùng luôn, không tải lại. */
+const EXPORT_REUSE_MS = 60_000;
+
+/** Nhóm (hay danh sách phẳng) tới chừng này dòng thì dựng hết một lần. */
+const ROW_RENDER_ALL = 300;
+/** Nhóm lớn hơn: dựng chừng này dòng, cuộn tới cuối thì dựng thêm chừng ấy. Lọc, sắp xếp, chọn vẫn trên toàn bộ dữ liệu. */
+const ROW_BATCH = 200;
 
 const SCOPE_LABELS: Record<ProjectListScope, string> = { active: 'Đang làm', archived: 'Lưu trữ', all: 'Tất cả' };
 
@@ -128,13 +140,38 @@ const PROJECT_COLUMNS: readonly ProjectColumn[] = [
 /** Ô chọn và cột tên dự án luôn đứng đầu, không kéo được. */
 const PROJECT_PINNED: readonly ProjectColumn[] = ['select', 'index', 'project'];
 
+/** Cột còn giữ khi danh sách chia đôi màn hình với khung xem nhanh; các cột phụ ẩn bớt (xem trong khung). */
+const SPLIT_COLUMNS: ReadonlySet<ProjectColumn> = new Set<ProjectColumn>([
+  'select',
+  'index',
+  'project',
+  'status',
+  'endDate',
+  'progress',
+]);
+
+/**
+ * Bấm vào điều khiển trong dòng (nút, ô chọn, chip, liên kết...) thì làm việc của điều khiển đó, không chọn dòng để xem
+ * nhanh.
+ */
+function fromRowControl(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        'button, a, input, textarea, select, label, [role="button"], [role="group"], [role="listbox"], [role="option"], [role="menu"], [contenteditable="true"]',
+      ),
+    )
+  );
+}
+
 const PROJECT_COLUMN_LABELS: Record<ProjectColumn, string> = {
   select: 'Chọn',
   index: 'STT',
   project: 'Dự án',
   group: 'Nhóm dự án',
   customer: 'Khách hàng',
-  contractValue: 'Giá trị hợp đồng (trước VAT)',
+  contractValue: 'Giá trị HĐ (trước VAT)',
   tags: 'Nhãn',
   status: 'Trạng thái',
   startDate: 'Bắt đầu',
@@ -166,8 +203,8 @@ const EXPORT_MODE_LABELS: Record<ExportMode, string> = {
   report: 'Báo cáo doanh thu theo lĩnh vực (nhóm báo cáo)',
 };
 
-/** Sửa trên bảng một dự án: `fallback` là thông báo khi server không trả lý do. */
-type PatchProject = (projectId: string, patch: UpdateProjectRequest, fallback: string) => void;
+/** Sửa trên bảng một dự án: `fallback` là thông báo khi server không trả lý do. Lỗi đã báo bằng toast, không ném ra. */
+type PatchProject = (projectId: string, patch: UpdateProjectRequest, fallback: string) => Promise<void>;
 
 export interface ProjectsListViewProps {
   /** Mở trang chi tiết của một dự án (đặt `?project=` rồi hiện ProjectsView). */
@@ -180,6 +217,17 @@ export interface ProjectsListViewProps {
   readonly onProjectsChanged?: () => void;
   /** Chỗ ở dòng tiêu đề khu vực Dự án để đặt nút Tải lại, Chuyển nhóm, Tạo dự án. */
   readonly actionsSlot?: HTMLElement | null;
+  /** Mở trang chi tiết dự án ngay tại một công việc (từ khung xem nhanh); vắng thì mở trang dự án. */
+  readonly onOpenWorkItem?: (projectId: string, workItemId: string) => void;
+  /** Được ghi tài liệu ở khung xem nhanh (quyền tenant `workspace.document.write`). Mặc định bật. */
+  readonly canWriteDocuments?: boolean;
+  /** Được xoá tài liệu và thư mục ở khung xem nhanh; mặc định tắt, chỉ quản trị tenant có. */
+  readonly canDeleteDocuments?: boolean;
+  /**
+   * Id người đang đăng nhập: khoá bộ nhớ đệm danh sách (mở lại trang thì hiện ngay bản trước của đúng người này rồi làm
+   * mới ngầm). Vắng thì không dùng bộ nhớ đệm.
+   */
+  readonly currentUserId?: string;
 }
 
 /**
@@ -189,8 +237,10 @@ export interface ProjectsListViewProps {
  * lọc (trạng thái, nhóm, nhãn, khách hàng), rồi MỘT bảng gom theo nhóm
  * dự án — nhóm thu gọn được, cuộn dọc độc lập. Chọn nhiều dòng để chuyển nhóm;
  * chuột phải trên một dòng (hay trên các dòng đang chọn) để chuyển nhóm, gắn
- * nhãn; đóng hồ sơ từng dự án qua hộp xác nhận. Mở một dự án thì trang cha chuyển sang
- * ProjectsView chi tiết.
+ * nhãn; đóng hồ sơ từng dự án qua hộp xác nhận.
+ *
+ * Bấm một dòng (kể cả bấm tên dự án) thì mở khung xem nhanh dự án bên cạnh (`?quick=`), vẫn ở trang danh sách; bấm đúp
+ * dòng hay tên dự án, hoặc nút "Mở toàn trang" của khung thì trang cha chuyển sang ProjectsView chi tiết như trước.
  */
 export function ProjectsListView({
   onOpenProject: openProjectPage,
@@ -198,6 +248,10 @@ export function ProjectsListView({
   onCreateProjectHandled,
   onProjectsChanged,
   actionsSlot,
+  onOpenWorkItem,
+  canWriteDocuments = true,
+  canDeleteDocuments = false,
+  currentUserId,
 }: ProjectsListViewProps) {
   // Trang này bị gỡ khỏi cây giao diện khi mở một dự án: lấy lại nhóm đang mở, tab, bộ lọc, cách sắp xếp của lần trước
   // và dự án vừa mở (để đánh dấu khi quay lại). Xem project-list-memory.
@@ -212,10 +266,31 @@ export function ProjectsListView({
     },
     [openProjectPage],
   );
-  const [projects, setProjects] = useState<readonly ProjectSummary[]>([]);
+  /** Bản đã lưu của lần trước (cùng người, cùng tab) lúc vào trang: hiện ngay, làm mới ngầm. */
+  const [initialCache] = useState(() => readProjectListCache(currentUserId, memory.scope));
+  const [projects, setProjects] = useState<readonly ProjectSummary[]>(() => initialCache?.items ?? []);
+  /** Tab mà `projects` đang thuộc về (đã tải xong, hay lấy từ bộ nhớ đệm); khác tab đang chọn là chưa có gì để hiện. */
+  const dataScope = useRef<ProjectListScope | undefined>(initialCache ? memory.scope : undefined);
+  /** `projects` là bản tải đủ từ server (không phải bản cũ từ bộ nhớ đệm, không phải đang về dần). */
+  const [fresh, setFresh] = useState(false);
+  /** Đang tải nhiều trang: đã có bao nhiêu / tổng số, để hiện "đang tải 250/1000". */
+  const [progress, setProgress] = useState<{ readonly loaded: number; readonly total: number }>();
+  /** Số thứ tự lần tải gần nhất: lần tải cũ (đổi tab nhanh, bấm Tải lại liên tục) về sau không ghi đè lần mới. */
+  const loadSeq = useRef(0);
+  /** Lúc tải đủ lần gần nhất (ms), để biết danh sách trên màn hình còn đủ mới để xuất thẳng hay không. */
+  const loadedAt = useRef(0);
+  const userRef = useRef(currentUserId);
+  userRef.current = currentUserId;
+  /** Bản mới nhất của danh sách cho các hàm cần đọc mà không muốn đổi danh tính mỗi lần danh sách đổi. */
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  /** Dự án đang mở trong khung xem nhanh (`?quick=`), bề rộng khung và màn hẹp hay rộng. */
+  const quick = useQuickProject();
+  /** Màn rộng có khung xem nhanh: danh sách co lại, chỉ giữ cột chính. */
+  const splitActive = Boolean(quick.projectId) && !quick.narrow;
   const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
   const [types, setTypes] = useState<readonly ProjectTypeOption[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(Boolean(initialCache));
   const [error, setError] = useState<string>();
   /**
    * Dự án đang làm, danh sách lưu trữ (dự án đã hoàn thành tự vào lưu trữ), hay tất cả dự án (cả hai phần trên, kể cả đã
@@ -223,7 +298,7 @@ export function ProjectsListView({
    */
   const [scope, setScope] = useState<ProjectListScope>(memory.scope);
   /** Số dự án trong lưu trữ, hiện trên nút chuyển sang danh sách lưu trữ. */
-  const [archivedTotal, setArchivedTotal] = useState<number>();
+  const [archivedTotal, setArchivedTotal] = useState<number | undefined>(initialCache?.archivedTotal);
 
   const [statusFilter, setStatusFilter] = useState(memory.statusFilter);
   const [typeFilter, setTypeFilter] = useState(memory.typeFilter);
@@ -241,9 +316,19 @@ export function ProjectsListView({
   // Cột "Nhóm dự án" chỉ có ở tab Tất cả (danh sách phẳng, không có hàng nhóm); hai tab kia đã gom theo nhóm rồi.
   // Cột "Giá trị hợp đồng" chỉ hiện khi người xem được xem tài chính ít nhất một dự án trong danh sách (server chỉ trả
   // `contractValue` cho dự án đó).
-  const showContract = projects.some((project) => project.contractValue !== undefined);
-  const order = (columnOrder.order as readonly ProjectColumn[]).filter(
-    (id) => (id !== 'group' || scope === 'all') && (id !== 'contractValue' || showContract),
+  const showContract = useMemo(() => projects.some((project) => project.contractValue !== undefined), [projects]);
+  // Mảng cột ổn định giữa các lần dựng (useColumnOrder trả mảng mới mỗi lần nên khoá theo chuỗi): mọi dòng (memo) nhận
+  // nó làm prop.
+  const orderKey = columnOrder.order.join('|');
+  const order = useMemo(
+    () =>
+      (orderKey.split('|') as ProjectColumn[]).filter(
+        (id) =>
+          (id !== 'group' || scope === 'all') &&
+          (id !== 'contractValue' || showContract) &&
+          (!splitActive || SPLIT_COLUMNS.has(id)),
+      ),
+    [orderKey, scope, showContract, splitActive],
   );
   const sizing = useColumnWidths('projects-list', undefined, PROJECT_COLUMNS);
   const tableSizeStyle = explicitTableStyle(order, sizing.widths);
@@ -312,29 +397,96 @@ export function ProjectsListView({
     return () => document.removeEventListener('mousedown', close, true);
   }, [panelOpen]);
 
+  // Đổi tab, hay vừa biết người dùng là ai: tab chưa có dữ liệu thì hiện ngay bản đã lưu (nếu còn), lần tải bên dưới làm
+  // mới sau. Đặt TRƯỚC effect tải để chạy trước nó trong cùng một lượt.
+  useEffect(() => {
+    if (dataScope.current === scope) return;
+    const cached = readProjectListCache(currentUserId, scope);
+    if (!cached) return;
+    dataScope.current = scope;
+    setProjects(cached.items);
+    if (cached.archivedTotal !== undefined) setArchivedTotal(cached.archivedTotal);
+    setFresh(false);
+    setLoaded(true);
+  }, [scope, currentUserId]);
+
+  /**
+   * Tải (lại) danh sách của tab đang chọn. Đang có dữ liệu của tab này (bản cũ hay trước lần sửa) thì giữ nguyên trên màn
+   * hình tới khi tải đủ rồi thay một lượt; chưa có gì thì hiện dần từng trang. Các trang tải song song (listAllProjects).
+   */
   const reload = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const isLatest = () => seq === loadSeq.current;
+    const progressive = dataScope.current !== scope;
+    if (progressive) {
+      // Không để danh sách của tab khác nằm dưới tên tab này trong lúc chờ.
+      setProjects([]);
+      setLoaded(false);
+    }
+    setFresh(false);
     try {
       const [items, archived, customerList, typeList] = await Promise.all([
-        api.listAllProjects(20, scope === 'all' ? {} : { archived: scope === 'archived' ? 'only' : 'exclude' }),
-        api.listProjects({ archived: 'only', pageSize: 1 }),
+        api.listAllProjects(20, scope === 'all' ? {} : { archived: scope === 'archived' ? 'only' : 'exclude' }, {
+          onProgress: (partial, total) => {
+            if (!isLatest()) return;
+            setProgress({ loaded: partial.length, total });
+            // Hỏi lại lúc trang về (không dùng `progressive` lúc bắt đầu): bản đã lưu có thể vừa được hiện giữa chừng
+            // (biết người dùng muộn), khi đó giữ nguyên bản đủ đó thay vì thay bằng vài trang đầu.
+            if (dataScope.current !== scope) {
+              setProjects(partial);
+              setLoaded(true);
+            }
+          },
+        }),
+        // Đang ở tab Lưu trữ thì chính danh sách là số lưu trữ, khỏi hỏi thêm.
+        scope === 'archived' ? undefined : api.listProjects({ archived: 'only', pageSize: 1 }),
         api.listCustomers(),
         api.listProjectTypes(),
       ]);
+      if (!isLatest()) return;
+      const archivedCount = archived ? archived.total : items.length;
+      dataScope.current = scope;
+      loadedAt.current = Date.now();
       setProjects(items);
-      setArchivedTotal(archived.total);
+      setFresh(true);
+      setArchivedTotal(archivedCount);
       setCustomers(customerList);
       setTypes(typeList.items);
       setError(undefined);
+      writeProjectListCache(userRef.current, scope, items, archivedCount);
     } catch (cause) {
+      if (!isLatest()) return;
       setError(messageOf(cause, 'Không tải được danh sách dự án.'));
     } finally {
-      setLoaded(true);
+      if (isLatest()) {
+        setLoaded(true);
+        setProgress(undefined);
+      }
     }
   }, [scope]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // Sửa ngay trên bảng / khung xem nhanh đổi dòng tại chỗ: cập nhật bản trong bộ nhớ (không ghi sessionStorage mỗi lần),
+  // để quay lại trang thấy đúng bản vừa sửa. Chỉ khi đang giữ bản tải đủ của chính tab này.
+  useEffect(() => {
+    if (!fresh || dataScope.current !== scope) return;
+    writeProjectListCache(currentUserId, scope, projects, archivedTotal, { persist: false });
+  }, [fresh, scope, currentUserId, projects, archivedTotal]);
+
+  /**
+   * Mọi dự án người dùng xem được (cả đang làm lẫn lưu trữ) cho việc xuất: đang ở tab Tất cả và vừa tải đủ (trong
+   * `EXPORT_REUSE_MS`) thì dùng luôn danh sách trên màn hình (đã gồm các sửa tại chỗ), khỏi tải lại cả nghìn dòng.
+   */
+  const everyProject = useCallback(
+    async (): Promise<readonly ProjectSummary[]> =>
+      scope === 'all' && fresh && dataScope.current === 'all' && Date.now() - loadedAt.current < EXPORT_REUSE_MS
+        ? projectsRef.current
+        : api.listAllProjects(20, {}),
+    [scope, fresh],
+  );
 
   // Nút "+" ở mục Dự án trên thanh bên mở thẳng hộp tạo dự án; báo lại ngay để
   // quay lại trang này sau đó không tự mở hộp lần nữa.
@@ -370,7 +522,7 @@ export function ProjectsListView({
     if (exporting) return;
     setExporting(true);
     try {
-      const [everything, catalog] = await Promise.all([api.listAllProjects(20, {}), api.listProjectReportGroups()]);
+      const [everything, catalog] = await Promise.all([everyProject(), api.listProjectReportGroups()]);
       const report = buildProjectReportSheet(everything, catalog.items, exportLookups(new Map()));
       downloadProjectReportXlsx(projectReportFileName(), report);
       toast.success(`Đã xuất báo cáo doanh thu theo lĩnh vực: ${report.projectCount} dự án.`);
@@ -386,7 +538,7 @@ export function ProjectsListView({
     if (columns.length === 0 || exporting) return;
     setExporting(true);
     try {
-      const everything = await api.listAllProjects(20, {});
+      const everything = await everyProject();
       const members = new Map<string, readonly ProjectMember[]>();
       let memberFailures = 0;
       if (needsMembers(columns)) {
@@ -440,8 +592,9 @@ export function ProjectsListView({
     if (!returnedId || !loaded) return undefined;
     const project = projects.find((entry) => entry.id === returnedId);
     if (!project) {
-      // Dự án không còn trong danh sách này (đã lưu trữ, bị xoá, hay khác tab): thôi đánh dấu.
-      setReturnedId(undefined);
+      // Dự án không còn trong danh sách này (đã lưu trữ, bị xoá, hay khác tab): thôi đánh dấu. Đang về dần từng trang
+      // thì chờ tải đủ, dự án có thể nằm ở trang sau.
+      if (fresh) setReturnedId(undefined);
       return undefined;
     }
     const group = project.projectType?.trim() || UNCLASSIFIED;
@@ -461,7 +614,7 @@ export function ProjectsListView({
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', clear);
     };
-  }, [returnedId, loaded, projects]);
+  }, [returnedId, loaded, projects, fresh]);
 
   /** Gom dòng theo nhóm dự án; dự án chưa có nhóm rơi vào "Chưa phân loại". */
   const groups = useMemo(() => {
@@ -496,16 +649,26 @@ export function ProjectsListView({
   }, [visible, scope, columnSort, customerOf, tags]);
 
   /** Số dự án đang chạy / đã hoàn thành trong phần đang hiện, cho dòng tóm tắt. */
-  const activeCount = visible.filter((project) => project.status === 'active').length;
-  const completedCount = visible.filter((project) => project.status === 'completed').length;
+  const { activeCount, completedCount } = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    for (const project of visible) {
+      if (project.status === 'active') active += 1;
+      else if (project.status === 'completed') completed += 1;
+    }
+    return { activeCount: active, completedCount: completed };
+  }, [visible]);
 
-  const toggleOne = (id: string) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const toggleOne = useCallback(
+    (id: string) =>
+      setSelected((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
 
   const setMany = (ids: readonly string[], on: boolean) =>
     setSelected((current) => {
@@ -528,8 +691,8 @@ export function ProjectsListView({
   const patchProject = useCallback<PatchProject>(
     (projectId, patch, fallback) => {
       setSavingProject(projectId);
-      const code = projects.find((project) => project.id === projectId)?.code;
-      api
+      const code = projectsRef.current.find((project) => project.id === projectId)?.code;
+      return api
         .updateProject(projectId, patch)
         .then((updated) => {
           setProjects((current) =>
@@ -542,10 +705,12 @@ export function ProjectsListView({
           // Hoàn thành có thể tự đóng hồ sơ (vào Lưu trữ): tải lại để dự án rời đúng danh sách.
           if (patch.status !== undefined) void reload();
         })
-        .catch((cause) => toast.error(messageOf(cause, fallback)))
+        .catch((cause) => {
+          toast.error(messageOf(cause, fallback));
+        })
         .finally(() => setSavingProject(undefined));
     },
-    [onProjectsChanged, reload, projects],
+    [onProjectsChanged, reload],
   );
 
   const closeProject = useCallback(
@@ -615,12 +780,78 @@ export function ProjectsListView({
   );
 
   /** Chuột phải trên dòng đang nằm trong vùng chọn nhiều thì áp cho cả vùng chọn. */
-  const openMenu = (projectId: string, at: { x: number; y: number }) => {
-    const ids = selected.has(projectId) && selected.size > 1 ? [...selected] : [projectId];
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const openMenu = useCallback((projectId: string, at: { x: number; y: number }) => {
+    const chosen = selectedRef.current;
+    const ids = chosen.has(projectId) && chosen.size > 1 ? [...chosen] : [projectId];
     setMenu({ ...at, ids });
-  };
+  }, []);
+  const editTagsOf = useCallback((id: string) => setTagIds([id]), []);
 
   const menuProject = menu && menu.ids.length === 1 ? projects.find((project) => project.id === menu.ids[0]) : undefined;
+
+  /* --------------------------------------------------------- Khung xem nhanh */
+
+  const { projectId: quickId, select: selectQuick, close: closeQuick } = quick;
+  /** Thứ tự các dòng dự án đang hiện (bỏ nhóm đang thu gọn), để phím mũi tên chuyển sang dự án kề bên. */
+  const navigableIds = useMemo(
+    () =>
+      groups.flatMap(([type, rows]) =>
+        scope === 'all' || expanded.has(type) ? rows.map((project) => project.id) : [],
+      ),
+    [groups, scope, expanded],
+  );
+  const navigableRef = useRef(navigableIds);
+  navigableRef.current = navigableIds;
+
+  // Khung đang mở: mũi tên lên / xuống chuyển sang dự án trên / dưới trong danh sách, khung đổi theo. Bỏ qua khi đang gõ,
+  // đang mở menu / hộp thoại / danh sách xổ, hay khi focus nằm trong khung (bảng và ô chọn trong khung dùng phím riêng).
+  useEffect(() => {
+    if (!quickId) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.defaultPrevented) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : undefined;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [data-quick-panel], [role="listbox"], [role="menu"], [role="dialog"]')) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')) return;
+      const ids = navigableRef.current;
+      const at = ids.indexOf(quickId);
+      const next = at < 0 ? ids[0] : ids[at + (event.key === 'ArrowDown' ? 1 : -1)];
+      if (!next || next === quickId) return;
+      event.preventDefault();
+      selectQuick(next);
+      [...document.querySelectorAll('[data-project-row]')]
+        .find((row) => row.getAttribute('data-project-row') === next)
+        ?.scrollIntoView?.({ block: 'nearest' });
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [quickId, selectQuick]);
+
+  /** Khung vừa tải lại chi tiết sau một thao tác: thay dòng của dự án đó (tiến độ, trạng thái, nhóm...) cho khớp. */
+  const onQuickProjectUpdated = useCallback((fresh: ProjectSummary) => {
+    // Bảng chỉ cần giá trị hợp đồng (`contractValue`), không giữ cả khối tài chính của chi tiết.
+    const { finance, ...rest } = fresh;
+    setProjects((current) =>
+      current.map((project) =>
+        project.id === fresh.id
+          ? { ...project, ...rest, ...(finance ? { contractValue: finance.contractValue } : {}) }
+          : project,
+      ),
+    );
+  }, []);
+
+  const changeQuickStatus = useCallback(
+    (projectId: string, status: ProjectStatus) =>
+      patchProject(projectId, { status }, 'Không đổi được trạng thái dự án.'),
+    [patchProject],
+  );
+
+  const quickProject = quickId ? projects.find((project) => project.id === quickId) : undefined;
+  const quickCustomer = quickProject ? customerOf(quickProject.customerId) : undefined;
 
   const handleCreate = useCallback(
     async (
@@ -661,11 +892,15 @@ export function ProjectsListView({
     label: `${customer.code} · ${customer.name}`,
   }));
   // Ô khách hàng trên bảng hiện mã cho gọn; tên đầy đủ nằm ở dòng phụ để vẫn gõ tên mà tìm được.
-  const customerCellOptions = customers.map((customer) => ({
-    value: customer.id,
-    label: customer.code,
-    description: customer.name,
-  }));
+  const customerCellOptions = useMemo(
+    () =>
+      customers.map((customer) => ({
+        value: customer.id,
+        label: customer.code,
+        description: customer.name,
+      })),
+    [customers],
+  );
 
   return (
     <div className={styles.tabBody}>
@@ -722,236 +957,270 @@ export function ProjectsListView({
         );
       })()}
 
-      <div ref={frame} className={styles.ledgerCard}>
-        <header className={styles.ledgerHead}>
-          <div className={styles.reqHeadLeft}>
-            <div className={styles.segmented} role="tablist" aria-label="Danh sách dự án">
-              {(['active', 'archived', 'all'] as const).map((value) => (
+      <div className={quickStyles.split}>
+        <div ref={frame} className={`${styles.ledgerCard} ${quickStyles.listPane}`}>
+          <header className={styles.ledgerHead}>
+            <div className={styles.reqHeadLeft}>
+              <div className={styles.segmented} role="tablist" aria-label="Danh sách dự án">
+                {(['active', 'archived', 'all'] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === value}
+                    className={scope === value ? styles.segmentActive : styles.segment}
+                    onClick={() => {
+                      setScope(value);
+                      setSelected(new Set());
+                    }}
+                  >
+                    {SCOPE_LABELS[value]}
+                    {value === 'archived' && archivedTotal !== undefined ? (
+                      <span className={styles.countPill}>{archivedTotal}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+              <div ref={panelBox} className={styles.timelinePanelBox}>
                 <button
-                  key={value}
                   type="button"
-                  role="tab"
-                  aria-selected={scope === value}
-                  className={scope === value ? styles.segmentActive : styles.segment}
-                  onClick={() => {
-                    setScope(value);
-                    setSelected(new Set());
-                  }}
+                  className={facets > 0 || panelOpen ? styles.timelineToggleOn : styles.timelineToggle}
+                  aria-haspopup="dialog"
+                  aria-expanded={panelOpen}
+                  onClick={() => setPanelOpen((value) => !value)}
                 >
-                  {SCOPE_LABELS[value]}
-                  {value === 'archived' && archivedTotal !== undefined ? (
-                    <span className={styles.countPill}>{archivedTotal}</span>
-                  ) : null}
+                  <ListFilter size={13} aria-hidden />
+                  Bộ lọc
+                  {facets > 0 ? <span className={styles.countBadge}>{facets}</span> : null}
                 </button>
-              ))}
-            </div>
-            <div ref={panelBox} className={styles.timelinePanelBox}>
+                {panelOpen ? (
+                  <div
+                    className={`${styles.timelinePanel} ${styles.timelinePanelLeft} ${styles.reqPanel}`}
+                    role="dialog"
+                    aria-label="Bộ lọc dự án"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.stopPropagation();
+                        setPanelOpen(false);
+                      }
+                    }}
+                  >
+                    <div className={styles.reqPanelGrid}>
+                      <div className={styles.filterField}>
+                        <span className={styles.filterLabel}>Trạng thái</span>
+                        <Choice
+                          label="Trạng thái"
+                          selectOnly
+                          value={statusFilter}
+                          emptyOption="Tất cả"
+                          options={statusOptions}
+                          onChange={setStatusFilter}
+                        />
+                      </div>
+                      <div className={styles.filterField}>
+                        <span className={styles.filterLabel}>Nhóm dự án</span>
+                        <Choice
+                          label="Nhóm dự án"
+                          selectOnly
+                          value={typeFilter}
+                          emptyOption="Tất cả"
+                          options={typeOptions}
+                          onChange={setTypeFilter}
+                        />
+                      </div>
+                      <div className={styles.filterField}>
+                        <span className={styles.filterLabel}>Nhãn</span>
+                        <Choice
+                          label="Nhãn"
+                          selectOnly
+                          value={tagFilter}
+                          emptyOption="Tất cả"
+                          options={tagOptions}
+                          onChange={setTagFilter}
+                        />
+                      </div>
+                      <div className={styles.filterField}>
+                        <span className={styles.filterLabel}>Khách hàng</span>
+                        <Choice
+                          label="Khách hàng"
+                          selectOnly
+                          value={customerFilter}
+                          emptyOption="Tất cả"
+                          options={customerOptions}
+                          onChange={setCustomerFilter}
+                        />
+                      </div>
+                    </div>
+                    <div className={styles.reqPanelFoot}>
+                      {hasFilter ? (
+                        <button
+                          type="button"
+                          className={styles.linkButton}
+                          onClick={() => {
+                            setStatusFilter('');
+                            setTypeFilter('');
+                            setTagFilter('');
+                            setCustomerFilter('');
+                          }}
+                        >
+                          Xoá lọc
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+              <ProjectFilterButton filter={projectFilter} onChange={setProjectFilter} />
               <button
                 type="button"
-                className={facets > 0 || panelOpen ? styles.timelineToggleOn : styles.timelineToggle}
-                aria-haspopup="dialog"
-                aria-expanded={panelOpen}
-                onClick={() => setPanelOpen((value) => !value)}
+                className={wrapCells ? styles.timelineToggleOn : styles.timelineToggle}
+                aria-pressed={wrapCells}
+                onClick={() => setCellWrap(wrapCells ? 'compact' : 'wrap')}
               >
-                <ListFilter size={13} aria-hidden />
-                Bộ lọc
-                {facets > 0 ? <span className={styles.countBadge}>{facets}</span> : null}
+                <TextWrap size={13} aria-hidden />
+                {wrapCells ? 'Xuống dòng' : 'Gọn một dòng'}
               </button>
-              {panelOpen ? (
-                <div
-                  className={`${styles.timelinePanel} ${styles.timelinePanelLeft} ${styles.reqPanel}`}
-                  role="dialog"
-                  aria-label="Bộ lọc dự án"
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape') {
-                      event.stopPropagation();
-                      setPanelOpen(false);
-                    }
-                  }}
-                >
-                  <div className={styles.reqPanelGrid}>
-                    <div className={styles.filterField}>
-                      <span className={styles.filterLabel}>Trạng thái</span>
-                      <Choice
-                        label="Trạng thái"
-                        selectOnly
-                        value={statusFilter}
-                        emptyOption="Tất cả"
-                        options={statusOptions}
-                        onChange={setStatusFilter}
-                      />
-                    </div>
-                    <div className={styles.filterField}>
-                      <span className={styles.filterLabel}>Nhóm dự án</span>
-                      <Choice
-                        label="Nhóm dự án"
-                        selectOnly
-                        value={typeFilter}
-                        emptyOption="Tất cả"
-                        options={typeOptions}
-                        onChange={setTypeFilter}
-                      />
-                    </div>
-                    <div className={styles.filterField}>
-                      <span className={styles.filterLabel}>Nhãn</span>
-                      <Choice
-                        label="Nhãn"
-                        selectOnly
-                        value={tagFilter}
-                        emptyOption="Tất cả"
-                        options={tagOptions}
-                        onChange={setTagFilter}
-                      />
-                    </div>
-                    <div className={styles.filterField}>
-                      <span className={styles.filterLabel}>Khách hàng</span>
-                      <Choice
-                        label="Khách hàng"
-                        selectOnly
-                        value={customerFilter}
-                        emptyOption="Tất cả"
-                        options={customerOptions}
-                        onChange={setCustomerFilter}
-                      />
-                    </div>
-                  </div>
-                  <div className={styles.reqPanelFoot}>
-                    {hasFilter ? (
-                      <button
-                        type="button"
-                        className={styles.linkButton}
-                        onClick={() => {
-                          setStatusFilter('');
-                          setTypeFilter('');
-                          setTagFilter('');
-                          setCustomerFilter('');
-                        }}
-                      >
-                        Xoá lọc
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
+              <ResetColumnLayoutButton order={columnOrder} sizing={sizing} />
+              <span className={styles.reqCount}>
+                {!loaded ? 'Đang tải…' : `${visible.length} dự án`}
+                {loaded && progress && progress.loaded < progress.total
+                  ? ` · đang tải ${progress.loaded}/${progress.total}`
+                  : loaded && !fresh && !error
+                    ? ' · đang làm mới…'
+                    : ''}
+                {selected.size > 0 ? ` · đã chọn ${selected.size}` : ''}
+              </span>
             </div>
-            <ProjectFilterButton filter={projectFilter} onChange={setProjectFilter} />
-            <button
-              type="button"
-              className={wrapCells ? styles.timelineToggleOn : styles.timelineToggle}
-              aria-pressed={wrapCells}
-              onClick={() => setCellWrap(wrapCells ? 'compact' : 'wrap')}
+            <div className={styles.pageMeta}>
+              <span>
+                Đang chạy <b>{loaded ? activeCount : '—'}</b>
+              </span>
+              <span>
+                Hoàn thành <b className={styles.textSuccess}>{loaded ? completedCount : '—'}</b>
+              </span>
+            </div>
+          </header>
+
+          <ErrorToast message={error} />
+
+          <div className={styles.ledgerScroll}>
+            <table
+              className={`${styles.table} ${styles.ledgerTable} ${styles.treeTable} ${styles.projectsTable}${wrapCells ? ` ${styles.projectsWrap}` : ''}${sizing.customized ? ` ${styles.columnsResized}` : ''}${splitActive ? ` ${quickStyles.compactTable}` : ''}`}
+              style={tableSizeStyle}
             >
-              <TextWrap size={13} aria-hidden />
-              {wrapCells ? 'Xuống dòng' : 'Gọn một dòng'}
-            </button>
-            <ResetColumnLayoutButton order={columnOrder} sizing={sizing} />
-            <span className={styles.reqCount}>
-              {!loaded ? 'Đang tải…' : `${visible.length} dự án`}
-              {selected.size > 0 ? ` · đã chọn ${selected.size}` : ''}
-            </span>
-          </div>
-          <div className={styles.pageMeta}>
-            <span>
-              Đang chạy <b>{loaded ? activeCount : '—'}</b>
-            </span>
-            <span>
-              Hoàn thành <b className={styles.textSuccess}>{loaded ? completedCount : '—'}</b>
-            </span>
-          </div>
-        </header>
-
-        <ErrorToast message={error} />
-
-        <div className={styles.ledgerScroll}>
-          <table
-            className={`${styles.table} ${styles.ledgerTable} ${styles.treeTable} ${styles.projectsTable}${wrapCells ? ` ${styles.projectsWrap}` : ''}${sizing.customized ? ` ${styles.columnsResized}` : ''}`}
-            style={tableSizeStyle}
-          >
-            {/* Chiều rộng cột cố định: mở hay thu một nhóm không làm các cột dịch chỗ. */}
-            <colgroup>
-              {order.map((id) => (
-                <col
-                  key={id}
-                  className={PROJECT_COL_CLASS[id]}
-                  style={tableSizeStyle && sizing.widths ? { width: sizing.widths[id] } : undefined}
-                />
-              ))}
-            </colgroup>
-            <thead>
-              <tr>
+              {/* Chiều rộng cột cố định: mở hay thu một nhóm không làm các cột dịch chỗ. */}
+              <colgroup>
                 {order.map((id) => (
-                  <ReorderableTh
+                  <col
                     key={id}
-                    tableKey="projects-list"
-                    id={id}
-                    order={order}
-                    pinned={PROJECT_PINNED}
-                    onMove={move}
-                    sizing={sizing}
-                    label={PROJECT_COLUMN_LABELS[id]}
-                    className={id === 'progress' || id === 'contractValue' ? styles.numeric : undefined}
-                    sortDirection={columnSort?.column === id ? columnSort.direction : undefined}
-                    onSort={
-                      SORTABLE_COLUMNS.has(id)
-                        ? () => setColumnSort((current) => nextColumnSort(current, id as ProjectSortColumn))
-                        : undefined
-                    }
-                  >
-                    {id === 'select' ? (
-                      <input
-                        type="checkbox"
-                        aria-label="Chọn tất cả"
-                        ref={(element) => {
-                          if (element) element.indeterminate = someVisibleSelected;
-                        }}
-                        checked={allVisibleSelected}
-                        onChange={toggleAll}
-                      />
-                    ) : id === 'actions' ? null : (
-                      PROJECT_COLUMN_LABELS[id]
-                    )}
-                  </ReorderableTh>
+                    className={PROJECT_COL_CLASS[id]}
+                    style={tableSizeStyle && sizing.widths ? { width: sizing.widths[id] } : undefined}
+                  />
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map(([type, rows]) => (
-                <GroupRows
-                  key={type}
-                  type={type}
-                  rows={rows}
-                  flat={scope === 'all'}
-                  collapsed={scope === 'all' ? false : !expanded.has(type)}
-                  onToggleGroup={() => toggleGroup(type)}
-                  selected={selected}
-                  returnedId={returnedId}
-                  onSelectMany={setMany}
-                  savingId={savingProject}
-                  customerOf={customerOf}
-                  customerOptions={customerCellOptions}
-                  onPatch={patchProject}
-                  onEditTags={(id) => setTagIds([id])}
-                  tagOf={tags.find}
-                  onToggle={toggleOne}
-                  onMenu={openMenu}
-                  onOpen={onOpenProject}
-                  order={order}
-                  wrap={wrapCells}
-                />
-              ))}
-            </tbody>
-          </table>
-          {loaded && visible.length === 0 ? (
-            <p className={styles.emptyRow}>
-              {projects.length > 0
-                ? 'Không có dự án nào khớp bộ lọc.'
-                : scope === 'archived'
-                  ? 'Chưa có dự án nào trong lưu trữ.'
-                  : 'Chưa có dự án nào.'}
-            </p>
-          ) : null}
-          {!loaded ? <p className={styles.emptyRow}>Đang tải…</p> : null}
+              </colgroup>
+              <thead>
+                <tr>
+                  {order.map((id) => (
+                    <ReorderableTh
+                      key={id}
+                      tableKey="projects-list"
+                      id={id}
+                      order={order}
+                      pinned={PROJECT_PINNED}
+                      onMove={move}
+                      sizing={sizing}
+                      label={PROJECT_COLUMN_LABELS[id]}
+                      className={id === 'progress' || id === 'contractValue' ? styles.numeric : undefined}
+                      sortDirection={columnSort?.column === id ? columnSort.direction : undefined}
+                      onSort={
+                        SORTABLE_COLUMNS.has(id)
+                          ? () => setColumnSort((current) => nextColumnSort(current, id as ProjectSortColumn))
+                          : undefined
+                      }
+                    >
+                      {id === 'select' ? (
+                        <input
+                          type="checkbox"
+                          aria-label="Chọn tất cả"
+                          ref={(element) => {
+                            if (element) element.indeterminate = someVisibleSelected;
+                          }}
+                          checked={allVisibleSelected}
+                          onChange={toggleAll}
+                        />
+                      ) : id === 'actions' ? null : (
+                        PROJECT_COLUMN_LABELS[id]
+                      )}
+                    </ReorderableTh>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map(([type, rows]) => (
+                  <GroupRows
+                    key={type}
+                    type={type}
+                    rows={rows}
+                    flat={scope === 'all'}
+                    collapsed={scope === 'all' ? false : !expanded.has(type)}
+                    onToggleGroup={() => toggleGroup(type)}
+                    selected={selected}
+                    returnedId={returnedId}
+                    onSelectMany={setMany}
+                    savingId={savingProject}
+                    customerOf={customerOf}
+                    customerOptions={customerCellOptions}
+                    onPatch={patchProject}
+                    onEditTags={editTagsOf}
+                    tagOf={tags.find}
+                    onToggle={toggleOne}
+                    onMenu={openMenu}
+                    onOpen={onOpenProject}
+                    quickId={quickId}
+                    onQuick={selectQuick}
+                    order={order}
+                    wrap={wrapCells}
+                  />
+                ))}
+              </tbody>
+            </table>
+            {loaded && visible.length === 0 ? (
+              <p className={styles.emptyRow}>
+                {projects.length > 0
+                  ? 'Không có dự án nào khớp bộ lọc.'
+                  : scope === 'archived'
+                    ? 'Chưa có dự án nào trong lưu trữ.'
+                    : 'Chưa có dự án nào.'}
+              </p>
+            ) : null}
+            {!loaded ? <p className={styles.emptyRow}>Đang tải…</p> : null}
+          </div>
         </div>
+
+        {quickId ? (
+          <ProjectQuickPanel
+            projectId={quickId}
+            summary={quickProject}
+            customer={quickCustomer ? { code: quickCustomer.code, name: quickCustomer.name } : undefined}
+            width={quick.width}
+            narrow={quick.narrow}
+            onResize={quick.setWidth}
+            onClose={closeQuick}
+            onOpenFull={onOpenProject}
+            onOpenWorkItem={
+              onOpenWorkItem
+                ? (projectId, workItemId) => {
+                    markProjectOpened(projectId);
+                    onOpenWorkItem(projectId, workItemId);
+                  }
+                : undefined
+            }
+            onChangeStatus={changeQuickStatus}
+            onProjectUpdated={onQuickProjectUpdated}
+            canWriteDocuments={canWriteDocuments}
+            canDeleteDocuments={canDeleteDocuments}
+          />
+        ) : null}
       </div>
 
       {menu ? (
@@ -1224,6 +1493,8 @@ function GroupRows({
   onToggle,
   onMenu,
   onOpen,
+  quickId,
+  onQuick,
   order,
   flat = false,
   wrap = false,
@@ -1252,8 +1523,23 @@ function GroupRows({
   onToggle: (id: string) => void;
   onMenu: (id: string, at: { x: number; y: number }) => void;
   onOpen: (id: string) => void;
+  /** Dự án đang mở trong khung xem nhanh: dòng của nó được tô nhẹ. */
+  quickId?: string;
+  /** Bấm vào dòng (ngoài các nút và ô chọn): mở khung xem nhanh, không rời trang danh sách. */
+  onQuick: (id: string) => void;
 }) {
   const today = new Date().toLocaleDateString('en-CA');
+  /** Nhóm lớn dựng dần theo lô khi cuộn; nhóm nhỏ (hay môi trường không có IntersectionObserver) dựng hết. */
+  const [limit, setLimit] = useState(ROW_BATCH);
+  const renderAll = rows.length <= ROW_RENDER_ALL || typeof IntersectionObserver === 'undefined';
+  // Dòng đang xem nhanh / vừa quay về luôn được dựng (phím mũi tên, quay lại từ dự án), kể cả khi nằm sau lô đang hiện.
+  const mustShow = Math.max(
+    quickId ? rows.findIndex((project) => project.id === quickId) : -1,
+    returnedId ? rows.findIndex((project) => project.id === returnedId) : -1,
+  );
+  const shown = renderAll
+    ? rows.length
+    : Math.min(rows.length, Math.max(limit, Math.ceil((mustShow + 1) / ROW_BATCH) * ROW_BATCH));
   const countOf = (test: (project: ProjectSummary) => boolean) => rows.filter(test).length;
   const counts = {
     // Trễ hạn: đã qua ngày kết thúc mà chưa hoàn thành hay huỷ.
@@ -1388,220 +1674,356 @@ function GroupRows({
           ))}
         </tr>
       )}
-      {collapsed ? null : rows.map((project, rowIndex) => {
-        const checked = selected.has(project.id);
-        const busy = savingId === project.id;
-        // Server vẫn kiểm quyền; ở đây chỉ khoá ô để người không có quyền khỏi bấm rồi nhận lỗi.
-        // Dự án đã lưu trữ chỉ xem: muốn sửa phải mở lưu trữ (nút ở cuối dòng) trước.
-        // Quyền quyết định CẤU TRÚC dòng (ô nhãn, nút); đang lưu (`busy`) chỉ khoá điều khiển, để dòng không đổi hình
-        // và các cột không bị xê dịch.
-        const canEdit = !project.archivedAt && Boolean(project.myPermissions?.includes('project.update_all'));
-        const canEditStatus = !project.archivedAt && Boolean(project.myPermissions?.includes('project.update_status'));
-        const customer = customerOf(project.customerId);
-        const statusChoices = projectStatusKeys()
-          // Huỷ dự án đi qua hộp riêng (kèm lý do) ở trang chi tiết.
-          .filter((status) => status !== 'cancelled' || project.status === 'cancelled')
-          .map((status) => ({
-            value: status,
-            label: PROJECT_STATUS_LABELS[status],
-            tone: PROJECT_STATUS_TONE[status],
-          }));
-        const cells: Record<ProjectColumn, ReactNode> = {
-          select: (
-            <td>
-              <input
-                type="checkbox"
-                aria-label={`Chọn ${project.code}`}
-                checked={checked}
-                onChange={() => onToggle(project.id)}
-              />
-            </td>
-          ),
-          index: <td className={`${styles.numeric} ${styles.muted}`}>{rowIndex + 1}</td>,
-          project: (
-            <td>
-              <div className={flat ? styles.workCell : `${styles.workCell} ${styles.workChild}`}>
-                {flat ? null : <span className={styles.workIndent} aria-hidden />}
-                <button type="button" className={styles.cellTitleButton} onClick={() => onOpen(project.id)}>
-                  {/* Chỉ hiện tên dự án (mã ít ai nhớ, chiếm chỗ); mã vẫn tìm được và hiện khi rê chuột. */}
-                  <Tooltip content={`${project.name} · ${project.code}`}>
-                    <span className={styles.workTitle}>{project.name}</span>
-                  </Tooltip>
-                  {returnedId === project.id ? <span className={styles.returnedBadge}>Vừa xem</span> : null}
-                </button>
-              </div>
-            </td>
-          ),
-          group: (
-            <td>
-              {project.projectType?.trim() ? (
-                <Tooltip content={project.projectType.trim()}>
-                  <span className={styles.projectGroupCell}>{project.projectType.trim()}</span>
-                </Tooltip>
-              ) : (
-                <span className={styles.muted}>—</span>
-              )}
-            </td>
-          ),
-          contractValue: (
-            <td className={styles.numeric}>
-              {typeof project.contractValue === 'number' ? formatVnd(project.contractValue) : (
-                <span className={styles.muted}>—</span>
-              )}
-            </td>
-          ),
-          customer: (
-            <td className={customer || !canEdit ? styles.inlineCell : `${styles.inlineCell} ${styles.emptyEdit}`}>
-              {!customer && !canEdit ? (
-                <span className={styles.muted}>—</span>
-              ) : (
-                <>
-                  {customer ? null : <span className={styles.emptyDash}>—</span>}
-                  {/* Chỉ hiện mã cho gọn; tên khách hàng hiện khi rê chuột vào mã (tooltip của chip, `title`). */}
-                  <ChipSelect
-                    label={`Khách hàng của ${project.code}`}
-                    title={customer?.name ?? 'Chưa gắn khách hàng'}
-                    value={project.customerId ?? ''}
-                    emptyLabel="Chọn khách hàng"
-                    options={customerOptions}
-                    lead={<Building2 size={13} aria-hidden />}
-                    maxWidth={150}
-                    disabled={!canEdit || busy}
-                    onChange={(value) =>
-                      onPatch(project.id, { customerId: value || null }, 'Không đổi được khách hàng.')
-                    }
-                  />
-                </>
-              )}
-            </td>
-          ),
-          tags: (
-            <td
-              className={
-                project.tagIds?.length || !canEdit ? styles.inlineCell : `${styles.inlineCell} ${styles.emptyEdit}`
-              }
-            >
-              {project.tagIds?.length ? (
-                <FitChips
-                  measureKey={project.tagIds.map((tagId) => tagOf(tagId)?.name ?? '').join('|')}
-                  wrapAll={wrap}
-                  chips={project.tagIds.flatMap((tagId) => {
-                    const tag = tagOf(tagId);
-                    if (!tag) return [];
-                    const color = tagColor(tag);
-                    return [
-                      <ChipButton
-                        key={tagId}
-                        tone={{ bg: `${color}14`, fg: color }}
-                        title={canEdit ? 'Bấm để sửa nhãn' : tag.name}
-                        onClick={canEdit && !busy ? () => onEditTags(project.id) : undefined}
-                      >
-                        <span className={styles.chipDot} />
-                        {tag.name}
-                      </ChipButton>,
-                    ];
-                  })}
-                  more={(hidden) => (
-                    <Tooltip
-                      content={(project.tagIds ?? [])
-                        .slice((project.tagIds ?? []).length - hidden)
-                        .map((tagId) => tagOf(tagId)?.name)
-                        .filter(Boolean)
-                        .join(', ')}
-                    >
-                      <span className={styles.muted}>+{hidden}</span>
-                    </Tooltip>
-                  )}
-                />
-              ) : canEdit ? (
-                <>
-                  <span className={styles.emptyDash}>—</span>
-                  <ChipButton dashed label={`Gắn nhãn cho ${project.code}`} onClick={() => onEditTags(project.id)}>
-                    <TagIcon size={13} aria-hidden /> Gắn nhãn
-                  </ChipButton>
-                </>
-              ) : (
-                <span className={styles.muted}>—</span>
-              )}
-            </td>
-          ),
-          status: (
-            <td className={styles.inlineCell}>
-              <ChipSelect
-                label={`Trạng thái của ${project.code}`}
-                value={project.status}
-                options={statusChoices}
-                dot
-                disabled={!canEditStatus || busy}
-                onChange={(status) =>
-                  onPatch(project.id, { status: status as ProjectStatus }, 'Không đổi được trạng thái dự án.')
-                }
-              />
-            </td>
-          ),
-          startDate: (
-            <td className={styles.nowrap}>
-              {project.startDate ? formatDate(project.startDate) : <span className={styles.muted}>—</span>}
-            </td>
-          ),
-          endDate: (
-            <td className={styles.nowrap}>
-              {project.endDate ? (
-                isProjectOverdue(project, today, CLOSED_PROJECT_STATUSES) ? (
-                  <Tooltip content="Đã quá hạn kết thúc">
-                    <span className={styles.groupOverdue}>{formatDate(project.endDate)}</span>
-                  </Tooltip>
-                ) : (
-                  formatDate(project.endDate)
-                )
-              ) : (
-                <span className={styles.muted}>—</span>
-              )}
-            </td>
-          ),
-          progress: (
-            <td>
-              <ProjectProgressBar project={project} />
-            </td>
-          ),
-          actions: (
-            <td>
-              <button
-                type="button"
-                className={styles.rowKebab}
-                aria-label={`Thao tác với ${project.code}`}
-                aria-haspopup="menu"
-                onClick={(event) => {
-                  const box = event.currentTarget.getBoundingClientRect();
-                  onMenu(project.id, { x: box.left, y: box.bottom + 4 });
-                }}
-              >
-                <MoreHorizontal size={16} aria-hidden />
-              </button>
-            </td>
-          ),
-        };
-        return (
-          <tr
-            key={project.id}
-            data-project-row={project.id}
-            className={
-              [checked ? styles.rowSelected : '', returnedId === project.id ? styles.rowReturned : '']
-                .filter(Boolean)
-                .join(' ') || undefined
-            }
-            onContextMenu={(event) => {
-              event.preventDefault();
-              onMenu(project.id, { x: event.clientX, y: event.clientY });
-            }}
-          >
-            {order.map((id) => (
-              <Fragment key={id}>{cells[id]}</Fragment>
-            ))}
-          </tr>
-        );
-      })}
+      {collapsed
+        ? null
+        : rows.slice(0, shown).map((project, rowIndex) => (
+            <ProjectRow
+              key={project.id}
+              project={project}
+              rowIndex={rowIndex}
+              checked={selected.has(project.id)}
+              busy={savingId === project.id}
+              returned={returnedId === project.id}
+              active={quickId === project.id}
+              customer={customerOf(project.customerId)}
+              customerOptions={customerOptions}
+              onPatch={onPatch}
+              onEditTags={onEditTags}
+              tagOf={tagOf}
+              onToggle={onToggle}
+              onMenu={onMenu}
+              onOpen={onOpen}
+              onQuick={onQuick}
+              order={order}
+              flat={flat}
+              wrap={wrap}
+              today={today}
+            />
+          ))}
+      {!collapsed && shown < rows.length ? (
+        <MoreRows
+          colSpan={order.length}
+          hidden={rows.length - shown}
+          onMore={() => setLimit((current) => Math.max(current, shown) + ROW_BATCH)}
+        />
+      ) : null}
     </>
+  );
+}
+
+interface ProjectRowProps {
+  readonly project: ProjectSummary;
+  /** Số thứ tự trong nhóm (cột STT), tính từ 0. */
+  readonly rowIndex: number;
+  readonly checked: boolean;
+  /** Dòng đang lưu sau khi sửa trên bảng: khoá các ô sửa được. */
+  readonly busy: boolean;
+  /** Dự án vừa quay về từ trang chi tiết: đánh dấu "Vừa xem". */
+  readonly returned: boolean;
+  /** Dự án đang mở ở khung xem nhanh. */
+  readonly active: boolean;
+  readonly customer?: CustomerSummary;
+  readonly customerOptions: readonly { value: string; label: string; description: string }[];
+  readonly onPatch: PatchProject;
+  readonly onEditTags: (id: string) => void;
+  readonly tagOf: (tagId: string) => Tag | undefined;
+  readonly onToggle: (id: string) => void;
+  readonly onMenu: (id: string, at: { x: number; y: number }) => void;
+  readonly onOpen: (id: string) => void;
+  readonly onQuick: (id: string) => void;
+  readonly order: readonly ProjectColumn[];
+  readonly flat: boolean;
+  readonly wrap: boolean;
+  /** Hôm nay dạng `YYYY-MM-DD`, để tô ngày kết thúc đã quá hạn. */
+  readonly today: string;
+}
+
+/**
+ * Một dòng dự án. `memo`: tick một ô, mở khung xem nhanh hay lưu một dòng chỉ dựng lại đúng những dòng đổi, không cả nghìn
+ * dòng (mọi prop là giá trị hoặc hàm ổn định từ trang cha).
+ */
+const ProjectRow = memo(function ProjectRow({
+  project,
+  rowIndex,
+  checked,
+  busy,
+  returned,
+  active,
+  customer,
+  customerOptions,
+  onPatch,
+  onEditTags,
+  tagOf,
+  onToggle,
+  onMenu,
+  onOpen,
+  onQuick,
+  order,
+  flat,
+  wrap,
+  today,
+}: ProjectRowProps) {
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  // Dòng vừa thành dòng đang xem nhanh (bấm, phím mũi tên, hay vừa được dựng thêm để lộ ra): đưa vào khung nhìn nếu đang
+  // khuất; dòng đang thấy thì `nearest` không cuộn gì.
+  useEffect(() => {
+    if (active) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [active]);
+  // Server vẫn kiểm quyền; ở đây chỉ khoá ô để người không có quyền khỏi bấm rồi nhận lỗi.
+  // Dự án đã lưu trữ chỉ xem: muốn sửa phải mở lưu trữ (nút ở cuối dòng) trước.
+  // Quyền quyết định CẤU TRÚC dòng (ô nhãn, nút); đang lưu (`busy`) chỉ khoá điều khiển, để dòng không đổi hình
+  // và các cột không bị xê dịch.
+  const canEdit = !project.archivedAt && Boolean(project.myPermissions?.includes('project.update_all'));
+  const canEditStatus = !project.archivedAt && Boolean(project.myPermissions?.includes('project.update_status'));
+  const statusChoices = projectStatusKeys()
+    // Huỷ dự án đi qua hộp riêng (kèm lý do) ở trang chi tiết.
+    .filter((status) => status !== 'cancelled' || project.status === 'cancelled')
+    .map((status) => ({
+      value: status,
+      label: PROJECT_STATUS_LABELS[status],
+      tone: PROJECT_STATUS_TONE[status],
+    }));
+  const cells: Record<ProjectColumn, ReactNode> = {
+    select: (
+      <td>
+        <input
+          type="checkbox"
+          aria-label={`Chọn ${project.code}`}
+          checked={checked}
+          onChange={() => onToggle(project.id)}
+        />
+      </td>
+    ),
+    index: <td className={`${styles.numeric} ${styles.muted}`}>{rowIndex + 1}</td>,
+    project: (
+      <td>
+        <div className={flat ? styles.workCell : `${styles.workCell} ${styles.workChild}`}>
+          {flat ? null : <span className={styles.workIndent} aria-hidden />}
+          <button
+            type="button"
+            className={styles.cellTitleButton}
+            title="Bấm để xem nhanh, bấm đúp để mở trang dự án"
+            onClick={() => onQuick(project.id)}
+            onDoubleClick={() => onOpen(project.id)}
+          >
+            {/* Chỉ hiện tên dự án (mã ít ai nhớ, chiếm chỗ); mã vẫn tìm được và hiện khi rê chuột. */}
+            <Tooltip content={`${project.name} · ${project.code}`}>
+              <span className={styles.workTitle}>{project.name}</span>
+            </Tooltip>
+            {returned ? <span className={styles.returnedBadge}>Vừa xem</span> : null}
+          </button>
+        </div>
+      </td>
+    ),
+    group: (
+      <td>
+        {project.projectType?.trim() ? (
+          <Tooltip content={project.projectType.trim()}>
+            <span className={styles.projectGroupCell}>{project.projectType.trim()}</span>
+          </Tooltip>
+        ) : (
+          <span className={styles.muted}>—</span>
+        )}
+      </td>
+    ),
+    contractValue: (
+      <td className={styles.numeric}>
+        {typeof project.contractValue === 'number' ? formatVnd(project.contractValue) : (
+          <span className={styles.muted}>—</span>
+        )}
+      </td>
+    ),
+    customer: (
+      <td className={customer || !canEdit ? styles.inlineCell : `${styles.inlineCell} ${styles.emptyEdit}`}>
+        {!customer && !canEdit ? (
+          <span className={styles.muted}>—</span>
+        ) : (
+          <>
+            {customer ? null : <span className={styles.emptyDash}>—</span>}
+            {/* Chỉ hiện mã cho gọn; tên khách hàng hiện khi rê chuột vào mã (tooltip của chip, `title`). */}
+            <ChipSelect
+              label={`Khách hàng của ${project.code}`}
+              title={customer?.name ?? 'Chưa gắn khách hàng'}
+              value={project.customerId ?? ''}
+              emptyLabel="Chọn khách hàng"
+              options={customerOptions}
+              lead={<Building2 size={13} aria-hidden />}
+              maxWidth={150}
+              disabled={!canEdit || busy}
+              onChange={(value) =>
+                onPatch(project.id, { customerId: value || null }, 'Không đổi được khách hàng.')
+              }
+            />
+          </>
+        )}
+      </td>
+    ),
+    tags: (
+      <td
+        className={
+          project.tagIds?.length || !canEdit ? styles.inlineCell : `${styles.inlineCell} ${styles.emptyEdit}`
+        }
+      >
+        {project.tagIds?.length ? (
+          <FitChips
+            measureKey={project.tagIds.map((tagId) => tagOf(tagId)?.name ?? '').join('|')}
+            wrapAll={wrap}
+            chips={project.tagIds.flatMap((tagId) => {
+              const tag = tagOf(tagId);
+              if (!tag) return [];
+              const color = tagColor(tag);
+              return [
+                <ChipButton
+                  key={tagId}
+                  tone={{ bg: `${color}14`, fg: color }}
+                  title={`${tag.name}${canEdit ? ' · bấm để sửa nhãn' : ''}`}
+                  onClick={canEdit && !busy ? () => onEditTags(project.id) : undefined}
+                >
+                  <span className={styles.chipDot} />
+                  {/* Nhãn dài thì cắt gọn bằng "…" trong một dòng (chip luôn cao đều); rê chuột xem tên đầy đủ. */}
+                  <span className={styles.chipText}>{tag.name}</span>
+                </ChipButton>,
+              ];
+            })}
+            more={(hidden) => (
+              <Tooltip
+                content={(project.tagIds ?? [])
+                  .map((tagId) => tagOf(tagId)?.name)
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                <span className={styles.chipMore}>+{hidden}</span>
+              </Tooltip>
+            )}
+          />
+        ) : canEdit ? (
+          <>
+            <span className={styles.emptyDash}>—</span>
+            <ChipButton dashed label={`Gắn nhãn cho ${project.code}`} onClick={() => onEditTags(project.id)}>
+              <TagIcon size={13} aria-hidden /> Gắn nhãn
+            </ChipButton>
+          </>
+        ) : (
+          <span className={styles.muted}>—</span>
+        )}
+      </td>
+    ),
+    status: (
+      <td className={styles.inlineCell}>
+        <ChipSelect
+          label={`Trạng thái của ${project.code}`}
+          value={project.status}
+          options={statusChoices}
+          dot
+          disabled={!canEditStatus || busy}
+          onChange={(status) =>
+            onPatch(project.id, { status: status as ProjectStatus }, 'Không đổi được trạng thái dự án.')
+          }
+        />
+      </td>
+    ),
+    startDate: (
+      <td className={styles.nowrap}>
+        {project.startDate ? formatDate(project.startDate) : <span className={styles.muted}>—</span>}
+      </td>
+    ),
+    endDate: (
+      <td className={styles.nowrap}>
+        {project.endDate ? (
+          isProjectOverdue(project, today, CLOSED_PROJECT_STATUSES) ? (
+            <Tooltip content="Đã quá hạn kết thúc">
+              <span className={styles.groupOverdue}>{formatDate(project.endDate)}</span>
+            </Tooltip>
+          ) : (
+            formatDate(project.endDate)
+          )
+        ) : (
+          <span className={styles.muted}>—</span>
+        )}
+      </td>
+    ),
+    progress: (
+      <td>
+        <ProjectProgressBar project={project} />
+      </td>
+    ),
+    actions: (
+      <td>
+        <button
+          type="button"
+          className={styles.rowKebab}
+          aria-label={`Thao tác với ${project.code}`}
+          aria-haspopup="menu"
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            onMenu(project.id, { x: box.left, y: box.bottom + 4 });
+          }}
+        >
+          <MoreHorizontal size={16} aria-hidden />
+        </button>
+      </td>
+    ),
+  };
+  return (
+    <tr
+      ref={rowRef}
+      data-project-row={project.id}
+      className={[
+        quickStyles.quickRow,
+        checked ? styles.rowSelected : '',
+        returned ? styles.rowReturned : '',
+        active ? quickStyles.rowActive : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      aria-current={active ? 'true' : undefined}
+      onClick={(event) => {
+        if (!fromRowControl(event.target)) onQuick(project.id);
+      }}
+      onDoubleClick={(event) => {
+        if (!fromRowControl(event.target)) onOpen(project.id);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu(project.id, { x: event.clientX, y: event.clientY });
+      }}
+    >
+      {order.map((id) => (
+        <Fragment key={id}>{cells[id]}</Fragment>
+      ))}
+    </tr>
+  );
+});
+
+/**
+ * Hàng cuối của nhóm còn dòng chưa dựng: tự dựng thêm khi cuộn tới gần (IntersectionObserver trên khung cuộn của bảng),
+ * kèm nút bấm cho trình duyệt / công cụ không cuộn.
+ */
+function MoreRows({ colSpan, hidden, onMore }: { colSpan: number; hidden: number; onMore: () => void }) {
+  const cell = useRef<HTMLTableCellElement>(null);
+  const more = useRef(onMore);
+  more.current = onMore;
+  useEffect(() => {
+    const element = cell.current;
+    if (!element || typeof IntersectionObserver === 'undefined') return undefined;
+    const root = element.closest(`.${styles.ledgerScroll}`);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) more.current();
+      },
+      { root, rootMargin: '600px 0px' },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hidden]);
+  return (
+    <tr>
+      <td ref={cell} colSpan={colSpan} className={styles.emptyRow}>
+        <button type="button" className={styles.linkButton} onClick={onMore}>
+          Hiện thêm {Math.min(hidden, ROW_BATCH)} dự án (còn {hidden})
+        </button>
+      </td>
+    </tr>
   );
 }
 

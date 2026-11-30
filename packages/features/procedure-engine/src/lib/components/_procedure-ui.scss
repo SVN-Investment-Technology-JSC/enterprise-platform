@@ -26,7 +26,7 @@ $success: #059669;
 $success-ink: #047857;
 $success-soft: #ecfdf5;
 // Dòng tiêu đề nhóm dự án: tên dự án chữ đỏ trên nền xám rất nhạt.
-$group-ink: #dc2626;
+$group-ink: #18181b;
 $group-bg: #f6f7f9;
 $selected-bg: $accent-soft;
 
@@ -205,20 +205,25 @@ $control-h: 32px;
 @mixin group-header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  min-height: 28px;
+  min-height: var(--group-head-height, 40px);
   box-sizing: border-box;
   padding: 0 $space-3;
   border: 0;
   border-bottom: 1px solid $line;
   background: $group-bg;
-  color: $group-ink;
+  color: var(--group-head-color, #{$group-ink});
   font: inherit;
-  font-size: $fs-small;
-  font-weight: 600;
+  // Tiêu đề nhóm (dự án) phải lớn và đậm hơn dòng hồ sơ con (chữ 14px, đậm vừa).
+  font-size: var(--group-head-size, 14px);
+  font-weight: var(--group-head-weight, 700);
   text-align: left;
   cursor: pointer;
+
+  &:hover {
+    color: var(--group-head-hover, #{$blue});
+  }
 }
 
 // Chip nhỏ (trạng thái, SLA, "chờ"): bo tròn, chữ 12px.

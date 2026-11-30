@@ -1,8 +1,7 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import { WorkspaceBoard } from './workspace-board';
-import { CASE_LAYOUT_STORAGE_KEY } from './case-layout-a/case-layout';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
 
@@ -13,9 +12,27 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   retainProcedureRoom: (instanceId: string) => mockRetainRoom(instanceId),
 }));
 
-// Các test trong file này kiểm giao diện CŨ (màn đầy đủ) và chế độ nhúng; giao diện A có test riêng ở case-layout-a.
-beforeEach(() => window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy'));
-afterEach(() => window.localStorage.clear());
+// Chế độ nhúng và vài hành vi chung của màn đầy đủ (giao diện mới: bảng + cửa sổ hồ sơ); phần còn lại của giao diện mới có
+// test riêng ở case-layout-a. Bảng hồ sơ đo bề rộng khung bằng ResizeObserver (jsdom không có).
+class MockResizeObserver {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+  observe() {
+    this.callback([{ contentRect: { width: 1400 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+  }
+  unobserve = jest.fn();
+  disconnect = jest.fn();
+}
+beforeEach(() => {
+  window.location.hash = '';
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = MockResizeObserver;
+});
+afterEach(() => {
+  window.localStorage.clear();
+  delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+});
+
+/** Màn đầy đủ: mở hồ sơ bằng tên trên bảng (cửa sổ hồ sơ mang tên hồ sơ). */
+const openRow = (title: string) => fireEvent.click(screen.getByRole('link', { name: `Quy trình: ${title}` }));
 
 const instance = {
   id: 'inst-1',
@@ -88,9 +105,10 @@ describe('WorkspaceBoard ở chế độ embedded (drawer ngoài module)', () =>
   });
 
   it('không nhúng thì vẫn là màn đầy đủ: có danh sách và thanh lọc', () => {
-    render(<WorkspaceBoard {...baseProps} />);
+    render(<WorkspaceBoard {...baseProps} initialInstanceId={undefined} />);
     expect(screen.getByLabelText('Danh sách hồ sơ')).toBeTruthy();
     expect(screen.getByLabelText('Tìm hồ sơ')).toBeTruthy();
+    expect(screen.getByRole('tablist', { name: 'Lọc theo trạng thái' })).toBeTruthy();
   });
 
   it('người vừa duyệt thấy nút Hoàn duyệt; bấm và xác nhận thì gửi hành động withdraw', () => {
@@ -212,8 +230,8 @@ describe('WorkspaceBoard - hồ sơ đang mở khi dữ liệu nạp lại', () 
 
   it('hồ sơ đang mở rời bộ lọc sau khi nạp lại (vừa hoàn tất) thì vẫn giữ nguyên, không nhảy sang hồ sơ khác', () => {
     const { rerender } = render(<WorkspaceBoard {...baseProps} initialInstanceId={undefined} instances={[instance, second]} />);
-    fireEvent.click(screen.getByRole('button', { name: /Đề nghị thanh toán/ }));
-    expect(screen.getByLabelText('Chi tiết hồ sơ PR-2')).toBeTruthy();
+    openRow('Đề nghị thanh toán');
+    expect(screen.getByRole('dialog', { name: 'Đề nghị thanh toán' })).toBeTruthy();
 
     rerender(
       <WorkspaceBoard
@@ -222,25 +240,39 @@ describe('WorkspaceBoard - hồ sơ đang mở khi dữ liệu nạp lại', () 
         instances={[instance, { ...second, status: 'completed' } as ProcedureInstance]}
       />,
     );
-    expect(screen.getByLabelText('Chi tiết hồ sơ PR-2')).toBeTruthy();
-    expect(screen.queryByLabelText('Chi tiết hồ sơ PR-1')).toBeNull();
+    // Hồ sơ vừa hoàn tất đã rời tab "Đang xử lý" nhưng cửa sổ vẫn giữ đúng hồ sơ đó.
+    expect(screen.queryAllByRole('link', { name: 'Quy trình: Đề nghị thanh toán' })).toHaveLength(0);
+    expect(screen.getByRole('dialog', { name: 'Đề nghị thanh toán' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Đề nghị mua vật tư' })).toBeNull();
   });
 
-  it('hồ sơ đã chọn không còn trong danh sách thì về hồ sơ đầu trang', () => {
+  it('hồ sơ đang mở không còn trong danh sách thì đóng cửa sổ, không tự mở hồ sơ khác', () => {
     const { rerender } = render(<WorkspaceBoard {...baseProps} initialInstanceId={undefined} instances={[instance, second]} />);
-    fireEvent.click(screen.getByRole('button', { name: /Đề nghị thanh toán/ }));
+    openRow('Đề nghị thanh toán');
     rerender(<WorkspaceBoard {...baseProps} initialInstanceId={undefined} instances={[instance]} />);
-    expect(screen.getByLabelText('Chi tiết hồ sơ PR-1')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Quy trình: Đề nghị mua vật tư' })).toBeTruthy();
   });
 
   it('vào phòng thời gian thực của hồ sơ đang mở, đổi hồ sơ thì rời phòng cũ', () => {
     mockRetainRoom.mockClear();
     mockReleaseRoom.mockClear();
     render(<WorkspaceBoard {...baseProps} initialInstanceId={undefined} instances={[instance, second]} />);
+    // Chưa mở hồ sơ nào thì chưa vào phòng.
+    expect(mockRetainRoom).not.toHaveBeenCalled();
+    openRow('Đề nghị mua vật tư');
     expect(mockRetainRoom).toHaveBeenLastCalledWith('inst-1');
-    fireEvent.click(screen.getByRole('button', { name: /Đề nghị thanh toán/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Đề nghị mua vật tư' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hồ sơ sau' }));
+    expect(screen.getByRole('dialog', { name: 'Đề nghị thanh toán' })).toBeTruthy();
     expect(mockReleaseRoom).toHaveBeenCalledTimes(1);
     expect(mockRetainRoom).toHaveBeenLastCalledWith('inst-2');
+  });
+
+  it('chế độ nhúng: vào phòng thời gian thực của hồ sơ đang xem', () => {
+    mockRetainRoom.mockClear();
+    render(<WorkspaceBoard {...baseProps} embedded />);
+    expect(mockRetainRoom).toHaveBeenLastCalledWith('inst-1');
   });
 });
 
@@ -252,14 +284,12 @@ describe('WorkspaceBoard - hồ sơ thuộc dự án nào', () => {
       sourceId: 'wi-1',
       workspaceProject: { projectId: 'p-1', projectCode: 'EVN', projectName: 'Cải tạo trạm EVN' },
     } as unknown as ProcedureInstance;
-    render(<WorkspaceBoard {...baseProps} instances={[fromWorkItem]} />);
+    render(<WorkspaceBoard {...baseProps} instances={[fromWorkItem]} embedded />);
     const project = screen.getByRole('link', { name: 'Cải tạo trạm EVN' });
     expect(project.getAttribute('href')).toBe('/modules/workspace?project=p-1#projects/project/p-1');
     expect(screen.getByRole('link', { name: 'Công việc' }).getAttribute('href')).toBe(
       '/modules/workspace?project=p-1#projects/work-item/wi-1',
     );
-    // Thẻ trong danh sách có tên dự án (mã khi rê chuột).
-    expect(screen.getByTitle('Dự án Cải tạo trạm EVN · EVN').textContent).toBe('Cải tạo trạm EVN');
   });
 
   it('hồ sơ gắn dự án từ Quy trình đọc dự án ở liên kết; bị Workspace từ chối thì không hiện', () => {

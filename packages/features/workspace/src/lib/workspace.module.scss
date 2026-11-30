@@ -904,7 +904,7 @@
 }
 
 .groupRow th {
-  height: 40px;
+  height: var(--group-head-height, 40px);
   background: var(--ep-surface-soft);
   /* Đường kẻ đậm hơn hàng thường để các nhóm tách bạch nhau. */
   border-top: 2px solid #cbd5e1;
@@ -953,6 +953,10 @@
   font-weight: 500;
 }
 
+.groupToggle .groupSummaryMuted {
+  font-size: 12px;
+}
+
 .groupOverdue {
   color: #b91c1c;
   font-weight: 700;
@@ -993,22 +997,27 @@
 .groupToggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 0;
   border: 0;
   background: none;
-  color: inherit;
+  // Tiêu đề nhóm (nhóm dự án...) hơn dòng con một bậc: chữ 14px đậm, màu đen; rê chuột thì xanh liên kết.
+  color: var(--group-head-color, #18181b);
   font: inherit;
-  font-weight: 700;
+  // Bảng Workspace có chữ dòng 13px: tiêu đề nhóm cùng cỡ, phân biệt bằng chữ đậm, nền dải và đường kẻ nhóm.
+  font-size: 13px;
+  font-weight: var(--group-head-weight, 700);
   text-align: left;
   cursor: pointer;
 
   svg {
+    flex: none;
     color: var(--ep-text-sub);
   }
 
-  &:hover {
-    color: var(--ep-link);
+  &:hover,
+  &:hover svg {
+    color: var(--group-head-hover, #1d4ed8);
   }
 }
 
@@ -5829,6 +5838,152 @@
   min-height: 100%;
 }
 
+// Bảng tính (Excel, CSV) xem trước: lưới cuộn hai chiều, tiêu đề cột/dòng
+// dính mép như Excel, tab sheet ở dưới. Chữ trong ô xuống dòng, không cắt.
+.sheetPreview {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+  background: var(--ep-surface);
+}
+
+.sheetPreviewNote {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ep-border);
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12.5px;
+}
+
+.sheetPreviewScroll {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.sheetTable {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  align-self: flex-start;
+  color: var(--ep-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+
+  td {
+    padding: 2px 6px;
+    border-right: 1px solid var(--ep-line);
+    border-bottom: 1px solid var(--ep-line);
+    vertical-align: bottom;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.sheetColumnHead,
+.sheetRowHead,
+.sheetCorner {
+  position: sticky;
+  border-right: 1px solid var(--ep-border-strong);
+  border-bottom: 1px solid var(--ep-border-strong);
+  background: var(--ep-surface-soft);
+  color: var(--ep-text-sub);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.sheetColumnHead {
+  top: 0;
+  z-index: 2;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.sheetRowHead {
+  left: 0;
+  z-index: 1;
+  padding: 2px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheetCorner {
+  top: 0;
+  left: 0;
+  z-index: 3;
+}
+
+.sheetTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--ep-border);
+  background: var(--ep-surface-soft);
+}
+
+.sheetTab,
+.sheetTabActive {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ep-radius-sm);
+  background: transparent;
+  color: var(--ep-text-sub);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-hover);
+  }
+}
+
+.sheetTabActive {
+  border-color: var(--ep-border);
+  background: var(--ep-surface);
+  color: var(--ep-accent-strong);
+  font-weight: 600;
+}
+
+// Văn bản thuần: chữ mono, giữ nguyên khoảng trắng, dòng dài thì xuống dòng.
+.previewTextWrap {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  width: 100%;
+  min-height: 100%;
+  background: var(--ep-surface);
+}
+
+.previewText {
+  flex: 1;
+  margin: 0;
+  padding: 14px 18px;
+  color: var(--ep-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.previewMedia {
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  background: #000000;
+}
+
+.previewAudio {
+  width: min(560px, calc(100% - 32px));
+  margin: auto;
+}
+
 .docRowActions {
   white-space: nowrap;
 }
@@ -9556,6 +9711,34 @@ button.kpiCard {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* Tên nhãn trong chip: một dòng, dài quá thì "…" (đủ tên ở tooltip), không bao giờ cắt cụt giữa chữ. */
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chipStatic:has(> .chipText) {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* "+N": số nhãn còn lại, luôn thấy đủ, không bị chip dài đẩy mất. */
+.chipMore {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ep-surface-soft);
+  color: var(--ep-text-sub);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
 }
 
 /* Ô hạn dạng chip: lịch của DatePickerInput, biểu tượng lịch đưa lên đầu. */
@@ -10956,11 +11139,11 @@ button.kpiCard {
 }
 
 .projectsColTags {
-  width: 150px;
+  width: 180px;
 }
 
 .projectsColStatus {
-  width: 148px;
+  width: 164px;
 }
 
 // Ngày bắt đầu và kết thúc: mỗi cột vừa một ngày dd/mm/yyyy (trước đây gộp một cột "bắt đầu – kết thúc" 198px).
@@ -11042,6 +11225,10 @@ button.kpiCard {
   width: 100%;
   min-width: 0;
   overflow: hidden;
+
+  .chipGroup {
+    flex-wrap: nowrap;
+  }
 }
 
 /* Bản ẩn dùng để đo, không chiếm chỗ và không nhận chuột. */

@@ -88,7 +88,7 @@
   }
 }
 
-// Thẻ / Bảng, Xuất Excel, Tạo đơn (nút sẵn có của màn) và nút đổi giao diện: cùng cao 32px.
+// Xuất Excel, Tạo đơn (nút sẵn có của màn): cùng cao 32px.
 .toolbarEnd {
   display: flex;
   flex: none;
@@ -103,52 +103,6 @@
     padding: 0 ui.$space-3;
     font-size: ui.$fs-control;
   }
-
-  > [aria-label='Kiểu xem'] button {
-    min-height: ui.$control-h - 4px;
-    font-size: ui.$fs-body;
-  }
-}
-
-/* ---- Nút đổi giao diện (hiện ở cả giao diện cũ) ---- */
-.layoutToggle {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  height: ui.$control-h;
-  box-sizing: border-box;
-  padding: 2px;
-  border-radius: ui.$radius;
-  background: #f3f4f6;
-
-  button {
-    height: 100%;
-    padding: 0 10px;
-    border: 0;
-    border-radius: ui.$radius-sm;
-    background: transparent;
-    color: ui.$muted;
-    font: inherit;
-    font-size: ui.$fs-body;
-    font-weight: 500;
-    cursor: pointer;
-
-    &:hover {
-      color: ui.$ink;
-    }
-  }
-
-  .layoutToggleOn {
-    @include ui.segmented-item-on;
-  }
-}
-
-.layoutToggleLabel {
-  padding: 0 6px 0 ui.$space-2;
-  color: ui.$muted;
-  font-size: ui.$fs-small;
-  white-space: nowrap;
 }
 
 .iconBtn {

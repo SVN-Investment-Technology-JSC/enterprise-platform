@@ -138,8 +138,9 @@ describe('xuất theo nhóm báo cáo', () => {
     expect(fileName).toMatch(/^Bao-cao-doanh-thu-theo-linh-vuc-ngay-\d{8}\.xlsx$/);
     expect(sheet.groupColumns.map((column) => column.label)).toEqual(['Dịch vụ', 'Thí nghiệm']);
     expect(sheet.projectCount).toBe(1);
-    // Cùng tập dự án như cách xuất danh sách: mọi dự án xem được, không theo tab hay bộ lọc.
-    expect(listAll).toHaveBeenLastCalledWith(20, {});
+    // Cùng tập dự án như cách xuất danh sách: mọi dự án xem được, không theo tab hay bộ lọc (đang ở tab Tất cả và đã tải
+    // đủ thì dùng luôn danh sách vừa tải, không tải lại).
+    expect(listAll.mock.lastCall?.slice(0, 2)).toEqual([20, {}]);
     expect(downloadProjectsXlsx).not.toHaveBeenCalled();
   });
 

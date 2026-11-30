@@ -2193,6 +2193,9 @@ importers:
       docx-preview:
         specifier: ^0.4.1
         version: 0.4.1
+      exceljs:
+        specifier: ^4.4.0
+        version: 4.4.0
       lucide-react:
         specifier: ^1.31.0
         version: 1.31.0(react@19.2.8)

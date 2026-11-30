@@ -7,7 +7,6 @@ import type { ProcedureInstance } from '@enterprise-platform/contracts-procedure
 import { AttributeForm } from '../attribute-form';
 import type { PayeePicker } from '../use-payee-picker';
 import { WorkspaceBoard } from '../workspace-board';
-import { CASE_LAYOUT_STORAGE_KEY } from './case-layout';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -326,15 +325,14 @@ describe('Cửa sổ hồ sơ - khung "Việc cần làm"', () => {
     expect(onUploadFile).toHaveBeenCalledWith('inst-1', first);
   });
 
-  it('pha khởi tạo (S) không có ô nội dung nào: cũng không có ô ý kiến (mọi quy trình); giao diện cũ vẫn có', () => {
+  it('pha khởi tạo (S) không có ô nội dung nào: cũng không có ô ý kiến (mọi quy trình); chế độ nhúng vẫn có', () => {
     const plain = submitStep({ flow: { gateways: [], attributes: [{ code: 'so_tien', name: 'Số tiền', type: 'money' }] } });
     const { unmount } = render(<WorkspaceBoard {...baseProps} instances={[plain]} />);
     openCase();
     expect(within(panel()).queryByRole('textbox', { name: 'Ý kiến / ghi chú' })).toBeNull();
     expect(within(pinnedRow()).getByRole('button', { name: 'Đính kèm tệp' })).toBeTruthy();
     unmount();
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
-    render(<WorkspaceBoard {...baseProps} instances={[plain]} />);
+    render(<WorkspaceBoard {...baseProps} instances={[plain]} initialInstanceId={plain.id} embedded />);
     expect(screen.getAllByRole('textbox').some((box) => box.tagName === 'TEXTAREA')).toBe(true);
   });
 
@@ -385,9 +383,17 @@ describe('Cửa sổ hồ sơ - khung "Việc cần làm"', () => {
     await waitFor(() => expect(onAction).toHaveBeenLastCalledWith('inst-1', 'return', undefined, undefined, undefined));
   });
 
-  it('giao diện cũ giữ nguyên khung xử lý: "Vai của bạn", "Thông tin cần nhập", phạm vi "Thông tin chung"', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
-    render(<WorkspaceBoard {...baseProps} onSaveAttributes={jest.fn(async () => undefined)} instances={[submitStep()]} />);
+  it('chế độ nhúng giữ khung xử lý đầy đủ: "Vai của bạn", "Thông tin cần nhập", phạm vi "Thông tin chung"', () => {
+    const instance = submitStep();
+    render(
+      <WorkspaceBoard
+        {...baseProps}
+        onSaveAttributes={jest.fn(async () => undefined)}
+        instances={[instance]}
+        initialInstanceId={instance.id}
+        embedded
+      />,
+    );
     expect(screen.queryByRole('region', { name: 'Việc cần làm' })).toBeNull();
     expect(document.querySelector('[data-task-head]')).toBeNull();
     expect(screen.getByText(/Vai của bạn/)).toBeTruthy();

@@ -9,10 +9,18 @@ RUN --mount=type=cache,id=enterprise-platform-pnpm,target=/pnpm/store,sharing=lo
 COPY . .
 ENV NEXT_BUILD_OUTPUT=standalone
 RUN --mount=type=secret,id=NX_CLOUD_ACCESS_TOKEN \
-    sh -ec 'if [ -s /run/secrets/NX_CLOUD_ACCESS_TOKEN ]; then export NX_CLOUD_ACCESS_TOKEN="$(cat /run/secrets/NX_CLOUD_ACCESS_TOKEN)"; fi; pnpm nx run workspace-web:build'
+    sh -ec 'if [ -s /run/secrets/NX_CLOUD_ACCESS_TOKEN ]; then export NX_CLOUD_ACCESS_TOKEN="$(cat /run/secrets/NX_CLOUD_ACCESS_TOKEN)"; fi; pnpm nx run workspace-web:build --skip-nx-cache'
+# Dừng ngay nếu next build thiếu output: `mkdir -p` bên dưới sẽ tự dựng thư mục standalone nên nếu không kiểm tra thì lỗi
+# chỉ lộ ra rất muộn, ở bước COPY .next/static, với thông báo khó hiểu.
 # Trace standalone chỉ giữ lại bản cjs của @swc/helpers, còn require-hook của
 # Next lại nạp bản esm lúc khởi động, nên phải bù đủ package vào output.
 RUN set -eu; \
+    for need in apps/workspace-web/.next/standalone/apps/workspace-web/server.js apps/workspace-web/.next/static; do \
+      if [ ! -e "$need" ]; then \
+        echo "LỖI: next build của workspace-web không sinh $need (build bị bỏ qua hoặc lỗi âm thầm)" >&2; \
+        ls -la apps/workspace-web/.next 2>&1 >&2 || true; exit 1; \
+      fi; \
+    done; \
     helpers=$(ls -d node_modules/.pnpm/@swc+helpers@*/node_modules/@swc/helpers | head -1); \
     target=apps/workspace-web/.next/standalone/$helpers; \
     mkdir -p "$target"; \

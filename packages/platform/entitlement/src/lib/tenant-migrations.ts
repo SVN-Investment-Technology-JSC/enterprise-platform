@@ -113,6 +113,11 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
     version: '0018-allow-null-user-in-assignments',
     path: 'tenant/core/0018-allow-null-user-in-assignments.sql',
   },
+  // Chat: xoá lịch sử phía mình, mục chia sẻ, ảnh đại diện nhóm (cần 0015-core-chat).
+  {
+    version: '0019-chat-clear-history-group-avatar',
+    path: 'tenant/core/0019-chat-clear-history-group-avatar.sql',
+  },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   CHAT_EDIT_WINDOW_MINUTES,
+  CHAT_GROUP_AVATAR_MAX_BYTES,
   CHAT_MAX_ATTACHMENT_BYTES,
   CHAT_MAX_ATTACHMENTS_PER_MESSAGE,
   CHAT_MAX_BODY_LENGTH,
@@ -9,6 +10,8 @@ import {
   CHAT_MAX_TITLE_LENGTH,
   CHAT_PAGE_SIZE,
   CHAT_RECEIPT_SIGNAL_MAX_MEMBERS,
+  CHAT_SHARED_KINDS,
+  CHAT_SHARED_PAGE_SIZE,
   directChatKey,
   isChatAllowedType,
   isChatImageType,
@@ -18,6 +21,9 @@ import {
   type ChatConversationView,
   type ChatMessagePage,
   type ChatMessageView,
+  type ChatSharedItem,
+  type ChatSharedKind,
+  type ChatSharedPage,
   type ChatSystemEvent,
   type ChatTypingRecipients,
   type ChatUnreadSummary,
@@ -39,11 +45,17 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { writeChatSignal, writeMentionEvent, writeMessageEvent } from './chat-events.js';
+import { detectChatImage } from './chat-image.js';
+import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
-import type { ChatDb, ConversationRecord, MembershipRecord } from './chat.store.js';
+import type { ChatDb, ConversationRecord, MembershipRecord, SharedCursor } from './chat.store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOWNLOAD_URL_TTL_SECONDS = 300;
+/** Mục "Liên kết": mỗi lô đọc chừng này tin; một lần gọi đọc tối đa `LINK_SCAN_MAX_MESSAGES` tin rồi trả trang dở. */
+const LINK_SCAN_BATCH = 50;
+const LINK_SCAN_MAX_MESSAGES = 2000;
+const SHARED_KEY = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d{1,4})$/i;
 
 /** Kho đối tượng cho tệp đính kèm (MinIO/S3 qua `adapter-storage`). */
 export interface ChatStorage {
@@ -55,6 +67,15 @@ export interface ChatStorage {
   ): Promise<string>;
   objectMetadata(key: string): Promise<{ sizeBytes: number; contentType: string }>;
   deleteObjects(keys: readonly string[]): Promise<{ readonly failed: readonly string[] }>;
+  /** Đọc cả object (ảnh đại diện nhóm); ném lỗi khi không có hoặc lớn hơn `maxBytes`. */
+  getObject(key: string, options?: { readonly maxBytes?: number }): Promise<{ readonly body: Uint8Array; readonly contentType: string }>;
+}
+
+/** Ảnh đại diện nhóm trả cho trình duyệt: byte đã kiểm chữ ký ảnh, loại ảnh lấy từ chữ ký chứ không theo lúc khai. */
+export interface ChatGroupAvatarContent {
+  readonly body: Uint8Array;
+  readonly contentType: string;
+  readonly version: number;
 }
 
 export type ChatDatabases = Pick<TenantCoreAccess, 'pool' | 'transaction'>;
@@ -99,6 +120,45 @@ export function safeFileName(value: unknown): string {
   const cleaned = printable.join('').replace(/\s+/g, ' ').trim();
   if (!cleaned) throw new BadRequestException('Tên tệp không hợp lệ.');
   return cleaned.length > 200 ? cleaned.slice(cleaned.length - 200) : cleaned;
+}
+
+const AVATAR_TYPE_MESSAGE = 'Ảnh đại diện nhóm phải là ảnh PNG, JPEG, WebP hoặc GIF.';
+
+/**
+ * Tệp được phép làm ảnh đại diện nhóm `conversationId`: thuộc đúng nhóm, và hoặc đã gửi kèm một tin chưa thu hồi,
+ * hoặc do chính người gọi tải lên mà chưa gửi (tệp của người khác chưa gửi coi như không có). Đã tải xong, là ảnh,
+ * không quá `CHAT_GROUP_AVATAR_MAX_BYTES`.
+ */
+function avatarCandidate(
+  attachment: store.AttachmentRecord | null,
+  conversationId: string,
+  principal: TenantUserPrincipal,
+): store.AttachmentRecord {
+  const own = attachment?.uploadedBy.toLowerCase() === principal.userId.toLowerCase();
+  if (!attachment || attachment.conversationId !== conversationId || (attachment.messageId ? attachment.messageDeleted : !own)) {
+    throw new BadRequestException('Ảnh này không còn trong nhóm.');
+  }
+  if (!attachment.completed) throw new BadRequestException('Ảnh chưa tải lên xong. Vui lòng thử lại.');
+  if (!attachment.isImage) throw new BadRequestException(AVATAR_TYPE_MESSAGE);
+  if (attachment.sizeBytes > CHAT_GROUP_AVATAR_MAX_BYTES) {
+    throw new BadRequestException(`Ảnh đại diện nhóm tối đa ${Math.round(CHAT_GROUP_AVATAR_MAX_BYTES / 1024 / 1024)} MB.`);
+  }
+  return attachment;
+}
+
+function pageLimit(value: unknown, fallback: number): number {
+  return Math.min(Math.max(Number(value ?? fallback) || fallback, 1), CHAT_MAX_PAGE_SIZE);
+}
+
+function sharedKind(value: unknown): ChatSharedKind {
+  if (typeof value === 'string' && (CHAT_SHARED_KINDS as readonly string[]).includes(value)) return value as ChatSharedKind;
+  throw new BadRequestException('Loại mục chia sẻ không hợp lệ.');
+}
+
+function sharedCursor(value: unknown): SharedCursor {
+  const match = typeof value === 'string' ? SHARED_KEY.exec(value) : null;
+  if (!match) throw new BadRequestException('Mốc phân trang không hợp lệ.');
+  return { messageId: match[1].toLowerCase(), index: Number(match[2]) };
 }
 
 function storageSafe(name: string): string {
@@ -265,6 +325,97 @@ export class ChatService {
     });
   }
 
+  /**
+   * "Xoá lịch sử trò chuyện" phía mình (như Zalo): chỉ đặt mốc cho người gọi, không xoá tin, người khác vẫn thấy đủ.
+   * Từ đó với người này: trang tin, tin cuối, chưa đọc, nhắc tên và mục chia sẻ chỉ tính tin tạo sau mốc; cuộc vẫn
+   * nằm trong danh sách. Không phát tín hiệu: tín hiệu `core.chat.changed` luôn bỏ chính người làm (cả ở realtime-api)
+   * nên không tới được thiết bị khác của họ, còn phát cho cả cuộc thì lộ việc này cho người khác. Thiết bị khác thấy
+   * khi tải lại danh sách hoặc mở lại cuộc.
+   */
+  async clearHistory(principal: TenantUserPrincipal, conversationId: string): Promise<void> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      // Khoá cuộc trò chuyện như lúc gửi tin: mốc xoá không chen giữa một tin đang ghi.
+      const access = await this.requireAccess(db, principal, id, true);
+      if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
+      await store.clearHistory(db, id, principal.userId);
+    });
+  }
+
+  /* ---------------------------- Ảnh đại diện nhóm ---------------------------- */
+
+  /**
+   * Đặt ảnh đại diện nhóm. Thành viên nào cũng đặt được, như đổi tên nhóm. Ảnh lấy từ một trong hai nguồn:
+   * - ảnh đã gửi trong chính nhóm (tin chưa thu hồi), của bất kỳ ai;
+   * - ảnh chính người gọi vừa tải lên cho nhóm (POST attachments/uploads + complete) mà chưa gửi kèm tin nào.
+   * Ảnh phải là PNG/JPEG/WebP/GIF thật (kiểm chữ ký đầu tệp trong kho) và không quá `CHAT_GROUP_AVATAR_MAX_BYTES`.
+   * Ghi tin hệ thống `avatar.changed` và báo `conversation.updated` cho cả nhóm. Ảnh cũ nếu là ảnh tải riêng để làm
+   * ảnh nhóm (không gắn tin) thì xoá khỏi bảng và kho; ảnh cũ lấy từ tin thì giữ nguyên.
+   */
+  async setGroupAvatar(principal: TenantUserPrincipal, conversationId: string, attachmentId: unknown): Promise<ChatConversationView> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const target = uuid(attachmentId, 'Ảnh đại diện');
+    // Kiểm byte ảnh trước giao dịch: đọc tới 5 MB từ kho không nên giữ khoá cuộc trò chuyện.
+    const pool = await this.databases.pool(principal.tenantId);
+    const checked = await this.requireAccess(pool, principal, id);
+    if (checked.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới đặt được ảnh đại diện.');
+    const candidate = avatarCandidate(await store.findAttachment(pool, target), id, principal);
+    if (checked.conversation.avatarAttachmentId !== target) await this.requireRealImage(candidate.storageKey);
+
+    const removed = await this.databases.transaction(principal.tenantId, async (db) => {
+      const access = await this.requireAccess(db, principal, id, true);
+      if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới đặt được ảnh đại diện.');
+      avatarCandidate(await store.findAttachment(db, target), id, principal);
+      const previous = access.conversation.avatarAttachmentId;
+      if (previous === target) return [];
+      await store.setGroupAvatar(db, id, target);
+      const keys = previous ? await store.dropDetachedAvatar(db, previous) : [];
+      await this.systemMessage(db, principal, id, { type: 'avatar.changed' });
+      await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+      return keys;
+    });
+    if (removed.length > 0) await this.storage.deleteObjects(removed).catch(() => undefined);
+    return this.conversation(principal, id);
+  }
+
+  /** Gỡ ảnh đại diện nhóm (giao diện quay về chữ viết tắt). Chưa có ảnh thì không làm gì. */
+  async removeGroupAvatar(principal: TenantUserPrincipal, conversationId: string): Promise<ChatConversationView> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const removed = await this.databases.transaction(principal.tenantId, async (db) => {
+      const access = await this.requireAccess(db, principal, id, true);
+      if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới có ảnh đại diện.');
+      const previous = access.conversation.avatarAttachmentId;
+      if (!previous) return [];
+      await store.setGroupAvatar(db, id, null);
+      const keys = await store.dropDetachedAvatar(db, previous);
+      await this.systemMessage(db, principal, id, { type: 'avatar.changed', removed: true });
+      await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+      return keys;
+    });
+    if (removed.length > 0) await this.storage.deleteObjects(removed).catch(() => undefined);
+    return this.conversation(principal, id);
+  }
+
+  /**
+   * Byte ảnh đại diện nhóm cho thành viên. Null khi nhóm chưa có ảnh, ảnh đã mất khỏi kho, hoặc tệp không phải ảnh
+   * thật (chữ ký đầu tệp không khớp PNG/JPEG/WebP/GIF).
+   */
+  async groupAvatar(principal: TenantUserPrincipal, conversationId: string): Promise<ChatGroupAvatarContent | null> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const pool = await this.databases.pool(principal.tenantId);
+    await this.requireAccess(pool, principal, id);
+    const stored = await store.groupAvatar(pool, id);
+    if (!stored) return null;
+    let body: Uint8Array;
+    try {
+      body = (await this.storage.getObject(stored.storageKey, { maxBytes: CHAT_GROUP_AVATAR_MAX_BYTES })).body;
+    } catch {
+      return null;
+    }
+    const contentType = detectChatImage(body);
+    return contentType ? { body, contentType, version: stored.version } : null;
+  }
+
   /* --------------------------------- Tin nhắn --------------------------------- */
 
   async messages(
@@ -274,16 +425,38 @@ export class ChatService {
   ): Promise<ChatMessagePage> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     const before = options.before ? uuid(options.before, 'Mốc phân trang') : null;
-    const limit = Math.min(Math.max(Number(options.limit ?? CHAT_PAGE_SIZE) || CHAT_PAGE_SIZE, 1), CHAT_MAX_PAGE_SIZE);
+    const limit = pageLimit(options.limit, CHAT_PAGE_SIZE);
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     const [page, members, views] = await Promise.all([
-      store.listMessages(pool, id, before, limit),
+      store.listMessages(pool, id, before, limit, access.member?.clearedAt ?? null),
       store.memberWatermarks(pool, id, access.conversation.kind),
       store.listConversations(pool, principal.userId, id),
     ]);
     if (!views[0]) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     return { conversation: views[0], messages: page.messages, hasMore: page.hasMore, members };
+  }
+
+  /**
+   * Mục chia sẻ trong "Thông tin hội thoại", mới đến cũ: `media` (ảnh, video), `file` (tệp khác), `link` (liên kết
+   * http(s) trong tin chữ). Phân trang theo khoá `<messageId>:<index>` của mục cuối trang trước. Bỏ tin đã thu hồi và
+   * tin trước mốc "Xoá lịch sử trò chuyện" của người xem.
+   */
+  async shared(
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    options: { readonly kind?: unknown; readonly before?: string; readonly limit?: string | number } = {},
+  ): Promise<ChatSharedPage> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const kind = sharedKind(options.kind);
+    const before = options.before ? sharedCursor(options.before) : null;
+    const limit = pageLimit(options.limit, CHAT_SHARED_PAGE_SIZE);
+    const pool = await this.databases.pool(principal.tenantId);
+    const access = await this.requireAccess(pool, principal, id);
+    const clearedAt = access.member?.clearedAt ?? null;
+    if (kind === 'link') return this.sharedLinks(pool, id, clearedAt, before, limit);
+    const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, limit });
+    return { items: page.items, hasMore: page.hasMore, nextBefore: page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null };
   }
 
   /** Người dùng đã xem tới tin `messageId` (giao diện gọi khi cuộc đang mở và cửa sổ đang hiện). */
@@ -533,6 +706,65 @@ export class ChatService {
   }
 
   /* --------------------------------- Nội bộ --------------------------------- */
+
+  /** Tệp trong kho phải đúng là ảnh PNG/JPEG/WebP/GIF (theo chữ ký), không tin loại tệp trình duyệt đã khai. */
+  private async requireRealImage(storageKey: string): Promise<void> {
+    let body: Uint8Array;
+    try {
+      body = (await this.storage.getObject(storageKey, { maxBytes: CHAT_GROUP_AVATAR_MAX_BYTES })).body;
+    } catch {
+      throw new BadRequestException('Không đọc được ảnh trong kho hoặc ảnh quá lớn. Vui lòng tải ảnh lên lại.');
+    }
+    if (!detectChatImage(body)) throw new BadRequestException(AVATAR_TYPE_MESSAGE);
+  }
+
+  /**
+   * Liên kết không có bảng riêng: đọc lần lượt từng lô tin có "http(s)://" (chỉ mục riêng của migration 0018) rồi tách
+   * trong mã, tới khi đủ một trang và biết còn nữa hay không. Đọc quá `LINK_SCAN_MAX_MESSAGES` tin mà chưa đủ trang thì
+   * trả trang dở, mốc là tin cuối đã đọc với chỉ số vượt mọi liên kết của tin đó.
+   */
+  private async sharedLinks(
+    db: ChatDb,
+    conversationId: string,
+    clearedAt: string | null,
+    before: SharedCursor | null,
+    limit: number,
+  ): Promise<ChatSharedPage> {
+    const items: ChatSharedItem[] = [];
+    let cursor = before?.messageId ?? null;
+    let inclusive = before !== null;
+    let scanned = 0;
+    for (;;) {
+      const batch = await store.listLinkMessages(db, { conversationId, clearedAt, before: cursor, inclusive, limit: LINK_SCAN_BATCH });
+      for (const message of batch) {
+        extractLinks(message.body).forEach((url, index) => {
+          if (before && message.id === before.messageId && index <= before.index) return;
+          items.push({
+            kind: 'link',
+            key: `${message.id}:${index}`,
+            messageId: message.id,
+            senderId: message.senderId,
+            createdAt: message.createdAt,
+            attachment: null,
+            url,
+            isVideo: false,
+          });
+        });
+        if (items.length > limit) break;
+      }
+      scanned += batch.length;
+      if (items.length > limit) {
+        const page = items.slice(0, limit);
+        return { items: page, hasMore: true, nextBefore: page[page.length - 1].key };
+      }
+      if (batch.length < LINK_SCAN_BATCH) return { items, hasMore: false, nextBefore: null };
+      cursor = batch[batch.length - 1].id;
+      inclusive = false;
+      if (scanned >= LINK_SCAN_MAX_MESSAGES) {
+        return { items, hasMore: true, nextBefore: `${cursor}:${CHAT_MAX_LINKS_PER_MESSAGE}` };
+      }
+    }
+  }
 
   private async ensureCompany(principal: TenantUserPrincipal): Promise<ConversationRecord> {
     const pool = await this.databases.pool(principal.tenantId);
