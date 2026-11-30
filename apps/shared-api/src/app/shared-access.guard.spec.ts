@@ -160,7 +160,11 @@ describe('SharedAccessGuard route chuyển tiếp tệp', () => {
   });
 
   it('phiếu sai chữ ký, hết hạn, hay dùng sai thao tác thì 403', async () => {
-    const forged = ticket('get').replace(/.$/, (last) => (last === 'A' ? 'B' : 'A'));
+    // Đổi ký tự ĐẦU của chữ ký (6 bit có nghĩa). Không đổi ký tự cuối: chữ ký HMAC-SHA256 dài 43 ký tự base64url và ký
+    // tự cuối chỉ có 4 bit có nghĩa, nên đổi A/B/C/D cho nhau vẫn giải mã ra đúng chuỗi byte cũ và phiếu vẫn hợp lệ
+    // (khoảng 6% số lần chạy), làm test lúc đỏ lúc xanh.
+    const [payload, signature] = ticket('get').split('.');
+    const forged = `${payload}.${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
     for (const [method, token] of [
       ['GET', forged],
       ['GET', ticket('get', -10)],
