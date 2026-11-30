@@ -459,6 +459,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Quy trình',
     label: 'Thiết kế quy trình, phân vai RACI và cấu hình',
   },
+  { key: 'procedure.definition.delete', group: 'Quy trình', label: 'Xoá định nghĩa quy trình' },
   {
     key: 'procedure.definition.publish',
     group: 'Quy trình',

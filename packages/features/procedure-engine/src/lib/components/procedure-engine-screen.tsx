@@ -720,7 +720,7 @@ export function ProcedureEngineScreen() {
               });
             }, { reloadInBackground: true })
           : undefined}
-          onDeleteArchivedDefinition={canDesign && workspace.permissions.canOverrideActions ? (definitionId) =>
+          onDeleteArchivedDefinition={canDesign && workspace.permissions.canDeleteDefinitions ? (definitionId) =>
             perform('delete-definition', async () => {
               await deleteProcedureDefinition(definitionId);
               setWorkspace((current) => current && {

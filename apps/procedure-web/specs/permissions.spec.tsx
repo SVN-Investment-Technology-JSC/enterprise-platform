@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import Page from '../src/app/page';
 
 describe('Procedure permission-driven UI', () => {
@@ -15,11 +15,11 @@ describe('Procedure permission-driven UI', () => {
   });
   afterAll(() => { global.ResizeObserver = originalObserver; });
 
-  function setup(view: string, permissions: typeof noRights, published = false) {
+  function setup(view: string, permissions: typeof noRights, status = 'draft') {
     window.history.replaceState(null, '', '/#' + view);
     const workspace = {
       tenantId: 'tenant', actor: { id: 'user', name: 'Employee' }, permissions, instances: [],
-      definitions: [{ id: 'draft', code: 'TEST', name: 'Quy trình kiểm tra quyền', kind: 'process', status: published ? 'published' : 'draft', versionNumber: 1, steps: [], createdAt: '2026-01-01', updatedAt: '2026-01-01' }],
+      definitions: [{ id: 'draft', code: 'TEST', name: 'Quy trình kiểm tra quyền', kind: 'process', status, versionNumber: 1, steps: [], createdAt: '2026-01-01', updatedAt: '2026-01-01' }],
     };
     global.fetch = jest.fn(async (url) => {
       const path = String(url);
@@ -35,7 +35,7 @@ describe('Procedure permission-driven UI', () => {
     render(<Page />);
   }
 
-  const noRights = { canManageDefinitions: false, canPublishDefinitions: false, canCreateInstances: false, canOverrideActions: false };
+  const noRights = { canManageDefinitions: false, canDeleteDefinitions: false, canPublishDefinitions: false, canCreateInstances: false, canOverrideActions: false };
 
   it('shows the matrix without design or publication controls for employees', async () => {
     setup('raci', noRights);
@@ -51,8 +51,15 @@ describe('Procedure permission-driven UI', () => {
     expect(screen.queryByRole('button', { name: /Thêm quy trình/ })).toBeNull();
   });
 
+  it.each([false, true])('shows archived definition deletion only with the capability: %s', async (canDeleteDefinitions) => {
+    setup('raci', { ...noRights, canManageDefinitions: true, canDeleteDefinitions }, 'archived');
+    fireEvent.click(await screen.findByRole('button', { name: 'Lưu trữ (1)' }));
+    await screen.findByText('Quy trình kiểm tra quyền');
+    expect(Boolean(screen.queryByRole('button', { name: 'Xoá quy trình Quy trình kiểm tra quyền' }))).toBe(canDeleteDefinitions);
+  });
+
   it.each([false, true])('shows instance creation only with the capability: %s', async (canCreateInstances) => {
-    setup('workspace', { ...noRights, canCreateInstances }, true);
+    setup('workspace', { ...noRights, canCreateInstances }, 'published');
     // Trang Hồ sơ xử lý không còn tiêu đề riêng (tên trang nằm trên đường dẫn): chờ thanh lọc trạng thái.
     await screen.findByRole('tablist', { name: 'Lọc theo trạng thái' });
     if (canCreateInstances) expect(await screen.findByRole('button', { name: /Tạo đơn/ })).toBeTruthy();

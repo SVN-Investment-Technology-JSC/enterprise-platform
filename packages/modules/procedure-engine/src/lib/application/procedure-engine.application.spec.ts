@@ -30,6 +30,7 @@ const actor: ProcedureActor = {
   userId: 'user-superadmin',
   displayName: 'Quản trị hệ thống',
   canDesign: true,
+  canDeleteDefinitions: true,
   canPublish: true,
   canCreateInstances: true,
   isOverride: true,
@@ -129,7 +130,7 @@ describe('ProcedureEngineApplication', () => {
     await expect(application.startInstance({ ...employee, userId: 'unassigned', membershipId: 'unassigned' }, { workspaceLink: TEST_WORKSPACE_LINK, definitionId: draft.id, title: 'Test', idempotencyKey: 'unassigned' })).rejects.toMatchObject({ code: 'forbidden' });
     const started = await application.startInstance(employee, { workspaceLink: TEST_WORKSPACE_LINK, definitionId: draft.id, title: 'Test', idempotencyKey: 'allowed' });
     expect(started.status).toBe('running');
-    expect((await application.getWorkspace(employee)).permissions).toEqual({ canManageDefinitions: false, canPublishDefinitions: false, canCreateInstances: true, canOverrideActions: false });
+    expect((await application.getWorkspace(employee)).permissions).toEqual({ canManageDefinitions: false, canDeleteDefinitions: false, canPublishDefinitions: false, canCreateInstances: true, canOverrideActions: false });
     // Không cần quyền quản trị: người giữ vai A của đơn (ở đây chính là nhân viên này) được xoá đơn.
     // Người không giữ vai A bị chặn: xem procedure-instance-deletion.spec.ts.
     await application.deleteInstance(employee, started.id, { reason: 'Nhập nhầm' });
@@ -194,9 +195,12 @@ describe('ProcedureEngineApplication', () => {
     await application.applyAction(actor, started.id, { action: 'approve', idempotencyKey: 'del-a2' });
     await application.archiveDefinition(actor, published.id);
 
-    const designerOnly = { ...actor, isOverride: false };
-    await expect(application.deleteDefinition(designerOnly, published.id)).rejects.toMatchObject({ code: 'forbidden' });
-    await application.deleteDefinition(actor, published.id);
+    const overrideWithoutDelete = { ...actor, canDeleteDefinitions: false };
+    const deleteWithoutDesign = { ...actor, canDesign: false };
+    const designerWithDelete = { ...actor, isOverride: false };
+    await expect(application.deleteDefinition(overrideWithoutDelete, published.id)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(application.deleteDefinition(deleteWithoutDesign, published.id)).rejects.toMatchObject({ code: 'forbidden' });
+    await application.deleteDefinition(designerWithDelete, published.id);
 
     const workspace = await application.getWorkspace(actor);
     expect(workspace.definitions.some((item) => item.id === published.id)).toBe(false);

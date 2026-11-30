@@ -56,6 +56,7 @@ export class ProcedureAccessGuard implements CanActivate {
       displayName: decision.principal.displayName,
       // Core grants capabilities; Procedure still owns per-instance RACI rules.
       canDesign: decision.principal.permissions.includes('procedure.definition.manage'),
+      canDeleteDefinitions: decision.principal.permissions.includes('procedure.definition.delete'),
       canPublish: decision.principal.permissions.includes('procedure.definition.publish'),
       canCreateInstances: decision.principal.permissions.includes('procedure.instance.create'),
       isOverride: decision.principal.permissions.includes('procedure.instance.override'),

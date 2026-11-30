@@ -506,6 +506,7 @@ export class ProcedureEngineApplication {
       actor: { id: actor.userId, name: actor.displayName },
       permissions: {
         canManageDefinitions: actor.canDesign,
+        canDeleteDefinitions: actor.canDesign && actor.canDeleteDefinitions === true,
         canPublishDefinitions: actor.canPublish,
         canCreateInstances: actor.canCreateInstances,
         canOverrideActions: actor.isOverride,
@@ -1760,36 +1761,24 @@ export class ProcedureEngineApplication {
    */
   async deleteDefinition(actor: ProcedureActor, definitionId: string): Promise<void> {
     this.requireDesigner(actor);
-    if (!actor.isOverride) {
-      throw new ProcedureEngineError('forbidden', 'Chỉ quản trị mới xoá được quy trình.');
+    if (actor.canDeleteDefinitions !== true) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có quyền xoá định nghĩa quy trình.');
     }
-    const state = await this.store.read(actor.tenantId);
-    const target = state.definitions.find((candidate) => candidate.id === definitionId);
-    if (!target || target.deletedAt) {
-      throw new ProcedureEngineError('not_found', 'Không tìm thấy quy trình.');
-    }
-    if (target.status === 'archived') {
-      await this.store.transaction(actor.tenantId, (draft) => {
-        const definition = this.requireDefinition(draft.definitions, definitionId);
-        if (definition.status !== 'archived') {
-          throw new ProcedureEngineError('conflict', 'Chỉ xoá được quy trình đã lưu trữ.');
-        }
+    await this.store.transaction(actor.tenantId, (draft) => {
+      const definition = this.requireDefinition(draft.definitions, definitionId);
+      if (definition.status === 'archived') {
         const now = this.clock.now().toISOString();
         definition.deletedAt = now;
         definition.updatedAt = now;
-        return definition;
-      });
-      return;
-    }
-    const used = state.instances.filter((item) => item.definitionId === definitionId).length;
-    if (used > 0) {
-      throw new ProcedureEngineError(
-        'conflict',
-        `Còn ${used} hồ sơ dùng quy trình này; xoá hoặc huỷ các hồ sơ đó trước.`,
-      );
-    }
-
-    await this.store.transaction(actor.tenantId, (draft) => {
+        return;
+      }
+      const used = draft.instances.filter((item) => item.definitionId === definitionId).length;
+      if (used > 0) {
+        throw new ProcedureEngineError(
+          'conflict',
+          `Còn ${used} hồ sơ dùng quy trình này; xoá hoặc huỷ các hồ sơ đó trước.`,
+        );
+      }
       // Gỡ mọi liên kết "bước nối tiếp" trỏ vào quy trình sắp xoá. Không gỡ thì
       // `steps_linked_definition_id_fkey` vỡ ngay lúc dựng lại bảng chuẩn hoá —
       // và lỗi hiện ra là 500 khó hiểu chứ không phải thông báo nghiệp vụ.
@@ -1805,7 +1794,6 @@ export class ProcedureEngineApplication {
       }
 
       draft.definitions = draft.definitions.filter((candidate) => candidate.id !== definitionId);
-      return draft.instances[0] ?? ({ id: definitionId } as ProcedureInstance);
     });
   }
 

@@ -16,6 +16,7 @@ export interface ProcedureActor {
   displayName: string;
   /** Can design and publish definitions, and see the process matrix. */
   canDesign: boolean;
+  canDeleteDefinitions?: boolean;
   canPublish: boolean;
   canCreateInstances: boolean;
   /**
