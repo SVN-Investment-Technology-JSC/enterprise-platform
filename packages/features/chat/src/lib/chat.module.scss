@@ -1892,7 +1892,8 @@ $danger: #dc2626;
     border-bottom: 0;
   }
 
-  span {
+  /* Chỉ áp cho tên; thẻ span của UserAvatar phải giữ hình tròn cố định, không bị kéo giãn. */
+  .memberName {
     overflow: hidden;
     flex: 1;
     text-overflow: ellipsis;

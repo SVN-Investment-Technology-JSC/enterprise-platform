@@ -309,7 +309,7 @@ export function GroupInfoDialog({
                   return (
                     <div key={userId} className={styles.memberRow}>
                       <UserAvatar userId={userId} size={30} />
-                      <span>
+                      <span className={styles.memberName}>
                         {nameOf(userId)}
                         {isMe ? ' (bạn)' : ''}
                       </span>
