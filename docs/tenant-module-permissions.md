@@ -26,6 +26,20 @@ Xóa định nghĩa quy trình cần cả `procedure.definition.manage` và `pro
 
 Tenant admin có toàn bộ action được hỗ trợ, nhưng vẫn chịu điều kiện tenant/module đang kích hoạt. Quyền vào module không cấp thêm action. Riêng Procedure, người có `procedure.access` (hoặc bất kỳ action Procedure nào) có thể xem định nghĩa đã công bố và xử lý hồ sơ trong phạm vi RACI của mình mà không cần quyền thiết kế.
 
+## Quyền duyệt công nợ, đảo phiếu và xóa
+
+| Thao tác | Action cần cấp | Phạm vi và điều kiện còn áp dụng |
+|---|---|---|
+| Quyết định trực tiếp yêu cầu vượt hạn mức đơn bán | `crm.order.credit.approve` | Đơn trong phạm vi dữ liệu. Yêu cầu đi Quy trình vẫn được quyết định ở Quy trình. |
+| Duyệt hoặc hủy điều chỉnh công nợ | `crm.receivable.adjustment.approve` | Điều chỉnh trong phạm vi dữ liệu. Người lập không tự duyệt và vẫn có thể hủy bản chờ duyệt của mình. |
+| Đảo phiếu thu, chi hoặc chuyển tiền | `finance.receipt.reverse`, `finance.payment.reverse`, `finance.transfer.reverse` tương ứng | Quyền đảo cho phép xem phiếu đã ghi sổ của loại được cấp. Phiếu nguồn Quy trình vẫn phải đi qua luồng hủy hiệu lực hồ sơ. |
+| Chuyển tài liệu công ty vào Thùng rác | `shared.document.delete` | Giữ điều kiện quyền trên thư mục. |
+| Xóa vĩnh viễn trong Thùng rác | `shared.trash.purge` | Với người dùng thường, cấp cùng `shared.document.delete` và `shared.manage` để giữ phạm vi quản trị kho hiện có. |
+| Xóa trên Kho NAS | `shared.nas.delete` | Cần cả quyền ghi tài liệu ở ERP và quyền ghi trên thư mục chia sẻ NAS. |
+| Xóa công văn đã hủy | `correspondence.letter.delete` | Công văn phải ở trạng thái đã hủy và người dùng phải xem được công văn đó. |
+
+Cấp từng action cho Permission và vai trò cần thao tác. Vai trò đang giữ quyền đọc toàn bộ CRM, ghi sổ Tài chính, quản trị kho hoặc nghiệp vụ Văn thư cần được rà soát lại nếu công việc của họ bao gồm các thao tác mới tách. Quản trị tenant tiếp tục có quyền nghiệp vụ theo cơ chế hiện hành.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới
