@@ -180,6 +180,8 @@ export interface WorkspaceStatus {
     readonly isTenantAdmin: boolean;
     readonly canManage: boolean;
     readonly canWriteTasks: boolean;
+    readonly canCancelProjects?: boolean;
+    readonly canDeleteWorkItems?: boolean;
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */

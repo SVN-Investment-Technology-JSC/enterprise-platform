@@ -111,6 +111,7 @@ function matchesStatus(task: StandaloneTask, filter: string): boolean {
 export interface StandaloneTasksViewProps {
   /** Việc đang mở bên cột phải, lấy từ hash `#tasks/<id>` (link trong thông báo). */
   readonly focusTaskId?: string;
+  readonly canDeleteWorkItems?: boolean;
   readonly onFocusChange: (taskId: string | undefined) => void;
   /** Tăng mỗi lần bấm "Giao việc" ở đầu trang. */
   readonly createRequest: number;
@@ -127,6 +128,7 @@ export interface StandaloneTasksViewProps {
  */
 export function StandaloneTasksView({
   focusTaskId,
+  canDeleteWorkItems = false,
   onFocusChange,
   createRequest,
   onCreateHandled,
@@ -387,6 +389,7 @@ export function StandaloneTasksView({
               setFormOpen(true);
             }}
             onOpenTask={(taskId) => onFocusChange(taskId)}
+            canDeleteWorkItems={canDeleteWorkItems}
             onDeleted={() => {
               setDetail(undefined);
               // Xoá việc con thì quay về việc cha; xoá việc gốc thì đóng cột phải.
@@ -573,6 +576,7 @@ function TaskDetail({
   onOpenTask,
   onDeleted,
   onShowHistory,
+  canDeleteWorkItems,
 }: {
   detail: StandaloneTaskDetail;
   directory: DirectoryView;
@@ -583,6 +587,7 @@ function TaskDetail({
   onAddChild: () => void;
   onOpenTask: (taskId: string) => void;
   onDeleted: () => void;
+  canDeleteWorkItems: boolean;
   onShowHistory: () => void;
 }) {
   const {
@@ -726,7 +731,7 @@ function TaskDetail({
               </Button>
             </Tooltip>
           ) : null}
-          {isAssigner && !task.reversal && (task.status === 'todo' || task.status === 'cancelled') ? (
+          {canDeleteWorkItems && isAssigner && !task.reversal && (task.status === 'todo' || task.status === 'cancelled') ? (
             <Confirm
               title="Bạn có chắc chắn muốn xoá công việc này?"
               description={

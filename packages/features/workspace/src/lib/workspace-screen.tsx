@@ -453,6 +453,7 @@ export function WorkspaceScreen() {
         <MyWorkView onOpen={openInProject} onOpenTask={openTask} target={sub} />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView
+          canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
           focusTaskId={sub}
           onFocusChange={openTask}
           createRequest={createTaskRequest}
@@ -492,6 +493,8 @@ export function WorkspaceScreen() {
                 ) : undefined
               }
               canDelete={canDelete}
+              canCancelProjects={status?.capabilities?.canCancelProjects}
+              canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
               canWriteDocuments={canSeeDocuments}
               notificationTarget={sub}
               onOpenProjectChange={onOpenProjectChange}

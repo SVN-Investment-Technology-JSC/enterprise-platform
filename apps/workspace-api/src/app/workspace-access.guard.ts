@@ -109,6 +109,8 @@ export class WorkspaceAccessGuard implements CanActivate {
       isTenantAdmin: tenantAdmin,
       canManage: tenantActionHeld(held, 'workspace.manage'),
       canWriteTasks: tenantActionHeld(held, 'workspace.task.write'),
+      canCancelProjects: tenantAdmin || tenantActionHeld(held, 'workspace.project.delete'),
+      canDeleteWorkItems: tenantAdmin || tenantActionHeld(held, 'workspace.work_item.delete'),
       canWriteDocuments: tenantActionHeld(held, 'workspace.document.write'),
       canDeleteDocuments,
       canAdminProjects: tenantActionHeld(held, 'workspace.project.admin'),

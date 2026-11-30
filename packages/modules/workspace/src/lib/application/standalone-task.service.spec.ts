@@ -28,6 +28,7 @@ const actor = (userId: string, isTenantAdmin = false): WorkspaceActor => ({
   isTenantAdmin,
   canManage: isTenantAdmin,
   canWriteTasks: true,
+  canDeleteWorkItems: true,
   canWriteDocuments: false,
   canDeleteDocuments: false,
 });
@@ -498,6 +499,7 @@ describe('StandaloneTaskService.remove', () => {
     await expect(todo.service.remove(actor(DOER), todo.id)).rejects.toMatchObject({
       statusCode: 403,
     });
+    await expect(todo.service.remove({ ...actor(BOSS), canDeleteWorkItems: false }, todo.id)).rejects.toMatchObject({ statusCode: 403 });
     await todo.service.remove(actor(BOSS), todo.id);
     expect(todo.removed()).toBe(todo.id);
 

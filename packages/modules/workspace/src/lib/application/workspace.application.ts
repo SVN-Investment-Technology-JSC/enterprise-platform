@@ -22,6 +22,8 @@ export interface WorkspaceActor {
   readonly isTenantAdmin: boolean;
   readonly canManage: boolean;
   readonly canWriteTasks: boolean;
+  readonly canCancelProjects?: boolean;
+  readonly canDeleteWorkItems?: boolean;
   readonly canWriteDocuments: boolean;
   /**
    * Được xoá tài liệu và thư mục.
@@ -56,6 +58,8 @@ export interface WorkspaceStatus {
     readonly isTenantAdmin: boolean;
     readonly canManage: boolean;
     readonly canWriteTasks: boolean;
+    readonly canCancelProjects?: boolean;
+    readonly canDeleteWorkItems?: boolean;
     readonly canWriteDocuments: boolean;
     readonly canDeleteDocuments: boolean;
     readonly canAdminProjects: boolean;
@@ -92,6 +96,8 @@ export class WorkspaceApplication {
         isTenantAdmin: actor.isTenantAdmin,
         canManage: actor.canManage,
         canWriteTasks: actor.canWriteTasks,
+        canCancelProjects: actor.canWriteTasks && (actor.isTenantAdmin || actor.canCancelProjects === true),
+        canDeleteWorkItems: actor.canWriteTasks && (actor.isTenantAdmin || actor.canDeleteWorkItems === true),
         canWriteDocuments: actor.canWriteDocuments,
         canDeleteDocuments: actor.canDeleteDocuments,
         canAdminProjects: actor.canAdminProjects === true,
