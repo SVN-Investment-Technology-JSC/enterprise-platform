@@ -614,11 +614,6 @@ services:
     image: ghcr.io/svn-investment-technology-jsc/enterprise-platform:gateway-${IMAGE_TAG:-production}
     expose:
       - '80'
-    # Cổng cố định cho ứng dụng di động / máy khách gọi thẳng bằng IP của VPS (http://<IP VPS>:8088/api/...), không phụ
-    # thuộc tên miền nên đổi tên miền không phải cập nhật lại ứng dụng. Mở ra cả Internet bằng HTTP thường: nên giới hạn
-    # bằng tường lửa theo IP/VPN. Tên miền qua proxy Coolify (HTTPS) vẫn dùng bình thường song song.
-    ports:
-      - '${GATEWAY_PUBLISHED_PORT:-8088}:80'
     # nginx.docker.conf dùng DNS động (resolver 127.0.0.11 ... resolve) và trả
     # trang bảo trì 503 riêng cho từng phân hệ đang khởi động, nên gateway chỉ cần
     # chờ container api và web được khởi tạo thay vì xếp hàng sau chuỗi 5 tầng healthcheck.
