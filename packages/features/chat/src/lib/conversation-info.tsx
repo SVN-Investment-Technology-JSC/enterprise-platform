@@ -1,0 +1,813 @@
+'use client';
+
+import {
+  AVATAR_MAX_SOURCE_BYTES,
+  CHAT_COMPANY_TITLE,
+  CHAT_SHARED_PAGE_SIZE,
+  type ChatAttachmentView,
+  type ChatConversationView,
+  type ChatSharedItem,
+  type ChatSharedKind,
+} from '@enterprise-platform/contracts-chat';
+import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
+import { Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefCallback } from 'react';
+import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, type SetGroupAvatar } from './attachments';
+import { prepareAvatarImage } from './avatar-image';
+import { chatApi } from './chat-api';
+import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
+import styles from './chat.module.scss';
+import { ConversationAvatar } from './conversation-avatar';
+import { UserAvatar } from './user-avatar';
+
+/** Số mục xem trước trong panel; "Xem tất cả" mở hộp thoại có phân trang. */
+export const SHARED_PREVIEW_LIMIT: Readonly<Record<ChatSharedKind, number>> = { media: 6, file: 3, link: 3 };
+
+const SECTION_TITLES: Readonly<Record<ChatSharedKind, string>> = { media: 'Ảnh/Video', file: 'File', link: 'Link' };
+const EMPTY_TEXT: Readonly<Record<ChatSharedKind, string>> = {
+  media: 'Chưa có ảnh hoặc video nào được chia sẻ.',
+  file: 'Chưa có tệp nào được chia sẻ.',
+  link: 'Chưa có liên kết nào được chia sẻ.',
+};
+
+type SectionKey = ChatSharedKind | 'members';
+type SectionState = Readonly<Record<SectionKey, boolean>>;
+
+const SECTIONS_STORAGE_KEY = 'ep-chat:info-sections';
+const DEFAULT_SECTIONS: SectionState = { members: true, media: true, file: true, link: true };
+
+function readSections(): SectionState {
+  try {
+    const raw = window.localStorage.getItem(SECTIONS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SECTIONS;
+    const parsed = JSON.parse(raw) as Partial<Record<SectionKey, unknown>>;
+    const pick = (key: SectionKey) => (typeof parsed[key] === 'boolean' ? (parsed[key] as boolean) : DEFAULT_SECTIONS[key]);
+    return { members: pick('members'), media: pick('media'), file: pick('file'), link: pick('link') };
+  } catch {
+    return DEFAULT_SECTIONS;
+  }
+}
+
+function writeSections(state: SectionState): void {
+  try {
+    window.localStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Trình duyệt chặn lưu trữ (chế độ riêng tư...): chỉ không nhớ được, không ảnh hưởng gì khác.
+  }
+}
+
+function errorText(cause: unknown, fallback: string): string {
+  return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+/* ------------------------------ Tải danh sách chia sẻ ------------------------------ */
+
+interface SharedListState {
+  readonly items: readonly ChatSharedItem[];
+  readonly hasMore: boolean;
+  readonly nextBefore: string | null;
+  readonly loading: boolean;
+  readonly loadingMore: boolean;
+  readonly error: string | null;
+}
+
+const EMPTY_LIST: SharedListState = { items: [], hasMore: false, nextBefore: null, loading: true, loadingMore: false, error: null };
+
+/** Mục chia sẻ của một loại: tải trang đầu khi `enabled` (và mỗi lần `version` đổi), "Tải thêm" theo `nextBefore`. */
+function useSharedList(conversationId: string, kind: ChatSharedKind, limit: number, enabled: boolean, version: number) {
+  const [state, setState] = useState<SharedListState>(EMPTY_LIST);
+  const latest = useRef(state);
+  latest.current = state;
+  const sequence = useRef(0);
+
+  const load = useCallback(async () => {
+    const mine = ++sequence.current;
+    setState((current) => ({ ...current, loading: true, error: null }));
+    try {
+      const page = await chatApi.shared(conversationId, kind, { limit });
+      if (mine !== sequence.current) return;
+      setState({
+        items: Array.isArray(page?.items) ? page.items : [],
+        hasMore: Boolean(page?.hasMore),
+        nextBefore: page?.nextBefore ?? null,
+        loading: false,
+        loadingMore: false,
+        error: null,
+      });
+    } catch (cause) {
+      if (mine === sequence.current) setState((current) => ({ ...current, loading: false, error: errorText(cause, 'Không tải được danh sách.') }));
+    }
+  }, [conversationId, kind, limit]);
+
+  useEffect(() => {
+    if (enabled) void load();
+  }, [enabled, load, version]);
+
+  const loadMore = useCallback(async () => {
+    const current = latest.current;
+    if (!current.nextBefore || current.loadingMore || current.loading) return;
+    const mine = sequence.current;
+    setState((value) => ({ ...value, loadingMore: true, error: null }));
+    try {
+      const page = await chatApi.shared(conversationId, kind, { before: current.nextBefore, limit });
+      if (mine !== sequence.current) return;
+      setState((value) => {
+        const known = new Set(value.items.map((item) => item.key));
+        const incoming = (Array.isArray(page?.items) ? page.items : []).filter((item) => !known.has(item.key));
+        return { ...value, items: [...value.items, ...incoming], hasMore: Boolean(page?.hasMore), nextBefore: page?.nextBefore ?? null, loadingMore: false };
+      });
+    } catch (cause) {
+      if (mine === sequence.current) setState((value) => ({ ...value, loadingMore: false, error: errorText(cause, 'Không tải thêm được.') }));
+    }
+  }, [conversationId, kind, limit]);
+
+  return { ...state, reload: load, loadMore };
+}
+
+/** Chỉ xin URL ảnh khi ô đã cuộn tới gần (trình duyệt không có IntersectionObserver thì xin luôn). */
+function useInView<T extends Element>(): [RefCallback<T>, boolean] {
+  const [node, setNode] = useState<T | null>(null);
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (seen || !node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    }, { rootMargin: '160px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node, seen]);
+  return [setNode, seen];
+}
+
+/* ---------------------------------- Từng mục ---------------------------------- */
+
+type OpenImage = (url: string, attachment: ChatAttachmentView) => void;
+
+function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: OpenImage }) {
+  const attachment = item.attachment;
+  const [ref, inView] = useInView<HTMLButtonElement>();
+  const url = useAttachmentUrl(attachment?.id ?? '', Boolean(attachment && inView && !item.isVideo));
+  if (!attachment) return null;
+  const open = () => {
+    if (item.isVideo) {
+      void openFile(attachment).catch(() => undefined);
+      return;
+    }
+    if (url) onOpenImage(url, attachment);
+    else void attachmentUrl(attachment.id).then((value) => onOpenImage(value, attachment)).catch(() => undefined);
+  };
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={styles.mediaCell}
+      onClick={open}
+      aria-label={`${item.isVideo ? 'Xem video' : 'Xem ảnh'} ${attachment.fileName}`}
+      title={`${attachment.fileName} · ${dateTimeLabel(item.createdAt)}`}
+    >
+      {item.isVideo ? (
+        <span className={styles.mediaVideo} aria-hidden="true">
+          <Film />
+        </span>
+      ) : url ? (
+        <img src={url} alt="" loading="lazy" draggable={false} />
+      ) : null}
+    </button>
+  );
+}
+
+function FileRow({ item }: { item: ChatSharedItem }) {
+  const attachment = item.attachment;
+  if (!attachment) return null;
+  const Icon = fileIcon(attachment.contentType);
+  return (
+    <button type="button" className={styles.sharedRow} onClick={() => void openFile(attachment).catch(() => undefined)} title={attachment.fileName}>
+      <span className={styles.sharedRowIcon} aria-hidden="true">
+        <Icon />
+      </span>
+      <span className={styles.sharedRowText}>
+        <span className={styles.sharedRowTitle}>{attachment.fileName}</span>
+        <span className={styles.sharedRowMeta}>
+          {formatBytes(attachment.sizeBytes)} · {dateTimeLabel(item.createdAt)}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function LinkRow({ item }: { item: ChatSharedItem }) {
+  const url = item.url;
+  if (!url) return null;
+  const body = (
+    <>
+      <span className={styles.sharedRowIcon} aria-hidden="true">
+        <Link2 />
+      </span>
+      <span className={styles.sharedRowText}>
+        <span className={styles.sharedRowTitle}>{url}</span>
+        <span className={styles.sharedRowMeta}>
+          {linkHost(url)} · {dateTimeLabel(item.createdAt)}
+        </span>
+      </span>
+    </>
+  );
+  // Liên kết không phải http/https (dữ liệu bẩn) thì chỉ hiện chữ, không cho bấm.
+  if (!isSafeLink(url)) return <div className={styles.sharedRow}>{body}</div>;
+  return (
+    <a className={styles.sharedRow} href={url} target="_blank" rel="noopener noreferrer" title={url}>
+      {body}
+    </a>
+  );
+}
+
+function SharedItems({ kind, items, onOpenImage, wide }: { kind: ChatSharedKind; items: readonly ChatSharedItem[]; onOpenImage: OpenImage; wide?: boolean }) {
+  if (kind === 'media') {
+    return (
+      <div className={wide ? `${styles.mediaGrid} ${styles.mediaGridWide}` : styles.mediaGrid}>
+        {items.map((item) => (
+          <MediaCell key={item.key} item={item} onOpenImage={onOpenImage} />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className={styles.sharedList}>
+      {items.map((item) => (kind === 'file' ? <FileRow key={item.key} item={item} /> : <LinkRow key={item.key} item={item} />))}
+    </div>
+  );
+}
+
+/* ---------------------------------- Mục thu gọn ---------------------------------- */
+
+function Section({
+  id,
+  title,
+  open,
+  onToggle,
+  action,
+  children,
+}: {
+  id: string;
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.infoSection} aria-labelledby={`${id}-title`}>
+      <div className={styles.infoSectionHead}>
+        <button
+          type="button"
+          id={`${id}-title`}
+          className={styles.infoSectionToggle}
+          aria-expanded={open}
+          aria-controls={`${id}-body`}
+          onClick={onToggle}
+        >
+          {title}
+          <ChevronDown aria-hidden="true" className={open ? styles.chevronOpen : styles.chevron} />
+        </button>
+      </div>
+      {open ? (
+        <div id={`${id}-body`} className={styles.infoSectionBody}>
+          {children}
+          {action}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function SharedSection({
+  conversationId,
+  kind,
+  open,
+  version,
+  onToggle,
+  onViewAll,
+  onOpenImage,
+}: {
+  conversationId: string;
+  kind: ChatSharedKind;
+  open: boolean;
+  version: number;
+  onToggle: () => void;
+  onViewAll: () => void;
+  onOpenImage: OpenImage;
+}) {
+  const list = useSharedList(conversationId, kind, SHARED_PREVIEW_LIMIT[kind], open, version);
+  const items = list.items.slice(0, SHARED_PREVIEW_LIMIT[kind]);
+  return (
+    <Section
+      id={`chat-info-${kind}`}
+      title={SECTION_TITLES[kind]}
+      open={open}
+      onToggle={onToggle}
+      action={
+        items.length > 0 ? (
+          <button type="button" className={styles.infoViewAll} onClick={onViewAll}>
+            Xem tất cả
+          </button>
+        ) : null
+      }
+    >
+      {list.error && items.length === 0 ? (
+        <p className={styles.infoNotice} role="alert">
+          {list.error}{' '}
+          <button type="button" className={styles.linkButton} onClick={() => void list.reload()}>
+            Thử lại
+          </button>
+        </p>
+      ) : list.loading && items.length === 0 ? (
+        <p className={styles.infoNotice}>Đang tải…</p>
+      ) : items.length === 0 ? (
+        <p className={styles.infoNotice}>{EMPTY_TEXT[kind]}</p>
+      ) : (
+        <SharedItems kind={kind} items={items} onOpenImage={onOpenImage} />
+      )}
+    </Section>
+  );
+}
+
+/* ------------------------------ Hộp thoại "Xem tất cả" ------------------------------ */
+
+const KINDS: readonly ChatSharedKind[] = ['media', 'file', 'link'];
+
+function LibraryTab({ conversationId, kind, onOpenImage }: { conversationId: string; kind: ChatSharedKind; onOpenImage: OpenImage }) {
+  const list = useSharedList(conversationId, kind, CHAT_SHARED_PAGE_SIZE, true, 0);
+  return (
+    <div className={styles.libraryBody} role="tabpanel" id={`chat-library-${kind}`} aria-labelledby={`chat-library-tab-${kind}`}>
+      {list.loading && list.items.length === 0 ? <p className={styles.infoNotice}>Đang tải…</p> : null}
+      {!list.loading && !list.error && list.items.length === 0 ? <p className={styles.infoNotice}>{EMPTY_TEXT[kind]}</p> : null}
+      {list.items.length > 0 ? <SharedItems kind={kind} items={list.items} onOpenImage={onOpenImage} wide /> : null}
+      {list.error ? (
+        <p className={styles.infoNotice} role="alert">
+          {list.error}{' '}
+          <button type="button" className={styles.linkButton} onClick={() => void (list.items.length > 0 ? list.loadMore() : list.reload())}>
+            Thử lại
+          </button>
+        </p>
+      ) : null}
+      {list.hasMore && list.nextBefore && !list.error ? (
+        <div className={styles.libraryMore}>
+          <button type="button" className={styles.ghost} disabled={list.loadingMore} onClick={() => void list.loadMore()}>
+            {list.loadingMore ? 'Đang tải…' : 'Tải thêm'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SharedLibraryDialog({
+  conversationId,
+  initialKind,
+  onClose,
+  onSetGroupAvatar,
+}: {
+  conversationId: string;
+  initialKind: ChatSharedKind;
+  onClose: () => void;
+  onSetGroupAvatar?: SetGroupAvatar;
+}) {
+  const [kind, setKind] = useState(initialKind);
+  const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
+  const previewOpen = preview !== null;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      // Đang xem ảnh lớn thì Esc chỉ đóng ảnh (hộp xem ảnh tự xử lý).
+      if (event.key !== 'Escape' || previewOpen) return;
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose, previewOpen]);
+  return (
+    <div className={styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className={`${styles.dialog} ${styles.libraryDialog}`} role="dialog" aria-modal="true" aria-labelledby="chat-library-title">
+        <div className={styles.dialogHead}>
+          <div className={styles.dialogHeadInfo}>
+            <h3 id="chat-library-title">Kho lưu trữ</h3>
+            <p>Ảnh, video, tệp và liên kết đã chia sẻ trong cuộc trò chuyện</p>
+          </div>
+          <button type="button" className={styles.iconButton} aria-label="Đóng" onClick={onClose}>
+            <X aria-hidden="true" />
+          </button>
+        </div>
+        <div className={styles.libraryTabs} role="tablist" aria-label="Loại nội dung">
+          {KINDS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              id={`chat-library-tab-${value}`}
+              aria-selected={kind === value}
+              aria-controls={`chat-library-${value}`}
+              className={kind === value ? `${styles.libraryTab} ${styles.libraryTabActive}` : styles.libraryTab}
+              onClick={() => setKind(value)}
+            >
+              {SECTION_TITLES[value]}
+            </button>
+          ))}
+        </div>
+        <LibraryTab key={kind} conversationId={conversationId} kind={kind} onOpenImage={(url, attachment) => setPreview({ url, attachment })} />
+      </div>
+      {preview ? (
+        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
+      ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------ Đổi ảnh nhóm từ máy ------------------------------ */
+
+/** Ảnh chọn từ máy để làm ảnh nhóm. */
+export const GROUP_AVATAR_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif';
+const GROUP_AVATAR_TYPES = GROUP_AVATAR_ACCEPT.split(',');
+
+/** Lỗi của ảnh chọn làm ảnh nhóm; null khi dùng được. */
+export function groupAvatarProblem(file: Pick<File, 'type' | 'size'>): string | null {
+  if (!GROUP_AVATAR_TYPES.includes(file.type.toLowerCase())) return 'Chỉ nhận ảnh PNG, JPG, WebP hoặc GIF.';
+  if (file.size === 0) return 'Ảnh rỗng, hãy chọn ảnh khác.';
+  if (file.size > AVATAR_MAX_SOURCE_BYTES) return `Ảnh tối đa ${Math.round(AVATAR_MAX_SOURCE_BYTES / 1024 / 1024)} MB.`;
+  return null;
+}
+
+/**
+ * Ảnh gửi lên: PNG/JPG/WebP được cắt vuông ở giữa và thu nhỏ ngay trên trình duyệt (cùng bộ xử lý ảnh đại diện ở
+ * "Tài khoản của tôi"); GIF giữ nguyên để không mất ảnh động.
+ */
+async function groupAvatarFile(file: File): Promise<File> {
+  if (file.type.toLowerCase() === 'image/gif') return file;
+  const blob = await prepareAvatarImage(file);
+  const extension = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+  return new File([blob], `anh-nhom.${extension}`, { type: blob.type });
+}
+
+function GroupAvatarDialog({
+  conversationId,
+  file,
+  onClose,
+  onSaved,
+}: {
+  conversationId: string;
+  file: File;
+  onClose: () => void;
+  onSaved: (conversation: ChatConversationView) => void;
+}) {
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof URL.createObjectURL !== 'function') return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      if (!busy) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [busy, onClose]);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const upload = await groupAvatarFile(file);
+      const attachment = await chatApi.upload(conversationId, upload);
+      onSaved(await chatApi.setGroupAvatar(conversationId, attachment.id));
+      toast.success('Đã đổi ảnh nhóm.');
+    } catch (cause) {
+      const message = errorText(cause, 'Không đổi được ảnh nhóm.');
+      setError(message);
+      toast.error(message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
+      <div className={`${styles.dialog} ${styles.avatarDialog}`} role="dialog" aria-modal="true" aria-labelledby="chat-group-avatar-title">
+        <div className={styles.dialogHead}>
+          <div className={styles.dialogHeadInfo}>
+            <h3 id="chat-group-avatar-title">Đổi ảnh nhóm</h3>
+            <p>Ảnh được cắt vuông ở giữa và hiện dạng tròn.</p>
+          </div>
+          <button type="button" className={styles.iconButton} aria-label="Đóng" disabled={busy} onClick={onClose}>
+            <X aria-hidden="true" />
+          </button>
+        </div>
+        <div className={`${styles.dialogBody} ${styles.avatarDialogBody}`}>
+          <span className={styles.avatarPreview}>{preview ? <img src={preview} alt="Xem trước ảnh nhóm" /> : null}</span>
+          <span className={styles.avatarFileName} title={file.name}>
+            {file.name} · {formatBytes(file.size)}
+          </span>
+          {error ? (
+            <p className={styles.formError} role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+        <div className={styles.dialogFoot}>
+          <button type="button" className={styles.ghost} disabled={busy} onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className={styles.primary} disabled={busy} onClick={() => void save()}>
+            {busy ? (
+              <>
+                <LoaderCircle aria-hidden="true" className={styles.spin} /> Đang tải lên…
+              </>
+            ) : (
+              'Lưu'
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------ Panel ------------------------------------ */
+
+export interface ConversationInfoPanelProps {
+  readonly conversation: ChatConversationView;
+  readonly title: string;
+  readonly nameOf: NameOf;
+  /** Tăng mỗi khi có tin mới/sửa/thu hồi: panel tải lại các mục đang mở. */
+  readonly version: number;
+  readonly onClose: () => void;
+  /** Mở hộp thoại thông tin nhóm có sẵn (đổi tên, thêm/mời ra thành viên). */
+  readonly onOpenGroupInfo: () => void;
+  readonly onChanged: (conversation: ChatConversationView) => void;
+  /** Đã xoá lịch sử phía mình: cuộc đang mở xoá dải tin. */
+  readonly onCleared: () => void;
+  readonly onLeft: () => void;
+  /** Chỉ có ở nhóm. */
+  readonly onSetGroupAvatar?: SetGroupAvatar;
+}
+
+/**
+ * Panel "Thông tin hội thoại" bên phải khung tin (màn hẹp thì phủ lên như ngăn kéo): ảnh và tên cuộc trò chuyện,
+ * thành viên (nhóm), ảnh/video, tệp, liên kết đã chia sẻ (thu gọn được, "Xem tất cả" có phân trang), xoá lịch sử phía
+ * mình và rời nhóm.
+ */
+export function ConversationInfoPanel({
+  conversation,
+  title,
+  nameOf,
+  version,
+  onClose,
+  onOpenGroupInfo,
+  onChanged,
+  onCleared,
+  onLeft,
+  onSetGroupAvatar,
+}: ConversationInfoPanelProps) {
+  const [sections, setSections] = useState<SectionState>(readSections);
+  const [library, setLibrary] = useState<ChatSharedKind | null>(null);
+  const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // Gộp các lần tăng liền nhau (nhiều tín hiệu cùng lúc) thành một lần tải lại.
+  const [settledVersion, setSettledVersion] = useState(version);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledVersion(version), 300);
+    return () => clearTimeout(timer);
+  }, [version]);
+
+  const id = conversation.id;
+  const isGroup = conversation.kind === 'group';
+  const isMember = conversation.myRole !== null;
+
+  const toggle = (key: SectionKey) =>
+    setSections((current) => {
+      const next = { ...current, [key]: !current[key] };
+      writeSections(next);
+      return next;
+    });
+
+  const run = async (work: () => Promise<void>, fallback: string) => {
+    setError(null);
+    try {
+      await work();
+    } catch (cause) {
+      setError(errorText(cause, fallback));
+    }
+  };
+
+  const clearHistory = () =>
+    run(async () => {
+      await chatApi.clearHistory(id);
+      onCleared();
+    }, 'Không xoá được lịch sử trò chuyện.');
+
+  const removeAvatar = () => run(async () => onChanged(await chatApi.removeGroupAvatar(id)), 'Không gỡ được ảnh nhóm.');
+
+  const leave = () =>
+    run(async () => {
+      await chatApi.leave(id);
+      onLeft();
+    }, 'Không rời nhóm được.');
+
+  const pickAvatar = () => fileInput.current?.click();
+
+  const onAvatarPicked = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Xoá giá trị để chọn lại đúng tệp đó vẫn kích hoạt sự kiện.
+    event.target.value = '';
+    if (!file) return;
+    const problem = groupAvatarProblem(file);
+    if (problem) {
+      setError(problem);
+      toast.error(problem);
+      return;
+    }
+    setError(null);
+    setAvatarFile(file);
+  };
+
+  const subtitle =
+    conversation.kind === 'direct' ? 'Trò chuyện 1-1' : `${conversation.memberCount} thành viên`;
+  const groupAvatarAction = isGroup && isMember ? onSetGroupAvatar : undefined;
+  const openImage: OpenImage = (url, attachment) => setPreview({ url, attachment });
+
+  return (
+    <>
+      <aside className={styles.infoPanel} aria-label="Thông tin hội thoại">
+        <div className={styles.infoHeader}>
+          <strong>Thông tin hội thoại</strong>
+          <button type="button" className={styles.iconButton} aria-label="Đóng thông tin hội thoại" title="Đóng" onClick={onClose}>
+            <X aria-hidden="true" />
+          </button>
+        </div>
+        <div className={styles.infoScroll}>
+          <div className={styles.infoHero}>
+            {isGroup && isMember ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.infoAvatarButton}
+                  aria-label="Đổi ảnh nhóm"
+                  title="Đổi ảnh nhóm"
+                  disabled={avatarFile !== null}
+                  onClick={pickAvatar}
+                >
+                  <ConversationAvatar conversation={conversation} size={64} />
+                  <span className={styles.infoAvatarBadge} aria-hidden="true">
+                    <Camera />
+                  </span>
+                </button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept={GROUP_AVATAR_ACCEPT}
+                  hidden
+                  aria-label="Chọn ảnh nhóm từ máy"
+                  data-testid="group-avatar-input"
+                  onChange={onAvatarPicked}
+                />
+              </>
+            ) : (
+              <ConversationAvatar conversation={conversation} size={64} />
+            )}
+            <strong className={styles.infoTitle}>{conversation.kind === 'company' ? (conversation.title ?? CHAT_COMPANY_TITLE) : title}</strong>
+            <span className={styles.infoSubtitle}>{subtitle}</span>
+            {isGroup && isMember ? (
+              <div className={styles.infoHeroActions}>
+                <button type="button" className={styles.infoChip} onClick={onOpenGroupInfo}>
+                  <Pencil aria-hidden="true" /> Đổi tên
+                </button>
+                <button type="button" className={styles.infoChip} disabled={avatarFile !== null} onClick={pickAvatar}>
+                  <ImageUp aria-hidden="true" /> Đổi ảnh
+                </button>
+                {conversation.avatarVersion !== null && conversation.avatarVersion !== undefined ? (
+                  <Popconfirm
+                    title="Gỡ ảnh nhóm?"
+                    description="Nhóm sẽ quay về biểu tượng mặc định."
+                    okText="Gỡ ảnh"
+                    okType="danger"
+                    placement="bottom"
+                    onConfirm={removeAvatar}
+                  >
+                    <button type="button" className={styles.infoChip}>
+                      <ImageMinus aria-hidden="true" /> Gỡ ảnh nhóm
+                    </button>
+                  </Popconfirm>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {error ? (
+            <p className={styles.formError} role="alert">
+              {error}
+            </p>
+          ) : null}
+
+          {isGroup ? (
+            <Section id="chat-info-members" title="Thành viên" open={sections.members} onToggle={() => toggle('members')}>
+              <button type="button" className={styles.sharedRow} onClick={onOpenGroupInfo}>
+                <span className={styles.sharedRowIcon} aria-hidden="true">
+                  <Users />
+                </span>
+                <span className={styles.sharedRowText}>
+                  <span className={styles.sharedRowTitle}>{conversation.memberCount} thành viên</span>
+                  <span className={styles.sharedRowMeta}>Xem, thêm hoặc mời thành viên ra khỏi nhóm</span>
+                </span>
+                <span className={styles.memberStack} aria-hidden="true">
+                  {conversation.memberIds.slice(0, 4).map((userId) => (
+                    <UserAvatar key={userId} userId={userId} size={22} title={nameOf(userId)} />
+                  ))}
+                </span>
+              </button>
+            </Section>
+          ) : null}
+
+          <SharedSection
+            conversationId={id}
+            kind="media"
+            open={sections.media}
+            version={settledVersion}
+            onToggle={() => toggle('media')}
+            onViewAll={() => setLibrary('media')}
+            onOpenImage={openImage}
+          />
+          <SharedSection
+            conversationId={id}
+            kind="file"
+            open={sections.file}
+            version={settledVersion}
+            onToggle={() => toggle('file')}
+            onViewAll={() => setLibrary('file')}
+            onOpenImage={openImage}
+          />
+          <SharedSection
+            conversationId={id}
+            kind="link"
+            open={sections.link}
+            version={settledVersion}
+            onToggle={() => toggle('link')}
+            onViewAll={() => setLibrary('link')}
+            onOpenImage={openImage}
+          />
+
+          <div className={styles.infoDangerZone}>
+            <Popconfirm
+              title="Xoá lịch sử trò chuyện?"
+              description="Chỉ xoá ở phía bạn: toàn bộ tin nhắn cũ sẽ biến mất khỏi máy của bạn, người khác trong cuộc trò chuyện vẫn thấy đầy đủ. Không thể khôi phục."
+              okText="Xoá lịch sử"
+              okType="danger"
+              placement="top"
+              onConfirm={clearHistory}
+            >
+              <button type="button" className={styles.infoDangerButton}>
+                <Trash2 aria-hidden="true" /> Xoá lịch sử trò chuyện
+              </button>
+            </Popconfirm>
+            {isGroup && isMember ? (
+              <Popconfirm
+                title="Rời nhóm?"
+                description="Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại."
+                okText="Rời nhóm"
+                okType="danger"
+                placement="top"
+                onConfirm={leave}
+              >
+                <button type="button" className={styles.infoDangerButton}>
+                  <LogOut aria-hidden="true" /> Rời nhóm
+                </button>
+              </Popconfirm>
+            ) : null}
+          </div>
+        </div>
+      </aside>
+      {avatarFile ? (
+        <GroupAvatarDialog
+          conversationId={id}
+          file={avatarFile}
+          onClose={() => setAvatarFile(null)}
+          onSaved={(next) => {
+            setAvatarFile(null);
+            onChanged(next);
+          }}
+        />
+      ) : null}
+      {library ? (
+        <SharedLibraryDialog conversationId={id} initialKind={library} onClose={() => setLibrary(null)} onSetGroupAvatar={groupAvatarAction} />
+      ) : null}
+      {preview ? (
+        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={groupAvatarAction} />
+      ) : null}
+    </>
+  );
+}

@@ -59,7 +59,7 @@ $danger: #dc2626;
   background: $accent;
   color: $text;
   box-shadow: 0 10px 24px rgb(15 23 42 / 22%);
-  cursor: pointer;
+  cursor: grab;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 
   &:hover {
@@ -99,6 +99,12 @@ $danger: #dc2626;
 /* Ngăn kéo bên phải của màn hình đang mở thì nhường chỗ: nút này nằm đúng nút Gửi của ngăn kéo. */
 :global(body[data-side-drawer='open']) .launcher {
   display: none;
+}
+
+.launcherDragging {
+  cursor: grabbing;
+  transition: none;
+  box-shadow: 0 18px 34px rgb(15 23 42 / 34%);
 }
 
 .launcherOpen {
@@ -493,6 +499,18 @@ $danger: #dc2626;
   svg {
     width: 18px;
     height: 18px;
+  }
+}
+
+.groupAvatar {
+  overflow: hidden;
+  background: $subtle;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 }
 
@@ -1935,10 +1953,41 @@ $danger: #dc2626;
   }
 }
 
-.lightboxClose {
+.lightboxBar {
   position: absolute;
   top: 16px;
   right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lightboxAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 8px;
+  background: rgb(15 23 42 / 55%);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 16%);
+  }
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.lightboxClose {
   color: #ffffff;
 
   &:hover {
@@ -1972,6 +2021,511 @@ $danger: #dc2626;
 
 .backButton {
   display: none;
+}
+
+/* ------------------------- Panel "Thông tin hội thoại" ------------------------- */
+
+/* Vùng bên phải danh sách: khung tin và (khi bật) panel thông tin nằm cạnh nhau; khung hẹp thì panel phủ lên. */
+.threadArea {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+
+  > .thread {
+    flex: 1;
+  }
+}
+
+.infoPanel {
+  display: flex;
+  width: 300px;
+  min-height: 0;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-left: 1px solid $border;
+  background: $surface;
+}
+
+.infoScrim {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  background: rgb(15 23 42 / 28%);
+  animation: overlayIn 0.15s ease-out;
+}
+
+.threadAreaNarrow .infoPanel {
+  position: absolute;
+  z-index: 21;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(320px, 100%);
+  box-shadow: -16px 0 36px rgb(15 23 42 / 18%);
+  animation: infoSlide 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes infoSlide {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.infoHeader {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 57px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid #f1f3f6;
+
+  strong {
+    font-size: 14.5px;
+  }
+}
+
+.infoScroll {
+  @include hover-scrollbar;
+
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+
+.infoHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 14px 14px;
+  border-bottom: 6px solid $subtle;
+  text-align: center;
+}
+
+.infoTitle {
+  max-width: 100%;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+.infoSubtitle {
+  color: $muted;
+  font-size: 12.5px;
+}
+
+.infoHeroActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.infoChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid $border;
+  border-radius: 9999px;
+  background: $surface;
+  color: #334155;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  &:hover {
+    background: $subtle;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+.infoAvatarButton {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: none;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: progress;
+  }
+}
+
+.infoAvatarBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  border: 2px solid $surface;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  color: #334155;
+  place-items: center;
+
+  svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+.avatarDialog {
+  width: min(360px, calc(100% - 24px));
+}
+
+.avatarDialogBody {
+  align-items: center;
+}
+
+.avatarPreview {
+  display: block;
+  width: 160px;
+  height: 160px;
+  overflow: hidden;
+  border: 1px solid $border;
+  border-radius: 9999px;
+  background: $subtle;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.avatarFileName {
+  max-width: 100%;
+  overflow: hidden;
+  color: $muted;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spin {
+  width: 16px;
+  height: 16px;
+  animation: chatSpin 0.8s linear infinite;
+}
+
+@keyframes chatSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.infoSection {
+  border-bottom: 6px solid $subtle;
+}
+
+.infoSectionHead {
+  display: flex;
+  align-items: center;
+}
+
+.infoSectionToggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: $text;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: $subtle;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.chevron,
+.chevronOpen {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: $muted;
+  transition: transform 0.15s ease;
+}
+
+.chevron {
+  transform: rotate(-90deg);
+}
+
+.infoSectionBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.infoNotice {
+  margin: 0;
+  color: $muted;
+  font-size: 12.5px;
+}
+
+.infoViewAll {
+  width: 100%;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: $text;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: #e2e8f0;
+  }
+}
+
+.mediaGrid {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mediaGridWide {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+}
+
+.mediaCell {
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid $border;
+  border-radius: 8px;
+  background: $subtle;
+  aspect-ratio: 1;
+  cursor: zoom-in;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: 1px;
+  }
+}
+
+.mediaVideo {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  color: #475569;
+  place-items: center;
+
+  svg {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+.sharedList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sharedRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: $text;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover {
+    background: $subtle;
+  }
+}
+
+div.sharedRow {
+  cursor: default;
+}
+
+.sharedRowIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: #eef2ff;
+  color: #1d4ed8;
+  place-items: center;
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.sharedRowText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.sharedRowTitle {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sharedRowMeta {
+  overflow: hidden;
+  color: $muted;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memberStack {
+  display: inline-flex;
+  flex-shrink: 0;
+
+  > * + * {
+    margin-left: -6px;
+  }
+}
+
+.infoDangerZone {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 6px 0;
+}
+
+.infoDangerButton {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: $danger;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: #fef2f2;
+  }
+
+  svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+}
+
+.libraryDialog {
+  width: min(640px, calc(100% - 24px));
+  height: min(560px, calc(100% - 24px));
+}
+
+.libraryTabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 8px 20px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.libraryTab {
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: $muted;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    color: $text;
+  }
+}
+
+.libraryTabActive {
+  border-bottom-color: $accent-strong;
+  color: $text;
+}
+
+.libraryBody {
+  @include hover-scrollbar;
+
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 20px 16px;
+}
+
+.libraryMore {
+  display: flex;
+  justify-content: center;
 }
 
 /* Màn hẹp: khung chiếm cả màn hình, mỗi lúc một cột (danh sách hoặc cuộc đang mở). */

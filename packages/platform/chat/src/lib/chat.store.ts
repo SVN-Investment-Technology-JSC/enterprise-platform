@@ -9,6 +9,7 @@ import {
   type ChatMessageView,
   type ChatReaction,
   type ChatReactionSummary,
+  type ChatSharedItem,
   type ChatSystemEvent,
 } from '@enterprise-platform/contracts-chat';
 import type { PoolClient } from 'pg';
@@ -65,6 +66,10 @@ export interface ConversationRecord {
   readonly title: string | null;
   readonly createdAt: string;
   readonly lastMessageAt: string | null;
+  /** Nhóm: tệp đính kèm đang làm ảnh đại diện (null là chưa có hoặc đã gỡ). */
+  readonly avatarAttachmentId: string | null;
+  /** Bộ đếm phiên bản ảnh đại diện; vẫn giữ sau khi gỡ để lần đặt sau ra số mới. */
+  readonly avatarVersion: number | null;
 }
 
 export interface MembershipRecord {
@@ -75,6 +80,8 @@ export interface MembershipRecord {
   readonly lastReadAt: string | null;
   readonly lastDeliveredAt: string | null;
   readonly muted: boolean;
+  /** Mốc "Xoá lịch sử trò chuyện" của người này: chỉ thấy tin tạo sau mốc. Null là chưa xoá lần nào. */
+  readonly clearedAt: string | null;
 }
 
 interface ConversationRow {
@@ -83,7 +90,11 @@ interface ConversationRow {
   title: string | null;
   created_at: Date;
   last_message_at: Date | null;
+  avatar_attachment_id: string | null;
+  avatar_version: number | null;
 }
+
+const CONVERSATION_COLUMNS = 'id, kind, title, created_at, last_message_at, avatar_attachment_id, avatar_version';
 
 function conversation(row: ConversationRow): ConversationRecord {
   return {
@@ -92,6 +103,8 @@ function conversation(row: ConversationRow): ConversationRecord {
     title: row.kind === 'company' ? CHAT_COMPANY_TITLE : row.title,
     createdAt: iso(row.created_at),
     lastMessageAt: isoOrNull(row.last_message_at),
+    avatarAttachmentId: row.kind === 'group' ? (row.avatar_attachment_id ?? null) : null,
+    avatarVersion: row.avatar_version ?? null,
   };
 }
 
@@ -103,7 +116,10 @@ interface MemberRow {
   last_read_at: Date | null;
   last_delivered_at: Date | null;
   muted: boolean;
+  cleared_at: Date | null;
 }
+
+const MEMBER_COLUMNS = 'user_id, role, joined_at, left_at, last_read_at, last_delivered_at, muted, cleared_at';
 
 function membership(row: MemberRow): MembershipRecord {
   return {
@@ -114,12 +130,13 @@ function membership(row: MemberRow): MembershipRecord {
     lastReadAt: isoOrNull(row.last_read_at),
     lastDeliveredAt: isoOrNull(row.last_delivered_at),
     muted: row.muted,
+    clearedAt: isoOrNull(row.cleared_at),
   };
 }
 
 export async function findConversation(db: ChatDb, id: string, lock = false): Promise<ConversationRecord | null> {
   const result = await db.query<ConversationRow>(
-    `SELECT id, kind, title, created_at, last_message_at FROM chat_schema.conversations WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+    `SELECT ${CONVERSATION_COLUMNS} FROM chat_schema.conversations WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
     [id],
   );
   return result.rows[0] ? conversation(result.rows[0]) : null;
@@ -133,7 +150,7 @@ export async function ensureCompanyConversation(db: ChatDb, actorId: string): Pr
     [actorId],
   );
   const result = await db.query<ConversationRow>(
-    `SELECT id, kind, title, created_at, last_message_at FROM chat_schema.conversations WHERE kind = 'company'`,
+    `SELECT ${CONVERSATION_COLUMNS} FROM chat_schema.conversations WHERE kind = 'company'`,
   );
   return conversation(result.rows[0]);
 }
@@ -151,7 +168,7 @@ export async function ensureDirectConversation(
     [directKey, actorId],
   );
   const result = await db.query<ConversationRow>(
-    `SELECT id, kind, title, created_at, last_message_at FROM chat_schema.conversations WHERE direct_key = $1`,
+    `SELECT ${CONVERSATION_COLUMNS} FROM chat_schema.conversations WHERE direct_key = $1`,
     [directKey],
   );
   const record = conversation(result.rows[0]);
@@ -172,7 +189,7 @@ export async function createGroupConversation(
 ): Promise<ConversationRecord> {
   const result = await db.query<ConversationRow>(
     `INSERT INTO chat_schema.conversations (kind, title, created_by) VALUES ('group', $1, $2)
-     RETURNING id, kind, title, created_at, last_message_at`,
+     RETURNING ${CONVERSATION_COLUMNS}`,
     [title, ownerId],
   );
   const record = conversation(result.rows[0]);
@@ -201,8 +218,7 @@ export async function addMembers(db: ChatDb, conversationId: string, userIds: re
 
 export async function membershipOf(db: ChatDb, conversationId: string, userId: string): Promise<MembershipRecord | null> {
   const result = await db.query<MemberRow>(
-    `SELECT user_id, role, joined_at, left_at, last_read_at, last_delivered_at, muted
-       FROM chat_schema.members WHERE conversation_id = $1 AND user_id = $2`,
+    `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND user_id = $2`,
     [conversationId, userId],
   );
   return result.rows[0] ? membership(result.rows[0]) : null;
@@ -211,8 +227,7 @@ export async function membershipOf(db: ChatDb, conversationId: string, userId: s
 /** Thành viên đang ở trong cuộc trò chuyện (cuộc chung toàn công ty: những ai đã từng mở). */
 export async function activeMembers(db: ChatDb, conversationId: string): Promise<MembershipRecord[]> {
   const result = await db.query<MemberRow>(
-    `SELECT user_id, role, joined_at, left_at, last_read_at, last_delivered_at, muted
-       FROM chat_schema.members WHERE conversation_id = $1 AND left_at IS NULL
+    `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND left_at IS NULL
       ORDER BY joined_at, user_id`,
     [conversationId],
   );
@@ -274,6 +289,69 @@ export async function setTitle(db: ChatDb, conversationId: string, title: string
 }
 
 /**
+ * "Xoá lịch sử trò chuyện" phía một người: chỉ đặt mốc, không xoá tin. Dùng `clock_timestamp()` (không phải `now()`
+ * của đầu giao dịch) vì tin cũng ghi giờ bằng `clock_timestamp()`: tin nào đã ghi xong trước lúc bấm đều bị ẩn.
+ */
+export async function clearHistory(db: ChatDb, conversationId: string, userId: string): Promise<string | null> {
+  const result = await db.query<{ cleared_at: Date }>(
+    `UPDATE chat_schema.members SET cleared_at = clock_timestamp()
+      WHERE conversation_id = $1 AND user_id = $2
+      RETURNING cleared_at`,
+    [conversationId, userId],
+  );
+  return result.rows[0] ? iso(result.rows[0].cleared_at) : null;
+}
+
+/**
+ * Đặt (`attachmentId`) hoặc gỡ (`null`) ảnh đại diện nhóm. Phiên bản luôn tăng, kể cả khi gỡ, để URL `?v=` không bao
+ * giờ trùng với ảnh cũ trình duyệt đã cache.
+ */
+export async function setGroupAvatar(db: ChatDb, conversationId: string, attachmentId: string | null): Promise<number> {
+  const result = await db.query<{ avatar_version: number }>(
+    `UPDATE chat_schema.conversations
+        SET avatar_attachment_id = $2, avatar_version = COALESCE(avatar_version, 0) + 1, updated_at = now()
+      WHERE id = $1 AND kind = 'group'
+      RETURNING avatar_version`,
+    [conversationId, attachmentId],
+  );
+  return Number(result.rows[0]?.avatar_version ?? 0);
+}
+
+/**
+ * Sau khi đổi/gỡ ảnh nhóm: ảnh cũ nếu là ảnh tải thẳng để làm ảnh nhóm (không gắn tin) và không còn nhóm nào dùng
+ * thì xoá dòng ngay, trả khoá để xoá khỏi kho sau giao dịch. Ảnh cũ lấy từ tin đã gửi thì giữ nguyên (vẫn là tệp của tin).
+ */
+export async function dropDetachedAvatar(db: ChatDb, attachmentId: string): Promise<string[]> {
+  const result = await db.query<{ storage_key: string }>(
+    `DELETE FROM chat_schema.attachments
+      WHERE id = $1 AND message_id IS NULL AND NOT ${IS_GROUP_AVATAR}
+      RETURNING storage_key`,
+    [attachmentId],
+  );
+  return result.rows.map((row) => row.storage_key);
+}
+
+export interface GroupAvatarRecord {
+  readonly version: number;
+  readonly storageKey: string;
+  readonly contentType: string;
+}
+
+/** Ảnh đại diện hiện tại của nhóm (khoá trong kho); null khi chưa có, đã gỡ hoặc tin chứa ảnh đã bị thu hồi. */
+export async function groupAvatar(db: ChatDb, conversationId: string): Promise<GroupAvatarRecord | null> {
+  const result = await db.query<{ avatar_version: number; storage_key: string; content_type: string }>(
+    `SELECT c.avatar_version, a.storage_key, a.content_type
+       FROM chat_schema.conversations c
+       JOIN chat_schema.attachments a ON a.id = c.avatar_attachment_id
+      WHERE c.id = $1 AND c.kind = 'group' AND c.avatar_version IS NOT NULL
+        AND a.completed_at IS NOT NULL AND a.is_image`,
+    [conversationId],
+  );
+  const row = result.rows[0];
+  return row ? { version: Number(row.avatar_version), storageKey: row.storage_key, contentType: row.content_type } : null;
+}
+
+/**
  * Dời mốc đã đọc (và đã nhận) tới thời điểm của tin `messageId`; chỉ tiến, không lùi. Trả `true` khi mốc thật sự
  * đổi, để chỉ phát tín hiệu "đã xem" khi cần.
  */
@@ -331,24 +409,31 @@ interface ListRow extends ConversationRow {
  * Mọi cuộc trò chuyện của một người: cuộc chung toàn công ty cộng các cuộc 1-1 và nhóm đang tham gia, kèm tin mới
  * nhất, số tin chưa đọc (đếm tới `UNREAD_COUNT_CAP`) và số tin chưa đọc có nhắc tên mình.
  * Mốc tính chưa đọc khi chưa từng đọc: lúc vào nhóm, hoặc lúc tài khoản được tạo (cuộc chung).
+ * Người đã "Xoá lịch sử trò chuyện" (`cleared_at`): tin cuối, chưa đọc và nhắc tên chỉ tính tin sau mốc; cuộc vẫn
+ * nằm trong danh sách (trống thì `lastMessage` null), xếp theo mốc xoá cho tới khi có tin mới.
  */
 export async function listConversations(db: ChatDb, userId: string, conversationId?: string): Promise<ChatConversationView[]> {
   const result = await db.query<ListRow>(
     `WITH me AS (SELECT created_at FROM core_schema.users WHERE id = $1),
      mine AS (
-       SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, m.role, m.muted,
-              COALESCE(m.last_read_at, m.joined_at) AS read_mark
+       SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
+              m.role, m.muted, m.cleared_at,
+              GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at) AS read_mark
          FROM chat_schema.conversations c
          JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
         WHERE c.kind <> 'company'
        UNION ALL
-       SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, NULL::varchar, m.muted,
-              COALESCE(m.last_read_at, (SELECT created_at FROM me), c.created_at)
+       SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
+              NULL::varchar, m.muted, m.cleared_at,
+              GREATEST(COALESCE(m.last_read_at, (SELECT created_at FROM me), c.created_at), m.cleared_at)
          FROM chat_schema.conversations c
          LEFT JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1
         WHERE c.kind = 'company'
      )
-     SELECT mine.id, mine.kind, mine.title, mine.created_at, mine.last_message_at, mine.role, mine.muted,
+     SELECT mine.id, mine.kind, mine.title, mine.created_at,
+            CASE WHEN mine.cleared_at IS NOT NULL AND mine.last_message_at <= mine.cleared_at THEN NULL
+                 ELSE mine.last_message_at END AS last_message_at,
+            mine.avatar_attachment_id, mine.avatar_version, mine.role, mine.muted,
             members.ids AS member_ids,
             CASE WHEN mine.kind = 'company'
                  THEN (SELECT count(*) FROM core_schema.users u WHERE ${ACTIVE_USER})
@@ -376,12 +461,13 @@ export async function listConversations(db: ChatDb, userId: string, conversation
        LEFT JOIN LATERAL (
          SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.created_at
            FROM chat_schema.messages x
-          WHERE x.conversation_id = mine.id
+          WHERE x.conversation_id = mine.id AND (mine.cleared_at IS NULL OR x.created_at > mine.cleared_at)
           ORDER BY x.created_at DESC, x.id DESC
           LIMIT 1
        ) last ON true
       WHERE ($2::uuid IS NULL OR mine.id = $2::uuid)
-      ORDER BY (mine.kind = 'company') DESC, COALESCE(mine.last_message_at, mine.created_at) DESC, mine.id`,
+      ORDER BY (mine.kind = 'company') DESC,
+               GREATEST(COALESCE(mine.last_message_at, mine.created_at), mine.cleared_at) DESC, mine.id`,
     [userId, conversationId ?? null],
   );
   return result.rows.map((row) => conversationView(row, userId));
@@ -416,6 +502,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
     lastMessage,
     lastMessageAt: isoOrNull(row.last_message_at),
     createdAt: iso(row.created_at),
+    avatarVersion: row.kind === 'group' && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
   };
 }
 
@@ -481,21 +568,26 @@ export async function findMessage(db: ChatDb, id: string, lock = false): Promise
   };
 }
 
-/** Một trang tin, mới nhất trước, `before` là id tin làm mốc (lấy các tin cũ hơn nó). Trả cả cờ còn trang cũ hơn. */
+/**
+ * Một trang tin, mới nhất trước, `before` là id tin làm mốc (lấy các tin cũ hơn nó). Trả cả cờ còn trang cũ hơn.
+ * `clearedAt`: mốc "Xoá lịch sử trò chuyện" của người xem, chỉ lấy tin tạo sau mốc.
+ */
 export async function listMessages(
   db: ChatDb,
   conversationId: string,
   before: string | null,
   limit: number,
+  clearedAt: string | null = null,
 ): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
   const result = await db.query<MessageRow>(
     `${MESSAGE_SELECT}
       WHERE m.conversation_id = $1
+        AND ($4::timestamptz IS NULL OR m.created_at > $4::timestamptz)
         AND ($2::uuid IS NULL OR (m.created_at, m.id) < (
               SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $2::uuid AND b.conversation_id = $1))
       ORDER BY m.created_at DESC, m.id DESC
       LIMIT $3`,
-    [conversationId, before, limit + 1],
+    [conversationId, before, limit + 1, clearedAt],
   );
   const rows = result.rows.slice(0, limit).reverse();
   return { messages: await hydrate(db, rows), hasMore: result.rows.length > limit };
@@ -655,11 +747,9 @@ export async function setReaction(db: ChatDb, messageId: string, userId: string,
 export async function memberWatermarks(db: ChatDb, conversationId: string, kind: ChatConversationKind): Promise<ChatMemberView[]> {
   const result = await db.query<MemberRow>(
     kind === 'company'
-      ? `SELECT user_id, role, joined_at, left_at, last_read_at, last_delivered_at, muted
-           FROM chat_schema.members WHERE conversation_id = $1 AND last_read_at IS NOT NULL
+      ? `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND last_read_at IS NOT NULL
           ORDER BY last_read_at DESC LIMIT 200`
-      : `SELECT user_id, role, joined_at, left_at, last_read_at, last_delivered_at, muted
-           FROM chat_schema.members WHERE conversation_id = $1 AND left_at IS NULL
+      : `SELECT ${MEMBER_COLUMNS} FROM chat_schema.members WHERE conversation_id = $1 AND left_at IS NULL
           ORDER BY joined_at, user_id`,
     [conversationId],
   );
@@ -749,7 +839,16 @@ export async function completeAttachment(db: ChatDb, id: string): Promise<void> 
   await db.query(`UPDATE chat_schema.attachments SET completed_at = now() WHERE id = $1 AND completed_at IS NULL`, [id]);
 }
 
-/** Gắn các tệp đã tải lên (của chính người gửi, cùng cuộc, chưa gắn tin nào) vào tin; trả số tệp gắn được. */
+/**
+ * Tệp đang làm ảnh đại diện của một nhóm. Ảnh tải thẳng từ máy để làm ảnh nhóm không gắn tin nào (`message_id` null):
+ * phải loại khỏi việc gắn vào tin và khỏi việc dọn tệp tải lên bỏ dở. Dò qua `idx_chat_conversations_avatar`.
+ */
+const IS_GROUP_AVATAR = `EXISTS (SELECT 1 FROM chat_schema.conversations gc WHERE gc.avatar_attachment_id = chat_schema.attachments.id)`;
+
+/**
+ * Gắn các tệp đã tải lên (của chính người gửi, cùng cuộc, chưa gắn tin nào) vào tin; trả số tệp gắn được. Tệp đang
+ * là ảnh đại diện nhóm thì không gắn được (thu hồi tin sẽ xoá mất ảnh nhóm).
+ */
 export async function attachToMessage(
   db: ChatDb,
   input: { readonly messageId: string; readonly conversationId: string; readonly uploadedBy: string; readonly attachmentIds: readonly string[] },
@@ -758,19 +857,149 @@ export async function attachToMessage(
   const result = await db.query(
     `UPDATE chat_schema.attachments SET message_id = $1
       WHERE id = ANY($4::uuid[]) AND conversation_id = $2 AND uploaded_by = $3
-        AND message_id IS NULL AND completed_at IS NOT NULL`,
+        AND message_id IS NULL AND completed_at IS NOT NULL AND NOT ${IS_GROUP_AVATAR}`,
     [input.messageId, input.conversationId, input.uploadedBy, input.attachmentIds],
   );
   return result.rowCount ?? 0;
 }
 
-/** Tệp tải lên mà không gửi kèm tin nào sau một ngày: xoá dòng, trả khoá để xoá khỏi kho. */
+/**
+ * Tệp tải lên mà không gửi kèm tin nào sau một ngày: xoá dòng, trả khoá để xoá khỏi kho. Bỏ qua tệp đang làm ảnh
+ * đại diện nhóm (tải từ máy, không gắn tin).
+ */
 export async function takeStaleUploads(db: ChatDb, uploadedBy: string, olderThanHours = 24): Promise<string[]> {
   const result = await db.query<{ storage_key: string }>(
     `DELETE FROM chat_schema.attachments
       WHERE uploaded_by = $1 AND message_id IS NULL AND created_at < now() - make_interval(hours => $2)
+        AND NOT ${IS_GROUP_AVATAR}
       RETURNING storage_key`,
     [uploadedBy, olderThanHours],
   );
   return result.rows.map((row) => row.storage_key);
+}
+
+/* ------------------------------- Mục chia sẻ ------------------------------- */
+
+/** Mốc phân trang của mục chia sẻ: tin nhắn và chỉ số mục trong tin (`<messageId>:<index>`). */
+export interface SharedCursor {
+  readonly messageId: string;
+  readonly index: number;
+}
+
+/**
+ * Ảnh/video (`media: true`) hoặc tệp (`media: false`) đã gửi trong cuộc, mới đến cũ; trong cùng một tin giữ thứ tự gửi.
+ * Chỉ số của tệp là vị trí trong mọi tệp của tin (như `hydrate`), nên khoá không đổi dù lọc theo loại.
+ * Bỏ tin đã thu hồi (tệp đã bị xoá cùng lúc) và tin trước mốc xoá lịch sử của người xem.
+ */
+export async function listSharedAttachments(
+  db: ChatDb,
+  input: {
+    readonly conversationId: string;
+    readonly media: boolean;
+    readonly clearedAt: string | null;
+    readonly before: SharedCursor | null;
+    readonly limit: number;
+  },
+): Promise<{ items: ChatSharedItem[]; hasMore: boolean }> {
+  const result = await db.query<{
+    id: string;
+    message_id: string;
+    file_name: string;
+    content_type: string;
+    size_bytes: string;
+    is_image: boolean;
+    sender_id: string;
+    m_created_at: Date;
+    idx: number;
+  }>(
+    `WITH cursor AS (
+       SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $4::uuid AND b.conversation_id = $1
+     ),
+     files AS (
+       SELECT a.id, a.message_id, a.file_name, a.content_type, a.size_bytes, a.is_image,
+              m.sender_id, m.created_at AS m_created_at,
+              (row_number() OVER (PARTITION BY a.message_id ORDER BY a.created_at, a.id) - 1)::int AS idx
+         FROM chat_schema.attachments a
+         JOIN chat_schema.messages m ON m.id = a.message_id
+        WHERE a.conversation_id = $1 AND a.message_id IS NOT NULL AND a.completed_at IS NOT NULL
+          AND m.conversation_id = $1 AND m.kind = 'text' AND NOT m.is_deleted
+          AND ($2::timestamptz IS NULL OR m.created_at > $2::timestamptz)
+          AND ($4::uuid IS NULL OR (m.created_at, m.id) <= (SELECT created_at, id FROM cursor))
+     )
+     SELECT f.* FROM files f
+      WHERE (f.is_image OR lower(f.content_type) LIKE 'video/%') = $3
+        AND ($4::uuid IS NULL
+             OR (f.m_created_at, f.message_id) < (SELECT created_at, id FROM cursor)
+             OR (f.message_id = $4::uuid AND f.idx > $5::int))
+      ORDER BY f.m_created_at DESC, f.message_id DESC, f.idx
+      LIMIT $6`,
+    [
+      input.conversationId,
+      input.clearedAt,
+      input.media,
+      input.before?.messageId ?? null,
+      input.before?.index ?? 0,
+      input.limit + 1,
+    ],
+  );
+  const items = result.rows.slice(0, input.limit).map(
+    (row): ChatSharedItem => ({
+      kind: input.media ? 'media' : 'file',
+      key: `${row.message_id}:${row.idx}`,
+      messageId: row.message_id,
+      senderId: row.sender_id,
+      createdAt: iso(row.m_created_at),
+      attachment: {
+        id: row.id,
+        fileName: row.file_name,
+        contentType: row.content_type,
+        sizeBytes: Number(row.size_bytes),
+        isImage: row.is_image,
+      },
+      url: null,
+      isVideo: input.media && row.content_type.toLowerCase().startsWith('video/'),
+    }),
+  );
+  return { items, hasMore: result.rows.length > input.limit };
+}
+
+/**
+ * Điều kiện "tin chữ còn hiệu lực có liên kết". Phải viết giống hệt điều kiện của chỉ mục `idx_chat_messages_links`
+ * (migration core 0018) thì planner mới dùng chỉ mục đó.
+ */
+const LINK_MESSAGE_FILTER = `x.kind = 'text' AND NOT x.is_deleted AND x.body ~* 'https?://'`;
+
+export interface LinkMessageRecord {
+  readonly id: string;
+  readonly senderId: string;
+  readonly body: string;
+  readonly createdAt: string;
+}
+
+/**
+ * Một lô tin có thể chứa liên kết, mới đến cũ, cũ hơn tin `before` (hoặc tính cả tin đó khi `inclusive`). Lọc thô
+ * bằng `~*` trong SQL; tách và kiểm liên kết thật ở `extractLinks`.
+ */
+export async function listLinkMessages(
+  db: ChatDb,
+  input: {
+    readonly conversationId: string;
+    readonly clearedAt: string | null;
+    readonly before: string | null;
+    readonly inclusive: boolean;
+    readonly limit: number;
+  },
+): Promise<LinkMessageRecord[]> {
+  const result = await db.query<{ id: string; sender_id: string; body: string; created_at: Date }>(
+    `SELECT x.id, x.sender_id, x.body, x.created_at
+       FROM chat_schema.messages x
+      WHERE x.conversation_id = $1 AND ${LINK_MESSAGE_FILTER}
+        AND ($2::timestamptz IS NULL OR x.created_at > $2::timestamptz)
+        AND ($3::uuid IS NULL OR (x.created_at, x.id) ${input.inclusive ? '<=' : '<'} (
+              SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $3::uuid AND b.conversation_id = $1))
+      ORDER BY x.created_at DESC, x.id DESC
+      LIMIT $4`,
+    [input.conversationId, input.clearedAt, input.before, input.limit],
+  );
+  return result.rows.map((row) => ({ id: row.id, senderId: row.sender_id, body: row.body, createdAt: iso(row.created_at) }));
 }

@@ -1,11 +1,12 @@
 'use client';
 
 import { CHAT_COMPANY_TITLE, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, Building2, Search, UsersRound, Users } from 'lucide-react';
+import { AtSign, BellOff, Search, UsersRound } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useChat } from './chat-context';
 import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
+import { ConversationAvatar } from './conversation-avatar';
 import { lastSeenLabel, usePresence } from './presence';
 import { UserAvatar } from './user-avatar';
 
@@ -94,13 +95,7 @@ export function ConversationList({
               className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
               onClick={() => setActiveId(conversation.id)}
             >
-              {conversation.kind === 'direct' ? (
-                <UserAvatar userId={conversation.peerUserId} size={38} presence={online ? 'online' : 'offline'} />
-              ) : (
-                <span className={styles.groupIcon} aria-hidden="true">
-                  {conversation.kind === 'company' ? <Building2 /> : <Users />}
-                </span>
-              )}
+              <ConversationAvatar conversation={conversation} size={38} presence={online ? 'online' : 'offline'} />
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
                   <span className={styles.itemName}>{titleOf(conversation)}</span>

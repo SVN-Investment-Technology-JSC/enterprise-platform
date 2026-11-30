@@ -227,6 +227,8 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
       return `${actor} đã rời nhóm`;
     case 'title.changed':
       return `${actor} đã đổi tên nhóm thành "${event.title}"`;
+    case 'avatar.changed':
+      return event.removed ? `${actor} đã gỡ ảnh nhóm` : `${actor} đã đổi ảnh nhóm`;
   }
 }
 
@@ -261,6 +263,35 @@ export function shortTime(iso: string | null | undefined, now: Date = new Date()
 export function clockTime(iso: string): string {
   const date = new Date(iso);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Ngày giờ đầy đủ theo chuẩn của hệ thống: dd/MM/yyyy HH:mm. */
+export function dateTimeLabel(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Tên miền của liên kết (bỏ "www."); liên kết hỏng thì trả lại nguyên chuỗi. */
+export function linkHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return url;
+  }
+}
+
+/** Chỉ mở liên kết http/https (chặn "javascript:" và các giao thức lạ do dữ liệu bẩn). */
+export function isSafeLink(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    const protocol = new URL(url).protocol;
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export function formatBytes(bytes: number): string {

@@ -2,29 +2,71 @@
 
 import {
   CHAT_COMPANY_TITLE,
+  type ChatAttachmentView,
   type ChatConversationView,
   type ChatMemberView,
   type ChatMessageView,
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contracts-realtime';
-import { sendRealtime, useRealtimeEvent } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowLeft, Bell, BellOff, Building2, Info, Users } from 'lucide-react';
+import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { ArrowDown, ArrowLeft, Bell, BellOff, PanelRight } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { deliveryStatus, mergeMessages, systemText, threadItems, type DeliveryStatus } from './chat-model';
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
+import { ConversationAvatar } from './conversation-avatar';
+import { ConversationInfoPanel } from './conversation-info';
 import { GroupInfoDialog } from './group-dialog';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { lastSeenLabel, usePresence } from './presence';
-import { UserAvatar } from './user-avatar';
 
 const TYPING_TTL_MS = 6_000;
 const NEAR_BOTTOM_PX = 80;
 const NEAR_TOP_PX = 60;
+/** Khung tin hẹp hơn mức này thì panel thông tin phủ lên như ngăn kéo thay vì nằm cạnh. */
+const INFO_SIDE_MIN_PX = 760;
+const INFO_STORAGE_KEY = 'ep-chat:info-panel';
+
+function readInfoOpen(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(INFO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeInfoOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(INFO_STORAGE_KEY, open ? '1' : '0');
+  } catch {
+    // Trình duyệt chặn lưu trữ: chỉ không nhớ được trạng thái.
+  }
+}
+
+/** Đo bề ngang vùng chat để chọn kiểu panel (cạnh bên hay ngăn kéo); không đo được thì theo bề ngang cửa sổ. */
+function useNarrow(element: HTMLElement | null, threshold: number): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    if (!element) return;
+    const measure = () => {
+      const width = element.getBoundingClientRect().width || window.innerWidth;
+      setNarrow(width < threshold);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element, threshold]);
+  return narrow;
+}
 
 interface PendingMessage {
   readonly clientId: string;
@@ -53,6 +95,11 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [editing, setEditing] = useState<ChatMessageView | null>(null);
   const [typers, setTypers] = useState<ReadonlyMap<string, number>>(new Map());
   const [showInfo, setShowInfo] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(readInfoOpen);
+  /** Tăng khi có tin mới/sửa/thu hồi để panel thông tin tải lại ảnh, tệp, liên kết. */
+  const [sharedVersion, setSharedVersion] = useState(0);
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const narrow = useNarrow(area, INFO_SIDE_MIN_PX);
   const [unseenBelow, setUnseenBelow] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -127,6 +174,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     (event) => {
       const signal = event.data as CoreChatSignal;
       if (signal.conversationId !== id) return;
+      if (signal.change === 'message.created' || signal.change === 'message.edited' || signal.change === 'message.deleted') {
+        setSharedVersion((value) => value + 1);
+      }
       if (signal.change === 'message.created') {
         setTypers((current) => {
           if (!current.has(signal.actorUserId.toLowerCase())) return current;
@@ -268,6 +318,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         });
         setMessages((current) => mergeMessages(current, [result.message]));
         setPending((current) => current.filter((item) => item.clientId !== clientId));
+        setSharedVersion((value) => value + 1);
         if (result.droppedMentions.length > 0) {
           setError(`${result.droppedMentions.map(nameOf).join(', ')} không ở trong cuộc trò chuyện nên không được nhắc tên.`);
         }
@@ -284,12 +335,14 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     const updated = await chatApi.edit(message.id, { body, mentions });
     setMessages((current) => mergeMessages(current, [updated]));
     setEditing(null);
+    setSharedVersion((value) => value + 1);
   };
 
   const recall = async (message: ChatMessageView) => {
     try {
       const updated = await chatApi.recall(message.id);
       setMessages((current) => mergeMessages(current, [updated]));
+      setSharedVersion((value) => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không thu hồi được tin.');
     }
@@ -311,6 +364,50 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       setError(cause instanceof Error ? cause.message : 'Không đổi được cài đặt thông báo.');
     }
   };
+
+  const toggleInfo = () => {
+    const next = !infoOpen;
+    setInfoOpen(next);
+    writeInfoOpen(next);
+  };
+
+  const closeInfo = useCallback(() => {
+    setInfoOpen(false);
+    writeInfoOpen(false);
+  }, []);
+
+  // Đặt một ảnh đã gửi trong nhóm làm ảnh nhóm (từ hộp xem ảnh hoặc lưới Ảnh/Video của panel).
+  const isGroup = conversation.kind === 'group';
+  const setGroupAvatar = useCallback(
+    async (attachment: ChatAttachmentView) => {
+      try {
+        upsert(await chatApi.setGroupAvatar(id, attachment.id));
+        toast.success('Đã đổi ảnh nhóm.');
+      } catch (cause) {
+        toast.error(cause instanceof Error && cause.message ? cause.message : 'Không đổi được ảnh nhóm.');
+        throw cause;
+      }
+    },
+    [id, upsert],
+  );
+
+  // Đã xoá lịch sử phía mình: dải tin trống, danh sách bên trái không còn tin cuối, vẫn ở lại cuộc này.
+  const onCleared = useCallback(() => {
+    sequence.current += 1;
+    setMessages([]);
+    setPending([]);
+    setReplyTo(null);
+    setEditing(null);
+    setHasMore(false);
+    setLoading(false);
+    setUnseenBelow(false);
+    firstLoad.current = true;
+    lastMarked.current = null;
+    atBottom.current = true;
+    upsert({ ...conversation, lastMessage: null, lastMessageAt: null, unreadCount: 0, unreadMentionCount: 0 });
+    setSharedVersion((value) => value + 1);
+    void loadLatest();
+  }, [conversation, loadLatest, upsert]);
 
   const onTyping = useCallback((typing: boolean) => {
     sendRealtime('core-chat.typing', { conversationId: id, typing });
@@ -348,130 +445,153 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const typingNames = [...typers.keys()].map(nameOf);
 
   return (
-    <section className={styles.thread} aria-label={`Trò chuyện: ${title}`}>
-      <header className={styles.threadHeader}>
-        <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
-          <ArrowLeft aria-hidden="true" />
-        </button>
-        {conversation.kind === 'direct' ? (
-          <UserAvatar userId={peer} size={36} presence={peerOnline ? 'online' : 'offline'} />
-        ) : (
-          <span className={styles.groupIcon} aria-hidden="true">
-            {conversation.kind === 'company' ? <Building2 /> : <Users />}
-          </span>
-        )}
-        <div className={styles.threadTitle}>
-          <strong>{title}</strong>
-          <span className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>{subtitle}</span>
+    <div
+      ref={setArea}
+      className={[styles.threadArea, infoOpen && narrow ? styles.threadAreaNarrow : ''].filter(Boolean).join(' ')}
+    >
+      <section className={styles.thread} aria-label={`Trò chuyện: ${title}`}>
+        <header className={styles.threadHeader}>
+          <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
+            <ArrowLeft aria-hidden="true" />
+          </button>
+          <ConversationAvatar conversation={conversation} size={36} presence={peerOnline ? 'online' : 'offline'} />
+          <div className={styles.threadTitle}>
+            <strong>{title}</strong>
+            <span className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>{subtitle}</span>
+          </div>
+          <button
+            type="button"
+            className={styles.iconButton}
+            aria-label={conversation.muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'}
+            title={conversation.muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'}
+            onClick={() => void toggleMute()}
+          >
+            {conversation.muted ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className={infoOpen ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
+            aria-label="Thông tin hội thoại"
+            aria-pressed={infoOpen}
+            title={infoOpen ? 'Ẩn thông tin hội thoại' : 'Hiện thông tin hội thoại'}
+            onClick={toggleInfo}
+          >
+            <PanelRight aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className={styles.messages} ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
+          {loadingOlder ? <div className={styles.loadingOlder}>Đang tải tin cũ hơn…</div> : null}
+          {loading && messages.length === 0 ? <div className={styles.threadNotice}>Đang tải tin nhắn…</div> : null}
+          {!loading && allMessages.length === 0 ? (
+            <div className={styles.empty}>
+              <strong>Chưa có tin nhắn</strong>
+              Gửi lời chào để bắt đầu trò chuyện.
+            </div>
+          ) : null}
+          {items.map((item) => {
+            if (item.kind === 'date') return <div key={item.key} className={styles.dateDivider}>{item.label}</div>;
+            if (item.kind === 'system') {
+              const event = item.message.systemEvent;
+              return (
+                <div key={item.key} className={styles.systemMessage}>
+                  {event ? systemText(event, nameOf(item.message.senderId), nameOf) : null}
+                </div>
+              );
+            }
+            const message = item.message;
+            const mine = message.senderId.toLowerCase() === myId.toLowerCase();
+            const failed = pending.find((entry) => entry.view.id === message.id && entry.state === 'failed');
+            return (
+              <MessageBubble
+                key={item.key}
+                message={message}
+                me={myId}
+                mine={mine}
+                first={item.first}
+                last={item.last}
+                showSender={conversation.kind !== 'direct'}
+                nameOf={nameOf}
+                status={statusOf(message)}
+                onReply={(target) => {
+                  setEditing(null);
+                  setReplyTo(target);
+                }}
+                onEdit={(target) => {
+                  setReplyTo(null);
+                  setEditing(target);
+                }}
+                onRecall={(target) => void recall(target)}
+                onReact={(target, reaction) => void react(target, reaction)}
+                onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
+                onJump={jumpTo}
+                onSetGroupAvatar={isGroup && conversation.myRole !== null ? setGroupAvatar : undefined}
+              />
+            );
+          })}
         </div>
-        <button
-          type="button"
-          className={styles.iconButton}
-          aria-label={conversation.muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'}
-          title={conversation.muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'}
-          onClick={() => void toggleMute()}
-        >
-          {conversation.muted ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}
-        </button>
-        {conversation.kind === 'group' ? (
-          <button type="button" className={styles.iconButton} aria-label="Thông tin nhóm" title="Thông tin nhóm" onClick={() => setShowInfo(true)}>
-            <Info aria-hidden="true" />
+
+        {unseenBelow ? (
+          <button type="button" className={styles.jumpLatest} onClick={jumpToBottom}>
+            <ArrowDown aria-hidden="true" /> Tin mới
           </button>
         ) : null}
-      </header>
 
-      <div className={styles.messages} ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
-        {loadingOlder ? <div className={styles.loadingOlder}>Đang tải tin cũ hơn…</div> : null}
-        {loading && messages.length === 0 ? <div className={styles.threadNotice}>Đang tải tin nhắn…</div> : null}
-        {!loading && allMessages.length === 0 ? (
-          <div className={styles.empty}>
-            <strong>Chưa có tin nhắn</strong>
-            Gửi lời chào để bắt đầu trò chuyện.
-          </div>
-        ) : null}
-        {items.map((item) => {
-          if (item.kind === 'date') return <div key={item.key} className={styles.dateDivider}>{item.label}</div>;
-          if (item.kind === 'system') {
-            const event = item.message.systemEvent;
-            return (
-              <div key={item.key} className={styles.systemMessage}>
-                {event ? systemText(event, nameOf(item.message.senderId), nameOf) : null}
-              </div>
-            );
-          }
-          const message = item.message;
-          const mine = message.senderId.toLowerCase() === myId.toLowerCase();
-          const failed = pending.find((entry) => entry.view.id === message.id && entry.state === 'failed');
-          return (
-            <MessageBubble
-              key={item.key}
-              message={message}
-              me={myId}
-              mine={mine}
-              first={item.first}
-              last={item.last}
-              showSender={conversation.kind !== 'direct'}
-              nameOf={nameOf}
-              status={statusOf(message)}
-              onReply={(target) => {
-                setEditing(null);
-                setReplyTo(target);
-              }}
-              onEdit={(target) => {
-                setReplyTo(null);
-                setEditing(target);
-              }}
-              onRecall={(target) => void recall(target)}
-              onReact={(target, reaction) => void react(target, reaction)}
-              onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
-              onJump={jumpTo}
-            />
-          );
-        })}
-      </div>
-
-      {unseenBelow ? (
-        <button type="button" className={styles.jumpLatest} onClick={jumpToBottom}>
-          <ArrowDown aria-hidden="true" /> Tin mới
-        </button>
-      ) : null}
-
-      <div className={styles.typing} aria-live="polite">
-        {typingNames.length > 0 ? (
-          <>
-            <span className={styles.typingDots} aria-hidden="true">
-              <span />
-              <span />
-              <span />
+        <div className={styles.typing} aria-live="polite">
+          {typingNames.length > 0 ? (
+            <>
+              <span className={styles.typingDots} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              {typingNames.length === 1 ? `${typingNames[0]} đang nhập…` : `${typingNames.slice(0, 2).join(', ')}${typingNames.length > 2 ? ` và ${typingNames.length - 2} người khác` : ''} đang nhập…`}
+            </>
+          ) : error ? (
+            <span className={styles.statusFailed} role="alert">
+              {error}{' '}
+              <button type="button" className={styles.linkButton} onClick={() => setError(null)}>
+                Đóng
+              </button>
             </span>
-            {typingNames.length === 1 ? `${typingNames[0]} đang nhập…` : `${typingNames.slice(0, 2).join(', ')}${typingNames.length > 2 ? ` và ${typingNames.length - 2} người khác` : ''} đang nhập…`}
-          </>
-        ) : error ? (
-          <span className={styles.statusFailed} role="alert">
-            {error}{' '}
-            <button type="button" className={styles.linkButton} onClick={() => setError(null)}>
-              Đóng
-            </button>
-          </span>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
 
-      <Composer
-        ref={composer}
-        conversationId={id}
-        me={myId}
-        people={mentionable}
-        nameOf={nameOf}
-        replyTo={replyTo}
-        editing={editing}
-        onCancelContext={() => {
-          setReplyTo(null);
-          setEditing(null);
-        }}
-        onSubmit={(request) => send(request)}
-        onSaveEdit={saveEdit}
-        onTyping={onTyping}
-      />
+        <Composer
+          ref={composer}
+          conversationId={id}
+          me={myId}
+          people={mentionable}
+          nameOf={nameOf}
+          replyTo={replyTo}
+          editing={editing}
+          onCancelContext={() => {
+            setReplyTo(null);
+            setEditing(null);
+          }}
+          onSubmit={(request) => send(request)}
+          onSaveEdit={saveEdit}
+          onTyping={onTyping}
+        />
+      </section>
+
+      {infoOpen ? (
+        <>
+          {narrow ? <div className={styles.infoScrim} aria-hidden="true" onClick={closeInfo} /> : null}
+          <ConversationInfoPanel
+            conversation={conversation}
+            title={title}
+            nameOf={nameOf}
+            version={sharedVersion}
+            onClose={closeInfo}
+            onOpenGroupInfo={() => setShowInfo(true)}
+            onChanged={upsert}
+            onCleared={onCleared}
+            onLeft={() => remove(id)}
+            onSetGroupAvatar={isGroup ? setGroupAvatar : undefined}
+          />
+        </>
+      ) : null}
 
       {showInfo ? (
         <GroupInfoDialog
@@ -490,6 +610,6 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           }}
         />
       ) : null}
-    </section>
+    </div>
   );
 }

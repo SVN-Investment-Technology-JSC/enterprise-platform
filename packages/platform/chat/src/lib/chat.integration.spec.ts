@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { Pool, type PoolClient } from 'pg';
+import { CHAT_GROUP_AVATAR_MAX_BYTES } from '@enterprise-platform/contracts-chat';
 import { ChatService, type ChatDatabases, type ChatStorage } from './chat.service.js';
 import { resolveVapid } from './push-config.js';
 import { ChatPushDispatcher, type PushSender } from './push-dispatcher.js';
@@ -51,7 +52,15 @@ class FakeStorage implements ChatStorage {
     this.deleted.push(...keys);
     return { failed: [] };
   }
+  readonly bodies = new Map<string, Uint8Array>();
+  async getObject(key: string) {
+    const body = this.bodies.get(key);
+    if (!body) throw new Error('NotFound');
+    return { body, contentType: 'application/octet-stream' };
+  }
 }
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
 function principal(userId: string, displayName: string): TenantUserPrincipal {
   return {
@@ -314,6 +323,236 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     const older = await chat.messages(chi, group.id, { limit: 3, before: latest.messages[0].id });
     expect(older.messages.map((m) => m.body || m.systemEvent?.type)).toEqual(['group.created', 'Tin 1', 'Tin 2']);
     expect(older.hasMore).toBe(false);
+  });
+
+  /** Tải lên và xác nhận một tệp; `body` (nếu có) là nội dung thật trong kho giả. */
+  const upload = async (who: TenantUserPrincipal, conversationId: string, fileName: string, contentType: string, body?: Uint8Array) => {
+    const sizeBytes = body?.length ?? 10;
+    const started = await chat.initiateAttachment(who, { conversationId, fileName, contentType, sizeBytes });
+    const key = started.uploadUrl.replace('https://storage.test/upload/', '');
+    storage.objects.set(key, { sizeBytes, contentType });
+    if (body) storage.bodies.set(key, body);
+    await chat.completeAttachment(who, started.attachment.id);
+    return { id: started.attachment.id, key };
+  };
+
+  describe('xoá lịch sử trò chuyện phía mình', () => {
+    it('người xoá chỉ thấy tin sau mốc; cuộc vẫn trong danh sách; người khác vẫn thấy đủ; không phát tín hiệu', async () => {
+      const group = await chat.createGroup(binh, { title: 'Xoá lịch sử', memberIds: [ids.chi, ids.dung] });
+      await chat.send(binh, group.id, { body: 'Tin cũ @Lê Chi', mentions: [ids.chi] });
+      expect((await chat.conversation(chi, group.id)).unreadMentionCount).toBe(1);
+      await clearOutbox();
+
+      await chat.clearHistory(chi, group.id);
+      expect(await outbox('core.chat.changed')).toEqual([]);
+      const cleared = (await chat.conversations(chi)).items.find((c) => c.id === group.id);
+      expect(cleared).toMatchObject({ lastMessage: null, lastMessageAt: null, unreadCount: 0, unreadMentionCount: 0 });
+      expect(await chat.messages(chi, group.id)).toMatchObject({ messages: [], hasMore: false });
+      const other = await chat.messages(dung, group.id);
+      expect(other.messages.map((m) => m.body || m.systemEvent?.type)).toEqual(['group.created', 'Tin cũ @Lê Chi']);
+
+      const fresh = await chat.send(binh, group.id, { body: 'Tin mới @Lê Chi', mentions: [ids.chi] });
+      const after = await chat.conversation(chi, group.id);
+      expect(after).toMatchObject({ unreadCount: 1, unreadMentionCount: 1, lastMessage: expect.objectContaining({ id: fresh.message.id }) });
+      expect(after.lastMessageAt).toBe(fresh.message.createdAt);
+      expect((await chat.messages(chi, group.id)).messages.map((m) => m.body)).toEqual(['Tin mới @Lê Chi']);
+      expect((await chat.messages(dung, group.id)).messages).toHaveLength(3);
+    });
+
+    it('cuộc chung: ai cũng xoá được phía mình; người ngoài cuộc nhóm bị từ chối', async () => {
+      const company = await chat.company(an);
+      await chat.send(an, company.id, { body: 'Thông báo chung' });
+      await chat.clearHistory(chi, company.id);
+      expect((await chat.company(chi)).lastMessage).toBeNull();
+      expect((await chat.messages(chi, company.id)).messages).toEqual([]);
+      expect((await chat.company(dung)).lastMessage).toMatchObject({ excerpt: 'Thông báo chung' });
+
+      const group = await chat.createGroup(an, { title: 'Riêng', memberIds: [ids.binh] });
+      await rejects(chat.clearHistory(chi, group.id), 404);
+      await rejects(chat.clearHistory(an, 'khong-phai-uuid'), 400);
+    });
+  });
+
+  describe('mục chia sẻ trong hội thoại', () => {
+    it('ảnh/video, tệp, liên kết: mới đến cũ, phân trang theo khoá, bỏ tin thu hồi và tin trước mốc xoá', async () => {
+      const group = await chat.createGroup(an, { title: 'Chia sẻ', memberIds: [ids.binh] });
+      const img1 = await upload(an, group.id, 'a1.png', 'image/png');
+      const pdf = await upload(an, group.id, 'bao cao.pdf', 'application/pdf');
+      const img2 = await upload(an, group.id, 'a2.jpg', 'image/jpeg');
+      const first = await chat.send(an, group.id, {
+        body: 'Xem https://a.vn/x. và https://b.vn',
+        attachmentIds: [img1.id, pdf.id, img2.id],
+      });
+      const second = await chat.send(binh, group.id, { body: 'https://c.vn/z https://c.vn/z' });
+      const img3 = await upload(an, group.id, 'a3.webp', 'image/webp');
+      const third = await chat.send(an, group.id, { body: '', attachmentIds: [img3.id] });
+      const gone = await upload(an, group.id, 'xoa.png', 'image/png');
+      const recalled = await chat.send(an, group.id, { body: 'https://thu-hoi.vn', attachmentIds: [gone.id] });
+      await chat.recall(an, recalled.message.id);
+
+      let media = await chat.shared(binh, group.id, { kind: 'media', limit: 2 });
+      expect(media.items.map((i) => [i.key, i.attachment?.fileName, i.isVideo, i.url])).toEqual([
+        [`${third.message.id}:0`, 'a3.webp', false, null],
+        [`${first.message.id}:0`, 'a1.png', false, null],
+      ]);
+      expect(media).toMatchObject({ hasMore: true, nextBefore: `${first.message.id}:0` });
+      expect(media.items[0]).toMatchObject({ kind: 'media', messageId: third.message.id, senderId: ids.an, createdAt: third.message.createdAt });
+      media = await chat.shared(binh, group.id, { kind: 'media', limit: 2, before: media.nextBefore as string });
+      expect(media.items.map((i) => i.key)).toEqual([`${first.message.id}:2`]);
+      expect(media).toMatchObject({ hasMore: false, nextBefore: null });
+
+      const files = await chat.shared(binh, group.id, { kind: 'file' });
+      expect(files.items).toEqual([
+        expect.objectContaining({
+          kind: 'file',
+          key: `${first.message.id}:1`,
+          attachment: { id: pdf.id, fileName: 'bao cao.pdf', contentType: 'application/pdf', sizeBytes: 10, isImage: false },
+          url: null,
+          isVideo: false,
+        }),
+      ]);
+
+      let links = await chat.shared(an, group.id, { kind: 'link', limit: 2 });
+      expect(links.items.map((i) => [i.key, i.url, i.senderId])).toEqual([
+        [`${second.message.id}:0`, 'https://c.vn/z', ids.binh],
+        [`${first.message.id}:0`, 'https://a.vn/x', ids.an],
+      ]);
+      expect(links).toMatchObject({ hasMore: true, nextBefore: `${first.message.id}:0` });
+      links = await chat.shared(an, group.id, { kind: 'link', limit: 2, before: links.nextBefore as string });
+      expect(links.items.map((i) => [i.key, i.url, i.attachment])).toEqual([[`${first.message.id}:1`, 'https://b.vn', null]]);
+      expect(links.hasMore).toBe(false);
+
+      await rejects(chat.shared(an, group.id, { kind: 'video' }), 400);
+      await rejects(chat.shared(an, group.id, { kind: 'link', before: 'abc' }), 400);
+      await rejects(chat.shared(chi, group.id, { kind: 'media' }), 404);
+
+      await chat.clearHistory(binh, group.id);
+      expect((await chat.shared(binh, group.id, { kind: 'media' })).items).toEqual([]);
+      expect((await chat.shared(binh, group.id, { kind: 'link' })).items).toEqual([]);
+      expect((await chat.shared(an, group.id, { kind: 'link' })).items).toHaveLength(3);
+    });
+  });
+
+  describe('ảnh đại diện nhóm', () => {
+    it('thành viên đặt từ ảnh đã gửi trong nhóm; có tin hệ thống, tín hiệu; phục vụ byte ảnh cho thành viên', async () => {
+      const group = await chat.createGroup(an, { title: 'Ảnh nhóm', memberIds: [ids.binh] });
+      expect(group.avatarVersion).toBeNull();
+      const photo = await upload(an, group.id, 'nhom.png', 'image/png', PNG);
+      const doc = await upload(an, group.id, 'tai-lieu.pdf', 'application/pdf');
+      const sent = await chat.send(an, group.id, { body: '', attachmentIds: [photo.id, doc.id] });
+      await clearOutbox();
+
+      const view = await chat.setGroupAvatar(binh, group.id, photo.id);
+      expect(view.avatarVersion).toBe(1);
+      expect(await outbox('core.chat.changed')).toEqual([
+        expect.objectContaining({ conversationId: group.id, change: 'conversation.updated', recipientUserIds: [ids.an] }),
+      ]);
+      const page = await chat.messages(an, group.id);
+      expect(page.messages[page.messages.length - 1]).toMatchObject({ kind: 'system', senderId: ids.binh, systemEvent: { type: 'avatar.changed' } });
+      expect((await chat.conversation(an, group.id)).lastMessage).toMatchObject({ kind: 'system', systemEvent: { type: 'avatar.changed' } });
+      const listed = (await chat.conversations(an)).items;
+      expect(listed.find((c) => c.id === group.id)?.avatarVersion).toBe(1);
+      expect(listed.filter((c) => c.kind !== 'group').every((c) => c.avatarVersion === null)).toBe(true);
+
+      const content = await chat.groupAvatar(an, group.id);
+      expect(content).toMatchObject({ contentType: 'image/png', version: 1 });
+      expect(Buffer.from(content?.body ?? []).equals(Buffer.from(PNG))).toBe(true);
+      await rejects(chat.groupAvatar(chi, group.id), 404);
+
+      // Đặt lại đúng ảnh đang dùng: không đổi phiên bản, không thêm tin.
+      expect((await chat.setGroupAvatar(an, group.id, photo.id)).avatarVersion).toBe(1);
+
+      await rejects(chat.setGroupAvatar(an, group.id, doc.id), 400, /PNG, JPEG, WebP hoặc GIF/);
+      await rejects(chat.setGroupAvatar(chi, group.id, photo.id), 404);
+      const direct = await chat.openDirect(an, ids.binh);
+      await rejects(chat.setGroupAvatar(an, direct.id, photo.id), 400);
+      const other = await chat.createGroup(an, { title: 'Nhóm khác', memberIds: [ids.binh] });
+      await rejects(chat.setGroupAvatar(an, other.id, photo.id), 400, /không còn trong nhóm/);
+
+      await clearOutbox();
+      const removed = await chat.removeGroupAvatar(an, group.id);
+      expect(removed.avatarVersion).toBeNull();
+      expect((await chat.conversation(an, group.id)).lastMessage?.systemEvent).toEqual({ type: 'avatar.changed', removed: true });
+      expect(await outbox('core.chat.changed')).toEqual([expect.objectContaining({ change: 'conversation.updated', recipientUserIds: [ids.binh] })]);
+      expect(await chat.groupAvatar(an, group.id)).toBeNull();
+      // Gỡ khi chưa có ảnh: không làm gì.
+      await clearOutbox();
+      await chat.removeGroupAvatar(an, group.id);
+      expect(await outbox('core.chat.changed')).toEqual([]);
+
+      // Đặt lại: phiên bản không trùng với phiên bản trước khi gỡ (trình duyệt không dùng nhầm ảnh cache).
+      expect((await chat.setGroupAvatar(an, group.id, photo.id)).avatarVersion).toBe(3);
+      // Thu hồi tin chứa ảnh: tệp bị xoá, nhóm tự mất ảnh đại diện.
+      await chat.recall(an, sent.message.id);
+      expect((await chat.conversation(binh, group.id)).avatarVersion).toBeNull();
+      expect(await chat.groupAvatar(binh, group.id)).toBeNull();
+    });
+
+    it('đặt từ ảnh vừa tải lên từ máy (chưa gửi kèm tin): chỉ ảnh của chính mình, đã tải xong, ảnh thật, tối đa 5 MB', async () => {
+      const group = await chat.createGroup(an, { title: 'Ảnh từ máy', memberIds: [ids.binh] });
+      const mine = await upload(binh, group.id, 'tu-may.png', 'image/png', PNG);
+      const view = await chat.setGroupAvatar(binh, group.id, mine.id);
+      expect(view.avatarVersion).toBe(1);
+      expect((await chat.groupAvatar(an, group.id))?.contentType).toBe('image/png');
+      // Ảnh nhóm tải riêng không lọt vào mục chia sẻ và không gửi kèm tin được nữa.
+      expect((await chat.shared(an, group.id, { kind: 'media' })).items).toEqual([]);
+      await rejects(chat.send(binh, group.id, { body: 'gửi lại', attachmentIds: [mine.id] }), 400);
+
+      // Tệp người khác tải lên mà chưa gửi: không dùng được.
+      const others = await upload(an, group.id, 'cua-an.png', 'image/png', PNG);
+      await rejects(chat.setGroupAvatar(binh, group.id, others.id), 400, /không còn trong nhóm/);
+      // Chưa xác nhận tải lên xong.
+      const started = await chat.initiateAttachment(binh, { conversationId: group.id, fileName: 'dang-tai.png', contentType: 'image/png', sizeBytes: 12 });
+      await rejects(chat.setGroupAvatar(binh, group.id, started.attachment.id), 400, /chưa tải lên xong/);
+      // Không phải ảnh: khai loại khác, hoặc khai là ảnh nhưng nội dung không phải ảnh.
+      const pdf = await upload(binh, group.id, 'tai-lieu.pdf', 'application/pdf');
+      await rejects(chat.setGroupAvatar(binh, group.id, pdf.id), 400, /PNG, JPEG, WebP hoặc GIF/);
+      const fake = await upload(binh, group.id, 'gia.png', 'image/png', new Uint8Array(Buffer.from('<svg onload="alert(1)"/>')));
+      await rejects(chat.setGroupAvatar(binh, group.id, fake.id), 400, /PNG, JPEG, WebP hoặc GIF/);
+      // Quá 5 MB.
+      const big = new Uint8Array(CHAT_GROUP_AVATAR_MAX_BYTES + 1);
+      big.set(PNG);
+      const large = await upload(binh, group.id, 'lon.png', 'image/png', big);
+      await rejects(chat.setGroupAvatar(binh, group.id, large.id), 400, /tối đa 5 MB/);
+      expect((await chat.conversation(an, group.id)).avatarVersion).toBe(1);
+
+      // Dọn tệp tải lên bỏ dở (khi người đó tải tệp mới): ảnh nhóm còn nguyên, tệp bỏ dở khác bị dọn.
+      await pool.query(`UPDATE chat_schema.attachments SET created_at = now() - interval '2 days' WHERE uploaded_by = $1`, [ids.binh]);
+      await upload(binh, group.id, 'kich-hoat-don.png', 'image/png', PNG);
+      const left = await pool.query<{ id: string }>(`SELECT id FROM chat_schema.attachments WHERE id = ANY($1::uuid[])`, [[mine.id, pdf.id, fake.id]]);
+      expect(left.rows.map((row) => row.id)).toEqual([mine.id]);
+      expect(storage.deleted).toEqual(expect.arrayContaining([pdf.key, fake.key]));
+      expect(storage.deleted).not.toContain(mine.key);
+      expect((await chat.groupAvatar(an, group.id))?.version).toBe(1);
+
+      // Đổi sang ảnh khác: ảnh tải riêng cũ bị xoá khỏi bảng và kho.
+      const next = await upload(binh, group.id, 'moi.png', 'image/png', PNG);
+      expect((await chat.setGroupAvatar(binh, group.id, next.id)).avatarVersion).toBe(2);
+      expect((await pool.query(`SELECT 1 FROM chat_schema.attachments WHERE id = $1`, [mine.id])).rowCount).toBe(0);
+      expect(storage.deleted).toContain(mine.key);
+      // Gỡ ảnh: ảnh tải riêng cũng bị xoá.
+      await chat.removeGroupAvatar(an, group.id);
+      expect((await pool.query(`SELECT 1 FROM chat_schema.attachments WHERE id = $1`, [next.id])).rowCount).toBe(0);
+      expect(storage.deleted).toContain(next.key);
+    });
+
+    it('đổi khỏi ảnh lấy từ tin đã gửi thì tệp của tin vẫn còn', async () => {
+      const group = await chat.createGroup(an, { title: 'Giữ ảnh của tin', memberIds: [ids.binh] });
+      const photo = await upload(an, group.id, 'trong-tin.png', 'image/png', PNG);
+      await chat.send(an, group.id, { body: '', attachmentIds: [photo.id] });
+      await chat.setGroupAvatar(an, group.id, photo.id);
+      await chat.removeGroupAvatar(an, group.id);
+      expect((await pool.query(`SELECT 1 FROM chat_schema.attachments WHERE id = $1`, [photo.id])).rowCount).toBe(1);
+      expect((await chat.shared(binh, group.id, { kind: 'media' })).items).toHaveLength(1);
+    });
+
+    it('GET vẫn kiểm chữ ký: nội dung trong kho không phải ảnh thì không phục vụ', async () => {
+      const group = await chat.createGroup(an, { title: 'Ảnh bị tráo', memberIds: [ids.binh] });
+      const photo = await upload(an, group.id, 'anh.png', 'image/png', PNG);
+      await chat.setGroupAvatar(an, group.id, photo.id);
+      storage.bodies.set(photo.key, new Uint8Array(Buffer.from('<html>tráo sau khi kiểm</html>')));
+      expect(await chat.groupAvatar(binh, group.id)).toBeNull();
+    });
   });
 
   describe('thông báo đẩy (Web Push)', () => {

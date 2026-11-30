@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { chatApi } from './chat-api';
 import { matchesPerson } from './chat-model';
 import styles from './chat.module.scss';
+import { ConversationAvatar } from './conversation-avatar';
 import { UserAvatar } from './user-avatar';
 
 function PeoplePicker({
@@ -235,6 +236,7 @@ export function GroupInfoDialog({
     <div className={styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="chat-group-info">
         <div className={styles.dialogHead}>
+          <ConversationAvatar conversation={conversation} size={40} />
           <div className={styles.dialogHeadInfo}>
             <h3 id="chat-group-info">Thông tin nhóm</h3>
             <p>{conversation.memberCount} thành viên</p>

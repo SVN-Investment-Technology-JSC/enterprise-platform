@@ -12,6 +12,11 @@ export function userAvatarUrl(userId: string, version: number): string {
   return `/api/platform/v1/users/${encodeURIComponent(userId)}/avatar?v=${version}`;
 }
 
+/** URL ảnh đại diện nhóm; `version` đổi mỗi lần đặt/gỡ ảnh nên trình duyệt cache lâu mà vẫn thấy ảnh mới. */
+export function chatGroupAvatarUrl(conversationId: string, version: number): string {
+  return `${CHAT_API_ROOT}/conversations/${encodeURIComponent(conversationId)}/avatar?v=${version}`;
+}
+
 export const CHAT_CONVERSATION_KINDS = ['company', 'direct', 'group'] as const;
 export type ChatConversationKind = (typeof CHAT_CONVERSATION_KINDS)[number];
 
@@ -27,6 +32,8 @@ export const CHAT_MAX_PAGE_SIZE = 100;
 export const CHAT_MAX_GROUP_MEMBERS = 200;
 export const CHAT_MAX_ATTACHMENTS_PER_MESSAGE = 10;
 export const CHAT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** Ảnh đại diện nhóm (tải từ máy hoặc chọn từ ảnh đã gửi): PNG/JPEG/WebP/GIF, tối đa 5 MB. */
+export const CHAT_GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 /** Tin "đã nhận", "đã xem" chỉ phát tín hiệu cho nhóm nhỏ; cuộc chung toàn công ty xem lại khi mở. */
 export const CHAT_RECEIPT_SIGNAL_MAX_MEMBERS = 50;
 
@@ -118,7 +125,9 @@ export type ChatSystemEvent =
   | { readonly type: 'members.added'; readonly userIds: readonly string[] }
   | { readonly type: 'member.removed'; readonly userId: string }
   | { readonly type: 'member.left' }
-  | { readonly type: 'title.changed'; readonly title: string };
+  | { readonly type: 'title.changed'; readonly title: string }
+  /** Đặt ảnh đại diện nhóm; gỡ ảnh thì có `removed: true`. */
+  | { readonly type: 'avatar.changed'; readonly removed?: boolean };
 
 export interface ChatReactionSummary {
   readonly reaction: ChatReaction;
@@ -190,6 +199,8 @@ export interface ChatConversationView {
   readonly lastMessage: ChatMessagePreview | null;
   readonly lastMessageAt: string | null;
   readonly createdAt: string;
+  /** Nhóm có ảnh đại diện: phiên bản ảnh (dùng với `chatGroupAvatarUrl`); null là chưa có ảnh. */
+  readonly avatarVersion: number | null;
 }
 
 export interface ChatConversationList {
@@ -239,6 +250,39 @@ export interface CreateGroupChatRequest {
   readonly title: string;
   readonly memberIds: readonly string[];
 }
+
+/** Đặt ảnh đại diện nhóm từ một ảnh đã gửi trong chính nhóm đó. */
+export interface SetChatGroupAvatarRequest {
+  readonly attachmentId: string;
+}
+
+/** Mục chia sẻ trong "Thông tin hội thoại": ảnh/video, tệp, liên kết. */
+export const CHAT_SHARED_KINDS = ['media', 'file', 'link'] as const;
+export type ChatSharedKind = (typeof CHAT_SHARED_KINDS)[number];
+
+export interface ChatSharedItem {
+  /** `media` và `file`: có `attachment`; `link`: có `url`. */
+  readonly kind: ChatSharedKind;
+  /** Khoá phân trang: id tin nhắn + chỉ số trong tin (một tin có thể có nhiều ảnh/tệp/liên kết). */
+  readonly key: string;
+  readonly messageId: string;
+  readonly senderId: string;
+  readonly createdAt: string;
+  readonly attachment: ChatAttachmentView | null;
+  readonly url: string | null;
+  /** Video hay ảnh (chỉ `media`). */
+  readonly isVideo: boolean;
+}
+
+export interface ChatSharedPage {
+  /** Mới đến cũ. */
+  readonly items: readonly ChatSharedItem[];
+  readonly hasMore: boolean;
+  /** Truyền lại làm `before` để lấy trang kế tiếp; null khi hết. */
+  readonly nextBefore: string | null;
+}
+
+export const CHAT_SHARED_PAGE_SIZE = 24;
 
 export interface UpdateChatConversationRequest {
   readonly title?: string;

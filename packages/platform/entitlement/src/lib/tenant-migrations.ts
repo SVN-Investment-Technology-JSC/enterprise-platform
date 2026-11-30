@@ -109,6 +109,11 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
     version: '0017-fcm-device-tokens',
     path: 'tenant/core/0017-fcm-device-tokens.sql',
   },
+  // Chat: xoá lịch sử phía mình, mục chia sẻ, ảnh đại diện nhóm (cần 0015-core-chat).
+  {
+    version: '0018-chat-clear-history-group-avatar',
+    path: 'tenant/core/0018-chat-clear-history-group-avatar.sql',
+  },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

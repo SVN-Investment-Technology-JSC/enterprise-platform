@@ -10,7 +10,7 @@ import {
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, Pencil, SmilePlus, Trash2 } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
-import { MessageAttachments } from './attachments';
+import { MessageAttachments, type SetGroupAvatar } from './attachments';
 import { canEdit, clockTime, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { FILLED_REACTIONS, QUICK_REACTION, REACTION_ICONS } from './reaction-icons';
@@ -32,6 +32,8 @@ export interface BubbleProps {
   readonly onReact: (message: ChatMessageView, reaction: ChatReaction | null) => void;
   readonly onRetry?: () => void;
   readonly onJump?: (messageId: string) => void;
+  /** Chỉ có ở nhóm: "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
+  readonly onSetGroupAvatar?: SetGroupAvatar;
 }
 
 function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; nameOf: NameOf }): ReactNode {
@@ -152,7 +154,7 @@ function BubbleImpl(props: BubbleProps) {
               ) : null}
               {message.body ? <Body message={message} me={me} nameOf={nameOf} /> : null}
               {message.isEdited ? <span className={styles.edited}>(đã sửa)</span> : null}
-              <MessageAttachments attachments={message.attachments} />
+              <MessageAttachments attachments={message.attachments} onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar} />
             </>
           )}
         </div>
