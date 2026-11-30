@@ -64,6 +64,14 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 | `crm.order.close` | Đóng đơn bán bằng tay; cần quyền ghi đơn, đúng trạng thái, đúng phạm vi và có lý do. |
 | `correspondence.letter.revoke` | Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất; giữ quyền nghiệp vụ theo chiều công văn và thẩm quyền duyệt. |
 
+## Quyền hủy dự án và xóa phiếu, công việc
+
+| Action | Điều kiện áp dụng |
+|---|---|
+| `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Cấp theo loại phiếu. Áp dụng cho Xóa hoặc Hủy trước khi ghi sổ, gồm phiếu có nguồn nếu đủ điều kiện nghiệp vụ. Người lập hoặc người duyệt vẫn phải đủ quyền theo luồng hiện hành. Phiếu đã ghi sổ dùng quyền đảo. |
+| `workspace.project.delete` | Chuyển dự án sang trạng thái Đã hủy. Cần quyền ghi và thẩm quyền hủy dự án như trước. |
+| `workspace.work_item.delete` | Xóa hẳn công việc trong hoặc ngoài dự án. Cần quyền ghi và quyền xóa của vai trò dự án hoặc tư cách người giao việc. |
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

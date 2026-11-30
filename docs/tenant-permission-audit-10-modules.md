@@ -92,7 +92,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 
 #### Tiến độ của 46 đề xuất cao tiếp theo
 
-Đợt xóa, đóng tay và thu hồi triển khai 8 action dưới đây. Còn 38 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+Đợt xóa, đóng tay và thu hồi triển khai 8 action. Đợt Tài chính và Dự án triển khai thêm 5 action. Còn 33 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
 
 | Action đã triển khai | Ranh giới kiểm tra |
 |---|---|
@@ -104,6 +104,12 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 | `crm.order.cancel.returned` | Hủy đơn còn hàng đã xuất và yêu cầu nhập trả, kể cả yêu cầu nhập trả lại sau hủy; cần quyền ghi đơn và phạm vi dữ liệu phù hợp. |
 | `crm.order.close` | Đóng đơn bán bằng tay; cần quyền ghi đơn, đúng trạng thái, đúng phạm vi và có lý do. |
 | `correspondence.letter.revoke` | Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất; giữ quyền nghiệp vụ theo chiều công văn và thẩm quyền duyệt. |
+
+| Action đợt Tài chính và Dự án | Ranh giới kiểm tra |
+|---|---|
+| `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Tách theo loại phiếu chưa ghi sổ. Quyền lập hoặc duyệt, quyền theo hồ sơ nguồn và điều kiện trạng thái vẫn áp dụng. |
+| `workspace.project.delete` | Huỷ dự án theo vai trò dự án hiện hành và điều kiện dự án ghi được. |
+| `workspace.work_item.delete` | Xoá hẳn công việc. Giữ quyền vai trò trong dự án hoặc điều kiện người giao việc ngoài dự án. |
 
 ### Trung bình (68)
 
