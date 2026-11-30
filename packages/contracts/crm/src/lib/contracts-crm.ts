@@ -32,6 +32,7 @@ export interface CrmCapabilities {
   /** `crm.contract.write`: quản lý hợp đồng. */
   readonly canWriteContract: boolean;
   /** `crm.receivable.write`: thu tiền, điều chỉnh công nợ. */
+  readonly canReadReceivable?: boolean;
   readonly canWriteReceivable: boolean;
   readonly canApproveOrderCredit?: boolean;
   readonly canWriteCustomerCredit?: boolean;
@@ -40,6 +41,7 @@ export interface CrmCapabilities {
   readonly canWriteWarranty: boolean;
   /** `crm.report.read`: xem báo cáo Bán hàng. */
   readonly canReadReport: boolean;
+  readonly canReadInternalDocument?: boolean;
   /** `crm.document.write`: tải lên, phiên bản mới, khoá, đổi đối tượng xem tài liệu. */
   readonly canWriteDocument: boolean;
   /** `crm.document.delete`: xoá tài liệu (cấp đích danh, không đi theo `crm.manage`). */
@@ -65,12 +67,14 @@ export const CRM_NO_CAPABILITIES: CrmCapabilities = {
   canCancelShippedOrder: false,
   canCloseOrder: false,
   canWriteContract: false,
+  canReadReceivable: false,
   canWriteReceivable: false,
   canApproveOrderCredit: false,
   canWriteCustomerCredit: false,
   canApproveReceivableAdjustment: false,
   canWriteWarranty: false,
   canReadReport: false,
+  canReadInternalDocument: false,
   canWriteDocument: false,
   canDeleteDocument: false,
   canViewQuoteCost: false,

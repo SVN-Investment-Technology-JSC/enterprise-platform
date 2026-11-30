@@ -595,9 +595,11 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn và lợi nhuận của báo giá, phương án kinh doanh' },
   { key: 'crm.order.write', group: 'Kinh doanh', label: 'Lập và xác nhận đơn bán' },
   { key: 'crm.contract.write', group: 'Kinh doanh', label: 'Quản lý hợp đồng' },
+  { key: 'crm.receivable.read', group: 'Kinh doanh', label: 'Xem sổ công nợ và phiếu thu khách hàng' },
   { key: 'crm.receivable.write', group: 'Kinh doanh', label: 'Thu tiền và điều chỉnh công nợ' },
   { key: 'crm.warranty.write', group: 'Kinh doanh', label: 'Xử lý bảo hành và đổi trả' },
   { key: 'crm.report.read', group: 'Kinh doanh', label: 'Xem báo cáo CRM' },
+  { key: 'crm.document.internal.read', group: 'Kinh doanh', label: 'Xem và tải tài liệu nội bộ CRM' },
   {
     key: 'crm.document.write',
     group: 'Kinh doanh',
@@ -765,7 +767,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // cố ý không kéo theo quyền lập báo giá, đơn, hợp đồng hay thu tiền.
   // Tài liệu: quản trị bán hàng tải lên và mở khoá được; quyền xoá cấp đích danh (như Workspace, Hệ dùng chung).
   // Giá vốn, lợi nhuận: người lập, duyệt báo giá và quản trị bán hàng đều thấy; người chỉ xem thì cấp riêng.
-  'crm.manage': ['crm.read', 'crm.read.all', 'crm.document.write', 'crm.quote.cost.read'],
+  'crm.manage': ['crm.read', 'crm.read.all', 'crm.receivable.read', 'crm.document.internal.read', 'crm.document.write', 'crm.quote.cost.read'],
   'crm.read.all': ['crm.read'],
   'crm.opportunity.write': ['crm.read'],
   'crm.quote.delete': ['crm.read'],
@@ -776,13 +778,15 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'crm.order.close': ['crm.read'],
   'crm.order.write': ['crm.read'],
   'crm.contract.write': ['crm.read'],
-  'crm.receivable.write': ['crm.read'],
+  'crm.receivable.read': ['crm.read'],
+  'crm.receivable.write': ['crm.read', 'crm.receivable.read'],
   'crm.customer.credit.write': ['crm.read'],
   'crm.order.credit.approve': ['crm.read'],
-  'crm.receivable.adjustment.approve': ['crm.read'],
+  'crm.receivable.adjustment.approve': ['crm.read', 'crm.receivable.read'],
   'crm.warranty.write': ['crm.read'],
   'crm.report.read': ['crm.read'],
-  'crm.document.write': ['crm.read'],
+  'crm.document.internal.read': ['crm.read'],
+  'crm.document.write': ['crm.read', 'crm.document.internal.read'],
   'crm.document.delete': ['crm.read'],
 };
 

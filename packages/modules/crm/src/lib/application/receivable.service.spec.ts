@@ -18,6 +18,7 @@ const actor = (extra: Partial<CrmActor> = {}): CrmActor => ({
   tenantId: TENANT,
   userId: 'kt-1',
   displayName: 'Kế toán',
+  canReadReceivable: true,
   canWriteReceivable: true,
   ...extra,
 });

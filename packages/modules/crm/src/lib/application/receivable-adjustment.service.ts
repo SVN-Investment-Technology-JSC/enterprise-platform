@@ -15,7 +15,7 @@ import { positiveAmount } from '../domain/receivables.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
 import { vietnamToday } from './pricing.service.js';
-import { requireReceivableWriter } from './receivable.service.js';
+import { requireReceivableRead, requireReceivableWriter } from './receivable.service.js';
 import type { ReceivableStore } from './receivable-store.port.js';
 
 const ADJUSTMENT_NOT_FOUND = 'Không tìm thấy điều chỉnh công nợ.';
@@ -64,6 +64,7 @@ export class ReceivableAdjustmentService {
   ) {}
 
   async list(actor: CrmActor, query: AdjustmentListQuery): Promise<CrmPage<ReceivableAdjustment>> {
+    requireReceivableRead(actor);
     const scope = await this.scopes.resolve(actor);
     return this.store.listAdjustments(actor.tenantId, scope, {
       customerId: optionalId(query?.customerId, 'khách hàng') ?? undefined,
@@ -76,6 +77,7 @@ export class ReceivableAdjustmentService {
   }
 
   async get(actor: CrmActor, id: string): Promise<ReceivableAdjustment> {
+    requireReceivableRead(actor);
     if (!isUuid(id)) throw new CrmNotFoundError(ADJUSTMENT_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
     const adjustment = await this.store.getAdjustment(actor.tenantId, scope, id);

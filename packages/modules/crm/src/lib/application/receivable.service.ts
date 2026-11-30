@@ -30,7 +30,13 @@ import type { ReceivableStore } from './receivable-store.port.js';
 const RECEIPT_NOT_FOUND = 'Không tìm thấy lần thu.';
 
 /** Thu tiền, phân bổ, gửi lại lần thu: `crm.receivable.write`. */
-export function requireReceivableWriter(actor: CrmActor): void {
+export function requireReceivableRead(actor: CrmActor): void {
+  if (actor.isTenantAdmin || actor.canReadReceivable === true) return;
+  if (actor.canReadReceivable === undefined && (actor.canWriteReceivable || actor.canManage)) return;
+  throw new CrmForbiddenError('Bạn không có quyền xem sổ công nợ và phiếu thu.');
+}
+
+function requireReceivableWriter(actor: CrmActor): void {
   if (!actor.canWriteReceivable) throw new CrmForbiddenError('Bạn không có quyền thu tiền, điều chỉnh công nợ.');
 }
 
@@ -57,6 +63,7 @@ export class ReceivableService {
   }
 
   async aging(actor: CrmActor, query: ReceivableAgingQuery): Promise<CrmPage<CustomerAgingRow>> {
+    requireReceivableRead(actor);
     const scope = await this.scopes.resolve(actor);
     const limit = Number(query?.limit);
     return this.store.agingReport(actor.tenantId, scope, {
@@ -69,6 +76,7 @@ export class ReceivableService {
   }
 
   async ledger(actor: CrmActor, customerId: string): Promise<CustomerLedger> {
+    requireReceivableRead(actor);
     if (!isUuid(customerId)) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
     const scope = await this.scopes.resolve(actor);
     const ledger = await this.store.ledger(actor.tenantId, scope, customerId, this.today());
@@ -77,6 +85,7 @@ export class ReceivableService {
   }
 
   async listReceipts(actor: CrmActor, query: ReceiptListQuery): Promise<CrmPage<ReceiptSummary>> {
+    requireReceivableRead(actor);
     const scope = await this.scopes.resolve(actor);
     return this.store.listReceipts(actor.tenantId, scope, {
       customerId: optionalId(query?.customerId, 'khách hàng') ?? undefined,
@@ -89,6 +98,7 @@ export class ReceivableService {
   }
 
   async getReceipt(actor: CrmActor, id: string): Promise<ReceiptDetail> {
+    requireReceivableRead(actor);
     if (!isUuid(id)) throw new CrmNotFoundError(RECEIPT_NOT_FOUND);
     const scope = await this.scopes.resolve(actor);
     const receipt = await this.store.getReceipt(actor.tenantId, scope, id);
