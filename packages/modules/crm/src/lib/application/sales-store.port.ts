@@ -201,7 +201,10 @@ export interface SettingsStore {
 }
 
 export interface PeopleDirectory {
+  /** Người đang làm: dùng để chọn, giao việc, kiểm tra. */
   people(tenantId: string): Promise<CrmPerson[]>;
+  /** Người đã nghỉ (`inactive: true`), chỉ để tra tên; không dùng để chọn hay kiểm tra người. */
+  formerPeople?(tenantId: string): Promise<CrmPerson[]>;
 }
 
 // ---------------------------------------------------------------------------

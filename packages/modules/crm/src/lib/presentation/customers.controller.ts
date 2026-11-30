@@ -196,6 +196,6 @@ export class CrmSettingsController {
 
   @Get('people')
   listPeople(@Req() request: CrmRequest): Promise<CrmPerson[]> {
-    return runCrm(() => this.people.list(crmActor(request)));
+    return runCrm(() => this.people.listWithFormer(crmActor(request)));
   }
 }

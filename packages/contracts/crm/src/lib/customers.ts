@@ -196,4 +196,6 @@ export const ACTIVITY_REMINDER_MINUTES_MAX = 7 * 24 * 60;
 export interface CrmPerson {
   readonly userId: string;
   readonly displayName: string;
+  /** Người đã nghỉ (tài khoản bị khoá): chỉ để hiện tên trên dữ liệu cũ, không đưa vào ô chọn người. */
+  readonly inactive?: true;
 }

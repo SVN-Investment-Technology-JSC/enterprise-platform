@@ -87,8 +87,9 @@ export function useCanWrite(): boolean {
   return capabilities.isTenantAdmin || capabilities.canWriteOpportunity;
 }
 
+/** Tuỳ chọn người cho ô chọn; người đã nghỉ chỉ để tra tên nên bị bỏ. */
 export function peopleOptions(people: readonly CrmPerson[]): SearchableSelectOption[] {
-  return people.map((person) => ({ value: person.userId, label: person.displayName }));
+  return people.filter((person) => !person.inactive).map((person) => ({ value: person.userId, label: person.displayName }));
 }
 
 export function groupOptions(groups: readonly CustomerGroup[]): SearchableSelectOption[] {

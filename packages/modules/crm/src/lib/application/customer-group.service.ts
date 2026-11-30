@@ -102,4 +102,15 @@ export class CrmPeopleService {
   list(actor: CrmActor): Promise<CrmPerson[]> {
     return this.directory.people(actor.tenantId);
   }
+
+  /**
+   * Danh bạ cho giao diện CRM: người đang làm, rồi người đã nghỉ (`inactive: true`) để hiện tên trên
+   * dữ liệu cũ. Giao diện loại người đã nghỉ khỏi ô chọn; form tạo nhanh dùng `list` nên không có họ.
+   */
+  async listWithFormer(actor: CrmActor): Promise<CrmPerson[]> {
+    const people = await this.directory.people(actor.tenantId);
+    const former = (await this.directory.formerPeople?.(actor.tenantId)) ?? [];
+    const active = new Set(people.map((person) => person.userId));
+    return [...people, ...former.filter((person) => !active.has(person.userId))];
+  }
 }

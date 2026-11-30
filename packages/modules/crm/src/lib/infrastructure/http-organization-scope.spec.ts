@@ -1,5 +1,5 @@
 import { CrmOrganizationUnavailableError } from '../domain/crm.error.js';
-import { HttpOrganizationScope, parseReportingLines } from './http-organization-scope.js';
+import { HttpOrganizationScope, parseFormerPeople, parseReportingLines } from './http-organization-scope.js';
 
 const PAYLOAD = {
   units: [
@@ -115,5 +115,36 @@ describe('parsePeople', () => {
       { userId: 'u1', displayName: 'Nguyễn A' },
       { userId: 'u2', displayName: 'Trần B' },
     ]);
+  });
+});
+
+describe('người đã nghỉ (formerMembers)', () => {
+  const WITH_FORMER = {
+    ...PAYLOAD,
+    members: [{ userId: 'u1', displayName: 'Nguyễn A', unitId: 'p1' }],
+    formerMembers: [
+      { userId: 'u9', displayName: 'Trần Cũ', employeeCode: 'NV009', inactive: true },
+      { userId: 'u8', displayName: 'Lê Cũ', inactive: true },
+      { userId: 'u1', displayName: 'Nguyễn A', inactive: true },
+      { userId: 'u7' },
+    ],
+  };
+
+  it('parseFormerPeople: inactive, chỉ id và tên, bỏ người đang làm và dòng thiếu tên', async () => {
+    const { parsePeople } = await import('./http-organization-scope.js');
+    expect(parseFormerPeople(WITH_FORMER, parsePeople(WITH_FORMER))).toEqual([
+      { userId: 'u8', displayName: 'Lê Cũ', inactive: true },
+      { userId: 'u9', displayName: 'Trần Cũ', inactive: true },
+    ]);
+    expect(parseFormerPeople(PAYLOAD)).toEqual([]);
+  });
+
+  it('people() và quan hệ báo cáo không có người đã nghỉ; formerPeople() trả riêng', async () => {
+    const fetcher = jest.fn().mockResolvedValue(ok(WITH_FORMER));
+    const reader = new HttpOrganizationScope('http://core/ctx', 'x', fetcher, () => 1_000_000);
+    expect(await reader.people('t1')).toEqual([{ userId: 'u1', displayName: 'Nguyễn A' }]);
+    expect((await reader.snapshot('t1')).assignments.map((item) => item.userId)).toEqual(['u1']);
+    expect((await reader.formerPeople('t1')).map((person) => person.userId)).toEqual(['u8', 'u9']);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import {
   DIRECTORY_CACHE_TTL_SECONDS,
   DIRECTORY_TIMEOUT_SECONDS,
+  type DirectoryFormerPerson,
   type DirectoryOrgNode,
   type DirectoryPerson,
   type DirectoryResponse,
@@ -46,8 +47,10 @@ export class HttpOrganizationDirectory implements OrganizationDirectory {
       });
       if (!response.ok) return this.fallback(tenantId);
       const payload: unknown = await response.json();
+      const people = parseDirectory(payload);
       const value: DirectoryResponse = {
-        people: parseDirectory(payload),
+        people,
+        formerPeople: parseFormerPeople(payload, people),
         orgNodes: parseOrgNodes(payload),
         degraded: false,
       };
@@ -63,8 +66,36 @@ export class HttpOrganizationDirectory implements OrganizationDirectory {
   /** Lỗi thì dùng bản cache đã hết hạn nếu còn, kèm cờ `degraded`. */
   private fallback(tenantId: string): DirectoryResponse {
     const stale = this.cache.get(tenantId);
-    return { people: stale?.value.people ?? [], orgNodes: stale?.value.orgNodes, degraded: true };
+    return {
+      people: stale?.value.people ?? [],
+      formerPeople: stale?.value.formerPeople,
+      orgNodes: stale?.value.orgNodes,
+      degraded: true,
+    };
   }
+}
+
+/**
+ * Người đã nghỉ từ `formerMembers` của payload: chỉ id và tên, để hiện tên trên dữ liệu cũ.
+ * Không gộp vào `people` (ô chọn, danh sách mời, `unknownUserIds` đều đọc `people`); id đã có
+ * trong `people` thì bỏ.
+ */
+export function parseFormerPeople(
+  payload: unknown,
+  people: readonly DirectoryPerson[] = [],
+): DirectoryFormerPerson[] {
+  const root = asRecord(payload);
+  const entries = Array.isArray(root?.['formerMembers']) ? (root['formerMembers'] as unknown[]) : [];
+  const active = new Set(people.map((person) => person.userId));
+  const former = new Map<string, DirectoryFormerPerson>();
+  for (const entry of entries) {
+    const member = asRecord(entry);
+    const userId = text(member?.['userId']);
+    const displayName = text(member?.['displayName']);
+    if (!userId || !displayName || active.has(userId) || former.has(userId)) continue;
+    former.set(userId, { userId, displayName });
+  }
+  return [...former.values()];
 }
 
 /**
