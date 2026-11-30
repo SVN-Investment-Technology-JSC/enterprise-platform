@@ -51,6 +51,19 @@ Cấp từng action cho Permission và vai trò cần thao tác. Vai trò đang 
 
 Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem [thứ tự triển khai các đề xuất còn lại](./tenant-permission-audit-10-modules.md#ưu-tiên-cho-136-đề-xuất-sau-đợt-đầu).
 
+## Quyền xóa, đóng tay và thu hồi
+
+| Action | Điều kiện áp dụng |
+|---|---|
+| `maintenance.schedule.delete` | Xóa lịch chưa sinh phiếu và gỡ kế hoạch khỏi ma trận; cần quyền quản trị Bảo trì. |
+| `maintenance.occurrence.override` | Đóng tay phiếu; cần quyền xử lý phiếu và lý do đóng tay. |
+| `maintenance.attachment.delete` | Xóa tệp đính kèm; cần quyền xử lý phiếu. |
+| `inventory.material.delete` | Xóa vĩnh viễn mã vật tư chưa có liên kết; cần quyền quản trị Kho. |
+| `crm.quote.delete` | Xóa báo giá một phiên bản ở trạng thái Nháp hoặc Chờ duyệt. Giữ điều kiện người phụ trách có quyền lập báo giá hoặc quản trị CRM. |
+| `crm.order.cancel.returned` | Hủy đơn còn hàng đã xuất và yêu cầu nhập trả, kể cả yêu cầu nhập trả lại sau hủy; cần quyền ghi đơn và phạm vi dữ liệu phù hợp. |
+| `crm.order.close` | Đóng đơn bán bằng tay; cần quyền ghi đơn, đúng trạng thái, đúng phạm vi và có lý do. |
+| `correspondence.letter.revoke` | Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất; giữ quyền nghiệp vụ theo chiều công văn và thẩm quyền duyệt. |
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

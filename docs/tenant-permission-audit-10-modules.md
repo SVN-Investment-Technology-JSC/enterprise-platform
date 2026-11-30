@@ -90,6 +90,21 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 - **crm** · `crm.quote.delete`, `crm.order.cancel.returned`, `crm.order.close`, `crm.receivable.read`, `crm.document.internal.read`.
 - **correspondence** · `correspondence.letter.revoke`, `correspondence.ledger.export`, `correspondence.delegation.manage`.
 
+#### Tiến độ của 46 đề xuất cao tiếp theo
+
+Đợt xóa, đóng tay và thu hồi triển khai 8 action dưới đây. Còn 38 đề xuất cao, 68 trung bình và 18 thấp trong danh sách này.
+
+| Action đã triển khai | Ranh giới kiểm tra |
+|---|---|
+| `maintenance.schedule.delete` | Xóa lịch chưa sinh phiếu và gỡ kế hoạch khỏi ma trận; cần quyền quản trị Bảo trì. |
+| `maintenance.occurrence.override` | Đóng tay phiếu; cần quyền xử lý phiếu và lý do đóng tay. |
+| `maintenance.attachment.delete` | Xóa tệp đính kèm; cần quyền xử lý phiếu. |
+| `inventory.material.delete` | Xóa vĩnh viễn mã vật tư chưa có liên kết; cần quyền quản trị Kho. |
+| `crm.quote.delete` | Xóa báo giá một phiên bản ở trạng thái Nháp hoặc Chờ duyệt. Giữ điều kiện người phụ trách có quyền lập báo giá hoặc quản trị CRM. |
+| `crm.order.cancel.returned` | Hủy đơn còn hàng đã xuất và yêu cầu nhập trả, kể cả yêu cầu nhập trả lại sau hủy; cần quyền ghi đơn và phạm vi dữ liệu phù hợp. |
+| `crm.order.close` | Đóng đơn bán bằng tay; cần quyền ghi đơn, đúng trạng thái, đúng phạm vi và có lý do. |
+| `correspondence.letter.revoke` | Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất; giữ quyền nghiệp vụ theo chiều công văn và thẩm quyền duyệt. |
+
 ### Trung bình (68)
 
 Tách thao tác nghiệp vụ, cấu hình và phạm vi trung gian để giảm cấp thừa. Triển khai theo nhóm chức năng sau khi chốt điều kiện và quyền bao hàm.
