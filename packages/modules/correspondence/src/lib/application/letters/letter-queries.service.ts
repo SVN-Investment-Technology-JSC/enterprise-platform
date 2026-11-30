@@ -69,6 +69,7 @@ export class LetterQueries extends CorrespondenceCore {
         canDirect: actor.canDirect,
         canReadAll: actor.canReadAll || actor.isTenantAdmin,
         canReadConfidential: actor.canReadConfidential || actor.isTenantAdmin,
+        canRevokeLetter: actor.canRevokeLetter === true || actor.isTenantAdmin,
         canReadReports: actor.canReadReports || actor.isTenantAdmin,
         canConfigure: actor.canConfigure || actor.isTenantAdmin,
       },

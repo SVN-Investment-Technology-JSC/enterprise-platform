@@ -1337,6 +1337,7 @@ export interface CorrespondenceCapabilities {
   readonly canDirect: boolean;
   readonly canReadAll: boolean;
   readonly canReadConfidential: boolean;
+  readonly canRevokeLetter?: boolean;
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
 }

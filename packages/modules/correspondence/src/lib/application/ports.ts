@@ -46,6 +46,7 @@ export interface CorrespondenceActor {
   readonly canPublish: boolean;
   readonly canArchive: boolean;
   readonly canDeleteLetter?: boolean;
+  readonly canRevokeLetter?: boolean;
   readonly canMentionConfidential?: boolean;
   /** Có quyền lãnh đạo: nằm trong nhóm "lãnh đạo" để người trình chọn. */
   readonly canDirect: boolean;

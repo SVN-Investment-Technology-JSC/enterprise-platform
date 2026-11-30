@@ -55,6 +55,7 @@ function actor(userId: string, overrides: Partial<CorrespondenceActor> = {}): Co
 
 const clerk = actor('u-clerk', {
   canDeleteLetter: true,
+  canRevokeLetter: true,
   canRegister: true,
   canCreateOutgoing: true,
   canPublish: true,
@@ -947,6 +948,7 @@ describe('Huỷ công văn đã ban hành, xoá công văn đã huỷ', () => {
     await expect(service.requestRevoke(clerk, letter.id, { kind: 'recall', reason: '  ' })).rejects.toBeInstanceOf(CorrespondenceValidationError);
     await expect(service.requestRevoke(clerk, letter.id, { kind: 'burn' as never, reason: 'x' })).rejects.toBeInstanceOf(CorrespondenceValidationError);
 
+    await expect(service.requestRevoke({ ...clerk, canRevokeLetter: false }, letter.id, { kind: 'recall', reason: 'x' })).rejects.toBeInstanceOf(CorrespondenceForbiddenError);
     const pending = await service.requestRevoke(clerk, letter.id, { kind: 'recall', reason: 'Sai số liệu mục 2.' });
     expect(pending).toMatchObject({
       stage: 'revoking',
