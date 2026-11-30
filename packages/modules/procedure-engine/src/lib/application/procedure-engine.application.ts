@@ -539,6 +539,10 @@ export class ProcedureEngineApplication {
         canPublishDefinitions: actor.canPublish,
         canCreateInstances: actor.canCreateInstances,
         canExportInstances: actor.canExportInstances === true,
+        canReadAllInstances: actor.canReadAllInstances === true,
+        canReverseInstances: actor.canReverseInstances === true,
+        canDeleteInstances: actor.canDeleteInstances === true,
+        canReadSensitive: actor.canReadSensitive === true,
         canOverrideActions: actor.isOverride,
       },
       // The process matrix is a design artefact: participants execute work orders
@@ -1561,8 +1565,9 @@ export class ProcedureEngineApplication {
     const linkSettings = linked
       ? await this.getProcedureLinkSettings(actor.tenantId)
       : DEFAULT_PROCEDURE_ENGINE_SETTINGS;
+    const canReverse = actor.canReverseInstances === true || (actor.canReverseInstances === undefined && actor.isOverride);
     if (
-      !actor.isOverride &&
+      !canReverse &&
       !(
         linkSettings.engineReverseWho === 'admin_or_approver' &&
         reversalTarget &&

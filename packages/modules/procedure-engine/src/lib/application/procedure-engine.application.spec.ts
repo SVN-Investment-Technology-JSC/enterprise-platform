@@ -130,7 +130,18 @@ describe('ProcedureEngineApplication', () => {
     await expect(application.startInstance({ ...employee, userId: 'unassigned', membershipId: 'unassigned' }, { workspaceLink: TEST_WORKSPACE_LINK, definitionId: draft.id, title: 'Test', idempotencyKey: 'unassigned' })).rejects.toMatchObject({ code: 'forbidden' });
     const started = await application.startInstance(employee, { workspaceLink: TEST_WORKSPACE_LINK, definitionId: draft.id, title: 'Test', idempotencyKey: 'allowed' });
     expect(started.status).toBe('running');
-    expect((await application.getWorkspace(employee)).permissions).toEqual({ canManageDefinitions: false, canDeleteDefinitions: false, canPublishDefinitions: false, canCreateInstances: true, canExportInstances: false, canOverrideActions: false });
+    expect((await application.getWorkspace(employee)).permissions).toEqual({
+      canManageDefinitions: false,
+      canDeleteDefinitions: false,
+      canPublishDefinitions: false,
+      canCreateInstances: true,
+      canExportInstances: false,
+      canReadAllInstances: false,
+      canReverseInstances: false,
+      canDeleteInstances: false,
+      canReadSensitive: false,
+      canOverrideActions: false,
+    });
     // Không cần quyền quản trị: người giữ vai A của đơn (ở đây chính là nhân viên này) được xoá đơn.
     // Người không giữ vai A bị chặn: xem procedure-instance-deletion.spec.ts.
     await application.deleteInstance(employee, started.id, { reason: 'Nhập nhầm' });

@@ -1,4 +1,5 @@
 import { TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
+import { isTenantAdmin, tenantActionHeld } from '@enterprise-platform/contracts-identity';
 import { buildProcedureOrgUnits as buildOrgUnits, type ProcedureActor } from '@enterprise-platform/module-procedure-engine';
 import { ModuleAccess } from '@enterprise-platform/platform-module-access';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
@@ -49,18 +50,25 @@ export class ProcedureAccessGuard implements CanActivate {
       organizationUnitIds: [],
       positionIds: [],
     };
+    const held = decision.principal.permissions;
+    const tenantAdmin = isTenantAdmin(decision.principal.roles);
+    const can = (action: string) => tenantAdmin || tenantActionHeld(held, action);
     request.procedureActor = {
       tenantId: decision.principal.tenantId,
       userId: decision.principal.userId,
       membershipId: decision.principal.membershipId,
       displayName: decision.principal.displayName,
       // Core grants capabilities; Procedure still owns per-instance RACI rules.
-      canDesign: decision.principal.permissions.includes('procedure.definition.manage'),
-      canDeleteDefinitions: decision.principal.permissions.includes('procedure.definition.delete'),
-      canPublish: decision.principal.permissions.includes('procedure.definition.publish'),
-      canCreateInstances: decision.principal.permissions.includes('procedure.instance.create'),
-      canExportInstances: decision.principal.permissions.includes('procedure.instance.export'),
-      isOverride: decision.principal.permissions.includes('procedure.instance.override'),
+      canDesign: held.includes('procedure.definition.manage'),
+      canDeleteDefinitions: held.includes('procedure.definition.delete'),
+      canPublish: held.includes('procedure.definition.publish'),
+      canCreateInstances: held.includes('procedure.instance.create'),
+      canExportInstances: held.includes('procedure.instance.export'),
+      canReadAllInstances: can('procedure.instance.read_all'),
+      canReverseInstances: can('procedure.instance.reverse'),
+      canDeleteInstances: can('procedure.instance.delete'),
+      canReadSensitive: can('procedure.instance.read_sensitive'),
+      isOverride: held.includes('procedure.instance.override'),
       organizationUnitIds: subjects.organizationUnitIds,
       positionIds: subjects.positionIds,
       // Lets authorization escalate a step assigned to a headless unit up to the
