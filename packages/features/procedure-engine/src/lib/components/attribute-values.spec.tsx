@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ProcedureAttachment, ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import { AttributeValues, attributeValueItems } from './attribute-form';
-import { CASE_LAYOUT_STORAGE_KEY } from './case-layout-a/case-layout';
 import { WorkspaceBoard } from './workspace-board';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
@@ -303,9 +302,8 @@ describe('Mọi chỗ hiện giá trị đã nhập dùng cùng một khối', (
     expect(card.textContent).not.toContain('Thông tin chung');
   });
 
-  it('giao diện cũ và khung nhúng: khung xử lý và thẻ bước đã qua dùng cùng khối chung', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
-    const { unmount } = render(<WorkspaceBoard {...BASE} attachments={FILES} instances={[paymentCase()]} />);
+  it('khung nhúng: khung xử lý và thẻ bước đã qua dùng cùng khối chung', () => {
+    render(<WorkspaceBoard {...BASE} embedded initialInstanceId="inst-1" attachments={FILES} instances={[paymentCase()]} />);
     const blocks = [...document.querySelectorAll<HTMLElement>('[data-attribute-values]')];
     // Một khối trong thẻ bước 1 (đã qua), một khối trong khung xử lý bước 2.
     expect(blocks).toHaveLength(2);
@@ -313,10 +311,6 @@ describe('Mọi chỗ hiện giá trị đã nhập dùng cùng một khối', (
       expect(block.textContent).not.toContain('Thông tin chung');
       expect(valueOf(block, 'Nội dung')?.querySelector('dd')?.textContent).toBe(CONTENT);
     }
-    unmount();
-
-    render(<WorkspaceBoard {...BASE} embedded initialInstanceId="inst-1" attachments={FILES} instances={[paymentCase()]} />);
-    expect(document.querySelectorAll('[data-attribute-values]').length).toBeGreaterThanOrEqual(2);
   });
 
   it('hồ sơ đã hoàn thành: thẻ bước đã qua vẫn hiện đủ giá trị đã nhập', () => {

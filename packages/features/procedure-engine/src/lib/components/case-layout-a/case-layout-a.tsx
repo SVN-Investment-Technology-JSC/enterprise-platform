@@ -53,9 +53,8 @@ export interface CaseLayoutAToolbar<F extends string> {
   readonly onSource: (value: string) => void;
   readonly canReset: boolean;
   readonly onReset: () => void;
-  /** Xuất Excel, Tạo đơn: đúng các nút của giao diện cũ. */
+  /** Xuất Excel, Tạo đơn. */
   readonly headActions: ReactNode;
-  readonly layoutToggle: ReactNode;
 }
 
 /** Cách mở hồ sơ: từ bảng thì thêm một mục lịch sử (nút Back đóng cửa sổ), chuyển hồ sơ trong cửa sổ thì thay mục đang có. */
@@ -266,7 +265,6 @@ export function CaseLayoutA<F extends string>({
           <ProjectSortButton table={table} />
           <ColumnSettings table={table} />
           {toolbar.headActions}
-          {toolbar.layoutToggle}
         </div>
       </div>
 

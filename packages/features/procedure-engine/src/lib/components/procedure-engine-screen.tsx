@@ -622,7 +622,6 @@ export function ProcedureEngineScreen() {
             setNotice(message);
           }}
           onError={setError}
-          headSlot={headSlot}
           initialInstanceId={sub}
           canCreateInstances={workspace.permissions.canCreateInstances}
           busy={busy}

@@ -51,9 +51,4 @@ export const SOURCE_FILTER_OPTIONS = [
   { value: 'auto_from_parent', label: 'Tự động' },
 ];
 
-export const DATE_SORT_OPTIONS = [
-  { value: 'newest', label: 'Mới nhất' },
-  { value: 'oldest', label: 'Cũ nhất' },
-];
-
 export const PAGE_SIZE_OPTIONS = [15, 30, 45, 60].map((size) => ({ value: String(size), label: `${size} / trang` }));

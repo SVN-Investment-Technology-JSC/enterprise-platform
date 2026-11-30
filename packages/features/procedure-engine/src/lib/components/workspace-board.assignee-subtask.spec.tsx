@@ -2,7 +2,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import { WorkspaceBoard } from './workspace-board';
-import { CASE_LAYOUT_STORAGE_KEY } from './case-layout-a/case-layout';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -97,8 +96,7 @@ const baseProps = {
 };
 
 describe('Người được giao đầu việc (không giữ vai RACI nào) thấy và tích được việc của mình', () => {
-  it('giao diện cũ (nhúng): khung việc có phân rã công việc, tích Xong đúng đầu việc của mình', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
+  it('chế độ nhúng: khung việc có phân rã công việc, tích Xong đúng đầu việc của mình', () => {
     render(<WorkspaceBoard {...baseProps} embedded instances={[eStep(WORKER)]} initialInstanceId="inst-1" />);
     expect(screen.queryByText('Bạn không giữ vai ở bước này.')).toBeNull();
     // Người chỉ được giao việc: khung phân rã mở sẵn, không phải bấm "Mở phân rã".
@@ -128,7 +126,6 @@ describe('Người được giao đầu việc (không giữ vai RACI nào) th�
   });
 
   it('người không giữ vai và không được giao việc vẫn thấy câu "không giữ vai", không có phân rã', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
     render(
       <WorkspaceBoard
         {...baseProps}
@@ -166,7 +163,6 @@ describe('Vai E chọn người giao việc: bất kỳ nhân viên nào trong t
   } as unknown as import('@enterprise-platform/contracts-organization').TenantOrganizationSnapshot;
 
   it('tìm theo tên ra người khác phòng, ghi đơn vị cạnh tên, chọn xong thì lưu đúng người đó', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
     const onSetSubtasks = jest.fn();
     const base = eStep(E_HOLDER);
     const noTasks = {

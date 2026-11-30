@@ -9,7 +9,6 @@ import type {
 } from '@enterprise-platform/contracts-procedure-engine';
 import * as api from '../../procedure-api';
 import { WorkspaceBoard } from '../workspace-board';
-import { CASE_LAYOUT_STORAGE_KEY } from './case-layout';
 import { toolbarLayoutOf, widthModeOf } from './use-width-mode';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
@@ -154,33 +153,24 @@ const table = () => within(screen.getByLabelText('Danh sách hồ sơ')).getByRo
 const modal = () => screen.getByRole('dialog', { name: 'Thanh toán mua thùng dây mạng' });
 const openRow = (title: string) => fireEvent.click(screen.getByRole('link', { name: `Quy trình: ${title}` }));
 
-describe('Giao diện mới - nút đổi giao diện', () => {
-  it('mặc định là giao diện mới; bấm "Cũ" về giao diện cũ (danh sách | chi tiết) và nhớ lựa chọn, bấm "Mới" quay lại', () => {
-    const { container, unmount } = render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} />);
+describe('Giao diện mới - luôn dùng ở màn "Hồ sơ xử lý"', () => {
+  it('màn không nhúng luôn là giao diện mới, không có nút đổi giao diện; lựa chọn "Cũ" lưu từ trước bị bỏ qua', () => {
+    // Khoá localStorage của nút đổi giao diện cũ (đã bỏ): trình duyệt còn giữ giá trị "legacy" vẫn vào giao diện mới.
+    window.localStorage.setItem('procedure-case-layout', 'legacy');
+    const { container } = render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} />);
     expect(layoutRoot(container)).toBeTruthy();
-    const toggle = screen.getByRole('group', { name: 'Giao diện' });
-    expect(within(toggle).getByRole('button', { name: 'Mới' }).getAttribute('aria-pressed')).toBe('true');
-
-    fireEvent.click(within(toggle).getByRole('button', { name: 'Cũ' }));
-    expect(layoutRoot(container)).toBeNull();
-    expect(window.localStorage.getItem(CASE_LAYOUT_STORAGE_KEY)).toBe('legacy');
-    // Giao diện cũ: khung chia đôi, tự mở hồ sơ đầu trang, không có bảng chung và cửa sổ.
-    expect(screen.getByLabelText('Chi tiết hồ sơ PR-1')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Thanh toán mua thùng dây mạng/ })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Giao diện' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cũ' })).toBeNull();
+    // Có đủ tab chỉ giao diện mới có.
+    const tabs = screen.getByRole('tablist', { name: 'Lọc theo trạng thái' });
+    expect(within(tabs).getByRole('tab', { name: /Đang theo dõi/ })).toBeTruthy();
+    expect(within(tabs).getByRole('tab', { name: /Bạn đã xử lý/ })).toBeTruthy();
+    // Không tự mở hồ sơ nào: chỉ bảng, chưa có cửa sổ.
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.getByRole('group', { name: 'Giao diện' })).toBeTruthy();
-    unmount();
-
-    // Mở lại màn: đọc lựa chọn đã lưu.
-    const again = render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} />);
-    expect(layoutRoot(again.container)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Mới' }));
-    expect(layoutRoot(again.container)).toBeTruthy();
-    expect(window.localStorage.getItem(CASE_LAYOUT_STORAGE_KEY)).toBe('a');
+    expect(table()).toBeTruthy();
   });
 
-  it('nhúng trong khung khác thì giữ giao diện cũ, không có nút đổi', () => {
+  it('nhúng trong khung khác thì chỉ có khung chi tiết, không có nút đổi giao diện', () => {
     const { container } = render(
       <WorkspaceBoard {...baseProps} instances={[makeInstance()]} initialInstanceId="inst-1" embedded />,
     );
@@ -270,7 +260,7 @@ describe('Giao diện mới - bảng hồ sơ', () => {
       makeInstance({ id: 'c1', code: 'C-1', title: 'Đã xong', status: 'completed' }),
     ];
     const titles = () => screen.queryAllByRole('link', { name: /^Quy trình:/ }).map((item) => item.textContent?.replace('Quy trình: ', ''));
-    const { unmount } = render(<WorkspaceBoard {...baseProps} instances={cases} />);
+    render(<WorkspaceBoard {...baseProps} instances={cases} />);
     const tabs = screen.getByRole('tablist', { name: 'Lọc theo trạng thái' });
     expect([...tabs.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([
       'Đang xử lý3',
@@ -290,21 +280,6 @@ describe('Giao diện mới - bảng hồ sơ', () => {
     expect(titles().sort()).toEqual(['Chờ người khác', 'Chờ người khác, quá hạn'].sort());
     fireEvent.click(within(tabs).getByRole('tab', { name: /Tất cả/ }));
     expect(titles()).toHaveLength(6);
-    unmount();
-
-    // Giao diện cũ giữ cách đếm cũ: mọi hồ sơ đang chạy, không có tab "Đang theo dõi" / "Bạn đã xử lý".
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
-    render(<WorkspaceBoard {...baseProps} instances={cases} />);
-    const legacyTabs = screen.getByRole('tablist', { name: 'Lọc theo trạng thái' });
-    expect([...legacyTabs.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([
-      'Đang xử lý5',
-      'Duyệt gấp / SLA2',
-      'Hoàn thành1',
-      'Từ chối0',
-      'Đã huỷ0',
-      'Đã huỷ hiệu lực0',
-      'Tất cả6',
-    ]);
   });
 
   it('mở thẳng qua đường dẫn một hồ sơ chưa tới lượt mình: chuyển sang tab "Đang theo dõi"', async () => {
@@ -429,18 +404,6 @@ describe('Giao diện mới - tab "Bạn đã xử lý" (luật "Bạn thực hi
     const tabs = screen.getByRole('tablist', { name: 'Lọc theo trạng thái' });
     fireEvent.click(within(tabs).getByRole('tab', { name: /Bạn đã xử lý/ }));
     expect(titles()).toEqual(['Đã xong phần tôi']);
-  });
-
-  it('giao diện cũ không có tab này; đang ở tab này mà đổi sang giao diện cũ thì về "Đang xử lý"', () => {
-    render(<WorkspaceBoard {...baseProps} actorId={ME} instances={cases()} />);
-    fireEvent.click(within(screen.getByRole('tablist', { name: 'Lọc theo trạng thái' })).getByRole('tab', { name: /Bạn đã xử lý/ }));
-    fireEvent.click(within(screen.getByRole('group', { name: 'Giao diện' })).getByRole('button', { name: 'Cũ' }));
-    const tabs = screen.getByRole('tablist', { name: 'Lọc theo trạng thái' });
-    expect(within(tabs).queryByRole('tab', { name: /Bạn đã xử lý/ })).toBeNull();
-    expect(within(tabs).getByRole('tab', { selected: true }).textContent).toMatch(/^Đang xử lý/);
-    // Quay lại giao diện mới: tab vẫn còn.
-    fireEvent.click(within(screen.getByRole('group', { name: 'Giao diện' })).getByRole('button', { name: 'Mới' }));
-    expect(within(screen.getByRole('tablist', { name: 'Lọc theo trạng thái' })).getByRole('tab', { name: /Bạn đã xử lý/ })).toBeTruthy();
   });
 });
 
@@ -568,8 +531,8 @@ describe('Giao diện mới - cửa sổ hồ sơ', () => {
     expect((within(modal()).getByRole('textbox') as HTMLTextAreaElement).placeholder).toBe('Ý kiến / ghi chú…');
     unmount();
 
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
-    render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} />);
+    // Chế độ nhúng (drawer hồ sơ) vẫn là khung xử lý đầy đủ: khung thả tệp mở bằng nút "Đính kèm tài liệu".
+    render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} initialInstanceId="inst-1" embedded />);
     fireEvent.click(screen.getByRole('button', { name: /Đính kèm tài liệu/ }));
     expect(screen.getByRole('button', { name: 'Chọn tệp từ máy tính' })).toBeTruthy();
     expect(screen.queryByText('Tệp sẽ được tải lên tự động khi bạn bấm gửi phê duyệt')).toBeNull();
@@ -905,9 +868,8 @@ describe('Giao diện mới - hàng nút thao tác ghim đáy cửa sổ', () =>
     await waitFor(() => expect(onAction).toHaveBeenLastCalledWith('inst-1', 'approve', undefined, undefined, {}));
   });
 
-  it('giao diện cũ không gắn hàng ghim của giao diện mới', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
-    render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} />);
+  it('chế độ nhúng không gắn hàng ghim của cửa sổ hồ sơ', () => {
+    render(<WorkspaceBoard {...baseProps} instances={[makeInstance()]} initialInstanceId="inst-1" embedded />);
     expect(document.querySelector('[data-pinned-actions]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Hoàn tất' })).toBeTruthy();
   });
@@ -1114,12 +1076,11 @@ describe('Giao diện mới - tiến độ từng người trong bước (Xem x�
     expect(returned.textContent).toContain('Thiếu hoá đơn');
   });
 
-  it('giao diện cũ không thêm dòng tiến độ từng người', () => {
-    window.localStorage.setItem(CASE_LAYOUT_STORAGE_KEY, 'legacy');
+  it('chế độ nhúng không thêm dòng tiến độ từng người', () => {
     const instance = makeInstance({
       steps: [step(1, 'completed', 'Chuẩn bị hồ sơ'), step(2, 'completed', 'Quản lý duyệt'), { ...step(3, 'ready', 'Lập phiếu chi'), assignments }, step(4, 'pending', 'Kế toán ghi sổ')],
     });
-    render(<WorkspaceBoard {...baseProps} instances={[instance]} />);
+    render(<WorkspaceBoard {...baseProps} instances={[instance]} initialInstanceId="inst-1" embedded />);
     expect(document.querySelector('[data-stage-progress]')).toBeNull();
   });
 });

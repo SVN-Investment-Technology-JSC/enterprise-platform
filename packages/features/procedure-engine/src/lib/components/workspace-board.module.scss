@@ -30,14 +30,6 @@
   color: var(--ink);
 }
 
-/* Nút của trang: bình thường nằm trên dòng đường dẫn của khung module. */
-.topBar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .primary,
 .ghost,
 .danger {
@@ -95,141 +87,7 @@
   cursor: not-allowed;
 }
 
-.viewToggle {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: #eceef2;
-}
-
-.viewToggle button {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.viewToggle .viewToggleOn {
-  background: #ffffff;
-  color: var(--accent-ink);
-  font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
-}
-
 /* ---- Thanh lọc ---- */
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #ffffff;
-}
-
-.statusTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.statusTab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #374151;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.statusTab:hover {
-  background: #f4f6f9;
-}
-
-.statusTabCount {
-  min-width: 20px;
-  box-sizing: border-box;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--line);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
-}
-
-.statusTabUrgent .statusTabCount {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.statusTabOn,
-.statusTabOn:hover {
-  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
-  color: #1a1a1a;
-  font-weight: 600;
-}
-
-.statusTabOn .statusTabCount {
-  background: rgba(0, 0, 0, 0.12);
-  color: #1a1a1a;
-}
-
-.toolbarFilters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.searchWrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 230px;
-  max-width: 100%;
-}
-
-.searchIcon {
-  position: absolute;
-  left: 10px;
-  display: flex;
-  color: #9ca3af;
-  pointer-events: none;
-}
-
-.search {
-  width: 100%;
-  height: 34px;
-  box-sizing: border-box;
-  padding: 0 10px 0 30px;
-  border: 1px solid var(--control);
-  border-radius: 8px;
-  background: #fafbfc;
-  font: inherit;
-  font-size: 14px;
-  color: var(--ink);
-  outline: none;
-}
-
 .filterSelect {
   width: 136px;
   height: 34px;
@@ -257,63 +115,31 @@
   cursor: pointer;
 }
 
-.search:focus,
 .filterSelect:focus,
 .compactSelect:focus {
   border-color: var(--accent-strong);
   box-shadow: 0 0 0 3px rgba(255, 201, 10, 0.22);
 }
 
-.resetBtn {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--blue-hover);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.resetBtn:hover {
-  background: var(--blue-light);
-}
-
 /* ========================================================================= */
-/* KHUNG CHIA ĐÔI: DANH SÁCH + CHI TIẾT                                      */
+/* KHUNG CHI TIẾT KHI NHÚNG (drawer hồ sơ; màn chính dùng case-layout-a)     */
 /* ========================================================================= */
-
-// Cao vừa màn hình, mỗi bên tự cuộn bên trong: chọn hồ sơ ở cuối danh sách vẫn
-// thấy ngay chi tiết, trang không có hai thanh cuộn.
-.split {
-  display: grid;
-  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
-  gap: 12px;
-  height: calc(100dvh - 188px);
-  min-height: 560px;
-}
 
 // Nhúng trong drawer: chỉ có khung chi tiết, cao theo khung chứa chứ không theo màn hình.
 .embedded {
   height: 100%;
   min-height: 0;
-
-  .split {
-    grid-template-columns: minmax(0, 1fr);
-    height: 100%;
-    min-height: 0;
-    flex: 1;
-  }
 }
 
-// Dạng bảng cần chỗ cho sáu cột.
-.splitTable {
-  grid-template-columns: minmax(0, 1.6fr) minmax(400px, 1fr);
+.split {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
 }
 
-.listPane,
 .detailPane {
   display: flex;
   flex-direction: column;
@@ -323,169 +149,6 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   background: #ffffff;
-}
-
-.listHead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 10px 0 14px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  color: var(--faint);
-}
-
-.listHead > span {
-  flex: 1;
-}
-
-.listHead strong {
-  color: var(--ink);
-}
-
-.listBody {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-/* Một hồ sơ trên danh sách: mã · quy trình · SLA / tiêu đề / bước đang ở. */
-.caseRow {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  /* QT-U6: thẻ hồ sơ cao hơn một chút cho thoáng. */
-  padding: 14px 14px 14px 16px;
-  border: 0;
-  border-bottom: 1px solid #f1f3f6;
-  background: #ffffff;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.caseRow:hover {
-  background: #f8f9fb;
-}
-
-.caseRowOn,
-.caseRowOn:hover {
-  background: var(--accent-soft);
-}
-
-.caseRowOn::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-}
-
-.caseRowTop {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--faint);
-}
-
-.caseRowProc {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.caseRowProc::before {
-  content: '·';
-  margin-right: 8px;
-}
-
-.caseRowTitle {
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  /* QT-U6: tên hồ sơ ở thẻ preview tối đa 2 dòng. */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  word-break: break-word;
-}
-
-.caseRowFoot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.caseRowStep {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Mã dự án của hồ sơ trên thẻ danh sách. */
-.caseRowProject {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 180px;
-  padding: 1px 6px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--blue-light);
-  color: var(--blue-hover);
-  font-size: 12px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.caseRowPct {
-  width: 32px;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.miniProgressBar {
-  display: block;
-  flex-shrink: 0;
-  width: 42px;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--line);
-}
-
-.miniProgressFill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--blue);
-}
-
-.code {
-  color: var(--faint);
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
 }
 
 .badge {
@@ -575,135 +238,6 @@
 .slaNone {
   color: #9ca3af;
   font-size: 13px;
-}
-
-/* ---- Dạng bảng ---- */
-.masterTable {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
-  font-size: 14px;
-}
-
-.masterTable th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  height: 38px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--line);
-  background: #fafbfc;
-  color: var(--faint);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  text-align: left;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.masterTable td {
-  height: 44px;
-  padding: 0 10px;
-  overflow: hidden;
-  border-bottom: 1px solid #f1f3f6;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.masterTable th:nth-child(1) { width: 150px; }
-.masterTable th:nth-child(3) { width: 88px; }
-.masterTable th:nth-child(4) { width: 58px; }
-.masterTable th:nth-child(5) { width: 100px; }
-.masterTable th:nth-child(6) { width: 104px; }
-
-.masterTableRow {
-  cursor: pointer;
-}
-
-.masterTableRow:hover td {
-  background: #f8f9fb;
-}
-
-.masterTableRowActive td,
-.masterTableRowActive:hover td {
-  background: var(--accent-soft);
-}
-
-.masterTableRowActive td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-/* Tiêu đề được xuống tối đa hai dòng: đọc được tên hồ sơ mà không phải mở chi tiết. */
-.masterTable .tdTitle {
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: normal;
-}
-
-.clamp2 {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.tdMuted {
-  color: var(--faint);
-}
-
-.tdNum {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-/* ---- Phân trang ---- */
-.pager {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 10px 0 14px;
-  border-top: 1px solid var(--line);
-  color: var(--faint);
-  font-size: 13px;
-}
-
-.pagerInfo {
-  flex: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.pagerPage {
-  min-width: 34px;
-  color: var(--ink);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.pagerBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: #ffffff;
-  color: #374151;
-  cursor: pointer;
-}
-
-.pagerBtn:hover:not(:disabled) {
-  background: #f4f6f9;
-}
-
-.pagerBtn:disabled {
-  color: #c4c8cf;
-  cursor: not-allowed;
 }
 
 /* ---- Khung chi tiết ---- */
@@ -1248,17 +782,6 @@
 .roleI { background: #f3f4f6; color: #374151; }
 
 @media (max-width: 1100px) {
-  .split,
-  .splitTable {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-    min-height: 0;
-  }
-
-  .listPane {
-    max-height: 520px;
-  }
-
   .detailPane {
     overflow: visible;
   }
@@ -3900,7 +3423,6 @@
   line-height: 1.35;
 }
 
-
 .modalCloseBtn {
   display: inline-flex;
   align-items: center;
@@ -4672,6 +4194,7 @@
   color: #64748b;
   border: 1px solid #e2e8f0;
 }
+
 .linkedStatus_reversed { background: #fff7ed; color: #9a3412; }
 
 /* ========================================================================= */
@@ -4735,7 +4258,6 @@
     border-color: #e2e8f0;
   }
 }
-
 
 /* ---------- Rẽ nhánh trên timeline ---------- */
 .timelineDecision {
@@ -4802,18 +4324,6 @@
 /* SearchableSelect ở đầu danh sách và chân phân trang (quy chuẩn không dùng <select> gốc). */
 .filterCombo {
   width: 190px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.sortCombo {
-  width: 120px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.pagerCombo {
-  width: 112px;
   min-width: 0;
   font-size: 13px;
 }
