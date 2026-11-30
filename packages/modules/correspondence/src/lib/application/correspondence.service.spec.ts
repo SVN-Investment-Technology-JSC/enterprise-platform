@@ -69,7 +69,7 @@ const financeHead = actor('u-fin-head', { canCreateOutgoing: true });
 const lawyer = actor('u-lawyer');
 const legalHead = actor('u-legal-head');
 const outsider = actor('u-outsider');
-const configurer = actor('u-config', { canConfigure: true });
+const configurer = actor('u-config', { canConfigure: true, canManageDelegations: true });
 
 const organization: OrganizationSnapshot = {
   nodes: [
@@ -1219,6 +1219,33 @@ describe('Quy trình chuẩn văn bản đến: dựng bằng cấu hình', () =
     });
     const later = await service.create(clerk, intake);
     expect((await service.dispatch(clerk, later.id, { kind: 'finance', urgency: 'normal' })).currentAssigneeNames).toEqual(['Nguyễn Văn An']);
+  });
+
+  it('tách quyền quản lý ủy quyền duyệt khỏi cấu hình chung', async () => {
+    const { service } = setup();
+    const configOnly = actor('u-config-only', { canConfigure: true, canManageDelegations: false });
+    const delegator = actor('u-deleg', { canConfigure: false, canManageDelegations: true });
+
+    const saved = await service.saveSettings(configOnly, {
+      ...DEFAULT_CORRESPONDENCE_SETTINGS,
+      incomingSuffix: 'CV-NEW',
+    });
+    expect(saved.incomingSuffix).toBe('CV-NEW');
+
+    await expect(
+      service.saveSettings(configOnly, {
+        ...saved,
+        delegations: [{ fromUserId: 'u-leader', toUserId: 'u-leader-2', fromDate: '2026-11-10', toDate: '2026-11-15' }],
+      }),
+    ).rejects.toThrow('Bạn không có quyền quản lý ủy quyền duyệt công văn.');
+
+    const updated = await service.saveSettings(delegator, {
+      ...saved,
+      incomingSuffix: 'SHOULD-BE-IGNORED',
+      delegations: [{ fromUserId: 'u-leader', toUserId: 'u-leader-2', fromDate: '2026-11-10', toDate: '2026-11-15' }],
+    });
+    expect(updated.incomingSuffix).toBe('CV-NEW');
+    expect(updated.delegations).toHaveLength(1);
   });
 
   it('tiếp nhận: phân loại sơ bộ (bì, niêm phong, số tờ, số bản), văn bản gửi đích danh báo người nhận', async () => {

@@ -95,6 +95,8 @@ export function CorrespondenceScreen() {
   const shown: ListView | 'settings' = view === 'letters' ? base : view;
   const drawerId = view === 'letters' ? sub : undefined;
   const canConfigure = Boolean(capabilities?.canConfigure || capabilities?.isTenantAdmin);
+  const canManageDelegations = Boolean(capabilities?.canManageDelegations || capabilities?.isTenantAdmin);
+  const canOpenSettings = canConfigure || canManageDelegations;
   // Văn thư hay bộ phận tổng hợp (xem báo cáo) theo dõi, đôn đốc.
   const canTrack = Boolean(capabilities?.canRegister || capabilities?.canReadReports || capabilities?.isTenantAdmin);
   // Sổ theo dõi công văn (trong Báo cáo): văn thư, người xem báo cáo, quản trị.
@@ -174,7 +176,7 @@ export function CorrespondenceScreen() {
       collapsible
       collapsed={railCollapsed}
       onCollapsedChange={setRailCollapsed}
-      settings={canConfigure ? { label: 'Cấu hình', active: view === 'settings', onOpen: () => navigate('settings') } : undefined}
+      settings={canOpenSettings ? { label: 'Cấu hình', active: view === 'settings', onOpen: () => navigate('settings') } : undefined}
       actions={headActions}
       banner={
         <>
@@ -187,8 +189,8 @@ export function CorrespondenceScreen() {
         </>
       }
     >
-      {!status || provisioning || !config ? null : shown === 'settings' && canConfigure ? (
-        <ConfigView config={config} directory={directory} onChanged={reloadConfig} />
+      {!status || provisioning || !config ? null : shown === 'settings' && canOpenSettings ? (
+        <ConfigView config={config} directory={directory} canConfigure={canConfigure} canManageDelegations={canManageDelegations} onChanged={reloadConfig} />
       ) : shown === 'overview' ? (
         overview ? (
           <OverviewView

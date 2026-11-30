@@ -1341,6 +1341,7 @@ export interface CorrespondenceCapabilities {
   readonly canExportLedger?: boolean;
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
+  readonly canManageDelegations?: boolean;
 }
 
 export interface CorrespondenceStatus {

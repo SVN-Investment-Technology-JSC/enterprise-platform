@@ -55,6 +55,7 @@ export interface CorrespondenceActor {
   readonly canReadConfidential: boolean;
   readonly canReadReports: boolean;
   readonly canConfigure: boolean;
+  readonly canManageDelegations?: boolean;
 }
 
 /* ---------------------------------------------------------------- bản ghi */

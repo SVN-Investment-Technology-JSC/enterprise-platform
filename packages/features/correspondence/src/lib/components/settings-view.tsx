@@ -26,10 +26,14 @@ import { Field, SelectField } from './form-dialog';
 export function SettingsView({
   settings,
   directory,
+  canConfigure = true,
+  canManageDelegations = true,
   onSaved,
 }: {
   readonly settings: CorrespondenceSettings;
   readonly directory?: CorrespondenceDirectory;
+  readonly canConfigure?: boolean;
+  readonly canManageDelegations?: boolean;
   readonly onSaved: (next: CorrespondenceSettings) => void;
 }) {
   const [form, setForm] = useState({ ...settings, defaultDueDays: String(settings.defaultDueDays) });
@@ -142,6 +146,7 @@ export function SettingsView({
           delegations={form.delegations ?? []}
           people={people}
           nameOf={nameOf}
+          disabled={!canManageDelegations}
           onChange={(delegations) => set('delegations', delegations)}
         />
         <SelectField label="Khi văn thư giao công văn đến cho phòng ban">
@@ -224,11 +229,13 @@ function DelegationsField({
   delegations,
   people,
   nameOf,
+  disabled = false,
   onChange,
 }: {
   readonly delegations: readonly Delegation[];
   readonly people: readonly { readonly userId: string; readonly name: string }[];
   readonly nameOf: ReadonlyMap<string, string>;
+  readonly disabled?: boolean;
   readonly onChange: (delegations: Delegation[]) => void;
 }) {
   const options = people.map((person) => ({ value: person.userId, label: person.name }));
@@ -238,6 +245,7 @@ function DelegationsField({
   return (
     <div className={styles.field} role="group" aria-label="Ủy quyền duyệt">
       <span className={styles.fieldLabel}>Ủy quyền duyệt</span>
+      {disabled ? <span className={styles.hint}>Cần quyền Quản lý ủy quyền duyệt công văn để thay đổi mục này.</span> : null}
       {delegations.map((item, index) => {
         const active = item.fromDate <= today && today <= item.toDate;
         return (
@@ -266,6 +274,7 @@ function DelegationsField({
               type="button"
               className={styles.iconButton}
               aria-label={`Bỏ ủy quyền ${index + 1}`}
+              disabled={disabled}
               onClick={() => onChange(delegations.filter((_, at) => at !== index))}
             >
               <X size={14} />
@@ -282,7 +291,7 @@ function DelegationsField({
         <button
           type="button"
           className={styles.buttonGhost}
-          disabled={delegations.length >= MAX_DELEGATIONS}
+          disabled={disabled || delegations.length >= MAX_DELEGATIONS}
           onClick={() => onChange([...delegations, { fromUserId: '', toUserId: '', fromDate: today, toDate: today }])}
         >
           <Plus size={14} /> Thêm ủy quyền

@@ -60,13 +60,17 @@ const TABS: readonly { readonly id: ConfigTab; readonly label: string }[] = [
 export function ConfigView({
   config,
   directory,
+  canConfigure = true,
+  canManageDelegations = true,
   onChanged,
 }: {
   readonly config: CorrespondenceConfig;
   readonly directory?: CorrespondenceDirectory;
+  readonly canConfigure?: boolean;
+  readonly canManageDelegations?: boolean;
   readonly onChanged: () => void;
 }) {
-  const [tab, setTab] = useState<ConfigTab>('workflows');
+  const [tab, setTab] = useState<ConfigTab>(canConfigure ? 'workflows' : 'settings');
   return (
     <div className={styles.page}>
       <div className={styles.tabs} role="tablist">
@@ -85,7 +89,13 @@ export function ConfigView({
       </div>
       {tab === 'register' ? (
         <>
-          <SettingsView settings={config.settings} directory={directory} onSaved={() => onChanged()} />
+          <SettingsView
+            settings={config.settings}
+            directory={directory}
+            canConfigure={canConfigure}
+            canManageDelegations={canManageDelegations}
+            onSaved={() => onChanged()}
+          />
           <RegisterManager config={config} onChanged={onChanged} />
         </>
       ) : tab === 'catalog' ? (

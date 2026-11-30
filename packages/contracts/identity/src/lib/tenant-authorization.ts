@@ -561,6 +561,7 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Văn thư',
     label: 'Cấu hình văn thư: danh mục, quy trình duyệt, người duyệt, sổ và đánh số',
   },
+  { key: 'correspondence.delegation.manage', group: 'Văn thư', label: 'Quản lý ủy quyền duyệt công văn' },
   { key: 'correspondence.letter.mention-confidential', group: 'Văn thư', label: 'Nhắc tên để chia sẻ công văn mật' },
   { key: 'correspondence.letter.revoke', group: 'Văn thư', label: 'Đề nghị thu hồi công văn đã ban hành hoặc hoàn tất' },
   { key: 'correspondence.letter.delete', group: 'Văn thư', label: 'Xoá công văn đã huỷ' },
@@ -722,6 +723,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
     'correspondence.letter.archive',
     'correspondence.report.read',
     'correspondence.config',
+    'correspondence.delegation.manage',
   ],
   'correspondence.letter.read-all': ['correspondence.read'],
   'correspondence.letter.confidential': ['correspondence.read', 'correspondence.letter.read-all'],
@@ -736,6 +738,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'correspondence.report.read': ['correspondence.read'],
   'correspondence.ledger.export': ['correspondence.read'],
   'correspondence.config': ['correspondence.read'],
+  'correspondence.delegation.manage': ['correspondence.read'],
   // Mạng nội bộ: đăng bài hay kiểm duyệt cũng xem được bảng tin; kiểm duyệt gồm quyền đăng.
   'social.group.admin': ['social.read'],
   'social.manage': ['social.read', 'social.post.write', 'social.post.moderate'],
