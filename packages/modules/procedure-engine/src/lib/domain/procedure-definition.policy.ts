@@ -3,10 +3,12 @@ import {
   PROCEDURE_RACI_ROLES,
   PROCEDURE_STAGE_ORDER,
   type CreateProcedureDefinitionRequest,
+  type ProcedureApprovalExceptionCatalog,
   type ProcedureDefinition,
   type ProcedureValidationIssue,
   type ProcedureValidationReport,
 } from '@enterprise-platform/contracts-procedure-engine';
+import { collectApprovalExceptionIssues } from './procedure-approval-exception.js';
 import { validateAttributeDefinitions } from './procedure-attributes.js';
 import { ProcedureEngineError } from './procedure-engine.error.js';
 import { FINANCE_STEP_ISSUE_PREFIX, validateStepIntegrationDraft } from './procedure-finance-step.js';
@@ -139,6 +141,8 @@ export function validateDefinitionDraft(
 
 export function validateDefinitionForPublish(
   definition: ProcedureDefinition,
+  /** Danh mục ngoại lệ hiện hành; vắng mặt coi như rỗng, nên bước bật duyệt ngoại lệ sẽ bị chặn (an toàn). */
+  exceptionCatalog?: ProcedureApprovalExceptionCatalog,
 ): void {
   if (definition.status !== 'draft') {
     throw new ProcedureEngineError(
@@ -243,6 +247,9 @@ export function validateDefinitionForPublish(
   const flow = collectFlowIssues(definition);
   const firstError = flow.errors[0];
   if (firstError) throw new ProcedureEngineError('validation', firstError.message);
+
+  const exceptionError = collectApprovalExceptionIssues(definition, exceptionCatalog).errors[0];
+  if (exceptionError) throw new ProcedureEngineError('validation', exceptionError.message);
 }
 
 /**
@@ -251,11 +258,19 @@ export function validateDefinitionForPublish(
  * Luật cũ ném ở lỗi đầu tiên nên chỉ lấy được một lỗi từ đó; luật rẽ nhánh thì
  * liệt kê đủ. Cảnh báo không chặn công bố.
  */
-export function inspectDefinitionForPublish(definition: ProcedureDefinition): ProcedureValidationReport {
+export function inspectDefinitionForPublish(
+  definition: ProcedureDefinition,
+  exceptionCatalog?: ProcedureApprovalExceptionCatalog,
+): ProcedureValidationReport {
   const flow = collectFlowIssues(definition);
   const errors: ProcedureValidationIssue[] = [...flow.errors];
   try {
-    validateDefinitionForPublish({ ...definition, gateways: [] });
+    // Không truyền danh mục: lỗi ngoại lệ được gom riêng bên dưới, không để lọt vào đây trùng hai lần.
+    validateDefinitionForPublish({
+      ...definition,
+      gateways: [],
+      steps: definition.steps.map((step) => ({ ...step, exceptionApproval: undefined })),
+    });
   } catch (error) {
     if (!(error instanceof ProcedureEngineError)) throw error;
     // Bản không-gateway có thể báo sai về rollback C khi luồng có nhánh; luật đó
@@ -281,5 +296,6 @@ export function inspectDefinitionForPublish(definition: ProcedureDefinition): Pr
       }
     }
   }
-  return { errors, warnings: flow.warnings };
+  const exceptions = collectApprovalExceptionIssues(definition, exceptionCatalog);
+  return { errors: [...errors, ...exceptions.errors], warnings: [...flow.warnings, ...exceptions.warnings] };
 }

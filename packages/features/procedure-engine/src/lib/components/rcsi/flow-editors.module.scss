@@ -86,3 +86,6 @@
 .mappingLabel { color: #334155; font-size: .8rem; font-weight: 700; }
 .mappingLabel em { color: #dc2626; font-style: normal; }
 @media (max-width: 640px) { .mappingRow { grid-template-columns: 1fr; } }
+.exceptionList { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.exceptionItem { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .35rem .6rem; border: 1px solid #dbe3ed; border-radius: .4rem; background: #fff; font-size: .82rem; font-weight: 600; color: #334155; }
+.exceptionItemMissing { border-color: #f5d7a1; color: #8a5b00; background: #fdf3e2; }

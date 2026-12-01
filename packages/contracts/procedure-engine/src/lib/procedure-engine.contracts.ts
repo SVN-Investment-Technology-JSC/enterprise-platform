@@ -191,6 +191,11 @@ export interface ProcedureStepDefinition {
   attributes?: ProcedureAttributeDefinition[];
   /** Bước tích hợp (ví dụ bước Tài chính): việc làm thật nằm ở module khác. */
   integration?: ProcedureStepIntegration;
+  /**
+   * Duyệt ngoại lệ: admin chọn sẵn ở ma trận các ngoại lệ áp cho bước này; lúc chạy người dùng không chọn gì.
+   * Vắng mặt hoặc `enabled = false` = tắt, hồ sơ chạy như trước.
+   */
+  exceptionApproval?: ProcedureStepExceptionApproval;
   assignments: ProcedureRaciAssignment[];
 }
 
@@ -341,6 +346,72 @@ export interface ProcedureInstanceStep {
   dynamicAssignments?: ProcedureRaciAssignment[];
   /** Log phân giải người duyệt động, một mục cho mỗi lần kích hoạt. */
   resolutions?: ProcedureAssignmentResolution[];
+  /**
+   * Chụp từ định nghĩa lúc khởi tạo: bước này dùng duyệt ngoại lệ nào (bản chụp lúc công bố). Vắng mặt = không dùng.
+   */
+  exceptionApproval?: ProcedureStepExceptionApproval;
+  /**
+   * Các pha đã bị bỏ qua theo ngoại lệ ở lần kích hoạt gần nhất. Assignment tương ứng đã được chuyển khỏi `assignments`
+   * nên pha đó không còn chạy; bản gốc của chúng nằm trong `exceptionOriginalAssignments` để phục hồi khi bước bị trả về.
+   */
+  exemptions?: ProcedureStepExemption[];
+  /** Bản gốc `assignments` trước khi áp ngoại lệ; dùng để phục hồi khi bước kích hoạt lại. */
+  exceptionOriginalAssignments?: ProcedureRaciAssignment[];
+}
+
+/** Vai được phép cấu hình trong ngoại lệ: người thực hiện (R), người duyệt (A), người được hỏi ý kiến (C). */
+export type ProcedureApprovalExceptionRole = 'R' | 'A' | 'C';
+
+export const PROCEDURE_APPROVAL_EXCEPTION_ROLES: readonly ProcedureApprovalExceptionRole[] = [
+  'R',
+  'A',
+  'C',
+];
+
+export interface ProcedureApprovalExceptionSubject {
+  readonly subjectType: 'user' | 'position';
+  readonly subjectId: string;
+  readonly subjectLabel: string;
+}
+
+/** Một ngoại lệ trong danh mục `approval.exceptions`. `id` ổn định, không đổi khi đổi tên. */
+export interface ProcedureApprovalException {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly role: ProcedureApprovalExceptionRole;
+  readonly subject: ProcedureApprovalExceptionSubject;
+  readonly isActive: boolean;
+  readonly sortOrder: number;
+}
+
+export interface ProcedureApprovalExceptionCatalog {
+  readonly items: readonly ProcedureApprovalException[];
+}
+
+/** Bản chụp một ngoại lệ lúc công bố, để hồ sơ đang chạy không đổi khi admin sửa danh mục. */
+export interface ProcedureResolvedApprovalException {
+  readonly id: string;
+  readonly name: string;
+  readonly role: ProcedureApprovalExceptionRole;
+  readonly subject: ProcedureApprovalExceptionSubject;
+}
+
+export interface ProcedureStepExceptionApproval {
+  readonly enabled: boolean;
+  readonly exceptionIds: readonly string[];
+  /** Chụp lúc công bố; vắng mặt khi quy trình còn là bản nháp. */
+  readonly resolved?: readonly ProcedureResolvedApprovalException[];
+}
+
+/** Một pha đã bị bỏ qua theo ngoại lệ. */
+export interface ProcedureStepExemption {
+  readonly exceptionId: string;
+  readonly name: string;
+  /** Id của assignment đã được chuyển khỏi `assignments`. */
+  readonly assignmentId: string;
+  readonly role: ProcedureApprovalExceptionRole;
+  readonly subject: ProcedureApprovalExceptionSubject;
 }
 
 /**
@@ -638,6 +709,8 @@ export interface CreateProcedureStepInput {
   attributes?: ProcedureAttributeDefinition[];
   /** Bước tích hợp; `returnToStepId` được phép ghi mã bước khi bước đích chưa có id. */
   integration?: ProcedureStepIntegration;
+  /** Duyệt ngoại lệ của bước; server chuẩn hoá và chỉ chụp `resolved` lúc công bố. */
+  exceptionApproval?: ProcedureStepExceptionApproval;
   assignments: CreateProcedureRaciAssignmentInput[];
 }
 
@@ -1364,6 +1437,7 @@ export type ProcedurePermission = (typeof PROCEDURE_PERMISSIONS)[number];
 export const PROCEDURE_SETTINGS_KEYS = [
   'dashboard.cards',
   'catalog.group',
+  'approval.exceptions',
 ] as const;
 
 export type ProcedureSettingsKey = (typeof PROCEDURE_SETTINGS_KEYS)[number];
@@ -1394,6 +1468,7 @@ export interface ProcedureGroupCatalog {
 export interface ProcedureSettings {
   readonly 'dashboard.cards': ProcedureDashboardCardSelection;
   readonly 'catalog.group': ProcedureGroupCatalog;
+  readonly 'approval.exceptions': ProcedureApprovalExceptionCatalog;
 }
 
 export interface ProcedureSettingsEntry<TValue> {

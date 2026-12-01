@@ -189,9 +189,11 @@ export function isProcedureParticipant(
   if (instance.deletion) return false;
   if (actor.isOverride || actor.canReadAllInstances === true) return true;
   if (instance.initiatedBy === actor.userId) return true;
+  // Người bị bỏ pha theo ngoại lệ (assignment đã chuyển khỏi `assignments`, bản gốc ở `exceptionOriginalAssignments`)
+  // vẫn thấy hồ sơ, chỉ không còn việc phải làm.
   if (
     instance.steps.some((step) =>
-      step.assignments.some(
+      [...step.assignments, ...(step.exceptionOriginalAssignments ?? [])].some(
         (assignment) => assignment.role !== 'S' && matchesProcedureAssignment(assignment, actor),
       ),
     )
