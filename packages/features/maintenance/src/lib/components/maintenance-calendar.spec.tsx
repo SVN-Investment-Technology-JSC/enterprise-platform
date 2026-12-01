@@ -135,7 +135,8 @@ describe('Lịch bảo trì', () => {
     });
 
     it('khung thấp: ô gộp một dòng, không hiện tên máy nhưng vẫn đủ số việc', () => {
-      frame = { width: 1000, height: 300 };
+      // Đủ thấp cho cả tháng 5 hàng tuần lẫn 6 hàng tuần (ô cao = (khung - tiêu đề) / số hàng), không phụ thuộc ngày chạy test.
+      frame = { width: 1000, height: 180 };
       render(<MaintenanceCalendar fill schedules={[]} occurrences={machines(6)} frequency={frequency} />);
       const cell = todayCell();
       expect(within(cell).queryByText(/Máy số/)).toBeNull();
