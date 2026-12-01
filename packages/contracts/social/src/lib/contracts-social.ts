@@ -590,6 +590,12 @@ export const SOCIAL_EVENT_TYPES = {
   groupJoinDecided: 'social.group.join.decided',
   /** Đợt 2. Có báo cáo mới về nhóm/bài/bình luận; thông báo cho moderator hoặc admin nhóm. */
   reportCreated: 'social.report.created',
+  /**
+   * Bài thường vừa đăng lên Tường công ty (không thuộc nhóm, quyền xem toàn công ty, không phải thông báo/@all/cần
+   * xác nhận đã đọc — các loại đó đã báo qua `postPublished`). Chỉ để báo mọi người dùng (mức thông tin, tắt được);
+   * phát kèm `postPublished` của cùng bài, realtime không nghe sự kiện này.
+   */
+  wallPostPublished: 'social.wall.post.published',
 } as const;
 export type SocialEventType = (typeof SOCIAL_EVENT_TYPES)[keyof typeof SOCIAL_EVENT_TYPES];
 
@@ -617,6 +623,22 @@ export interface SocialPostPublishedPayload {
   readonly origin?: 'direct' | 'approved' | 'scheduled';
   /** Đợt 2: quyền xem của bài Tường công ty; thiếu là `company`. Khác `company` thì vẫn phát (cho realtime) nhưng thông báo (catalog) phải bỏ qua sự kiện này. */
   readonly visibility?: SocialPostVisibility;
+}
+
+/** Độ dài tối đa của đoạn trích nội dung bài gửi kèm `wallPostPublished`. */
+export const SOCIAL_WALL_POST_EXCERPT_MAX = 120;
+
+/** Payload `social.wall.post.published`. Chỉ phát cho bài toàn công ty nên được phép mang tiêu đề và đoạn trích. */
+export interface SocialWallPostPublishedPayload {
+  readonly postId: string;
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly title?: string;
+  /** Đoạn đầu nội dung (chữ thuần, tối đa `SOCIAL_WALL_POST_EXCERPT_MAX` ký tự); thiếu khi bài chỉ có ảnh/tệp/bình chọn. */
+  readonly excerpt?: string;
+  /** Người được nhắc trong bài đã có thông báo nhắc tên riêng nên không báo thêm. */
+  readonly mentionedUserIds?: readonly string[];
+  readonly origin?: 'direct' | 'approved' | 'scheduled';
 }
 
 export interface SocialCommentCreatedPayload {

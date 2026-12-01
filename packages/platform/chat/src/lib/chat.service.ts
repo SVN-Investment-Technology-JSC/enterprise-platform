@@ -44,7 +44,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { writeChatSignal, writeMentionEvent, writeMessageEvent } from './chat-events.js';
+import { writeChatSignal, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
@@ -592,14 +592,25 @@ export class ChatService {
     return this.loadMessage(principal, id);
   }
 
-  /** Thu hồi tin của chính mình (lúc nào cũng được): nội dung, tệp và cảm xúc bị xoá hẳn. */
+  /**
+   * Thu hồi tin của chính mình (lúc nào cũng được): nội dung, tệp và cảm xúc bị xoá hẳn. Cùng giao dịch ghi
+   * `core.chat.message.recalled` để thông báo "nhắc đến bạn" của tin này cũng bị gỡ nội dung.
+   */
   async recall(principal: TenantUserPrincipal, messageId: string): Promise<ChatMessageView> {
     const id = uuid(messageId, 'Mã tin nhắn');
     const keys = await this.databases.transaction(principal.tenantId, async (db) => {
       const message = await this.ownMessage(db, principal, id);
       const access = await this.requireAccess(db, principal, message.conversationId, true);
+      // Tính trước khi thu hồi (thu hồi xoá danh sách người được nhắc).
+      const pushed = await store.pushRecipientsAt(db, access.conversation, principal.userId, message.mentions, message.createdAt);
       const removed = await store.recallMessage(db, id);
       await this.signalMembers(db, principal, access.conversation, id, 'message.deleted');
+      await writeMessageRecalledEvent(
+        db,
+        principal.tenantId,
+        { messageId: id, conversationId: message.conversationId, actorUserId: principal.userId, recipientUserIds: pushed },
+        this.newId,
+      );
       return removed;
     });
     if (keys.length > 0) await this.storage.deleteObjects(keys).catch(() => undefined);

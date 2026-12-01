@@ -30,6 +30,8 @@ export function notificationDeepLink(value: string | undefined): string | undefi
   if (path === '/settings/modules') return '/applications';
   // Bảng điều khiển của core (kèm `#chat/<id>` để mở khung chat): luôn có, không phụ thuộc phân hệ.
   if (path === '/dashboard') return `${path}${url.search}${url.hash}`;
+  // Lịch biểu của core (kèm `?event=<id>&at=<lần lặp>` để mở đúng lịch).
+  if (path === '/calendar') return `${path}${url.search}${url.hash}`;
   if (['/workspace', '/inventory', '/maintenance'].includes(path)) return `/modules${path}${url.search}${url.hash}`;
   if (/^\/modules\/(procedure|workspace|hrm|finance|inventory|maintenance|social|crm|correspondence)(\/|$)/.test(path) ||
       ['/applications', '/login'].includes(path)) return `${path}${url.search}${url.hash}`;

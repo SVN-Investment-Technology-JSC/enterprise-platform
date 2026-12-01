@@ -2,8 +2,11 @@ import { PermanentMessageError } from '@enterprise-platform/adapter-events';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import type { NotificationPreference } from '@enterprise-platform/contracts-realtime';
 import {
+  DEFAULT_NOTIFICATION_WITHDRAWALS,
   effectiveDelivery,
+  NotificationWithdrawalRegistry,
   type NotificationPolicyRegistry,
+  type NotificationWithdrawalRule,
   type PostgresNotificationStore,
   type RecipientDirectory,
   type ResolvedNotificationPolicy,
@@ -12,6 +15,7 @@ import {
 export interface NotificationStorePort {
   preferences(userId: string): Promise<readonly NotificationPreference[]>;
   process: PostgresNotificationStore['process'];
+  withdrawByMessage: PostgresNotificationStore['withdrawByMessage'];
 }
 
 export interface NotificationTenantRuntime {
@@ -34,12 +38,27 @@ export class NotificationProcessor {
   constructor(
     private readonly tenants: NotificationTenantRuntimeRegistry,
     private readonly policies: NotificationPolicyRegistry,
+    private readonly withdrawals: NotificationWithdrawalRegistry = new NotificationWithdrawalRegistry(
+      DEFAULT_NOTIFICATION_WITHDRAWALS,
+    ),
   ) {}
 
   async handle(event: IntegrationEventEnvelope): Promise<NotificationProcessingOutcome> {
     validateEnvelope(event);
+    const withdrawal = this.withdrawals.find(event.type, event.version);
+    let withdrawn = 0;
+    if (withdrawal && (withdrawal.when?.(event.payload as Readonly<Record<string, unknown>>) ?? true)) {
+      const outcome = await this.withdraw(event, withdrawal);
+      // Sự kiện vừa gỡ nội dung cũ vừa tạo thông báo mới (vd. lịch bị huỷ): gỡ xong mới đi tiếp qua chính sách.
+      if (!withdrawal.alsoNotify || outcome.status !== 'processed') return outcome;
+      withdrawn = outcome.mutations;
+    }
     const policy = this.policies.find(event.type, event.version);
-    if (!policy) return { status: 'ignored', recipients: 0, mutations: 0 };
+    if (!policy) {
+      return withdrawn > 0
+        ? { status: 'processed', recipients: 0, mutations: withdrawn }
+        : { status: 'ignored', recipients: 0, mutations: 0 };
+    }
 
     const tenant = await this.tenants.resolve(event.tenantId);
     if (!tenant) {
@@ -55,9 +74,13 @@ export class NotificationProcessor {
       }
       throw error;
     }
-    if (!resolved) return { status: 'ignored', recipients: 0, mutations: 0 };
+    if (!resolved) {
+      return withdrawn > 0
+        ? { status: 'processed', recipients: 0, mutations: withdrawn }
+        : { status: 'ignored', recipients: 0, mutations: 0 };
+    }
 
-    let mutations = 0;
+    let mutations = withdrawn;
     for (const userId of resolved.recipients) {
       const preferences = await tenant.store.preferences(userId);
       const selected = preferences.find(
@@ -122,6 +145,40 @@ export class NotificationProcessor {
       mutations,
     };
   }
+
+  /**
+   * Nguồn bị thu hồi (vd. tin chat): gỡ nội dung khỏi thông báo đã tạo, trong một giao dịch của tenant. Lỗi DB thì
+   * ném ra để consumer thử lại (không ack mất); gọi lại an toàn vì store bỏ qua thông báo đã gỡ.
+   */
+  private async withdraw(
+    event: IntegrationEventEnvelope,
+    rule: NotificationWithdrawalRule,
+  ): Promise<NotificationProcessingOutcome> {
+    const messageId = validateWithdrawal(event, rule);
+    const tenant = await this.tenants.resolve(event.tenantId);
+    if (!tenant) return { status: 'tenant-inactive', recipients: 0, mutations: 0 };
+    const result = await tenant.store.withdrawByMessage(event.tenantId, {
+      module: rule.module,
+      sourceType: rule.sourceType,
+      messageId,
+      title: rule.title,
+      body: rule.body,
+    });
+    // Như handle(): lần trước có thể đã ghi xong mà chưa phát được sự kiện giao, nên luôn đẩy outbox thông báo.
+    await tenant.relay.flush();
+    return { status: 'processed', recipients: result.users, mutations: result.withdrawn };
+  }
+}
+
+/** Định dạng id tin (uuid); id hỏng thì sự kiện vào hàng chết thay vì thử lại mãi. */
+const MESSAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validateWithdrawal(event: IntegrationEventEnvelope, rule: NotificationWithdrawalRule): string {
+  const messageId = rule.messageId(event.payload as Readonly<Record<string, unknown>>);
+  if (!messageId || !MESSAGE_ID_PATTERN.test(messageId)) {
+    throw new PermanentMessageError(`${event.type} payload must carry a valid messageId.`);
+  }
+  return messageId;
 }
 
 function validateEnvelope(event: IntegrationEventEnvelope): void {

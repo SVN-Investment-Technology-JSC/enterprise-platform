@@ -669,6 +669,8 @@ describe('categoryLabel', () => {
     expect(categoryLabel('low-stock')).toBe('Tồn kho thấp');
     expect(categoryLabel('calendar-reminder')).toBe('Nhắc lịch');
     expect(categoryLabel('request-comment')).toBe('Trao đổi đơn từ');
+    expect(categoryLabel('wall-post')).toBe('Bài viết mới trên Tường công ty');
+    expect(categoryLabel('announcement')).toBe('Thông báo và bài cần đọc');
     expect(categoryLabel('new-category')).toBe('new-category');
   });
 });

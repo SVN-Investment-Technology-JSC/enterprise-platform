@@ -331,6 +331,23 @@ export type ChatTypingRecipients =
 export const CORE_CHAT_CHANGED_EVENT = 'core.chat.changed';
 /** Được nhắc tên trong chat; notification-worker tạo thông báo cho người được nhắc. */
 export const CORE_CHAT_MENTION_EVENT = 'core.chat.mention';
+/**
+ * Tin nhắn bị thu hồi; notification-worker gỡ nội dung khỏi thông báo "nhắc đến bạn" của tin đó (thu hồi nghĩa là
+ * không ai đọc lại được nội dung, kể cả trong chuông thông báo).
+ */
+export const CORE_CHAT_MESSAGE_RECALLED_EVENT = 'core.chat.message.recalled';
+
+/**
+ * Payload của `core.chat.message.recalled`: chỉ mang định danh, không mang nội dung tin. `recipientUserIds` là những
+ * người lúc gửi tin đã được chọn nhận thông báo đẩy (tính lại theo đúng quy tắc của `core.chat.message` tại thời điểm
+ * gửi); worker gửi đẩy dùng danh sách này để thay thông báo cũ trên máy bằng thông báo "đã thu hồi".
+ */
+export interface CoreChatMessageRecalledPayload {
+  readonly messageId: string;
+  readonly conversationId: string;
+  readonly actorUserId: string;
+  readonly recipientUserIds: readonly string[];
+}
 /** Đổi hoặc gỡ ảnh đại diện (Mạng nội bộ đã nghe sự kiện này để đăng hoạt động). */
 export const CORE_USER_AVATAR_UPDATED_EVENT = 'core.user.avatar-updated';
 
@@ -426,6 +443,23 @@ export interface CoreChatMessagePayload {
 export interface ChatPushMessage {
   readonly type: 'chat.message';
   /** Cùng thẻ với thông báo do trang tạo, để hai đường không hiện trùng. */
+  readonly tag: string;
+  readonly title: string;
+  readonly body: string;
+  readonly conversationId: string;
+  readonly url: string;
+  readonly icon: string;
+}
+
+/** Tiêu đề thông báo thay thế khi tin bị thu hồi (web push và FCM), không mang gì của tin gốc. */
+export const CHAT_RECALLED_NOTICE_TITLE = 'Tin nhắn đã được thu hồi';
+
+/**
+ * Đẩy tới service worker khi tin bị thu hồi: cùng `tag` với thông báo của tin gốc, nên thông báo cũ trên máy (nếu còn)
+ * bị thay bằng thông báo trung tính rồi tự đóng. Thông báo người nhận đã đọc hoặc chụp lại thì không rút được.
+ */
+export interface ChatPushRecalledMessage {
+  readonly type: 'chat.recalled';
   readonly tag: string;
   readonly title: string;
   readonly body: string;

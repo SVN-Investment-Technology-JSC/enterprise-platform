@@ -851,8 +851,58 @@ describe('tạo bài', () => {
     expect(post.status).toBe('published');
     expect(post.group).toBeUndefined();
     expect(post.author.name).toBe('Alice Nguyễn');
-    expect(types(h.store.events)).toEqual([SOCIAL_EVENT_TYPES.postPublished, SOCIAL_EVENT_TYPES.mentioned]);
+    expect(types(h.store.events)).toEqual([
+      SOCIAL_EVENT_TYPES.postPublished,
+      SOCIAL_EVENT_TYPES.wallPostPublished,
+      SOCIAL_EVENT_TYPES.mentioned,
+    ]);
     expect(h.store.events[0].payload).toMatchObject({ postId: post.id, origin: 'direct', authorName: 'Alice Nguyễn' });
+    expect(h.store.events[1]).toMatchObject({ aggregateType: 'social-post', aggregateId: post.id });
+    expect(h.store.events[1].payload).toEqual({
+      postId: post.id,
+      authorId: ALICE,
+      authorName: 'Alice Nguyễn',
+      title: 'Chào tuần mới',
+      excerpt: 'Xin chào mọi người',
+      mentionedUserIds: [BOB],
+      origin: 'direct',
+      actorUserId: ALICE,
+    });
+  });
+
+  it('bài thường Tường công ty báo toàn công ty; thông báo, @all, cần xác nhận, bài nhóm, quyền hẹp thì không phát thêm', async () => {
+    const h = harness();
+    const wallEvents = () => h.store.events.filter((e) => e.type === SOCIAL_EVENT_TYPES.wallPostPublished);
+    const cases: Array<[string, Parameters<typeof h.publishing.create>[0], Parameters<typeof h.publishing.create>[1], number]> = [
+      ['bài thường', alice, { bodyHtml: BODY }, 1],
+      ['thông báo', moderator, { bodyHtml: BODY, kind: 'announcement' }, 0],
+      ['@all', moderator, { bodyHtml: BODY, mentionsAll: true }, 0],
+      ['cần xác nhận đã đọc', alice, { bodyHtml: BODY, requiresReadConfirmation: true }, 0],
+      ['bài nhóm', bob, { bodyHtml: BODY, groupId: G_PUBLIC }, 0],
+      ['quyền xem phòng ban', alice, { bodyHtml: BODY, visibility: 'unit' }, 0],
+      ['chỉ mình tôi', alice, { bodyHtml: BODY, visibility: 'private' }, 0],
+    ];
+    for (const [label, actor, request, expected] of cases) {
+      h.store.events.length = 0;
+      await h.publishing.create(actor, request);
+      expect([label, wallEvents().length]).toEqual([label, expected]);
+      expect([label, h.store.events.filter((e) => e.type === SOCIAL_EVENT_TYPES.postPublished).length]).toEqual([label, 1]);
+    }
+  });
+
+  it('đoạn trích: chữ thuần, cắt ≤ 120 ký tự; bài chỉ có bình chọn thì không có đoạn trích', async () => {
+    const h = harness();
+    await h.publishing.create(alice, { bodyHtml: `<p>Mở đầu <b>đậm</b></p><p>${'chữ '.repeat(60)}</p>` });
+    const excerpt = String(h.store.events.find((e) => e.type === SOCIAL_EVENT_TYPES.wallPostPublished)?.payload['excerpt']);
+    expect(excerpt.startsWith('Mở đầu đậm chữ')).toBe(true);
+    expect([...excerpt].length).toBeLessThanOrEqual(120);
+    expect(excerpt.endsWith('…')).toBe(true);
+
+    h.store.events.length = 0;
+    await h.publishing.create(alice, { bodyHtml: '', poll: { question: 'Họp ngày nào?', options: ['Thứ hai', 'Thứ ba'] } });
+    const pollOnly = h.store.events.find((e) => e.type === SOCIAL_EVENT_TYPES.wallPostPublished);
+    expect(pollOnly?.payload).not.toHaveProperty('excerpt');
+    expect(pollOnly?.payload).not.toHaveProperty('title');
   });
 
   it('bật duyệt: người thường vào pending và chỉ phát post.pending; moderator đăng thẳng', async () => {
@@ -866,7 +916,7 @@ describe('tạo bài', () => {
     h.store.events.length = 0;
     const direct = await h.publishing.create(moderator, { bodyHtml: BODY });
     expect(direct.status).toBe('published');
-    expect(types(h.store.events)).toEqual([SOCIAL_EVENT_TYPES.postPublished]);
+    expect(types(h.store.events)).toEqual([SOCIAL_EVENT_TYPES.postPublished, SOCIAL_EVENT_TYPES.wallPostPublished]);
   });
 
   it('cài đặt duyệt không áp cho bài nhóm', async () => {
@@ -1067,10 +1117,13 @@ describe('duyệt và từ chối', () => {
     expect(types(h.store.events)).toEqual([
       SOCIAL_EVENT_TYPES.postModerated,
       SOCIAL_EVENT_TYPES.postPublished,
+      SOCIAL_EVENT_TYPES.wallPostPublished,
       SOCIAL_EVENT_TYPES.mentioned,
     ]);
     expect(h.store.events[0].payload).toMatchObject({ decision: 'approved', moderatorId: CAROL, authorId: ALICE });
     expect(h.store.events[1].payload).toMatchObject({ origin: 'approved', authorId: ALICE, mentionedUserIds: [BOB] });
+    // Bài chờ duyệt chưa báo ai ngoài moderator; duyệt xong mới báo toàn công ty, kèm tiêu đề bài.
+    expect(h.store.events[2].payload).toMatchObject({ origin: 'approved', authorId: ALICE, title: 'Cần duyệt' });
     await expect(h.publishing.get(bob, post.id)).resolves.toMatchObject({ status: 'published' });
   });
 
@@ -1115,6 +1168,8 @@ describe('duyệt và từ chối', () => {
     expect(published.status).toBe('published');
     expect(h.store.events[0]).toMatchObject({ type: SOCIAL_EVENT_TYPES.postPublished });
     expect(h.store.events[0].payload).toMatchObject({ origin: 'direct', title: 'Tiêu đề mới' });
+    expect(h.store.events[1]).toMatchObject({ type: SOCIAL_EVENT_TYPES.wallPostPublished });
+    expect(h.store.events[1].payload).toMatchObject({ title: 'Tiêu đề mới', excerpt: 'Đã bổ sung nội dung' });
   });
 
   it('người khác sửa bài bị từ chối không làm bài gửi lại', async () => {
@@ -1172,6 +1227,7 @@ describe('hẹn giờ', () => {
     const published = await h.publishing.publishNow(alice, post.id);
     expect(published.status).toBe('published');
     expect(h.store.events[0].payload).toMatchObject({ origin: 'direct' });
+    expect(types(h.store.events)).toContain(SOCIAL_EVENT_TYPES.wallPostPublished);
     await expectError(h.publishing.publishNow(alice, post.id), 'POST_STATE', 409);
   });
 
@@ -1228,6 +1284,12 @@ describe('hẹn giờ', () => {
 
     const published = h.store.events.filter((e) => e.type === SOCIAL_EVENT_TYPES.postPublished);
     expect(published.map((e) => e.payload['postId'])).toEqual([first.id, second.id]);
+    // Hẹn giờ: chưa tới giờ thì không báo; tới giờ mới báo toàn công ty (bài `later` chưa có).
+    const wall = h.store.events.filter((e) => e.type === SOCIAL_EVENT_TYPES.wallPostPublished);
+    expect(wall.map((e) => [e.payload['postId'], e.payload['origin']])).toEqual([
+      [first.id, 'scheduled'],
+      [second.id, 'scheduled'],
+    ]);
     expect(published[0].payload).toMatchObject({ origin: 'scheduled', mentionedUserIds: [BOB] });
     expect(h.store.events.filter((e) => e.type === SOCIAL_EVENT_TYPES.mentioned)).toHaveLength(1);
 

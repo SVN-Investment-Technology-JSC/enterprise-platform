@@ -1,5 +1,7 @@
 import type { Pool, PoolClient, QueryResult } from 'pg';
 import {
+  MAX_AGGREGATED_MESSAGE_IDS,
+  mergeAggregateData,
   PostgresNotificationStore,
   type NotificationEventInput,
   type ResolvedNotificationPolicy,
@@ -103,5 +105,41 @@ describe('PostgresNotificationStore transaction boundary', () => {
       store.process({ ...event, deepLink: '//external.example/path' }, policy),
     ).rejects.toThrow('deepLink must be a same-origin path');
     expect(database.statements).toEqual([]);
+  });
+});
+
+describe('mergeAggregateData (gộp thông báo)', () => {
+  it('lấy data của sự kiện mới nhất nhưng cộng dồn messageIds, bỏ trùng', () => {
+    expect(
+      mergeAggregateData(
+        { eventType: 'core.chat.mention', messageId: 'm1', messageIds: ['m1'], conversationId: 'c1' },
+        { eventType: 'core.chat.mention', messageId: 'm2', messageIds: ['m2'], conversationId: 'c1' },
+      ),
+    ).toEqual({ eventType: 'core.chat.mention', messageId: 'm2', messageIds: ['m1', 'm2'], conversationId: 'c1' });
+    expect(mergeAggregateData({ messageIds: ['m1', 'm2'] }, { messageId: 'm1', messageIds: ['m1'] })).toEqual({
+      messageId: 'm1',
+      messageIds: ['m2', 'm1'],
+    });
+  });
+
+  it('không thêm messageIds cho thông báo không dùng, và chỉ giữ số id mới nhất có giới hạn', () => {
+    expect(mergeAggregateData({ workItemId: '1' }, { workItemId: '2' })).toEqual({ workItemId: '2' });
+    expect(mergeAggregateData(null, undefined)).toEqual({});
+    const many = Array.from({ length: MAX_AGGREGATED_MESSAGE_IDS }, (_, index) => `m${index}`);
+    const merged = mergeAggregateData({ messageIds: [...many, 42] }, { messageIds: ['moi'] });
+    expect(merged.messageIds).toHaveLength(MAX_AGGREGATED_MESSAGE_IDS);
+    expect((merged.messageIds as string[]).at(-1)).toBe('moi');
+    expect(merged.messageIds).not.toContain('m0');
+  });
+});
+
+describe('withdrawByMessage (kiểm tra đầu vào)', () => {
+  it('thiếu id tin thì báo lỗi, không mở giao dịch', async () => {
+    const connect = jest.fn();
+    const store = new PostgresNotificationStore({ connect } as unknown as Pool);
+    await expect(
+      store.withdrawByMessage('tenant', { module: 'chat', sourceType: 'core_chat_message', messageId: ' ', title: 'a', body: 'b' }),
+    ).rejects.toThrow(TypeError);
+    expect(connect).not.toHaveBeenCalled();
   });
 });

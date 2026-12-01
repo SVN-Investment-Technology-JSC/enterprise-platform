@@ -13,6 +13,7 @@ describe('notification routes', () => {
     ['/hrm/payslips/payslip-a', '/modules/hrm/payslips?selected=payslip-a'],
     ['/maintenance/occurrences/occurrence-a', '/modules/maintenance#history/occurrence-a'],
     ['/chat/conversation-a', '/dashboard#chat/conversation-a'],
+    ['/calendar?event=e1&at=2026-12-02T01:00:00.000Z', '/calendar?event=e1&at=2026-12-02T01:00:00.000Z'],
   ])('resolves %s to the installed module route', (value, expected) => {
     expect(notificationDeepLink(value)).toBe(expected);
   });

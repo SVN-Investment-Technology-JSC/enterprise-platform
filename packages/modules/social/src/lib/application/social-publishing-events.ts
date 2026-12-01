@@ -1,13 +1,16 @@
 import {
   SOCIAL_EVENT_TYPES,
   SOCIAL_NOTIFY_RECIPIENT_MAX,
+  SOCIAL_WALL_POST_EXCERPT_MAX,
   type SocialPollChangedPayload,
   type SocialPostChangedPayload,
   type SocialPostModeratedPayload,
   type SocialPostPendingPayload,
   type SocialPostPublishedPayload,
   type SocialReactionChangedPayload,
+  type SocialWallPostPublishedPayload,
 } from '@enterprise-platform/contracts-social';
+import { htmlToPlainText } from '../domain/html-sanitizer.js';
 import type { OrganizationDirectory } from './organization-directory.port.js';
 import type { GroupMembershipPort } from './ports/group-membership.port.js';
 import type { ExtendedPostRow } from './ports/post-read-model.js';
@@ -18,11 +21,14 @@ import { UNKNOWN_USER_NAME, mentionEvents } from './social-views.js';
 
 export type PublishOrigin = 'direct' | 'approved' | 'scheduled';
 
-/** Thông tin tối thiểu của bài để dựng sự kiện. */
+/**
+ * Thông tin tối thiểu của bài để dựng sự kiện. `bodyHtml` (HTML đã làm sạch) dùng để trích đoạn đầu cho thông báo bài
+ * mới trên Tường công ty; thiếu thì thông báo chỉ nêu tiêu đề hoặc "đã đăng một bài viết".
+ */
 type EventPost = Pick<
   ExtendedPostRow,
   'id' | 'authorId' | 'title' | 'kind' | 'mentionsAll' | 'groupId' | 'groupName' | 'requiresReadConfirmation' | 'visibility'
->;
+> & { readonly bodyHtml?: string };
 
 function withActor<T extends object>(payload: T, actorUserId: string): Readonly<Record<string, unknown>> {
   return { ...payload, actorUserId };
@@ -161,6 +167,7 @@ export class PublishedEventBuilder {
         aggregateId: post.id,
         payload: withActor(payload, post.authorId),
       },
+      ...(notifiesWholeWall(post) ? [wallPostPublishedEvent(post, authorName, mentioned, origin)] : []),
       ...mentionEvents({ postId: post.id, authorId: post.authorId, authorName, mentionedUserIds: mentioned }),
     ];
   }
@@ -188,4 +195,52 @@ export class PublishedEventBuilder {
       .filter((id) => id.toLowerCase() !== post.authorId.toLowerCase())
       .slice(0, SOCIAL_NOTIFY_RECIPIENT_MAX);
   }
+}
+
+/**
+ * Bài thường trên Tường công ty (không thuộc nhóm, quyền xem toàn công ty) báo mọi người qua
+ * `social.wall.post.published`. Thông báo, bài @all và bài cần xác nhận đã đọc đã báo toàn công ty qua
+ * `social.post.published` (mức cần xử lý) nên không phát thêm, để mỗi bài chỉ có một thông báo.
+ */
+export function notifiesWholeWall(
+  post: Pick<EventPost, 'groupId' | 'visibility' | 'kind' | 'mentionsAll' | 'requiresReadConfirmation'>,
+): boolean {
+  if (post.groupId) return false;
+  if ((post.visibility ?? 'company') !== 'company') return false;
+  return post.kind === 'post' && !post.mentionsAll && !post.requiresReadConfirmation;
+}
+
+/** Đoạn đầu nội dung bài dạng chữ thuần, cắt theo từ, tối đa `SOCIAL_WALL_POST_EXCERPT_MAX` ký tự. */
+export function postExcerpt(bodyHtml: string | undefined, max = SOCIAL_WALL_POST_EXCERPT_MAX): string | undefined {
+  const plain = bodyHtml ? htmlToPlainText(bodyHtml) : '';
+  if (!plain) return undefined;
+  const chars = [...plain];
+  if (chars.length <= max) return plain;
+  const cut = chars.slice(0, max - 1).join('');
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+function wallPostPublishedEvent(
+  post: EventPost,
+  authorName: string,
+  mentioned: readonly string[],
+  origin: PublishOrigin,
+): SocialOutboxEvent {
+  const excerpt = postExcerpt(post.bodyHtml);
+  const payload: SocialWallPostPublishedPayload = {
+    postId: post.id,
+    authorId: post.authorId,
+    authorName,
+    ...(post.title ? { title: post.title } : {}),
+    ...(excerpt ? { excerpt } : {}),
+    ...(mentioned.length ? { mentionedUserIds: mentioned } : {}),
+    origin,
+  };
+  return {
+    type: SOCIAL_EVENT_TYPES.wallPostPublished,
+    aggregateType: 'social-post',
+    aggregateId: post.id,
+    payload: withActor(payload, post.authorId),
+  };
 }

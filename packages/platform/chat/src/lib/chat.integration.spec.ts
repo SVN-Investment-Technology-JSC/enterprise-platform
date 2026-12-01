@@ -656,6 +656,67 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
       expect(bodies).toEqual(['Đã gửi một ảnh']);
     });
 
+    it('thu hồi: sự kiện core.chat.message.recalled chỉ mang id, người nhận là người lúc gửi đã được đẩy; đẩy bản thay thế cùng thẻ', async () => {
+      const late = randomUUID();
+      await pool.query(
+        `INSERT INTO core_schema.users (id, username, full_name, email, password_hash, status, is_active)
+         VALUES ($1, 'late@test.local', 'Người vào sau', 'late@test.local', 'x', 'active', true)`,
+        [late],
+      );
+      const group = await chat.createGroup(an, { title: 'Thu hồi nhắc tên', memberIds: [ids.binh, ids.chi, ids.dung] });
+      await chat.updateConversation(chi, group.id, { muted: true });
+      await subscribe(ids.binh, 'binh-recall');
+      await subscribe(ids.dung, 'dung-recall');
+      await subscribe(late, 'late-recall');
+      await clearOutbox();
+      const sent = await chat.send(an, group.id, { body: '@Phạm Dũng check tag tên web', mentions: [ids.dung] });
+      const original = await lastMessageEvent();
+      // Vào nhóm sau khi gửi thì chưa từng nhận đẩy tin này; rời nhóm sau khi gửi thì vẫn có thể đã nhận.
+      await chat.addMembers(an, group.id, [late]);
+      await chat.removeMember(an, group.id, ids.dung);
+      await clearOutbox();
+
+      await chat.recall(an, sent.message.id);
+      const recalledEvents = await outbox('core.chat.message.recalled');
+      expect(recalledEvents).toHaveLength(1);
+      const recalled = recalledEvents[0];
+      expect(recalled).toEqual({
+        messageId: sent.message.id,
+        conversationId: group.id,
+        actorUserId: ids.an,
+        recipientUserIds: expect.any(Array),
+      });
+      expect((recalled.recipientUserIds as string[]).sort()).toEqual((original.recipientUserIds as string[]).sort());
+      expect((recalled.recipientUserIds as string[]).sort()).toEqual([ids.binh, ids.dung].sort());
+      expect(JSON.stringify(recalled)).not.toContain('check tag');
+
+      const delivered: { endpoint: string; payload: Record<string, unknown>; topic: string }[] = [];
+      const sender: PushSender = {
+        send: async (subscription, payload, options) =>
+          void delivered.push({ endpoint: subscription.endpoint, payload: JSON.parse(payload), topic: options.topic }),
+      };
+      // Hàng đợi còn tồn tin gốc mà tin đã thu hồi: không đẩy nội dung nữa.
+      expect(await new ChatPushDispatcher(sender).handle(pool, original)).toEqual({ sent: 0, removed: 0, failed: 0 });
+      expect(delivered).toEqual([]);
+
+      await new ChatPushDispatcher(sender).handleRecall(pool, recalled);
+      const endpoints = delivered.map((item) => item.endpoint);
+      expect(endpoints).toEqual(expect.arrayContaining([endpoint('binh-recall'), endpoint('dung-recall')]));
+      expect(endpoints.some((item) => /\/(late|chi|an|shared)-/.test(item))).toBe(false);
+      for (const item of delivered) {
+        expect(item.topic).toBe(group.id.replace(/-/g, ''));
+        expect(item.payload).toEqual({
+          type: 'chat.recalled',
+          tag: `ep-chat:${sent.message.id}`,
+          title: 'Tin nhắn đã được thu hồi',
+          body: '',
+          conversationId: group.id,
+          url: `/dashboard#chat/${group.id}`,
+          icon: '/brand-logo.jpg',
+        });
+      }
+    });
+
     it('khoá VAPID của công ty sinh một lần và giữ nguyên, kể cả khi api và worker cùng sinh', async () => {
       await pool.query(`DELETE FROM core_schema.web_push_keys`);
       const [first, second] = await Promise.all([resolveVapid(pool, {}), resolveVapid(pool, {})]);

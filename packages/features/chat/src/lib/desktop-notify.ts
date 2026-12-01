@@ -180,6 +180,26 @@ export async function notifyChat(notice: ChatNotice): Promise<ChatNoticeChannel>
   return channel;
 }
 
+/** Thông báo Windows do chính trang này tạo, theo id tin: để đóng ngay khi tin bị thu hồi. */
+const shownDesktop = new Map<string, Notification>();
+const MAX_TRACKED = 50;
+
+/**
+ * Tin bị thu hồi: đóng thông báo Windows của tin đó (nếu trang này đang giữ) để nội dung đã rút lại không còn treo
+ * trên màn hình. Thông báo do service worker tạo thì máy chủ gửi bản thay thế cùng thẻ (xem `chat-sw.js`). Người nhận
+ * đã đọc hay chụp màn hình thì không rút lại được.
+ */
+export function retractChatNotice(messageId: string): void {
+  const notification = shownDesktop.get(messageId);
+  if (!notification) return;
+  shownDesktop.delete(messageId);
+  try {
+    notification.close();
+  } catch {
+    // Đã đóng hoặc trình duyệt không cho đóng: bỏ qua.
+  }
+}
+
 function showDesktop(notice: ChatNotice): boolean {
   try {
     const notification = new window.Notification(notice.title, {
@@ -187,11 +207,18 @@ function showDesktop(notice: ChatNotice): boolean {
       icon: notice.icon ?? '/brand-logo.jpg',
       tag: `ep-chat:${notice.id}`,
     });
+    shownDesktop.set(notice.id, notification);
+    if (shownDesktop.size > MAX_TRACKED) {
+      const oldest = shownDesktop.keys().next().value;
+      if (oldest !== undefined) shownDesktop.delete(oldest);
+    }
     notification.onclick = () => {
+      shownDesktop.delete(notice.id);
       window.focus();
       notice.onClick?.();
       notification.close();
     };
+    notification.onclose = () => shownDesktop.delete(notice.id);
     return true;
   } catch {
     // Một số trình duyệt chỉ cho tạo thông báo qua service worker: báo trong trang thay thế.

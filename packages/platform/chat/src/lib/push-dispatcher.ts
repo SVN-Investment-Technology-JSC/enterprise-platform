@@ -1,14 +1,17 @@
 import {
   CHAT_COMPANY_TITLE,
+  CHAT_RECALLED_NOTICE_TITLE,
   chatNoticeTag,
   isAllowedPushEndpoint,
   type ChatPushMessage,
+  type ChatPushRecalledMessage,
   type CoreChatMessagePayload,
+  type CoreChatMessageRecalledPayload,
 } from '@enterprise-platform/contracts-chat';
 import * as webPush from 'web-push';
 import type { ChatDb } from './chat.store.js';
 import { resolveVapid, type VapidConfig } from './push-config.js';
-import { markFailed, markSent, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
+import { markFailed, markSent, messageRecalled, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
 
 export { generateVapidKeys, resolveVapid, vapidFromEnv, type VapidConfig } from './push-config.js';
 
@@ -94,6 +97,39 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
   };
 }
 
+export function parseRecalledPayload(value: unknown): CoreChatMessageRecalledPayload | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (!text(record.conversationId) || !text(record.messageId) || !text(record.actorUserId)) return null;
+  return {
+    conversationId: text(record.conversationId),
+    messageId: text(record.messageId),
+    actorUserId: text(record.actorUserId),
+    recipientUserIds: ids(record.recipientUserIds),
+  };
+}
+
+/**
+ * Thông báo thay thế khi tin bị thu hồi: cùng thẻ với thông báo của tin gốc ({@link pushMessageFor}) để máy thay thông
+ * báo cũ (nếu còn) bằng chữ trung tính; không mang tên người gửi hay nội dung tin.
+ */
+export function recalledPushMessageFor(payload: Pick<CoreChatMessageRecalledPayload, 'conversationId' | 'messageId'>): ChatPushRecalledMessage {
+  return {
+    type: 'chat.recalled',
+    tag: chatNoticeTag(payload.messageId),
+    title: CHAT_RECALLED_NOTICE_TITLE,
+    body: '',
+    conversationId: payload.conversationId,
+    url: `/dashboard#chat/${payload.conversationId}`,
+    icon: '/brand-logo.jpg',
+  };
+}
+
+/** Topic Web Push theo cuộc trò chuyện: tin chờ giao (máy đang tắt) bị tin sau cùng topic thay thế. */
+function pushTopic(conversationId: string): string {
+  return conversationId.replace(/-/g, '').slice(0, 32);
+}
+
 function statusOf(error: unknown): number | undefined {
   const status = (error as { statusCode?: unknown } | null)?.statusCode;
   return typeof status === 'number' ? status : undefined;
@@ -124,22 +160,48 @@ export class ChatPushDispatcher {
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
     const subscriptions = await subscriptionsOf(db, recipients);
     if (subscriptions.length === 0) return none;
+    // Tin đã thu hồi trong lúc chờ gửi thì không đẩy nội dung của nó nữa.
+    if (await messageRecalled(db, payload.messageId)) return none;
+    return this.deliver(db, subscriptions, pushTopic(payload.conversationId), (subscription) => pushMessageFor(payload, subscription.userId));
+  }
+
+  /**
+   * Tin bị thu hồi (`core.chat.message.recalled`): gửi thông báo thay thế cùng thẻ cho những người lúc gửi đã được chọn
+   * nhận đẩy tin gốc (`recipientUserIds`), để service worker thay thông báo cũ trên máy bằng "Tin nhắn đã được thu hồi"
+   * rồi đóng. Cùng topic với tin gốc nên tin gốc còn chờ giao (máy tắt) bị thay luôn, máy chỉ nhận bản thay thế. Cố
+   * gắng tốt nhất: thông báo người nhận đã đọc hoặc chụp lại thì không rút lại được.
+   */
+  async handleRecall(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const payload = parseRecalledPayload(raw);
+    const none = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || !payload || payload.recipientUserIds.length === 0) return none;
+    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    const subscriptions = await subscriptionsOf(db, recipients);
+    if (subscriptions.length === 0) return none;
+    const message = recalledPushMessageFor(payload);
+    return this.deliver(db, subscriptions, pushTopic(payload.conversationId), () => message);
+  }
+
+  private async deliver(
+    db: ChatDb,
+    subscriptions: readonly PushSubscriptionRecord[],
+    topic: string,
+    messageFor: (subscription: PushSubscriptionRecord) => ChatPushMessage | ChatPushRecalledMessage,
+  ): Promise<DispatchOutcome> {
     const vapid = await this.vapidOf(db);
     const sent: string[] = [];
     const removed: string[] = [];
     const failed: string[] = [];
-    const topic = payload.conversationId.replace(/-/g, '').slice(0, 32);
 
     const sendOne = async (subscription: PushSubscriptionRecord) => {
       if (!isAllowedPushEndpoint(subscription.endpoint)) {
         removed.push(subscription.id);
         return;
       }
-      const message = pushMessageFor(payload, subscription.userId);
       try {
         await (this.sender as PushSender).send(
           { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-          JSON.stringify(message),
+          JSON.stringify(messageFor(subscription)),
           { ttlSeconds: TTL_SECONDS, topic, vapid },
         );
         sent.push(subscription.id);
