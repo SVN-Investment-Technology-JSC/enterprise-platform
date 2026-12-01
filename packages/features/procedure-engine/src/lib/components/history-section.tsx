@@ -3,7 +3,7 @@
 import type { ProcedureHistoryPage, ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { STATUS_LABEL } from './workspace-board-options';
+import { instanceStatusLabel } from './workspace-board-options';
 import styles from './workspace-board.module.scss';
 
 /** Số dòng mỗi trang của phần lịch sử 1Office; trang do server cắt (`GET /v1/history`). */
@@ -78,7 +78,7 @@ export function HistorySection({
                 <td className={styles.tdMuted}>{initiatorName(instance)}</td>
                 <td className={styles.tdMuted}>{formatDate(instance.startedAt)}</td>
                 <td>
-                  <span className={`${styles.badge} ${styles[instance.status]}`}>{STATUS_LABEL[instance.status]}</span>
+                  <span className={`${styles.badge} ${styles[instance.status]}`}>{instanceStatusLabel(instance)}</span>
                 </td>
               </tr>
             ))}

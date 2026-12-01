@@ -19,7 +19,7 @@ import {
   type InstanceWorkspaceProject,
 } from '../instance-source';
 import { SlaBadge } from '../sla-badge';
-import { STATUS_LABEL } from '../workspace-board-options';
+import { instanceStatusLabel } from '../workspace-board-options';
 import boardStyles from '../workspace-board.module.scss';
 import { CaseFlow, CaseStepper, ESTIMATE_HINT, isPastState, stepStateOf } from './case-flow';
 import styles from './case-layout-a.module.scss';
@@ -68,7 +68,7 @@ export function CaseHeading({ instance, titleId }: { instance: ProcedureInstance
         {instance.title}
       </h2>
       <span className={styles.headingChips}>
-        <span className={`${boardStyles.badge} ${boardStyles[instance.status]}`}>{STATUS_LABEL[instance.status]}</span>
+        <span className={`${boardStyles.badge} ${boardStyles[instance.status]}`}>{instanceStatusLabel(instance)}</span>
         <SlaBadge view={evaluateInstanceSla(instance)} />
       </span>
     </div>

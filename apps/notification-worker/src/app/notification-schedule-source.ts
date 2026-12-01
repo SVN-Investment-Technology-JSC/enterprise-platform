@@ -131,7 +131,10 @@ export class PostgresNotificationScheduleSource {
     if (installed.procedure) {
       let organizationOnce: Promise<unknown> | undefined;
       const instances = await this.pool.query<{ snapshot: ProcedureSnapshot }>(
-        `SELECT snapshot FROM procedure_schema.instances WHERE status = 'running'`);
+        // Hồ sơ lịch sử chuyển từ 1Office (`PROCEDURE_HISTORY_SOURCE_TYPE`) chỉ để xem, kể cả hồ sơ còn đang xử lý bên
+        // 1Office: không nhắc hạn trên ERP.
+        `SELECT snapshot FROM procedure_schema.instances
+          WHERE status = 'running' AND source_type IS DISTINCT FROM 'oneoffice_history'`);
       for (const { snapshot } of instances.rows) {
         const step = snapshot.steps.find((item) => item.id === snapshot.currentStepId);
         if (!step?.slaDueAt) continue;

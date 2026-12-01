@@ -49,6 +49,7 @@ export class InMemoryProcedureStore implements ProcedureStore {
       items: structuredClone(matched.slice(filter.offset, filter.offset + filter.limit)),
       total: matched.length,
       counts: {
+        running: visible.filter((item) => item.status === 'running').length,
         completed: visible.filter((item) => item.status === 'completed').length,
         cancelled: visible.filter((item) => item.status === 'cancelled').length,
         total: visible.length,

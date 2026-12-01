@@ -51,8 +51,8 @@ export interface ProcedureStore {
 export interface ProcedureHistoryFilter {
   /** Vắng: mọi hồ sơ (quản trị can thiệp). Có: chỉ hồ sơ người này khởi tạo hoặc có tên ở một bước (vai khác S). */
   readonly participantId?: string;
-  /** Vắng: cả hoàn thành lẫn đã huỷ. */
-  readonly status?: 'completed' | 'cancelled';
+  /** Vắng: mọi trạng thái. `running`: còn đang xử lý ở 1Office lúc chuyển. */
+  readonly status?: 'running' | 'completed' | 'cancelled';
   readonly query?: string;
   /** Mốc mở hồ sơ, ISO; `to` là mốc loại trừ. */
   readonly startedFrom?: string;
@@ -65,7 +65,7 @@ export interface ProcedureHistoryFilter {
 export interface ProcedureHistoryRows {
   readonly items: ProcedureInstance[];
   readonly total: number;
-  readonly counts: { readonly completed: number; readonly cancelled: number; readonly total: number };
+  readonly counts: { readonly running: number; readonly completed: number; readonly cancelled: number; readonly total: number };
 }
 
 export interface ProcedureClock {

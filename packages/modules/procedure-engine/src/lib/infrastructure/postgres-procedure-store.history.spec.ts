@@ -41,7 +41,7 @@ function fakeStore() {
     if (/SELECT id, current_version_id/.test(sql)) {
       return { rows: [{ id: ENGINE_DEFINITION.id, current_version_id: '33333333-3333-4333-8333-333333333333' }], rowCount: 1 };
     }
-    if (/count\(\*\) FILTER/.test(sql)) return { rows: [{ completed: '2', cancelled: '1', total: '3', matched: '3' }], rowCount: 1 };
+    if (/count\(\*\) FILTER/.test(sql)) return { rows: [{ running: '4', completed: '2', cancelled: '1', total: '7', matched: '3' }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
   const pool = { query, connect: async () => ({ query, release: () => undefined }) };
@@ -114,7 +114,7 @@ describe('PostgresProcedureStore — lịch sử 1Office nằm ngoài máy chạ
   it('danh sách lịch sử: lọc theo người xem, có phân trang; quản trị không lọc người', async () => {
     const { store, calls } = fakeStore();
     const participant = await store.listHistory('t', { participantId: 'u-1', sort: 'newest', offset: 40, limit: 20, query: '50%_x' });
-    expect(participant.counts).toEqual({ completed: 2, cancelled: 1, total: 3 });
+    expect(participant.counts).toEqual({ running: 4, completed: 2, cancelled: 1, total: 7 });
     expect(participant.total).toBe(3);
     const [count, page] = calls;
     expect(count.params.slice(0, 4)).toEqual([PROCEDURE_HISTORY_SOURCE_TYPE, 'u-1', null, '%50\\%\\_x%']);

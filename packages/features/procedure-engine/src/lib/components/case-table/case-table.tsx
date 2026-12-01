@@ -69,7 +69,7 @@ import {
   type OverviewSortKey,
 } from '../../procedure-overview';
 import { SlaBadge } from '../sla-badge';
-import { STATUS_LABEL } from '../workspace-board-options';
+import { instanceStatusLabel } from '../workspace-board-options';
 import boardStyles from '../workspace-board.module.scss';
 import styles from './case-table.module.scss';
 
@@ -930,7 +930,7 @@ function CaseTableRow({
       case 'status':
         return (
           <td key={key} className={styles.statusCell}>
-            <span className={`${boardStyles.badge} ${boardStyles[instance.status]}`}>{STATUS_LABEL[instance.status]}</span>
+            <span className={`${boardStyles.badge} ${boardStyles[instance.status]}`}>{instanceStatusLabel(instance)}</span>
           </td>
         );
       case 'sla':

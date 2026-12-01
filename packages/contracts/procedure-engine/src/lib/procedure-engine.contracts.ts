@@ -1077,8 +1077,16 @@ export function isProcedureHistoryInstance(instance: Pick<ProcedureInstance, 'so
   return instance.sourceType === PROCEDURE_HISTORY_SOURCE_TYPE;
 }
 
-/** Tab của danh sách lịch sử: lịch sử chỉ có hồ sơ đã đóng. */
-export type ProcedureHistoryStatusFilter = 'completed' | 'cancelled' | 'all';
+/** Hồ sơ lịch sử còn đang xử lý ở 1Office lúc chuyển: chỉ xem trên ERP, người dùng xử lý tiếp bên 1Office. */
+export function isProcedureHistoryOpen(instance: Pick<ProcedureInstance, 'sourceType' | 'status'>): boolean {
+  return isProcedureHistoryInstance(instance) && instance.status === 'running';
+}
+
+/**
+ * Tab của danh sách lịch sử. `running` là hồ sơ còn đang xử lý ở 1Office lúc chuyển: vẫn chỉ xem, vẫn nằm ngoài máy
+ * chạy quy trình và ngoài nhắc hạn (`isProcedureHistoryOpen`).
+ */
+export type ProcedureHistoryStatusFilter = 'running' | 'completed' | 'cancelled' | 'all';
 
 /** Truy vấn `GET /v1/history`. Thiếu thì: tab `all`, mới nhất trước, trang đầu 20 dòng. */
 export interface ProcedureHistoryQuery {
@@ -1099,6 +1107,8 @@ export const PROCEDURE_HISTORY_MAX_LIMIT = 100;
 
 /** Số hồ sơ lịch sử người gọi được xem, theo tab; không tính bộ lọc tìm kiếm / ngày (như số đếm các tab). */
 export interface ProcedureHistoryCounts {
+  /** Còn đang xử lý ở 1Office. */
+  readonly running: number;
   readonly completed: number;
   readonly cancelled: number;
   readonly total: number;

@@ -378,8 +378,9 @@ export class PostgresProcedureStore implements ProcedureStore {
     const query = filter.query?.trim() ? likePattern(filter.query.trim()) : null;
     const params = [HISTORY_SOURCE, filter.participantId ?? null, filter.status ?? null, query,
       filter.startedFrom ?? null, filter.startedBefore ?? null];
-    const counted = await pool.query<{ completed: string; cancelled: string; total: string; matched: string }>(
-      `SELECT count(*) FILTER (WHERE i.status = 'completed') AS completed,
+    const counted = await pool.query<{ running: string; completed: string; cancelled: string; total: string; matched: string }>(
+      `SELECT count(*) FILTER (WHERE i.status = 'running') AS running,
+              count(*) FILTER (WHERE i.status = 'completed') AS completed,
               count(*) FILTER (WHERE i.status = 'cancelled') AS cancelled,
               count(*) AS total,
               count(*) FILTER (WHERE ${matches}) AS matched
@@ -404,6 +405,7 @@ export class PostgresProcedureStore implements ProcedureStore {
       items: page.rows.map((item) => item.snapshot),
       total: Number(row?.matched ?? 0),
       counts: {
+        running: Number(row?.running ?? 0),
         completed: Number(row?.completed ?? 0),
         cancelled: Number(row?.cancelled ?? 0),
         total: Number(row?.total ?? 0),
