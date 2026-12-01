@@ -82,4 +82,5 @@
 .valueNumeric { font-variant-numeric: tabular-nums; }
 .valueFiles { display: flex; flex-wrap: wrap; gap: ui.$space-1 ui.$space-2; white-space: normal; }
 .valueFile { display: inline-flex; align-items: center; gap: ui.$space-1; max-width: 100%; padding: 2px ui.$space-2; border: 1px solid ui.$line; border-radius: 999px; background: #f8fafc; color: ui.$blue-hover; font-size: ui.$fs-small; font-weight: 600; line-height: 18px; overflow-wrap: anywhere; text-decoration: none; }
-a.valueFile:hover { border-color: ui.$control; background: ui.$blue-soft; }
+button.valueFile { font-family: inherit; text-align: left; cursor: pointer; }
+a.valueFile:hover, button.valueFile:hover { border-color: ui.$control; background: ui.$blue-soft; }

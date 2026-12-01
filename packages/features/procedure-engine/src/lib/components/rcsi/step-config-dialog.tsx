@@ -2,12 +2,17 @@
 
 import type {
   FinanceVoucherSourceField,
+  ProcedureApprovalMode,
   ProcedureDefinition,
   ProcedureFinanceVoucherKind,
   ProcedureStepDefinition,
   ProcedureStepIntegration,
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
+  effectiveApprovalMode,
+  procedureApproverCounts,
+  PROCEDURE_APPROVAL_MODE_LABELS,
+  PROCEDURE_MULTI_APPROVER_ROLES,
   FINANCE_VOUCHER_SOURCE_ATTRIBUTE_CODES,
   FINANCE_VOUCHER_SOURCE_FIELD_LABELS,
   FINANCE_VOUCHER_SOURCE_FIELDS,
@@ -34,6 +39,32 @@ export interface StepConfigChange {
   readonly branch?: BranchTarget | null;
   /** Cấu hình bước Tài chính; undefined = bước thường. */
   readonly integration?: ProcedureStepIntegration;
+  /** Cách duyệt khi pha có từ 2 người duyệt; undefined = mặc định (một người là đủ). */
+  readonly approvalMode?: ProcedureApprovalMode;
+}
+
+const ROLE_NAMES: Readonly<Record<string, string>> = { R: 'thực hiện (R)', C: 'kiểm soát (C)', A: 'phê duyệt (A)' };
+
+/** Lựa chọn cách duyệt khi có nhiều người, kèm hậu quả ngắn gọn. */
+export const APPROVAL_MODE_OPTIONS: readonly { value: ProcedureApprovalMode; label: string; description: string }[] = [
+  {
+    value: 'any',
+    label: PROCEDURE_APPROVAL_MODE_LABELS.any,
+    description: 'Người đầu tiên duyệt là bước đi tiếp; những người còn lại không cần duyệt nữa.',
+  },
+  {
+    value: 'all',
+    label: PROCEDURE_APPROVAL_MODE_LABELS.all,
+    description: 'Bước chỉ đi tiếp khi mọi người đã duyệt; một người từ chối là đơn bị từ chối.',
+  },
+];
+
+/** "2 người phê duyệt (A)" cho các vai có từ 2 người duyệt; rỗng khi bước không có vai nào như vậy. */
+export function multiApproverSummary(assignments: ProcedureStepDefinition['assignments']): string {
+  const counts = procedureApproverCounts(assignments);
+  return PROCEDURE_MULTI_APPROVER_ROLES.filter((role) => (counts[role] ?? 0) >= 2)
+    .map((role) => `${counts[role]} người ${ROLE_NAMES[role]}`)
+    .join(', ');
 }
 
 const TRUNK = '__trunk__';
@@ -70,6 +101,8 @@ export function StepConfigDialog({
   const [branch, setBranch] = useState(current ? `${current.gatewayId}:${current.branchId}` : TRUNK);
   const [error, setError] = useState<string>();
   const [finance, setFinance] = useState<ProcedureStepIntegration | undefined>(step.integration);
+  const [approvalMode, setApprovalMode] = useState<ProcedureApprovalMode>(effectiveApprovalMode(step));
+  const multiApprovers = multiApproverSummary(step.assignments);
 
   const financeCandidates = useMemo(() => financeAttributeCandidates(definition, step.id), [definition, step.id]);
   const returnTargets = useMemo(() => financeReturnTargets(definition, step.id), [definition, step.id]);
@@ -117,6 +150,8 @@ export function StepConfigDialog({
       linkedDefinitionId: link || undefined,
       branch: nextBranch,
       integration: finance ? cleanIntegration(finance) : undefined,
+      // Giữ trống khi là mặc định, để định nghĩa cũ không đổi gì nếu người dùng không chọn.
+      approvalMode: approvalMode === 'all' ? 'all' : step.approvalMode ? 'any' : undefined,
     });
   };
 
@@ -166,6 +201,23 @@ export function StepConfigDialog({
             {hasGatewayAfter ? (
               <small className={styles.hint}>Bước có điểm rẽ nhánh đứng sau nên phải ở trục chính.</small>
             ) : null}
+          </div>
+        ) : null}
+
+        {multiApprovers ? (
+          <div className={styles.fieldRow} data-testid="approval-mode-field">
+            <span>Cách duyệt khi có nhiều người</span>
+            <SearchableSelect
+              options={APPROVAL_MODE_OPTIONS.map((option) => ({ ...option }))}
+              value={approvalMode}
+              clearable={false}
+              disabled={readOnly}
+              onChange={(value) => value && setApprovalMode(value as ProcedureApprovalMode)}
+            />
+            <small className={styles.hint}>
+              Bước có {multiApprovers}. Mỗi dòng phân công tính là một người duyệt; phân công theo chức danh/đơn vị
+              chỉ cần một người giữ chức danh đó duyệt. Người dự phòng của quản lý trực tiếp duyệt thay cho quản lý.
+            </small>
           </div>
         ) : null}
 

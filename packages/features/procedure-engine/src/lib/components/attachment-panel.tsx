@@ -5,8 +5,9 @@ import type {
   ProcedureInstance,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { SearchableSelect, formatDateTime } from '@enterprise-platform/shared-ui';
-import { Download, ExternalLink, FilePlus, FileText } from 'lucide-react';
+import { Download, Eye, FilePlus, FileText } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { useFilePreview } from '../file-preview/file-preview-dialog';
 import styles from './workspace-board.module.scss';
 
 function formatSize(bytes?: number): string {
@@ -49,6 +50,7 @@ export function AttachmentPanel({
   onSupplement?: (file: File) => void;
 }) {
   const [stepFilter, setStepFilter] = useState('all');
+  const { preview, openPreview } = useFilePreview();
   const picker = useRef<HTMLInputElement>(null);
   const canSupplement = Boolean(onSupplement && instance.authorization?.canSupplement);
   const supplementing = busy === `supplement:${instance.id}`;
@@ -155,16 +157,15 @@ export function AttachmentPanel({
               <div className={styles.fileCardActions}>
                 {file.downloadUrl ? (
                   <>
-                    <a
-                      href={file.downloadUrl}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
                       className={`${styles.fileActionBtn} ${styles.fileActionBtnPrimary}`}
-                      title="Xem trực tiếp trong tab mới"
+                      title="Xem trước tệp ngay trong trang"
+                      onClick={() => openPreview(visible, file.id)}
                     >
-                      <ExternalLink size={13} strokeWidth={2} />
+                      <Eye size={13} strokeWidth={2} />
                       <span>Xem trực tiếp</span>
-                    </a>
+                    </button>
                     <a
                       href={file.downloadUrl}
                       download={file.fileName}
@@ -184,6 +185,7 @@ export function AttachmentPanel({
           })}
         </div>
       )}
+      {preview}
     </article>
   );
 }

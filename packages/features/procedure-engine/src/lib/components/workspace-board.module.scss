@@ -4416,7 +4416,14 @@
   text-decoration: none;
 }
 
-a.stepDocChip:hover {
+button.stepDocChip {
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+a.stepDocChip:hover,
+button.stepDocChip:hover {
   border-color: var(--control);
   background: #eef2ff;
 }

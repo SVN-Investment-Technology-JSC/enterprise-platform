@@ -17,6 +17,7 @@ import {
   type ProcedureIssueMaterialOrder,
   type CreateProcedureInstanceResponse,
   type ApplyProcedureActionRequest,
+  type ProcedureStageDecision,
   type CreateProcedureDefinitionRequest,
   type CreateProcedureDelegationRequest,
   type CreateProcedureInstanceRequest,
@@ -71,8 +72,17 @@ import {
   canStartWithAssignment,
   matchesProcedureAssignment,
   runtimeStages,
+  actorStageSlotIds,
+  hasFinishedOwnApproval,
   type ProcedureActor,
 } from '../domain/procedure-authorization.js';
+import {
+  isApproverStage,
+  openSlots,
+  recordStageDecision,
+  requiresAllApprovers,
+  stageSlots,
+} from '../domain/procedure-approval.js';
 import {
   inspectDefinitionForPublish,
   validateDefinitionDraft,
@@ -636,6 +646,7 @@ export class ProcedureEngineApplication {
       materials: step.materials?.map((item) => ({ ...item })),
       attributes: step.attributes?.map((item) => structuredClone(item)),
       ...(step.integration ? { integration: structuredClone(step.integration) } : {}),
+      ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
     }));
 
     const instance: ProcedureInstance = {
@@ -877,6 +888,7 @@ export class ProcedureEngineApplication {
             materials: step.materials?.map((item) => ({ ...item })),
             attributes: normalizeAttributeDefinitions(step.attributes, () => this.ids.next()),
             ...(step.integration ? { integration: structuredClone(step.integration) } : {}),
+            ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
             assignments: step.assignments.map((assignment) => ({
               id: this.ids.next(),
               ...assignment,
@@ -1038,6 +1050,7 @@ export class ProcedureEngineApplication {
           materials: step.materials?.map((item) => ({ ...item })),
           attributes: normalizeAttributeDefinitions(step.attributes, () => this.ids.next()),
           ...(step.integration ? { integration: structuredClone(step.integration) } : {}),
+          ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
           assignments: step.assignments.map((assignment) => ({
             id: this.ids.next(),
             ...assignment,
@@ -4160,6 +4173,10 @@ export class ProcedureEngineApplication {
         );
       }
     } else if (!authorization.availableActions.includes(input.action)) {
+      // Người duyệt đã hết phần việc (đã duyệt xong phần mình, hoặc người khác đã duyệt thay ở chế độ một-trong-số):
+      // báo rõ là xung đột trạng thái, không phải thiếu quyền.
+      const resolved = this.resolvedApprovalMessage(instance, actor, input.action);
+      if (resolved) throw new ProcedureEngineError('conflict', resolved);
       throw new ProcedureEngineError(
         'forbidden',
         'Vai trò RCSI hiện tại không cho phép thực hiện thao tác này.',
@@ -4179,6 +4196,10 @@ export class ProcedureEngineApplication {
     let activitySummary = summaryOverride;
     // Hồ sơ mở trước khi có rẽ nhánh chưa có đường đi: dựng một lần ở đây.
     ensurePath(instance);
+    // Quyết định của người duyệt ở pha R/C/A hiện tại (ai duyệt / từ chối / trả lại suất nào). Tính trước khi đổi trạng
+    // thái; ghi vào bước ngay trước khi chuyển pha, trong cùng transaction (khoá hàng của state) nên hai người bấm
+    // cùng lúc được xử lý lần lượt: người sau thấy quyết định của người trước.
+    const stageDecision = current ? this.stageDecisionFor(instance, current, actor, input.action, now) : undefined;
     // Nhập thuộc tính cùng lúc với hành động: ghi trước để rẽ nhánh phía dưới
     // đánh giá đúng trên giá trị vừa nhập, trong cùng một transaction.
     this.applyAttributeValues(instance, actor, input.attributeValues, now);
@@ -4196,6 +4217,7 @@ export class ProcedureEngineApplication {
         break;
       case 'reject':
         if (!current) this.noCurrentStep();
+        if (stageDecision) recordStageDecision(current, stageDecision);
         current.status = 'rejected';
         current.completedAt = now;
         instance.status = 'rejected';
@@ -4203,6 +4225,7 @@ export class ProcedureEngineApplication {
         break;
       case 'return':
         if (!current) this.noCurrentStep();
+        if (stageDecision) recordStageDecision(current, stageDecision);
         this.returnToPreviousStep(instance, current, now, input.returnToStepId, managers);
         break;
       case 'withdraw': {
@@ -4245,6 +4268,19 @@ export class ProcedureEngineApplication {
           }
         }
         if (this.isLastStage(current)) this.requireAttributesFilled(instance, current);
+        if (stageDecision) recordStageDecision(current, stageDecision);
+        {
+          // Pha "tất cả phải duyệt" còn người chưa duyệt: ghi lượt duyệt, hồ sơ đứng yên ở pha này.
+          const stage = current.currentRoleStage;
+          const waiting = stage && requiresAllApprovers(current, stage) ? openSlots(current, stage) : [];
+          if (stage && waiting.length) {
+            const total = stageSlots(current, stage).length;
+            activitySummary = `${activitySummary ? `${activitySummary} ` : ''}Đã duyệt phần của mình (${total - waiting.length}/${total}); chờ ${waiting
+              .map((slot) => slot.label)
+              .join(', ')} duyệt.`;
+            break;
+          }
+        }
         // Chuyển pha trong cùng bước thì vẫn giữ vật tư; chỉ khi bước thật sự rời vị trí hiện tại (xem vòng lặp
         // `retireStepReservations` sau câu lệnh switch) mã phiếu mới chuyển sang hàng đợi nhả.
         this.advance(instance, current, now, state, managers);
@@ -4272,6 +4308,87 @@ export class ProcedureEngineApplication {
     });
     state.idempotency[idempotencyKey] = instance.id;
     return instance;
+  }
+
+  /**
+   * Quyết định của người này ở pha R/C/A hiện tại: suất họ giữ và kết quả. Không phải pha R/C/A hoặc không phải
+   * duyệt / hoàn thành / từ chối / trả lại thì không ghi. Ở pha "tất cả phải duyệt", người giữ suất nhận các suất của
+   * mình còn chờ; quản trị can thiệp không giữ suất (hoặc đã duyệt xong suất của mình) thì duyệt thay mọi suất còn chờ.
+   */
+  private stageDecisionFor(
+    instance: ProcedureInstance,
+    current: ProcedureInstanceStep,
+    actor: ProcedureActor,
+    action: ApplyProcedureActionRequest['action'],
+    now: string,
+  ): ProcedureStageDecision | undefined {
+    const role = current.currentRoleStage;
+    if (!isApproverStage(role)) return undefined;
+    const decision =
+      action === 'approve' || action === 'complete'
+        ? 'approved'
+        : action === 'reject'
+          ? 'rejected'
+          : action === 'return'
+            ? 'returned'
+            : undefined;
+    if (!decision) return undefined;
+    const mine = actorStageSlotIds(instance, current, role, actor);
+    let slotIds = mine;
+    let override = false;
+    if (decision === 'approved') {
+      const open = new Set(openSlots(current, role).map((slot) => slot.id));
+      slotIds = mine.filter((id) => open.has(id));
+      if (!slotIds.length && actor.isOverride) {
+        // Quản trị duyệt thay: chế độ tất cả → mọi suất còn chờ; một-trong-số → không gắn suất nào.
+        slotIds = requiresAllApprovers(current, role) ? [...open] : [];
+        override = true;
+      } else if (!slotIds.length && requiresAllApprovers(current, role)) {
+        throw new ProcedureEngineError('conflict', 'Bạn đã duyệt phần của mình ở bước này; đang chờ những người duyệt còn lại.');
+      }
+    } else if (!mine.length && actor.isOverride) {
+      override = true;
+    }
+    return {
+      role,
+      slotIds,
+      decision,
+      userId: actor.userId,
+      userName: actor.displayName,
+      at: now,
+      ...(override ? { override: true } : {}),
+    };
+  }
+
+  /**
+   * Thông điệp khi người duyệt bấm mà không còn thao tác: đã duyệt xong phần mình ở pha "tất cả phải duyệt", hoặc người
+   * khác đã duyệt pha / bước người này được giao (chế độ một-trong-số). Undefined khi không thuộc hai trường hợp đó.
+   */
+  private resolvedApprovalMessage(
+    instance: ProcedureInstance,
+    actor: ProcedureActor,
+    action: ApplyProcedureActionRequest['action'],
+  ): string | undefined {
+    if (!['approve', 'complete', 'reject', 'return'].includes(action)) return undefined;
+    if (hasFinishedOwnApproval(instance, actor)) {
+      return 'Bạn đã duyệt phần của mình ở bước này; đang chờ những người duyệt còn lại.';
+    }
+    const current = instance.steps.find((step) => step.id === instance.currentStepId);
+    const stages = current ? runtimeStages(current.assignments) : [];
+    const currentIndex = current?.currentRoleStage ? stages.indexOf(current.currentRoleStage) : -1;
+    for (const step of [...instance.steps].sort((left, right) => right.order - left.order)) {
+      const decisions = [...(step.stageDecisions ?? [])].reverse();
+      for (const decision of decisions) {
+        if (decision.decision !== 'approved' || decision.userId === actor.userId) continue;
+        const passed =
+          step.status === 'completed' ||
+          (step.id === current?.id && stages.indexOf(decision.role) < currentIndex);
+        if (!passed) continue;
+        if (!actorStageSlotIds(instance, step, decision.role, actor).length) continue;
+        return `Bước “${step.name}” đã được ${decision.userName} duyệt; bạn không cần duyệt nữa.`;
+      }
+    }
+    return undefined;
   }
 
   private isLastStage(step: ProcedureInstanceStep): boolean {

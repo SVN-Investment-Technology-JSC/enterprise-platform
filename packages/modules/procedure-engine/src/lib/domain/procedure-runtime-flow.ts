@@ -31,6 +31,7 @@ import {
   type ProcedureRaciAssignment,
   type ProcedureRaciRole,
 } from '@enterprise-platform/contracts-procedure-engine';
+import { hasApprovedInStage, revokeStageApproval } from './procedure-approval.js';
 import { ProcedureEngineError } from './procedure-engine.error.js';
 
 // Không import từ procedure-authorization: file đó import ngược lại file này.
@@ -303,6 +304,8 @@ export function activateStep(
   step.status = stageStatus(stage);
   step.startedAt = context.now;
   step.completedAt = undefined;
+  // Mỗi lần kích hoạt là một lượt duyệt mới: quyết định của lần trước (trước khi bị trả về) không còn tính.
+  step.stageDecisions = undefined;
   // Bước Tài chính: mỗi lần kích hoạt là một lần yêu cầu tạo/cập nhật phiếu. Giữ
   // voucherId/code của lần trước — một hồ sơ chỉ có một phiếu.
   if (step.integration?.module === 'finance') {
@@ -496,6 +499,8 @@ export interface ProcedureWithdrawPlan {
   readonly stage: ProcedureRaciRole | null;
   /** Bước kế tiếp đang chờ (chỉ có khi `kind = 'step'`): bị đưa về chưa bắt đầu. */
   readonly nextStepId?: string;
+  /** Người hoàn duyệt: lượt duyệt của họ ở pha `stage` bị rút lại (các lượt duyệt của người khác giữ nguyên). */
+  readonly revokeUserId?: string;
 }
 
 /**
@@ -525,12 +530,22 @@ export function findWithdrawPlan(instance: ProcedureInstance, userId: string): P
   if (done.integration || done.linkedDefinitionId) return undefined;
 
   if (done.id === current.id) {
+    // Pha "tất cả phải duyệt" chưa đủ người: lượt duyệt của người này chưa đưa hồ sơ đi đâu, chỉ cần rút lại lượt đó.
+    if (current.currentRoleStage && hasApprovedInStage(current, current.currentRoleStage, userId)) {
+      return {
+        kind: 'stage',
+        stepId: current.id,
+        stepName: current.name,
+        stage: current.currentRoleStage,
+        revokeUserId: userId,
+      };
+    }
     // Người này xong một pha và hồ sơ chuyển sang pha sau của cùng bước: chỉ cần lùi một pha.
     const stages = runtimeStages(current.assignments);
     const index = current.currentRoleStage ? stages.indexOf(current.currentRoleStage) : -1;
     const previous = index > 0 ? stages[index - 1] : undefined;
     if (!previous) return undefined;
-    return { kind: 'stage', stepId: current.id, stepName: current.name, stage: previous };
+    return { kind: 'stage', stepId: current.id, stepName: current.name, stage: previous, revokeUserId: userId };
   }
 
   if (done.status !== 'completed') return undefined;
@@ -543,7 +558,14 @@ export function findWithdrawPlan(instance: ProcedureInstance, userId: string): P
   if ((current.currentRoleStage ?? null) !== firstStage) return undefined;
   if ((instance.subtasks ?? []).some((subtask) => subtask.stepInstanceId === current.id)) return undefined;
   const lastStage = runtimeStages(done.assignments).at(-1) ?? null;
-  return { kind: 'step', stepId: done.id, stepName: done.name, stage: lastStage, nextStepId: current.id };
+  return {
+    kind: 'step',
+    stepId: done.id,
+    stepName: done.name,
+    stage: lastStage,
+    nextStepId: current.id,
+    revokeUserId: userId,
+  };
 }
 
 /**
@@ -594,6 +616,7 @@ export function withdrawApproval(
 
   target.currentRoleStage = plan.stage;
   target.status = stageStatus(plan.stage);
+  if (plan.revokeUserId && plan.stage) revokeStageApproval(target, plan.stage, plan.revokeUserId);
   recomputeProgress(instance);
 }
 

@@ -13,6 +13,7 @@ import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { FileText, Info } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFilePreview } from '../file-preview/file-preview-dialog';
 import { formatGroupedInput } from './grouped-number';
 import type { PayeeMode, PayeePicker } from './use-payee-picker';
 import styles from './attribute-form.module.scss';
@@ -315,6 +316,36 @@ export function attributeValueItems(instance: ProcedureInstance): AttributeValue
 }
 
 /** Giá trị chỉ đọc: số tiền "3.000.000 đ", ngày dd/mm/yyyy, Có / Không, tên người, tệp là đường dẫn / thẻ tệp. */
+/** Tệp của một ô kiểu "tệp": bấm tên tệp mở khung xem trước ngay trong trang. */
+function FileValueChips({ files, missing }: { files: readonly ProcedureAttachment[]; missing: number }) {
+  const { preview, openPreview } = useFilePreview();
+  return (
+    <span className={styles.valueFiles}>
+      {files.map((file) =>
+        file.downloadUrl ? (
+          <button
+            key={file.id}
+            type="button"
+            className={styles.valueFile}
+            title="Xem trước tệp ngay trong trang"
+            onClick={() => openPreview(files, file.id)}
+          >
+            <FileText size={12} aria-hidden />
+            {file.fileName}
+          </button>
+        ) : (
+          <span key={file.id} className={styles.valueFile}>
+            <FileText size={12} aria-hidden />
+            {file.fileName}
+          </span>
+        ),
+      )}
+      {missing > 0 ? <span>{files.length ? `+${missing} tệp` : `${missing} tệp`}</span> : null}
+      {preview}
+    </span>
+  );
+}
+
 function ReadonlyValue({
   item,
   value,
@@ -331,25 +362,7 @@ function ReadonlyValue({
   }
   if (value.type === 'file') {
     const known = value.value.flatMap((id) => attachments.filter((file) => file.id === id));
-    const missing = value.value.length - known.length;
-    return (
-      <span className={styles.valueFiles}>
-        {known.map((file) =>
-          file.downloadUrl ? (
-            <a key={file.id} className={styles.valueFile} href={file.downloadUrl} target="_blank" rel="noreferrer">
-              <FileText size={12} aria-hidden />
-              {file.fileName}
-            </a>
-          ) : (
-            <span key={file.id} className={styles.valueFile}>
-              <FileText size={12} aria-hidden />
-              {file.fileName}
-            </span>
-          ),
-        )}
-        {missing > 0 ? <span>{known.length ? `+${missing} tệp` : `${missing} tệp`}</span> : null}
-      </span>
-    );
+    return <FileValueChips files={known} missing={value.value.length - known.length} />;
   }
   return <>{formatAttributeValue(value, item.definition)}</>;
 }
