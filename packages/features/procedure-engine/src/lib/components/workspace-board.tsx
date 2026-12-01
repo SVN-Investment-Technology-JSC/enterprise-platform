@@ -25,6 +25,7 @@ import {
   evaluateInstanceSla,
   evaluateStepSla,
   isProcedureHistoryInstance,
+  isProcedureHistoryOpen,
   PROCEDURE_HISTORY_SOURCE_TYPE,
   undecomposedTemplateCount,
   undecomposedTemplateMessage,
@@ -80,7 +81,7 @@ import { StepDetailDialog, stepDetail } from './step-detail-dialog';
 import { stepCommentPrompt } from './comment-prompt';
 import { SubtaskPanel } from './subtask-panel';
 import type { TimelineEntry } from './instance-flow-view';
-import { ROLE_HUMAN_LABEL, STATUS_LABEL, STEP_STATUS_LABEL } from './workspace-board-options';
+import { instanceStatusLabel, ROLE_HUMAN_LABEL, STATUS_LABEL, STEP_STATUS_LABEL } from './workspace-board-options';
 import { CaseLayoutA, CASE_LAYOUT_A_DOCK, type CaseOpenMode } from './case-layout-a/case-layout-a';
 import { StepPeopleProgress } from './case-layout-a/case-flow';
 import caseStyles from './case-layout-a/case-layout-a.module.scss';
@@ -533,7 +534,8 @@ export function WorkspaceBoard({
         if (!live || !isProcedureHistoryInstance(found)) return;
         deepLinked.current = initialInstanceId;
         setHistoryOpened(found);
-        setFilter(found.status as Filter);
+        // Hồ sơ còn đang xử lý ở 1Office không thuộc tab "Đang xử lý" (việc tới lượt mình trên ERP): mở ở "Tất cả".
+        setFilter(isProcedureHistoryOpen(found) ? 'all' : (found.status as Filter));
         setSource('all');
         setSlaFilter('all');
         setFrom('');
@@ -1925,7 +1927,7 @@ export function WorkspaceBoard({
                 <div className={styles.detailHeadRow}>
                   {/* QT-U6: ẩn mã Yêu cầu (id hồ sơ) để header gọn hơn. */}
                   <span className={`${styles.badge} ${styles[selected.status]}`}>
-                    {STATUS_LABEL[selected.status]}
+                    {instanceStatusLabel(selected)}
                   </span>
                   <SlaBadge view={evaluateInstanceSla(selected)} />
                   <span className={styles.spacer} />
@@ -2495,7 +2497,9 @@ function ActionPanel({
       ) : null}
 
       {/* Pure I (Informed) notice */}
-      {instance.status !== 'running' ? (
+      {isProcedureHistoryOpen(instance) ? (
+        <p className={styles.panelHint}>Hồ sơ đang xử lý ở 1Office.</p>
+      ) : instance.status !== 'running' ? (
         <p className={styles.panelHint}>
           {instance.status === 'reversed'
             ? 'Hồ sơ đã huỷ hiệu lực, không còn bước cần xử lý.'

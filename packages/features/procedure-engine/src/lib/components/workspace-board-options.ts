@@ -1,4 +1,8 @@
-import type { ProcedureInstance, ProcedureRaciRole } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  isProcedureHistoryOpen,
+  type ProcedureInstance,
+  type ProcedureRaciRole,
+} from '@enterprise-platform/contracts-procedure-engine';
 
 /**
  * Nhãn và lựa chọn của màn "Hồ sơ xử lý", dùng chung cho giao diện cũ và giao diện A (`case-layout-a`), để hai giao
@@ -12,6 +16,14 @@ export const STATUS_LABEL: Record<ProcedureInstance['status'], string> = {
   cancelled: 'Đã huỷ',
   reversed: 'Đã huỷ hiệu lực',
 };
+
+/** Hồ sơ lịch sử chuyển từ 1Office mà lúc chuyển còn đang xử lý bên 1Office. */
+export const HISTORY_OPEN_LABEL = 'Đang xử lý ở 1Office';
+
+/** Nhãn trạng thái của một hồ sơ; hồ sơ lịch sử còn đang xử lý ghi rõ nơi xử lý (không phải tới lượt người xem). */
+export function instanceStatusLabel(instance: Pick<ProcedureInstance, 'status' | 'sourceType'>): string {
+  return isProcedureHistoryOpen(instance) ? HISTORY_OPEN_LABEL : STATUS_LABEL[instance.status];
+}
 
 export const STEP_STATUS_LABEL: Record<string, string> = {
   pending: 'Chờ xử lý',

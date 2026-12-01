@@ -109,7 +109,19 @@ const ENGINE = {
   authorization: { ...READ_ONLY, availableActions: ['comment'] },
 } as unknown as ProcedureInstance;
 
-const COUNTS = { completed: 40, cancelled: 2, total: 42 };
+const COUNTS = { running: 0, completed: 40, cancelled: 2, total: 42 };
+
+/** Hồ sơ lịch sử mà lúc chuyển còn đang xử lý bên 1Office: bước đang chờ, chưa có giờ hoàn tất. */
+function openHistory(index: number): ProcedureInstance {
+  const base = history(index);
+  return {
+    ...base,
+    status: 'running',
+    completedAt: undefined,
+    currentStepId: base.steps[0]?.id,
+    steps: base.steps.map((step) => ({ ...step, status: 'active', completedAt: undefined })),
+  } as unknown as ProcedureInstance;
+}
 
 function loader() {
   return jest.fn(async (query: ProcedureHistoryQuery): Promise<ProcedureHistoryPage> => {
@@ -243,5 +255,17 @@ describe('Lịch sử 1Office ở "Hồ sơ xử lý"', () => {
     expect(loadInstance).toHaveBeenCalledWith('h-7');
     expect(await waitFor(() => screen.getByRole('dialog', { name: 'Thanh toán lịch sử 7' }))).toBeTruthy();
     expect(within(tabs()).getByRole('tab', { selected: true }).textContent).toBe('Hoàn thành40');
+  });
+
+  it('hồ sơ lịch sử còn đang xử lý ở 1Office: nhãn "Đang xử lý ở 1Office", không phải "Đã huỷ", không nút thao tác', async () => {
+    const loadInstance = jest.fn(async () => openHistory(8));
+    render(<WorkspaceBoard {...baseProps} instances={[ENGINE]} loadHistory={loader()} loadInstance={loadInstance} initialInstanceId="h-8" />);
+    await settle();
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: 'Thanh toán lịch sử 8' }));
+    expect(within(dialog).getAllByText('Đang xử lý ở 1Office').length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText('Đã huỷ')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: /^(Hoàn tất|Phê duyệt|Duyệt|Trả về|Từ chối|Huỷ hồ sơ|Hoàn duyệt|Gửi)$/ })).toBeNull();
+    // Tab "Đang xử lý" là việc tới lượt mình trên ERP: hồ sơ này mở ở "Tất cả".
+    expect(within(tabs()).getByRole('tab', { selected: true }).textContent).toBe('Tất cả43');
   });
 });

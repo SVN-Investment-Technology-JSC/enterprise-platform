@@ -47,7 +47,7 @@ const outsider = person('user-outsider');
 
 function historyInstance(
   id: string,
-  status: 'completed' | 'cancelled',
+  status: 'running' | 'completed' | 'cancelled',
   startedAt: string,
   initiatedBy: string,
   people: { performer: string; follower?: string },
@@ -65,7 +65,8 @@ function historyInstance(
     sourceType: PROCEDURE_HISTORY_SOURCE_TYPE,
     sourceSummary: { title: 'Hồ sơ chuyển từ 1Office', items: [{ label: 'Mã trên 1Office', value: `#${id}` }] },
     startedAt,
-    completedAt: startedAt,
+    completedAt: status === 'running' ? undefined : startedAt,
+    ...(status === 'running' ? { currentStepId: `${id}-step-1` } : {}),
     steps: [
       {
         id: `${id}-step-1`,
@@ -73,7 +74,7 @@ function historyInstance(
         key: 'B1',
         order: 1,
         name: 'Kế toán kiểm tra',
-        status: status === 'completed' ? 'completed' : 'cancelled',
+        status: status === 'running' ? 'active' : status === 'completed' ? 'completed' : 'cancelled',
         currentRoleStage: 'R',
         assignments: [
           { id: `${id}-a1`, role: 'R', subjectType: 'user', subjectId: people.performer, subjectLabel: 'Kế toán' },
@@ -82,7 +83,7 @@ function historyInstance(
             : []),
         ],
         startedAt,
-        completedAt: startedAt,
+        completedAt: status === 'running' ? undefined : startedAt,
       },
     ],
     activity: [
@@ -117,11 +118,11 @@ describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình
     const page = await application.listHistory(admin, {});
     expect(page.items.map((item) => item.id)).toEqual(['h3', 'h2', 'h1']);
     expect(page.total).toBe(3);
-    expect(page.counts).toEqual({ completed: 2, cancelled: 1, total: 3 });
+    expect(page.counts).toEqual({ running: 0, completed: 2, cancelled: 1, total: 3 });
     const cancelled = await application.listHistory(admin, { status: 'cancelled' });
     expect(cancelled.items.map((item) => item.id)).toEqual(['h2']);
     // Số đếm các tab không theo bộ lọc của trang.
-    expect(cancelled.counts).toEqual({ completed: 2, cancelled: 1, total: 3 });
+    expect(cancelled.counts).toEqual({ running: 0, completed: 2, cancelled: 1, total: 3 });
   });
 
   it('người tham gia chỉ thấy hồ sơ mình khởi tạo hoặc có tên ở một bước; người ngoài không thấy gì', async () => {
@@ -131,7 +132,7 @@ describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình
     expect((await application.listHistory(follower)).items.map((item) => item.id)).toEqual(['h1']);
     const none = await application.listHistory(outsider);
     expect(none.items).toEqual([]);
-    expect(none.counts).toEqual({ completed: 0, cancelled: 0, total: 0 });
+    expect(none.counts).toEqual({ running: 0, completed: 0, cancelled: 0, total: 0 });
   });
 
   it('phân trang, sắp xếp, lọc ngày theo giờ Việt Nam, tìm theo mã', async () => {
@@ -148,7 +149,7 @@ describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình
 
   it('báo lỗi nhập với tab, cách sắp xếp hoặc ngày không hợp lệ', async () => {
     const { application } = setup();
-    await expect(application.listHistory(admin, { status: 'running' as never })).rejects.toMatchObject({ code: 'validation' });
+    await expect(application.listHistory(admin, { status: 'paused' as never })).rejects.toMatchObject({ code: 'validation' });
     await expect(application.listHistory(admin, { sort: 'random' as never })).rejects.toMatchObject({ code: 'validation' });
     await expect(application.listHistory(admin, { from: '2025-02-30' })).rejects.toMatchObject({ code: 'validation' });
   });
@@ -197,5 +198,29 @@ describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình
     ).rejects.toMatchObject({ code: 'not_found' });
     expect((await store.read(TENANT)).instances).toHaveLength(0);
     expect((await application.listHistory(admin)).total).toBe(3);
+  });
+
+  it('hồ sơ còn đang xử lý ở 1Office lúc chuyển: tab running riêng, vẫn chỉ đọc, không vào máy chạy quy trình', async () => {
+    const store = new InMemoryProcedureStore();
+    store.seedHistory(TENANT, [
+      ...HISTORY,
+      historyInstance('h4', 'running', '2026-11-26T08:40:00.000Z', requester.userId, { performer: accountant.userId }),
+    ]);
+    const application = new ProcedureEngineApplication(store, new FixedClock(), new SequentialIds());
+    const all = await application.listHistory(admin, {});
+    expect(all.counts).toEqual({ running: 1, completed: 2, cancelled: 1, total: 4 });
+    const open = await application.listHistory(admin, { status: 'running' });
+    expect(open.items.map((item) => item.id)).toEqual(['h4']);
+    expect(open.items[0]?.authorization?.availableActions).toEqual([]);
+    expect((await application.listHistory(requester, { status: 'running' })).items.map((item) => item.id)).toEqual(['h4']);
+    const detail = await application.getInstance(accountant, 'h4');
+    expect(detail.status).toBe('running');
+    expect(detail.authorization?.availableActions).toEqual([]);
+    expect(await application.getChatAccess(requester, 'h4')).toEqual({ canComment: false });
+    await expect(
+      application.applyAction(accountant, 'h4', { action: 'approve', comment: 'x', idempotencyKey: 'k-h4' }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    expect((await store.read(TENANT)).instances).toHaveLength(0);
+    expect((await application.getWorkspace(admin)).instances).toEqual([]);
   });
 });

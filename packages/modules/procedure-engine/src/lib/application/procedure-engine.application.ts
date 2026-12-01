@@ -3886,7 +3886,7 @@ export class ProcedureEngineApplication {
   async listHistory(actor: ProcedureActor, query: ProcedureHistoryQuery = {}): Promise<ProcedureHistoryPage> {
     const limit = clampInteger(query.limit, PROCEDURE_HISTORY_DEFAULT_LIMIT, 1, PROCEDURE_HISTORY_MAX_LIMIT);
     const offset = clampInteger(query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-    if (query.status !== undefined && !['completed', 'cancelled', 'all'].includes(query.status)) {
+    if (query.status !== undefined && !['running', 'completed', 'cancelled', 'all'].includes(query.status)) {
       throw new ProcedureEngineError('validation', 'Trạng thái lọc lịch sử không hợp lệ.');
     }
     if (query.sort !== undefined && query.sort !== 'newest' && query.sort !== 'oldest') {
@@ -3894,11 +3894,11 @@ export class ProcedureEngineApplication {
     }
     const text = query.q?.trim().normalize('NFC') ?? '';
     if (text.length > 200) throw new ProcedureEngineError('validation', 'Chuỗi tìm tối đa 200 ký tự.');
-    const empty = { completed: 0, cancelled: 0, total: 0 };
+    const empty = { running: 0, completed: 0, cancelled: 0, total: 0 };
     if (!this.store.listHistory) return { items: [], total: 0, offset, limit, counts: empty };
     const rows = await this.store.listHistory(actor.tenantId, {
       participantId: actor.isOverride ? undefined : actor.userId,
-      status: query.status === 'completed' || query.status === 'cancelled' ? query.status : undefined,
+      status: query.status === 'all' ? undefined : query.status,
       query: text || undefined,
       startedFrom: query.from ? vietnamDayStart(query.from, 'from') : undefined,
       startedBefore: query.to ? vietnamDayStart(query.to, 'to', 1) : undefined,
