@@ -36,6 +36,7 @@ import {
   EventNotFoundError,
   FolderNotFoundError,
   ProjectForbiddenError,
+  StandaloneTaskNotFoundError,
   WorkItemNotFoundError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
@@ -46,6 +47,11 @@ import {
   seesAllProjects,
   type ProjectService,
 } from './project.service.js';
+import {
+  canSeeTaskDocument,
+  seesAllTaskDocuments,
+  standaloneTaskRoleFor,
+} from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
@@ -90,7 +96,12 @@ export class DocumentService {
     projectId?: string,
   ): Promise<readonly DocumentFolder[]> {
     if (projectId) await this.projects.access(actor, projectId);
-    return this.store.document.listFolders(actor.tenantId, projectId);
+    const folders = await this.store.document.listFolders(actor.tenantId, projectId);
+    if (seesAllTaskDocuments(actor)) return folders;
+    // Thư mục cấp đơn vị chỉ chứa tệp của Công việc khác người xem không liên quan: tên thư mục mang mã và tên việc
+    // ("GV012 · …"), nên ẩn luôn thư mục, không chỉ tài liệu bên trong.
+    const hidden = new Set(await this.store.document.hiddenTaskFolderIds(actor.tenantId, actor.userId));
+    return hidden.size === 0 ? folders : folders.filter((folder) => !hidden.has(folder.id));
   }
 
   async createFolder(
@@ -349,12 +360,39 @@ export class DocumentService {
       audience: parseAudience(query.audience),
       search: query.search?.trim() || undefined,
       linkedTo,
+      // Tài liệu gắn Công việc khác nằm ở kho cấp đơn vị: lọc ngay trong SQL theo người xem được việc.
+      taskViewerId: seesAllTaskDocuments(actor) ? undefined : actor.userId,
     });
 
     // Danh sách có thể trộn nhiều dự án — kể cả khi lọc theo một dự án, vì
     // tài liệu dự án khác có thể được **tham chiếu** vào thư mục của nó. Lọc
     // lại theo quyền của dự án gốc để không ai thấy tài liệu mình không được xem.
     return this.filterVisible(actor, items, query.projectId);
+  }
+
+  /**
+   * Tài liệu đang hoạt động đã gắn vào một Công việc khác (việc ngoài dự án).
+   *
+   * Ai xem được việc (cùng luật với màn Công việc khác) thì xem được; quản trị Workspace cũng xem được như mọi tài liệu
+   * khác. Người không liên quan nhận 404 như khi mở chính việc đó. Tải xuống đi qua `download` như tài liệu thường.
+   */
+  async listForStandaloneTask(
+    actor: WorkspaceActor,
+    taskId: string,
+  ): Promise<readonly DocumentSummary[]> {
+    const task = await this.store.standaloneTask.findById(actor.tenantId, taskId);
+    if (!task) throw new StandaloneTaskNotFoundError();
+    if (
+      !seesAllTaskDocuments(actor) &&
+      !(await standaloneTaskRoleFor(this.store, actor.tenantId, task, actor.userId))
+    ) {
+      throw new StandaloneTaskNotFoundError();
+    }
+    const items = await this.store.document.list(actor.tenantId, {
+      status: 'active',
+      linkedTo: { entityType: 'standalone_task', entityId: task.id },
+    });
+    return this.filterVisible(actor, items);
   }
 
   async detail(actor: WorkspaceActor, documentId: string): Promise<DocumentDetail> {
@@ -676,7 +714,13 @@ export class DocumentService {
     // Xác minh liên kết thuộc đúng tài liệu này, để một id lạ không gỡ được
     // liên kết của tài liệu khác.
     const links = await this.store.document.listLinks(actor.tenantId, documentId);
-    if (!links.some((link) => link.id === linkId)) throw new DocumentNotFoundError(linkId);
+    const link = links.find((item) => item.id === linkId);
+    if (!link) throw new DocumentNotFoundError(linkId);
+    // Liên kết Công việc khác là thứ giữ tệp riêng của việc: gỡ nó thì tệp thành tài liệu dùng chung ai cũng xem được.
+    // Cùng luật với `requireLinkTarget`: API không tạo và không gỡ liên kết loại này.
+    if (link.entityType === 'standalone_task') {
+      throw new WorkspaceValidationError('Không gỡ được liên kết với Công việc khác.');
+    }
     await this.store.document.removeLink(actor.tenantId, linkId);
   }
 
@@ -758,6 +802,12 @@ export class DocumentService {
       );
     }
 
+    // Tài liệu của Công việc khác chỉ đến từ dữ liệu nhập. Gắn một tài liệu dùng chung vào việc sẽ giấu nó khỏi mọi
+    // người ngoài việc, nên API không cho gắn loại này.
+    if (target.entityType === 'standalone_task') {
+      throw new WorkspaceValidationError('Không gắn được tài liệu vào Công việc khác.');
+    }
+
     let targetProjectId: string | undefined;
     if (target.entityType === 'project') {
       targetProjectId = target.entityId;
@@ -792,6 +842,11 @@ export class DocumentService {
     // Tài liệu gắn dự án mượn hàng rào thành viên của dự án đó; tài liệu cấp
     // đơn vị thì mọi người trong tenant đọc được.
     if (document.projectId) await this.projects.access(actor, document.projectId);
+    // Trừ tài liệu gắn Công việc khác: chỉ người xem được việc. Mọi lối theo id (xem, tải, khoá, gắn, tham chiếu…) đi
+    // qua đây; id của tệp nhập đoán được nên không thể dựa vào việc nó không hiện trong danh sách.
+    if (!(await canSeeTaskDocument(this.store, actor, document.id))) {
+      throw new DocumentNotFoundError(documentId);
+    }
     return document;
   }
 

@@ -955,6 +955,10 @@ export const listStandaloneTasks = (scope: StandaloneTaskScope) =>
 export const getStandaloneTask = (id: string) =>
   request<StandaloneTaskDetail>(`/standalone-tasks/${id}`, { cache: 'no-store' });
 
+/** Tài liệu đã gắn vào việc; tải xuống và xem trước dùng `getDownloadTicket` như tài liệu thường. */
+export const listStandaloneTaskDocuments = (id: string) =>
+  request<{ items: DocumentSummary[] }>(`/standalone-tasks/${id}/documents`, { cache: 'no-store' });
+
 export const createStandaloneTask = (body: CreateStandaloneTaskRequest) =>
   request<StandaloneTaskDetail>('/standalone-tasks', {
     method: 'POST',

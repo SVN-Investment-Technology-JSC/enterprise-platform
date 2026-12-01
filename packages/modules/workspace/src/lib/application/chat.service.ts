@@ -37,6 +37,7 @@ import {
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
 import { requireProjectRole, type ProjectService } from './project.service.js';
+import { canSeeTaskDocument } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { ProjectTimelineQuery, WorkspaceStore } from './workspace-store.port.js';
 
@@ -503,7 +504,12 @@ export class ChatService {
     const resolved: string[] = [];
     for (const documentId of unique) {
       const document = await this.store.document.findById(actor.tenantId, documentId);
-      if (!document || (document.projectId && document.projectId !== projectId)) {
+      // Tài liệu gắn Công việc khác nằm trong kho dùng chung nhưng chỉ người xem được việc mới đính kèm được.
+      if (
+        !document ||
+        (document.projectId && document.projectId !== projectId) ||
+        !(await canSeeTaskDocument(this.store, actor, document.id))
+      ) {
         throw new WorkspaceValidationError(
           'Tài liệu đính kèm phải thuộc dự án này hoặc kho tài liệu dùng chung.',
         );

@@ -30,6 +30,8 @@ function makeStore(options: {
   readers?: { userId: string; messageId?: string }[];
   /** `listMessagesFrom` có dùng được không (tin đích thuộc kênh và trong trần). */
   jump?: boolean;
+  /** Liên kết của từng tài liệu (để thử tài liệu gắn Công việc khác); vắng là không gắn gì. */
+  links?: Record<string, { entityType: string; entityId: string }[]>;
 }) {
   const jumped: { channelId: string; until: string; limit: number; context: number }[] = [];
   const sent: {
@@ -62,7 +64,10 @@ function makeStore(options: {
         options.documents?.find((document) => document.id === id) as
           | WorkspaceDocument
           | undefined,
+      listLinks: async (_tenant: string, id: string) => options.links?.[id] ?? [],
     },
+    // Không có Công việc khác nào: liên kết tới việc coi như trỏ vào việc người gọi không xem được.
+    standaloneTask: { findById: async () => undefined, isTreeMember: async () => false },
     chat: {
       findMessage: async (_tenant: string, id: string) =>
         options.messages?.find((message) => message.id === id) as ChatMessage | undefined,
@@ -475,6 +480,18 @@ describe('ChatService — tài liệu đính kèm', () => {
     });
     await expect(
       serviceFor(store).send(actorOf('me'), { ...toProject, attachmentDocumentIds: ['d1', 'other'] }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('từ chối tài liệu dùng chung gắn Công việc khác mà người gửi không xem được', async () => {
+    const { store, sent } = makeStore({
+      roles: { me: 'member' },
+      documents: [{ id: 'task-doc', projectId: undefined }],
+      links: { 'task-doc': [{ entityType: 'standalone_task', entityId: 't-other' }] },
+    });
+    await expect(
+      serviceFor(store).send(actorOf('me'), { ...toProject, attachmentDocumentIds: ['task-doc'] }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(sent).toHaveLength(0);
   });
