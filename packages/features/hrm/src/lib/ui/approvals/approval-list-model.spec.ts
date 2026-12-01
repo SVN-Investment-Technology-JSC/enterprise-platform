@@ -80,7 +80,7 @@ describe('rowSummary: tóm tắt thời gian và thời lượng một dòng the
     const correction = row('ATTENDANCE', { requestDate: '2026-12-01', newCheckInAt: '08:00:00', newCheckOutAt: '17:00:00' });
     expect(rowSummary(correction, NOW).text).toBe('01/12 (08:00 – 17:00)');
     const advance = row('ADVANCE', { requestedAmount: 5000000 });
-    expect(rowSummary(advance, NOW).quantity).toMatch(/^5[.  ]?000[.  ]?000 đ$/);
+    expect(rowSummary(advance, NOW).quantity).toMatch(/^5[.\u00a0 ]?000[.\u00a0 ]?000 đ$/);
     expect(rowSummary(row('CUSTOM', { typeName: 'Xin cấp đồng phục' }), NOW).text).toBe('');
   });
 
