@@ -1,8 +1,9 @@
 'use client';
 
-import type {
-  ProcedureAttachment,
-  ProcedureInstance,
+import {
+  isProcedureHistoryInstance,
+  type ProcedureAttachment,
+  type ProcedureInstance,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { SearchableSelect, formatDateTime } from '@enterprise-platform/shared-ui';
 import { Download, ExternalLink, FilePlus, FileText } from 'lucide-react';
@@ -38,11 +39,14 @@ export function attachmentOriginTag(
 export function AttachmentPanel({
   instance,
   attachments,
+  uploaderName,
   busy,
   onSupplement,
 }: {
   instance: ProcedureInstance;
   attachments: readonly ProcedureAttachment[];
+  /** Tên người tải tệp; không tra được thì không hiện (không in mã người dùng). */
+  uploaderName?: (userId: string) => string | undefined;
   busy?: string;
   onUpload?: (file: File) => void;
   /** Bổ sung tài liệu ngoài bước; chỉ hiện khi người này được bổ sung (`canSupplement`). */
@@ -52,6 +56,8 @@ export function AttachmentPanel({
   const picker = useRef<HTMLInputElement>(null);
   const canSupplement = Boolean(onSupplement && instance.authorization?.canSupplement);
   const supplementing = busy === `supplement:${instance.id}`;
+  // Hồ sơ lịch sử 1Office: tệp chuyển sang không gắn bước nào, nên không có thẻ nguồn ("Bổ sung") và bộ lọc giai đoạn.
+  const history = isProcedureHistoryInstance(instance);
 
   const mine = useMemo(
     () => attachments.filter((item) => item.instanceId === instance.id),
@@ -61,11 +67,12 @@ export function AttachmentPanel({
   const visible = useMemo(
     () =>
       mine.filter((file) => {
-        if (stepFilter === 'all') return true;
+        // Hồ sơ lịch sử không có bộ lọc giai đoạn: bỏ qua lựa chọn còn sót từ hồ sơ mở trước đó.
+        if (history || stepFilter === 'all') return true;
         if (stepFilter === 'unassigned') return !file.stepInstanceId;
         return file.stepInstanceId === stepFilter;
       }),
-    [mine, stepFilter],
+    [mine, stepFilter, history],
   );
 
   return (
@@ -100,20 +107,22 @@ export function AttachmentPanel({
           </>
         ) : null}
 
-        <SearchableSelect
-          className={styles.filterCombo}
-          clearable={false}
-          value={stepFilter}
-          options={[
-            { value: 'all', label: `Tất cả giai đoạn (${mine.length})` },
-            { value: 'unassigned', label: 'Bổ sung / chung' },
-            ...instance.steps.map((step) => ({
-              value: step.id,
-              label: `${step.order}. ${step.name}`,
-            })),
-          ]}
-          onChange={(value) => setStepFilter(value || 'all')}
-        />
+        {history ? null : (
+          <SearchableSelect
+            className={styles.filterCombo}
+            clearable={false}
+            value={stepFilter}
+            options={[
+              { value: 'all', label: `Tất cả giai đoạn (${mine.length})` },
+              { value: 'unassigned', label: 'Bổ sung / chung' },
+              ...instance.steps.map((step) => ({
+                value: step.id,
+                label: `${step.order}. ${step.name}`,
+              })),
+            ]}
+            onChange={(value) => setStepFilter(value || 'all')}
+          />
+        )}
       </header>
 
       {visible.length === 0 ? (
@@ -124,6 +133,7 @@ export function AttachmentPanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
           {visible.map((file) => {
             const origin = attachmentOriginTag(file, instance.steps);
+            const uploader = uploaderName?.(file.uploadedBy);
             return (
             <div key={file.id} className={styles.fileCardItem}>
               <div className={styles.fileCardInfo}>
@@ -133,19 +143,27 @@ export function AttachmentPanel({
                 <div className={styles.fileCardDetails}>
                   <span className={styles.fileCardName} title={file.fileName}>
                     {file.fileName}
-                    <span
-                      className={
-                        origin.kind === 'supplement'
-                          ? `${styles.fileOriginTag} ${styles.fileOriginTagSupplement}`
-                          : styles.fileOriginTag
-                      }
-                      title={origin.title}
-                    >
-                      {origin.label}
-                    </span>
+                    {history ? null : (
+                      <span
+                        className={
+                          origin.kind === 'supplement'
+                            ? `${styles.fileOriginTag} ${styles.fileOriginTagSupplement}`
+                            : styles.fileOriginTag
+                        }
+                        title={origin.title}
+                      >
+                        {origin.label}
+                      </span>
+                    )}
                   </span>
                   <span className={styles.fileCardMeta}>
                     <span>{formatSize(file.sizeBytes)}</span>
+                    {uploader ? (
+                      <>
+                        <span>·</span>
+                        <span>{uploader}</span>
+                      </>
+                    ) : null}
                     <span>·</span>
                     <span>{formatDateTime(file.createdAt)}</span>
                   </span>

@@ -40,6 +40,7 @@ function makeStore(roles: Record<string, ProjectRole> = { p1: 'member', p2: 'mem
     },
     document: {
       findById: async (_tenant: string, id: string) => documents[id] as WorkspaceDocument,
+      listLinks: async () => [],
       findVersion: async (_tenant: string, id: string) =>
         id === 'v1' ? { id: 'v1', documentId: 'doc1' } : undefined,
       completeVersion: async (_tenant: string, id: string, sizeBytes: number) => {
@@ -182,6 +183,7 @@ function makeFolderStore(roles: Record<string, ProjectRole> = { p1: 'member', p2
     },
     document: {
       findById: async (_tenant: string, id: string) => documents[id] as WorkspaceDocument,
+      listLinks: async () => [],
       findFolder: async (_tenant: string, id: string) => folders[id],
       listFolders: async (_tenant: string, projectId?: string) =>
         Object.values(folders).filter(
@@ -332,6 +334,7 @@ describe('DocumentService — tải xuống và xem trước', () => {
       member: { roleOf: async () => 'member' },
       document: {
         findById: async () => ({ id: 'doc1', projectId: 'p1', folderId: 'f1', currentVersionId: 'vpdf' }),
+        listLinks: async () => [],
         findVersion: async (_tenant: string, id: string) => versions[id],
         storageKeyOf: async (_tenant: string, id: string) => `key/${id}`,
         log: async (_tenant: string, _actor: string, input: { action: string }) => {
@@ -392,6 +395,7 @@ describe('DocumentService — phân loại nội bộ/khách hàng', () => {
           id === 'doc1'
             ? ({ id: 'doc1', projectId: 'p1', folderId: 'f1', audience: 'internal' } as WorkspaceDocument)
             : undefined,
+        listLinks: async () => [],
         setAudience: async (_t: string, id: string, audience: string) => {
           audienceCalls.push({ id, audience });
           return { id, projectId: 'p1', audience } as unknown as WorkspaceDocument;
@@ -461,5 +465,160 @@ describe('DocumentService — cột "Gắn với" trên danh sách', () => {
     const service = new DocumentService(store, new ProjectService(store), {} as ObjectStoragePort);
     const [item] = await service.list(me, {});
     expect(item.linkedWorkItems?.map((link) => link.code)).toEqual(['TA-3.1']);
+  });
+});
+
+/**
+ * Tài liệu gắn Công việc khác (việc ngoài dự án), nằm ở kho cấp đơn vị. Người gọi `u1`:
+ * - `t-mine`: u1 là người phụ trách;
+ * - `t-tree`: u1 không có vai trực tiếp nhưng có mặt ở việc khác cùng cây `t-root` (thấy với vai "viewer");
+ * - `t-other`: u1 không liên quan.
+ * Tài liệu `td-<việc>` gắn đúng việc đó; `td-orphan` gắn một việc đã xoá; `shared` không gắn việc nào.
+ */
+describe('DocumentService — tài liệu của Công việc khác', () => {
+  function task(id: string, rootId: string, assigneeUserId: string) {
+    return {
+      id,
+      rootId,
+      code: id,
+      title: id,
+      createdBy: 'boss',
+      assigneeUserId,
+      participantUserIds: [],
+      followerUserIds: [],
+    };
+  }
+
+  function setup() {
+    const tasks: Record<string, object> = {
+      't-mine': task('t-mine', 't-mine', 'u1'),
+      't-tree': task('t-tree', 't-root', 'x'),
+      't-other': task('t-other', 't-other', 'x'),
+    };
+    const links: Record<string, { entityType: string; entityId: string }[]> = {
+      'td-mine': [{ entityType: 'standalone_task', entityId: 't-mine' }],
+      'td-tree': [{ entityType: 'standalone_task', entityId: 't-tree' }],
+      'td-other': [{ entityType: 'standalone_task', entityId: 't-other' }],
+      'td-orphan': [{ entityType: 'standalone_task', entityId: 'ghost' }],
+      shared: [],
+    };
+    const listOptions: Record<string, unknown>[] = [];
+    const hiddenAsked: string[] = [];
+    const store = {
+      project: { findById: async () => undefined },
+      member: { roleOf: async () => undefined },
+      standaloneTask: {
+        findById: async (_t: string, id: string) => tasks[id],
+        isTreeMember: async (_t: string, rootId: string, userId: string) => rootId === 't-root' && userId === 'u1',
+      },
+      document: {
+        findById: async (_t: string, id: string) =>
+          id in links
+            ? ({ id, projectId: undefined, folderId: 'f0', currentVersionId: `v:${id}` } as WorkspaceDocument)
+            : undefined,
+        listLinks: async (_t: string, id: string) => links[id] ?? [],
+        findVersion: async (_t: string, versionId: string) => ({
+          id: versionId,
+          documentId: versionId.slice(2),
+          fileName: 'a.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 1,
+        }),
+        storageKeyOf: async () => 'key',
+        log: async () => undefined,
+        list: async (_t: string, options: Record<string, unknown>) => {
+          listOptions.push(options);
+          return [{ id: 'td-mine', projectId: undefined, folderId: 'f-mine', versionCount: 1 }] as unknown as DocumentSummary[];
+        },
+        listFolders: async () => [
+          folder('f-root', undefined, undefined, 0),
+          folder('f-mine', undefined, 'f-root', 1),
+          folder('f-other', undefined, 'f-root', 1),
+        ],
+        hiddenTaskFolderIds: async (_t: string, userId: string) => {
+          hiddenAsked.push(userId);
+          return ['f-other'];
+        },
+      },
+    } as unknown as WorkspaceStore;
+    const storage = { createDownloadUrl: async (key: string) => `https://s3.test/${key}` } as unknown as ObjectStoragePort;
+    return { service: new DocumentService(store, new ProjectService(store), storage), listOptions, hiddenAsked };
+  }
+
+  const user: WorkspaceActor = { ...me, canManage: false };
+
+  it('người xem được việc tải được tệp, kể cả người chỉ có mặt trong cây việc', async () => {
+    const { service } = setup();
+    await expect(service.download(user, 'td-mine')).resolves.toMatchObject({ downloadUrl: 'https://s3.test/key' });
+    await expect(service.download(user, 'td-tree')).resolves.toMatchObject({ fileName: 'a.pdf' });
+  });
+
+  it('người không liên quan nhận 404 khi mở hay tải theo id, kể cả liên kết trỏ vào việc đã xoá', async () => {
+    const { service } = setup();
+    for (const id of ['td-other', 'td-orphan']) {
+      await expect(service.download(user, id)).rejects.toMatchObject({ code: 'DOCUMENT_NOT_FOUND' });
+    }
+  });
+
+  it('tài liệu cấp đơn vị không gắn việc vẫn ai cũng mở được như trước', async () => {
+    const { service } = setup();
+    await expect(service.download(user, 'shared')).resolves.toBeDefined();
+  });
+
+  it('quản trị tenant, workspace.project.admin và workspace.manage thấy mọi tài liệu của việc', async () => {
+    const { service } = setup();
+    for (const actor of [
+      { ...user, isTenantAdmin: true },
+      { ...user, canAdminProjects: true },
+      { ...user, canManage: true },
+    ]) {
+      await expect(service.download(actor, 'td-other')).resolves.toBeDefined();
+    }
+  });
+
+  it('danh sách tài liệu lọc theo người xem được việc; quản trị thì không lọc', async () => {
+    const { service, listOptions } = setup();
+    await service.list(user, { search: 'hợp đồng' });
+    await service.list(user, { folderId: 'f-mine' });
+    await service.list({ ...user, isTenantAdmin: true }, {});
+    expect(listOptions.map((options) => options.taskViewerId)).toEqual(['u1', 'u1', undefined]);
+  });
+
+  it('tài liệu của một việc: người xem được việc thấy danh sách đang hoạt động gắn đúng việc đó', async () => {
+    const { service, listOptions } = setup();
+    const items = await service.listForStandaloneTask(user, 't-tree');
+    expect(items.map((item) => item.id)).toEqual(['td-mine']);
+    expect(listOptions).toEqual([
+      { status: 'active', linkedTo: { entityType: 'standalone_task', entityId: 't-tree' } },
+    ]);
+  });
+
+  it('tài liệu của một việc: người không liên quan và việc không tồn tại đều 404', async () => {
+    const { service, listOptions } = setup();
+    await expect(service.listForStandaloneTask(user, 't-other')).rejects.toMatchObject({
+      code: 'STANDALONE_TASK_NOT_FOUND',
+    });
+    await expect(service.listForStandaloneTask(user, 'ghost')).rejects.toMatchObject({
+      code: 'STANDALONE_TASK_NOT_FOUND',
+    });
+    expect(listOptions).toHaveLength(0);
+    await expect(service.listForStandaloneTask({ ...user, isTenantAdmin: true }, 't-other')).resolves.toHaveLength(1);
+  });
+
+  it('cây thư mục ẩn thư mục chỉ chứa tệp của việc người xem không liên quan', async () => {
+    const { service, hiddenAsked } = setup();
+    const visible = await service.folders(user);
+    expect(visible.map((item) => item.id)).toEqual(['f-root', 'f-mine']);
+    expect(hiddenAsked).toEqual(['u1']);
+    const all = await service.folders({ ...user, canManage: true });
+    expect(all.map((item) => item.id)).toEqual(['f-root', 'f-mine', 'f-other']);
+    expect(hiddenAsked).toEqual(['u1']);
+  });
+
+  it('API gắn tài liệu từ chối đích Công việc khác', async () => {
+    const { service } = setup();
+    await expect(
+      service.link({ ...user, canManage: true }, 'shared', { entityType: 'standalone_task', entityId: 't-mine' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 });

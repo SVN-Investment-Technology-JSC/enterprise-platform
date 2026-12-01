@@ -252,7 +252,7 @@ export function WorkspaceBoard({
   onStart,
   canCreateInstances,
   canExportInstances = false,
-  attachments = [],
+  attachments: engineAttachments = [],
   onSeedSubtasks,
   onRecheckMaterials,
   onSetSubtasks,
@@ -275,6 +275,7 @@ export function WorkspaceBoard({
   onError,
   loadHistory,
   loadInstance,
+  loadAttachments,
 }: {
   /**
    * Hồ sơ lịch sử 1Office theo trang (`GET /v1/history`): hiện dưới danh sách ở các tab Hoàn thành / Đã huỷ / Tất cả.
@@ -283,6 +284,11 @@ export function WorkspaceBoard({
   loadHistory?: (query: ProcedureHistoryQuery) => Promise<ProcedureHistoryPage>;
   /** Nạp một hồ sơ theo id: mở thẳng hồ sơ lịch sử qua đường dẫn (`#workspace/<id>`), vì nó không có trong `instances`. */
   loadInstance?: (instanceId: string) => Promise<ProcedureInstance>;
+  /**
+   * Tệp của một hồ sơ theo id (`GET /v1/instances/:id/attachments`). Dùng cho hồ sơ lịch sử 1Office đang mở: tệp của nó
+   * không có trong `attachments` (màn cha chỉ nạp tệp của hồ sơ trong `instances`). Vắng thì hồ sơ lịch sử không có tệp.
+   */
+  loadAttachments?: (instanceId: string) => Promise<ProcedureAttachment[]>;
   /**
    * Giao diện mới: nạp lại danh sách sau khi duyệt / không duyệt hàng loạt trên bảng (vắng thì nạp lại từng hồ sơ đã chọn
    * bằng `onRefreshInstance`).
@@ -582,6 +588,41 @@ export function WorkspaceBoard({
     : undefined;
   // Vào phòng thời gian thực của hồ sơ đang mở; màn cha nghe `procedure.instance.changed` và nạp lại.
   useEffect(() => (selected?.id ? retainProcedureRoom(selected.id) : undefined), [selected?.id]);
+  // Hồ sơ lịch sử 1Office đang mở: tệp của nó nạp riêng theo id rồi ghép vào danh sách tệp (đếm ở tab, liệt kê ở
+  // "Tệp & tài liệu"). Đổi sang hồ sơ khác trước khi nạp xong thì bỏ kết quả cũ.
+  const historySelectedId = selected && isProcedureHistoryInstance(selected) ? selected.id : undefined;
+  const [historyFiles, setHistoryFiles] = useState<{
+    readonly instanceId: string;
+    readonly files: readonly ProcedureAttachment[];
+  }>();
+  useEffect(() => {
+    if (!historySelectedId || !loadAttachments) return;
+    let live = true;
+    loadAttachments(historySelectedId)
+      .then((files) => {
+        if (live) setHistoryFiles({ instanceId: historySelectedId, files });
+      })
+      .catch(() => {
+        if (live) setHistoryFiles({ instanceId: historySelectedId, files: [] });
+      });
+    return () => {
+      live = false;
+    };
+  }, [historySelectedId, loadAttachments]);
+  const attachments = useMemo(
+    () =>
+      historyFiles && historyFiles.instanceId === historySelectedId
+        ? [...engineAttachments, ...historyFiles.files]
+        : engineAttachments,
+    [engineAttachments, historyFiles, historySelectedId],
+  );
+  // Tên người tải tệp: theo sơ đồ tổ chức, thiếu thì theo nhật ký của hồ sơ (người đã nghỉ, dữ liệu 1Office).
+  const memberNames = useMemo(
+    () => new Map((organization?.members ?? []).map((member) => [member.userId, member.displayName])),
+    [organization],
+  );
+  const uploaderName = (userId: string) =>
+    memberNames.get(userId) ?? selected?.activity.find((entry) => entry.actorId === userId)?.actorName;
   // Những NGƯỜI có thể được nhắc: vai giao cho chức danh/đơn vị được mở rộng thành từng người đang giữ.
   const chatPeople = useMemo(
     () => (selected ? chatPeopleOf(selected, organization, actorId) : []),
@@ -1482,6 +1523,7 @@ export function WorkspaceBoard({
         <AttachmentPanel
           instance={selected}
           attachments={attachments ?? []}
+          uploaderName={uploaderName}
           busy={busy}
           onUpload={(file) => onUploadFile?.(selected.id, file)}
           onSupplement={
@@ -1774,6 +1816,7 @@ export function WorkspaceBoard({
                     attachments={attachments.filter(
                       (a) => !a.stepInstanceId || a.stepInstanceId === drawerStep.id,
                     )}
+                    uploaderName={uploaderName}
                     busy={busy}
                     onUpload={(file) => onUploadFile?.(selected.id, file)}
                     onSupplement={

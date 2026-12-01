@@ -6,6 +6,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   PROCEDURE_HISTORY_SOURCE_TYPE,
+  type ProcedureAttachment,
   type ProcedureHistoryPage,
   type ProcedureHistoryQuery,
   type ProcedureInstance,
@@ -195,6 +196,44 @@ describe('Lịch sử 1Office ở "Hồ sơ xử lý"', () => {
     await settle();
     const dialog = await waitFor(() => screen.getByRole('dialog', { name: 'Hồ sơ ERP đã xong' }));
     expect(within(dialog).getByRole('button', { name: 'Huỷ hiệu lực' })).toBeTruthy();
+  });
+
+  it('mở hồ sơ lịch sử: nạp tệp của đúng hồ sơ đó; tab "Tệp & tài liệu" đếm và liệt kê, chỉ xem / tải', async () => {
+    // Tệp chuyển từ 1Office không gắn bước nào (step_instance_id rỗng), người tải là người có tên trong nhật ký.
+    const loadAttachments = jest.fn(async (instanceId: string): Promise<ProcedureAttachment[]> => [
+      {
+        id: 'att-1',
+        instanceId,
+        fileName: 'De nghi thanh toan.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: 2048,
+        uploadedBy: 'u-2',
+        createdAt: '2025-05-01T03:00:00.000Z',
+        origin: 'supplement',
+        downloadUrl: 'https://s3.test/att-1',
+      },
+    ]);
+    render(<WorkspaceBoard {...baseProps} instances={[ENGINE]} loadHistory={loader()} loadAttachments={loadAttachments} />);
+    await settle();
+    expect(loadAttachments).not.toHaveBeenCalled();
+    fireEvent.click(within(tabs()).getByRole('tab', { name: /^Đã huỷ\s*\d+$/ }));
+    await settle();
+    fireEvent.click(within(historyTable()).getByText('Thanh toán lịch sử 90'));
+    await settle();
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: 'Thanh toán lịch sử 90' }));
+    expect(loadAttachments).toHaveBeenCalledWith('h-90');
+    const filesTab = within(within(dialog).getByRole('tablist', { name: 'Nội dung hồ sơ' })).getByRole('tab', {
+      name: /Tệp & tài liệu/,
+    });
+    expect(filesTab.textContent).toBe('Tệp & tài liệu1');
+    fireEvent.click(filesTab);
+    // Tên tệp đứng một mình: không có thẻ nguồn ("Bổ sung") đi kèm.
+    expect(within(dialog).getByText('De nghi thanh toan.pdf').textContent).toBe('De nghi thanh toan.pdf');
+    expect(dialog.textContent).toContain('2.0 KB');
+    expect(dialog.textContent).toContain('Trần Thùy Uyên');
+    expect(within(dialog).getByRole('link', { name: /Tải về/ }).getAttribute('href')).toBe('https://s3.test/att-1');
+    // Chỉ đọc: không có nút bổ sung tài liệu.
+    expect(within(dialog).queryByRole('button', { name: /Bổ sung tài liệu/ })).toBeNull();
   });
 
   it('mở thẳng một hồ sơ lịch sử qua đường dẫn: hỏi riêng hồ sơ đó và mở khung chi tiết', async () => {

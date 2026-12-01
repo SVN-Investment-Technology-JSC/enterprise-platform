@@ -2454,6 +2454,7 @@ function linkLabel(
 ): string {
   if (entityType === 'project') return 'Cả dự án';
   if (entityType === 'calendar_event') return `Sự kiện lịch · ${entityId.slice(0, 8)}`;
+  if (entityType === 'standalone_task') return `Công việc khác · ${entityId.slice(0, 8)}`;
   const item = workItems.get(entityId);
   return item ? `Công việc ${item.code} · ${item.title}` : `Công việc · ${entityId.slice(0, 8)}`;
 }
@@ -2593,7 +2594,7 @@ const TILE_TONE: Readonly<Record<string, string>> = {
 };
 
 /** Ô vuông nhỏ ghi đuôi tệp, đứng trước tên tài liệu. */
-function FileTile({ fileName, large = false }: { fileName: string; large?: boolean }) {
+export function FileTile({ fileName, large = false }: { fileName: string; large?: boolean }) {
   const dot = fileName.lastIndexOf('.');
   const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
   return (
@@ -2607,7 +2608,7 @@ function FileTile({ fileName, large = false }: { fileName: string; large?: boole
   );
 }
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1024 / 1024).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB`;

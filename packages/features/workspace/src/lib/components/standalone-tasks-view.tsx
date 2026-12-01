@@ -51,6 +51,7 @@ import { ErrorToast } from './error-toast';
 import { BlockedReasonNotice, useBlockedReasonPrompt } from './blocked-reason-dialog';
 import { Choice } from './choice';
 import { ReverseStandaloneTaskDialog } from './reverse-standalone-task-dialog';
+import { StandaloneTaskDocuments } from './standalone-task-documents';
 import { StandaloneTaskForm } from './standalone-task-form';
 import { useDirectory, type DirectoryView } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
@@ -981,6 +982,8 @@ function TaskDetail({
           <p className={`${styles.description} ${styles.muted}`}>Không có mô tả.</p>
         )}
       </section>
+
+      <StandaloneTaskDocuments key={task.id} taskId={task.id} directory={directory} />
 
       {task.procedure && (task.executionType === 'procedure' || task.procedure.instanceId) ? (
         <section className={styles.panel}>
