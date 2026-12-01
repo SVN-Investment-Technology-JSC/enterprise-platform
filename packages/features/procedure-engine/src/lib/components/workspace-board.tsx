@@ -53,6 +53,7 @@ import {
 } from 'react';
 import { Check, Download, FileText, Paperclip, Plus, X } from 'lucide-react';
 import { exportProcedureInstances, type AssetCatalogItem, type MaterialCatalogItem } from '../procedure-api';
+import { useFilePreview } from '../file-preview/file-preview-dialog';
 import { AttachmentPanel } from './attachment-panel';
 import { DeleteInstanceDialog, RelinkWorkspaceDialog } from './instance-admin-dialogs';
 import { AttributeForm, AttributeValues, attributeSlots, type AttributeDraft } from './attribute-form';
@@ -2031,6 +2032,7 @@ export function WorkspaceBoard({
  * dồn hết vào mục tài liệu chung.
  */
 function StepDocuments({ files }: { files: readonly ProcedureAttachment[] }) {
+  const { preview, openPreview } = useFilePreview();
   if (files.length === 0) return null;
   return (
     <div className={styles.stepDocs}>
@@ -2038,17 +2040,16 @@ function StepDocuments({ files }: { files: readonly ProcedureAttachment[] }) {
       <div className={styles.stepDocsList}>
         {files.map((file) =>
           file.downloadUrl ? (
-            <a
+            <button
               key={file.id}
-              href={file.downloadUrl}
-              target="_blank"
-              rel="noreferrer"
+              type="button"
               className={styles.stepDocChip}
-              title={file.fileName}
+              title={`Xem trước: ${file.fileName}`}
+              onClick={() => openPreview(files, file.id)}
             >
               <FileText size={12} strokeWidth={2} aria-hidden />
               <span className={styles.stepDocName}>{file.fileName}</span>
-            </a>
+            </button>
           ) : (
             <span key={file.id} className={styles.stepDocChip} title={file.fileName}>
               <FileText size={12} strokeWidth={2} aria-hidden />
@@ -2057,6 +2058,7 @@ function StepDocuments({ files }: { files: readonly ProcedureAttachment[] }) {
           ),
         )}
       </div>
+      {preview}
     </div>
   );
 }

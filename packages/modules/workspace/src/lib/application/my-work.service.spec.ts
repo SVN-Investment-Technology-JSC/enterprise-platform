@@ -762,3 +762,38 @@ describe('MyWorkService — tìm kiếm đa trường', () => {
     expect(quy.standalone.counts.notStarted).toBe(1);
   });
 });
+
+describe('MyWorkService.projectLoad', () => {
+  const run = (actor = ME, rows = MIXED) => {
+    const { store, asked } = pagedStore(rows, TASKS);
+    return new MyWorkService(store).projectLoad(actor, NOW).then((result) => ({ result, asked }));
+  };
+  const byProject = (items: readonly { projectId: string }[]) =>
+    Object.fromEntries(items.map((entry) => [entry.projectId, entry]));
+
+  it('chỉ đếm việc còn mở, theo từng dự án; việc đã xong và đã huỷ không tính', async () => {
+    const { result } = await run();
+    const loads = byProject(result.items);
+    // p1: a1 (todo, quá hạn), a2 (đang làm), a4 (review); a3 đã xong nên bỏ.
+    expect(loads['p1']).toEqual({ projectId: 'p1', open: 3, notStarted: 1, overdue: 1 });
+    // p2: b1 (todo, hạn 25/09) và b2 (blocked, hạn đúng hôm nay 24/09): chưa quá hạn.
+    expect(loads['p2']).toEqual({ projectId: 'p2', open: 2, notStarted: 1, overdue: 0 });
+    // p3 chỉ có một việc đã huỷ: không có dòng.
+    expect(loads['p3']).toBeUndefined();
+  });
+
+  it('luôn hỏi theo danh tính của người gọi, kể cả quản trị tenant, và không lộ việc của người khác', async () => {
+    const admin = { ...ME, isTenantAdmin: true, canManage: true };
+    const { result, asked } = await run(admin);
+    expect(asked).toEqual([ME.userId]);
+    expect(byProject(result.items)['p-other']).toBeUndefined();
+    const other = await run({ ...ME, userId: 'u2' });
+    expect(other.asked).toEqual(['u2']);
+    expect(other.result.items.map((entry) => entry.projectId).sort()).toEqual(['p-other', 'p1']);
+  });
+
+  it('không có việc nào được giao thì danh sách rỗng', async () => {
+    const { result } = await run({ ...ME, userId: 'nobody' });
+    expect(result.items).toEqual([]);
+  });
+});

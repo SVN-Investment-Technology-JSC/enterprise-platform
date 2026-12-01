@@ -1,0 +1,61 @@
+import { randomUUID } from 'node:crypto';
+import {
+  CORE_CALENDAR_CANCELLED_EVENT,
+  CORE_CALENDAR_INVITED_EVENT,
+  CORE_CALENDAR_REMINDER_EVENT,
+  CORE_CALENDAR_RESPONDED_EVENT,
+  CORE_CALENDAR_UPDATED_EVENT,
+  type CoreCalendarEventPayload,
+} from '@enterprise-platform/contracts-calendar';
+import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
+import type { CalendarDb } from './calendar.store.js';
+
+const SOURCE = 'platform-calendar';
+
+export type CalendarOutboxEventType =
+  | typeof CORE_CALENDAR_INVITED_EVENT
+  | typeof CORE_CALENDAR_UPDATED_EVENT
+  | typeof CORE_CALENDAR_CANCELLED_EVENT
+  | typeof CORE_CALENDAR_RESPONDED_EVENT
+  | typeof CORE_CALENDAR_REMINDER_EVENT;
+
+/**
+ * Ghi một sự kiện Lịch biểu vào outbox, gọi trong CÙNG giao dịch với thay đổi dữ liệu (skill erp-events).
+ * Người nhận bị loại trùng và loại chính người thao tác; không còn ai nhận thì không ghi gì (trả false).
+ * Nhắc trước giờ họp (`reminder`) do hệ thống phát nên người thao tác (người tạo) vẫn nhận được: truyền
+ * `includeActor`.
+ */
+export async function writeCalendarEvent(
+  db: CalendarDb,
+  tenantId: string,
+  type: CalendarOutboxEventType,
+  payload: CoreCalendarEventPayload,
+  options: { readonly includeActor?: boolean } = {},
+  newId: () => string = randomUUID,
+): Promise<boolean> {
+  const seen = new Set<string>();
+  const recipients: string[] = [];
+  for (const raw of payload.recipientUserIds) {
+    const id = raw.toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (!options.includeActor && id === payload.actorUserId.toLowerCase()) continue;
+    recipients.push(raw);
+  }
+  if (recipients.length === 0) return false;
+  const event = createIntegrationEvent({
+    id: newId(),
+    type,
+    tenantId,
+    source: SOURCE,
+    correlationId: payload.eventId,
+    payload: { ...payload, recipientUserIds: recipients },
+  });
+  await db.query(
+    `INSERT INTO integration_schema.outbox_events
+       (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
+     VALUES ($1, 'core-calendar-event', $2, $3, 1, $4::jsonb, $5)`,
+    [event.id, payload.eventId, event.type, JSON.stringify(event), event.occurredAt],
+  );
+  return true;
+}

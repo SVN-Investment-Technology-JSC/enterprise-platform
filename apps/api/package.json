@@ -108,6 +108,7 @@
     "@enterprise-platform/contracts-integration": "workspace:*",
     "@enterprise-platform/contracts-tenancy": "workspace:*",
     "@enterprise-platform/platform-brand": "workspace:*",
+    "@enterprise-platform/platform-calendar": "workspace:*",
     "@enterprise-platform/platform-chat": "workspace:*",
     "@enterprise-platform/platform-data-import": "workspace:*",
     "@enterprise-platform/platform-entitlement": "workspace:*",

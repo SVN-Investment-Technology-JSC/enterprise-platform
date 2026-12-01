@@ -103,6 +103,8 @@ export async function pendingReservedDays(
   employee: string,
   type: string,
   year: number,
+  /** Sửa / gửi lại một đơn đang chờ: không tính phần chính đơn đó đang giữ chỗ. */
+  excludeRequestId?: string,
 ): Promise<number> {
   const result = await db.query(
     `SELECT COALESCE(sum(d.quantity),0)::float AS days
@@ -110,8 +112,9 @@ export async function pendingReservedDays(
        JOIN hrm_schema.leave_requests r ON r.id=d.request_id AND r.tenant_id=d.tenant_id
       WHERE r.tenant_id=$1 AND r.employee_id=$2 AND r.leave_type_id=$3
         AND r.status='PENDING'
-        AND extract(year FROM d.work_date)::int=$4`,
-    [tenant, employee, type, year],
+        AND extract(year FROM d.work_date)::int=$4
+        ${excludeRequestId ? 'AND r.id<>$5' : ''}`,
+    excludeRequestId ? [tenant, employee, type, year, excludeRequestId] : [tenant, employee, type, year],
   );
   return Number(result.rows[0]?.days ?? 0);
 }

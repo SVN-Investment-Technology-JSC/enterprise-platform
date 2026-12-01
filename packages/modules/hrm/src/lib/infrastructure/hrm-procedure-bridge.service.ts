@@ -218,6 +218,9 @@ export class HrmProcedureBridgeService {
         slaDueAt: step.slaDueAt,
         completedAt: step.completedAt,
         roleTitle: step.roleTitle,
+        // Từng người duyệt của bước và trạng thái (đã duyệt / đang chờ / không cần duyệt nữa...); vắng ở PE cũ.
+        ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
+        ...(step.approvers?.length ? { approvers: step.approvers } : {}),
       })),
       activity: progress.activity,
       submittedAttributes: await this.submittedAttributes(pool, tenantId, link),

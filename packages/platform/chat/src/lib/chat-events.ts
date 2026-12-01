@@ -3,7 +3,9 @@ import {
   CORE_CHAT_CHANGED_EVENT,
   CORE_CHAT_MENTION_EVENT,
   CORE_CHAT_MESSAGE_EVENT,
+  CORE_CHAT_MESSAGE_RECALLED_EVENT,
   type CoreChatMessagePayload,
+  type CoreChatMessageRecalledPayload,
   chatNotificationLink,
   type CoreChatChange,
   type CoreChatChangedPayload,
@@ -117,4 +119,18 @@ export async function writeMentionEvent(
     deepLink: chatNotificationLink(input.conversationId),
   };
   await insertOutbox(db, input.tenantId, CORE_CHAT_MENTION_EVENT, input.conversationId, payload, newId);
+}
+
+/**
+ * Tin bị thu hồi: ghi cùng giao dịch với việc thu hồi để notification-worker gỡ nội dung khỏi thông báo "nhắc đến bạn"
+ * (chuông thông báo không còn hiện đoạn trích của tin đã thu hồi). Luôn ghi, kể cả tin không nhắc ai: worker không
+ * tìm thấy thông báo nào thì thôi. Thông báo đẩy (Web Push/FCM) đã tới thiết bị thì không rút lại được.
+ */
+export async function writeMessageRecalledEvent(
+  db: ChatDb,
+  tenantId: string,
+  payload: CoreChatMessageRecalledPayload,
+  newId: () => string = randomUUID,
+): Promise<void> {
+  await insertOutbox(db, tenantId, CORE_CHAT_MESSAGE_RECALLED_EVENT, payload.conversationId, payload, newId);
 }

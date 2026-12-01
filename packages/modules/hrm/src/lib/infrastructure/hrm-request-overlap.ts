@@ -46,9 +46,14 @@ export interface OverlapOptions {
    * cuối); ngày không có ca không bận, nên OT được nhận cả ngày. Không có thì dùng khoảng giờ ghi trên đơn công tác.
    */
   shiftOf?: ShiftWindowOf;
+  /**
+   * Bỏ qua chính đơn này khi so trùng: dùng khi SỬA / GỬI LẠI một đơn đang chờ (đơn không tự trùng với bản cũ của nó).
+   * Tạo đơn mới không truyền.
+   */
+  excludeRequestId?: string;
 }
 
-const hm = (minutes: number) =>
+const hm =(minutes: number) =>
   `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
 /**
@@ -169,24 +174,24 @@ export async function assertNoRequestOverlap(
        SELECT 'leave' AS kind, to_char(from_date,'YYYY-MM-DD') AS from_date, to_char(to_date,'YYYY-MM-DD') AS to_date, status, false AS allow_ot,
               to_jsonb(lr)->>'from_at' AS from_at, to_jsonb(lr)->>'to_at' AS to_at
          FROM hrm_schema.leave_requests lr
-        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED')
+        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
           AND daterange(from_date,to_date,'[]') && daterange($3::date,$4::date,'[]')
        UNION ALL
        SELECT 'business_trip', to_char(from_date,'YYYY-MM-DD'), to_char(to_date,'YYYY-MM-DD'), status, COALESCE(allow_ot,false),
               to_jsonb(bt)->>'from_at', to_jsonb(bt)->>'to_at'
          FROM hrm_schema.business_trip_requests bt
-        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED')
+        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
           AND daterange(from_date,to_date,'[]') && daterange($3::date,$4::date,'[]')
        UNION ALL
        SELECT 'ot', to_char(work_date,'YYYY-MM-DD'),
               to_char(work_date + CASE WHEN end_time<=start_time THEN 1 ELSE 0 END,'YYYY-MM-DD'), status, false,
               to_jsonb(ot)->>'from_at', to_jsonb(ot)->>'to_at'
          FROM hrm_schema.ot_requests ot
-        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED')
+        WHERE tenant_id=$1 AND employee_id=$2 AND status IN ('PENDING','APPROVED') AND ($5::uuid IS NULL OR id<>$5)
           AND daterange(work_date, work_date + CASE WHEN end_time<=start_time THEN 2 ELSE 1 END,'[)')
               && daterange($3::date,$4::date + 1,'[)')
      ) r ORDER BY from_date`,
-    [tenant, employeeId, input.fromDate, input.toDate],
+    [tenant, employeeId, input.fromDate, input.toDate, options.excludeRequestId ?? null],
   );
   for (const row of found.rows as {
     kind: OverlapRequestKind;

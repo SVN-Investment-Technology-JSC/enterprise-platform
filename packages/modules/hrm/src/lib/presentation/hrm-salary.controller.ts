@@ -1,3 +1,4 @@
+import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
 import { attachProcedureLinkInfo } from '../infrastructure/hrm-procedure-link-info.js';
 import { syncEmployeeProcedureResults } from '../infrastructure/hrm-procedure-sync.js';
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
@@ -752,6 +753,9 @@ export class HrmSalaryController {
       'advance',
       'approve',
     );
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'advance');
+    if (partial) return partial;
     const row = await hrmTransaction(pool, (db) =>
       approveSalaryAdvance(db, tenantId, principal.userId, id, amount),
     );

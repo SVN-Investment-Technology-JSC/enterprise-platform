@@ -128,6 +128,9 @@ export function isPendingStatus(status: string | undefined | null): boolean {
 /** Đường dẫn danh sách quy trình (Procedure Engine); nằm ngoài basePath của HRM nên dùng thẻ a thường. */
 export const PROCEDURE_INSTANCES_PATH = '/modules/procedure#workspace';
 
+/** Trình thiết kế quy trình (ma trận RACI), nơi đặt cách duyệt nhiều người của từng bước. */
+export const PROCEDURE_DESIGNER_PATH = '/modules/procedure#raci';
+
 /** Đường dẫn tới một hồ sơ quy trình cụ thể (hoặc danh sách nếu chưa có instanceId). */
 export function procedureInstanceHref(instanceId?: string | null): string {
   return instanceId

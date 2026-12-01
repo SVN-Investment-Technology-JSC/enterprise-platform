@@ -2,6 +2,7 @@ import {
   buildListSearch,
   DEFAULT_LIST_STATE,
   filterUsers,
+  isFormerStaff,
   paginateGroups,
   parseListParams,
   roleOptionsOf,
@@ -73,15 +74,35 @@ describe('URL params', () => {
       status: 'active',
       role: 'r1',
       page: 3,
+      showFormer: false,
     });
+    expect(parseListParams(new URLSearchParams('former=1'))).toEqual({ ...DEFAULT_LIST_STATE, showFormer: true });
     expect(parseListParams(new URLSearchParams('status=x&page=-2'))).toEqual(DEFAULT_LIST_STATE);
     expect(parseListParams(new URLSearchParams(''))).toEqual(DEFAULT_LIST_STATE);
   });
   it('ghi bỏ giá trị mặc định và khứ hồi đúng', () => {
     expect(buildListSearch(DEFAULT_LIST_STATE)).toBe('');
-    const state = { q: 'Đạt', status: 'disabled' as const, role: 'r2', page: 2 };
+    const state = { q: 'Đạt', status: 'disabled' as const, role: 'r2', page: 2, showFormer: true };
     expect(parseListParams(new URLSearchParams(buildListSearch(state)))).toEqual(state);
     expect(buildListSearch({ ...DEFAULT_LIST_STATE, q: '  ' })).toBe('');
+  });
+});
+
+describe('nhân sự cũ (tài khoản giữ chỗ @inactive.invalid)', () => {
+  const former = { ...users[0], id: 'f1', fullName: 'Người đã nghỉ', email: 'nghi+1office-1@inactive.invalid', status: 'disabled' as const };
+  const lockedReal = { ...users[0], id: 'f2', fullName: 'Bị khóa thật', email: 'khoa@congty.vn', status: 'disabled' as const };
+  const all = [...users, former, lockedReal];
+  it('nhận diện đúng: chỉ tài khoản vô hiệu hóa mang email giữ chỗ', () => {
+    expect(isFormerStaff(former)).toBe(true);
+    expect(isFormerStaff(lockedReal)).toBe(false);
+    expect(isFormerStaff({ status: 'active', email: 'a@inactive.invalid' })).toBe(false);
+  });
+  it('ẩn mặc định, hiện khi bật; tài khoản bị khóa thật vẫn luôn hiện', () => {
+    const base = { q: '', status: 'all' as const, role: 'all' };
+    expect(filterUsers(all, base).map((u) => u.id)).not.toContain('f1');
+    expect(filterUsers(all, base).map((u) => u.id)).toContain('f2');
+    expect(filterUsers(all, { ...base, showFormer: true }).map((u) => u.id)).toContain('f1');
+    expect(filterUsers(all, { ...base, status: 'disabled' }).map((u) => u.id)).not.toContain('f1');
   });
 });
 

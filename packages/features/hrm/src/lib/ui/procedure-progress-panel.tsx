@@ -13,6 +13,8 @@ import {
   type ProcedureProgressData,
   type ProcedureSubmittedAttribute,
 } from '../procedure-progress-view';
+import { approvalModeLabel } from '../approver-status-view';
+import { ApproverList } from './approvals/approver-list';
 
 export function useProcedureProgress(input: {
   instanceId?: string;
@@ -272,7 +274,12 @@ export function ProcedureProgressPanel({
                       </span>
                     </div>
 
-                    {(st.roleTitle || ((isCompleted || isRejected) && fallbackApprover)) && (
+                    {(st.approvers?.length ?? 0) >= 2 ? (
+                      <ApproverList
+                        approvers={st.approvers ?? []}
+                        modeLabel={approvalModeLabel(st.approvalMode, st.approvers?.length ?? 0)}
+                      />
+                    ) : (st.roleTitle || ((isCompleted || isRejected) && fallbackApprover)) && (
                       <div className="text-[11px] text-slate-700 flex items-center gap-1.5" data-testid="step-role-title">
                         <span className="text-slate-500 font-normal">
                           {isCompleted ? 'Người duyệt:' : isRejected ? 'Người từ chối:' : 'Người xử lý:'}

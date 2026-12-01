@@ -110,6 +110,7 @@ describe('PUT /approval-config: kiểm tra body', () => {
       directApprover: 'DIRECT_MANAGER',
       approverPositionId: null,
       fallbackPositionId: null,
+      directApprovalMode: 'ANY',
     });
   });
   it('nhận và xác thực fallbackPositionId khi DIRECT', () => {
@@ -127,6 +128,7 @@ describe('PUT /approval-config: kiểm tra body', () => {
       directApprover: 'DIRECT_MANAGER',
       approverPositionId: null,
       fallbackPositionId: D_GENERAL,
+      directApprovalMode: 'ANY',
     });
     expect(() =>
       parseSetApprovalRoute({
@@ -135,6 +137,28 @@ describe('PUT /approval-config: kiểm tra body', () => {
         fallbackPositionId: 'not-a-uuid',
       }),
     ).toThrow(BadRequestException);
+  });
+  it('cách duyệt nhiều người: ALL chỉ giữ khi có chức danh dự phòng (2 người duyệt), giá trị lạ bị từ chối', () => {
+    expect(
+      parseSetApprovalRoute({
+        requestKind: 'correction',
+        mode: 'DIRECT',
+        directApprover: 'POSITION',
+        approverPositionId: D_GENERAL,
+        fallbackPositionId: D_GENERAL.replace(/.$/, '9'),
+        directApprovalMode: 'ALL',
+      }).directApprovalMode,
+    ).toBe('ALL');
+    expect(
+      parseSetApprovalRoute({ requestKind: 'leave', mode: 'DIRECT', directApprovalMode: 'ALL' }).directApprovalMode,
+    ).toBe('ANY');
+    expect(
+      parseSetApprovalRoute({ requestKind: 'leave', mode: 'PROCEDURE', procedureDefinitionId: D_GENERAL, directApprovalMode: 'ALL' })
+        .directApprovalMode,
+    ).toBe('ANY');
+    expect(() =>
+      parseSetApprovalRoute({ requestKind: 'leave', mode: 'DIRECT', fallbackPositionId: D_GENERAL, directApprovalMode: 'BOTH' }),
+    ).toThrow('Cách duyệt khi có nhiều người duyệt không hợp lệ');
   });
   it('chỉ định chức danh: bắt buộc approverPositionId hợp lệ, nguồn lạ bị từ chối, PROCEDURE bỏ qua nguồn', () => {
     expect(

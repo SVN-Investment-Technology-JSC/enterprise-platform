@@ -1,6 +1,10 @@
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
-import { DEFAULT_NOTIFICATION_POLICIES } from './notification-catalog.js';
-import { NotificationPolicyRegistry, type RecipientDirectory } from './notification-policy.js';
+import { DEFAULT_NOTIFICATION_POLICIES, DEFAULT_NOTIFICATION_WITHDRAWALS } from './notification-catalog.js';
+import {
+  NotificationPolicyRegistry,
+  NotificationWithdrawalRegistry,
+  type RecipientDirectory,
+} from './notification-policy.js';
 
 const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
 
@@ -243,6 +247,41 @@ describe('core chat mentions', () => {
     });
     expect(resolved?.aggregationKey).toBe('chat:mention:conv-1');
   });
+
+  it('lưu id tin và cuộc trò chuyện vào data (không chép nội dung) để gỡ được khi tin bị thu hồi', async () => {
+    const resolved = await registry.resolve(
+      event('core.chat.mention', {
+        mentionId: 'mention-1',
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+        mentionedUserIds: ['user-b'],
+        actorUserId: 'user-a',
+        actorName: 'Nguyễn Văn An',
+        conversationTitle: null,
+        excerpt: '@Bình xem giúp',
+        deepLink: '/chat/conv-1',
+      }),
+      directory(),
+    );
+    expect(resolved?.template.data).toEqual({ conversationId: 'conv-1', messageId: 'msg-1', messageIds: ['msg-1'] });
+    expect(JSON.stringify(resolved?.template.data)).not.toContain('xem giúp');
+  });
+
+  it('thu hồi tin chat có luật gỡ nội dung riêng, không tạo thông báo mới', async () => {
+    const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
+    const rule = withdrawals.find('core.chat.message.recalled', 1);
+    expect(rule).toMatchObject({
+      module: 'chat',
+      sourceType: 'core_chat_message',
+      title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
+      body: 'Tin nhắn đã được thu hồi',
+    });
+    expect(rule?.messageId({ messageId: ' msg-1 ' })).toBe('msg-1');
+    expect(rule?.messageId({ messageId: 5 })).toBeUndefined();
+    await expect(registry.resolve(event('core.chat.message.recalled', { messageId: 'msg-1' }), directory())).resolves.toBeUndefined();
+    const policyTypes = new Set(DEFAULT_NOTIFICATION_POLICIES.map((policy) => policy.eventType));
+    expect(DEFAULT_NOTIFICATION_WITHDRAWALS.filter((item) => !item.alsoNotify && policyTypes.has(item.eventType))).toEqual([]);
+  });
 });
 
 describe('session revocation', () => {
@@ -310,6 +349,36 @@ describe('hrm approval requests', () => {
     );
     // boss-2 là cấp trên nhưng không giữ quyền duyệt; peer-with-permission giữ quyền nhưng đơn ngoài phạm vi của họ.
     expect([...(resolved?.recipients ?? [])].sort()).toEqual(['boss-1', 'hr-all', 'manager-1']);
+  });
+
+  it('báo người nộp khi đơn được hủy phê duyệt (kèm lý do) hoặc bị người duyệt chỉnh sửa, mỗi lần một thông báo, không báo người thao tác', async () => {
+    const returned = await registry.resolve(
+      event('hrm.request.reopened', {
+        requestId: 'request-1',
+        requestKind: 'ot',
+        recipientUserIds: ['requester', 'manager'],
+        actorUserId: 'manager',
+        summary: 'Đơn làm thêm giờ của bạn đã được hủy phê duyệt và chuyển về chờ duyệt: Nhập nhầm giờ',
+        deepLink: '/modules/hrm/requests?request=request-1',
+      }),
+      directory(),
+    );
+    expect([...(returned?.recipients ?? [])]).toEqual(['requester']);
+    expect(returned?.template).toMatchObject({
+      title: 'Đơn của bạn đã được hủy phê duyệt',
+      body: 'Đơn làm thêm giờ của bạn đã được hủy phê duyệt và chuyển về chờ duyệt: Nhập nhầm giờ',
+      deepLink: '/modules/hrm/requests?request=request-1',
+      sourceId: 'request-1:10000000-0000-4000-8000-000000000001',
+    });
+    const revised = await registry.resolve(
+      event('hrm.request.revised', { requestId: 'request-1', recipientUserIds: ['requester'], actorUserId: 'manager' }),
+      directory(),
+    );
+    expect(revised?.template).toMatchObject({
+      title: 'Đơn của bạn đã được chỉnh sửa',
+      body: 'Người duyệt đã chỉnh sửa đơn của bạn.',
+      deepLink: '/modules/hrm/requests',
+    });
   });
 
   it('also notifies the assigned approvers when the requester replies on the thread', async () => {
@@ -1108,5 +1177,181 @@ describe('lần thu và điều chỉnh công nợ Bán hàng', () => {
       'crm.receivable-adjustment.cancelled',
     ])
       expect(types.has(type)).toBe(true);
+  });
+});
+
+describe('social: bài mới trên Tường công ty', () => {
+  const everyone = ['user-author', 'user-a', 'user-b', 'user-c'];
+  const policy = DEFAULT_NOTIFICATION_POLICIES.find((item) => item.eventType === 'social.wall.post.published');
+  const resolve = (type: string, payload: Record<string, unknown>, overrides: Partial<RecipientDirectory> = {}) =>
+    registry.resolve(event(type, payload), directory({ allActiveUsers: jest.fn(async () => everyone), ...overrides }));
+
+  it('báo mọi người dùng đang hoạt động trừ tác giả, mức thông tin (tắt được), gộp theo người nhận', async () => {
+    expect(policy).toMatchObject({ module: 'social', category: 'wall-post', priority: 'informational' });
+    const resolved = await resolve('social.wall.post.published', {
+      postId: 'p1', authorId: 'user-author', authorName: 'Lan', title: 'Tổng kết quý 3', excerpt: 'Nội dung dài',
+    });
+    expect(resolved?.recipients).toEqual(['user-a', 'user-b', 'user-c']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Bài viết mới trên Tường công ty',
+      body: 'Lan đã đăng: Tổng kết quý 3',
+      deepLink: '/modules/social/posts/p1',
+      sourceType: 'social_post',
+      sourceId: 'p1',
+      data: { messageId: 'p1', messageIds: ['p1'] },
+    });
+    expect(resolved?.aggregationKey).toBe('social:wall-posts');
+    expect(resolved?.aggregationWindowMinutes).toBe(15);
+  });
+
+  it('không tiêu đề thì dùng đoạn trích (cắt ≤ 120 ký tự); bài chỉ có ảnh thì "đã đăng một bài viết"', async () => {
+    const excerpt = await resolve('social.wall.post.published', {
+      postId: 'p2', authorId: 'user-author', authorName: 'Lan', excerpt: `  Chào   mọi người ${'a'.repeat(200)}`,
+    });
+    const body = excerpt?.template.body ?? '';
+    expect(body.startsWith('Lan đã đăng: Chào mọi người a')).toBe(true);
+    expect([...body.slice('Lan đã đăng: '.length)]).toHaveLength(120);
+    expect(body.endsWith('…')).toBe(true);
+
+    const imageOnly = await resolve('social.wall.post.published', { postId: 'p3', authorId: 'user-author' });
+    expect(imageOnly?.template.body).toBe('Một đồng nghiệp đã đăng một bài viết.');
+  });
+
+  it('người được nhắc tên đã có thông báo nhắc tên nên không nhận thêm', async () => {
+    const resolved = await resolve('social.wall.post.published', {
+      postId: 'p4', authorId: 'user-author', mentionedUserIds: ['user-b'],
+    });
+    expect(resolved?.recipients).toEqual(['user-a', 'user-c']);
+  });
+
+  it('sự kiện lạc của bài nhóm hoặc bài quyền hẹp không báo toàn công ty', async () => {
+    const allActiveUsers = jest.fn(async () => everyone);
+    const group = await resolve('social.wall.post.published', { postId: 'p5', authorId: 'user-author', groupId: 'g1' }, { allActiveUsers });
+    const unit = await resolve('social.wall.post.published', { postId: 'p6', authorId: 'user-author', visibility: 'unit' }, { allActiveUsers });
+    expect(group?.recipients).toEqual([]);
+    expect(unit?.recipients).toEqual([]);
+    expect(allActiveUsers).not.toHaveBeenCalled();
+  });
+
+  it('khác danh mục với thông báo công ty nên khoá duy nhất (user, source, category) không đụng nhau', async () => {
+    const announcement = await resolve('social.post.published', {
+      postId: 'p7', authorId: 'user-author', kind: 'announcement', mentionsAll: false,
+    });
+    expect(announcement?.policy.category).toBe('announcement');
+    expect(announcement?.template.data).toEqual({ messageId: 'p7', messageIds: ['p7'] });
+    expect(policy?.category).not.toBe(announcement?.policy.category);
+  });
+
+  it('xoá bài gỡ nội dung thông báo của bài đó; sửa, ghim bài thì bỏ qua', () => {
+    const rule = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS).find('social.post.changed', 1);
+    expect(rule).toMatchObject({ module: 'social', sourceType: 'social_post', title: 'Bài viết đã bị gỡ' });
+    expect(rule?.when?.({ postId: 'p1', change: 'deleted' })).toBe(true);
+    expect(rule?.when?.({ postId: 'p1', change: 'updated' })).toBe(false);
+    expect(rule?.when?.({ postId: 'p1', change: 'pinned' })).toBe(false);
+    expect(rule?.messageId({ postId: ' p1 ' })).toBe('p1');
+  });
+});
+
+describe('lịch biểu (core.calendar-event.*)', () => {
+  const eventId = '40000000-0000-4000-8000-000000000001';
+  const payload = (extra: Record<string, unknown> = {}) => ({
+    eventId,
+    title: 'Họp giao ban',
+    startAt: '2026-12-01T02:30:00.000Z',
+    endAt: '2026-12-01T03:30:00.000Z',
+    roomName: 'Phòng họp A',
+    mode: 'ONSITE',
+    actorUserId: 'user-a',
+    actorName: 'Nguyễn Văn An',
+    recipientUserIds: ['user-a', 'user-b', 'user-c'],
+    summary: 'Nguyễn Văn An mời bạn tham dự "Họp giao ban"',
+    deepLink: `/calendar?event=${eventId}`,
+    ...extra,
+  });
+  const resolve = (type: string, extra: Record<string, unknown> = {}, at = '2026-10-05T08:00:00.000Z') =>
+    registry.resolve({ ...event(type, payload(extra)), occurredAt: at }, directory());
+
+  it('mời: báo người được mời trừ người thao tác, giờ theo Asia/Ho_Chi_Minh, deepLink giữ nguyên', async () => {
+    const resolved = await resolve('core.calendar-event.invited');
+    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
+    expect(resolved?.policy).toMatchObject({ module: 'calendar', category: 'calendar', priority: 'informational' });
+    expect(resolved?.template).toMatchObject({
+      title: 'Nguyễn Văn An mời bạn tham dự lịch',
+      body: 'Họp giao ban · 01/12/2026 09:30 · Phòng họp A',
+      deepLink: `/calendar?event=${eventId}`,
+      sourceType: 'calendar_event',
+      data: { eventId, messageId: eventId, messageIds: [eventId] },
+    });
+  });
+
+  it('bỏ phòng khỏi nội dung khi lịch không có phòng; thiếu tiêu đề thì dùng summary', async () => {
+    const online = await resolve('core.calendar-event.invited', { roomName: null });
+    expect(online?.template.body).toBe('Họp giao ban · 01/12/2026 09:30');
+    const untitled = await resolve('core.calendar-event.invited', { title: '', roomName: null });
+    expect(untitled?.template.body).toBe('Nguyễn Văn An mời bạn tham dự "Họp giao ban" · 01/12/2026 09:30');
+  });
+
+  it('sửa: gộp các lần sửa liên tiếp của một lịch trong 10 phút, nêu summary', async () => {
+    const resolved = await resolve('core.calendar-event.updated', { summary: 'Đổi sang 10:00' });
+    expect(resolved?.template.title).toBe('Lịch đã được cập nhật');
+    expect(resolved?.template.body).toBe('Họp giao ban · 01/12/2026 09:30 · Phòng họp A — Đổi sang 10:00');
+    expect(resolved?.aggregationKey).toBe(`calendar:updated:${eventId}`);
+    expect(resolved?.aggregationWindowMinutes).toBe(10);
+  });
+
+  it('huỷ: báo người tham gia, thông báo huỷ khác sourceType và không mang khoá gỡ', async () => {
+    const resolved = await resolve('core.calendar-event.cancelled');
+    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
+    expect(resolved?.template).toMatchObject({ title: 'Lịch đã bị huỷ', sourceType: 'calendar_event_cancelled', data: { eventId } });
+    expect(resolved?.template.data).not.toHaveProperty('messageId');
+  });
+
+  it('phản hồi: báo người tạo kèm câu trả lời, không báo chính người phản hồi', async () => {
+    const accepted = await resolve('core.calendar-event.responded', {
+      actorUserId: 'user-b', actorName: 'Trần Thị Bình', recipientUserIds: ['user-a', 'user-b'], response: 'ACCEPTED',
+    });
+    expect(accepted?.recipients).toEqual(['user-a']);
+    expect(accepted?.template.title).toBe('Trần Thị Bình đã chấp nhận lịch của bạn');
+    const declined = await resolve('core.calendar-event.responded', { actorName: 'Trần Thị Bình', response: 'DECLINED' });
+    expect(declined?.template.title).toBe('Trần Thị Bình đã từ chối lịch của bạn');
+  });
+
+  it('nhắc giờ: ưu tiên cao, category riêng để tuỳ chọn ưu tiên không lẫn với thông báo thường', async () => {
+    const resolved = await resolve('core.calendar-event.reminder', { actorUserId: 'system' });
+    expect(resolved?.policy).toMatchObject({ module: 'calendar', category: 'calendar-reminder', priority: 'actionable' });
+    expect(resolved?.template.title).toBe('Sắp đến giờ lịch');
+    expect(resolved?.recipients).toEqual(['user-a', 'user-b', 'user-c']);
+  });
+
+  it('sourceId không đè nhau giữa mời, sửa, huỷ, phản hồi, nhắc; nhắc theo từng buổi của lịch lặp', async () => {
+    const ids = new Set<string>();
+    for (const type of ['invited', 'updated', 'cancelled', 'responded', 'reminder']) {
+      const resolved = await resolve(`core.calendar-event.${type}`);
+      ids.add(`${resolved?.template.sourceType}|${resolved?.template.sourceId}`);
+    }
+    expect(ids.size).toBe(5);
+    const first = await resolve('core.calendar-event.invited', {}, '2026-10-05T08:00:00.000Z');
+    const again = await resolve('core.calendar-event.invited', {}, '2026-10-06T08:00:00.000Z');
+    expect(first?.template.sourceId).not.toBe(again?.template.sourceId);
+    const day1 = await resolve('core.calendar-event.reminder', { startAt: '2026-12-01T02:30:00.000Z' });
+    const day2 = await resolve('core.calendar-event.reminder', { startAt: '2026-12-08T02:30:00.000Z' });
+    const redelivered = await resolve('core.calendar-event.reminder', { startAt: '2026-12-01T02:30:00.000Z' }, '2026-11-30T09:00:00.000Z');
+    expect(day1?.template.sourceId).not.toBe(day2?.template.sourceId);
+    expect(day1?.template.sourceId).toBe(redelivered?.template.sourceId);
+  });
+
+  it('deepLink của lịch lặp một buổi (có at=) vẫn nằm trong danh sách đường dẫn cho phép', async () => {
+    const link = `/calendar?event=${eventId}&at=2026-12-08T02%3A30%3A00.000Z`;
+    const resolved = await resolve('core.calendar-event.reminder', { deepLink: link });
+    expect(resolved?.template.deepLink).toBe(link);
+  });
+
+  it('huỷ cả lịch gỡ thông báo mời, nhắc cũ rồi vẫn báo huỷ; huỷ một buổi của lịch lặp thì không gỡ', () => {
+    const rule = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS).find('core.calendar-event.cancelled', 1);
+    expect(rule).toMatchObject({ module: 'calendar', sourceType: 'calendar_event', alsoNotify: true, title: 'Lịch đã bị huỷ' });
+    expect(rule?.when?.(payload())).toBe(true);
+    expect(rule?.when?.(payload({ deepLink: `/calendar?event=${eventId}&at=2026-12-08T02%3A30%3A00.000Z` }))).toBe(false);
+    expect(rule?.messageId(payload())).toBe(eventId);
+    expect(rule?.messageId({ eventId: 5 })).toBeUndefined();
   });
 });

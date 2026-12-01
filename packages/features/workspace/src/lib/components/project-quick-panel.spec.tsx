@@ -316,7 +316,7 @@ describe('khung xem nhanh dự án (Split Workspace)', () => {
     const tabs = within(aside)
       .getAllByRole('tab')
       .map((tab) => tab.textContent?.replace(/\d+$/, ''));
-    expect(tabs).toEqual(['Tổng quan', 'Công việc', 'Tài liệu', 'Nhật ký', 'Thành viên', 'Trao đổi']);
+    expect(tabs).toEqual(['Tổng quan', 'Công việc', 'Trao đổi', 'Tài liệu', 'Nhật ký', 'Thành viên']);
 
     mocked.getProject.mockResolvedValue(project({ finance: { contractValue: 10_000 } as never }));
     fireEvent.click(plainCellOf('Dự án Beta'));

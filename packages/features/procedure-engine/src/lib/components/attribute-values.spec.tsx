@@ -214,15 +214,17 @@ describe('Khối "Thông tin đã nhập" dùng chung', () => {
     expect(valueOf(root, 'Số hoá đơn')?.hasAttribute('data-long')).toBe(false);
   });
 
-  it('định dạng giá trị: tiền "3.000.000 đ", ngày dd/mm/yyyy, Có / Không, tên người, tệp là đường dẫn', () => {
+  it('định dạng giá trị: tiền "3.000.000 đ", ngày dd/mm/yyyy, Có / Không, tên người, tệp là nút xem trước', () => {
     const root = renderValues('def-2').container.querySelector('[data-attribute-values]') as HTMLElement;
     const shown = (label: string) => valueOf(root, label)?.querySelector('dd')?.textContent?.replace(/\u00a0/g, ' ');
     expect(shown('Số tiền')).toBe('3.000.000 đ');
     expect(shown('Ngày chi')).toBe('20/11/2026');
     expect(shown('Đã kiểm tra')).toBe('Có');
     expect(shown('Người phụ trách')).toBe('Lê Văn Bình');
-    const file = within(valueOf(root, 'Chứng từ') as HTMLElement).getByRole('link', { name: 'hoa-don-dien.pdf' });
-    expect(file.getAttribute('href')).toBe('/files/f-1');
+    // Tệp không còn mở sang tab mới: là nút mở khung xem trước ngay trong trang.
+    const file = within(valueOf(root, 'Chứng từ') as HTMLElement).getByRole('button', { name: 'hoa-don-dien.pdf' });
+    expect(file.getAttribute('type')).toBe('button');
+    expect(within(root).queryByRole('link', { name: 'hoa-don-dien.pdf' })).toBeNull();
   });
 
   it('ô trống không hiện nhãn; không còn ô nào thì không vẽ khối', () => {

@@ -14,6 +14,15 @@ export interface PushSubscriptionRecord {
 }
 
 /**
+ * Tin đã bị thu hồi chưa. Worker gửi đẩy kiểm ngay trước khi gửi: hàng đợi bị dồn mà tin đã thu hồi thì không đẩy nội
+ * dung đi nữa. Thông báo đã tới thiết bị thì không rút lại được.
+ */
+export async function messageRecalled(db: ChatDb, messageId: string): Promise<boolean> {
+  const result = await db.query<{ is_deleted: boolean }>(`SELECT is_deleted FROM chat_schema.messages WHERE id = $1`, [messageId]);
+  return result.rows[0]?.is_deleted === true;
+}
+
+/**
  * Lưu đăng ký của một trình duyệt cho người dùng. Endpoint đã thuộc người khác (đăng nhập người khác trên cùng trình
  * duyệt) thì chuyển sang người mới: một trình duyệt chỉ nhận tin của người đang dùng nó.
  */

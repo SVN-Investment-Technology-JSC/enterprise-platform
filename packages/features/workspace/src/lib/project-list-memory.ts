@@ -17,7 +17,10 @@ export const RETURN_MARK_TTL_MS = 30 * 60 * 1000;
 export type ProjectListScope = 'active' | 'archived' | 'all';
 
 export interface ProjectListMemory {
+  /** Dạng cũ của tab đang xem ("Đang làm", "Lưu trữ", mọi tab khác ghi là "Tất cả"); `tabId` mới là tab thật. */
   readonly scope: ProjectListScope;
+  /** Tab đang xem (id trong bộ tab của người dùng); vắng ở bản cũ thì lấy theo `scope`. */
+  readonly tabId?: string;
   /** Tên các nhóm dự án đang mở. */
   readonly expanded: readonly string[];
   readonly statusFilter: string;
@@ -57,6 +60,7 @@ function parse(raw: string | null): Stored {
     return {
       list: {
         scope: list.scope === 'archived' || list.scope === 'all' ? list.scope : 'active',
+        tabId: text(list.tabId) || undefined,
         expanded: Array.isArray(list.expanded) ? list.expanded.filter((entry) => typeof entry === 'string') : [],
         statusFilter: text(list.statusFilter),
         typeFilter: text(list.typeFilter),

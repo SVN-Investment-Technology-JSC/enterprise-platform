@@ -220,13 +220,22 @@
       "path": "./packages/contracts/chat"
     },
     {
+      "path": "./packages/contracts/calendar"
+    },
+    {
       "path": "./packages/platform/chat"
+    },
+    {
+      "path": "./packages/platform/calendar"
     },
     {
       "path": "./packages/platform/profile"
     },
     {
       "path": "./packages/features/chat"
+    },
+    {
+      "path": "./packages/features/calendar"
     },
     {
       "path": "./packages/contracts/crm"

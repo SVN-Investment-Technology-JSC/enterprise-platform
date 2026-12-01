@@ -1,0 +1,23 @@
+import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
+import { Module } from '@nestjs/common';
+import { CalendarController } from './calendar.controller.js';
+import { CalendarService } from './calendar.service.js';
+import { HttpHrmCalendarFeedClient } from './hrm-calendar-feed.js';
+
+/**
+ * Lịch biểu của core (`/api/platform/v1/calendar`). Dữ liệu ở `core_schema.calendar_*` (migration core 0020), thông báo
+ * qua outbox (`core.calendar-event.*`), nguồn nghỉ phép/công tác/sinh nhật/ngày lễ lấy từ HRM qua route nội bộ.
+ */
+@Module({
+  imports: [PlatformIdentityModule],
+  controllers: [CalendarController],
+  providers: [
+    {
+      provide: CalendarService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new CalendarService(access, new HttpHrmCalendarFeedClient()),
+    },
+  ],
+  exports: [CalendarService],
+})
+export class PlatformCalendarModule {}

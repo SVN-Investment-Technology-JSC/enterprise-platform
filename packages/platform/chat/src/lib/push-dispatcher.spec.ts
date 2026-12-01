@@ -1,7 +1,7 @@
 import type { CoreChatMessagePayload } from '@enterprise-platform/contracts-chat';
 import * as webPush from 'web-push';
 import { generateVapidKeys, resolveVapid, vapidFromEnv } from './push-config.js';
-import { ChatPushDispatcher, parseMessagePayload, pushMessageFor } from './push-dispatcher.js';
+import { ChatPushDispatcher, parseMessagePayload, parseRecalledPayload, pushMessageFor, recalledPushMessageFor } from './push-dispatcher.js';
 
 const RECIPIENT = '11111111-1111-4111-8111-111111111111';
 
@@ -103,5 +103,85 @@ describe('nội dung thông báo đẩy', () => {
       new ChatPushDispatcher({ send: jest.fn() }).handle(db as never, payload({ recipientUserIds: [] })),
     ).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
     expect(db.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('thu hồi tin: thông báo đẩy thay thế', () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const ACTOR = '22222222-2222-4222-8222-222222222222';
+  const recalled = {
+    conversationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    messageId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    actorUserId: ACTOR,
+    recipientUserIds: [RECIPIENT, ACTOR],
+  };
+  const vapid = { publicKey: 'pub', privateKey: 'priv', subject: 'mailto:a@b.c' };
+  const fakeDb = (subscriptions: Array<{ id: string; user_id: string }>, isDeleted = false) => ({
+    query: jest.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM core_schema.web_push_subscriptions')) {
+        const wanted = (params?.[0] as string[]) ?? [];
+        return {
+          rows: subscriptions
+            .filter((row) => wanted.includes(row.user_id))
+            .map((row) => ({ ...row, endpoint: `https://fcm.googleapis.com/fcm/send/${row.id}`, p256dh: 'p', auth: 'a' })),
+        };
+      }
+      if (sql.includes('FROM chat_schema.messages')) return { rows: [{ is_deleted: isDeleted }] };
+      return { rows: [], rowCount: 0 };
+    }),
+  });
+
+  it('cùng thẻ với thông báo của tin gốc, không mang tên người gửi hay nội dung', () => {
+    const original = pushMessageFor(payload(), RECIPIENT);
+    const replacement = recalledPushMessageFor(recalled);
+    expect(replacement).toEqual({
+      type: 'chat.recalled',
+      tag: original.tag,
+      title: 'Tin nhắn đã được thu hồi',
+      body: '',
+      conversationId: recalled.conversationId,
+      url: original.url,
+      icon: '/brand-logo.jpg',
+    });
+    expect(JSON.stringify(replacement)).not.toMatch(/Nguyễn Văn An|Chào cả nhà/);
+    expect(parseRecalledPayload({ ...recalled, messageId: '' })).toBeNull();
+    expect(parseRecalledPayload({ ...recalled, recipientUserIds: [RECIPIENT.toUpperCase(), 5] })?.recipientUserIds).toEqual([RECIPIENT]);
+  });
+
+  it('chỉ gửi cho người lúc gửi đã được chọn nhận đẩy tin gốc (không gửi người gửi, người ngoài), cùng topic với tin gốc', async () => {
+    const send = jest.fn(async () => undefined);
+    const db = fakeDb([
+      { id: 's1', user_id: RECIPIENT },
+      { id: 's2', user_id: OTHER },
+      { id: 's3', user_id: ACTOR },
+    ]);
+    const outcome = await new ChatPushDispatcher({ send }, async () => vapid).handleRecall(db as never, recalled);
+    expect(outcome).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    const [subscription, body, options] = send.mock.calls[0] as unknown as [{ endpoint: string }, string, { topic: string }];
+    expect(subscription.endpoint).toContain('/s1');
+    expect(JSON.parse(body)).toMatchObject({ type: 'chat.recalled', tag: 'ep-chat:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+    expect(options.topic).toBe('aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa');
+  });
+
+  it('không có người nhận đẩy gốc thì không gửi gì, không đụng DB', async () => {
+    const send = jest.fn();
+    const db = { query: jest.fn() };
+    await expect(
+      new ChatPushDispatcher({ send }, async () => vapid).handleRecall(db as never, { ...recalled, recipientUserIds: [] }),
+    ).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(db.query).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('tin đã thu hồi khi hàng đợi còn tồn thì không đẩy nội dung tin gốc nữa', async () => {
+    const send = jest.fn(async () => undefined);
+    const db = fakeDb([{ id: 's1', user_id: RECIPIENT }], true);
+    await expect(new ChatPushDispatcher({ send }, async () => vapid).handle(db as never, payload())).resolves.toEqual({
+      sent: 0,
+      removed: 0,
+      failed: 0,
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 });

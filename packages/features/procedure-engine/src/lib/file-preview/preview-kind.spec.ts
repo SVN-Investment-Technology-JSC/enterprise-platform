@@ -1,0 +1,93 @@
+import {
+  PREVIEW_MAX_BYTES,
+  previewBlocker,
+  previewKindOf,
+  stepIndex,
+  tooLargeMessage,
+  UNSUPPORTED_MESSAGE,
+  unsupportedMessage,
+} from './preview-kind';
+
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const MB = 1024 * 1024;
+
+describe('previewKindOf', () => {
+  it('nhận loại theo đuôi tệp, không phân biệt hoa thường', () => {
+    expect(previewKindOf('Hoa-don.PDF', 'application/pdf')).toBe('pdf');
+    expect(previewKindOf('anh.jpeg', 'image/jpeg')).toBe('image');
+    expect(previewKindOf('a.docx', DOCX)).toBe('docx');
+    expect(previewKindOf('Thanh toán hóa đơn.xlsx', XLSX)).toBe('spreadsheet');
+    expect(previewKindOf('bang-ke.csv', 'text/csv')).toBe('csv');
+    expect(previewKindOf('ghi-chu.txt', 'text/plain')).toBe('text');
+    expect(previewKindOf('cau-hinh.json', 'application/json')).toBe('text');
+    expect(previewKindOf('clip.mp4', 'video/mp4')).toBe('video');
+    expect(previewKindOf('ghi-am.mp3', 'audio/mpeg')).toBe('audio');
+  });
+
+  it('đuôi quyết định trước loại nội dung: .csv gắn nhãn ms-excel của Windows vẫn là CSV', () => {
+    expect(previewKindOf('xuat-tu-windows.csv', 'application/vnd.ms-excel')).toBe('csv');
+    expect(previewKindOf('a.xlsx', 'application/octet-stream')).toBe('spreadsheet');
+  });
+
+  it('tên không có đuôi quen thì dựa vào loại nội dung', () => {
+    expect(previewKindOf('tep-khong-duoi', 'application/pdf')).toBe('pdf');
+    expect(previewKindOf('tep-khong-duoi', 'image/png; charset=binary')).toBe('image');
+    expect(previewKindOf('tep-khong-duoi', XLSX)).toBe('spreadsheet');
+    expect(previewKindOf('tep-khong-duoi', 'text/csv')).toBe('csv');
+  });
+
+  it('loại không xem được: .xls, .doc, .pptx, nén, SVG, loại lạ, ms-excel không đuôi', () => {
+    expect(previewKindOf('cu.xls', 'application/vnd.ms-excel')).toBeUndefined();
+    expect(previewKindOf('cu.doc', 'application/msword')).toBeUndefined();
+    expect(previewKindOf('bai-giang.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation')).toBeUndefined();
+    expect(previewKindOf('goi.zip', 'application/zip')).toBeUndefined();
+    // Đuôi đã biết là không xem được thì không cứu bằng loại nội dung.
+    expect(previewKindOf('doi-duoi.xls', XLSX)).toBeUndefined();
+    expect(previewKindOf('logo.svg', 'image/svg+xml')).toBeUndefined();
+    expect(previewKindOf('lạ.bin', 'application/octet-stream')).toBeUndefined();
+    expect(previewKindOf('khong-ten', 'application/vnd.ms-excel')).toBeUndefined();
+    expect(previewKindOf('trang.html', 'text/html')).toBeUndefined();
+    expect(previewKindOf('trang', undefined)).toBeUndefined();
+  });
+});
+
+describe('unsupportedMessage / previewBlocker', () => {
+  it('báo riêng cho .xls và nén, chung cho tệp lạ', () => {
+    expect(unsupportedMessage('cu.xls')).toContain('.xls');
+    expect(unsupportedMessage('goi.ZIP')).toContain('.zip');
+    expect(unsupportedMessage('la.bin')).toBe(UNSUPPORTED_MESSAGE);
+  });
+
+  it('tệp lạ bị chặn từ đầu', () => {
+    expect(previewBlocker({ fileName: 'cu.xls', contentType: 'application/vnd.ms-excel', sizeBytes: 10 })).toContain('.xls');
+    expect(previewBlocker({ fileName: 'a.bin', contentType: 'application/octet-stream' })).toBe(UNSUPPORTED_MESSAGE);
+  });
+
+  it('tệp phải dựng trong trình duyệt mà quá trần thì bị chặn, kèm gợi ý tải về', () => {
+    const over = (PREVIEW_MAX_BYTES.spreadsheet ?? 0) + 1;
+    const message = previewBlocker({ fileName: 'lon.xlsx', contentType: XLSX, sizeBytes: over });
+    expect(message).toBe(tooLargeMessage(PREVIEW_MAX_BYTES.spreadsheet ?? 0));
+    expect(message).toContain('15 MB');
+    expect(message).toContain('tải về');
+    expect(previewBlocker({ fileName: 'lon.xlsx', contentType: XLSX, sizeBytes: 15 * MB })).toBeUndefined();
+    expect(previewBlocker({ fileName: 'lon.csv', contentType: 'text/csv', sizeBytes: 6 * MB })).toContain('5 MB');
+    expect(previewBlocker({ fileName: 'lon.docx', contentType: DOCX, sizeBytes: 30 * MB })).toContain('25 MB');
+  });
+
+  it('PDF, ảnh, video do trình duyệt tự mở dần nên không đặt trần; dung lượng không rõ thì cho qua', () => {
+    expect(previewBlocker({ fileName: 'to.pdf', contentType: 'application/pdf', sizeBytes: 500 * MB })).toBeUndefined();
+    expect(previewBlocker({ fileName: 'to.mp4', contentType: 'video/mp4', sizeBytes: 500 * MB })).toBeUndefined();
+    expect(previewBlocker({ fileName: 'a.xlsx', contentType: XLSX })).toBeUndefined();
+  });
+});
+
+describe('stepIndex', () => {
+  it('chuyển tới/lui và đứng yên ở đầu, cuối danh sách (không vòng lại)', () => {
+    expect(stepIndex(1, 4, 1)).toBe(2);
+    expect(stepIndex(1, 4, -1)).toBe(0);
+    expect(stepIndex(0, 4, -1)).toBe(0);
+    expect(stepIndex(3, 4, 1)).toBe(3);
+    expect(stepIndex(0, 0, 1)).toBe(0);
+  });
+});

@@ -25,7 +25,7 @@ import type {
   SetApprovalRoutePayload,
 } from '@enterprise-platform/contracts-hrm';
 import { HrmApiError, hrmFetch } from '../hrm-api';
-import { isHiddenRequestKind } from '../hrm-approval-kinds';
+import { isHiddenRequestKind, PROCEDURE_DESIGNER_PATH } from '../hrm-approval-kinds';
 import { useHrmPermissions } from '../hrm-permissions';
 import { Button } from '../ui/button';
 import { ApprovalPolicyCard } from '../ui/approval-policy-card';
@@ -56,7 +56,30 @@ export interface RouteDraft {
   approverPositionId: string;
   /** Id chức danh duyệt dự phòng (tuỳ chọn); dùng khi `choice` là DIRECT hoặc POSITION. */
   fallbackPositionId: string;
+  /**
+   * Có 2 người duyệt (chức danh/quản lý + dự phòng): 'ALL' = cả hai phải duyệt. Vắng = một người duyệt là đủ (mặc định,
+   * hành vi cũ).
+   */
+  approvalMode?: 'ALL';
 }
+
+/** Lựa chọn cách duyệt khi có 2 người duyệt trực tiếp, kèm hậu quả ngắn. */
+export const DIRECT_APPROVAL_MODE_OPTIONS = [
+  {
+    value: 'ANY',
+    label: 'Một trong số họ duyệt là đủ',
+    description: 'Người đầu tiên duyệt là đơn có hiệu lực; người còn lại không cần duyệt nữa.',
+  },
+  {
+    value: 'ALL',
+    label: 'Tất cả phải duyệt',
+    description: 'Đơn chỉ có hiệu lực khi cả hai đã duyệt; một người từ chối là đơn bị từ chối; sửa đơn thì duyệt lại.',
+  },
+];
+
+/** Chế độ nhiều người duyệt của bản nháp: chỉ có nghĩa khi duyệt trực tiếp và đã chọn chức danh dự phòng. */
+export const draftApprovalMode = (draft: RouteDraft): 'ANY' | 'ALL' =>
+  isDirectChoice(draft.choice) && draft.fallbackPositionId && draft.approvalMode === 'ALL' ? 'ALL' : 'ANY';
 
 interface ProcedureDefinitionOption {
   id: string;
@@ -119,6 +142,7 @@ export function savedRoute(item: ApprovalRouteConfigItem): RouteDraft {
     fallbackPositionId: isDirectChoice(choice)
       ? (item.fallbackPositionId ?? '')
       : '',
+    ...(isDirectChoice(choice) && item.directApprovalMode === 'ALL' ? { approvalMode: 'ALL' as const } : {}),
   };
 }
 
@@ -134,7 +158,8 @@ export function isRouteDirty(
     (draft.choice === 'POSITION' &&
       draft.approverPositionId !== saved.approverPositionId) ||
     (isDirectChoice(draft.choice) &&
-      draft.fallbackPositionId !== saved.fallbackPositionId)
+      draft.fallbackPositionId !== saved.fallbackPositionId) ||
+    (isDirectChoice(draft.choice) && draftApprovalMode(draft) !== draftApprovalMode(saved))
   );
 }
 
@@ -167,6 +192,8 @@ export function routePayload(
       : isDirectChoice(draft.choice) && item.fallbackPositionId
         ? { fallbackPositionId: null }
         : {}),
+    // Vắng = một người duyệt là đủ (server lưu ANY).
+    ...(draftApprovalMode(draft) === 'ALL' ? { directApprovalMode: 'ALL' as const } : {}),
   };
 }
 
@@ -209,6 +236,27 @@ function describeRoute(item: ApprovalRouteConfigItem): string {
   return item.procedureName
     ? `Quy trình ${item.procedureName}`
     : 'Quy trình (không đọc được tên)';
+}
+
+/**
+ * Tóm tắt cách duyệt của các bước có từ 2 người duyệt trong quy trình được gán (một trong số họ là đủ, hay tất cả phải
+ * duyệt). Đổi cách duyệt ở trình thiết kế quy trình (Cấu hình bước).
+ */
+function ApprovalModeNotes({ notes }: { notes?: readonly string[] | null }) {
+  if (!notes?.length) return null;
+  return (
+    <ul
+      className="space-y-0.5 text-[12px] text-slate-600"
+      aria-label="Cách duyệt khi có nhiều người duyệt"
+      data-testid="procedure-approval-notes"
+    >
+      {notes.map((note) => (
+        <li key={note} className="whitespace-normal break-words">
+          {note}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function procedureOptionsOf(
@@ -281,6 +329,7 @@ interface RowProps {
   onProcedure: (id: string) => void;
   onApproverPosition: (id: string) => void;
   onFallbackPosition: (id: string) => void;
+  onApprovalMode: (mode: 'ANY' | 'ALL') => void;
   onSave: () => void;
   onReset: () => void;
 }
@@ -299,6 +348,7 @@ function RouteRow({
   onProcedure,
   onApproverPosition,
   onFallbackPosition,
+  onApprovalMode,
   onSave,
   onReset,
 }: RowProps) {
@@ -446,16 +496,30 @@ function RouteRow({
                 Chọn quy trình để lưu.
               </p>
             )}
+            {shown.procedureId === item.procedureDefinitionId && (
+              <ApprovalModeNotes notes={item.procedureApprovalNotes} />
+            )}
+            <p className="text-[12px] text-slate-500" data-testid="procedure-approval-mode-hint">
+              Cách duyệt khi một bước có nhiều người duyệt (một người là đủ hay tất cả phải duyệt) đặt ở từng bước của quy
+              trình:{' '}
+              <a className="font-medium text-blue-700 underline" href={PROCEDURE_DESIGNER_PATH}>
+                mở trình thiết kế quy trình
+              </a>{' '}
+              → Cấu hình bước.
+            </p>
           </div>
         ) : shown.choice === 'INHERIT' ? (
-          <p className="flex min-h-9 items-center text-xs text-slate-600">
-            <span>
-              Đang theo cấu hình chung:{' '}
-              <strong className="font-semibold text-slate-800">
-                {describeRoute(item)}
-              </strong>
-            </span>
-          </p>
+          <div>
+            <p className="flex min-h-9 items-center text-xs text-slate-600">
+              <span>
+                Đang theo cấu hình chung:{' '}
+                <strong className="font-semibold text-slate-800">
+                  {describeRoute(item)}
+                </strong>
+              </span>
+            </p>
+            {item.mode === 'PROCEDURE' && <ApprovalModeNotes notes={item.procedureApprovalNotes} />}
+          </div>
         ) : (
           <div className="space-y-1">
             {shown.choice === 'POSITION' && (
@@ -498,13 +562,29 @@ function RouteRow({
                 onChange={(value) => onFallbackPosition(value ?? '')}
               />
             </div>
+            {shown.fallbackPositionId ? (
+              <div role="group" aria-label={`Khi có nhiều người duyệt của ${item.label}`} data-testid="direct-approval-mode">
+                <span className="mb-1 block text-[12px] font-medium text-slate-600">Khi có nhiều người duyệt</span>
+                <SearchableSelect
+                  options={DIRECT_APPROVAL_MODE_OPTIONS}
+                  value={draftApprovalMode(shown)}
+                  clearable={false}
+                  disabled={saving}
+                  onChange={(value) => value && onApprovalMode(value === 'ALL' ? 'ALL' : 'ANY')}
+                />
+              </div>
+            ) : null}
             <p className="text-[12px] text-slate-500">
               {shown.choice === 'POSITION'
                 ? shown.fallbackPositionId
-                  ? 'Người giữ chức danh duyệt hoặc người giữ chức danh dự phòng đều có thể duyệt.'
+                  ? draftApprovalMode(shown) === 'ALL'
+                    ? 'Người giữ chức danh duyệt và người giữ chức danh dự phòng đều phải duyệt.'
+                    : 'Người giữ chức danh duyệt hoặc người giữ chức danh dự phòng đều có thể duyệt.'
                   : 'Chỉ người giữ chức danh duyệt được duyệt (chưa chọn chức danh dự phòng).'
                 : shown.fallbackPositionId
-                  ? 'Quản lý trực tiếp hoặc người giữ chức danh này đều có thể duyệt.'
+                  ? draftApprovalMode(shown) === 'ALL'
+                    ? 'Quản lý trực tiếp và người giữ chức danh này đều phải duyệt.'
+                    : 'Quản lý trực tiếp hoặc người giữ chức danh này đều có thể duyệt.'
                   : 'Chỉ quản lý trực tiếp duyệt (chưa chọn chức danh dự phòng).'}
             </p>
           </div>
@@ -646,7 +726,13 @@ export default function ApprovalConfigScreen() {
       fallbackPositionId: isDirectChoice(choice)
         ? saved.fallbackPositionId || item.fallbackPositionId || ''
         : '',
+      ...(isDirectChoice(choice) && item.directApprovalMode === 'ALL' ? { approvalMode: 'ALL' as const } : {}),
     });
+  }
+
+  function changeApprovalMode(item: ApprovalRouteConfigItem, mode: 'ANY' | 'ALL') {
+    const { approvalMode: _previous, ...current } = drafts[routeKey(item)] ?? savedRoute(item);
+    setDraft(item, mode === 'ALL' ? { ...current, approvalMode: 'ALL' } : current);
   }
 
   function changeApproverPosition(
@@ -860,6 +946,7 @@ export default function ApprovalConfigScreen() {
                   changeApproverPosition(item, id),
                 onFallbackPosition: (id: string) =>
                   changeFallbackPosition(item, id),
+                onApprovalMode: (mode: 'ANY' | 'ALL') => changeApprovalMode(item, mode),
                 onSave: () => void save(item),
                 onReset: () => reset(item),
               });

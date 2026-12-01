@@ -280,6 +280,35 @@ export async function pushRecipients(
   return result.rows.map((row) => row.id);
 }
 
+/**
+ * Người đã được chọn nhận thông báo đẩy của một tin lúc gửi: cùng quy tắc với {@link pushRecipients} nhưng tính tại
+ * thời điểm gửi `sentAt` (thành viên lúc đó, kể cả người đã rời nhóm sau; người dùng tạo sau thì không). Dùng khi thu
+ * hồi tin để chỉ thay thông báo trên máy của những người có thể đã nhận tin gốc. Trạng thái tắt thông báo lấy theo hiện
+ * tại (không lưu lịch sử), nên có thể lệch nếu người nhận vừa đổi.
+ */
+export async function pushRecipientsAt(
+  db: ChatDb,
+  conversation: { readonly id: string; readonly kind: ChatConversationKind },
+  senderId: string,
+  mentioned: readonly string[],
+  sentAt: string,
+): Promise<string[]> {
+  const result = await db.query<{ id: string }>(
+    conversation.kind === 'company'
+      ? `SELECT u.id FROM core_schema.users u
+           LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
+          WHERE ${ACTIVE_USER} AND u.id <> $2 AND u.created_at <= $4::timestamptz
+            AND (COALESCE(m.muted, false) = false OR u.id = ANY($3::uuid[]))`
+      : `SELECT m.user_id AS id FROM chat_schema.members m
+           JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
+          WHERE m.conversation_id = $1 AND m.user_id <> $2
+            AND m.joined_at <= $4::timestamptz AND (m.left_at IS NULL OR m.left_at > $4::timestamptz)
+            AND (m.muted = false OR m.user_id = ANY($3::uuid[]))`,
+    [conversation.id, senderId, mentioned, sentAt],
+  );
+  return result.rows.map((row) => row.id);
+}
+
 export async function setMuted(db: ChatDb, conversationId: string, userId: string, muted: boolean): Promise<void> {
   await db.query(`UPDATE chat_schema.members SET muted = $3 WHERE conversation_id = $1 AND user_id = $2`, [conversationId, userId, muted]);
 }

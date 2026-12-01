@@ -42,11 +42,13 @@ describe('ModuleSwitcher', () => {
   it('một lưới: Trang chủ đầu tiên, phân hệ theo thứ tự dùng hằng ngày, phân hệ chưa kích hoạt mờ ở cuối', async () => {
     const panel = await openSwitcher();
     const links = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
+    // Lịch biểu (ứng dụng lõi, không phải phân hệ) luôn ở cuối, dưới cả phân hệ chưa kích hoạt.
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/dashboard',
       '/modules/workspace',
       '/modules/hrm',
       '/modules/finance',
+      '/calendar',
     ]);
     expect(within(links[1]).getByText('Dự án & Công việc')).toBeTruthy();
     expect(links[0].getAttribute('href')).toBe('/dashboard');
@@ -78,6 +80,49 @@ describe('ModuleSwitcher', () => {
   });
 });
 
+describe('ứng dụng lõi Lịch biểu trong menu', () => {
+  it('nối vào cuối lưới, hiện mã LB, mở /calendar không kèm tiền tố phân hệ', async () => {
+    const panel = await openSwitcher();
+    const tiles = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
+    const last = tiles[tiles.length - 1];
+    expect(last.getAttribute('href')).toBe('/calendar');
+    expect(within(last).getByText('Lịch biểu')).toBeTruthy();
+    expect(within(last).getByText('LB')).toBeTruthy();
+    expect(last.getAttribute('aria-current')).toBeNull();
+    // Kinh doanh (chưa kích hoạt, mờ) vẫn nằm trên Lịch biểu.
+    const names = Array.from(panel.querySelectorAll('[class*="cardName"]')).map((node) => node.textContent);
+    expect(names.indexOf('Kinh doanh')).toBeLessThan(names.indexOf('Lịch biểu'));
+  });
+
+  it('không nhân đôi khi danh mục nhớ trong phiên đã có sẵn', async () => {
+    window.sessionStorage.setItem(
+      'module-switcher.catalog.v2',
+      JSON.stringify({ at: Date.now(), modules: [...CATALOG, { key: 'calendar', name: 'Lịch biểu', description: '', launchUrl: '/calendar', icon: 'LB', entitlementStatus: 'active' }] }),
+    );
+    const panel = await openSwitcher();
+    expect(within(panel).getAllByText('Lịch biểu')).toHaveLength(1);
+  });
+
+  it('đang ở /calendar thì ô Lịch biểu được đánh dấu đang mở và bấm không tải lại trang', async () => {
+    window.history.pushState({}, '', '/calendar');
+    try {
+      const panel = await openSwitcher();
+      const tile = within(panel).getByText('Lịch biểu').closest('a') as HTMLAnchorElement;
+      expect(tile.getAttribute('aria-current')).toBe('page');
+      expect(fireEvent.click(tile)).toBe(false);
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('tìm không dấu ra Lịch biểu', async () => {
+    const panel = await openSwitcher();
+    fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: 'lich bieu' } });
+    const options = within(within(panel).getByRole('listbox', { name: 'Kết quả tìm' })).getAllByRole('option');
+    expect(options.map((option) => option.getAttribute('href'))).toEqual(['/calendar']);
+  });
+});
+
 describe('foldText / sortForLauncher', () => {
   it('bỏ dấu tiếng Việt', () => {
     expect(foldText('Đơn từ cần xử lý')).toBe('don tu can xu ly');
@@ -92,5 +137,14 @@ describe('foldText / sortForLauncher', () => {
       { key: 'workspace', entitlementStatus: 'active' },
     ]).map((module) => module.key);
     expect(keys).toEqual(['social', 'workspace', 'shared', 'new-b', 'new-a', 'crm']);
+  });
+  it('ứng dụng lõi luôn ở cuối, kể cả dưới phân hệ chưa kích hoạt và phân hệ mới', () => {
+    const keys = sortForLauncher([
+      { key: 'calendar', entitlementStatus: 'active' },
+      { key: 'crm', entitlementStatus: 'not-entitled' },
+      { key: 'brand-new' },
+      { key: 'social' },
+    ]).map((module) => module.key);
+    expect(keys).toEqual(['social', 'brand-new', 'crm', 'calendar']);
   });
 });

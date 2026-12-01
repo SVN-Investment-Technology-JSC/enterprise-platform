@@ -1,8 +1,10 @@
 'use client';
 
-import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
+import { expandTenantActions, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import {
+  isCoreApp,
   isLauncherOnlyModule,
+  withCoreApps,
   ModuleShell,
   type ModuleNavItem,
   type ModuleSidebarSection,
@@ -135,15 +137,24 @@ export function TenantShell({
     icon: <AppIcon slot={`nav.${page.id}`} fallback={page.icon} className="size-6" />,
   }));
 
-  const openModule = (module: CatalogModule) => window.location.assign(module.launchUrl);
+  // Ứng dụng lõi (Lịch biểu) nối vào cuối danh sách ứng dụng; chỉ hiện cho người có quyền xem (quản trị tenant luôn thấy).
+  const apps: readonly CatalogModule[] = useMemo(() => {
+    const held = expandTenantActions(permissions);
+    return withCoreApps(modules, (app) => canManage || held.includes(app.requiredAction));
+  }, [modules, permissions, canManage]);
+
+  // Ứng dụng lõi là trang của chính ứng dụng web này nên chuyển trang trong SPA; phân hệ là ứng dụng riêng nên tải trang.
+  const openModule = (module: CatalogModule) =>
+    isCoreApp(module.key) ? router.push(module.launchUrl as never) : window.location.assign(module.launchUrl);
 
   const appsSection: ModuleSidebarSection = {
     id: 'modules',
     title: 'Ứng dụng đang dùng',
-    count: modules.length,
-    items: modules.map((module) => ({
+    count: apps.length,
+    items: apps.map((module) => ({
       id: module.key,
       label: module.name,
+      active: isCoreApp(module.key) && pathname.startsWith(module.launchUrl),
       leading: <ModuleBadge module={module} />,
       onSelect: () => openModule(module),
     })),
@@ -158,7 +169,7 @@ export function TenantShell({
       hint: page.group,
       onSelect: () => router.push(page.href as never),
     })),
-    ...modules.map((module) => ({
+    ...apps.map((module) => ({
       id: `module:${module.key}`,
       group: 'Ứng dụng',
       label: module.name,

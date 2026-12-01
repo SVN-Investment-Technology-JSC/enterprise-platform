@@ -1,0 +1,109 @@
+'use client';
+
+import { useMemo } from 'react';
+import { chunkWeeks, isBarItem, layoutWeek, monthGrid, type DisplayItem } from './calendar-layout';
+import { sameDay, toYmd, WEEKDAY_SHORT, WEEKDAY_TINY } from './date-utils';
+import { ItemChip } from './item-chip';
+import styles from './calendar-views.module.css';
+
+const MAX_LANES = 3;
+
+/**
+ * Lưới tháng 7 cột (Thứ 2 đến Chủ nhật). Mục nhiều ngày và cả ngày là thanh ngang qua các ô; mục có giờ là dòng có chấm
+ * màu. Ô quá `MAX_LANES` mục thì hiện "+ N lịch khác" mở danh sách của ngày đó.
+ */
+export function MonthView({
+  items,
+  anchor,
+  today,
+  showSubject,
+  narrow,
+  canCreate,
+  onOpenItem,
+  onCreateOnDay,
+  onOpenDay,
+}: {
+  readonly items: readonly DisplayItem[];
+  readonly anchor: Date;
+  readonly today: Date;
+  readonly showSubject: boolean;
+  readonly narrow: boolean;
+  readonly canCreate: boolean;
+  readonly onOpenItem: (item: DisplayItem) => void;
+  readonly onCreateOnDay: (day: Date) => void;
+  readonly onOpenDay: (day: Date) => void;
+}) {
+  const weeks = useMemo(() => chunkWeeks(monthGrid(anchor)), [anchor]);
+  const layouts = useMemo(() => weeks.map((week) => layoutWeek(items, week[0], MAX_LANES)), [items, weeks]);
+
+  return (
+    <div className={styles.month} role="grid" aria-label="Lịch tháng">
+      <div className={styles.monthHead} role="row">
+        {WEEKDAY_SHORT.map((label, index) => (
+          <div key={label} className={`${styles.monthHeadCell} ${index >= 5 ? styles.weekend : ''}`} role="columnheader">
+            <span className={styles.longLabel}>{label}</span>
+            <span className={styles.shortLabel}>{WEEKDAY_TINY[index]}</span>
+          </div>
+        ))}
+      </div>
+      <div className={styles.monthBody}>
+        {weeks.map((week, weekIndex) => {
+          const layout = layouts[weekIndex];
+          const moreRow = layout.laneCount + 2;
+          return (
+            <div key={toYmd(week[0])} className={styles.weekRow} role="row">
+              <div className={styles.weekBg} aria-hidden>
+                {week.map((day) => (
+                  <div
+                    key={toYmd(day)}
+                    className={`${styles.dayBg} ${day.getMonth() !== anchor.getMonth() ? styles.otherMonth : ''} ${day.getDay() === 0 || day.getDay() === 6 ? styles.weekendBg : ''}`}
+                    onClick={() => (narrow || !canCreate ? onOpenDay(day) : onCreateOnDay(day))}
+                  />
+                ))}
+              </div>
+              <div className={styles.weekFg} style={{ gridTemplateRows: `auto repeat(${layout.laneCount}, var(--lane-h)) auto` }}>
+                {week.map((day, col) => (
+                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell">
+                    <button
+                      type="button"
+                      className={`${styles.dayNumber} ${sameDay(day, today) ? styles.today : ''} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`}
+                      aria-label={`Ngày ${day.getDate()}/${day.getMonth() + 1}`}
+                      onClick={() => onOpenDay(day)}
+                    >
+                      {day.getDate()}
+                    </button>
+                  </div>
+                ))}
+                {layout.segments.map((segment) => (
+                  <div
+                    key={`${segment.item.key}:${segment.startCol}`}
+                    className={styles.segment}
+                    style={{ gridColumn: `${segment.startCol + 1} / ${segment.endCol + 2}`, gridRow: segment.lane + 2 }}
+                  >
+                    <ItemChip
+                      item={segment.item}
+                      variant={isBarItem(segment.item) ? 'bar' : 'line'}
+                      showSubject={showSubject}
+                      clippedStart={segment.clippedStart}
+                      clippedEnd={segment.clippedEnd}
+                      onOpen={onOpenItem}
+                    />
+                  </div>
+                ))}
+                {layout.hidden.map((count, col) =>
+                  count > 0 ? (
+                    <div key={`more-${col}`} className={styles.moreCell} style={{ gridColumn: col + 1, gridRow: moreRow }}>
+                      <button type="button" className={styles.moreBtn} onClick={() => onOpenDay(week[col])}>
+                        + {count} lịch khác
+                      </button>
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,153 @@
+.rooms {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 40px 16px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  color: #64748b;
+  text-align: center;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.grid {
+  width: 100%;
+  min-width: 860px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.grid th,
+.grid td {
+  border-right: 1px solid #eef0f3;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.roomHead,
+.dayHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 10px;
+  background: #fafbfc;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.roomHead {
+  left: 0;
+  z-index: 3;
+  width: 190px;
+}
+
+.dayHead span {
+  display: block;
+}
+
+.dayHead strong {
+  color: #18181b;
+  font-size: 15px;
+}
+
+.dayToday strong {
+  color: #1d4ed8;
+}
+
+.roomCell {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: table-cell;
+  padding: 10px;
+  border-left: 4px solid #94a3b8;
+  background: #fff;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.roomCell strong {
+  display: block;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.roomMeta {
+  display: block;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cell {
+  height: 84px;
+  padding: 4px;
+  vertical-align: top;
+  cursor: pointer;
+}
+
+.cell:hover {
+  background: #f8fafc;
+}
+
+.cellToday {
+  background: #f5f9ff;
+}
+
+.booking {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  margin-bottom: 3px;
+  padding: 3px 6px;
+  border: 0;
+  border-left: 3px solid #2563eb;
+  border-radius: 4px;
+  background: #eef4ff;
+  color: #18181b;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.booking:hover {
+  background: #dbe8ff;
+}
+
+.bookingMasked {
+  background: #f1f5f9;
+  color: #475569;
+  font-style: italic;
+  cursor: default;
+}
+
+.bookingTime {
+  font-weight: 700;
+}
+
+@media (width <= 640px) {
+  .roomHead {
+    width: 130px;
+  }
+}

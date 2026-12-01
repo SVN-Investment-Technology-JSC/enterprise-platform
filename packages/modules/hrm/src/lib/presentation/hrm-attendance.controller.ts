@@ -1,3 +1,5 @@
+import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
+import { assertCorrectionPunches } from '../infrastructure/hrm-correction-input.js';
 import { attachProcedureLinkInfo } from '../infrastructure/hrm-procedure-link-info.js';
 import { syncEmployeeProcedureResults } from '../infrastructure/hrm-procedure-sync.js';
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
@@ -43,10 +45,7 @@ import { rejectionNote, requireDate, requireUuid } from '../infrastructure/hrm-v
 import { ingestEvent } from '../infrastructure/hrm-attendance-ingest.js';
 import { effectiveLocationRule, loadAttendanceLocationSettings } from '../infrastructure/hrm-attendance-location.js';
 import {
-  assertOpenDate,
   lockEmployee,
-  resolvePolicy,
-  shiftForDate,
   timeContext,
   isoDate,
   isoTime,
@@ -484,64 +483,15 @@ export class HrmAttendanceController {
           'ATTENDANCE_CORRECTION',
           body,
         );
-        await assertOpenDate(db, tenantId, body.requestDate);
-        const policy = await resolvePolicy(
-          db,
-          tenantId,
-          'ATTENDANCE',
-          body.requestDate,
-          employeeId,
-        );
-        const timezone = String(
-          policy?.config_json.timezone || 'Asia/Ho_Chi_Minh',
-        );
-        const shift = await shiftForDate(
+        // Cùng kiểm tra với sửa / gửi lại đơn (hrm-correction-input.ts).
+        const attendance = await assertCorrectionPunches(
           db,
           tenantId,
           employeeId,
           body.requestDate,
-          timezone,
+          punches,
         );
-        const bounds = await db.query(
-          `SELECT ($1::date::timestamp AT TIME ZONE $2) AS start, (($1::date+1)::timestamp AT TIME ZONE $2) AS end`,
-          [body.requestDate, timezone],
-        );
-        const start = shift
-          ? Date.parse(shift.window.start) - shift.before * 60000
-          : new Date(bounds.rows[0].start).getTime();
-        const end = shift
-          ? Date.parse(shift.window.end) + shift.after * 60000
-          : new Date(bounds.rows[0].end).getTime();
-        const outsideWindow = punches.some(
-          (p) => Date.parse(p.at) < start || Date.parse(p.at) > end,
-        );
-        if (outsideWindow)
-          throw new BadRequestException(
-            'Giờ giải trình phải thuộc ngày công và cửa sổ ca đã chọn',
-          );
-        const att = await db.query(
-          `SELECT id,check_in_at,check_out_at FROM hrm_schema.attendances WHERE tenant_id=$1 AND employee_id=$2 AND work_date=$3`,
-          [tenantId, employeeId, body.requestDate],
-        );
-        {
-          // Mốc mới ghép với mốc còn lại trong ngày (loại kia) phải cho giờ vào trước giờ ra.
-          const keptIn = punches.some((p) => p.kind === 'IN')
-            ? null
-            : att.rows[0]?.check_in_at ?? null;
-          const keptOut = punches.some((p) => p.kind === 'OUT')
-            ? null
-            : att.rows[0]?.check_out_at ?? null;
-          const inAt = punches.find((p) => p.kind === 'IN')?.at ?? keptIn;
-          const outAt = punches.find((p) => p.kind === 'OUT')?.at ?? keptOut;
-          if (
-            inAt &&
-            outAt &&
-            Date.parse(String(outAt)) <= Date.parse(String(inAt))
-          )
-            throw new BadRequestException(
-              'Giờ ra phải sau giờ vào (kể cả giờ vào / ra đã chấm trong ngày)',
-            );
-        }
+        const att = { rows: attendance ? [attendance] : [] };
         if (body.attendanceId && body.attendanceId !== att.rows[0]?.id)
           throw new BadRequestException(
             'Bản ghi công không khớp nhân viên/ngày',
@@ -697,6 +647,9 @@ export class HrmAttendanceController {
       'correction',
       'approve',
     );
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'correction');
+    if (partial) return partial;
 
     const row = await hrmTransaction(pool, (db) =>
       approveAttendanceCorrection(db, tenantId, principal.userId, id),

@@ -1,4 +1,9 @@
-import type { NotificationPolicy, NotificationRecipientRule, NotificationTemplateContext } from './notification-policy.js';
+import type {
+  NotificationPolicy,
+  NotificationRecipientRule,
+  NotificationTemplateContext,
+  NotificationWithdrawalRule,
+} from './notification-policy.js';
 
 type Payload = Readonly<Record<string, unknown>>;
 
@@ -97,13 +102,120 @@ function socialLink(payload: Payload): string {
   return `/modules/social/posts/${post}${comment}`;
 }
 
+/**
+ * Id bài trong `data` để luật gỡ tìm ra thông báo khi bài bị xoá (`messageId`: bài đang hiện, `messageIds`: mọi bài
+ * đã gộp vào thông báo). Cùng khoá với thông báo tin chat để dùng chung `withdrawByMessage`.
+ */
+function socialPostRefs(payload: Payload): Readonly<Record<string, unknown>> {
+  const postId = typeof payload.postId === 'string' && payload.postId.trim() ? payload.postId.trim() : undefined;
+  return postId ? { messageId: postId, messageIds: [postId] } : {};
+}
+
+/** Rút gọn chữ một dòng cho nội dung thông báo (gộp khoảng trắng, cắt theo ký tự, thêm "…"). */
+function shortText(value: string, max: number): string {
+  const plain = value.replace(/\s+/g, ' ').trim();
+  const chars = [...plain];
+  return chars.length <= max ? plain : `${chars.slice(0, max - 1).join('').trimEnd()}…`;
+}
+
 /** Liên kết tới một nhóm Mạng nội bộ. */
 function socialGroupLink(payload: Payload): string {
   return `/modules/social/groups/${encodeURIComponent(id(payload, 'groupId'))}`;
 }
 
+/** Liên kết thông báo với tin chat (không chép nội dung tin vào `data`); thiếu id thì bỏ trống. */
+function chatMessageRefs(payload: Payload): Readonly<Record<string, unknown>> {
+  const messageId = typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId : undefined;
+  const conversationId =
+    typeof payload.conversationId === 'string' && payload.conversationId.trim() ? payload.conversationId : undefined;
+  return {
+    ...(conversationId ? { conversationId } : {}),
+    ...(messageId ? { messageId, messageIds: [messageId] } : {}),
+  };
+}
+
 function directPolicy(input: Omit<NotificationPolicy, 'version'>): NotificationPolicy {
   return { ...input, version: 1 };
+}
+
+/**
+ * Lịch biểu (core): bên phát là packages/platform/calendar, hợp đồng ở packages/contracts/calendar
+ * (`CORE_CALENDAR_*_EVENT`, `CoreCalendarEventPayload`). Không import contracts ở đây vì module thông báo không phụ
+ * thuộc scope calendar; tên sự kiện đã phát không được đổi nên khai thẳng chuỗi.
+ */
+const CALENDAR_SOURCE_TYPE = 'calendar_event';
+const CALENDAR_CANCELLED_SOURCE_TYPE = 'calendar_event_cancelled';
+const CALENDAR_REMINDER_CATEGORY = 'calendar-reminder';
+
+const CALENDAR_RESPONSE_TEXT: Readonly<Record<string, string>> = {
+  ACCEPTED: 'đã chấp nhận',
+  DECLINED: 'đã từ chối',
+  TENTATIVE: 'tạm chấp nhận',
+  PENDING: 'chưa phản hồi',
+};
+
+/** Dòng chi tiết của thông báo lịch: "Tiêu đề · dd/MM/yyyy HH:mm · Phòng". Thiếu tiêu đề thì dùng `summary`. */
+function calendarDetail(payload: Payload): string {
+  const title = text(payload, 'title', '');
+  const start = formatDue(payload.startAt);
+  const room = text(payload, 'roomName', '');
+  const head = title || text(payload, 'summary', 'Lịch không có tiêu đề');
+  return [head, start, room].filter(Boolean).join(' · ');
+}
+
+/** Số mili giây của một mốc ISO, dùng làm dấu thời gian trong `sourceId`; hỏng thì 0. */
+function calendarStamp(value: unknown): number {
+  const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/**
+ * Khoá để luật gỡ tìm ra thông báo của một lịch (`data.messageId` là id lịch). Thông báo huỷ không mang khoá này
+ * nên không bị chính sự kiện huỷ gỡ nội dung.
+ */
+function calendarRefs(payload: Payload): Readonly<Record<string, unknown>> {
+  const eventId = typeof payload.eventId === 'string' && payload.eventId.trim() ? payload.eventId.trim() : undefined;
+  return eventId ? { eventId, messageId: eventId, messageIds: [eventId] } : {};
+}
+
+/** Lịch lặp bị huỷ một lần (deepLink có `at=`) khác với huỷ cả chuỗi: chỉ huỷ cả chuỗi mới gỡ thông báo cũ. */
+function calendarCancelsWholeEvent(payload: Payload): boolean {
+  const link = typeof payload.deepLink === 'string' ? payload.deepLink : '';
+  const query = link.includes('?') ? link.slice(link.indexOf('?') + 1).split('#')[0] : '';
+  return !new URLSearchParams(query).has('at');
+}
+
+function calendarPolicy(input: {
+  readonly eventType: string;
+  readonly category: string;
+  readonly priority: NotificationPolicy['priority'];
+  readonly title: (payload: Payload) => string;
+  readonly body?: (payload: Payload) => string;
+  readonly sourceType?: string;
+  readonly sourceId: (payload: Payload, context: NotificationTemplateContext) => string;
+  readonly aggregation?: NotificationPolicy['aggregation'];
+}): NotificationPolicy {
+  return directPolicy({
+    eventType: input.eventType,
+    module: 'calendar',
+    category: input.category,
+    priority: input.priority,
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: (context) => {
+      const { payload } = context;
+      const sourceType = input.sourceType ?? CALENDAR_SOURCE_TYPE;
+      return {
+        title: input.title(payload),
+        body: (input.body ?? calendarDetail)(payload),
+        deepLink: text(payload, 'deepLink', '/calendar'),
+        sourceType,
+        sourceId: input.sourceId(payload, context),
+        data: sourceType === CALENDAR_SOURCE_TYPE ? calendarRefs(payload) : { eventId: id(payload, 'eventId') },
+      };
+    },
+    ...(input.aggregation ? { aggregation: input.aggregation } : {}),
+  });
 }
 
 // `identity.session.revoked` cố ý không có chính sách ở đây: sự kiện chỉ để realtime-api ngắt
@@ -220,6 +332,37 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
         sourceType: 'procedure_instance',
         sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${event.id}`,
+      };
+    },
+  }),
+  directPolicy({
+    // Bước chạy chế độ "một trong số những người duyệt là đủ": một người vừa duyệt nên những người duyệt còn lại của pha
+    // không cần duyệt nữa. Quy trình chỉ đưa vào payload các suất chưa có quyết định (người gán thẳng + chức danh/đơn vị
+    // để giải bằng sơ đồ tổ chức) và đã loại suất của người vừa duyệt; `actorUserId` loại thêm chính người đó.
+    // Khoá nguồn theo lượt duyệt (`approvalId`) nên một người nhận chỉ có một thông báo dù sự kiện được giao lại.
+    eventType: 'procedure.approval.not_required',
+    module: 'procedure',
+    category: 'assignment',
+    priority: 'informational',
+    recipients: {
+      kind: 'procedure-assignments',
+      userFields: ['assigneeUserIds'],
+      assignmentsField: 'assignments',
+    },
+    actorField: 'actorUserId',
+    template: ({ payload }) => {
+      const subject = procedureCase(payload);
+      const isRequest = text(payload, 'sourceType', '') === 'hrm_request';
+      const noun = isRequest ? 'Đơn' : 'Hồ sơ';
+      // Tiêu đề đơn HRM thường đã mở đầu bằng "Đơn …": không lặp chữ.
+      const named = subject.toLocaleLowerCase('vi').startsWith(noun.toLocaleLowerCase('vi')) ? subject : `${noun} ${subject}`;
+      const actor = text(payload, 'actorName', 'người duyệt khác');
+      return {
+        title: 'Không cần duyệt nữa',
+        body: `${named} đã được ${actor} duyệt; bạn không cần duyệt nữa.`,
+        deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
+        sourceType: 'procedure_instance',
+        sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:approval-not-required:${id(payload, 'approvalId')}`,
       };
     },
   }),
@@ -380,7 +523,9 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
   }),
   directPolicy({
     // Được nhắc tên trong chat nội bộ của core (không thuộc phân hệ nào). Nhiều lần nhắc trong cùng một cuộc trò
-    // chuyện trong 15 phút gộp thành một thông báo.
+    // chuyện trong 15 phút gộp thành một thông báo: nội dung là đoạn trích của tin mới nhất (`data.messageId`), còn
+    // `data.messageIds` gom mọi tin đã gộp để thu hồi tin nào cũng tìm ra thông báo (xem
+    // DEFAULT_NOTIFICATION_WITHDRAWALS).
     eventType: 'core.chat.mention',
     module: 'chat',
     category: 'mention',
@@ -397,6 +542,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: text(payload, 'deepLink', '/dashboard'),
         sourceType: 'core_chat_message',
         sourceId: id(payload, 'mentionId'),
+        data: chatMessageRefs(payload),
       };
     },
     aggregation: {
@@ -531,11 +677,49 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: socialLink({ postId: payload.postId }),
         sourceType: 'social_post',
         sourceId: id(payload, 'postId'),
+        // Bài bị xoá thì luật gỡ `social.post.changed` tìm thông báo theo id bài (xem DEFAULT_NOTIFICATION_WITHDRAWALS).
+        data: socialPostRefs(payload),
       };
     },
     aggregation: {
       windowMinutes: 15,
       key: ({ payload }) => `social:post:${id(payload, 'postId')}`,
+    },
+  }),
+  directPolicy({
+    // Bài thường trên Tường công ty (Bảng tin/Tường công ty là chung toàn công ty): báo mọi người dùng đang hoạt động
+    // trừ tác giả, mức thông tin để ai không muốn thì tắt trong Tùy chọn thông báo. Bên phát chỉ phát cho bài không
+    // thuộc nhóm, quyền xem toàn công ty và không phải thông báo/@all/cần xác nhận (các loại đó đi `social.post.published`),
+    // nên mỗi bài chỉ một thông báo. Người được nhắc tên đã có thông báo nhắc tên riêng. Nhiều bài trong 15 phút gộp
+    // thành một thông báo (hiện "×N"), nội dung theo bài mới nhất.
+    eventType: 'social.wall.post.published',
+    module: 'social',
+    category: 'wall-post',
+    priority: 'informational',
+    recipients: {
+      kind: 'all-active-users',
+      // Phòng thủ: sự kiện lạc của bài nhóm hoặc bài quyền hẹp thì không báo toàn công ty.
+      when: (payload) =>
+        !(typeof payload.groupId === 'string' && payload.groupId.trim()) &&
+        (payload.visibility === undefined || payload.visibility === 'company'),
+      excludeFields: ['mentionedUserIds'],
+    },
+    actorField: 'authorId',
+    template: ({ payload }) => {
+      const subject = shortText(text(payload, 'title', text(payload, 'excerpt', '')), 120);
+      return {
+        title: 'Bài viết mới trên Tường công ty',
+        body: subject ? `${socialAuthor(payload)} đã đăng: ${subject}` : `${socialAuthor(payload)} đã đăng một bài viết.`,
+        deepLink: socialLink({ postId: payload.postId }),
+        sourceType: 'social_post',
+        sourceId: id(payload, 'postId'),
+        data: socialPostRefs(payload),
+      };
+    },
+    aggregation: {
+      windowMinutes: 15,
+      // Khoá chung: findAggregate đã lọc theo người nhận nên mỗi người một thông báo gộp.
+      key: () => 'social:wall-posts',
     },
   }),
   directPolicy({
@@ -993,6 +1177,38 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: text(payload, 'deepLink', '/modules/hrm/approvals'),
       sourceType: 'hrm_request_comment_approver',
       sourceId: id(payload, 'commentId'),
+    }),
+  }),
+  // Người duyệt huỷ phê duyệt một đơn đã duyệt (đơn quay về chờ duyệt) và người duyệt tự chỉnh sửa đơn. Nội dung chỉ gồm
+  // người thao tác, loại đơn và lý do huỷ phê duyệt; không chép giá trị trong đơn. Mỗi lần là một nguồn.
+  directPolicy({
+    eventType: 'hrm.request.reopened',
+    module: 'hrm',
+    category: 'request-status',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Đơn của bạn đã được hủy phê duyệt',
+      body: text(payload, 'summary', 'Đơn của bạn đã được hủy phê duyệt và chuyển về chờ duyệt.'),
+      deepLink: text(payload, 'deepLink', '/modules/hrm/requests'),
+      sourceType: 'hrm_request_reopened',
+      sourceId: `${id(payload, 'requestId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
+    eventType: 'hrm.request.revised',
+    module: 'hrm',
+    category: 'request-status',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Đơn của bạn đã được chỉnh sửa',
+      body: text(payload, 'summary', 'Người duyệt đã chỉnh sửa đơn của bạn.'),
+      deepLink: text(payload, 'deepLink', '/modules/hrm/requests'),
+      sourceType: 'hrm_request_revised',
+      sourceId: `${id(payload, 'requestId')}:${event.id}`,
     }),
   }),
   directPolicy({
@@ -1584,4 +1800,99 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       }),
     }),
   ),
+  // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.
+  // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
+  // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi
+  // (lịch lặp nhắc từng buổi một, cùng buổi nhắc lại thì trùng khoá).
+  calendarPolicy({
+    eventType: 'core.calendar-event.invited',
+    category: 'calendar',
+    priority: 'informational',
+    title: (payload) => `${text(payload, 'actorName', 'Một đồng nghiệp')} mời bạn tham dự lịch`,
+    sourceId: (payload, { event }) => `${id(payload, 'eventId')}:invited:${calendarStamp(event.occurredAt)}`,
+  }),
+  calendarPolicy({
+    eventType: 'core.calendar-event.updated',
+    category: 'calendar',
+    priority: 'informational',
+    title: () => 'Lịch đã được cập nhật',
+    body: (payload) => {
+      const summary = text(payload, 'summary', '');
+      return summary ? `${calendarDetail(payload)} — ${summary}` : calendarDetail(payload);
+    },
+    sourceId: (payload, { event }) => `${id(payload, 'eventId')}:updated:${calendarStamp(event.occurredAt)}`,
+    // Sửa liên tiếp trong 10 phút gộp thành một thông báo (nội dung là lần sửa mới nhất).
+    aggregation: { windowMinutes: 10, key: ({ payload }) => `calendar:updated:${id(payload, 'eventId')}` },
+  }),
+  calendarPolicy({
+    eventType: 'core.calendar-event.cancelled',
+    category: 'calendar',
+    priority: 'informational',
+    title: () => 'Lịch đã bị huỷ',
+    // Không mang `data.messageId` và khác sourceType với thông báo mời/nhắc để luật gỡ (cùng sự kiện) không gỡ nhầm.
+    sourceType: CALENDAR_CANCELLED_SOURCE_TYPE,
+    sourceId: (payload, { event }) => `${id(payload, 'eventId')}:cancelled:${calendarStamp(event.occurredAt)}`,
+  }),
+  calendarPolicy({
+    eventType: 'core.calendar-event.responded',
+    category: 'calendar',
+    priority: 'informational',
+    title: (payload) =>
+      `${text(payload, 'actorName', 'Một người tham gia')} ${
+        CALENDAR_RESPONSE_TEXT[text(payload, 'response', 'PENDING')] ?? 'đã phản hồi'
+      } lịch của bạn`,
+    sourceId: (payload, { event }) =>
+      `${id(payload, 'eventId')}:responded:${id(payload, 'actorUserId')}:${calendarStamp(event.occurredAt)}`,
+  }),
+  calendarPolicy({
+    eventType: 'core.calendar-event.reminder',
+    category: CALENDAR_REMINDER_CATEGORY,
+    priority: 'actionable',
+    title: () => 'Sắp đến giờ lịch',
+    sourceId: (payload) => `${id(payload, 'eventId')}:reminder:${calendarStamp(payload.startAt)}`,
+  }),
+];
+
+/**
+ * Nguồn bị thu hồi thì gỡ nội dung khỏi thông báo đã tạo. Thu hồi tin chat nghĩa là không ai đọc lại được nội dung,
+ * kể cả trong chuông thông báo; thông báo đẩy (Web Push/FCM) đã tới thiết bị thì không rút lại được.
+ */
+export const DEFAULT_NOTIFICATION_WITHDRAWALS: readonly NotificationWithdrawalRule[] = [
+  {
+    eventType: 'core.chat.message.recalled',
+    version: 1,
+    module: 'chat',
+    sourceType: 'core_chat_message',
+    messageId: (payload) =>
+      typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId.trim() : undefined,
+    title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
+    body: 'Tin nhắn đã được thu hồi',
+  },
+  {
+    // Bài Mạng nội bộ bị xoá (tác giả hoặc người kiểm duyệt gỡ): thông báo bài mới / thông báo công ty của bài đó không
+    // còn hiện tiêu đề, đoạn trích. Sự kiện sửa, ghim bài cùng loại thì bỏ qua (`when`).
+    eventType: 'social.post.changed',
+    version: 1,
+    module: 'social',
+    sourceType: 'social_post',
+    when: (payload) => payload.change === 'deleted',
+    messageId: (payload) =>
+      typeof payload.postId === 'string' && payload.postId.trim() ? payload.postId.trim() : undefined,
+    title: 'Bài viết đã bị gỡ',
+    body: 'Bài viết này đã bị xoá khỏi Mạng nội bộ.',
+  },
+  {
+    // Lịch bị huỷ cả chuỗi: thông báo mời, nhắc giờ, cập nhật, phản hồi của lịch đó không còn hiện tiêu đề, giờ.
+    // Chính sự kiện huỷ vẫn tạo thông báo "Lịch đã bị huỷ" (`alsoNotify`). Huỷ một buổi của lịch lặp thì giữ nguyên.
+    eventType: 'core.calendar-event.cancelled',
+    version: 1,
+    module: 'calendar',
+    sourceType: CALENDAR_SOURCE_TYPE,
+    alsoNotify: true,
+    when: calendarCancelsWholeEvent,
+    messageId: (payload) =>
+      typeof payload.eventId === 'string' && payload.eventId.trim() ? payload.eventId.trim() : undefined,
+    title: 'Lịch đã bị huỷ',
+    body: 'Lịch này đã bị huỷ.',
+  },
 ];

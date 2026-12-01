@@ -1,4 +1,5 @@
 import { PlatformBrandModule } from '@enterprise-platform/platform-brand';
+import { PlatformCalendarModule } from '@enterprise-platform/platform-calendar';
 import { PlatformChatModule } from '@enterprise-platform/platform-chat';
 import { PlatformDataImportModule } from '@enterprise-platform/platform-data-import';
 import { PlatformIdentityModule } from '@enterprise-platform/platform-identity';
@@ -17,6 +18,8 @@ import { AppService } from './app.service';
     // Chat nội bộ và ảnh đại diện: tính năng core, chạy cho mọi tenant không phụ thuộc phân hệ nào.
     PlatformProfileModule,
     PlatformChatModule,
+    // Lịch biểu: tính năng core như chat, bảng core_schema.calendar_* (migration core 0020).
+    PlatformCalendarModule,
   ],
   controllers: [AppController],
   providers: [AppService],

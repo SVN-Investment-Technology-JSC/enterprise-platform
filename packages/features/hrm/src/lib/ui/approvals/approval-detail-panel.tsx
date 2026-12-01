@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
-  CheckCircle2,
   ExternalLink,
   FileText,
   Layers,
@@ -11,7 +10,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { Popconfirm, formatTime } from '@enterprise-platform/shared-ui';
+import { formatTime } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../../hrm-api';
 import { procedureInstanceHref } from '../../hrm-approval-kinds';
 import {
@@ -22,7 +21,6 @@ import {
 } from '../../procedure-progress-view';
 import { Badge } from '../badge';
 import { Button } from '../button';
-import { ProcedureActionBar } from '../procedure-action-bar';
 import { ProcedureProgressPanel } from '../procedure-progress-panel';
 import {
   detailFields,
@@ -36,6 +34,11 @@ import {
   type Row,
 } from './approvals-model';
 import { RequestThread } from './request-thread';
+import { ApprovalActionBar } from './approval-action-bar';
+import { RequestRevisionDialog } from '../request-revision-dialog';
+import { revisionKindOf } from '../../request-revision-model';
+import { ApproverList } from './approver-list';
+import type { ApprovalSummaryView } from '../../approver-status-view';
 import { OnBehalfName } from '../on-behalf-name';
 import { requestProjectName } from '../request-project-info';
 
@@ -74,8 +77,17 @@ function formatClockTime(val: unknown): string {
 }
 
 /** Quy trình phê duyệt dạng các chấm nối nhau: người gửi, từng bước duyệt. */
-export function FlowStepper({ row, progress }: { row: Row; progress: ProcedureProgressData | null }) {
-  const steps = flowSteps(row, progress);
+export function FlowStepper({
+  row,
+  progress,
+  direct,
+}: {
+  row: Row;
+  progress: ProcedureProgressData | null;
+  /** Đơn duyệt trực tiếp "tất cả phải duyệt": ai đã duyệt / ai chờ. */
+  direct?: ApprovalSummaryView | null;
+}) {
+  const steps = flowSteps(row, progress, direct);
   return (
     <ol aria-label="Quy trình phê duyệt" className="flex items-start" data-testid="flow-stepper">
       {steps.map((s, i) => (
@@ -84,9 +96,9 @@ export function FlowStepper({ row, progress }: { row: Row; progress: ProcedurePr
           <span className={`relative z-10 flex size-7 items-center justify-center rounded-full text-[13px] font-bold ${STEP_STYLE[s.state]}`}>
             {s.state === 'done' ? <Check className="size-4" /> : s.state === 'rejected' ? <X className="size-4" /> : i + 1}
           </span>
-          <span className="mt-1.5 max-w-full truncate px-1 text-[13px] font-semibold text-slate-800" title={s.label}>{s.label}</span>
+          <span className="mt-1.5 max-w-full whitespace-normal break-words px-1 text-[13px] font-semibold text-slate-800">{s.label}</span>
           {s.person && (
-            <span className="max-w-full truncate px-0.5 text-[12px] font-medium text-slate-700" title={s.person}>
+            <span className="max-w-full whitespace-normal break-words px-0.5 text-[12px] font-medium text-slate-700">
               {s.person}
             </span>
           )}
@@ -95,7 +107,12 @@ export function FlowStepper({ row, progress }: { row: Row; progress: ProcedurePr
               {s.time}
             </span>
           ) : null}
-          <span className={`max-w-full truncate px-0.5 text-[11px] ${STEP_TEXT[s.state]}`}>{s.sub}</span>
+          <span className={`max-w-full whitespace-normal break-words px-0.5 text-[11px] ${STEP_TEXT[s.state]}`}>{s.sub}</span>
+          {s.approvers ? (
+            <div className="mt-1 w-full">
+              <ApproverList approvers={s.approvers} modeLabel={s.modeLabel} align="center" />
+            </div>
+          ) : null}
         </li>
       ))}
     </ol>
@@ -113,7 +130,7 @@ export interface ApprovalDetailPanelProps {
   canDecide: boolean;
   /** Thao tác qua Procedure Engine. */
   canProcedure: boolean;
-  /** Hủy hiệu lực đơn đã duyệt. */
+  /** Hủy phê duyệt đơn đã duyệt (hoàn tác kết quả, đơn về chờ duyệt). */
   canReverse: boolean;
   onApprove: (note: string) => Promise<void>;
   onReject: (note: string) => Promise<void>;
@@ -124,13 +141,17 @@ export interface ApprovalDetailPanelProps {
   threadRefresh: number;
   /** Tin nhắn cần làm nổi khi mở từ thông báo (?comment=). */
   highlightCommentId?: string;
+  /** Ai đã duyệt / ai chờ của đơn (duyệt trực tiếp "tất cả phải duyệt" hoặc theo quy trình). */
+  directApprovals?: ApprovalSummaryView | null;
+  /** Người duyệt chỉnh sửa đơn; `approve` = "Lưu và phê duyệt". Ném lỗi để hộp thoại hiện lỗi. */
+  onRevise?: (fields: Record<string, unknown>, options: { approve: boolean; note: string }) => Promise<void>;
 }
 
-/** Chi tiết đơn bên phải danh sách: thông tin, quy trình phê duyệt, trao đổi, ý kiến và nút Từ chối, Phê duyệt. */
+/** Chi tiết đơn bên phải danh sách: thông tin, quy trình phê duyệt, trao đổi; đơn chờ duyệt có Từ chối, Chỉnh sửa, Phê duyệt; đơn đã duyệt có Hủy phê duyệt. */
 export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
-  const { row, progress } = props;
-  const [note, setNote] = useState('');
-  useEffect(() => setNote(''), [row?.key]);
+  const { row, progress, onRevise } = props;
+  const [revising, setRevising] = useState(false);
+  useEffect(() => setRevising(false), [row?.key]);
 
   if (!row)
     return (
@@ -144,6 +165,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
   const code = `#${row.id.slice(-8).toUpperCase()}`;
   const extra = Object.entries(detailFields).filter(([k]) => row[k] !== undefined && row[k] !== null);
   const terminal = isTerminalProcedureStatus(progress?.status);
+  const procedureMode = props.canProcedure && progress?.canAct !== false && !terminal;
   const instanceId = f.instanceId ?? row.link?.instance_id;
   const procedureHref = procedureInstanceHref(instanceId);
   const projectName = row.source.kind === 'OT' || row.source.kind === 'BUSINESS_TRIP' ? requestProjectName(row) : '';
@@ -192,7 +214,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
 
         {row.reversalReason ? (
           <p className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-900">
-            <b>Đã hủy hiệu lực.</b> Lý do: {row.reversalReason}
+            <b>{row.status === 'REVERSED' ? 'Đã hủy phê duyệt.' : 'Đã hủy phê duyệt lần trước.'}</b> Lý do: {row.reversalReason}
           </p>
         ) : null}
 
@@ -303,7 +325,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
 
         <section>
           <h3 className="mb-3 text-[14px] font-bold text-slate-900">Quy trình phê duyệt</h3>
-          <FlowStepper row={row} progress={progress} />
+          <FlowStepper row={row} progress={progress} direct={props.directApprovals} />
           {row.link ? (
             <details className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-xs">
               <summary className="cursor-pointer font-semibold text-slate-700">
@@ -340,59 +362,38 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
             {props.error}
           </p>
         ) : null}
-        {props.canProcedure && progress?.canAct !== false && !terminal ? (
-          <ProcedureActionBar busy={props.busy} onAction={props.onProcedureAction} />
-        ) : props.canDecide ? (
-          <>
-            <textarea
-              aria-label="Ý kiến xử lý"
-              rows={2}
-              maxLength={2000}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Ý kiến xử lý (bắt buộc khi từ chối)"
-              className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-[13px] outline-none focus:border-[#d9ab00] focus:ring-2 focus:ring-[#d9ab00]/30"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <Popconfirm
-                title="Từ chối đơn này?"
-                description="Đơn sẽ chuyển sang trạng thái từ chối và người tạo đơn được thông báo."
-                okText="Từ chối"
-                cancelText="Quay lại"
-                okType="danger"
-                onConfirm={() => props.onReject(note.trim())}
-              >
-                <Button
-                  variant="outline"
-                  disabled={props.busy || !note.trim()}
-                  title={note.trim() ? undefined : 'Nhập lý do để từ chối đơn'}
-                  className="h-10 w-full gap-1.5 border-rose-300 text-[14px] font-semibold text-rose-600 hover:bg-rose-50"
-                >
-                  <X className="size-4" />
-                  Từ chối
-                </Button>
-              </Popconfirm>
-              <Popconfirm
-                title="Phê duyệt đơn này?"
-                description="Hành động này sẽ áp dụng các thay đổi vào hồ sơ công, phép, lương tương ứng."
-                okText="Phê duyệt"
-                cancelText="Quay lại"
-                okType="primary"
-                onConfirm={() => props.onApprove(note.trim())}
-              >
-                <Button disabled={props.busy} className="h-10 w-full gap-1.5 border-0 bg-emerald-600 text-[14px] font-semibold text-white hover:bg-emerald-700">
-                  <CheckCircle2 className="size-4" />
-                  Phê duyệt
-                </Button>
-              </Popconfirm>
-            </div>
-          </>
+        {procedureMode || props.canDecide ? (
+          <ApprovalActionBar
+            rowKey={row.key}
+            busy={props.busy}
+            canRevise={Boolean(revisionKindOf(row.source.kind) && props.onRevise)}
+            onApprove={(text) => (procedureMode ? props.onProcedureAction('APPROVE', text) : props.onApprove(text))}
+            onReject={(text) => (procedureMode ? props.onProcedureAction('REJECT', text) : props.onReject(text))}
+            onRevise={() => setRevising(true)}
+          />
         ) : props.canReverse ? (
-          <Button variant="outline" disabled={props.busy} onClick={props.onReverse} className="h-9 w-full border-amber-200 text-xs font-medium text-amber-700 hover:bg-amber-50">
-            Hủy hiệu lực đơn
+          <Button
+            variant="outline"
+            disabled={props.busy}
+            onClick={props.onReverse}
+            title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
+            className="h-9 w-full border-amber-200 text-xs font-medium text-amber-700 hover:bg-amber-50"
+          >
+            Hủy phê duyệt
           </Button>
         ) : null}
       </div>
+      {onRevise ? (
+        <RequestRevisionDialog
+          open={revising}
+          onOpenChange={setRevising}
+          mode="revise"
+          kind={row.source.kind}
+          raw={row}
+          title={rowKindLabel(row)}
+          onSubmit={(fields, options) => onRevise(fields, options)}
+        />
+      ) : null}
     </aside>
   );
 }

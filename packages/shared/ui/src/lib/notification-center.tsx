@@ -21,6 +21,7 @@ import {
   WifiOff,
   Workflow,
   Newspaper,
+  CalendarDays,
   MessagesSquare,
   Wrench,
   X,
@@ -210,7 +211,8 @@ export function NotificationProvider({ children, client: suppliedClient }: Notif
         }
         return;
       }
-      if (notification && shouldToast(notification, stateRef.current.preferences)) {
+      // Thông báo đã đọc sẵn (vd. thông báo nhắc tên bị gỡ vì tin đã thu hồi) chỉ cập nhật danh sách, không bật toast.
+      if (notification && !notification.readAt && shouldToast(notification, stateRef.current.preferences)) {
         toast.info(notification.title, { description: notification.body });
       }
     },
@@ -1068,6 +1070,7 @@ const MODULE_ICONS: Readonly<Record<NotificationRecord['module'], LucideIcon>> =
   crm: Handshake,
   correspondence: Stamp,
   chat: MessagesSquare,
+  calendar: CalendarDays,
 };
 
 /** Nhóm thông báo đã có vị trí icon thương hiệu; nhóm khác giữ icon lucide cũ. */
@@ -1117,6 +1120,7 @@ function moduleLabel(module: NotificationRecord['module']): string {
     crm: 'Kinh doanh',
     correspondence: 'Văn thư',
     chat: 'Chat nội bộ',
+    calendar: 'Lịch biểu',
   } as const)[module];
 }
 
@@ -1173,6 +1177,7 @@ export function formatNotificationTime(
 }
 
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  announcement: 'Thông báo và bài cần đọc',
   approval: 'Phê duyệt',
   assignment: 'Giao việc',
   calendar: 'Lịch',
@@ -1182,8 +1187,10 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   dispatch: 'Điều phối',
   document: 'Tài liệu',
   entitlement: 'Quyền sử dụng module',
+  group: 'Nhóm thảo luận',
   'low-stock': 'Tồn kho thấp',
   mention: 'Được nhắc đến',
+  moderation: 'Kiểm duyệt nội dung',
   payslip: 'Phiếu lương',
   project: 'Dự án',
   'request-comment': 'Trao đổi đơn từ',
@@ -1194,6 +1201,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   security: 'Bảo mật',
   sla: 'SLA',
   stocktake: 'Kiểm kê',
+  'wall-post': 'Bài viết mới trên Tường công ty',
 };
 
 /** Mã category là khoá kỹ thuật; hiển thị tiếng Việt, chưa biết thì giữ nguyên mã. */

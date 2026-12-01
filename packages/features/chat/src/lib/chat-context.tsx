@@ -15,7 +15,7 @@ import {
 } from 'react';
 import { chatApi } from './chat-api';
 import { previewText } from './chat-model';
-import { isLookingAtPage, notifyChat, refreshDesktopPermission, useChatSettings } from './desktop-notify';
+import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
 import { ensurePeople, usePeople } from './people-directory';
 
@@ -157,6 +157,13 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
       const signal = event.data as CoreChatSignal;
       if (signal.change === 'message.created' && signal.messageId && signal.actorUserId.toLowerCase() !== me.userId.toLowerCase()) {
         pendingNotices.current.add(signal.messageId);
+      }
+      // Tin bị thu hồi: bỏ khỏi hàng chờ báo và đóng thông báo Windows của tin đó (nội dung đã rút lại không còn treo lại).
+      if (signal.change === 'message.deleted' && signal.messageId) {
+        pendingNotices.current.delete(signal.messageId);
+        retractChatNotice(signal.messageId);
+        // Toast đang hiện của cuộc này có thể đang mang nội dung tin vừa rút lại: tắt luôn (toast mỗi cuộc chỉ giữ một).
+        if (signal.conversationId) toast.dismiss(`ep-chat:${signal.conversationId}`);
       }
       if (signal.change === 'members.changed') void ensurePeople();
       scheduleRefresh();

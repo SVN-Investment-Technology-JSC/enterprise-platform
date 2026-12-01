@@ -243,6 +243,7 @@
 .module_inventory { background: #fef3c7; color: #b45309; }
 .module_maintenance { background: #ffedd5; color: #c2410c; }
 .module_identity { background: #e2e8f0; color: #334155; }
+.module_calendar { background: #fee2e2; color: #b91c1c; }
 
 .itemContent { min-width: 0; display: flex; flex-direction: column; gap: 0.22rem; }
 .itemTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }

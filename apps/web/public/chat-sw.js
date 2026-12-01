@@ -6,6 +6,8 @@
  * worker này không chặn hay lưu đệm bất kỳ request nào của trang.
  */
 const NOTICE_ICON = '/brand-logo.jpg';
+/** Thông báo "đã thu hồi" thay thông báo cũ thì để người dùng kịp thấy rồi tự đóng. */
+const RECALL_LINGER_MS = 3000;
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -28,6 +30,10 @@ self.addEventListener('push', (event) => {
       } catch {
         return;
       }
+      if (message && message.type === 'chat.recalled') {
+        await replaceRecalled(message);
+        return;
+      }
       if (!message || message.type !== 'chat.message' || typeof message.title !== 'string') return;
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       // Người dùng đang nhìn một trang ERP: trang tự báo (toast trong trang), không hiện thêm thông báo hệ điều hành.
@@ -44,6 +50,32 @@ self.addEventListener('push', (event) => {
     })(),
   );
 });
+
+/**
+ * Tin bị thu hồi: thông báo của tin đó (cùng `tag`) còn trên máy thì thay bằng thông báo trung tính, để vài giây rồi
+ * đóng. Không còn thông báo nào cùng thẻ thì vẫn phải hiện một thông báo cho mỗi lần đẩy (trình duyệt bắt buộc khi không
+ * có trang ERP nào đang hiển thị, nếu không sẽ tự hiện thông báo mặc định), nên hiện rồi đóng ngay để không để lại gì.
+ * Người dùng đang nhìn trang ERP thì trình duyệt không bắt hiện, bỏ qua như tin thường. Thông báo đã đọc hoặc chụp lại
+ * thì không rút lại được.
+ */
+async function replaceRecalled(message) {
+  if (typeof message.tag !== 'string' || !message.tag.startsWith('ep-chat:')) return;
+  const tag = message.tag;
+  const existing = await self.registration.getNotifications({ tag });
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (existing.length === 0 && windows.some(isLooking)) return;
+  await self.registration.showNotification(typeof message.title === 'string' ? message.title : 'Tin nhắn đã được thu hồi', {
+    body: typeof message.body === 'string' ? message.body : '',
+    icon: typeof message.icon === 'string' ? message.icon : NOTICE_ICON,
+    badge: NOTICE_ICON,
+    tag,
+    renotify: false,
+    silent: true,
+    data: { url: message.url, conversationId: message.conversationId },
+  });
+  if (existing.length > 0) await new Promise((resolve) => setTimeout(resolve, RECALL_LINGER_MS));
+  for (const notification of await self.registration.getNotifications({ tag })) notification.close();
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

@@ -2312,6 +2312,12 @@ export type ApprovalRouteMode = 'DIRECT' | 'PROCEDURE';
 export type DirectApproverSource = 'DIRECT_MANAGER' | 'POSITION';
 
 /**
+ * Duyệt trực tiếp có từ 2 người duyệt (chức danh chỉ định / quản lý trực tiếp + chức danh dự phòng):
+ * ANY (mặc định, hành vi cũ) — một người duyệt là đủ; ALL — mỗi chức danh/người duyệt đều phải duyệt thì đơn mới có hiệu lực.
+ */
+export type DirectApprovalMode = 'ANY' | 'ALL';
+
+/**
  * Một dòng trên màn hình cấu hình "Duyệt đơn": một loại đơn, hoặc một lý do của loại đơn.
  * Lý do có ở đơn nghỉ (loại nghỉ, mã = leave_types.code) và ở làm thêm giờ, công tác, giải trình công, đổi ca
  * (danh mục request_reasons, mã = request_reasons.code). Ứng lương và đính chính hồ sơ không có lý do.
@@ -2329,6 +2335,11 @@ export interface ApprovalRouteConfigItem {
   readonly procedureDefinitionId?: string | null;
   /** Tên quy trình; null khi không đọc được (Procedure Engine không khả dụng hoặc quy trình chưa công bố). */
   readonly procedureName?: string | null;
+  /**
+   * Tóm tắt cách duyệt của các bước có từ 2 người duyệt trong quy trình được gán, ví dụ
+   * “Bước 2 “Phê duyệt”: 2 người phê duyệt — cả hai phải duyệt”. Vắng khi không có bước nào nhiều người duyệt.
+   */
+  readonly procedureApprovalNotes?: readonly string[];
   /** Nguồn người duyệt khi mode là DIRECT; vắng mặt hiểu là DIRECT_MANAGER. */
   readonly directApprover?: DirectApproverSource;
   /** Id chức danh được chỉ định duyệt (chỉ khi directApprover là POSITION). */
@@ -2339,6 +2350,8 @@ export interface ApprovalRouteConfigItem {
   readonly fallbackPositionId?: string | null;
   /** Tên chức danh duyệt dự phòng. */
   readonly fallbackPositionName?: string | null;
+  /** Cách duyệt khi DIRECT có từ 2 người duyệt; vắng mặt hiểu là ANY. */
+  readonly directApprovalMode?: DirectApprovalMode;
   /** Chỉ dòng theo lý do: true nếu lý do chưa có cấu hình riêng và đang dùng cấu hình chung của loại đơn. */
   readonly inherited: boolean;
   /** Id cấu hình đang áp dụng cho dòng này (null nếu mặc định chưa lưu hoặc đang kế thừa). */
@@ -2383,6 +2396,8 @@ export interface SetApprovalRoutePayload {
   /** Bắt buộc khi directApprover là POSITION: chức danh được chỉ định duyệt. */
   readonly approverPositionId?: string | null;
   readonly fallbackPositionId?: string | null;
+  /** Khi mode là DIRECT và có từ 2 người duyệt: ANY (mặc định) hoặc ALL. */
+  readonly directApprovalMode?: DirectApprovalMode;
 }
 
 /** Người duyệt dự kiến hiển thị cho người làm đơn trước khi gửi (GET /approval-route). */
@@ -2427,6 +2442,59 @@ export interface ApplyHrmWorkflowActionPayload {
   readonly comment?: string;
   readonly returnToStepId?: string;
   readonly attributeValues?: Record<string, unknown>;
+}
+
+/**
+ * Nội dung sửa của một đơn đang chờ duyệt (người duyệt "Chỉnh sửa" hoặc người nộp "Chỉnh sửa đơn"). Trường không gửi giữ giá trị cũ;
+ * giá trị mới được kiểm tra bằng đúng quy tắc khi tạo đơn của loại đơn đó.
+ */
+export interface ReviseHrmRequestFields {
+  /** Nghỉ phép, làm thêm giờ, công tác: từ / đến ngày giờ (YYYY-MM-DDTHH:mm, giờ địa phương). */
+  readonly fromAt?: string;
+  readonly toAt?: string;
+  /** Đổi ca: khoảng ngày. */
+  readonly fromDate?: string;
+  readonly toDate?: string;
+  /** Giải trình công: mốc giờ vào / ra đề nghị. */
+  readonly punches?: readonly { readonly kind: 'IN' | 'OUT'; readonly at: string }[];
+  /** Lý do trong danh mục (làm thêm giờ, công tác, giải trình công, đổi ca). */
+  readonly reasonId?: string;
+  readonly description?: string | null;
+  /** Công tác: nơi công tác. */
+  readonly destination?: string;
+  /** Nghỉ phép: loại nghỉ và chứng từ. */
+  readonly leaveTypeId?: string;
+  readonly attachmentFileId?: string | null;
+  /** Đổi ca: ca đề xuất. */
+  readonly requestedShiftId?: string;
+}
+
+/** POST /requests/:kind/:id/revise — người duyệt đang được giao sửa đơn; `approve` = "Lưu và phê duyệt". */
+export interface ReviseHrmRequestPayload extends ReviseHrmRequestFields {
+  readonly approve?: boolean;
+  /** Ý kiến kèm khi phê duyệt (đơn qua quy trình). */
+  readonly note?: string;
+  readonly idempotencyKey?: string;
+}
+
+/** POST /requests/:kind/:id/edit — người nộp sửa chính đơn đang chờ duyệt của mình. */
+export interface OwnerReviseHrmRequestPayload extends ReviseHrmRequestFields {
+  readonly expectedUpdatedAt?: string;
+}
+
+export interface HrmRequestRevisionChange {
+  readonly field: string;
+  readonly label: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface HrmRequestRevisionResult {
+  readonly requestKind: HrmRequestKind;
+  readonly requestId: string;
+  readonly changes: readonly HrmRequestRevisionChange[];
+  /** "Lưu và phê duyệt": đã phê duyệt (đơn trực tiếp) hoặc đã duyệt bước hiện tại (đơn qua quy trình). */
+  readonly approved: boolean;
 }
 
 export type HrmPersonnelDecisionType =

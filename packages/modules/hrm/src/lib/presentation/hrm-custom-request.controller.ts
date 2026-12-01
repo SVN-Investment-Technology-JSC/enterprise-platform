@@ -1,3 +1,4 @@
+import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
 import type { CreateCustomRequestPayload } from '@enterprise-platform/contracts-hrm';
 import {
   BadRequestException,
@@ -187,6 +188,9 @@ export class HrmCustomRequestController {
     const { pool, tenantId, principal } = await this.ctx.approverContext(req, 'hrm.request.approve', 'custom', id);
     requireUuid(id, 'Đơn');
     await this.approvals.assertCanDecide({ pool, tenantId, principal }, id, 'custom', 'approve');
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'custom');
+    if (partial) return partial;
     const row = await hrmTransaction(pool, (db) =>
       transitionCustomRequest(db, tenantId, principal.userId, id, 'APPROVED'),
     );

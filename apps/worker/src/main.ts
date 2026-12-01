@@ -95,10 +95,12 @@ import {
 import {
   ChatPushDispatcher,
   CORE_CHAT_MESSAGE_EVENT,
+  CORE_CHAT_MESSAGE_RECALLED_EVENT,
   FcmPushDispatcher,
   firebaseAdminSender,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
+import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import type { Pool } from 'pg';
 
 try {
@@ -200,7 +202,8 @@ const chatPush = new ChatPushDispatcher(webPushSender());
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender());
 const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CHAT_PUSH_QUEUE,
-  bindings: [CORE_CHAT_MESSAGE_EVENT],
+  // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT],
 });
 const fcmPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: FCM_PUSH_QUEUE,
@@ -335,6 +338,11 @@ void chatPushConsumer
         // Chat là của core nên không kiểm phân hệ; nhận trùng (giao lại) thì bỏ qua để không báo hai lần.
         // Chạy tuần tự trên cùng pool (mặc định 4 kết nối/tenant) để không tranh chấp kết nối với IdempotentInbox.
         await new IdempotentInbox(pool, CHAT_PUSH_QUEUE).process(event, async () => {
+          if (event.type === CORE_CHAT_MESSAGE_RECALLED_EVENT) {
+            await chatPush.handleRecall(pool, event.payload);
+            await fcmPush.handleChatRecall(pool, event.payload);
+            return;
+          }
           await chatPush.handle(pool, event.payload);
           await fcmPush.handleChatMessage(pool, event.payload);
         });
@@ -757,6 +765,27 @@ async function processMaintenanceJobs(database: TenantDatabaseReference) {
   }
 }
 
+const CALENDAR_REMINDER_INTERVAL_MS = 60_000;
+const calendarLastRun = new Map<string, number>();
+
+/**
+ * Nhắc trước giờ họp của Lịch biểu (tính năng core, mọi tenant, không cần bật phân hệ): mỗi 60 giây quét lịch sắp diễn ra
+ * và ghi `core.calendar-event.reminder` vào outbox; `flushTenantOutbox` ở tick sau phát lên RabbitMQ. Chống nhắc trùng nằm
+ * trong `sweepCalendarReminders` (đánh dấu theo lịch, lần lặp, người, số phút) nên chạy lại hay chạy nhiều worker đều an toàn.
+ * Tenant chưa chạy migration core 0020 thì bỏ qua.
+ */
+async function processCalendarJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (calendarLastRun.get(tenantId) ?? 0) < CALENDAR_REMINDER_INTERVAL_MS) return;
+  // Đặt mốc trước khi chạy để một lần lỗi không làm tick 1 giây gọi lại liên tục.
+  calendarLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await calendarReminderReady(pool))) return;
+  const result = await sweepCalendarReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[calendar] Tenant ${tenantId}: phát ${result.reminders} nhắc lịch.`);
+}
+
 /** Một lần withActiveTenant (khóa SHARED) cho mỗi tenant mỗi tick: outbox rồi HRM, Finance, Social, CRM và Inventory jobs, tuần tự. */
 async function processTenantTick(
   database: TenantDatabaseReference,
@@ -766,7 +795,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs]) {
         try {
           await step(database);
         } catch (error) {

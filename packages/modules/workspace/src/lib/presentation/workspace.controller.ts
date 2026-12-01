@@ -1100,6 +1100,12 @@ export class WorkspaceController {
     );
   }
 
+  /** Số việc còn mở của người gọi theo dự án (rút gọn, cho màn Danh sách dự án). */
+  @Get('my-work/project-load')
+  myWorkProjectLoad(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.myWorkService.projectLoad(this.actor(request)));
+  }
+
   /** Một trang dòng việc của một dự án, trong số việc của chính người gọi. */
   @Get('my-work/projects/:projectId/items')
   myWorkGroupItems(

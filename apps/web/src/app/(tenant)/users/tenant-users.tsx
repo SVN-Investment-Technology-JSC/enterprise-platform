@@ -11,6 +11,7 @@ import { UserCard } from './user-ui';
 import {
   buildListSearch,
   filterUsers,
+  isFormerStaff,
   paginateGroups,
   parseListParams,
   roleOptionsOf,
@@ -65,7 +66,7 @@ function TenantUsersView({
   );
   // Ô tìm kiếm giữ giá trị cục bộ để gõ mượt; URL được cập nhật sau một nhịp ngắn.
   const [query, setQuery] = useState(urlState.q);
-  const { status, role, page } = urlState;
+  const { status, role, page, showFormer } = urlState;
 
   const navigate = useCallback(
     (patch: Partial<UsersListState>) => {
@@ -85,14 +86,20 @@ function TenantUsersView({
 
   const users = useMemo(() => data ?? [], [data]);
   const roleOptions = useMemo(() => roleOptionsOf(users), [users]);
+  // Nhân sự cũ (tài khoản giữ chỗ từ 1Office) ẩn mặc định: không xóa vì lịch sử còn dùng tên của họ.
+  const formerCount = useMemo(() => users.filter(isFormerStaff).length, [users]);
+  const visibleUsers = useMemo(
+    () => (showFormer ? users : users.filter((u) => !isFormerStaff(u))),
+    [users, showFormer],
+  );
   const filtered = useMemo(
-    () => filterUsers(users, { q: query, status, role }),
-    [users, query, status, role],
+    () => filterUsers(users, { q: query, status, role, showFormer }),
+    [users, query, status, role, showFormer],
   );
   const view = useMemo(() => paginateGroups(filtered, page), [filtered, page]);
 
-  const activeCount = users.filter((u) => u.status === 'active').length;
-  const disabledCount = users.filter((u) => u.status === 'disabled').length;
+  const activeCount = visibleUsers.filter((u) => u.status === 'active').length;
+  const disabledCount = visibleUsers.filter((u) => u.status === 'disabled').length;
 
   return (
     <div className="flex min-w-0 flex-col gap-4 text-[14px] text-[#18181b]">
@@ -118,7 +125,7 @@ function TenantUsersView({
       >
         {(
           [
-            ['Tổng số', users.length, '', 'all'],
+            ['Tổng số', visibleUsers.length, '', 'all'],
             ['Hoạt động', activeCount, 'text-emerald-700', 'active'],
             ['Vô hiệu hóa', disabledCount, 'text-red-700', 'disabled'],
           ] as const
@@ -188,6 +195,19 @@ function TenantUsersView({
             onChange={(v) => navigate({ role: v, page: 1 })}
           />
         </div>
+        {formerCount > 0 && (
+          <label
+            className="flex h-9 cursor-pointer items-center gap-2 rounded-md border border-[#e5e7eb] bg-white px-3 text-[13px] font-semibold text-slate-700 hover:bg-[#f4f6f9]"
+            title="Nhân sự đã nghỉ (đồng bộ từ 1Office): tài khoản giữ chỗ để lịch sử dự án, đơn, công việc còn hiện đúng tên"
+          >
+            <input
+              type="checkbox"
+              checked={showFormer}
+              onChange={(e) => navigate({ showFormer: e.target.checked, page: 1 })}
+            />
+            Hiện nhân sự cũ ({formerCount})
+          </label>
+        )}
       </UserCard>
 
       {error && (
@@ -224,7 +244,7 @@ function TenantUsersView({
         {!isLoading && !error && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-2.5 text-[12px] text-slate-500">
             <span>
-              <b className="text-[#18181b]">{filtered.length}</b> / {users.length}{' '}
+              <b className="text-[#18181b]">{filtered.length}</b> / {visibleUsers.length}{' '}
               người dùng
             </span>
             <span className="flex items-center gap-2">

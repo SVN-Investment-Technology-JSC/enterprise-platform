@@ -71,6 +71,7 @@ import type {
   MyWorkFilter,
   MyWorkItemsPage,
   MyWorkOverview,
+  MyWorkProjectLoad,
   MyWorkSearch,
   MyWorkSortKey,
   MyWorkStandalonePage,
@@ -919,6 +920,10 @@ export const loadMyWorkOverview = (filter: MyWorkFilter, sort: MyWorkSortKey, se
   if (filter.projectId) params.set('projectId', filter.projectId);
   return request<MyWorkOverview>(`/my-work/overview?${params}`, { cache: 'no-store' });
 };
+
+/** Số việc còn mở của tôi theo dự án (rút gọn), cho các tab vai trò ở danh sách dự án. */
+export const loadMyWorkProjectLoad = () =>
+  request<MyWorkProjectLoad>('/my-work/project-load', { cache: 'no-store' });
 
 /** Một trang dòng việc của MỘT dự án (page tính từ 1). */
 export const loadMyWorkGroupItems = (

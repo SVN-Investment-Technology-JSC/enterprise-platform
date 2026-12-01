@@ -36,6 +36,43 @@ interface AttachmentRow {
   file_name:string;content_type:string;size_bytes:string|null;uploaded_by:string;created_at:Date;
 }
 
+/** Thời hạn URL xem trước; đủ cho một lần mở (tải trọn tệp Word/Excel về dựng), ngắn để lộ URL cũng ít hại. */
+const PREVIEW_URL_TTL_SECONDS = 300;
+
+/** Loại nội dung cấp được URL `inline`. Khớp với `previewKindOf` ở feature (file-preview/preview-kind.ts). */
+const PREVIEW_INLINE_TYPES: ReadonlySet<string> = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel', // Windows gắn nhãn này cho tệp .csv
+  'text/plain',
+  'text/csv',
+  'text/markdown',
+  'application/json',
+  'application/xml',
+  'text/xml',
+]);
+const PREVIEW_INLINE_IMAGE_SUBTYPES: readonly string[] = ['png', 'jpeg', 'gif', 'webp', 'bmp', 'avif'];
+
+/**
+ * Loại an toàn để trình duyệt hiển thị inline. Không có `text/html`, `image/svg+xml` hay loại lạ: tệp đó mà mở thẳng
+ * trên tên miền kho thì chạy được mã.
+ */
+export function isInlinePreviewContentType(contentType: string): boolean {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  if (PREVIEW_INLINE_TYPES.has(type)) return true;
+  if (type.startsWith('image/')) return PREVIEW_INLINE_IMAGE_SUBTYPES.includes(type.slice(6));
+  return type.startsWith('video/') || type.startsWith('audio/');
+}
+
+/** Phiếu xem trước một tệp đính kèm. */
+export interface ProcedureAttachmentPreviewTicket {
+  readonly downloadUrl: string;
+  readonly expiresInSeconds: number;
+  readonly fileName: string;
+  readonly contentType: string;
+}
+
 export class ProcedureAttachmentService {
   constructor(
     private readonly references: TenantDatabaseRegistry,
@@ -299,6 +336,41 @@ export class ProcedureAttachmentService {
 
     const result=await pool.query<AttachmentRow>(`SELECT * FROM procedure_schema.attachments WHERE instance_id=$1 ORDER BY created_at DESC`,[instanceId]);
     return Promise.all(result.rows.map(async(row)=>({...this.map(row),downloadUrl:await this.storage.createDownloadUrl(row.object_key)})));
+  }
+
+  /**
+   * URL ký sẵn để XEM TRƯỚC một tệp ngay trong trang (iframe, ảnh, video, tải về trình duyệt để dựng Word/Excel).
+   *
+   * Cùng cổng quyền với `list` (phải có mặt trong hồ sơ; quản trị đã nằm trong vị từ đó; hồ sơ đóng vẫn xem được), cộng
+   * kiểm tệp thuộc đúng hồ sơ này. Khác `downloadUrl` ở `list`: URL được cấp tươi mỗi lần mở (không hết hạn khi trang mở
+   * lâu), kèm `Content-Disposition: inline` và đúng `Content-Type` đã kiểm lúc tải lên để trình duyệt hiển thị tại chỗ
+   * thay vì tải xuống. Chỉ các loại an toàn để hiển thị inline mới được cấp; loại khác phải tải về.
+   */
+  async previewTicket(actor: ProcedureActor, instanceId: string, attachmentId: string): Promise<ProcedureAttachmentPreviewTicket> {
+    const pool = await this.pools.forTenant(this.references.require(actor.tenantId));
+    const instance = await this.loadInstance(pool, instanceId, 'read');
+    if (!isProcedureParticipant(instance, actor)) {
+      throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
+    }
+
+    const result = await pool.query<AttachmentRow>(
+      `SELECT * FROM procedure_schema.attachments WHERE id=$1 AND instance_id=$2`, [attachmentId, instanceId]);
+    const row = result.rows[0];
+    if (!row) throw new ProcedureEngineError('not_found', 'Không tìm thấy tệp đính kèm.');
+    if (!isInlinePreviewContentType(row.content_type)) {
+      throw new ProcedureEngineError('validation', 'Định dạng này chưa xem trước được, hãy tải về để mở.');
+    }
+
+    return {
+      downloadUrl: await this.storage.createDownloadUrl(row.object_key, PREVIEW_URL_TTL_SECONDS, {
+        inline: true,
+        contentType: row.content_type,
+        fileName: row.file_name,
+      }),
+      expiresInSeconds: PREVIEW_URL_TTL_SECONDS,
+      fileName: row.file_name,
+      contentType: row.content_type,
+    };
   }
 
   /** Bằng chứng đã nộp cho một đầu việc — cửa chặn của completeSubtask. */

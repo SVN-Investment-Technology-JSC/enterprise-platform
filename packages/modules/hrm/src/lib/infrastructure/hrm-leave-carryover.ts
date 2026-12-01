@@ -46,7 +46,7 @@ export async function reserveCarryover(
         [carry.id, take],
       );
       await db.query(
-        `INSERT INTO hrm_schema.leave_carryover_usage (request_id,carryover_id,amount,state) VALUES ($1,$2,$3,'RESERVED') ON CONFLICT (request_id,carryover_id) DO UPDATE SET amount=hrm_schema.leave_carryover_usage.amount+EXCLUDED.amount`,
+        `INSERT INTO hrm_schema.leave_carryover_usage (request_id,carryover_id,amount,state) VALUES ($1,$2,$3,'RESERVED') ON CONFLICT (request_id,carryover_id) DO UPDATE SET amount=CASE WHEN hrm_schema.leave_carryover_usage.state='REVERSED' THEN EXCLUDED.amount ELSE hrm_schema.leave_carryover_usage.amount+EXCLUDED.amount END,state='RESERVED'`,
         [requestId, carry.id, take],
       );
       carry.reserved = Number(carry.reserved) + take;

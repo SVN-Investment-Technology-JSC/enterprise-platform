@@ -775,3 +775,57 @@ describe('hàm xử lý cấu hình duyệt đơn', () => {
     ]);
   });
 });
+
+describe('ApprovalConfigScreen: cách duyệt khi có nhiều người duyệt (duyệt trực tiếp)', () => {
+  const correction = (over: Partial<ApprovalRouteConfigItem> = {}) =>
+    item({
+      requestKind: 'correction',
+      label: 'Giải trình công',
+      directApprover: 'POSITION',
+      approverPositionId: 'pos-1',
+      approverPositionName: 'Trưởng phòng HC-VP',
+      fallbackPositionId: 'pos-2',
+      fallbackPositionName: 'Phó phòng HC-VP',
+      ...over,
+    });
+
+  it('bản nháp và body: mặc định một người là đủ (không gửi trường); chọn tất cả thì gửi ALL; bỏ dự phòng thì về mặc định', () => {
+    const saved = savedRoute(correction());
+    expect(saved.approvalMode).toBeUndefined();
+    expect(routePayload(correction(), saved)).not.toHaveProperty('directApprovalMode');
+    const all = { ...saved, approvalMode: 'ALL' as const };
+    expect(isRouteDirty(correction(), all)).toBe(true);
+    expect(routePayload(correction(), all)).toMatchObject({ directApprover: 'POSITION', directApprovalMode: 'ALL' });
+    expect(routePayload(correction(), { ...all, fallbackPositionId: '' })).not.toHaveProperty('directApprovalMode');
+    expect(savedRoute(correction({ directApprovalMode: 'ALL' })).approvalMode).toBe('ALL');
+    expect(isRouteDirty(correction({ directApprovalMode: 'ALL' }), all)).toBe(false);
+  });
+
+  it('có chức danh dự phòng thì hiện lựa chọn ngay dưới ô chức danh; chọn "Tất cả phải duyệt" rồi lưu', async () => {
+    config = { ...config, items: config.items.map((it) => (it.requestKind === 'correction' && !it.reasonCode ? correction() : it)) };
+    await renderLoaded();
+    const row = rowOf('correction:');
+    const field = within(row).getByTestId('direct-approval-mode');
+    const box = within(field).getByRole('textbox') as HTMLInputElement;
+    expect(box.value).toBe('Một trong số họ duyệt là đủ');
+    fireEvent.click(box);
+    fireEvent.click(await screen.findByRole('option', { name: /^Tất cả phải duyệt/ }));
+    expect(row.textContent).toContain('đều phải duyệt');
+    fireEvent.click(within(row).getByRole('button', { name: 'Lưu cách duyệt của Giải trình công' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({
+      requestKind: 'correction',
+      mode: 'DIRECT',
+      directApprover: 'POSITION',
+      approverPositionId: 'pos-1',
+      fallbackPositionId: 'pos-2',
+      directApprovalMode: 'ALL',
+    });
+  });
+
+  it('chỉ một người duyệt (chưa chọn dự phòng) thì không hiện lựa chọn; dòng theo quy trình chỉ chỗ đặt cách duyệt ở bước', async () => {
+    await renderLoaded();
+    expect(within(rowOf('leave:')).queryByTestId('direct-approval-mode')).toBeNull();
+    expect(within(rowOf('ot:')).getByTestId('procedure-approval-mode-hint').textContent).toContain('đặt ở từng bước của quy');
+  });
+});

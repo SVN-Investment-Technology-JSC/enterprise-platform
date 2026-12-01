@@ -12,8 +12,9 @@ import type {
   RequestProcedureMaterialsRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Download, ExternalLink, FileText, PanelRightOpen, X } from 'lucide-react';
+import { Download, Eye, FileText, PanelRightOpen, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { useFilePreview } from '../file-preview/file-preview-dialog';
 import type { AssetCatalogItem, MaterialCatalogItem } from '../procedure-api';
 import { subtaskAssigneeOptions, type SubtaskAssigneeOption } from '../subtask-assignees';
 import styles from './workspace-board.module.scss';
@@ -341,6 +342,7 @@ export function SubtaskPanel({
 
   /** Số lượng người dùng sửa tay trước khi tạo đơn; mặc định lấy phần còn lại. */
   const [orderDraft, setOrderDraft] = useState<Record<string, number>>({});
+  const { preview: filePreview, openPreview } = useFilePreview();
   const draftQty = (code: string, fallback: number) => orderDraft[code] ?? fallback;
 
 
@@ -569,17 +571,16 @@ export function SubtaskPanel({
                         <div className={styles.fileCardActions}>
                           {file.downloadUrl ? (
                             <>
-                              <a
-                                href={file.downloadUrl}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                type="button"
                                 className={`${styles.fileActionBtn} ${styles.fileActionBtnPrimary}`}
                                 style={{ padding: '4px 8px', fontSize: '12px' }}
-                                title="Xem trực tiếp trong tab mới"
+                                title="Xem trước tệp ngay trong trang"
+                                onClick={() => openPreview(evidence, file.id)}
                               >
-                                <ExternalLink size={12} strokeWidth={2} />
+                                <Eye size={12} strokeWidth={2} />
                                 <span>Xem trực tiếp</span>
-                              </a>
+                              </button>
                               <a
                                 href={file.downloadUrl}
                                 download={file.fileName}
@@ -1138,6 +1139,7 @@ export function SubtaskPanel({
           </button>
         </div>
       )}
+      {filePreview}
     </article>
   );
 }

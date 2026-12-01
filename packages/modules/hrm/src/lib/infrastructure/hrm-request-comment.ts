@@ -50,11 +50,18 @@ const KIND_LABELS: Readonly<Record<HrmRequestKind, string>> = {
   custom: 'đề nghị',
 };
 
+/** Tên loại đơn viết thường để ghép câu ("đơn nghỉ phép", "đơn làm thêm giờ"...). */
+export function requestKindLabel(kind: HrmRequestKind): string {
+  return KIND_LABELS[kind];
+}
+
 const DECISION_LABELS: Readonly<Record<string, string>> = {
   APPROVE: 'đã phê duyệt',
   REJECT: 'đã từ chối',
   RETURN: 'đã trả lại',
   COMPLETE: 'đã hoàn thành bước xử lý của',
+  REVISE: 'đã chỉnh sửa',
+  UNAPPROVE: 'đã hủy phê duyệt',
 };
 
 export interface CommentActor {

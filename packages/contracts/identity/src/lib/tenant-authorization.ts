@@ -556,6 +556,43 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Tổ chức',
     label: 'Xóa dữ liệu tổ chức',
   },
+  // Lịch biểu là chức năng chung của core (không phải phân hệ): các action core.calendar.* không ánh xạ vào phân hệ nào.
+  // Mặc định vai trò "Nhân viên mặc định" có read, create, room.book, view_team (migration core 0021); các quyền còn lại do quản trị cấp.
+  {
+    key: 'core.calendar.read',
+    group: 'Lịch biểu',
+    label: 'Xem Lịch biểu: lịch của mình, lịch được mời và lịch phòng họp',
+  },
+  {
+    key: 'core.calendar.create',
+    group: 'Lịch biểu',
+    label: 'Tạo, sửa, xoá lịch của chính mình (gồm mời người, lịch lặp)',
+  },
+  {
+    key: 'core.calendar.room.book',
+    group: 'Lịch biểu',
+    label: 'Đặt phòng họp (khi cấu hình không mở đặt phòng cho mọi người)',
+  },
+  {
+    key: 'core.calendar.view_team',
+    group: 'Lịch biểu',
+    label: 'Xem lịch cấp dưới và thành viên các đơn vị mình làm trưởng',
+  },
+  {
+    key: 'core.calendar.view_all',
+    group: 'Lịch biểu',
+    label: 'Xem lịch của mọi người trong tổ chức',
+  },
+  {
+    key: 'core.calendar.event.manage',
+    group: 'Lịch biểu',
+    label: 'Sửa, xoá lịch do người khác tạo',
+  },
+  {
+    key: 'core.calendar.settings',
+    group: 'Lịch biểu',
+    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị',
+  },
   { key: 'workspace.read', group: 'Dự án & Công việc', label: 'Xem dự án, công việc và tài liệu' },
   { key: 'workspace.manage', group: 'Dự án & Công việc', label: 'Quản trị dự án, công việc và tài liệu' },
   { key: 'workspace.task.write', group: 'Dự án & Công việc', label: 'Ghi dự án và công việc' },
@@ -730,6 +767,13 @@ export function isTenantAdmin(roles: readonly string[] | undefined): boolean {
  * Cố ý KHÔNG gồm `workspace.document.delete`: xóa tài liệu phải được cấp đích danh.
  */
 export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> = {
+  // Lịch biểu: xem mọi người gồm xem cấp dưới gồm xem lịch của mình; mọi quyền khác của Lịch biểu đều cần xem được.
+  'core.calendar.view_all': ['core.calendar.view_team', 'core.calendar.read'],
+  'core.calendar.view_team': ['core.calendar.read'],
+  'core.calendar.create': ['core.calendar.read'],
+  'core.calendar.room.book': ['core.calendar.read'],
+  'core.calendar.event.manage': ['core.calendar.read'],
+  'core.calendar.settings': ['core.calendar.read'],
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],

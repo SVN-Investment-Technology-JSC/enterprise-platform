@@ -12,8 +12,10 @@ import type {
   HrmSyncStatus,
 } from '@enterprise-platform/contracts-hrm';
 import { requireUuid, requireText } from './hrm-validation.js';
+import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
 import {
   fetchPublishedProcedureDefinition,
+  procedureMultiApproverWarnings,
   procedureStartStepWarnings,
 } from './hrm-procedure-api.js';
 import {
@@ -84,6 +86,8 @@ export async function saveHrmProcedureBinding(
     directApprover?: 'DIRECT_MANAGER' | 'POSITION';
     approverPositionId?: string | null;
     fallbackPositionId?: string | null;
+    /** DIRECT có từ 2 người duyệt: ANY (mặc định) | ALL. Cần migration 0091 để lưu ALL. */
+    directApprovalMode?: 'ANY' | 'ALL';
     actorId: string;
   },
 ) {
@@ -105,7 +109,7 @@ export async function saveHrmProcedureBinding(
       input.tenantId,
       input.definitionId as string,
     );
-    warnings = procedureStartStepWarnings(published);
+    warnings = [...procedureStartStepWarnings(published), ...procedureMultiApproverWarnings(published)];
   }
   const old = (
     await db.query(
@@ -149,6 +153,19 @@ export async function saveHrmProcedureBinding(
       ],
     )
   ).rows[0];
+  // Cách duyệt nhiều người của DIRECT: cột có từ migration 0091; chưa áp thì giữ hành vi cũ (ANY), không cho lưu ALL.
+  const directApprovalMode = input.mode === 'DIRECT' && input.directApprovalMode === 'ALL' ? 'ALL' : 'ANY';
+  if (await directApprovalSchemaReady(db)) {
+    await db.query(
+      `UPDATE hrm_schema.request_procedure_bindings SET direct_approval_mode=$3 WHERE tenant_id=$1 AND id=$2`,
+      [input.tenantId, id, directApprovalMode],
+    );
+    row.direct_approval_mode = directApprovalMode;
+  } else if (directApprovalMode === 'ALL') {
+    throw new BadRequestException(
+      'Cơ sở dữ liệu chưa được cập nhật để dùng "Tất cả phải duyệt"; liên hệ quản trị hệ thống.',
+    );
+  }
   if (input.mode === 'PROCEDURE')
     await seedDefaultFieldMappings(db, input.tenantId, id, kind, input.actorId);
   await db.query(

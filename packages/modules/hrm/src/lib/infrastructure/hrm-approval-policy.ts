@@ -416,6 +416,8 @@ export interface DirectBinding {
   source: 'DIRECT_MANAGER' | 'POSITION';
   approverPositionId: string | null;
   fallbackPositionId: string | null;
+  /** Có từ 2 người duyệt (chức danh/quản lý + dự phòng): ANY (mặc định) một người là đủ, ALL mỗi người phải duyệt. */
+  approvalMode?: 'ANY' | 'ALL';
 }
 
 interface BindingRow {
@@ -424,6 +426,8 @@ interface BindingRow {
   fallback_position_id: string | null;
   direct_approver_source: string | null;
   approver_position_id: string | null;
+  /** Vắng khi tenant chưa áp migration 0091 (đọc qua to_jsonb). */
+  direct_approval_mode?: string | null;
 }
 
 /** Chưa có cấu hình nào thì đơn đi DIRECT, người duyệt là quản lý trực tiếp, không có dự phòng. */
@@ -450,14 +454,16 @@ export function directBindingOf(
     source: position ? 'POSITION' : 'DIRECT_MANAGER',
     approverPositionId: position,
     fallbackPositionId: effective.fallback_position_id,
+    ...(effective.direct_approval_mode === 'ALL' ? { approvalMode: 'ALL' as const } : {}),
   };
 }
 
 export async function loadBindingRows(db: Queryable, tenantId: string, kind: HrmRequestKind): Promise<BindingRow[]> {
   return (
     await db.query(
-      `SELECT sub_type_code, mode, fallback_position_id, direct_approver_source, approver_position_id
-         FROM hrm_schema.request_procedure_bindings
+      `SELECT sub_type_code, mode, fallback_position_id, direct_approver_source, approver_position_id,
+              to_jsonb(b) ->> 'direct_approval_mode' AS direct_approval_mode
+         FROM hrm_schema.request_procedure_bindings b
         WHERE tenant_id = $1 AND request_kind = $2 AND is_active`,
       [tenantId, kind],
     )
@@ -575,7 +581,9 @@ export async function isDesignatedDirectApprover(
   }
   const positions = [binding.source === 'POSITION' ? binding.approverPositionId : null];
   // Người dự phòng chỉ được xử lý khi đơn chờ đủ số ngày chuyển dự phòng (nếu tenant có đặt).
-  if (await fallbackOpen(db, tenantId, kind, requestId)) positions.push(binding.fallbackPositionId);
+  // Chế độ "tất cả phải duyệt": người giữ chức danh dự phòng là người duyệt ngang hàng, duyệt được ngay.
+  if (binding.approvalMode === 'ALL' || (await fallbackOpen(db, tenantId, kind, requestId)))
+    positions.push(binding.fallbackPositionId);
   for (const positionId of positions)
     if (positionId && (await actorHoldsPosition(db, userId, positionId))) return true;
   return false;
@@ -664,7 +672,7 @@ export async function directApproverScopes(
         ((!!binding.approverPositionId && positionIds.includes(binding.approverPositionId)) ||
           (!!binding.fallbackPositionId &&
             positionIds.includes(binding.fallbackPositionId) &&
-            fallbackMayAct(timeRule, row.created_at)));
+            (binding.approvalMode === 'ALL' || fallbackMayAct(timeRule, row.created_at))));
       if (holds) {
         assigned.push(row.id);
       } else {
@@ -676,7 +684,7 @@ export async function directApproverScopes(
         positionIds.length > 0 &&
         !!binding.fallbackPositionId &&
         positionIds.includes(binding.fallbackPositionId) &&
-        fallbackMayAct(timeRule, row.created_at);
+        (binding.approvalMode === 'ALL' || fallbackMayAct(timeRule, row.created_at));
       if (isDirect || isFallback) assigned.push(row.id);
     }
   }
@@ -1007,6 +1015,25 @@ export class HrmApprovalPolicyService {
         tenantId: ctx.tenantId,
       }),
     );
+  }
+
+  /**
+   * Phạm vi của người duyệt cho duyệt trực tiếp nhiều người (`recordDirectApprovalFor` ở hrm-direct-approval.ts): có
+   * quyền duyệt toàn tenant không, và người làm đơn có thuộc cấp dưới / phạm vi dự phòng cuối của người này không.
+   */
+  directApprovalScope(ctx: {
+    pool: Queryable;
+    tenantId: string;
+    principal: { userId: string; permissions?: readonly string[] };
+  }, kind: HrmRequestKind): { approveAll: boolean; isManagerByScope: (employeeUserId: string | null) => Promise<boolean> } {
+    return {
+      approveAll: hasApproveAll(ctx.principal, kind),
+      isManagerByScope: async (employeeUserId) => {
+        if (!employeeUserId) return false;
+        if ((await this.orgScope.subordinateUserIds(ctx.tenantId, ctx.principal.userId)).has(employeeUserId)) return true;
+        return (await chiefFallbackUserIds(ctx.pool, ctx.tenantId, ctx.principal.userId)).has(employeeUserId);
+      },
+    };
   }
 
   assertNotSelfDecision(

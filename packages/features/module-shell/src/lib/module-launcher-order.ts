@@ -22,8 +22,11 @@ const ORDER: readonly string[] = [
 
 const RANK = new Map(ORDER.map((key, index) => [key, index]));
 
+import { isCoreApp } from './core-apps';
+
 /**
- * Xếp phân hệ cho menu: phân hệ đang dùng trước, phân hệ chưa kích hoạt (hiện mờ) dồn về cuối; trong mỗi phần theo
+ * Xếp phân hệ cho menu: ứng dụng lõi (Lịch biểu) luôn ở cuối cùng, dưới cả phân hệ chưa kích hoạt; phân hệ đang dùng
+ * trước, phân hệ chưa kích hoạt (hiện mờ) dồn về cuối; trong mỗi phần theo
  * `ORDER`, phân hệ chưa khai báo giữ thứ tự danh mục.
  */
 export function sortForLauncher<T extends { readonly key: string; readonly entitlementStatus?: string }>(
@@ -32,9 +35,10 @@ export function sortForLauncher<T extends { readonly key: string; readonly entit
   return modules
     .map((module, index) => ({
       module,
+      core: isCoreApp(module.key) ? 1 : 0,
       inactive: module.entitlementStatus !== undefined && module.entitlementStatus !== 'active' ? 1 : 0,
       rank: RANK.get(module.key) ?? ORDER.length + index,
     }))
-    .sort((a, b) => a.inactive - b.inactive || a.rank - b.rank)
+    .sort((a, b) => a.core - b.core || a.inactive - b.inactive || a.rank - b.rank)
     .map((entry) => entry.module);
 }

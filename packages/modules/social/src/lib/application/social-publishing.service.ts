@@ -233,6 +233,7 @@ export class SocialPublishingService {
       groupName: group?.name,
       requiresReadConfirmation,
       visibility,
+      bodyHtml: body.html,
     };
     let outbox: SocialOutboxEvent[] = [];
     if (status === 'published') outbox = await events.build(actor.tenantId, eventPost, 'direct', mentionUserIds);
@@ -453,7 +454,7 @@ export class SocialPublishingService {
     if (Object.keys(patch).length === 0 && !resubmitAs) return this.get(actor, postId);
 
     const finalMentions = mentionUserIds ?? relations.mentions.get(postId) ?? [];
-    const eventPost = { ...row, title, requiresReadConfirmation };
+    const eventPost = { ...row, title, requiresReadConfirmation, bodyHtml: patch.bodyHtml ?? row.bodyHtml };
     let outbox: SocialOutboxEvent[] = [];
     if (resubmitAs === 'published') outbox = await events.build(actor.tenantId, eventPost, 'direct', finalMentions);
     else if (resubmitAs === 'pending') outbox = [postPendingEvent(eventPost, await events.actorName(actor))];

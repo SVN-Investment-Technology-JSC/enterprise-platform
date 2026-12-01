@@ -1,4 +1,6 @@
 import {
+  hasMultipleApprovers,
+  isProcedureApprovalMode,
   PROCEDURE_KINDS,
   PROCEDURE_RACI_ROLES,
   PROCEDURE_STAGE_ORDER,
@@ -85,6 +87,12 @@ export function validateDefinitionDraft(
           `SLA của bước “${step.name}” phải là số giờ nguyên từ 1 đến 8760.`,
         );
       }
+    }
+    if (step.approvalMode !== undefined && step.approvalMode !== null && !isProcedureApprovalMode(step.approvalMode)) {
+      throw new ProcedureEngineError(
+        'validation',
+        `Cách duyệt khi có nhiều người duyệt của bước “${step.name}” không hợp lệ.`,
+      );
     }
     if (step.assignments.length > 60) {
       throw new ProcedureEngineError(
@@ -281,5 +289,19 @@ export function inspectDefinitionForPublish(definition: ProcedureDefinition): Pr
       }
     }
   }
-  return { errors, warnings: flow.warnings };
+  return { errors, warnings: [...flow.warnings, ...approvalModeWarnings(definition)] };
+}
+
+/**
+ * Cảnh báo (không chặn công bố) về cách duyệt khi có nhiều người duyệt: bước đặt "tất cả phải duyệt" mà mỗi vai chỉ có
+ * một người duyệt thì tuỳ chọn không có tác dụng.
+ */
+export function approvalModeWarnings(definition: ProcedureDefinition): ProcedureValidationIssue[] {
+  return definition.steps
+    .filter((step) => step.approvalMode === 'all' && !hasMultipleApprovers(step.assignments))
+    .map((step) => ({
+      level: 'warning' as const,
+      message: `Bước “${step.name}” đặt “Tất cả người duyệt phải duyệt” nhưng mỗi vai chỉ có một người duyệt; tuỳ chọn này chưa có tác dụng.`,
+      stepId: step.id,
+    }));
 }
