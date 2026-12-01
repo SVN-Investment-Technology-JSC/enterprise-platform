@@ -13,9 +13,12 @@ import {
 import { requireText, requireUuid } from './hrm-validation.js';
 
 /**
- * Tạo đơn hộ nhân viên. Chỉ áp cho nghỉ phép, tăng ca, công tác, giải trình công. Người tạo hộ phải có quyền
- * `hrm.request.create.behalf` và nhân viên được chọn phải nằm trong phạm vi cấu hình (bảng request_proxy_rules);
- * `hrm.request.create.behalf.all` (và quyền quản lý đơn cũ `hrm.request.manage`) không bị giới hạn phạm vi.
+ * Tạo đơn hộ nhân viên. Chỉ áp cho nghỉ phép, tăng ca, công tác, giải trình công. Mục "Cấu hình tạo đơn hộ" (bảng
+ * request_proxy_rules) là DANH SÁCH ĐƯỢC PHÉP: người tạo hộ phải có quyền `hrm.request.create.behalf` VÀ có ít nhất một
+ * dòng cấu hình đang bật áp cho mình với loại đơn đó (dòng không chỉ định người = mọi người có quyền tạo hộ); nhân viên
+ * được chọn phải nằm trong phạm vi của các dòng đó. Không có dòng nào áp thì bị chặn (không còn mặc định "cấp dưới").
+ * Chỉ `hrm.request.create.behalf.all` (cấp đích danh), `hrm.manage` và `tenant.manage` được tạo hộ không cần cấu hình.
+ * `hrm.request.manage` (quyền duyệt/quản lý đơn) KHÔNG còn mặc nhiên cho tạo hộ.
  */
 export const PROXY_KINDS = ['leave', 'ot', 'business_trip', 'correction'] as const;
 export type ProxyKind = (typeof PROXY_KINDS)[number];
@@ -24,6 +27,9 @@ export const PROXY_SCOPE_TYPES = ['SUBORDINATES', 'SAME_UNIT', 'UNIT_LIST', 'EMP
 export type ProxyScopeType = (typeof PROXY_SCOPE_TYPES)[number];
 
 export const PROXY_FORBIDDEN = 'HRM_PROXY_FORBIDDEN';
+export const PROXY_NO_PERMISSION_MESSAGE = 'Bạn không có quyền tạo đơn hộ nhân viên.';
+export const PROXY_NOT_CONFIGURED_MESSAGE =
+  'Bạn chưa được cấu hình tạo đơn hộ. Liên hệ quản trị nhân sự để được thêm vào mục Cấu hình tạo đơn hộ.';
 export const PROXY_OUT_OF_SCOPE = 'HRM_PROXY_OUT_OF_SCOPE';
 export const PROXY_REASON_REQUIRED = 'HRM_PROXY_REASON_REQUIRED';
 
@@ -63,18 +69,9 @@ export interface ProxyScope {
   all: boolean;
   /** Nhân viên được tạo hộ (không gồm chính người tạo). Bỏ qua khi `all`. */
   employeeIds: ReadonlySet<string>;
+  /** Có ít nhất một dòng cấu hình áp cho người tạo (hoặc quyền không giới hạn). `false`: chưa được cấu hình tạo hộ. */
+  configured: boolean;
 }
-
-const SUBORDINATE_DEFAULT: ProxyRule = {
-  id: 'default',
-  name: 'Mặc định: cấp dưới theo sơ đồ tổ chức',
-  granteeUserId: null,
-  requestKinds: [...PROXY_KINDS],
-  scopeType: 'SUBORDINATES',
-  unitIds: [],
-  employeeIds: [],
-  active: true,
-};
 
 /** Các dòng cấu hình áp cho người tạo hộ với loại đơn này. */
 export function applicableProxyRules(rules: readonly ProxyRule[], actorUserId: string, kind: ProxyKind): ProxyRule[] {
@@ -101,7 +98,7 @@ export function unitWithDescendants(snapshot: OrgSnapshotLike, unitIds: readonly
 
 /**
  * Tập nhân viên mà `actorUserId` được tạo hộ cho loại đơn `kind`. Hàm thuần: dữ liệu tổ chức và danh bạ truyền vào.
- * Nhiều dòng cùng áp thì lấy hợp; không có dòng nào áp thì dùng mặc định "cấp dưới".
+ * Nhiều dòng cùng áp thì lấy hợp; không có dòng nào áp thì `configured = false` và phạm vi rỗng (không có đường lùi).
  */
 export function resolveProxyScope(input: {
   rules: readonly ProxyRule[];
@@ -112,9 +109,9 @@ export function resolveProxyScope(input: {
   snapshot: OrgSnapshotLike;
   directory: readonly ProxyDirectoryEntry[];
 }): ProxyScope {
-  if (input.unrestricted) return { all: true, employeeIds: new Set() };
-  const applicable = applicableProxyRules(input.rules, input.actorUserId, input.kind);
-  const rules = applicable.length ? applicable : [SUBORDINATE_DEFAULT];
+  if (input.unrestricted) return { all: true, employeeIds: new Set(), configured: true };
+  const rules = applicableProxyRules(input.rules, input.actorUserId, input.kind);
+  if (!rules.length) return { all: false, employeeIds: new Set(), configured: false };
   const members = input.snapshot.members ?? [];
   const unitOfUser = new Map<string, Set<string>>();
   for (const member of members) {
@@ -127,7 +124,7 @@ export function resolveProxyScope(input: {
 
   const allowed = new Set<string>();
   for (const rule of rules) {
-    if (rule.scopeType === 'ALL') return { all: true, employeeIds: new Set() };
+    if (rule.scopeType === 'ALL') return { all: true, employeeIds: new Set(), configured: true };
     let picked: ProxyDirectoryEntry[] = [];
     if (rule.scopeType === 'SUBORDINATES')
       picked = input.directory.filter((e) => !!e.userId && input.subordinateUserIds.has(e.userId));
@@ -141,7 +138,7 @@ export function resolveProxyScope(input: {
     }
     for (const entry of picked) if (entry.userId !== input.actorUserId) allowed.add(entry.employeeId);
   }
-  return { all: false, employeeIds: allowed };
+  return { all: false, employeeIds: allowed, configured: true };
 }
 
 export function mapProxyRule(row: Record<string, unknown>): ProxyRule & { updatedAt: string } {
@@ -241,12 +238,14 @@ export interface ProxyActor {
   principal: { userId: string; permissions?: readonly string[] };
 }
 
-/** Quyền không bị giới hạn phạm vi: tạo hộ toàn tenant, quản lý đơn (quyền cũ), quản trị HRM/tenant. */
+/**
+ * Quyền tạo hộ không cần cấu hình và không giới hạn phạm vi: tạo hộ toàn tenant (cấp đích danh), quản trị HRM, quản trị
+ * tenant. `hrm.request.manage` (duyệt/quản lý đơn) không nằm trong danh sách này.
+ */
 export function hasUnrestrictedProxy(permissions: readonly string[] | undefined): boolean {
   const held = permissions ?? [];
   return (
     held.includes('hrm.request.create.behalf.all') ||
-    held.includes('hrm.request.manage') ||
     held.includes('hrm.manage') ||
     held.includes('tenant.manage')
   );
@@ -263,31 +262,49 @@ export class HrmRequestProxyService {
     this.orgScope = orgScope ?? new HttpHrmOrgScopeResolver();
   }
 
-  /** Phạm vi tạo hộ hiện tại của người dùng cho loại đơn. Ném 403 khi không có quyền tạo hộ. */
+  /** Phạm vi tạo hộ hiện tại của người dùng cho loại đơn. Ném 403 khi không có quyền hoặc chưa được cấu hình tạo hộ. */
   async scope(ctx: ProxyActor, kind: ProxyKind): Promise<ProxyScope & { directory: ProxyDirectoryEntry[] }> {
     const permissions = ctx.principal.permissions;
     if (!canCreateBehalf(permissions))
-      throw new ForbiddenException({ code: PROXY_FORBIDDEN, message: 'Bạn không có quyền tạo đơn hộ nhân viên.' });
+      throw new ForbiddenException({ code: PROXY_FORBIDDEN, message: PROXY_NO_PERMISSION_MESSAGE });
     const unrestricted = hasUnrestrictedProxy(permissions);
     const directory = await loadProxyDirectory(ctx.pool, ctx.tenantId);
-    if (unrestricted) return { all: true, employeeIds: new Set(), directory };
-    const [rules, subordinateUserIds, snapshot] = await Promise.all([
-      loadProxyRules(ctx.pool, ctx.tenantId),
+    if (unrestricted) return { all: true, employeeIds: new Set(), configured: true, directory };
+    const rules = await loadProxyRules(ctx.pool, ctx.tenantId);
+    // Chưa có dòng cấu hình nào áp cho người này: chặn ngay, khỏi gọi tiếp sơ đồ tổ chức.
+    if (!applicableProxyRules(rules, ctx.principal.userId, kind).length)
+      throw new ForbiddenException({ code: PROXY_FORBIDDEN, message: PROXY_NOT_CONFIGURED_MESSAGE });
+    const { subordinateUserIds, snapshot } = await this.orgContext(ctx);
+    return {
+      ...resolveProxyScope({ rules, actorUserId: ctx.principal.userId, kind, unrestricted: false, subordinateUserIds, snapshot, directory }),
+      directory,
+    };
+  }
+
+  private async orgContext(ctx: ProxyActor) {
+    const [subordinateUserIds, snapshot] = await Promise.all([
       this.orgScope.subordinateUserIds(ctx.tenantId, ctx.principal.userId),
       this.orgScope.orgSnapshot ? this.orgScope.orgSnapshot(ctx.tenantId) : Promise.resolve({} as OrgSnapshotLike),
     ]);
-    return {
-      ...resolveProxyScope({
-        rules,
-        actorUserId: ctx.principal.userId,
-        kind,
-        unrestricted: false,
-        subordinateUserIds,
-        snapshot,
-        directory,
-      }),
-      directory,
-    };
+    return { subordinateUserIds, snapshot };
+  }
+
+  /**
+   * Các loại đơn người dùng tạo hộ được (có phạm vi khác rỗng): giao diện dùng để hiện hay ẩn nút/ô "Tạo cho". Không ném
+   * 403: thiếu quyền hoặc chưa được cấu hình thì trả danh sách rỗng.
+   */
+  async capabilities(ctx: ProxyActor): Promise<ProxyKind[]> {
+    const permissions = ctx.principal.permissions;
+    if (!canCreateBehalf(permissions)) return [];
+    if (hasUnrestrictedProxy(permissions)) return [...PROXY_KINDS];
+    const rules = await loadProxyRules(ctx.pool, ctx.tenantId);
+    const configuredKinds = PROXY_KINDS.filter((kind) => applicableProxyRules(rules, ctx.principal.userId, kind).length);
+    if (!configuredKinds.length) return [];
+    const [directory, org] = await Promise.all([loadProxyDirectory(ctx.pool, ctx.tenantId), this.orgContext(ctx)]);
+    return configuredKinds.filter((kind) => {
+      const scope = resolveProxyScope({ rules, actorUserId: ctx.principal.userId, kind, unrestricted: false, directory, ...org });
+      return scope.all || scope.employeeIds.size > 0;
+    });
   }
 
   /** Chặn khi nhân viên được chọn nằm ngoài phạm vi tạo hộ của người dùng. */

@@ -67,14 +67,23 @@ const scopeOf = (rules: ProxyRule[], over: Partial<Parameters<typeof resolveProx
 const idsOf = (scope: ReturnType<typeof scopeOf>) => [...scope.employeeIds].sort();
 
 describe('phạm vi tạo đơn hộ (resolveProxyScope)', () => {
-  it('không có cấu hình nào áp: mặc định chỉ cấp dưới theo sơ đồ tổ chức', () => {
+  it('không có cấu hình nào áp: chưa được cấu hình, phạm vi rỗng (không còn mặc định cấp dưới)', () => {
     const scope = scopeOf([]);
     expect(scope.all).toBe(false);
+    expect(scope.configured).toBe(false);
+    expect(idsOf(scope)).toEqual([]);
+  });
+
+  it('dòng SUBORDINATES: chỉ cấp dưới theo sơ đồ tổ chức', () => {
+    const scope = scopeOf([rule({ scopeType: 'SUBORDINATES' })]);
+    expect(scope.configured).toBe(true);
     expect(idsOf(scope)).toEqual(['e-b']);
   });
 
-  it('quyền không giới hạn thì được tạo hộ cho tất cả', () => {
-    expect(scopeOf([], { unrestricted: true }).all).toBe(true);
+  it('quyền không giới hạn thì được tạo hộ cho tất cả, không cần cấu hình', () => {
+    const scope = scopeOf([], { unrestricted: true });
+    expect(scope.all).toBe(true);
+    expect(scope.configured).toBe(true);
   });
 
   it('SAME_UNIT: cùng đơn vị với người tạo, không gồm chính họ và đơn vị con', () => {
@@ -101,19 +110,21 @@ describe('phạm vi tạo đơn hộ (resolveProxyScope)', () => {
     expect(idsOf(scope)).toEqual(['e-a', 'e-d']);
   });
 
-  it('cấu hình của loại đơn khác hoặc đã tắt không áp, quay về mặc định', () => {
+  it('cấu hình của loại đơn khác hoặc đã tắt không áp: coi như chưa được cấu hình', () => {
     const scope = scopeOf([
       rule({ id: 'r1', requestKinds: ['ot'], scopeType: 'ALL' }),
       rule({ id: 'r2', active: false, scopeType: 'ALL' }),
     ]);
     expect(scope.all).toBe(false);
-    expect(idsOf(scope)).toEqual(['e-b']);
+    expect(scope.configured).toBe(false);
+    expect(idsOf(scope)).toEqual([]);
   });
 
   it('cấu hình riêng cho một tài khoản không áp cho người khác', () => {
     const rules = [rule({ granteeUserId: 'someone-else', scopeType: 'ALL' })];
     expect(applicableProxyRules(rules, ACTOR, 'leave')).toHaveLength(0);
     expect(scopeOf(rules).all).toBe(false);
+    expect(scopeOf(rules).configured).toBe(false);
     expect(applicableProxyRules(rules, 'someone-else', 'leave')).toHaveLength(1);
   });
 
@@ -136,9 +147,17 @@ describe('quyền tạo hộ', () => {
     expect(hasUnrestrictedProxy(['hrm.request.create.behalf'])).toBe(false);
   });
 
-  it('quyền toàn tenant, quyền quản lý đơn cũ và quản trị đều không giới hạn', () => {
-    for (const permission of ['hrm.request.create.behalf.all', 'hrm.request.manage', 'hrm.manage', 'tenant.manage'])
+  it('quyền toàn tenant và quản trị HRM/tenant không giới hạn, không cần cấu hình', () => {
+    for (const permission of ['hrm.request.create.behalf.all', 'hrm.manage', 'tenant.manage']) {
       expect(hasUnrestrictedProxy([permission])).toBe(true);
+      expect(canCreateBehalf([permission])).toBe(true);
+    }
+  });
+
+  it('hrm.request.manage (duyệt/quản lý đơn) không còn mặc nhiên cho tạo hộ', () => {
+    expect(hasUnrestrictedProxy(['hrm.request.manage'])).toBe(false);
+    expect(canCreateBehalf(['hrm.request.manage'])).toBe(false);
+    expect(canCreateBehalf(['hrm.request.manage', 'hrm.request.approve'])).toBe(false);
   });
 
   it('không có quyền nào thì không tạo hộ được', () => {
@@ -204,6 +223,19 @@ const proxyService = (subordinates: string[] = ['u-b']) =>
     subordinateUserIds: async () => new Set(subordinates),
     orgSnapshot: async () => SNAPSHOT,
   });
+const ruleRow = (patch: Record<string, unknown> = {}) => ({
+  id: 'r1',
+  name: 'Cấu hình',
+  grantee_user_id: null,
+  request_kinds: ['leave', 'ot', 'business_trip', 'correction'],
+  scope_type: 'SUBORDINATES',
+  unit_ids: [],
+  employee_ids: [],
+  active: true,
+  updated_at: new Date().toISOString(),
+  ...patch,
+});
+const NOT_CONFIGURED = 'Bạn chưa được cấu hình tạo đơn hộ. Liên hệ quản trị nhân sự để được thêm vào mục Cấu hình tạo đơn hộ.';
 const actorCtx = (permissions: string[], rules: unknown[] = []) => ({
   pool: fakeDb([
     [/to_regclass/, [{ ready: true }]],
@@ -219,8 +251,34 @@ describe('HrmRequestProxyService', () => {
     await expect(proxyService().assertCanCreateFor(actorCtx(['hrm.self.request']), 'leave', 'e-b')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('cấp dưới được phép, người ngoài phạm vi bị chặn kèm mã lỗi', async () => {
+  it('thiếu quyền tạo hộ: thông báo không có quyền', async () => {
+    await expect(proxyService().assertCanCreateFor(actorCtx(['hrm.self.request']), 'leave', 'e-b')).rejects.toMatchObject({
+      response: { code: 'HRM_PROXY_FORBIDDEN', message: 'Bạn không có quyền tạo đơn hộ nhân viên.' },
+    });
+  });
+
+  it('chỉ có quyền tạo hộ, chưa có dòng cấu hình nào: 403 HRM_PROXY_FORBIDDEN kèm hướng dẫn, kể cả với cấp dưới', async () => {
     const ctx = actorCtx(['hrm.request.create.behalf']);
+    for (const target of ['e-b', 'e-a', 'e-c'])
+      await expect(proxyService().assertCanCreateFor(ctx, 'leave', target)).rejects.toMatchObject({
+        response: { code: 'HRM_PROXY_FORBIDDEN', message: NOT_CONFIGURED },
+      });
+    await expect(proxyService().candidates(ctx, 'leave', '')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('hrm.request.manage đơn thuần (kèm quyền tạo hộ nhưng chưa cấu hình) không tạo hộ cho tất cả', async () => {
+    const ctx = actorCtx(['hrm.request.create.behalf', 'hrm.request.manage']);
+    await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-c')).rejects.toMatchObject({
+      response: { code: 'HRM_PROXY_FORBIDDEN', message: NOT_CONFIGURED },
+    });
+    // Không có cả quyền tạo hộ: thông báo không có quyền.
+    await expect(proxyService().assertCanCreateFor(actorCtx(['hrm.request.manage']), 'leave', 'e-c')).rejects.toMatchObject({
+      response: { message: 'Bạn không có quyền tạo đơn hộ nhân viên.' },
+    });
+  });
+
+  it('dòng SUBORDINATES: chỉ cấp dưới được phép, người ngoài phạm vi bị chặn kèm mã lỗi', async () => {
+    const ctx = actorCtx(['hrm.request.create.behalf'], [ruleRow()]);
     await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-b')).resolves.toBeUndefined();
     await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-c')).rejects.toMatchObject({
       response: { code: 'HRM_PROXY_OUT_OF_SCOPE' },
@@ -233,8 +291,35 @@ describe('HrmRequestProxyService', () => {
     );
   });
 
-  it('quyền toàn tenant tạo hộ cho mọi người còn làm việc', async () => {
-    await expect(proxyService().assertCanCreateFor(actorCtx(['hrm.request.create.behalf.all']), 'business_trip', 'e-d')).resolves.toBeUndefined();
+  it('quyền toàn tenant, quản trị HRM, quản trị tenant tạo hộ cho mọi người còn làm việc, không cần cấu hình', async () => {
+    for (const permission of ['hrm.request.create.behalf.all', 'hrm.manage', 'tenant.manage'])
+      await expect(proxyService().assertCanCreateFor(actorCtx([permission]), 'business_trip', 'e-d')).resolves.toBeUndefined();
+  });
+
+  it('dòng không chỉ định người (granteeUserId rỗng) áp cho mọi người có quyền tạo hộ', async () => {
+    const rules = [ruleRow({ scope_type: 'EMPLOYEE_LIST', employee_ids: ['e-c'] })];
+    for (const userId of [ACTOR, 'u-someone-else']) {
+      const ctx = { ...actorCtx(['hrm.request.create.behalf'], rules), principal: { userId, permissions: ['hrm.request.create.behalf'] } };
+      await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-c')).resolves.toBeUndefined();
+    }
+  });
+
+  it('dòng riêng cho một tài khoản: tài khoản khác bị chặn vì chưa được cấu hình', async () => {
+    const rules = [ruleRow({ grantee_user_id: 'u-other', scope_type: 'ALL' })];
+    await expect(proxyService().assertCanCreateFor(actorCtx(['hrm.request.create.behalf'], rules), 'leave', 'e-c')).rejects.toMatchObject({
+      response: { code: 'HRM_PROXY_FORBIDDEN', message: NOT_CONFIGURED },
+    });
+    const own = { ...actorCtx(['hrm.request.create.behalf'], rules), principal: { userId: 'u-other', permissions: ['hrm.request.create.behalf'] } };
+    await expect(proxyService().assertCanCreateFor(own, 'leave', 'e-c')).resolves.toBeUndefined();
+  });
+
+  it('dòng đã tắt hoặc sai loại đơn không áp: 403 chưa được cấu hình', async () => {
+    const ctx = actorCtx(['hrm.request.create.behalf'], [ruleRow({ active: false, scope_type: 'ALL' }), ruleRow({ id: 'r2', request_kinds: ['ot'], scope_type: 'ALL' })]);
+    await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-b')).rejects.toMatchObject({
+      response: { code: 'HRM_PROXY_FORBIDDEN', message: NOT_CONFIGURED },
+    });
+    // Loại ot có dòng ALL đang bật.
+    await expect(proxyService().assertCanCreateFor(ctx, 'ot', 'e-c')).resolves.toBeUndefined();
   });
 
   it('cấu hình mở rộng phạm vi: người được thêm vào danh sách cũng tạo hộ được', async () => {
@@ -254,8 +339,10 @@ describe('HrmRequestProxyService', () => {
     const ctx = actorCtx(['hrm.request.create.behalf'], rules);
     await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-d')).resolves.toBeUndefined();
     await expect(proxyService().assertCanCreateFor(ctx, 'leave', 'e-b')).rejects.toBeInstanceOf(ForbiddenException);
-    // Loại đơn khác không có cấu hình riêng: dùng mặc định (cấp dưới).
-    await expect(proxyService().assertCanCreateFor(ctx, 'ot', 'e-b')).resolves.toBeUndefined();
+    // Loại đơn khác không có dòng nào áp: chưa được cấu hình, không còn mặc định cấp dưới.
+    await expect(proxyService().assertCanCreateFor(ctx, 'ot', 'e-b')).rejects.toMatchObject({
+      response: { code: 'HRM_PROXY_FORBIDDEN', message: NOT_CONFIGURED },
+    });
   });
 
   it('danh sách chọn: lọc theo phạm vi và từ khoá, không gồm chính người dùng', async () => {
@@ -264,8 +351,38 @@ describe('HrmRequestProxyService', () => {
     expect(all.map((c) => c.employeeId)).toEqual(['e-a', 'e-b', 'e-c', 'e-d', 'e-noacct']);
     const found = await proxyService().candidates(ctx, 'leave', 'nv-c');
     expect(found.map((c) => c.employeeId)).toEqual(['e-c']);
-    const scoped = await proxyService().candidates(actorCtx(['hrm.request.create.behalf']), 'leave', '');
+    const scoped = await proxyService().candidates(actorCtx(['hrm.request.create.behalf'], [ruleRow()]), 'leave', '');
     expect(scoped.map((c) => c.employeeId)).toEqual(['e-b']);
+  });
+
+  describe('capabilities (giao diện hiện nút tạo hộ khi nào)', () => {
+    it('không có quyền tạo hộ: rỗng, kể cả khi có hrm.request.manage', async () => {
+      expect(await proxyService().capabilities(actorCtx(['hrm.self.request']))).toEqual([]);
+      expect(await proxyService().capabilities(actorCtx(['hrm.request.manage'], [ruleRow({ scope_type: 'ALL' })]))).toEqual([]);
+    });
+
+    it('có quyền nhưng chưa được cấu hình: rỗng', async () => {
+      expect(await proxyService().capabilities(actorCtx(['hrm.request.create.behalf']))).toEqual([]);
+    });
+
+    it('theo các dòng cấu hình đang bật, đúng loại đơn và có phạm vi khác rỗng', async () => {
+      const rules = [
+        ruleRow({ request_kinds: ['ot', 'business_trip'], scope_type: 'EMPLOYEE_LIST', employee_ids: ['e-d'] }),
+        ruleRow({ id: 'r2', request_kinds: ['leave'], scope_type: 'ALL', active: false }),
+      ];
+      expect(await proxyService().capabilities(actorCtx(['hrm.request.create.behalf'], rules))).toEqual(['ot', 'business_trip']);
+    });
+
+    it('dòng SUBORDINATES mà người dùng không có cấp dưới: phạm vi rỗng nên không hiện', async () => {
+      const ctx = actorCtx(['hrm.request.create.behalf'], [ruleRow({ request_kinds: ['leave'] })]);
+      expect(await proxyService([]).capabilities(ctx)).toEqual([]);
+      expect(await proxyService(['u-b']).capabilities(ctx)).toEqual(['leave']);
+    });
+
+    it('quyền không giới hạn: đủ mọi loại đơn', async () => {
+      for (const permission of ['hrm.request.create.behalf.all', 'hrm.manage', 'tenant.manage'])
+        expect(await proxyService().capabilities(actorCtx([permission]))).toEqual(['leave', 'ot', 'business_trip', 'correction']);
+    });
   });
 });
 

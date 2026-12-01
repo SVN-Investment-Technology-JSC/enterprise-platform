@@ -101,8 +101,9 @@ function Chips({ items, onRemove }: { items: { value: string; label: string }[];
 }
 
 /**
- * Cấu hình phạm vi tạo đơn hộ (nghỉ phép, tăng ca, công tác): ai được tạo hộ cho ai. Người có quyền tạo hộ mà chưa có
- * cấu hình nào áp thì chỉ tạo hộ cho cấp dưới theo sơ đồ tổ chức; người có quyền "toàn tenant" không bị giới hạn.
+ * Cấu hình tạo đơn hộ (nghỉ phép, tăng ca, công tác, giải trình công): DANH SÁCH ĐƯỢC PHÉP, ai được tạo hộ cho ai. Người có
+ * quyền tạo hộ mà chưa có dòng nào áp cho mình thì không tạo hộ được; chỉ người có quyền "Tạo đơn hộ toàn tenant" và quản
+ * trị HRM không cần cấu hình.
  */
 export default function RequestProxyScreen() {
   const [rules, setRules] = useState<ProxyRuleView[]>([]);
@@ -209,7 +210,8 @@ export default function RequestProxyScreen() {
         }
       />
       <InfoNote>
-        Người tạo hộ cần quyền <b>Tạo đơn hộ</b>; chưa có cấu hình nào áp cho họ thì chỉ tạo hộ cho cấp dưới.
+        Chỉ người được cấu hình ở đây (hoặc có quyền <b>Tạo đơn hộ toàn tenant</b>, quản trị HRM) mới tạo được đơn hộ. Người
+        tạo hộ vẫn cần quyền <b>Tạo đơn hộ</b>; chưa có dòng nào áp cho họ thì họ không tạo hộ được.
       </InfoNote>
       {error ? (
         <InfoNote tone="red" role="alert">
@@ -225,7 +227,7 @@ export default function RequestProxyScreen() {
           <thead>
             <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-600">
               <th className="px-4 py-2">Tên</th>
-              <th className="px-4 py-2">Áp cho</th>
+              <th className="px-4 py-2">Người được tạo hộ</th>
               <th className="px-4 py-2">Loại đơn</th>
               <th className="px-4 py-2">Phạm vi nhân viên</th>
               <th className="w-28 px-4 py-2">Trạng thái</th>
@@ -251,7 +253,7 @@ export default function RequestProxyScreen() {
                     </Button>
                     <Popconfirm
                       title="Xóa cấu hình này?"
-                      description="Người dùng đang dùng cấu hình này sẽ quay về phạm vi mặc định (cấp dưới)."
+                      description="Người dùng đang dùng cấu hình này sẽ không còn tạo được đơn hộ (nếu không còn dòng nào khác áp cho họ)."
                       okText="Xóa"
                       cancelText="Quay lại"
                       onConfirm={() => remove(rule)}
@@ -267,7 +269,7 @@ export default function RequestProxyScreen() {
             {!loading && !rules.length ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">
-                  Chưa có cấu hình nào: mọi người có quyền tạo hộ chỉ tạo hộ cho cấp dưới.
+                  Chưa có cấu hình nào: chỉ người có quyền tạo đơn hộ toàn tenant hoặc quản trị HRM tạo được đơn hộ.
                 </td>
               </tr>
             ) : null}
@@ -294,7 +296,8 @@ export default function RequestProxyScreen() {
                   <Input aria-label="Tên cấu hình" value={draft.name} maxLength={120} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                 </div>
                 <div className="space-y-1">
-                  <span className="font-semibold text-slate-700">Áp cho</span>
+                  <span className="font-semibold text-slate-700">Người được tạo hộ</span>
+                  <span className="ml-1 font-normal text-slate-500">(để trống = mọi người có quyền tạo hộ)</span>
                   <SearchableSelect
                     height={36}
                     options={employees}
