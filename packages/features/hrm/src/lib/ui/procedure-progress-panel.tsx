@@ -13,7 +13,7 @@ import {
   type ProcedureProgressData,
   type ProcedureSubmittedAttribute,
 } from '../procedure-progress-view';
-import { approvalModeLabel } from '../approver-status-view';
+import { approvalModeLabel, personNamesOf } from '../approver-status-view';
 import { ApproverList } from './approvals/approver-list';
 
 export function useProcedureProgress(input: {
@@ -284,7 +284,7 @@ export function ProcedureProgressPanel({
                         <span className="text-slate-500 font-normal">
                           {isCompleted ? 'Người duyệt:' : isRejected ? 'Người từ chối:' : 'Người xử lý:'}
                         </span>
-                        <span className="font-semibold text-slate-900">{st.roleTitle || fallbackApprover}</span>
+                        <span className="font-semibold text-slate-900">{personNamesOf(st.roleTitle) || fallbackApprover}</span>
                       </div>
                     )}
 

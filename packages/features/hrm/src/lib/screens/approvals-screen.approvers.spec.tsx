@@ -80,26 +80,39 @@ beforeEach(() => {
   employeesMock.mockReset();
 });
 
-describe('ApprovalsScreen: cột "Người duyệt"', () => {
-  it('một lần gọi theo lô cho các hồ sơ quy trình; hiện "1/2 đã duyệt", từng người; đơn trực tiếp giữ như cũ', async () => {
+describe('ApprovalsScreen: người duyệt chỉ hiện ở panel chi tiết, chỉ có tên người', () => {
+  it('danh sách ngoài không có cột hay dòng người duyệt; một lần gọi theo lô cho các hồ sơ quy trình', async () => {
     setup();
     render(<ApprovalsScreen />);
     fireEvent.click(await screen.findByTestId('tab-ALL'));
-    const cell = await screen.findByTestId('approver-col-l1');
-    await waitFor(() => expect(cell.textContent).toContain('1/2 đã duyệt'));
-    expect(cell.textContent).toContain('Nguyễn A');
-    expect(cell.textContent).toContain('Trần B');
+    const row = await screen.findByTestId('approval-row-l1');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === '/request-workflows/approvers')).toBe(true));
+    expect(row.textContent).not.toMatch(/Nguyễn A|Trần B|đã duyệt|Chờ:/);
+    expect(screen.queryByTestId('approver-col-l1')).toBeNull();
+    expect(screen.queryByTestId('approver-col-l2')).toBeNull();
+    expect(screen.queryByTestId('approver-cell')).toBeNull();
+    expect(screen.queryByText('Lê Quản Lý')).toBeNull();
 
     const calls = fetchMock.mock.calls.filter(([path]) => path === '/request-workflows/approvers');
-    expect(calls.length).toBeGreaterThan(0);
     for (const [, init] of calls) {
       expect(JSON.parse(String((init as RequestInit).body))).toEqual({ instanceIds: [INSTANCE] });
     }
-
-    expect(within(screen.getByTestId('approver-col-l2')).getByText('Lê Quản Lý')).toBeTruthy();
   });
 
-  it('duyệt trực tiếp "tất cả phải duyệt": cột và chi tiết hiện từng người; người đã duyệt phần mình không còn được chọn duyệt', async () => {
+  it('panel chi tiết: đơn nhiều người liệt kê tên từng người kèm trạng thái ngắn và dòng chế độ', async () => {
+    setup();
+    render(<ApprovalsScreen />);
+    fireEvent.click(await screen.findByTestId('tab-ALL'));
+    fireEvent.click(await screen.findByTestId('approval-row-l1'));
+    const list = await screen.findByTestId('approver-list');
+    expect(list.textContent).toContain('Cần cả hai người duyệt');
+    const items = within(list).getAllByRole('listitem');
+    expect(items.map((item) => item.getAttribute('data-status'))).toEqual(['approved', 'pending']);
+    expect(items[0].textContent).toMatch(/^Nguyễn AĐã duyệt/);
+    expect(items[1].textContent).toBe('Trần BĐang chờ');
+  });
+
+  it('duyệt trực tiếp "tất cả phải duyệt": chi tiết hiện tên từng người, không kèm chức danh; người đã duyệt phần mình không còn được chọn duyệt', async () => {
     directApprovals = [
       {
         requestKind: 'leave',
@@ -116,31 +129,13 @@ describe('ApprovalsScreen: cột "Người duyệt"', () => {
     setup();
     render(<ApprovalsScreen />);
     fireEvent.click(await screen.findByTestId('tab-ALL'));
-    const cell = await screen.findByTestId('approver-col-l2');
-    await waitFor(() => expect(cell.textContent).toContain('1/2 đã duyệt'));
-    expect(cell.textContent).toContain('Phó phòng HC (Võ Phó)');
-    const row = screen.getByTestId('approval-row-l2');
-    expect((within(row).getByRole('checkbox') as HTMLInputElement).disabled).toBe(true);
+    const row = await screen.findByTestId('approval-row-l2');
+    expect(within(row).queryByRole('checkbox')).toBeNull();
     fireEvent.click(row);
     const list = await screen.findByTestId('approver-list');
-    expect(list.textContent).toContain('Cả hai phải duyệt');
-    expect(list.textContent).toContain('Trưởng phòng HC (Lê Quản Lý)Đã duyệt');
-  });
-
-  it('bấm tiêu đề "Người duyệt" để sắp xếp theo số người đã duyệt', async () => {
-    setup();
-    render(<ApprovalsScreen />);
-    fireEvent.click(await screen.findByTestId('tab-ALL'));
-    await waitFor(() => expect(screen.getByTestId('approver-col-l1').textContent).toContain('1/2 đã duyệt'));
-    const order = () => screen.getAllByTestId(/^approval-row-/).map((row) => row.getAttribute('data-testid'));
-    expect(order()).toEqual(['approval-row-l2', 'approval-row-l1']);
-    const header = screen.getByRole('button', { name: /Người duyệt/ });
-    fireEvent.click(header);
-    expect(header.closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    // l2 (trực tiếp, chưa ai duyệt: 0/1) trước l1 (1/2).
-    expect(order()).toEqual(['approval-row-l2', 'approval-row-l1']);
-    fireEvent.click(header);
-    expect(header.closest('th')?.getAttribute('aria-sort')).toBe('descending');
-    expect(order()).toEqual(['approval-row-l1', 'approval-row-l2']);
+    expect(list.textContent).toContain('Cần cả hai người duyệt');
+    expect(list.textContent).toContain('Lê Quản LýĐã duyệt');
+    expect(list.textContent).toContain('Võ PhóĐang chờ');
+    expect(list.textContent).not.toMatch(/Trưởng phòng|Phó phòng|\(/);
   });
 });

@@ -5,6 +5,7 @@ import { reasonCell, requestReasonView } from '../../request-reason-form';
 import { procedureFieldsOf } from '../../procedure-progress-view';
 import {
   approvalModeLabel,
+  personNamesOf,
   type ApprovalModeView,
   type ApprovalSummaryView,
   type ApproverStatus,
@@ -56,6 +57,8 @@ export type Row = Raw & {
   department: string;
   created: string;
   period: string;
+  /** Tooltip của cột thời gian (đơn làm thêm nhiều khoảng liệt kê đủ các khoảng). */
+  periodTitle?: string;
   /** Lý do hiển thị ("—" với đơn cũ chưa có lý do danh mục). */
   reasonLabel: string;
   /** Mô tả tự do hiển thị ("—" khi trống). */
@@ -100,6 +103,27 @@ export const detailFields: Record<string, string> = {
   newCheckInAt: 'Giờ vào đề nghị',
   newCheckOutAt: 'Giờ ra đề nghị',
 };
+
+/** Các trường dành riêng cho đơn nghỉ phép; đơn làm thêm giờ không có (xem `detailFieldsOf`). */
+const LEAVE_ONLY_FIELDS: readonly string[] = ['duration', 'groupCount', 'startTime', 'endTime', 'plannedMinutes'];
+
+/**
+ * Nhãn thông tin bổ sung theo loại đơn. Đơn làm thêm giờ không dùng "Số lượng nghỉ", "Số khoản nghỉ", "Bắt đầu",
+ * "Kết thúc" (của nghỉ phép; giờ bắt đầu/kết thúc chỉ là của khoảng đầu): chi tiết OT hiển thị riêng (số khoảng, tổng giờ,
+ * bảng các khoảng, sáng hôm sau).
+ */
+export function detailFieldsOf(kind: string): Record<string, string> {
+  if (kind !== 'OT') return detailFields;
+  return Object.fromEntries(Object.entries(detailFields).filter(([key]) => !LEAVE_ONLY_FIELDS.includes(key)));
+}
+
+/** Số lượng nghỉ kèm đơn vị của loại nghỉ: "2,5 ngày" hoặc "8 giờ"; chưa biết đơn vị (API cũ) thì chỉ có số. */
+export function leaveQuantityLabel(value: unknown, unit: unknown): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  const text = String(Math.round(n * 100) / 100).replace('.', ',');
+  return unit === 'HOURS' ? `${text} giờ` : unit === 'DAYS' ? `${text} ngày` : text;
+}
 
 export const states: Record<string, string> = {
   PENDING: 'Chờ duyệt',
@@ -171,11 +195,17 @@ export const fold = (s: string) =>
     .replace(/Đ/g, 'D')
     .toLowerCase();
 
-/** Đơn chờ quá 2 ngày kể từ lúc gửi tính là quá hạn xử lý (không có SLA riêng cho duyệt trực tiếp). */
-export const OVERDUE_HOURS = 48;
+export type ApprovalTab = 'ALL' | 'MINE' | 'PROCESSING' | 'DONE';
 
-/** OVERDUE và DONE_MONTH không có tab riêng: chỉ đến từ việc bấm thẻ tổng quan "Quá hạn" và "Đã xử lý tháng này". */
-export type ApprovalTab = 'ALL' | 'MINE' | 'PROCESSING' | 'DONE' | 'OVERDUE' | 'DONE_MONTH';
+/**
+ * Tab từ `?tab=`. Giá trị lạ hoặc đã bỏ (liên kết cũ `OVERDUE`) rơi về tab mặc định "Chờ tôi duyệt"; `DONE_MONTH` (thẻ
+ * tổng quan cũ "Đã xử lý tháng này") nay là tab "Đã xử lý".
+ */
+export function normalizeTab(raw: string | null | undefined): ApprovalTab {
+  const tab = (raw ?? '').trim().toUpperCase();
+  if (tab === 'ALL' || tab === 'MINE' || tab === 'PROCESSING' || tab === 'DONE') return tab;
+  return tab === 'DONE_MONTH' ? 'DONE' : 'MINE';
+}
 
 export interface ActionAbility {
   /** Đơn duyệt trực tiếp mà người dùng được duyệt. */
@@ -190,12 +220,6 @@ export const isMine = (r: Row, a: ActionAbility) => isPendingStatus(r.status) &&
 export const isProcessing = (r: Row, a: ActionAbility) => isPendingStatus(r.status) && !isMine(r, a);
 export const isDone = (r: Row) => !isPendingStatus(r.status);
 
-export function isOverdue(r: Row, now: Date = new Date()): boolean {
-  if (!isPendingStatus(r.status) || !r.created) return false;
-  const at = Date.parse(r.created);
-  return Number.isFinite(at) && now.getTime() - at > OVERDUE_HOURS * 3_600_000;
-}
-
 /** Ngày đơn được xử lý xong (duyệt, từ chối...) nếu có. */
 export function decidedAt(r: Row): string {
   const v = (r.approvedAt ?? r.approved_at ?? r.reviewedAt ?? r.reviewed_at ?? r.updatedAt ?? r.updated_at ?? '') as unknown;
@@ -206,20 +230,15 @@ export interface ApprovalCounts {
   all: number;
   mine: number;
   processing: number;
-  overdue: number;
-  doneThisMonth: number;
   done: number;
 }
 
-export function approvalCounts(rows: readonly Row[], a: ActionAbility, now: Date = new Date()): ApprovalCounts {
-  const month = now.toISOString().slice(0, 7);
+export function approvalCounts(rows: readonly Row[], a: ActionAbility): ApprovalCounts {
   return {
     all: rows.length,
     mine: rows.filter((r) => isMine(r, a)).length,
     processing: rows.filter((r) => isProcessing(r, a)).length,
-    overdue: rows.filter((r) => isOverdue(r, now)).length,
     done: rows.filter(isDone).length,
-    doneThisMonth: rows.filter((r) => isDone(r) && decidedAt(r).slice(0, 7) === month).length,
   };
 }
 
@@ -257,14 +276,12 @@ export function appliedDateRange(r: Pick<Row, 'fromDate' | 'toDate' | 'workDate'
   return { from, to: to < from ? from : to };
 }
 
-export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: ActionAbility, now: Date = new Date()): Row[] {
+export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: ActionAbility): Row[] {
   const needle = fold(f.search);
   return rows.filter((r) => {
     if (f.tab === 'MINE' && !isMine(r, a)) return false;
     if (f.tab === 'PROCESSING' && !isProcessing(r, a)) return false;
     if (f.tab === 'DONE' && !isDone(r)) return false;
-    if (f.tab === 'OVERDUE' && !isOverdue(r, now)) return false;
-    if (f.tab === 'DONE_MONTH' && !(isDone(r) && decidedAt(r).slice(0, 7) === now.toISOString().slice(0, 7))) return false;
     if (f.kind && r.source.kind !== f.kind) return false;
     if (f.department && r.department !== f.department) return false;
     if (f.status && (f.status === 'PENDING' ? !isPendingStatus(r.status) : r.status !== f.status)) return false;
@@ -274,7 +291,7 @@ export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: Acti
     if (f.from && applied.to < f.from) return false;
     if (f.to && applied.from > f.to) return false;
     if (!needle) return true;
-    return fold(`${r.employeeName} ${r.employeeCode} ${r.reasonLabel} ${r.descriptionText} ${r.id} ${rowKindLabel(r)}`).includes(needle);
+    return fold(`${r.employeeName} ${r.employeeCode} ${r.department} ${r.reasonLabel} ${r.descriptionText} ${r.id} ${rowKindLabel(r)}`).includes(needle);
   });
 }
 
@@ -295,7 +312,7 @@ export interface FlowStep {
   state: 'done' | 'current' | 'todo' | 'rejected';
   /** Bước có từ 2 người duyệt: từng người và trạng thái (đã duyệt / đang chờ / không cần duyệt nữa...). */
   approvers?: ApproverView[];
-  /** Cách duyệt của bước nhiều người, ví dụ "Cả hai phải duyệt". */
+  /** Cách duyệt của bước nhiều người, ví dụ "Cần cả hai người duyệt". */
   modeLabel?: string;
 }
 
@@ -412,7 +429,7 @@ export function flowSteps(
         const failed = ['rejected', 'returned'].includes(s.status) || (rejected && current);
         // Người duyệt của đơn chỉ thay cho nhãn trống ở bước cuối đã xử lý, không gán cho các bước trước.
         const person =
-          s.roleTitle ||
+          personNamesOf(s.roleTitle) ||
           ((done || failed) && stepIndex === lastDecidedIndex
             ? row.approvedByName || (row.approved_by_name as string) || ''
             : '');
@@ -452,7 +469,7 @@ export function flowSteps(
     {
       key: 'approve',
       label: stepName,
-      person: many ? undefined : approverName,
+      person: many ? undefined : personNamesOf(approverName),
       time: decidedTime,
       sub: many && !finished ? `${many.approvedCount}/${many.requiredCount} đã duyệt` : directStatus,
       state: rejected ? 'rejected' : finished ? 'done' : 'current',

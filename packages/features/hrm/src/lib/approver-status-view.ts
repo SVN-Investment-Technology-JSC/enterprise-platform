@@ -53,14 +53,29 @@ export const APPROVER_STATUS_TONE: Record<ApproverStatus, string> = {
   not_required: 'bg-slate-100 text-slate-500 border-slate-200',
 };
 
-/** Tên hiển thị của một người duyệt: người thật đã quyết định, kèm chức danh được giao khi khác tên người. */
+/**
+ * Tên người trong nhãn của một suất duyệt. Nhãn suất thường kèm chức danh ("Quản lý trực tiếp (Nguyễn Tấn Thịnh)"):
+ * chỉ lấy tên người trong ngoặc cuối. Nhãn không có ngoặc là tên người hoặc, khi bước chưa phân giải được ra người cụ
+ * thể, tên chức danh/bước: giữ nguyên.
+ */
+export function personNameOf(label: string | null | undefined): string {
+  const text = (label ?? '').trim();
+  const match = /\(([^()]+)\)\s*$/.exec(text);
+  return match ? match[1].trim() : text;
+}
+
+/** Như `personNameOf` cho nhiều tên ghép bằng dấu phẩy ("Quản lý (A), Giám đốc (B)" thành "A, B"). */
+export function personNamesOf(labels: string | null | undefined): string {
+  return (labels ?? '')
+    .split(/,\s*(?![^()]*\))/)
+    .map((part) => personNameOf(part))
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** Tên hiển thị của một người duyệt: chỉ TÊN người (người thật đã quyết định, hoặc người được giao), không kèm chức danh. */
 export function approverName(item: Pick<ApproverView, 'label' | 'actorName'>): string {
-  const actor = item.actorName?.trim();
-  const label = item.label?.trim();
-  // Nhãn suất đã kèm tên người (vd "Trưởng phòng (Nguyễn A)") thì không lặp tên.
-  if (actor && label && label.includes(actor)) return label;
-  if (actor && label && actor !== label) return `${actor} (${label})`;
-  return actor || label || '—';
+  return item.actorName?.trim() || personNameOf(item.label) || '—';
 }
 
 /** Dòng phụ: giờ quyết định dd/MM/yyyy HH:mm, hoặc ai đã duyệt thay khi "không cần duyệt nữa". */
@@ -74,8 +89,8 @@ export function approverDetail(item: ApproverView): string {
 /** Cách duyệt của bước, chỉ nói khi bước có từ 2 người duyệt. */
 export function approvalModeLabel(mode: ApprovalModeView | undefined, count: number): string | null {
   if (count < 2) return null;
-  if (mode === 'all') return count === 2 ? 'Cả hai phải duyệt' : `Cả ${count} người phải duyệt`;
-  return count === 2 ? 'Một trong hai người duyệt là đủ' : 'Một người trong số họ duyệt là đủ';
+  if (mode === 'all') return count === 2 ? 'Cần cả hai người duyệt' : `Cần cả ${count} người duyệt`;
+  return 'Một người duyệt là đủ';
 }
 
 /** Người duyệt đáng hiện trong cột danh sách: bỏ người "chưa tới lượt" khi đã có bước đang chạy, giữ nguyên thứ tự. */
@@ -110,7 +125,7 @@ export function approvalColumnView(summary: ApprovalSummaryView | null | undefin
 } | null {
   if (!summary || !summary.approvers.length) return null;
   const items = columnEntries(summary).map((item, index) => {
-    const name = item.actorName?.trim() || item.label?.trim() || '—';
+    const name = approverName(item);
     const detail = approverDetail(item);
     return {
       key: `${item.stepId}:${item.slotId ?? index}`,

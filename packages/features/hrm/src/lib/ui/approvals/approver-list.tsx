@@ -21,8 +21,9 @@ const STATUS_TEXT: Record<ApproverStatus, string> = {
 };
 
 /**
- * Danh sách người duyệt của một bước nhiều người: mỗi người một dòng (tên, trạng thái, giờ quyết định dd/MM/yyyy HH:mm
- * hoặc ai đã duyệt thay). Chữ xuống dòng, không cắt "...".
+ * Danh sách người duyệt của một bước nhiều người: mỗi người một dòng, chỉ TÊN người (không kèm chức danh) và trạng thái
+ * ngắn (Đã duyệt / Đang chờ...), dưới là giờ quyết định dd/MM/yyyy HH:mm hoặc ai đã duyệt thay. `modeLabel` là dòng cách
+ * duyệt ("Cần cả hai người duyệt"). Chữ xuống dòng, không cắt "...".
  */
 export function ApproverList({
   approvers,
@@ -34,27 +35,29 @@ export function ApproverList({
   align?: 'start' | 'center';
 }) {
   return (
-    <div className={`w-full space-y-1 ${align === 'center' ? 'text-center' : 'text-left'}`} data-testid="approver-list">
-      {modeLabel ? <p className="text-[11px] font-medium text-slate-500">{modeLabel}</p> : null}
-      <ul className="space-y-1">
+    <div className={`w-full min-w-0 space-y-1.5 ${align === 'center' ? 'text-center' : 'text-left'}`} data-testid="approver-list">
+      {modeLabel ? <p className="text-[13px] font-medium text-slate-500">{modeLabel}</p> : null}
+      <ul className="space-y-1.5">
         {approvers.map((item, index) => {
           const detail = approverDetail(item);
           return (
             <li
               key={item.slotId ?? `${item.label}-${index}`}
-              className="rounded-md border border-slate-200 bg-white px-1.5 py-1"
+              className="min-w-0 rounded-lg bg-slate-50 px-2.5 py-1.5"
               data-status={item.status}
             >
-              <span className="block whitespace-normal break-words text-[12px] font-semibold text-slate-800">
-                {approverName(item)}
-              </span>
-              <span
-                className={`mt-0.5 inline-flex rounded border px-1.5 text-[11px] font-semibold ${APPROVER_STATUS_TONE[item.status]}`}
-              >
-                {APPROVER_STATUS_LABEL[item.status]}
-              </span>
+              <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${align === 'center' ? 'justify-center' : 'justify-between'}`}>
+                <span className="min-w-0 whitespace-normal break-words text-[14px] font-semibold text-slate-900">
+                  {approverName(item)}
+                </span>
+                <span
+                  className={`inline-flex shrink-0 rounded border px-1.5 text-[12px] font-semibold ${APPROVER_STATUS_TONE[item.status]}`}
+                >
+                  {APPROVER_STATUS_LABEL[item.status]}
+                </span>
+              </div>
               {detail ? (
-                <span className="block whitespace-normal break-words text-[11px] tabular-nums text-slate-500">{detail}</span>
+                <span className="block whitespace-normal break-words text-[12px] tabular-nums text-slate-500">{detail}</span>
               ) : null}
             </li>
           );
