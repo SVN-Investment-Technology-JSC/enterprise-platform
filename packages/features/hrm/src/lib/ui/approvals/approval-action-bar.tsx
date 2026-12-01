@@ -1,98 +1,119 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { CheckCircle2, PencilLine, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, MessageSquarePlus, PencilLine, X } from 'lucide-react';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { Button } from '../button';
 
 export interface ApprovalActionBarProps {
-  /** Đơn đang chọn (đổi đơn thì xoá ý kiến đang gõ). */
+  /** Đơn đang chọn (đổi đơn thì xoá ý kiến đang gõ và thu gọn ô ý kiến). */
   rowKey: string;
   busy: boolean;
   /** Loại đơn sửa được (giải trình công, làm thêm giờ, công tác, nghỉ phép, đổi ca). */
   canRevise: boolean;
+  /** Duyệt đơn, kèm ý kiến (có thể rỗng). Ném lỗi thì giữ ý kiến đang gõ. */
   onApprove: (note: string) => Promise<void>;
-  onReject: (note: string) => Promise<void>;
+  /** Mở hộp thoại từ chối, điền sẵn ý kiến đang gõ; lý do bắt buộc được hỏi ở hộp thoại. */
+  onReject: (note: string) => void;
   onRevise: () => void;
+  /** Báo có ý kiến đang gõ dở (để hộp thoại chi tiết hỏi lại trước khi đóng). */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /**
- * Hàng thao tác của người duyệt cho đơn ĐANG CHỜ DUYỆT trong "Chi tiết đơn": ô Ý kiến xử lý và ba nút Từ chối, Chỉnh sửa,
- * Phê duyệt. Từ chối kết thúc đơn (cần lý do; người nộp phải tạo đơn mới). Cần trao đổi thêm thì nhắn ở mục Trao đổi.
+ * Thanh thao tác dính đáy panel chi tiết của đơn ĐANG CHỜ người dùng duyệt: Từ chối, Chỉnh sửa, Duyệt luôn thấy được. Ô ý
+ * kiến thu gọn thành nút "Thêm ý kiến", bấm mới mở rộng. Từ chối kết thúc đơn nên cần lý do: hộp thoại từ chối hỏi lý do.
  */
 export function ApprovalActionBar(props: ApprovalActionBarProps) {
   const [note, setNote] = useState('');
-  useEffect(() => setNote(''), [props.rowKey]);
-  const hasNote = note.trim().length > 0;
-  const run = async (action: (text: string) => Promise<void>) => {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    setNote('');
+    setOpen(false);
+  }, [props.rowKey]);
+  const dirty = note.trim().length > 0;
+  const report = props.onDirtyChange;
+  useEffect(() => {
+    report?.(dirty);
+    return () => report?.(false);
+  }, [dirty, report]);
+  useEffect(() => {
+    if (open) boxRef.current?.focus();
+  }, [open]);
+  const approve = async () => {
     try {
-      await action(note.trim());
+      await props.onApprove(note.trim());
       setNote('');
+      setOpen(false);
     } catch {
       /* lỗi do màn hình cha hiển thị; giữ nguyên ý kiến đang gõ */
     }
   };
 
   return (
-    <div className="space-y-2" data-testid="approval-action-bar">
-      <textarea
-        aria-label="Ý kiến xử lý"
-        rows={2}
-        maxLength={2000}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Ý kiến xử lý (bắt buộc khi từ chối)"
-        className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-[13px] outline-none focus:border-[#d9ab00] focus:ring-2 focus:ring-[#d9ab00]/30"
-      />
-      <div className="grid grid-cols-3 gap-2">
-        <Popconfirm
-          title="Từ chối đơn này?"
-          description="Từ chối sẽ kết thúc đơn, người nộp phải tạo đơn mới. Nếu chỉ cần sửa, hãy dùng Chỉnh sửa hoặc nhắn ở mục Trao đổi."
-          okText="Từ chối"
-          cancelText="Quay lại"
-          okType="danger"
-          disabled={props.busy || !hasNote}
-          onConfirm={() => run(props.onReject)}
+    <div className="space-y-2.5" data-testid="approval-action-bar">
+      {open ? (
+        <textarea
+          ref={boxRef}
+          aria-label="Ý kiến xử lý"
+          rows={2}
+          maxLength={2000}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Ý kiến gửi kèm khi duyệt hoặc từ chối"
+          className="w-full resize-none rounded-lg border border-slate-200 px-2.5 py-1.5 text-[14px] outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-blue-700 hover:underline"
         >
-          <Button
-            variant="outline"
-            disabled={props.busy || !hasNote}
-            title={hasNote ? 'Kết thúc đơn' : 'Nhập lý do để từ chối đơn'}
-            className="h-10 w-full gap-1.5 border-rose-300 text-[14px] font-semibold text-rose-600 hover:bg-rose-50"
-          >
-            <X className="size-4" />
-            Từ chối
-          </Button>
-        </Popconfirm>
+          <MessageSquarePlus className="size-4" aria-hidden="true" />
+          {note.trim() ? 'Sửa ý kiến' : 'Thêm ý kiến'}
+        </button>
+      )}
+      <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-2">
+        <Button
+          variant="outline"
+          disabled={props.busy}
+          title="Từ chối kết thúc đơn; cần nhập lý do"
+          onClick={() => props.onReject(note.trim())}
+          className="h-12 w-full gap-1.5 border-slate-300 text-[15px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 sm:h-11"
+        >
+          <X className="size-4" />
+          Từ chối
+        </Button>
         <Button
           variant="outline"
           disabled={props.busy || !props.canRevise}
           title={
             props.canRevise
-              ? 'Sửa thông tin sai của đơn rồi lưu hoặc phê duyệt luôn'
-              : 'Loại đơn này chưa sửa trực tiếp được; hãy nhắn người nộp ở mục Trao đổi'
+              ? 'Sửa thông tin sai của đơn rồi lưu hoặc duyệt luôn'
+              : 'Loại đơn này chưa sửa trực tiếp được; hãy nhắn người nộp ở mục trao đổi'
           }
           onClick={props.onRevise}
-          className="h-10 w-full gap-1.5 border-sky-300 text-[14px] font-semibold text-sky-700 hover:bg-sky-50"
+          className="h-12 w-full gap-1.5 border-slate-300 text-[15px] font-semibold text-slate-700 sm:h-11"
         >
           <PencilLine className="size-4" />
           Chỉnh sửa
         </Button>
         <Popconfirm
-          title="Phê duyệt đơn này?"
-          description="Hành động này sẽ áp dụng các thay đổi vào hồ sơ công, phép, lương tương ứng."
-          okText="Phê duyệt"
+          title="Duyệt đơn này?"
+          description="Kết quả được áp dụng vào công, phép, lương tương ứng."
+          okText="Duyệt"
           cancelText="Quay lại"
           okType="primary"
           disabled={props.busy}
-          onConfirm={() => run(props.onApprove)}
+          onConfirm={approve}
         >
           <Button
             disabled={props.busy}
-            className="h-10 w-full gap-1.5 border-0 bg-emerald-600 text-[14px] font-semibold text-white hover:bg-emerald-700"
+            className="h-12 w-full gap-1.5 border-0 bg-blue-600 text-[15px] font-semibold text-white hover:bg-blue-700 sm:h-11"
           >
-            <CheckCircle2 className="size-4" />
-            Phê duyệt
+            <Check className="size-4" />
+            Duyệt
           </Button>
         </Popconfirm>
       </div>

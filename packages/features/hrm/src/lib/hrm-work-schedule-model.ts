@@ -823,6 +823,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   RULE_OVERRIDE_DAYS: 'Thay lịch từng ngày',
   RULE_END: 'Kết thúc lịch định kỳ',
   RULE_CANCEL: 'Hủy lịch định kỳ',
+  HOLIDAY_UPDATE: 'Sửa ngày lễ',
   HOLIDAY_CANCEL: 'Hủy ngày lễ',
   SHIFT_CHANGE: 'Đổi ca theo đơn',
 };

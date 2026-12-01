@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { HrmRequestType } from '@enterprise-platform/contracts-hrm';
 import {
   GenericRequestForm,
@@ -7,6 +7,7 @@ import {
   isFieldBlank,
   missingRequiredFields,
 } from './generic-request-form';
+import { hrmFetch } from '../hrm-api';
 
 jest.mock('../hrm-api', () => ({ hrmFetch: jest.fn(async () => ({ data: null })) }));
 
@@ -96,6 +97,23 @@ describe('GenericRequestForm', () => {
       />,
     );
     expect(screen.queryByLabelText('Từ ngày giờ (ngày)')).toBeNull();
+  });
+
+  it('loại làm việc từ xa hiện số ngày làm việc từ xa tính theo ca; loại tuỳ chỉnh khác không hỏi máy chủ', async () => {
+    const fetchMock = hrmFetch as jest.MockedFunction<typeof hrmFetch>;
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue({
+      data: { fromAt: 'a', toAt: 'b', timezone: 'Asia/Ho_Chi_Minh', totalMinutes: 480, totalHours: 8, totalDays: 1, days: [], warnings: [], errors: [] },
+    } as never);
+    const props = { employeeId: 'e1', fromAt: '2026-11-13T08:00', toAt: '2026-11-13T17:00', onTimeChange: noop, values: {}, onValuesChange: noop };
+    const plain = render(<GenericRequestForm type={type({ timeMode: 'RANGE_DATETIME' })} {...props} />);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('time-total')).toBeNull();
+    plain.unmount();
+    render(<GenericRequestForm type={type({ timeMode: 'RANGE_DATETIME', isRemote: true })} {...props} />);
+    await waitFor(() => expect(screen.getByTestId('time-total').textContent).toBe('Số ngày làm việc từ xa: 1 ngày (8 giờ)'));
+    expect(String(fetchMock.mock.calls[0][0])).toContain('kind=remote');
   });
 
   it('dựng trường theo khai báo và trả giá trị mới qua onValuesChange', () => {

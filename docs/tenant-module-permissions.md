@@ -104,6 +104,22 @@ Cấp các quyền này đích danh cho người phụ trách nghiệp vụ. Xem
 
 `procedure.instance.export` mở nút xuất CSV theo bộ lọc đang dùng. Máy chủ kiểm tra phạm vi xem trước khi trả mã, tiêu đề, quy trình, trạng thái và ngày bắt đầu của hồ sơ.
 
+## Quyền xem phép năm và quỹ nghỉ bù của chính mình
+
+`hrm.self.leave` (nhóm "Nhân sự & Công · Phép và đơn", nhãn "Xem phép năm và quỹ nghỉ bù của chính mình") cho từng nhân viên tự xem phép của riêng mình ở **Công của tôi > Phép của tôi**: phép năm theo năm (tồn đầu năm, phát sinh, đã dùng, đang chờ duyệt, còn lại, phép bảo lưu và hạn dùng), số dư quỹ nghỉ bù, các lô theo hạn dùng và sổ giao dịch của mình. Quyền thuộc họ `hrm.self.*` nên tự kéo theo `hrm.self.read`.
+
+| Action | Phạm vi dữ liệu | Dành cho |
+|---|---|---|
+| `hrm.self.leave` | Chỉ phép năm và quỹ nghỉ bù của chính người đăng nhập (route `GET /v1/me/leave-balances`, `GET /v1/me/comp-off`) | Mọi nhân viên |
+| `hrm.leave.read` | Quỹ phép và sổ phép của toàn tenant | Quản lý, nhân sự |
+| `hrm.comp_off.view` | Quỹ nghỉ bù và sổ giao dịch của toàn tenant | Quản lý, nhân sự |
+
+- Hai nhóm quyền **độc lập**: quyền toàn tenant không tự cấp quyền của chính mình và ngược lại. Quản lý muốn xem phép của mình ở màn Công của tôi thì cũng cần tích `hrm.self.leave` (quản trị `hrm.manage` có sẵn mọi quyền HRM).
+- Máy chủ lấy nhân viên từ phiên đăng nhập, route `me/*` không nhận mã nhân viên từ client nên không thể xem phép người khác. Thiếu quyền trả 403; tài khoản chưa liên kết hồ sơ nhân sự trả 404.
+- Quỹ nghỉ bù đang tắt trong cấu hình Làm thêm và nghỉ bù thì `me/comp-off` trả `enabled=false` và không có số liệu.
+- Mặc định: mọi vai trò mẫu HRM (Nhân viên, Trưởng bộ phận, Nhân sự...) và gói chọn nhanh "Cá nhân" có quyền này; tenant mới được cấp ngay.
+- **Vai trò đã có sẵn trong tenant không tự nhận quyền mới.** Quản trị vào Cài đặt > Phân quyền, tích "Xem phép năm và quỹ nghỉ bù của chính mình" cho vai trò Nhân viên (và các vai trò tuỳ chỉnh cần dùng), hoặc dùng "Đồng bộ vai trò mẫu" (chỉ đụng vai trò mẫu và gỡ cả quyền không còn trong mẫu, nên kiểm trước nếu đã chỉnh tay). Người đang đăng nhập nhận quyền ở lần làm mới quyền kế tiếp.
+
 ## Hướng dẫn thao tác
 
 ### 1. Nạp phiên bản mới

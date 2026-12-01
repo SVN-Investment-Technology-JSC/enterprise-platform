@@ -8,6 +8,22 @@ Trạng thái: **Đã có trong code** (đã viết và chạy test, chưa deplo
 Chưa mục nào được deploy. Thứ tự deploy đề xuất ở cuối tài liệu.
 
 
+## Tóm tắt nhanh đợt sửa 01-02/12/2026 (HRM)
+
+Đợt này thêm các thay đổi HRM sau (mục 13 đến 17 trong bảng bên dưới). Cột "App" cho biết nhóm mobile có phải làm gì:
+
+| Thay đổi | App |
+|---|---|
+| Đơn làm thêm giờ: có `nextDayRest` cho khoảng qua đêm, hiện theo giờ (không còn phút) | **Cần chỉnh hiển thị** |
+| Tạo đơn hộ: chỉ người được cấu hình tạo được; route `GET /request-proxy/capabilities`; lỗi 403 `HRM_PROXY_FORBIDDEN` | **Cần chỉnh** (ẩn nút, xử lý 403) |
+| Loại đơn mới "Làm việc từ xa" (`REMOTE`, nhập từ ngày giờ đến ngày giờ như nghỉ phép); ngày công có `remote`, `remoteShare` (ký hiệu ON, ON/2) | Form đơn tuỳ chỉnh dùng được ngay; hiện ON nếu app có ngày công |
+| "Phép của tôi": `GET /v1/me/leave-balances`, `GET /v1/me/comp-off`, quyền mới `hrm.self.leave` | **Màn mới** nếu app muốn cho nhân viên xem phép năm và quỹ nghỉ bù |
+| Ngày lễ: lặp hằng năm và sửa ngày lễ đã tạo (`PATCH /work-schedule-holidays/:id`) | Chỉ nhãn "Lặp hằng năm" nếu có màn ngày lễ |
+| Nghỉ bù trên báo cáo bảng công là phép (`P`, `P/2`), không còn ký hiệu NB; ON không tính cơm ca | Chỉ web (xuất Excel) |
+| Duyệt đơn (web) làm lại giao diện, bỏ cảnh báo quá hạn; Lịch biểu cho gõ giờ trực tiếp | Chỉ web |
+
+Mọi chức năng ở trên chưa deploy; thứ tự deploy và việc quản trị phải làm sau deploy nằm ở mục 6.
+
 ## Đọc trước: mobile cần làm gì
 
 **Giả định:** source app mobile đang ở bản **trước** các thay đổi này (trước 01/12/2026; riêng chat, đợt xoá lịch sử/ảnh nhóm
@@ -28,6 +44,11 @@ cho biết mỗi mục thuộc loại nào; nhóm mobile đối chiếu với so
 | 10 | Chat: xoá lịch sử phía mình, kho chia sẻ, ảnh nhóm (mục 4) | **Làm mới nếu app chưa có** (code ngày 30/11) | Ba thao tác mới của hội thoại | Trung bình |
 | 11 | Dự án, Bảng chấm công (mục 5) | **Chỉ web** | Không cần làm | Không |
 | 12 | Quy trình: xem trước tệp (mục 5) | **Tuỳ chọn** | Có route mới cấp URL xem trước; dùng nếu muốn xem tệp ngay trong app thay vì mở ngoài | Thấp |
+| 13 | HRM: đơn làm thêm giờ trả `nextDayRest`, hiện theo giờ (3.6) | **Chỉnh hiển thị** (trường mới, đổi đơn vị) | Hiện "Sáng hôm sau" cho khoảng qua đêm; đổi phút sang giờ; đơn nhiều khoảng hiện từng khoảng gọn | Cao |
+| 14 | HRM: ngày lễ lặp hằng năm, danh sách có `seriesId`/`repeatYearly` (3.7) | **Tuỳ chọn** (trường mới, chỉ nhãn) | Chỉ hiện nhãn "Lặp hằng năm" nếu app có màn danh sách ngày lễ; không cần làm gì khác | Thấp |
+| 15 | HRM: quyền tạo đơn hộ nay phải được cấu hình, route mới `capabilities` (3.8) | **Chỉnh** (lỗi 403 mới, ẩn nút) | Chỉ hiện "Tạo đơn hộ" khi `kinds` khác rỗng; xử lý 403 `HRM_PROXY_FORBIDDEN` bằng thông báo máy chủ trả | Trung bình |
+| 16 | HRM: loại đơn "Làm việc từ xa" (REMOTE), cờ `isRemote`, ngày công có `remote` và `remoteShare` (3.9) | **Tuỳ chọn** (loại đơn tuỳ chỉnh mới + trường mới) | Form đơn tuỳ chỉnh đã dùng được (nhập từ ... đến ... như đơn nghỉ phép); nếu app hiện ngày công thì hiện nhãn "ON" (`remoteShare` 1 hoặc thiếu) hoặc "ON/2" (`remoteShare` 0.5) khi `remote` | Thấp |
+| 17 | HRM: "Phép của tôi", route `me/leave-balances` và `me/comp-off`, quyền `hrm.self.leave` (3.10) | **Làm mới** (màn mới, quyền mới) | Màn xem phép năm và quỹ nghỉ bù của chính mình; chỉ hiện khi có `hrm.self.leave` | Trung bình |
 
 Cách dùng tài liệu: đọc cột "Loại"; mục "Làm mới" cần thiết kế màn/luồng mới, mục "Chỉnh" chỉ đổi hành vi hay thêm xử lý nhỏ.
 Kiểu dữ liệu chính xác nằm ở các file `packages/contracts/*` được trích dẫn trong từng mục; khi có khác biệt giữa tài liệu và contract, **contract là chuẩn**.
@@ -152,9 +173,54 @@ Hai route mới (đều trong HRM, cần đúng quyền như duyệt/tạo đơn
 - Lọc theo khoảng ngày giờ tính theo **ngày áp dụng của đơn**, không phải ngày gửi: đơn từ 29/11 đến 02/12 hiện khi lọc bất kỳ khoảng nào **giao** với 29/11–02/12.
 - Đơn không có khoảng áp dụng thì dùng ngày làm việc/ngày yêu cầu/ngày tạo. Đang xử lý ở client (`appliedDateRange`); mobile áp cùng quy tắc nếu có bộ lọc tương tự.
 
+### 3.6. Đơn làm thêm giờ: "Sáng hôm sau" và hiển thị theo giờ
+Nguồn: `HrmOtRequest`, `HrmOtGroupRange` ở `packages/contracts/hrm/src/lib/contracts-hrm.ts`; API `GET /api/hrm/v1/ot-requests` (và đơn trả về khi tạo, duyệt).
+- **Trường mới `nextDayRest`** (`NONE` | `HALF` | `FULL`) trên đơn (`HrmOtRequest`) và trên **từng khoảng** trong `groupRanges[]` của đơn nhiều khoảng. Nghĩa: `NONE` sáng hôm sau **đi làm**, `HALF` **nghỉ nửa ngày**, `FULL` **nghỉ cả ngày**. Giá trị này quyết định phân loại làm thêm / ca đêm (người duyệt phải thấy). Trường **vắng** khi API cũ hoặc tenant chưa có cột: hiện "Chưa khai báo (mặc định: đi làm)".
+- **Chỉ có nghĩa với khoảng qua đêm** (kết thúc từ 00:00 ngày kế tiếp trở đi, kể cả đúng 00:00, ví dụ 17:00 đến 00:00 hoặc 17:00 đến 03:00). Khoảng không qua đêm: ẩn dòng "Sáng hôm sau" hoặc hiện "—".
+- Nhãn: `NONE` "Đi làm", `HALF` "Nghỉ nửa ngày", `FULL` "Nghỉ cả ngày".
+- **Thời lượng làm thêm hiển thị bằng GIỜ, không hiện phút.** API vẫn trả `plannedMinutes` (phút); mobile đổi sang giờ: làm tròn 2 chữ số thập phân, bỏ số 0 thừa, dấu phẩy ("2520" phút là "42 giờ", 90 là "1,5 giờ", 45 là "0,75 giờ").
+- **Đơn nhiều khoảng:** tổng giờ = tổng `plannedMinutes` của các khoảng trong `groupRanges` (không dùng `plannedMinutes` của khoảng chính). Không xếp chồng nhiều dòng "dd/MM/yyyy HH:mm -> dd/MM/yyyy HH:mm"; mỗi khoảng một dòng gọn gồm Ngày (thứ + dd/MM), Từ giờ - Đến giờ (thêm "(hôm sau)" khi qua đêm), Số giờ, Sáng hôm sau, cuối là dòng Tổng giờ. Trên danh sách chỉ hiện khoảng đầu và nhãn "+4 khoảng · 42 giờ".
+- **Đơn OT không có "Số lượng nghỉ", "Số khoản nghỉ", "Bắt đầu", "Kết thúc"** (đó là nhãn của nghỉ phép). Thay bằng "Số khoảng làm thêm" (chỉ khi từ 2 khoảng) và "Tổng thời gian làm thêm".
+- **Đơn nghỉ phép:** `duration` (và `groupRanges[].duration`) tính theo **ngày hoặc giờ tuỳ loại nghỉ**; trường mới `leaveUnit` (`DAYS` | `HOURS`) trên `HrmLeaveRequest` cho biết đơn vị. Hiện kèm đơn vị ("2,5 ngày", "4 giờ"); vắng `leaveUnit` thì coi là ngày như trước.
+- Mục "Thời lượng OT" trong thẻ việc cần duyệt (`UniversalTaskDto`, đơn OT) nay là giờ ("10 giờ") thay vì "600 phút (~10.0 giờ)".
+- Mobile: hiện "Sáng hôm sau" cho khoảng qua đêm ở chi tiết đơn (đơn của tôi, duyệt đơn); đổi mọi chỗ hiện phút của đơn OT sang giờ; đơn nhiều khoảng hiện dạng bảng/danh sách gọn như trên.
+
 ### 3.5. Sửa lỗi dữ liệu liên quan
 - Đơn giải trình công kiểu cũ (chỉ lưu một mốc giờ) nay duyệt được bình thường (một mốc giờ chuyển thành một lần chấm vào hoặc ra).
 - Màn Người dùng của web ẩn các tài khoản nhân viên đã nghỉ (đuôi `@inactive.invalid`); app không cần xử lý.
+
+### 3.7. Ngày lễ lặp hằng năm (Cấu hình, Phân ca)
+Nguồn: `HrmHoliday`, `CreateHolidayRequest` ở `packages/contracts/hrm/src/lib/contracts-hrm.ts`; API `GET /api/hrm/v1/work-schedule-holidays`.
+- Mỗi dòng ngày lễ trả thêm `seriesId` (mã chung của các năm, `null` nếu ngày lễ tạo tay) và `repeatYearly` (`true` nếu thuộc ngày lễ lặp đang bật, `false` nếu chưa lặp hoặc đã dừng lặp). Mỗi năm vẫn là một dòng riêng với `fromDate`/`toDate` của năm đó; lịch công và lịch nhân viên không đổi cách đọc.
+- Lặp theo **dương lịch** (cùng ngày, tháng mỗi năm); Tết Nguyên đán, Giỗ Tổ (âm lịch) vẫn phải tạo từng năm. Chỉ loại `HOLIDAY` và `SPECIAL` lặp được.
+- Tạo thêm cờ `repeatYearly` trong `POST /work-schedule-holidays`, route mới `POST /work-schedule-holidays/series/:id/stop` (quyền `hrm.schedule.calendar`) dừng lặp. Đây là thao tác của HR trên web.
+- Sửa ngày lễ đã tạo: route mới `PATCH /api/hrm/v1/work-schedule-holidays/:id` (quyền `hrm.schedule.calendar`), kiểu `UpdateHolidayRequest` và `HrmUpdateHolidayResult`; mỗi dòng danh sách trả thêm `updatedAt` (gửi lại làm `expectedUpdatedAt`, lệch thì 409 `HRM_STALE_VERSION`). Lỗi nghiệp vụ trả 409 (kỳ công đã khoá, có đơn nghỉ/công tác đã duyệt, ngày lễ đã huỷ) hoặc 400 (dòng của ngày lễ lặp dời sang năm khác). Đây là thao tác của HR trên web.
+- Mobile không cần làm gì; nếu app có màn danh sách ngày lễ thì hiện nhãn "Lặp hằng năm" khi `repeatYearly` là `true`.
+
+### 3.8. Tạo đơn hộ: chỉ người được cấu hình mới tạo được
+Nguồn: `packages/modules/hrm/src/lib/infrastructure/hrm-request-proxy.ts`, route `v1/request-proxy/*`. Áp cho nghỉ phép, tăng ca, công tác, giải trình công.
+- **Quy tắc mới (máy chủ kiểm):** mục "Cấu hình tạo đơn hộ" là danh sách được phép. Người có quyền `hrm.request.create.behalf` vẫn **phải có ít nhất một dòng cấu hình đang bật áp cho mình** (đúng loại đơn; dòng để trống người được tạo hộ áp cho mọi người có quyền) thì mới tạo hộ được, và chỉ cho nhân viên nằm trong phạm vi của các dòng đó. **Không còn** phạm vi mặc định "cấp dưới", và `hrm.request.manage` **không còn** mặc nhiên cho tạo hộ. Chỉ `hrm.request.create.behalf.all`, `hrm.manage`, `tenant.manage` tạo hộ không cần cấu hình.
+- **Lỗi 403 mới** khi gọi `GET /request-proxy/candidates?kind=` hoặc route tạo đơn có `employeeId` của người khác: `error.code = HRM_PROXY_FORBIDDEN`. Có hai thông báo: "Bạn không có quyền tạo đơn hộ nhân viên." (thiếu quyền) và "Bạn chưa được cấu hình tạo đơn hộ. Liên hệ quản trị nhân sự để được thêm vào mục Cấu hình tạo đơn hộ." (có quyền nhưng chưa được cấu hình). Ngoài phạm vi vẫn là 403 `HRM_PROXY_OUT_OF_SCOPE`. Hiện thẳng `error.message` của máy chủ.
+- **Route mới `GET /api/hrm/v1/request-proxy/capabilities`** (quyền `hrm.read`, không bao giờ 403): trả `{ data: { kinds: ("leave"|"ot"|"business_trip"|"correction")[] } }`, các loại đơn người dùng tạo hộ được (phạm vi khác rỗng). **Mobile: chỉ hiện nút/ô "Tạo đơn hộ" và "Tạo cho" khi `kinds` khác rỗng**, và chỉ cho chọn các loại trong `kinds`; không dựa vào quyền `behalf` nữa.
+
+### 3.9. Loại đơn "Làm việc từ xa" và ký hiệu ON trên bảng công
+Nguồn: `HrmRequestType`, `SaveRequestTypeRequest`, `HrmDayRequest`, `HrmBoardDay` ở `packages/contracts/hrm/src/lib/contracts-hrm.ts`; migration `tenant/hrm/0094-hrm-remote-work-request-type.sql`. Chưa áp vào DB thật.
+- **Loại đơn mới `REMOTE` "Làm việc từ xa"** (loại tuỳ chỉnh, engine `GENERIC`, nhập thời gian "từ ... đến ..." như đơn nghỉ phép (`RANGE_DATETIME`, gửi `fromAt`/`toAt` dạng ngày giờ, đơn có `durationMinutes`), **không có dòng mô tả** (`description = null`, màn chọn loại đơn không hiện mô tả), không phải loại hệ thống nên quản trị sửa/tắt/xoá được). Migration tạo cho tenant đã có; tenant mới được tạo khi đọc danh mục loại đơn lần đầu. Có một trường bắt buộc "Địa điểm làm việc" (`fields`, khoá `work_location`) và danh mục lý do (`request_reasons.kind = REMOTE`: "Công việc cần tập trung", "Hỗ trợ khách hàng từ xa", "Lý do cá nhân", "Khác" bắt buộc mô tả); lý do bắt buộc chọn như mọi loại tuỳ chỉnh có danh mục lý do. Mobile dùng đúng luồng đơn tuỳ chỉnh có sẵn (`GET /request-types?engine=GENERIC`, `POST /custom-requests`), không cần màn mới.
+- **Người duyệt không hardcode:** cấu hình ở Cấu hình > đường duyệt theo loại đơn tuỳ chỉnh, mã loại `REMOTE` (`sub_type_code`), cho phép nhiều người duyệt (ANY/ALL) như các đơn khác.
+- **Trường mới `isRemote?: boolean`** trên `HrmRequestType` (và `SaveRequestTypeRequest` cho `POST`/`PATCH /request-types`): `true` là loại làm việc từ xa. Chỉ loại `GENERIC` có thời gian (`RANGE_DATETIME`, `DATE_RANGE` hoặc `SINGLE_DATE`, không phải `NONE`) đặt được, sai trả 400; loại hệ thống không đổi được. Vắng thì coi là `false`.
+- **Chặn trùng khi tạo đơn của loại có `isRemote`** (409, tiếng Việt): không có hai đơn làm việc từ xa chồng khoảng giờ (từ-đến) đang chờ duyệt hoặc đã duyệt (08:00-12:00 và 13:00-17:00 cùng ngày vẫn hợp lệ), không trùng ngày nghỉ phép hoặc công tác đang chờ duyệt hoặc đã duyệt. Mobile hiện nguyên `error.message`.
+- **Bảng công:** `HrmDayRequest.remote?: boolean` (đơn tuỳ chỉnh thuộc loại làm việc từ xa), `HrmBoardDay.remote?: boolean` và `HrmBoardDay.remoteShare?: number` (**trường mới**: phần ngày làm việc từ xa, 1 cả ngày, 0.5 nửa ngày). Đơn remote chọn khoảng "từ ngày giờ - đến ngày giờ" và được đối chiếu với **ca làm việc của từng ngày** như đơn nghỉ phép: phủ cả ca là 1, đúng nửa ca (08:00-12:00 hoặc 13:00-17:00 của ca 08:00-17:00 nghỉ trưa 12:00-13:00) là 0.5, ngoài giờ ca hoặc ngày nghỉ/lễ/chưa có lịch thì không có phần remote. `HrmBoardDay.remote = true` (kèm `remoteShare`) khi ngày là ngày làm việc theo lịch (`kind = 'WORK'`) và có đơn remote **đã duyệt** có phần rơi vào giờ ca; đơn chờ duyệt hoặc từ chối không đặt cờ (đơn vẫn có trong `requests` với `status`). Có `remote` mà không có `remoteShare` (dữ liệu cũ) thì coi như cả ngày. Hai đơn sáng + chiều cùng ngày cộng thành 1.
+- **Ký hiệu ON, ON/2 ở báo cáo bảng chấm công (xuất xlsx và xem trước):** ô ngày ghi `ON` khi `remote = true`, là ngày làm việc theo lịch và `remoteShare >= 1` (hoặc thiếu), ghi `ON/2` khi `remoteShare = 0.5`, kể cả khi có dữ liệu chấm công. Ưu tiên ô: công tác (`CT`, `CT/2`), nghỉ phép kể cả nghỉ bù (`P`, `P/2`), nghỉ không lương (`KL`, `KL/2`) cùng ngày thắng `ON` và `ON/2` (nửa ngày remote + nửa ngày nghỉ cùng ngày giữ ký hiệu nghỉ). `ON` cả ngày **không tính vào "Ngày công làm việc" và không tính cơm ca** (cơm ca bằng ngày công làm việc), chỉ cột "Làm Online" đếm. `ON/2`: nửa còn lại làm tại văn phòng nên cộng 0,5 vào "Ngày công làm việc" (và cơm ca) và "Văn phòng", cột "Làm Online" cộng 0,5. Chú giải có thêm `ON/2` "Nửa ngày làm việc từ xa".
+- **Màn Bảng công trên web** (lưới tháng, lịch tháng một nhân viên, ngăn kéo chi tiết ngày, xuất CSV) cũng ghi `ON` hoặc `ON/2` ở ô ngày theo đúng quy tắc trên (có trong chú giải, tooltip và chi tiết ngày). API bảng công thêm trường `remoteShare` (optional, tương thích ngược); ngày cuối của đơn tuỳ chỉnh là ngày của `toAt` trừ 1 ms (đơn kết thúc đúng 00:00 không lan sang ngày sau). **API xem trước thời gian đơn** `GET /requests/time-preview` nhận thêm `kind=remote` (trả `totalDays` là số ngày làm việc từ xa theo ca, không có lỗi chặn); form đơn của loại có `isRemote` hiện "Số ngày làm việc từ xa" từ API này.
+- Mobile: nếu app có màn ngày công, hiện nhãn "ON" hoặc "ON/2" theo `remoteShare` và cùng quy tắc ưu tiên; nếu không thì không cần làm gì. Form đơn REMOTE là form đơn tuỳ chỉnh có `RANGE_DATETIME` (từ ngày giờ, đến ngày giờ); nếu app muốn hiện số ngày dự kiến thì gọi `GET /requests/time-preview?kind=remote`.
+
+### 3.10. Phép của tôi: phép năm và quỹ nghỉ bù của chính mình
+Trạng thái: **Đã có trong code** (chưa deploy). Nguồn kiểu dữ liệu: `HrmMyLeaveBalances`, `HrmMyCompOff` ở `packages/contracts/hrm/src/lib/contracts-hrm-my-leave.ts`.
+- **Quyền mới `hrm.self.leave`** ("Xem phép năm và quỹ nghỉ bù của chính mình", nhóm Phép và đơn, thuộc họ `hrm.self.*`). Lấy từ `GET /api/hrm/v1/capabilities` (`actions`) hoặc `principal.permissions`; **chỉ hiện mục "Phép của tôi" khi có quyền này**. Độc lập với `hrm.leave.read` và `hrm.comp_off.view` (toàn tenant, dành cho quản lý): có quyền toàn tenant mà không có `hrm.self.leave` thì **không** gọi được hai route dưới. Vai trò mẫu và tenant mới có sẵn quyền; vai trò đã tạo trước đó phải được quản trị tích thêm trong Phân quyền, nên app xử lý 403 bằng cách ẩn mục chứ không báo lỗi.
+- `GET /api/hrm/v1/me/leave-balances?year=` (mặc định năm hiện tại, 2000 đến 2100, sai trả 400). Trả `{ data: { year, employeeId, summary, balances[] } }`: `summary` là tóm tắt phép năm (`openingBalance` tồn đầu năm, `accrued` phát sinh, `adjusted`, `entitlement` được hưởng, `used`, `pending` đang chờ duyệt, `remaining`, `available` dùng ngay được, `carryoverRemaining` phép bảo lưu và `carryoverExpiryDate` hạn, `null` khi không có), `null` nếu công ty chưa có loại phép năm; `balances[]` là từng loại phép có quỹ (kèm `leaveTypeName`, `isAnnual`, `entitlement`, `carryover`). Quỹ nghỉ bù không nằm ở đây.
+- `GET /api/hrm/v1/me/comp-off?page=&pageSize=` (mặc định trang 1, 20 dòng, tối đa 100). Trả `{ data: HrmMyCompOff }`: `enabled`, `available` còn dùng được, `reserved` đang giữ chỗ cho đơn chờ duyệt, `usageStepDays`, `nextExpiry`, `lots[]` (các lô còn số dư: `openedOn` ngày nhận, `expiresOn` hạn dùng hoặc `null`, `granted`, `remaining`, `expired`), `entries[]` (sổ giao dịch mới nhất trước: `kind` ACCRUAL/RESERVE/USAGE/RELEASE/ADJUST/EXPIRE, `days` có dấu, `occurredOn`, `expiresOn`, `reason`...) và `pagination { page, pageSize, total }`. **Quỹ nghỉ bù tắt thì `enabled = false`, mọi số bằng 0, không lô, không dòng sổ**: app hiện "Công ty chưa bật quỹ nghỉ bù". Dòng sổ không có thông tin người thao tác. Số dư dùng để xin nghỉ bù vẫn lấy từ `GET /comp-off/availability` như cũ.
+- **Bảo mật:** nhân viên luôn lấy từ phiên đăng nhập, cả hai route **không nhận `employeeId`** (không có tham số để xem người khác). Thiếu quyền trả 403 `{ statusCode, code, message }` với `message` tiếng Việt ("Bạn chưa được cấp quyền xem phép năm và quỹ nghỉ bù của chính mình."); tài khoản chưa liên kết hồ sơ nhân sự trả 404 (`HRM_EMPLOYEE_NOT_FOUND` hoặc `HRM_PROFILE_NOT_INITIALIZED`), hiện nguyên `message`. Ngày dd/MM/yyyy ở phía hiển thị; API trả ngày dạng `YYYY-MM-DD`.
+- Web: tab "Phép của tôi" trong Công của tôi (`/my-work?view=leave`).
 
 ---
 
@@ -174,6 +240,10 @@ Các route chat (`/api/platform/v1/chat`) mới gồm:
   trả URL ký mới (hạn 300 giây, `Content-Disposition: inline`), cùng quyền với route danh sách tệp; chỉ cấp cho PDF, ảnh (không SVG), docx, xlsx, csv, văn bản, video, âm thanh, loại khác trả 400.
   `downloadUrl` trong danh sách tệp cũng chỉ sống 300 giây, nên mobile mở tệp sau thời gian đó thì phải tải lại danh sách hoặc gọi route trên.
 
+- **HRM > Báo cáo > Bảng chấm công (đợt 02/12):** tab TH theo đúng file mẫu của công ty (2 dòng trống đầu, khối ký tên); nghỉ bù ghi `P`/`P/2` như phép (không còn ký hiệu và cột NB, việc tách nghỉ bù chỉ ở tab QUY-NB); tab CT có hai cột con "Ko GĐĐ", "Có GĐĐ"; tab LTG-CĐ tách giờ làm thêm và ca đêm theo ca phân loại, kèm giờ được tính (trần 40 giờ), giờ quy ra nghỉ bù và ghi chú ngày nghỉ sau ca đêm. Logic đầy đủ: `docs/hrm-logic-lam-them-nghi-bu-bang-cong.md`.
+- **HRM > Duyệt đơn (web):** màn "Đơn từ cần xử lý" làm lại dạng bảng, bấm biểu tượng mắt mở cửa sổ chi tiết, bỏ cảnh báo quá hạn, bộ lọc ngày theo ngày áp dụng.
+- **Lịch biểu (web):** ô giờ bắt đầu, giờ kết thúc cho gõ trực tiếp; thêm vị trí icon `module.calendar`.
+
 ---
 
 ## 6. Triển khai và hạ tầng
@@ -181,4 +251,9 @@ Các route chat (`/api/platform/v1/chat`) mới gồm:
 - **Biến môi trường cho `api` (core):** `HRM_API_URL` (dạng `http://hrm-api:3339/api/hrm`) và `INTERNAL_SERVICE_TOKEN`. Thiếu thì Lịch biểu chỉ có lịch tự tạo, mất nghỉ phép, công tác, sinh nhật, ngày lễ.
 - **Thứ tự deploy đề xuất:** migrator, notification-worker, các API (core, hrm, workspace), worker, rồi web. `apps/worker` cần chạy để có nhắc giờ họp.
 - **Quyền:** gói quyền của công ty (ví dụ "Ban lãnh đạo", "Quản lý") **không tự có** quyền Lịch biểu; quản trị phải tích nhóm "Lịch biểu" trong Phân quyền. Người đang đăng nhập sẽ nhận quyền mới sau khi phiên làm mới.
-- Các thay đổi trên **chưa commit/chưa deploy**; app mobile nên test trên bản local hoặc dev trước.
+- **Migration HRM mới (đợt 02/12):** `0093-hrm-holiday-series` (ngày lễ lặp hằng năm) và `0094-hrm-remote-work-request-type` (cờ `is_remote`, loại đơn mặc định `REMOTE` cùng lý do). Cả hai đã được áp tay vào DB tenant `savina` trước khi deploy (chưa ghi sổ migrator); migrator lúc deploy chạy lại, các file đều idempotent. Tenant khác sẽ nhận khi deploy.
+- **Việc quản trị sau khi deploy (không tự có):**
+  1. Phân quyền: tích "Xem phép năm và quỹ nghỉ bù của chính mình" (`hrm.self.leave`) cho vai trò cần dùng; vai trò đã tạo trong DB không tự nhận.
+  2. Cấu hình > đường duyệt: đặt người duyệt cho loại đơn tuỳ chỉnh mã `REMOTE` (savina đã có cấu hình mặc định: quản lý trực tiếp, dự phòng theo chức danh, chế độ ANY).
+  3. Phân quyền: tạo đơn hộ nay cần dòng trong Cấu hình tạo đơn hộ; gói "Nhân viên" và "Quản lý" mất khả năng tạo hộ mặc định.
+- Các thay đổi trên **chưa deploy**; app mobile nên test trên bản local hoặc dev trước.

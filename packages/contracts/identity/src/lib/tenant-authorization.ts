@@ -26,6 +26,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Xem phiếu lương của bản thân',
   },
   {
+    key: 'hrm.self.leave',
+    group: 'Nhân sự & Công · Phép và đơn',
+    label: 'Xem phép năm và quỹ nghỉ bù của chính mình',
+  },
+  {
     key: 'hrm.employee.read',
     group: 'Nhân sự & Công · Nhân sự',
     label: 'Xem hồ sơ nhân viên toàn tenant',

@@ -22,7 +22,7 @@ const CANDIDATES = [
   { employeeId: 'e2', employeeCode: 'NV002', fullName: 'Trần Thị Bình' },
 ];
 
-function setup(candidates: unknown = CANDIDATES) {
+function setup(candidates: unknown = CANDIDATES, kinds?: readonly ('leave' | 'ot' | 'business_trip' | 'correction')[]) {
   fetchMock.mockImplementation((async (path: string) => {
     if (path.startsWith('/request-proxy/candidates')) {
       if (candidates instanceof Error) throw candidates;
@@ -41,6 +41,7 @@ function setup(candidates: unknown = CANDIDATES) {
       leaveTypes={[]}
       shifts={[]}
       projects={[]}
+      kinds={kinds}
       onSubmitted={onSubmitted}
       onAbandoned={onAbandoned}
     />,
@@ -99,6 +100,17 @@ describe('ProxyRequestDialog', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await choose(/Loại đơn/, 'Tăng ca');
     await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]) === '/request-proxy/candidates?kind=ot&q=')).toBe(true));
+  });
+
+  it('chỉ liệt kê loại đơn máy chủ báo được phép và mở đúng loại đầu tiên', async () => {
+    setup(CANDIDATES, ['ot', 'business_trip']);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/request-proxy/candidates?kind=ot&q=');
+    const field = screen.getByText(/Loại đơn/).closest('label') as HTMLElement;
+    fireEvent.click(within(field).getByRole('textbox'));
+    expect(await screen.findByRole('option', { name: 'Công tác' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'Nghỉ phép' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Giải trình công' })).toBeNull();
   });
 
   it('báo lỗi khi không có quyền tạo hộ (máy chủ trả 403)', async () => {

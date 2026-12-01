@@ -77,16 +77,46 @@ Mỗi đơn có hai thông tin khác nhau, không được lẫn:
 ## Tạo đơn hộ nhân viên (nghỉ phép, tăng ca, công tác)
 
 - **Phạm vi loại đơn**: chỉ nghỉ phép (`leave`), tăng ca (`ot`) và công tác (`business_trip`). Các loại khác giữ quy tắc cũ.
-- **Quyền**: `hrm.request.create.behalf` (tạo hộ trong phạm vi cấu hình), `hrm.request.create.behalf.all` và quyền cũ
-  `hrm.request.manage` (không giới hạn phạm vi), `hrm.request.proxy.configure` (cấu hình phạm vi).
+- **Cấu hình là DANH SÁCH ĐƯỢC PHÉP** (từ 01/12/2026): chỉ người được cấu hình ở mục Cấu hình tạo đơn hộ mới tạo hộ được,
+  đúng loại đơn và đúng nhóm nhân viên đã cấu hình. Một người tạo hộ được loại đơn K cho nhân viên X khi và chỉ khi (a) có
+  quyền `hrm.request.create.behalf` VÀ (b) có ít nhất một dòng cấu hình đang bật áp cho mình với loại K (dòng chỉ định đúng
+  tài khoản đó, hoặc dòng để trống người được tạo hộ = mọi người có quyền tạo hộ) và X nằm trong phạm vi của các dòng đó
+  (hợp các dòng). Không còn phạm vi mặc định "cấp dưới": không có dòng nào áp thì 403 `HRM_PROXY_FORBIDDEN` ("Bạn chưa được
+  cấu hình tạo đơn hộ. Liên hệ quản trị nhân sự để được thêm vào mục Cấu hình tạo đơn hộ."); thiếu quyền `behalf` thì 403 cùng
+  mã với thông báo "Bạn không có quyền tạo đơn hộ nhân viên."; ngoài phạm vi thì 403 `HRM_PROXY_OUT_OF_SCOPE`.
+- **Quyền**: `hrm.request.create.behalf` (điều kiện đủ điều kiện, cần thêm dòng cấu hình), `hrm.request.proxy.configure`
+  (cấu hình). Ngoại lệ không cần cấu hình và không giới hạn phạm vi: `hrm.request.create.behalf.all` (cấp đích danh trong
+  Phân quyền), `hrm.manage`, `tenant.manage`. `hrm.request.manage` (duyệt/quản lý đơn) KHÔNG còn mặc nhiên cho tạo hộ.
 - **Phạm vi động** (bảng `hrm_schema.request_proxy_rules`, màn Thiết lập > Đơn từ & phê duyệt > Tạo đơn hộ): mỗi cấu hình
-  áp cho mọi người có quyền hoặc một tài khoản, theo loại đơn, với phạm vi `SUBORDINATES` (cấp dưới theo sơ đồ tổ chức),
-  `SAME_UNIT`, `UNIT_LIST` (gồm đơn vị con), `EMPLOYEE_LIST` hoặc `ALL`. Nhiều cấu hình cùng áp thì lấy hợp; không có cấu
-  hình nào áp thì mặc định chỉ cấp dưới.
+  áp cho mọi người có quyền (để trống người được tạo hộ) hoặc một tài khoản, theo loại đơn, với phạm vi `SUBORDINATES` (cấp
+  dưới theo sơ đồ tổ chức), `SAME_UNIT`, `UNIT_LIST` (gồm đơn vị con), `EMPLOYEE_LIST` hoặc `ALL`. Nhiều cấu hình cùng áp
+  thì lấy hợp.
 - **Ghi dấu**: cột `submitted_by`, `created_on_behalf`, `on_behalf_reason`, `on_behalf_by_name` trên ba bảng đơn; nhật ký
   `REQUEST_CREATE_ON_BEHALF`; sự kiện `hrm.request.created-on-behalf` báo cho chủ đơn. Lý do tạo hộ bắt buộc (tối đa 500 ký tự).
 - **Chốt chặn nghiệp vụ** chạy theo nhân viên được tạo hộ (kỳ công, chồng đơn, quỹ phép, ca, hạn mức tháng...), không theo người tạo.
 - **Duyệt**: người tạo hộ không duyệt, từ chối hay huỷ hiệu lực đơn do chính mình tạo hộ (kể cả khi tenant cho tự duyệt);
   rút đơn không bị chặn.
-- **API**: `GET /request-proxy/candidates?kind=&q=` (danh sách chọn), `GET/POST/PUT/DELETE /request-proxy/rules` (cấu hình);
-  route tạo đơn nhận thêm `employeeId` của nhân viên và `onBehalfReason`.
+- **API**: `GET /request-proxy/candidates?kind=&q=` (danh sách chọn; 403 khi chưa được cấu hình),
+  `GET /request-proxy/capabilities` (trả `{ kinds: [...] }`: các loại đơn người dùng tạo hộ được, có phạm vi khác rỗng; không
+  bao giờ 403; giao diện chỉ hiện nút "Tạo đơn hộ" khi `kinds` khác rỗng), `GET/POST/PUT/DELETE /request-proxy/rules` (cấu
+  hình); route tạo đơn nhận thêm `employeeId` của nhân viên và `onBehalfReason`.
+
+## Làm việc từ xa (ký hiệu ON trên bảng công)
+
+- **Là loại đơn tuỳ chỉnh** (Cấu hình > Loại đơn, engine GENERIC, bảng `custom_requests`), không phải engine mới. Mã `REMOTE` "Làm việc từ xa"
+  được migration `0094-hrm-remote-work-request-type` tạo sẵn cho tenant đã có (tenant mới được tạo khi đọc danh mục lần đầu): nhập thời gian
+  "từ ... đến ..." y như đơn nghỉ phép (`RANGE_DATETIME`, form dùng `RequestTimeRange`), **không có dòng mô tả** ở màn chọn loại (`description = NULL`), trường bắt buộc "Địa điểm làm việc", lý do trong danh mục `request_reasons` (`kind = REMOTE`, cấu hình được),
+  mô tả tự do như mọi đơn. Quản trị sửa tên, trường, lý do, bật/tắt, xoá được vì không phải loại hệ thống.
+- **Cờ ON** là cột `request_reason_categories.is_remote` (`HrmRequestType.isRemote`), bật bằng công tắc "Hiển thị ký hiệu ON (làm việc từ xa) trên
+  bảng công" ở hộp thoại loại đơn. Chỉ loại GENERIC có thời gian (`RANGE_DATETIME`, `DATE_RANGE`, `SINGLE_DATE`) bật được, không cho "Không có thời gian" (`NONE`) (ràng buộc ở DB, API và hộp thoại).
+  Loại tuỳ chỉnh không bật cờ vẫn chỉ ghi nhận và duyệt, không đụng bảng công.
+- **Người duyệt không hardcode**: cấu hình ở đường duyệt theo loại đơn tuỳ chỉnh với mã loại `REMOTE` (`sub_type_code`), duyệt trực tiếp hoặc qua
+  quy trình, một hay nhiều người duyệt (ANY/ALL) như các đơn khác. **Tạo hộ**: đơn tuỳ chỉnh (kể cả REMOTE) chưa nằm trong `PROXY_KINDS` của cấu hình tạo hộ (chỉ nghỉ phép, tăng ca, công tác, giải trình công), nên chỉ người có `hrm.request.manage` tạo hộ được; mục Cấu hình tạo đơn hộ chưa áp cho loại này.
+- **Chống trùng khi tạo đơn** (loại có cờ): không có hai đơn làm việc từ xa chồng khoảng giờ [từ, đến) cùng chờ duyệt hoặc đã duyệt (08:00-12:00 và 13:00-17:00 cùng ngày vẫn hợp lệ); không trùng ngày nghỉ phép
+  hoặc công tác đang chờ hoặc đã duyệt (409, thông báo tiếng Việt). Chiều ngược lại (nghỉ phép, công tác tạo sau trùng ngày đơn remote) không bị chặn;
+  khi đó nghỉ phép/công tác thắng ON ở báo cáo.
+- **Bảng công**: `loadBoard` nạp cờ của loại cho đơn tuỳ chỉnh (`HrmDayRequest.remote`); ngày là ngày làm việc theo lịch (`kind = WORK`) có đơn remote **đã duyệt** chạm tới ngày đó và khoảng đơn **rơi vào giờ làm việc của ca** thì `HrmBoardDay.remote = true` kèm `remoteShare` (xem mục dưới). Các ngày đơn chạm tới là mọi ngày địa phương từ ngày của `from_at` đến ngày của `to_at` trừ 1 ms (đơn kết thúc đúng 00:00 không lan sang ngày sau). Đơn chờ duyệt hoặc từ chối chỉ hiện trong danh sách đơn của ngày. Ngày nghỉ tuần, lễ, chưa có lịch không đặt cờ; đơn nằm hoàn toàn ngoài giờ ca (ví dụ 18:00-20:00) hoặc chỉ trùng giờ nghỉ trưa không có phần remote nên không đặt cờ.
+- **Phần ngày làm việc từ xa (`HrmBoardDay.remoteShare`)**: đơn remote là xin làm ở nhà trong khi ngày đó đã có ca làm việc, nên khoảng "từ ... đến ..." được đối chiếu với **ca của chính ngày đó** (giờ ca và giờ nghỉ trưa của lịch phân ca) giống cách đơn nghỉ phép tính số ngày (`computeRequestTime`/`leaveDayWeight`). Hàm thuần `remoteShareOf` (domain `timesheet-day`): phút làm việc của khoảng trong ca (đã trừ nghỉ trưa, hợp các đơn chồng nhau, không cộng trùng); phủ cả ca (>= ca - 1 phút) là **1**; đúng nửa ca (dung sai 5 phút, ví dụ 08:00-12:00 hoặc 13:00-17:00 của ca 08:00-17:00 nghỉ trưa 12:00-13:00) là **0.5**; phần khác quy về bội số 0.5 gần nhất (tối thiểu 0.5, tối đa 1); không có phút nào trong ca là **0** (không có phần remote). Hai đơn sáng + chiều cùng ngày cộng thành 1. Khác đơn nghỉ ở một điểm: "cả ngày" luôn là 1 dù ca ngắn (ca sáng thứ Bảy 4 giờ phủ trọn là 1, không phải 0.5) vì làm từ xa cả ca thì không còn phần làm tại văn phòng. Đơn không có giờ (loại nhập theo ngày, dữ liệu cũ) hoặc ngày không có thông tin ca tính cả ngày (1). `remote` boolean vẫn giữ để tương thích; có `remote` mà thiếu `remoteShare` thì coi như cả ngày.
+- **Số ngày xem trước khi tạo đơn**: `GET /requests/time-preview?kind=remote` (cùng hàm `remoteShareOf`, `computeRemoteTime`) trả `totalDays` = tổng phần ngày làm việc từ xa của từng ngày làm việc trong khoảng (ngày nghỉ, lễ, chưa phân ca và phần ngoài ca chỉ là cảnh báo, không có lỗi chặn gửi đơn). Form đơn của loại có `isRemote` hiện "Số ngày làm việc từ xa: X ngày (Y giờ)", nên con số xem trước chính là số ngày bảng công sẽ ghi ON / ON/2.
+- **Ô ngày ở báo cáo bảng chấm công** (`payrollDayCell`): ngày làm việc theo lịch có `remote` ghi `ON` khi `remoteShare >= 1` (hoặc thiếu), `ON/2` khi `remoteShare = 0.5`, kể cả khi có dữ liệu chấm công. Ưu tiên: công tác, nghỉ phép (kể cả nghỉ bù, ghi `P`), nghỉ không lương cùng ngày (kể cả nửa ngày) thắng ON và ON/2: nửa ngày remote cộng nửa ngày nghỉ phép/công tác cùng ngày giữ ký hiệu nghỉ/công tác (`P/2`, `CT/2`, `KL/2`), `ON/2` không hiện và ngày đó là "nửa nghỉ, nửa remote" nhưng bảng không tách (giới hạn). ON cả ngày **không cộng vào "Ngày công làm việc"**, nên **không tính cơm ca** (cơm ca = ngày công làm việc), chỉ cột "Làm Online" đếm. `ON/2`: nửa ngày còn lại làm tại văn phòng nên **cộng 0,5 vào "Ngày công làm việc" (và cơm ca) và "Văn phòng"**, cột "Làm Online" cộng 0,5. Công thức Excel: Làm Online = `COUNTIF(ON) + COUNTIF(ON/2)*0.5`; Ngày công làm việc và Văn phòng cộng thêm `COUNTIF(ON/2)*0.5`. `ON/2` rơi vào ngày có sức chứa thấp (thứ Bảy ca 4 giờ, sức chứa 0,5) chỉ trừ nửa phần chênh sức chứa (0,25) khỏi ngày công, như P/2 nhưng theo phần 0,5 mà ON/2 đóng góp.
+- **Màn Bảng công (web)**: lưới tháng, lịch tháng của một nhân viên, tooltip, chip chi tiết ngày và xuất CSV ghi `ON` hoặc `ON/2` ở ô ngày theo đúng quy tắc của `payrollDayCell` (hàm `remoteOnSymbol`/`isRemoteOnDay`: dùng chung quy tắc, nên công tác, nghỉ bù, nghỉ phép thắng ON và ngày có công thực tế vẫn ghi ON). Chú giải "Chú thích số công" có mục ON và ON/2, tooltip của ô có dòng "ON: Làm việc từ xa" / "ON/2: nửa ngày làm việc từ xa" (hoặc "Có đơn làm việc từ xa đã duyệt" khi ngày giữ ký hiệu khác), ngăn kéo chi tiết ngày có chip "ON · Làm việc từ xa" / "ON/2 · Nửa ngày làm việc từ xa" và đơn nằm trong danh sách đơn của ngày.

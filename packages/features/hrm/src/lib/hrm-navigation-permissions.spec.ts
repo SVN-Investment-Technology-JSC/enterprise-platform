@@ -27,7 +27,7 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(groupTitles(actions)).toEqual(['TỔNG QUAN', 'CÁ NHÂN']);
     expect(visibleHrefs(actions)).toEqual(['/', '/my-work', '/requests', '/profile']);
     expect(visibleLabels(actions)).not.toContain('Giám sát chấm công');
-    expect(visibleTabs(actions, '/my-work' as HrmHubPath)).toEqual(['timesheet']);
+    expect(visibleTabs(actions, '/my-work' as HrmHubPath)).toEqual(['timesheet', 'leave']);
     expect(visibleTabs(actions, '/profile')).toEqual(['profile', 'payslips']);
   });
 
@@ -123,6 +123,27 @@ describe('HRM sidebar visibility per sample role', () => {
     expect(visibleTabs(expandTenantActions(['hrm.comp_off.view']), '/leave')).toEqual(['comp-off', 'adjustments']);
     for (const path of ['/employees'] as HrmHubPath[])
       for (const tab of HRM_HUBS[path]) expect(tab.id).not.toBe('leave');
+  });
+});
+
+describe('Phép của tôi (tab trong Công của tôi)', () => {
+  const myWorkTabs = (actions: readonly string[]) => visibleTabs(actions, '/my-work' as HrmHubPath);
+
+  it('chỉ hiện khi có hrm.self.leave; quyền xem toàn tenant không thay cho quyền của chính mình', () => {
+    const tab = HRM_HUBS['/my-work'].find((t) => t.id === 'leave');
+    expect(tab).toMatchObject({ label: 'Phép của tôi', permissions: ['hrm.self.leave'] });
+    expect(myWorkTabs(expandTenantActions(['hrm.self.leave']))).toEqual(['timesheet', 'leave']);
+    // Vai trò cũ (chưa tích quyền mới) không thấy tab, dù có quyền xem quỹ phép và quỹ nghỉ bù toàn tenant.
+    const legacy = expandTenantActions(['hrm.self.read', 'hrm.leave.read', 'hrm.comp_off.view']);
+    expect(myWorkTabs(legacy)).toEqual(['timesheet']);
+    expect(myWorkTabs(expandTenantActions(['hrm.self.read']))).toEqual(['timesheet']);
+  });
+
+  it('mọi vai trò mẫu HRM đều thấy tab; trang Công của tôi mở được chỉ với quyền mới', () => {
+    for (const key of ['employee', 'department-head', 'hr-profile', 'timekeeper', 'comp-ben', 'hrm-admin'])
+      expect(myWorkTabs(actionsOf(key))).toContain('leave');
+    expect(visibleHrefs(expandTenantActions(['hrm.self.leave']))).toContain('/my-work');
+    expect(new Set(hrmPagePermissions['/my-work'])).toEqual(new Set(['hrm.self.read', 'hrm.self.leave']));
   });
 });
 

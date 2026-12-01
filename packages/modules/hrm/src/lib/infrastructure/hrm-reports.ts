@@ -111,6 +111,9 @@ export const REPORT_COLUMNS: Record<HrmReportKind, readonly HrmReportColumn[]> =
     col('nextDay', 'Sáng hôm sau'),
     col('hours', 'Số giờ làm thêm'),
     col('totalHours', 'Tổng số giờ', true, 'number'),
+    // Phân loại theo chính sách làm thêm (ca đã ghi khi duyệt); trống khi tháng chưa bật quy tắc hoặc đơn chưa được phân loại.
+    col('otHoursFinal', 'Giờ làm thêm (đã phân loại)', false, 'number'),
+    col('nightHoursFinal', 'Giờ ca đêm (đã phân loại)', false, 'number'),
     col('otType', 'Loại làm thêm', false),
     col('projectCode', 'Mã dự án liên quan', false),
     col('projectName', 'Dự án liên quan'),
@@ -233,6 +236,29 @@ const OT_GROUPS_SQL = `
       GROUP BY COALESCE(x.group_id, x.id)
    ) g ON g.gid = r.id
    WHERE r.tenant_id = $1 AND (r.group_id IS NULL OR r.group_id = r.id)`;
+
+/** Giờ làm thêm và giờ ca đêm đã phân loại theo từng đơn (bảng ca có thể chưa có ở tenant cũ). */
+async function otBlockSplit(db: Db, tenant: string, ids: readonly string[]): Promise<Map<string, { ot: number; night: number }>> {
+  const map = new Map<string, { ot: number; night: number }>();
+  if (!ids.length) return map;
+  const ready = await db.query(`SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`);
+  if (ready.rows[0]?.ok !== true) return map;
+  const res = await db.query(
+    `SELECT ot_request_id, sum(ot_hours_final)::float AS ot, sum(night_hours_final)::float AS night
+       FROM hrm_schema.overtime_blocks WHERE tenant_id = $1 AND ot_request_id = ANY($2::uuid[]) GROUP BY ot_request_id`,
+    [tenant, ids],
+  );
+  for (const r of res.rows) map.set(r.ot_request_id as string, { ot: Number(r.ot), night: Number(r.night) });
+  return map;
+}
+
+/** Cộng giờ phân loại của các khoản trong một đơn (đơn nhiều khoảng gồm nhiều dòng); thiếu phân loại của khoản nào thì để trống cả đơn. */
+function otSplitCells(ids: readonly string[], split: ReadonlyMap<string, { ot: number; night: number }>) {
+  const parts = ids.map((id) => split.get(id));
+  if (!parts.length || parts.some((p) => !p)) return { otHoursFinal: null, nightHoursFinal: null };
+  const sum = (key: 'ot' | 'night') => Math.round(parts.reduce((n, p) => n + (p as { ot: number; night: number })[key], 0) * 100) / 100;
+  return { otHoursFinal: sum('ot'), nightHoursFinal: sum('night') };
+}
 
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
@@ -451,7 +477,7 @@ export async function loadOvertimeReport(db: Db, tenant: string, f: HrmReportFil
   const statusSql = f.statuses?.length ? ` AND r.status = ANY(${p.add(f.statuses)}::text[])` : '';
   const { rows, total } = await withTotal(
     db,
-    `SELECT r.status, r.reason, r.ot_type, r.windows, r.next_day, r.hours, r.total_hours, r.current_assignee_name, r.on_behalf_by_name,
+    `SELECT r.ids, r.status, r.reason, r.ot_type, r.windows, r.next_day, r.hours, r.total_hours, r.current_assignee_name, r.on_behalf_by_name,
             ${day('r.start_date')} AS start_on, ${day('r.end_date')} AS end_on, ${approvalSelect('r')}, ${projectSql('r.ids', 'ot')}, ${EMP_COLS}
        FROM (${OT_GROUPS_SQL}) r
        JOIN hrm_schema.employee_directory ed ON ed.tenant_id = r.tenant_id AND ed.employee_id = r.employee_id
@@ -459,6 +485,7 @@ export async function loadOvertimeReport(db: Db, tenant: string, f: HrmReportFil
       ORDER BY ed.full_name, r.start_date, r.id`,
     p.values,
   );
+  const split = await otBlockSplit(db, tenant, rows.flatMap((r) => (Array.isArray(r.ids) ? (r.ids as string[]) : [])));
   return finish(
     'overtime',
     rows.map((r) => ({
@@ -470,6 +497,7 @@ export async function loadOvertimeReport(db: Db, tenant: string, f: HrmReportFil
       nextDay: str(r.next_day),
       hours: str(r.hours),
       totalHours: num(r.total_hours),
+      ...otSplitCells(Array.isArray(r.ids) ? (r.ids as string[]) : [], split),
       otType: str(r.ot_type),
       projectCode: str(r.project_code),
       projectName: str(r.project_name),

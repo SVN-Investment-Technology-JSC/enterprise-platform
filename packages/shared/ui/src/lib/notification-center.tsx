@@ -1078,10 +1078,11 @@ const MODULE_SLOTS: Readonly<Partial<Record<NotificationRecord['module'], AppIco
   identity: 'nav.account',
   correspondence: 'module.correspondence',
   chat: 'module.chat',
+  calendar: 'module.calendar',
 };
 
 /** Nhóm có icon phân hệ (tự mang nền và bo góc) thì icon lấp đầy ô; còn lại là icon nhỏ trên nền màu theo nhóm. */
-const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set(['correspondence', 'chat']);
+const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set(['correspondence', 'chat', 'calendar']);
 
 function NotificationAvatar({
   module,

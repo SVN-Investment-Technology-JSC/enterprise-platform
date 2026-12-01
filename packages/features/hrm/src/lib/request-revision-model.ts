@@ -29,7 +29,7 @@ export function notRevisableNote(kind: string | null | undefined): string {
     case 'profile_correction':
       return 'Đơn đính chính hồ sơ là thông tin cá nhân do nhân viên tự khai báo nên người duyệt không sửa thay.';
     default:
-      return 'Loại đơn này có biểu mẫu riêng nên chưa sửa trực tiếp được; hãy trả lại để người nộp bổ sung.';
+      return 'Loại đơn này có biểu mẫu riêng nên chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.';
   }
 }
 

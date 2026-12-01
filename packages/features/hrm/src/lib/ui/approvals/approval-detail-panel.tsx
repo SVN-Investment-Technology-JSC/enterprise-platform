@@ -3,37 +3,40 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
-  FileText,
   Layers,
   Paperclip,
   Workflow,
   X,
 } from 'lucide-react';
 import { formatTime } from '@enterprise-platform/shared-ui';
+import { formatDateTimeVn } from '../../request-time-format';
 import { hrmFetch } from '../../hrm-api';
 import { procedureInstanceHref } from '../../hrm-approval-kinds';
 import {
   isTerminalProcedureStatus,
   procedureFieldsOf,
-  type ProcedureActionKind,
   type ProcedureProgressData,
 } from '../../procedure-progress-view';
 import { Badge } from '../badge';
 import { Button } from '../button';
 import { ProcedureProgressPanel } from '../procedure-progress-panel';
 import {
-  detailFields,
+  detailFieldsOf,
   flowSteps,
   initialsOf,
   isUnpaidOt,
   kindChip,
+  leaveQuantityLabel,
   rowKindLabel,
   states,
   statusTone,
   type Row,
 } from './approvals-model';
 import { RequestThread } from './request-thread';
+import { rowContent } from './approval-list-model';
 import { ApprovalActionBar } from './approval-action-bar';
 import { RequestRevisionDialog } from '../request-revision-dialog';
 import { revisionKindOf } from '../../request-revision-model';
@@ -41,26 +44,68 @@ import { ApproverList } from './approver-list';
 import type { ApprovalSummaryView } from '../../approver-status-view';
 import { OnBehalfName } from '../on-behalf-name';
 import { requestProjectName } from '../request-project-info';
+import { OT_NEXT_DAY_REST_UNKNOWN, OT_NEXT_DAY_REST_LABELS, otRequestView } from '../../ot-request-view';
+import { OtRangesTable } from '../ot-ranges-table';
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** "26/11/2026 17:00 -> 27/11/2026 03:00" đọc thành "... đến ...". */
+const readable = (text: string) => text.replace(/ -> /g, ' đến ');
+
+/** Một mục của lưới "Thông tin chính": nhãn nhỏ phía trên, giá trị chữ to phía dưới; `wide` chiếm cả hai cột. */
+function Field({ label, children, wide = false }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="grid grid-cols-[132px_1fr] gap-3 py-1.5 text-[13px]">
-      <dt className="text-slate-500">{label}</dt>
-      <dd className="min-w-0 whitespace-pre-line break-words font-medium tabular-nums text-slate-900">{children}</dd>
+    <div className={`min-w-0 ${wide ? 'sm:col-span-2' : ''}`}>
+      <dt className="text-[13px] text-slate-500">{label}</dt>
+      <dd className="mt-0.5 min-w-0 whitespace-pre-line break-words text-[15px] font-medium tabular-nums text-slate-900">{children}</dd>
     </div>
+  );
+}
+
+/** Thời gian của đơn làm thêm: một khoảng hiện dòng chữ + sáng hôm sau; nhiều khoảng hiện bảng gọn từng khoảng và tổng giờ. */
+function OtTimeFields({ view }: { view: ReturnType<typeof otRequestView> }) {
+  if (!view.multi) {
+    const only = view.ranges[0];
+    return (
+      <>
+        <Field label="Thời gian" wide>
+          <span data-testid="ot-period">{readable(only?.periodText || '—')}</span>
+        </Field>
+        <Field label="Tổng thời gian làm thêm">
+          <span data-testid="ot-total">{view.totalLabel}</span>
+        </Field>
+        {only?.crossesMidnight ? (
+          <Field label="Sáng hôm sau">
+            <span data-testid="ot-next-day-rest">{only.nextDayRest ? OT_NEXT_DAY_REST_LABELS[only.nextDayRest] : OT_NEXT_DAY_REST_UNKNOWN}</span>
+          </Field>
+        ) : null}
+      </>
+    );
+  }
+  return (
+    <>
+      <Field label="Số khoảng làm thêm">{view.count}</Field>
+      <Field label="Tổng thời gian làm thêm">
+        <span data-testid="ot-total">{view.totalLabel}</span>
+      </Field>
+      <div className="min-w-0 sm:col-span-2">
+        <dt className="mb-1 text-[13px] text-slate-500">Các khoảng làm thêm</dt>
+        <dd className="min-w-0">
+          <OtRangesTable view={view} />
+        </dd>
+      </div>
+    </>
   );
 }
 
 const STEP_STYLE: Record<'done' | 'current' | 'todo' | 'rejected', string> = {
   done: 'bg-emerald-500 text-white',
-  current: 'bg-orange-500 text-white',
+  current: 'bg-blue-600 text-white',
   todo: 'bg-slate-200 text-slate-500',
   rejected: 'bg-rose-500 text-white',
 };
 const STEP_TEXT: Record<'done' | 'current' | 'todo' | 'rejected', string> = {
-  done: 'text-slate-500',
-  current: 'font-semibold text-orange-600',
-  todo: 'text-slate-400',
+  done: 'text-emerald-700',
+  current: 'font-semibold text-blue-700',
+  todo: 'text-slate-500',
   rejected: 'font-semibold text-rose-600',
 };
 
@@ -76,7 +121,10 @@ function formatClockTime(val: unknown): string {
   return time || String(val);
 }
 
-/** Quy trình phê duyệt dạng các chấm nối nhau: người gửi, từng bước duyệt. */
+/**
+ * Các bước phê duyệt xếp dọc ngắn gọn: người gửi, rồi từng bước duyệt. Mỗi bước có tên bước, TÊN người duyệt (không kèm
+ * chức danh) và trạng thái; bước nhiều người liệt kê từng người kèm dòng cách duyệt.
+ */
 export function FlowStepper({
   row,
   progress,
@@ -89,30 +137,28 @@ export function FlowStepper({
 }) {
   const steps = flowSteps(row, progress, direct);
   return (
-    <ol aria-label="Quy trình phê duyệt" className="flex items-start" data-testid="flow-stepper">
+    <ol aria-label="Quy trình phê duyệt" data-testid="flow-stepper">
       {steps.map((s, i) => (
-        <li key={s.key} className="relative flex min-w-0 flex-1 flex-col items-center text-center px-1" data-state={s.state}>
-          {i > 0 ? <span aria-hidden="true" className={`absolute right-1/2 top-3.5 h-0.5 w-full ${steps[i - 1].state === 'done' ? 'bg-emerald-300' : 'bg-slate-200'}`} /> : null}
-          <span className={`relative z-10 flex size-7 items-center justify-center rounded-full text-[13px] font-bold ${STEP_STYLE[s.state]}`}>
+        <li key={s.key} className="relative flex gap-3 pb-4 last:pb-0" data-state={s.state}>
+          {i < steps.length - 1 ? (
+            <span aria-hidden="true" className={`absolute bottom-0 left-[13px] top-7 w-0.5 ${s.state === 'done' ? 'bg-emerald-300' : 'bg-slate-200'}`} />
+          ) : null}
+          <span className={`relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${STEP_STYLE[s.state]}`}>
             {s.state === 'done' ? <Check className="size-4" /> : s.state === 'rejected' ? <X className="size-4" /> : i + 1}
           </span>
-          <span className="mt-1.5 max-w-full whitespace-normal break-words px-1 text-[13px] font-semibold text-slate-800">{s.label}</span>
-          {s.person && (
-            <span className="max-w-full whitespace-normal break-words px-0.5 text-[12px] font-medium text-slate-700">
-              {s.person}
-            </span>
-          )}
-          {s.time ? (
-            <span className="max-w-full px-0.5 text-[11px] font-mono text-slate-500 whitespace-nowrap">
-              {s.time}
-            </span>
-          ) : null}
-          <span className={`max-w-full whitespace-normal break-words px-0.5 text-[11px] ${STEP_TEXT[s.state]}`}>{s.sub}</span>
-          {s.approvers ? (
-            <div className="mt-1 w-full">
-              <ApproverList approvers={s.approvers} modeLabel={s.modeLabel} align="center" />
-            </div>
-          ) : null}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="break-words text-[14px] font-semibold text-slate-900">{s.label}</p>
+            {s.person ? <p className="break-words text-[14px] text-slate-800">{s.person}</p> : null}
+            <p className={`break-words text-[13px] ${STEP_TEXT[s.state]}`}>
+              {s.sub}
+              {s.time ? <span className="font-normal text-slate-500"> · {s.time}</span> : null}
+            </p>
+            {s.approvers ? (
+              <div className="pt-1">
+                <ApproverList approvers={s.approvers} modeLabel={s.modeLabel} />
+              </div>
+            ) : null}
+          </div>
         </li>
       ))}
     </ol>
@@ -132,11 +178,21 @@ export interface ApprovalDetailPanelProps {
   canProcedure: boolean;
   /** Hủy phê duyệt đơn đã duyệt (hoàn tác kết quả, đơn về chờ duyệt). */
   canReverse: boolean;
+  /** Duyệt đơn (trực tiếp hoặc qua quy trình: màn hình cha chọn đường đi), kèm ý kiến. Ném lỗi thì giữ ý kiến đang gõ. */
   onApprove: (note: string) => Promise<void>;
-  onReject: (note: string) => Promise<void>;
-  onProcedureAction: (action: ProcedureActionKind, comment: string) => Promise<void>;
+  /** Mở hộp thoại từ chối (hỏi lý do bắt buộc), điền sẵn ý kiến đang gõ. */
+  onReject: (note: string) => void;
   onReverse: () => void;
   onError: (message: string) => void;
+  /** Chuyển sang đơn trước / sau trong danh sách đang hiện (không truyền thì ẩn nút). */
+  onPrev?: () => void;
+  onNext?: () => void;
+  /** Vị trí trong danh sách, ví dụ "3 / 10". */
+  position?: string;
+  /** Có ý kiến đang gõ dở (để hộp thoại chi tiết hỏi lại trước khi đóng). */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Mở sẵn hộp chỉnh sửa đơn (chọn "Chỉnh sửa" ở menu của dòng). */
+  autoRevise?: boolean;
   /** Tăng lên sau mỗi quyết định để luồng trao đổi tải lại ý kiến vừa ghi. */
   threadRefresh: number;
   /** Tin nhắn cần làm nổi khi mở từ thông báo (?comment=). */
@@ -147,65 +203,97 @@ export interface ApprovalDetailPanelProps {
   onRevise?: (fields: Record<string, unknown>, options: { approve: boolean; note: string }) => Promise<void>;
 }
 
-/** Chi tiết đơn bên phải danh sách: thông tin, quy trình phê duyệt, trao đổi; đơn chờ duyệt có Từ chối, Chỉnh sửa, Phê duyệt; đơn đã duyệt có Hủy phê duyệt. */
+const SECTION_TITLE = 'mb-3 text-[15px] font-bold text-slate-900';
+
+/**
+ * Nội dung hộp thoại chi tiết đơn (xem `ApprovalDetailModal`). Đầu: chuyển đơn trước / sau, tên người gửi, loại đơn, trạng
+ * thái. Giữa (cuộn): "Nội dung", "Thông tin chính" lưới 2 cột, "Người duyệt", tiến trình quy trình, trao đổi. Đáy (dính,
+ * luôn thấy): Từ chối, Chỉnh sửa, Duyệt cho đơn chờ người dùng duyệt, hoặc Hủy phê duyệt cho đơn đã duyệt.
+ */
 export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
   const { row, progress, onRevise } = props;
   const [revising, setRevising] = useState(false);
-  useEffect(() => setRevising(false), [row?.key]);
+  useEffect(() => setRevising(Boolean(props.autoRevise)), [row?.key, props.autoRevise]);
 
-  if (!row)
-    return (
-      <aside aria-label="Chi tiết đơn" className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200/70 bg-white p-6 text-center text-sm text-slate-500">
-        <FileText className="size-8 text-slate-300" />
-        Chọn một đơn trong danh sách để xem chi tiết.
-      </aside>
-    );
+  if (!row) return null;
 
   const f = procedureFieldsOf(row);
-  const code = `#${row.id.slice(-8).toUpperCase()}`;
-  const extra = Object.entries(detailFields).filter(([k]) => row[k] !== undefined && row[k] !== null);
+  const extra = Object.entries(detailFieldsOf(row.source.kind)).filter(([k]) => k !== 'typeName' && row[k] !== undefined && row[k] !== null);
+  const otView = row.source.kind === 'OT' ? otRequestView(row) : null;
   const terminal = isTerminalProcedureStatus(progress?.status);
   const procedureMode = props.canProcedure && progress?.canAct !== false && !terminal;
   const instanceId = f.instanceId ?? row.link?.instance_id;
   const procedureHref = procedureInstanceHref(instanceId);
   const projectName = row.source.kind === 'OT' || row.source.kind === 'BUSINESS_TRIP' ? requestProjectName(row) : '';
+  const sent = formatDateTimeVn(row.created);
+  const content = rowContent(row);
+  const hasActions = procedureMode || props.canDecide || props.canReverse;
 
   return (
-    <aside aria-label="Chi tiết đơn" className="flex h-full min-h-0 flex-col rounded-2xl border border-slate-200/70 bg-white">
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 py-3">
-        <h2 className="text-[16px] font-bold text-slate-900">Chi tiết đơn</h2>
-        {row.link || f.instanceId ? (
-          <a
-            href={procedureHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#2563eb] hover:underline"
-          >
-            <Workflow className="size-3.5" />
-            Xem quy trình
-          </a>
-        ) : null}
+    <aside aria-label="Chi tiết đơn" className="flex min-h-0 flex-1 flex-col bg-white">
+      <div className="shrink-0 space-y-3 border-b border-slate-100 px-4 py-3 pr-12 sm:px-5 sm:pr-12">
+        <div className="flex items-center justify-between gap-2">
+          {props.onPrev || props.onNext ? (
+            <div className="-ml-1 flex items-center gap-1" role="group" aria-label="Chuyển đơn">
+              <button
+                type="button"
+                aria-label="Đơn trước"
+                disabled={!props.onPrev}
+                onClick={props.onPrev}
+                className="flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+              >
+                <ChevronLeft className="size-4" />
+              </button>
+              {props.position ? <span className="min-w-12 text-center text-[13px] tabular-nums text-slate-500">{props.position}</span> : null}
+              <button
+                type="button"
+                aria-label="Đơn sau"
+                disabled={!props.onNext}
+                onClick={props.onNext}
+                className="flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+              >
+                <ChevronRight className="size-4" />
+              </button>
+            </div>
+          ) : (
+            <span />
+          )}
+          {row.link || f.instanceId ? (
+            <a
+              href={procedureHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[14px] font-semibold text-blue-700 hover:underline"
+            >
+              <Workflow className="size-4" />
+              Xem quy trình
+            </a>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[15px] font-bold text-slate-600">{initialsOf(row.employeeName)}</span>
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-[18px] font-bold leading-tight text-slate-900">
+              <OnBehalfName name={row.employeeName} onBehalf={row.createdOnBehalf === true} byName={row.onBehalfByName} reason={row.onBehalfReason} />
+            </h2>
+            {row.department ? <p className="break-words text-[14px] text-slate-500">{row.department}</p> : null}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`rounded-lg px-2.5 py-1 text-[13px] font-semibold ${kindChip(row.source.kind)}`} data-testid="detail-title">
+            {rowKindLabel(row)}
+          </span>
+          <span className={`rounded-lg px-2.5 py-1 text-[13px] font-semibold ${statusTone(row.status)}`}>{states[row.status] ?? row.status}</span>
+          {sent ? <span className="text-[13px] text-slate-500">Gửi lúc {sent}</span> : null}
+        </div>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">
-        <div className="flex items-center gap-3">
-          <span className={`flex size-12 shrink-0 items-center justify-center rounded-xl ${kindChip(row.source.kind)}`}>
-            <FileText className="size-6" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[16px] font-bold text-slate-900" data-testid="detail-title">
-              {rowKindLabel(row)}
-            </p>
-            <p className="font-mono text-[12px] text-slate-500">Mã đơn: {code}</p>
-          </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold ${statusTone(row.status)}`}>{states[row.status] ?? row.status}</span>
-        </div>
-
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
         {row.createdOnBehalf === true ? (
           <p
             role="note"
             data-testid="approval-detail-on-behalf"
-            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[14px] text-amber-900"
           >
             <b>Đơn tạo hộ.</b> {String(row.onBehalfByName || 'Một người dùng')} tạo hộ {row.employeeName}. Lý do:{' '}
             {String(row.onBehalfReason || '—')}
@@ -213,122 +301,127 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
         ) : null}
 
         {row.reversalReason ? (
-          <p className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-900">
+          <p className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-[14px] text-orange-900">
             <b>{row.status === 'REVERSED' ? 'Đã hủy phê duyệt.' : 'Đã hủy phê duyệt lần trước.'}</b> Lý do: {row.reversalReason}
           </p>
         ) : null}
 
-        <section aria-label="Thông tin nhân viên">
-          <h3 className="mb-2 text-[14px] font-bold text-slate-900">Thông tin nhân viên</h3>
-          <div className="flex items-center gap-3">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[14px] font-bold text-slate-600">{initialsOf(row.employeeName)}</span>
-            <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold text-slate-900"><OnBehalfName name={row.employeeName} onBehalf={row.createdOnBehalf === true} byName={row.onBehalfByName} reason={row.onBehalfReason} /></p>
-              <p className="truncate text-[13px] text-slate-500">
-                {[row.employeeCode, row.department].filter(Boolean).join(' · ')}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <dl className="divide-y divide-slate-100 border-y border-slate-100">
-          <Field label="Loại đơn">{rowKindLabel(row)}</Field>
-          <Field label="Thời gian">{row.period || '—'}</Field>
-          <Field label="Lý do">
-            <span data-testid="approval-detail-reason">
-              {row.reasonLabel}
+        <section aria-label="Nội dung" className="rounded-xl bg-slate-50 px-3.5 py-3">
+          <h3 className="mb-2 text-[15px] font-bold text-slate-900">Nội dung</h3>
+          {content.empty ? (
+            <p className="text-[14px] italic text-slate-400" data-testid="approval-detail-empty">
+              Không có nội dung
               {isUnpaidOt(row) ? (
-                <Badge variant="outline" className="ml-1.5 border-amber-200 bg-amber-50 text-[12px] font-semibold text-amber-800">
+                <Badge variant="outline" className="ml-1.5 border-amber-200 bg-amber-50 text-[12px] font-semibold not-italic text-amber-800">
                   Không lương
                 </Badge>
               ) : null}
-            </span>
-          </Field>
-          <Field label="Mô tả">
-            <span data-testid="approval-detail-description" className="whitespace-pre-wrap">
-              {row.descriptionText}
-            </span>
-          </Field>
-          {projectName ? (
-            <Field label="Dự án">
-              <span data-testid="approval-detail-project">{projectName}</span>
-            </Field>
-          ) : null}
-          {extra.map(([key, label]) => {
-            const val = row[key];
-            return (
-              <Field key={key} label={label}>
-                {key === 'newCheckInAt' || key === 'newCheckOutAt' ? (
-                  <span className="font-mono font-semibold text-slate-900">
-                    {formatClockTime(val)}
-                  </span>
-                ) : key === 'plannedMinutes' ? (
-                  <span className="font-mono font-semibold text-slate-900">
-                    {typeof val === 'number' ? `${val} phút` : String(val)}
-                  </span>
-                ) : typeof val === 'boolean' ? (
-                  val ? 'Có' : 'Không'
-                ) : typeof val === 'number' && key.toLowerCase().includes('amount') ? (
-                  <span className="font-mono text-emerald-700">{val.toLocaleString('vi-VN')} đ</span>
-                ) : typeof val === 'number' && key.toLowerCase().includes('minutes') ? (
-                  <span className="font-mono">{val} phút</span>
-                ) : key === 'workReference' && typeof val === 'object' && val ? (
-                  <span className="font-semibold text-slate-900">
-                    {(val as any).code ? `${(val as any).code} · ` : ''}{(val as any).title || (val as any).name || (val as any).id || '—'}
-                  </span>
-                ) : typeof val === 'object' ? (
-                  <pre className="overflow-x-auto rounded border border-slate-200 bg-slate-50 p-2 text-left font-mono text-[12px]">{JSON.stringify(val, null, 2)}</pre>
-                ) : (
-                  String(val)
-                )}
+            </p>
+          ) : (
+            <dl className="space-y-2.5">
+              <div>
+                <dt className="text-[13px] text-slate-500">Lý do</dt>
+                <dd className="mt-0.5 whitespace-pre-line break-words text-[15px] font-medium text-slate-900" data-testid="approval-detail-reason">
+                  {content.reason || '—'}
+                  {isUnpaidOt(row) ? (
+                    <Badge variant="outline" className="ml-1.5 border-amber-200 bg-amber-50 text-[12px] font-semibold text-amber-800">
+                      Không lương
+                    </Badge>
+                  ) : null}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[13px] text-slate-500">Mô tả</dt>
+                <dd className="mt-0.5 whitespace-pre-wrap break-words text-[15px] text-slate-900" data-testid="approval-detail-description">
+                  {content.description || '—'}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </section>
+
+        <section aria-label="Thông tin chính">
+          <h3 className={SECTION_TITLE}>Thông tin chính</h3>
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+            {otView ? <OtTimeFields view={otView} /> : <Field label="Thời gian" wide>{readable(row.period || '—')}</Field>}
+            {projectName ? (
+              <Field label="Dự án" wide>
+                <span data-testid="approval-detail-project">{projectName}</span>
               </Field>
-            );
-          })}
-          {row.attachmentFileId ? (
-            <Field label="Tệp đính kèm">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 text-[#2563eb] hover:underline"
-                onClick={async () => {
-                  try {
-                    const file = await hrmFetch<{ data: { url: string } }>(`/attachments/${row.attachmentFileId}/download`);
-                    window.open(file.data.url, '_blank', 'noopener,noreferrer');
-                  } catch (e) {
-                    props.onError(e instanceof Error ? e.message : 'Không tải được chứng từ');
-                  }
-                }}
-              >
-                <Paperclip className="size-3.5" />
-                Xem chứng từ
-                <ExternalLink className="size-3" />
-              </button>
-            </Field>
-          ) : null}
-        </dl>
+            ) : null}
+            {extra.map(([key, label]) => {
+              const val = row[key];
+              const isObject = typeof val === 'object' && val !== null;
+              return (
+                <Field key={key} label={label} wide={isObject || key === 'destination' || key === 'workReference'}>
+                  {key === 'newCheckInAt' || key === 'newCheckOutAt' ? (
+                    formatClockTime(val)
+                  ) : key === 'duration' && row.source.kind === 'LEAVE' ? (
+                    leaveQuantityLabel(val, row.leaveUnit)
+                  ) : typeof val === 'boolean' ? (
+                    val ? 'Có' : 'Không'
+                  ) : typeof val === 'number' && key.toLowerCase().includes('amount') ? (
+                    <span className="text-emerald-700">{val.toLocaleString('vi-VN')} đ</span>
+                  ) : typeof val === 'number' && key.toLowerCase().includes('minutes') ? (
+                    `${val} phút`
+                  ) : key === 'workReference' && isObject ? (
+                    <span>
+                      {(val as any).code ? `${(val as any).code} · ` : ''}{(val as any).title || (val as any).name || (val as any).id || '—'}
+                    </span>
+                  ) : isObject ? (
+                    <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-2 text-left font-mono text-[12px]">{JSON.stringify(val, null, 2)}</pre>
+                  ) : (
+                    String(val)
+                  )}
+                </Field>
+              );
+            })}
+            {row.attachmentFileId ? (
+              <Field label="Tệp đính kèm" wide>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 font-medium text-blue-700 hover:underline"
+                  onClick={async () => {
+                    try {
+                      const file = await hrmFetch<{ data: { url: string } }>(`/attachments/${row.attachmentFileId}/download`);
+                      window.open(file.data.url, '_blank', 'noopener,noreferrer');
+                    } catch (e) {
+                      props.onError(e instanceof Error ? e.message : 'Không tải được chứng từ');
+                    }
+                  }}
+                >
+                  <Paperclip className="size-4" />
+                  Xem chứng từ
+                  <ExternalLink className="size-3.5" />
+                </button>
+              </Field>
+            ) : null}
+          </dl>
+        </section>
 
         {row.changes && Object.keys(row.changes).length > 0 ? (
           <section aria-label="Nội dung đề xuất cập nhật hồ sơ" className="rounded-xl border border-slate-200 p-3">
-            <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
-              <Layers className="size-3.5 text-[#2563eb]" />
+            <h3 className="mb-2 flex items-center gap-1.5 text-[14px] font-bold text-slate-900">
+              <Layers className="size-4 text-blue-700" />
               Nội dung đề xuất cập nhật hồ sơ
             </h3>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {Object.entries(row.changes).map(([k, v]) => (
                 <div key={k} className="rounded-lg bg-slate-50 p-2">
-                  <span className="block text-[12px] text-slate-500">{k}</span>
-                  <span className="block break-all text-[13px] font-semibold text-slate-900">{String(v ?? '—')}</span>
+                  <span className="block text-[13px] text-slate-500">{k}</span>
+                  <span className="block break-words text-[14px] font-semibold text-slate-900">{String(v ?? '—')}</span>
                 </div>
               ))}
             </div>
           </section>
         ) : null}
 
-        <section>
-          <h3 className="mb-3 text-[14px] font-bold text-slate-900">Quy trình phê duyệt</h3>
+        <section aria-label="Người duyệt">
+          <h3 className={SECTION_TITLE}>Người duyệt</h3>
           <FlowStepper row={row} progress={progress} direct={props.directApprovals} />
           {row.link ? (
-            <details className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-xs">
-              <summary className="cursor-pointer font-semibold text-slate-700">
+            <details className="mt-3 rounded-xl border border-slate-200 px-3 py-2 text-[13px]">
+              <summary className="cursor-pointer text-[14px] font-semibold text-slate-700">
                 Chi tiết tiến độ quy trình {row.link.instance_code ? `(${row.link.instance_code})` : ''}
               </summary>
               <div className="mt-2">
@@ -356,33 +449,36 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
         />
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-slate-100 px-4 py-3">
-        {props.error ? (
-          <p role="alert" className="text-xs font-semibold text-red-700">
-            {props.error}
-          </p>
-        ) : null}
-        {procedureMode || props.canDecide ? (
-          <ApprovalActionBar
-            rowKey={row.key}
-            busy={props.busy}
-            canRevise={Boolean(revisionKindOf(row.source.kind) && props.onRevise)}
-            onApprove={(text) => (procedureMode ? props.onProcedureAction('APPROVE', text) : props.onApprove(text))}
-            onReject={(text) => (procedureMode ? props.onProcedureAction('REJECT', text) : props.onReject(text))}
-            onRevise={() => setRevising(true)}
-          />
-        ) : props.canReverse ? (
-          <Button
-            variant="outline"
-            disabled={props.busy}
-            onClick={props.onReverse}
-            title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
-            className="h-9 w-full border-amber-200 text-xs font-medium text-amber-700 hover:bg-amber-50"
-          >
-            Hủy phê duyệt
-          </Button>
-        ) : null}
-      </div>
+      {hasActions || props.error ? (
+        <div className="shrink-0 space-y-2 border-t border-slate-200 bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-4px_12px_rgba(15,23,42,0.04)] sm:px-5 xl:rounded-b-2xl" data-testid="detail-actions">
+          {props.error ? (
+            <p role="alert" className="text-[13px] font-semibold text-red-700">
+              {props.error}
+            </p>
+          ) : null}
+          {procedureMode || props.canDecide ? (
+            <ApprovalActionBar
+              rowKey={row.key}
+              busy={props.busy}
+              canRevise={Boolean(revisionKindOf(row.source.kind) && props.onRevise)}
+              onApprove={props.onApprove}
+              onReject={props.onReject}
+              onRevise={() => setRevising(true)}
+              onDirtyChange={props.onDirtyChange}
+            />
+          ) : props.canReverse ? (
+            <Button
+              variant="outline"
+              disabled={props.busy}
+              onClick={props.onReverse}
+              title="Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt"
+              className="h-12 w-full border-amber-300 text-[15px] font-semibold text-amber-800 hover:bg-amber-50 sm:h-11"
+            >
+              Hủy phê duyệt
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {onRevise ? (
         <RequestRevisionDialog
           open={revising}

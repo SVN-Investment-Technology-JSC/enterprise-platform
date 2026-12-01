@@ -60,10 +60,26 @@ describe('RequestProxyScreen', () => {
     expect(screen.getByText('Nghỉ phép, Tăng ca')).toBeTruthy();
   });
 
-  it('chưa có cấu hình thì nói rõ phạm vi mặc định', async () => {
+  it('chưa có cấu hình thì nói rõ không ai (ngoài quyền toàn tenant, quản trị HRM) tạo được đơn hộ', async () => {
     fetchMock.mockResolvedValue({ data: [], units: UNITS } as never);
     render(<RequestProxyScreen />);
-    expect(await screen.findByText(/chỉ tạo hộ cho cấp dưới/)).toBeTruthy();
+    expect(await screen.findByText(/Chưa có cấu hình nào: chỉ người có quyền tạo đơn hộ toàn tenant/)).toBeTruthy();
+    expect(screen.queryByText(/chỉ tạo hộ cho cấp dưới/)).toBeNull();
+  });
+
+  it('đầu màn giải thích đây là danh sách được phép; nhãn cột nói rõ người được tạo hộ', async () => {
+    fetchMock.mockResolvedValue({ data: [RULE], units: UNITS } as never);
+    render(<RequestProxyScreen />);
+    expect(await screen.findByText(/Chỉ người được cấu hình ở đây/)).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Người được tạo hộ' })).toBeTruthy();
+  });
+
+  it('hộp thoại: nhãn người được tạo hộ ghi rõ để trống là mọi người có quyền tạo hộ', async () => {
+    fetchMock.mockResolvedValue({ data: [], units: UNITS } as never);
+    render(<RequestProxyScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Thêm cấu hình/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/để trống = mọi người có quyền tạo hộ/)).toBeTruthy();
   });
 
   it('thêm cấu hình: gửi đúng nội dung lên máy chủ rồi tải lại', async () => {

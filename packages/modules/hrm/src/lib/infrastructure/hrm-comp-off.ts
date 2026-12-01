@@ -73,7 +73,7 @@ export async function loadLedgerRows(db: Db, tenant: string, employeeId: string)
   return res.rows.map(rowToLedger);
 }
 
-async function loadLedgerByEmployee(db: Db, tenant: string): Promise<Map<string, LedgerRow[]>> {
+export async function loadLedgerByEmployee(db: Db, tenant: string): Promise<Map<string, LedgerRow[]>> {
   const ready = await db.query(
     `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`,
   );
@@ -189,17 +189,37 @@ export async function reserveCompOff(
 /**
  * Cập nhật sổ quỹ theo kết quả của đơn nghỉ bù. Duyệt: giữ chỗ thành đã dùng (RELEASE và USAGE cùng giao dịch).
  * Từ chối, rút, hủy (kể cả hủy sau khi đã duyệt): hoàn phần đơn đang chiếm. Gọi lại không tạo giao dịch thứ hai.
+ *
+ * Đơn nghỉ bù tạo từ trước khi bật quản lý quỹ không có dòng giữ chỗ nào trong sổ. Khi duyệt các đơn này (có `usage`),
+ * giữ chỗ bổ sung ngay lúc duyệt rồi mới chuyển thành đã dùng, để quỹ luôn bị trừ đúng số ngày đã duyệt; không đủ số dư
+ * thì không duyệt được (cùng quy tắc với lúc gửi đơn). Quản lý quỹ đang tắt thì không làm gì.
  */
 export async function settleCompOffRequest(
   db: Db,
   tenant: string,
   actor: string,
-  input: { employeeId: string; requestId: string; target: 'APPROVED' | 'REJECTED' | 'CANCELLED' },
+  input: {
+    employeeId: string;
+    requestId: string;
+    target: 'APPROVED' | 'REJECTED' | 'CANCELLED';
+    usage?: { days: number; usageDate: string };
+  },
 ): Promise<void> {
-  const res = await db.query(
-    `SELECT kind,days,lot_id,expires_on,occurred_on,request_id FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1 AND request_id=$2 ORDER BY created_at,id`,
-    [tenant, input.requestId],
-  );
+  const load = () =>
+    db.query(
+      `SELECT kind,days,lot_id,expires_on,occurred_on,request_id FROM hrm_schema.comp_off_ledger WHERE tenant_id=$1 AND request_id=$2 ORDER BY created_at,id`,
+      [tenant, input.requestId],
+    );
+  let res = await load();
+  if (input.target === 'APPROVED' && input.usage && res.rows.length === 0) {
+    await reserveCompOff(db, tenant, actor, {
+      employeeId: input.employeeId,
+      requestId: input.requestId,
+      days: input.usage.days,
+      usageDate: input.usage.usageDate,
+    });
+    res = await load();
+  }
   const nets = requestLotNets(res.rows.map(rowToLedger), input.requestId);
   const insert = (kind: 'RELEASE' | 'USAGE', days: number, lotId: string, key: string) =>
     db.query(

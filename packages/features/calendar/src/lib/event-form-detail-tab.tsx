@@ -111,7 +111,7 @@ export function EventFormDetailTab({
         </Field>
         {form.allDay ? null : (
           <Field label="Giờ bắt đầu" error={errors.startTime}>
-            {() => <TimePickerInput height={38} aria-label="Giờ bắt đầu" value={form.startTime} onChange={(value) => onChange(shiftEndWithStart(form, form.startDate, value))} />}
+            {() => <TimePickerInput height={38} allowTyping aria-label="Giờ bắt đầu" value={form.startTime} onChange={(value) => onChange(shiftEndWithStart(form, form.startDate, value))} />}
           </Field>
         )}
         <Field label="Ngày kết thúc" error={errors.endDate} required>
@@ -119,7 +119,7 @@ export function EventFormDetailTab({
         </Field>
         {form.allDay ? null : (
           <Field label="Giờ kết thúc" error={errors.endTime}>
-            {() => <TimePickerInput height={38} aria-label="Giờ kết thúc" value={form.endTime} onChange={(value) => set('endTime', value)} />}
+            {() => <TimePickerInput height={38} allowTyping aria-label="Giờ kết thúc" value={form.endTime} onChange={(value) => set('endTime', value)} />}
           </Field>
         )}
       </div>

@@ -80,6 +80,37 @@ export const SYSTEM_REQUEST_TYPES: readonly SystemRequestType[] = [
   { code: 'PROFILE_CORRECTION', name: 'Đính chính hồ sơ', description: 'Đề nghị đính chính họ tên, ngày sinh, giấy tờ; hồ sơ chỉ đổi sau khi được duyệt.', engine: 'PROFILE_CORRECTION', timeMode: 'NONE', sortOrder: 70 },
 ];
 
+/**
+ * Loại tự tạo mặc định "Làm việc từ xa" (migration 0094-hrm-remote-work-request-type.sql, có test đối chiếu): engine GENERIC,
+ * nhập thời gian từ ... đến ... (RANGE_DATETIME như đơn nghỉ phép), không có dòng mô tả, cờ `is_remote` bật nên đơn đã duyệt hiện
+ * ký hiệu ON trên bảng công. Không phải loại hệ thống:
+ * quản trị sửa tên, trường, lý do, bật/tắt, xoá được. Người duyệt cấu hình theo mã loại ở đường duyệt (sub_type_code).
+ */
+export const DEFAULT_REMOTE_TYPE = {
+  code: 'REMOTE',
+  name: 'Làm việc từ xa',
+  description: null as string | null,
+  timeMode: 'RANGE_DATETIME' as HrmRequestTimeMode,
+  sortOrder: 80,
+  fields: [
+    { key: 'work_location', label: 'Địa điểm làm việc', type: 'text', required: true },
+  ] as readonly HrmRequestTypeField[],
+} as const;
+
+/** Lý do mặc định của loại REMOTE (request_reasons.kind = REMOTE), cùng nội dung với migration 0094. */
+export const DEFAULT_REMOTE_REASONS: readonly {
+  readonly code: string;
+  readonly name: string;
+  readonly description: string;
+  readonly requiresDescription: boolean;
+  readonly sortOrder: number;
+}[] = [
+  { code: 'REMOTE_FOCUS', name: 'Công việc cần tập trung', description: 'Làm việc từ xa để xử lý công việc cần tập trung', requiresDescription: false, sortOrder: 10 },
+  { code: 'REMOTE_CUSTOMER', name: 'Hỗ trợ khách hàng từ xa', description: 'Hỗ trợ, làm việc với khách hàng từ xa', requiresDescription: false, sortOrder: 20 },
+  { code: 'REMOTE_PERSONAL', name: 'Lý do cá nhân', description: 'Làm việc từ xa vì lý do cá nhân', requiresDescription: false, sortOrder: 30 },
+  { code: 'REMOTE_OTHER', name: 'Khác', description: 'Lý do khác, cần mô tả cụ thể', requiresDescription: true, sortOrder: 90 },
+];
+
 const SYSTEM_CODES = new Set(SYSTEM_REQUEST_TYPES.map((t) => t.code));
 
 /** Mã loại tự tạo không được trùng mã loại hệ thống. */
@@ -117,7 +148,66 @@ export async function ensureSystemRequestTypes(db: Queryable, tenantId: string):
       SYSTEM_REQUEST_TYPES.map((t) => t.sortOrder),
     ],
   );
+  await ensureDefaultRemoteType(db, tenantId);
   return inserted.rowCount ?? 0;
+}
+
+/**
+ * Tenant mới (chưa có loại hệ thống nào) được tạo thêm loại "Làm việc từ xa" mặc định kèm lý do mặc định. Tenant đã có
+ * thì migration 0094 lo; loại đã bị xoá mềm hay đã đổi không bị tạo lại vì hàm này chỉ chạy ở lần tạo 7 loại hệ thống đầu tiên.
+ */
+async function ensureDefaultRemoteType(db: Queryable, tenantId: string): Promise<void> {
+  const created = await db.query(
+    `INSERT INTO hrm_schema.request_reason_categories
+       (tenant_id, code, name, description, engine, time_mode, requires_attachment, fields, is_system, active, sort_order, is_remote)
+     SELECT $1::uuid, $2::text, $3::text, $4::text, 'GENERIC', $5::text, false, $6::jsonb, false, true, $7::int, true
+      WHERE NOT EXISTS (
+        SELECT 1 FROM hrm_schema.request_reason_categories c
+         WHERE c.tenant_id = $1::uuid AND (upper(c.code) = $2::text OR (c.deleted_at IS NULL AND lower(c.name) = lower($3::text))))
+     RETURNING id`,
+    [
+      tenantId,
+      DEFAULT_REMOTE_TYPE.code,
+      DEFAULT_REMOTE_TYPE.name,
+      DEFAULT_REMOTE_TYPE.description,
+      DEFAULT_REMOTE_TYPE.timeMode,
+      JSON.stringify(DEFAULT_REMOTE_TYPE.fields),
+      DEFAULT_REMOTE_TYPE.sortOrder,
+    ],
+  );
+  if (!created.rowCount) return;
+  await db.query(
+    `INSERT INTO hrm_schema.request_reasons (tenant_id, kind, code, name, description, paid, requires_description, sort_order)
+     SELECT $1::uuid, $2::text, d.code, d.name, d.description, true, d.requires_description, d.sort_order
+       FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::int[])
+            AS d(code, name, description, requires_description, sort_order)
+      WHERE NOT EXISTS (SELECT 1 FROM hrm_schema.request_reasons r WHERE r.tenant_id = $1::uuid AND r.kind = $2::text)
+     ON CONFLICT DO NOTHING`,
+    [
+      tenantId,
+      DEFAULT_REMOTE_TYPE.code,
+      DEFAULT_REMOTE_REASONS.map((r) => r.code),
+      DEFAULT_REMOTE_REASONS.map((r) => r.name),
+      DEFAULT_REMOTE_REASONS.map((r) => r.description),
+      DEFAULT_REMOTE_REASONS.map((r) => r.requiresDescription),
+      DEFAULT_REMOTE_REASONS.map((r) => r.sortOrder),
+    ],
+  );
+}
+
+/** Cờ làm việc từ xa chỉ đặt được cho loại GENERIC có thời gian (không phải NONE). Ném 400 tiếng Việt khi sai. */
+export function assertRemoteTypeShape(input: {
+  readonly isRemote: boolean;
+  readonly engine: string;
+  readonly timeMode: string;
+}): void {
+  if (!input.isRemote) return;
+  if (input.engine !== 'GENERIC')
+    throw new BadRequestException('Chỉ loại đơn tự tạo mới đánh dấu được là làm việc từ xa.');
+  if (input.timeMode !== 'RANGE_DATETIME' && input.timeMode !== 'DATE_RANGE' && input.timeMode !== 'SINGLE_DATE')
+    throw new BadRequestException(
+      'Loại đơn làm việc từ xa phải có thời gian (từ ... đến ..., theo khoảng ngày hoặc một ngày), không chọn "Không có thời gian".',
+    );
 }
 
 export function mapRequestType(row: Row): HrmRequestType {
@@ -133,6 +223,7 @@ export function mapRequestType(row: Row): HrmRequestType {
     timeMode: row.time_mode as HrmRequestTimeMode,
     requiresAttachment: row.requires_attachment === true,
     requiresTransport: row.requires_transport === true,
+    isRemote: row.is_remote === true,
     fields: Array.isArray(row.fields) ? (row.fields as HrmRequestTypeField[]) : [],
     icon: row.icon ?? null,
     isSystem: row.is_system === true,

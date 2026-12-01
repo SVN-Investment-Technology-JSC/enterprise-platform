@@ -1515,7 +1515,7 @@ export class HrmLeaveController {
     // Người duyệt chỉ thấy khoản chính của đơn nhiều khoản; duyệt khoản chính là duyệt cả nhóm.
     const hideFollowers = forApproval === '1' ? 'AND (lr.group_id IS NULL OR lr.group_id = lr.id)' : '';
     const res = await pool.query(
-      `SELECT lr.*, lt.code as leave_type_code, lt.name as leave_type_name, lt.paid as is_paid,
+      `SELECT lr.*, lt.code as leave_type_code, lt.name as leave_type_name, lt.unit as leave_type_unit, lt.paid as is_paid,
               CASE WHEN lr.group_id = lr.id THEN (
                 SELECT json_agg(json_build_object('id', g.id, 'fromDate', g.from_date, 'toDate', g.to_date,
                                                   'fromAt', g.from_at, 'toAt', g.to_at, 'duration', g.duration, 'status', g.status)
@@ -1891,6 +1891,7 @@ export class HrmLeaveController {
       isNegativeLeave: Boolean(row.is_negative_leave),
       leaveTypeCode: row.leave_type_code as string | undefined,
       leaveTypeName: row.leave_type_name as string | undefined,
+      ...(row.leave_type_unit === 'DAYS' || row.leave_type_unit === 'HOURS' ? { leaveUnit: row.leave_type_unit } : {}),
       isPaid:
         row.is_paid !== undefined && row.is_paid !== null
           ? Boolean(row.is_paid)

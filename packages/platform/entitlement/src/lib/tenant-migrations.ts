@@ -602,6 +602,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0092-hrm-reversal-reopen',
       path: 'tenant/hrm/0092-hrm-reversal-reopen.sql',
     },
+    {
+      version: '0093-hrm-holiday-series',
+      path: 'tenant/hrm/0093-hrm-holiday-series.sql',
+    },
+    {
+      version: '0094-hrm-remote-work-request-type',
+      path: 'tenant/hrm/0094-hrm-remote-work-request-type.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },

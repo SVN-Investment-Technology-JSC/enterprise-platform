@@ -12,6 +12,7 @@ const SELF_ACTIONS = [
   'hrm.self.attendance',
   'hrm.self.request',
   'hrm.self.payslip',
+  'hrm.self.leave',
 ] as const;
 
 export interface HrmRoleTemplate {
@@ -26,7 +27,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
   {
     key: 'employee',
     name: 'HRM - Nhân viên',
-    description: 'Xem và gửi đơn của bản thân, xem phiếu lương cá nhân.',
+    description: 'Xem và gửi đơn của bản thân, xem phiếu lương, phép năm và quỹ nghỉ bù cá nhân.',
     actions: [...SELF_ACTIONS],
   },
   {

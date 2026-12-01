@@ -1,5 +1,6 @@
 import {
   coveredMinutesOf,
+  remoteShareOf,
   resolveDayOutcome,
   type DayOutcomeInput,
   type DayShiftBounds,
@@ -294,5 +295,51 @@ describe('resolveDayOutcome: đơn nghỉ/công tác chèn lên chấm công t�
   it('chấm công thật (không phải tự động) giữ cách tính cũ, tối đa bằng ca', () => {
     const r = resolveDayOutcome(base({ leaves: [{ days: 1, paidMinutes: 0, interval: allDay }] }));
     expect(r.paidMinutes).toBe(480);
+  });
+});
+
+describe('remoteShareOf: phần ngày làm việc từ xa theo ca 08:00-17:00 nghỉ trưa 12:00-13:00', () => {
+  const range = (from: number, to: number) => ({ startMs: at(from), endMs: at(to) });
+  it('phủ cả ca là 1, kể cả khoảng rộng hơn ca (07:00-18:00) hay đơn nhiều ngày', () => {
+    expect(remoteShareOf(shift, 480, [range(8, 17)])).toBe(1);
+    expect(remoteShareOf(shift, 480, [range(7, 18)])).toBe(1);
+    expect(remoteShareOf(shift, 480, [{ startMs: at(8) - 24 * H, endMs: at(17) + 24 * H }])).toBe(1);
+  });
+
+  it('nửa ngày sáng (08:00-12:00) và nửa ngày chiều (13:00-17:00) là 0.5; chia theo nghỉ trưa, không theo trung điểm ca', () => {
+    expect(remoteShareOf(shift, 480, [range(8, 12)])).toBe(0.5);
+    expect(remoteShareOf(shift, 480, [range(13, 17)])).toBe(0.5);
+    // Sáng kéo dài sang giờ nghỉ trưa vẫn là nửa ngày; chiều bắt đầu sớm từ 12:00 cũng vậy.
+    expect(remoteShareOf(shift, 480, [range(8, 13)])).toBe(0.5);
+    expect(remoteShareOf(shift, 480, [range(12, 17)])).toBe(0.5);
+  });
+
+  it('sáng cộng chiều của hai đơn riêng là cả ngày; hai đơn chồng giờ không cộng trùng', () => {
+    expect(remoteShareOf(shift, 480, [range(8, 12), range(13, 17)])).toBe(1);
+    expect(remoteShareOf(shift, 480, [range(8, 12), range(9, 11)])).toBe(0.5);
+  });
+
+  it('khoảng ngoài giờ ca hoặc chỉ trùng giờ nghỉ trưa không có phần remote (0)', () => {
+    expect(remoteShareOf(shift, 480, [range(17, 19)])).toBe(0);
+    expect(remoteShareOf(shift, 480, [range(5, 8)])).toBe(0);
+    expect(remoteShareOf(shift, 480, [range(12, 13)])).toBe(0);
+    expect(remoteShareOf(shift, 480, [])).toBe(0);
+  });
+
+  it('khoảng một phần khác nửa ca quy về bội số 0.5 gần nhất, tối thiểu 0.5 (như nghỉ nhiều ngày)', () => {
+    expect(remoteShareOf(shift, 480, [range(8, 10)])).toBe(0.5);
+    expect(remoteShareOf(shift, 480, [range(8, 16)])).toBe(1);
+  });
+
+  it('đơn không có giờ (dữ liệu cũ) hoặc ngày không có thông tin ca tính cả ngày', () => {
+    expect(remoteShareOf(shift, 480, [null])).toBe(1);
+    expect(remoteShareOf(shift, 480, [range(8, 12), null])).toBe(1);
+    expect(remoteShareOf(null, 0, [range(8, 12)])).toBe(1);
+  });
+
+  it('ca ngắn (thứ Bảy 08:00-12:00, 240 phút): phủ cả ca là 1, nửa ca là 0.5', () => {
+    const saturday: DayShiftBounds = { ...shift, endMs: at(12), breakStartMs: null, breakEndMs: null };
+    expect(remoteShareOf(saturday, 240, [range(8, 12)])).toBe(1);
+    expect(remoteShareOf(saturday, 240, [range(8, 10)])).toBe(0.5);
   });
 });

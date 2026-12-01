@@ -22,6 +22,7 @@ import { HrmMissingSchemaInterceptor } from '../infrastructure/hrm-missing-schem
 import {
   ENGINE_REQUEST_KIND,
   REQUEST_ENGINES,
+  assertRemoteTypeShape,
   REQUEST_TIME_MODES,
   ensureSystemRequestTypes,
   mapRequestType,
@@ -132,6 +133,7 @@ function snapshot(row: Row) {
     timeMode: row.time_mode,
     requiresAttachment: row.requires_attachment === true,
     requiresTransport: row.requires_transport === true,
+    isRemote: row.is_remote === true,
     fields: row.fields,
     icon: row.icon ?? null,
     active: Boolean(row.active),
@@ -193,10 +195,12 @@ export class HrmRequestTypeController {
     const timeMode = optionalTimeMode(input.timeMode) ?? 'RANGE_DATETIME';
     const requiresAttachment = optionalBoolean(input.requiresAttachment, 'Bắt buộc chứng từ') ?? false;
     const requiresTransport = optionalBoolean(input.requiresTransport, 'Cần phương tiện') ?? false;
+    const isRemote = optionalBoolean(input.isRemote, 'Làm việc từ xa') ?? false;
     const fields = input.fields === undefined ? [] : validateRequestTypeFields(input.fields);
     const icon = optionalIcon(input.icon);
     const active = optionalBoolean(input.active, 'Đang sử dụng') ?? true;
     const sortOrder = optionalSortOrder(input.sortOrder);
+    assertRemoteTypeShape({ isRemote, engine: 'GENERIC', timeMode });
     const explicitCode =
       input.code !== undefined && input.code !== null && input.code !== '' ? requireTypeCode(input.code) : undefined;
 
@@ -226,11 +230,11 @@ export class HrmRequestTypeController {
         .query(
           `INSERT INTO hrm_schema.request_reason_categories
              (tenant_id, code, name, description, engine, time_mode, requires_attachment, fields, icon, is_system, active, sort_order,
-              requires_transport)
+              requires_transport, is_remote)
            VALUES ($1, $2, $3, $4, 'GENERIC', $5, $6, $7::jsonb, $8, false, $9,
              COALESCE($10::int,
                (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM hrm_schema.request_reason_categories
-                 WHERE tenant_id = $1 AND deleted_at IS NULL)), $11)
+                 WHERE tenant_id = $1 AND deleted_at IS NULL)), $11, $12)
            RETURNING id`,
           [
             tenantId,
@@ -244,6 +248,7 @@ export class HrmRequestTypeController {
             active,
             sortOrder ?? null,
             requiresTransport,
+            isRemote,
           ],
         )
         .catch(rethrowDuplicate);
@@ -268,6 +273,7 @@ export class HrmRequestTypeController {
     const timeMode = optionalTimeMode(input.timeMode);
     const requiresAttachment = optionalBoolean(input.requiresAttachment, 'Bắt buộc chứng từ');
     const requiresTransport = optionalBoolean(input.requiresTransport, 'Cần phương tiện');
+    const isRemote = optionalBoolean(input.isRemote, 'Làm việc từ xa');
     const fields = input.fields === undefined ? undefined : validateRequestTypeFields(input.fields);
     const icon = optionalIcon(input.icon);
     const active = optionalBoolean(input.active, 'Đang sử dụng');
@@ -284,14 +290,21 @@ export class HrmRequestTypeController {
           timeMode !== undefined ||
           requiresAttachment !== undefined ||
           requiresTransport !== undefined ||
+          isRemote !== undefined ||
           fields !== undefined
         )
           throw new BadRequestException(
-            'Loại đơn hệ thống không đổi được cách nhập thời gian, chứng từ, phương tiện và trường; chỉ đổi tên, mô tả, thứ tự, biểu tượng, bật/tắt.',
+            'Loại đơn hệ thống không đổi được cách nhập thời gian, chứng từ, phương tiện, làm việc từ xa và trường; chỉ đổi tên, mô tả, thứ tự, biểu tượng, bật/tắt.',
           );
         if (active === false && before.code === 'LEAVE')
           throw new ConflictException('Không thể ngừng loại đơn Nghỉ phép.');
       }
+      // Cờ làm việc từ xa sau khi sửa (đổi cách nhập thời gian của loại đang có cờ cũng phải còn hợp lệ).
+      assertRemoteTypeShape({
+        isRemote: isRemote ?? before.is_remote === true,
+        engine: String(before.engine),
+        timeMode: timeMode ?? String(before.time_mode),
+      });
       if (name !== undefined && name.toLowerCase() !== String(before.name).toLowerCase()) {
         const dup = await db.query(
           `SELECT 1 FROM hrm_schema.request_reason_categories
@@ -312,6 +325,7 @@ export class HrmRequestTypeController {
              active = COALESCE($11, active),
              sort_order = COALESCE($12::int, sort_order),
              requires_transport = COALESCE($13, requires_transport),
+             is_remote = COALESCE($14, is_remote),
              updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')
            WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
           [
@@ -328,6 +342,7 @@ export class HrmRequestTypeController {
             active ?? null,
             sortOrder ?? null,
             requiresTransport ?? null,
+            isRemote ?? null,
           ],
         )
         .catch(rethrowDuplicate);

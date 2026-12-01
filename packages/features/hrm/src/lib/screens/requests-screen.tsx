@@ -46,7 +46,10 @@ import type {
   HrmRequestType,
 } from '@enterprise-platform/contracts-hrm';
 import { formatRequestDuration, formatRequestPeriod } from '../request-time-format';
-import { isLeaveGroupFollower, leaveGroupSummary, overtimeGroupSummary } from '../leave-group-view';
+import { isLeaveGroupFollower, leaveGroupSummary } from '../leave-group-view';
+import { formatOtHours, otRequestView } from '../ot-request-view';
+import { OtPeriodDetail } from '../ui/ot-ranges-table';
+import { leaveQuantityLabel } from '../ui/approvals/approvals-model';
 import {
   Sheet,
   SheetContent,
@@ -99,7 +102,7 @@ import {
   type ApprovalSummaryView,
   type ApproverStatus,
 } from '../approver-status-view';
-import { ProxyRequestDialog } from '../ui/proxy-request-dialog';
+import { ProxyRequestDialog, type ProxyKind } from '../ui/proxy-request-dialog';
 import {
   CreateRequestForm,
   csrfToken,
@@ -255,8 +258,24 @@ const EDITABLE_REQUEST_KINDS: readonly RequestKind[] = ['leave', 'ot', 'business
 export default function RequestsPage() {
   const { can } = useHrmPermissions();
   const canCreateRequest = can('hrm.self.request');
-  // Tạo hộ nhân viên khác (nghỉ phép, tăng ca, công tác); phạm vi cụ thể do máy chủ kiểm.
-  const canCreateBehalf = can('hrm.request.create.behalf') || can('hrm.request.create.behalf.all') || can('hrm.request.manage');
+  // Tạo hộ nhân viên khác: có quyền tạo hộ mới chỉ là đủ điều kiện. Nút chỉ hiện khi máy chủ báo người dùng đã được cấu hình
+  // (mục Cấu hình tạo đơn hộ) và có phạm vi khác rỗng cho ít nhất một loại đơn; phạm vi cụ thể do máy chủ kiểm.
+  const mayCreateBehalf = can('hrm.request.create.behalf') || can('hrm.request.create.behalf.all') || can('hrm.manage');
+  const [proxyKinds, setProxyKinds] = useState<readonly ProxyKind[]>([]);
+  useEffect(() => {
+    if (!mayCreateBehalf) {
+      setProxyKinds([]);
+      return;
+    }
+    let live = true;
+    hrmFetch<{ data: { kinds: ProxyKind[] } }>('/request-proxy/capabilities')
+      .then((res) => live && setProxyKinds(res.data?.kinds ?? []))
+      .catch(() => live && setProxyKinds([]));
+    return () => {
+      live = false;
+    };
+  }, [mayCreateBehalf]);
+  const canCreateBehalf = mayCreateBehalf && proxyKinds.length > 0;
   const [isProxyOpen, setIsProxyOpen] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [showAllTypes, setShowAllTypes] = useState(false);
@@ -622,7 +641,9 @@ export default function RequestsPage() {
               : item.fromAt
                 ? formatRequestPeriod(item)
                 : `${item.fromDate ? formatDate(item.fromDate) : '----'} - ${item.toDate ? formatDate(item.toDate) : '----'}`,
-            duration: group ? `${group.totalDays} ngày (${group.count} khoản)` : `${item.duration || 1} ngày`,
+            duration: group
+              ? `${leaveQuantityLabel(group.totalDays, item.leaveUnit ?? 'DAYS')} (${group.count} khoản)`
+              : leaveQuantityLabel(item.duration || 1, item.leaveUnit ?? 'DAYS'),
             ...requestReasonView(item),
             approver: approverFallbackLabel(
               item.approvedBy,
@@ -643,7 +664,7 @@ export default function RequestsPage() {
         for (const item of payload.data || []) {
           // Đơn nhiều khoảng: chỉ hiện khoảng chính; các khoảng bổ sung được duyệt, từ chối cùng khoảng chính.
           if (isLeaveGroupFollower(item)) continue;
-          const group = overtimeGroupSummary(item);
+          const otView = otRequestView(item);
           const isApproved = item.status === 'APPROVED';
           const wfStatus = isApproved
             ? 'APPROVED'
@@ -657,10 +678,6 @@ export default function RequestsPage() {
               : item.status === 'REJECTED'
                 ? 'REJECTED'
                 : 'PENDING';
-          const plannedMinutes = group ? group.totalMinutes : item.plannedMinutes;
-          const plannedHrs = plannedMinutes
-            ? (plannedMinutes / 60).toFixed(1)
-            : '----';
           const stText = isApproved
             ? 'Đã duyệt OT'
             : wfStatus === 'REJECTED'
@@ -681,12 +698,11 @@ export default function RequestsPage() {
               : '----',
             rawCreatedAt: item.createdAt,
             createdTimeMs,
-            effectiveDate: group
-              ? group.periods.join('\n')
-              : item.fromAt
-                ? formatRequestPeriod(item)
-                : `${item.workDate ? formatDate(item.workDate) : '----'} (${item.startTime || '----'} - ${item.endTime || '----'})`,
-            duration: plannedHrs === '----' ? '----' : `${plannedHrs} giờ${group ? ` (${group.count} khoảng)` : ''}`,
+            // Chữ đầy đủ (dùng khi xuất Excel); màn chi tiết hiện bảng gọn từng khoảng.
+            effectiveDate: otView.ranges
+              .map((g) => `${g.periodText} · ${g.hoursLabel}${g.crossesMidnight ? ` · Sáng hôm sau: ${g.nextDayRestLabel}` : ''}`)
+              .join('\n'),
+            duration: otView.totalMinutes > 0 ? `${formatOtHours(otView.totalMinutes)}${otView.multi ? ` (${otView.count} khoảng)` : ''}` : '----',
             ...requestReasonView(item),
             approver: approverFallbackLabel(
               item.approvedBy,
@@ -1876,7 +1892,11 @@ export default function RequestsPage() {
             detailRow ? (
               <>
                 <DetailField label="Thời gian">
-                  <span className="block whitespace-pre-line tabular-nums">{detailRow.effectiveDate}</span>
+                  {detailRow.kind === 'ot' ? (
+                    <OtPeriodDetail view={otRequestView(detailRow.rawDetails)} />
+                  ) : (
+                    <span className="block whitespace-pre-line tabular-nums">{detailRow.effectiveDate}</span>
+                  )}
                 </DetailField>
                 <DetailField label="Thời lượng">{detailRow.duration}</DetailField>
                 <DetailField label="Lý do" testId="card-reason">
@@ -2028,6 +2048,7 @@ export default function RequestsPage() {
           leaveTypes={leaveTypes}
           shifts={shiftsList}
           projects={workspaceProjects}
+          kinds={proxyKinds}
           onSubmitted={handleProxySubmitted}
           onAbandoned={handleProxyAbandoned}
         />
@@ -2160,9 +2181,15 @@ export default function RequestsPage() {
               <div className="bg-slate-50 rounded-lg p-3.5 border border-slate-200 space-y-2">
                 <div className="flex justify-between py-1 border-b border-slate-200/60">
                   <span className="text-slate-500">Thời gian hiệu lực:</span>
-                  <span className="whitespace-pre-line text-right font-semibold tabular-nums text-slate-800">
-                    {selectedRequest?.effectiveDate}
-                  </span>
+                  {selectedRequest?.kind === 'ot' ? (
+                    <div className="min-w-0 flex-1 pl-4 text-right font-semibold text-slate-800">
+                      <OtPeriodDetail view={otRequestView(selectedRequest.rawDetails)} />
+                    </div>
+                  ) : (
+                    <span className="whitespace-pre-line text-right font-semibold tabular-nums text-slate-800">
+                      {selectedRequest?.effectiveDate}
+                    </span>
+                  )}
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-200/60">
                   <span className="text-slate-500">
