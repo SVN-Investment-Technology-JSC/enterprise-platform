@@ -41,7 +41,7 @@ function fakeStore() {
     if (/SELECT id, current_version_id/.test(sql)) {
       return { rows: [{ id: ENGINE_DEFINITION.id, current_version_id: '33333333-3333-4333-8333-333333333333' }], rowCount: 1 };
     }
-    if (/count\(\*\) FILTER/.test(sql)) return { rows: [{ running: '4', completed: '2', cancelled: '1', total: '7', matched: '7' }], rowCount: 1 };
+    if (/count\(\*\) FILTER/.test(sql)) return { rows: [{ running: '4', completed: '2', cancelled: '1', total: '7', matched: '3' }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
   };
   const pool = { query, connect: async () => ({ query, release: () => undefined }) };
