@@ -379,3 +379,28 @@ describe('monthCellNumber: ô lịch tháng thuần số', () => {
     expect(monthCellNumber(day({ date: '2026-10-25', status: 'FUTURE', shiftCode: 'HC' }), TODAY)).toEqual({ text: 'HC', tone: 'none' });
   });
 });
+
+describe('ô ngày làm việc từ xa (ON) của lưới và lịch tháng', () => {
+  const TODAY = '2026-09-15';
+  const remote = (over: Partial<HrmBoardDay> = {}) =>
+    day({ status: 'ABSENT', checkIn: null, checkOut: null, workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, remote: true, ...over });
+  it('ngày có đơn từ xa đã duyệt hiện ON (kể cả ngày chưa tới và ngày đã có chấm công); nghỉ phép thì giữ ký hiệu phép', () => {
+    expect(gridCellView(remote(), TODAY)).toEqual({ type: 'remote', text: 'ON' });
+    expect(gridCellView(remote({ date: '2026-09-20', status: 'FUTURE' }), TODAY)).toEqual({ type: 'remote', text: 'ON' });
+    expect(monthCellNumber(remote(), TODAY)).toEqual({ text: 'ON', tone: 'remote' });
+    expect(gridCellView(day({ remote: true }), TODAY)).toEqual({ type: 'remote', text: 'ON' });
+    expect(gridCellView(remote({ remote: undefined }), TODAY)).toEqual({ type: 'units', text: '0', tone: 'bad' });
+    const leave = { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 1 };
+    expect(gridCellView(remote({ status: 'ANNUAL_LEAVE', leave }), TODAY)).toEqual({ type: 'units', text: '1P', tone: 'ok' });
+  });
+
+  it('nửa ngày làm việc từ xa (remoteShare 0.5) hiện ON/2 ở lưới và lịch tháng; cả ngày hoặc thiếu remoteShare vẫn ON', () => {
+    expect(gridCellView(remote({ remoteShare: 0.5 }), TODAY)).toEqual({ type: 'remote', text: 'ON/2' });
+    expect(gridCellView(remote({ date: '2026-09-20', status: 'FUTURE', remoteShare: 0.5 }), TODAY)).toEqual({ type: 'remote', text: 'ON/2' });
+    expect(monthCellNumber(remote({ remoteShare: 0.5 }), TODAY)).toEqual({ text: 'ON/2', tone: 'remote' });
+    expect(gridCellView(remote({ remoteShare: 1 }), TODAY)).toEqual({ type: 'remote', text: 'ON' });
+    expect(monthCellNumber(remote(), TODAY)).toEqual({ text: 'ON', tone: 'remote' });
+    const halfLeave = { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 0.5 };
+    expect(gridCellView(remote({ status: 'ANNUAL_LEAVE', leave: halfLeave, remoteShare: 0.5 }), TODAY).type).not.toBe('remote');
+  });
+});

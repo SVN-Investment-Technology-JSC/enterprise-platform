@@ -17,6 +17,7 @@ import {
   type LeaveDayPreview,
 } from './hrm-leave-day-preview.js';
 import { resolvePolicy } from './hrm-time.js';
+import { HALF_DAY_TOLERANCE_MINUTES, remoteShareOf } from '../domain/timesheet-day.js';
 
 /**
  * Thời gian của đơn từ: "từ ngày giờ đến ngày giờ" theo múi giờ của tenant.
@@ -27,8 +28,6 @@ import { resolvePolicy } from './hrm-time.js';
  */
 
 const MAX_SPAN_MS = 366 * 86400000;
-/** Dung sai (phút) khi so khoảng nghỉ một phần ngày với đúng nửa ca. */
-const HALF_DAY_TOLERANCE_MINUTES = 5;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const NAIVE_LOCAL = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2})?$/;
@@ -345,6 +344,72 @@ export function computeTripTime(
   return computeRequestTime(days, fromMs, toMs, timeZone, 'DAYS', { strict: true, subject: 'công tác' });
 }
 
+/**
+ * Thời gian đơn LÀM VIỆC TỪ XA (HÀM THUẦN): khoảng từ-đến được đối chiếu với ca làm việc của từng ngày, giống cách đơn nghỉ tính
+ * số ngày nhưng KHÔNG chặn gửi đơn: mỗi ngày làm việc có phần làm từ xa là 1 (phủ cả ca) hoặc 0.5 (nửa ca), tính bằng đúng
+ * `remoteShareOf` mà bảng công dùng để ghi ON / ON/2 (nên số xem trước = số ngày bảng công sẽ ghi). Ngày nghỉ, ngày lễ, ngày chưa
+ * phân ca và phần khoảng nằm ngoài giờ ca chỉ là cảnh báo, không có phần làm từ xa. `totalDays` là số ngày làm việc từ xa.
+ */
+export function computeRemoteTime(
+  days: readonly RequestShiftDay[],
+  fromMs: number,
+  toMs: number,
+  timeZone: string,
+): RequestTimeResult {
+  const rangeDates = new Set(calendarDatesOf(fromMs, toMs, timeZone));
+  const out: HrmRequestTimeDay[] = [];
+  const warnings: string[] = [];
+  let totalMinutes = 0;
+  let totalDays = 0;
+  for (const day of days) {
+    const inRange = rangeDates.has(day.date);
+    if (day.kind !== 'WORK') {
+      if (!inRange) continue;
+      out.push({ date: day.date, kind: day.kind, minutes: 0, quantity: 0 });
+      warnings.push(
+        day.kind === 'NO_SHIFT'
+          ? `Chưa phân ca ngày ${day.date}; không tính làm việc từ xa vào ngày này.`
+          : `${day.date} là ngày ${day.kind === 'OFF' ? 'nghỉ' : 'lễ'}, không tính làm việc từ xa.`,
+      );
+      continue;
+    }
+    const { startMs, endMs } = day;
+    if (startMs === null || endMs === null) continue;
+    const share = remoteShareOf(
+      {
+        startMs,
+        endMs,
+        breakStartMs: day.breakStartMs,
+        breakEndMs: day.breakEndMs,
+        graceLateMinutes: 0,
+        graceEarlyMinutes: 0,
+      },
+      day.shiftMinutes,
+      [{ startMs: fromMs, endMs: toMs }],
+    );
+    if (share <= 0) {
+      if (inRange) {
+        out.push({ date: day.date, kind: 'WORK', minutes: 0, quantity: 0 });
+        warnings.push(`${day.date}: khoảng đã chọn không nằm trong giờ làm việc của ca.`);
+      }
+      continue;
+    }
+    const covered = overlapMs(fromMs, toMs, startMs, endMs);
+    const breakOverlap =
+      day.breakStartMs !== null && day.breakEndMs !== null
+        ? overlapMs(fromMs, toMs, day.breakStartMs, day.breakEndMs)
+        : 0;
+    const minutes = share >= 1 ? day.shiftMinutes : Math.max(0, Math.round((covered - breakOverlap) / 60000));
+    out.push({ date: day.date, kind: 'WORK', minutes, quantity: share });
+    totalMinutes += minutes;
+    totalDays += share;
+  }
+  if (totalDays <= 0)
+    warnings.push('Khoảng thời gian không có giờ làm việc nào theo ca của nhân viên nên không có ngày làm việc từ xa.');
+  out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { days: out, totalMinutes, totalDays: round2(totalDays), warnings, errors: [] };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Đọc ca của nhân viên
 // ---------------------------------------------------------------------------------------------------------------
@@ -441,8 +506,8 @@ export async function resolveRequestTime(
   fromAt: unknown,
   toAt: unknown,
   unit: 'DAYS' | 'HOURS' = 'DAYS',
-  /** Loại đơn quyết định cách tính: nghỉ (theo ca), làm thêm giờ (ngoài ca), công tác (theo giờ của khoảng). */
-  mode: 'LEAVE' | 'OT' | 'TRIP' = 'LEAVE',
+  /** Loại đơn quyết định cách tính: nghỉ (theo ca), làm thêm giờ (ngoài ca), công tác (theo giờ của khoảng), làm việc từ xa (phần ngày theo ca). */
+  mode: 'LEAVE' | 'OT' | 'TRIP' | 'REMOTE' = 'LEAVE',
 ): Promise<{
   timezone: string;
   fromMs: number;
@@ -456,7 +521,9 @@ export async function resolveRequestTime(
       ? computeOvertimeTime(shifts, fromMs, toMs, timezone)
       : mode === 'TRIP'
         ? computeTripTime(shifts, fromMs, toMs, timezone)
-        : computeRequestTime(shifts, fromMs, toMs, timezone, unit);
+        : mode === 'REMOTE'
+          ? computeRemoteTime(shifts, fromMs, toMs, timezone)
+          : computeRequestTime(shifts, fromMs, toMs, timezone, unit);
   return { timezone, fromMs, toMs, result };
 }
 

@@ -17,6 +17,7 @@ import {
 } from '../domain/attendance-calculation.js';
 import {
   coveredMinutesOf,
+  remoteShareOf,
   resolveDayOutcome,
   type CoveredInterval,
   type DayShiftBounds,
@@ -152,6 +153,8 @@ export interface BoardLeaveInput {
   reasonName: string | null;
   paid: boolean;
   annual: boolean;
+  /** Nghỉ bù (trừ quỹ nghỉ bù, không trừ phép năm). */
+  compOff?: boolean;
   /** Số ngày nghỉ rơi vào ngày này (0.5 cho nửa ngày). */
   days: number;
   /** Số phút công hưởng lương của ngày nghỉ (leave_request_days.paid_minutes). */
@@ -279,6 +282,7 @@ function leaveInfoOf(leaves: readonly BoardLeaveInput[]): HrmBoardLeaveInfo | nu
     paid: main.paid,
     annual: main.annual,
     days: round2(leaves.reduce((n, l) => n + l.days, 0)),
+    compOffDays: round2(leaves.reduce((n, l) => n + (l.compOff ? l.days : 0), 0)),
   };
 }
 
@@ -622,6 +626,50 @@ function intervalOfIso(from: unknown, to: unknown): CoveredInterval | null {
   return Number.isFinite(a) && Number.isFinite(b) && b > a ? { startMs: a, endMs: b } : null;
 }
 
+/**
+ * Ngày có đơn làm việc từ xa ĐÃ DUYỆT và là ngày làm việc theo lịch (kind WORK: không phải nghỉ tuần, lễ, chưa có lịch) thì báo
+ * cờ `remote` để báo cáo bảng chấm công ghi ON. Đơn chờ duyệt hoặc bị từ chối không đặt cờ; ưu tiên nghỉ phép/công tác/công
+ * thực tế là việc của người đọc cờ (`payrollDayCell`).
+ */
+export function isRemoteWorkDay(day: Pick<HrmBoardDay, 'kind' | 'requests'>): boolean {
+  return day.kind === 'WORK' && (day.requests ?? []).some((r) => r.remote === true && r.status === 'APPROVED');
+}
+
+/**
+ * Phần ngày làm việc từ xa của một ngày: 1 cả ngày, 0.5 nửa ngày, 0 khi không có phần nào (không có đơn remote đã duyệt, không
+ * phải ngày làm việc theo lịch, hoặc khoảng đơn không rơi vào giờ ca). Giao khoảng của các đơn remote đã duyệt với ca của ngày
+ * (giờ ca, giờ nghỉ trưa đọc từ chính ngày công) rồi quy đổi bằng `remoteShareOf`, cùng quy tắc số ngày của đơn nghỉ.
+ * Đơn không có giờ (dữ liệu cũ) hoặc ngày công không có thông tin ca: tính cả ngày.
+ */
+export function remoteShareOfDay(
+  day: Pick<
+    HrmBoardDay,
+    'date' | 'kind' | 'requests' | 'shiftStart' | 'shiftEnd' | 'shiftBreakStart' | 'shiftBreakEnd' | 'scheduledMinutes'
+  >,
+  timezone: string,
+): number {
+  if (!isRemoteWorkDay(day)) return 0;
+  const intervals = (day.requests ?? [])
+    .filter((r) => r.remote === true && r.status === 'APPROVED')
+    .map((r) => intervalOfIso(r.fromAt, r.toAt));
+  let shift: DayShiftBounds | null = null;
+  if (day.shiftStart && day.shiftEnd) {
+    const next = addDays(day.date, 1);
+    const cross = day.shiftEnd <= day.shiftStart;
+    const breakStart = day.shiftBreakStart ?? null;
+    const breakEnd = day.shiftBreakEnd ?? null;
+    shift = {
+      startMs: zonedMs(day.date, day.shiftStart, timezone),
+      endMs: zonedMs(cross ? next : day.date, day.shiftEnd, timezone),
+      breakStartMs: breakStart ? zonedMs(cross && breakStart < day.shiftStart ? next : day.date, breakStart, timezone) : null,
+      breakEndMs: breakEnd ? zonedMs(cross && breakEnd <= day.shiftStart ? next : day.date, breakEnd, timezone) : null,
+      graceLateMinutes: 0,
+      graceEarlyMinutes: 0,
+    };
+  }
+  return remoteShareOf(shift, day.scheduledMinutes, intervals);
+}
+
 /** Số truy vấn tối đa của loadBoard (không phụ thuộc số ngày / số nhân viên). */
 export const LOAD_BOARD_MAX_QUERIES = 18;
 
@@ -696,14 +744,16 @@ export async function loadBoard(
       ? db.query(
           `SELECT r.id AS request_id, r.employee_id, to_char(d.work_date,'YYYY-MM-DD') AS work_date, d.quantity, d.paid_minutes,
                   t.name AS reason_name, COALESCE(t.paid, true) AS paid, COALESCE(t.is_annual, false) AS is_annual, false AS legacy,
-                  to_jsonb(r)->>'from_at' AS from_at, to_jsonb(r)->>'to_at' AS to_at
+                  to_jsonb(r)->>'from_at' AS from_at, to_jsonb(r)->>'to_at' AS to_at,
+                  COALESCE((to_jsonb(t)->>'comp_off')::boolean, false) AS comp_off
              FROM hrm_schema.leave_requests r
              JOIN hrm_schema.leave_request_days d ON d.request_id = r.id AND d.tenant_id = r.tenant_id
              LEFT JOIN hrm_schema.leave_types t ON t.id = r.leave_type_id AND t.tenant_id = r.tenant_id
             WHERE r.tenant_id=$1 AND r.employee_id = ANY($2::uuid[]) AND r.status='APPROVED' AND d.work_date BETWEEN $3::date AND $4::date
            UNION ALL
            SELECT r.id, r.employee_id, to_char(g.d,'YYYY-MM-DD'), 1, 0,
-                  t.name, COALESCE(t.paid, true), COALESCE(t.is_annual, false), true, NULL, NULL
+                  t.name, COALESCE(t.paid, true), COALESCE(t.is_annual, false), true, NULL, NULL,
+                  COALESCE((to_jsonb(t)->>'comp_off')::boolean, false)
              FROM hrm_schema.leave_requests r
              LEFT JOIN hrm_schema.leave_types t ON t.id = r.leave_type_id AND t.tenant_id = r.tenant_id
              CROSS JOIN LATERAL generate_series(GREATEST(r.from_date,$3::date), LEAST(r.to_date,$4::date), interval '1 day') g(d)
@@ -767,12 +817,12 @@ export async function loadBoard(
     // Mọi đơn từ dính tới từng ngày (đã duyệt, chờ duyệt, từ chối) để mở xem từ ô công; một truy vấn cho cả năm loại đơn.
     ids.length
       ? db.query(
-          `SELECT kind, id, employee_id, status, label, minutes, from_at, to_at, reason_name, description, created_at, ot_rate, trip_type, punch_in, punch_out,
+          `SELECT kind, id, employee_id, status, label, minutes, from_at, to_at, reason_name, description, created_at, ot_rate, trip_type, punch_in, punch_out, remote,
                   to_char(day,'YYYY-MM-DD') AS date FROM (
              SELECT 'LEAVE' AS kind, r.id, r.employee_id, r.status, t.name AS label, d.paid_minutes AS minutes,
                     to_jsonb(r)->>'from_at' AS from_at, to_jsonb(r)->>'to_at' AS to_at, to_jsonb(r)->>'reason_name' AS reason_name,
                     to_jsonb(r)->>'reason' AS description, r.created_at, NULL::numeric AS ot_rate, NULL::text AS trip_type,
-                    NULL::timestamptz AS punch_in, NULL::timestamptz AS punch_out, d.work_date AS day
+                    NULL::timestamptz AS punch_in, NULL::timestamptz AS punch_out, NULL::boolean AS remote, d.work_date AS day
                FROM hrm_schema.leave_requests r
                JOIN hrm_schema.leave_request_days d ON d.request_id=r.id AND d.tenant_id=r.tenant_id
                LEFT JOIN hrm_schema.leave_types t ON t.id=r.leave_type_id AND t.tenant_id=r.tenant_id
@@ -781,7 +831,7 @@ export async function loadBoard(
              UNION ALL
              SELECT 'OT', o.id, o.employee_id, o.status, o.reason_name, o.planned_minutes,
                     to_jsonb(o)->>'from_at', to_jsonb(o)->>'to_at', o.reason_name, o.reason, o.created_at, o.ot_rate_multiplier, NULL::text,
-                    NULL::timestamptz, NULL::timestamptz, g::date
+                    NULL::timestamptz, NULL::timestamptz, NULL::boolean, g::date
                FROM hrm_schema.ot_requests o
                CROSS JOIN LATERAL generate_series(o.work_date, o.work_date + CASE WHEN o.end_time <= o.start_time THEN 1 ELSE 0 END, interval '1 day') g
               WHERE o.tenant_id=$1 AND o.employee_id = ANY($2::uuid[]) AND o.status IN ('APPROVED','PENDING','REJECTED')
@@ -789,20 +839,20 @@ export async function loadBoard(
              UNION ALL
              SELECT 'TRIP', b.id, b.employee_id, b.status, b.destination, NULL::int,
                     to_jsonb(b)->>'from_at', to_jsonb(b)->>'to_at', to_jsonb(b)->>'reason_name', b.reason, b.created_at, NULL::numeric,
-                    b.business_trip_type::text, NULL::timestamptz, NULL::timestamptz, g::date
+                    b.business_trip_type::text, NULL::timestamptz, NULL::timestamptz, NULL::boolean, g::date
                FROM hrm_schema.business_trip_requests b
                CROSS JOIN LATERAL generate_series(b.from_date, b.to_date, interval '1 day') g
               WHERE b.tenant_id=$1 AND b.employee_id = ANY($2::uuid[]) AND b.status IN ('APPROVED','PENDING','REJECTED')
                 AND b.from_date <= $4::date AND b.to_date >= $3::date
              UNION ALL
              SELECT 'CORRECTION', c.id, c.employee_id, c.status, NULL, NULL::int, NULL, NULL, to_jsonb(c)->>'reason_name', c.reason, c.created_at,
-                    NULL::numeric, NULL::text, c.new_check_in_at, c.new_check_out_at, c.request_date
+                    NULL::numeric, NULL::text, c.new_check_in_at, c.new_check_out_at, NULL::boolean, c.request_date
                FROM hrm_schema.attendance_corrections c
               WHERE c.tenant_id=$1 AND c.employee_id = ANY($2::uuid[]) AND c.status IN ('APPROVED','PENDING','REJECTED')
                 AND c.request_date BETWEEN $3::date AND $4::date
              UNION ALL
              SELECT 'SHIFT_CHANGE', sc.id, x.employee_id, sc.status, NULL, NULL::int, NULL, NULL, to_jsonb(sc)->>'reason_name', to_jsonb(sc)->>'reason', sc.created_at,
-                    NULL::numeric, NULL::text, NULL::timestamptz, NULL::timestamptz, g::date
+                    NULL::numeric, NULL::text, NULL::timestamptz, NULL::timestamptz, NULL::boolean, g::date
                FROM hrm_schema.shift_change_requests sc
                CROSS JOIN LATERAL (VALUES (sc.employee_id), (sc.swap_with_employee_id)) x(employee_id)
                CROSS JOIN LATERAL generate_series(sc.from_date, sc.to_date, interval '1 day') g
@@ -811,14 +861,20 @@ export async function loadBoard(
              UNION ALL
              SELECT 'CUSTOM', q.id, q.employee_id, q.status, q.type_name, q.duration_minutes,
                     to_jsonb(q)->>'from_at', to_jsonb(q)->>'to_at', q.reason_name, q.reason, q.created_at, NULL::numeric, NULL::text,
-                    NULL::timestamptz, NULL::timestamptz, g::date
+                    NULL::timestamptz, NULL::timestamptz,
+                    -- Cờ làm việc từ xa của loại đơn; đọc qua to_jsonb để truy vấn vẫn chạy trên tenant chưa có migration 0094.
+                    COALESCE((to_jsonb(rt)->>'is_remote')::boolean, false), g::date
                FROM hrm_schema.custom_requests q
-               CROSS JOIN LATERAL generate_series(
-                 COALESCE((q.from_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, (q.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date),
-                 COALESCE((q.to_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, (q.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date), interval '1 day') g
+               LEFT JOIN hrm_schema.request_reason_categories rt ON rt.tenant_id=q.tenant_id AND rt.id=q.type_id
+               -- Ngày địa phương đơn chạm tới: từ ngày của from_at đến ngày của (to_at - 1ms) để đơn kết thúc đúng 00:00
+               -- (đơn theo ngày lưu to_at = đầu ngày sau, đơn 08:00-24:00) không lan sang ngày kế tiếp.
+               CROSS JOIN LATERAL (SELECT
+                 COALESCE((q.from_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, (q.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS d1,
+                 COALESCE(((CASE WHEN q.to_at > q.from_at THEN q.to_at - interval '1 millisecond' ELSE q.to_at END) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
+                          (q.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) AS d2) b
+               CROSS JOIN LATERAL generate_series(b.d1, b.d2, interval '1 day') g
               WHERE q.tenant_id=$1 AND q.employee_id = ANY($2::uuid[]) AND q.status IN ('APPROVED','PENDING','REJECTED')
-                AND COALESCE((q.from_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, (q.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) <= $4::date
-                AND COALESCE((q.to_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, (q.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) >= $3::date
+                AND b.d1 <= $4::date AND b.d2 >= $3::date
            ) x
            ORDER BY day, kind, id`,
           [tenant, ids, from, to],
@@ -918,6 +974,7 @@ export async function loadBoard(
       reasonName: r.reason_name ?? null,
       paid: r.paid !== false,
       annual: r.is_annual === true,
+      compOff: r.comp_off === true,
       days: Number(r.quantity),
       paidMinutes: Number(r.paid_minutes ?? 0),
       legacy: r.legacy === true,
@@ -966,6 +1023,7 @@ export async function loadBoard(
       tripType: r.trip_type ?? null,
       punchIn: r.punch_in ? new Date(String(r.punch_in)).toISOString() : null,
       punchOut: r.punch_out ? new Date(String(r.punch_out)).toISOString() : null,
+      ...(r.remote === true ? { remote: true } : {}),
     });
     requestsByDay.set(k, list);
   }
@@ -1073,6 +1131,10 @@ export async function loadBoard(
       const list = requestsByDay.get(key(employeeId, date));
       if (list?.length && days[date] && days[date].kind !== 'NO_SCHEDULE') days[date] = { ...days[date], requests: list };
       else if (list?.length && days[date]) days[date] = { ...days[date], requests: list };
+      if (days[date]) {
+        const remoteShare = remoteShareOfDay(days[date], validTimezone(policyConfigOf(employeeId, date)?.timezone));
+        if (remoteShare > 0) days[date] = { ...days[date], remote: true, remoteShare };
+      }
     }
     const scheduledUnits = Object.values(days)
       .filter((d) => d.kind !== 'OFF' && d.scheduledMinutes > 0)

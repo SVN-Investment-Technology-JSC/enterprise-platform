@@ -425,6 +425,54 @@ describe('TimesheetsScreen', () => {
     expect(screen.getByText('08:00 - 17:00')).toBeTruthy();
   });
 
+  it('đơn làm việc từ xa đã duyệt: ô ngày ghi ON (có trong chú giải, tooltip, chi tiết ngày); đã có công thực tế hoặc nghỉ phép thì giữ ký hiệu cũ', async () => {
+    jest.useFakeTimers({
+      now: new Date(`${month}-20T05:00:00Z`),
+      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'],
+    });
+    try {
+    const board = makeBoard('OPEN', true);
+    const days = board.employees[0].days as Record<string, HrmBoardDay>;
+    const remoteReq = { kind: 'CUSTOM' as const, id: 'rq1', status: 'APPROVED' as const, label: 'Làm việc từ xa', minutes: null, remote: true };
+    // d(6): ngày chưa chấm công (ABSENT) có đơn từ xa cả ngày đã duyệt (ON); d(7): đã có chấm công (1) và đơn từ xa (vẫn ON, không tính cơm ca); d(8): nghỉ phép cùng ngày với đơn từ xa;
+    // d(9): đơn từ xa nửa ngày (remoteShare 0.5) ghi ON/2.
+    days[d(6)] = baseDay(d(6), { status: 'ABSENT', checkIn: null, checkOut: null, workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, remote: true, requests: [remoteReq] });
+    days[d(7)] = baseDay(d(7), { remote: true, requests: [remoteReq] });
+    days[d(8)] = baseDay(d(8), {
+      status: 'ANNUAL_LEAVE', checkIn: null, checkOut: null, remote: true, requests: [remoteReq],
+      leave: { requestId: 'r1', reasonName: 'Nghỉ phép năm', paid: true, annual: true, days: 1 },
+    });
+    const halfReq = { ...remoteReq, id: 'rq2' };
+    days[d(9)] = baseDay(d(9), { status: 'ABSENT', checkIn: null, checkOut: null, workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, remote: true, remoteShare: 0.5, requests: [halfReq] });
+    mockApi(board);
+    render(<TimesheetsScreen />);
+    await screen.findAllByTestId('board-day-header');
+
+    const half = screen.getByTestId(`board-cell-e1-${d(9)}`);
+    expect(within(half).getByTestId('cell-remote').textContent).toBe('ON/2');
+    expect(half.getAttribute('title')).toContain('ON/2: nửa ngày làm việc từ xa');
+    const on = screen.getByTestId(`board-cell-e1-${d(6)}`);
+    expect(within(on).getByTestId('cell-remote').textContent).toBe('ON');
+    expect(on.querySelector('[data-testid="cell-units"]')).toBeNull();
+    expect(on.getAttribute('title')).toContain('ON: Làm việc từ xa');
+    const worked = screen.getByTestId(`board-cell-e1-${d(7)}`);
+    expect(within(worked).getByTestId('cell-remote').textContent).toBe('ON');
+    expect(worked.querySelector('[data-testid="cell-units"]')).toBeNull();
+    expect(screen.getByTestId(`board-cell-e1-${d(8)}`).querySelector('[data-testid="cell-remote"]')).toBeNull();
+
+    expect(within(screen.getByLabelText('Chú thích số công')).getByText(/Làm việc từ xa cả ngày/)).toBeTruthy();
+    expect(within(screen.getByLabelText('Chú thích số công')).getByText(/Nửa ngày làm việc từ xa/)).toBeTruthy();
+
+    fireEvent.click(on);
+    await screen.findByText('Chi tiết ngày công');
+    expect(screen.getByTestId('day-remote').textContent).toBe('ON · Làm việc từ xa');
+    fireEvent.click(half);
+    expect(await screen.findByText('ON/2 · Nửa ngày làm việc từ xa')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('chi tiết ngày: số công, giờ làm, trễ và sớm là các ô số liệu; trễ tô đỏ, giờ vào hiện số phút trễ', async () => {
     mockApi(makeBoard('OPEN', true));
     render(<TimesheetsScreen />);

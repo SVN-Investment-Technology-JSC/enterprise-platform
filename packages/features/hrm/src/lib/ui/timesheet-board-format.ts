@@ -13,6 +13,7 @@ import type {
 import { buildCsv } from '../hrm-csv';
 import { formatMinutes } from '../hrm-timesheet-format';
 import { employeeGrossUnits, employeeShortfall, otCoefficient } from './board-shortfall';
+import { payrollDayCell } from './payroll-timesheet-sheet';
 
 export interface BoardStatusMeta {
   readonly label: string;
@@ -71,9 +72,32 @@ export function formatUnits(value: number | null | undefined): string {
   return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : '0';
 }
 
-/** Nội dung ô ngày: ký hiệu trạng thái hoặc số công. */
+/** Ký hiệu ô ngày làm việc từ xa (đơn đã duyệt), cùng ký hiệu với báo cáo bảng chấm công. */
+export const REMOTE_ON_SYMBOL = 'ON';
+/** Nửa ngày làm việc từ xa (nửa ngày còn lại làm tại văn phòng). */
+export const REMOTE_ON_HALF_SYMBOL = 'ON/2';
+export const REMOTE_ON_LABEL = 'Làm việc từ xa';
+
+/**
+ * Ký hiệu làm việc từ xa của ô ngày: ON (cả ngày) hoặc ON/2 (nửa ngày theo `day.remoteShare`); null khi ngày không ghi ON.
+ * Dùng đúng quy tắc của báo cáo bảng chấm công (`payrollDayCell`): công tác, nghỉ phép, nghỉ bù cùng ngày thắng ON.
+ */
+export function remoteOnSymbol(day: HrmBoardDay | undefined): typeof REMOTE_ON_SYMBOL | typeof REMOTE_ON_HALF_SYMBOL | null {
+  if (day?.remote !== true) return null;
+  const cell = payrollDayCell(day);
+  return cell === REMOTE_ON_SYMBOL || cell === REMOTE_ON_HALF_SYMBOL ? cell : null;
+}
+
+/** Ô ngày ghi ON hoặc ON/2 (ngày làm việc theo lịch có đơn làm việc từ xa đã duyệt, không bị nghỉ phép/công tác cùng ngày thắng). */
+export function isRemoteOnDay(day: HrmBoardDay | undefined): boolean {
+  return remoteOnSymbol(day) !== null;
+}
+
+/** Nội dung ô ngày: ký hiệu trạng thái hoặc số công (ON / ON/2 khi là ngày làm việc từ xa). */
 export function boardCellText(day: HrmBoardDay | undefined): string {
   if (!day) return '';
+  const remote = remoteOnSymbol(day);
+  if (remote) return remote;
   const meta = BOARD_STATUS_META[day.status];
   if (!meta) return '';
   if (meta.symbol) return meta.symbol;
@@ -234,6 +258,11 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (day.earlyLeaveMinutes > 0) lines.push(`Về sớm: ${day.earlyLeaveMinutes} phút`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
+  const remote = remoteOnSymbol(day);
+  if (remote === REMOTE_ON_HALF_SYMBOL)
+    lines.push(`${remote}: nửa ngày ${REMOTE_ON_LABEL.toLowerCase()} (đơn đã duyệt), nửa ngày còn lại làm tại văn phòng`);
+  else if (remote) lines.push(`${remote}: ${REMOTE_ON_LABEL} (đơn đã duyệt, không tính cơm ca)`);
+  else if (day.remote === true) lines.push(`Có đơn ${REMOTE_ON_LABEL.toLowerCase()} đã duyệt`);
   return lines.join('\n');
 }
 

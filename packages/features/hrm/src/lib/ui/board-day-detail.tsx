@@ -21,6 +21,9 @@ import {
   dayKindLabel,
   formatUnits,
   leaveDescription,
+  REMOTE_ON_HALF_SYMBOL,
+  REMOTE_ON_LABEL,
+  remoteOnSymbol,
 } from './timesheet-board-format';
 
 function Kpi({
@@ -356,6 +359,7 @@ export function BoardDayContent({
 }
 
 function DayStatusChip({ day }: { day: HrmBoardDay }) {
+  const remote = remoteOnSymbol(day);
   return (
     <>
       <span
@@ -366,6 +370,25 @@ function DayStatusChip({ day }: { day: HrmBoardDay }) {
         {boardStatusLabel(day.status)}
       </span>
       <AttendanceSourceChip source={day.attendanceSource} />
+      {day.remote === true && (
+        <span
+          data-testid="day-remote"
+          title={
+            remote
+              ? remote === REMOTE_ON_HALF_SYMBOL
+                ? 'Ô ngày ghi ON/2 vì có đơn làm việc từ xa đã duyệt cho nửa ngày (nửa còn lại làm tại văn phòng)'
+                : 'Ô ngày ghi ON vì có đơn làm việc từ xa đã duyệt (không tính cơm ca)'
+              : 'Ngày nghỉ phép hoặc công tác nên giữ ký hiệu đó thay vì ON'
+          }
+          className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700"
+        >
+          {remote === REMOTE_ON_HALF_SYMBOL
+            ? `ON/2 · Nửa ngày ${REMOTE_ON_LABEL.toLowerCase()}`
+            : remote
+              ? `ON · ${REMOTE_ON_LABEL}`
+              : `Có đơn ${REMOTE_ON_LABEL.toLowerCase()}`}
+        </span>
+      )}
       {day.adjusted && (
         <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
           Đã chỉnh tay

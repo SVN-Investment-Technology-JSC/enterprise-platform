@@ -11,6 +11,8 @@ import {
   buildBoardSheet,
   formatDateTimeVn,
   formatUnits,
+  isRemoteOnDay,
+  remoteOnSymbol,
   leaveDescription,
   monthStateLabel,
   monthStateTimestamp,
@@ -176,5 +178,58 @@ describe('timesheet-board-format', () => {
     expect(sheet.rows[2][otCol]).toBe('');
     expect(sheet.rows[3][otCol]).toBe(1.5);
     expect(sheet.rows.every((row) => row.length === sheet.rows[0].length)).toBe(true);
+  });
+});
+
+describe('làm việc từ xa (ON) ở bảng công', () => {
+  const remoteDay = (over: Partial<HrmBoardDay> = {}) =>
+    day({ status: 'ABSENT', checkIn: null, checkOut: null, workedMinutes: 0, paidMinutes: 0, workdayUnits: 0, remote: true, ...over });
+
+  it('ngày làm việc có đơn từ xa đã duyệt ghi ON, cùng quy tắc với báo cáo bảng chấm công', () => {
+    expect(isRemoteOnDay(remoteDay())).toBe(true);
+    expect(boardCellText(remoteDay())).toBe('ON');
+    expect(boardCellText(remoteDay({ status: 'ABNORMAL', checkIn: '08:05', anomalies: ['MISSING_CHECK_OUT'] }))).toBe('ON');
+    expect(boardCellText(remoteDay({ status: 'FUTURE' }))).toBe('ON');
+    // Không có cờ thì giữ ký hiệu cũ.
+    expect(boardCellText(remoteDay({ remote: undefined }))).toBe('KP');
+  });
+
+  it('nghỉ phép, công tác, ngày nghỉ thì không ghi ON; ngày đã có công mà có đơn từ xa vẫn ON', () => {
+    expect(isRemoteOnDay(day({ remote: true }))).toBe(true);
+    expect(boardCellText(day({ remote: true }))).toBe('ON');
+    expect(isRemoteOnDay(day({ remote: undefined }))).toBe(false);
+    expect(isRemoteOnDay(remoteDay({ status: 'ANNUAL_LEAVE', leave: { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 1 } }))).toBe(false);
+    expect(isRemoteOnDay(remoteDay({ status: 'TRIP', tripId: 't1', sources: [{ kind: 'TRIP', id: 't1', minutes: 480, label: null }] }))).toBe(false);
+    expect(isRemoteOnDay(remoteDay({ kind: 'OFF', status: 'OFF' }))).toBe(false);
+    expect(isRemoteOnDay(undefined)).toBe(false);
+  });
+
+  it('nửa ngày làm việc từ xa (remoteShare 0.5) ghi ON/2; thiếu remoteShare là ON; nghỉ phép nửa ngày cùng ngày giữ ký hiệu nghỉ', () => {
+    expect(remoteOnSymbol(remoteDay({ remoteShare: 0.5 }))).toBe('ON/2');
+    expect(boardCellText(remoteDay({ remoteShare: 0.5 }))).toBe('ON/2');
+    expect(boardCellText(remoteDay({ remoteShare: 1 }))).toBe('ON');
+    expect(remoteOnSymbol(remoteDay())).toBe('ON');
+    expect(remoteOnSymbol(day({ remoteShare: 0.5 }))).toBeNull();
+    expect(isRemoteOnDay(remoteDay({ remoteShare: 0.5 }))).toBe(true);
+    const halfLeave = { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 0.5 };
+    expect(remoteOnSymbol(remoteDay({ remoteShare: 0.5, status: 'ANNUAL_LEAVE', leave: halfLeave }))).toBeNull();
+    expect(boardCellText(remoteDay({ remoteShare: 0.5, status: 'ANNUAL_LEAVE', leave: halfLeave }))).not.toBe('ON/2');
+  });
+
+  it('tooltip và CSV của ngày nửa ngày làm việc từ xa ghi ON/2', () => {
+    expect(boardDayTooltip(remoteDay({ remoteShare: 0.5 }))).toContain('ON/2: nửa ngày làm việc từ xa');
+    const board = { calendar: [{ date: '2026-09-02', weekday: 3, kind: 'WORK' as const, holidayName: null }] };
+    const emp = { employeeId: 'e1', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: { '2026-09-02': remoteDay({ remoteShare: 0.5 }) }, totals: {} as never };
+    expect(buildBoardCsv(board, [emp])).toContain('ON/2');
+  });
+
+  it('tooltip ghi rõ ON hoặc ghi chú có đơn từ xa; xuất CSV bảng công ghi ON', () => {
+    expect(boardDayTooltip(remoteDay())).toContain('ON: Làm việc từ xa');
+    expect(boardDayTooltip(day({ remote: true }))).toContain('ON: Làm việc từ xa');
+    expect(boardDayTooltip(day({ remote: true, status: 'ANNUAL_LEAVE', leave: { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 1 } }))).toContain('Có đơn làm việc từ xa đã duyệt');
+    expect(boardDayTooltip(day())).not.toContain('từ xa');
+    const board = { calendar: [{ date: '2026-09-02', weekday: 3, kind: 'WORK' as const, holidayName: null }] };
+    const emp = { employeeId: 'e1', employeeCode: 'NV1', employeeName: 'An', departmentName: null, positionName: null, days: { '2026-09-02': remoteDay() }, totals: {} as never };
+    expect(buildBoardCsv(board, [emp])).toContain('ON');
   });
 });

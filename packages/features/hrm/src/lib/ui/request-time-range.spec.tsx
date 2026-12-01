@@ -106,6 +106,25 @@ describe('RequestTimeRange', () => {
     expect(screen.getByRole('alert').textContent).toBe('Vượt hạn mức.');
   });
 
+  it('đơn làm việc từ xa: gửi kind=remote, hiện "Số ngày làm việc từ xa" theo máy chủ (0,5 ngày) và không chặn gửi đơn', async () => {
+    fetchMock.mockResolvedValue({
+      data: preview({ totalMinutes: 240, totalHours: 4, totalDays: 0.5, warnings: ['2026-11-14 là ngày nghỉ, không tính làm việc từ xa.'] }),
+    } as never);
+    render(
+      <RequestTimeRange
+        employeeId="e1"
+        kind="remote"
+        fromAt="2026-11-13T08:00"
+        toAt="2026-11-13T12:00"
+        onChange={jest.fn()}
+      />,
+    );
+    await settle();
+    await waitFor(() => expect(screen.getByTestId('time-total').textContent).toBe('Số ngày làm việc từ xa: 0,5 ngày (4 giờ)'));
+    expect(String(fetchMock.mock.calls[0][0])).toContain('kind=remote');
+    expect(screen.getByText(/ngày nghỉ, không tính làm việc từ xa/)).toBeTruthy();
+  });
+
   it('đơn công tác: gửi kind=trip và không hiện thẻ tính toán', async () => {
     fetchMock.mockResolvedValue({
       data: preview({ totalMinutes: 720, totalHours: 12, totalDays: 1.5, errors: [], warnings: [] }),

@@ -161,6 +161,35 @@ export function coveredMinutesOf(
   };
 }
 
+/** Dung sai (phút) khi so khoảng đơn một phần ngày với đúng nửa ca (cùng dung sai với tính số ngày của đơn nghỉ). */
+export const HALF_DAY_TOLERANCE_MINUTES = 5;
+
+/**
+ * Phần ngày làm việc từ xa (đơn đã duyệt) của một ngày làm việc theo ca: 1 cả ngày, 0.5 nửa ngày, 0 khi khoảng đơn không
+ * rơi vào giờ làm việc của ca (ngoài ca hoặc chỉ trùng giờ nghỉ trưa). Cùng quy tắc quy đổi với số ngày của đơn nghỉ
+ * (`computeRequestTime`): phủ cả ca là cả ngày, đúng nửa ca (dung sai 5 phút) là nửa ngày, phần khác quy về bội số 0.5 gần nhất
+ * (tối thiểu 0.5). Khác đơn nghỉ ở chỗ "cả ngày" luôn là 1 dù ca ngắn (ca sáng thứ Bảy phủ trọn là 1): làm từ xa cả ca thì
+ * không còn phần làm tại văn phòng.
+ * Khoảng nhiều đơn được hợp lại (không tính trùng giờ). Đơn không có giờ (`null`, đơn cũ) tính cả ngày; ngày không có ca thì
+ * không xác định được phần nên cũng coi cả ngày.
+ */
+export function remoteShareOf(
+  shift: DayShiftBounds | null,
+  scheduledMinutes: number,
+  intervals: readonly (CoveredInterval | null)[],
+): number {
+  if (intervals.length === 0) return 0;
+  if (intervals.some((i) => i === null) || !shift || !(scheduledMinutes > 0)) return 1;
+  const covered = mergeIntervals(intervals.filter((i): i is CoveredInterval => i !== null)).reduce(
+    (n, i) => n + workMinutesIn(shift, i.startMs, i.endMs),
+    0,
+  );
+  if (covered <= 0) return 0;
+  if (covered >= scheduledMinutes - 1) return 1;
+  if (Math.abs(covered - scheduledMinutes / 2) <= HALF_DAY_TOLERANCE_MINUTES) return 0.5;
+  return Math.min(1, Math.max(0.5, Math.round((covered / scheduledMinutes) * 2) / 2));
+}
+
 export function resolveDayOutcome(input: DayOutcomeInput): DayOutcome {
   const { off, holiday, scheduledMinutes: scheduled } = input;
   const covered = coveredMinutesOf(input.shift, scheduled, input.leaves, input.trips);

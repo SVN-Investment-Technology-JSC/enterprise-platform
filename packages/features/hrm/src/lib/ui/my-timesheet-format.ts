@@ -11,6 +11,7 @@ import {
   dayRequestKindLabel,
   formatDateTimeVn,
   formatUnits,
+  remoteOnSymbol,
 } from './timesheet-board-format';
 
 type RequestKind = HrmDayRequest['kind'];
@@ -127,7 +128,7 @@ function tripUnits(day: HrmBoardDay): number {
 export interface MonthCellNumber {
   readonly text: string;
   /** ok: xanh; bad: đỏ; none: ngày chưa tới hoặc không có công (màu mặc định). */
-  readonly tone: 'ok' | 'bad' | 'none';
+  readonly tone: 'ok' | 'bad' | 'none' | 'remote';
 }
 
 /**
@@ -136,6 +137,8 @@ export interface MonthCellNumber {
  * Ngày chưa tới hiện mã ca, ngày nghỉ hằng tuần và ngày lễ hiện OFF / L.
  */
 export function monthCellNumber(day: HrmBoardDay, today: string): MonthCellNumber {
+  const remote = remoteOnSymbol(day);
+  if (remote) return { text: remote, tone: 'remote' };
   if (isFutureDay(day, today) || day.status === 'NO_SCHEDULE') return { text: myCellText(day, today), tone: 'none' };
   if (day.status === 'ABSENT') return { text: '0', tone: 'bad' };
   if (day.status === 'OFF') return { text: 'OFF', tone: 'none' };
@@ -591,7 +594,9 @@ export type GridCellView =
   /** Ngày đã qua có công: hệ số công, xanh (1, 0.5 có đơn) hoặc đỏ (0.xx trễ, sớm; 0 quên chấm). */
   | { readonly type: 'units'; readonly text: string; readonly tone: 'ok' | 'bad' }
   /** Chữ thường: OFF, L (lễ), "-" (chưa có lịch), mã ca của ngày chưa tới, "0". */
-  | { readonly type: 'text'; readonly text: string; readonly muted: boolean };
+  | { readonly type: 'text'; readonly text: string; readonly muted: boolean }
+  /** Ngày làm việc từ xa (đơn đã duyệt): ký hiệu ON (cả ngày, không tính cơm ca) hoặc ON/2 (nửa ngày), kể cả ngày chưa tới. */
+  | { readonly type: 'remote'; readonly text: string };
 
 /**
  * Cách vẽ một ô ngày. Ngày chưa tới chỉ hiện mã ca (hoặc OFF, L, "-"); ngày đã qua hiện chấm công hoặc ký hiệu,
@@ -599,6 +604,8 @@ export type GridCellView =
  */
 export function gridCellView(day: HrmBoardDay | undefined, today: string): GridCellView {
   if (!day) return { type: 'text', text: '', muted: true };
+  const remote = remoteOnSymbol(day);
+  if (remote) return { type: 'remote', text: remote };
   if (isFutureDay(day, today)) {
     if (day.shiftCode) return { type: 'text', text: shortShiftCode(day.shiftCode), muted: true };
     if (day.kind === 'HOLIDAY') return { type: 'text', text: 'L', muted: true };
@@ -606,6 +613,7 @@ export function gridCellView(day: HrmBoardDay | undefined, today: string): GridC
     return { type: 'text', text: '-', muted: true };
   }
   const cell = monthCellNumber(day, today);
+  if (cell.tone === 'remote') return { type: 'remote', text: cell.text };
   if (cell.tone === 'none') return { type: 'text', text: cell.text, muted: cell.text !== 'L' };
   return { type: 'units', text: cell.text, tone: cell.tone };
 }

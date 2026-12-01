@@ -122,6 +122,7 @@ export function RequestTypeDialog({
   const [timeMode, setTimeMode] = useState<HrmRequestTimeMode>(row?.timeMode ?? 'RANGE_DATETIME');
   const [requiresAttachment, setRequiresAttachment] = useState(row?.requiresAttachment ?? false);
   const [requiresTransport, setRequiresTransport] = useState(row?.requiresTransport ?? false);
+  const [isRemote, setIsRemote] = useState(row?.isRemote ?? false);
   const [active, setActive] = useState(row?.active ?? true);
   const [fields, setFields] = useState<FieldRow[]>(toRows(row?.fields));
   const [busy, setBusy] = useState(false);
@@ -134,6 +135,7 @@ export function RequestTypeDialog({
     timeMode,
     requiresAttachment,
     requiresTransport,
+    isRemote,
     active,
     fields,
   ]);
@@ -156,6 +158,10 @@ export function RequestTypeDialog({
       return;
     }
     if (!system) {
+      if (isRemote && timeMode === 'NONE') {
+        setError('Loại đơn làm việc từ xa phải có thời gian, không chọn "Không có thời gian"');
+        return;
+      }
       for (const [i, f] of fields.entries()) {
         if (!f.label.trim()) {
           setError(`Trường ${i + 1}: cần nhập tên trường`);
@@ -179,6 +185,7 @@ export function RequestTypeDialog({
           timeMode,
           requiresAttachment,
           requiresTransport,
+          isRemote,
           fields: buildFieldDefinitions(fields),
         };
     setBusy(true);
@@ -315,6 +322,24 @@ export function RequestTypeDialog({
                     <p className="text-xs font-medium text-slate-700">Cần phương tiện</p>
                     <p className="text-[11px] leading-snug text-slate-500">
                       Xe công ty được giữ chỗ trên Lịch xe.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <LeaveSwitch
+                    label="Hiển thị ký hiệu ON (làm việc từ xa) trên bảng công"
+                    checked={isRemote}
+                    disabled={busy}
+                    onChange={setIsRemote}
+                  />
+                  <div>
+                    <p className="text-xs font-medium text-slate-700">
+                      Hiển thị ký hiệu ON (làm việc từ xa) trên bảng công
+                    </p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Đơn đã duyệt ghi ON (cả ngày) hoặc ON/2 (nửa ngày theo ca làm việc) ở ô ngày của Bảng công và báo cáo
+                      bảng chấm công; phần làm từ xa không tính vào ngày công và không tính cơm ca. Cho nhập theo ngày giờ (từ ... đến ...) hoặc theo ngày; không chọn
+                      "Không có thời gian".
                     </p>
                   </div>
                 </div>

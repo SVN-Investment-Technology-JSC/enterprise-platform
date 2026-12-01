@@ -193,7 +193,7 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
   describe('loại đơn cấu hình', () => {
     const controller = () => new HrmRequestTypeController(ctx());
 
-    it('lần đọc đầu có đủ 7 loại hệ thống; tạo, sửa, xoá loại tự tạo', async () => {
+    it('lần đọc đầu có đủ 7 loại hệ thống và loại Làm việc từ xa mặc định; tạo, sửa, xoá loại tự tạo', async () => {
       const first = await controller().list(req);
       expect(first.data.map((t) => t.code)).toEqual([
         'LEAVE',
@@ -203,15 +203,16 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
         'ATTENDANCE_CORRECTION',
         'ADVANCE',
         'PROFILE_CORRECTION',
+        'REMOTE',
       ]);
-      expect((await controller().list(req)).data).toHaveLength(7);
+      expect((await controller().list(req)).data).toHaveLength(8);
 
       const created = await controller().create(req, {
         name: 'Xin xác nhận công tác',
         fields: [{ key: 'noi_nhan', label: 'Nơi nhận', type: 'text', required: true }],
       });
       expect(created.data).toMatchObject({ code: 'XIN_XAC_NHAN_CONG_TAC', engine: 'GENERIC', kind: 'custom' });
-      expect((await controller().listForManage(req)).data).toHaveLength(8);
+      expect((await controller().listForManage(req)).data).toHaveLength(9);
 
       const updated = await controller().update(req, created.data.id, {
         expectedUpdatedAt: created.data.updatedAt,
@@ -228,7 +229,7 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
       await controller().update(req, created.data.id, { expectedUpdatedAt: updated.data.updatedAt, active: false });
       const removed = await controller().remove(req, created.data.id);
       expect(removed.data).toMatchObject({ deleted: true });
-      expect((await controller().listForManage(req)).data).toHaveLength(7);
+      expect((await controller().listForManage(req)).data).toHaveLength(8);
     });
   });
 
@@ -249,6 +250,14 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
         timeKnown: true,
       });
       expect(await days(result.data.id)).toEqual([{ date: '2026-10-12', quantity: 0.5, paid_minutes: 240 }]);
+    });
+
+    it('danh sách đơn nghỉ trả leaveUnit (đơn vị của duration) theo loại nghỉ: ngày hoặc giờ', async () => {
+      const day = await leave({ leaveTypeId: paidDay, fromAt: '2026-10-30T08:00', toAt: '2026-10-30T12:00' });
+      const hour = await leave({ leaveTypeId: paidHour, fromAt: '2026-10-30T13:00', toAt: '2026-10-30T15:00' });
+      const listed = (await leaveController().listLeaveRequests(req, employeeId)).data;
+      expect(listed.find((r) => r.id === day.data.id)?.leaveUnit).toBe('DAYS');
+      expect(listed.find((r) => r.id === hour.data.id)?.leaveUnit).toBe('HOURS');
     });
 
     it('nghỉ chiều cùng ngày với đơn nghỉ sáng không bị coi là chồng đơn', async () => {
@@ -421,6 +430,28 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
       });
       expect(String(result.data.startTime).slice(0, 5)).toBe('18:00');
       expect(String(result.data.endTime).slice(0, 5)).toBe('20:00');
+    });
+
+    it('đọc đơn OT trả nextDayRest: đơn một khoảng và từng khoảng của đơn nhiều khoảng', async () => {
+      const created = await requestController().createOtRequest(req, {
+        employeeId,
+        reasonId: otReason,
+        fromAt: '2027-03-02T22:00',
+        toAt: '2027-03-03T02:00',
+        nextDayRest: 'HALF',
+        extraRanges: [{ fromAt: '2027-03-04T22:00', toAt: '2027-03-05T00:00', nextDayRest: 'FULL' }],
+      } as any);
+      const mainId = created.data.id as string;
+      const listed = await requestController().listOtRequests(req, employeeId);
+      const main = listed.data.find((r) => r.id === mainId);
+      expect(main?.nextDayRest).toBe('HALF');
+      expect(main?.groupRanges?.map((g) => ({ rest: g.nextDayRest, minutes: g.plannedMinutes }))).toEqual([
+        { rest: 'HALF', minutes: 240 },
+        { rest: 'FULL', minutes: 120 },
+      ]);
+      // Khoảng bổ sung là dòng riêng trong danh sách "Đơn của tôi" và cũng mang nextDayRest của chính nó.
+      const follower = listed.data.find((r) => r.groupId === mainId && r.id !== mainId);
+      expect(follower?.nextDayRest).toBe('FULL');
     });
 
     it('hệ số theo lý do: lý do có hệ số thì đơn lấy hệ số đó (lúc tạo và lúc duyệt), lý do không có thì theo chính sách OT', async () => {
