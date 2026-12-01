@@ -11,6 +11,8 @@ export interface TimePickerInputProps {
   'aria-label'?: string;
   /** Chiều cao ô nhập (px). Mặc định 32; dùng 38 để thẳng hàng với SearchableSelect. */
   height?: number;
+  /** Cho gõ giờ trực tiếp (ví dụ 20:25) ngoài việc chọn trong hai cột giờ, phút. Mặc định chỉ chọn, không gõ. */
+  allowTyping?: boolean;
 }
 
 const FORMAT = 'HH:mm';
@@ -25,6 +27,7 @@ export function TimePickerInput({
   disabled,
   'aria-label': ariaLabel,
   height = 32,
+  allowTyping = false,
 }: TimePickerInputProps) {
   const parsed = value ? dayjs(value, FORMAT, true) : null;
   const current = parsed && parsed.isValid() ? parsed : null;
@@ -40,7 +43,8 @@ export function TimePickerInput({
       allowClear={false}
       showNow={false}
       needConfirm={false}
-      inputReadOnly
+      inputReadOnly={!allowTyping}
+      changeOnBlur={allowTyping}
       use12Hours={false}
       onChange={(time) => {
         if (time) onChange?.(time.format(FORMAT));
