@@ -796,6 +796,12 @@ export interface WorkspaceStore {
     /** Số tài liệu còn hoạt động trong thư mục, để chặn xoá nhầm. */
     countActiveDocuments(tenantId: string, folderId: string): Promise<number>;
 
+    /**
+     * Thư mục cấp đơn vị mà người xem không được thấy: mọi tài liệu trực tiếp trong đó (kể cả đã lưu trữ) đều gắn
+     * Công việc khác và người xem không xem được việc nào trong số đó. Thư mục rỗng không nằm trong danh sách.
+     */
+    hiddenTaskFolderIds(tenantId: string, viewerUserId: string): Promise<readonly string[]>;
+
     list(
       tenantId: string,
       options: {
@@ -810,6 +816,11 @@ export interface WorkspaceStore {
           readonly entityType: DocumentLinkEntityType;
           readonly entityId: string;
         };
+        /**
+         * Có giá trị thì bỏ tài liệu gắn Công việc khác mà người này không xem được việc nào (cùng luật với màn
+         * Công việc khác: người trong cây việc). Vắng là không lọc (quản trị Workspace).
+         */
+        readonly taskViewerId?: string;
       },
     ): Promise<readonly DocumentSummary[]>;
     findById(tenantId: string, documentId: string): Promise<WorkspaceDocument | undefined>;

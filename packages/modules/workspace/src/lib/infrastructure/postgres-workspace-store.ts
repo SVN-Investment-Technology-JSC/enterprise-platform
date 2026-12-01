@@ -2858,6 +2858,20 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       return Number(result.rows[0]?.count ?? '0');
     },
 
+    hiddenTaskFolderIds: async (tenantId: string, viewerUserId: string) => {
+      const pool = await this.poolFor(tenantId);
+      // Có tài liệu, và không tài liệu nào người xem được thấy (tài liệu không gắn việc thì ai cũng thấy).
+      const result = await pool.query<{ id: string }>(
+        `SELECT f.id FROM workspace_schema.document_folders f
+          WHERE f.project_id IS NULL AND f.is_active
+            AND EXISTS (SELECT 1 FROM workspace_schema.documents d WHERE d.folder_id = f.id)
+            AND NOT EXISTS (SELECT 1 FROM workspace_schema.documents d
+                             WHERE d.folder_id = f.id AND ${taskDocumentVisibleSql('d', '$1::uuid')})`,
+        [viewerUserId],
+      );
+      return result.rows.map((row) => str(row.id));
+    },
+
     createFolder: async (
       tenantId: string,
       actorUserId: string,
@@ -2892,6 +2906,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         audience?: DocumentAudience;
         search?: string;
         linkedTo?: { entityType: DocumentLinkEntityType; entityId: string };
+        taskViewerId?: string;
       },
     ): Promise<DocumentSummary[]> => {
       const pool = await this.poolFor(tenantId);
@@ -2934,6 +2949,11 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                              WHERE l.document_id = d.id
                                AND l.entity_type = $${values.length - 1}
                                AND l.entity_id = $${values.length})`);
+      }
+      // Áp cho mọi tổ hợp lọc (kể cả tài liệu hiện qua tham chiếu thư mục), không riêng trang Tài liệu chung.
+      if (options.taskViewerId) {
+        values.push(options.taskViewerId);
+        where.push(taskDocumentVisibleSql('d', `$${values.length}::uuid`));
       }
       const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
@@ -6792,6 +6812,32 @@ async function withProjectTags(db: Queryable, projects: Project[]): Promise<Proj
    ========================================================================= */
 
 /** Cột của việc giao lẻ (alias `t`) kèm thành viên và số việc con gom sẵn. */
+/**
+ * Người `userParam` xem được Công việc khác `taskAlias`: là người giao, người phụ trách hay thành viên của một việc bất
+ * kỳ trong cùng cây (`root_id`). Bản SQL của `standaloneTaskRoleFor` (vai trực tiếp hoặc `isTreeMember`); sửa cùng nhau.
+ */
+function standaloneTaskVisibleSql(taskAlias: string, userParam: string): string {
+  return `EXISTS (SELECT 1 FROM workspace_schema.standalone_tasks tv
+                   WHERE tv.root_id = ${taskAlias}.root_id
+                     AND (tv.created_by = ${userParam} OR tv.assignee_user_id = ${userParam}
+                          OR EXISTS (SELECT 1 FROM workspace_schema.standalone_task_members tm
+                                      WHERE tm.task_id = tv.id AND tm.user_id = ${userParam})))`;
+}
+
+/**
+ * Tài liệu `documentAlias` được người `userParam` thấy, xét riêng theo Công việc khác: không gắn việc nào, hoặc gắn ít
+ * nhất một việc người đó xem được. Liên kết trỏ vào việc đã xoá không khớp việc nào nên coi như không xem được. Bản
+ * SQL của `canSeeTaskDocument`; sửa cùng nhau.
+ */
+function taskDocumentVisibleSql(documentAlias: string, userParam: string): string {
+  return `(NOT EXISTS (SELECT 1 FROM workspace_schema.document_links sl
+                        WHERE sl.document_id = ${documentAlias}.id AND sl.entity_type = 'standalone_task')
+           OR EXISTS (SELECT 1 FROM workspace_schema.document_links sl
+                        JOIN workspace_schema.standalone_tasks st ON st.id = sl.entity_id
+                       WHERE sl.document_id = ${documentAlias}.id AND sl.entity_type = 'standalone_task'
+                         AND ${standaloneTaskVisibleSql('st', userParam)}))`;
+}
+
 const STANDALONE_TASK_SELECT = `t.id, t.code, t.title, t.description, t.status, t.priority,
        t.parent_id, t.root_id, t.depth,
        t.assignee_user_id, t.planned_start, t.due_date, t.actual_start, t.actual_end,

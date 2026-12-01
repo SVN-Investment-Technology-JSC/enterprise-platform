@@ -663,6 +663,8 @@ export function ProcedureEngineScreen() {
           // Lịch sử 1Office: server cắt trang, không đi kèm `/workspace` (Dashboard và các module khác không nạp nó).
           loadHistory={loadProcedureHistory}
           loadInstance={loadProcedureInstance}
+          // Tệp của hồ sơ lịch sử đang mở (danh sách tệp ở trên chỉ gồm hồ sơ trong `instances`).
+          loadAttachments={loadProcedureAttachments}
           onAction={action}
           onSaveAttributes={(instanceId, values) =>
             perform('attributes', () => saveProcedureAttributeValues(instanceId, values))

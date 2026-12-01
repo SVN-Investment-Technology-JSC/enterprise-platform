@@ -1719,7 +1719,13 @@ export interface UnreadSummary {
 export const DOCUMENT_STATUSES = ['active', 'archived'] as const;
 export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 
-export const DOCUMENT_LINK_ENTITY_TYPES = ['project', 'work_item', 'calendar_event'] as const;
+/**
+ * Nơi một tài liệu được gắn vào.
+ *
+ * `standalone_task` là Công việc khác (việc ngoài dự án): tài liệu nằm ở kho cấp đơn vị và chỉ người xem được việc
+ * đó (cùng quản trị Workspace) mới thấy. Hiện chỉ dữ liệu nhập tạo liên kết loại này; API gắn tài liệu từ chối nó.
+ */
+export const DOCUMENT_LINK_ENTITY_TYPES = ['project', 'work_item', 'calendar_event', 'standalone_task'] as const;
 export type DocumentLinkEntityType = (typeof DOCUMENT_LINK_ENTITY_TYPES)[number];
 
 /**

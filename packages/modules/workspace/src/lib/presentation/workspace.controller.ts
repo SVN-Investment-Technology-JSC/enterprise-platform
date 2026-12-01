@@ -1168,6 +1168,17 @@ export class WorkspaceController {
     return this.execute(() => this.standaloneTasks.procedureSteps(this.actor(request), id));
   }
 
+  /**
+   * Tài liệu đang hoạt động đã gắn vào việc (`document_links.entity_type = 'standalone_task'`), cùng dạng với
+   * `GET documents`. Người xem được việc và quản trị Workspace; tải xuống qua `GET documents/:id/download`.
+   */
+  @Get('standalone-tasks/:id/documents')
+  listStandaloneTaskDocuments(@Req() request: WorkspaceRequest, @Param('id') id: string) {
+    return this.execute(async () => ({
+      items: await this.documents.listForStandaloneTask(this.actor(request), id),
+    }));
+  }
+
   @Post('standalone-tasks')
   @HttpCode(201)
   createStandaloneTask(

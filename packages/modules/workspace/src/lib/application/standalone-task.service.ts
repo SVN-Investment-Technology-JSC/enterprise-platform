@@ -53,6 +53,7 @@ import type { DirectoryService } from './directory.service.js';
 import type { ProcedureReversalChecker } from './procedure-reversal-check.port.js';
 import { loadProcedureSteps } from './procedure-steps.js';
 import type { ProcedureStepsReader } from './procedure-steps.port.js';
+import { standaloneTaskRoleFor } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import { WorkspaceLabelService } from './workspace-label.service.js';
 import type {
@@ -727,11 +728,7 @@ export class StandaloneTaskService {
   ): Promise<{ task: StandaloneTask; role: StandaloneTaskRole }> {
     const task = await this.store.standaloneTask.findById(actor.tenantId, taskId);
     if (!task) throw new StandaloneTaskNotFoundError();
-    const role =
-      standaloneTaskRoleOf(task, actor.userId) ??
-      ((await this.store.standaloneTask.isTreeMember(actor.tenantId, task.rootId, actor.userId))
-        ? 'viewer'
-        : undefined);
+    const role = await standaloneTaskRoleFor(this.store, actor.tenantId, task, actor.userId);
     if (!role) throw new StandaloneTaskNotFoundError();
     return { task, role };
   }
