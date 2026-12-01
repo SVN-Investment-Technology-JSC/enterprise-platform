@@ -18,7 +18,10 @@ import type {
   HrmSchedulePreview,
   HrmScheduleTemplate,
   HrmShiftDefinition,
+  HrmStopHolidaySeriesResult,
+  HrmUpdateHolidayResult,
   SaveScheduleTemplateRequest,
+  UpdateHolidayRequest,
 } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from './hrm-api';
 import type {
@@ -177,7 +180,28 @@ export const fetchHolidays = (year: number, status?: 'ACTIVE' | 'CANCELLED') =>
     `/work-schedule-holidays?year=${year}${status ? `&status=${status}` : ''}`,
   );
 export const createHoliday = (body: CreateHolidayRequest) =>
-  post<{ data: unknown }>('/work-schedule-holidays', body);
+  post<{
+    data?: {
+      id?: string;
+      seriesId?: string;
+      /** Các năm đã tạo của ngày lễ lặp hằng năm. */
+      repeatYears?: number[];
+      /** Năm chưa tạo được (vd trùng đơn đã duyệt); tác vụ nền thử lại mỗi ngày. */
+      repeatSkipped?: { year: number; reason: string }[];
+    };
+  }>('/work-schedule-holidays', body);
+/** Sửa ngày lễ đang áp dụng (PATCH); lịch công được áp lại trong một giao dịch ở server. */
+export const updateHoliday = (id: string, body: UpdateHolidayRequest) =>
+  hrmFetch<{ data: HrmUpdateHolidayResult }>(`/work-schedule-holidays/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+/** Dừng lặp hằng năm: huỷ các năm có ngày bắt đầu sau hôm nay, giữ năm đã qua và năm đang diễn ra. */
+export const stopHolidaySeries = (seriesId: string) =>
+  post<{ data: HrmStopHolidaySeriesResult }>(
+    `/work-schedule-holidays/series/${seriesId}/stop`,
+    {},
+  );
 export const cancelHoliday = (id: string, reason: string) =>
   post<{ data: unknown }>(`/work-schedule-holidays/${id}/cancel`, { reason });
 

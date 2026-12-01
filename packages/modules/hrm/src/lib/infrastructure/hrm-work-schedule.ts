@@ -17,7 +17,7 @@ import {
   type WorkDaySource,
   type WorkDayType,
 } from '../domain/work-schedule.js';
-import { lifecycleAudit } from './hrm-lifecycle.js';
+import { assertLifecycleVersion, lifecycleAudit } from './hrm-lifecycle.js';
 import { workScheduleTableExists } from './hrm-shift-resolution.js';
 import { autoAttendanceReady, resolveRuleDays, ruleTableExists } from './hrm-work-schedule-resolve.js';
 import { assertOpenRange, isoDate } from './hrm-time.js';
@@ -805,11 +805,20 @@ export interface HolidayInput {
   shiftId?: string | null;
   paid?: boolean;
   note?: string | null;
+  /** Dòng này là một năm của ngày lễ lặp hằng năm (do hrm-holiday-series.ts truyền vào). */
+  seriesId?: string | null;
 }
 
-export async function createHoliday(db: Db, tenantId: string, actorId: string, input: HolidayInput) {
-  await assertWorkScheduleReady(db, tenantId);
-  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`hrm:work-schedule:${tenantId}`]);
+/** Tuỳ chọn nội bộ cho createHoliday: ghi đè một dòng ngày lễ đã có (luồng sửa) thay vì tạo dòng mới. */
+export interface HolidayApplyOptions {
+  /** Dùng lại dòng company_holidays này (giữ id, series_id, created_by/created_at) thay vì INSERT dòng mới. */
+  reuseHolidayId?: string;
+  /** Nội dung trước khi sửa, ghi vào nhật ký. */
+  before?: unknown;
+}
+
+/** Kiểm tra và chuẩn hoá nội dung ngày lễ (dùng chung cho tạo và sửa). */
+function normalizeHolidayInput(input: HolidayInput) {
   const name = String(input.name ?? '').trim();
   if (!name || name.length > 180) badInput('Tên ngày lễ cần từ 1 đến 180 ký tự');
   if (!['HOLIDAY', 'TET', 'COMPENSATORY', 'SPECIAL'].includes(input.kind)) badInput('Loại ngày không hợp lệ');
@@ -821,17 +830,34 @@ export async function createHoliday(db: Db, tenantId: string, actorId: string, i
   const scope = validateScope(input.scope as ScheduleScope);
   if (!['COMPANY', 'UNIT', 'EMPLOYEES'].includes(scope.type)) badInput('Phạm vi ngày lễ không hợp lệ');
   const shiftId = input.treatment === 'SHIFT' ? requireUuid(input.shiftId, 'shiftId') : null;
+  const paid = input.paid !== false;
+  return { name, from, to, dates, scope, shiftId, paid };
+}
+
+export async function createHoliday(db: Db, tenantId: string, actorId: string, input: HolidayInput, opts: HolidayApplyOptions = {}) {
+  await assertWorkScheduleReady(db, tenantId);
+  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`hrm:work-schedule:${tenantId}`]);
+  const { name, from, to, dates, scope, shiftId, paid } = normalizeHolidayInput(input);
   const shifts = await loadShifts(db, tenantId, shiftId ? [shiftId] : []);
   await assertOpenRange(db as PoolClient, tenantId, from, to);
   const employees = await resolveScopeEmployees(db, tenantId, scope, from, to);
-  const paid = input.paid !== false;
 
-  const created = await db.query(
-    `INSERT INTO hrm_schema.company_holidays (tenant_id, name, kind, from_date, to_date, scope_type, scope, treatment, shift_id, paid, note, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-    [tenantId, name, input.kind, from, to, scope.type, JSON.stringify(scope), input.treatment, shiftId, paid, input.note ?? null, actorId],
-  );
+  const created = opts.reuseHolidayId
+    ? await db.query(
+        `UPDATE hrm_schema.company_holidays
+            SET name = $3, kind = $4, from_date = $5, to_date = $6, scope_type = $7, scope = $8, treatment = $9, shift_id = $10, paid = $11, note = $12,
+                status = 'ACTIVE', calendar_ids = '{}', updated_at = now()
+          WHERE tenant_id = $1 AND id = $2 RETURNING id`,
+        [tenantId, opts.reuseHolidayId, name, input.kind, from, to, scope.type, JSON.stringify(scope), input.treatment, shiftId, paid, input.note ?? null],
+      )
+    : await db.query(
+        `INSERT INTO hrm_schema.company_holidays (tenant_id, name, kind, from_date, to_date, scope_type, scope, treatment, shift_id, paid, note, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+        [tenantId, name, input.kind, from, to, scope.type, JSON.stringify(scope), input.treatment, shiftId, paid, input.note ?? null, actorId],
+      );
   const holidayId = created.rows[0].id as string;
+  if (input.seriesId)
+    await db.query(`UPDATE hrm_schema.company_holidays SET series_id = $2 WHERE tenant_id = $1 AND id = $3`, [tenantId, requireUuid(input.seriesId, 'seriesId'), holidayId]);
 
   // Đồng bộ lịch lễ công ty để công thức tính công hiện có nhận biết ngày lễ (không ghi đè dòng đã có).
   let calendarIds: string[] = [];
@@ -892,10 +918,139 @@ export async function createHoliday(db: Db, tenantId: string, actorId: string, i
     e.after.push(d.incoming);
     per.set(d.incoming.employeeId, e);
   }
-  await writeAudit(db, tenantId, actorId, batchId, 'HOLIDAY_CREATE', from, to, name,
+  await writeAudit(db, tenantId, actorId, batchId, opts.reuseHolidayId ? 'HOLIDAY_UPDATE' : 'HOLIDAY_CREATE', from, to, name,
     [...per.entries()].map(([employeeId, v]) => ({ employeeId, unitId: unitOf.get(employeeId) ?? null, before: v.before, after: v.after })), shifts);
-  await lifecycleAudit(db, tenantId, actorId, 'WORK_HOLIDAY_CREATED', holidayId, { input, summary, calendarIds });
+  await lifecycleAudit(db, tenantId, actorId, opts.reuseHolidayId ? 'WORK_HOLIDAY_UPDATED' : 'WORK_HOLIDAY_CREATED', holidayId, {
+    input,
+    summary,
+    calendarIds,
+    ...(opts.reuseHolidayId ? { before: opts.before ?? null } : {}),
+  });
   return { id: holidayId, batchId, summary, employeeCount: summary.employees, calendarRows: calendarIds.length };
+}
+
+/**
+ * Gỡ hiệu lực của một ngày lễ: huỷ các dòng lịch nhân viên do ngày lễ tạo, trả lại lịch thường đã bị nó thay thế (chỉ khi
+ * ngày đó không còn dòng hiệu lực nào), xoá các dòng work_calendar do nó tạo. Không đổi trạng thái dòng company_holidays.
+ * Dùng chung cho huỷ và sửa ngày lễ.
+ */
+export async function revertHolidayEffects(
+  db: Db,
+  tenantId: string,
+  holidayId: string,
+  holiday: { calendar_ids?: unknown },
+  cancelReason: string,
+) {
+  const cancelled = await db.query(
+    `UPDATE hrm_schema.employee_work_days SET status = 'CANCELLED', cancel_reason = $3, updated_at = now()
+      WHERE tenant_id = $1 AND holiday_id = $2 AND status = 'ACTIVE' RETURNING id`,
+    [tenantId, holidayId, cancelReason],
+  );
+  // Trả lại lịch thường đã bị ngày lễ thay thế (chỉ khi ngày đó hiện không còn dòng hiệu lực nào).
+  const restored = await db.query(
+    `UPDATE hrm_schema.employee_work_days w SET status = 'ACTIVE', cancel_reason = NULL, updated_at = now()
+      WHERE w.tenant_id = $1 AND w.cancel_reason = $2 AND w.status = 'CANCELLED'
+        AND NOT EXISTS (SELECT 1 FROM hrm_schema.employee_work_days a WHERE a.tenant_id = w.tenant_id AND a.employee_id = w.employee_id AND a.work_date = w.work_date AND a.status = 'ACTIVE')
+      RETURNING id`,
+    [tenantId, `OVERRIDDEN_BY_HOLIDAY:${holidayId}`],
+  );
+  const calendarIds = (holiday.calendar_ids as string[] | null) ?? [];
+  if (calendarIds.length)
+    await db.query(`DELETE FROM hrm_schema.work_calendar WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, calendarIds]);
+  return { cancelled, restored };
+}
+
+export interface HolidayUpdateInput extends Omit<HolidayInput, 'seriesId'> {
+  /** updated_at của dòng vừa tải (ISO); có thì chống ghi đè khi người khác đã sửa. */
+  expectedUpdatedAt?: string | null;
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).sort().join(',')}]`;
+  if (value && typeof value === 'object')
+    return `{${Object.keys(value as object)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return JSON.stringify(value ?? null);
+}
+
+/**
+ * Sửa một ngày lễ đang áp dụng, giữ nguyên id (và series_id nếu là một năm của ngày lễ lặp). Trong CÙNG giao dịch:
+ * gỡ hiệu lực bản cũ (lịch nhân viên trở về lịch thường, xoá lịch lễ công ty do nó tạo) rồi áp lại nội dung mới bằng đúng
+ * luồng createHoliday (kiểm kỳ công, đơn nghỉ/công tác đã duyệt, đồng bộ lịch công ty, nhật ký). Vướng bất cứ bước nào
+ * thì ném lỗi và cả giao dịch lùi lại, ngày lễ giữ nguyên như cũ.
+ * Chỉ đổi tên/ghi chú thì không động tới lịch công nên vẫn sửa được ở kỳ đã khoá.
+ * Dòng thuộc series lặp chỉ được đổi ngày trong cùng năm (để tác vụ nền không sinh lại năm bị dời đi).
+ */
+export async function updateHoliday(db: Db, tenantId: string, actorId: string, holidayId: string, input: HolidayUpdateInput) {
+  await assertWorkScheduleReady(db, tenantId);
+  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`hrm:work-schedule:${tenantId}`]);
+  requireUuid(holidayId, 'id');
+  const found = await db.query(`SELECT * FROM hrm_schema.company_holidays WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, holidayId]);
+  const holiday = found.rows[0];
+  if (!holiday) throw new NotFoundException('Không tìm thấy ngày lễ');
+  if (holiday.status === 'CANCELLED')
+    throw new ConflictException({ code: 'HRM_HOLIDAY_CANCELLED', message: 'Ngày lễ đã được huỷ nên không sửa được; hãy tạo ngày lễ mới.' });
+  if (input.expectedUpdatedAt) assertLifecycleVersion(holiday, input.expectedUpdatedAt);
+
+  const next = normalizeHolidayInput(input as HolidayInput);
+  const oldFrom = isoDate(holiday.from_date);
+  const oldTo = isoDate(holiday.to_date);
+  if (holiday.series_id && next.from.slice(0, 4) !== oldFrom.slice(0, 4))
+    throw new BadRequestException({
+      code: 'HRM_HOLIDAY_SERIES_YEAR_LOCKED',
+      message: 'Ngày lễ lặp hằng năm chỉ được đổi ngày trong cùng năm. Muốn chuyển sang năm khác, hãy huỷ riêng năm này rồi tạo ngày lễ mới.',
+    });
+  const note = input.note?.toString().trim() || null;
+  const before = {
+    name: holiday.name,
+    kind: holiday.kind,
+    fromDate: oldFrom,
+    toDate: oldTo,
+    scope: holiday.scope,
+    treatment: holiday.treatment,
+    shiftId: holiday.shift_id ?? null,
+    paid: holiday.paid,
+    note: holiday.note ?? null,
+  };
+  const sameStructure =
+    holiday.kind === input.kind &&
+    oldFrom === next.from &&
+    oldTo === next.to &&
+    holiday.treatment === input.treatment &&
+    (holiday.shift_id ?? null) === next.shiftId &&
+    holiday.paid === next.paid &&
+    canonicalJson(holiday.scope) === canonicalJson(next.scope);
+  const sameText = holiday.name === next.name && (holiday.note ?? null) === note;
+  if (sameStructure && sameText) return { id: holidayId, changed: false, mode: 'NONE' as const };
+
+  if (sameStructure) {
+    // Chỉ đổi chữ: không đụng lịch công nên không cần kỳ công đang mở.
+    await db.query(`UPDATE hrm_schema.company_holidays SET name = $3, note = $4, updated_at = now() WHERE tenant_id = $1 AND id = $2`, [tenantId, holidayId, next.name, note]);
+    const calendarIds = (holiday.calendar_ids as string[] | null) ?? [];
+    if (calendarIds.length)
+      await db.query(`UPDATE hrm_schema.work_calendar SET name = $3 WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, calendarIds, next.name]);
+    if ((holiday.note ?? null) !== note)
+      await db.query(`UPDATE hrm_schema.employee_work_days SET note = $3, updated_at = now() WHERE tenant_id = $1 AND holiday_id = $2 AND status = 'ACTIVE'`, [tenantId, holidayId, note]);
+    await lifecycleAudit(db, tenantId, actorId, 'WORK_HOLIDAY_UPDATED', holidayId, {
+      mode: 'TEXT',
+      before,
+      after: { ...before, name: next.name, note },
+    });
+    return { id: holidayId, changed: true, mode: 'TEXT' as const };
+  }
+
+  await assertOpenRange(db as PoolClient, tenantId, oldFrom, oldTo);
+  const { cancelled, restored } = await revertHolidayEffects(db, tenantId, holidayId, holiday, 'HOLIDAY_EDITED');
+  const applied = await createHoliday(
+    db,
+    tenantId,
+    actorId,
+    { ...input, seriesId: (holiday.series_id as string | null | undefined) ?? null, note },
+    { reuseHolidayId: holidayId, before },
+  );
+  return { ...applied, changed: true, mode: 'FULL' as const, removedDays: cancelled.rowCount ?? 0, restoredDays: restored.rowCount ?? 0 };
 }
 
 export async function cancelHoliday(db: Db, tenantId: string, actorId: string, holidayId: string, reason: string | null) {
@@ -909,22 +1064,7 @@ export async function cancelHoliday(db: Db, tenantId: string, actorId: string, h
   const from = isoDate(holiday.from_date);
   const to = isoDate(holiday.to_date);
   await assertOpenRange(db as PoolClient, tenantId, from, to);
-  const cancelled = await db.query(
-    `UPDATE hrm_schema.employee_work_days SET status = 'CANCELLED', cancel_reason = 'HOLIDAY_CANCELLED', updated_at = now()
-      WHERE tenant_id = $1 AND holiday_id = $2 AND status = 'ACTIVE' RETURNING id`,
-    [tenantId, holidayId],
-  );
-  // Trả lại lịch thường đã bị ngày lễ thay thế (chỉ khi ngày đó hiện không còn dòng hiệu lực nào).
-  const restored = await db.query(
-    `UPDATE hrm_schema.employee_work_days w SET status = 'ACTIVE', cancel_reason = NULL, updated_at = now()
-      WHERE w.tenant_id = $1 AND w.cancel_reason = $2 AND w.status = 'CANCELLED'
-        AND NOT EXISTS (SELECT 1 FROM hrm_schema.employee_work_days a WHERE a.tenant_id = w.tenant_id AND a.employee_id = w.employee_id AND a.work_date = w.work_date AND a.status = 'ACTIVE')
-      RETURNING id`,
-    [tenantId, `OVERRIDDEN_BY_HOLIDAY:${holidayId}`],
-  );
-  const calendarIds = (holiday.calendar_ids as string[] | null) ?? [];
-  if (calendarIds.length)
-    await db.query(`DELETE FROM hrm_schema.work_calendar WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, calendarIds]);
+  const { cancelled, restored } = await revertHolidayEffects(db, tenantId, holidayId, holiday, 'HOLIDAY_CANCELLED');
   await db.query(`UPDATE hrm_schema.company_holidays SET status = 'CANCELLED', updated_at = now() WHERE tenant_id = $1 AND id = $2`, [tenantId, holidayId]);
   const batch = await db.query(
     `INSERT INTO hrm_schema.work_schedule_batches (tenant_id, kind, scope_type, scope, from_date, to_date, employee_count, day_count, reason, created_by)

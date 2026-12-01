@@ -4,6 +4,8 @@ import { accrueMonth } from './hrm-leave-accrual.js';
 import { carryoverYear, expireCarryovers } from './hrm-leave-carryover.js';
 import { isoDate } from './hrm-time.js';
 import { autoAccrueCompOff } from './hrm-comp-off.js';
+import { HOLIDAY_SERIES_BACKGROUND_YEARS_AHEAD } from '../domain/holiday-series.js';
+import { ensureHolidaySeriesInstances } from './hrm-holiday-series.js';
 
 /** The common ERP worker calls this; row locks and ledger keys also fence replicas. */
 export async function runHrmAutomation(
@@ -147,8 +149,11 @@ export async function runHrmAutomation(
         return d.toISOString().slice(0, 7);
       })();
       const compOff = await autoAccrueCompOff(db, tenantId, null, prevMonth, date, { requireAutoSetting: true });
+      // Ngày lễ lặp hằng năm: sinh sẵn đến hết năm kế tiếp. Lỗi ở đây không được làm hỏng cả tác vụ nền.
+      const holidaySeries = await ensureHolidaySeries(db, tenantId, date);
       const result = {
         compOff,
+        holidaySeries,
         months,
         carryovers,
         expiry,
@@ -180,5 +185,37 @@ export async function runHrmAutomation(
       );
     });
     throw error;
+  }
+}
+
+/** Chạy trong savepoint riêng; mọi lỗi chỉ thành cảnh báo trong kết quả của lần chạy. */
+async function ensureHolidaySeries(
+  db: Parameters<typeof ensureHolidaySeriesInstances>[0],
+  tenantId: string,
+  date: string,
+) {
+  await db.query('SAVEPOINT hrm_holiday_series_ensure');
+  try {
+    const ensured = await ensureHolidaySeriesInstances(
+      db,
+      tenantId,
+      null,
+      Number(date.slice(0, 4)) + HOLIDAY_SERIES_BACKGROUND_YEARS_AHEAD,
+      { today: date },
+    );
+    await db.query('RELEASE SAVEPOINT hrm_holiday_series_ensure');
+    return {
+      created: ensured.created.length,
+      skipped: ensured.skipped.length,
+      warnings: ensured.skipped.map((s) => `${s.name} ${s.year}: ${s.reason}`),
+    };
+  } catch (error) {
+    await db.query('ROLLBACK TO SAVEPOINT hrm_holiday_series_ensure');
+    await db.query('RELEASE SAVEPOINT hrm_holiday_series_ensure');
+    return {
+      created: 0,
+      skipped: 0,
+      warnings: [error instanceof Error ? error.message : 'Không sinh được ngày lễ lặp hằng năm'],
+    };
   }
 }

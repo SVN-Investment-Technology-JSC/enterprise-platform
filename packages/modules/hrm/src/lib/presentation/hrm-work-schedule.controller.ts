@@ -5,6 +5,7 @@ import type {
   HrmCopyScheduleRequest,
   HrmOrgUnitOption,
   SaveScheduleTemplateRequest,
+  UpdateHolidayRequest,
 } from '@enterprise-platform/contracts-hrm';
 import type { HrmAction } from '@enterprise-platform/contracts-identity';
 import {
@@ -33,7 +34,6 @@ import {
   cancelHoliday,
   cancelSchedule,
   copySchedule,
-  createHoliday,
   guard,
   loadShifts,
   previewSchedule,
@@ -44,6 +44,7 @@ import {
   validateScope,
   type ApplyScheduleInput,
 } from '../infrastructure/hrm-work-schedule.js';
+import { createHolidayWithRepeat, holidaySeriesTableExists, stopHolidaySeries, updateHolidayWithSeries } from '../infrastructure/hrm-holiday-series.js';
 import { requireDate, requireText, requireUuid } from '../infrastructure/hrm-validation.js';
 import {
   applyRule,
@@ -440,6 +441,12 @@ export class HrmWorkScheduleController {
           AND ($3::text IS NULL OR h.status = $3) ORDER BY h.from_date`,
       [tenantId, y, status === 'ACTIVE' || status === 'CANCELLED' ? status : null],
     );
+    // series_id chỉ có sau migration 0093; chưa có bảng series thì mọi dòng là ngày lễ tạo tay.
+    const seriesIds = [...new Set(res.rows.map((h) => h.series_id as string | null | undefined).filter((x): x is string => !!x))];
+    const activeSeries = new Set<string>();
+    if (seriesIds.length && (await holidaySeriesTableExists(pool)))
+      for (const r of (await pool.query(`SELECT id FROM hrm_schema.company_holiday_series WHERE tenant_id = $1 AND status = 'ACTIVE' AND id = ANY($2::uuid[])`, [tenantId, seriesIds])).rows)
+        activeSeries.add(r.id as string);
     return {
       data: res.rows.map((h) => ({
         id: h.id as string,
@@ -455,6 +462,9 @@ export class HrmWorkScheduleController {
         paid: h.paid,
         note: h.note ?? null,
         status: h.status,
+        updatedAt: h.updated_at instanceof Date ? h.updated_at.toISOString() : String(h.updated_at),
+        seriesId: (h.series_id as string | null | undefined) ?? null,
+        repeatYearly: !!h.series_id && activeSeries.has(h.series_id as string),
       })),
       meta: { total: res.rows.length, ...meta(req) },
     };
@@ -464,7 +474,19 @@ export class HrmWorkScheduleController {
   @Post('work-schedule-holidays')
   async createHoliday(@Req() req: Request, @Body() body: CreateHolidayRequest) {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.schedule.calendar');
-    const data = await hrmTransaction(pool, (db) => createHoliday(db, tenantId, principal.userId, body as never));
+    const data = await hrmTransaction(pool, (db) => createHolidayWithRepeat(db, tenantId, principal.userId, body as never));
+    return { data, meta: meta(req) };
+  }
+
+  /**
+   * Sửa ngày lễ đang áp dụng (tên, loại, ngày, phạm vi, cách xử lý, ca, hưởng lương, ghi chú). Gỡ bản cũ và áp lại bản mới
+   * trong một giao dịch; vướng kỳ công đã khoá hay đơn đã duyệt thì lùi lại toàn bộ.
+   */
+  @RequirePermission('hrm.schedule.calendar')
+  @Patch('work-schedule-holidays/:id')
+  async updateHoliday(@Req() req: Request, @Param('id') id: string, @Body() body: UpdateHolidayRequest) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.schedule.calendar');
+    const data = await hrmTransaction(pool, (db) => updateHolidayWithSeries(db, tenantId, principal.userId, id, body as never));
     return { data, meta: meta(req) };
   }
 
@@ -473,6 +495,15 @@ export class HrmWorkScheduleController {
   async cancelHoliday(@Req() req: Request, @Param('id') id: string, @Body() body: { reason?: string } = {}) {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.schedule.calendar');
     const data = await hrmTransaction(pool, (db) => cancelHoliday(db, tenantId, principal.userId, id, body?.reason?.toString().slice(0, 500) || null));
+    return { data, meta: meta(req) };
+  }
+
+  /** Dừng lặp hằng năm: huỷ các năm có ngày bắt đầu sau hôm nay, giữ năm đã qua và năm đang diễn ra. */
+  @RequirePermission('hrm.schedule.calendar')
+  @Post('work-schedule-holidays/series/:id/stop')
+  async stopHolidaySeries(@Req() req: Request, @Param('id') id: string) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.schedule.calendar');
+    const data = await hrmTransaction(pool, (db) => stopHolidaySeries(db, tenantId, principal.userId, id));
     return { data, meta: meta(req) };
   }
 }
