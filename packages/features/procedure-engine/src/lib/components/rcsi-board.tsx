@@ -37,6 +37,7 @@ import {
   type FlowChange,
 } from './rcsi/flow-edit';
 import { GatewayEditor } from './rcsi/gateway-editor';
+import { gatewayRuleAttributeRefs } from './rcsi/gateway-attribute-usage';
 import { ArchivedDrawer } from './rcsi/archived-drawer';
 import { OrgPane } from './rcsi/org-pane';
 import { StepConfigDialog, type StepConfigChange } from './rcsi/step-config-dialog';
@@ -177,9 +178,11 @@ function usedAttributeCodes(definition: ProcedureDefinition, stepId: string | nu
   for (const gateway of definition.gateways ?? []) {
     for (const branch of gateway.branches) {
       for (const rule of branch.condition?.rules ?? []) {
-        const ref = rule.attribute;
-        if (stepId === null ? ref.scope === 'process' : ref.scope === 'step' && ref.stepId === stepId) {
-          codes.add(ref.code);
+        // Luật công thức dùng nhiều biến: mỗi biến đều tính là "đang được dùng".
+        for (const ref of gatewayRuleAttributeRefs(definition, rule)) {
+          if (stepId === null ? ref.scope === 'process' : ref.scope === 'step' && ref.stepId === stepId) {
+            codes.add(ref.code);
+          }
         }
       }
     }
@@ -2026,8 +2029,7 @@ function GatewayRow({
 }) {
   const attributes = new Set(
     gateway.branches.flatMap((branch) =>
-      (branch.condition?.rules ?? []).map((rule) => {
-        const ref = rule.attribute;
+      (branch.condition?.rules ?? []).flatMap((rule) => gatewayRuleAttributeRefs(definition, rule)).map((ref) => {
         const owner =
           ref.scope === 'process'
             ? definition.attributes

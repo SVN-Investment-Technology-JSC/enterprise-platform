@@ -14,8 +14,18 @@ import type {
   ProcedureConditionOperator,
   ProcedureConditionRule,
   ProcedureDecisionInput,
+  ProcedureFormulaConditionRule,
   ProcedureGatewayDefinition,
+  ProcedureRuleResult,
+  ProcedureSimpleConditionRule,
 } from './procedure-flow.types.js';
+import {
+  describeFormula,
+  evaluateFormula,
+  getFormulaVariables,
+  type ProcedureFormulaLabeler,
+  type ProcedureFormulaVariable,
+} from './procedure-formula.js';
 
 /**
  * Cận trên của "trong khoảng" với số/tiền/phần trăm có được tính vào không.
@@ -125,7 +135,7 @@ function asDate(input: unknown): string | undefined {
  * trường chưa nhập rơi về nhánh mặc định thay vì lọt nhầm vào nhánh "< X".
  */
 export function evaluateConditionRule(
-  rule: ProcedureConditionRule,
+  rule: ProcedureSimpleConditionRule,
   value: ProcedureAttributeValue | undefined,
 ): boolean {
   const blank = isBlankAttributeValue(value);
@@ -205,14 +215,131 @@ export type ProcedureAttributeLookup = (
   ref: ProcedureAttributeRef,
 ) => ProcedureAttributeValue | undefined;
 
+/**
+ * Đổi mã bước (`key`) trong biến công thức `[ma_buoc.ma_thuoc_tinh]` sang id bước
+ * định nghĩa — id mới là thứ khoá giá trị thuộc tính dùng. `undefined` = không có bước đó.
+ */
+export type ProcedureStepKeyResolver = (stepKey: string) => string | undefined;
+
+/** Trỏ của một biến công thức; `undefined` khi biến cấp bước mà không tìm được bước. */
+export function formulaVariableRef(
+  variable: ProcedureFormulaVariable,
+  resolveStepKey?: ProcedureStepKeyResolver,
+): ProcedureAttributeRef | undefined {
+  if (!variable.stepKey) return { scope: 'process', code: variable.code };
+  const stepId = resolveStepKey?.(variable.stepKey);
+  return stepId ? { scope: 'step', stepId, code: variable.code } : undefined;
+}
+
+/** Mọi thuộc tính một luật đụng tới: một thuộc tính (luật đơn giản) hoặc các biến trong công thức. */
+export function conditionRuleAttributeRefs(
+  rule: ProcedureConditionRule,
+  resolveStepKey?: ProcedureStepKeyResolver,
+): ProcedureAttributeRef[] {
+  if (rule.kind !== 'formula') return [rule.attribute];
+  const refs: ProcedureAttributeRef[] = [];
+  for (const source of [rule.left, rule.right, rule.rightTo]) {
+    if (typeof source !== 'string') continue;
+    for (const variable of getFormulaVariables(source)) {
+      const ref = formulaVariableRef(variable, resolveStepKey);
+      if (ref) refs.push(ref);
+    }
+  }
+  return refs;
+}
+
+/** Biến công thức của một luật (đã bỏ trùng); luật đơn giản không có. */
+export function formulaRuleVariables(rule: ProcedureFormulaConditionRule): ProcedureFormulaVariable[] {
+  const variables: ProcedureFormulaVariable[] = [];
+  const seen = new Set<string>();
+  for (const source of [rule.left, rule.right, rule.rightTo]) {
+    if (typeof source !== 'string') continue;
+    for (const variable of getFormulaVariables(source)) {
+      const key = `${variable.stepKey ?? ''}|${variable.code}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      variables.push(variable);
+    }
+  }
+  return variables;
+}
+
+function numericValueOf(value: ProcedureAttributeValue | undefined): number | undefined {
+  if (!value) return undefined;
+  switch (value.type) {
+    case 'number':
+    case 'money':
+    case 'percent':
+      return Number.isFinite(value.value) ? value.value : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Đánh giá luật công thức. Chia 0, biến trống hoặc không phải số: vế đó "trống"
+ * và luật là `false` (trừ `empty`). Trả kèm giá trị đã tính để ghi vào nhật ký.
+ */
+export function evaluateFormulaRule(
+  rule: ProcedureFormulaConditionRule,
+  lookup: ProcedureAttributeLookup,
+  resolveStepKey?: ProcedureStepKeyResolver,
+): Omit<ProcedureRuleResult, 'ruleId'> {
+  const resolve = (variable: ProcedureFormulaVariable): number | undefined => {
+    const ref = formulaVariableRef(variable, resolveStepKey);
+    return ref ? numericValueOf(lookup(ref)) : undefined;
+  };
+  const compute = (source: string | undefined): number | undefined =>
+    typeof source === 'string' ? evaluateFormula(source, resolve) : undefined;
+
+  const left = compute(rule.left);
+  const right = operatorNeedsValue(rule.operator) ? compute(rule.right) : undefined;
+  const upper = rule.operator === 'between' ? compute(rule.rightTo) : undefined;
+  const computed = {
+    ...(left === undefined ? {} : { computedLeft: left }),
+    ...(right === undefined ? {} : { computedRight: right }),
+  };
+
+  if (rule.operator === 'empty') return { matched: left === undefined, ...computed };
+  if (rule.operator === 'not_empty') return { matched: left !== undefined, ...computed };
+  if (left === undefined || right === undefined) return { matched: false, ...computed };
+
+  switch (rule.operator) {
+    case 'eq':
+      return { matched: left === right, ...computed };
+    case 'neq':
+      return { matched: left !== right, ...computed };
+    case 'gt':
+      return { matched: left > right, ...computed };
+    case 'gte':
+      return { matched: left >= right, ...computed };
+    case 'lt':
+      return { matched: left < right, ...computed };
+    case 'lte':
+      return { matched: left <= right, ...computed };
+    case 'between':
+      return {
+        matched:
+          upper !== undefined &&
+          left >= right &&
+          (PROCEDURE_BETWEEN_INCLUDES_UPPER ? left <= upper : left < upper),
+        ...computed,
+      };
+    default:
+      return { matched: false, ...computed };
+  }
+}
+
 export function evaluateConditionGroup(
   group: ProcedureConditionGroup | undefined,
   lookup: ProcedureAttributeLookup,
-): { matched: boolean; rules: { ruleId: string; matched: boolean }[] } {
-  const rules = (group?.rules ?? []).map((rule) => ({
-    ruleId: rule.id,
-    matched: evaluateConditionRule(rule, lookup(rule.attribute)),
-  }));
+  resolveStepKey?: ProcedureStepKeyResolver,
+): { matched: boolean; rules: ProcedureRuleResult[] } {
+  const rules: ProcedureRuleResult[] = (group?.rules ?? []).map((rule) =>
+    rule.kind === 'formula'
+      ? { ruleId: rule.id, ...evaluateFormulaRule(rule, lookup, resolveStepKey) }
+      : { ruleId: rule.id, matched: evaluateConditionRule(rule, lookup(rule.attribute)) },
+  );
   // Nhánh không phải mặc định mà không có luật nào thì không bao giờ khớp;
   // luật công bố đã chặn cấu hình này, đây chỉ là lưới an toàn.
   if (rules.length === 0) return { matched: false, rules };
@@ -240,13 +367,14 @@ export interface ProcedureBranchSelection {
 export function selectGatewayBranch(
   gateway: ProcedureGatewayDefinition,
   lookup: ProcedureAttributeLookup,
+  resolveStepKey?: ProcedureStepKeyResolver,
 ): ProcedureBranchSelection | undefined {
   const fallback = gateway.branches.find((branch) => branch.isDefault);
   const branchResults: ProcedureBranchResult[] = [];
   let chosen: ProcedureBranchDefinition | undefined;
   for (const branch of gateway.branches) {
     if (branch.isDefault) continue;
-    const result = evaluateConditionGroup(branch.condition, lookup);
+    const result = evaluateConditionGroup(branch.condition, lookup, resolveStepKey);
     branchResults.push({ branchId: branch.id, matched: result.matched, rules: result.rules });
     if (result.matched && !chosen) chosen = branch;
   }
@@ -258,10 +386,13 @@ export function selectGatewayBranch(
   const inputs: ProcedureDecisionInput[] = [];
   for (const candidate of gateway.branches) {
     for (const rule of candidate.condition?.rules ?? []) {
-      const key = attributeValueKey(rule.attribute);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      inputs.push({ ref: rule.attribute, value: lookup(rule.attribute) });
+      // Luật công thức: mọi biến trong công thức đều là căn cứ của quyết định.
+      for (const ref of conditionRuleAttributeRefs(rule, resolveStepKey)) {
+        const key = attributeValueKey(ref);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        inputs.push({ ref, value: lookup(ref) });
+      }
     }
   }
 
@@ -282,7 +413,7 @@ function dayNumber(date: string): number {
   return Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
 }
 
-function ruleInterval(rule: ProcedureConditionRule): Interval | undefined {
+function ruleInterval(rule: ProcedureSimpleConditionRule): Interval | undefined {
   const num = asNumber(rule.value);
   const numTo = asNumber(rule.valueTo);
   const date = asDate(rule.value);
@@ -361,9 +492,17 @@ function branchInterval(
   const rules = branch.condition?.rules ?? [];
   if (!rules.length) return undefined;
   if (branch.condition?.combinator === 'or' && rules.length > 1) return undefined;
-  const key = attributeValueKey(rules[0].attribute);
-  let interval: Interval = { loInclusive: false, hiInclusive: false };
+  // Luật công thức không quy được về khoảng trên một thuộc tính: không đoán, bỏ qua.
+  const simpleRules: ProcedureSimpleConditionRule[] = [];
   for (const rule of rules) {
+    if (rule.kind === 'formula') return undefined;
+    simpleRules.push(rule);
+  }
+  const first = simpleRules[0];
+  if (!first) return undefined;
+  const key = attributeValueKey(first.attribute);
+  let interval: Interval = { loInclusive: false, hiInclusive: false };
+  for (const rule of simpleRules) {
     if (attributeValueKey(rule.attribute) !== key) return undefined;
     const next = ruleInterval(rule);
     if (!next) return undefined;
@@ -445,7 +584,7 @@ export function formatAttributeValue(
 }
 
 function formatOperand(
-  input: ProcedureConditionRule['value'] | undefined,
+  input: ProcedureSimpleConditionRule['value'] | undefined,
   definition?: ProcedureAttributeDefinition,
 ): string {
   if (input === undefined) return '';
@@ -466,11 +605,30 @@ function formatOperand(
   return input;
 }
 
+/** "[Giá báo] × 1,1 ≥ [Ngân sách] + 100" — luật công thức viết cho người đọc. */
+export function describeFormulaRule(
+  rule: ProcedureFormulaConditionRule,
+  labeler?: ProcedureFormulaLabeler,
+): string {
+  const side = (source: string | undefined) => describeFormula(source ?? '', labeler) || '(trống)';
+  const left = side(rule.left);
+  if (!operatorNeedsValue(rule.operator)) {
+    return `${left} ${rule.operator === 'empty' ? 'không tính ra được' : 'tính ra được'}`;
+  }
+  if (rule.operator === 'between') {
+    const upper = PROCEDURE_BETWEEN_INCLUDES_UPPER ? '≤' : '<';
+    return `${left} ≥ ${side(rule.right)} và ${upper} ${side(rule.rightTo)}`;
+  }
+  return `${left} ${PROCEDURE_OPERATOR_LABELS[rule.operator]} ${side(rule.right)}`;
+}
+
 /** "Giá trị báo giá ≥ 100.000.000 đ và < 1.000.000.000 đ" — dùng cho UI và log. */
 export function describeConditionRule(
   rule: ProcedureConditionRule,
   definition?: ProcedureAttributeDefinition,
+  labeler?: ProcedureFormulaLabeler,
 ): string {
+  if (rule.kind === 'formula') return describeFormulaRule(rule, labeler);
   const name = definition?.name ?? rule.attribute.code;
   if (!operatorNeedsValue(rule.operator)) return `${name} ${PROCEDURE_OPERATOR_LABELS[rule.operator]}`;
   if (rule.operator === 'between') {

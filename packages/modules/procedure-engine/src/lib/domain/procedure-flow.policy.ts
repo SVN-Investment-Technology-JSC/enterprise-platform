@@ -1,5 +1,6 @@
 import {
   PROCEDURE_CONDITION_OPERATORS,
+  PROCEDURE_FORMULA_MAX_LENGTH,
   PROCEDURE_OPERATORS_BY_TYPE,
   buildFlowIndex,
   isCodeList,
@@ -13,6 +14,7 @@ import {
   type ProcedureAttributeDefinition,
   type ProcedureAttributeRef,
   type ProcedureConditionRule,
+  type ProcedureSimpleConditionRule,
   type ProcedureDefinition,
   type ProcedureGatewayDefinition,
   type ProcedureValidationIssue,
@@ -20,6 +22,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import { ProcedureEngineError } from './procedure-engine.error.js';
 import { collectFinanceStepIssues } from './procedure-finance-step.js';
+import { collectFormulaRuleIssues } from './procedure-formula.policy.js';
 
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const MAX_GATEWAYS = 50;
@@ -87,6 +90,21 @@ export function validateGatewaysDraft(gateways: readonly ProcedureGatewayDefinit
         if (!PROCEDURE_CONDITION_OPERATORS.includes(rule.operator)) {
           throw new ProcedureEngineError('validation', `Phép so sánh trong nhánh “${branch.label}” không hợp lệ.`);
         }
+        if (rule.kind !== undefined && rule.kind !== 'simple' && rule.kind !== 'formula') {
+          throw new ProcedureEngineError('validation', `Loại điều kiện trong nhánh “${branch.label}” không hợp lệ.`);
+        }
+        if (rule.kind === 'formula') {
+          // Bản nháp chỉ kiểm hình dạng; cú pháp, biến và kiểu nằm ở lúc công bố.
+          for (const source of [rule.left, rule.right, rule.rightTo]) {
+            if (source !== undefined && (typeof source !== 'string' || source.length > PROCEDURE_FORMULA_MAX_LENGTH)) {
+              throw new ProcedureEngineError(
+                'validation',
+                `Công thức trong nhánh “${branch.label}” phải là chuỗi không vượt quá ${PROCEDURE_FORMULA_MAX_LENGTH} ký tự.`,
+              );
+            }
+          }
+          continue;
+        }
         if (!rule.attribute?.code?.trim()) {
           throw new ProcedureEngineError('validation', `Điều kiện trong nhánh “${branch.label}” chưa chọn thuộc tính.`);
         }
@@ -136,11 +154,21 @@ export function resolveGatewayStepReferences(
           ? undefined
           : {
               combinator: branch.condition.combinator,
-              rules: branch.condition.rules.map((rule) => ({
-                ...rule,
-                id: rule.id?.trim() || nextId(),
-                attribute: resolveRef(rule.attribute),
-              })),
+              rules: branch.condition.rules.map((rule): ProcedureConditionRule =>
+                rule.kind === 'formula'
+                  ? {
+                      ...rule,
+                      id: rule.id?.trim() || nextId(),
+                      left: typeof rule.left === 'string' ? rule.left.trim() : '',
+                      ...(typeof rule.right === 'string' ? { right: rule.right.trim() } : {}),
+                      ...(typeof rule.rightTo === 'string' ? { rightTo: rule.rightTo.trim() } : {}),
+                    }
+                  : {
+                      ...rule,
+                      id: rule.id?.trim() || nextId(),
+                      attribute: resolveRef(rule.attribute),
+                    },
+              ),
             },
       stepIds: branch.stepIds.map(resolve),
     })),
@@ -160,7 +188,7 @@ function attributeLookup(definition: ProcedureDefinition) {
 }
 
 function ruleValueIssue(
-  rule: ProcedureConditionRule,
+  rule: ProcedureSimpleConditionRule,
   attribute: ProcedureAttributeDefinition,
 ): string | undefined {
   if (!operatorNeedsValue(rule.operator)) return undefined;
@@ -318,6 +346,19 @@ export function collectFlowIssues(definition: ProcedureDefinition): ProcedureVal
       if (branch.isDefault) continue;
       for (const rule of branch.condition?.rules ?? []) {
         const where = { gatewayId: gateway.id, branchId: branch.id };
+        if (rule.kind === 'formula') {
+          const formulaIssues = collectFormulaRuleIssues(rule, {
+            definition,
+            branchLabel: branch.label,
+            gatewayName: gateway.name,
+            where,
+            allowedSteps,
+            findAttribute,
+          });
+          errors.push(...formulaIssues.errors);
+          warnings.push(...formulaIssues.warnings);
+          continue;
+        }
         const attribute = findAttribute(rule.attribute);
         if (!attribute) {
           errors.push({ level: 'error', message: `Nhánh “${branch.label}” dùng thuộc tính “${rule.attribute.code}” không tồn tại.`, ...where });
@@ -371,7 +412,7 @@ export function collectFlowIssues(definition: ProcedureDefinition): ProcedureVal
     const ruleText = (branchId: string) => {
       const branch = gateway.branches.find((item) => item.id === branchId);
       return (branch?.condition?.rules ?? [])
-        .map((rule) => describeConditionRule(rule, findAttribute(rule.attribute)))
+        .map((rule) => describeConditionRule(rule, rule.kind === 'formula' ? undefined : findAttribute(rule.attribute)))
         .join(branch?.condition?.combinator === 'or' ? ' hoặc ' : ' và ');
     };
     for (const overlap of findBranchOverlaps(gateway)) {
