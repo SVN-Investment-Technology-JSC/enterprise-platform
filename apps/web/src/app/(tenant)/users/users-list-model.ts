@@ -10,6 +10,8 @@ export interface UsersListState {
   status: StatusFilter;
   role: string;
   page: number;
+  /** Hiện cả nhân sự cũ (tài khoản giữ chỗ do đồng bộ 1Office); mặc định ẩn cho danh sách gọn. */
+  showFormer: boolean;
 }
 
 export const DEFAULT_LIST_STATE: UsersListState = {
@@ -17,7 +19,16 @@ export const DEFAULT_LIST_STATE: UsersListState = {
   status: 'all',
   role: 'all',
   page: 1,
+  showFormer: false,
 };
+
+/** Đuôi email của tài khoản giữ chỗ cho nhân sự đã nghỉ (đồng bộ từ 1Office); chỉ để giữ tên trên dữ liệu lịch sử. */
+export const FORMER_STAFF_EMAIL_SUFFIX = '@inactive.invalid';
+
+/** Nhân sự cũ: tài khoản vô hiệu hóa mang email giữ chỗ. Không xóa vì lịch sử (dự án, đơn, công việc) còn dùng tên. */
+export function isFormerStaff(user: Pick<TenantCoreUser, 'status' | 'email'>): boolean {
+  return user.status === 'disabled' && user.email.toLowerCase().endsWith(FORMER_STAFF_EMAIL_SUFFIX);
+}
 
 interface ParamsReader {
   get(name: string): string | null;
@@ -32,6 +43,7 @@ export function parseListParams(params: ParamsReader): UsersListState {
     status: status === 'active' || status === 'disabled' ? status : 'all',
     role: params.get('role') || 'all',
     page: Number.isFinite(page) && page > 1 ? page : 1,
+    showFormer: params.get('former') === '1',
   };
 }
 
@@ -42,16 +54,18 @@ export function buildListSearch(state: UsersListState): string {
   if (state.status !== 'all') params.set('status', state.status);
   if (state.role !== 'all') params.set('role', state.role);
   if (state.page > 1) params.set('page', String(state.page));
+  if (state.showFormer) params.set('former', '1');
   return params.toString();
 }
 
 export function filterUsers(
   users: readonly TenantCoreUser[],
-  state: Pick<UsersListState, 'q' | 'status' | 'role'>,
+  state: Pick<UsersListState, 'q' | 'status' | 'role'> & { showFormer?: boolean },
 ): TenantCoreUser[] {
   const needle = searchText(state.q.trim());
   return users.filter(
     (u) =>
+      (state.showFormer === true || !isFormerStaff(u)) &&
       searchText(`${u.fullName} ${u.email}`).includes(needle) &&
       (state.status === 'all' || u.status === state.status) &&
       (state.role === 'all' || (u.roleIds?.includes(state.role) ?? false)),
