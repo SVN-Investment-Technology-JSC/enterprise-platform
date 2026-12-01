@@ -110,14 +110,39 @@ export const PROCEDURE_CONDITION_OPERATORS = [
 
 export type ProcedureConditionOperator = (typeof PROCEDURE_CONDITION_OPERATORS)[number];
 
-export interface ProcedureConditionRule {
+/** Luật đơn giản: một thuộc tính so với một giá trị. Vắng `kind` cũng là loại này (dữ liệu cũ). */
+export interface ProcedureSimpleConditionRule {
   readonly id: string;
+  readonly kind?: 'simple';
   readonly attribute: ProcedureAttributeRef;
   readonly operator: ProcedureConditionOperator;
   /** Vắng mặt với empty/not_empty; là mảng mã với 'in'. */
   readonly value?: number | string | boolean | readonly string[];
   /** Cận trên cho between / date_between. */
   readonly valueTo?: number | string;
+}
+
+/**
+ * Luật công thức: so sánh hai vế, mỗi vế là một chuỗi công thức (số, `[biến]`
+ * hoặc biểu thức, xem procedure-formula.ts). Chỉ dùng được các phép so sánh số.
+ * Lưu chuỗi nguồn, parse lúc dùng.
+ */
+export interface ProcedureFormulaConditionRule {
+  readonly id: string;
+  readonly kind: 'formula';
+  readonly operator: ProcedureConditionOperator;
+  /** Vế trái. Với empty/not_empty: "tính ra được hay không". */
+  readonly left: string;
+  /** Vế phải; vắng mặt với empty/not_empty. */
+  readonly right?: string;
+  /** Cận trên cho between. */
+  readonly rightTo?: string;
+}
+
+export type ProcedureConditionRule = ProcedureSimpleConditionRule | ProcedureFormulaConditionRule;
+
+export function isFormulaConditionRule(rule: ProcedureConditionRule): rule is ProcedureFormulaConditionRule {
+  return rule.kind === 'formula';
 }
 
 export interface ProcedureConditionGroup {
@@ -169,6 +194,10 @@ export interface ProcedurePathEntry {
 export interface ProcedureRuleResult {
   readonly ruleId: string;
   readonly matched: boolean;
+  /** Chỉ có với luật công thức: giá trị đã tính của vế trái; vắng mặt = "trống". */
+  readonly computedLeft?: number;
+  /** Chỉ có với luật công thức: giá trị đã tính của vế phải. */
+  readonly computedRight?: number;
 }
 
 export interface ProcedureBranchResult {

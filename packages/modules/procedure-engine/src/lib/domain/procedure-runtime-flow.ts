@@ -28,6 +28,7 @@ import {
   type ProcedureInstanceStep,
   type ProcedureManagerChainLink,
   type ProcedurePathEntry,
+  type ProcedureStepKeyResolver,
   type ProcedureRaciAssignment,
   type ProcedureRaciRole,
   type ProcedureStepExemption,
@@ -109,6 +110,12 @@ export function attributeDefinitionFor(
 
 export function instanceAttributeLookup(instance: ProcedureInstance): ProcedureAttributeLookup {
   return (ref) => instance.attributeValues?.[attributeValueKey(ref)]?.value;
+}
+
+/** Đổi mã bước trong biến công thức `[ma_buoc.ma]` sang id bước định nghĩa của hồ sơ (không phân biệt hoa thường). */
+export function instanceStepKeyResolver(instance: ProcedureInstance): ProcedureStepKeyResolver {
+  const idByKey = new Map(instance.steps.map((step) => [step.key.trim().toUpperCase(), step.definitionStepId]));
+  return (stepKey) => idByKey.get(stepKey.trim().toUpperCase());
 }
 
 /** Mọi thuộc tính có thể nhập ở hồ sơ, kèm khoá lưu giá trị. */
@@ -395,7 +402,7 @@ export function moveToNextStep(
   let decision: ProcedureGatewayDecision | undefined;
 
   if (gateway) {
-    const selection = selectGatewayBranch(gateway, instanceAttributeLookup(instance));
+    const selection = selectGatewayBranch(gateway, instanceAttributeLookup(instance), instanceStepKeyResolver(instance));
     if (!selection) {
       throw new ProcedureEngineError('conflict', `Điểm rẽ nhánh “${gateway.name}” không có nhánh mặc định.`);
     }
