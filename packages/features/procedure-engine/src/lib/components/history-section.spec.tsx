@@ -268,4 +268,13 @@ describe('Lịch sử 1Office ở "Hồ sơ xử lý"', () => {
     // Tab "Đang xử lý" là việc tới lượt mình trên ERP: hồ sơ này mở ở "Tất cả".
     expect(within(tabs()).getByRole('tab', { selected: true }).textContent).toBe('Tất cả43');
   });
+
+  it('hồ sơ lịch sử đang xử lý mà 1Office chưa tạo bước nào: vẫn mở được, cùng nhãn', async () => {
+    const empty = { ...openHistory(9), currentStepId: undefined, steps: [] } as unknown as ProcedureInstance;
+    const loadInstance = jest.fn(async () => empty);
+    render(<WorkspaceBoard {...baseProps} instances={[ENGINE]} loadHistory={loader()} loadInstance={loadInstance} initialInstanceId="h-9" />);
+    await settle();
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: 'Thanh toán lịch sử 9' }));
+    expect(within(dialog).getAllByText('Đang xử lý ở 1Office').length).toBeGreaterThan(0);
+  });
 });
