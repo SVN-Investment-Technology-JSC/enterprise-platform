@@ -118,6 +118,10 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
     version: '0019-chat-clear-history-group-avatar',
     path: 'tenant/core/0019-chat-clear-history-group-avatar.sql',
   },
+  // Lịch biểu của core (bảng calendar_* trong core_schema); chạy cho mọi tenant.
+  { version: '0020-calendar', path: 'tenant/core/0020-calendar.sql' },
+  // Cấp quyền Lịch biểu mặc định cho vai trò tenant-user (cần các migration RBAC 0005 và 0007).
+  { version: '0021-calendar-default-permissions', path: 'tenant/core/0021-calendar-default-permissions.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -589,6 +593,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0090-hrm-employee-directory-resigned-support',
       path: 'tenant/hrm/0090-hrm-employee-directory-resigned-support.sql',
+    },
+    {
+      version: '0091-hrm-direct-multi-approval',
+      path: 'tenant/hrm/0091-hrm-direct-multi-approval.sql',
+    },
+    {
+      version: '0092-hrm-reversal-reopen',
+      path: 'tenant/hrm/0092-hrm-reversal-reopen.sql',
     },
   ],
   inventory: [
