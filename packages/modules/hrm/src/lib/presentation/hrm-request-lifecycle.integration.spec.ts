@@ -666,6 +666,31 @@ integration('HRM request draft lifecycle PostgreSQL integration', () => {
       }),
     ).rejects.toMatchObject({ status: 403 });
   });
+  it('approves a legacy explanation request that stored only one time (check-out only / check-in only)', async () => {
+    const make = async (date: string, inAt: string | null, outAt: string | null) =>
+      (
+        await pool.query(
+          `INSERT INTO hrm_schema.attendance_corrections(tenant_id,employee_id,request_date,reason,submitted_by,new_check_in_at,new_check_out_at) VALUES($1,$2,$3,'Legacy one-time',$2,$4,$5) RETURNING id`,
+          [tenantId, userId, date, inAt, outAt],
+        )
+      ).rows[0].id as string;
+    const outOnly = await make('2026-08-26', null, '2026-08-26T10:00:00Z');
+    const inOnly = await make('2026-08-27', '2026-08-27T00:30:00Z', null);
+    for (const id of [outOnly, inOnly]) {
+      await hrmTransaction(pool, (db) => approveAttendanceCorrection(db, tenantId, userId, id));
+    }
+    const events = await pool.query(
+      `SELECT work_date::text AS d, event_kind, to_char(occurred_at AT TIME ZONE 'UTC','HH24:MI') AS t FROM hrm_schema.attendance_events WHERE employee_id=$1 AND work_date IN ('2026-08-26','2026-08-27') AND voided_by_correction_id IS NULL ORDER BY work_date, event_kind`,
+      [userId],
+    );
+    expect(events.rows).toEqual([
+      { d: '2026-08-26', event_kind: 'OUT', t: '10:00' },
+      { d: '2026-08-27', event_kind: 'IN', t: '00:30' },
+    ]);
+    const statuses = await pool.query(`SELECT status FROM hrm_schema.attendance_corrections WHERE id = ANY($1::uuid[])`, [[outOnly, inOnly]]);
+    expect(statuses.rows.map((r) => r.status)).toEqual(['APPROVED', 'APPROVED']);
+  });
+
   it('restores original raw attendance on reversal and refuses to overwrite a later correction', async () => {
     const op = new HrmOperationsController(
       ctx(approver),

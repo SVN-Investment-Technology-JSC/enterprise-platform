@@ -39,3 +39,24 @@ export function isPunchList(value: unknown): value is CorrectionPunch[] {
     value.every((x) => x && typeof x === 'object' && 'kind' in x && 'at' in x)
   );
 }
+
+/**
+ * Đơn giải trình cũ (nhập từ 1Office hoặc tạo trước khi có `corrected_sessions` theo mốc) chỉ lưu MỘT trong hai cột
+ * `new_check_in_at` / `new_check_out_at` và để trống `corrected_sessions`. Đổi thành mốc giờ để duyệt như đơn mới.
+ * Đủ cả hai cột thì không phải đơn một mốc (duyệt theo phiên vào-ra như trước) nên trả mảng rỗng.
+ */
+export function legacySinglePunches(row: {
+  readonly new_check_in_at?: unknown;
+  readonly new_check_out_at?: unknown;
+}): CorrectionPunch[] {
+  const toIso = (value: unknown): string | null => {
+    if (value === null || value === undefined || value === '') return null;
+    const ms = value instanceof Date ? value.getTime() : Date.parse(String(value));
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  };
+  const inAt = toIso(row.new_check_in_at);
+  const outAt = toIso(row.new_check_out_at);
+  if (inAt && !outAt) return [{ kind: 'IN', at: inAt }];
+  if (outAt && !inAt) return [{ kind: 'OUT', at: outAt }];
+  return [];
+}

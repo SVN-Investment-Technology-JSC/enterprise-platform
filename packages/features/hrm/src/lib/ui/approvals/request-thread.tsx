@@ -13,6 +13,8 @@ const DECISION_LABEL: Record<string, { label: string; className: string }> = {
   REJECT: { label: 'Đã từ chối', className: 'bg-rose-50 text-rose-700' },
   RETURN: { label: 'Đã trả lại', className: 'bg-amber-50 text-amber-700' },
   COMPLETE: { label: 'Đã hoàn thành bước', className: 'bg-sky-50 text-sky-700' },
+  REVISE: { label: 'Đã chỉnh sửa đơn', className: 'bg-indigo-50 text-indigo-700' },
+  UNAPPROVE: { label: 'Đã hủy phê duyệt', className: 'bg-amber-50 text-amber-700' },
 };
 
 function initials(name: string): string {

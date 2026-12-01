@@ -28,7 +28,7 @@ jest.mock('../hrm-api', () => {
 const fetchMock = hrmFetch as jest.MockedFunction<typeof hrmFetch>;
 const employeesMock = hrmEmployeeOptions as jest.MockedFunction<typeof hrmEmployeeOptions>;
 const paths = () => fetchMock.mock.calls.map((call) => call[0] as string);
-const NOISE = ['/approval-scope', '/request-workflows', '/request-reversals', '/request-direct-approvers'];
+const NOISE = ['/approval-scope', '/request-workflows', '/request-reversals', '/request-direct-approvers', '/request-direct-approvals'];
 const listPaths = () => paths().filter((p) => !NOISE.includes(p) && !p.startsWith('/request-comments'));
 const posts = (prefix: string) =>
   fetchMock.mock.calls.filter((c) => (c[0] as string).startsWith(prefix) && (c[1] as RequestInit | undefined)?.method === 'POST');
@@ -121,7 +121,7 @@ describe('ApprovalsScreen: tải dữ liệu', () => {
     expect(second.every((p) => !p.includes('status='))).toBe(true);
   });
 
-  it('đơn đã duyệt rồi bị huỷ hiệu lực hiện nhãn "Đã hủy hiệu lực" kèm lý do, tách khỏi "Đã rút / hủy"', async () => {
+  it('đơn đã duyệt rồi bị hủy phê duyệt (đã hủy hẳn) hiện nhãn "Đã hủy phê duyệt" kèm lý do, tách khỏi "Đã rút / hủy"', async () => {
     mockActions = ['hrm.request.approve'];
     setup({
       lists: { 'leave-requests': [{ ...leave, status: 'CANCELLED' }] },
@@ -130,7 +130,7 @@ describe('ApprovalsScreen: tải dữ liệu', () => {
     render(<ApprovalsScreen />);
     // Đơn đã xử lý nằm ngoài tab "Chờ tôi duyệt" mặc định: sang tab Đã xử lý để xem.
     fireEvent.click(await screen.findByTestId('tab-DONE'));
-    const badge = await screen.findByText('Đã hủy hiệu lực');
+    const badge = await screen.findByText('Đã hủy phê duyệt');
     expect(badge.getAttribute('title')).toBe('Lý do: Nhập nhầm ngày');
     expect(screen.queryByText('Đã rút / hủy')).toBeNull();
   });
@@ -196,7 +196,7 @@ describe('ApprovalsScreen: danh sách', () => {
     expect(within(row).getByText('Nghỉ phép')).toBeTruthy();
     expect(within(row).getByText('Nghỉ việc riêng')).toBeTruthy();
     expect(within(row).getByText('Chờ duyệt')).toBeTruthy();
-    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['', 'Nhân viên', 'Loại đơn', 'Thời gian', 'Lý do', 'Trạng thái']);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['', 'Nhân viên', 'Loại đơn', 'Thời gian', 'Lý do', 'Trạng thái', 'Người duyệt']);
   });
 
   it('đơn làm thêm giờ không lương có thẻ Không lương cạnh lý do', async () => {
@@ -264,16 +264,28 @@ describe('ApprovalsScreen: danh sách', () => {
     expect(screen.getByTestId('approval-row-o1')).toBeTruthy();
   });
 
-  it('lọc theo khoảng ngày gửi', async () => {
+  it('lọc theo khoảng ngày ÁP DỤNG của đơn (không theo ngày gửi)', async () => {
     mockActions = ['hrm.request.approve'];
     setup({ lists: { 'leave-requests': [leave], 'ot-requests': [ot] } });
     render(<ApprovalsScreen />);
     await screen.findByTestId('approval-row-o1');
-    fireEvent.change(screen.getByLabelText('Từ ngày'), { target: { value: '02/03/2026' } });
+    // Nghỉ 02-03/03 và OT ngày 05/03; ngày gửi lần lượt 01/03 và 02/03.
+    fireEvent.change(screen.getByLabelText('Từ ngày'), { target: { value: '04/03/2026' } });
     await waitFor(() => expect(screen.queryByTestId('approval-row-l1')).toBeNull());
     expect(screen.getByTestId('approval-row-o1')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '01/03/2026' } });
+    fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '04/03/2026' } });
     await waitFor(() => expect(screen.queryByTestId('approval-row-o1')).toBeNull());
+  });
+
+  it('đơn nghỉ giao một phần với khoảng lọc vẫn hiện', async () => {
+    mockActions = ['hrm.request.approve'];
+    setup({ lists: { 'leave-requests': [leave], 'ot-requests': [ot] } });
+    render(<ApprovalsScreen />);
+    await screen.findByTestId('approval-row-o1');
+    fireEvent.change(screen.getByLabelText('Từ ngày'), { target: { value: '03/03/2026' } });
+    fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '04/03/2026' } });
+    await waitFor(() => expect(screen.queryByTestId('approval-row-o1')).toBeNull());
+    expect(screen.getByTestId('approval-row-l1')).toBeTruthy();
   });
 
   it('phân trang 20 đơn mỗi trang', async () => {
@@ -419,6 +431,27 @@ describe('ApprovalsScreen: ý kiến khi duyệt và từ chối', () => {
     expect(JSON.parse(String((posts('/leave-requests/l1/reject')[0][1] as RequestInit).body))).toEqual({ reason: 'Trùng đợt cao điểm' });
     await waitFor(() => expect(posts('/request-comments')).toHaveLength(1));
     expect(JSON.parse(String((posts('/request-comments')[0][1] as RequestInit).body))).toMatchObject({ commentKind: 'DECISION', decision: 'REJECT', body: 'Trùng đợt cao điểm' });
+  });
+
+  it('đơn chờ duyệt: chỉ Từ chối / Chỉnh sửa / Phê duyệt (không có Trả lại)', async () => {
+    mockActions = ['hrm.request.approve'];
+    setup({ lists: { 'leave-requests': [leave] } });
+    render(<ApprovalsScreen />);
+    const panel = await openRow('l1');
+    expect(within(panel).getByRole('button', { name: /Chỉnh sửa/ })).toBeTruthy();
+    expect(within(panel).queryByRole('button', { name: /Trả lại/ })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: /Hủy phê duyệt/ })).toBeNull();
+  });
+
+  it('đơn đã duyệt: hành động riêng Hủy phê duyệt, lý do bắt buộc, gọi API hủy phê duyệt', async () => {
+    mockActions = ['hrm.request.approve'];
+    setup({ lists: { 'leave-requests': [{ ...leave, status: 'APPROVED', updatedAt: '2026-11-01T00:00:00.000Z' }] } });
+    render(<ApprovalsScreen />);
+    fireEvent.click(await screen.findByTestId('tab-DONE'));
+    const panel = await openRow('l1');
+    expect(within(panel).queryByRole('button', { name: /Phê duyệt/ })).toBeNull();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Hủy phê duyệt' }));
+    expect(await screen.findByText(/Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt/)).toBeTruthy();
   });
 
   it('người không có quyền duyệt đơn này không thấy nút duyệt và từ chối', async () => {

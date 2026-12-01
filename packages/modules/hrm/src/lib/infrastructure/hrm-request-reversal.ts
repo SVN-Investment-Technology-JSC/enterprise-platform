@@ -23,13 +23,94 @@ import {
   resolvePolicy,
 } from './hrm-time.js';
 import { transitionLeave } from './hrm-leave-operations.js';
+import { notifyApproversOfDirectRequest } from './hrm-approval-notification.js';
+import { prepareHrmProcedureLink } from './hrm-procedure-links.js';
+import { requestReasonCode } from './hrm-request-reason-input.js';
+import { approvalModeFor } from './hrm-request-revision.js';
+import { startHrmProcedure } from './hrm-procedure-bridge.service.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { fetchProcedureReversalCheck } from './hrm-procedure-api.js';
 
+/** Tenant đã chạy migration 0092 (hủy phê duyệt đưa đơn về chờ duyệt) chưa; chưa thì giữ cách cũ (đơn bị hủy hẳn). */
+export async function reversalReopenReady(db: Pick<PoolClient, 'query'>): Promise<boolean> {
+  const res = await db.query(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+       WHERE table_schema='hrm_schema' AND table_name='request_reversals' AND column_name='outcome') AS ok`,
+  );
+  return res.rows[0]?.ok === true;
+}
+
+/** Lần hủy phê duyệt gần nhất của đơn (có thể có nhiều lần: duyệt lại rồi hủy lại). */
+async function latestReversal(db: Pick<PoolClient, 'query'>, tenant: string, kind: string, id: string) {
+  return (
+    await db.query(
+      'SELECT * FROM hrm_schema.request_reversals WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 ORDER BY created_at DESC LIMIT 1',
+      [tenant, kind, id],
+    )
+  ).rows[0] as Record<string, unknown> | undefined;
+}
+
 /**
- * Caller checks the approval permission; this transaction never edits Procedure state.
- * `expectedUpdatedAt = null` chỉ dành cho lời gọi hệ thống (sự kiện huỷ hiệu lực
- * từ Procedure), nơi không có bản ghi "vừa tải" để so phiên bản.
+ * Lần hủy phê duyệt `reversal` còn là kết quả hiện tại của đơn: đơn chưa được duyệt lại sau đó. Đơn duyệt lại (có lần
+ * duyệt mới sau lần hủy) thì hủy phê duyệt lại được như một lần mới.
+ */
+function reversalStillCurrent(row: Record<string, unknown>, reversal: Record<string, unknown> | undefined): boolean {
+  if (!reversal) return false;
+  if (row.status !== 'APPROVED') return true;
+  // pg trả `Date` (đủ phần nghìn giây); String(Date) làm mất phần nghìn nên so bằng getTime().
+  const ms = (value: unknown) => (value ? new Date(value as string | Date).getTime() : NaN);
+  const approvedAt = ms(row.approved_at);
+  return !(Number.isFinite(approvedAt) && approvedAt > ms(reversal.created_at));
+}
+
+/** Mã lý do (hoặc mã loại nghỉ) của đơn: cấu hình cách duyệt chọn theo mã này. */
+async function requestSubTypeCode(db: PoolClient, tenant: string, kind: HrmRequestKind, row: Record<string, unknown>) {
+  if (kind === 'leave')
+    return (
+      (await db.query('SELECT code FROM hrm_schema.leave_types WHERE tenant_id=$1 AND id=$2', [tenant, row.leave_type_id]))
+        .rows[0] as { code?: string } | undefined
+    )?.code;
+  if (kind === 'ot' || kind === 'business_trip' || kind === 'correction')
+    return requestReasonCode(db, tenant, row.reason_id);
+  return undefined;
+}
+
+/** Kết quả của một lần hủy phê duyệt: bản ghi request_reversals, kết quả, và liên kết quy trình mới cần khởi chạy. */
+export type RequestReversal = Record<string, unknown> & {
+  outcome?: 'PENDING' | 'CANCELLED';
+  /** Đơn qua quy trình chạy lại: liên kết mới cần khởi tạo hồ sơ sau khi giao dịch ghi xong. */
+  startLinkId?: string | null;
+};
+
+export interface ReverseOptions {
+  /**
+   * false khi chỉ chạy thử (dryRun, ROLLBACK): không chuẩn bị liên kết quy trình mới (không gọi API Procedure).
+   * Mặc định true.
+   */
+  readonly prepareProcedure?: boolean;
+}
+
+const KIND_LABELS: Readonly<Record<string, string>> = {
+  leave: 'nghỉ phép',
+  ot: 'làm thêm giờ',
+  business_trip: 'công tác',
+  correction: 'giải trình công',
+  advance: 'tạm ứng',
+};
+
+/**
+ * HỦY PHÊ DUYỆT một đơn đã duyệt. Caller checks the approval permission; this transaction never edits Procedure state.
+ * `expectedUpdatedAt = null` chỉ dành cho lời gọi hệ thống (sự kiện huỷ hiệu lực từ Procedure / Workspace), nơi không
+ * có bản ghi "vừa tải" để so phiên bản.
+ *
+ * Hoàn tác hiệu lực nghiệp vụ như trước (công khôi phục, quỹ phép trả lại, giờ làm thêm / công tác về 0, ghi
+ * request_reversals để đối soát), rồi đơn QUAY VỀ CHỜ DUYỆT, cùng mã, cùng lịch sử (migration 0092):
+ *  - lượt duyệt cũ hết hiệu lực (đổi `updated_at`, kết quả duyệt bị xoá; quy trình chạy lại bằng liên kết mới);
+ *  - duyệt trực tiếp: người duyệt được báo lại như khi gửi đơn (`hrm.approval.requested`);
+ *  - qua Procedure: đơn sang lần gửi mới (`revision` + 1), hồ sơ mới được khởi tạo sau khi ghi xong (`startLinkId`);
+ *  - người nộp được báo "đã được hủy phê duyệt và chuyển về chờ duyệt: <lý do>", lý do ghi vào Trao đổi.
+ * Giữ cách cũ (đơn bị hủy hẳn, mời lập đơn mới) khi: tenant chưa chạy 0092, đơn nghỉ bù (giữ chỗ quỹ nghỉ bù theo lô),
+ * hoặc đơn từng qua quy trình mà loại đơn nay không còn cấu hình quy trình.
  */
 export async function reverseApprovedRequest(
   db: PoolClient,
@@ -39,7 +120,8 @@ export async function reverseApprovedRequest(
   id: string,
   expectedUpdatedAt: string | null,
   reason: string,
-) {
+  options: ReverseOptions = {},
+): Promise<RequestReversal> {
   if (!['leave', 'ot', 'business_trip', 'correction', 'advance'].includes(kind))
     throw new BadRequestException(
       'Đổi ca và hồ sơ đã áp dụng cần lập đơn điều chỉnh mới, giữ lịch sử phê duyệt cũ.',
@@ -53,32 +135,27 @@ export async function reverseApprovedRequest(
   ).rows[0];
   if (!before) throw new NotFoundException('Không tìm thấy đơn trong tenant');
   await lockEmployee(db, tenant, before.employee_id);
-  const prior = (
-    await db.query(
-      'SELECT * FROM hrm_schema.request_reversals WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3',
-      [tenant, kind, id],
-    )
-  ).rows[0];
-  if (prior) {
-    if (prior.reason !== reason)
-      throw new ConflictException('Đơn đã được hủy hiệu lực với lý do khác.');
-    return prior;
+  const prior = await latestReversal(db, tenant, kind, id);
+  if (reversalStillCurrent(before, prior)) {
+    if (prior!.reason !== reason)
+      throw new ConflictException('Đơn đã được hủy phê duyệt với lý do khác.');
+    return prior as RequestReversal;
   }
   if (expectedUpdatedAt !== null)
     assertLifecycleVersion(before, expectedUpdatedAt);
   if (before.status !== 'APPROVED')
     throw new ConflictException(
-      'Chỉ hủy hiệu lực đơn đã duyệt; đơn đang chờ dùng thao tác rút đơn.',
+      'Chỉ hủy phê duyệt đơn đã duyệt; đơn đang chờ dùng thao tác rút đơn.',
     );
   const link = (
     await db.query(
-      'SELECT sync_status FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 ORDER BY revision DESC LIMIT 1',
+      'SELECT * FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3 ORDER BY revision DESC LIMIT 1',
       [tenant, kind, id],
     )
   ).rows[0];
   if (link && link.sync_status !== 'APPLIED')
     throw new ConflictException(
-      'Quy trình chưa đồng bộ xong; cần đối soát trước khi hủy hiệu lực.',
+      'Quy trình chưa đồng bộ xong; cần đối soát trước khi hủy phê duyệt.',
     );
   const from = isoDate(
     before.work_date || before.from_date || before.request_date,
@@ -115,9 +192,10 @@ export async function reverseApprovedRequest(
       )
     ).rows;
     const own = events.filter((e) => e.evidence?.correctionId === id);
+    // Mốc của các lần duyệt trước (đã hủy phê duyệt) bị chính đơn này vô hiệu: không tính là dữ liệu đổi.
     if (
-      !own.length ||
-      own.some((e) => e.voided_by_correction_id) ||
+      !own.some((e) => !e.voided_by_correction_id) ||
+      own.some((e) => e.voided_by_correction_id && e.voided_by_correction_id !== id) ||
       events.some(
         (e) => !e.voided_by_correction_id && e.evidence?.correctionId !== id,
       )
@@ -149,27 +227,51 @@ export async function reverseApprovedRequest(
       'MANUAL_CORRECTION',
     );
   }
-  const reversal = (
-    await db.query(
-      `INSERT INTO hrm_schema.request_reversals(tenant_id,request_kind,request_id,employee_id,request_revision,before_snapshot,reason,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [
+  // Đưa về chờ duyệt hay hủy hẳn (cách cũ). Quyết định trước khi đổi gì để không phải đổi trạng thái hai lần.
+  const reopenReady = await reversalReopenReady(db);
+  const compOff =
+    kind === 'leave' &&
+    (
+      await db.query(`SELECT to_jsonb(t)->>'comp_off' AS comp_off FROM hrm_schema.leave_types t WHERE t.tenant_id=$1 AND t.id=$2`, [
         tenant,
-        kind,
-        id,
-        before.employee_id,
-        before.revision || 1,
-        JSON.stringify(before),
-        reason,
-        actor,
-      ],
-    )
-  ).rows[0];
+        before.leave_type_id,
+      ])
+    ).rows[0]?.comp_off === 'true';
+  const subTypeCode = reopenReady ? await requestSubTypeCode(db, tenant, kind, before) : undefined;
+  const mode = reopenReady ? await approvalModeFor(db, tenant, kind, subTypeCode) : 'DIRECT';
+  const reopen = reopenReady && !compOff && !(link && mode !== 'PROCEDURE');
+  const outcome: 'PENDING' | 'CANCELLED' = reopen ? 'PENDING' : 'CANCELLED';
+  const reversal = (
+    reopenReady
+      ? await db.query(
+          `INSERT INTO hrm_schema.request_reversals(tenant_id,request_kind,request_id,employee_id,request_revision,before_snapshot,reason,actor_id,outcome) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+          [tenant, kind, id, before.employee_id, before.revision || 1, JSON.stringify(before), reason, actor, outcome],
+        )
+      : await db.query(
+          `INSERT INTO hrm_schema.request_reversals(tenant_id,request_kind,request_id,employee_id,request_revision,before_snapshot,reason,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+          [tenant, kind, id, before.employee_id, before.revision || 1, JSON.stringify(before), reason, actor],
+        )
+  ).rows[0] as RequestReversal;
   await db.query("SELECT set_config('hrm.business_reversal',$1,true)", [
     reversal.id,
   ]);
   if (kind === 'leave')
-    await transitionLeave(db, tenant, actor, id, 'CANCELLED', reason);
-  else
+    await transitionLeave(db, tenant, actor, id, reopen ? 'PENDING' : 'CANCELLED', reason);
+  else if (reopen) {
+    // Bỏ kết quả duyệt cũ; đổi `updated_at` nên các lượt duyệt cũ (direct_approval_decisions theo phiên bản) hết hiệu lực.
+    const extra =
+      kind === 'correction'
+        ? ',applied_at=NULL'
+        : kind === 'advance'
+          ? ',approved_amount=0'
+          : kind === 'ot'
+            ? ',approved_minutes=0'
+            : '';
+    await db.query(
+      `UPDATE hrm_schema.${table} SET status='PENDING',approved_by=NULL,approved_at=NULL${extra},updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2`,
+      [tenant, id],
+    );
+  } else
     await db.query(
       `UPDATE hrm_schema.${table} SET status='CANCELLED',updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2`,
       [tenant, id],
@@ -185,14 +287,89 @@ export async function reverseApprovedRequest(
   }
   // Giờ thực tế của đơn công tác đã xác nhận không còn giá trị: bỏ ca làm thêm sinh từ đó.
   if (kind === 'business_trip') await voidTripDayLines(db, tenant, actor, id, reason);
+  let startLinkId: string | null = null;
+  if (reopen) {
+    const after = (await db.query(`SELECT * FROM hrm_schema.${table} WHERE tenant_id=$1 AND id=$2`, [tenant, id])).rows[0];
+    if (mode === 'PROCEDURE' && options.prepareProcedure !== false) {
+      // Quy trình chạy lại bằng một lần gửi mới: hồ sơ cũ (đã hoàn tất) giữ nguyên làm bằng chứng và được Procedure hủy hiệu lực.
+      const revision = link ? Number(link.revision) + 1 : Number(after.revision ?? 1);
+      if (link)
+        await db.query(`UPDATE hrm_schema.${table} SET revision=$3 WHERE tenant_id=$1 AND id=$2`, [tenant, id, revision]);
+      const prepared = await prepareHrmProcedureLink(db, {
+        tenantId: tenant,
+        kind,
+        requestId: id,
+        revision,
+        employeeId: String(before.employee_id),
+        initiatedBy: String(link?.initiated_by ?? before.submitted_by ?? actor),
+        title: String(link?.title ?? `Đơn ${KIND_LABELS[kind] ?? ''}`.trim()),
+        attributes: (link?.attributes as Record<string, unknown> | undefined) ?? {},
+        subTypeCode,
+        fieldRow: { ...after, revision },
+      });
+      startLinkId = prepared?.id ?? null;
+    } else if (mode !== 'PROCEDURE')
+      await notifyApproversOfDirectRequest(db, {
+        tenantId: tenant,
+        requestId: id,
+        requestKind: kind,
+        employeeId: String(before.employee_id),
+        actorUserId: actor,
+      });
+    await recordReopen(db, { tenant, kind, id, actor, reason, employeeId: String(before.employee_id) });
+  }
   await lifecycleAudit(db, tenant, actor, 'REQUEST_EFFECT_REVERSED', id, {
     kind,
     reason,
     reversalId: reversal.id,
+    outcome,
     before,
   });
-  return reversal;
+  return { ...reversal, outcome, startLinkId };
 }
+
+/** Lý do hủy phê duyệt vào Trao đổi của đơn và thông báo cho người nộp (và người tạo hộ). */
+async function recordReopen(
+  db: PoolClient,
+  input: { tenant: string; kind: HrmRequestKind; id: string; actor: string; reason: string; employeeId: string },
+) {
+  const people = (
+    await db.query(
+      `SELECT e.user_id, to_jsonb(r)->>'submitted_by' AS submitted_by,
+              COALESCE((SELECT full_name FROM core_schema.employees WHERE tenant_id=$1 AND user_id=$3 AND deleted_at IS NULL LIMIT 1),
+                       (SELECT full_name FROM core_schema.users WHERE id=$3)) AS actor_name
+         FROM hrm_schema.${HRM_REQUEST_TABLES[input.kind]} r
+         LEFT JOIN core_schema.employees e ON e.tenant_id=r.tenant_id AND e.id=r.employee_id
+        WHERE r.tenant_id=$1 AND r.id=$2`,
+      [input.tenant, input.id, input.actor],
+    )
+  ).rows[0] as { user_id: string | null; submitted_by: string | null; actor_name: string | null } | undefined;
+  const actorName = people?.actor_name?.trim() || 'Người duyệt';
+  const comment = (
+    await db.query(
+      `INSERT INTO hrm_schema.request_comments (tenant_id,request_kind,request_id,author_user_id,author_name,kind,decision,body)
+       VALUES ($1,$2,$3,$4,$5,'DECISION','UNAPPROVE',$6) RETURNING id`,
+      [input.tenant, input.kind, input.id, input.actor, actorName, `Hủy phê duyệt, đơn về chờ duyệt. Lý do: ${input.reason}`.slice(0, 4000)],
+    )
+  ).rows[0] as { id: string };
+  const recipients = [people?.user_id, people?.submitted_by].filter(
+    (userId): userId is string => Boolean(userId) && userId !== input.actor,
+  );
+  if (!recipients.length) return;
+  const label = KIND_LABELS[input.kind] ?? '';
+  const excerpt = input.reason.length > 160 ? `${input.reason.slice(0, 159)}…` : input.reason;
+  await emitHrmEvent(db, input.tenant, HRM_REQUEST_REOPENED, input.id, {
+    requestId: input.id,
+    requestKind: input.kind,
+    actorUserId: input.actor,
+    recipientUserIds: [...new Set(recipients)],
+    summary: `Đơn ${label} của bạn đã được hủy phê duyệt và chuyển về chờ duyệt: ${excerpt}`,
+    deepLink: `/modules/hrm/requests?request=${encodeURIComponent(input.id)}&comment=${encodeURIComponent(comment.id)}`,
+  });
+}
+
+/** Báo người nộp: đơn đã duyệt được hủy phê duyệt và về chờ duyệt. */
+export const HRM_REQUEST_REOPENED = 'hrm.request.reopened';
 
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -223,27 +400,55 @@ export function hrmAdjustmentLaunchUrl(kind: string, requestId: string): string 
 async function linkedRequest(db: Pick<PoolClient, 'query'>, tenant: string, linkId: string) {
   if (!uuid.test(linkId)) return undefined;
   return (
-    await db.query<{ request_kind: HrmRequestKind; request_id: string }>(
-      'SELECT request_kind,request_id FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND id=$2',
+    await db.query<{ request_kind: HrmRequestKind; request_id: string; revision: number }>(
+      'SELECT request_kind,request_id,revision FROM hrm_schema.procedure_links WHERE tenant_id=$1 AND id=$2',
       [tenant, linkId],
     )
   ).rows[0];
 }
 
+/** Liên kết thuộc lần gửi cũ hơn lần gửi hiện tại của đơn (đơn đã chạy lại quy trình sau khi hủy phê duyệt). */
+async function staleLink(
+  db: Pick<PoolClient, 'query'>,
+  tenant: string,
+  link: { request_kind: HrmRequestKind; request_id: string; revision: number },
+) {
+  const table = HRM_REQUEST_TABLES[link.request_kind];
+  if (!table) return false;
+  const row = (
+    await db.query(`SELECT to_jsonb(r)->>'revision' AS revision FROM hrm_schema.${table} r WHERE tenant_id=$1 AND id=$2`, [
+      tenant,
+      link.request_id,
+    ])
+  ).rows[0] as { revision: string | null } | undefined;
+  return Boolean(row?.revision) && Number(row?.revision) > Number(link.revision);
+}
+
+/** Đơn đã được hủy phê duyệt và chưa được duyệt lại sau đó (lần hủy gần nhất vẫn là kết quả hiện tại). */
 async function priorReversal(
   db: Pick<PoolClient, 'query'>,
   tenant: string,
   kind: string,
   id: string,
 ) {
-  return Boolean(
-    (
-      await db.query(
-        'SELECT 1 FROM hrm_schema.request_reversals WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3',
-        [tenant, kind, id],
-      )
-    ).rowCount,
-  );
+  const reversal = await latestReversal(db, tenant, kind, id);
+  if (!reversal) return false;
+  const table = HRM_REQUEST_TABLES[kind as HrmRequestKind];
+  const row = table
+    ? ((await db.query(`SELECT status, approved_at FROM hrm_schema.${table} WHERE tenant_id=$1 AND id=$2`, [tenant, id]))
+        .rows[0] as Record<string, unknown> | undefined)
+    : undefined;
+  return !row || reversalStillCurrent(row, reversal);
+}
+
+/** Hồ sơ quy trình mới của đơn vừa về chờ duyệt: khởi tạo sau khi ghi xong; lỗi thì để đồng bộ nền thử lại. */
+async function startReopenedProcedure(pool: Pool, tenant: string, reversal: RequestReversal | undefined) {
+  if (!reversal?.startLinkId) return;
+  try {
+    await startHrmProcedure(pool, reversal.startLinkId, tenant);
+  } catch {
+    /* liên kết ở START_PENDING/FAILED: syncEmployeeProcedureResults và bộ đồng bộ nền khởi tạo lại */
+  }
 }
 
 function businessMessage(error: unknown): string | undefined {
@@ -304,7 +509,7 @@ async function emitAdjustment(
   await emitHrmEvent(db, tenant, HRM_REQUEST_ADJUSTMENT_REQUESTED, id, {
     requestKind: kind,
     requestId: id,
-    title: `${REQUEST_LABELS[kind] ?? 'Đơn'} đã bị huỷ hiệu lực, cần gửi đơn điều chỉnh`,
+    title: `${REQUEST_LABELS[kind] ?? 'Đơn'} đã bị hủy phê duyệt và hủy hẳn, cần gửi đơn điều chỉnh`,
     reason,
     requesterUserId: requester.user_id,
     launchUrl: hrmAdjustmentLaunchUrl(kind, id),
@@ -320,13 +525,14 @@ async function emitAdjustment(
 async function dryRun(
   pool: Pool,
   tenant: string,
-  resolve: (db: PoolClient) => Promise<{ kind: HrmRequestKind; id: string } | string>,
+  resolve: (db: PoolClient) => Promise<{ kind: HrmRequestKind; id: string; stale?: boolean } | string>,
 ): Promise<{ allowed: boolean; reason?: string; approverUserIds?: string[] }> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const target = await resolve(client);
     if (typeof target === 'string') return { allowed: false, reason: target };
+    if (target.stale) return { allowed: true, approverUserIds: [] };
     const requester = await requesterOf(client, tenant, target.kind, target.id);
     const approverUserIds = requester?.approved_by ? [requester.approved_by] : [];
     if (await priorReversal(client, tenant, target.kind, target.id))
@@ -339,6 +545,7 @@ async function dryRun(
       target.id,
       null,
       'Kiểm tra trước khi huỷ hiệu lực',
+      { prepareProcedure: false },
     );
     return { allowed: true, approverUserIds };
   } catch (error) {
@@ -355,9 +562,10 @@ async function dryRun(
 export function checkLinkedReversal(pool: Pool, tenant: string, linkId: string) {
   return dryRun(pool, tenant, async (db) => {
     const link = await linkedRequest(db, tenant, linkId);
-    return link
-      ? { kind: link.request_kind, id: link.request_id }
-      : 'Không tìm thấy đơn HRM của hồ sơ này.';
+    if (!link) return 'Không tìm thấy đơn HRM của hồ sơ này.';
+    // Hồ sơ của lần gửi cũ: đơn đã hủy phê duyệt và đang chạy lần gửi mới, hủy hồ sơ cũ không đụng tới đơn.
+    if (await staleLink(db, tenant, link)) return { kind: link.request_kind, id: link.request_id, stale: true };
+    return { kind: link.request_kind, id: link.request_id };
   });
 }
 
@@ -368,7 +576,7 @@ export function checkLinkedReversal(pool: Pool, tenant: string, linkId: string) 
 export function checkRequestReversal(pool: Pool, tenant: string, kindValue: string, id: string) {
   return dryRun(pool, tenant, async (db) => {
     if (!REVERSIBLE_KINDS.has(kindValue) || !uuid.test(id))
-      return 'Loại đơn này không huỷ hiệu lực được; cần lập đơn điều chỉnh mới.';
+      return 'Loại đơn này không hủy phê duyệt được; cần lập đơn điều chỉnh mới.';
     const procedure = (
       await db.query<{ instance_code: string | null }>(
         `SELECT instance_code FROM hrm_schema.procedure_links
@@ -412,12 +620,15 @@ async function reverseForModule(
   },
 ): Promise<void> {
   try {
-    await hrmTransaction(pool, async (db) => {
-      if (await priorReversal(db, tenant, input.kind, input.id)) return;
-      await reverseApprovedRequest(db, tenant, input.actor, input.kind, input.id, null, input.reason);
-      if (input.createAdjustment)
+    const reversal = await hrmTransaction(pool, async (db) => {
+      if (await priorReversal(db, tenant, input.kind, input.id)) return undefined;
+      const done = await reverseApprovedRequest(db, tenant, input.actor, input.kind, input.id, null, input.reason);
+      // Đơn về chờ duyệt thì không mời lập đơn mới; chỉ đơn bị hủy hẳn (cách cũ) mới cần.
+      if (input.createAdjustment && done.outcome !== 'PENDING')
         await emitAdjustment(db, tenant, input.kind, input.id, input.reason, input.actor);
+      return done;
     });
+    await startReopenedProcedure(pool, tenant, reversal);
   } catch (error) {
     const message = businessMessage(error);
     if (!message) throw error;
@@ -455,6 +666,8 @@ export async function receiveHrmProcedureReversal(
     return;
   const link = await linkedRequest(pool, tenant, payload.sourceId);
   if (!link) return;
+  // Hồ sơ của một lần gửi cũ (đơn đã hủy phê duyệt và chạy lại quy trình bằng liên kết mới): không đụng tới đơn hiện tại.
+  if (await staleLink(pool, tenant, link)) return;
   const actor =
     payload.reversedBy && uuid.test(payload.reversedBy)
       ? payload.reversedBy
@@ -546,10 +759,10 @@ export async function reverseRequestByUser(
     const check = await fetchProcedureReversalCheck(tenant, link.instance_id);
     if (!check.allowed)
       throw new ConflictException(
-        `Không huỷ hiệu lực được: ${check.reason ?? 'Quy trình không cho phép huỷ hồ sơ của đơn.'}`,
+        `Không hủy phê duyệt được: ${check.reason ?? 'Quy trình không cho phép huỷ hồ sơ của đơn.'}`,
       );
   }
-  return hrmTransaction(pool, async (db) => {
+  const result = await hrmTransaction(pool, async (db) => {
     const prior = await priorReversal(db, tenant, input.kind, input.id);
     const reversal = await reverseApprovedRequest(
       db,
@@ -571,4 +784,6 @@ export async function reverseRequestByUser(
       });
     return reversal;
   });
+  await startReopenedProcedure(pool, tenant, result);
+  return result;
 }

@@ -382,6 +382,38 @@ describe('Đơn từ của tôi', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name: /^Chi tiết đơn / })).toHaveLength(2));
   });
 
+  it('người nộp sửa chính đơn đang chờ duyệt: nút Chỉnh sửa đơn, chỉ gửi trường đã đổi tới API sửa đơn', async () => {
+    const row = { ...leaveRow(0), employeeId: 'e1', leaveTypeId: 'lt1', description: 'Việc riêng' };
+    leaveRows = [row];
+    const base = hrmFetchMock.getMockImplementation()!;
+    hrmFetchMock.mockImplementation((async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/edit')) return { data: { requestKind: 'leave', requestId: row.id, changes: [], approved: false } };
+      return base(path, init);
+    }) as never);
+    render(<RequestsPage />);
+    await showAllMonths();
+    expect(screen.queryByText('Cần bổ sung')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /Chỉnh sửa đơn/ }));
+    const dialog = await screen.findByTestId('request-revision-dialog');
+    fireEvent.change(within(dialog).getByLabelText('Mô tả'), { target: { value: 'Việc riêng gia đình' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Lưu thay đổi/ }));
+    await waitFor(() =>
+      expect(hrmFetchMock).toHaveBeenCalledWith(
+        `/requests/leave/${row.id}/edit`,
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ description: 'Việc riêng gia đình' }) }),
+      ),
+    );
+  });
+
+  it('đơn đã duyệt không có nút Chỉnh sửa đơn', async () => {
+    leaveRows = [{ ...leaveRow(0), employeeId: 'e1', status: 'APPROVED' }];
+    render(<RequestsPage />);
+    await showAllMonths();
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Chi tiết đơn / })).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: /Chỉnh sửa đơn/ })).toBeNull();
+  });
+
   it('đơn đã rút/hủy không hiện trong bảng và không tính vào số đơn', async () => {
     leaveRows = [leaveRow(0), { ...leaveRow(1), status: 'CANCELLED' }, leaveRow(2)];
     render(<RequestsPage />);
@@ -1004,13 +1036,14 @@ describe('Đơn từ của tôi: tháng, thẻ tổng quan và lọc theo trạn
     expect(rowOf(a)).toBeNull();
   });
 
-  it('đơn duyệt trực tiếp chưa duyệt có nút Sửa đơn và mở form điền sẵn', async () => {
+  it('đơn chờ duyệt của mình có nút Chỉnh sửa đơn (sửa tại chỗ, giữ nguyên đơn) thay cho Sửa đơn kiểu huỷ và tạo lại', async () => {
     const direct = 'aaaaaaaa-4444-0000-0000-000000000001';
     leaveRows = [{ ...leave(direct, 'PENDING', new Date().toISOString(), 'Sửa được'), employeeId: 'e1', description: 'Mô tả sai' }];
     render(<RequestsPage />);
     await screen.findByTestId(`request-row-${direct}`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Sửa đơn' }));
-    expect(await screen.findByRole('button', { name: /Lưu chỉnh sửa/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /Chỉnh sửa đơn/ }));
+    expect(await screen.findByTestId('request-revision-dialog')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sửa đơn' })).toBeNull();
   });
 
   it('đơn đã nối quy trình duyệt thì không có nút Sửa đơn', async () => {

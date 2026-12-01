@@ -1,7 +1,10 @@
 import { ConflictException } from '@nestjs/common';
 import {
   buildFlowIndex,
+  effectiveApprovalMode,
   firstFlowStepId,
+  PROCEDURE_MULTI_APPROVER_ROLES,
+  procedureApproverCounts,
   type ProcedureDefinition,
   type ProcedureInstanceProgress,
   type ProcedureInstanceStatusEntry,
@@ -205,6 +208,66 @@ export function procedureStartStepWarnings(definition: ProcedureDefinition): str
       (roles.has('S') ? 'có thêm vai khác ngoài S' : 'không có vai S') +
       '), đơn sẽ dừng chờ người nộp.',
   ];
+}
+
+const ROLE_NAMES: Readonly<Record<string, string>> = { R: 'thực hiện', C: 'kiểm soát', A: 'phê duyệt' };
+
+function stepsInOrder(definition: ProcedureDefinition) {
+  return [...(definition.steps ?? [])].sort((left, right) => left.order - right.order);
+}
+
+/**
+ * Tóm tắt cách duyệt của các bước có từ 2 người duyệt trở lên trong quy trình (để màn cấu hình cách duyệt đơn hiện
+ * rõ), ví dụ “Bước 2 “Phê duyệt”: 2 người phê duyệt — cả hai phải duyệt”. Rỗng khi không bước nào có nhiều người duyệt.
+ */
+export function procedureApprovalModeNotes(definition: ProcedureDefinition): string[] {
+  const notes: string[] = [];
+  stepsInOrder(definition).forEach((step, index) => {
+    const counts = procedureApproverCounts(step.assignments ?? []);
+    const all = effectiveApprovalMode(step) === 'all';
+    for (const role of PROCEDURE_MULTI_APPROVER_ROLES) {
+      const count = counts[role] ?? 0;
+      if (count < 2) continue;
+      const rule = all
+        ? count === 2
+          ? 'cả hai phải duyệt'
+          : `cả ${count} người phải duyệt`
+        : count === 2
+          ? 'một trong hai người duyệt là đủ'
+          : 'một người trong số họ duyệt là đủ';
+      notes.push(`Bước ${index + 1} “${step.name}”: ${count} người ${ROLE_NAMES[role]} — ${rule}`);
+    }
+  });
+  return notes;
+}
+
+/**
+ * Cảnh báo cấu hình nhiều người duyệt dễ hiểu nhầm (không chặn lưu): bước đặt "tất cả phải duyệt" mà có phân công
+ * theo chức danh / đơn vị / quản lý trực tiếp — mỗi phân công như vậy chỉ cần MỘT người giữ chức danh duyệt; hoặc đặt
+ * "tất cả phải duyệt" mà chỉ có một người duyệt (tuỳ chọn không có tác dụng).
+ */
+export function procedureMultiApproverWarnings(definition: ProcedureDefinition): string[] {
+  const warnings: string[] = [];
+  stepsInOrder(definition).forEach((step, index) => {
+    if (effectiveApprovalMode(step) !== 'all') return;
+    const label = `Bước ${index + 1} “${step.name}”`;
+    const counts = procedureApproverCounts(step.assignments ?? []);
+    if (!Object.values(counts).some((count) => (count ?? 0) >= 2)) {
+      warnings.push(`${label} đặt “tất cả phải duyệt” nhưng chỉ có một người duyệt; tuỳ chọn chưa có tác dụng.`);
+      return;
+    }
+    const grouped = (step.assignments ?? []).some(
+      (assignment) =>
+        PROCEDURE_MULTI_APPROVER_ROLES.includes(assignment.role) &&
+        (counts[assignment.role] ?? 0) >= 2 &&
+        assignment.subjectType !== 'user',
+    );
+    if (grouped)
+      warnings.push(
+        `${label} đặt “tất cả phải duyệt” và có phân công theo chức danh/đơn vị/quản lý trực tiếp: mỗi phân công như vậy tính là một người duyệt, chỉ cần một người giữ chức danh đó duyệt.`,
+      );
+  });
+  return warnings;
 }
 
 /**

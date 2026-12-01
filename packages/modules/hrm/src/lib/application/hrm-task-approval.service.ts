@@ -1,3 +1,4 @@
+import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
 import type {
   ExecuteTaskActionDto,
   TaskActionResultDto,
@@ -417,6 +418,25 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
       normalizedKind as any,
       decision,
     );
+
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    if (decision === 'approve') {
+      const partial = await recordDirectApprovalFor(this.approvals, 
+        { pool, tenantId, principal: actorPrincipal },
+        id,
+        normalizedKind,
+      );
+      if (partial) {
+        return {
+          success: true,
+          taskId,
+          action: dto.action,
+          newStatus: 'PENDING',
+          completedAt: new Date().toISOString(),
+          message: partial.data.message,
+        };
+      }
+    }
 
     const targetStatus = dto.action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
 

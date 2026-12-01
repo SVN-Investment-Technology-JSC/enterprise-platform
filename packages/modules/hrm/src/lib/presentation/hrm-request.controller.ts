@@ -1,3 +1,5 @@
+import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
+import { resolveTripWindow } from '../infrastructure/hrm-trip-window.js';
 import type { PoolClient } from 'pg';
 import { attachProcedureLinkInfo } from '../infrastructure/hrm-procedure-link-info.js';
 import {
@@ -8,10 +10,6 @@ import {
 import { HrmApprovalPolicyService, approverPermissions } from '../infrastructure/hrm-approval-policy.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
 import { syncEmployeeProcedureResults } from '../infrastructure/hrm-procedure-sync.js';
-import {
-  calendarDatesOf,
-  resolveRequestTime,
-} from '../infrastructure/hrm-request-time.js';
 import { saveRequestTransport } from '../infrastructure/hrm-fleet.js';
 import { assertNoRequestOverlap, employeeShiftWindowOf } from '../infrastructure/hrm-request-overlap.js';
 import {
@@ -305,6 +303,9 @@ export class HrmRequestController {
       'ot',
       'approve',
     );
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'ot');
+    if (partial) return partial;
     const row = await hrmTransaction(pool, (db) =>
       approveOvertimeGroup(db, tenantId, principal.userId, id),
     );
@@ -398,46 +399,14 @@ export class HrmRequestController {
     body = submission.body;
     // Thời gian công tác: "từ ngày giờ đến ngày giờ"; server tính số ngày công tác theo ca (cả ca hoặc nửa ca mỗi ngày,
     // ngày nghỉ và ngày lễ không tính) và chặn khoảng sai khung ca; hoặc cách cũ (ngày và số ngày do client gửi).
-    let tripAt: { fromAt: string; toAt: string } | null = null;
-    let tripFrom: string;
-    let tripTo: string;
-    let tripDays: number | undefined;
-    if (body.fromAt !== undefined || body.toAt !== undefined) {
-      const { timezone, fromMs, toMs, result } = await resolveRequestTime(
-        pool as unknown as PoolClient,
-        tenantId,
-        employeeId,
-        body.fromAt,
-        body.toAt,
-        'DAYS',
-        'TRIP',
-      );
-      if (result.errors.length) throw new BadRequestException(result.errors.join(' '));
-      const dates = calendarDatesOf(fromMs, toMs, timezone);
-      tripAt = {
-        fromAt: new Date(fromMs).toISOString(),
-        toAt: new Date(toMs).toISOString(),
-      };
-      tripFrom = dates[0];
-      tripTo = dates[dates.length - 1];
-      tripDays = result.totalDays;
-    } else {
-      tripFrom = requireDate(body.fromDate, 'fromDate');
-      tripTo = requireDate(body.toDate, 'toDate');
-      tripDays = body.daysCount;
-    }
+    // Cùng cách tính với sửa / gửi lại đơn (hrm-trip-window.ts).
+    const { tripAt, tripFrom, tripTo, tripDays } = await resolveTripWindow(
+      pool as unknown as PoolClient,
+      tenantId,
+      employeeId,
+      body,
+    );
     requireText(body.destination, 'destination', 255);
-    const maxDays =
-      (Date.parse(tripTo) - Date.parse(tripFrom)) / 86400000 + 1;
-    if (
-      maxDays < 1 ||
-      maxDays > 366 ||
-      typeof tripDays !== 'number' ||
-      !Number.isFinite(tripDays) ||
-      tripDays <= 0 ||
-      tripDays > maxDays
-    )
-      throw new BadRequestException('Thời gian công tác không hợp lệ');
     let reference: Record<string, unknown> = {};
     // HRM không đọc bảng của Workspace: dự án được Workspace tự kiểm khi nhận
     // đơn (người gửi có tham gia, dự án còn mở) và báo lại qua sự kiện.
@@ -696,6 +665,9 @@ export class HrmRequestController {
       'business_trip',
       'approve',
     );
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'business_trip');
+    if (partial) return partial;
     const res = await hrmTransaction(pool, (db) =>
       approveBusinessTrip(db, tenantId, principal.userId, id),
     );
@@ -776,7 +748,7 @@ export class HrmRequestController {
       if (trip.status === 'CANCELLED') return found;
       if (trip.status === 'APPROVED')
         throw new ConflictException(
-          'Đơn đã duyệt: dùng Hủy hiệu lực tại hộp xử lý đơn để giữ lý do và lịch sử phê duyệt.',
+          'Đơn đã duyệt: người duyệt dùng Hủy phê duyệt tại hộp xử lý đơn (đơn về chờ duyệt, giữ lý do và lịch sử phê duyệt).',
         );
       if (!['PENDING', 'APPROVED'].includes(trip.status))
         throw new BadRequestException('Trạng thái đơn không cho phép thao tác');
@@ -1077,6 +1049,9 @@ export class HrmRequestController {
       'shift_change',
       'approve',
     );
+    // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+    const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'shift_change');
+    if (partial) return partial;
     const row = await hrmTransaction(pool, (db) =>
       approveShiftChange(db, tenantId, principal.userId, id),
     );

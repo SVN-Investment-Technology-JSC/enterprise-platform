@@ -5,6 +5,7 @@ import {
   FileCheck2,
   FileText,
   Info,
+  PencilLine,
   Plus,
   UserRoundPlus,
   X,
@@ -86,6 +87,18 @@ import {
   waitingApproverLabel,
 } from '../procedure-progress-view';
 import { RequestThread } from '../ui/approvals/request-thread';
+import { RequestRevisionDialog } from '../ui/request-revision-dialog';
+import { ownerReviseHrmRequest } from '../hrm-request-revise-api';
+import { revisionKindOf } from '../request-revision-model';
+import { ApproverColumnCell, ApproverList } from '../ui/approvals/approver-list';
+import { useDirectApprovals } from '../ui/approvals/use-direct-approvals';
+import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
+import {
+  approvalModeLabel,
+  compareApprovalSummaries,
+  type ApprovalSummaryView,
+  type ApproverStatus,
+} from '../approver-status-view';
 import { ProxyRequestDialog } from '../ui/proxy-request-dialog';
 import {
   CreateRequestForm,
@@ -145,6 +158,23 @@ function customRequestItem(
             : 'Chờ phê duyệt',
     rawDetails: item,
   };
+}
+
+/**
+ * Người duyệt của đơn không có tóm tắt từ quy trình (duyệt trực tiếp): giữ như cũ, một người — người đã quyết định,
+ * hoặc người đang được chờ khi đơn còn chờ duyệt (nếu biết).
+ */
+function requestApproverFallback(item: RequestItem): { name: string; status: ApproverStatus } | null {
+  if (item.requestStatus === 'CANCELLED') return null;
+  if (item.workflowStatus === 'PENDING_APPROVAL' || item.workflowStatus === 'PENDING_PEER' || item.workflowStatus === 'SUBMITTED') {
+    const name = procedureFieldsOf(item.rawDetails).currentAssigneeName;
+    return name ? { name, status: 'pending' } : null;
+  }
+  const name = item.approver?.trim();
+  if (!name || name === '----' || name === 'Theo luồng phê duyệt' || name === 'Đã có người xử lý') return null;
+  if (item.requestStatus === 'REJECTED') return { name, status: 'rejected' };
+  if (item.requestStatus === 'APPROVED') return { name, status: 'approved' };
+  return null;
 }
 
 interface RequestItem {
@@ -265,6 +295,8 @@ export default function RequestsPage() {
 
   // Drawer chi tiết theo chuẩn 5 khối
   const [isDetailDrawerOpen, setIsDetailDrawerOpen] = useState(false);
+  // Hộp thoại "Chỉnh sửa đơn" (người nộp sửa đơn đang chờ duyệt của mình, giữ nguyên đơn).
+  const [ownerEditOpen, setOwnerEditOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<RequestItem | null>(
     null,
   );
@@ -1089,9 +1121,39 @@ export default function RequestsPage() {
     setHistoryPage(1);
   }, [waitAssignee, waitStep, searchQuery, filterKind, filterStatus, listMonth]);
 
+  // Cột "Người duyệt": ai đã duyệt / đang chờ của các đơn đi qua quy trình (lô 100 hồ sơ mỗi lần gọi).
+  const directApprovals = useDirectApprovals(requestsList);
+  const approvalSummaries = useApprovalSummaries(
+    useMemo(() => requestsList.map((item) => procedureFieldsOf(item.rawDetails).instanceId), [requestsList]),
+    requestsList,
+  );
+  const [approverSort, setApproverSort] = useState<0 | 1 | -1>(0);
+  const summaryOfRequest = (item: RequestItem): ApprovalSummaryView | null => {
+    const id = procedureFieldsOf(item.rawDetails).instanceId;
+    const summary = (id ? approvalSummaries.get(id) : undefined) ?? directApprovals.summaryOf(item.kind, item.id);
+    if (summary) return summary;
+    const fallback = requestApproverFallback(item);
+    return fallback
+      ? {
+          approvedCount: fallback.status === 'approved' ? 1 : 0,
+          requiredCount: 1,
+          approvers: [{ stepId: 'direct', stepName: 'Duyệt', label: fallback.name, status: fallback.status }],
+        }
+      : null;
+  };
+  const sortedHistory = useMemo(
+    () =>
+      approverSort
+        ? [...filteredHistory].sort(
+            (a, b) => approverSort * compareApprovalSummaries(summaryOfRequest(a), summaryOfRequest(b)),
+          )
+        : filteredHistory,
+    [filteredHistory, approverSort, approvalSummaries],
+  );
+
   const historySlice = useMemo(
-    () => paginate(filteredHistory, historyPage, REQUEST_HISTORY_PAGE_SIZE),
-    [filteredHistory, historyPage],
+    () => paginate(sortedHistory, historyPage, REQUEST_HISTORY_PAGE_SIZE),
+    [sortedHistory, historyPage],
   );
 
   const handleExportHistory = () => {
@@ -1458,6 +1520,8 @@ export default function RequestsPage() {
     });
   }, [requestsList]);
 
+  // Đơn duyệt trực tiếp "tất cả phải duyệt": ai đã duyệt / ai chờ.
+  const selectedDirect = selectedRequest ? directApprovals.summaryOf(selectedRequest.kind, selectedRequest.id) : undefined;
   const workflowFallback = (
       <div className="bg-slate-50 rounded-lg p-3.5 border border-slate-200 space-y-3">
         <div className="flex items-center gap-3">
@@ -1549,6 +1613,14 @@ export default function RequestsPage() {
                     ? 'Đã từ chối'
                     : 'Đang chờ xét duyệt (SLA 24h)'}
             </div>
+            {selectedDirect && selectedDirect.approvers.length >= 2 ? (
+              <div className="mt-1.5">
+                <ApproverList
+                  approvers={selectedDirect.approvers}
+                  modeLabel={`${approvalModeLabel('all', selectedDirect.requiredCount) ?? ''} · ${selectedDirect.approvedCount}/${selectedDirect.requiredCount} đã duyệt`}
+                />
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
@@ -1597,6 +1669,15 @@ export default function RequestsPage() {
     (selectedRequest?.workflowStatus === 'PENDING_PEER' &&
       selectedRequest.rawDetails.employeeId === profile.id) ||
     selectedRequest?.workflowStatus === 'SUBMITTED';
+  // Người nộp sửa chính đơn đang chờ duyệt của mình (giữ nguyên đơn, kiểm tra lại như khi tạo, báo người duyệt). Loại đơn
+  // chưa sửa trực tiếp được (tạm ứng...) vẫn dùng "Sửa đơn" cũ; đơn nhiều khoản sửa bằng cách rút rồi gửi lại.
+  const canOwnerEditSelected = Boolean(
+    selectedRequest &&
+      revisionKindOf(selectedRequest.kind) &&
+      selectedRequest.rawDetails.employeeId === profile.id &&
+      selectedRequest.workflowStatus === 'PENDING_APPROVAL' &&
+      !selectedRequest.rawDetails.groupId,
+  );
   const canPeerConfirmSelected =
     selectedRequest?.kind === 'shift_change' &&
     selectedRequest.rawDetails.swapWithEmployeeId === profile.id &&
@@ -1768,6 +1849,24 @@ export default function RequestsPage() {
             const item = requestsList.find((r) => r.id === id);
             return item && isUnpaidOt(item) ? <UnpaidOtBadge /> : null;
           }}
+          approverColumn={{
+            sort: approverSort,
+            onSort: () => {
+              setApproverSort((prev) => (prev === 0 ? 1 : prev === 1 ? -1 : 0));
+              setHistoryPage(1);
+            },
+            render: (id) => {
+              const item = requestsList.find((r) => r.id === id);
+              if (!item) return null;
+              const instanceId = procedureFieldsOf(item.rawDetails).instanceId;
+              return (
+                <ApproverColumnCell
+                  summary={(instanceId ? approvalSummaries.get(instanceId) : undefined) ?? directApprovals.summaryOf(item.kind, item.id)}
+                  fallback={requestApproverFallback(item)}
+                />
+              );
+            },
+          }}
         />
 
         <RequestDetailCard
@@ -1864,7 +1963,19 @@ export default function RequestsPage() {
                     </Button>
                   </>
                 )}
-                {canEditRequest(detailRow) && (
+                {canOwnerEditSelected && (
+                  <Button
+                    permission="hrm.self.request"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 flex-1 text-xs"
+                    onClick={() => setOwnerEditOpen(true)}
+                  >
+                    <PencilLine className="mr-1 size-3.5" />
+                    Chỉnh sửa đơn
+                  </Button>
+                )}
+                {!canOwnerEditSelected && canEditRequest(detailRow) && (
                   <Button
                     permission="hrm.self.request"
                     variant="outline"
@@ -1921,6 +2032,26 @@ export default function RequestsPage() {
           onAbandoned={handleProxyAbandoned}
         />
       )}
+
+      {selectedRequest && canOwnerEditSelected ? (
+        <RequestRevisionDialog
+          open={ownerEditOpen}
+          onOpenChange={setOwnerEditOpen}
+          mode="owner"
+          kind={selectedRequest.kind}
+          raw={selectedRequest.rawDetails}
+          title={selectedRequest.typeName}
+          onSubmit={async (fields) => {
+            try {
+              await ownerReviseHrmRequest(selectedRequest.kind, selectedRequest.id, fields);
+            } catch (e) {
+              throw new Error(e instanceof Error ? e.message : 'Không lưu được đơn.');
+            }
+            toast.success({ title: 'Đã cập nhật đơn', description: 'Người duyệt được báo về thay đổi.' });
+            await loadData({ listsOnly: true });
+          }}
+        />
+      ) : null}
 
       {/* POPUP MODAL: KHỞI TẠO ĐƠN THEO TỪNG LOẠI NGHIỆP VỤ */}
       <Dialog
