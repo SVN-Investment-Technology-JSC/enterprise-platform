@@ -343,7 +343,7 @@ describe('nghỉ bù: ghi P trên tab TH và trang quỹ QUY-NB', () => {
     const row = {
       employeeId: 'e1', employeeCode: 'NV001', employeeName: 'Nguyễn Văn A',
       actualOtHours: 50, countedOtHours: 40, excessOtHours: 10, nightHours: 8, payrollHours: 48,
-      proposedCompDays: 1.9, nightRestDays: 1, compOffDaysTaken: 2, compOffDaysNotInFund: 1, compOffDaysPending: 0.5,
+      proposedCompDays: 1.9, nightRestDays: 1, nightRestDates: [] as { date: string; fraction: number }[], compOffDaysTaken: 2, compOffDaysNotInFund: 1, compOffDaysPending: 0.5,
       fundAccruedForMonth: 0, fundAvailable: 3.5, fundReserved: 0.5,
     };
     const input = { board: { calendar }, employees: [emp], month: '2026-11', trips: [], overtimeRequests: [] };

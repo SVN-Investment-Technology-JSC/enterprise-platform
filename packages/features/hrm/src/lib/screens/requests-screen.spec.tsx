@@ -970,7 +970,7 @@ describe('Danh sách và chi tiết đơn: Lý do tách khỏi Mô tả', () => 
     const manyId = 'bbbbbbbb-0000-0000-0000-000000000009';
     otRows = [
       {
-        ...otRows[0],
+        ...otRows[0]!,
         id: manyId,
         groupId: manyId,
         createdAt: '2026-09-12T01:00:00.000Z',
