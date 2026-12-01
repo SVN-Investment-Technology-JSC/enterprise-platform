@@ -17,7 +17,8 @@ export function leaveGroupSummary(r: object): {
 } | null {
   const value = (r as { groupRanges?: unknown }).groupRanges;
   const ranges = Array.isArray(value) ? (value as readonly HrmLeaveGroupRange[]) : [];
-  if (ranges.length < 2) return null;
+  // Khoảng làm thêm giờ cũng có `groupRanges` nhưng không có `duration`: không phải đơn nghỉ nhiều khoản.
+  if (ranges.length < 2 || !ranges.every((g) => typeof g.duration === 'number')) return null;
   return {
     count: ranges.length,
     periods: ranges.map((g) => formatRequestPeriod(g)),

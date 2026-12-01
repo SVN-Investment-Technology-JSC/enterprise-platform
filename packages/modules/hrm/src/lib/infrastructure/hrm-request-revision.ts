@@ -39,7 +39,7 @@ export const NOT_REVISABLE_REASON: Readonly<Partial<Record<HrmRequestKind, strin
     'Đơn tạm ứng lương là khoản tiền do nhân viên đề nghị: người duyệt chỉ duyệt số tiền thấp hơn khi phê duyệt, không sửa nội dung đơn.',
   profile_correction:
     'Đơn đính chính hồ sơ là thông tin cá nhân do chính nhân viên khai báo và được đối chiếu với hồ sơ lúc gửi; người duyệt không sửa thay.',
-  custom: 'Đơn tuỳ chỉnh có biểu mẫu riêng theo từng loại đơn nên chưa sửa trực tiếp được; hãy trả lại để người nộp bổ sung.',
+  custom: 'Đơn tuỳ chỉnh có biểu mẫu riêng theo từng loại đơn nên chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.',
 };
 
 export function isRevisableKind(kind: HrmRequestKind): boolean {
@@ -254,7 +254,7 @@ export async function approvalModeFor(
 
 /**
  * Đổi lý do (hoặc loại nghỉ) có thể đổi cả cách duyệt vì cấu hình duyệt chọn theo mã lý do. Chỉ cho đổi khi đơn đang duyệt
- * trực tiếp và lý do mới cũng duyệt trực tiếp; còn lại phải trả lại để người nộp gửi đơn mới.
+ * trực tiếp và lý do mới cũng duyệt trực tiếp; còn lại phải từ chối đơn để người nộp gửi đơn mới.
  */
 async function assertSameApprovalRoute(
   db: Pick<PoolClient, 'query'>,
@@ -265,12 +265,12 @@ async function assertSameApprovalRoute(
   if (input.procedureLinked)
     throw new ConflictException({
       code: 'HRM_REVISION_ROUTE_CHANGE',
-      message: `Đơn đang duyệt theo quy trình nên không đổi được ${label}; hãy trả lại để người nộp gửi đơn mới.`,
+      message: `Đơn đang duyệt theo quy trình nên không đổi được ${label}; hãy từ chối đơn để người nộp gửi đơn mới.`,
     });
   if ((await approvalModeFor(db, input.tenantId, input.kind, newSubTypeCode)) !== 'DIRECT')
     throw new ConflictException({
       code: 'HRM_REVISION_ROUTE_CHANGE',
-      message: `${label[0].toUpperCase()}${label.slice(1)} mới được cấu hình duyệt theo quy trình khác; hãy trả lại để người nộp gửi đơn mới.`,
+      message: `${label[0].toUpperCase()}${label.slice(1)} mới được cấu hình duyệt theo quy trình khác; hãy từ chối đơn để người nộp gửi đơn mới.`,
     });
 }
 
@@ -305,7 +305,7 @@ async function reviseCorrection(db: PoolClient, input: RevisionInput): Promise<R
   const employeeId = String(row.employee_id);
   const date = isoDate(row.request_date);
   if (has(body, 'requestDate') && body.requestDate !== date)
-    throw new BadRequestException('Không đổi được ngày của đơn giải trình công; hãy trả lại để người nộp tạo đơn cho ngày khác.');
+    throw new BadRequestException('Không đổi được ngày của đơn giải trình công; hãy từ chối đơn để người nộp tạo đơn cho ngày khác.');
   const current = currentCorrectionPunches(row);
   const punches = has(body, 'punches') ? parseRevisionPunches(body.punches, current.length > 1) : current;
   // Đơn cũ thiếu cả giờ vào lẫn giờ ra: người sửa phải bổ sung một mốc.
@@ -345,7 +345,7 @@ async function reviseOvertime(db: PoolClient, input: RevisionInput): Promise<Rec
   if (row.group_id)
     throw new ConflictException({
       code: 'HRM_REVISION_UNSUPPORTED',
-      message: 'Đơn làm thêm nhiều khoảng chưa sửa trực tiếp được; hãy trả lại để người nộp bổ sung.',
+      message: 'Đơn làm thêm nhiều khoảng chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.',
     });
   const employeeId = String(row.employee_id);
   const window = newWindow(body);
@@ -409,12 +409,12 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
   if ((timeChanged || destination !== row.destination) && (row.transport_mode || row.transport_detail))
     throw new ConflictException({
       code: 'HRM_REVISION_UNSUPPORTED',
-      message: 'Đơn công tác có đặt phương tiện: đổi thời gian hoặc nơi công tác cần đặt lại xe; hãy trả lại để người nộp gửi đơn mới.',
+      message: 'Đơn công tác có đặt phương tiện: đổi thời gian hoặc nơi công tác cần đặt lại xe; hãy từ chối đơn để người nộp gửi đơn mới.',
     });
   if (timeChanged && row.project_id)
     throw new ConflictException({
       code: 'HRM_REVISION_UNSUPPORTED',
-      message: 'Đơn công tác gắn dự án: thời gian đã gửi sang lịch dự án nên không đổi trực tiếp được; hãy trả lại để người nộp gửi đơn mới.',
+      message: 'Đơn công tác gắn dự án: thời gian đã gửi sang lịch dự án nên không đổi trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.',
     });
   if (timeChanged) {
     const lines = await db.query(
@@ -428,7 +428,7 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
       if (found.rowCount)
         throw new ConflictException({
           code: 'HRM_REVISION_UNSUPPORTED',
-          message: 'Đơn công tác đã khai giờ theo từng ngày nên không đổi thời gian trực tiếp được; hãy trả lại để người nộp gửi đơn mới.',
+          message: 'Đơn công tác đã khai giờ theo từng ngày nên không đổi thời gian trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.',
         });
     }
   }
@@ -498,15 +498,15 @@ async function leaveTypeOf(db: Pick<PoolClient, 'query'>, tenantId: string, id: 
 async function reviseLeave(db: PoolClient, input: RevisionInput): Promise<Record<string, unknown>> {
   const { row, body, tenantId } = input;
   const unsupported = (message: string) => new ConflictException({ code: 'HRM_REVISION_UNSUPPORTED', message });
-  if (row.group_id) throw unsupported('Đơn nghỉ nhiều khoản chưa sửa trực tiếp được; hãy trả lại để người nộp bổ sung.');
-  if (row.pending_held) throw unsupported('Đơn nghỉ cũ đang giữ chỗ quỹ theo cách cũ nên chưa sửa trực tiếp được; hãy trả lại để người nộp gửi đơn mới.');
+  if (row.group_id) throw unsupported('Đơn nghỉ nhiều khoản chưa sửa trực tiếp được; hãy từ chối đơn để người nộp bổ sung.');
+  if (row.pending_held) throw unsupported('Đơn nghỉ cũ đang giữ chỗ quỹ theo cách cũ nên chưa sửa trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.');
   const employeeId = String(row.employee_id);
   const leaveTypeId = has(body, 'leaveTypeId') ? requireUuid(body.leaveTypeId, 'Loại nghỉ') : String(row.leave_type_id);
   const current = await leaveTypeOf(db, tenantId, row.leave_type_id);
   const next = leaveTypeId === row.leave_type_id ? current : await leaveTypeOf(db, tenantId, leaveTypeId);
   // Nghỉ bù giữ chỗ theo lô trong sổ nghỉ bù khi gửi đơn: đổi thời gian hay loại nghỉ phải làm lại phần giữ chỗ đó.
   if (current?.comp_off === 'true' || next?.comp_off === 'true')
-    throw unsupported('Đơn nghỉ bù giữ chỗ quỹ nghỉ bù theo lô nên chưa sửa trực tiếp được; hãy trả lại để người nộp gửi đơn mới.');
+    throw unsupported('Đơn nghỉ bù giữ chỗ quỹ nghỉ bù theo lô nên chưa sửa trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.');
   if (leaveTypeId !== row.leave_type_id) await assertSameApprovalRoute(db, input, next?.code, 'loại nghỉ');
   const window = newWindow(body);
   const description = has(body, 'description') ? pickDescription({ description: body.description }) : pickDescription({ description: row.reason });
@@ -570,7 +570,7 @@ async function reviseShiftChange(db: PoolClient, input: RevisionInput): Promise<
   if (row.swap_with_employee_id || row.change_type === 'SWAP')
     throw new ConflictException({
       code: 'HRM_REVISION_UNSUPPORTED',
-      message: 'Đơn hoán đổi ca với đồng nghiệp cần đồng nghiệp xác nhận lại nên không sửa trực tiếp được; hãy trả lại để người nộp gửi đơn mới.',
+      message: 'Đơn hoán đổi ca với đồng nghiệp cần đồng nghiệp xác nhận lại nên không sửa trực tiếp được; hãy từ chối đơn để người nộp gửi đơn mới.',
     });
   const employeeId = String(row.employee_id);
   const fromDate = has(body, 'fromDate') ? requireDate(body.fromDate, 'fromDate') : isoDate(row.from_date);

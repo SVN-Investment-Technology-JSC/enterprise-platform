@@ -15,7 +15,7 @@ describe('sửa đơn / gửi lại đơn bị trả lại: hàm thuần', () =>
     expect(revisionKindOf('SHIFT_CHANGE')).toBe('shift_change');
     for (const kind of ['ADVANCE', 'PROFILE', 'CUSTOM', 'custom', undefined]) expect(revisionKindOf(kind)).toBeNull();
     expect(notRevisableNote('ADVANCE')).toContain('tạm ứng');
-    expect(notRevisableNote('CUSTOM')).toContain('trả lại');
+    expect(notRevisableNote('CUSTOM')).toContain('từ chối đơn');
   });
 
   it('đơn OT cũ chỉ có ngày và giờ: dựng từ / đến, qua nửa đêm sang ngày hôm sau', () => {
