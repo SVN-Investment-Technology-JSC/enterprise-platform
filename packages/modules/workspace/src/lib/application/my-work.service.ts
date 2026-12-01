@@ -14,6 +14,7 @@ import {
   type MyWorkItem,
   type MyWorkItemsPage,
   type MyWorkOverview,
+  type MyWorkProjectLoad,
   type MyWorkSortKey,
   type MyWorkStandalonePage,
   type MyWorkStandaloneTask,
@@ -187,6 +188,29 @@ export class MyWorkService {
       timezone,
       today: todayKey(timezone, now),
     };
+  }
+
+  /**
+   * Số việc còn mở của chính tôi theo từng dự án (không có dòng việc, không sự kiện, không việc ngoài dự án).
+   *
+   * Cho màn Danh sách dự án đoán "Bạn thực hiện" và "Chờ bạn thực hiện" bằng MỘT truy vấn nhẹ, thay vì gọi
+   * `overview` (kéo cả lịch, nhắc tên, thẻ module khác). Như mọi hàm ở đây, chỉ đọc việc của `actor.userId`.
+   */
+  async projectLoad(actor: WorkspaceActor, now: Date = new Date()): Promise<MyWorkProjectLoad> {
+    const timezone = timezoneOf(actor.tenantId);
+    const today = dayWindow(now, timezone);
+    const week = weekWindow(timezone, now);
+    const assigned = await this.store.myWork.assignedItems(actor.tenantId, actor.userId);
+    const byProject = new Map<string, { open: number; notStarted: number; overdue: number }>();
+    for (const entry of bucketise(assigned, today.dateKey, week.dateKey, timezone, now)) {
+      if (CLOSED_STATUSES.has(entry.item.status)) continue;
+      const load = byProject.get(entry.item.projectId) ?? { open: 0, notStarted: 0, overdue: 0 };
+      load.open += 1;
+      if (entry.item.status === 'todo') load.notStarted += 1;
+      if (entry.bucket === 'overdue') load.overdue += 1;
+      byProject.set(entry.item.projectId, load);
+    }
+    return { items: [...byProject.entries()].map(([projectId, load]) => ({ projectId, ...load })) };
   }
 
   /**

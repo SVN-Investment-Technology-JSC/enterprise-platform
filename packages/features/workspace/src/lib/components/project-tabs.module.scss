@@ -1,0 +1,436 @@
+/*
+ * Thanh tab của trang Danh sách dự án và cửa sổ "Tuỳ chỉnh tab".
+ * Màu, bo góc lấy từ các biến `--ep-*` của khung sáng (cửa sổ dựng qua portal nằm trong `.overlay` đã khai lại bộ biến này).
+ * Các nút, ô nhập và cửa sổ dùng lại lớp của workspace.module.scss; ở đây chỉ có phần riêng của tab.
+ */
+
+/* ------------------------------------------------------------------ Thanh tab */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Cùng dáng với nhóm nút chọn (segmented) nhưng cuộn ngang khi nhiều tab. */
+.scroll {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  overflow-x: auto;
+  border-radius: var(--ep-radius);
+  background: var(--ep-line);
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  overscroll-behavior-x: contain;
+
+  &:hover {
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  &::-webkit-scrollbar {
+    height: 4px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: transparent;
+  }
+
+  &:hover::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+  }
+}
+
+.tab,
+.tabActive {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ep-text-sub);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ep-accent-strong);
+    outline-offset: 1px;
+  }
+}
+
+.tabActive {
+  background: var(--ep-surface);
+  color: var(--ep-accent-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+}
+
+.count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 6%);
+  color: #374151;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.tabActive .count {
+  background: var(--ep-accent-soft);
+  color: var(--ep-accent-text);
+}
+
+/* ------------------------------------------------------------------ Menu "Tab khác" */
+
+.moreBox {
+  position: relative;
+  flex: none;
+}
+
+.moreButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--ep-border-strong);
+  border-radius: var(--ep-radius);
+  background: var(--ep-surface);
+  color: var(--ep-text-sub);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    background: var(--ep-hover);
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ep-accent-strong);
+    outline-offset: 1px;
+  }
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-width: min(300px, calc(100vw - 32px));
+  max-height: 360px;
+  border: 1px solid var(--ep-border-strong);
+  border-radius: var(--ep-radius);
+  background: var(--ep-surface);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+}
+
+.menuList {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.menuHint {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ep-text-muted);
+  font-size: 13px;
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ep-text);
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--ep-hover);
+    outline: none;
+  }
+}
+
+.menuItemLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menuFoot {
+  flex: none;
+  padding: 4px;
+  border-top: 1px solid var(--ep-border-strong);
+}
+
+.menuCustomize {
+  justify-content: flex-start;
+  font-weight: 600;
+}
+
+@media (width <= 640px) {
+  .bar {
+    width: 100%;
+  }
+
+  .scroll {
+    flex: 1 1 auto;
+  }
+
+  .menu {
+    right: 0;
+    left: auto;
+  }
+}
+
+/* ------------------------------------------------------------------ Cửa sổ "Tuỳ chỉnh tab" */
+
+.intro {
+  margin: 0 0 12px;
+  color: var(--ep-text-sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--ep-border-strong);
+  border-radius: var(--ep-radius);
+  background: var(--ep-surface);
+}
+
+.rowOff {
+  background: var(--ep-surface-soft);
+
+  .rowName {
+    color: var(--ep-text-muted);
+  }
+}
+
+.rowDragging {
+  opacity: 0.45;
+}
+
+.rowOver {
+  border-color: var(--ep-accent-strong);
+  box-shadow: 0 0 0 2px var(--ep-accent-glow);
+}
+
+.grip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 32px;
+  color: var(--ep-text-muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.rowName {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--ep-text);
+  font-size: 14px;
+  font-weight: 500;
+
+  > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.rowMeta {
+  color: var(--ep-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.rowActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ep-text-sub);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--ep-hover);
+    color: var(--ep-text);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ep-accent-strong);
+    outline-offset: 1px;
+  }
+}
+
+.lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 24px;
+  color: var(--ep-text-muted);
+}
+
+/* Công tắc bật / tắt: ô tích dáng công tắc, vẫn là một input để bàn phím và đọc màn hình dùng được. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  border-radius: 999px;
+  background: #cbd5e1;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+
+  &::after {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+    content: '';
+    transition: transform 0.15s ease;
+  }
+
+  &:checked {
+    background: #2563eb;
+  }
+
+  &:checked::after {
+    transform: translateX(18px);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ep-accent-strong);
+    outline-offset: 2px;
+  }
+}
+
+.customBox {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px dashed var(--ep-border-strong);
+  border-radius: var(--ep-radius);
+  background: var(--ep-surface-soft);
+}
+
+.customBoxWide {
+  grid-column: 1 / -1;
+}
+
+.customActions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.customError {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #b91c1c;
+  font-size: 12.5px;
+}
+
+@media (width <= 640px) {
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .rowName {
+    flex-basis: calc(100% - 120px);
+  }
+}
