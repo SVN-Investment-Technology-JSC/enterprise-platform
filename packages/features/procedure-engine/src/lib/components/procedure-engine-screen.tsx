@@ -6,6 +6,7 @@ import type {
   ProcedureDefinition,
   ProcedureInstance,
   ProcedureApplyAction,
+  ProcedureApprovalExceptionCatalog,
   ProcedureSettingsSnapshot,
   ProcedureWorkspace,
   ReverseProcedureInstanceRequest,
@@ -68,6 +69,8 @@ import {
 import { loadOrganization } from '../organization-api';
 import { mergeInstances, useProcedureLive } from '../use-procedure-live';
 import { loadWorkItemProjectId, type ProjectWorkItemInput } from '../workspace-api';
+import { ApprovalExceptionEditor } from './approval-exception-editor';
+import { collectUsedExceptionIds } from './approval-exception-model';
 import { GroupCatalogEditor, type GroupCatalogValue } from './group-catalog-editor';
 import { OrganizationBoard } from './organization-board';
 import { RcsiBoard } from './rcsi-board';
@@ -136,6 +139,8 @@ export function ProcedureEngineScreen() {
   const [settings, setSettings] = useState<ProcedureSettingsSnapshot>();
   const [savingCards, setSavingCards] = useState(false);
   const [groupDraft, setGroupDraft] = useState<GroupCatalogValue>();
+  /** Bản nháp riêng từng mục cài đặt: chuyển mục không làm mất thay đổi chưa lưu của mục kia. */
+  const [exceptionDraft, setExceptionDraft] = useState<ProcedureApprovalExceptionCatalog>();
   const [settingsSection, setSettingsSection] = useState('groups');
   const [materialCatalog, setMaterialCatalog] = useState<MaterialCatalogItem[]>([]);
   const [assetCatalog, setAssetCatalog] = useState<AssetCatalogItem[]>([]);
@@ -262,6 +267,7 @@ export function ProcedureEngineScreen() {
       .then((loaded) => {
         setSettings(loaded);
         setGroupDraft(loaded['catalog.group'].value);
+        setExceptionDraft(loaded['approval.exceptions']?.value);
       })
       .catch(() => setSettings(undefined));
   }, [view, settings]);
@@ -516,6 +522,25 @@ export function ProcedureEngineScreen() {
     }
   };
 
+  const saveExceptions = async () => {
+    if (!settings || !exceptionDraft) return;
+    setSavingCards(true);
+    try {
+      const saved = (await saveProcedureSetting(
+        'approval.exceptions',
+        exceptionDraft,
+        settings['approval.exceptions']?.version ?? 0,
+      )) as ProcedureSettingsSnapshot['approval.exceptions'];
+      setSettings({ ...settings, 'approval.exceptions': saved });
+      setExceptionDraft(saved.value);
+      setError(undefined);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không lưu được danh mục duyệt ngoại lệ.');
+    } finally {
+      setSavingCards(false);
+    }
+  };
+
   /** Mã nhóm đang được ít nhất một quy trình dùng — không cho xoá, chỉ cho tắt. */
   const usedGroupCodes = useMemo(
     () =>
@@ -539,6 +564,19 @@ export function ProcedureEngineScreen() {
   const groupsDirty =
     groupDraft !== undefined &&
     JSON.stringify(groupDraft) !== JSON.stringify(settings?.['catalog.group'].value);
+  const exceptionsDirty =
+    exceptionDraft !== undefined &&
+    JSON.stringify(exceptionDraft) !== JSON.stringify(settings?.['approval.exceptions']?.value);
+  /** Ngoại lệ đang được quy trình dùng — không cho xoá, không cho tắt. */
+  const usedExceptionIds = useMemo(
+    () => collectUsedExceptionIds(workspace?.definitions ?? []),
+    [workspace],
+  );
+  /** Ngoại lệ đang bật theo thứ tự admin đã sắp, cho hộp chọn ở cấu hình bước của ma trận. */
+  const activeExceptions = useMemo(
+    () => (settings?.['approval.exceptions']?.value.items ?? []).filter((item) => item.isActive),
+    [settings],
+  );
   const canDesign = workspace?.permissions.canManageDefinitions ?? false;
 
   return (
@@ -604,14 +642,33 @@ export function ProcedureEngineScreen() {
                   />
                 ) : null,
             },
+            {
+              id: 'exceptions',
+              label: 'Duyệt ngoại lệ',
+              render: () =>
+                exceptionDraft ? (
+                  <ApprovalExceptionEditor
+                    value={exceptionDraft}
+                    usedIds={usedExceptionIds}
+                    organization={organization}
+                    disabled={!canDesign || savingCards}
+                    onChange={setExceptionDraft}
+                  />
+                ) : null,
+            },
           ]}
           activeSectionId={settingsSection}
           onSectionChange={setSettingsSection}
           readOnly={!canDesign}
-          dirty={groupsDirty}
+          // Lưu / hoàn tác / cờ thay đổi theo đúng mục đang mở.
+          dirty={settingsSection === 'exceptions' ? exceptionsDirty : groupsDirty}
           saving={savingCards}
-          onSave={saveGroups}
-          onReset={() => setGroupDraft(settings?.['catalog.group'].value)}
+          onSave={settingsSection === 'exceptions' ? saveExceptions : saveGroups}
+          onReset={() =>
+            settingsSection === 'exceptions'
+              ? setExceptionDraft(settings?.['approval.exceptions']?.value)
+              : setGroupDraft(settings?.['catalog.group'].value)
+          }
         />
       ) : view === 'workspace' ? (
         <WorkspaceBoard
@@ -714,6 +771,7 @@ export function ProcedureEngineScreen() {
           organization={organization}
           materialCatalog={materialCatalog}
           groups={activeGroups}
+          exceptions={activeExceptions}
           onDeleteDefinition={workspace.permissions.canPublishDefinitions ? (definitionId) =>
             perform('archive-definition', async () => {
               await archiveProcedureDefinition(definitionId);

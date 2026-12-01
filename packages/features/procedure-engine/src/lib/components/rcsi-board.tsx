@@ -3,6 +3,7 @@
 import type { TenantOrganizationSnapshot } from '@enterprise-platform/contracts-organization';
 import type {
   CreateProcedureStepInput,
+  ProcedureApprovalException,
   ProcedureStepMaterial,
   ProcedureDefinition,
   ProcedureDefinitionBulkActions,
@@ -160,6 +161,10 @@ function toStepInput(step: ProcedureStepDefinition): CreateProcedureStepInput {
     attributes: step.attributes?.map((item) => ({ ...item })),
     integration: step.integration ? structuredClone(step.integration) : undefined,
     approvalMode: step.approvalMode,
+    // Chỉ gửi phần admin cấu hình; bản chụp `resolved` do server ghi lúc công bố.
+    exceptionApproval: step.exceptionApproval?.enabled
+      ? { enabled: true, exceptionIds: [...step.exceptionApproval.exceptionIds] }
+      : undefined,
     assignments: step.assignments.map((item) => ({
       role: item.role,
       subjectType: item.subjectType,
@@ -194,6 +199,7 @@ export function RcsiBoard({
   organization,
   materialCatalog,
   groups,
+  exceptions,
   busy = false,
   onCreateDefinition,
   onUpdateDefinition,
@@ -225,6 +231,8 @@ export function RcsiBoard({
   }) => void;
   /** Danh mục nhóm quy trình, lấy từ cấu hình module. */
   groups?: readonly { code: string; label: string }[];
+  /** Danh mục ngoại lệ duyệt đang hoạt động, lấy từ cấu hình module. */
+  exceptions?: readonly ProcedureApprovalException[];
   onUpdateDefinition?: (
     definitionId: string,
     steps: CreateProcedureStepInput[],
@@ -703,6 +711,7 @@ export function RcsiBoard({
             linkedDefinitionId: change.linkedDefinitionId,
             integration: change.integration,
             approvalMode: change.approvalMode,
+            exceptionApproval: change.exceptionApproval,
           }
         : toStepInput(step);
     if (change.branch !== undefined) {
@@ -1314,6 +1323,7 @@ export function RcsiBoard({
             definition={definition}
             step={step}
             linkTargets={publishedDefinitions}
+            exceptions={exceptions}
             readOnly={!editable || definition.status !== 'draft'}
             onClose={() => setStepConfigTarget(undefined)}
             onSave={(change) => saveStepConfig(definition, step.id, change)}

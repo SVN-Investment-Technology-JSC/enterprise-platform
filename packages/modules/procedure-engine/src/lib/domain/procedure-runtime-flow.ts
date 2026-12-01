@@ -30,8 +30,10 @@ import {
   type ProcedurePathEntry,
   type ProcedureRaciAssignment,
   type ProcedureRaciRole,
+  type ProcedureStepExemption,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { hasApprovedInStage, revokeStageApproval } from './procedure-approval.js';
+import { applyApprovalExceptions, restoreExemptedAssignments } from './procedure-approval-exception.js';
 import { ProcedureEngineError } from './procedure-engine.error.js';
 
 // Không import từ procedure-authorization: file đó import ngược lại file này.
@@ -264,6 +266,8 @@ export function resolveDynamicAssignments(
 
 /** Đưa bước về assignment động chưa phân giải, để lần kích hoạt sau phân giải lại. */
 export function restoreDynamicAssignments(step: ProcedureInstanceStep): void {
+  // Phục hồi pha đã bỏ theo ngoại lệ trước, để assignment bị chuyển đi không mất khi bước làm lại.
+  restoreExemptedAssignments(step);
   if (!step.dynamicAssignments?.length) return;
   const originals = new Map(step.dynamicAssignments.map((item) => [item.id, item]));
   step.assignments = step.assignments
@@ -286,6 +290,18 @@ export interface ProcedureFlowContext {
   readonly managers?: ProcedureManagerContext;
   /** Gọi khi bước bắt đầu (đặt SLA...). Giữ ở application để máy trạng thái không biết SLA. */
   readonly onStepStarted?: (step: ProcedureInstanceStep) => void;
+  /** Gọi khi bước vừa bỏ pha theo ngoại lệ (ghi nhật ký). Không giao việc, không thông báo cho người bị bỏ pha. */
+  readonly onStepExempted?: (
+    instance: ProcedureInstance,
+    step: ProcedureInstanceStep,
+    exemptions: readonly ProcedureStepExemption[],
+  ) => void;
+  /** Gọi khi bước hết pha vì ngoại lệ nên tự hoàn tất, kèm quyết định rẽ nhánh sau bước đó (nếu có). */
+  readonly onStepAutoCompleted?: (
+    instance: ProcedureInstance,
+    step: ProcedureInstanceStep,
+    decision: ProcedureGatewayDecision | undefined,
+  ) => void;
 }
 
 function stageStatus(stage: ProcedureRaciRole | null): ProcedureInstanceStep['status'] {
@@ -298,7 +314,11 @@ export function activateStep(
   context: ProcedureFlowContext,
   viaDecisionId?: string,
 ): void {
+  // Bước còn dấu vết ngoại lệ của lần trước mà chưa được phục hồi: đưa về gốc rồi mới phân giải và áp lại.
+  if (step.exceptionOriginalAssignments) restoreDynamicAssignments(step);
   resolveDynamicAssignments(instance, step, context.managers, context.now);
+  // Duyệt ngoại lệ: pha khớp bị chuyển khỏi `assignments`, nên `runtimeStages` dưới đây không còn thấy pha đó.
+  const exemptions = applyApprovalExceptions(step);
   const stage = runtimeStages(step.assignments)[0] ?? null;
   step.currentRoleStage = stage;
   step.status = stageStatus(stage);
@@ -319,9 +339,20 @@ export function activateStep(
       ...(previous?.amount !== undefined ? { amount: previous.amount } : {}),
     };
   }
-  context.onStepStarted?.(step);
+  const autoComplete = exemptions.length > 0 && stage === null;
+  // Bước tự hoàn tất ngay không có khung SLA để đếm.
+  if (!autoComplete) context.onStepStarted?.(step);
   instance.currentStepId = step.id;
   ensurePath(instance).push({ stepInstanceId: step.id, enteredAt: context.now, viaDecisionId });
+  if (exemptions.length > 0) context.onStepExempted?.(instance, step, exemptions);
+  if (autoComplete) {
+    // Hết pha vì ngoại lệ: coi như đã duyệt, đi tiếp theo luồng như `advance()` khi pha cuối xong.
+    step.currentRoleStage = null;
+    step.status = 'completed';
+    step.completedAt = context.now;
+    const decision = moveToNextStep(instance, step, context);
+    context.onStepAutoCompleted?.(instance, step, decision);
+  }
 }
 
 function markBranchSteps(

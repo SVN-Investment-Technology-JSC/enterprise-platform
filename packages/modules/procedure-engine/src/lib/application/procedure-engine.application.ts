@@ -88,6 +88,12 @@ import {
   validateDefinitionDraft,
   validateDefinitionForPublish,
 } from '../domain/procedure-definition.policy.js';
+import {
+  describeExemption,
+  exceptionApprovalField,
+  findBlockedApprovalExceptionChanges,
+  snapshotApprovalExceptions,
+} from '../domain/procedure-approval-exception.js';
 import { ProcedureEngineError } from '../domain/procedure-engine.error.js';
 import { hasFinanceVoucher, isFinanceStep, isFinanceStepWaiting, normalizeStepIntegrations } from '../domain/procedure-finance-step.js';
 import {
@@ -135,6 +141,8 @@ import {
   type ProcedureFinanceStepCanActResponse,
   type ProcedureFinanceVoucherKind,
   type ProcedureValidationReport,
+  type ProcedureGatewayDecision,
+  type ProcedureApprovalExceptionCatalog,
   type SaveProcedureAttributeValuesRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
 import type { SubtaskEvidenceCounter } from './subtask-evidence.port.js';
@@ -434,6 +442,36 @@ export class ProcedureEngineApplication {
     }
   }
 
+  /** Danh mục ngoại lệ duyệt hiện hành của tenant (rỗng khi chưa cấu hình). */
+  private async readApprovalExceptionCatalog(tenantId: string): Promise<ProcedureApprovalExceptionCatalog> {
+    const stored = (await this.store.listSettings(tenantId)).find((entry) => entry.key === 'approval.exceptions');
+    return stored
+      ? normalizeProcedureSetting('approval.exceptions', stored.value)
+      : PROCEDURE_SETTINGS_DEFAULTS['approval.exceptions'];
+  }
+
+  /**
+   * Chặn xoá hoặc tắt ngoại lệ đang được quy trình dùng, nêu tên quy trình. Chặn ở server chứ không chỉ ẩn nút:
+   * bản đã công bố giữ bản chụp riêng, nhưng bản nháp và việc công bố lại vẫn trỏ vào danh mục.
+   */
+  private async requireExceptionsNotInUse(
+    tenantId: string,
+    next: ProcedureApprovalExceptionCatalog,
+  ): Promise<void> {
+    const stored = (await this.store.listSettings(tenantId)).find((entry) => entry.key === 'approval.exceptions');
+    const current = normalizeProcedureSetting('approval.exceptions', stored?.value);
+    const blocked = findBlockedApprovalExceptionChanges((await this.store.read(tenantId)).definitions, next, current);
+    const first = blocked[0];
+    if (!first) return;
+    throw new ProcedureEngineError(
+      'conflict',
+      `Không xoá hoặc tắt được ngoại lệ “${first.exceptionName}”: đang được quy trình ${first.definitionNames
+        .slice(0, 5)
+        .map((name) => `“${name}”`)
+        .join(', ')} sử dụng. Hãy gỡ ngoại lệ khỏi các quy trình đó trước.`,
+    );
+  }
+
   /**
    * Đọc cả cấu hình module. Khoá chưa có dòng trả về mặc định với `version: 0`,
    * nên client vẫn gửi lại được `expectedVersion` ở lần ghi đầu tiên.
@@ -480,6 +518,9 @@ export class ProcedureEngineApplication {
     // Chuẩn hoá trước khi ghi: bảng là khoá–giá trị nên đây là chỗ duy nhất ngăn
     // một payload lạ nằm nguyên trạng trong database.
     const value = normalizeProcedureSetting(key, input?.value);
+    if (key === 'approval.exceptions') {
+      await this.requireExceptionsNotInUse(actor.tenantId, value as ProcedureApprovalExceptionCatalog);
+    }
     // version 0 nghĩa là "lúc đọc chưa có dòng nào". Vẫn phải gửi xuống SQL chứ
     // không được bỏ qua: không dòng nào mang version 0, nên mệnh đề WHERE sẽ
     // chặn đúng trường hợp hai admin cùng đọc "chưa có" rồi cùng ghi. Chỉ khi
@@ -647,6 +688,8 @@ export class ProcedureEngineApplication {
       attributes: step.attributes?.map((item) => structuredClone(item)),
       ...(step.integration ? { integration: structuredClone(step.integration) } : {}),
       ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
+      // Chụp cấu hình ngoại lệ (bản chụp lúc công bố): sửa danh mục về sau không đổi hồ sơ đang chạy.
+      ...(step.exceptionApproval?.enabled ? { exceptionApproval: structuredClone(step.exceptionApproval) } : {}),
     }));
 
     const instance: ProcedureInstance = {
@@ -707,7 +750,46 @@ export class ProcedureEngineApplication {
       nextId: () => this.ids.next(),
       managers,
       onStepStarted: (step) => this.startStepClock(step, now),
+      onStepExempted: (instance, step, exemptions) => {
+        // Chỉ ghi nhật ký; không giao việc, không phát thông báo cho người bị bỏ pha.
+        for (const exemption of exemptions) {
+          instance.activity.unshift({
+            id: this.ids.next(),
+            action: 'comment',
+            actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+            actorName: 'Hệ thống',
+            summary: `${describeExemption(exemption)}.`,
+            createdAt: now,
+            stepInstanceId: step.id,
+            idempotencyKey: `exemption:${step.id}:${exemption.assignmentId}:${now}`,
+          });
+        }
+      },
+      onStepAutoCompleted: (instance, step, decision) => {
+        if (decision) this.recordGatewayDecision(instance, step, decision, now);
+      },
     };
+  }
+
+  /** Dòng nhật ký hệ thống cho một lần rẽ nhánh. */
+  private recordGatewayDecision(
+    instance: ProcedureInstance,
+    step: ProcedureInstanceStep,
+    decision: ProcedureGatewayDecision,
+    now: string,
+  ): void {
+    instance.activity.unshift({
+      id: this.ids.next(),
+      action: 'comment',
+      actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+      actorName: 'Hệ thống',
+      summary: `Rẽ nhánh “${decision.gatewayName}”: đi nhánh “${decision.chosenBranchLabel}”${
+        decision.usedDefault ? ' (mặc định — không nhánh nào khớp điều kiện)' : ''
+      }.`,
+      createdAt: now,
+      stepInstanceId: step.id,
+      idempotencyKey: `decision:${decision.id}`,
+    });
   }
 
   /**
@@ -889,6 +971,7 @@ export class ProcedureEngineApplication {
             attributes: normalizeAttributeDefinitions(step.attributes, () => this.ids.next()),
             ...(step.integration ? { integration: structuredClone(step.integration) } : {}),
             ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
+            ...exceptionApprovalField(step.exceptionApproval),
             assignments: step.assignments.map((assignment) => ({
               id: this.ids.next(),
               ...assignment,
@@ -1051,6 +1134,7 @@ export class ProcedureEngineApplication {
           attributes: normalizeAttributeDefinitions(step.attributes, () => this.ids.next()),
           ...(step.integration ? { integration: structuredClone(step.integration) } : {}),
           ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
+          ...exceptionApprovalField(step.exceptionApproval),
           assignments: step.assignments.map((assignment) => ({
             id: this.ids.next(),
             ...assignment,
@@ -1126,13 +1210,15 @@ export class ProcedureEngineApplication {
     const resolvedTasks = await this.resolveInventoryTaskTemplates(actor.tenantId, draft);
     const resolvedMaterials = await this.resolveStepMaterials(actor.tenantId, draft);
     await this.requireFinanceCapabilities(actor.tenantId, draft);
+    // Danh mục ngoại lệ đọc NGOÀI transaction, cùng lý do với Kho ở trên.
+    const exceptionCatalog = await this.readApprovalExceptionCatalog(actor.tenantId);
 
     return this.store.transaction(actor.tenantId, (state) => {
       const definition = this.requireDefinition(
         state.definitions,
         definitionId,
       );
-      validateDefinitionForPublish(definition);
+      validateDefinitionForPublish(definition, exceptionCatalog);
       const now = this.clock.now().toISOString();
 
       // Freeze the snapshot onto the assignments so runtime never re-reads Inventory.
@@ -1159,6 +1245,9 @@ export class ProcedureEngineApplication {
             : item;
         });
       }
+
+      // Chụp ngoại lệ (tên, vai, người) lúc công bố, cùng khuôn với tên vật tư ở trên.
+      snapshotApprovalExceptions(definition.steps, exceptionCatalog);
 
       definition.status = 'published';
       definition.versionNumber = 1;
@@ -4424,20 +4513,7 @@ export class ProcedureEngineApplication {
     current.completedAt = now;
     if (state) this.startLinkedProcedure(state, instance, current, now);
     const decision = moveToNextStep(instance, current, this.flowContext(now, managers));
-    if (decision) {
-      instance.activity.unshift({
-        id: this.ids.next(),
-        action: 'comment',
-        actorId: PROCEDURE_SYSTEM_ACTOR_ID,
-        actorName: 'Hệ thống',
-        summary: `Rẽ nhánh “${decision.gatewayName}”: đi nhánh “${decision.chosenBranchLabel}”${
-          decision.usedDefault ? ' (mặc định — không nhánh nào khớp điều kiện)' : ''
-        }.`,
-        createdAt: now,
-        stepInstanceId: current.id,
-        idempotencyKey: `decision:${decision.id}`,
-      });
-    }
+    if (decision) this.recordGatewayDecision(instance, current, decision, now);
   }
 
   /**
@@ -4547,7 +4623,10 @@ export class ProcedureEngineApplication {
     this.requireDesigner(actor);
     const state = await this.store.read(actor.tenantId);
     const definition = this.requireDefinition(state.definitions, definitionId);
-    return inspectDefinitionForPublish({ ...definition, status: 'draft' });
+    return inspectDefinitionForPublish(
+      { ...definition, status: 'draft' },
+      await this.readApprovalExceptionCatalog(actor.tenantId),
+    );
   }
 
   /**

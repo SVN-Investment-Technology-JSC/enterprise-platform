@@ -11,6 +11,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MinimalPopupForm, formatDateTime as formatSharedDateTime } from '@enterprise-platform/shared-ui';
 import type { ReactNode } from 'react';
+import { describeStepExemptionDetails, describeStepExemptions } from './approval-exception-model';
 import { AttributeValues, attributeSlots } from './attribute-form';
 import styles from './step-detail-dialog.module.scss';
 
@@ -121,6 +122,7 @@ export function StepDetailDialog({
   onClose: () => void;
 }) {
   const detail = stepDetail(instance, step);
+  const exemptionLines = describeStepExemptions(step);
 
   return (
     <MinimalPopupForm
@@ -175,6 +177,24 @@ export function StepDetailDialog({
           <h3>Phân công</h3>
           <div className={styles.roles}>{roles}</div>
         </section>
+
+        {exemptionLines.length ? (
+          <section className={styles.section}>
+            <h3>Duyệt ngoại lệ</h3>
+            <ul className={styles.activity}>
+              {exemptionLines.map((line) => (
+                <li key={line}>
+                  <strong>{line}</strong>
+                </li>
+              ))}
+              {describeStepExemptionDetails(step).map((line) => (
+                <li key={line}>
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         {detail.values.some((item) => !isBlankAttributeValue(item.value)) ? (
           <section className={styles.section}>
