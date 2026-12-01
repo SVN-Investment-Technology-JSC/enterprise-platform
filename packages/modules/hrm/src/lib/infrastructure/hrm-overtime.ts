@@ -125,6 +125,11 @@ export async function validateOt(
   excludeId?: string,
   /** Mốc tuyệt đối của đơn mới (nếu có): dùng để kiểm tra chồng đơn theo giờ thay vì theo ngày. */
   window?: { fromAt: string | null; toAt: string | null },
+  /**
+   * Sửa / gửi lại đơn đang chờ (`excludeId` là chính đơn đó): vẫn kiểm tra trùng nghỉ phép, công tác như khi tạo đơn,
+   * chỉ bỏ qua chính đơn này. Mặc định (bước duyệt) không kiểm tra lại trùng.
+   */
+  options: { revise?: boolean } = {},
 ) {
   requireDate(body.workDate, 'workDate');
   const minutes = (time: string) => {
@@ -232,8 +237,8 @@ export async function validateOt(
   // được nhận; ngày không có ca như cuối tuần thì OT cả ngày).
   const shiftOf = employeeShiftWindowOf(db, tenant, body.employeeId);
   // Tạo đơn mới: OT không được trùng ngày nghỉ phép hoặc công tác (đang chờ / đã duyệt).
-  // Bước duyệt (có excludeId) không kiểm tra lại để đơn cũ tồn đọng vẫn xử lý được.
-  if (!excludeId)
+  // Bước duyệt (có excludeId) không kiểm tra lại để đơn cũ tồn đọng vẫn xử lý được; sửa đơn thì kiểm tra như tạo mới.
+  if (!excludeId || options.revise)
     await assertNoRequestOverlap(db, tenant, body.employeeId, {
       kind: 'ot',
       fromAt: window?.fromAt ?? null,
@@ -245,7 +250,7 @@ export async function validateOt(
               .toISOString()
               .slice(0, 10)
           : body.workDate,
-    }, { timeZone: policyTimeZone, shiftOf });
+    }, { timeZone: policyTimeZone, shiftOf, ...(excludeId ? { excludeRequestId: excludeId } : {}) });
   // Đơn công tác không cho OT (allow_ot=false) chỉ chặn khi giờ OT chồng giờ ca của nhân viên trong ngày công tác (tripBusyWindowsByShift).
   // from_at/to_at đọc qua to_jsonb để chạy được trên tenant chưa có migration 0047.
   const trips = await db.query(
@@ -374,15 +379,32 @@ export async function validateOt(
  * Tạo đơn OT. `reason` là lý do đã chọn từ danh mục (+ mô tả tự do) do handler tạo đơn xác định qua `resolveRequestReason`;
  * không truyền thì đơn không gắn lý do (reason_id null, có lương) và mô tả lấy từ `body.reason` kiểu cũ nếu có.
  */
+/**
+ * Chốt thời gian, loại và hệ số của một đơn OT theo đúng quy tắc khi tạo đơn. `reviseOf`: đang sửa / gửi lại chính đơn
+ * đó (bỏ qua nó khi so trùng giờ, cộng giới hạn và so trùng nghỉ phép, công tác). Gọi trong giao dịch.
+ */
+export async function prepareOvertime(
+  db: PoolClient,
+  tenant: string,
+  input: OtCreateInput,
+  reviseOf?: string,
+) {
+  await lockEmployee(db, tenant, input.employeeId);
+  const { schedule, fromAt, toAt } = await resolveOtSchedule(db, tenant, input);
+  const rule = await validateOt(db, tenant, schedule, reviseOf, { fromAt, toAt }, { revise: Boolean(reviseOf) });
+  const nextDayRest = input.nextDayRest ?? 'NONE';
+  if (!['NONE', 'HALF', 'FULL'].includes(nextDayRest))
+    throw new BadRequestException('Nghỉ ngày kế tiếp chỉ nhận NONE, HALF hoặc FULL');
+  return { schedule, fromAt, toAt, rule, nextDayRest };
+}
+
 export async function createOvertime(
   db: PoolClient,
   tenant: string,
   input: OtCreateInput,
   reason?: OtReasonInput,
 ) {
-  await lockEmployee(db, tenant, input.employeeId);
-  const { schedule: body, fromAt, toAt } = await resolveOtSchedule(db, tenant, input);
-  const rule = await validateOt(db, tenant, body, undefined, { fromAt, toAt });
+  const { schedule: body, fromAt, toAt, rule } = await prepareOvertime(db, tenant, input);
   const legacy = (input as { reason?: unknown }).reason;
   const description = reason
     ? reason.description

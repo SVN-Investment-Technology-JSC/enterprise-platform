@@ -1,7 +1,7 @@
 import type { CoreChatMessagePayload } from '@enterprise-platform/contracts-chat';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { fcmConfigFromEnv, logFcmBootStatus } from './fcm-config.js';
-import { FcmPushDispatcher, type FcmMulticastSender } from './fcm-dispatcher.js';
+import { FcmPushDispatcher, firebaseMulticastMessage, type FcmMulticastSender } from './fcm-dispatcher.js';
 
 const RECIPIENT_1 = '11111111-1111-4111-8111-111111111111';
 const RECIPIENT_2 = '33333333-3333-4333-8333-333333333333';
@@ -187,6 +187,7 @@ describe('FcmPushDispatcher', () => {
       ['token_recipient_2_bbbb'],
       expect.objectContaining({
         notification: { title: 'Trần Bình · Ban dự án nhắc đến bạn', body: 'Xem giúp mình tiến độ nhé' },
+        tag: 'ep-chat:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
         data: expect.objectContaining({
           module: 'chat',
           targetId: chatPayload.conversationId,
@@ -268,5 +269,75 @@ describe('FcmPushDispatcher', () => {
       removed: 0,
       failed: 0,
     });
+  });
+});
+
+describe('thu hồi tin: FCM thay thế cùng thẻ', () => {
+  const MESSAGE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const CONVERSATION = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+  it('gói gửi Firebase có android tag và apns-collapse-id khi có thẻ (thẻ quá 64 byte thì bỏ)', () => {
+    const withTag = firebaseMulticastMessage(['t1'], {
+      notification: { title: 'A', body: 'B' },
+      data: { type: 'chat.message' },
+      tag: `ep-chat:${MESSAGE}`,
+    });
+    expect(withTag.android.notification).toMatchObject({ tag: `ep-chat:${MESSAGE}`, channelId: 'svn_erp_high_importance_channel' });
+    expect(withTag.apns.headers).toEqual({
+      'apns-priority': '10',
+      'apns-push-type': 'alert',
+      'apns-collapse-id': `ep-chat:${MESSAGE}`,
+    });
+    const plain = firebaseMulticastMessage(['t1'], { notification: { title: 'A', body: 'B' }, data: {} });
+    expect(plain.android.notification).not.toHaveProperty('tag');
+    expect(plain.apns.headers).not.toHaveProperty('apns-collapse-id');
+    const tooLong = firebaseMulticastMessage(['t1'], { notification: { title: 'A', body: 'B' }, data: {}, tag: 'x'.repeat(65) });
+    expect(tooLong.apns.headers).not.toHaveProperty('apns-collapse-id');
+  });
+
+  it('chỉ gửi bản "đã thu hồi" cho người đã được chọn nhận đẩy tin gốc, cùng thẻ, không mang nội dung', async () => {
+    const db = {
+      query: jest.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) {
+          const wanted = (params?.[0] as string[]) ?? [];
+          return {
+            rows: [
+              { id: 'd1', user_id: RECIPIENT_1, token: 'token_recipient_1_aaaa', platform: 'android' },
+              { id: 'd2', user_id: RECIPIENT_2, token: 'token_recipient_2_bbbb', platform: 'ios' },
+            ].filter((row) => wanted.includes(row.user_id)),
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = {
+      sendEachForMulticast: jest.fn(async (tokens) => tokens.map(() => ({ success: true }))),
+    };
+    const outcome = await new FcmPushDispatcher(sender).handleChatRecall(db as never, {
+      conversationId: CONVERSATION,
+      messageId: MESSAGE,
+      actorUserId: ACTOR,
+      recipientUserIds: [RECIPIENT_1, ACTOR],
+    });
+    expect(outcome).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).toHaveBeenCalledTimes(1);
+    expect(sender.sendEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa'], {
+      notification: { title: 'Tin nhắn đã được thu hồi', body: '' },
+      data: expect.objectContaining({ type: 'chat.recalled', messageId: MESSAGE, conversationId: CONVERSATION }),
+      tag: `ep-chat:${MESSAGE}`,
+    });
+  });
+
+  it('không có người nhận gốc hoặc payload hỏng thì không gửi', async () => {
+    const db = { query: jest.fn() };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn() };
+    const dispatcher = new FcmPushDispatcher(sender);
+    await expect(
+      dispatcher.handleChatRecall(db as never, { conversationId: CONVERSATION, messageId: MESSAGE, actorUserId: ACTOR, recipientUserIds: [] }),
+    ).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
+    await expect(dispatcher.handleChatRecall(db as never, { messageId: MESSAGE })).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(db.query).not.toHaveBeenCalled();
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
   });
 });

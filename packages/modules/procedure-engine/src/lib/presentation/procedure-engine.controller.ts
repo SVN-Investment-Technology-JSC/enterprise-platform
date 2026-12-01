@@ -616,6 +616,16 @@ export class ProcedureEngineController {
     return this.execute(() => this.attachments.list(this.actor(request), instanceId));
   }
 
+  /** URL xem trước inline của một tệp đính kèm (cùng quyền với danh sách tệp). */
+  @Get('instances/:instanceId/attachments/:attachmentId/preview')
+  previewAttachment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('attachmentId') attachmentId: string,
+  ) {
+    return this.execute(() => this.attachments.previewTicket(this.actor(request), instanceId, attachmentId));
+  }
+
   @Post('instances/:instanceId/attachments')
   createAttachment(
     @Req() request: ProcedureRequest,

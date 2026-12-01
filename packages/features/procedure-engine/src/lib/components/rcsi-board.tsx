@@ -18,6 +18,7 @@ import type {
 import {
   buildFlowIndex,
   dominatorStepIds,
+  PROCEDURE_APPROVAL_MODE_LABELS,
   PROCEDURE_FINANCE_VOUCHER_KIND_LABELS,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { AttributeEditor } from './rcsi/attribute-editor';
@@ -39,7 +40,7 @@ import {
 import { GatewayEditor } from './rcsi/gateway-editor';
 import { ArchivedDrawer } from './rcsi/archived-drawer';
 import { OrgPane } from './rcsi/org-pane';
-import { StepConfigDialog, type StepConfigChange } from './rcsi/step-config-dialog';
+import { multiApproverSummary, StepConfigDialog, type StepConfigChange } from './rcsi/step-config-dialog';
 import flowStyles from './rcsi/flow-editors.module.scss';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -158,6 +159,7 @@ function toStepInput(step: ProcedureStepDefinition): CreateProcedureStepInput {
     materials: step.materials?.map((item) => ({ ...item })),
     attributes: step.attributes?.map((item) => ({ ...item })),
     integration: step.integration ? structuredClone(step.integration) : undefined,
+    approvalMode: step.approvalMode,
     assignments: step.assignments.map((item) => ({
       role: item.role,
       subjectType: item.subjectType,
@@ -700,6 +702,7 @@ export function RcsiBoard({
             slaHours: change.slaHours,
             linkedDefinitionId: change.linkedDefinitionId,
             integration: change.integration,
+            approvalMode: change.approvalMode,
           }
         : toStepInput(step);
     if (change.branch !== undefined) {
@@ -2476,6 +2479,11 @@ function DefinitionRows({
                     chuyển vào menu chuột phải; ở đây chỉ còn tóm tắt chỉ đọc. */}
                 <div className={styles.stepControls}>
                   {step.slaHours ? <span className={styles.slaTag}>SLA {step.slaHours}h</span> : null}
+                  {step.approvalMode === 'all' && multiApproverSummary(step.assignments) ? (
+                    <span className={styles.attrTag} title={PROCEDURE_APPROVAL_MODE_LABELS.all}>
+                      Tất cả phải duyệt
+                    </span>
+                  ) : null}
                   {step.attributes?.length ? (
                     <span className={styles.attrTag}>{step.attributes.length} thuộc tính</span>
                   ) : null}

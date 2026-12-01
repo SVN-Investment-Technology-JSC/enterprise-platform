@@ -10,6 +10,14 @@ import type {
   ProcedureInstanceRejection,
   ProcedureProgress,
 } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  approvedSlotIds,
+  buildApprovalSummary,
+  buildStepApprovers,
+  currentStageApprovalCount,
+  requiresAllApprovers,
+  stageSlots,
+} from './procedure-approval.js';
 
 /**
  * Nguồn được phát sự kiện step_changed: đơn HRM và phiếu Bảo trì (hai module tiêu thụ), tránh ồn cho
@@ -21,10 +29,20 @@ export const STEP_CHANGED_SOURCE_TYPES: readonly string[] = ['hrm_request', 'mai
 export function currentAssigneeLabels(instance: ProcedureInstance): string[] {
   const current = instance.steps.find((step) => step.id === instance.currentStepId);
   if (!current) return [];
+  // Pha "tất cả phải duyệt": người đã duyệt xong phần mình không còn là người đang được chờ.
+  const stage = current.currentRoleStage;
+  const approvedIds = new Set<string>();
+  if (stage && requiresAllApprovers(current, stage)) {
+    const approved = approvedSlotIds(current, stage);
+    for (const slot of stageSlots(current, stage)) {
+      if (approved.has(slot.id)) for (const id of slot.assignmentIds) approvedIds.add(id);
+    }
+  }
   return [
     ...new Set(
       current.assignments
         .filter((assignment) => !current.currentRoleStage || assignment.role === current.currentRoleStage)
+        .filter((assignment) => !approvedIds.has(assignment.id))
         .map((assignment) => assignment.subjectLabel?.trim())
         .filter((label): label is string => !!label),
     ),
@@ -39,10 +57,14 @@ export function instanceSequence(instance: ProcedureInstance): number {
   return Math.max(1, instance.activity.length);
 }
 
-/** Dấu vân tay vị trí hiện tại; đổi nghĩa là bước hoặc pha RACI đã đổi. */
+/**
+ * Dấu vân tay vị trí hiện tại; đổi nghĩa là bước hoặc pha RACI đã đổi, hoặc thêm một người duyệt ở pha "tất cả phải
+ * duyệt" (người đang được chờ thay đổi dù pha chưa đổi).
+ */
 export function stepPositionKey(instance: ProcedureInstance): string {
   const current = instance.steps.find((step) => step.id === instance.currentStepId);
-  return `${instance.status}|${instance.currentStepId ?? ''}|${current?.currentRoleStage ?? ''}`;
+  const approvals = currentStageApprovalCount(current);
+  return `${instance.status}|${instance.currentStepId ?? ''}|${current?.currentRoleStage ?? ''}${approvals ? `|${approvals}` : ''}`;
 }
 
 /**
@@ -95,6 +117,7 @@ export function buildInstanceStatusEntry(instance: ProcedureInstance): Procedure
     completedAt: instance.completedAt,
     lastActorId: instance.activity[0]?.actorId,
     sequence: instanceSequence(instance),
+    approvalSummary: buildApprovalSummary(instance),
   };
 }
 
@@ -335,6 +358,7 @@ export function buildInstanceProgress(
     steps: instance.steps.map((step) => {
       const assigneeLabel = stepAssigneeLabel(instance, step);
       const completedByName = stepCompletedByName(instance, step);
+      const approvers = buildStepApprovers(instance, step);
       return {
         id: step.id,
         name: step.name,
@@ -347,6 +371,8 @@ export function buildInstanceProgress(
         roleTitle: stepRoleTitle(instance, step),
         ...(assigneeLabel ? { assigneeLabel } : {}),
         ...(completedByName ? { completedByName } : {}),
+        ...(step.approvalMode ? { approvalMode: step.approvalMode } : {}),
+        ...(approvers.length ? { approvers } : {}),
       };
     }),
     activity: instance.activity,

@@ -4,6 +4,9 @@ import { useSearchParams } from 'next/navigation';
 import { SearchableSelect, Popconfirm } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '../ui/date-picker-input';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +15,7 @@ import {
 } from 'lucide-react';
 import { directApproverIndex, withDirectApprover, type DirectApproverEntry } from '../direct-approver-view';
 import { HrmApiError, hrmFetch, hrmEmployeeOptions } from '../hrm-api';
+import { reviseHrmRequest } from '../hrm-request-revise-api';
 import {
   approvalKindFromType,
   approvalListPath,
@@ -26,7 +30,14 @@ import { Button } from '../ui/button';
 import { HrmActionDialog, type HrmAction } from '../ui/hrm-action-dialog';
 import { useProcedureProgress } from '../ui/procedure-progress-panel';
 import { ApprovalDetailPanel } from '../ui/approvals/approval-detail-panel';
+import { ApproverColumnCell } from '../ui/approvals/approver-list';
+import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
+import { useDirectApprovals } from '../ui/approvals/use-direct-approvals';
+import { compareApprovalSummaries } from '../approver-status-view';
 import {
+  approverFallback,
+  rowApprovalSummary,
+  withDirectRejecter,
   approvalCounts,
   filterApprovals,
   initialsOf,
@@ -61,7 +72,7 @@ const CARD = 'rounded-2xl border border-slate-200/70 bg-white shadow-[0_1px_2px_
 const DECISION_OF: Partial<Record<ProcedureActionKind, string>> = {
   APPROVE: 'APPROVE',
   REJECT: 'REJECT',
-  RETURN: 'RETURN',
+  // Trả lại: máy chủ tự ghi lý do vào trao đổi của đơn (xem POST /requests/:kind/:id/return).
 };
 
 export default function ApprovalsScreen() {
@@ -206,7 +217,7 @@ function ApprovalsContent() {
     const [employees, links, reversals, directApprovers] = await Promise.all([
       hrmEmployeeOptions(true).catch(() => []),
       hrmFetch<{ data: Link[] }>('/request-workflows').catch(() => ({ data: [] as Link[] })),
-      // Không đọc được thì vẫn hiện danh sách, chỉ thiếu nhãn "Đã hủy hiệu lực".
+      // Không đọc được thì vẫn hiện danh sách, chỉ thiếu nhãn "Đã hủy phê duyệt".
       Promise.resolve(hrmFetch<{ data: { requestId: string; reason: string }[] }>('/request-reversals')).then(
         (res) => res?.data ?? [],
         () => [] as { requestId: string; reason: string }[],
@@ -217,14 +228,16 @@ function ApprovalsContent() {
         () => new Map<string, string>(),
       ),
     ]);
-    const reversedReasons = new Map(reversals.map((r) => [r.requestId, r.reason]));
+    // Danh sách mới nhất trước: đơn bị hủy phê duyệt nhiều lần lấy lần gần nhất (Map giữ giá trị đặt sau cùng).
+    const reversedReasons = new Map([...reversals].reverse().map((r) => [r.requestId, r.reason]));
     const people = new Map(employees.map((e) => [e.value, { ...splitEmployeeLabel(e.label), department: e.department ?? '' }]));
     for (const e of employees) {
       if (e.userId) {
         people.set(e.userId, { ...splitEmployeeLabel(e.label), department: e.department ?? '' });
       }
     }
-    const linkOf = new Map(links.data.map((l) => [`${l.request_kind}:${l.request_id}`, l]));
+    // Đơn hủy phê duyệt rồi chạy lại quy trình có nhiều liên kết (mới nhất trước): lấy liên kết mới nhất.
+    const linkOf = new Map([...links.data].reverse().map((l) => [`${l.request_kind}:${l.request_id}`, l]));
     const text = (value: unknown) => (typeof value === 'string' && value ? value : '');
     const fetchLists = (pendingOnly: boolean) =>
       Promise.all(
@@ -305,7 +318,13 @@ function ApprovalsContent() {
   const detail = useMemo(() => rows.find((r) => r.key === detailKey) ?? null, [rows, detailKey]);
 
   const hasProcedure = (r: Row) => Boolean(r.link) || Boolean(procedureFieldsOf(r).syncStatus || procedureFieldsOf(r).instanceId);
-  const eligible = (r: Row) => permissions.can(r.source.permission) && isPendingStatus(r.status) && !hasProcedure(r);
+  // Duyệt trực tiếp "tất cả phải duyệt": ai đã duyệt / ai chờ; người đã duyệt phần mình không còn nút duyệt.
+  const directApprovals = useDirectApprovals(rows);
+  const eligible = (r: Row) =>
+    permissions.can(r.source.permission) &&
+    isPendingStatus(r.status) &&
+    !hasProcedure(r) &&
+    !directApprovals.approvedByMe(r.source.kind, r.id);
   const procedureActionable = (r: Row) =>
     permissions.can(r.source.permission) &&
     isPendingStatus(r.status) &&
@@ -389,6 +408,26 @@ function ApprovalsContent() {
       setBusy(false);
     }
   }
+  /** Người duyệt chỉnh sửa đơn; "Lưu và phê duyệt" duyệt luôn và ghi ý kiến kèm như nút Phê duyệt. Lỗi hiện trong hộp thoại. */
+  async function reviseRow(r: Row, fields: Record<string, unknown>, options: { approve: boolean; note: string }) {
+    setBusy(true);
+    setPanelError('');
+    try {
+      await reviseHrmRequest(r.source.kind, r.id, fields, {
+        approve: options.approve,
+        ...(options.note ? { note: options.note } : {}),
+      });
+      if (options.approve) await recordDecision(r, 'APPROVE', options.note);
+      setThreadRefresh((n) => n + 1);
+      await Promise.all([hasProcedure(r) ? refreshDetailProgress(true) : Promise.resolve(), load()]);
+    } catch (e) {
+      // Đơn qua quy trình: chỉnh sửa đã lưu nhưng bước duyệt lỗi; tải lại để thấy nội dung mới.
+      if (e instanceof HrmApiError && e.code === 'HRM_REVISED_NOT_APPROVED') void load();
+      throw new Error(approvalErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function batch() {
     setBusy(true);
     setError('');
@@ -410,17 +449,17 @@ function ApprovalsContent() {
   function reverse(r: Row) {
     const kind = r.source.kind === 'ATTENDANCE' ? 'correction' : r.source.kind.toLowerCase();
     setAction({
-      title: `Hủy hiệu lực ${r.source.label.toLowerCase()}`,
+      title: `Hủy phê duyệt ${r.source.label.toLowerCase()}`,
       description:
-        'Giữ lịch sử phê duyệt, đảo hiệu lực nghiệp vụ và yêu cầu tính lại kỳ công. Kỳ đã khóa hoặc tạm ứng đã chi không thể hủy.',
-      confirmTitle: 'Xác nhận hủy hiệu lực đơn đã duyệt?',
-      fields: [{ key: 'reason', label: 'Lý do hủy hiệu lực' }],
+        'Hoàn tác kết quả đã duyệt và đưa đơn về chờ duyệt (cùng mã, giữ lịch sử): công, phép, giờ làm thêm được trả lại như trước khi duyệt, người duyệt xử lý lại đơn. Kỳ lương đã chốt, tháng công đã khóa hoặc tạm ứng đã chi thì không hủy được.',
+      confirmTitle: 'Hủy phê duyệt và đưa đơn về chờ duyệt?',
+      fields: [{ key: 'reason', label: 'Lý do hủy phê duyệt' }],
       submit: async (v) => {
         await hrmFetch(`/requests/${kind}/${r.id}/reverse`, {
           method: 'POST',
           body: JSON.stringify({ reason: v.reason, expectedUpdatedAt: r.updatedAt || r.updated_at }),
         });
-        setDetailKey('');
+        setThreadRefresh((n) => n + 1);
         await load();
       },
     });
@@ -433,7 +472,28 @@ function ApprovalsContent() {
     () => approvalCounts(filterApprovals(rows, { ...filter, tab: 'ALL', status: '' }, ability), ability),
     [rows, filter, permissionKey],
   );
-  const visible = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, permissionKey]);
+  // Cột "Người duyệt": tóm tắt ai đã duyệt / đang chờ của các đơn đi qua quy trình (theo lô 100 hồ sơ, không N+1).
+  const approvalSummaries = useApprovalSummaries(
+    useMemo(() => rows.map((r) => instanceIdOf(r)), [rows]),
+    rows,
+  );
+  const summaryOf = (r: Row) => {
+    const id = instanceIdOf(r);
+    return (id ? approvalSummaries.get(id) : undefined) ?? withDirectRejecter(r, directApprovals.summaryOf(r.source.kind, r.id));
+  };
+  // Sắp xếp theo cột "Người duyệt": 1 tăng dần (ít người duyệt trước), -1 giảm dần, 0 giữ thứ tự mặc định.
+  const [approverSort, setApproverSort] = useState<0 | 1 | -1>(0);
+  const filtered = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, permissionKey]);
+  const visible = useMemo(
+    () =>
+      approverSort
+        ? [...filtered].sort(
+            (a, b) => approverSort * compareApprovalSummaries(rowApprovalSummary(a, summaryOf(a)), rowApprovalSummary(b, summaryOf(b))),
+          )
+        : filtered,
+    // summaryOf đọc approvalSummaries.
+    [filtered, approverSort, approvalSummaries],
+  );
   const paged = pageOf(visible, page, PAGE_SIZE);
   const departments = useMemo(() => [...new Set(rows.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi')), [rows]);
   const selectable = paged.items.filter((r) => eligible(r));
@@ -577,7 +637,7 @@ function ApprovalsContent() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[640px] border-collapse text-[14px]" aria-label="Danh sách đơn từ">
+            <table className="w-full min-w-[820px] border-collapse text-[14px]" aria-label="Danh sách đơn từ">
               <thead className="sticky top-0 z-10 bg-slate-50 text-left text-[13px] font-semibold text-slate-700">
                 <tr>
                   <th className="w-10 px-3 py-2.5">
@@ -599,18 +659,41 @@ function ApprovalsContent() {
                   <th className="px-2 py-2.5">Thời gian</th>
                   <th className="px-2 py-2.5">Lý do</th>
                   <th className="px-2 py-2.5">Trạng thái</th>
+                  <th
+                    className="min-w-[180px] px-2 py-2.5"
+                    aria-sort={approverSort === 1 ? 'ascending' : approverSort === -1 ? 'descending' : 'none'}
+                  >
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 font-semibold hover:text-slate-900"
+                      title="Sắp xếp theo số người đã duyệt"
+                      onClick={() => {
+                        setApproverSort((prev) => (prev === 0 ? 1 : prev === 1 ? -1 : 0));
+                        setPage(1);
+                      }}
+                    >
+                      Người duyệt
+                      {approverSort === 1 ? (
+                        <ArrowUp className="size-3.5" aria-hidden="true" />
+                      ) : approverSort === -1 ? (
+                        <ArrowDown className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="size-3.5 text-slate-400" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="px-3 py-10 text-center text-sm text-slate-500" role="status">
+                    <td colSpan={7} className="px-3 py-10 text-center text-sm text-slate-500" role="status">
                       Đang tải danh sách đơn...
                     </td>
                   </tr>
                 ) : paged.items.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-3 py-10 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="px-3 py-10 text-center text-sm text-slate-500">
                       Không có đơn nào khớp bộ lọc.
                     </td>
                   </tr>
@@ -667,6 +750,9 @@ function ApprovalsContent() {
                           </span>
                           {isOverdue(r) ? <span className="ml-1.5 text-[12px] font-semibold text-rose-600">Quá hạn</span> : null}
                         </td>
+                        <td className="px-2 py-2.5 align-top" data-testid={`approver-col-${r.id}`}>
+                          <ApproverColumnCell summary={summaryOf(r)} fallback={approverFallback(r)} />
+                        </td>
                       </tr>
                     );
                   })
@@ -710,9 +796,11 @@ function ApprovalsContent() {
             onApprove={(note) => (detail ? approve(detail, note) : Promise.resolve())}
             onReject={(note) => (detail ? reject(detail, note) : Promise.resolve())}
             onProcedureAction={(act, comment) => (detail ? procedureAction(detail, act, comment) : Promise.resolve())}
+            onRevise={(fields, options) => (detail ? reviseRow(detail, fields, options) : Promise.resolve())}
             onReverse={() => detail && reverse(detail)}
             onError={setPanelError}
             threadRefresh={threadRefresh}
+            directApprovals={detail ? summaryOf(detail) : undefined}
             highlightCommentId={linkedComment && linkedComment.requestId === detail?.id ? linkedComment.commentId : undefined}
           />
         </div>

@@ -1,11 +1,19 @@
 /** @jest-environment jsdom */
-import { flashTitle, notifyChat, requestDesktopPermission, resetChatSettingsForTest, updateChatSettings } from './desktop-notify';
+import {
+  flashTitle,
+  notifyChat,
+  requestDesktopPermission,
+  resetChatSettingsForTest,
+  retractChatNotice,
+  updateChatSettings,
+} from './desktop-notify';
 
 class FakeNotification {
   static permission: NotificationPermission = 'granted';
   static created: FakeNotification[] = [];
   static requestPermission = jest.fn(async () => FakeNotification.permission);
   onclick: (() => void) | null = null;
+  onclose: (() => void) | null = null;
   closed = false;
   constructor(
     readonly title: string,
@@ -60,6 +68,18 @@ describe('báo tin nhắn mới', () => {
     expect(FakeNotification.created[0].closed).toBe(true);
     window.dispatchEvent(new Event('focus'));
     expect(document.title).toBe('ERP');
+  });
+
+  it('tin bị thu hồi: đóng thông báo Windows của tin đó, tin khác giữ nguyên', async () => {
+    lookAtPage(false);
+    await notifyChat({ id: 'r1', title: 'An', body: 'Nội dung sẽ rút lại' });
+    await notifyChat({ id: 'r2', title: 'Bình', body: 'Tin khác' });
+    const [first, second] = FakeNotification.created.slice(-2);
+    retractChatNotice('r1');
+    expect(first.closed).toBe(true);
+    expect(second.closed).toBe(false);
+    retractChatNotice('r1');
+    retractChatNotice('khong-co');
   });
 
   it('không nhìn trang mà chưa cho phép thông báo: vẫn để toast chờ sẵn trong trang', async () => {

@@ -2,7 +2,10 @@
 
 import type { ReactNode } from 'react';
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
+  ArrowUpDown,
   Briefcase,
   CalendarDays,
   ChevronLeft,
@@ -198,6 +201,7 @@ export function RequestListPanel({
   page,
   onPage,
   reasonExtra,
+  approverColumn,
 }: {
   title: string;
   rows: readonly MyRequestRow[];
@@ -220,7 +224,15 @@ export function RequestListPanel({
   page: RequestListPage;
   onPage: (page: number) => void;
   reasonExtra?: (id: string) => ReactNode;
+  /** Cột "Người duyệt" (ai đã duyệt / đang chờ), sắp xếp được; vắng thì bảng không có cột này. */
+  approverColumn?: {
+    render: (id: string) => ReactNode;
+    /** 1 tăng dần, -1 giảm dần, 0 không sắp xếp. */
+    sort: 0 | 1 | -1;
+    onSort: () => void;
+  };
 }) {
+  const columnCount = approverColumn ? 7 : 6;
   return (
     <section
       aria-label="Danh sách đơn"
@@ -313,6 +325,28 @@ export function RequestListPanel({
               <th className="px-3 py-2.5">Mã đơn</th>
               <th className="px-3 py-2.5">Loại đơn</th>
               <th className="px-3 py-2.5">Trạng thái</th>
+              {approverColumn ? (
+                <th
+                  className="min-w-[170px] px-3 py-2.5"
+                  aria-sort={approverColumn.sort === 1 ? 'ascending' : approverColumn.sort === -1 ? 'descending' : 'none'}
+                >
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-bold hover:text-slate-800"
+                    title="Sắp xếp theo số người đã duyệt"
+                    onClick={approverColumn.onSort}
+                  >
+                    Người duyệt
+                    {approverColumn.sort === 1 ? (
+                      <ArrowUp className="size-3" aria-hidden="true" />
+                    ) : approverColumn.sort === -1 ? (
+                      <ArrowDown className="size-3" aria-hidden="true" />
+                    ) : (
+                      <ArrowUpDown className="size-3 text-slate-400" aria-hidden="true" />
+                    )}
+                  </button>
+                </th>
+              ) : null}
               <th className="px-3 py-2.5">Ngày tạo</th>
               <th className="w-8 px-2 py-2.5">
                 <span className="sr-only">Chi tiết</span>
@@ -322,7 +356,7 @@ export function RequestListPanel({
           <tbody className="divide-y divide-slate-100 text-slate-800">
             {loading ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-slate-400">
+                <td colSpan={columnCount} className="p-8 text-center text-slate-400">
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="size-4 animate-spin" />
                     Đang tải danh sách đơn từ...
@@ -331,7 +365,7 @@ export function RequestListPanel({
               </tr>
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-slate-400">
+                <td colSpan={columnCount} className="p-8 text-center text-slate-400">
                   Không tìm thấy đơn từ nào phù hợp với bộ lọc.
                 </td>
               </tr>
@@ -368,6 +402,11 @@ export function RequestListPanel({
                     <td className="px-3 py-2.5">
                       <StatusPill meta={rowStatusMeta(row)} />
                     </td>
+                    {approverColumn ? (
+                      <td className="px-3 py-2.5 align-top" data-testid={`request-approvers-${row.id}`}>
+                        {approverColumn.render(row.id)}
+                      </td>
+                    ) : null}
                     <td className="px-3 py-2.5 font-mono text-[12px] text-slate-600">
                       {row.createdAt}
                     </td>

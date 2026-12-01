@@ -9,7 +9,7 @@ import type {
   SetApprovalRoutePayload,
 } from '@enterprise-platform/contracts-hrm';
 import { loadAllowSelfApproval } from './hrm-approval-policy.js';
-import { fetchPublishedProcedureDefinition } from './hrm-procedure-api.js';
+import { fetchPublishedProcedureDefinition, procedureApprovalModeNotes } from './hrm-procedure-api.js';
 import {
   normalizeHrmRequestKind,
   saveHrmProcedureBinding,
@@ -75,6 +75,8 @@ export interface ApprovalBindingRow {
   direct_approver_source?: string | null;
   approver_position_id?: string | null;
   configuration_status?: string | null;
+  /** ANY | ALL; vắng khi tenant chưa áp migration 0091 (đọc qua to_jsonb). */
+  direct_approval_mode?: string | null;
 }
 
 /** Một lý do đang dùng của một loại đơn (loại nghỉ hoặc dòng danh mục lý do). */
@@ -170,11 +172,25 @@ export function buildApprovalRouteItems(
   rows: ApprovalRouteRows,
   procedureNames: ReadonlyMap<string, string> = new Map(),
   positionNames: ReadonlyMap<string, string> = new Map(),
+  procedureNotes: ReadonlyMap<string, readonly string[]> = new Map(),
 ): ApprovalRouteConfigItem[] {
   const nameOf = (binding: ApprovalBindingRow | null, mode: ApprovalRouteMode) =>
     mode === 'PROCEDURE' && binding?.procedure_definition_id
       ? (procedureNames.get(binding.procedure_definition_id) ?? null)
       : null;
+  /** Cách duyệt khi DIRECT có từ 2 người duyệt: chỉ thêm trường khi dòng DIRECT (ANY nếu chưa đặt/chưa có cột). */
+  const directModeOf = (binding: ApprovalBindingRow | null, mode: ApprovalRouteMode) =>
+    mode === 'DIRECT'
+      ? { directApprovalMode: binding?.direct_approval_mode === 'ALL' ? ('ALL' as const) : ('ANY' as const) }
+      : {};
+  /** Tóm tắt cách duyệt nhiều người của quy trình được gán; chỉ thêm trường khi có. */
+  const notesOf = (binding: ApprovalBindingRow | null, mode: ApprovalRouteMode) => {
+    const notes =
+      mode === 'PROCEDURE' && binding?.procedure_definition_id
+        ? procedureNotes.get(binding.procedure_definition_id)
+        : undefined;
+    return notes?.length ? { procedureApprovalNotes: notes } : {};
+  };
   const fallbackOf = (binding: ApprovalBindingRow | null, mode: ApprovalRouteMode) => {
     if (mode !== 'DIRECT' || !binding?.fallback_position_id) return { id: null, name: null };
     const id = binding.fallback_position_id;
@@ -203,11 +219,13 @@ export function buildApprovalRouteItems(
           ? (general.binding?.procedure_definition_id ?? null)
           : null,
       procedureName: nameOf(general.binding, generalMode),
+      ...notesOf(general.binding, generalMode),
       directApprover: generalApprover.source,
       approverPositionId: generalApprover.id,
       approverPositionName: generalApprover.name,
       fallbackPositionId: generalFallback.id,
       fallbackPositionName: generalFallback.name,
+      ...directModeOf(general.binding, generalMode),
       inherited: false,
       bindingId: general.binding?.id ?? null,
       conflict: general.conflict,
@@ -230,11 +248,13 @@ export function buildApprovalRouteItems(
             ? (effective.binding?.procedure_definition_id ?? null)
             : null,
         procedureName: nameOf(effective.binding, mode),
+        ...notesOf(effective.binding, mode),
         directApprover: effectiveApprover.source,
         approverPositionId: effectiveApprover.id,
         approverPositionName: effectiveApprover.name,
         fallbackPositionId: effectiveFallback.id,
         fallbackPositionName: effectiveFallback.name,
+        ...directModeOf(effective.binding, mode),
         inherited: !own.specific,
         bindingId: own.specific ? (own.binding?.id ?? null) : null,
         conflict: effective.conflict,
@@ -251,8 +271,9 @@ export async function loadApprovalRouteRows(
 ): Promise<ApprovalRouteRows> {
   const bindings = await db.query(
     `SELECT id,request_kind,sub_type_code,mode,procedure_definition_id,fallback_position_id,
-            direct_approver_source,approver_position_id,configuration_status
-       FROM hrm_schema.request_procedure_bindings
+            direct_approver_source,approver_position_id,configuration_status,
+            to_jsonb(b)->>'direct_approval_mode' AS direct_approval_mode
+       FROM hrm_schema.request_procedure_bindings b
       WHERE tenant_id=$1 AND is_active
       ORDER BY created_at,id`,
     [tenantId],
@@ -376,6 +397,28 @@ export async function resolveProcedureNames(
 }
 
 /**
+ * Tên và tóm tắt cách duyệt nhiều người (`procedureApprovalModeNotes`) của các quy trình, qua API nội bộ của Procedure
+ * (mỗi quy trình một lần gọi, như `resolveProcedureNames`). Quy trình không đọc được thì bỏ qua.
+ */
+export async function resolveProcedureSummaries(
+  tenantId: string,
+  ids: readonly string[],
+): Promise<{ names: Map<string, string>; notes: Map<string, string[]> }> {
+  const names = new Map<string, string>();
+  const notes = new Map<string, string[]>();
+  const results = await Promise.allSettled(
+    ids.map((id) => fetchPublishedProcedureDefinition(tenantId, id)),
+  );
+  results.forEach((result, index) => {
+    if (result.status !== 'fulfilled') return;
+    if (result.value?.name) names.set(ids[index], result.value.name);
+    const lines = procedureApprovalModeNotes(result.value);
+    if (lines.length) notes.set(ids[index], lines);
+  });
+  return { names, notes };
+}
+
+/**
  * Tìm một lý do của loại đơn theo id hoặc theo mã. Đơn nghỉ: `leave_types`; bốn loại đơn còn lại: `request_reasons`
  * đúng loại danh mục. Loại đơn không có lý do (ứng lương, đính chính hồ sơ) luôn trả null.
  * `onlyLive`: bỏ qua lý do đã xóa (cấu hình mới chỉ cho lý do còn tồn tại; tra cứu khi xem trước thì không cần).
@@ -433,6 +476,8 @@ export interface ParsedApprovalRoute {
   directApprover: DirectApproverSource;
   approverPositionId: string | null;
   fallbackPositionId: string | null;
+  /** Cách duyệt khi DIRECT có từ 2 người duyệt (ANY nếu không gửi). */
+  directApprovalMode: 'ANY' | 'ALL';
 }
 
 /** Kiểm tra và chuẩn hóa body của PUT /approval-config (chưa chạm DB hay Procedure). */
@@ -471,6 +516,7 @@ export function parseSetApprovalRoute(body: unknown): ParsedApprovalRoute {
     definitionId = requireUuid(input.procedureDefinitionId, 'Quy trình');
   }
   let fallbackPositionId: string | null = null;
+  let directApprovalMode: 'ANY' | 'ALL' = 'ANY';
   let directApprover: DirectApproverSource = 'DIRECT_MANAGER';
   let approverPositionId: string | null = null;
   if (mode === 'DIRECT') {
@@ -486,6 +532,9 @@ export function parseSetApprovalRoute(body: unknown): ParsedApprovalRoute {
         throw new BadRequestException('Cần chọn chức danh duyệt khi chỉ định chức danh');
       approverPositionId = requireUuid(input.approverPositionId.trim(), 'Chức danh duyệt');
     }
+    if (input.directApprovalMode != null && input.directApprovalMode !== 'ANY' && input.directApprovalMode !== 'ALL')
+      throw new BadRequestException('Cách duyệt khi có nhiều người duyệt không hợp lệ');
+    directApprovalMode = input.directApprovalMode === 'ALL' ? 'ALL' : 'ANY';
     if (
       typeof input.fallbackPositionId === 'string' &&
       input.fallbackPositionId.trim()
@@ -504,6 +553,8 @@ export function parseSetApprovalRoute(body: unknown): ParsedApprovalRoute {
     directApprover,
     approverPositionId,
     fallbackPositionId,
+    // Chỉ một người duyệt (không có chức danh dự phòng) thì "tất cả" không có nghĩa: lưu ANY.
+    directApprovalMode: mode === 'DIRECT' && fallbackPositionId ? directApprovalMode : 'ANY',
   };
 }
 
@@ -633,6 +684,8 @@ export async function applyApprovalRoute(
     directApprover: route.directApprover,
     approverPositionId: route.approverPositionId ?? undefined,
     fallbackPositionId: route.fallbackPositionId ?? undefined,
+    // Chỉ gửi khi ALL; vắng = ANY (hàm lưu đặt lại ANY).
+    ...(route.directApprovalMode === 'ALL' ? { directApprovalMode: 'ALL' as const } : {}),
     actorId,
   })) as { warnings?: string[] };
   if (reasonCode)

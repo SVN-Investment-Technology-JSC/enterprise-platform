@@ -14,6 +14,7 @@ jest.mock('../workspace-api', () => ({
   listProjectGroups: jest.fn().mockResolvedValue({ items: [], canEdit: false }),
   listTags: jest.fn().mockResolvedValue({ items: [] }),
   loadDirectory: jest.fn().mockResolvedValue({ people: [], degraded: false }),
+  loadMyWorkProjectLoad: jest.fn().mockResolvedValue({ items: [] }),
   listProjectReportGroups: jest.fn(),
   listMembers: jest.fn().mockResolvedValue({ items: [] }),
 }));
@@ -64,7 +65,7 @@ const CUSTOMER = { id: 'k-1', code: 'KH-LN4', name: LONG_CUSTOMER } as unknown a
 async function renderList() {
   render(<ProjectsListView onOpenProject={jest.fn()} />);
   // Tab "Tất cả" để thấy thẳng dòng dự án (các tab khác gom nhóm và mới vào thì thu gọn).
-  fireEvent.click(screen.getByRole('tab', { name: 'Tất cả' }));
+  fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }));
   await screen.findByText(LONG_NAME);
   return screen.getByRole('table');
 }

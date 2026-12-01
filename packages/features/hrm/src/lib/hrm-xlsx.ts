@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx-js-style';
+import type { PayrollSheet, PayrollStyle, PayrollWorkbook } from './ui/payroll-timesheet-sheet';
 
 const BORDER = {
   top: { style: 'thin', color: { rgb: '9CA3AF' } },
@@ -111,5 +112,91 @@ export function downloadStyledXlsx(fileName: string, sheet: StyledSheetInput, sh
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  XLSX.writeFile(wb, fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`);
+}
+
+const PAYROLL_BORDER = BORDER;
+const PAYROLL_FONT = { name: 'Times New Roman', sz: 10 };
+
+/** Kiểu ô của bảng chấm công xuất lương. */
+function payrollCellStyle(style: PayrollStyle): Record<string, unknown> {
+  const center = { horizontal: 'center', vertical: 'center', wrapText: true };
+  const left = { horizontal: 'left', vertical: 'center', wrapText: true };
+  switch (style) {
+    case 'title':
+      return { font: { ...PAYROLL_FONT, sz: 16, bold: true }, alignment: center };
+    case 'subtitle':
+      return { font: { ...PAYROLL_FONT, sz: 12, bold: true }, alignment: center };
+    case 'head':
+      return {
+        font: { ...PAYROLL_FONT, bold: true },
+        border: PAYROLL_BORDER,
+        fill: { patternType: 'solid', fgColor: { rgb: 'DCE6F4' } },
+        alignment: center,
+      };
+    case 'headOff':
+      return {
+        font: { ...PAYROLL_FONT, bold: true },
+        border: PAYROLL_BORDER,
+        fill: { patternType: 'solid', fgColor: { rgb: 'FDE68A' } },
+        alignment: center,
+      };
+    case 'off':
+      return { font: PAYROLL_FONT, border: PAYROLL_BORDER, fill: { patternType: 'solid', fgColor: { rgb: 'FEF3C7' } }, alignment: center };
+    case 'group':
+      return { font: { ...PAYROLL_FONT, bold: true }, alignment: left };
+    case 'total':
+      return {
+        font: { ...PAYROLL_FONT, bold: true },
+        border: PAYROLL_BORDER,
+        fill: { patternType: 'solid', fgColor: { rgb: 'F3F4F6' } },
+        alignment: center,
+      };
+    case 'totalNum':
+      return {
+        font: { ...PAYROLL_FONT, bold: true },
+        border: PAYROLL_BORDER,
+        fill: { patternType: 'solid', fgColor: { rgb: 'F3F4F6' } },
+        alignment: center,
+      };
+    case 'legend':
+      return { font: { ...PAYROLL_FONT, bold: true }, border: PAYROLL_BORDER, alignment: center };
+    case 'num':
+      return { font: PAYROLL_FONT, border: PAYROLL_BORDER, alignment: center };
+    case 'textWrap':
+      return { font: PAYROLL_FONT, border: PAYROLL_BORDER, alignment: left };
+    case 'plain':
+      return { font: PAYROLL_FONT };
+    default:
+      return { font: PAYROLL_FONT, border: PAYROLL_BORDER, alignment: left };
+  }
+}
+
+function payrollWorksheet(sheet: PayrollSheet): XLSX.WorkSheet {
+  const ws: XLSX.WorkSheet = {};
+  let columns = 0;
+  sheet.rows.forEach((row, r) => {
+    columns = Math.max(columns, row.length);
+    row.forEach((cell, c) => {
+      const ref = XLSX.utils.encode_cell({ r, c });
+      const value = cell.v === null || cell.v === undefined ? '' : cell.v;
+      const out: Record<string, unknown> = { t: typeof value === 'number' ? 'n' : 's', v: value };
+      if (cell.f) out['f'] = cell.f;
+      out['s'] = payrollCellStyle(cell.s ?? 'text');
+      ws[ref] = out as unknown as XLSX.CellObject;
+    });
+  });
+  ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(0, sheet.rows.length - 1), c: Math.max(0, columns - 1) } });
+  ws['!merges'] = sheet.merges.map((m) => ({ s: { ...m.s }, e: { ...m.e } }));
+  ws['!cols'] = sheet.widths.map((wch) => ({ wch }));
+  const heights = sheet.heights ?? {};
+  ws['!rows'] = sheet.rows.map((_, r) => (heights[r] ? { hpt: heights[r] } : {}));
+  return ws;
+}
+
+/** Tải tệp Excel nhiều trang của bảng chấm công xuất lương (các cột tổng là công thức sống). */
+export function downloadPayrollWorkbook(fileName: string, workbook: PayrollWorkbook): void {
+  const wb = XLSX.utils.book_new();
+  for (const sheet of workbook.sheets) XLSX.utils.book_append_sheet(wb, payrollWorksheet(sheet), sheet.name.slice(0, 31));
   XLSX.writeFile(wb, fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`);
 }

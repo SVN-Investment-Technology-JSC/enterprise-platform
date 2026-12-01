@@ -6,6 +6,7 @@ import {
   type ProcedureRuntimeAction,
   type ProcedureRuntimeAuthorization,
 } from '@enterprise-platform/contracts-procedure-engine';
+import { approvedSlotIds, openSlots, requiresAllApprovers, stageSlots } from './procedure-approval.js';
 import { isFinanceStepWaiting } from './procedure-finance-step.js';
 import { editableAttributeKeys, findWithdrawPlan, returnTargetStepIds } from './procedure-runtime-flow.js';
 
@@ -340,6 +341,66 @@ export function canSupplementProcedureInstance(
   return isProcedureContributor(instance, actor);
 }
 
+/**
+ * Suất người duyệt của pha `role` ở `step` mà người này giữ: khớp trực tiếp một phân công của suất (người, chức danh,
+ * đơn vị qua trưởng đơn vị, leo thang), hoặc được uỷ quyền vai đó. Uỷ quyền nhận suất giao đích danh người uỷ quyền;
+ * không xác định được thì nhận suất đầu tiên còn chờ duyệt.
+ */
+export function actorStageSlotIds(
+  instance: ProcedureInstance,
+  step: ProcedureInstance['steps'][number],
+  role: ProcedureRaciRole,
+  actor: ProcedureActor,
+): string[] {
+  const slots = stageSlots(step, role);
+  if (!slots.length) return [];
+  const byId = new Map(step.assignments.map((assignment) => [assignment.id, assignment]));
+  const holds = (slot: (typeof slots)[number], test: (assignment: ProcedureRaciAssignment) => boolean) =>
+    slot.assignmentIds.some((id) => {
+      const assignment = byId.get(id);
+      return assignment ? test(assignment) : false;
+    });
+  const direct = slots.filter((slot) => holds(slot, (assignment) => matchesProcedureAssignment(assignment, actor)));
+  if (direct.length) return direct.map((slot) => slot.id);
+  const delegations = (instance.delegations ?? []).filter(
+    (delegation) =>
+      delegation.delegatedTo === actor.userId &&
+      (!delegation.stepInstanceId || delegation.stepInstanceId === step.id) &&
+      delegation.roles.includes(role),
+  );
+  if (!delegations.length) return [];
+  const named = slots.filter((slot) =>
+    holds(
+      slot,
+      (assignment) =>
+        assignment.subjectType === 'user' && delegations.some((delegation) => delegation.delegatedBy === assignment.subjectId),
+    ),
+  );
+  if (named.length) return named.map((slot) => slot.id);
+  // Người được uỷ quyền đã duyệt ở pha này thì giữ đúng suất đã nhận, không nhận thêm suất khác.
+  const taken = (step.stageDecisions ?? [])
+    .filter((decision) => decision.role === role && decision.userId === actor.userId && decision.decision === 'approved')
+    .flatMap((decision) => decision.slotIds);
+  if (taken.length) return [...new Set(taken)];
+  const open = openSlots(step, role);
+  return [(open[0] ?? slots[0]).id];
+}
+
+/**
+ * Pha hiện tại cần tất cả người duyệt và mọi suất người này giữ đều đã được duyệt: phần của họ đã xong, đang chờ người
+ * khác. Người không giữ suất nào (chỉ là quản trị can thiệp) không tính.
+ */
+export function hasFinishedOwnApproval(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  if (instance.status !== 'running') return false;
+  const current = instance.steps.find((step) => step.id === instance.currentStepId);
+  const stage = current?.currentRoleStage;
+  if (!current || !stage || !requiresAllApprovers(current, stage)) return false;
+  const mine = actorStageSlotIds(instance, current, stage, actor);
+  if (!mine.length) return false;
+  const approved = approvedSlotIds(current, stage);
+  return mine.every((id) => approved.has(id));
+}
+
 /** Vai làm việc trong một bước: S là người nộp đơn (đơn của chính họ), I chỉ theo dõi, nên không tính. */
 const STEP_WORK_ROLES: readonly ProcedureRaciRole[] = ['R', 'E', 'C', 'A'];
 
@@ -468,6 +529,13 @@ export function deriveProcedureAuthorization(
     actions.delete('approve');
   }
 
+  // Pha "tất cả phải duyệt": người đã duyệt xong phần mình chỉ còn trao đổi, chờ những người duyệt còn lại. Quản trị
+  // can thiệp vẫn giữ thao tác (duyệt lần nữa là duyệt thay các suất còn lại).
+  const ownApprovalDone = hasFinishedOwnApproval(instance, actor);
+  if (ownApprovalDone && !actor.isOverride) {
+    for (const action of ['approve', 'complete', 'reject', 'return'] as const) actions.delete(action);
+  }
+
   // Đầu việc của chính người này ở bước hiện tại. Người được vai trò E phân công
   // không giữ vai trò RACI nào, nên đây là đường duy nhất để họ thấy phần việc
   // của mình và được phép đánh dấu xong.
@@ -501,7 +569,7 @@ export function deriveProcedureAuthorization(
     ...(withdrawPlan
       ? { canWithdraw: true, withdrawStepName: withdrawPlan.stepName, withdrawStepId: withdrawPlan.stepId }
       : {}),
-    ...currentStepPartOf(instance, current, myRoles, actor.userId),
+    ...(ownApprovalDone ? { currentStepPart: 'done' as const } : currentStepPartOf(instance, current, myRoles, actor.userId)),
     canDelete: canDeleteProcedureInstance(instance, actor, deleteLinkedMode),
     canRelinkWorkspace: canRelinkProcedureWorkspace(instance, actor),
     canSupplement: canSupplementProcedureInstance(instance, actor),

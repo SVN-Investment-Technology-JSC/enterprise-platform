@@ -1,0 +1,685 @@
+/* Thành phần dùng chung của Lịch biểu: nút, ô nhập, hộp thoại, ngăn trượt, bảng nổi, chip, tab. */
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.btnPrimary,
+.btnGhost,
+.btnDanger,
+.btnDangerGhost,
+.btnGhostSm,
+.btnDangerSm,
+.btnIcon,
+.filterBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.btnPrimary {
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 1px 3px rgb(37 99 235 / 20%);
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.btnPrimary:disabled {
+  background: #93c5fd;
+  cursor: not-allowed;
+}
+
+.btnGhost,
+.btnGhostSm,
+.btnIcon,
+.filterBtn {
+  border-color: #d1d5db;
+  background: #fff;
+  color: #4b5563;
+}
+
+.btnGhost:hover:not(:disabled),
+.btnGhostSm:hover:not(:disabled),
+.btnIcon:hover:not(:disabled),
+.filterBtn:hover {
+  background: #f1f5f9;
+}
+
+.btnDanger {
+  background: #c0392b;
+  color: #fff;
+}
+
+.btnDanger:hover:not(:disabled) {
+  background: #a93226;
+}
+
+.btnDangerGhost,
+.btnDangerSm {
+  border-color: #fecaca;
+  background: #fff;
+  color: #b91c1c;
+}
+
+.btnDangerGhost:hover:not(:disabled),
+.btnDangerSm:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.btnGhostSm,
+.btnDangerSm {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.btnIcon {
+  width: 36px;
+  padding: 0;
+}
+
+.btnGhost:disabled,
+.btnDanger:disabled,
+.btnIcon:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.filterBtn {
+  font-weight: 500;
+}
+
+.staticLabel {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 4px;
+  color: #4b5563;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.linkBtn {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.linkBtn:hover {
+  text-decoration: underline;
+}
+
+.mutedText {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- ô nhập */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.required {
+  color: #b91c1c;
+}
+
+.input,
+.textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #18181b;
+  font: inherit;
+  font-size: 14.5px;
+}
+
+.textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.input:focus,
+.textarea:focus {
+  border-color: #2563eb;
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+}
+
+.input:disabled {
+  background: #f1f5f9;
+  color: #94a3b8;
+}
+
+.fieldHint {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.fieldError {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 12.5px;
+}
+
+.checkRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #334155;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.checkRow input {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+}
+
+.checkRowDisabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.helpIcon {
+  display: inline-flex;
+  color: #64748b;
+  cursor: help;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid #dbe3ed;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #18181b;
+  font-size: 13px;
+}
+
+.chipLabel {
+  overflow-wrap: anywhere;
+}
+
+.chipRemove {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.chipRemove:hover {
+  background: #e2e8f0;
+  color: #18181b;
+}
+
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.notice {
+  padding: 10px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.noticeError {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.noticeWarning {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+/* ---------------------------------------------------------------- tab */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.tab {
+  flex: none;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #64748b;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: #18181b;
+}
+
+.tabActive {
+  border-bottom-color: #2563eb;
+  color: #1d4ed8;
+}
+
+/* ---------------------------------------------------------------- hộp thoại */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 45%);
+  backdrop-filter: blur(4px);
+  animation: fade 0.2s ease-out;
+}
+
+.dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(640px, 100%);
+  max-height: calc(100dvh - 48px);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 10%), 0 24px 60px rgb(0 0 0 / 25%);
+  animation: pop 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dialogLg {
+  width: min(880px, 100%);
+}
+
+.dialogSm {
+  width: min(460px, 100%);
+}
+
+.dialogHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px 12px;
+}
+
+.dialogTitleBox {
+  min-width: 0;
+}
+
+.dialogTitle {
+  margin: 0;
+  color: #333;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.dialogSubtitle {
+  margin: 4px 0 0;
+  color: #666;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.closeBtn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #4b5563;
+  cursor: pointer;
+}
+
+.closeBtn:hover:not(:disabled) {
+  background: #e5e5e5;
+}
+
+.dialogBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 4px 24px 16px;
+  overflow-y: auto;
+}
+
+.dialogFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.confirmLayer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 72%);
+}
+
+.confirmBox {
+  width: min(360px, 100%);
+  padding: 18px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+}
+
+.confirmBox p {
+  margin: 6px 0 14px;
+  color: #64748b;
+  font-size: 13.5px;
+}
+
+.confirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.drawerOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8000;
+  display: flex;
+  justify-content: flex-end;
+  background: rgb(0 0 0 / 30%);
+  backdrop-filter: blur(2px);
+  animation: fade 0.2s ease-out;
+}
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(460px, 100%);
+  height: 100%;
+  background: #fff;
+  box-shadow: -8px 0 30px rgb(0 0 0 / 15%);
+  animation: slide 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.drawerHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.drawerTitle {
+  min-width: 0;
+}
+
+.drawerBody {
+  flex: 1;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.drawerFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid #e5e7eb;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+/* ---------------------------------------------------------------- bảng nổi (bộ lọc, chọn người) */
+
+.popover {
+  position: fixed;
+  z-index: 9100;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+  overflow: hidden;
+}
+
+.popBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px;
+}
+
+.popActions {
+  display: flex;
+  gap: 14px;
+}
+
+.popScroll {
+  min-height: 0;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.popGroup {
+  padding: 4px 0;
+}
+
+.popGroupHead,
+.popRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.popRow {
+  padding-left: 22px;
+}
+
+.popGroupHead:hover,
+.popRow:hover {
+  background: #f1f5f9;
+}
+
+.popGroupTitle {
+  display: block;
+  padding: 4px 6px;
+  color: #64748b;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.popBody input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+}
+
+.personName {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.personMeta {
+  max-width: 45%;
+  color: #64748b;
+  font-size: 12px;
+  text-align: right;
+}
+
+.count {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.popEmpty {
+  margin: 8px;
+  color: #64748b;
+  font-size: 13.5px;
+}
+
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #64748b;
+}
+
+.searchBox input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #18181b;
+  font: inherit;
+  font-size: 14px;
+}
+
+.searchBox:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+}
+
+@media (width <= 640px) {
+  .overlay {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .dialog,
+  .dialogLg,
+  .dialogSm {
+    width: 100%;
+    max-height: none;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  .dialogHead {
+    padding: 16px 18px 10px;
+  }
+
+  .dialogTitle {
+    font-size: 20px;
+  }
+
+  .dialogBody {
+    padding: 4px 18px 14px;
+  }
+
+  .dialogFoot {
+    padding: 12px 18px;
+  }
+
+  .confirmLayer {
+    border-radius: 0;
+  }
+}

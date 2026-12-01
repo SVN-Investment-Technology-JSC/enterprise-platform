@@ -1,3 +1,4 @@
+import { recordDirectApprovalFor } from '../infrastructure/hrm-direct-approval.js';
 import type { Pool, PoolClient } from 'pg';
 import { previewLeaveDays } from '../infrastructure/hrm-leave-day-preview.js';
 import { attachProcedureLinkInfo } from '../infrastructure/hrm-procedure-link-info.js';
@@ -1597,7 +1598,7 @@ export class HrmLeaveController {
           // Recheck under the same row lock as approval, so a concurrent approval cannot turn a withdrawal into an unauthorized reversal.
           if (current.rows[0]?.status === 'APPROVED')
             throw new ConflictException(
-              'Đơn đã duyệt: dùng Hủy hiệu lực tại hộp xử lý đơn để ghi nhận lý do, phiên bản và bút toán đảo.',
+              'Đơn đã duyệt: người duyệt dùng Hủy phê duyệt tại hộp xử lý đơn (đơn về chờ duyệt, ghi lý do và bút toán đảo).',
             );
           return transitionLeave(
             db,
@@ -1628,6 +1629,11 @@ export class HrmLeaveController {
       'leave',
       target === 'APPROVED' ? 'approve' : 'reject',
     );
+    if (target === 'APPROVED') {
+      // Duyệt trực tiếp "tất cả phải duyệt" còn người chưa duyệt: chỉ ghi lượt duyệt, đơn vẫn chờ.
+      const partial = await recordDirectApprovalFor(this.approvals, { pool, tenantId, principal }, id, 'leave');
+      if (partial) return partial;
+    }
     const row = await hrmTransaction(pool, (db) =>
       transitionLeave(db, tenantId, principal.userId, id, target, reason),
     );

@@ -23,6 +23,8 @@ const CONSUMER = 'notification-worker';
 const DEFAULT_PAGE_SIZE = 30;
 const MAX_PAGE_SIZE = 100;
 const MAX_SYNC_EVENTS = 500;
+/** Số id tin tối đa một thông báo gộp còn nhớ (`data.messageIds`) để gỡ nội dung khi tin bị thu hồi. */
+export const MAX_AGGREGATED_MESSAGE_IDS = 50;
 
 export interface NotificationEventInput {
   readonly id: string;
@@ -58,6 +60,24 @@ export type ProcessResult =
       readonly toastEnabled: boolean;
     };
 
+/** Tin nguồn bị thu hồi: gỡ nội dung các thông báo đã lưu id tin đó (xem `NotificationWithdrawalRule`). */
+export interface NotificationWithdrawalInput {
+  readonly module: NotificationModule;
+  readonly sourceType: string;
+  readonly messageId: string;
+  readonly title: string;
+  readonly body: string;
+}
+
+export interface NotificationWithdrawalResult {
+  /** Thông báo đang hiện nội dung tin bị thu hồi, vừa được thay bằng chữ trung tính. */
+  readonly withdrawn: number;
+  /** Bản ghi sự kiện cũ (để đồng bộ lại) vừa được xoá nội dung. */
+  readonly redacted: number;
+  /** Số người nhận có thông báo bị đổi. */
+  readonly users: number;
+}
+
 export interface NotificationListOptions {
   readonly cursor?: string;
   readonly limit?: number;
@@ -84,6 +104,7 @@ interface NotificationRow extends QueryResultRow {
   source_type: string;
   source_id: string;
   aggregate_count: number;
+  data?: unknown;
   read_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -179,7 +200,7 @@ export class PostgresNotificationStore {
             event.deepLink ?? null,
             event.sourceType,
             event.sourceId,
-            JSON.stringify(event.data ?? {}),
+            JSON.stringify(mergeAggregateData(aggregate.data, event.data)),
             sequence,
           ],
         );
@@ -249,6 +270,128 @@ export class PostgresNotificationStore {
         sequence,
         toastEnabled: effectivePolicy.toastEnabled,
       };
+    });
+  }
+
+  /**
+   * Gỡ nội dung khỏi mọi thông báo đã lưu id tin bị thu hồi (`data.messageId` là tin đang hiện, `data.messageIds` là
+   * mọi tin đã gộp). Thông báo đang hiện đúng tin đó: thay tiêu đề, nội dung bằng chữ trung tính, đánh dấu đã đọc (số
+   * chưa đọc giảm), phát `notification.updated` (không bật toast) rồi `notification.summary-updated` cho từng người.
+   * Thông báo gộp mà tin hiện tại là tin khác thì nội dung không đổi. Với mọi thông báo khớp, các bản ghi sự kiện cũ
+   * (đồng bộ lại khi mất kết nối, giữ 7 ngày) cũng bị xoá nội dung, chỉ giữ sự kiện nội dung mới nhất.
+   * Gọi lại bao nhiêu lần cũng được: đã gỡ rồi thì không đổi gì, không phát thêm sự kiện.
+   */
+  async withdrawByMessage(
+    tenantId: string,
+    input: NotificationWithdrawalInput,
+  ): Promise<NotificationWithdrawalResult> {
+    for (const [field, value] of Object.entries({
+      tenantId,
+      module: input.module,
+      sourceType: input.sourceType,
+      messageId: input.messageId,
+      title: input.title,
+      body: input.body,
+    })) {
+      if (typeof value !== 'string' || value.trim() === '') {
+        throw new TypeError(`${field} must be a non-empty string`);
+      }
+    }
+    const match = `module = $1 AND source_type = $2 AND expires_at > now()
+          AND (data->>'messageId' = $3
+               OR (jsonb_typeof(data->'messageIds') = 'array' AND data->'messageIds' ? $3))`;
+    const params = [input.module, input.sourceType, input.messageId];
+
+    return this.transaction(async (client) => {
+      const users = await client.query<{ user_id: string }>(
+        `SELECT DISTINCT user_id FROM notification_schema.notifications
+          WHERE ${match}
+          ORDER BY user_id`,
+        params,
+      );
+      let withdrawn = 0;
+      let redacted = 0;
+      let changedUsers = 0;
+      // Khoá theo thứ tự user_state rồi mới tới dòng thông báo, cùng thứ tự với process() để không tự khoá chéo.
+      for (const { user_id: userId } of users.rows) {
+        await this.lockState(client, userId);
+        const rows = await client.query<NotificationRow>(
+          `SELECT * FROM notification_schema.notifications
+            WHERE user_id = $4 AND ${match}
+            ORDER BY id
+            FOR UPDATE`,
+          [...params, userId],
+        );
+        let changed = false;
+        for (const row of rows.rows) {
+          const data = isRecord(row.data) ? row.data : {};
+          const showing = data.messageId === input.messageId;
+          if (showing && data.withdrawnMessageId !== input.messageId) {
+            const sequence = await this.nextSequence(client, userId, row.read_at ? 0 : -1);
+            const updated = await client.query<NotificationRow>(
+              `UPDATE notification_schema.notifications
+                  SET title = $3,
+                      body = $4,
+                      data = (data - 'excerpt') || jsonb_build_object('withdrawnMessageId', $5::text),
+                      read_at = coalesce(read_at, now()),
+                      sequence = $6,
+                      updated_at = now()
+                WHERE id = $1 AND user_id = $2
+                RETURNING *`,
+              [row.id, userId, input.title, input.body, input.messageId, sequence],
+            );
+            const notification = mapNotification(updated.rows[0]);
+            await this.appendEvent(
+              client,
+              tenantId,
+              userId,
+              sequence,
+              'notification.updated',
+              notification.id,
+              { notification, toastEnabled: false },
+            );
+            withdrawn += 1;
+            changed = true;
+          }
+          // Sự kiện cũ của thông báo này (trừ sự kiện nội dung mới nhất) còn chép tiêu đề, nội dung từng tin đã gộp.
+          const scrubbed = await client.query(
+            `UPDATE notification_schema.notification_events event
+                SET payload = jsonb_set(
+                      jsonb_set(event.payload, '{notification,title}', to_jsonb($2::text)),
+                      '{notification,body}', to_jsonb($3::text))
+              WHERE event.notification_id = $1
+                AND event.event_name IN ('notification.created', 'notification.updated')
+                AND jsonb_typeof(event.payload->'notification') = 'object'
+                AND event.sequence < (
+                      SELECT max(latest.sequence) FROM notification_schema.notification_events latest
+                       WHERE latest.notification_id = $1
+                         AND latest.event_name IN ('notification.created', 'notification.updated'))
+                AND (event.payload->'notification'->>'title' IS DISTINCT FROM $2
+                     OR event.payload->'notification'->>'body' IS DISTINCT FROM $3)`,
+            [row.id, input.title, input.body],
+          );
+          redacted += scrubbed.rowCount ?? 0;
+        }
+        if (!changed) continue;
+        changedUsers += 1;
+        const sequence = await this.nextSequence(client, userId, 0);
+        const state = await client.query<UserStateRow>(
+          `SELECT last_sequence, unread_count
+             FROM notification_schema.user_state
+            WHERE user_id = $1`,
+          [userId],
+        );
+        await this.appendEvent(
+          client,
+          tenantId,
+          userId,
+          sequence,
+          'notification.summary-updated',
+          null,
+          { summary: mapSummary(state.rows[0]) },
+        );
+      }
+      return { withdrawn, redacted, users: changedUsers };
     });
   }
 
@@ -668,6 +811,29 @@ function validateEvent(event: NotificationEventInput): void {
   if (event.deepLink && (!event.deepLink.startsWith('/') || event.deepLink.startsWith('//'))) {
     throw new TypeError('deepLink must be a same-origin path');
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * `data` khi gộp thông báo: lấy theo sự kiện mới nhất (khớp với nội dung đang hiện), riêng `messageIds` thì cộng dồn
+ * (bỏ trùng, giữ {@link MAX_AGGREGATED_MESSAGE_IDS} id mới nhất) để thu hồi tin nào trong nhóm gộp cũng tìm ra.
+ */
+export function mergeAggregateData(
+  previous: unknown,
+  next: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...(next ?? {}) };
+  const ids = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const before = isRecord(previous) ? ids(previous.messageIds) : [];
+  const after = ids(next?.messageIds);
+  if (before.length === 0 && after.length === 0) return merged;
+  const combined = [...before.filter((item) => !after.includes(item)), ...after];
+  merged.messageIds = [...new Set(combined)].slice(-MAX_AGGREGATED_MESSAGE_IDS);
+  return merged;
 }
 
 function validatePolicy(policy: ResolvedNotificationPolicy): void {

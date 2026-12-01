@@ -24,7 +24,7 @@ import {
   parseSetApprovalRoute,
   previewApprovalRoute,
   procedureIdsInUse,
-  resolveProcedureNames,
+  resolveProcedureSummaries,
 } from '../infrastructure/hrm-approval-route.js';
 import { procedureUnavailable } from '../infrastructure/hrm-procedure-api.js';
 import { normalizeHrmRequestKind } from '../infrastructure/hrm-procedure-links.js';
@@ -142,15 +142,15 @@ export class HrmApprovalRouteController {
     const procedureAvailable = await this.ctx.procedureAvailable(tenantId);
     const ids = procedureIdsInUse(rows);
     // Procedure tắt thì không gọi mạng tra tên; dòng PROCEDURE hiện procedureName = null.
-    const names =
+    const { names, notes } =
       procedureAvailable && ids.length
-        ? await resolveProcedureNames(tenantId, ids)
-        : new Map<string, string>();
+        ? await resolveProcedureSummaries(tenantId, ids)
+        : { names: new Map<string, string>(), notes: new Map<string, string[]>() };
     const positionMap = new Map<string, string>(
       (rows.allPositions ?? rows.positions ?? []).map((p) => [p.id, p.name]),
     );
     return {
-      items: buildApprovalRouteItems(rows, names, positionMap),
+      items: buildApprovalRouteItems(rows, names, positionMap, notes),
       positions: rows.positions ?? [],
       procedureAvailable,
       ...(warnings ? { warnings } : {}),

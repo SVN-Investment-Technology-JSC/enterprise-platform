@@ -77,3 +77,29 @@ describe('POST instances/bulk-action', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 });
+
+describe('GET instances/:instanceId/attachments/:attachmentId/preview', () => {
+  const previewTicket = jest.fn();
+  const controller = new ProcedureEngineController(
+    {} as unknown as ProcedureEngineApplication,
+    { previewTicket } as unknown as ProcedureAttachmentService,
+  );
+  const actor = { userId: 'u-1', tenantId: 't-1' };
+  const request = { procedureActor: actor } as unknown as Parameters<ProcedureEngineController['previewAttachment']>[0];
+
+  beforeEach(() => previewTicket.mockReset());
+
+  it('chuyển cho service theo người gọi và hồ sơ/tệp trên đường dẫn', async () => {
+    const ticket = { downloadUrl: 'https://kho.test/x', expiresInSeconds: 300, fileName: 'a.pdf', contentType: 'application/pdf' };
+    previewTicket.mockResolvedValueOnce(ticket);
+    await expect(controller.previewAttachment(request, 'i-1', 'att-1')).resolves.toEqual(ticket);
+    expect(previewTicket).toHaveBeenCalledWith(actor, 'i-1', 'att-1');
+  });
+
+  it('người ngoài hồ sơ nhận 403, tệp lạ nhận 404', async () => {
+    previewTicket.mockRejectedValueOnce(new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.'));
+    await expect(controller.previewAttachment(request, 'i-1', 'att-1')).rejects.toMatchObject({ status: 403 });
+    previewTicket.mockRejectedValueOnce(new ProcedureEngineError('not_found', 'Không tìm thấy tệp đính kèm.'));
+    await expect(controller.previewAttachment(request, 'i-1', 'att-x')).rejects.toMatchObject({ status: 404 });
+  });
+});

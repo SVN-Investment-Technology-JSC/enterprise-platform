@@ -447,6 +447,24 @@ export function loadProcedureAttachments(
   });
 }
 
+/** Phiếu xem trước một tệp đính kèm: URL ký sẵn mở inline, cấp tươi mỗi lần mở. */
+export interface ProcedureAttachmentPreviewTicket {
+  readonly downloadUrl: string;
+  readonly expiresInSeconds: number;
+  readonly fileName: string;
+  readonly contentType: string;
+}
+
+export function getProcedureAttachmentPreviewTicket(
+  instanceId: string,
+  attachmentId: string,
+): Promise<ProcedureAttachmentPreviewTicket> {
+  return request<ProcedureAttachmentPreviewTicket>(
+    `/instances/${encodeURIComponent(instanceId)}/attachments/${encodeURIComponent(attachmentId)}/preview`,
+    { cache: 'no-store' },
+  );
+}
+
 /**
  * Tải bằng chứng cho một đầu việc: xin URL ký trước rồi PUT thẳng lên object
  * storage, file không đi qua API.

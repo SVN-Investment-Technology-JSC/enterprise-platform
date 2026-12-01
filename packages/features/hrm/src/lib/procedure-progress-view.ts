@@ -3,6 +3,7 @@
  * nhãn trạng thái, nhãn "đang chờ ai duyệt", điều kiện làm mới tự động,
  * thông báo lỗi thân thiện và thân yêu cầu thao tác duyệt.
  */
+import type { ApprovalModeView, ApproverView } from './approver-status-view';
 
 export interface ProcedureProgressStep {
   id: string;
@@ -14,6 +15,10 @@ export interface ProcedureProgressStep {
   slaDueAt?: string;
   completedAt?: string;
   roleTitle?: string;
+  /** Cách duyệt khi bước có nhiều người duyệt (bỏ trống = một người là đủ). */
+  approvalMode?: ApprovalModeView;
+  /** Từng người duyệt của bước và trạng thái (Procedure Engine mới; vắng ở bản cũ). */
+  approvers?: ApproverView[];
 }
 
 export interface ProcedureProgressActivity {

@@ -88,6 +88,47 @@ export interface NotificationPolicy {
   };
 }
 
+/**
+ * Gỡ nội dung thông báo đã tạo khi nguồn của nó bị thu hồi (vd. tin chat bị thu hồi). Không tạo thông báo mới: tìm các
+ * thông báo cùng `module` + `sourceType` có `data.messageId` (tin đang hiển thị) hoặc `data.messageIds` (mọi tin đã gộp)
+ * chứa id tin, rồi thay tiêu đề, nội dung bằng chữ trung tính và đánh dấu đã đọc. Chính sách tạo thông báo tương ứng
+ * phải lưu hai khoá đó vào `data`.
+ */
+export interface NotificationWithdrawalRule {
+  readonly eventType: string;
+  readonly version: number;
+  readonly module: NotificationModule;
+  readonly sourceType: string;
+  /**
+   * Sự kiện có phải là thu hồi không (vd. `social.post.changed` chỉ khi `change` là `deleted`). Thiếu là luôn đúng;
+   * sai thì sự kiện được xử lý như sự kiện thường (không có chính sách thì bỏ qua), không bị coi là hỏng.
+   */
+  readonly when?: (payload: Readonly<Record<string, unknown>>) => boolean;
+  /** Sau khi gỡ, sự kiện này vẫn đi tiếp qua chính sách tạo thông báo (vd. lịch bị huỷ: gỡ thông báo cũ rồi báo huỷ). */
+  readonly alsoNotify?: boolean;
+  /** Id tin bị thu hồi trong payload; không có thì sự kiện hỏng. */
+  readonly messageId: (payload: Readonly<Record<string, unknown>>) => string | undefined;
+  readonly title: string;
+  readonly body: string;
+}
+
+export class NotificationWithdrawalRegistry {
+  private readonly rules = new Map<string, NotificationWithdrawalRule>();
+
+  constructor(rules: readonly NotificationWithdrawalRule[]) {
+    for (const rule of rules) {
+      const key = policyKey(rule.eventType, rule.version);
+      if (this.rules.has(key)) throw new Error(`Duplicate notification withdrawal ${key}.`);
+      if (!rule.title.trim() || !rule.body.trim()) throw new Error(`Notification withdrawal ${key} needs a title and body.`);
+      this.rules.set(key, rule);
+    }
+  }
+
+  find(eventType: string, version: number): NotificationWithdrawalRule | undefined {
+    return this.rules.get(policyKey(eventType, version));
+  }
+}
+
 export interface RecipientDirectory {
   usersWithPermission(permission: string): Promise<readonly string[]>;
   activeUsers(userIds: readonly string[]): Promise<readonly string[]>;

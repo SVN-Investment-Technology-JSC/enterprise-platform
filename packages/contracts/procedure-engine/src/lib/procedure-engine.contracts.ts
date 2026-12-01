@@ -1,3 +1,9 @@
+import type {
+  ProcedureApprovalMode,
+  ProcedureApprovalSummary,
+  ProcedureStageDecision,
+  ProcedureStepApprover,
+} from './procedure-approval-mode.js';
 import type { ProcedureSourceSummary } from './procedure-source-summary.js';
 import type {
   ProcedureAssignmentResolution,
@@ -191,6 +197,11 @@ export interface ProcedureStepDefinition {
   attributes?: ProcedureAttributeDefinition[];
   /** Bước tích hợp (ví dụ bước Tài chính): việc làm thật nằm ở module khác. */
   integration?: ProcedureStepIntegration;
+  /**
+   * Cách hoàn thành pha R/C/A khi pha có từ 2 người duyệt (xem `ProcedureApprovalMode`). Bỏ trống = `any`, đúng hành vi
+   * của các quy trình tạo trước khi có tuỳ chọn này.
+   */
+  approvalMode?: ProcedureApprovalMode;
   assignments: ProcedureRaciAssignment[];
 }
 
@@ -341,6 +352,13 @@ export interface ProcedureInstanceStep {
   dynamicAssignments?: ProcedureRaciAssignment[];
   /** Log phân giải người duyệt động, một mục cho mỗi lần kích hoạt. */
   resolutions?: ProcedureAssignmentResolution[];
+  /** Chép từ định nghĩa lúc khởi tạo (bỏ trống = `any`), để hồ sơ đang chạy không đổi luật giữa chừng. */
+  approvalMode?: ProcedureApprovalMode;
+  /**
+   * Quyết định của từng người duyệt (duyệt / từ chối / trả lại) ở lần kích hoạt hiện tại của bước, theo pha. Xoá khi bước
+   * được kích hoạt lại. Hồ sơ cũ chưa có trường này: hiển thị dựng lại từ nhật ký.
+   */
+  stageDecisions?: ProcedureStageDecision[];
 }
 
 /**
@@ -638,6 +656,8 @@ export interface CreateProcedureStepInput {
   attributes?: ProcedureAttributeDefinition[];
   /** Bước tích hợp; `returnToStepId` được phép ghi mã bước khi bước đích chưa có id. */
   integration?: ProcedureStepIntegration;
+  /** Cách duyệt khi pha có từ 2 người duyệt; bỏ trống = `any` (một người duyệt là đủ). */
+  approvalMode?: ProcedureApprovalMode;
   assignments: CreateProcedureRaciAssignmentInput[];
 }
 
@@ -1179,6 +1199,10 @@ export interface ProcedureInstanceProgress {
     readonly assigneeLabel?: string;
     /** Người thật đã duyệt/hoàn thành bước (từ nhật ký); chỉ có ở bước đã xong. */
     readonly completedByName?: string;
+    /** Chế độ nhiều người duyệt của bước (bỏ trống = `any`). */
+    readonly approvalMode?: ProcedureApprovalMode;
+    /** Từng người duyệt của các pha R/C/A trong bước và trạng thái của họ; vắng khi bước không có ai duyệt. */
+    readonly approvers?: readonly ProcedureStepApprover[];
   }[];
   readonly activity: ProcedureInstance['activity'];
   /**
@@ -1325,6 +1349,8 @@ export interface ProcedureInstanceStatusEntry {
   readonly lastActorId?: string;
   /** Số thứ tự tăng dần theo hồ sơ, cùng nghĩa với `sequence` của sự kiện step_changed. */
   readonly sequence: number;
+  /** Người duyệt của các bước và trạng thái từng người (cho cột "Người duyệt" ở danh sách đơn). */
+  readonly approvalSummary?: ProcedureApprovalSummary;
 }
 
 /** Payload sự kiện `procedure.instance.step_changed`. */

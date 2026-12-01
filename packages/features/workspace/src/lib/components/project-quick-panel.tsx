@@ -140,12 +140,12 @@ type QuickTab = 'overview' | 'work' | 'documents' | 'finance' | 'activity' | 'me
 const QUICK_TABS: readonly { id: QuickTab; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'work', label: 'Công việc' },
+  // Trao đổi đứng thứ ba, ngay sau Công việc, để vào trao đổi của dự án và của từng công việc nhanh.
+  { id: 'chats', label: 'Trao đổi' },
   { id: 'documents', label: 'Tài liệu' },
   { id: 'finance', label: 'Chi phí' },
   { id: 'activity', label: 'Nhật ký' },
   { id: 'members', label: 'Thành viên' },
-  // Như trang dự án: "Trao đổi công việc" đứng cuối hàng tab (trang đầy đủ đặt nó thành nút riêng ở cuối hàng).
-  { id: 'chats', label: 'Trao đổi' },
 ];
 
 /** Khối "Công việc" ở Tổng quan hiện từng đợt chừng này dòng, để dự án nhiều việc không làm khung nặng. */

@@ -17,6 +17,15 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
 import { matchProjectFilter, type ProjectFilter } from '../project-filter.model';
+import {
+  DEFAULT_PROJECT_TAB_ID,
+  countProjectTabs,
+  filterByProjectTab,
+  projectTabLabel,
+  tabReady,
+  viewerUnitIds,
+  type ProjectTabContext,
+} from '../project-list-tabs';
 import { compareByColumn, nextColumnSort, type ProjectColumnSort, type ProjectSortColumn } from '../project-column-sort';
 import { earliestStartDate, isProjectOverdue, nextEndDate } from '../project-dates';
 import { finishProjectCreate } from '../related-objects-link';
@@ -61,6 +70,10 @@ import { tagColor, useTags } from './use-tags';
 import { ConfirmBox } from './confirm-box';
 import { Tooltip } from './tooltip';
 import { ProjectFilterButton } from './project-filter-panel';
+import { ProjectTabBar } from './project-tab-bar';
+import { ProjectTabsDialog } from './project-tabs-dialog';
+import { useMyProjectLoad } from './use-my-project-load';
+import { useProjectTabConfig } from './use-project-tab-config';
 import { useDirectory } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
 import { ProjectQuickPanel } from './project-quick-panel';
@@ -96,13 +109,20 @@ const ROW_RENDER_ALL = 300;
 /** Nhóm lớn hơn: dựng chừng này dòng, cuộn tới cuối thì dựng thêm chừng ấy. Lọc, sắp xếp, chọn vẫn trên toàn bộ dữ liệu. */
 const ROW_BATCH = 200;
 
-const SCOPE_LABELS: Record<ProjectListScope, string> = { active: 'Đang làm', archived: 'Lưu trữ', all: 'Tất cả' };
+/**
+ * Danh sách luôn tải đủ mọi dự án người dùng thấy được (đang làm lẫn lưu trữ) rồi lọc theo tab ở trình duyệt, để số dự án
+ * của mọi tab (kể cả tab đang không xem) tính đúng từ cùng một dữ liệu mà không gọi thêm API đếm.
+ */
+const DATA_SCOPE: ProjectListScope = 'all';
 
 /** Dự án đã đóng hoặc huỷ thì không còn đóng hồ sơ được nữa. */
 const CLOSED_PROJECT_STATUSES: readonly ProjectStatus[] = ['completed', 'cancelled'];
 
 /** Xếp mặc định trong từng nhóm (và làm tiêu chí phụ khi sắp xếp theo cột): theo tên. */
 const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name, 'vi');
+
+/** Số dự án đã lưu trữ trong danh sách, ghi kèm bản lưu tạm. */
+const archivedCountOf = (items: readonly ProjectSummary[]) => items.filter((project) => project.archivedAt).length;
 
 /** Cột bấm tiêu đề để sắp xếp được (ô chọn và nút "⋯" thì không). */
 const SORTABLE_COLUMNS: ReadonlySet<string> = new Set(['project', 'customer', 'tags', 'status', 'startDate', 'endDate', 'progress']);
@@ -267,10 +287,10 @@ export function ProjectsListView({
     [openProjectPage],
   );
   /** Bản đã lưu của lần trước (cùng người, cùng tab) lúc vào trang: hiện ngay, làm mới ngầm. */
-  const [initialCache] = useState(() => readProjectListCache(currentUserId, memory.scope));
+  const [initialCache] = useState(() => readProjectListCache(currentUserId, DATA_SCOPE));
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(() => initialCache?.items ?? []);
   /** Tab mà `projects` đang thuộc về (đã tải xong, hay lấy từ bộ nhớ đệm); khác tab đang chọn là chưa có gì để hiện. */
-  const dataScope = useRef<ProjectListScope | undefined>(initialCache ? memory.scope : undefined);
+  const dataScope = useRef<ProjectListScope | undefined>(initialCache ? DATA_SCOPE : undefined);
   /** `projects` là bản tải đủ từ server (không phải bản cũ từ bộ nhớ đệm, không phải đang về dần). */
   const [fresh, setFresh] = useState(false);
   /** Đang tải nhiều trang: đã có bao nhiêu / tổng số, để hiện "đang tải 250/1000". */
@@ -293,12 +313,21 @@ export function ProjectsListView({
   const [loaded, setLoaded] = useState(Boolean(initialCache));
   const [error, setError] = useState<string>();
   /**
-   * Dự án đang làm, danh sách lưu trữ (dự án đã hoàn thành tự vào lưu trữ), hay tất cả dự án (cả hai phần trên, kể cả đã
-   * hoàn thành). Tab "Tất cả" hiện một danh sách phẳng, không gom theo nhóm dự án.
+   * Tab đang xem. Bộ tab (có sẵn và tự tạo, bật tắt, thứ tự) là tuỳ chỉnh của từng người dùng; mỗi tab là một cặp (vai trò của
+   * người xem) x (nhóm trạng thái), xem project-list-tabs. "Đang làm" và "Lưu trữ" gom theo nhóm dự án như trước đây, các
+   * tab còn lại (kể cả "Tất cả") là danh sách phẳng.
    */
-  const [scope, setScope] = useState<ProjectListScope>(memory.scope);
-  /** Số dự án trong lưu trữ, hiện trên nút chuyển sang danh sách lưu trữ. */
-  const [archivedTotal, setArchivedTotal] = useState<number | undefined>(initialCache?.archivedTotal);
+  const [tabId, setTabId] = useState<string>(memory.tabId ?? memory.scope);
+  const tabConfig = useProjectTabConfig(currentUserId);
+  const [tabsOpen, setTabsOpen] = useState(false);
+  /** Tab đang xem; không còn tồn tại (vd tab tự tạo vừa xoá) thì về "Đang làm". */
+  const activeTab =
+    tabConfig.tabs.find((tab) => tab.id === tabId) ??
+    tabConfig.tabs.find((tab) => tab.id === DEFAULT_PROJECT_TAB_ID) ??
+    (tabConfig.tabs[0] as (typeof tabConfig.tabs)[number]);
+  const flatList = !activeTab.grouped;
+  /** Dạng cũ của tab cho trí nhớ trang: hai tab gom nhóm giữ nguyên tên, mọi tab phẳng ghi là "all". */
+  const scope: ProjectListScope = activeTab.id === 'active' || activeTab.id === 'archived' ? activeTab.id : 'all';
 
   const [statusFilter, setStatusFilter] = useState(memory.statusFilter);
   const [typeFilter, setTypeFilter] = useState(memory.typeFilter);
@@ -324,11 +353,11 @@ export function ProjectsListView({
     () =>
       (orderKey.split('|') as ProjectColumn[]).filter(
         (id) =>
-          (id !== 'group' || scope === 'all') &&
+          (id !== 'group' || flatList) &&
           (id !== 'contractValue' || showContract) &&
           (!splitActive || SPLIT_COLUMNS.has(id)),
       ),
-    [orderKey, scope, showContract, splitActive],
+    [orderKey, flatList, showContract, splitActive],
   );
   const sizing = useColumnWidths('projects-list', undefined, PROJECT_COLUMNS);
   const tableSizeStyle = explicitTableStyle(order, sizing.widths);
@@ -345,6 +374,7 @@ export function ProjectsListView({
   useEffect(() => {
     writeProjectListMemory({
       scope,
+      tabId: activeTab.id,
       expanded: [...expanded],
       statusFilter,
       typeFilter,
@@ -353,7 +383,7 @@ export function ProjectsListView({
       columnSort,
       projectFilter,
     });
-  }, [scope, expanded, statusFilter, typeFilter, tagFilter, customerFilter, columnSort, projectFilter]);
+  }, [scope, activeTab.id, expanded, statusFilter, typeFilter, tagFilter, customerFilter, columnSort, projectFilter]);
   /** Dự án đang được lưu sau khi sửa trên bảng: khoá ô của dòng đó cho tới khi xong. */
   const [savingProject, setSavingProject] = useState<string>();
   const toggleGroup = (type: string) =>
@@ -385,7 +415,7 @@ export function ProjectsListView({
   const panelBox = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // Thẻ danh sách chiếm đúng phần cao còn lại và cuộn bên trong, nên trang không bị cuộn thêm.
-  useFillViewportHeight(frame, undefined, scope);
+  useFillViewportHeight(frame, undefined, activeTab.id);
 
   // Bấm ra ngoài bảng lọc thì đóng; bấm vào danh sách xổ của ô chọn (nằm trong bảng) thì không.
   useEffect(() => {
@@ -397,63 +427,65 @@ export function ProjectsListView({
     return () => document.removeEventListener('mousedown', close, true);
   }, [panelOpen]);
 
-  // Đổi tab, hay vừa biết người dùng là ai: tab chưa có dữ liệu thì hiện ngay bản đã lưu (nếu còn), lần tải bên dưới làm
-  // mới sau. Đặt TRƯỚC effect tải để chạy trước nó trong cùng một lượt.
+  // Vừa biết người dùng là ai: hiện ngay bản đã lưu của họ (nếu còn), lần tải bên dưới làm mới sau. Đặt TRƯỚC effect tải để
+  // chạy trước nó trong cùng một lượt.
   useEffect(() => {
-    if (dataScope.current === scope) return;
-    const cached = readProjectListCache(currentUserId, scope);
+    if (dataScope.current === DATA_SCOPE) return;
+    const cached = readProjectListCache(currentUserId, DATA_SCOPE);
     if (!cached) return;
-    dataScope.current = scope;
+    dataScope.current = DATA_SCOPE;
     setProjects(cached.items);
-    if (cached.archivedTotal !== undefined) setArchivedTotal(cached.archivedTotal);
     setFresh(false);
     setLoaded(true);
-  }, [scope, currentUserId]);
+  }, [currentUserId]);
+
+  /** Số lần tải đủ từ server; đổi thì số việc được giao của tôi (các tab vai trò) cũng được hỏi lại. */
+  const [loadTick, setLoadTick] = useState(0);
 
   /**
-   * Tải (lại) danh sách của tab đang chọn. Đang có dữ liệu của tab này (bản cũ hay trước lần sửa) thì giữ nguyên trên màn
-   * hình tới khi tải đủ rồi thay một lượt; chưa có gì thì hiện dần từng trang. Các trang tải song song (listAllProjects).
+   * Tải (lại) toàn bộ danh sách dự án. Đang có dữ liệu (bản cũ hay trước lần sửa) thì giữ nguyên trên màn hình tới khi tải
+   * đủ rồi thay một lượt; chưa có gì thì hiện dần từng trang. Các trang tải song song (listAllProjects).
    */
   const reload = useCallback(async () => {
     const seq = ++loadSeq.current;
     const isLatest = () => seq === loadSeq.current;
-    const progressive = dataScope.current !== scope;
-    if (progressive) {
-      // Không để danh sách của tab khác nằm dưới tên tab này trong lúc chờ.
+    if (dataScope.current !== DATA_SCOPE) {
+      // Chưa có gì để hiện: bắt đầu từ trống, các trang về tới đâu hiện tới đó.
       setProjects([]);
       setLoaded(false);
     }
     setFresh(false);
     try {
-      const [items, archived, customerList, typeList] = await Promise.all([
-        api.listAllProjects(20, scope === 'all' ? {} : { archived: scope === 'archived' ? 'only' : 'exclude' }, {
-          onProgress: (partial, total) => {
-            if (!isLatest()) return;
-            setProgress({ loaded: partial.length, total });
-            // Hỏi lại lúc trang về (không dùng `progressive` lúc bắt đầu): bản đã lưu có thể vừa được hiện giữa chừng
-            // (biết người dùng muộn), khi đó giữ nguyên bản đủ đó thay vì thay bằng vài trang đầu.
-            if (dataScope.current !== scope) {
-              setProjects(partial);
-              setLoaded(true);
-            }
+      const [items, customerList, typeList] = await Promise.all([
+        api.listAllProjects(
+          20,
+          {},
+          {
+            onProgress: (partial, total) => {
+              if (!isLatest()) return;
+              setProgress({ loaded: partial.length, total });
+              // Hỏi lại lúc trang về: bản đã lưu có thể vừa được hiện giữa chừng (biết người dùng muộn), khi đó giữ nguyên
+              // bản đủ đó thay vì thay bằng vài trang đầu.
+              if (dataScope.current !== DATA_SCOPE) {
+                setProjects(partial);
+                setLoaded(true);
+              }
+            },
           },
-        }),
-        // Đang ở tab Lưu trữ thì chính danh sách là số lưu trữ, khỏi hỏi thêm.
-        scope === 'archived' ? undefined : api.listProjects({ archived: 'only', pageSize: 1 }),
+        ),
         api.listCustomers(),
         api.listProjectTypes(),
       ]);
       if (!isLatest()) return;
-      const archivedCount = archived ? archived.total : items.length;
-      dataScope.current = scope;
+      dataScope.current = DATA_SCOPE;
       loadedAt.current = Date.now();
       setProjects(items);
       setFresh(true);
-      setArchivedTotal(archivedCount);
       setCustomers(customerList);
       setTypes(typeList.items);
       setError(undefined);
-      writeProjectListCache(userRef.current, scope, items, archivedCount);
+      setLoadTick((value) => value + 1);
+      writeProjectListCache(userRef.current, DATA_SCOPE, items, archivedCountOf(items));
     } catch (cause) {
       if (!isLatest()) return;
       setError(messageOf(cause, 'Không tải được danh sách dự án.'));
@@ -463,7 +495,7 @@ export function ProjectsListView({
         setProgress(undefined);
       }
     }
-  }, [scope]);
+  }, []);
 
   useEffect(() => {
     void reload();
@@ -472,9 +504,9 @@ export function ProjectsListView({
   // Sửa ngay trên bảng / khung xem nhanh đổi dòng tại chỗ: cập nhật bản trong bộ nhớ (không ghi sessionStorage mỗi lần),
   // để quay lại trang thấy đúng bản vừa sửa. Chỉ khi đang giữ bản tải đủ của chính tab này.
   useEffect(() => {
-    if (!fresh || dataScope.current !== scope) return;
-    writeProjectListCache(currentUserId, scope, projects, archivedTotal, { persist: false });
-  }, [fresh, scope, currentUserId, projects, archivedTotal]);
+    if (!fresh || dataScope.current !== DATA_SCOPE) return;
+    writeProjectListCache(currentUserId, DATA_SCOPE, projects, archivedCountOf(projects), { persist: false });
+  }, [fresh, currentUserId, projects]);
 
   /**
    * Mọi dự án người dùng xem được (cả đang làm lẫn lưu trữ) cho việc xuất: đang ở tab Tất cả và vừa tải đủ (trong
@@ -482,10 +514,10 @@ export function ProjectsListView({
    */
   const everyProject = useCallback(
     async (): Promise<readonly ProjectSummary[]> =>
-      scope === 'all' && fresh && dataScope.current === 'all' && Date.now() - loadedAt.current < EXPORT_REUSE_MS
+      fresh && dataScope.current === DATA_SCOPE && Date.now() - loadedAt.current < EXPORT_REUSE_MS
         ? projectsRef.current
         : api.listAllProjects(20, {}),
-    [scope, fresh],
+    [fresh],
   );
 
   // Nút "+" ở mục Dự án trên thanh bên mở thẳng hộp tạo dự án; báo lại ngay để
@@ -574,16 +606,50 @@ export function ProjectsListView({
     return (id?: string) => (id ? byId.get(id) : undefined);
   }, [customers]);
 
+  /** Dữ liệu về người xem để xét vai trò: id, đơn vị trong danh bạ, số việc còn mở được giao theo dự án. */
+  const viewer = currentUserId ? directory.find(currentUserId) : undefined;
+  const workLoad = useMyProjectLoad(currentUserId, loadTick);
+  const tabContext = useMemo<ProjectTabContext>(
+    () => ({
+      userId: currentUserId,
+      unitIds: viewerUnitIds(directory.orgNodes, viewer?.orgNodeIds, directory.loaded),
+      load: workLoad,
+    }),
+    [currentUserId, directory.orgNodes, directory.loaded, viewer?.orgNodeIds, workLoad],
+  );
+  /** Số dự án của mọi tab, một lượt trên danh sách đã tải. Đang tải dở (hiện dần từng trang) thì chưa hiện số. */
+  const tabCounts = useMemo(
+    () => countProjectTabs(tabConfig.tabs, projects, tabContext),
+    [tabConfig.tabs, projects, tabContext],
+  );
+  const countsReady = loaded && !(progress && progress.loaded < progress.total);
+  /** Dự án thuộc tab đang xem. */
+  const inTab = useMemo(
+    () => filterByProjectTab(projects, activeTab, tabContext),
+    [projects, activeTab, tabContext],
+  );
+  /** Tab phụ thuộc vào dữ liệu người xem chưa về (danh bạ, việc được giao): chưa kết luận "không có dự án". */
+  const tabPending = !tabReady(activeTab.role, tabContext);
+  const barItem = (tab: (typeof tabConfig.tabs)[number]) => ({
+    id: tab.id,
+    label: projectTabLabel(tab, PROJECT_STATUS_LABELS),
+    count: countsReady ? tabCounts.get(tab.id) : undefined,
+  });
+  const selectTab = (id: string) => {
+    setTabId(id);
+    setSelected(new Set());
+  };
+
   const visible = useMemo(
     () =>
-      projects.filter((project) => {
+      inTab.filter((project) => {
         if (statusFilter && project.status !== statusFilter) return false;
         if (typeFilter && (project.projectType ?? '') !== typeFilter) return false;
         if (tagFilter && !(project.tagIds ?? []).includes(tagFilter)) return false;
         if (customerFilter && (project.customerId ?? '') !== customerFilter) return false;
         return matchProjectFilter(project, projectFilter, { today: new Date(), orgNodes: directory.orgNodes });
       }),
-    [projects, statusFilter, typeFilter, tagFilter, customerFilter, projectFilter, directory.orgNodes],
+    [inTab, statusFilter, typeFilter, tagFilter, customerFilter, projectFilter, directory.orgNodes],
   );
 
   // Quay về từ một dự án: mở nhóm chứa nó (nếu người dùng đã thu gọn) rồi đưa dòng đó vào giữa khung nhìn. Dấu "Vừa xem"
@@ -621,7 +687,7 @@ export function ProjectsListView({
     const byType = new Map<string, ProjectSummary[]>();
     for (const project of visible) {
       // Tab "Tất cả" là một danh sách phẳng: mọi dự án vào cùng một nhóm không tên (GroupRows không vẽ hàng nhóm).
-      const key = scope === 'all' ? FLAT_GROUP : project.projectType?.trim() || UNCLASSIFIED;
+      const key = flatList ? FLAT_GROUP : project.projectType?.trim() || UNCLASSIFIED;
       const bucket = byType.get(key);
       if (bucket) bucket.push(project);
       else byType.set(key, [project]);
@@ -646,7 +712,7 @@ export function ProjectsListView({
       if (b === UNCLASSIFIED) return -1;
       return a.localeCompare(b, 'vi');
     });
-  }, [visible, scope, columnSort, customerOf, tags]);
+  }, [visible, flatList, columnSort, customerOf, tags]);
 
   /** Số dự án đang chạy / đã hoàn thành trong phần đang hiện, cho dòng tóm tắt. */
   const { activeCount, completedCount } = useMemo(() => {
@@ -798,9 +864,9 @@ export function ProjectsListView({
   const navigableIds = useMemo(
     () =>
       groups.flatMap(([type, rows]) =>
-        scope === 'all' || expanded.has(type) ? rows.map((project) => project.id) : [],
+        flatList || expanded.has(type) ? rows.map((project) => project.id) : [],
       ),
-    [groups, scope, expanded],
+    [groups, flatList, expanded],
   );
   const navigableRef = useRef(navigableIds);
   navigableRef.current = navigableIds;
@@ -961,26 +1027,13 @@ export function ProjectsListView({
         <div ref={frame} className={`${styles.ledgerCard} ${quickStyles.listPane}`}>
           <header className={styles.ledgerHead}>
             <div className={styles.reqHeadLeft}>
-              <div className={styles.segmented} role="tablist" aria-label="Danh sách dự án">
-                {(['active', 'archived', 'all'] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="tab"
-                    aria-selected={scope === value}
-                    className={scope === value ? styles.segmentActive : styles.segment}
-                    onClick={() => {
-                      setScope(value);
-                      setSelected(new Set());
-                    }}
-                  >
-                    {SCOPE_LABELS[value]}
-                    {value === 'archived' && archivedTotal !== undefined ? (
-                      <span className={styles.countPill}>{archivedTotal}</span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
+              <ProjectTabBar
+                tabs={tabConfig.tabs.filter((tab) => tab.enabled || tab.id === activeTab.id).map(barItem)}
+                more={tabConfig.tabs.filter((tab) => !tab.enabled && tab.id !== activeTab.id).map(barItem)}
+                activeId={activeTab.id}
+                onSelect={selectTab}
+                onCustomize={() => setTabsOpen(true)}
+              />
               <div ref={panelBox} className={styles.timelinePanelBox}>
                 <button
                   type="button"
@@ -1161,8 +1214,8 @@ export function ProjectsListView({
                     key={type}
                     type={type}
                     rows={rows}
-                    flat={scope === 'all'}
-                    collapsed={scope === 'all' ? false : !expanded.has(type)}
+                    flat={flatList}
+                    collapsed={flatList ? false : !expanded.has(type)}
                     onToggleGroup={() => toggleGroup(type)}
                     selected={selected}
                     returnedId={returnedId}
@@ -1186,11 +1239,13 @@ export function ProjectsListView({
             </table>
             {loaded && visible.length === 0 ? (
               <p className={styles.emptyRow}>
-                {projects.length > 0
-                  ? 'Không có dự án nào khớp bộ lọc.'
-                  : scope === 'archived'
-                    ? 'Chưa có dự án nào trong lưu trữ.'
-                    : 'Chưa có dự án nào.'}
+                {tabPending
+                  ? 'Đang xác định dự án của bạn…'
+                  : inTab.length > 0
+                    ? 'Không có dự án nào khớp bộ lọc.'
+                    : projects.length > 0
+                      ? 'Không có dự án nào trong tab này.'
+                      : 'Chưa có dự án nào.'}
               </p>
             ) : null}
             {!loaded ? <p className={styles.emptyRow}>Đang tải…</p> : null}
@@ -1346,6 +1401,18 @@ export function ProjectsListView({
           </>
         ) : null}
       </Dialog>
+
+      <ProjectTabsDialog
+        open={tabsOpen}
+        tabs={tabConfig.tabs}
+        counts={countsReady ? tabCounts : new Map()}
+        statusLabels={PROJECT_STATUS_LABELS}
+        onSave={(next) => {
+          tabConfig.save(next);
+          setTabsOpen(false);
+        }}
+        onClose={() => setTabsOpen(false)}
+      />
 
       <ConfirmBox
         open={Boolean(archiveAsk)}

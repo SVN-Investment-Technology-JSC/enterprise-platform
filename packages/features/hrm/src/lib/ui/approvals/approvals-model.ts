@@ -3,6 +3,13 @@ import { formatDateTime } from '@enterprise-platform/shared-ui';
 import { isPendingStatus, type ApprovalSource } from '../../hrm-approval-kinds';
 import { reasonCell, requestReasonView } from '../../request-reason-form';
 import { procedureFieldsOf } from '../../procedure-progress-view';
+import {
+  approvalModeLabel,
+  type ApprovalModeView,
+  type ApprovalSummaryView,
+  type ApproverStatus,
+  type ApproverView,
+} from '../../approver-status-view';
 
 export type Source = ApprovalSource;
 export type Raw = {
@@ -40,7 +47,7 @@ export type Link = {
 };
 export type Row = Raw & {
   key: string;
-  /** Lý do huỷ hiệu lực, khi đơn đã duyệt bị huỷ hiệu lực. */
+  /** Lý do hủy phê duyệt gần nhất (đơn đã duyệt bị hủy phê duyệt; nay chờ duyệt lại hoặc đã hủy hẳn). */
   reversalReason?: string;
   source: Source;
   employeeName: string;
@@ -100,7 +107,7 @@ export const states: Record<string, string> = {
   APPROVED: 'Đã duyệt',
   REJECTED: 'Từ chối',
   CANCELLED: 'Đã rút / hủy',
-  REVERSED: 'Đã hủy hiệu lực',
+  REVERSED: 'Đã hủy phê duyệt',
   DISBURSED: 'Đã giải ngân',
   REPAID: 'Đã thu hồi',
 };
@@ -226,6 +233,30 @@ export interface ApprovalFilter {
   to: string;
 }
 
+const VN_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** Ngày YYYY-MM-DD (theo giờ Việt Nam) của một mốc ngày hoặc giờ trong đơn; không đọc được thì rỗng. */
+function dayOf(value: unknown): string {
+  if (typeof value !== 'string' || !value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? VN_DAY.format(new Date(ms)) : '';
+}
+
+/**
+ * Khoảng ngày đơn được áp dụng vào công: nghỉ phép và công tác theo từ ngày - đến ngày, làm thêm giờ theo ngày làm,
+ * giải trình công theo ngày giải trình. Đơn không có ngày áp dụng (ví dụ tạm ứng, đính chính hồ sơ) dùng ngày gửi.
+ */
+export function appliedDateRange(r: Pick<Row, 'fromDate' | 'toDate' | 'workDate' | 'requestDate' | 'created'>): { from: string; to: string } {
+  const from = dayOf(r.fromDate) || dayOf(r.workDate) || dayOf(r.requestDate);
+  if (!from) {
+    const created = dayOf(r.created);
+    return { from: created, to: created };
+  }
+  const to = dayOf(r.toDate) || from;
+  return { from, to: to < from ? from : to };
+}
+
 export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: ActionAbility, now: Date = new Date()): Row[] {
   const needle = fold(f.search);
   return rows.filter((r) => {
@@ -237,9 +268,11 @@ export function filterApprovals(rows: readonly Row[], f: ApprovalFilter, a: Acti
     if (f.kind && r.source.kind !== f.kind) return false;
     if (f.department && r.department !== f.department) return false;
     if (f.status && (f.status === 'PENDING' ? !isPendingStatus(r.status) : r.status !== f.status)) return false;
-    const day = r.created.slice(0, 10);
-    if (f.from && day < f.from) return false;
-    if (f.to && day > f.to) return false;
+    // Lọc theo NGÀY ÁP DỤNG của đơn (ngày nghỉ, ngày làm thêm, ngày giải trình, ngày công tác), không theo ngày gửi:
+    // đơn được giữ lại khi khoảng áp dụng của nó giao với khoảng lọc.
+    const applied = appliedDateRange(r);
+    if (f.from && applied.to < f.from) return false;
+    if (f.to && applied.from > f.to) return false;
     if (!needle) return true;
     return fold(`${r.employeeName} ${r.employeeCode} ${r.reasonLabel} ${r.descriptionText} ${r.id} ${rowKindLabel(r)}`).includes(needle);
   });
@@ -260,6 +293,79 @@ export interface FlowStep {
   time?: string;
   sub: string;
   state: 'done' | 'current' | 'todo' | 'rejected';
+  /** Bước có từ 2 người duyệt: từng người và trạng thái (đã duyệt / đang chờ / không cần duyệt nữa...). */
+  approvers?: ApproverView[];
+  /** Cách duyệt của bước nhiều người, ví dụ "Cả hai phải duyệt". */
+  modeLabel?: string;
+}
+
+type FlowProgressStep = {
+  id: string;
+  name: string;
+  status: string;
+  order: number;
+  completedAt?: string;
+  roleTitle?: string;
+  approvalMode?: ApprovalModeView;
+  approvers?: ApproverView[];
+};
+
+/**
+ * Người duyệt của đơn không có tóm tắt từ quy trình (duyệt trực tiếp, hoặc Procedure chưa trả lời): giữ như cũ, một
+ * người — người đã quyết định, hoặc người duyệt dự kiến khi đơn còn chờ.
+ */
+export function approverFallback(r: Row): { name: string; status: ApproverStatus } | null {
+  const pending = isPendingStatus(r.status);
+  if (pending) {
+    const name = procedureFieldsOf(r).currentAssigneeName;
+    return name ? { name, status: 'pending' } : null;
+  }
+  const name = r.approvedByName || (typeof r.approved_by_name === 'string' ? r.approved_by_name : '');
+  if (!name) return null;
+  if (r.status === 'REJECTED') return { name, status: 'rejected' };
+  if (['APPROVED', 'DISBURSED', 'REPAID', 'REVERSED'].includes(r.status)) return { name, status: 'approved' };
+  return null;
+}
+
+/**
+ * Đơn duyệt trực tiếp "tất cả phải duyệt" bị từ chối: lượt duyệt đã ghi chỉ có người đã duyệt; thêm người từ chối (người
+ * quyết định cuối của đơn) để cột / chi tiết thấy đủ.
+ */
+export function withDirectRejecter(r: Row, summary: ApprovalSummaryView | undefined): ApprovalSummaryView | undefined {
+  if (!summary || r.status !== 'REJECTED') return summary;
+  const fallback = approverFallback(r);
+  if (!fallback || summary.approvers.some((item) => item.actorName === fallback.name && item.status === 'rejected')) return summary;
+  return {
+    ...summary,
+    approvers: [
+      ...summary.approvers.filter((item) => item.status === 'approved'),
+      { stepId: 'direct', stepName: 'Duyệt trực tiếp', label: fallback.name, actorName: fallback.name, status: 'rejected' },
+    ],
+  };
+}
+
+/** Tóm tắt người duyệt để sắp xếp cột: của quy trình nếu có, không thì dựng từ người duyệt trực tiếp. */
+export function rowApprovalSummary(
+  r: Row,
+  summary: ApprovalSummaryView | undefined,
+): ApprovalSummaryView | null {
+  if (summary) return summary;
+  const fallback = approverFallback(r);
+  if (!fallback) return null;
+  return {
+    approvedCount: fallback.status === 'approved' ? 1 : 0,
+    requiredCount: 1,
+    approvers: [{ stepId: 'direct', stepName: 'Duyệt', label: fallback.name, status: fallback.status }],
+  };
+}
+
+/** Bước nhiều người duyệt ở chế độ tất cả, còn người chờ: "1/2 đã duyệt". */
+function partialLabel(step: FlowProgressStep): string | null {
+  const approvers = step.approvers ?? [];
+  if (step.approvalMode !== 'all' || approvers.length < 2) return null;
+  if (!approvers.some((item) => item.status === 'pending')) return null;
+  const done = approvers.filter((item) => item.status === 'approved').length;
+  return `${done}/${approvers.length} đã duyệt`;
 }
 
 function dmHm(iso: string | undefined): string {
@@ -278,7 +384,9 @@ function dmHm(iso: string | undefined): string {
  */
 export function flowSteps(
   row: Row,
-  progress: { status?: string; currentStepId?: string; steps: { id: string; name: string; status: string; order: number; completedAt?: string; roleTitle?: string }[] } | null,
+  progress: { status?: string; currentStepId?: string; steps: FlowProgressStep[] } | null,
+  /** Đơn duyệt trực tiếp "tất cả phải duyệt": ai đã duyệt / ai chờ (GET /request-direct-approvals). */
+  direct?: ApprovalSummaryView | null,
 ): FlowStep[] {
   const submittedTime = row.created ? formatDateTime(row.created) || dmHm(row.created) : '';
   const submitted: FlowStep = {
@@ -310,13 +418,18 @@ export function flowSteps(
             : '');
         const time = (done || failed) && s.completedAt ? formatDateTime(s.completedAt) || dmHm(s.completedAt) : '';
         const statusLabel = done ? 'Đã duyệt' : failed ? 'Từ chối' : current ? 'Đang chờ duyệt' : 'Chưa xử lý';
+        // Bước nhiều người duyệt: liệt kê từng người (thay cho nhãn gộp), kèm cách duyệt.
+        const many = (s.approvers?.length ?? 0) >= 2 ? s.approvers : undefined;
+        const modeLabel = many ? approvalModeLabel(s.approvalMode, many.length) : null;
         return {
           key: s.id,
           label: s.name,
-          person,
+          person: many ? undefined : person,
           time,
-          sub: statusLabel,
+          sub: (current && !failed && partialLabel(s)) || statusLabel,
           state: failed ? 'rejected' : done ? 'done' : current ? 'current' : 'todo',
+          ...(many ? { approvers: many } : {}),
+          ...(modeLabel ? { modeLabel } : {}),
         };
       }),
     ];
@@ -332,15 +445,30 @@ export function flowSteps(
     ? (rejected ? 'Từ chối' : row.status === 'CANCELLED' ? 'Đã rút' : 'Đã duyệt')
     : 'Đang chờ duyệt';
 
+  // Duyệt trực tiếp có 2 người duyệt ở chế độ tất cả: liệt kê từng người thay cho một tên.
+  const many = direct && direct.approvers.length >= 2 ? direct : null;
   return [
     submitted,
     {
       key: 'approve',
       label: stepName,
-      person: approverName,
+      person: many ? undefined : approverName,
       time: decidedTime,
-      sub: directStatus,
+      sub: many && !finished ? `${many.approvedCount}/${many.requiredCount} đã duyệt` : directStatus,
       state: rejected ? 'rejected' : finished ? 'done' : 'current',
+      ...(many
+        ? {
+            approvers: many.approvers.map((item) => ({
+              slotId: item.slotId,
+              label: item.label,
+              status: item.status,
+              actorName: item.actorName,
+              at: item.at,
+              resolvedByName: item.resolvedByName,
+            })),
+            modeLabel: approvalModeLabel('all', many.requiredCount) ?? undefined,
+          }
+        : {}),
     },
   ];
 }

@@ -4,6 +4,7 @@ import { AppIcon, useBrandSlot } from '@enterprise-platform/shared-ui';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { BrandLogo } from './brand-logo';
 import { ClassicHomeFallback } from './shell-icons';
+import { isCoreApp } from './core-apps';
 import { sortForLauncher } from './module-launcher-order';
 import { MODULE_SLOT_MAP, type ModuleSlotId } from './module-slots';
 import styles from './module-launcher.module.scss';
@@ -18,6 +19,16 @@ export interface LauncherModule {
   readonly icon: string | null;
   /** Trạng thái kích hoạt của tenant; khác `active` thì menu hiện mờ, không bấm được. */
   readonly entitlementStatus?: string;
+}
+
+/**
+ * Mục đang mở: phân hệ có khoá trùng `moduleKey`; ứng dụng lõi (Lịch biểu) không có khoá riêng trong khung nên nhận biết
+ * theo đường dẫn hiện tại.
+ */
+export function isCurrentModule(module: Pick<LauncherModule, 'key' | 'launchUrl'>, moduleKey: string, pathname?: string): boolean {
+  if (module.key === moduleKey) return true;
+  const path = pathname ?? (typeof window === 'undefined' ? '' : window.location.pathname);
+  return isCoreApp(module.key) && (path === module.launchUrl || path.startsWith(`${module.launchUrl}/`));
 }
 
 const isActive = (module: LauncherModule) => !module.entitlementStatus || module.entitlementStatus === 'active';
@@ -163,7 +174,7 @@ export function ModuleLauncherPanel({ modules, failed, moduleKey, homeHref, dash
       } else if (event.key === 'Enter' && hits[safeHit]) {
         event.preventDefault();
         onClose();
-        if (hits[safeHit].key !== moduleKey) window.location.assign(hits[safeHit].launchUrl);
+        if (!isCurrentModule(hits[safeHit], moduleKey)) window.location.assign(hits[safeHit].launchUrl);
       }
       return;
     }
@@ -186,8 +197,8 @@ export function ModuleLauncherPanel({ modules, failed, moduleKey, homeHref, dash
   };
 
   /** Bấm vào phân hệ đang mở thì chỉ đóng menu (Ctrl + bấm vẫn mở thẻ mới). */
-  const onPick = (event: MouseEvent, key: string) => {
-    if (key === moduleKey && !event.ctrlKey && !event.metaKey) event.preventDefault();
+  const onPick = (event: MouseEvent, module: LauncherModule) => {
+    if (isCurrentModule(module, moduleKey) && !event.ctrlKey && !event.metaKey) event.preventDefault();
     onClose();
   };
 
@@ -238,7 +249,7 @@ export function ModuleLauncherPanel({ modules, failed, moduleKey, homeHref, dash
                   aria-selected={index === safeHit}
                   className={index === safeHit ? `${styles.result} ${styles.resultActive}` : styles.result}
                   onMouseEnter={() => setHitIndex(index)}
-                  onClick={(event) => onPick(event, module.key)}
+                  onClick={(event) => onPick(event, module)}
                 >
                   <ModuleIcon module={module} />
                   <span className={styles.resultText}>{module.name}</span>
@@ -252,7 +263,7 @@ export function ModuleLauncherPanel({ modules, failed, moduleKey, homeHref, dash
                 <CardFace slot="shell.home" name="Trang chủ" glyph={(size) => <ClassicHomeFallback size={size} />} />
               </a>
               {ordered.map((module) => {
-                const current = module.key === moduleKey;
+                const current = isCurrentModule(module, moduleKey);
                 const tone = styles[`tone-${badgeColorOf(module.key)}`];
                 const face = (
                   <CardFace
@@ -276,7 +287,7 @@ export function ModuleLauncherPanel({ modules, failed, moduleKey, homeHref, dash
                     aria-current={current ? 'page' : undefined}
                     className={current ? `${styles.card} ${tone} ${styles.cardCurrent}` : `${styles.card} ${tone}`}
                     onKeyDown={onTileKey}
-                    onClick={(event) => onPick(event, module.key)}
+                    onClick={(event) => onPick(event, module)}
                   >
                     {face}
                   </a>

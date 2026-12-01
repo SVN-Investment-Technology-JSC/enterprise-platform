@@ -2226,6 +2226,24 @@ export interface MyWorkOverview {
   readonly today: string;
 }
 
+/**
+ * Việc của chính người gọi theo dự án, rút gọn để màn Danh sách dự án đoán vai "Bạn thực hiện" và "Chờ bạn thực hiện"
+ * mà không phải tải cả trang "Công việc của tôi". Chỉ tính việc còn mở (không `done`, không `cancelled`).
+ */
+export interface MyWorkProjectLoadEntry {
+  readonly projectId: string;
+  /** Số việc còn mở được giao cho tôi trong dự án. */
+  readonly open: number;
+  /** Trong đó số việc chưa bắt đầu (`todo`): việc đang chờ tôi làm. */
+  readonly notStarted: number;
+  /** Trong đó số việc quá hạn. */
+  readonly overdue: number;
+}
+
+export interface MyWorkProjectLoad {
+  readonly items: readonly MyWorkProjectLoadEntry[];
+}
+
 export interface MyWorkItemsPage {
   readonly items: readonly MyWorkItem[];
   /** Tổng số việc khớp bộ lọc của nhóm. */

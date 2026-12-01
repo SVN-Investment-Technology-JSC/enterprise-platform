@@ -1,4 +1,5 @@
 import { pendingDirectApproverNames } from '../infrastructure/hrm-direct-approver-names.js';
+import { directApprovalSummaries } from '../infrastructure/hrm-direct-approval.js';
 import { workflowProgressFilter } from '../infrastructure/hrm-workflow-filter.js';
 import {
   hasApprovalProgressed,
@@ -16,6 +17,7 @@ import {
   Patch,
   ConflictException,
   Get,
+  HttpCode,
   NotFoundException,
   Param,
   Post,
@@ -37,6 +39,7 @@ import { listAuditTrail } from '../infrastructure/hrm-audit-trail.js';
 import { procedureDefinitions } from '../infrastructure/hrm-work-references.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import {
+  HRM_REQUEST_TABLES,
   normalizeHrmRequestKind,
   saveHrmProcedureBinding,
 } from '../infrastructure/hrm-procedure-links.js';
@@ -51,6 +54,7 @@ import { initialProcedureAttributes } from '../infrastructure/hrm-procedure-brid
 import { loadSubtypeCatalog } from '../infrastructure/hrm-subtype-catalog.js';
 import {
   fetchProcedureProgress,
+  fetchProcedureStatuses,
   fetchPublishedProcedureDefinition,
   procedureUnavailable,
 } from '../infrastructure/hrm-procedure-api.js';
@@ -67,6 +71,8 @@ import { dayKindOf, lockEmployee } from '../infrastructure/hrm-time.js';
 import { yearEndChecklist } from '../infrastructure/hrm-leave-reconcile.js';
 
 type HrmRequestKind = ReturnType<typeof normalizeHrmRequestKind>;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Controller('v1')
 export class HrmOperationsController {
@@ -344,7 +350,7 @@ export class HrmOperationsController {
       kind,
       'reverse',
     );
-    const reason = requireText(body.reason, 'Lý do hủy hiệu lực', 2000);
+    const reason = requireText(body.reason, 'Lý do hủy phê duyệt', 2000);
     return {
       data: await reverseRequestByUser(pool, tenantId, {
         actor: principal.userId,
@@ -429,6 +435,47 @@ export class HrmOperationsController {
     };
   }
   /**
+   * Người duyệt từng đơn đi qua quy trình (ai đã duyệt, ai đang chờ, ai không cần duyệt nữa) cho cột "Người duyệt" của
+   * danh sách đơn: tối đa 100 hồ sơ mỗi lần, MỘT lần gọi sang Procedure (`/v1/internal/instances/status`), không N+1.
+   * Chỉ trả hồ sơ thuộc liên kết người gọi được xem (cùng phạm vi với `request-workflows`). Procedure không trả lời thì
+   * trả rỗng để danh sách vẫn hiện (cột rơi về nhãn cũ).
+   */
+  @Post('request-workflows/approvers')
+  @HttpCode(200)
+  async requestWorkflowApprovers(@Req() req: Request, @Body() body: { instanceIds?: unknown }) {
+    const context = await this.ctx.getContext(req, 'hrm.read'),
+      { pool, tenantId } = context;
+    const requested = Array.isArray(body?.instanceIds)
+      ? [...new Set(body.instanceIds.filter((id): id is string => typeof id === 'string' && UUID_PATTERN.test(id)))]
+      : [];
+    if (requested.length > 100)
+      throw new BadRequestException('Tối đa 100 hồ sơ mỗi lần.');
+    if (!requested.length) return { data: [] };
+    const all = this.ctx.has(context, 'hrm.request.read') || this.ctx.has(context, 'hrm.request.approve');
+    if (!all && !this.ctx.has(context, 'hrm.self.read')) return { data: [] };
+    const employeeId = all
+      ? null
+      : (await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId)).employeeId;
+    const visible = await pool.query<{ instance_id: string }>(
+      `SELECT DISTINCT instance_id::text AS instance_id FROM hrm_schema.procedure_links
+        WHERE tenant_id=$1 AND instance_id = ANY($2::uuid[])
+          AND ($3::uuid IS NULL OR employee_id=$3 OR (request_kind='shift_change' AND EXISTS(SELECT 1 FROM hrm_schema.shift_change_requests r WHERE r.tenant_id=$1 AND r.id=request_id AND r.swap_with_employee_id=$3)))`,
+      [tenantId, requested, employeeId],
+    );
+    const ids = visible.rows.map((row) => row.instance_id);
+    if (!ids.length) return { data: [] };
+    try {
+      const entries = await fetchProcedureStatuses(tenantId, ids);
+      return {
+        data: entries
+          .filter((entry) => entry.approvalSummary)
+          .map((entry) => ({ instanceId: entry.instanceId, approvalSummary: entry.approvalSummary })),
+      };
+    } catch {
+      return { data: [] };
+    }
+  }
+  /**
    * Người duyệt của các đơn đang chờ duyệt trực tiếp (không qua Procedure Engine). Đơn qua quy trình đã có người xử lý
    * ở `request-workflows`; đơn trực tiếp không có liên kết nên màn hình cần tên người duyệt từ đây để không hiện nhãn chung.
    */
@@ -452,6 +499,41 @@ export class HrmOperationsController {
             .map((item) => ({ requestKind: kind, requestId: item.requestId, assigneeName: item.names.join(', ') }));
         } catch {
           // Không xác định được người duyệt thì màn hình giữ nhãn chung, không làm hỏng danh sách đơn.
+          return [];
+        }
+      }),
+    );
+    return { data: lists.flat() };
+  }
+  /**
+   * Ai đã duyệt / ai chờ của các đơn DIRECT chế độ "tất cả phải duyệt" (cột "Người duyệt" và chi tiết đơn), kèm
+   * `approvedByMe` để ẩn nút duyệt của người đã duyệt phần mình. Cùng phạm vi đọc với `request-direct-approvers`.
+   * Tenant chưa áp migration 0091 thì trả rỗng.
+   */
+  @Get('request-direct-approvals')
+  async requestDirectApprovals(@Req() req: Request) {
+    const context = await this.ctx.getContext(req, 'hrm.read'),
+      { pool, tenantId } = context;
+    const all = this.ctx.has(context, 'hrm.request.read') || this.ctx.has(context, 'hrm.request.approve');
+    if (!all && !this.ctx.has(context, 'hrm.self.read')) return { data: [] };
+    const employeeId = all
+      ? null
+      : (await this.ctx.resolveEmployee(pool, tenantId, context.principal.userId)).employeeId;
+    const kinds = ['leave', 'ot', 'shift_change', 'business_trip', 'correction', 'advance', 'custom', 'profile_correction'] as const;
+    const lists = await Promise.all(
+      kinds.map(async (kind) => {
+        try {
+          const items = await directApprovalSummaries(pool, tenantId, kind, context.principal.userId);
+          if (!employeeId || !items.length) return items;
+          // Nhân viên chỉ xem đơn của mình.
+          const own = await pool.query<{ id: string }>(
+            `SELECT id::text AS id FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} WHERE tenant_id=$1 AND employee_id=$2 AND id = ANY($3::uuid[])`,
+            [tenantId, employeeId, items.map((item) => item.requestId)],
+          );
+          const mine = new Set(own.rows.map((row) => row.id));
+          return items.filter((item) => mine.has(item.requestId));
+        } catch {
+          // Không đọc được thì cột rơi về nhãn cũ, không làm hỏng danh sách.
           return [];
         }
       }),

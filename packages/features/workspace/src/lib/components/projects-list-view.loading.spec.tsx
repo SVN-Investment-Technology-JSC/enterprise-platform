@@ -12,6 +12,7 @@ jest.mock('../workspace-api', () => ({
   listProjectGroups: jest.fn().mockResolvedValue({ items: [], canEdit: false }),
   listTags: jest.fn().mockResolvedValue({ items: [] }),
   loadDirectory: jest.fn().mockResolvedValue({ people: [], degraded: false }),
+  loadMyWorkProjectLoad: jest.fn().mockResolvedValue({ items: [] }),
   listProjectReportGroups: jest.fn(),
   listMembers: jest.fn().mockResolvedValue({ items: [] }),
 }));
@@ -50,7 +51,7 @@ function deferred<T>() {
 async function openAllTab(props: { currentUserId?: string } = {}) {
   render(<ProjectsListView onOpenProject={jest.fn()} {...props} />);
   await act(async () => {
-    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }));
   });
 }
 

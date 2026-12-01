@@ -8,7 +8,9 @@ import {
 } from '@enterprise-platform/adapter-events';
 import {
   DEFAULT_NOTIFICATION_POLICIES,
+  DEFAULT_NOTIFICATION_WITHDRAWALS,
   NotificationPolicyRegistry,
+  NotificationWithdrawalRegistry,
 } from '@enterprise-platform/module-notifications';
 import { NotificationProcessor } from './app/notification-processor';
 import { NotificationMaintenanceLoop } from './app/notification-maintenance';
@@ -47,10 +49,20 @@ const runtimes = new PostgresNotificationTenantRuntimeRegistry(
   publisher,
 );
 const policies = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
-const processor = new NotificationProcessor(runtimes, policies);
+const processor = new NotificationProcessor(
+  runtimes,
+  policies,
+  new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS),
+);
 const consumer = new RabbitMqConsumer(rabbitUrl, {
   queue: 'notifications.domain.v1',
-  bindings: [...new Set(DEFAULT_NOTIFICATION_POLICIES.map((item) => item.eventType))],
+  // Sự kiện tạo thông báo và sự kiện gỡ nội dung (tin bị thu hồi) cùng một hàng đợi.
+  bindings: [
+    ...new Set([
+      ...DEFAULT_NOTIFICATION_POLICIES.map((item) => item.eventType),
+      ...DEFAULT_NOTIFICATION_WITHDRAWALS.map((item) => item.eventType),
+    ]),
+  ],
   prefetch: Number(process.env.NOTIFICATION_CONSUMER_PREFETCH ?? 16),
 });
 const consumerEnabled = featureFlag(

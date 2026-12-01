@@ -23,7 +23,7 @@ import {
   applyDocumentChanges,
   parseDocumentChanges,
 } from './hrm-profile-documents.js';
-import { isPunchList } from '../domain/correction-punches.js';
+import { isPunchList, legacySinglePunches } from '../domain/correction-punches.js';
 import { transitionLeave } from './hrm-leave-operations.js';
 import { approveOvertimeGroup, cascadeOvertimeGroupStatus } from './hrm-overtime.js';
 import { approveShiftChange } from './hrm-shift-change.js';
@@ -52,9 +52,15 @@ export async function approveAttendanceCorrection(
   await assertQuotaOnApprove(db, tenantId, 'correction', correction);
   await assertOpenDate(db, tenantId, date);
   // Đơn theo từng mốc giờ vào / ra: chỉ thay các giờ cùng loại trong ngày, giữ loại còn lại (không xoá cả ngày).
-  const punches = isPunchList(correction.corrected_sessions)
+  const storedPunches = isPunchList(correction.corrected_sessions)
     ? correction.corrected_sessions
     : [];
+  // Đơn cũ chỉ lưu một giờ vào HOẶC một giờ ra ở new_check_*: duyệt được như đơn theo mốc, không bắt gửi lại.
+  const punches = storedPunches.length
+    ? storedPunches
+    : correction.corrected_sessions
+      ? []
+      : legacySinglePunches(correction);
   const sessions = punches.length
     ? []
     : correction.corrected_sessions ||
@@ -78,6 +84,20 @@ export async function approveAttendanceCorrection(
     correction.employee_id,
   );
   const timezone = String(policy?.config_json.timezone || 'Asia/Ho_Chi_Minh');
+  // Duyệt lại sau khi hủy phê duyệt: mốc của lần duyệt trước vẫn còn (đã vô hiệu) nên mã sự kiện thêm số lần hủy.
+  const reversalsReady =
+    (await db.query(`SELECT to_regclass('hrm_schema.request_reversals') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+  const round = reversalsReady
+    ? Number(
+        (
+          await db.query(
+            `SELECT count(*)::int AS n FROM hrm_schema.request_reversals WHERE tenant_id=$1 AND request_kind='correction' AND request_id=$2`,
+            [tenantId, id],
+          )
+        ).rows[0]?.n ?? 0,
+      )
+    : 0;
+  const eventKey = (suffix: string) => (round ? `${id}:r${round}:${suffix}` : `${id}:${suffix}`);
   if (punches.length) {
     for (let index = 0; index < punches.length; index++) {
       const punch = punches[index];
@@ -95,7 +115,7 @@ export async function approveAttendanceCorrection(
           date,
           punch.kind,
           punch.at,
-          `${id}:p${index}:${punch.kind}`,
+          eventKey(`p${index}:${punch.kind}`),
           JSON.stringify({ correctionId: id }),
           actorId,
         ],
@@ -122,7 +142,7 @@ export async function approveAttendanceCorrection(
           date,
           kind,
           at,
-          `${id}:${index}:${kind}`,
+          eventKey(`${index}:${kind}`),
           JSON.stringify({ correctionId: id }),
           actorId,
         ],

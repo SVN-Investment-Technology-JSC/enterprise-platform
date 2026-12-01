@@ -1,4 +1,4 @@
-import { chatNotificationLink } from '@enterprise-platform/contracts-chat';
+import { CHAT_RECALLED_NOTICE_TITLE, chatNoticeTag, chatNotificationLink } from '@enterprise-platform/contracts-chat';
 import {
   notificationDeepLink,
   parseRealtimeEventEnvelope,
@@ -17,7 +17,8 @@ import {
   revokeFcmDeviceTokens,
   type FcmDeviceTokenRecord,
 } from './fcm.store.js';
-import { parseMessagePayload, pushMessageFor, type DispatchOutcome } from './push-dispatcher.js';
+import { parseMessagePayload, parseRecalledPayload, pushMessageFor, type DispatchOutcome } from './push-dispatcher.js';
+import { messageRecalled } from './push.store.js';
 
 const FCM_APP_NAME = 'enterprise-platform-fcm';
 /** Giới hạn tối đa mỗi lần gọi `sendEachForMulticast` của Firebase Admin SDK. */
@@ -51,6 +52,57 @@ export interface FcmMessagePayload {
     readonly body: string;
   };
   readonly data: Readonly<Record<string, string>>;
+  /**
+   * Thẻ thông báo trên máy (Android `notification.tag`, iOS `apns-collapse-id`): thông báo sau cùng thẻ thay thông báo
+   * trước. Tin chat dùng {@link chatNoticeTag} để khi thu hồi gửi bản thay thế đè lên thông báo cũ.
+   */
+  readonly tag?: string;
+}
+
+/** `apns-collapse-id` tối đa 64 byte; thẻ dài hơn thì bỏ (không thay thế được, nhưng vẫn gửi được). */
+const MAX_APNS_COLLAPSE_ID_BYTES = 64;
+
+/** Gói gửi `sendEachForMulticast` cho một nhóm token (tách ra để kiểm thử được mà không cần Firebase). */
+export function firebaseMulticastMessage(tokens: readonly string[], message: FcmMessagePayload) {
+  const tag = message.tag && Buffer.byteLength(message.tag, 'utf8') <= MAX_APNS_COLLAPSE_ID_BYTES ? message.tag : undefined;
+  return {
+    tokens: [...tokens],
+    notification: {
+      title: message.notification.title,
+      body: message.notification.body,
+    },
+    data: { ...message.data },
+    android: {
+      priority: 'high' as const,
+      notification: {
+        sound: 'default',
+        channelId: FCM_ANDROID_CHANNEL_ID,
+        priority: 'max' as const,
+        visibility: 'public' as const,
+        defaultSound: true,
+        defaultVibrateTimings: true,
+        ...(tag ? { tag } : {}),
+      },
+    },
+    apns: {
+      headers: {
+        'apns-priority': '10',
+        'apns-push-type': 'alert',
+        ...(tag ? { 'apns-collapse-id': tag } : {}),
+      },
+      payload: {
+        aps: {
+          alert: {
+            title: message.notification.title,
+            body: message.notification.body,
+          },
+          sound: 'default',
+          badge: 1,
+          contentAvailable: true,
+        },
+      },
+    },
+  };
 }
 
 export interface FcmSendItemResult {
@@ -95,42 +147,7 @@ export function firebaseAdminSender(env: NodeJS.ProcessEnv = process.env): FcmMu
       const results: FcmSendItemResult[] = [];
       for (let offset = 0; offset < tokens.length; offset += FCM_MULTICAST_LIMIT) {
         const chunk = tokens.slice(offset, offset + FCM_MULTICAST_LIMIT);
-        const batch = await messaging.sendEachForMulticast({
-          tokens: [...chunk],
-          notification: {
-            title: message.notification.title,
-            body: message.notification.body,
-          },
-          data: { ...message.data },
-          android: {
-            priority: 'high',
-            notification: {
-              sound: 'default',
-              channelId: FCM_ANDROID_CHANNEL_ID,
-              priority: 'max',
-              visibility: 'public',
-              defaultSound: true,
-              defaultVibrateTimings: true,
-            },
-          },
-          apns: {
-            headers: {
-              'apns-priority': '10',
-              'apns-push-type': 'alert',
-            },
-            payload: {
-              aps: {
-                alert: {
-                  title: message.notification.title,
-                  body: message.notification.body,
-                },
-                sound: 'default',
-                badge: 1,
-                contentAvailable: true,
-              },
-            },
-          },
-        });
+        const batch = await messaging.sendEachForMulticast(firebaseMulticastMessage(chunk, message));
         for (const item of batch.responses) {
           results.push(
             item.success
@@ -190,6 +207,8 @@ export class FcmPushDispatcher {
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
     const devices = await fcmTokensOf(db, recipients);
     if (devices.length === 0) return none;
+    // Tin đã thu hồi trong lúc chờ gửi thì không đẩy nội dung của nó nữa (đã tới máy thì không rút lại được).
+    if (await messageRecalled(db, payload.messageId)) return none;
 
     // Gom theo nội dung thông báo: người được @nhắc tên có tiêu đề riêng, còn lại dùng chung một lượt multicast.
     const groups = new Map<string, { readonly message: FcmMessagePayload; readonly records: FcmDeviceTokenRecord[] }>();
@@ -215,6 +234,7 @@ export class FcmPushDispatcher {
               deepLink,
               webLink: webLinkOf(deepLink),
             },
+            tag: chatNoticeTag(payload.messageId),
           },
           records: [device],
         });
@@ -227,6 +247,43 @@ export class FcmPushDispatcher {
     for (const group of groups.values()) {
       await this.dispatchBatch(group.records, group.message, sent, removed, failed);
     }
+    await markFcmSent(db, sent);
+    await removeFcmTokens(db, removed);
+    await markFcmFailed(db, failed);
+    return { sent: sent.length, removed: removed.length, failed: failed.length };
+  }
+
+  /**
+   * Tin bị thu hồi: gửi bản thay thế cùng thẻ (Android `tag`, iOS `apns-collapse-id`) cho những người lúc gửi đã được
+   * chọn nhận đẩy tin gốc, để thông báo cũ trên điện thoại bị thay bằng "Tin nhắn đã được thu hồi". Chỉ thay được thông
+   * báo của tin gửi từ bản có thẻ trở đi; ứng dụng đang mở (foreground) thì hiển thị do mã ứng dụng quyết định.
+   */
+  async handleChatRecall(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    const payload = parseRecalledPayload(raw);
+    if (!this.sender || !payload || payload.recipientUserIds.length === 0) return none;
+    if (!(await fcmTableReady(db))) return none;
+    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    const devices = await fcmTokensOf(db, recipients);
+    if (devices.length === 0) return none;
+    const deepLink = chatNotificationLink(payload.conversationId).slice(0, MAX_PUSH_DEEPLINK_LENGTH);
+    const message: FcmMessagePayload = {
+      notification: { title: CHAT_RECALLED_NOTICE_TITLE, body: '' },
+      data: {
+        type: 'chat.recalled',
+        module: 'chat',
+        targetId: payload.conversationId,
+        conversationId: payload.conversationId,
+        messageId: payload.messageId,
+        deepLink,
+        webLink: webLinkOf(deepLink),
+      },
+      tag: chatNoticeTag(payload.messageId),
+    };
+    const sent: string[] = [];
+    const removed: string[] = [];
+    const failed: string[] = [];
+    await this.dispatchBatch(devices, message, sent, removed, failed);
     await markFcmSent(db, sent);
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);

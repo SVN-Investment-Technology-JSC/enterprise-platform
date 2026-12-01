@@ -215,22 +215,33 @@ async function timedLeaveDays(
   };
   return { type, days, time };
 }
-export async function createLeave(
+/**
+ * Kiểm tra một đơn nghỉ theo đúng quy tắc khi tạo đơn (ngày nghỉ theo ca, chứng từ, trùng thời gian, quỹ phép) và trả số
+ * ngày đã chốt. `excludeRequestId`: đang sửa / gửi lại chính đơn đó nên không tính đơn này khi so trùng và khi cộng phần
+ * quỹ đang giữ chỗ. Gọi trong giao dịch.
+ */
+export async function assessLeave(
   db: PoolClient,
   tenant: string,
-  actor: string,
   body: CreateLeaveRequestPayload,
+  excludeRequestId?: string,
 ) {
   await lockEmployee(db, tenant, body.employeeId);
   const { type, days, time } = await leaveDays(db, tenant, body);
   // Nghỉ phép, công tác, làm thêm giờ đều ảnh hưởng bảng lương: không chồng ngày với đơn khác chờ duyệt / đã duyệt.
-  await assertNoRequestOverlap(db, tenant, body.employeeId, {
-    kind: 'leave',
-    fromDate: time.fromDate,
-    toDate: time.toDate,
-    fromAt: time.fromAt,
-    toAt: time.toAt,
-  });
+  await assertNoRequestOverlap(
+    db,
+    tenant,
+    body.employeeId,
+    {
+      kind: 'leave',
+      fromDate: time.fromDate,
+      toDate: time.toDate,
+      fromAt: time.fromAt,
+      toAt: time.toAt,
+    },
+    excludeRequestId ? { excludeRequestId } : {},
+  );
   const years = new Map<number, number>();
   for (const day of days) {
     const year = Number(day.date.slice(0, 4));
@@ -261,7 +272,7 @@ export async function createLeave(
         await todayInDb(db),
       );
       // Đơn nghỉ khác đang chờ duyệt cũng đã "chiếm" quỹ: không cho nhiều đơn cùng vượt quỹ rồi mới lỗi lúc duyệt.
-      const pending = await pendingReservedDays(db, tenant, body.employeeId, body.leaveTypeId, year);
+      const pending = await pendingReservedDays(db, tenant, body.employeeId, body.leaveTypeId, year, excludeRequestId);
       const available = Number(balance.remaining) + usable.extra - pending;
       const fmt = (n: number) => String(Math.round(n * 100) / 100);
       const detail = `còn ${fmt(Number(balance.remaining) + usable.extra)} ngày, đang chờ duyệt ${fmt(pending)} ngày, đơn này ${fmt(amount)} ngày`;
@@ -281,6 +292,16 @@ export async function createLeave(
             : `Quỹ phép năm ${year} không đủ (${detail}): loại nghỉ không cho ứng phép, chỉ dùng phần đã tích luỹ đến tháng hiện tại`,
         );
     }
+  return { type, days, time, isCompOff, deductsBalance };
+}
+
+export async function createLeave(
+  db: PoolClient,
+  tenant: string,
+  actor: string,
+  body: CreateLeaveRequestPayload,
+) {
+  const { days, time, isCompOff, deductsBalance } = await assessLeave(db, tenant, body);
   const base = [
     tenant,
     body.employeeId,
@@ -321,12 +342,15 @@ export async function createLeave(
   );
   return result.rows[0];
 }
+/** Duyệt, từ chối, hủy; PENDING = hủy phê duyệt đơn đã duyệt và đưa về chờ duyệt (trả lại quỹ đã trừ). */
+export type LeaveTransitionTarget = 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'PENDING';
+
 async function transitionLeaveRow(
   db: PoolClient,
   tenant: string,
   actor: string,
   id: string,
-  target: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+  target: LeaveTransitionTarget,
   reason?: string,
 ) {
   const result = await db.query(
@@ -336,10 +360,8 @@ async function transitionLeaveRow(
   const leave = result.rows[0];
   if (!leave) throw new NotFoundException('Không tìm thấy đơn nghỉ');
   if (leave.status === target) return leave;
-  if (
-    leave.status !== 'PENDING' &&
-    !(leave.status === 'APPROVED' && target === 'CANCELLED')
-  )
+  // PENDING là hủy phê duyệt đơn đã duyệt và đưa về chờ duyệt (chỉ từ APPROVED).
+  if (target === 'PENDING' ? leave.status !== 'APPROVED' : leave.status !== 'PENDING' && !(leave.status === 'APPROVED' && target === 'CANCELLED'))
     throw new ConflictException('Trạng thái đơn không cho phép thao tác này');
   await lockEmployee(db, tenant, leave.employee_id);
   if (target === 'APPROVED') await assertQuotaOnApprove(db, tenant, 'leave', leave);
@@ -399,14 +421,30 @@ async function transitionLeaveRow(
             : leave.status === 'APPROVED'
               ? -amount
               : 0;
-      const pendingDelta =
-        leave.status === 'PENDING' && leave.pending_held ? -amount : 0;
+      // Đơn cũ giữ chỗ quỹ khi gửi (pending_held): duyệt thì nhả phần giữ chỗ, hủy phê duyệt về chờ duyệt thì giữ chỗ lại.
+      const pendingDelta = !leave.pending_held
+        ? 0
+        : leave.status === 'PENDING'
+          ? -amount
+          : target === 'PENDING'
+            ? amount
+            : 0;
       const updated = await applyLeaveDelta(db, tenant, balance.id, {
         pending: pendingDelta,
         used: usedDelta,
         remaining: -usedDelta,
       });
-      if (usedDelta)
+      if (usedDelta) {
+        // Một đơn có thể duyệt, hủy phê duyệt rồi duyệt lại: mỗi lần là một bút toán riêng (khóa thêm số thứ tự).
+        const keyBase = `${id}:${target}:${part.year}`;
+        const repeats = Number(
+          (
+            await db.query(
+              `SELECT count(*)::int AS n FROM hrm_schema.leave_transactions WHERE tenant_id=$1 AND (operation_key=$2 OR operation_key LIKE $3)`,
+              [tenant, keyBase, `${keyBase}:r%`],
+            )
+          ).rows[0]?.n ?? 0,
+        );
         await db.query(
           `INSERT INTO hrm_schema.leave_transactions (tenant_id,employee_id,leave_type_id,transaction_type,days_changed,balance_after,reference_request_id,note,balance_year,operation_key,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
           [
@@ -419,10 +457,11 @@ async function transitionLeaveRow(
             id,
             reason || target,
             part.year,
-            `${id}:${target}:${part.year}`,
+            repeats ? `${keyBase}:r${repeats}` : keyBase,
             actor,
           ],
         );
+      }
     }
   if (
     target === 'APPROVED' &&
@@ -463,18 +502,30 @@ async function transitionLeaveRow(
     `SELECT to_jsonb(t)->>'comp_off' AS comp_off FROM hrm_schema.leave_types t WHERE t.tenant_id=$1 AND t.id=$2`,
     [tenant, leave.leave_type_id],
   );
-  if (compOff.rows[0]?.comp_off === 'true')
+  if (compOff.rows[0]?.comp_off === 'true') {
+    // Nghỉ bù giữ chỗ theo lô; đưa về chờ duyệt cần giữ chỗ lại nên bên gọi (hủy phê duyệt) không dùng đường này cho nghỉ bù.
+    if (target === 'PENDING')
+      throw new ConflictException('Đơn nghỉ bù chưa đưa về chờ duyệt được; cần hủy hẳn và lập đơn mới.');
     await settleCompOffRequest(db, tenant, actor, { employeeId: leave.employee_id, requestId: id, target });
-  const updated = await db.query(
-    `UPDATE hrm_schema.leave_requests SET status=$3::varchar,approved_by=$4,approved_at=now(),applied_at=CASE WHEN $3::varchar='APPROVED' THEN now() ELSE applied_at END,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
-    [tenant, id, target, actor],
-  );
+  }
+  const updated =
+    target === 'PENDING'
+      ? await db.query(
+          // Hủy phê duyệt: bỏ kết quả duyệt cũ, đơn chờ duyệt lại (quỹ đã trả lại ở trên, phần chờ duyệt tự giữ chỗ).
+          `UPDATE hrm_schema.leave_requests SET status='PENDING',approved_by=NULL,approved_at=NULL,applied_at=NULL,
+            updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 millisecond') WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+          [tenant, id],
+        )
+      : await db.query(
+          `UPDATE hrm_schema.leave_requests SET status=$3::varchar,approved_by=$4,approved_at=now(),applied_at=CASE WHEN $3::varchar='APPROVED' THEN now() ELSE applied_at END,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *`,
+          [tenant, id, target, actor],
+        );
   await db.query(
     `INSERT INTO hrm_schema.audit_log (tenant_id,actor_id,action,entity_id,detail) VALUES ($1,$2,$3,$4,$5)`,
     [
       tenant,
       actor,
-      `LEAVE_${target}`,
+      target === 'PENDING' ? 'LEAVE_REOPENED' : `LEAVE_${target}`,
       id,
       JSON.stringify({ reason, previousStatus: leave.status }),
     ],
@@ -492,7 +543,7 @@ export async function transitionLeave(
   tenant: string,
   actor: string,
   id: string,
-  target: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+  target: LeaveTransitionTarget,
   reason?: string,
 ) {
   const head = await db.query(`SELECT group_id FROM hrm_schema.leave_requests WHERE tenant_id=$1 AND id=$2`, [tenant, id]);
@@ -506,7 +557,12 @@ export async function transitionLeave(
   const result = await transitionLeaveRow(db, tenant, actor, id, target, reason);
   for (const member of members.rows) {
     if (member.id === id) continue;
-    const movable = target === 'CANCELLED' ? member.status === 'PENDING' || member.status === 'APPROVED' : member.status === 'PENDING';
+    const movable =
+      target === 'CANCELLED'
+        ? member.status === 'PENDING' || member.status === 'APPROVED'
+        : target === 'PENDING'
+          ? member.status === 'APPROVED'
+          : member.status === 'PENDING';
     if (!movable) continue;
     await transitionLeaveRow(db, tenant, actor, member.id as string, target, reason);
   }

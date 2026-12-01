@@ -49,6 +49,9 @@
       "path": "../../packages/platform/chat/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/platform/calendar/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/platform/brand/tsconfig.lib.json"
     },
     {
