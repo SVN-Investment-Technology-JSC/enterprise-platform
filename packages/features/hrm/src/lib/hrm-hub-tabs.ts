@@ -15,6 +15,7 @@ export interface HrmHubTabMeta {
 export const HRM_HUBS = {
   '/my-work': [
     { id: 'timesheet', label: 'Bảng công', permissions: ['hrm.self.read'] },
+    { id: 'leave', label: 'Phép của tôi', permissions: ['hrm.self.leave'] },
   ],
   '/profile': [
     { id: 'profile', label: 'Hồ sơ', permissions: ['hrm.self.read'] },

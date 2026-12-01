@@ -14,6 +14,7 @@ import {
 } from '../infrastructure/hrm-approval-policy.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service';
 import { HrmEmployeeController } from './hrm-employee.controller';
+import { HrmMyLeaveController } from './hrm-my-leave.controller';
 import { HrmPayrollController } from './hrm-payroll.controller';
 import { HrmSalaryController } from './hrm-salary.controller';
 
@@ -370,5 +371,52 @@ describe('HRM permission matrix: approval scope warning (no reporting line)', ()
       noReportingLine: false,
       message: null,
     });
+  });
+});
+
+describe('HRM permission matrix: Phép của tôi (hrm.self.leave) x role', () => {
+  /** Quyền cũ trước khi có hrm.self.leave, và người chỉ có quyền xem toàn tenant. */
+  const withoutSelfLeave = (...actions: string[]) => grant(...actions).filter((a) => a !== 'hrm.self.leave');
+  const extra = {
+    legacyEmployee: withoutSelfLeave(...template('employee')),
+    leaveReaderOnly: grant('hrm.self.read', 'hrm.leave.read', 'hrm.comp_off.view'),
+    leaveManager: grant('hrm.self.read', 'hrm.leave.manage', 'hrm.comp_off.adjust'),
+  } as const;
+  const everyone = { ...ROLES, ...extra };
+  const allowedRoles: string[] = ['self', 'managerApprove', 'managerAll', 'hrNoSalary', 'hrSalary', 'admin'];
+  /** Pool tối thiểu: tài khoản gắn với OWN_EMPLOYEE, mọi bảng khác rỗng (quỹ nghỉ bù tắt, chưa có quỹ phép). */
+  const minimalPool = () => {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('FROM core_schema.employees')) return { rows: [{ id: OWN_EMPLOYEE, full_name: 'Toi' }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    return { query, connect: async () => ({ query, release: () => undefined }) };
+  };
+  const routes: [string, (c: HrmMyLeaveController) => Promise<unknown>][] = [
+    ['GET me/leave-balances', (c) => c.myLeaveBalances(req)],
+    ['GET me/comp-off', (c) => c.myCompOff(req)],
+  ];
+
+  for (const [route, run] of routes)
+    for (const role of Object.keys(everyone) as (keyof typeof everyone)[]) {
+      const allowed = allowedRoles.includes(role);
+      it(`${route}: ${role} ${allowed ? 'allowed' : 'forbidden'}`, async () => {
+        const ctx = new StubContext(everyone[role], minimalPool());
+        const result = await outcome(() => run(new HrmMyLeaveController(ctx)));
+        expect(result.allowed).toBe(allowed);
+      });
+    }
+
+  it('quyền toàn tenant không thay cho quyền của chính mình và ngược lại', () => {
+    expect(extra.leaveReaderOnly).toEqual(expect.arrayContaining(['hrm.leave.read', 'hrm.comp_off.view']));
+    expect(extra.leaveReaderOnly).not.toContain('hrm.self.leave');
+    expect(ROLES.self).toContain('hrm.self.leave');
+    expect(ROLES.self).not.toContain('hrm.leave.read');
+    expect(ROLES.self).not.toContain('hrm.comp_off.view');
+  });
+
+  it('route khai @RequirePermission("hrm.self.leave") ở server', () => {
+    for (const handler of ['myLeaveBalances', 'myCompOff'] as const)
+      expect(Reflect.getMetadata('hrm:required-permission', HrmMyLeaveController.prototype[handler])).toBe('hrm.self.leave');
   });
 });

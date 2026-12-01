@@ -37,6 +37,11 @@ describe('HRM HTTP route registration after integration', () => {
     expect(routes).toContain('GET v1/approval-policy-settings');
     expect(routes).toContain('PUT v1/approval-policy-settings');
   });
+  it('exposes the self-service leave and comp-off endpoints (me/*)', () => {
+    const routes = registeredRoutes();
+    expect(routes).toContain('GET v1/me/leave-balances');
+    expect(routes).toContain('GET v1/me/comp-off');
+  });
   it('keeps one handler per method and route', () => {
     const routes = registeredRoutes();
     expect(routes.filter((route, i) => routes.indexOf(route) !== i)).toEqual([]);

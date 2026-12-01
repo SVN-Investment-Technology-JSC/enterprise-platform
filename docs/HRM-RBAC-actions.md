@@ -26,6 +26,7 @@ Tenant cần entitlement HRM hoạt động; tài khoản cần quyền truy c�
 | HRM · Ca và công | `hrm.attendance.read` | Xem công toàn tenant |
 | HRM · Ca và công | `hrm.attendance.import` | Nhập sự kiện từ máy chấm công |
 | HRM · Ca và công | `hrm.time.configure` | Cấu hình công, IP, GPS, lịch nghỉ |
+| HRM · Phép và đơn | `hrm.self.leave` | Xem phép năm và quỹ nghỉ bù của chính mình (họ `hrm.self.*`, tự kéo theo `hrm.self.read`; không bao hàm và không thay quyền toàn tenant bên dưới) |
 | HRM · Phép và đơn | `hrm.leave.read` | Xem quỹ phép và sổ phép toàn tenant |
 | HRM · Phép và đơn | `hrm.leave.manage` | Cấu hình, tích, chuyển và điều chỉnh quỹ phép |
 | HRM · Phép và đơn | `hrm.request.read` | Xem đơn nghiệp vụ toàn tenant |

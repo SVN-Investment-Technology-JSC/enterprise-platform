@@ -141,6 +141,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'hrm.self.attendance',
       'hrm.self.request',
       'hrm.self.payslip',
+      'hrm.self.leave',
     ],
   },
   {
