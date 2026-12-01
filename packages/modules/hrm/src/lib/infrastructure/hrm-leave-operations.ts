@@ -506,7 +506,12 @@ async function transitionLeaveRow(
     // Nghỉ bù giữ chỗ theo lô; đưa về chờ duyệt cần giữ chỗ lại nên bên gọi (hủy phê duyệt) không dùng đường này cho nghỉ bù.
     if (target === 'PENDING')
       throw new ConflictException('Đơn nghỉ bù chưa đưa về chờ duyệt được; cần hủy hẳn và lập đơn mới.');
-    await settleCompOffRequest(db, tenant, actor, { employeeId: leave.employee_id, requestId: id, target });
+    await settleCompOffRequest(db, tenant, actor, {
+      employeeId: leave.employee_id,
+      requestId: id,
+      target,
+      usage: { days: Number(leave.duration), usageDate: isoDate(leave.from_date) },
+    });
   }
   const updated =
     target === 'PENDING'

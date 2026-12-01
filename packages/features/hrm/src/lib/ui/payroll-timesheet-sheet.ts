@@ -6,7 +6,8 @@
 import type {
   HrmBoardDay,
   HrmBoardEmployee,
-  HrmOvertimeMonthSummary,
+  HrmCompOffMonthReport,
+  HrmCompOffMonthRow,
   HrmReportCell,
   HrmTimesheetBoard,
 } from '@enterprise-platform/contracts-hrm';
@@ -59,8 +60,8 @@ export const PAYROLL_CODES = {
   off: 'N',
   noPunch: 'x',
   missing: 0,
-  compOff: 'NB',
   online: 'ON',
+  onlineHalf: 'ON/2',
 } as const;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -95,31 +96,44 @@ function tripShare(day: HrmBoardDay): number {
 }
 
 /**
- * Nội dung ô ngày theo bảng ký hiệu: CT / CT/2 công tác, P / P/2 nghỉ có lương, KL / KL/2 nghỉ không lương, N ngày nghỉ tuần,
+ * Nội dung ô ngày theo bảng ký hiệu: CT / CT/2 công tác, P / P/2 nghỉ có lương (kể cả nghỉ bù: trang TH không tách nghỉ bù, chỉ trang QUY-NB), KL / KL/2 nghỉ không lương, N ngày nghỉ tuần,
  * x không chấm công, 0 thiếu công vào/ra, còn lại là số công thực tế (giữ nguyên số lẻ). Ô rỗng: chưa tới ngày hoặc chưa có lịch.
+ *
+ * ON, ON/2 (làm việc từ xa): ngày làm việc theo lịch có đơn làm việc từ xa đã duyệt (`day.remote`). Phần ngày làm từ xa là
+ * `day.remoteShare` (giao khoảng đơn với ca của ngày, quy đổi như đơn nghỉ): cả ngày (>= 1) ghi ON, nửa ngày ghi ON/2 như P/2, CT/2;
+ * ngày có `remote` mà thiếu `remoteShare` (dữ liệu cũ, app mobile) coi như cả ngày. Ưu tiên: công tác, nghỉ bù, nghỉ phép,
+ * nghỉ không lương cùng ngày (kể cả nửa ngày) thắng ON và ON/2 (nửa ngày remote cộng nửa ngày nghỉ cùng ngày giữ ký hiệu nghỉ/công tác,
+ * ON/2 không hiện); còn lại ngày có đơn làm việc từ xa đã duyệt luôn ghi ON / ON/2, kể cả khi có dữ liệu chấm công.
+ * ON không cộng vào "Ngày công làm việc" nên không được tính cơm ca (cơm ca = ngày công làm việc). ON/2: nửa ngày còn lại làm tại văn phòng
+ * nên cộng nửa ngày vào "Ngày công làm việc" (và cơm ca) và "Văn phòng"; cột "Làm Online" đếm ON + ON/2 * 0,5.
  */
 export function payrollDayCell(day: HrmBoardDay | undefined): string | number {
   if (!day) return '';
   const trip = tripShare(day);
   if (trip >= 1) return PAYROLL_CODES.trip;
   const leave = day.leave && day.leave.days > 0 ? day.leave : null;
-  if (leave && leave.days >= 1) return leave.paid || leave.annual ? PAYROLL_CODES.paid : PAYROLL_CODES.unpaid;
+  // Nghỉ bù là nghỉ có phép: ô ngày ghi P hoặc P/2 như phép thường, không có ký hiệu riêng.
+  const paidLeave = leave ? leave.paid || leave.annual || (leave.compOffDays ?? 0) > 0 : false;
+  if (leave && leave.days >= 1) return paidLeave ? PAYROLL_CODES.paid : PAYROLL_CODES.unpaid;
   if (trip > 0) return PAYROLL_CODES.tripHalf;
-  if (leave) return leave.paid || leave.annual ? PAYROLL_CODES.paidHalf : PAYROLL_CODES.unpaidHalf;
+  if (leave) return paidLeave ? PAYROLL_CODES.paidHalf : PAYROLL_CODES.unpaidHalf;
+  const remoteShare = day.remote === true && day.kind === 'WORK' ? (day.remoteShare ?? 1) : 0;
+  const remote = remoteShare >= 1 ? PAYROLL_CODES.online : remoteShare > 0 ? PAYROLL_CODES.onlineHalf : null;
   switch (day.status) {
     case 'OFF':
       return PAYROLL_CODES.off;
     case 'HOLIDAY':
       return day.workdayUnits > 0 ? round2(day.workdayUnits) : PAYROLL_CODES.off;
     case 'ABNORMAL':
-      return PAYROLL_CODES.missing;
+      return remote ?? PAYROLL_CODES.missing;
     case 'ABSENT':
-      return PAYROLL_CODES.noPunch;
+      return remote ?? PAYROLL_CODES.noPunch;
     case 'NO_SCHEDULE':
-    case 'FUTURE':
       return '';
+    case 'FUTURE':
+      return remote ?? '';
     default:
-      return round2(day.workdayUnits);
+      return remote ?? round2(day.workdayUnits);
   }
 }
 
@@ -134,7 +148,10 @@ export function payrollRowTotals(cells: readonly (string | number)[]): {
 } {
   const count = (code: string | number) => cells.filter((c) => c === code).length;
   const numeric = cells.reduce<number>((n, c) => n + (typeof c === 'number' ? c : 0), 0);
-  const halves = count(PAYROLL_CODES.paidHalf) + count(PAYROLL_CODES.tripHalf) + count(PAYROLL_CODES.unpaidHalf);
+  const halves =
+    count(PAYROLL_CODES.paidHalf) + count(PAYROLL_CODES.tripHalf) + count(PAYROLL_CODES.unpaidHalf);
+  // ON/2: nửa ngày làm tại văn phòng nên tính 0,5 công (và cơm ca) và 0,5 văn phòng; nửa còn lại là làm online.
+  const onlineHalf = count(PAYROLL_CODES.onlineHalf);
   return {
     workdays: round2(
       numeric +
@@ -142,14 +159,15 @@ export function payrollRowTotals(cells: readonly (string | number)[]): {
         count(PAYROLL_CODES.paidHalf) +
         count(PAYROLL_CODES.trip) +
         count(PAYROLL_CODES.tripHalf) +
-        count(PAYROLL_CODES.unpaidHalf) * 0.5,
+        count(PAYROLL_CODES.unpaidHalf) * 0.5 +
+        onlineHalf * 0.5,
     ),
-    office: round2(numeric + halves * 0.5),
+    office: round2(numeric + (halves + onlineHalf) * 0.5),
     paidLeave: round2(count(PAYROLL_CODES.paid) + count(PAYROLL_CODES.paidHalf) * 0.5),
     unpaid: round2(
       count(PAYROLL_CODES.missing) + count(PAYROLL_CODES.noPunch) + count(PAYROLL_CODES.unpaid) + count(PAYROLL_CODES.unpaidHalf) * 0.5,
     ),
-    online: count(PAYROLL_CODES.online),
+    online: round2(count(PAYROLL_CODES.online) + onlineHalf * 0.5),
     trip: round2(count(PAYROLL_CODES.trip) + count(PAYROLL_CODES.tripHalf) * 0.5),
   };
 }
@@ -167,12 +185,20 @@ export function dayCapacity(scheduledMinutes: number): number {
  * Số công phải trừ khỏi "Ngày công làm việc" vì ô P, P/2, CT, CT/2 rơi vào ngày nghỉ hoặc thứ Bảy: mỗi ô tính 1 trong công thức,
  * nhưng ngày đó chỉ có sức chứa 0 (Chủ nhật, lễ) hoặc 0,5 (thứ Bảy). Theo bảng công tháng 10 của công ty: CT chủ nhật không tính
  * công (giờ làm đã vào giờ làm thêm), CT thứ Bảy tính 0,5.
+ * ON/2 chỉ cộng 0,5 công (phần làm tại văn phòng) nên chỉ trừ nửa phần chênh sức chứa: ON/2 thứ Bảy (sức chứa 0,5) trừ 0,25.
  */
 export function payrollOffDayDeduction(cells: readonly (string | number)[], capacities: readonly number[]): number {
-  const counted = new Set<string | number>([PAYROLL_CODES.paid, PAYROLL_CODES.paidHalf, PAYROLL_CODES.trip, PAYROLL_CODES.tripHalf]);
+  const counted = new Set<string | number>([
+    PAYROLL_CODES.paid,
+    PAYROLL_CODES.paidHalf,
+    PAYROLL_CODES.trip,
+    PAYROLL_CODES.tripHalf,
+  ]);
   let total = 0;
   cells.forEach((c, i) => {
-    if (counted.has(c)) total += Math.max(0, 1 - (capacities[i] ?? 1));
+    const missing = Math.max(0, 1 - (capacities[i] ?? 1));
+    if (counted.has(c)) total += missing;
+    else if (c === PAYROLL_CODES.onlineHalf) total += missing * 0.5;
   });
   return round2(total);
 }
@@ -189,8 +215,8 @@ const LEGEND: readonly { code: string | number; label: string }[] = [
   { code: PAYROLL_CODES.tripHalf, label: 'Nửa công tác' },
   { code: PAYROLL_CODES.unpaid, label: 'Nghỉ không lương' },
   { code: PAYROLL_CODES.unpaidHalf, label: 'Nửa ngày nghỉ không lương' },
-  { code: PAYROLL_CODES.compOff, label: 'Nghỉ bù cho ngày làm thêm' },
-  { code: PAYROLL_CODES.online, label: 'Làm online (điền tay)' },
+  { code: PAYROLL_CODES.online, label: 'Làm việc từ xa (đơn remote đã duyệt)' },
+  { code: PAYROLL_CODES.onlineHalf, label: 'Nửa ngày làm việc từ xa' },
 ];
 
 const WEEKDAY = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
@@ -210,9 +236,7 @@ export type PayrollColumnKey =
   | 'paidLeave'
   | 'unpaid'
   | 'online'
-  | 'trip'
-  | 'tripOff'
-  | 'nightRest';
+  | 'trip';
 
 export const PAYROLL_COLUMNS: readonly { key: PayrollColumnKey; label: string; summary: boolean; locked?: boolean }[] = [
   { key: 'name', label: 'Họ và tên', summary: false, locked: true },
@@ -229,8 +253,6 @@ export const PAYROLL_COLUMNS: readonly { key: PayrollColumnKey; label: string; s
   { key: 'unpaid', label: 'Không lương/ không chấm công', summary: true },
   { key: 'online', label: 'Làm Online', summary: true },
   { key: 'trip', label: 'Công tác', summary: true },
-  { key: 'tripOff', label: 'Trừ CT/phép ngày nghỉ, thứ Bảy', summary: true },
-  { key: 'nightRest', label: 'Trừ ngày nghỉ sau ca đêm', summary: true },
 ];
 
 /** Cột đang hiển thị (xem trước và xuất cùng một lựa chọn). */
@@ -246,15 +268,18 @@ export interface PayrollOptions {
   readonly tripsSheet: boolean;
   /** Trang LTG-CĐ (làm thêm giờ, ca đêm). */
   readonly overtimeSheet: boolean;
+  /** Trang QUY-NB (làm thêm theo chính sách và quỹ nghỉ bù). */
+  readonly fundSheet: boolean;
 }
 
 export const DEFAULT_PAYROLL_OPTIONS: PayrollOptions = {
-  columns: ['name', 'position', 'days', 'standard', 'workdays', 'meal', 'overtime', 'office', 'paidLeave', 'unpaid', 'online', 'trip', 'tripOff', 'nightRest'],
+  columns: ['name', 'position', 'days', 'standard', 'workdays', 'meal', 'overtime', 'office', 'paidLeave', 'unpaid', 'online', 'trip'],
   weekdayRow: true,
   legend: true,
   formulas: true,
   tripsSheet: true,
   overtimeSheet: true,
+  fundSheet: true,
 };
 
 export interface PayrollInput {
@@ -262,16 +287,18 @@ export interface PayrollInput {
   readonly employees: readonly HrmBoardEmployee[];
   readonly month: string;
   /** Tổng hợp làm thêm theo chính sách; null khi chưa bật quy tắc làm thêm hoặc không đọc được. */
-  readonly overtime: readonly HrmOvertimeMonthSummary[] | null;
+  readonly overtime: readonly HrmCompOffMonthRow[] | null;
   readonly trips: readonly Record<string, HrmReportCell>[];
   readonly overtimeRequests: readonly Record<string, HrmReportCell>[];
+  /** Báo cáo làm thêm và quỹ nghỉ bù của tháng; null khi không đọc được. */
+  readonly fund?: HrmCompOffMonthReport | null;
   readonly options?: PayrollOptions;
 }
 
 /** Giờ làm thêm/ca đêm của nhân viên: theo chính sách làm thêm khi đã bật, ngược lại cộng giờ làm thêm đã duyệt trong bảng công. */
 export function payrollOvertimeHours(
   emp: HrmBoardEmployee,
-  summary: readonly HrmOvertimeMonthSummary[] | null,
+  summary: readonly HrmCompOffMonthRow[] | null,
 ): number {
   if (summary) return round2(summary.find((s) => s.employeeId === emp.employeeId)?.payrollHours ?? 0);
   return round2(emp.totals.otMinutes / 60);
@@ -281,7 +308,7 @@ export function payrollOvertimeHours(
 export function payrollEmployeeFigures(
   emp: HrmBoardEmployee,
   calendar: readonly { readonly date: string }[],
-  overtime: readonly HrmOvertimeMonthSummary[] | null,
+  overtime: readonly HrmCompOffMonthRow[] | null,
 ) {
   const cells = calendar.map((d) => payrollDayCell(emp.days[d.date]));
   const totals = payrollRowTotals(cells);
@@ -385,10 +412,14 @@ export function buildPayrollMainSheet(input: PayrollInput): PayrollMainSheet {
   const pad = (cells: PayrollCell[]): PayrollCell[] => [...cells, ...Array.from({ length: Math.max(0, width - cells.length) }, () => blank())];
   const fullMerge = (r: number, c1: number, c2: number) => merges.push({ s: { r, c: c1 }, e: { r, c: c2 } });
 
+  // Theo bảng chấm công mẫu của công ty: dòng 1 tên công ty và dòng 2 địa chỉ (để trống), dòng 3 tiêu đề, dòng 4 tháng, dòng 5
+  // trống, dòng 6 - 7 tiêu đề cột (thứ, ngày) rồi dữ liệu từ dòng 8.
+  rows.push(pad([]));
+  rows.push(pad([]));
   rows.push(pad([text('BẢNG CHẤM CÔNG', 'title')]));
-  fullMerge(0, 0, width - 1);
+  fullMerge(2, 0, width - 1);
   rows.push(pad([text(`THÁNG ${mm} NĂM ${year}`, 'subtitle')]));
-  fullMerge(1, 0, width - 1);
+  fullMerge(3, 0, width - 1);
   rows.push(pad([]));
 
   const headerStart = rows.length;
@@ -419,18 +450,19 @@ export function buildPayrollMainSheet(input: PayrollInput): PayrollMainSheet {
     const figures = payrollEmployeeFigures(emp, days, input.overtime);
     const range = hasDays ? `${dayFirst}${excelRow}:${dayLast}${excelRow}` : '';
     const count = (code: string | number) => `COUNTIF(${range},${typeof code === 'number' ? code : `"${code}"`})`;
-    const cell = (key: PayrollSummaryKey): string => `${columnLetter(colOf(key))}${excelRow}`;
+    const cell = (key: Exclude<PayrollSummaryKey, 'tripOff' | 'nightRest'>): string => `${columnLetter(colOf(key))}${excelRow}`;
     const formulaOf: Partial<Record<PayrollSummaryKey, string>> = hasDays && formulas
       ? {
           workdays:
-            `SUM(${range})+${count('P')}+${count('P/2')}+${count('CT')}+${count('CT/2')}+${count('KL/2')}*0.5` +
-            // Trừ CT/phép rơi vào ngày nghỉ, thứ Bảy và ngày nghỉ sau ca đêm: lấy từ ô cột trừ, hoặc số cố định khi cột bị ẩn.
-            `-${colOf('tripOff') >= 0 ? cell('tripOff') : figures.summary.tripOff}` +
-            `-${colOf('nightRest') >= 0 ? cell('nightRest') : figures.summary.nightRest}`,
-          office: `SUM(${range})+(${count('P/2')}+${count('CT/2')}+${count('KL/2')})*0.5`,
+            `SUM(${range})+${count('P')}+${count('P/2')}+${count('CT')}+${count('CT/2')}+${count('KL/2')}*0.5+${count('ON/2')}*0.5` +
+            // Trừ CT/phép rơi vào ngày nghỉ, thứ Bảy và ngày nghỉ sau ca đêm: số cố định nằm trong công thức (như bảng công
+            // tháng 10 của công ty), không có cột riêng; sửa tay số này thì cột tổng tự tính lại.
+            (figures.summary.tripOff > 0 ? `-${figures.summary.tripOff}` : '') +
+            (figures.summary.nightRest > 0 ? `-${figures.summary.nightRest}` : ''),
+          office: `SUM(${range})+(${count('P/2')}+${count('CT/2')}+${count('KL/2')}+${count('ON/2')})*0.5`,
           paidLeave: `${count('P')}+${count('P/2')}*0.5`,
           unpaid: `${count(0)}+${count('x')}+${count('KL')}+${count('KL/2')}*0.5`,
-          online: count('ON'),
+          online: `${count('ON')}+${count('ON/2')}*0.5`,
           trip: `${count('CT')}+${count('CT/2')}*0.5`,
         }
       : {};
@@ -474,10 +506,18 @@ export function buildPayrollMainSheet(input: PayrollInput): PayrollMainSheet {
     rows.push(pad([]));
     rows.push(pad([text('GHI CHÚ', 'group')]));
     fullMerge(rows.length - 1, 0, Math.min(2, width - 1));
+    const firstLegend = rows.length;
     for (const l of LEGEND) {
       const row = pad([{ v: l.code, s: 'legend' }, text(l.label, 'text'), text('', 'text')]);
       if (width > 2) fullMerge(rows.length, 1, 2);
       rows.push(row);
+    }
+    // Khối ký tên bên phải bảng ký hiệu, như bảng chấm công mẫu: "PHÒNG HC - TH" và "TRƯỞNG PHÒNG" đặt ngang hàng các cột tổng.
+    if (summaryStart > 3 && width - summaryStart >= 2) {
+      ['PHÒNG HC - TH', 'TRƯỞNG PHÒNG'].forEach((label, i) => {
+        rows[firstLegend + i]![summaryStart] = text(label, 'group');
+        fullMerge(firstLegend + i, summaryStart, width - 1);
+      });
     }
   }
 
@@ -499,7 +539,8 @@ export function buildPayrollMainSheet(input: PayrollInput): PayrollMainSheet {
   };
 }
 
-const TRIP_HEAD = ['STT', 'Tên nhân viên', 'Mô tả', 'Lý do công tác', 'Từ ngày', 'Đến ngày', 'Số ngày', 'Mã dự án liên quan', 'Dự án liên quan'];
+// Theo bảng mẫu: cột "Số ngày" chia hai cột con "Ko GĐĐ" và "Có GĐĐ"; số ngày công tác của đơn nằm ở cột "Có GĐĐ".
+const TRIP_HEAD = ['STT', 'Tên nhân viên', 'Mô tả', 'Lý do công tác', 'Từ ngày', 'Đến ngày', 'Số ngày', '', 'Mã dự án liên quan', 'Dự án liên quan'];
 
 function groupByEmployee(
   rows: readonly Record<string, HrmReportCell>[],
@@ -525,6 +566,11 @@ function buildTripSheet(input: PayrollInput): PayrollSheet {
   rows.push(pad([text(`BẢNG CÔNG TÁC THÁNG ${mm}/${year}`, 'title')]));
   merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: width - 1 } });
   rows.push(TRIP_HEAD.map((h) => text(h, 'head')));
+  rows.push(TRIP_HEAD.map((_, i) => text(i === 6 ? 'Ko GĐĐ' : i === 7 ? 'Có GĐĐ' : '', 'head')));
+  for (let c = 0; c < width; c += 1) {
+    if (c === 6) merges.push({ s: { r: 1, c: 6 }, e: { r: 1, c: 7 } });
+    else if (c !== 7) merges.push({ s: { r: 1, c }, e: { r: 2, c } });
+  }
   for (const group of groupByEmployee(input.trips, input.employees)) {
     rows.push(pad([text(`${group.emp.employeeName} (${group.rows.length})`, 'group')]));
     merges.push({ s: { r: rows.length - 1, c: 0 }, e: { r: rows.length - 1, c: width - 1 } });
@@ -537,6 +583,7 @@ function buildTripSheet(input: PayrollInput): PayrollSheet {
         text(String(r['reasonName'] ?? ''), 'textWrap'),
         text(dateVn(r['startDate']), 'num'),
         text(dateVn(r['endDate']), 'num'),
+        text('', 'num'),
         text(Number(r['days'] ?? 0), 'num'),
         text(String(r['projectCode'] ?? ''), 'textWrap'),
         text(String(r['projectName'] ?? ''), 'textWrap'),
@@ -546,13 +593,16 @@ function buildTripSheet(input: PayrollInput): PayrollSheet {
     const sum = group.rows.reduce((n, r) => n + Number(r['days'] ?? 0), 0);
     const total = pad([text('TỔNG', 'total')]);
     for (let c = 1; c < width; c += 1) total[c] = text('', 'total');
-    total[6] = { v: round2(sum), f: `SUM(G${first}:G${last})`, s: 'totalNum' };
+    total[6] = { v: 0, f: `SUM(G${first}:G${last})`, s: 'totalNum' };
+    total[7] = { v: round2(sum), f: `SUM(H${first}:H${last})`, s: 'totalNum' };
     merges.push({ s: { r: rows.length, c: 0 }, e: { r: rows.length, c: 5 } });
     rows.push(total);
   }
-  return { name: 'CT', rows, merges, widths: [6, 22, 34, 24, 12, 12, 9, 18, 40], heights: { 1: 28 } };
+  return { name: 'CT', rows, merges, widths: [6, 22, 34, 24, 12, 12, 9, 9, 18, 40], heights: { 1: 24, 2: 20 } };
 }
 
+// Cấu trúc theo bảng mẫu: A-F thông tin đơn, G giờ từng khoảng, H tổng giờ của đơn, I-J giờ làm thêm và giờ ca đêm đã phân loại,
+// K giờ làm thêm được tính (trần tháng), L-M phần vượt quy ra nghỉ bù tháng kế tiếp, N ghi chú ngày nghỉ sau ca đêm.
 const OT_HEAD = [
   'Họ và tên',
   'Từ ngày',
@@ -562,21 +612,48 @@ const OT_HEAD = [
   'Thời gian làm thêm',
   'Số giờ làm thêm + Ca đêm',
   'Tổng cộng giờ',
+  'Trong đó',
+  '',
+  'Giờ làm thêm được tính',
+  'Giờ làm thêm quy ra ngày nghỉ bù tháng kế tiếp',
+  '',
+  'Ghi chú',
 ];
-const OT_SUMMARY = ['Làm thêm giờ', 'Làm ca đêm', 'Giờ tính lương (làm thêm + ca đêm)', 'Giờ làm thêm vượt trần', 'Ngày nghỉ bù đề xuất'];
+const OT_SUB_HEAD = ['', '', '', '', '', '', '', '', 'Làm thêm giờ', 'Làm ca đêm', '', 'Số giờ', 'Số ngày', ''];
+
+/** "Nghỉ 08 ngày: 06-07-08/10" hoặc "Nghỉ nửa ngày: 05-07/10" từ các ngày nghỉ sau ca đêm (cùng một tháng). */
+export function nightRestNote(dates: readonly { readonly date: string; readonly fraction: number }[]): string {
+  const part = (list: readonly { readonly date: string }[]) =>
+    list.map((d) => d.date.slice(8, 10)).join('-') + '/' + list[0]!.date.slice(5, 7);
+  const full = dates.filter((d) => d.fraction >= 1);
+  const half = dates.filter((d) => d.fraction < 1);
+  const lines: string[] = [];
+  if (full.length) lines.push(`Nghỉ ${String(full.length).padStart(2, '0')} ngày: ${part(full)}`);
+  if (half.length) lines.push(`Nghỉ nửa ngày: ${part(half)}`);
+  return lines.join('\n');
+}
 
 function buildOvertimeSheet(input: PayrollInput): PayrollSheet {
   const [year, mm] = input.month.split('-');
   const rows: PayrollCell[][] = [];
   const merges: PayrollSheet['merges'][number][] = [];
-  const width = OT_HEAD.length + OT_SUMMARY.length;
+  const width = OT_HEAD.length;
   const pad = (cells: PayrollCell[]) => [...cells, ...Array.from({ length: width - cells.length }, () => blank())];
   rows.push(pad([text(`BẢNG LÀM THÊM GIỜ - CA ĐÊM THÁNG ${mm}/${year}`, 'title')]));
   merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: width - 1 } });
-  rows.push([...OT_HEAD, ...OT_SUMMARY].map((h) => text(h, 'head')));
+  rows.push(OT_HEAD.map((h) => text(h, 'head')));
+  rows.push(OT_SUB_HEAD.map((h) => text(h, 'head')));
+  for (let c = 0; c < width; c += 1) {
+    if (c === 8 || c === 11) merges.push({ s: { r: 1, c }, e: { r: 1, c: c + 1 } });
+    else if (c !== 9 && c !== 12) merges.push({ s: { r: 1, c }, e: { r: 2, c } });
+  }
   for (const group of groupByEmployee(input.overtimeRequests, input.employees)) {
     const first = rows.length + 1;
     for (const r of group.rows) {
+      const total = Number(r['totalHours'] ?? 0);
+      // Đơn đã có ca phân loại thì lấy theo đó; chưa có (tháng chưa bật quy tắc) thì toàn bộ là giờ làm thêm.
+      const night = r['nightHoursFinal'] === null || r['nightHoursFinal'] === undefined ? 0 : Number(r['nightHoursFinal']);
+      const ot = r['otHoursFinal'] === null || r['otHoursFinal'] === undefined ? total : Number(r['otHoursFinal']);
       rows.push(
         pad([
           text(group.emp.employeeName, 'text'),
@@ -586,19 +663,32 @@ function buildOvertimeSheet(input: PayrollInput): PayrollSheet {
           text(String(r['projectName'] ?? ''), 'textWrap'),
           text(String(r['windows'] ?? ''), 'textWrap'),
           text(String(r['hours'] ?? ''), 'num'),
-          text(Number(r['totalHours'] ?? 0), 'num'),
+          text(total, 'num'),
+          text(round2(ot), 'num'),
+          text(round2(night), 'num'),
         ]),
       );
     }
     const last = rows.length;
-    const hours = group.rows.reduce((n, r) => n + Number(r['totalHours'] ?? 0), 0);
-    const policy = input.overtime?.find((s) => s.employeeId === group.emp.employeeId) ?? null;
+    const totalRow = rows.length; // chỉ số dòng (0-based) của dòng TỔNG; số dòng Excel là +1
+    const excelTotal = totalRow + 1;
+    const sumOt = round2(group.rows.reduce((n, r) => n + (r['otHoursFinal'] == null ? Number(r['totalHours'] ?? 0) : Number(r['otHoursFinal'])), 0));
+    const sumNight = round2(group.rows.reduce((n, r) => n + (r['nightHoursFinal'] == null ? 0 : Number(r['nightHoursFinal'])), 0));
     const total = pad([text('TỔNG', 'total')]);
     for (let c = 1; c < width; c += 1) total[c] = text('', 'total');
-    total[7] = { v: round2(hours), f: `SUM(H${first}:H${last})`, s: 'totalNum' };
+    total[8] = { v: sumOt, f: `SUM(I${first}:I${last})`, s: 'totalNum' };
+    total[9] = { v: sumNight, f: `SUM(J${first}:J${last})`, s: 'totalNum' };
+    const policy = input.overtime?.find((s) => s.employeeId === group.emp.employeeId) ?? null;
     if (policy) {
-      const values = [policy.countedOtHours, policy.nightHours, policy.payrollHours, policy.excessOtHours, policy.compDays];
-      values.forEach((v, i) => (total[OT_HEAD.length + i] = text(round2(v), 'totalNum')));
+      // K-N nằm ở dòng đầu của nhân viên và gộp dọc hết các dòng đơn, như bảng mẫu.
+      const counted = round2(policy.countedOtHours);
+      const over = round2(sumOt - counted);
+      const head = rows[first - 1]!;
+      head[10] = { v: counted, s: 'num' };
+      head[11] = { v: over, f: `I${excelTotal}-K${first}`, s: 'num' };
+      head[12] = { v: round2((over / 8) * 1.5), f: `L${first}/8*1.5`, s: 'num' };
+      head[13] = text(nightRestNote(policy.nightRestDates), 'textWrap');
+      for (const c of [10, 11, 12, 13]) if (last > first) merges.push({ s: { r: first - 1, c }, e: { r: last - 1, c } });
     }
     merges.push({ s: { r: rows.length, c: 0 }, e: { r: rows.length, c: 6 } });
     rows.push(total);
@@ -607,16 +697,107 @@ function buildOvertimeSheet(input: PayrollInput): PayrollSheet {
     name: 'LTG-CĐ',
     rows,
     merges,
-    widths: [22, 12, 12, 34, 34, 28, 16, 12, 12, 12, 16, 14, 14],
-    heights: { 1: 44 },
+    widths: [22, 12, 12, 34, 34, 28, 16, 12, 12, 12, 14, 12, 12, 30],
+    heights: { 1: 30, 2: 20 },
   };
 }
 
-/** Ba trang của tệp xuất lương: TH (bảng chấm công), CT (công tác), LTG-CĐ (làm thêm giờ, ca đêm). */
+
+const FUND_HEAD = [
+  'Họ và tên',
+  'Giờ làm thêm thực tế',
+  'Giờ làm thêm tính lương (đã áp trần)',
+  'Giờ vượt trần',
+  'Giờ ca đêm',
+  'Giờ làm thêm/ Ca đêm (cột trên bảng công)',
+  'Ngày nghỉ bù đề xuất từ giờ vượt trần',
+  'Ngày nghỉ sau ca đêm',
+  'Nghỉ bù đã nghỉ trong tháng (ngày)',
+  'Trong đó chưa trừ vào quỹ (ngày)',
+  'Nghỉ bù chờ duyệt (ngày)',
+  'Đã chuyển vào quỹ cho tháng này (ngày)',
+  'Quỹ còn dùng được (ngày)',
+  'Đang giữ chỗ (ngày)',
+];
+
+/**
+ * Trang quỹ nghỉ bù: giờ làm thêm theo chính sách (giờ thực tế, trần, giờ vượt trần, ca đêm), ngày nghỉ bù đã nghỉ trong tháng
+ * (đã gồm trong cột Phép (ô P) của trang TH) và số dư quỹ. Tháng chưa bật quy tắc làm thêm thì chỉ có giờ làm thêm theo đơn đã duyệt.
+ */
+function buildFundSheet(input: PayrollInput): PayrollSheet {
+  const [year, mm] = input.month.split('-');
+  const report = input.fund ?? null;
+  const byEmployee = new Map((report?.rows ?? []).map((r) => [r.employeeId, r]));
+  const width = FUND_HEAD.length;
+  const rows: PayrollCell[][] = [];
+  const merges: PayrollSheet['merges'][number][] = [];
+  const pad = (cells: PayrollCell[]) => [...cells, ...Array.from({ length: width - cells.length }, () => blank())];
+  rows.push(pad([text(`QUỸ NGHỈ BÙ VÀ LÀM THÊM GIỜ THÁNG ${mm}/${year}`, 'title')]));
+  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: width - 1 } });
+  rows.push(FUND_HEAD.map((h) => text(h, 'head')));
+  const policyOn = report?.policyEnabled === true;
+  const num = (v: number | null | undefined) => text(v === null || v === undefined ? '' : round2(v), 'num');
+  input.employees.forEach((emp) => {
+    const r = byEmployee.get(emp.employeeId);
+    const rawHours = round2(emp.totals.otMinutes / 60);
+    rows.push([
+      text(emp.employeeName, 'text'),
+      // Chưa bật quy tắc: chỉ biết giờ làm thêm đã duyệt, không có trần, giờ vượt trần hay ca đêm.
+      num(policyOn ? (r?.actualOtHours ?? 0) : rawHours),
+      num(policyOn ? (r?.countedOtHours ?? 0) : null),
+      num(policyOn ? (r?.excessOtHours ?? 0) : null),
+      num(policyOn ? (r?.nightHours ?? 0) : null),
+      num(payrollOvertimeHours(emp, input.overtime)),
+      num(policyOn ? (r?.proposedCompDays ?? 0) : null),
+      num(policyOn ? (r?.nightRestDays ?? 0) : null),
+      num(r?.compOffDaysTaken ?? 0),
+      num(r?.compOffDaysNotInFund ?? 0),
+      num(r?.compOffDaysPending ?? 0),
+      num(r?.fundAccruedForMonth ?? 0),
+      num(r?.fundAvailable ?? 0),
+      num(r?.fundReserved ?? 0),
+    ]);
+  });
+  const first = 3;
+  const last = 2 + input.employees.length;
+  const total = pad([text('TỔNG', 'total')]);
+  for (let c = 1; c < width; c += 1) {
+    const sum = input.employees.length
+      ? rows.slice(2).reduce((n, row) => n + (typeof row[c]!.v === 'number' ? (row[c]!.v as number) : 0), 0)
+      : 0;
+    const letter = columnLetter(c);
+    total[c] = input.employees.length
+      ? { v: round2(sum), f: `SUM(${letter}${first}:${letter}${last})`, s: 'totalNum' }
+      : text('', 'total');
+  }
+  rows.push(total);
+  rows.push(pad([]));
+  const notes = [
+    !policyOn && 'Quy tắc làm thêm và nghỉ bù chưa bật ở tháng này: chỉ có giờ làm thêm theo đơn đã duyệt, chưa áp trần và chưa phân loại ca đêm.',
+    report?.locked && 'Tháng đã chốt công: giờ làm thêm lấy theo ảnh chụp lúc chốt công.',
+    'Nghỉ bù đã nghỉ trong tháng tính theo ngày nghỉ của đơn đã duyệt, đã gồm trong cột Phép (ô P) của trang TH.',
+    '"Chưa trừ vào quỹ" là đơn nghỉ bù tạo trước khi bật quản lý quỹ: cần kiểm tra số dư đầu kỳ đã trừ các ngày này chưa.',
+    'Quỹ còn dùng được và đang giữ chỗ là số tại thời điểm xuất (sổ quỹ không lưu số dư theo từng ngày).',
+  ].filter((n): n is string => typeof n === 'string');
+  for (const note of notes) {
+    rows.push(pad([text(note, 'textWrap')]));
+    merges.push({ s: { r: rows.length - 1, c: 0 }, e: { r: rows.length - 1, c: width - 1 } });
+  }
+  return {
+    name: 'QUY-NB',
+    rows,
+    merges,
+    widths: [24, 12, 14, 11, 11, 14, 16, 12, 14, 14, 12, 16, 12, 12],
+    heights: { 1: 62 },
+  };
+}
+
+/** Các trang của tệp xuất lương: TH (bảng chấm công), CT (công tác), LTG-CĐ (làm thêm giờ, ca đêm), QUY-NB (quỹ nghỉ bù). */
 export function buildPayrollWorkbook(input: PayrollInput): PayrollWorkbook {
   const options = input.options ?? DEFAULT_PAYROLL_OPTIONS;
   const sheets: PayrollSheet[] = [buildPayrollMainSheet(input)];
   if (options.tripsSheet) sheets.push(buildTripSheet(input));
   if (options.overtimeSheet) sheets.push(buildOvertimeSheet(input));
+  if (options.fundSheet) sheets.push(buildFundSheet(input));
   return { sheets };
 }

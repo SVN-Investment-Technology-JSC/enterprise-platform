@@ -58,7 +58,7 @@ beforeEach(() => {
         },
       };
     if (path.startsWith('/reports/')) return { data: { rows: [] } };
-    if (path.startsWith('/overtime-comp/')) return { data: { enabled: false, rows: [] } };
+    if (path.startsWith('/comp-off/month-report')) return { data: { month: '2026-10', policyEnabled: false, fundEnabled: false, locked: false, rows: [] } };
     return { data: {} };
   }) as never);
 });
@@ -83,7 +83,7 @@ describe('TimesheetReportPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
     expect(exportMock).toHaveBeenCalledTimes(1);
     const workbook = exportMock.mock.calls[0]![1];
-    expect(workbook.sheets.map((s) => s.name)).toEqual(['TH', 'CT', 'LTG-CĐ']);
+    expect(workbook.sheets.map((s) => s.name)).toEqual(['TH', 'CT', 'LTG-CĐ', 'QUY-NB']);
   });
 
   it('tắt trang phụ thì file xuất chỉ còn trang TH', async () => {
@@ -92,6 +92,7 @@ describe('TimesheetReportPanel', () => {
     await screen.findByText('Bình');
     fireEvent.click(screen.getByLabelText(/Trang CT/));
     fireEvent.click(screen.getByLabelText(/Trang LTG-CĐ/));
+    fireEvent.click(screen.getByLabelText(/Trang QUY-NB/));
     fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
     expect(exportMock.mock.calls[0]![1].sheets.map((s) => s.name)).toEqual(['TH']);
   });
