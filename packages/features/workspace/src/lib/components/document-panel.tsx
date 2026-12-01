@@ -796,7 +796,8 @@ export function DocumentPanel({
               <Tooltip key={link.id} content={`Gắn lúc ${formatDateTime(link.createdAt)}`}>
               <span className={styles.linkChip}>
                 {linkLabel(link.entityType, link.entityId, workItemById)}
-                {canWrite ? (
+                {/* Liên kết Công việc khác giữ tệp riêng của việc; server không cho gỡ. */}
+                {canWrite && link.entityType !== 'standalone_task' ? (
                   <Tooltip content="Gỡ liên kết">
                     <span className={styles.tooltipAnchor}>
                       <Confirm

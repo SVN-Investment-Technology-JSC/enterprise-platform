@@ -39,8 +39,11 @@ export function StandaloneTaskDocuments({
       .then((result) => {
         if (alive) setDocuments(result.items);
       })
-      .catch(() => {
-        if (alive) setFailed(true);
+      .catch((cause) => {
+        if (!alive) return;
+        // Không có quyền xem tài liệu (`workspace.document.read`): không có khối này, không báo lỗi trên mọi việc.
+        if ((cause as { code?: string })?.code === 'ACCESS_DENIED') setDocuments([]);
+        else setFailed(true);
       });
     return () => {
       alive = false;

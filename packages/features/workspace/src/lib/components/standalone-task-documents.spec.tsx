@@ -82,4 +82,19 @@ describe('Tài liệu của Công việc khác', () => {
     await act(async () => undefined);
     expect(container.innerHTML).toBe('');
   });
+
+  it('người không có quyền xem tài liệu: không vẽ khối, không báo lỗi; lỗi khác thì báo', async () => {
+    mocked.listStandaloneTaskDocuments.mockRejectedValueOnce({ code: 'ACCESS_DENIED', message: 'x' });
+    const { container } = render(<StandaloneTaskDocuments taskId="t-3" directory={directory} />);
+    await waitFor(() => expect(mocked.listStandaloneTaskDocuments).toHaveBeenCalledWith('t-3'));
+    await act(async () => undefined);
+    expect(container.innerHTML).toBe('');
+    cleanup();
+
+    mocked.listStandaloneTaskDocuments.mockRejectedValueOnce({ code: 'INTERNAL', message: 'x' });
+    render(<StandaloneTaskDocuments taskId="t-4" directory={directory} />);
+    expect((await screen.findByLabelText('Tài liệu của công việc')).textContent).toContain(
+      'Không tải được tài liệu lúc này.',
+    );
+  });
 });

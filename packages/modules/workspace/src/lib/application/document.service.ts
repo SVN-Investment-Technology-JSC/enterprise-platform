@@ -714,7 +714,13 @@ export class DocumentService {
     // Xác minh liên kết thuộc đúng tài liệu này, để một id lạ không gỡ được
     // liên kết của tài liệu khác.
     const links = await this.store.document.listLinks(actor.tenantId, documentId);
-    if (!links.some((link) => link.id === linkId)) throw new DocumentNotFoundError(linkId);
+    const link = links.find((item) => item.id === linkId);
+    if (!link) throw new DocumentNotFoundError(linkId);
+    // Liên kết Công việc khác là thứ giữ tệp riêng của việc: gỡ nó thì tệp thành tài liệu dùng chung ai cũng xem được.
+    // Cùng luật với `requireLinkTarget`: API không tạo và không gỡ liên kết loại này.
+    if (link.entityType === 'standalone_task') {
+      throw new WorkspaceValidationError('Không gỡ được liên kết với Công việc khác.');
+    }
     await this.store.document.removeLink(actor.tenantId, linkId);
   }
 

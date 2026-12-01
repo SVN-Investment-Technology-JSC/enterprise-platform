@@ -495,15 +495,16 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
       't-tree': task('t-tree', 't-root', 'x'),
       't-other': task('t-other', 't-other', 'x'),
     };
-    const links: Record<string, { entityType: string; entityId: string }[]> = {
-      'td-mine': [{ entityType: 'standalone_task', entityId: 't-mine' }],
-      'td-tree': [{ entityType: 'standalone_task', entityId: 't-tree' }],
-      'td-other': [{ entityType: 'standalone_task', entityId: 't-other' }],
-      'td-orphan': [{ entityType: 'standalone_task', entityId: 'ghost' }],
+    const links: Record<string, { id: string; entityType: string; entityId: string }[]> = {
+      'td-mine': [{ id: 'l-mine', entityType: 'standalone_task', entityId: 't-mine' }],
+      'td-tree': [{ id: 'l-tree', entityType: 'standalone_task', entityId: 't-tree' }],
+      'td-other': [{ id: 'l-other', entityType: 'standalone_task', entityId: 't-other' }],
+      'td-orphan': [{ id: 'l-orphan', entityType: 'standalone_task', entityId: 'ghost' }],
       shared: [],
     };
     const listOptions: Record<string, unknown>[] = [];
     const hiddenAsked: string[] = [];
+    const removedLinks: string[] = [];
     const store = {
       project: { findById: async () => undefined },
       member: { roleOf: async () => undefined },
@@ -539,10 +540,18 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
           hiddenAsked.push(userId);
           return ['f-other'];
         },
+        removeLink: async (_t: string, linkId: string) => {
+          removedLinks.push(linkId);
+        },
       },
     } as unknown as WorkspaceStore;
     const storage = { createDownloadUrl: async (key: string) => `https://s3.test/${key}` } as unknown as ObjectStoragePort;
-    return { service: new DocumentService(store, new ProjectService(store), storage), listOptions, hiddenAsked };
+    return {
+      service: new DocumentService(store, new ProjectService(store), storage),
+      listOptions,
+      hiddenAsked,
+      removedLinks,
+    };
   }
 
   const user: WorkspaceActor = { ...me, canManage: false };
@@ -620,5 +629,16 @@ describe('DocumentService — tài liệu của Công việc khác', () => {
     await expect(
       service.link({ ...user, canManage: true }, 'shared', { entityType: 'standalone_task', entityId: 't-mine' }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
+  });
+
+  it('API không gỡ được liên kết Công việc khác, kể cả quản trị (gỡ thì tệp của việc thành tài liệu dùng chung)', async () => {
+    const { service, removedLinks } = setup();
+    await expect(service.unlink({ ...user, canManage: true }, 'td-other', 'l-other')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    await expect(service.unlink({ ...user, isTenantAdmin: true }, 'td-mine', 'l-mine')).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(removedLinks).toHaveLength(0);
   });
 });
