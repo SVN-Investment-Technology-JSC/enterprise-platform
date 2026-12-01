@@ -2113,7 +2113,20 @@ function DecisionCard({
   const gateway = instance.flow?.gateways.find((item) => item.id === decision.gatewayId);
   const branch = gateway?.branches.find((item) => item.id === decision.chosenBranchId);
   const rule = branch?.condition?.rules
-    .map((item) => describeConditionRule(item, definitionOf(keyOf(item.attribute))))
+    .map((item) =>
+      item.kind === 'formula'
+        ? describeConditionRule(item, undefined, (variable) => {
+            const owner = variable.stepKey
+              ? instance.steps.find((step) => step.key.trim().toUpperCase() === variable.stepKey?.trim().toUpperCase())
+              : undefined;
+            if (variable.stepKey && !owner) return undefined;
+            const ref = owner
+              ? { scope: 'step' as const, stepId: owner.definitionStepId, code: variable.code }
+              : { scope: 'process' as const, code: variable.code };
+            return definitionOf(keyOf(ref))?.name;
+          })
+        : describeConditionRule(item, definitionOf(keyOf(item.attribute))),
+    )
     .join(branch.condition.combinator === 'or' ? ' hoặc ' : ' và ');
   return (
     <div className={styles.timelineDecision}>

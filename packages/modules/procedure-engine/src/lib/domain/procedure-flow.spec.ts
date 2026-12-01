@@ -6,12 +6,12 @@ import {
   findBranchOverlaps,
   hasFlowCycle,
   possibleNextStepIds,
-  type ProcedureConditionRule,
+  type ProcedureSimpleConditionRule,
   type ProcedureGatewayDefinition,
 } from '@enterprise-platform/contracts-procedure-engine';
 
 const ref = { scope: 'step' as const, stepId: 'A', code: 'x' };
-const rule = (partial: Partial<ProcedureConditionRule>): ProcedureConditionRule => ({
+const rule = (partial: Partial<ProcedureSimpleConditionRule>): ProcedureSimpleConditionRule => ({
   id: 'r',
   attribute: ref,
   operator: 'eq',

@@ -3,7 +3,9 @@
 import type {
   FinanceVoucherSourceField,
   ProcedureApprovalMode,
+  ProcedureApprovalException,
   ProcedureDefinition,
+  ProcedureStepExceptionApproval,
   ProcedureFinanceVoucherKind,
   ProcedureStepDefinition,
   ProcedureStepIntegration,
@@ -29,6 +31,7 @@ import {
   financeAttributeCandidates,
   financeReturnTargets,
 } from './finance-step';
+import { buildExceptionApproval, describeExceptionOption, resolveSelectedExceptions } from '../approval-exception-model';
 import { branchOfStep, type BranchTarget } from './flow-edit';
 import styles from './flow-editors.module.scss';
 
@@ -41,6 +44,8 @@ export interface StepConfigChange {
   readonly integration?: ProcedureStepIntegration;
   /** Cách duyệt khi pha có từ 2 người duyệt; undefined = mặc định (một người là đủ). */
   readonly approvalMode?: ProcedureApprovalMode;
+  /** Duyệt ngoại lệ; undefined = tắt. */
+  readonly exceptionApproval?: Pick<ProcedureStepExceptionApproval, 'enabled' | 'exceptionIds'>;
 }
 
 const ROLE_NAMES: Readonly<Record<string, string>> = { R: 'thực hiện (R)', C: 'kiểm soát (C)', A: 'phê duyệt (A)' };
@@ -82,6 +87,7 @@ export function StepConfigDialog({
   definition,
   step,
   linkTargets,
+  exceptions = [],
   readOnly,
   onClose,
   onSave,
@@ -90,6 +96,8 @@ export function StepConfigDialog({
   definition: ProcedureDefinition;
   step: ProcedureStepDefinition;
   linkTargets: readonly ProcedureDefinition[];
+  /** Danh mục ngoại lệ đang hoạt động, lấy từ cấu hình module. */
+  exceptions?: readonly ProcedureApprovalException[];
   readOnly: boolean;
   onClose: () => void;
   onSave: (change: StepConfigChange) => void;
@@ -103,6 +111,16 @@ export function StepConfigDialog({
   const [finance, setFinance] = useState<ProcedureStepIntegration | undefined>(step.integration);
   const [approvalMode, setApprovalMode] = useState<ProcedureApprovalMode>(effectiveApprovalMode(step));
   const multiApprovers = multiApproverSummary(step.assignments);
+  const [exceptionEnabled, setExceptionEnabled] = useState(step.exceptionApproval?.enabled === true);
+  const [exceptionIds, setExceptionIds] = useState<readonly string[]>(step.exceptionApproval?.exceptionIds ?? []);
+  const selectedExceptions = useMemo(
+    () => resolveSelectedExceptions(exceptionIds, exceptions),
+    [exceptionIds, exceptions],
+  );
+  const pickableExceptions = useMemo(
+    () => exceptions.filter((item) => !exceptionIds.includes(item.id)),
+    [exceptions, exceptionIds],
+  );
 
   const financeCandidates = useMemo(() => financeAttributeCandidates(definition, step.id), [definition, step.id]);
   const returnTargets = useMemo(() => financeReturnTargets(definition, step.id), [definition, step.id]);
@@ -146,6 +164,7 @@ export function StepConfigDialog({
       }
     }
     onSave({
+      exceptionApproval: buildExceptionApproval(exceptionEnabled, exceptionIds),
       slaHours,
       linkedDefinitionId: link || undefined,
       branch: nextBranch,
@@ -227,6 +246,67 @@ export function StepConfigDialog({
             <ListChecks size={14} aria-hidden="true" />
             {step.attributes?.length ? `${step.attributes.length} thuộc tính — xem / sửa` : 'Khai báo thuộc tính'}
           </button>
+        </div>
+
+        <div className={styles.financeSection}>
+          <label className={styles.financeToggle}>
+            <input
+              type="checkbox"
+              checked={exceptionEnabled}
+              disabled={readOnly}
+              onChange={(event) => setExceptionEnabled(event.target.checked)}
+            />
+            <span>Sử dụng duyệt ngoại lệ</span>
+          </label>
+          <small className={styles.hint}>
+            Người hoặc chức danh khớp đúng vai và đúng người của ngoại lệ được chọn sẽ không phải duyệt ở bước này.
+          </small>
+          {exceptionEnabled ? (
+            <>
+              {selectedExceptions.length ? (
+                <ul className={styles.exceptionList} aria-label="Ngoại lệ đã chọn">
+                  {selectedExceptions.map((row) => (
+                    <li
+                      key={row.id}
+                      className={`${styles.exceptionItem} ${row.missing ? styles.exceptionItemMissing : ''}`}
+                    >
+                      <span>{row.label}</span>
+                      {readOnly ? null : (
+                        <button
+                          type="button"
+                          className={styles.dangerButton}
+                          onClick={() => setExceptionIds((ids) => ids.filter((id) => id !== row.id))}
+                        >
+                          Bỏ chọn
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <div className={styles.fieldRow}>
+                <span>Thêm ngoại lệ</span>
+                <SearchableSelect
+                  options={pickableExceptions.map((item) => ({
+                    value: item.id,
+                    label: describeExceptionOption(item),
+                    description: item.description,
+                  }))}
+                  value=""
+                  placeholder={
+                    exceptions.length === 0 ? 'Chưa có ngoại lệ nào đang hoạt động' : 'Chọn ngoại lệ để thêm…'
+                  }
+                  disabled={readOnly || pickableExceptions.length === 0}
+                  onChange={(value) => {
+                    if (value) setExceptionIds((ids) => (ids.includes(value) ? ids : [...ids, value]));
+                  }}
+                />
+              </div>
+              {exceptionIds.length === 0 ? (
+                <p className={styles.warning}>Chưa chọn ngoại lệ nào; cần chọn ít nhất một ngoại lệ trước khi công bố.</p>
+              ) : null}
+            </>
+          ) : null}
         </div>
 
         <div className={styles.financeSection}>

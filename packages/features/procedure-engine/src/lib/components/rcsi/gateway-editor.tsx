@@ -9,6 +9,7 @@ import {
   findBranchOverlaps,
   hostAttributeSourceLabel,
   isCodeList,
+  isNumericAttributeType,
   operatorNeedsUpperBound,
   operatorNeedsValue,
   type ProcedureAttributeDefinition,
@@ -16,13 +17,25 @@ import {
   type ProcedureBranchDefinition,
   type ProcedureConditionRule,
   type ProcedureDefinition,
+  type ProcedureFormulaConditionRule,
   type ProcedureGatewayDefinition,
+  type ProcedureSimpleConditionRule,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MinimalPopupForm, Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { flowRowInfo } from './flow-edit';
+import { FormulaOperandEditor } from './formula-operand-editor';
+import {
+  FORMULA_RULE_OPERATORS,
+  changeFormulaOperator,
+  formulaVariableChoices,
+  newFormulaRule,
+  setFormulaSide,
+  simpleToFormulaRule,
+  type FormulaVariableChoice,
+} from './formula-rule-model';
 import styles from './flow-editors.module.scss';
 
 interface AttributeChoice {
@@ -68,8 +81,8 @@ function ValueInput({
   onChange,
 }: {
   attribute: ProcedureAttributeDefinition;
-  value: ProcedureConditionRule['value'] | undefined;
-  onChange: (next: ProcedureConditionRule['value'] | undefined) => void;
+  value: ProcedureSimpleConditionRule['value'] | undefined;
+  onChange: (next: ProcedureSimpleConditionRule['value'] | undefined) => void;
 }) {
   if (attribute.type === 'select') {
     const options = (attribute.options ?? []).map((option) => ({ value: option.code, label: option.label }));
@@ -120,14 +133,103 @@ function ValueInput({
   );
 }
 
+/** Luật công thức: mỗi vế chọn "Giá trị | Biến | Công thức", phép so sánh ở giữa. */
+function FormulaRuleRow({
+  rule,
+  formulaChoices,
+  onChange,
+  onRemove,
+}: {
+  rule: ProcedureFormulaConditionRule;
+  formulaChoices: readonly FormulaVariableChoice[];
+  onChange: (next: ProcedureConditionRule) => void;
+  onRemove: () => void;
+}) {
+  const needsRight = operatorNeedsValue(rule.operator);
+  return (
+    <div className={styles.formulaRule}>
+      <FormulaOperandEditor
+        label="Vế trái"
+        value={rule.left}
+        choices={formulaChoices}
+        onChange={(text) => onChange(setFormulaSide(rule, 'left', text))}
+      />
+      <SearchableSelect
+        options={FORMULA_RULE_OPERATORS.map((operator) => ({ value: operator, label: PROCEDURE_OPERATOR_LABELS[operator] }))}
+        value={rule.operator}
+        clearable={false}
+        onChange={(next) => onChange(changeFormulaOperator(rule, next as ProcedureConditionRule['operator']))}
+      />
+      <div className={styles.formulaRuleRight}>
+        {needsRight ? (
+          <>
+            <FormulaOperandEditor
+              label={rule.operator === 'between' ? 'Từ (vế phải)' : 'Vế phải'}
+              value={rule.right ?? ''}
+              choices={formulaChoices}
+              onChange={(text) => onChange(setFormulaSide(rule, 'right', text))}
+            />
+            {operatorNeedsUpperBound(rule.operator) ? (
+              <FormulaOperandEditor
+                label="Đến (cận trên)"
+                value={rule.rightTo ?? ''}
+                choices={formulaChoices}
+                onChange={(text) => onChange(setFormulaSide(rule, 'rightTo', text))}
+              />
+            ) : null}
+          </>
+        ) : (
+          <span className={styles.formulaNote}>
+            {rule.operator === 'empty'
+              ? 'Đúng khi vế trái không tính ra được (có biến trống hoặc chia cho 0).'
+              : 'Đúng khi vế trái tính ra được một giá trị.'}
+          </span>
+        )}
+      </div>
+      <button type="button" className={styles.iconButton} onClick={onRemove} aria-label="Xoá điều kiện">
+        <Trash2 size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 function RuleRow({
   rule,
   choices,
+  formulaChoices,
   onChange,
   onRemove,
 }: {
   rule: ProcedureConditionRule;
   choices: readonly AttributeChoice[];
+  formulaChoices: readonly FormulaVariableChoice[];
+  onChange: (next: ProcedureConditionRule) => void;
+  onRemove: () => void;
+}) {
+  if (rule.kind === 'formula') {
+    return <FormulaRuleRow rule={rule} formulaChoices={formulaChoices} onChange={onChange} onRemove={onRemove} />;
+  }
+  return (
+    <SimpleRuleRow
+      rule={rule}
+      choices={choices}
+      formulaChoices={formulaChoices}
+      onChange={onChange}
+      onRemove={onRemove}
+    />
+  );
+}
+
+function SimpleRuleRow({
+  rule,
+  choices,
+  formulaChoices,
+  onChange,
+  onRemove,
+}: {
+  rule: ProcedureSimpleConditionRule;
+  choices: readonly AttributeChoice[];
+  formulaChoices: readonly FormulaVariableChoice[];
   onChange: (next: ProcedureConditionRule) => void;
   onRemove: () => void;
 }) {
@@ -204,6 +306,18 @@ function RuleRow({
             ) : null}
           </>
         )}
+        {choice && isNumericAttributeType(choice.definition.type) ? (
+          <button
+            type="button"
+            className={styles.linkButton}
+            title="So sánh với một biến khác hoặc một phép tính"
+            onClick={() =>
+              onChange(simpleToFormulaRule(rule, formulaChoices.find((item) => item.sourceValue === choice.value)))
+            }
+          >
+            Dùng công thức
+          </button>
+        ) : null}
       </div>
       <button type="button" className={styles.iconButton} onClick={onRemove} aria-label="Xoá điều kiện">
         <Trash2 size={14} aria-hidden="true" />
@@ -229,6 +343,12 @@ export function GatewayEditor({
   const [draft, setDraft] = useState<ProcedureGatewayDefinition>(() => structuredClone(gateway));
   const choices = useMemo(() => attributeChoices(definition, gateway.afterStepId), [definition, gateway.afterStepId]);
   const definitionOf = (ref: ProcedureAttributeRef) => choices.find((item) => item.value === refValue(ref))?.definition;
+  const formulaChoices = useMemo(
+    () => formulaVariableChoices(choices, (stepId) => definition.steps.find((step) => step.id === stepId)?.key),
+    [choices, definition.steps],
+  );
+  const labelOfVariable = (variable: FormulaVariableChoice['variable']) =>
+    formulaChoices.find((item) => item.variable.code === variable.code && item.variable.stepKey === variable.stepKey)?.label;
   const overlaps = useMemo(() => findBranchOverlaps(draft), [draft]);
   const stepName = (id: string) => definition.steps.find((step) => step.id === id)?.name ?? id;
 
@@ -370,6 +490,7 @@ export function GatewayEditor({
                   key={rule.id}
                   rule={rule}
                   choices={choices}
+                  formulaChoices={formulaChoices}
                   onChange={(next) =>
                     updateBranch(branch.id, (item) => ({
                       ...item,
@@ -416,9 +537,28 @@ export function GatewayEditor({
                 >
                   <Plus size={13} aria-hidden="true" /> Thêm điều kiện
                 </button>
+                <button
+                  type="button"
+                  className={styles.linkButton}
+                  disabled={!formulaChoices.length}
+                  title="So sánh biến với biến hoặc với một phép tính"
+                  onClick={() =>
+                    updateBranch(branch.id, (item) => ({
+                      ...item,
+                      condition: {
+                        combinator: item.condition?.combinator ?? 'and',
+                        rules: [...(item.condition?.rules ?? []), newFormulaRule(localId())],
+                      },
+                    }))
+                  }
+                >
+                  <Plus size={13} aria-hidden="true" /> Thêm điều kiện công thức
+                </button>
                 <span className={styles.preview}>
                   {(branch.condition?.rules ?? [])
-                    .map((rule) => describeConditionRule(rule, definitionOf(rule.attribute)))
+                    .map((rule) =>
+                      describeConditionRule(rule, rule.kind === 'formula' ? undefined : definitionOf(rule.attribute), labelOfVariable),
+                    )
                     .join(branch.condition?.combinator === 'or' ? ' hoặc ' : ' và ') || 'Chưa có điều kiện'}
                 </span>
                 <span className={styles.stepCount}>

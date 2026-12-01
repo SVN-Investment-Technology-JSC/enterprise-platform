@@ -3,6 +3,7 @@
 import type { TenantOrganizationSnapshot } from '@enterprise-platform/contracts-organization';
 import type {
   CreateProcedureStepInput,
+  ProcedureApprovalException,
   ProcedureStepMaterial,
   ProcedureDefinition,
   ProcedureDefinitionBulkActions,
@@ -38,6 +39,7 @@ import {
   type FlowChange,
 } from './rcsi/flow-edit';
 import { GatewayEditor } from './rcsi/gateway-editor';
+import { gatewayRuleAttributeRefs } from './rcsi/gateway-attribute-usage';
 import { ArchivedDrawer } from './rcsi/archived-drawer';
 import { OrgPane } from './rcsi/org-pane';
 import { multiApproverSummary, StepConfigDialog, type StepConfigChange } from './rcsi/step-config-dialog';
@@ -160,6 +162,10 @@ function toStepInput(step: ProcedureStepDefinition): CreateProcedureStepInput {
     attributes: step.attributes?.map((item) => ({ ...item })),
     integration: step.integration ? structuredClone(step.integration) : undefined,
     approvalMode: step.approvalMode,
+    // Chỉ gửi phần admin cấu hình; bản chụp `resolved` do server ghi lúc công bố.
+    exceptionApproval: step.exceptionApproval?.enabled
+      ? { enabled: true, exceptionIds: [...step.exceptionApproval.exceptionIds] }
+      : undefined,
     assignments: step.assignments.map((item) => ({
       role: item.role,
       subjectType: item.subjectType,
@@ -179,9 +185,11 @@ function usedAttributeCodes(definition: ProcedureDefinition, stepId: string | nu
   for (const gateway of definition.gateways ?? []) {
     for (const branch of gateway.branches) {
       for (const rule of branch.condition?.rules ?? []) {
-        const ref = rule.attribute;
-        if (stepId === null ? ref.scope === 'process' : ref.scope === 'step' && ref.stepId === stepId) {
-          codes.add(ref.code);
+        // Luật công thức dùng nhiều biến: mỗi biến đều tính là "đang được dùng".
+        for (const ref of gatewayRuleAttributeRefs(definition, rule)) {
+          if (stepId === null ? ref.scope === 'process' : ref.scope === 'step' && ref.stepId === stepId) {
+            codes.add(ref.code);
+          }
         }
       }
     }
@@ -194,6 +202,7 @@ export function RcsiBoard({
   organization,
   materialCatalog,
   groups,
+  exceptions,
   busy = false,
   onCreateDefinition,
   onUpdateDefinition,
@@ -225,6 +234,8 @@ export function RcsiBoard({
   }) => void;
   /** Danh mục nhóm quy trình, lấy từ cấu hình module. */
   groups?: readonly { code: string; label: string }[];
+  /** Danh mục ngoại lệ duyệt đang hoạt động, lấy từ cấu hình module. */
+  exceptions?: readonly ProcedureApprovalException[];
   onUpdateDefinition?: (
     definitionId: string,
     steps: CreateProcedureStepInput[],
@@ -703,6 +714,7 @@ export function RcsiBoard({
             linkedDefinitionId: change.linkedDefinitionId,
             integration: change.integration,
             approvalMode: change.approvalMode,
+            exceptionApproval: change.exceptionApproval,
           }
         : toStepInput(step);
     if (change.branch !== undefined) {
@@ -1314,6 +1326,7 @@ export function RcsiBoard({
             definition={definition}
             step={step}
             linkTargets={publishedDefinitions}
+            exceptions={exceptions}
             readOnly={!editable || definition.status !== 'draft'}
             onClose={() => setStepConfigTarget(undefined)}
             onSave={(change) => saveStepConfig(definition, step.id, change)}
@@ -2029,8 +2042,7 @@ function GatewayRow({
 }) {
   const attributes = new Set(
     gateway.branches.flatMap((branch) =>
-      (branch.condition?.rules ?? []).map((rule) => {
-        const ref = rule.attribute;
+      (branch.condition?.rules ?? []).flatMap((rule) => gatewayRuleAttributeRefs(definition, rule)).map((ref) => {
         const owner =
           ref.scope === 'process'
             ? definition.attributes

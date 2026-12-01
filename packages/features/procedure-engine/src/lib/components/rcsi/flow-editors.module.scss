@@ -26,6 +26,24 @@
 .ruleRow { display: grid; grid-template-columns: minmax(10rem, 1.2fr) minmax(8rem, .8fr) minmax(12rem, 1.6fr) auto; gap: .45rem; align-items: center; }
 .ruleValue { display: flex; gap: .35rem; align-items: center; }
 .rangeDash { color: #64748b; font-size: .78rem; white-space: nowrap; }
+/* Điều kiện công thức: hai vế, phép so sánh ở giữa. */
+.formulaRule { display: grid; grid-template-columns: minmax(14rem, 1.6fr) minmax(7rem, .5fr) minmax(14rem, 1.6fr) auto; gap: .45rem; align-items: start; padding: .5rem; border: 1px dashed #bfdbfe; border-radius: .45rem; background: #f8fbff; }
+.formulaRuleRight { display: grid; gap: .45rem; }
+.operand { display: grid; gap: .3rem; min-width: 0; }
+.operandHead { display: flex; gap: .4rem; align-items: center; justify-content: space-between; }
+.operandLabel { color: #475569; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.operandMode { width: 7.5rem; }
+.formulaBox { display: grid; gap: .3rem; }
+.formulaInput { width: 100%; min-height: 3.2rem; padding: .4rem .55rem; border: 1px solid #cbd5e1; border-radius: .35rem; color: #1e293b; background: #fff; font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; resize: vertical; }
+.formulaInput:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
+.formulaInput[aria-invalid='true'] { border-color: #dc2626; }
+.formulaTools { display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; }
+.insertVariable { width: 11rem; }
+.quickTest { display: grid; gap: .3rem; }
+.quickTestBody { display: grid; gap: .35rem; padding: .5rem .6rem; border: 1px solid #dbe3ed; border-radius: .4rem; background: #fff; }
+.quickTestRow { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(7rem, 1fr); gap: .4rem; align-items: center; font-size: .78rem; }
+.quickTestOk { margin: 0; color: #047857; font-size: .8rem; font-weight: 700; }
+.formulaNote { align-self: center; color: #64748b; font-size: .78rem; }
 .checkList { display: flex; flex-wrap: wrap; gap: .3rem .7rem; font-size: .8rem; }
 .checkList label { display: inline-flex; gap: .3rem; align-items: center; }
 .branchFoot { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; }
@@ -68,7 +86,7 @@
 .reportOk { margin: 0; padding: .6rem .7rem; border-radius: .4rem; color: #065f46; background: #ecfdf5; }
 
 @media (max-width: 760px) {
-  .ruleRow, .attributeHead, .attributeRow,
+  .ruleRow, .formulaRule, .attributeHead, .attributeRow,
   .withEntrySteps .attributeHead, .withEntrySteps .attributeRow { grid-template-columns: 1fr; }
 }
 
@@ -86,3 +104,6 @@
 .mappingLabel { color: #334155; font-size: .8rem; font-weight: 700; }
 .mappingLabel em { color: #dc2626; font-style: normal; }
 @media (max-width: 640px) { .mappingRow { grid-template-columns: 1fr; } }
+.exceptionList { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.exceptionItem { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .35rem .6rem; border: 1px solid #dbe3ed; border-radius: .4rem; background: #fff; font-size: .82rem; font-weight: 600; color: #334155; }
+.exceptionItemMissing { border-color: #f5d7a1; color: #8a5b00; background: #fdf3e2; }

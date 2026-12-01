@@ -20,6 +20,7 @@ import {
 } from '../../step-people';
 import { instanceProgress, progressLabel, type TimelineEntry } from '../instance-flow-view';
 import { financeVoucherCard } from '../rcsi/finance-step';
+import { describeStepExemptions } from '../approval-exception-model';
 import { stepDetail } from '../step-detail-dialog';
 import { ROLE_HUMAN_LABEL, STEP_STATUS_LABEL } from '../workspace-board-options';
 import boardStyles from '../workspace-board.module.scss';
@@ -302,6 +303,7 @@ function DoneRow({
   const actorId = decision?.actorId ?? start?.actorId;
   const role = performerRole?.(step, actorId, detail.performerName);
   const note = decision?.comment?.trim();
+  const exemptionNote = describeStepExemptions(step).join('; ') || undefined;
   const voucher = step.integration?.module === 'finance' && step.financeVoucher ? financeVoucherCard(step.financeVoucher) : undefined;
   return (
     <button
@@ -331,6 +333,11 @@ function DoneRow({
         {note ? (
           <span className={styles.flowNote} title={note} data-clamp="2">
             {note}
+          </span>
+        ) : null}
+        {exemptionNote ? (
+          <span className={styles.flowNote} title={exemptionNote} data-clamp="2">
+            {exemptionNote}
           </span>
         ) : null}
         {voucher ? (
