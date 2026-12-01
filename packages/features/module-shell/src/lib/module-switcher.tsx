@@ -2,6 +2,7 @@
 
 import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
 import { useEffect, useRef, useState } from 'react';
+import { withCoreApps } from './core-apps';
 import { isLauncherOnlyModule } from './launcher-only-modules';
 import { ModuleLauncherPanel, type LauncherModule } from './module-launcher';
 import { ModuleGridFallback } from './shell-icons';
@@ -10,7 +11,8 @@ import styles from './module-shell-light.module.scss';
 /**
  * Danh mục phân hệ dùng chung cho mọi nút chuyển trên trang và nhớ trong phiên (sessionStorage): mở menu là có ngay danh
  * sách cũ, đồng thời tải lại ngầm nếu bản nhớ đã quá `CATALOG_FRESH_MS`. Danh mục ít khi đổi (bật/tắt phân hệ).
- * Giữ cả phân hệ chưa kích hoạt (menu hiện mờ), chỉ bỏ phân hệ chỉ mở từ nút riêng (trợ lý, chat).
+ * Giữ cả phân hệ chưa kích hoạt (menu hiện mờ), chỉ bỏ phân hệ chỉ mở từ nút riêng (trợ lý, chat). Ứng dụng lõi
+ * (Lịch biểu) được nối vào cuối; ô chuyển không biết quyền của người dùng nên cứ hiện, trang tự báo thiếu quyền.
  */
 const CATALOG_KEY = 'module-switcher.catalog.v2';
 const CATALOG_FRESH_MS = 5 * 60_000;
@@ -21,7 +23,7 @@ function readCachedCatalog(): { readonly at: number; readonly modules: readonly 
     const raw = window.sessionStorage.getItem(CATALOG_KEY);
     const parsed = raw ? (JSON.parse(raw) as { at?: unknown; modules?: unknown }) : undefined;
     return parsed && typeof parsed.at === 'number' && Array.isArray(parsed.modules)
-      ? { at: parsed.at, modules: parsed.modules as LauncherModule[] }
+      ? { at: parsed.at, modules: withCoreApps(parsed.modules as LauncherModule[]) }
       : undefined;
   } catch {
     return undefined;
@@ -33,7 +35,7 @@ function loadCatalog(): Promise<readonly LauncherModule[]> {
     .then(async (response) => {
       if (!response.ok) throw new Error(String(response.status));
       const payload = (await response.json()) as { modules: LauncherModule[] };
-      const modules = payload.modules.filter((m) => !isLauncherOnlyModule(m.key));
+      const modules = withCoreApps(payload.modules.filter((m) => !isLauncherOnlyModule(m.key)));
       try {
         window.sessionStorage.setItem(CATALOG_KEY, JSON.stringify({ at: Date.now(), modules }));
       } catch {

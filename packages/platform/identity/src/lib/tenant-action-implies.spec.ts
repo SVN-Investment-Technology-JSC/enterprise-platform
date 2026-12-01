@@ -8,6 +8,7 @@ import {
   tenantActionHeld,
   tenantActionTier,
   tenantModulePermissions,
+  tenantModulesForActions,
 } from '@enterprise-platform/contracts-identity';
 
 describe('luật manage bao hàm quyền hẹp', () => {
@@ -121,5 +122,54 @@ describe('tenantModulePermissions', () => {
 
   it('module lạ không có quyền nào', () => {
     expect(tenantModulePermissions('unknown')).toEqual([]);
+  });
+});
+
+describe('quyền Lịch biểu', () => {
+  const CALENDAR = [
+    'core.calendar.read',
+    'core.calendar.create',
+    'core.calendar.room.book',
+    'core.calendar.view_team',
+    'core.calendar.view_all',
+    'core.calendar.event.manage',
+    'core.calendar.settings',
+  ];
+  const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.calendar.'));
+
+  it('đủ 7 action, cùng nhóm "Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
+    expect(entries.map((a) => a.key).sort()).toEqual([...CALENDAR].sort());
+    expect(new Set(entries.map((a) => a.key)).size).toBe(entries.length);
+    for (const entry of entries) {
+      expect(entry.group).toBe('Lịch biểu');
+      expect(entry.label).toMatch(/[ạảãàáâấầẩẫậăắằẳẵặẹẻẽèéêếềểễệịỉĩìíọỏõòóôốồổỗộơớờởỡợụủũùúưứừửữựỳỷỹýđ]/i);
+      expect(entry.label).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
+    }
+  });
+
+  it('view_all ⊃ view_team ⊃ read; create, room.book, event.manage, settings ⊃ read', () => {
+    expect(expandTenantActions(['core.calendar.view_all'])).toEqual(
+      expect.arrayContaining(['core.calendar.view_team', 'core.calendar.read']),
+    );
+    expect(tenantActionHeld(['core.calendar.view_all'], 'core.calendar.read')).toBe(true);
+    expect(tenantActionHeld(['core.calendar.view_team'], 'core.calendar.read')).toBe(true);
+    expect(tenantActionHeld(['core.calendar.view_team'], 'core.calendar.view_all')).toBe(false);
+    for (const key of ['core.calendar.create', 'core.calendar.room.book', 'core.calendar.event.manage', 'core.calendar.settings']) {
+      expect(expandTenantActions([key])).toContain('core.calendar.read');
+      expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
+    }
+  });
+
+  it('không quyền nào kéo theo quyền ghi hay quản trị ngoài ý muốn', () => {
+    expect(tenantActionHeld(['core.calendar.view_all'], 'core.calendar.create')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.view_all'], 'core.calendar.event.manage')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.event.manage'], 'core.calendar.create')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.event.manage')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.read'], 'core.calendar.create')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.create'], 'core.calendar.room.book')).toBe(false);
+  });
+
+  it('core.calendar.* không ánh xạ vào phân hệ nào (không cần cổng vào phân hệ)', () => {
+    expect(tenantModulesForActions(CALENDAR)).toEqual([]);
   });
 });

@@ -1,0 +1,532 @@
+/* Lưới tháng, lưới giờ tuần/ngày, danh sách, và các mục trên lưới. */
+
+.month {
+  --lane-h: 22px;
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.monthHead {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid #e5e7eb;
+  background: #fafbfc;
+}
+
+.monthHeadCell {
+  padding: 8px 10px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.shortLabel {
+  display: none;
+}
+
+.weekend {
+  color: #b45309;
+}
+
+.monthBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.weekRow {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: calc(var(--lane-h) * 4 + 34px);
+  border-bottom: 1px solid #eef0f3;
+}
+
+.weekRow:last-child {
+  border-bottom: 0;
+}
+
+.weekBg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.dayBg {
+  border-right: 1px solid #eef0f3;
+  cursor: pointer;
+}
+
+.dayBg:last-child {
+  border-right: 0;
+}
+
+.dayBg:hover {
+  background: #f8fafc;
+}
+
+.weekendBg {
+  background-color: #fcfcfd;
+}
+
+.otherMonth {
+  background: #f8fafc;
+}
+
+.weekFg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-content: start;
+  padding-bottom: 6px;
+  pointer-events: none;
+}
+
+.dayNumberCell {
+  padding: 4px 6px 2px;
+  pointer-events: none;
+}
+
+.dayNumber {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #18181b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.dayNumber:hover {
+  background: #e2e8f0;
+}
+
+.dimNumber {
+  color: #94a3b8;
+}
+
+.today,
+.today:hover {
+  background: #2563eb;
+  color: #fff;
+}
+
+.segment {
+  min-width: 0;
+  padding: 1px 3px;
+  pointer-events: none;
+}
+
+.moreCell {
+  padding: 0 3px;
+  pointer-events: none;
+}
+
+.moreBtn {
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.moreBtn:hover {
+  background: #eff6ff;
+}
+
+/* ---------------------------------------------------------------- mục trên lưới */
+
+.bar,
+.line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(var(--lane-h) - 2px);
+  padding: 0 8px;
+  border: 0;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.bar {
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.bar:hover,
+.line:hover {
+  filter: brightness(0.94);
+}
+
+.barClipStart {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.barClipEnd {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.line {
+  border-radius: 4px;
+  background: transparent;
+  color: #18181b;
+}
+
+.line:hover {
+  background: #f1f5f9;
+  filter: none;
+}
+
+.lineDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.chipText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chipSubject {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Dấu hai chấm ngăn giữa tên người và nội dung. */
+.chipSubject::after {
+  content: ':';
+  margin-right: 4px;
+}
+
+.masked {
+  opacity: 0.7;
+  font-style: italic;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------- lưới giờ (tuần, ngày) */
+
+.timeGrid {
+  --lane-h: 22px;
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: auto;
+}
+
+.timeGrid > * {
+  min-width: 720px;
+}
+
+.timeGridSingle > * {
+  min-width: 0;
+}
+
+.tgHead {
+  display: flex;
+  border-bottom: 1px solid #e5e7eb;
+  background: #fafbfc;
+}
+
+.tgGutter {
+  flex: none;
+  width: 56px;
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.tgGutterLabel {
+  padding: 6px 4px;
+  text-align: right;
+}
+
+.tgHeadDays,
+.tgBand,
+.tgColumns {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.tgBand {
+  align-content: start;
+  padding: 4px 0;
+}
+
+.tgDayHead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  color: #475569;
+  font-size: 12.5px;
+}
+
+.tgDayHead strong {
+  font-size: 18px;
+  color: #18181b;
+}
+
+.tgToday strong {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #fff;
+}
+
+.tgScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.tgBody {
+  position: relative;
+  display: flex;
+}
+
+.tgHourLabel {
+  box-sizing: border-box;
+  padding: 0 6px;
+  text-align: right;
+  transform: translateY(-7px);
+}
+
+.tgColumn {
+  position: relative;
+  border-left: 1px solid #eef0f3;
+  background-image: linear-gradient(to bottom, #eef0f3 1px, transparent 1px);
+  cursor: pointer;
+}
+
+.timedBox {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+.timedBox:hover {
+  filter: brightness(0.94);
+}
+
+.timedBox strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timedBox span {
+  overflow: hidden;
+  opacity: 0.9;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nowLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 2px solid #ef4444;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- danh sách */
+
+.agenda {
+  flex: 1;
+  padding: 8px 16px 16px;
+  overflow-y: auto;
+}
+
+.agendaEmpty {
+  margin: 0;
+  padding: 40px 16px;
+  color: #64748b;
+  text-align: center;
+}
+
+.agendaDay {
+  margin-top: 12px;
+}
+
+.agendaDayTitle {
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eef0f3;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.agendaToday {
+  color: #1d4ed8;
+}
+
+.agendaList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agendaRow {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agendaRow:hover {
+  background: #f4f6f9;
+}
+
+.agendaBar {
+  flex: none;
+  width: 4px;
+  border-radius: 2px;
+}
+
+.agendaTime {
+  flex: none;
+  width: 150px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.agendaMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agendaMain strong {
+  overflow-wrap: anywhere;
+}
+
+.agendaMeta {
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+@media (width <= 640px) {
+  .month {
+    --lane-h: 10px;
+  }
+
+  .longLabel {
+    display: none;
+  }
+
+  .shortLabel {
+    display: inline;
+  }
+
+  .monthHeadCell {
+    padding: 6px 2px;
+    text-align: center;
+  }
+
+  .weekRow {
+    min-height: calc(var(--lane-h) * 4 + 40px);
+  }
+
+  .dayNumberCell {
+    padding: 2px 0;
+    text-align: center;
+  }
+
+  .bar,
+  .line {
+    padding: 0;
+    border-radius: 2px;
+  }
+
+  .chipText,
+  .chipSubject {
+    display: none;
+  }
+
+  .line {
+    justify-content: center;
+  }
+
+  .lineDot {
+    width: 6px;
+    height: 6px;
+  }
+
+  .moreBtn {
+    padding: 0 2px;
+    font-size: 10px;
+  }
+
+  .agendaTime {
+    width: 100px;
+  }
+}

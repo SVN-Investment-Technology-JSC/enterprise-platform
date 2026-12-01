@@ -37,3 +37,27 @@ describe('TenantCoreAccess.requireCsrf', () => {
     expect(() => access.requireCsrf(valid)).not.toThrow();
   });
 });
+
+describe('TenantCoreAccess.authorizedPrincipal', () => {
+  const tenantUser = { kind: 'tenant-user', userId: 'u1', permissions: ['core.calendar.read'], roles: ['tenant-user'] };
+
+  it('giải lại quyền qua verifyAccessToken (token không mang quyền)', async () => {
+    const verifyAccessToken = jest.fn().mockResolvedValue(tenantUser);
+    const access = new TenantCoreAccess({ verifyAccessToken } as never);
+    const req = { headers: {}, cookies: { ep_access: 'jwt' } } as unknown as Request;
+    await expect(access.authorizedPrincipal(req)).resolves.toBe(tenantUser);
+    expect(verifyAccessToken).toHaveBeenCalledWith('jwt');
+  });
+
+  it('nhận cả Bearer, từ chối khi thiếu token, phiên hỏng, hoặc không phải người dùng doanh nghiệp', async () => {
+    const verifyAccessToken = jest.fn().mockResolvedValue(tenantUser);
+    const access = new TenantCoreAccess({ verifyAccessToken } as never);
+    await access.authorizedPrincipal({ headers: { authorization: 'Bearer abc' }, cookies: {} } as unknown as Request);
+    expect(verifyAccessToken).toHaveBeenCalledWith('abc');
+    await expect(access.authorizedPrincipal({ headers: {}, cookies: {} } as unknown as Request)).rejects.toThrow('Vui lòng đăng nhập');
+    verifyAccessToken.mockRejectedValueOnce(new Error('expired'));
+    await expect(access.authorizedPrincipal({ headers: {}, cookies: { ep_access: 'x' } } as unknown as Request)).rejects.toThrow('hết hạn');
+    verifyAccessToken.mockResolvedValueOnce({ kind: 'platform-admin', userId: 'a' });
+    await expect(access.authorizedPrincipal({ headers: {}, cookies: { ep_access: 'x' } } as unknown as Request)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});

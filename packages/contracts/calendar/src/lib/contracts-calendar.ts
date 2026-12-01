@@ -1,0 +1,418 @@
+/**
+ * Hợp đồng Lịch biểu: chức năng chung của hệ thống (không phải phân hệ), chạy trong core (`/api/platform/v1/calendar`).
+ * Chỉ kiểu và hằng số dùng chung giữa web, API core và route nội bộ của HRM. Thời điểm là ISO 8601 UTC; ngày là yyyy-mm-dd
+ * theo múi giờ của tenant (Asia/Ho_Chi_Minh). Thiết kế đầy đủ: docs/lich-bieu-thiet-ke.md.
+ */
+
+// ---------------------------------------------------------------- nguồn dữ liệu
+
+/** Mỗi mục trên lịch thuộc một nguồn. `EVENT` do người dùng tạo (họp, công việc...); các nguồn còn lại lấy tự động từ HRM. */
+export type CalendarSource = 'EVENT' | 'LEAVE' | 'TRIP' | 'BIRTHDAY' | 'HOLIDAY';
+
+export const CALENDAR_SOURCES: readonly CalendarSource[] = ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'];
+
+/** Các nguồn tự động (bật/tắt và đổi màu được trong cấu hình Lịch biểu). */
+export type CalendarFeedSource = Exclude<CalendarSource, 'EVENT'>;
+
+export const CALENDAR_FEED_SOURCES: readonly CalendarFeedSource[] = ['LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'];
+
+export const CALENDAR_SOURCE_LABEL: Readonly<Record<CalendarSource, string>> = {
+  EVENT: 'Lịch',
+  LEAVE: 'Nghỉ phép',
+  TRIP: 'Công tác',
+  BIRTHDAY: 'Sinh nhật',
+  HOLIDAY: 'Ngày lễ',
+};
+
+// ---------------------------------------------------------------- cấu hình
+
+/** Loại lịch (Họp, Công việc, Đào tạo...). Cấu hình được; loại có sẵn (`builtin`) chỉ đổi tên và màu, không xoá. */
+export interface CalendarEventType {
+  readonly id: string;
+  readonly name: string;
+  /** Màu hex dạng #rrggbb. */
+  readonly color: string;
+  readonly builtin: boolean;
+  readonly active: boolean;
+  readonly sortOrder: number;
+}
+
+/** Cấu hình hiển thị của một nguồn tự động. */
+export interface CalendarFeedSetting {
+  readonly source: CalendarFeedSource;
+  readonly enabled: boolean;
+  readonly color: string;
+}
+
+/** Phòng họp (cấu hình động: bao nhiêu phòng thì khai báo bấy nhiêu). */
+export interface CalendarRoom {
+  readonly id: string;
+  readonly name: string;
+  readonly location: string | null;
+  readonly capacity: number | null;
+  /** Thiết bị có sẵn (máy chiếu, TV, hội nghị truyền hình...). */
+  readonly equipment: readonly string[];
+  readonly color: string;
+  readonly active: boolean;
+  readonly sortOrder: number;
+  readonly note: string | null;
+}
+
+/** Công cụ hỗ trợ có thể chọn khi tạo lịch (micro, máy chiếu, ...). Cấu hình được. */
+export interface CalendarTool {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
+  readonly sortOrder: number;
+}
+
+export interface CalendarSettings {
+  readonly eventTypes: readonly CalendarEventType[];
+  readonly feeds: readonly CalendarFeedSetting[];
+  readonly rooms: readonly CalendarRoom[];
+  readonly tools: readonly CalendarTool[];
+  /** Nhắc trước mặc định (phút) khi tạo lịch mới. */
+  readonly defaultReminderMinutes: readonly number[];
+  /** Cho phép người không có quyền quản lý đặt phòng họp. */
+  readonly everyoneCanBookRooms: boolean;
+  /** Giờ làm việc dùng để vẽ lưới tuần/ngày (HH:mm). */
+  readonly dayStart: string;
+  readonly dayEnd: string;
+}
+
+export interface SaveCalendarEventTypeRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly color: string;
+  readonly active?: boolean;
+  readonly sortOrder?: number;
+}
+
+export interface SaveCalendarRoomRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly location?: string | null;
+  readonly capacity?: number | null;
+  readonly equipment?: readonly string[];
+  readonly color?: string;
+  readonly active?: boolean;
+  readonly sortOrder?: number;
+  readonly note?: string | null;
+}
+
+export interface SaveCalendarToolRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly active?: boolean;
+  readonly sortOrder?: number;
+}
+
+export interface UpdateCalendarSettingsRequest {
+  readonly feeds?: readonly CalendarFeedSetting[];
+  readonly defaultReminderMinutes?: readonly number[];
+  readonly everyoneCanBookRooms?: boolean;
+  readonly dayStart?: string;
+  readonly dayEnd?: string;
+}
+
+// ---------------------------------------------------------------- phạm vi xem (phân quyền)
+
+/** Quan hệ giữa người đang xem và người được xem. */
+export type CalendarRelation = 'SELF' | 'SUBORDINATE' | 'OTHER';
+
+export interface CalendarPerson {
+  readonly userId: string;
+  readonly name: string;
+  readonly positionName: string | null;
+  readonly unitId: string | null;
+  readonly unitName: string | null;
+  readonly relation: CalendarRelation;
+}
+
+/**
+ * Những người người dùng được xem lịch. Nhân viên thường chỉ có chính mình; người có `core.calendar.view_team` và có cấp
+ * dưới thì thêm mọi cấp dưới (theo chuỗi "báo cáo cho" và các đơn vị mình làm trưởng); người có quyền
+ * `core.calendar.view_all` xem được mọi người. Không có `view_team` thì quản lý cũng chỉ thấy chính mình.
+ * `canManage` = có `core.calendar.settings` (cấu hình); `canBookRooms` = đặt được phòng (quyền `room.book`, hoặc cấu hình
+ * mở cho mọi người); `canViewAll` = có `core.calendar.view_all`.
+ */
+export interface CalendarScope {
+  readonly selfUserId: string;
+  readonly canViewAll: boolean;
+  readonly canManage: boolean;
+  readonly canBookRooms: boolean;
+  readonly people: readonly CalendarPerson[];
+}
+
+/** Cây đơn vị và người để chọn người tham gia (mọi người dùng đều đọc được; chỉ tên, chức danh, đơn vị). */
+export interface CalendarPeopleTree {
+  readonly units: readonly { readonly id: string; readonly name: string; readonly parentId: string | null; readonly sortOrder: number }[];
+  readonly people: readonly {
+    readonly userId: string;
+    readonly name: string;
+    readonly positionName: string | null;
+    readonly unitId: string | null;
+  }[];
+}
+
+/** Nhóm người tham gia lưu sẵn của cá nhân (tab "Nhóm người dùng" trong ô chọn người). */
+export interface CalendarAttendeeGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly userIds: readonly string[];
+}
+
+export interface SaveCalendarAttendeeGroupRequest {
+  readonly id?: string;
+  readonly name: string;
+  readonly userIds: readonly string[];
+}
+
+// ---------------------------------------------------------------- sự kiện (lịch do người dùng tạo)
+
+export type CalendarMode = 'OFFLINE' | 'ONLINE';
+
+/** Vai trò trong một lịch: chủ trì, hỗ trợ, tham gia. */
+export type CalendarAttendeeRole = 'HOST' | 'SUPPORT' | 'ATTENDEE';
+
+export type CalendarResponse = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'TENTATIVE';
+
+export interface CalendarAttendee {
+  readonly userId: string;
+  readonly name: string;
+  readonly role: CalendarAttendeeRole;
+  readonly response: CalendarResponse;
+}
+
+export type CalendarRecurrenceFrequency = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+
+/** Lịch lặp. `byWeekday` dùng 0 = Chủ nhật ... 6 = thứ Bảy (chỉ cho WEEKLY). Kết thúc theo `until` (ngày) hoặc `count`; cả hai rỗng = lặp tối đa 2 năm. */
+export interface CalendarRecurrence {
+  readonly frequency: CalendarRecurrenceFrequency;
+  readonly interval: number;
+  readonly byWeekday?: readonly number[];
+  readonly until?: string | null;
+  readonly count?: number | null;
+}
+
+export interface CalendarEvent {
+  readonly id: string;
+  readonly title: string;
+  readonly typeId: string | null;
+  readonly typeName: string | null;
+  readonly color: string;
+  readonly allDay: boolean;
+  /** Với lịch lặp: thời điểm của lần lặp đầu tiên. */
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly mode: CalendarMode;
+  /** Đường dẫn cuộc họp trực tuyến (khi mode = ONLINE). */
+  readonly onlineUrl: string | null;
+  readonly location: string | null;
+  readonly description: string | null;
+  /** Lịch của riêng người tạo: không mời ai, người khác (kể cả quản lý) không thấy. */
+  readonly isPrivate: boolean;
+  /** Lịch ẩn danh: người không tham gia chỉ thấy khung giờ "Bận". */
+  readonly isAnonymous: boolean;
+  readonly roomId: string | null;
+  readonly roomName: string | null;
+  readonly toolIds: readonly string[];
+  readonly expectedAttendees: number | null;
+  readonly attendees: readonly CalendarAttendee[];
+  readonly recurrence: CalendarRecurrence;
+  /** Nhắc trước (phút) cho mọi người tham gia. */
+  readonly reminderMinutes: readonly number[];
+  readonly createdBy: string;
+  readonly createdByName: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** Người đang xem có sửa/xoá được không (người tạo, người chủ trì, hoặc quản trị lịch). */
+  readonly canEdit: boolean;
+}
+
+export interface SaveCalendarEventRequest {
+  readonly title: string;
+  readonly typeId?: string | null;
+  readonly allDay?: boolean;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly mode?: CalendarMode;
+  readonly onlineUrl?: string | null;
+  readonly location?: string | null;
+  readonly description?: string | null;
+  readonly isPrivate?: boolean;
+  readonly isAnonymous?: boolean;
+  readonly roomId?: string | null;
+  readonly toolIds?: readonly string[];
+  readonly expectedAttendees?: number | null;
+  /** Người chủ trì (mặc định là người tạo), người hỗ trợ và người tham gia. Người tạo luôn có mặt trong danh sách. */
+  readonly hostUserIds?: readonly string[];
+  readonly supportUserIds?: readonly string[];
+  readonly attendeeUserIds?: readonly string[];
+  readonly recurrence?: CalendarRecurrence;
+  readonly reminderMinutes?: readonly number[];
+  /** Có gửi thông báo cho người tham gia không (mặc định có). */
+  readonly notify?: boolean;
+}
+
+export interface RespondCalendarEventRequest {
+  readonly response: CalendarResponse;
+}
+
+/** Xoá một lần lặp (`occurrenceStart`) hay cả chuỗi (bỏ trống). */
+export interface DeleteCalendarEventQuery {
+  readonly occurrenceStart?: string;
+}
+
+// ---------------------------------------------------------------- mục hiển thị trên lịch
+
+/**
+ * Một mục trên lưới lịch của một người. Lịch họp có nhiều người thì xuất hiện ở lịch của từng người tham gia (cùng `eventId`,
+ * khác `subjectUserId`); giao diện gộp theo `key` khi xem nhiều người.
+ */
+export interface CalendarItem {
+  /** Khoá duy nhất của mục: `<nguồn>:<id>[@<lần lặp>]:<người>`. */
+  readonly key: string;
+  readonly source: CalendarSource;
+  /** Id lịch (EVENT) hoặc id đơn/hồ sơ gốc (LEAVE, TRIP). */
+  readonly refId: string | null;
+  /** Lần lặp (ISO) của lịch lặp, để sửa/xoá đúng lần. */
+  readonly occurrenceStart: string | null;
+  readonly title: string;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly allDay: boolean;
+  readonly color: string;
+  /** Người mà mục này thuộc về trên lịch. */
+  readonly subjectUserId: string | null;
+  readonly subjectName: string | null;
+  /** true: chỉ thấy khung giờ bận (lịch ẩn danh hoặc riêng tư của người khác); không có tiêu đề thật, không mở chi tiết. */
+  readonly masked: boolean;
+  readonly roomName: string | null;
+  readonly typeName: string | null;
+  /** Đường dẫn mở nguồn (đơn nghỉ, đơn công tác trong HRM...). Lịch EVENT mở bằng ngăn chi tiết trong trang. */
+  readonly link: string | null;
+}
+
+export interface CalendarItemsQuery {
+  readonly from: string;
+  readonly to: string;
+  /** Xem lịch của những người này (mặc định: chính mình). Phải nằm trong `CalendarScope.people`. */
+  readonly userIds?: readonly string[];
+  readonly sources?: readonly CalendarSource[];
+  readonly typeIds?: readonly string[];
+}
+
+export interface CalendarItemsResponse {
+  readonly items: readonly CalendarItem[];
+}
+
+// ---------------------------------------------------------------- phòng họp
+
+export interface CalendarRoomBooking {
+  readonly eventId: string;
+  readonly occurrenceStart: string | null;
+  readonly roomId: string;
+  readonly title: string;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly organizerName: string;
+  readonly masked: boolean;
+}
+
+export interface CalendarRoomBookingsResponse {
+  readonly bookings: readonly CalendarRoomBooking[];
+}
+
+/** Lỗi khi phòng đã có người đặt trùng giờ (HTTP 409, mã `ROOM_CONFLICT`). */
+export interface CalendarRoomConflict {
+  readonly code: 'ROOM_CONFLICT';
+  readonly message: string;
+  readonly conflicts: readonly { readonly eventId: string; readonly title: string; readonly startAt: string; readonly endAt: string }[];
+}
+
+// ---------------------------------------------------------------- nguồn tự động từ HRM
+
+/**
+ * Dữ liệu HRM trả cho core qua `GET /api/hrm/v1/internal/calendar/feed?from=&to=&userIds=` (service token). Chỉ gồm đơn đã
+ * duyệt, và chỉ cho các user được hỏi. Không có lý do chi tiết hay dữ liệu lương.
+ */
+export interface HrmCalendarFeed {
+  readonly leaves: readonly {
+    readonly requestId: string;
+    readonly userId: string;
+    readonly fromDate: string;
+    readonly toDate: string;
+    /** true khi nghỉ nửa ngày (chỉ có nghĩa khi một ngày). */
+    readonly halfDay: boolean;
+    readonly leaveTypeName: string | null;
+    readonly paid: boolean;
+  }[];
+  readonly trips: readonly {
+    readonly requestId: string;
+    readonly userId: string;
+    readonly fromDate: string;
+    readonly toDate: string;
+    readonly halfDay: boolean;
+    readonly destination: string | null;
+    readonly projectName: string | null;
+  }[];
+  readonly birthdays: readonly {
+    readonly userId: string;
+    /** Ngày sinh nhật rơi vào khoảng truy vấn (yyyy-mm-dd). */
+    readonly date: string;
+  }[];
+  readonly holidays: readonly { readonly date: string; readonly name: string; readonly paid: boolean }[];
+}
+
+// ---------------------------------------------------------------- thông báo
+
+/** Sự kiện outbox của Lịch biểu (core). Thêm vào notification-catalog; không đổi tên sau khi đã phát. */
+export const CORE_CALENDAR_INVITED_EVENT = 'core.calendar-event.invited';
+export const CORE_CALENDAR_UPDATED_EVENT = 'core.calendar-event.updated';
+export const CORE_CALENDAR_CANCELLED_EVENT = 'core.calendar-event.cancelled';
+export const CORE_CALENDAR_RESPONDED_EVENT = 'core.calendar-event.responded';
+export const CORE_CALENDAR_REMINDER_EVENT = 'core.calendar-event.reminder';
+
+export interface CoreCalendarEventPayload {
+  readonly eventId: string;
+  readonly title: string;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly roomName: string | null;
+  readonly mode: CalendarMode;
+  readonly actorUserId: string;
+  readonly actorName: string;
+  readonly recipientUserIds: readonly string[];
+  readonly summary: string;
+  readonly deepLink: string;
+  /** Chỉ cho `responded`: câu trả lời. */
+  readonly response?: CalendarResponse;
+}
+
+/** Đường dẫn mở một lịch từ thông báo. */
+export function calendarEventLink(eventId: string, occurrenceStart?: string | null): string {
+  const query = occurrenceStart ? `?event=${encodeURIComponent(eventId)}&at=${encodeURIComponent(occurrenceStart)}` : `?event=${encodeURIComponent(eventId)}`;
+  return `/calendar${query}`;
+}
+
+/**
+ * Quyền của Lịch biểu (định nghĩa chính thức nằm trong `TENANT_PERMISSION_ACTIONS` của contracts-identity, nhóm "Lịch biểu").
+ * - read: xem lịch của mình, lịch được mời, lưới phòng họp và cấu hình.
+ * - create: tạo, sửa, xoá lịch của chính mình (gồm mời người, lịch lặp).
+ * - room.book: đặt phòng họp; kết hợp `CalendarSettings.everyoneCanBookRooms` (bật: ai tạo được lịch đều đặt được).
+ * - view_team: xem lịch cấp dưới (chuỗi báo cáo) và thành viên các đơn vị mình làm trưởng.
+ * - view_all: xem lịch của mọi người. Bao hàm view_team và read.
+ * - event.manage: sửa, xoá lịch do người khác tạo (không xem được lịch riêng tư của người khác).
+ * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`).
+ * Bao hàm: view_all ⊃ view_team ⊃ read; create, room.book, event.manage, settings ⊃ read.
+ */
+export const CALENDAR_PERMISSION_ACTIONS = [
+  'core.calendar.read',
+  'core.calendar.create',
+  'core.calendar.room.book',
+  'core.calendar.view_team',
+  'core.calendar.view_all',
+  'core.calendar.event.manage',
+  'core.calendar.settings',
+] as const;

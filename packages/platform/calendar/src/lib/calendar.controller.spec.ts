@@ -1,0 +1,73 @@
+// platform-identity kéo theo các gói ESM (jose) mà jest không biên dịch; controller chỉ cần token để tiêm.
+jest.mock('@enterprise-platform/platform-identity', () => ({ TenantCoreAccess: class TenantCoreAccess {} }));
+
+import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
+import type { Request } from 'express';
+import { CalendarController } from './calendar.controller.js';
+import type { CalendarService } from './calendar.service.js';
+
+const principal = { userId: 'u1', tenantId: 't1' } as unknown as TenantUserPrincipal;
+
+function setup() {
+  const csrf = jest.fn();
+  const access = { authorizedPrincipal: jest.fn(async () => principal), requireCsrf: csrf } as unknown as TenantCoreAccess;
+  const fns = new Map<string | symbol, jest.Mock>();
+  const service = new Proxy({}, {
+    get: (_target, name) => {
+      if (!fns.has(name)) fns.set(name, jest.fn(async () => ({})));
+      return fns.get(name);
+    },
+  }) as unknown as CalendarService;
+  return { controller: new CalendarController(access, service), csrf, service };
+}
+const request = {} as Request;
+
+describe('CalendarController', () => {
+  it('route đọc không đòi CSRF', async () => {
+    const { controller, csrf } = setup();
+    await controller.scope(request);
+    await controller.peopleTree(request);
+    await controller.items(request, 'a', 'b');
+    await controller.roomBookings(request, 'a', 'b');
+    await controller.event(request, 'id');
+    await controller.settings(request);
+    await controller.groups(request);
+    expect(csrf).not.toHaveBeenCalled();
+  });
+
+  it('mọi route ghi đều đòi CSRF', async () => {
+    const { controller, csrf } = setup();
+    const writes: (() => Promise<unknown>)[] = [
+      () => controller.createEvent(request, {} as never),
+      () => controller.updateEvent(request, 'id', {} as never),
+      () => controller.deleteEvent(request, 'id'),
+      () => controller.respond(request, 'id', {} as never),
+      () => controller.updateSettings(request, {}),
+      () => controller.createEventType(request, {} as never),
+      () => controller.saveEventType(request, {} as never),
+      () => controller.updateEventType(request, 'id', {} as never),
+      () => controller.deleteEventType(request, 'id'),
+      () => controller.createRoom(request, {} as never),
+      () => controller.saveRoom(request, {} as never),
+      () => controller.updateRoom(request, 'id', {} as never),
+      () => controller.deleteRoom(request, 'id'),
+      () => controller.createTool(request, {} as never),
+      () => controller.saveTool(request, {} as never),
+      () => controller.updateTool(request, 'id', {} as never),
+      () => controller.deleteTool(request, 'id'),
+      () => controller.createGroup(request, {} as never),
+      () => controller.saveGroup(request, {} as never),
+      () => controller.updateGroup(request, 'id', {} as never),
+      () => controller.deleteGroup(request, 'id'),
+    ];
+    for (const write of writes) await write();
+    expect(csrf).toHaveBeenCalledTimes(writes.length);
+  });
+
+  it('POST tạo mới bỏ id do client gửi', async () => {
+    const { controller, service } = setup();
+    await controller.createRoom(request, { id: 'attacker-chosen', name: 'Phòng' } as never);
+    expect((service.saveRoom as jest.Mock).mock.calls[0]?.[1]).toMatchObject({ name: 'Phòng', id: undefined });
+  });
+});

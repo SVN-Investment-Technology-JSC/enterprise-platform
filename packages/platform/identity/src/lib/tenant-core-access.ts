@@ -53,6 +53,26 @@ export class TenantCoreAccess implements OnModuleDestroy {
   }
 
   /**
+   * Như `principal` nhưng GIẢI LẠI vai trò và quyền từ DB tenant (qua `verifyAccessToken`), vì token không mang quyền.
+   * Dùng cho tính năng core có kiểm quyền theo action (vd Lịch biểu); chat và avatar không cần quyền thì dùng `principal`.
+   */
+  async authorizedPrincipal(request: Request): Promise<TenantUserPrincipal> {
+    const authorization = request.headers.authorization;
+    const token = authorization?.startsWith('Bearer ')
+      ? authorization.slice(7)
+      : (request.cookies?.ep_access as string | undefined);
+    if (!token) throw new UnauthorizedException('Vui lòng đăng nhập.');
+    try {
+      const principal = await this.identity.verifyAccessToken(token);
+      if (principal.kind !== 'tenant-user') throw new ForbiddenException();
+      return principal;
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw error;
+      throw new UnauthorizedException('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    }
+  }
+
+  /**
    * Request ghi từ trình duyệt (dùng cookie) phải mang `x-csrf-token` đúng bằng cookie `ep_csrf`.
    * Client di động xác thực bằng header `Authorization: Bearer <token>` không dùng cookie tự đính kèm nên miễn CSRF.
    */

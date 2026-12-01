@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { loadCalendarFeed, parseCalendarFeedQuery } from '../infrastructure/hrm-calendar-feed.js';
 import { HrmPublicRoute } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { findAvailability } from '../infrastructure/hrm-fleet.js';
@@ -58,6 +59,27 @@ export class HrmInternalController {
     const filter = parseProfileFactsFilter(userIds, month);
     const { pool, tenantId } = await this.ctx.serviceContext(req);
     return { data: await listProfileFacts(pool, tenantId, filter) };
+  }
+
+  /**
+   * Lịch biểu (core) hỏi nguồn tự động: đơn nghỉ và đơn công tác đã duyệt, sinh nhật, ngày lễ của các user trong
+   * `userIds` (id người dùng core, cách nhau bởi dấu phẩy, bắt buộc, tối đa 300) trong khoảng `from`..`to` (yyyy-mm-dd,
+   * tối đa 100 ngày). Chỉ đọc; không trả lý do chi tiết hay dữ liệu lương.
+   */
+  @HrmPublicRoute()
+  @Get('calendar/feed')
+  async calendarFeed(
+    @Req() req: Request,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('userIds') userIds?: string | string[],
+  ) {
+    const { pool, tenantId } = await this.ctx.serviceContext(req);
+    const query = parseCalendarFeedQuery(from, to, userIds);
+    return {
+      data: await loadCalendarFeed(pool, tenantId, query),
+      meta: { requestId: req.headers['x-request-id'] as string | undefined, from: query.from, to: query.to },
+    };
   }
 
   /** Workspace hỏi trước khi gửi yêu cầu huỷ hiệu lực đơn từ của dự án. */

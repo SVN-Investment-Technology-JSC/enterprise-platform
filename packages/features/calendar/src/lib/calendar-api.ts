@@ -1,0 +1,144 @@
+import type {
+  CalendarAttendeeGroup,
+  CalendarEvent,
+  CalendarItemsQuery,
+  CalendarItemsResponse,
+  CalendarPeopleTree,
+  CalendarResponse,
+  CalendarRoomBookingsResponse,
+  CalendarRoomConflict,
+  CalendarScope,
+  CalendarSettings,
+  SaveCalendarAttendeeGroupRequest,
+  SaveCalendarEventRequest,
+  SaveCalendarEventTypeRequest,
+  SaveCalendarRoomRequest,
+  SaveCalendarToolRequest,
+  UpdateCalendarSettingsRequest,
+} from '@enterprise-platform/contracts-calendar';
+import { authFetch } from '@enterprise-platform/shared-ui';
+
+/** Client gọi API Lịch biểu của core (`/api/platform/v1/calendar`). Ghi gắn CSRF tự động qua `authFetch`. */
+
+export const CALENDAR_API_ROOT = '/api/platform/v1/calendar';
+
+export class CalendarApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** Mã lỗi của máy chủ, vd `ROOM_CONFLICT`. */
+    readonly code?: string,
+    readonly conflicts?: CalendarRoomConflict['conflicts'],
+  ) {
+    super(message);
+    this.name = 'CalendarApiError';
+  }
+}
+
+export const isRoomConflict = (error: unknown): error is CalendarApiError => error instanceof CalendarApiError && error.code === 'ROOM_CONFLICT';
+
+interface ErrorPayload {
+  readonly message?: string | string[] | { readonly message?: string; readonly code?: string; readonly conflicts?: CalendarRoomConflict['conflicts'] };
+  readonly code?: string;
+  readonly conflicts?: CalendarRoomConflict['conflicts'];
+}
+
+/** Đọc lỗi của máy chủ: Nest có thể đặt `code`/`conflicts` ở gốc hoặc trong `message`. */
+export function parseError(status: number, payload: ErrorPayload): CalendarApiError {
+  const inner = payload.message && typeof payload.message === 'object' && !Array.isArray(payload.message) ? payload.message : undefined;
+  const text = Array.isArray(payload.message) ? payload.message[0] : typeof payload.message === 'string' ? payload.message : inner?.message;
+  const code = payload.code ?? inner?.code;
+  const conflicts = payload.conflicts ?? inner?.conflicts;
+  if (status === 401) return new CalendarApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401, code);
+  if (status === 403) return new CalendarApiError(text || 'Bạn không có quyền thực hiện thao tác này.', 403, code);
+  return new CalendarApiError(text || `Máy chủ trả về lỗi (HTTP ${status}).`, status, code, conflicts);
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await authFetch(path, { cache: 'no-store', ...init });
+  if (!response.ok) throw parseError(response.status, (await response.json().catch(() => ({}))) as ErrorPayload);
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+function json(method: string, body: unknown): RequestInit {
+  return { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+const id = (value: string) => encodeURIComponent(value);
+
+/** Máy chủ có thể trả mảng trần hoặc bọc trong một khoá; chấp nhận cả hai. */
+function listOf<T>(payload: unknown, key: string): T[] {
+  if (Array.isArray(payload)) return payload as T[];
+  const inner = (payload as Record<string, unknown> | undefined)?.[key];
+  return Array.isArray(inner) ? (inner as T[]) : [];
+}
+
+export interface CalendarApi {
+  scope(): Promise<CalendarScope>;
+  peopleTree(): Promise<CalendarPeopleTree>;
+  items(query: CalendarItemsQuery): Promise<CalendarItemsResponse>;
+  event(eventId: string): Promise<CalendarEvent>;
+  createEvent(body: SaveCalendarEventRequest): Promise<CalendarEvent>;
+  updateEvent(eventId: string, body: SaveCalendarEventRequest): Promise<CalendarEvent>;
+  /** `occurrenceStart` có thì chỉ xoá lần lặp đó, bỏ trống thì xoá cả chuỗi. */
+  deleteEvent(eventId: string, occurrenceStart?: string | null): Promise<void>;
+  respond(eventId: string, response: CalendarResponse): Promise<CalendarEvent | void>;
+  roomBookings(from: string, to: string, roomIds?: readonly string[]): Promise<CalendarRoomBookingsResponse>;
+  settings(): Promise<CalendarSettings>;
+  updateSettings(body: UpdateCalendarSettingsRequest): Promise<CalendarSettings | void>;
+  saveEventType(body: SaveCalendarEventTypeRequest): Promise<unknown>;
+  deleteEventType(typeId: string): Promise<void>;
+  saveRoom(body: SaveCalendarRoomRequest): Promise<unknown>;
+  deleteRoom(roomId: string): Promise<void>;
+  saveTool(body: SaveCalendarToolRequest): Promise<unknown>;
+  deleteTool(toolId: string): Promise<void>;
+  attendeeGroups(): Promise<CalendarAttendeeGroup[]>;
+  saveAttendeeGroup(body: SaveCalendarAttendeeGroupRequest): Promise<CalendarAttendeeGroup>;
+  deleteAttendeeGroup(groupId: string): Promise<void>;
+}
+
+function itemsQueryString(query: CalendarItemsQuery): string {
+  const params = new URLSearchParams({ from: query.from, to: query.to });
+  if (query.userIds?.length) params.set('userIds', query.userIds.join(','));
+  if (query.sources?.length) params.set('sources', query.sources.join(','));
+  if (query.typeIds?.length) params.set('typeIds', query.typeIds.join(','));
+  return params.toString();
+}
+
+export const calendarApi: CalendarApi = {
+  scope: () => request<CalendarScope>(`${CALENDAR_API_ROOT}/scope`),
+  peopleTree: () => request<CalendarPeopleTree>(`${CALENDAR_API_ROOT}/people-tree`),
+  items: (query) => request<CalendarItemsResponse>(`${CALENDAR_API_ROOT}/items?${itemsQueryString(query)}`),
+  event: (eventId) => request<CalendarEvent>(`${CALENDAR_API_ROOT}/events/${id(eventId)}`),
+  createEvent: (body) => request<CalendarEvent>(`${CALENDAR_API_ROOT}/events`, json('POST', body)),
+  updateEvent: (eventId, body) => request<CalendarEvent>(`${CALENDAR_API_ROOT}/events/${id(eventId)}`, json('PUT', body)),
+  deleteEvent: (eventId, occurrenceStart) =>
+    request<void>(`${CALENDAR_API_ROOT}/events/${id(eventId)}${occurrenceStart ? `?occurrenceStart=${id(occurrenceStart)}` : ''}`, { method: 'DELETE' }),
+  respond: (eventId, response) => request<CalendarEvent | void>(`${CALENDAR_API_ROOT}/events/${id(eventId)}/respond`, json('POST', { response })),
+  roomBookings: (from, to, roomIds) => {
+    const params = new URLSearchParams({ from, to });
+    if (roomIds?.length) params.set('roomIds', roomIds.join(','));
+    return request<CalendarRoomBookingsResponse>(`${CALENDAR_API_ROOT}/rooms/bookings?${params.toString()}`);
+  },
+  settings: () => request<CalendarSettings>(`${CALENDAR_API_ROOT}/settings`),
+  updateSettings: (body) => request<CalendarSettings | void>(`${CALENDAR_API_ROOT}/settings`, json('PUT', body)),
+  saveEventType: (body) =>
+    body.id
+      ? request(`${CALENDAR_API_ROOT}/settings/event-types/${id(body.id)}`, json('PUT', body))
+      : request(`${CALENDAR_API_ROOT}/settings/event-types`, json('POST', body)),
+  deleteEventType: (typeId) => request<void>(`${CALENDAR_API_ROOT}/settings/event-types/${id(typeId)}`, { method: 'DELETE' }),
+  saveRoom: (body) =>
+    body.id ? request(`${CALENDAR_API_ROOT}/settings/rooms/${id(body.id)}`, json('PUT', body)) : request(`${CALENDAR_API_ROOT}/settings/rooms`, json('POST', body)),
+  deleteRoom: (roomId) => request<void>(`${CALENDAR_API_ROOT}/settings/rooms/${id(roomId)}`, { method: 'DELETE' }),
+  saveTool: (body) =>
+    body.id ? request(`${CALENDAR_API_ROOT}/settings/tools/${id(body.id)}`, json('PUT', body)) : request(`${CALENDAR_API_ROOT}/settings/tools`, json('POST', body)),
+  deleteTool: (toolId) => request<void>(`${CALENDAR_API_ROOT}/settings/tools/${id(toolId)}`, { method: 'DELETE' }),
+  attendeeGroups: async () => listOf<CalendarAttendeeGroup>(await request<unknown>(`${CALENDAR_API_ROOT}/attendee-groups`), 'groups'),
+  saveAttendeeGroup: (body) =>
+    body.id
+      ? request<CalendarAttendeeGroup>(`${CALENDAR_API_ROOT}/attendee-groups/${id(body.id)}`, json('PUT', body))
+      : request<CalendarAttendeeGroup>(`${CALENDAR_API_ROOT}/attendee-groups`, json('POST', body)),
+  deleteAttendeeGroup: (groupId) => request<void>(`${CALENDAR_API_ROOT}/attendee-groups/${id(groupId)}`, { method: 'DELETE' }),
+};
