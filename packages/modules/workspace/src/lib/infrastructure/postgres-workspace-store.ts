@@ -736,17 +736,14 @@ const INBOX_FROM_SQL = (prefsSource: string): string => `
   JOIN workspace_schema.work_items w ON w.id = c.entity_id
   JOIN workspace_schema.projects p ON p.id = c.project_id
   LEFT JOIN ${prefsSource} pr ON pr.channel_id = c.id AND pr.user_id = $1`;
+// Phạm vi "liên quan": ĐÃ LÀ THÀNH VIÊN DỰ ÁN thì thấy chat của MỌI công việc trong dự án đó (không chỉ việc mình phụ trách, cùng
+// thực hiện hay được nhắc tên); người có quyền xem mọi dự án (`$2`) thấy mọi dự án. Người ngoài dự án không thấy gì.
 const INBOX_WHERE_SQL = `
  WHERE c.entity_type = 'work_item'
    AND c.last_message_at IS NOT NULL
    AND ($2::boolean OR EXISTS (
          SELECT 1 FROM workspace_schema.project_members pm
-          WHERE pm.project_id = c.project_id AND pm.user_id = $1))
-   AND (w.assignee_user_id = $1
-        OR EXISTS (SELECT 1 FROM workspace_schema.work_item_participants wp
-                    WHERE wp.work_item_id = w.id AND wp.user_id = $1)
-        OR EXISTS (SELECT 1 FROM workspace_schema.chat_messages mm
-                    WHERE mm.channel_id = c.id AND mm.is_deleted = false AND mm.mentions @> ARRAY[$1]::uuid[]))`;
+          WHERE pm.project_id = c.project_id AND pm.user_id = $1))`;
 /**
  * Kênh người dùng chưa ẩn/xoá: còn ít nhất một tin chưa xoá MỚI hơn cả mốc ẩn lẫn mốc xoá phía mình. Có tin mới thì kênh hiện lại,
  * và nó chỉ gồm tin sau mốc xoá.
@@ -7156,7 +7153,7 @@ async function mutedChatUsers(client: PoolClient, channelId: string, userIds: re
 
 /**
  * Ghi sự kiện nhắc tên chỉ cho người được nhắc chưa tắt thông báo kênh; không còn ai thì không ghi gì.
- * Thẻ @all (id `CHAT_MENTION_ALL_ID` trong `mentions`): mở rộng thành những người liên quan tới việc/kênh (cùng nhóm người nhận
+ * Thẻ @all (id `CHAT_MENTION_ALL_ID` trong `mentions`): mở rộng thành mọi thành viên dự án chứa kênh (cùng nhóm người nhận
  * "có tin mới", trừ người gửi); người tắt thông báo kênh không nhận, kể cả khi cũng bị nhắc đích danh (luật chung của Workspace).
  */
 async function writeMentionNotice(
@@ -7314,24 +7311,15 @@ async function writeChatMessageNotice(
 }
 
 /**
- * Những người liên quan tới luồng chat của một việc/dự án (chưa loại người gửi khỏi người phụ trách): người cùng thực hiện và người
- * phụ trách của việc; trao đổi chung của dự án thì mọi thành viên dự án. `row` có `entity_type`, `entity_id`, `project_id`, `assignee_user_id`.
+ * Những người liên quan tới luồng chat của một việc/dự án (chưa loại người gửi): MỌI thành viên của dự án chứa kênh, cho cả chat của
+ * từng công việc lẫn trao đổi chung của dự án (đã tham gia dự án thì mọi chat trong dự án đều báo về). `row` có `project_id`.
  */
 async function relatedUserIdsOf(client: PoolClient, row: Row, actorUserId: string): Promise<string[]> {
-  const entityType = str(row.entity_type) as ChatEntityType;
-  const members =
-    entityType === 'work_item'
-      ? await client.query<Row>(
-          `SELECT user_id FROM workspace_schema.work_item_participants WHERE work_item_id = $1 AND user_id <> $2`,
-          [row.entity_id, actorUserId],
-        )
-      : await client.query<Row>(
-          `SELECT user_id FROM workspace_schema.project_members WHERE project_id = $1 AND user_id <> $2`,
-          [row.project_id, actorUserId],
-        );
-  const ids = members.rows.map((member) => str(member.user_id));
-  if (entityType === 'work_item' && row.assignee_user_id) ids.push(str(row.assignee_user_id));
-  return ids;
+  const members = await client.query<Row>(
+    `SELECT user_id FROM workspace_schema.project_members WHERE project_id = $1 AND user_id <> $2`,
+    [row.project_id, actorUserId],
+  );
+  return members.rows.map((member) => str(member.user_id));
 }
 
 /** Người liên quan tới một kênh chat (cho thẻ @all), tính phía máy chủ từ kênh; kênh không còn thì rỗng. */

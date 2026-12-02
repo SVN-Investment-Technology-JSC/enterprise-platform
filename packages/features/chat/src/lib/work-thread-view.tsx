@@ -547,7 +547,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           me={me.userId}
           people={people}
           nameOf={nameOf}
-          // @all nhắc người liên quan tới việc (phụ trách, cùng làm); máy chủ tự tính người nhận và bỏ qua êm nếu không hợp lệ.
+          // @all nhắc mọi thành viên dự án chứa việc; máy chủ tự tính người nhận và bỏ qua êm nếu không hợp lệ.
           allowMentionAll={people.length >= 2}
           replyTo={replyTo}
           editing={editing}

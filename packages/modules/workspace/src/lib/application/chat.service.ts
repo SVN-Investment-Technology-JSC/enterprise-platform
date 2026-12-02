@@ -249,7 +249,7 @@ export class ChatService {
   }
 
   /**
-   * Hộp thư trao đổi công việc của người gọi: các trao đổi công việc có liên quan tới họ (phụ trách, cùng làm, được nhắc tên),
+   * Hộp thư trao đổi công việc của người gọi: các trao đổi của MỌI công việc trong các dự án họ là thành viên (không chỉ việc họ phụ trách),
    * mới nhất trước, kèm đủ thông tin dự án và công việc, số chưa đọc. Chỉ đọc: không đánh dấu đã đọc (mở luồng mới đánh dấu).
    * Người chưa vào dự án chứa kênh không thấy kênh đó (trừ người thấy mọi dự án), như quyền đọc luồng. Mỗi trang một truy vấn.
    */
@@ -815,7 +815,7 @@ export class ChatService {
     if (requested.length === 0) return { mentions: [], dropped: [] };
 
     // Thẻ @all (id đặc biệt): chỉ công nhận khi nội dung thật sự có chữ `@all`; ngược lại bỏ qua êm (không lỗi, không vào `dropped`).
-    // Người nhận được tính ở phía lưu trữ: người liên quan tới việc/kênh, trừ người gửi và người tắt thông báo.
+    // Người nhận được tính ở phía lưu trữ: mọi thành viên dự án chứa kênh, trừ người gửi và người tắt thông báo.
     const wantsAll = requested.includes(CHAT_MENTION_ALL_ID) && CHAT_MENTION_ALL_PATTERN.test(body);
     const named = requested.filter((userId) => userId !== CHAT_MENTION_ALL_ID);
     if (named.length === 0) return { mentions: wantsAll ? [CHAT_MENTION_ALL_ID] : [], dropped: [] };

@@ -25,7 +25,7 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
 }
 
 /**
- * Cột trái của tab "Công việc": các công việc có liên quan tới mình đã có trao đổi, mới nhất trước. Mỗi dòng ghi đủ công việc
+ * Cột trái của tab "Công việc": các công việc thuộc dự án mình tham gia đã có trao đổi, mới nhất trước. Mỗi dòng ghi đủ công việc
  * và dự án (không cần vào dự án để biết tin của việc nào), kèm số tin chưa đọc.
  */
 export function WorkInboxList() {
@@ -75,7 +75,7 @@ export function WorkInboxList() {
       <div className={styles.list} role="list">
         {!work.loaded ? <p className={styles.emptyList}>Đang tải…</p> : null}
         {work.loaded && work.items.length === 0 ? (
-          <p className={styles.emptyList}>Chưa có trao đổi nào ở các công việc bạn tham gia hoặc phụ trách.</p>
+          <p className={styles.emptyList}>Chưa có trao đổi nào ở các công việc trong dự án bạn tham gia.</p>
         ) : null}
         {visible.map((item) => {
           const active = item.workItemId === activeWorkId;

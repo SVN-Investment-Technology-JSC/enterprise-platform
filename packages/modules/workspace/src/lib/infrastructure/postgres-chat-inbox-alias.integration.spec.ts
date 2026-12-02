@@ -128,14 +128,14 @@ integration('Workspace: tên gợi nhớ riêng của cuộc trao đổi công v
     expect(await svc.updateInboxPrefs(as(assignee), task.id, { alias: null })).toMatchObject({ alias: null });
   });
 
-  it('kiểm tra đầu vào: kiểu sai hoặc quá 100 ký tự bị từ chối; người không liên quan nhận 404', async () => {
+  it('kiểm tra đầu vào: kiểu sai hoặc quá 100 ký tự bị từ chối; người ngoài dự án nhận 404', async () => {
     const project = await newProject('QA-AL2', 'Kiểm tra');
     const task = await work(project, 'Việc kiểm tra');
     await say('work_item', task.id, project, owner, 'Xin chào');
     const svc = service();
     await expect(svc.updateInboxPrefs(as(assignee), task.id, { alias: 'x'.repeat(101) })).rejects.toMatchObject({ statusCode: 400 });
     await expect(svc.updateInboxPrefs(as(assignee), task.id, { alias: 5 as never })).rejects.toMatchObject({ statusCode: 400 });
-    await expect(svc.updateInboxPrefs(as(bystander), task.id, { alias: 'Lén' })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(svc.updateInboxPrefs(as(randomUUID()), task.id, { alias: 'Lén' })).rejects.toMatchObject({ statusCode: 404 });
     expect((await row(assignee, task.id))?.alias).toBeNull();
     expect(await svc.updateInboxPrefs(as(assignee), task.id, { alias: 'x'.repeat(100) })).toMatchObject({ alias: 'x'.repeat(100) });
   });

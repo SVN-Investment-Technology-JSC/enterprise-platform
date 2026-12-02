@@ -226,7 +226,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
               <div className={styles.empty}>
                 <Briefcase aria-hidden="true" />
                 <strong>Chọn một công việc</strong>
-                Trao đổi của các công việc bạn tham gia hoặc phụ trách hiện ở cột bên trái; nhắn nhanh ngay tại đây.
+                Trao đổi của các công việc trong dự án bạn tham gia hiện ở cột bên trái; nhắn nhanh ngay tại đây.
               </div>
             </section>
           )

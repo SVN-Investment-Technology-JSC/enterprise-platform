@@ -47,7 +47,7 @@ function noticeBody(item: WorkInboxItem, nameOf: NameOf): string {
 }
 
 /**
- * Hộp thư trao đổi công việc của người dùng (các công việc có liên quan tới mình) cho tab "Công việc" của khung chat.
+ * Hộp thư trao đổi công việc của người dùng (chat của MỌI công việc trong các dự án mình tham gia) cho tab "Công việc" của khung chat.
  * Nghe tín hiệu `workspace.chat.changed` để làm mới (gộp tín hiệu liền nhau) và báo tin mới bằng thông báo Windows khi
  * người dùng không đang xem đúng luồng đó. Mất kết nối realtime thì hỏi lại định kỳ. Tenant không có Workspace (403/404)
  * thì tắt hẳn, không gọi lại.
