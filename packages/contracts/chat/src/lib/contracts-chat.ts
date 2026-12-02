@@ -192,7 +192,14 @@ export interface ChatConversationView {
   readonly memberIds: readonly string[];
   readonly memberCount: number;
   readonly myRole: 'owner' | 'member' | null;
+  /** Đang tắt thông báo (vô thời hạn, hoặc còn trong thời gian `mutedUntil`). */
   readonly muted: boolean;
+  /** Tắt thông báo tạm thời đến thời điểm này (ISO); null khi tắt vô thời hạn hoặc không tắt. Hết hạn thì tự bật lại. */
+  readonly mutedUntil?: string | null;
+  /** Ghim lên đầu danh sách: thời điểm ghim (ghim sau đứng trên); null là không ghim. */
+  readonly pinnedAt?: string | null;
+  /** Người dùng tự "Đánh dấu chưa đọc" (hiện chấm xanh dù không có tin chưa đọc) cho tới khi mở cuộc. */
+  readonly markedUnread?: boolean;
   readonly unreadCount: number;
   /** Số tin chưa đọc có nhắc tên mình. */
   readonly unreadMentionCount: number;
@@ -286,8 +293,25 @@ export const CHAT_SHARED_PAGE_SIZE = 24;
 
 export interface UpdateChatConversationRequest {
   readonly title?: string;
+  /** Tắt (true) hoặc bật (false) thông báo; `true` kèm `mutedUntil` là tắt tạm thời. */
   readonly muted?: boolean;
+  /** Với `muted: true`: tắt đến thời điểm này (ISO, tương lai); vắng là tắt vô thời hạn. */
+  readonly mutedUntil?: string | null;
+  /** Ghim (true) hoặc bỏ ghim (false) cuộc trò chuyện này lên đầu danh sách của riêng mình. */
+  readonly pinned?: boolean;
+  /** Đánh dấu chưa đọc (true) hoặc đã đọc (false), chỉ ở phía mình. */
+  readonly markedUnread?: boolean;
+  /**
+   * Ẩn trò chuyện khỏi danh sách (true) hoặc hiện lại (false). Cuộc bị ẩn tự hiện lại khi có tin mới hơn thời điểm ẩn;
+   * lịch sử không bị xoá.
+   */
+  readonly hidden?: boolean;
 }
+
+/*
+ * Xoá hội thoại (phía mình): `POST {CHAT_API_ROOT}/conversations/:id/delete`, 204. Xoá lịch sử phía mình (như `clear`) rồi ẩn cuộc
+ * khỏi danh sách; người khác vẫn thấy đủ, cuộc tự hiện lại (không còn tin cũ) khi có tin mới. Không rời nhóm.
+ */
 
 export interface AddChatMembersRequest {
   readonly userIds: readonly string[];
