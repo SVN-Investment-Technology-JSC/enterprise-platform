@@ -100,6 +100,7 @@ import type {
   ProjectRequestReversalRequestedPayload,
 } from '@enterprise-platform/contracts-workspace';
 import {
+  CHAT_MENTION_ALL_ID,
   CLOSED_WORK_ITEM_STATUSES,
   DEFAULT_PROJECT_PROGRESS_METHOD,
   LEGACY_PROJECT_PROGRESS_METHOD,
@@ -858,7 +859,9 @@ async function queryInboxItems(
          LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = pg.channel_id AND r.user_id = $1
          CROSS JOIN LATERAL (
                 SELECT COUNT(*)::int AS unread,
-                       COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[])::int AS mentions
+                       COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[]
+                                           OR (NOT COALESCE(pg.muted_active, false)
+                                               AND m.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))::int AS mentions
                   FROM workspace_schema.chat_messages m
                  WHERE m.channel_id = pg.channel_id
                    AND m.is_deleted = false
@@ -4461,7 +4464,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
              LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = rl.channel_id AND r.user_id = $1
              CROSS JOIN LATERAL (
                     SELECT COUNT(*)::int AS unread,
-                           COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[])::int AS mentions
+                           COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[]
+                                               OR m.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])::int AS mentions
                       FROM workspace_schema.chat_messages m
                      WHERE m.channel_id = rl.channel_id
                        AND m.is_deleted = false
@@ -7150,17 +7154,26 @@ async function mutedChatUsers(client: PoolClient, channelId: string, userIds: re
   return new Set(muted.rows.map((row) => str(row.user_id)));
 }
 
-/** Ghi sự kiện nhắc tên chỉ cho người được nhắc chưa tắt thông báo kênh; không còn ai thì không ghi gì. */
+/**
+ * Ghi sự kiện nhắc tên chỉ cho người được nhắc chưa tắt thông báo kênh; không còn ai thì không ghi gì.
+ * Thẻ @all (id `CHAT_MENTION_ALL_ID` trong `mentions`): mở rộng thành những người liên quan tới việc/kênh (cùng nhóm người nhận
+ * "có tin mới", trừ người gửi); người tắt thông báo kênh không nhận, kể cả khi cũng bị nhắc đích danh (luật chung của Workspace).
+ */
 async function writeMentionNotice(
   client: PoolClient,
   tenantId: string,
   message: Parameters<typeof mentionEvent>[0],
 ): Promise<void> {
   if (message.mentions.length === 0) return;
-  const muted = await mutedChatUsers(client, message.channelId, message.mentions);
-  const mentions = message.mentions.filter((userId) => !muted.has(userId));
+  const wantsAll = message.mentions.includes(CHAT_MENTION_ALL_ID);
+  const named = message.mentions.filter((userId) => userId !== CHAT_MENTION_ALL_ID);
+  const everyone = wantsAll ? (await relatedChatUsers(client, message.channelId, message.createdBy)).userIds : [];
+  const candidates = [...new Set([...named, ...everyone])].filter((userId) => userId !== message.createdBy);
+  if (candidates.length === 0) return;
+  const muted = await mutedChatUsers(client, message.channelId, candidates);
+  const mentions = candidates.filter((userId) => !muted.has(userId));
   if (mentions.length === 0) return;
-  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }));
+  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }, wantsAll));
 }
 
 export function mentionEvent(
@@ -7168,6 +7181,7 @@ export function mentionEvent(
     ChatMessage,
     'id' | 'channelId' | 'body' | 'mentions' | 'createdBy'
   >,
+  mentionAll = false,
 ): OutboxInput {
   return {
     type: 'workspace.mention.created',
@@ -7178,11 +7192,13 @@ export function mentionEvent(
       // Cùng id với `mentionId`; ghi rõ để thông báo gắn được với tin và biến mất khi tin bị xoá.
       messageId: message.id,
       threadId: message.channelId,
-      mentionedUserIds: [...new Set(message.mentions)],
+      mentionedUserIds: [...new Set(message.mentions)].filter((userId) => userId !== CHAT_MENTION_ALL_ID),
       actorUserId: message.createdBy,
       excerpt: message.body.trim().slice(0, 160),
       deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
       sourceType: 'workspace_chat_message',
+      // Thẻ @all: thông báo ghi "nhắc tất cả mọi người" (xem catalog `workspace.mention.created`).
+      ...(mentionAll ? { mentionAll: true } : {}),
     },
   };
 }
@@ -7228,6 +7244,8 @@ export function chatMessageNoticeEvent(
   >,
   context: ChatMessageNoticeContext,
 ): OutboxInput | undefined {
+  // Tin có @all: mọi người liên quan đã có thông báo nhắc tên (trừ người tắt thông báo, cũng không nhận cái này).
+  if (message.mentions.includes(CHAT_MENTION_ALL_ID)) return undefined;
   const mentioned = new Set(message.mentions);
   const recipientUserIds = [...new Set(context.memberUserIds)].filter(
     (userId) => userId !== message.createdBy && !mentioned.has(userId),
@@ -7280,18 +7298,7 @@ async function writeChatMessageNotice(
   const row = channel.rows[0];
   if (!row) return;
   const entityType = str(row.entity_type) as ChatEntityType;
-  const members =
-    entityType === 'work_item'
-      ? await client.query<Row>(
-          `SELECT user_id FROM workspace_schema.work_item_participants WHERE work_item_id = $1 AND user_id <> $2`,
-          [row.entity_id, actorUserId],
-        )
-      : await client.query<Row>(
-          `SELECT user_id FROM workspace_schema.project_members WHERE project_id = $1 AND user_id <> $2`,
-          [row.project_id, actorUserId],
-        );
-  const allMemberIds = members.rows.map((member) => str(member.user_id));
-  if (entityType === 'work_item' && row.assignee_user_id) allMemberIds.push(str(row.assignee_user_id));
+  const allMemberIds = await relatedUserIdsOf(client, row, actorUserId);
   // Người đã tắt thông báo kênh này không nhận thông báo "có tin mới" (người được nhắc tên đã bị loại ở thông báo nhắc tên nên
   // cũng không nhận cái này, dù họ tắt hay không).
   const muted = await mutedChatUsers(client, message.channelId, allMemberIds);
@@ -7304,6 +7311,41 @@ async function writeChatMessageNotice(
     memberUserIds,
   });
   if (event) await writeOutbox(client, tenantId, event);
+}
+
+/**
+ * Những người liên quan tới luồng chat của một việc/dự án (chưa loại người gửi khỏi người phụ trách): người cùng thực hiện và người
+ * phụ trách của việc; trao đổi chung của dự án thì mọi thành viên dự án. `row` có `entity_type`, `entity_id`, `project_id`, `assignee_user_id`.
+ */
+async function relatedUserIdsOf(client: PoolClient, row: Row, actorUserId: string): Promise<string[]> {
+  const entityType = str(row.entity_type) as ChatEntityType;
+  const members =
+    entityType === 'work_item'
+      ? await client.query<Row>(
+          `SELECT user_id FROM workspace_schema.work_item_participants WHERE work_item_id = $1 AND user_id <> $2`,
+          [row.entity_id, actorUserId],
+        )
+      : await client.query<Row>(
+          `SELECT user_id FROM workspace_schema.project_members WHERE project_id = $1 AND user_id <> $2`,
+          [row.project_id, actorUserId],
+        );
+  const ids = members.rows.map((member) => str(member.user_id));
+  if (entityType === 'work_item' && row.assignee_user_id) ids.push(str(row.assignee_user_id));
+  return ids;
+}
+
+/** Người liên quan tới một kênh chat (cho thẻ @all), tính phía máy chủ từ kênh; kênh không còn thì rỗng. */
+async function relatedChatUsers(client: PoolClient, channelId: string, actorUserId: string): Promise<{ userIds: string[] }> {
+  const channel = await client.query<Row>(
+    `SELECT c.entity_type, c.entity_id, c.project_id, w.assignee_user_id
+       FROM workspace_schema.chat_channels c
+       LEFT JOIN workspace_schema.work_items w ON c.entity_type = 'work_item' AND w.id = c.entity_id
+      WHERE c.id = $1`,
+    [channelId],
+  );
+  const row = channel.rows[0];
+  if (!row) return { userIds: [] };
+  return { userIds: [...new Set(await relatedUserIdsOf(client, row, actorUserId))].filter((userId) => userId !== actorUserId) };
 }
 
 /** Mọi thành viên của dự án; tài liệu không thuộc dự án nào thì không có người nhận. */

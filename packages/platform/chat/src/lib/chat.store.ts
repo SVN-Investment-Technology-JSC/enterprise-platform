@@ -589,7 +589,9 @@ export async function listConversations(db: ChatDb, userId: string, conversation
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
-                  AND x.kind = 'text' AND NOT x.is_deleted AND x.mentions @> ARRAY[$1]::uuid[]
+                  AND x.kind = 'text' AND NOT x.is_deleted
+                  AND (x.mentions @> ARRAY[$1]::uuid[]
+                       OR (NOT mine.muted AND x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))
                 LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS unread_mentions,
             last.id AS m_id, last.sender_id AS m_sender_id, last.kind AS m_kind, last.body AS m_body,
             last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.created_at AS m_created_at,

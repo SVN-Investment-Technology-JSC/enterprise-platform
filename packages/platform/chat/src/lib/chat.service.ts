@@ -5,6 +5,8 @@ import {
   CHAT_MAX_ATTACHMENT_BYTES,
   CHAT_MAX_ATTACHMENTS_PER_MESSAGE,
   CHAT_MAX_BODY_LENGTH,
+  CHAT_MENTION_ALL_ID,
+  CHAT_MENTION_ALL_PATTERN,
   CHAT_MAX_FORWARD_TARGETS,
   CHAT_MAX_GROUP_MEMBERS,
   CHAT_MAX_PAGE_SIZE,
@@ -691,13 +693,16 @@ export class ChatService {
         const parent = await store.findMessage(db, replyToId);
         if (!parent || parent.conversationId !== id || parent.kind !== 'text') throw new BadRequestException('Tin được trả lời không còn trong cuộc trò chuyện.');
       }
-      const { kept, dropped } = await this.filterMentions(db, access.conversation, requestedMentions);
+      const { kept, dropped, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
+      // @all: mọi thành viên đang nhận thông báo của nhóm (người tắt thông báo không bị làm phiền).
+      const allRecipients = all ? await store.pushRecipients(db, access.conversation, principal.userId, []) : [];
+      const mentionedNow = [...new Set([...kept, ...allRecipients])];
       const created = await store.insertMessage(db, {
         conversationId: id,
         senderId: principal.userId,
         kind: 'text',
         body,
-        mentions: kept,
+        mentions: all ? [...kept, CHAT_MENTION_ALL_ID] : kept,
         replyToId,
         clientId,
         systemEvent: null,
@@ -728,23 +733,24 @@ export class ChatService {
           excerpt: store.excerptOf(body),
           attachmentCount: Number(attachments.rows[0]?.n ?? 0),
           hasImage: Number(attachments.rows[0]?.images ?? 0) > 0,
-          mentionedUserIds: kept,
+          mentionedUserIds: mentionedNow,
           recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, kept),
         },
         this.newId,
       );
-      if (kept.length > 0) {
+      if (mentionedNow.length > 0) {
         await writeMentionEvent(
           db,
           {
             tenantId: principal.tenantId,
             conversationId: id,
             messageId: created.id,
-            mentionedUserIds: kept,
+            mentionedUserIds: mentionedNow,
             actorUserId: principal.userId,
             actorName: principal.displayName,
             conversationTitle: access.conversation.kind === 'direct' ? null : access.conversation.title,
             excerpt: store.excerptOf(body) || 'Đã gửi tệp đính kèm.',
+            mentionAll: all,
           },
           this.newId,
         );
@@ -766,10 +772,15 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, message.conversationId, true);
       const attachments = await db.query<{ n: string }>(`SELECT count(*) AS n FROM chat_schema.attachments WHERE message_id = $1`, [id]);
       if (!body && Number(attachments.rows[0]?.n ?? 0) === 0) throw new BadRequestException('Nhập nội dung tin nhắn.');
-      const { kept } = await this.filterMentions(db, access.conversation, requestedMentions);
-      await store.updateMessageBody(db, id, body, kept);
+      const { kept, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
+      await store.updateMessageBody(db, id, body, all ? [...kept, CHAT_MENTION_ALL_ID] : kept);
       await this.signalMembers(db, principal, access.conversation, id, 'message.edited');
-      const newly = kept.filter((userId) => !message.mentions.map((m) => m.toLowerCase()).includes(userId));
+      const before = message.mentions.map((m) => m.toLowerCase());
+      const newlyNamed = kept.filter((userId) => !before.includes(userId));
+      // Sửa tin thêm @all thì nhắc một lần; đã nhắc @all trước đó thì không bắn lại.
+      const newlyAll = all && !before.includes(CHAT_MENTION_ALL_ID);
+      const allRecipients = newlyAll ? await store.pushRecipients(db, access.conversation, principal.userId, []) : [];
+      const newly = [...new Set([...newlyNamed, ...allRecipients])];
       if (newly.length > 0) {
         await writeMentionEvent(
           db,
@@ -782,6 +793,7 @@ export class ChatService {
             actorName: principal.displayName,
             conversationTitle: access.conversation.kind === 'direct' ? null : access.conversation.title,
             excerpt: store.excerptOf(body),
+            mentionAll: newlyAll,
           },
           this.newId,
         );
@@ -1008,15 +1020,24 @@ export class ChatService {
   }
 
   /** Chỉ nhắc được người trong cuộc trò chuyện (cuộc chung: mọi người đang hoạt động). */
-  private async filterMentions(db: ChatDb, conversation: ConversationRecord, requested: readonly string[]) {
-    if (requested.length === 0) return { kept: [] as string[], dropped: [] as string[] };
+  /**
+   * Lọc người được nhắc. Id đặc biệt `CHAT_MENTION_ALL_ID` (thẻ @all) tách riêng: chỉ công nhận ở NHÓM có từ 2 thành viên và khi
+   * nội dung thật sự có chữ `@all`; ở chat 1-1, cuộc chung toàn công ty (rất đông, không có quản trị) hay thiếu chữ `@all` thì bỏ qua
+   * êm (không lỗi, không vào `dropped`).
+   */
+  private async filterMentions(db: ChatDb, conversation: ConversationRecord, requested: readonly string[], body = '') {
+    const wantsAll = requested.includes(CHAT_MENTION_ALL_ID);
+    const named = requested.filter((id) => id !== CHAT_MENTION_ALL_ID);
+    if (named.length === 0 && !wantsAll) return { kept: [] as string[], dropped: [] as string[], all: false };
+    const members = conversation.kind === 'company' ? [] : await store.activeMembers(db, conversation.id);
     const allowed =
       conversation.kind === 'company'
-        ? new Set((await store.activeUsers(db, requested)).map((u) => u.id.toLowerCase()))
-        : new Set((await store.activeMembers(db, conversation.id)).map((m) => m.userId.toLowerCase()));
+        ? new Set((await store.activeUsers(db, named)).map((u) => u.id.toLowerCase()))
+        : new Set(members.map((m) => m.userId.toLowerCase()));
     return {
-      kept: requested.filter((id) => allowed.has(id)),
-      dropped: requested.filter((id) => !allowed.has(id)),
+      kept: named.filter((id) => allowed.has(id)),
+      dropped: named.filter((id) => !allowed.has(id)),
+      all: wantsAll && conversation.kind === 'group' && members.length >= 2 && CHAT_MENTION_ALL_PATTERN.test(body),
     };
   }
 

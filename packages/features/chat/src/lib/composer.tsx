@@ -9,7 +9,7 @@ import {
   type ChatMessageView,
   type ChatPerson,
 } from '@enterprise-platform/contracts-chat';
-import { File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
+import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { chatApi } from './chat-api';
 import {
@@ -17,7 +17,8 @@ import {
   filesOf,
   findMentionQuery,
   formatBytes,
-  keptMentions,
+  matchesMentionAll,
+  mentionIdsOf,
   namePastedFile,
   suggestPeople,
   type MentionQuery,
@@ -26,6 +27,10 @@ import {
 import styles from './chat.module.scss';
 import { EmojiPicker } from './emoji-picker';
 import { UserAvatar } from './user-avatar';
+
+/** Mục đầu danh sách gợi ý khi gõ `@`: nhắc tất cả mọi người trong nhóm. */
+const ALL_OPTION = { all: true } as const;
+type MentionOption = ChatPerson | typeof ALL_OPTION;
 
 export interface ComposerSubmit {
   readonly body: string;
@@ -54,6 +59,11 @@ export interface ComposerProps {
   /** Người nhắc được (thành viên cuộc; cuộc chung: mọi người). */
   readonly people: readonly ChatPerson[];
   readonly nameOf: NameOf;
+  /**
+   * Cho phép thẻ `@all` (nhắc cả nhóm): chỉ nhóm có từ 2 người. Chat 1-1 và cuộc chung toàn công ty (rất đông, không có quản trị) không cho.
+   * Máy chủ vẫn kiểm lại, thẻ không hợp lệ bị bỏ qua êm.
+   */
+  readonly allowMentionAll?: boolean;
   readonly replyTo: ChatMessageView | null;
   readonly editing: ChatMessageView | null;
   readonly onCancelContext: () => void;
@@ -169,10 +179,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return () => discardFiles(list.current);
   }, [discardFiles]);
 
-  const suggestions = useMemo(
-    () => (mention ? suggestPeople(people, mention.query, { excludeId: me, limit: 8 }) : []),
-    [mention, people, me],
-  );
+  const allowAll = Boolean(props.allowMentionAll);
+  const suggestions = useMemo<MentionOption[]>(() => {
+    if (!mention) return [];
+    const list: MentionOption[] = suggestPeople(people, mention.query, { excludeId: me, limit: 8 });
+    return allowAll && matchesMentionAll(mention.query) ? [ALL_OPTION, ...list.slice(0, 7)] : list;
+  }, [mention, people, me, allowAll]);
 
   const upload = useCallback(
     (incoming: readonly File[]) => {
@@ -245,12 +257,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     announceTyping(value);
   };
 
-  const pickMention = (person: ChatPerson) => {
+  const pickMention = (option: MentionOption) => {
     const element = textarea.current;
     if (!mention || !element) return;
-    const next = applyMention(text, mention, element.selectionStart ?? text.length, person.fullName);
+    const person = 'all' in option ? null : option;
+    const next = applyMention(text, mention, element.selectionStart ?? text.length, person ? person.fullName : 'all');
     setText(next.text);
-    setPicked((current) => new Map(current).set(person.id, person.fullName));
+    // @all không có người cụ thể: lúc gửi tính từ chữ `@all` còn trong nội dung (xem `mentionIdsOf`).
+    if (person) setPicked((current) => new Map(current).set(person.id, person.fullName));
     setMention(null);
     requestAnimationFrame(() => {
       element.focus();
@@ -280,7 +294,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const submit = async () => {
     if (!canSend) return;
     const body = text.trim();
-    const mentions = keptMentions(body, picked);
+    const mentions = mentionIdsOf(body, picked, allowAll);
     setSending(true);
     try {
       if (editing) {
@@ -419,7 +433,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <div className={`${styles.popover} ${styles.mentionList}`} role="listbox" aria-label="Gợi ý nhắc tên">
           {suggestions.map((person, index) => (
             <button
-              key={person.id}
+              key={'all' in person ? '@all' : person.id}
               type="button"
               role="option"
               aria-selected={index === active}
@@ -430,12 +444,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               }}
               onMouseEnter={() => setActive(index)}
             >
-              <UserAvatar userId={person.id} name={person.fullName} size={26} />
-              <span>
-                {person.fullName}
-                <br />
-                <small>{person.email}</small>
-              </span>
+              {'all' in person ? (
+                <>
+                  <span className={styles.mentionAllIcon} aria-hidden="true">
+                    <AtSign />
+                  </span>
+                  <span>
+                    @all
+                    <br />
+                    <small>Tất cả mọi người trong nhóm</small>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <UserAvatar userId={person.id} name={person.fullName} size={26} />
+                  <span>
+                    {person.fullName}
+                    <br />
+                    <small>{person.email}</small>
+                  </span>
+                </>
+              )}
             </button>
           ))}
         </div>

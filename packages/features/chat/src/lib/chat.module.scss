@@ -974,9 +974,34 @@ $danger: #dc2626;
   color: #1e3a8a;
 }
 
+.mentionAllIcon {
+  display: inline-grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fef3c7;
+  color: #92400e;
+
+  svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
 .mentionMe {
   padding: 0 2px;
   background: rgb(29 78 216 / 12%);
+}
+
+/* Thẻ @all: nổi bật hơn thẻ tên người (nền cam nhạt, chữ đậm) để nhìn là biết nhắc cả nhóm. */
+.mentionAll,
+.bubbleMine .mentionAll {
+  padding: 0 4px;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 700;
 }
 
 .messageLink {

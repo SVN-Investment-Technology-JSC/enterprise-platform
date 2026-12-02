@@ -491,7 +491,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     recipients: { kind: 'payload', fields: ['mentionedUserIds'] },
     actorField: 'actorUserId',
     template: ({ payload }) => ({
-      title: 'Bạn được nhắc đến',
+      // Thẻ @all (nhắc những người liên quan tới việc): "Mọi người được nhắc đến".
+      title: payload.mentionAll === true ? 'Tất cả mọi người được nhắc đến' : 'Bạn được nhắc đến',
       body: text(payload, 'excerpt', 'Bạn được nhắc đến trong một trao đổi.'),
       deepLink: text(payload, 'deepLink', '/workspace'),
       sourceType: text(payload, 'sourceType', 'workspace_mention'),
@@ -549,7 +550,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         ? ` trong "${payload.conversationTitle.trim()}"`
         : '';
       return {
-        title: `${text(payload, 'actorName', 'Một đồng nghiệp')} nhắc đến bạn${conversation}`,
+        // Thẻ @all (nhắc cả nhóm): "nhắc tất cả mọi người" thay vì "nhắc đến bạn".
+        title: `${text(payload, 'actorName', 'Một đồng nghiệp')} ${payload.mentionAll === true ? 'nhắc tất cả mọi người' : 'nhắc đến bạn'}${conversation}`,
         body: text(payload, 'excerpt', 'Bạn được nhắc đến trong chat nội bộ.'),
         deepLink: text(payload, 'deepLink', '/dashboard'),
         sourceType: 'core_chat_message',

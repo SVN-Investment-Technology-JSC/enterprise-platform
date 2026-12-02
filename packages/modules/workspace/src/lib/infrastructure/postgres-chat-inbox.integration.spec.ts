@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-workspace';
 import { ChatService } from '../application/chat.service.js';
 import { ProjectService } from '../application/project.service.js';
 import { WorkItemService } from '../application/work-item.service.js';
@@ -537,6 +538,33 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       const later = await say('work_item', task.id, project, owner, 'tin sau khi hết hạn');
       const notice = await noticesFor(later.id, 'workspace.chat.message.created');
       expect(recipients(notice[0]).sort()).toEqual([coWorker].sort());
+    });
+
+    it('thẻ @all: nhắc người liên quan tới việc (phụ trách, cùng làm), trừ người gửi và người tắt kênh; không báo "có tin mới" trùng; đếm nhắc chưa đọc', async () => {
+      const project = await newProject('QA-ALL1', 'Nhắc cả nhóm');
+      const task = await work(project, 'Việc nhắc cả nhóm', { participantUserIds: [coWorker] });
+      await say('work_item', task.id, project, owner, 'khởi động');
+      const svc = service();
+      await svc.updateInboxPrefs(as(coWorker), task.id, { muted: true });
+
+      const all = await say('work_item', task.id, project, owner, '@all nộp báo cáo trước 17h', [CHAT_MENTION_ALL_ID]);
+      expect(all.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+      const notice = await noticesFor(all.id, 'workspace.mention.created');
+      expect(notice).toHaveLength(1);
+      // Phụ trách nhận; người cùng làm đã tắt kênh thì không; người gửi và thành viên dự án không liên quan (bystander) không nhận.
+      expect(recipients(notice[0])).toEqual([assignee]);
+      expect((notice[0] as { payload: { payload?: { mentionAll?: boolean } } }).payload).toMatchObject({ mentionAll: true });
+      expect(await noticesFor(all.id, 'workspace.chat.message.created')).toHaveLength(0);
+
+      // Đếm nhắc chưa đọc: người phụ trách có 1 nhắc (thẻ @all), người đang tắt kênh thì không.
+      expect(await row(assignee, task.id)).toMatchObject({ unread: 2, unreadMentions: 1 });
+      expect(await row(coWorker, task.id)).toMatchObject({ muted: true, unreadMentions: 0 });
+
+      // Nhắc đích danh kèm @all: người được nhắc đích danh (chưa tắt) chỉ nhận một thông báo.
+      const both = await say('work_item', task.id, project, owner, '@all và @mentioned xem', [CHAT_MENTION_ALL_ID, mentioned]);
+      const bothNotice = await noticesFor(both.id, 'workspace.mention.created');
+      expect(bothNotice).toHaveLength(1);
+      expect(recipients(bothNotice[0]).sort()).toEqual([assignee, mentioned].sort());
     });
 
     it('tenant chưa chạy migration 0044: hộp thư và chấm đỏ vẫn chạy, mặc định không ghim/tắt; mở luồng và gửi tin không lỗi', async () => {

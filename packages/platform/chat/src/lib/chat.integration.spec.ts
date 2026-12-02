@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { Pool, type PoolClient } from 'pg';
-import { CHAT_GROUP_AVATAR_MAX_BYTES } from '@enterprise-platform/contracts-chat';
+import { CHAT_GROUP_AVATAR_MAX_BYTES, CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-chat';
 import { ChatService, type ChatDatabases, type ChatStorage } from './chat.service.js';
 import { resolveVapid } from './push-config.js';
 import { ChatPushDispatcher, type PushSender } from './push-dispatcher.js';
@@ -234,6 +234,63 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     ]);
     const mine = (await chat.conversations(binh)).items.find((c) => c.id === group.id);
     expect(mine).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
+  });
+
+  it('thẻ @all: nhắc cả nhóm (trừ người gửi và người tắt thông báo), tính vào số nhắc chưa đọc; sửa thêm @all chỉ báo một lần', async () => {
+    const group = await chat.createGroup(an, { title: 'Họp cả nhóm', memberIds: [ids.binh, ids.chi, ids.dung] });
+    await chat.updateConversation(chi, group.id, { muted: true });
+    await clearOutbox();
+    const sent = await chat.send(binh, group.id, { body: '@all họp lúc 9h', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(sent.message.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+    expect(sent.droppedMentions).toEqual([]);
+    const events = await outbox('core.chat.mention');
+    expect(events).toEqual([
+      expect.objectContaining({ messageId: sent.message.id, mentionAll: true, actorName: 'Trần Thị Bình', conversationTitle: 'Họp cả nhóm' }),
+    ]);
+    // Người gửi (Bình) và người đang tắt thông báo (Chi) không nhận; An và Dũng nhận.
+    expect([...(events[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.dung].sort());
+    const countFor = async (who: TenantUserPrincipal) => (await chat.conversations(who)).items.find((c) => c.id === group.id);
+    expect(await countFor(an)).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
+    expect(await countFor(chi)).toMatchObject({ unreadCount: 1, unreadMentionCount: 0 });
+    expect(await countFor(binh)).toMatchObject({ unreadMentionCount: 0 });
+
+    // Nhắc tên đích danh người đã tắt thông báo vẫn có hiệu lực (luật cũ giữ nguyên) và đi cùng @all.
+    await clearOutbox();
+    const both = await chat.send(binh, group.id, { body: '@all và @Lê Chi xem nhé', mentions: [CHAT_MENTION_ALL_ID, ids.chi] });
+    expect(both.message.mentions).toEqual([ids.chi, CHAT_MENTION_ALL_ID]);
+    const bothEvents = await outbox('core.chat.mention');
+    expect([...(bothEvents[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.chi, ids.dung].sort());
+    expect(await countFor(chi)).toMatchObject({ unreadMentionCount: 1 });
+
+    // Sửa tin thường thành có @all: báo một lần; sửa lần nữa vẫn có @all thì không báo lại.
+    const plain = await chat.send(an, group.id, { body: 'Thông báo' });
+    await clearOutbox();
+    await chat.edit(an, plain.message.id, { body: '@all Thông báo', mentions: [CHAT_MENTION_ALL_ID] });
+    expect((await outbox('core.chat.mention')).length).toBe(1);
+    await chat.edit(an, plain.message.id, { body: '@all Thông báo sửa', mentions: [CHAT_MENTION_ALL_ID] });
+    expect((await outbox('core.chat.mention')).length).toBe(1);
+  });
+
+  it('thẻ @all bị bỏ qua êm: thiếu chữ @all, chat 1-1, cuộc chung toàn công ty; người ngoài nhóm không dùng được', async () => {
+    const group = await chat.createGroup(an, { title: 'Nhóm nhỏ', memberIds: [ids.binh] });
+    await clearOutbox();
+    const noToken = await chat.send(an, group.id, { body: 'không có thẻ', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(noToken.message.mentions).toEqual([]);
+    const embedded = await chat.send(an, group.id, { body: 'email@allhands.vn', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(embedded.message.mentions).toEqual([]);
+    const direct = await chat.openDirect(an, ids.dung);
+    const inDirect = await chat.send(an, direct.id, { body: '@all ơi', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(inDirect.message.mentions).toEqual([]);
+    const company = await chat.company(an);
+    const inCompany = await chat.send(an, company.id, { body: '@all cả công ty', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(inCompany.message.mentions).toEqual([]);
+    expect(inCompany.droppedMentions).toEqual([]);
+    expect(await outbox('core.chat.mention')).toEqual([]);
+    await rejects(chat.send(chi, group.id, { body: '@all xin chào', mentions: [CHAT_MENTION_ALL_ID] }), 404);
+    // Cuộc chỉ còn một người: không có ai để nhắc.
+    await chat.leave(binh, group.id);
+    const alone = await chat.send(an, group.id, { body: '@all còn ai không', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(alone.message.mentions).toEqual([]);
   });
 
   it('trả lời, sửa trong 15 phút (nhắc tên mới thì báo), thu hồi xoá nội dung và tệp; chỉ người gửi', async () => {

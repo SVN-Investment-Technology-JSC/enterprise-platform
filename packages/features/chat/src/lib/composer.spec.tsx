@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { ChatPerson } from '@enterprise-platform/contracts-chat';
+import { CHAT_MENTION_ALL_ID, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { chatApi } from './chat-api';
 import { Composer } from './composer';
 
@@ -68,6 +68,45 @@ describe('Composer', () => {
       fireEvent.keyDown(input, { key: 'Enter' });
     });
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ body: 'Chào @Nguyễn Văn An', mentions: [AN] }));
+  });
+
+  it('nhóm (allowMentionAll): gõ "@" thấy @all đứng đầu, chọn thì chèn "@all " và gửi kèm id đặc biệt', async () => {
+    const { input, onSubmit } = setup({ allowMentionAll: true });
+    fireEvent.change(input, { target: { value: 'Họp @', selectionStart: 5 } });
+    const options = screen.getAllByRole('option');
+    expect(options[0].textContent).toContain('@all');
+    expect(options[0].textContent).toContain('Tất cả mọi người');
+    expect(options[1].textContent).toContain('Nguyễn Văn An');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('Họp @all ');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ body: 'Họp @all', mentions: [CHAT_MENTION_ALL_ID] }));
+  });
+
+  it('gõ "@al" vẫn gợi ý @all; gõ tên người thì @all không chen vào; xoá chữ @all thì không gửi kèm id đặc biệt', async () => {
+    const { input, onSubmit } = setup({ allowMentionAll: true });
+    fireEvent.change(input, { target: { value: '@al', selectionStart: 3 } });
+    expect(screen.getAllByRole('option')[0].textContent).toContain('@all');
+    fireEvent.change(input, { target: { value: '@ngu', selectionStart: 4 } });
+    expect(screen.getAllByRole('option').map((option) => option.textContent).join('|')).not.toContain('@all');
+    fireEvent.change(input, { target: { value: 'không nhắc ai', selectionStart: 13 } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ mentions: [] }));
+  });
+
+  it('chat 1-1 và cuộc chung (không allowMentionAll): không có mục @all, chữ "@all" gõ tay cũng không gửi kèm id đặc biệt', async () => {
+    const { input, onSubmit } = setup();
+    fireEvent.change(input, { target: { value: '@', selectionStart: 1 } });
+    expect(screen.getAllByRole('option').map((option) => option.textContent).join('|')).not.toContain('@all');
+    fireEvent.change(input, { target: { value: '@all ơi', selectionStart: 7 } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ body: '@all ơi', mentions: [] }));
   });
 
   it('dán ảnh (Ctrl+V) là đính kèm ngay, chờ tải xong mới gửi được', async () => {

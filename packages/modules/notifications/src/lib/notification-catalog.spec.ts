@@ -244,6 +244,45 @@ describe('core chat mentions', () => {
     expect(resolved?.aggregationKey).toBe('chat:mention:conv-1');
   });
 
+  it('thẻ @all: tiêu đề "nhắc tất cả mọi người", người nhận là danh sách đã tính sẵn (trừ người gửi), vẫn gắn id tin để thu hồi gỡ được', async () => {
+    const resolved = await registry.resolve(
+      event('core.chat.mention', {
+        mentionId: 'mention-9',
+        conversationId: 'conv-1',
+        messageId: 'msg-9',
+        mentionedUserIds: ['user-a', 'user-b', 'user-c'],
+        actorUserId: 'user-a',
+        actorName: 'Nguyễn Văn An',
+        conversationTitle: 'Dự án A',
+        excerpt: '@all họp lúc 9h',
+        deepLink: '/chat/conv-1',
+        mentionAll: true,
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
+    expect(resolved?.template.title).toBe('Nguyễn Văn An nhắc tất cả mọi người trong "Dự án A"');
+    expect(resolved?.template.data).toMatchObject({ conversationId: 'conv-1', messageId: 'msg-9' });
+  });
+
+  it('thẻ @all ở trao đổi công việc: tiêu đề cho cả nhóm liên quan, vẫn gắn id tin', async () => {
+    const resolved = await registry.resolve(
+      event('workspace.mention.created', {
+        mentionId: 'm-9',
+        messageId: 'm-9',
+        threadId: 't-1',
+        mentionedUserIds: ['u-2', 'u-3'],
+        actorUserId: 'u-1',
+        excerpt: '@all nộp báo cáo',
+        mentionAll: true,
+      }),
+      directory(),
+    );
+    expect(resolved?.recipients).toEqual(['u-2', 'u-3']);
+    expect(resolved?.template.title).toBe('Tất cả mọi người được nhắc đến');
+    expect(resolved?.template.data).toEqual({ messageId: 'm-9', messageIds: ['m-9'] });
+  });
+
   it('lưu id tin và cuộc trò chuyện vào data (không chép nội dung) để gỡ được khi tin bị thu hồi', async () => {
     const resolved = await registry.resolve(
       event('core.chat.mention', {

@@ -1522,6 +1522,15 @@ export interface ChatMessage {
 /**
  * Cảm xúc thả vào một tin. Giữ ĐÚNG như `CHAT_REACTIONS` của chat nội bộ để hai bên dùng chung một bộ biểu tượng.
  */
+/**
+ * Thẻ `@all` trong trao đổi công việc: nhắc những người liên quan tới việc (người phụ trách, người cùng thực hiện; trao đổi
+ * chung của dự án thì thành viên dự án), không phải toàn công ty. Giống chat nội bộ, tin mang id đặc biệt (UUID rỗng) trong
+ * `mentions` kèm chữ `@all` trong nội dung; id lạ này bị client cũ bỏ qua. Người tắt thông báo kênh không bị làm phiền.
+ */
+export const CHAT_MENTION_ALL_ID = '00000000-0000-0000-0000-000000000000';
+/** `@all` đứng riêng: đầu dòng hoặc sau khoảng trắng, theo sau là hết chữ, khoảng trắng hoặc dấu câu. */
+export const CHAT_MENTION_ALL_PATTERN = /(^|\s)@all(?=$|[\s.,;:!?)\]])/i;
+
 export const CHAT_MESSAGE_REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'] as const;
 export type ChatMessageReaction = (typeof CHAT_MESSAGE_REACTIONS)[number];
 

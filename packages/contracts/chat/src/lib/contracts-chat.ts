@@ -24,6 +24,17 @@ export type ChatConversationKind = (typeof CHAT_CONVERSATION_KINDS)[number];
 export const CHAT_COMPANY_TITLE = 'Tất cả nội bộ';
 
 export const CHAT_MAX_BODY_LENGTH = 5000;
+
+/**
+ * Thẻ `@all`: nhắc TẤT CẢ thành viên của nhóm. Không thêm cột: tin có thẻ này mang id đặc biệt (UUID rỗng) trong
+ * `mentions`, kèm chữ `@all` trong nội dung. Máy chủ chỉ công nhận khi nội dung thật sự có `@all` và cuộc là nhóm có từ
+ * 2 thành viên (không phải chat 1-1 hay cuộc chung toàn công ty); người tắt thông báo nhóm không bị làm phiền.
+ * Client cũ gặp id lạ này thì bỏ qua (tên rỗng) và hiện `@all` như chữ thường.
+ */
+export const CHAT_MENTION_ALL_ID = '00000000-0000-0000-0000-000000000000';
+export const CHAT_MENTION_ALL_TOKEN = '@all';
+/** `@all` đứng riêng: đầu dòng hoặc sau khoảng trắng, theo sau là hết chữ, khoảng trắng hoặc dấu câu. */
+export const CHAT_MENTION_ALL_PATTERN = /(^|\s)@all(?=$|[\s.,;:!?)\]])/i;
 export const CHAT_MAX_TITLE_LENGTH = 120;
 /** Sửa tin trong 15 phút sau khi gửi; thu hồi thì lúc nào cũng được. */
 export const CHAT_EDIT_WINDOW_MINUTES = 15;
