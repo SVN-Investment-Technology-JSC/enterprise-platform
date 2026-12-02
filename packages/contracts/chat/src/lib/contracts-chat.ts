@@ -222,6 +222,49 @@ export interface ChatMessagePage {
   readonly hasMore: boolean;
   /** Mốc đã đọc/đã nhận của các thành viên khác (cuộc chung: những ai đã từng đọc). */
   readonly members: readonly ChatMemberView[];
+  /** Tin đang ghim ở đầu cuộc, mới ghim trước (chỉ có ở trang mới nhất; vắng ở tenant chưa chạy migration 0023). */
+  readonly pins?: readonly ChatPinnedMessageView[];
+}
+
+/** Số tin ghim tối đa của một cuộc trò chuyện (cả cuộc đều thấy). */
+export const CHAT_MAX_PINS = 5;
+
+/** Tin đang ghim ở đầu cuộc. */
+export interface ChatPinnedMessageView {
+  readonly message: ChatMessageView;
+  readonly pinnedBy: string;
+  readonly pinnedAt: string;
+}
+
+/** Các tin ghim của một cuộc, mới ghim trước: kết quả của `PUT/DELETE messages/:id/pin`. */
+export interface ChatPinList {
+  readonly pins: readonly ChatPinnedMessageView[];
+}
+
+/** Số kết quả mỗi trang tìm tin trong một cuộc (mới → cũ) và độ dài từ khoá tối đa. */
+export const CHAT_SEARCH_PAGE_SIZE = 20;
+export const CHAT_SEARCH_MAX_LENGTH = 100;
+
+/** Kết quả tìm tin trong một cuộc: `GET conversations/:id/messages/search?q=&before=`; trang kế bằng `before` = id tin cuối danh sách. */
+export interface ChatMessageSearchPage {
+  readonly messages: readonly ChatMessageView[];
+  readonly hasMore: boolean;
+}
+
+/** Số cuộc tối đa chuyển tiếp một tin cùng lúc. */
+export const CHAT_MAX_FORWARD_TARGETS = 5;
+
+/**
+ * Chuyển tiếp một tin (chữ và tệp đính kèm) sang các cuộc khác của người gọi: `POST messages/:id/forward`. Mỗi cuộc nhận một
+ * tin mới do người gọi gửi (nhắc tên không chuyển theo); tệp được sao chép sang cuộc đích.
+ */
+export interface ForwardChatMessageRequest {
+  readonly conversationIds: readonly string[];
+}
+
+export interface ForwardChatMessageResponse {
+  /** Tin mới ở từng cuộc đích (cùng thứ tự `conversationIds`). */
+  readonly messages: readonly ChatMessageView[];
 }
 
 export interface ChatUnreadSummary {

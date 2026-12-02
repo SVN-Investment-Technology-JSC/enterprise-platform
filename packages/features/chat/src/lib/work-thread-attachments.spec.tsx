@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { WorkThreadView } from './work-thread-view';
 import { workChatApi } from './work-chat-api';
-import { uploadWorkFile, workAttachmentInfo, workAttachmentUrl } from './work-chat-attachments';
+import { discardWorkUploads, uploadWorkFile, workAttachmentInfo, workAttachmentUrl } from './work-chat-attachments';
 import { ChatApiError } from './chat-api';
 import type { WorkChatMessage, WorkInboxItem } from './work-chat-types';
 
@@ -34,12 +34,14 @@ jest.mock('./work-chat-api', () => ({
 jest.mock('./work-chat-attachments', () => ({
   ...jest.requireActual('./work-chat-attachments'),
   uploadWorkFile: jest.fn(),
+  discardWorkUploads: jest.fn(),
   workAttachmentInfo: jest.fn(),
   workAttachmentUrl: jest.fn(),
 }));
 
 const api = workChatApi as jest.Mocked<typeof workChatApi>;
 const upload = uploadWorkFile as jest.MockedFunction<typeof uploadWorkFile>;
+const discard = discardWorkUploads as jest.MockedFunction<typeof discardWorkUploads>;
 const info = workAttachmentInfo as jest.MockedFunction<typeof workAttachmentInfo>;
 const urlOf = workAttachmentUrl as jest.MockedFunction<typeof workAttachmentUrl>;
 
@@ -116,7 +118,7 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Gửi' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
 
-    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', '', [], ['doc1']));
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', '', [], ['doc1'], null));
     // Gửi xong: danh sách chờ gửi trống, tin hiện thẻ tệp có tên và dung lượng.
     await waitFor(() => expect(screen.queryByLabelText('Bỏ bao-gia.pdf')).toBeNull());
     const card = await screen.findByRole('button', { name: 'Tải bao-gia.pdf' });
@@ -135,7 +137,7 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     fireEvent.change(screen.getByLabelText('Nhập tin nhắn trao đổi công việc'), { target: { value: 'Xem giúp' } });
     await waitFor(() => expect(screen.queryByText('Đang tải lên…')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
-    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', 'Xem giúp', [], ['d1', 'd2']));
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', 'Xem giúp', [], ['d1', 'd2'], null));
   });
 
   it('gửi ảnh: nút Gửi ảnh chỉ nhận ảnh, xem trước ảnh trong danh sách chờ', async () => {
@@ -200,6 +202,57 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     fireEvent.click(screen.getByLabelText('Bỏ bao-gia.pdf'));
     expect((screen.getByRole('button', { name: 'Gửi' }) as HTMLButtonElement).disabled).toBe(false);
     expect(api.send).not.toHaveBeenCalled();
+  });
+
+  describe('dọn tệp đã tải lên mà không gửi (không để tệp mồ côi)', () => {
+    const uploaded = { id: 'doc1', fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false, unavailable: false };
+
+    it('bấm "Bỏ" tệp đã tải xong: dọn tệp khỏi kho', async () => {
+      upload.mockResolvedValue(uploaded);
+      render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+      await screen.findByText('Ai gửi chứng từ chưa?');
+      choose('Chọn tệp đính kèm', pdf());
+      await waitFor(() => expect(screen.getByText('2 KB')).toBeTruthy());
+      fireEvent.click(screen.getByLabelText('Bỏ bao-gia.pdf'));
+      expect(discard).toHaveBeenCalledWith(['doc1']);
+    });
+
+    it('gửi tin kèm tệp thì KHÔNG dọn tệp', async () => {
+      upload.mockResolvedValue(uploaded);
+      api.send.mockResolvedValue({ message: message({ id: 'a2', body: '', createdBy: ME, attachmentDocumentIds: ['doc1'] }), droppedMentions: [] });
+      info.mockResolvedValue(uploaded);
+      render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+      await screen.findByText('Ai gửi chứng từ chưa?');
+      choose('Chọn tệp đính kèm', pdf());
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Gửi' }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+      await waitFor(() => expect(api.send).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByLabelText('Bỏ bao-gia.pdf')).toBeNull());
+      expect(discard).not.toHaveBeenCalledWith(['doc1']);
+    });
+
+    it('đóng khung (gỡ) khi còn tệp chưa gửi: dọn tệp đã tải lên', async () => {
+      upload.mockResolvedValue(uploaded);
+      const view = render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+      await screen.findByText('Ai gửi chứng từ chưa?');
+      choose('Chọn tệp đính kèm', pdf());
+      await waitFor(() => expect(screen.getByText('2 KB')).toBeTruthy());
+      view.unmount();
+      expect(discard).toHaveBeenCalledWith(['doc1']);
+    });
+
+    it('bỏ tệp khi đang tải lên: tải xong thì dọn luôn, tệp không quay lại danh sách', async () => {
+      let finish: (value: Awaited<ReturnType<typeof uploadWorkFile>>) => void = () => undefined;
+      upload.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+      await screen.findByText('Ai gửi chứng từ chưa?');
+      choose('Chọn tệp đính kèm', pdf());
+      fireEvent.click(screen.getByLabelText('Bỏ bao-gia.pdf'));
+      expect(discard).not.toHaveBeenCalled();
+      finish(uploaded);
+      await waitFor(() => expect(discard).toHaveBeenCalledWith(['doc1']));
+      expect(screen.queryByLabelText('Bỏ bao-gia.pdf')).toBeNull();
+    });
   });
 
   it('đang sửa tin thì không đính kèm thêm; chưa biết dự án thì tắt nút đính kèm', async () => {

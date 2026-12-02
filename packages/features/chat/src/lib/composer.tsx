@@ -60,6 +60,28 @@ export interface ComposerProps {
   readonly onSubmit: (value: ComposerSubmit) => Promise<void> | void;
   readonly onSaveEdit: (message: ChatMessageView, body: string, mentions: string[]) => Promise<void> | void;
   readonly onTyping: (typing: boolean) => void;
+  /**
+   * Cách tải một tệp lên (mặc định: tệp chat của cuộc này). Trao đổi công việc tải tệp lên kho tài liệu của dự án và trả về
+   * `id` của tài liệu làm `id` đính kèm.
+   */
+  readonly uploadFile?: (file: File) => Promise<ChatAttachmentView>;
+  /** Kiểm tệp trước khi tải (trả lý do nếu không nhận); mặc định theo loại tệp và dung lượng của chat nội bộ. */
+  readonly validateFile?: (file: File) => string | null;
+  /** Số tệp tối đa mỗi tin (mặc định theo chat nội bộ). */
+  readonly maxFiles?: number;
+  /** Có lý do thì chưa đính kèm được (nút tắt, dán/kéo thả báo lý do này). */
+  readonly attachDisabledReason?: string | null;
+  /** Loại tệp nút "Gửi ảnh" cho chọn (mặc định PNG, JPEG, WebP, GIF). */
+  readonly imageAccept?: string;
+  readonly placeholder?: string;
+  readonly ariaLabel?: string;
+  /**
+   * Một tệp đã tải lên nhưng không đi cùng tin nào (bấm "Bỏ", đổi cuộc hoặc đóng khung soạn): nơi dùng dọn nó khỏi kho
+   * (trao đổi công việc xoá tài liệu vừa tải lên, không để tệp mồ côi). Chat nội bộ không cần (tệp dở tự dọn sau một ngày).
+   */
+  /** Có tệp tải lỗi thì chưa gửi được cho tới khi bỏ tệp đó (để không lặng lẽ mất tệp); mặc định vẫn gửi phần còn lại. */
+  readonly blockSendOnFileError?: boolean;
+  readonly onDiscardUpload?: (attachment: ChatAttachmentView) => void;
 }
 
 let keySeed = 0;
@@ -75,7 +97,10 @@ function problemOf(file: File): string | null {
  * là đính kèm ngay; bảng biểu tượng cảm xúc chèn tại con trỏ. Tệp được tải lên ngay khi chọn, nút gửi chờ tải xong.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(props, ref) {
-  const { conversationId, me, people, nameOf, replyTo, editing } = props;
+  const { conversationId, me, people, nameOf, replyTo, editing, attachDisabledReason } = props;
+  const validate = props.validateFile ?? problemOf;
+  const maxFiles = props.maxFiles ?? CHAT_MAX_ATTACHMENTS_PER_MESSAGE;
+  const attachBlocked = Boolean(editing) || Boolean(attachDisabledReason);
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
   const [mention, setMention] = useState<MentionQuery | null>(null);
@@ -89,15 +114,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const typingSent = useRef(0);
+  /** Khoá các tệp đã bỏ khi còn đang tải lên: tải xong thì dọn luôn, không để thành tệp mồ côi. */
+  const droppedKeys = useRef(new Set<string>());
+  const discardUpload = useRef(props.onDiscardUpload);
+  discardUpload.current = props.onDiscardUpload;
 
-  // Đổi cuộc trò chuyện: bắt đầu lại ô soạn trống.
+  /** Bỏ các tệp chờ gửi chưa nằm trong tin nào: trả lại ảnh xem trước và báo nơi dùng dọn tệp đã tải lên. */
+  const discardFiles = useCallback((entries: readonly PendingFile[]) => {
+    for (const entry of entries) {
+      if (entry.preview) URL.revokeObjectURL(entry.preview);
+      if (entry.state === 'done' && entry.attachment) discardUpload.current?.(entry.attachment);
+      else if (entry.state === 'uploading') droppedKeys.current.add(entry.key);
+    }
+  }, []);
+  const previews = useRef<readonly PendingFile[]>([]);
+
+  // Đổi cuộc trò chuyện: bắt đầu lại ô soạn trống (tệp chờ gửi của cuộc cũ được dọn).
   useEffect(() => {
     setText('');
     setPicked(new Map());
+    discardFiles(previews.current);
     setFiles([]);
     setError(null);
     setMention(null);
-  }, [conversationId]);
+  }, [conversationId, discardFiles]);
 
   // Vào chế độ sửa: đưa nội dung tin cũ vào ô soạn.
   useEffect(() => {
@@ -122,15 +162,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     element.style.height = `${Math.min(element.scrollHeight, 132)}px`;
   }, [text]);
 
-  // Ảnh xem trước tạo bằng URL tạm của trình duyệt: gỡ ô soạn thì trả lại bộ nhớ (bỏ từng tệp đã dọn riêng).
-  const previews = useRef<readonly PendingFile[]>([]);
+  // Ảnh xem trước tạo bằng URL tạm của trình duyệt: gỡ ô soạn thì trả lại bộ nhớ và dọn tệp đã tải lên mà chưa gửi.
   previews.current = files;
   useEffect(() => {
     const list = previews;
-    return () => {
-      for (const file of list.current) if (file.preview) URL.revokeObjectURL(file.preview);
-    };
-  }, []);
+    return () => discardFiles(list.current);
+  }, [discardFiles]);
 
   const suggestions = useMemo(
     () => (mention ? suggestPeople(people, mention.query, { excludeId: me, limit: 8 }) : []),
@@ -140,12 +177,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const upload = useCallback(
     (incoming: readonly File[]) => {
       if (editing) return;
+      if (attachDisabledReason) {
+        setError(attachDisabledReason);
+        return;
+      }
       const problems: string[] = [];
-      const room = CHAT_MAX_ATTACHMENTS_PER_MESSAGE - files.length;
+      const room = maxFiles - files.length;
       const accepted: PendingFile[] = [];
       incoming.forEach((raw, index) => {
         const file = namePastedFile(raw, index);
-        const problem = problemOf(file);
+        const problem = validate(file);
         if (problem) problems.push(problem);
         else if (accepted.length < room)
           accepted.push({
@@ -154,17 +195,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
             state: 'uploading',
           });
-        else problems.push(`Mỗi tin gửi kèm tối đa ${CHAT_MAX_ATTACHMENTS_PER_MESSAGE} tệp.`);
+        else problems.push(`Mỗi tin gửi kèm tối đa ${maxFiles} tệp.`);
       });
       setError(problems.length > 0 ? [...new Set(problems)].join(' ') : null);
       if (accepted.length === 0) return;
       setFiles((current) => [...current, ...accepted]);
       for (const item of accepted) {
-        chatApi
-          .upload(conversationId, item.file)
-          .then((attachment) =>
-            setFiles((current) => current.map((entry) => (entry.key === item.key ? { ...entry, state: 'done', attachment } : entry))),
-          )
+        (props.uploadFile ? props.uploadFile(item.file) : chatApi.upload(conversationId, item.file))
+          .then((attachment) => {
+            // Đã bỏ tệp này trong lúc đang tải lên: dọn luôn tệp vừa lên kho thay vì để mồ côi.
+            if (droppedKeys.current.delete(item.key)) {
+              discardUpload.current?.(attachment);
+              return;
+            }
+            setFiles((current) => current.map((entry) => (entry.key === item.key ? { ...entry, state: 'done', attachment } : entry)));
+          })
           .catch((cause: unknown) =>
             setFiles((current) =>
               current.map((entry) =>
@@ -174,7 +219,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           );
       }
     },
-    [conversationId, editing, files.length],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `uploadFile`/`validateFile` do nơi dùng truyền vào, đổi theo mỗi lần vẽ
+    [conversationId, editing, files.length, attachDisabledReason, maxFiles],
   );
 
   useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload }), [upload]);
@@ -226,7 +272,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const uploading = files.some((file) => file.state === 'uploading');
   const ready = files.filter((file) => file.state === 'done' && file.attachment);
-  const canSend = !sending && !uploading && (text.trim().length > 0 || (!editing && ready.length > 0));
+  // Tin chỉ có tệp được để trống chữ (kể cả khi sửa: xoá hết chữ nhưng vẫn còn tệp).
+  const hasKeptFiles = Boolean(editing && editing.attachments.length > 0);
+  const blocked = Boolean(props.blockSendOnFileError) && files.some((file) => file.state === 'error');
+  const canSend = !sending && !uploading && !blocked && (text.trim().length > 0 || (!editing && ready.length > 0) || hasKeptFiles);
 
   const submit = async () => {
     if (!canSend) return;
@@ -304,7 +353,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     <div
       className={styles.composer}
       onDragOver={(event) => {
-        if (editing || !event.dataTransfer?.types.includes('Files')) return;
+        if (attachBlocked || !event.dataTransfer?.types.includes('Files')) return;
         event.preventDefault();
         setDropping(true);
       }}
@@ -355,7 +404,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 className={`${styles.iconButton} ${styles.pendingRemove}`}
                 aria-label={`Bỏ ${item.file.name}`}
                 onClick={() => {
-                  if (item.preview) URL.revokeObjectURL(item.preview);
+                  discardFiles([item]);
                   setFiles((current) => current.filter((entry) => entry.key !== item.key));
                 }}
               >
@@ -399,8 +448,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Gửi ảnh"
-          title="Gửi ảnh"
-          disabled={Boolean(editing)}
+          title={attachDisabledReason ?? 'Gửi ảnh'}
+          disabled={attachBlocked}
           onClick={() => imageInput.current?.click()}
         >
           <ImagePlus aria-hidden="true" />
@@ -409,8 +458,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Đính kèm tệp"
-          title="Đính kèm tệp"
-          disabled={Boolean(editing)}
+          title={attachDisabledReason ?? 'Đính kèm tệp'}
+          disabled={attachBlocked}
           onClick={() => fileInput.current?.click()}
         >
           <Paperclip aria-hidden="true" />
@@ -418,7 +467,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <input
           ref={imageInput}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
+          accept={props.imageAccept ?? 'image/png,image/jpeg,image/webp,image/gif'}
           multiple
           hidden
           aria-label="Chọn ảnh"
@@ -444,8 +493,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             rows={1}
             value={text}
             maxLength={CHAT_MAX_BODY_LENGTH}
-            placeholder="Nhập tin nhắn hoặc dán ảnh..."
-            aria-label="Nội dung tin nhắn"
+            placeholder={props.placeholder ?? 'Nhập tin nhắn hoặc dán ảnh...'}
+            aria-label={props.ariaLabel ?? 'Nội dung tin nhắn'}
             onChange={(event) => change(event.target.value, event.target.selectionStart ?? event.target.value.length)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}

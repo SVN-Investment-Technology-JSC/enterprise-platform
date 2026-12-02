@@ -12,6 +12,8 @@ import type { WorkChatSignal, WorkInboxItem, WorkInboxUnread } from './work-chat
 
 const REFRESH_DEBOUNCE_MS = 400;
 const FALLBACK_POLL_MS = 45_000;
+/** Lúc thiết bị này vừa tự đổi tuỳ chọn: tín hiệu `prefs` dội lại ngay sau đó không cần tải lại. */
+const SELF_PREFS_ECHO_MS = 3_000;
 const NO_UNREAD: WorkInboxUnread = { total: 0, mentions: 0, channels: 0 };
 
 export interface WorkInboxState {
@@ -27,6 +29,8 @@ export interface WorkInboxState {
   readonly markRead: (workItemId: string) => void;
   /** Ghim, tắt thông báo, đánh dấu chưa đọc hoặc ẩn một kênh (cập nhật ngay, lỗi thì tải lại và báo). */
   readonly setPrefs: (workItemId: string, patch: PrefsPatch & { readonly hidden?: boolean }) => Promise<void>;
+  /** Đặt (hoặc xoá khi null) tên gợi nhớ riêng của cuộc trao đổi; lỗi thì ném ra để hộp thoại hiện. */
+  readonly setAlias: (workItemId: string, alias: string | null) => Promise<void>;
   /** "Đánh dấu đã đọc" từ menu: đặt về 0 ngay và ghi mốc đọc phía máy chủ. */
   readonly markAsRead: (workItemId: string) => Promise<void>;
   /** Xoá hội thoại phía mình (ẩn kênh và xoá lịch sử của riêng mình); lỗi thì ném ra để hộp xác nhận hiện. */
@@ -68,6 +72,7 @@ export function useWorkInbox(options: {
   const latest = useRef(options);
   latest.current = options;
   const availableRef = useRef(true);
+  const lastSelfPrefsAt = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!availableRef.current) return;
@@ -128,6 +133,11 @@ export function useWorkInbox(options: {
     (event) => {
       const signal = event.data as Partial<WorkChatSignal> | undefined;
       if (!signal || signal.entityType !== 'work_item') return;
+      // Tuỳ chọn riêng đổi từ tab/thiết bị khác của chính mình: tải lại hộp thư (bỏ qua tiếng vọng của thao tác vừa làm ở đây).
+      if (signal.change === 'prefs') {
+        if (Date.now() - lastSelfPrefsAt.current >= SELF_PREFS_ECHO_MS) schedule();
+        return;
+      }
       if (signal.change === 'created' && signal.messageId && signal.actorUserId?.toLowerCase() !== meId.toLowerCase()) {
         pendingNotices.current.add(signal.messageId);
       }
@@ -193,8 +203,10 @@ export function useWorkInbox(options: {
     async (workItemId: string, patch: PrefsPatch & { readonly hidden?: boolean }) => {
       if (patch.hidden) removeLocal(workItemId);
       else setItems((current) => current.map((item) => (item.workItemId === workItemId ? applyPrefs(item, patch) : item)));
+      lastSelfPrefsAt.current = Date.now();
       try {
         await workChatPrefsApi.update(workItemId, patch);
+        lastSelfPrefsAt.current = Date.now();
         schedule();
       } catch (cause) {
         fail(cause, 'Không cập nhật được tuỳ chọn cuộc trò chuyện.');
@@ -203,13 +215,22 @@ export function useWorkInbox(options: {
     [fail, removeLocal, schedule],
   );
 
+  const setAlias = useCallback(async (workItemId: string, alias: string | null) => {
+    lastSelfPrefsAt.current = Date.now();
+    const updated = await workChatPrefsApi.update(workItemId, { alias });
+    lastSelfPrefsAt.current = Date.now();
+    setItems((current) => current.map((item) => (item.workItemId === workItemId ? { ...item, alias: updated?.alias ?? null } : item)));
+  }, []);
+
   const markAsRead = useCallback(
     async (workItemId: string) => {
       const before = items.find((item) => item.workItemId === workItemId);
       markRead(workItemId);
       if (!before) return;
+      lastSelfPrefsAt.current = Date.now();
       try {
-        await workChatPrefsApi.markRead(workItemId, before.unread > 0);
+        await workChatPrefsApi.markRead(workItemId);
+        lastSelfPrefsAt.current = Date.now();
       } catch (cause) {
         fail(cause, 'Không đánh dấu đã đọc được.');
       }
@@ -220,11 +241,12 @@ export function useWorkInbox(options: {
   const deleteConversation = useCallback(
     async (workItemId: string) => {
       await workChatPrefsApi.deleteConversation(workItemId);
+      lastSelfPrefsAt.current = Date.now();
       removeLocal(workItemId);
       schedule();
     },
     [removeLocal, schedule],
   );
 
-  return { available, loaded, items, unread, hasMore, loadMore, refresh, markRead, setPrefs, markAsRead, deleteConversation };
+  return { available, loaded, items, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, deleteConversation };
 }

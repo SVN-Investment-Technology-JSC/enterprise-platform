@@ -12,7 +12,11 @@ import {
   CHAT_TIMELINE_MAX_QUERY_LENGTH,
   CHAT_TIMELINE_PAGE_SIZE,
   CHAT_TIMELINE_PROJECT_NODE,
+  CHAT_MESSAGE_REACTIONS,
+  CHAT_THREAD_SEARCH_MAX_LENGTH,
+  CHAT_THREAD_SEARCH_PAGE_SIZE,
   MAX_CHAT_ATTACHMENTS,
+  MAX_CHAT_PINS,
   MAX_CHAT_BODY_LENGTH,
   type ChatEntityType,
   type ChatInboxItem,
@@ -20,6 +24,9 @@ import {
   type ChatInboxUnread,
   type ChatMessage,
   type ChatMessageLocation,
+  type ChatMessageReaction,
+  type ChatMessageSearchPage,
+  type ChatPinList,
   type ChatTimelineFilter,
   type ChatThread,
   type ChatTypingRecipients,
@@ -79,6 +86,16 @@ function parseInboxPrefs(input: UpdateChatInboxPrefsRequest, now: number = Date.
       if (time <= now) throw new WorkspaceValidationError('"mutedUntil" phải ở tương lai.');
       if (time - now > MAX_MUTE_MS) throw new WorkspaceValidationError('Không tắt thông báo quá một năm; hãy tắt vô thời hạn.');
       patch.mutedUntil = new Date(time).toISOString();
+    }
+  }
+  if (raw['alias'] !== undefined) {
+    const value = raw['alias'];
+    if (value === null) patch.alias = null;
+    else if (typeof value !== 'string') throw new WorkspaceValidationError('Tên gợi nhớ không hợp lệ.');
+    else {
+      const alias = value.replace(/\s+/g, ' ').trim();
+      if (alias.length > 100) throw new WorkspaceValidationError('Tên gợi nhớ tối đa 100 ký tự.');
+      patch.alias = alias === '' ? null : alias;
     }
   }
   if (Object.keys(patch).length === 0) throw new WorkspaceValidationError('Không có tuỳ chọn nào để đổi.');
@@ -151,7 +168,82 @@ export class ChatService {
       });
     }
     const readers = await this.store.chat.listReaders(actor.tenantId, channel.id);
-    return { channel, messages: page.messages, hasMore: page.hasMore, readers, ...focusFound };
+    const pins = (await this.store.chat.listPins(actor.tenantId, channel.id)).filter(
+      (pin) => !sinceAt || pin.message.createdAt > sinceAt,
+    );
+    return { channel, messages: page.messages, hasMore: page.hasMore, readers, pins, ...focusFound };
+  }
+
+  /**
+   * Tìm tin trong luồng của MỘT node theo nội dung, mới → cũ (không phân biệt hoa thường). Chỉ cần xem được node; không
+   * đánh dấu đã đọc. Người đã "xoá hội thoại" chỉ tìm được tin sau mốc xoá. Chưa có kênh thì kết quả rỗng.
+   */
+  async search(
+    actor: WorkspaceActor,
+    entityType: string,
+    entityId: string,
+    query: string | undefined,
+    before?: string,
+  ): Promise<ChatMessageSearchPage> {
+    const text = String(query ?? '').trim();
+    if (!text) throw new WorkspaceValidationError('Nhập từ khoá cần tìm.');
+    if (text.length > CHAT_THREAD_SEARCH_MAX_LENGTH) {
+      throw new WorkspaceValidationError(`Từ khoá tìm kiếm tối đa ${CHAT_THREAD_SEARCH_MAX_LENGTH} ký tự.`);
+    }
+    // Postgres không nhận byte NUL trong chuỗi, nên chặn ở đây thay vì để thành lỗi 500.
+    if (text.includes('\u0000')) throw new WorkspaceValidationError('Từ khoá tìm kiếm chứa ký tự không hợp lệ.');
+    if (before !== undefined && !UUID.test(before)) {
+      throw new WorkspaceValidationError('Mốc phân trang "before" phải là id tin nhắn.');
+    }
+    const target = await this.resolve(actor, entityType, entityId);
+    const channel = await this.store.chat.findChannel(actor.tenantId, target.entityType, target.entityId);
+    if (!channel) return { messages: [], hasMore: false };
+    const sinceAt = (await this.store.chat.channelClearedAt(actor.tenantId, channel.id, actor.userId)) ?? undefined;
+    return this.store.chat.searchMessages(
+      actor.tenantId,
+      channel.id,
+      text,
+      CHAT_THREAD_SEARCH_PAGE_SIZE,
+      before || undefined,
+      sinceAt,
+    );
+  }
+
+  /**
+   * Thả (hoặc bỏ, `null`) cảm xúc của người gọi cho một tin. Cùng quyền với nhắn tin: từ thành viên dự án trở lên, và dự án
+   * đã lưu trữ theo cấu hình chặn/cho nhắn. Tin đã xoá không thả được.
+   */
+  async react(actor: WorkspaceActor, messageId: string, reaction: unknown): Promise<ChatMessage> {
+    if (reaction !== null && !(CHAT_MESSAGE_REACTIONS as readonly unknown[]).includes(reaction)) {
+      throw new WorkspaceValidationError('Cảm xúc không hợp lệ.');
+    }
+    const { message, access } = await this.loadMessage(actor, messageId);
+    requireProjectRole(access, 'member');
+    await this.projects.requireChatOpen(actor.tenantId, access.project);
+    if (message.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không thả cảm xúc được.');
+    return this.store.chat.setReaction(actor.tenantId, actor.userId, message, reaction as ChatMessageReaction | null);
+  }
+
+  /** Ghim một tin vào đầu luồng (tối đa `MAX_CHAT_PINS`); ghim lại tin đã ghim là không đổi gì. Trả danh sách tin ghim. */
+  async pin(actor: WorkspaceActor, messageId: string): Promise<ChatPinList> {
+    const { message, access } = await this.loadMessage(actor, messageId);
+    requireProjectRole(access, 'member');
+    await this.projects.requireChatOpen(actor.tenantId, access.project);
+    if (message.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không ghim được.');
+    const outcome = await this.store.chat.pinMessage(actor.tenantId, actor.userId, message, MAX_CHAT_PINS);
+    if (outcome === 'full') {
+      throw new WorkspaceValidationError(`Chỉ ghim được tối đa ${MAX_CHAT_PINS} tin. Hãy bỏ ghim bớt một tin rồi thử lại.`);
+    }
+    return { pins: await this.store.chat.listPins(actor.tenantId, message.channelId) };
+  }
+
+  /** Bỏ ghim một tin; cùng quyền với ghim. Trả danh sách tin ghim còn lại. */
+  async unpin(actor: WorkspaceActor, messageId: string): Promise<ChatPinList> {
+    const { message, access } = await this.loadMessage(actor, messageId);
+    requireProjectRole(access, 'member');
+    await this.projects.requireChatOpen(actor.tenantId, access.project);
+    await this.store.chat.unpinMessage(actor.tenantId, actor.userId, message);
+    return { pins: await this.store.chat.listPins(actor.tenantId, message.channelId) };
   }
 
   /**
@@ -196,6 +288,7 @@ export class ChatService {
     const options = { allProjects: seesAllProjects(actor) };
     const current = await this.requireInboxItem(actor, workItemId, options);
     await this.store.chat.updateChannelPrefs(actor.tenantId, actor.userId, current.channelId, patch);
+    await this.announcePrefs(actor, current.channelId);
     const updated = await this.store.chat.findInboxItem(actor.tenantId, actor.userId, workItemId, options);
     if (!updated) throw new WorkItemNotFoundError(workItemId);
     return updated;
@@ -208,6 +301,37 @@ export class ChatService {
   async deleteInboxConversation(actor: WorkspaceActor, workItemId: string): Promise<void> {
     const current = await this.requireInboxItem(actor, workItemId, { allProjects: seesAllProjects(actor) });
     await this.store.chat.clearChannelForUser(actor.tenantId, actor.userId, current.channelId);
+    await this.announcePrefs(actor, current.channelId);
+  }
+
+  /**
+   * Báo cho các tab/thiết bị khác của CHÍNH người gọi tải lại hộp thư sau khi họ đổi tuỳ chọn riêng. Chỉ là đồng bộ phụ: lỗi ghi tín
+   * hiệu không làm hỏng thao tác đã lưu (các thiết bị khác vẫn tự cập nhật ở lần làm mới kế tiếp).
+   */
+  private async announcePrefs(actor: WorkspaceActor, channelId: string): Promise<void> {
+    try {
+      await this.store.chat.announcePrefsChanged(actor.tenantId, actor.userId, channelId);
+    } catch {
+      /* đồng bộ phụ */
+    }
+  }
+
+  /**
+   * "Đánh dấu đã đọc" từ danh sách hộp thư, không cần tải luồng: đọc tới tin mới nhất còn hiện với người gọi (sau mốc xoá phía mình)
+   * và gỡ dấu "chưa đọc" đánh tay. Cùng quyền với đọc kênh (người không liên quan nhận 404). Kênh không còn tin nào hiện với họ thì
+   * chỉ gỡ dấu chưa đọc.
+   */
+  async markInboxRead(actor: WorkspaceActor, workItemId: string): Promise<void> {
+    const current = await this.requireInboxItem(actor, workItemId, { allProjects: seesAllProjects(actor) });
+    const sinceAt = (await this.store.chat.channelClearedAt(actor.tenantId, current.channelId, actor.userId)) ?? undefined;
+    const page = await this.store.chat.listMessages(actor.tenantId, current.channelId, 1, undefined, sinceAt);
+    const newest = page.messages[page.messages.length - 1];
+    if (newest) {
+      await this.store.chat.markRead(actor.tenantId, current.channelId, actor.userId, newest.id, { announce: true });
+    } else {
+      await this.store.chat.updateChannelPrefs(actor.tenantId, actor.userId, current.channelId, { markedUnread: false });
+    }
+    await this.announcePrefs(actor, current.channelId);
   }
 
   private async requireInboxItem(
@@ -278,6 +402,7 @@ export class ChatService {
     return this.store.chat.listProjectFeedPage(actor.tenantId, projectId, page, pageSize, {
       search,
       onlyWithChat: query.onlyWithChat === true,
+      viewerId: actor.userId,
     });
   }
 
@@ -299,7 +424,9 @@ export class ChatService {
     if (!item || item.projectId !== projectId) throw new WorkItemNotFoundError(workItemId);
     const channel = await this.store.chat.findChannel(actor.tenantId, 'work_item', workItemId);
     if (!channel) return { messages: [], hasMore: false };
-    return this.store.chat.listMessages(actor.tenantId, channel.id, CHAT_FEED_THREAD_LIMIT, before);
+    // Người đã "xoá hội thoại" (phía mình) chỉ thấy tin sau mốc xoá, như khi mở luồng.
+    const sinceAt = (await this.store.chat.channelClearedAt(actor.tenantId, channel.id, actor.userId)) ?? undefined;
+    return this.store.chat.listMessages(actor.tenantId, channel.id, CHAT_FEED_THREAD_LIMIT, before, sinceAt);
   }
 
   /**
@@ -351,6 +478,7 @@ export class ChatService {
       hasAttachment: filter.hasAttachment || undefined,
       from: filter.from || undefined,
       to: filter.to || undefined,
+      viewerId: actor.userId,
     };
   }
 
@@ -420,7 +548,9 @@ export class ChatService {
     const sendsAttachments =
       (input.attachmentDocumentIds?.length ?? 0) > 0 || Boolean(input.attachmentDocumentId);
     const body = sendsAttachments && !String(input.body ?? '').trim() ? '' : requireBody(input.body);
-    const parentId = await this.resolveParent(actor, input.parentId);
+    // Trả lời kiểu Zalo (`replyToId`) thắng `parentId`: gắn vào luồng trả lời của tin gốc, nhớ riêng tin được trích.
+    const quote = await this.resolveQuote(actor, target, input.replyToId);
+    const parentId = quote ? quote.parentId : await this.resolveParent(actor, input.parentId);
     const { mentions, dropped } = await this.filterMentions(
       actor,
       target.projectId,
@@ -446,6 +576,7 @@ export class ChatService {
       mentions,
       attachmentDocumentId: attachmentDocumentIds[0] ?? null,
       attachmentDocumentIds,
+      quotedMessageId: quote?.quotedMessageId ?? null,
     });
 
     // Người gửi coi như đã đọc chính tin của mình. Không cần báo cho người khác
@@ -595,6 +726,25 @@ export class ChatService {
 
     const access = await this.projects.access(actor, channel.projectId);
     return { message, projectId: channel.projectId, access };
+  }
+
+  /**
+   * Tin được trích dẫn khi "Trả lời": phải còn, chưa xoá và thuộc ĐÚNG kênh của node đang nhắn tới (không trích tin của
+   * luồng khác). Trích một câu trả lời thì tin mới vẫn gắn vào tin gốc của nó (luồng chỉ sâu hai cấp) nhưng dòng trích trỏ
+   * đúng tin được bấm.
+   */
+  private async resolveQuote(
+    actor: WorkspaceActor,
+    target: { readonly entityType: ChatEntityType; readonly entityId: string },
+    replyToId: string | undefined,
+  ): Promise<{ readonly quotedMessageId: string; readonly parentId: string } | null> {
+    if (!replyToId) return null;
+    const gone = () => new WorkspaceValidationError('Tin được trả lời không còn trong luồng này.');
+    if (!UUID.test(replyToId)) throw gone();
+    const quoted = await this.store.chat.findMessage(actor.tenantId, replyToId);
+    const channel = await this.store.chat.findChannel(actor.tenantId, target.entityType, target.entityId);
+    if (!quoted || quoted.isDeleted || !channel || quoted.channelId !== channel.id) throw gone();
+    return { quotedMessageId: quoted.id, parentId: quoted.parentId ?? quoted.id };
   }
 
   /** Trả lời của trả lời bị chặn: luồng chỉ sâu tối đa hai cấp. */

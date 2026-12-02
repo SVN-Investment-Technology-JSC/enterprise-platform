@@ -8,11 +8,14 @@ import {
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
-import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, Pencil, SmilePlus, Trash2 } from 'lucide-react';
-import { memo, useState, type ReactNode } from 'react';
+import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
+import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
 import { canEdit, clockTime, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
+import { DeleteConversationDialog } from './conversation-dialogs';
+import { ConversationMenu } from './conversation-menu';
+import type { MenuItemSpec } from './conversation-prefs';
 import { FILLED_REACTIONS, QUICK_REACTION, REACTION_ICONS } from './reaction-icons';
 import { UserAvatar } from './user-avatar';
 
@@ -34,6 +37,25 @@ export interface BubbleProps {
   readonly onJump?: (messageId: string) => void;
   /** Chỉ có ở nhóm: "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
   readonly onSetGroupAvatar?: SetGroupAvatar;
+  /**
+   * `recall` (chat nội bộ): xoá thì còn dòng "Tin nhắn đã được thu hồi". `delete` (trao đổi công việc): xoá là biến mất luôn,
+   * không để lại dòng nào.
+   */
+  readonly deleteMode?: 'recall' | 'delete';
+  /** Cửa sổ sửa tin (phút); mặc định theo chat nội bộ. */
+  readonly editWindowMinutes?: number;
+  /** Thay cách hiện tệp đính kèm (trao đổi công việc: tệp là tài liệu của Workspace, không phải tệp chat). */
+  readonly renderAttachments?: (message: ChatMessageView, pending: boolean) => ReactNode;
+  /** Có ít nhất một trong ba (sao chép, chuyển tiếp, ghim) thì hiện nút "…" và menu chuột phải của tin. */
+  readonly onCopy?: (message: ChatMessageView) => void;
+  readonly onForward?: (message: ChatMessageView) => void;
+  readonly onPin?: (message: ChatMessageView, pin: boolean) => void;
+  /** Bấm avatar hoặc tên người gửi (người khác) để nhắn riêng 1-1 với họ; vắng thì avatar không bấm được. */
+  readonly onOpenDirect?: (userId: string) => void;
+  /** Mục thêm vào menu chuột phải của tin (ví dụ "Nhắc về tin này"); đặt sau các mục chuẩn, trước mục xoá. */
+  readonly extraMenuItems?: (message: ChatMessageView) => MenuItemSpec[];
+  /** Tin đang được ghim ở đầu cuộc. */
+  readonly pinned?: boolean;
 }
 
 function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; nameOf: NameOf }): ReactNode {
@@ -108,22 +130,109 @@ function StatusLine({ status, nameOf, onRetry }: { status: DeliveryStatus; nameO
 function BubbleImpl(props: BubbleProps) {
   const { message, me, mine, first, last, showSender, nameOf, status } = props;
   const [picking, setPicking] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const deleteMode = props.deleteMode ?? 'recall';
   const recalled = message.isDeleted;
   const myReaction = message.reactions.find((group) => group.userIds.some((id) => id.toLowerCase() === me.toLowerCase()))?.reaction;
   const imagesOnly = !recalled && !message.body && message.attachments.length > 0 && message.attachments.every((a) => a.isImage) && !message.replyTo;
-  const editable = mine && !recalled && canEdit(message, CHAT_EDIT_WINDOW_MINUTES);
+  const editable = mine && !recalled && canEdit(message, props.editWindowMinutes ?? CHAT_EDIT_WINDOW_MINUTES);
   const pending = status?.kind === 'sending' || status?.kind === 'failed';
   const canReact = !recalled && !pending;
   // Thả nhanh (nút tim, bấm đúp): đang thả đúng cảm xúc đó thì bỏ, không thì đổi sang nó.
   const quickReact = () => props.onReact(message, myReaction === QUICK_REACTION ? null : QUICK_REACTION);
   const iconClass = (reaction: ChatReaction) =>
     [styles[`reaction-${reaction}`], FILLED_REACTIONS.has(reaction) ? styles.reactionFilled : ''].filter(Boolean).join(' ');
+  // Menu chuột phải (và nút "…") luôn có cho tin đã gửi: thao tác nào chưa có hàm xử lý thì không hiện mục đó.
+  const hasMenu = true;
+  const removeLabel = deleteMode === 'delete' ? 'Xoá tin nhắn' : 'Thu hồi';
+
+  /** Menu "…" và chuột phải: mọi thao tác của tin (nhanh ở thanh công cụ, đủ ở đây). */
+  const menuItems = useMemo<MenuItemSpec[]>(() => {
+    const items: MenuItemSpec[] = [
+      {
+        id: 'react',
+        label: 'Thả cảm xúc',
+        children: CHAT_REACTIONS.map((reaction) => ({
+          id: `react-${reaction}`,
+          label: CHAT_REACTION_LABELS[reaction],
+          note: reaction === myReaction ? 'Đã chọn' : undefined,
+          onSelect: () => props.onReact(message, reaction === myReaction ? null : reaction),
+        })),
+      },
+      { id: 'reply', label: 'Trả lời', onSelect: () => props.onReply(message) },
+    ];
+    if (props.onCopy && message.body) items.push({ id: 'copy', label: 'Sao chép nội dung', onSelect: () => props.onCopy?.(message) });
+    if (props.onForward) items.push({ id: 'forward', label: 'Chuyển tiếp', onSelect: () => props.onForward?.(message) });
+    if (props.onPin) {
+      items.push({
+        id: 'pin',
+        label: props.pinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn',
+        onSelect: () => props.onPin?.(message, !props.pinned),
+      });
+    }
+    if (editable) items.push({ id: 'edit', label: 'Sửa tin', onSelect: () => props.onEdit(message) });
+    items.push(...(props.extraMenuItems?.(message) ?? []));
+    if (mine) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- các hàm xử lý do nơi dùng truyền vào, đổi theo mỗi lần vẽ
+  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
+  const openMenu = (event: MouseEvent<HTMLElement>) => {
+    if (!hasMenu || recalled || pending) return;
+    // Đang bôi đen chữ thì để trình duyệt hiện menu sao chép của nó.
+    if (event.type === 'contextmenu' && window.getSelection()?.toString()) return;
+    event.preventDefault();
+    // Nút "…" và phím Menu / Shift+F10 (sự kiện không có toạ độ chuột) mở ngay dưới tin; chuột phải mở tại con trỏ.
+    const keyboard = event.type === 'contextmenu' && event.clientX === 0 && event.clientY === 0;
+    const rect = event.type === 'contextmenu' && !keyboard ? null : event.currentTarget.getBoundingClientRect();
+    setMenu(rect ? { x: rect.left + (keyboard ? 24 : 0), y: rect.bottom + 4 } : { x: event.clientX, y: event.clientY });
+  };
 
   return (
-    <div className={[styles.row, first ? styles.rowFirst : '', mine ? styles.rowMine : ''].filter(Boolean).join(' ')} data-message-id={message.id}>
-      {mine ? null : <div className={styles.avatarSlot}>{last ? <UserAvatar userId={message.senderId} size={30} /> : null}</div>}
+    <div
+      className={[styles.row, first ? styles.rowFirst : '', mine ? styles.rowMine : ''].filter(Boolean).join(' ')}
+      data-message-id={message.id}
+      onContextMenu={hasMenu ? openMenu : undefined}
+    >
+      {mine ? null : (
+        <div className={styles.avatarSlot}>
+          {last ? (
+            props.onOpenDirect ? (
+              <button
+                type="button"
+                className={styles.avatarButton}
+                title={`Nhắn tin riêng với ${nameOf(message.senderId)}`}
+                aria-label={`Nhắn tin riêng với ${nameOf(message.senderId)}`}
+                onClick={() => props.onOpenDirect?.(message.senderId)}
+              >
+                <UserAvatar userId={message.senderId} size={30} />
+              </button>
+            ) : (
+              <UserAvatar userId={message.senderId} size={30} />
+            )
+          ) : null}
+        </div>
+      )}
       <div className={styles.stack}>
-        {showSender && first && !mine ? <span className={styles.senderName}>{nameOf(message.senderId)}</span> : null}
+        {showSender && first && !mine ? (
+          props.onOpenDirect ? (
+            <button
+              type="button"
+              className={`${styles.senderName} ${styles.senderNameButton}`}
+              title={`Nhắn tin riêng với ${nameOf(message.senderId)}`}
+              onClick={() => props.onOpenDirect?.(message.senderId)}
+            >
+              {nameOf(message.senderId)}
+            </button>
+          ) : (
+            <span className={styles.senderName}>{nameOf(message.senderId)}</span>
+          )
+        ) : null}
+        {props.pinned && !recalled ? (
+          <span className={styles.pinnedMark}>
+            <Pin aria-hidden="true" /> Đã ghim
+          </span>
+        ) : null}
         <div
           className={[
             styles.bubble,
@@ -154,7 +263,11 @@ function BubbleImpl(props: BubbleProps) {
               ) : null}
               {message.body ? <Body message={message} me={me} nameOf={nameOf} /> : null}
               {message.isEdited ? <span className={styles.edited}>(đã sửa)</span> : null}
-              <MessageAttachments attachments={message.attachments} onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar} />
+              {props.renderAttachments ? (
+                props.renderAttachments(message, Boolean(pending))
+              ) : (
+                <MessageAttachments attachments={message.attachments} onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar} />
+              )}
             </>
           )}
         </div>
@@ -205,19 +318,53 @@ function BubbleImpl(props: BubbleProps) {
           ) : null}
           {mine ? (
             <Popconfirm
-              title="Thu hồi tin nhắn?"
-              description="Mọi người trong cuộc trò chuyện sẽ không còn thấy nội dung và tệp của tin này."
-              okText="Thu hồi"
+              title={deleteMode === 'delete' ? 'Xoá tin nhắn này?' : 'Thu hồi tin nhắn?'}
+              description={
+                deleteMode === 'delete'
+                  ? 'Tin sẽ biến mất với mọi người.'
+                  : 'Mọi người trong cuộc trò chuyện sẽ không còn thấy nội dung và tệp của tin này.'
+              }
+              okText={deleteMode === 'delete' ? 'Xoá' : 'Thu hồi'}
               okType="danger"
               placement="top"
               onConfirm={() => props.onRecall(message)}
             >
-              <button type="button" className={styles.iconButton} aria-label="Thu hồi" title="Thu hồi">
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label={deleteMode === 'delete' ? 'Xoá tin' : 'Thu hồi'}
+                title={deleteMode === 'delete' ? 'Xoá tin' : 'Thu hồi'}
+              >
                 <Trash2 aria-hidden="true" />
               </button>
             </Popconfirm>
           ) : null}
+          {hasMenu ? (
+            <button type="button" className={styles.iconButton} aria-label="Thêm" title="Thêm" aria-haspopup="menu" onClick={openMenu}>
+              <MoreHorizontal aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
+      ) : null}
+
+      {menu ? <ConversationMenu x={menu.x} y={menu.y} items={menuItems} label="Thao tác với tin nhắn" onClose={() => setMenu(null)} /> : null}
+      {confirming ? (
+        <DeleteConversationDialog
+          title={deleteMode === 'delete' ? 'Xoá tin nhắn này?' : 'Thu hồi tin nhắn?'}
+          name={message.body ? message.body.slice(0, 120) : 'Tin nhắn có tệp đính kèm'}
+          description={
+            deleteMode === 'delete'
+              ? 'Tin sẽ biến mất với mọi người.'
+              : 'Mọi người trong cuộc trò chuyện sẽ không còn thấy nội dung và tệp của tin này.'
+          }
+          confirmLabel={deleteMode === 'delete' ? 'Xoá' : 'Thu hồi'}
+          busyLabel={deleteMode === 'delete' ? 'Đang xoá…' : 'Đang thu hồi…'}
+          errorFallback={deleteMode === 'delete' ? 'Không xoá được tin nhắn.' : 'Không thu hồi được tin nhắn.'}
+          onConfirm={async () => {
+            await props.onRecall(message);
+          }}
+          onClose={() => setConfirming(false)}
+        />
       ) : null}
 
       {picking ? (

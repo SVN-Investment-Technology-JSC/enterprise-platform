@@ -6,23 +6,30 @@ import {
   type ChatConversationView,
   type ChatMemberView,
   type ChatMessageView,
+  type ChatPinnedMessageView,
   type ChatReaction,
 } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contracts-realtime';
 import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowLeft, Bell, BellOff, PanelRight } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Bell, BellOff, PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
+import { copyMessageBody } from './clipboard';
 import { deliveryStatus, mergeMessages, systemText, threadItems, type DeliveryStatus } from './chat-model';
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
+import { directDisplayName, useContactAlias } from './contact-aliases';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
+import { ForwardDialog } from './forward-dialog';
 import { GroupInfoDialog } from './group-dialog';
+import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
+import { PinnedBar } from './pinned-bar';
 import { lastSeenLabel, usePresence } from './presence';
+import { ThreadSearch, type SearchPage } from './thread-search';
 
 const TYPING_TTL_MS = 6_000;
 const NEAR_BOTTOM_PX = 80;
@@ -30,6 +37,8 @@ const NEAR_TOP_PX = 60;
 /** Khung tin hẹp hơn mức này thì panel thông tin phủ lên như ngăn kéo thay vì nằm cạnh. */
 const INFO_SIDE_MIN_PX = 760;
 const INFO_STORAGE_KEY = 'ep-chat:info-panel';
+/** Nhảy tới tin cũ chưa được tải: tải lùi tối đa chừng này trang (30 tin/trang) rồi mới bỏ cuộc. */
+const MAX_JUMP_PAGES = 40;
 
 function readInfoOpen(): boolean {
   try {
@@ -81,7 +90,7 @@ function newClientId(): string {
 
 /** Cuộc trò chuyện đang mở: tiêu đề, dải tin (tải thêm khi cuộn lên), "đang nhập", ô soạn tin. */
 export function ThreadView({ conversation, onBack }: { conversation: ChatConversationView; onBack: () => void }) {
-  const { me, open, upsert, remove } = useChat();
+  const { me, open, upsert, remove, openDirect } = useChat();
   const { people, byId } = usePeople();
   const presence = usePresence();
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
@@ -94,6 +103,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [replyTo, setReplyTo] = useState<ChatMessageView | null>(null);
   const [editing, setEditing] = useState<ChatMessageView | null>(null);
   const [typers, setTypers] = useState<ReadonlyMap<string, number>>(new Map());
+  const [pins, setPins] = useState<readonly ChatPinnedMessageView[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [forwarding, setForwarding] = useState<ChatMessageView | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [infoOpen, setInfoOpen] = useState(readInfoOpen);
   /** Tăng khi có tin mới/sửa/thu hồi để panel thông tin tải lại ảnh, tệp, liên kết. */
@@ -108,6 +120,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const lastMarked = useRef<string | null>(null);
   const sequence = useRef(0);
   const firstLoad = useRef(true);
+  /** Bản mới nhất của danh sách tin và cờ còn tin cũ, cho việc nhảy tới tin cũ (chạy qua nhiều lần chờ). */
+  const live = useRef({ messages, hasMore });
+  live.current = { messages, hasMore };
   const id = conversation.id;
   const myId = me.userId;
 
@@ -123,6 +138,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       if (mine !== sequence.current) return;
       setMessages((current) => mergeMessages(current, page.messages));
       setMembers(page.members);
+      if (page.pins) setPins(page.pins);
       // Lần tải đầu quyết định còn tin cũ hơn không; các lần làm mới sau chỉ thêm tin mới nên giữ nguyên cờ đó.
       if (firstLoad.current) setHasMore(page.hasMore);
       firstLoad.current = false;
@@ -143,6 +159,9 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setReplyTo(null);
     setEditing(null);
     setTypers(new Map());
+    setPins([]);
+    setSearching(false);
+    setForwarding(null);
     setLoading(true);
     setHasMore(false);
     firstLoad.current = true;
@@ -279,9 +298,61 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     markSeen();
   };
 
-  const jumpTo = (messageId: string) => {
-    const target = scroller.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-    target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  /**
+   * Cuộn tới một tin và làm nháy nền. Tin chưa được tải (cũ hơn các trang đã có) thì tải lùi từng trang cho tới khi gặp; không
+   * gặp (tin đã thu hồi, trước mốc xoá lịch sử, hoặc quá xa) thì ném lỗi để nơi gọi báo.
+   */
+  const jumpTo = useCallback(
+    async (messageId: string) => {
+      if (flashMessage(scroller.current, messageId)) return;
+      const element = scroller.current;
+      let found = false;
+      let more = live.current.hasMore;
+      let oldest = live.current.messages[0]?.id;
+      for (let page = 0; page < MAX_JUMP_PAGES && more && oldest && !found; page += 1) {
+        const result = await chatApi.messages(id, oldest);
+        // Giữ nguyên vị trí đang xem khi chèn tin cũ lên trên (như `loadOlder`).
+        if (element) prepend.current = { height: element.scrollHeight, top: element.scrollTop };
+        atBottom.current = false;
+        setMessages((current) => mergeMessages(current, result.messages));
+        setHasMore(result.hasMore);
+        more = result.hasMore;
+        found = result.messages.some((message) => message.id === messageId);
+        oldest = result.messages[0]?.id ?? oldest;
+      }
+      // Chờ React vẽ xong các tin vừa chèn rồi mới cuộn.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (!flashMessage(scroller.current, messageId)) {
+        throw new Error('Không mở được tin nhắn này (tin đã thu hồi, quá cũ hoặc trước lúc bạn xoá lịch sử).');
+      }
+    },
+    [id],
+  );
+
+  const searchMessages = useCallback(
+    async (query: string, before: string | null): Promise<SearchPage> => {
+      const page = await chatApi.search(id, query, before);
+      return {
+        hasMore: page.hasMore,
+        hits: page.messages.map((message) => ({
+          id: message.id,
+          senderId: message.senderId,
+          body: message.body,
+          createdAt: message.createdAt,
+          hasAttachments: message.attachments.length > 0,
+        })),
+      };
+    },
+    [id],
+  );
+
+  const pinMessage = async (message: ChatMessageView, pin: boolean) => {
+    try {
+      const result = await (pin ? chatApi.pin(message.id) : chatApi.unpin(message.id));
+      setPins(result.pins);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : pin ? 'Không ghim được tin nhắn.' : 'Không bỏ ghim được tin nhắn.');
+    }
   };
 
   const send = useCallback(
@@ -433,7 +504,10 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
 
   const peer = conversation.peerUserId;
   const peerOnline = peer ? presence.online.has(peer.toLowerCase()) : false;
-  const title = conversation.kind === 'direct' ? nameOf(peer ?? '') : (conversation.title ?? CHAT_COMPANY_TITLE);
+  // Chat 1-1 hiện tên gợi nhớ của mình nếu có (tên người gửi trong nhóm vẫn là tên thật).
+  const peerAlias = useContactAlias(conversation.kind === 'direct' ? peer : null);
+  const title = conversation.kind === 'direct' ? directDisplayName(peerAlias, nameOf(peer ?? '')) : (conversation.title ?? CHAT_COMPANY_TITLE);
+  const titleTooltip = peerAlias ? `${title} (${nameOf(peer ?? '')})` : title;
   const subtitle =
     conversation.kind === 'company'
       ? `Tin nhắn gửi đến toàn bộ ${conversation.memberCount} người trong công ty`
@@ -456,11 +530,21 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           </button>
           <ConversationAvatar conversation={conversation} size={36} presence={peerOnline ? 'online' : 'offline'} />
           <div className={styles.threadTitle}>
-            <strong title={title}>{title}</strong>
+            <strong title={titleTooltip}>{title}</strong>
             <span title={subtitle} className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>
               {subtitle}
             </span>
           </div>
+          <button
+            type="button"
+            className={searching ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
+            aria-label="Tìm tin nhắn"
+            aria-pressed={searching}
+            title="Tìm tin nhắn trong cuộc trò chuyện"
+            onClick={() => setSearching((value) => !value)}
+          >
+            <Search aria-hidden="true" />
+          </button>
           <button
             type="button"
             className={styles.iconButton}
@@ -481,6 +565,23 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             <PanelRight aria-hidden="true" />
           </button>
         </header>
+
+        {searching ? <ThreadSearch search={searchMessages} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
+        <PinnedBar
+          pins={pins.map((pin) => ({
+            id: pin.message.id,
+            senderId: pin.message.senderId,
+            body: pin.message.body,
+            hasAttachments: pin.message.attachments.length > 0,
+            pinnedBy: pin.pinnedBy,
+          }))}
+          nameOf={nameOf}
+          onJump={(messageId) => void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'))}
+          onUnpin={(messageId) => {
+            const target = pins.find((pin) => pin.message.id === messageId)?.message;
+            if (target) void pinMessage(target, false);
+          }}
+        />
 
         <div className={styles.messages} ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
           {loadingOlder ? <div className={styles.loadingOlder}>Đang tải tin cũ hơn…</div> : null}
@@ -526,8 +627,13 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 onRecall={(target) => void recall(target)}
                 onReact={(target, reaction) => void react(target, reaction)}
                 onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
-                onJump={jumpTo}
+                onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
                 onSetGroupAvatar={isGroup && conversation.myRole !== null ? setGroupAvatar : undefined}
+                onCopy={(target) => void copyMessageBody(target.body)}
+                onOpenDirect={(userId) => void openDirect(userId)}
+                onForward={setForwarding}
+                onPin={(target, pin) => void pinMessage(target, pin)}
+                pinned={pins.some((pin) => pin.message.id === message.id)}
               />
             );
           })}
@@ -593,6 +699,18 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             onSetGroupAvatar={isGroup ? setGroupAvatar : undefined}
           />
         </>
+      ) : null}
+
+      {forwarding ? (
+        <ForwardDialog
+          body={forwarding.body}
+          attachmentCount={forwarding.attachments.length}
+          attachmentsForwarded
+          forward={async (conversationIds) => {
+            await chatApi.forward(forwarding.id, conversationIds);
+          }}
+          onClose={() => setForwarding(null)}
+        />
       ) : null}
 
       {showInfo ? (

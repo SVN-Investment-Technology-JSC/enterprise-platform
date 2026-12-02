@@ -110,6 +110,31 @@ describe('useWorkInbox', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('tuỳ chọn riêng đổi ở thiết bị khác (tín hiệu prefs): tải lại hộp thư, không báo Windows', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    api.inbox.mockClear();
+    api.inbox.mockResolvedValue({ items: [item({ pinnedAt: new Date().toISOString() })], hasMore: false, nextBefore: null });
+    act(() => realtime?.({ data: { entityType: 'work_item', change: 'prefs', messageId: '', actorUserId: ME } }));
+    await waitFor(() => expect(result.current.items[0]?.pinnedAt).not.toBeNull());
+    expect(api.inbox).toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('tín hiệu prefs dội lại ngay sau thao tác tự làm ở đây thì bỏ qua (không tải lại thừa)', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(async () => {
+      await result.current.setPrefs('w1', { pinned: true });
+    });
+    // Đợi lần làm mới do chính thao tác lên lịch xong rồi mới đếm.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    api.inbox.mockClear();
+    act(() => realtime?.({ data: { entityType: 'work_item', change: 'prefs', messageId: '', actorUserId: ME } }));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(api.inbox).not.toHaveBeenCalled();
+  });
+
   it('tenant không có Workspace hoặc không có quyền (403/404): ẩn tab và không gọi lại', async () => {
     api.inbox.mockRejectedValue(new ChatApiError('Không có quyền', 403));
     const { result } = setup();
@@ -182,7 +207,7 @@ describe('useWorkInbox: tuỳ chọn riêng của từng kênh', () => {
       await result.current.markAsRead('w1');
     });
     expect(result.current.items[0]).toMatchObject({ unread: 0, markedUnread: false });
-    expect(prefsApi.markRead).toHaveBeenCalledWith('w1', true);
+    expect(prefsApi.markRead).toHaveBeenCalledWith('w1');
   });
 
   it('xoá hội thoại: gọi máy chủ rồi bỏ khỏi danh sách; lỗi thì ném ra và giữ nguyên', async () => {

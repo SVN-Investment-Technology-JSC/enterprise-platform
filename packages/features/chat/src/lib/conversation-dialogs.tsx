@@ -8,7 +8,7 @@ import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
 import { useEscape } from './group-dialog';
 
-function Shell({ labelId, title, description, onClose, children, foot }: {
+export function Shell({ labelId, title, description, onClose, children, foot }: {
   labelId: string;
   title: string;
   description?: string;
@@ -37,17 +37,28 @@ function Shell({ labelId, title, description, onClose, children, foot }: {
   return typeof document === 'undefined' ? view : createPortal(view, document.body);
 }
 
-/** Xác nhận "Xoá hội thoại" (phía mình): chat nội bộ và trao đổi công việc dùng chung. */
+/**
+ * Hộp xác nhận một thao tác xoá. Mặc định là "Xoá hội thoại" (phía mình): chat nội bộ và trao đổi công việc dùng chung;
+ * truyền `title`/`confirmLabel` để dùng cho việc khác (xoá/thu hồi một tin).
+ */
 export function DeleteConversationDialog({
   name,
   description,
   onConfirm,
   onClose,
+  title = 'Xoá hội thoại?',
+  confirmLabel = 'Xoá hội thoại',
+  busyLabel = 'Đang xoá…',
+  errorFallback = 'Không xoá được hội thoại.',
 }: {
   name: string;
   description: string;
   onConfirm: () => Promise<void>;
   onClose: () => void;
+  title?: string;
+  confirmLabel?: string;
+  busyLabel?: string;
+  errorFallback?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,14 +69,14 @@ export function DeleteConversationDialog({
       await onConfirm();
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không xoá được hội thoại.');
+      setError(cause instanceof Error ? cause.message : errorFallback);
       setBusy(false);
     }
   };
   return (
     <Shell
       labelId="chat-delete-conversation"
-      title="Xoá hội thoại?"
+      title={title}
       description={name}
       onClose={onClose}
       foot={
@@ -74,7 +85,7 @@ export function DeleteConversationDialog({
             Huỷ
           </button>
           <button type="button" className={`${styles.primary} ${styles.primaryDanger}`} disabled={busy} onClick={() => void confirm()}>
-            {busy ? 'Đang xoá…' : 'Xoá hội thoại'}
+            {busy ? busyLabel : confirmLabel}
           </button>
         </div>
       }

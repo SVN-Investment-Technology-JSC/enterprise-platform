@@ -25,17 +25,11 @@ export const workChatPrefsApi = {
       body: JSON.stringify(patch),
     }),
   /**
-   * "Đánh dấu đã đọc": bỏ dấu chưa đọc thủ công; có tin chưa đọc thì mở trang mới nhất của luồng để máy chủ ghi mốc đọc
-   * (mở luồng là đã đọc, chưa có điểm cuối riêng cho việc này).
+   * "Đánh dấu đã đọc": một lệnh nhẹ, máy chủ ghi mốc đọc tới tin mới nhất còn hiện với người gọi và bỏ dấu chưa đọc thủ công,
+   * không cần tải luồng tin.
    */
-  markRead: async (workItemId: string, hasUnread: boolean) => {
-    await request<WorkInboxItem>(`${ROOT}/${encodeURIComponent(workItemId)}/prefs`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ markedUnread: false } satisfies WorkInboxPrefsPatch),
-    });
-    if (hasUnread) await request<unknown>(`/api/workspace/v1/chat/work_item/${encodeURIComponent(workItemId)}`, {});
-  },
+  markRead: (workItemId: string) =>
+    request<void>(`${ROOT}/${encodeURIComponent(workItemId)}/read`, { method: 'POST' }),
   /** Xoá lịch sử phía mình rồi ẩn kênh; người khác vẫn thấy đủ. */
   deleteConversation: (workItemId: string) =>
     request<void>(`${ROOT}/${encodeURIComponent(workItemId)}/delete`, { method: 'POST' }),

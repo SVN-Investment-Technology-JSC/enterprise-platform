@@ -7,11 +7,14 @@ import {
   type ChatConversationList,
   type ChatConversationView,
   type ChatMessagePage,
+  type ChatMessageSearchPage,
   type ChatMessageView,
+  type ChatPinList,
   type ChatReaction,
   type ChatSharedKind,
   type ChatSharedPage,
   type ChatUnreadSummary,
+  type ForwardChatMessageResponse,
   type InitiateChatAttachmentResponse,
   type MyProfile,
   type PeopleDirectory,
@@ -90,6 +93,18 @@ export const chatApi = {
   edit: (id: string, body: UpdateChatMessageRequest) => request<ChatMessageView>(message(id), json('PATCH', body)),
   recall: (id: string) => request<ChatMessageView>(message(id), { method: 'DELETE' }),
   react: (id: string, reaction: ChatReaction | null) => request<ChatMessageView>(`${message(id)}/reaction`, json('PUT', { reaction })),
+  /** Tìm tin chữ trong cuộc (mới → cũ); trang kế bằng `before` = id tin cuối danh sách. */
+  search: (id: string, query: string, before?: string | null) => {
+    const params = new URLSearchParams({ q: query });
+    if (before) params.set('before', before);
+    return request<ChatMessageSearchPage>(`${conversation(id)}/messages/search?${params.toString()}`);
+  },
+  /** Ghim / bỏ ghim một tin ở đầu cuộc (cả cuộc đều thấy); trả danh sách tin ghim. */
+  pin: (id: string) => request<ChatPinList>(`${message(id)}/pin`, { method: 'PUT' }),
+  unpin: (id: string) => request<ChatPinList>(`${message(id)}/pin`, { method: 'DELETE' }),
+  /** Chuyển tiếp tin (chữ và tệp) sang các cuộc khác của mình. */
+  forward: (id: string, conversationIds: readonly string[]) =>
+    request<ForwardChatMessageResponse>(`${message(id)}/forward`, json('POST', { conversationIds })),
   attachmentUrl: (id: string) => request<ChatAttachmentUrl>(`${CHAT_API_ROOT}/attachments/${encodeURIComponent(id)}/url`),
 
   /** Tải một tệp lên: xin URL ký sẵn, gửi thẳng tới kho đối tượng, rồi xác nhận để máy chủ đối chiếu dung lượng. */

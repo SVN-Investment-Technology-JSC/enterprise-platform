@@ -37,6 +37,10 @@ function makeStore(options: {
   inboxItem?: Record<string, unknown>;
   /** Mốc "xoá hội thoại" riêng của người xem (ISO) mà `channelClearedAt` trả. */
   clearedAt?: string;
+  /** Tin ghim sẵn mà `listPins` trả. */
+  pins?: { message: Partial<ChatMessage>; pinnedBy: string; pinnedAt: string }[];
+  /** Kết quả của `pinMessage` (mặc định `pinned`). */
+  pinOutcome?: 'pinned' | 'exists' | 'full';
 }) {
   const jumped: { channelId: string; until: string; limit: number; context: number }[] = [];
   const sent: {
@@ -45,7 +49,11 @@ function makeStore(options: {
     mentions: string[];
     channelId?: string;
     parentId?: string | null;
+    quotedMessageId?: string | null;
   }[] = [];
+  const reacted: { actor: string; id: string; reaction: unknown }[] = [];
+  const searched: { channelId: string; query: string; limit: number; before?: string; sinceAt?: string }[] = [];
+  const pinned: { actor: string; id: string; max?: number; action: 'pin' | 'unpin' }[] = [];
   const timelineCalls: { limit: number; before?: string }[] = [];
   const timelineFilters: unknown[] = [];
   const edits: { mentions: readonly string[]; newlyMentioned: readonly string[] }[] = [];
@@ -91,6 +99,7 @@ function makeStore(options: {
           mentions: string[];
           channelId: string;
           parentId?: string | null;
+          quotedMessageId?: string | null;
         },
       ) => {
         sent.push({
@@ -99,8 +108,25 @@ function makeStore(options: {
           mentions: input.mentions,
           channelId: input.channelId,
           parentId: input.parentId,
+          quotedMessageId: input.quotedMessageId,
         });
         return { id: 'm-new' } as ChatMessage;
+      },
+      listPins: async () => (options.pins ?? []) as never,
+      setReaction: async (_tenant: string, actor: string, message: { id: string }, reaction: unknown) => {
+        reacted.push({ actor, id: message.id, reaction });
+        return { id: message.id, reactions: reaction ? [{ reaction, userIds: [actor] }] : [] } as unknown as ChatMessage;
+      },
+      searchMessages: async (_tenant: string, channelId: string, query: string, limit: number, before?: string, sinceAt?: string) => {
+        searched.push({ channelId, query, limit, before, sinceAt });
+        return { messages: [{ id: 'hit' }] as ChatMessage[], hasMore: false };
+      },
+      pinMessage: async (_tenant: string, actor: string, message: { id: string }, max: number) => {
+        pinned.push({ actor, id: message.id, max, action: 'pin' });
+        return options.pinOutcome ?? 'pinned';
+      },
+      unpinMessage: async (_tenant: string, actor: string, message: { id: string }) => {
+        pinned.push({ actor, id: message.id, action: 'unpin' });
       },
       listProjectTimeline: async (_tenant: string, _project: string, limit: number, before?: string, filter?: unknown) => {
         timelineCalls.push({ limit, before });
@@ -174,7 +200,7 @@ function makeStore(options: {
       },
     },
   };
-  return { store: store as unknown as WorkspaceStore, jumped, sent, edits, listed, marked, recalled, timelineCalls, timelineFilters, inboxCalls, inboxUnreadCalls, prefsCalls, clearCalls, sinceCalls };
+  return { store: store as unknown as WorkspaceStore, reacted, searched, pinned, jumped, sent, edits, listed, marked, recalled, timelineCalls, timelineFilters, inboxCalls, inboxUnreadCalls, prefsCalls, clearCalls, sinceCalls };
 }
 
 const actorOf = (userId: string): WorkspaceActor => ({
@@ -578,7 +604,7 @@ describe('ChatService — trao đổi công việc theo trang', () => {
     const calls: Call[] = [];
     const { store, marked } = feedStore(calls);
     await expect(serviceFor(store).projectFeed(actorOf('me'), 'p1', 2, 20)).resolves.toMatchObject({ page: 2 });
-    expect(calls).toEqual([{ projectId: 'p1', page: 2, pageSize: 20, query: { search: undefined, onlyWithChat: false } }]);
+    expect(calls).toEqual([{ projectId: 'p1', page: 2, pageSize: 20, query: { search: undefined, onlyWithChat: false, viewerId: 'me' } }]);
     expect(marked).toHaveLength(0);
   });
 
@@ -606,8 +632,8 @@ describe('ChatService — trao đổi công việc theo trang', () => {
     const { store } = feedStore(calls);
     await serviceFor(store).projectFeed(actorOf('me'), 'p1', 1, 10, { search: '  báo giá  ', onlyWithChat: true });
     await serviceFor(store).projectFeed(actorOf('me'), 'p1', 1, 10, { search: '   ' });
-    expect(calls[0].query).toEqual({ search: 'báo giá', onlyWithChat: true });
-    expect(calls[1].query).toEqual({ search: undefined, onlyWithChat: false });
+    expect(calls[0].query).toEqual({ search: 'báo giá', onlyWithChat: true, viewerId: 'me' });
+    expect(calls[1].query).toEqual({ search: undefined, onlyWithChat: false, viewerId: 'me' });
   });
 
   it('từ khoá quá dài bị từ chối trước khi đọc', async () => {
@@ -745,8 +771,10 @@ describe('ChatService — dòng thời gian của dự án', () => {
       hasAttachment: true,
       from: '2026-11-01T00:00:00.000Z',
       to: '2026-11-03T00:00:00.000Z',
+      viewerId: 'me',
     });
-    expect(Object.values(timelineFilters[1] as object).filter((value) => value !== undefined)).toEqual([]);
+    // Chỉ còn `viewerId` (người xem, để áp mốc "xoá hội thoại" của riêng họ); không có bộ lọc nào khác.
+    expect(Object.values(timelineFilters[1] as object).filter((value) => value !== undefined)).toEqual(['me']);
   });
 
   it('bộ lọc sai bị chặn trước khi chạm CSDL', async () => {
@@ -991,5 +1019,157 @@ describe('ChatService — tuỳ chọn riêng của hộp thư trao đổi công
     const none = makeStore({ roles: { me: 'member' } });
     await serviceFor(none.store).thread(actorOf('me'), 'project', 'p1');
     expect(none.sinceCalls).toEqual([undefined]);
+  });
+});
+
+describe('ChatService — trả lời (trích dẫn) kiểu Zalo', () => {
+  const QUOTED = '77777777-7777-4777-8777-777777777777';
+  const ROOT = '88888888-8888-4888-8888-888888888888';
+  const toProjectReply: SendChatMessageRequest = { ...toProject, replyToId: QUOTED };
+
+  it('trích một tin gốc: tin mới gắn vào tin đó và nhớ tin được trích', async () => {
+    const { store, sent } = makeStore({ roles: { me: 'member' }, messages: [{ id: QUOTED, channelId: 'c1' }] });
+    await serviceFor(store).send(actorOf('me'), toProjectReply);
+    expect(sent[0]).toMatchObject({ parentId: QUOTED, quotedMessageId: QUOTED });
+  });
+
+  it('trích một câu trả lời: gắn vào tin gốc của nó (luồng hai cấp) nhưng dòng trích trỏ đúng tin được bấm', async () => {
+    const { store, sent } = makeStore({ roles: { me: 'member' }, messages: [{ id: QUOTED, channelId: 'c1', parentId: ROOT }] });
+    await serviceFor(store).send(actorOf('me'), toProjectReply);
+    expect(sent[0]).toMatchObject({ parentId: ROOT, quotedMessageId: QUOTED });
+  });
+
+  it('replyToId thắng parentId và không bị chặn bởi luật hai cấp', async () => {
+    const { store, sent } = makeStore({
+      roles: { me: 'member' },
+      messages: [
+        { id: QUOTED, channelId: 'c1', parentId: ROOT },
+        { id: 'reply', channelId: 'c1', parentId: ROOT },
+      ],
+    });
+    await serviceFor(store).send(actorOf('me'), { ...toProjectReply, parentId: 'reply' });
+    expect(sent[0]).toMatchObject({ parentId: ROOT, quotedMessageId: QUOTED });
+  });
+
+  it('không trích được tin đã xoá, tin của luồng khác hoặc id sai', async () => {
+    const deleted = makeStore({ roles: { me: 'member' }, messages: [{ id: QUOTED, channelId: 'c1', isDeleted: true }] });
+    await expect(serviceFor(deleted.store).send(actorOf('me'), toProjectReply)).rejects.toMatchObject({ code: 'VALIDATION' });
+    const foreign = makeStore({ roles: { me: 'member' }, messages: [{ id: QUOTED, channelId: 'khac' }] });
+    await expect(serviceFor(foreign.store).send(actorOf('me'), toProjectReply)).rejects.toMatchObject({ code: 'VALIDATION' });
+    const missing = makeStore({ roles: { me: 'member' } });
+    await expect(serviceFor(missing.store).send(actorOf('me'), toProjectReply)).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(serviceFor(missing.store).send(actorOf('me'), { ...toProject, replyToId: 'khong-phai-id' })).rejects.toMatchObject({
+      code: 'VALIDATION',
+    });
+    expect(deleted.sent).toEqual([]);
+    expect(foreign.sent).toEqual([]);
+  });
+
+  it('không có replyToId thì không có tin được trích', async () => {
+    const { store, sent } = makeStore({ roles: { me: 'member' } });
+    await serviceFor(store).send(actorOf('me'), toProject);
+    expect(sent[0]?.quotedMessageId).toBeNull();
+  });
+});
+
+describe('ChatService — cảm xúc', () => {
+  const MESSAGE = '99999999-9999-4999-8999-999999999999';
+  const message = { id: MESSAGE, channelId: 'c1', createdBy: 'mate', isDeleted: false };
+
+  it('thành viên dự án thả cảm xúc; chọn lại null là bỏ', async () => {
+    const { store, reacted } = makeStore({ roles: { me: 'member' }, messages: [message] });
+    const service = serviceFor(store);
+    const result = await service.react(actorOf('me'), MESSAGE, 'love');
+    expect(result.reactions).toEqual([{ reaction: 'love', userIds: ['me'] }]);
+    await service.react(actorOf('me'), MESSAGE, null);
+    expect(reacted.map((entry) => entry.reaction)).toEqual(['love', null]);
+  });
+
+  it('cảm xúc lạ, viewer, người ngoài dự án và tin đã xoá đều bị từ chối, không ghi gì', async () => {
+    const strange = makeStore({ roles: { me: 'member' }, messages: [message] });
+    await expect(serviceFor(strange.store).react(actorOf('me'), MESSAGE, 'poop')).rejects.toMatchObject({ code: 'VALIDATION' });
+    const viewer = makeStore({ roles: { me: 'viewer' }, messages: [message] });
+    await expect(serviceFor(viewer.store).react(actorOf('me'), MESSAGE, 'like')).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
+    const outsider = makeStore({ roles: {}, messages: [message] });
+    await expect(serviceFor(outsider.store).react(actorOf('x'), MESSAGE, 'like')).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+    const gone = makeStore({ roles: { me: 'member' }, messages: [{ ...message, isDeleted: true }] });
+    await expect(serviceFor(gone.store).react(actorOf('me'), MESSAGE, 'like')).rejects.toMatchObject({ code: 'VALIDATION' });
+    for (const entry of [strange, viewer, outsider, gone]) expect(entry.reacted).toEqual([]);
+  });
+
+  it('bộ cảm xúc của Workspace khớp đúng bộ của chat nội bộ', async () => {
+    const { CHAT_REACTIONS } = await import('@enterprise-platform/contracts-chat');
+    const { CHAT_MESSAGE_REACTIONS } = await import('@enterprise-platform/contracts-workspace');
+    expect([...CHAT_MESSAGE_REACTIONS]).toEqual([...CHAT_REACTIONS]);
+  });
+});
+
+describe('ChatService — tìm tin trong luồng', () => {
+  it('trả kết quả của kênh, cắt khoảng trắng, chuyển mốc trang kế và mốc xoá hội thoại', async () => {
+    const BEFORE = '11111111-1111-4111-8111-111111111111';
+    const cleared = '2026-12-01T00:00:00.000000Z';
+    const { store, searched } = makeStore({ roles: { me: 'viewer' }, clearedAt: cleared });
+    const page = await serviceFor(store).search(actorOf('me'), 'project', 'p1', '  báo cáo  ', BEFORE);
+    expect(page.messages.map((entry) => entry.id)).toEqual(['hit']);
+    expect(searched).toEqual([{ channelId: 'c1', query: 'báo cáo', limit: 20, before: BEFORE, sinceAt: cleared }]);
+  });
+
+  it('từ khoá rỗng, quá dài, có byte NUL hay mốc sai bị từ chối; người ngoài dự án nhận 403', async () => {
+    const { store, searched } = makeStore({ roles: { me: 'viewer' } });
+    const service = serviceFor(store);
+    await expect(service.search(actorOf('me'), 'project', 'p1', '   ')).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(service.search(actorOf('me'), 'project', 'p1', undefined)).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(service.search(actorOf('me'), 'project', 'p1', 'x'.repeat(101))).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(service.search(actorOf('me'), 'project', 'p1', 'a\u0000b')).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(service.search(actorOf('me'), 'project', 'p1', 'a', 'khong-phai-id')).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(searched).toEqual([]);
+    const outsider = makeStore({ roles: {} });
+    await expect(serviceFor(outsider.store).search(actorOf('x'), 'project', 'p1', 'a')).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+  });
+});
+
+describe('ChatService — ghim tin', () => {
+  const MESSAGE = '99999999-9999-4999-8999-999999999999';
+  const message = { id: MESSAGE, channelId: 'c1', createdBy: 'mate', isDeleted: false };
+  const pin = { message: { id: MESSAGE, createdAt: '2026-12-02T01:00:00.000000Z' }, pinnedBy: 'me', pinnedAt: '2026-12-02T02:00:00.000000Z' };
+
+  it('thành viên ghim và bỏ ghim; trả danh sách tin ghim', async () => {
+    const { store, pinned } = makeStore({ roles: { me: 'member' }, messages: [message], pins: [pin] });
+    const service = serviceFor(store);
+    expect((await service.pin(actorOf('me'), MESSAGE)).pins).toHaveLength(1);
+    expect((await service.unpin(actorOf('me'), MESSAGE)).pins).toHaveLength(1);
+    expect(pinned).toEqual([
+      { actor: 'me', id: MESSAGE, max: 5, action: 'pin' },
+      { actor: 'me', id: MESSAGE, action: 'unpin' },
+    ]);
+  });
+
+  it('đủ số tin ghim thì báo lỗi dễ hiểu; ghim lại tin đã ghim thì không lỗi', async () => {
+    const full = makeStore({ roles: { me: 'member' }, messages: [message], pinOutcome: 'full' });
+    await expect(serviceFor(full.store).pin(actorOf('me'), MESSAGE)).rejects.toMatchObject({ code: 'VALIDATION' });
+    const exists = makeStore({ roles: { me: 'member' }, messages: [message], pinOutcome: 'exists' });
+    await expect(serviceFor(exists.store).pin(actorOf('me'), MESSAGE)).resolves.toEqual({ pins: [] });
+  });
+
+  it('viewer, người ngoài dự án, tin đã xoá: không ghim được', async () => {
+    const viewer = makeStore({ roles: { me: 'viewer' }, messages: [message] });
+    await expect(serviceFor(viewer.store).pin(actorOf('me'), MESSAGE)).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
+    await expect(serviceFor(viewer.store).unpin(actorOf('me'), MESSAGE)).rejects.toMatchObject({ code: 'PROJECT_ROLE_FORBIDDEN' });
+    const outsider = makeStore({ roles: {}, messages: [message] });
+    await expect(serviceFor(outsider.store).pin(actorOf('x'), MESSAGE)).rejects.toMatchObject({ code: 'PROJECT_FORBIDDEN' });
+    const gone = makeStore({ roles: { me: 'member' }, messages: [{ ...message, isDeleted: true }] });
+    await expect(serviceFor(gone.store).pin(actorOf('me'), MESSAGE)).rejects.toMatchObject({ code: 'VALIDATION' });
+    for (const entry of [viewer, outsider, gone]) expect(entry.pinned).toEqual([]);
+  });
+
+  it('mở luồng trả kèm tin ghim, bỏ tin ghim trước mốc xoá hội thoại của người xem', async () => {
+    const cleared = '2026-12-02T01:30:00.000000Z';
+    const older = { ...pin, message: { id: 'old', createdAt: '2026-12-02T01:00:00.000000Z' } };
+    const newer = { ...pin, message: { id: 'new', createdAt: '2026-12-02T02:00:00.000000Z' } };
+    const { store } = makeStore({ roles: { me: 'member' }, clearedAt: cleared, pins: [newer, older] });
+    const thread = await serviceFor(store).thread(actorOf('me'), 'project', 'p1');
+    expect(thread.pins?.map((entry) => entry.message.id)).toEqual(['new']);
+    const plain = makeStore({ roles: { me: 'member' }, pins: [newer, older] });
+    expect((await serviceFor(plain.store).thread(actorOf('me'), 'project', 'p1')).pins).toHaveLength(2);
   });
 });

@@ -7,6 +7,7 @@ import {
   type ChatMemberView,
   type ChatMessagePreview,
   type ChatMessageView,
+  type ChatPinnedMessageView,
   type ChatReaction,
   type ChatReactionSummary,
   type ChatSharedItem,
@@ -723,6 +724,98 @@ export async function listMessages(
   );
   const rows = result.rows.slice(0, limit).reverse();
   return { messages: await hydrate(db, rows), hasMore: result.rows.length > limit };
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/**
+ * Tìm tin chữ trong một cuộc theo nội dung (không phân biệt hoa thường; `%`, `_`, `\` người dùng gõ là chữ thường), mới → cũ,
+ * bỏ tin đã thu hồi và tin hệ thống. `before` là id tin làm mốc trang kế (các tin cũ hơn); `clearedAt` là mốc "Xoá lịch sử".
+ */
+export async function searchMessages(
+  db: ChatDb,
+  conversationId: string,
+  query: string,
+  before: string | null,
+  limit: number,
+  clearedAt: string | null = null,
+): Promise<{ messages: ChatMessageView[]; hasMore: boolean }> {
+  const result = await db.query<MessageRow>(
+    `${MESSAGE_SELECT}
+      WHERE m.conversation_id = $1
+        AND m.kind = 'text' AND NOT m.is_deleted
+        AND m.body ILIKE $2
+        AND ($5::timestamptz IS NULL OR m.created_at > $5::timestamptz)
+        AND ($4::uuid IS NULL OR (m.created_at, m.id) < (
+              SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $4::uuid AND b.conversation_id = $1))
+      ORDER BY m.created_at DESC, m.id DESC
+      LIMIT $3`,
+    [conversationId, `%${escapeLike(query)}%`, limit + 1, before, clearedAt],
+  );
+  return { messages: await hydrate(db, result.rows.slice(0, limit)), hasMore: result.rows.length > limit };
+}
+
+/** Doanh nghiệp đã có bảng tin ghim (migration 0023)? Kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
+export async function hasPinsTable(db: ChatDb): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(`SELECT to_regclass('chat_schema.pinned_messages') IS NOT NULL AS ready`);
+  return Boolean(result.rows[0]?.ready);
+}
+
+/** Các tin đang ghim của một cuộc (mới ghim trước); bỏ tin đã thu hồi và tin trước mốc `clearedAt`. Chưa có bảng thì rỗng. */
+export async function listPins(db: ChatDb, conversationId: string, clearedAt: string | null = null): Promise<ChatPinnedMessageView[]> {
+  if (!(await hasPinsTable(db))) return [];
+  const pins = await db.query<{ message_id: string; pinned_by: string; pinned_at: Date }>(
+    `SELECT p.message_id, p.pinned_by, p.pinned_at
+       FROM chat_schema.pinned_messages p
+       JOIN chat_schema.messages m ON m.id = p.message_id
+      WHERE p.conversation_id = $1 AND NOT m.is_deleted
+        AND ($2::timestamptz IS NULL OR m.created_at > $2::timestamptz)
+      ORDER BY p.pinned_at DESC, p.message_id DESC`,
+    [conversationId, clearedAt],
+  );
+  if (pins.rows.length === 0) return [];
+  const rows = await db.query<MessageRow>(`${MESSAGE_SELECT} WHERE m.id = ANY($1::uuid[])`, [pins.rows.map((row) => row.message_id)]);
+  const views = new Map((await hydrate(db, rows.rows)).map((view) => [view.id, view]));
+  return pins.rows.flatMap((row) => {
+    const message = views.get(row.message_id);
+    return message ? [{ message, pinnedBy: row.pinned_by, pinnedAt: iso(row.pinned_at) }] : [];
+  });
+}
+
+/**
+ * Ghim một tin vào cuộc; `exists` nếu đã ghim sẵn, `full` nếu đã đủ `max` tin (không tính tin đã thu hồi). Nơi gọi đã khoá
+ * dòng cuộc trò chuyện trong giao dịch nên hai người cùng ghim không vượt `max`.
+ */
+export async function pinMessage(
+  db: ChatDb,
+  conversationId: string,
+  messageId: string,
+  userId: string,
+  max: number,
+): Promise<'pinned' | 'exists' | 'full'> {
+  const existing = await db.query(`SELECT 1 FROM chat_schema.pinned_messages WHERE message_id = $1`, [messageId]);
+  if ((existing.rowCount ?? 0) > 0) return 'exists';
+  const count = await db.query<{ n: string }>(
+    `SELECT count(*) AS n FROM chat_schema.pinned_messages p
+       JOIN chat_schema.messages m ON m.id = p.message_id
+      WHERE p.conversation_id = $1 AND NOT m.is_deleted`,
+    [conversationId],
+  );
+  if (Number(count.rows[0]?.n ?? 0) >= max) return 'full';
+  await db.query(`INSERT INTO chat_schema.pinned_messages (message_id, conversation_id, pinned_by) VALUES ($1, $2, $3)`, [
+    messageId,
+    conversationId,
+    userId,
+  ]);
+  return 'pinned';
+}
+
+/** Bỏ ghim; trả `true` nếu tin đang được ghim. */
+export async function unpinMessage(db: ChatDb, messageId: string): Promise<boolean> {
+  const result = await db.query(`DELETE FROM chat_schema.pinned_messages WHERE message_id = $1`, [messageId]);
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function loadMessageView(db: ChatDb, id: string): Promise<ChatMessageView | null> {

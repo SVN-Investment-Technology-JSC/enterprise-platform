@@ -101,6 +101,7 @@ import {
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
+import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
 import type { Pool } from 'pg';
 
 try {
@@ -786,6 +787,27 @@ async function processCalendarJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[calendar] Tenant ${tenantId}: phát ${result.reminders} nhắc lịch.`);
 }
 
+const CHAT_REMINDER_INTERVAL_MS = 30_000;
+const chatReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc hẹn trong chat nội bộ (core, mọi tenant): mỗi 30 giây quét các nhắc đã đến giờ và ghi `core.chat.reminder.due`
+ * vào outbox; `flushTenantOutbox` ở tick sau phát lên RabbitMQ. Chống gửi trùng nằm trong `sweepChatReminders`
+ * (khoá dòng và đánh dấu `fired_at` cùng giao dịch) nên chạy lại hay chạy nhiều worker đều an toàn. Tenant chưa chạy
+ * migration core 0025 thì bỏ qua.
+ */
+async function processChatReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (chatReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  // Đặt mốc trước khi chạy để một lần lỗi không làm tick 1 giây gọi lại liên tục.
+  chatReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await chatReminderReady(pool))) return;
+  const result = await sweepChatReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[chat] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat.`);
+}
+
 /** Một lần withActiveTenant (khóa SHARED) cho mỗi tenant mỗi tick: outbox rồi HRM, Finance, Social, CRM và Inventory jobs, tuần tự. */
 async function processTenantTick(
   database: TenantDatabaseReference,
@@ -795,7 +817,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processChatReminderJobs]) {
         try {
           await step(database);
         } catch (error) {

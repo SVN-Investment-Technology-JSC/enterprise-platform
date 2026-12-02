@@ -5,6 +5,8 @@ import type {
   ChatInboxItem,
   ChatInboxUnread,
   ChatMessage,
+  ChatMessageReaction,
+  ChatPinnedMessage,
   ProjectChatFeedPage,
   ProjectChatTimeline,
   ProjectChatFeedQuery,
@@ -111,7 +113,11 @@ import type {
  * Bộ lọc dòng thời gian đã được service kiểm: "nhắc tôi" thành id người xem (`mentionUserId`) để store không phải
  * biết ai đang xem.
  */
-export type ProjectTimelineQuery = Omit<ChatTimelineFilter, 'mentionsMe'> & { readonly mentionUserId?: string };
+export type ProjectTimelineQuery = Omit<ChatTimelineFilter, 'mentionsMe'> & {
+  readonly mentionUserId?: string;
+  /** Người xem: tin cũ hơn mốc "xoá hội thoại" của riêng họ (kênh công việc) không hiện. Vắng thì không lọc. */
+  readonly viewerId?: string;
+};
 
 /** Dữ liệu để ghi một dòng "đã xoá công việc" vào nhật ký dự án khi xoá. */
 export interface WorkItemDeletionLog {
@@ -378,6 +384,8 @@ export interface ChatChannelPrefsPatch {
   readonly mutedUntil?: string | null;
   readonly markedUnread?: boolean;
   readonly hidden?: boolean;
+  /** Tên gợi nhớ riêng đã chuẩn hoá; null là xoá. */
+  readonly alias?: string | null;
 }
 
 /** Một trang hộp thư từ store; `nextBefore` là mốc cho trang kế (null khi hết). */
@@ -1046,7 +1054,8 @@ export interface WorkspaceStore {
       projectId: string,
       page: number,
       pageSize: number,
-      query: ProjectChatFeedQuery,
+      /** `viewerId`: tin cũ hơn mốc "xoá hội thoại" của riêng người xem không hiện, không tính, không tìm thấy. */
+      query: ProjectChatFeedQuery & { readonly viewerId?: string },
     ): Promise<ProjectChatFeedPage>;
     /**
      * Một trang tin của mọi kênh trong dự án (công việc và chat chung), cũ → mới. `beforeMessageId` lấy
@@ -1076,6 +1085,8 @@ export interface WorkspaceStore {
         /** Tài liệu đầu tiên (cột cũ, giữ cho tương thích ngược). */
         readonly attachmentDocumentId?: string | null;
         readonly attachmentDocumentIds?: readonly string[];
+        /** Tin được trích dẫn khi "Trả lời" (cùng kênh, đã kiểm ở service); bỏ qua nếu tenant chưa chạy migration 0045. */
+        readonly quotedMessageId?: string | null;
       },
     ): Promise<ChatMessage>;
     /**
@@ -1096,6 +1107,43 @@ export interface WorkspaceStore {
       actorUserId: string,
       messageId: string,
     ): Promise<ChatMessage>;
+    /**
+     * Đặt (hoặc bỏ, `null`) cảm xúc của người gọi cho một tin (mỗi người một cảm xúc); trả tin đã cập nhật.
+     * Ném `ChatFeatureNotReadyError` nếu tenant chưa chạy migration 0045.
+     */
+    setReaction(
+      tenantId: string,
+      actorUserId: string,
+      message: Pick<ChatMessage, 'id' | 'channelId' | 'createdBy'>,
+      reaction: ChatMessageReaction | null,
+    ): Promise<ChatMessage>;
+    /**
+     * Tìm tin trong một kênh theo nội dung, mới → cũ, bỏ tin đã xoá; `beforeMessageId` lấy trang kế, `sinceAt` là mốc
+     * "xoá hội thoại" của người xem.
+     */
+    searchMessages(
+      tenantId: string,
+      channelId: string,
+      query: string,
+      limit: number,
+      beforeMessageId?: string,
+      sinceAt?: string,
+    ): Promise<{ readonly messages: readonly ChatMessage[]; readonly hasMore: boolean }>;
+    /** Tin đang ghim của một kênh, mới ghim trước (rỗng nếu tenant chưa chạy migration 0045). */
+    listPins(tenantId: string, channelId: string): Promise<readonly ChatPinnedMessage[]>;
+    /** Ghim một tin; `exists` nếu đã ghim, `full` nếu đủ `max` tin. Ném `ChatFeatureNotReadyError` khi chưa có bảng. */
+    pinMessage(
+      tenantId: string,
+      actorUserId: string,
+      message: Pick<ChatMessage, 'id' | 'channelId' | 'createdBy'>,
+      max: number,
+    ): Promise<'pinned' | 'exists' | 'full'>;
+    /** Bỏ ghim một tin; không lỗi nếu tin chưa ghim. */
+    unpinMessage(
+      tenantId: string,
+      actorUserId: string,
+      message: Pick<ChatMessage, 'id' | 'channelId' | 'createdBy'>,
+    ): Promise<void>;
 
     /**
      * Số tin chưa đọc của mọi node trong một dự án, trong MỘT truy vấn.
@@ -1132,6 +1180,13 @@ export interface WorkspaceStore {
     ): Promise<void>;
     /** Xoá hội thoại phía mình: đặt mốc xoá + ẩn kênh, bỏ ghim và dấu chưa đọc; tin của người khác không đổi. */
     clearChannelForUser(tenantId: string, userId: string, channelId: string): Promise<void>;
+    /** Tài liệu đã được đính kèm vào một tin nhắn nào (kể cả tin đã xoá) chưa; dùng để chỉ cho bỏ tệp chưa gửi. */
+    isDocumentAttached(tenantId: string, documentId: string): Promise<boolean>;
+    /**
+     * Báo cho CHÍNH người này (các tab/thiết bị khác của họ) rằng tuỳ chọn riêng của kênh vừa đổi, qua tín hiệu realtime
+     * `workspace.chat.changed` kiểu `prefs` (outbox). Không mang nội dung; người khác không nhận.
+     */
+    announcePrefsChanged(tenantId: string, userId: string, channelId: string): Promise<void>;
     /**
      * Tổng chưa đọc của hộp thư, cùng tập kênh với `listInbox` nhưng bỏ kênh đang tắt thông báo hoặc đã ẩn/xoá, một truy vấn
      * (gọi mỗi khi có tín hiệu realtime).

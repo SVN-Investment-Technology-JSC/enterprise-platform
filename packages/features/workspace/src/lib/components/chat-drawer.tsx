@@ -397,6 +397,8 @@ export function ChatDrawer({
       if (!open) return;
       const signal = event.data as Partial<WorkspaceChatSignal> | undefined;
       if (signal?.entityType !== entityType || signal.entityId !== entityId) return;
+      // Tuỳ chọn riêng của chính mình đổi ở nơi khác: không đổi luồng và không phải người đang gõ.
+      if (signal.change === 'prefs') return;
       if (signal.actorUserId) {
         // Người vừa gửi/sửa tin thì chắc chắn không còn đang gõ nữa.
         setTypers((current) => withTyping(current, signal.actorUserId as string, false, Date.now()));
