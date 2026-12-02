@@ -230,6 +230,8 @@ export class ChatService {
       const [user] = await store.activeUsers(db, [peerId]);
       if (!user) throw new NotFoundException('Người nhận không còn hoạt động.');
       const record = await store.ensureDirectConversation(db, directChatKey(principal.userId, peerId), principal.userId, peerId);
+      // Mở lại chat 1-1 đã ẩn (từ danh sách "Mọi người"): hiện lại để lần tải sau không ẩn mất.
+      if (await this.prefsReady(db, principal.tenantId)) await store.resetOpenState(db, record.id, principal.userId);
       return record.id;
     });
     return this.conversation(principal, id);
