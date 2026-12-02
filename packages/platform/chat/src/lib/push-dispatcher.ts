@@ -77,7 +77,7 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
   const where =
     payload.conversationKind === 'direct'
       ? ''
-      : ` · ${payload.conversationKind === 'company' ? CHAT_COMPANY_TITLE : (payload.conversationTitle ?? 'Nhóm')}`;
+      : ` · ${payload.conversationKind === 'company' ? (payload.conversationTitle?.trim() || CHAT_COMPANY_TITLE) : (payload.conversationTitle ?? 'Nhóm')}`;
   const mentioned = payload.mentionedUserIds.includes(recipientId.toLowerCase());
   const content =
     payload.excerpt ||

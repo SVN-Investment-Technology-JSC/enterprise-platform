@@ -132,6 +132,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0025-chat-reminders', path: 'tenant/core/0025-chat-reminders.sql' },
   // Chat nội bộ: chỉ mục cho trả lời tin (xoá tin/cuộc không còn quét toàn bảng).
   { version: '0026-chat-reply-index', path: 'tenant/core/0026-chat-reply-index.sql' },
+  // Chat nội bộ: cuộc chung toàn công ty có ảnh đại diện (nới ràng buộc avatar).
+  { version: '0027-chat-company-avatar', path: 'tenant/core/0027-chat-company-avatar.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

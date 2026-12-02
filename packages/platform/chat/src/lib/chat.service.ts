@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CHAT_COMPANY_TITLE,
   CHAT_EDIT_WINDOW_MINUTES,
   CHAT_GROUP_AVATAR_MAX_BYTES,
   CHAT_MAX_ATTACHMENT_BYTES,
@@ -46,7 +47,7 @@ import {
   type UpdateChatConversationRequest,
   type UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-chat';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
   BadRequestException,
@@ -109,6 +110,26 @@ function uuidList(value: unknown, field: string): string[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new BadRequestException(`${field} không hợp lệ.`);
   return [...new Set(value.map((item) => uuid(item, field)))];
+}
+
+/** Quyền quản lý cuộc chung toàn công ty (đổi ảnh đại diện, tên). Quản trị tenant có đủ mọi quyền, như các dịch vụ core khác. */
+export const CHAT_COMPANY_MANAGE_ACTION = 'core.chat.company.manage';
+
+function mayManageCompany(principal: TenantUserPrincipal): boolean {
+  return (
+    isTenantAdmin(principal.roles) ||
+    principal.permissions.includes('tenant.manage') ||
+    tenantActionHeld(principal.permissions, CHAT_COMPANY_MANAGE_ACTION)
+  );
+}
+
+function requireCompanyManage(principal: TenantUserPrincipal, what: string): void {
+  if (!mayManageCompany(principal)) throw new ForbiddenException(`Bạn không có quyền ${what} của cuộc trò chuyện chung toàn công ty.`);
+}
+
+/** Cuộc chung: người xem biết có được đổi ảnh/tên không (giao diện không phải đoán quyền). Nhóm và 1-1 giữ nguyên. */
+function withManage(principal: TenantUserPrincipal, view: ChatConversationView): ChatConversationView {
+  return view.kind === 'company' ? { ...view, canManage: mayManageCompany(principal) } : view;
 }
 
 function cleanTitle(value: unknown): string {
@@ -208,7 +229,7 @@ export class ChatService {
   async conversations(principal: TenantUserPrincipal): Promise<ChatConversationList> {
     await this.ensureCompany(principal);
     await this.markDeliveredAndSignal(principal, null);
-    const items = await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId);
+    const items = (await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId)).map((view) => withManage(principal, view));
     return { items, unreadTotal: unreadTotal(items) };
   }
 
@@ -226,7 +247,7 @@ export class ChatService {
     await this.markDeliveredAndSignal(principal, id);
     const [view] = await store.listConversations(pool, principal.userId, id);
     if (!view) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    return view;
+    return withManage(principal, view);
   }
 
   /**
@@ -293,12 +314,25 @@ export class ChatService {
     await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       if (input?.title !== undefined) {
-        if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ đổi được tên nhóm.');
-        const title = cleanTitle(input.title);
-        if (title !== access.conversation.title) {
-          await store.setTitle(db, id, title);
-          await this.systemMessage(db, principal, id, { type: 'title.changed', title });
-          await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+        if (access.conversation.kind === 'company') {
+          // Cuộc chung: chỉ người có quyền quản lý; chuỗi rỗng là quay về tên mặc định.
+          requireCompanyManage(principal, 'đổi tên');
+          const typed = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
+          const custom = typed ? cleanTitle(typed) : null;
+          const effective = custom ?? CHAT_COMPANY_TITLE;
+          if (effective !== access.conversation.title) {
+            await store.setTitle(db, id, custom);
+            await this.systemMessage(db, principal, id, { type: 'title.changed', title: effective });
+            await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+          }
+        } else {
+          if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ đổi được tên nhóm.');
+          const title = cleanTitle(input.title);
+          if (title !== access.conversation.title) {
+            await store.setTitle(db, id, title);
+            await this.systemMessage(db, principal, id, { type: 'title.changed', title });
+            await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+          }
         }
       }
       if (prefs.touched) {
@@ -426,17 +460,23 @@ export class ChatService {
     // Kiểm byte ảnh trước giao dịch: đọc tới 5 MB từ kho không nên giữ khoá cuộc trò chuyện.
     const pool = await this.databases.pool(principal.tenantId);
     const checked = await this.requireAccess(pool, principal, id);
-    if (checked.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới đặt được ảnh đại diện.');
+    this.requireAvatarTarget(principal, checked.conversation.kind, 'đặt');
     const candidate = avatarCandidate(await store.findAttachment(pool, target), id, principal);
     if (checked.conversation.avatarAttachmentId !== target) await this.requireRealImage(candidate.storageKey);
 
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
-      if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới đặt được ảnh đại diện.');
+      this.requireAvatarTarget(principal, access.conversation.kind, 'đặt');
       avatarCandidate(await store.findAttachment(db, target), id, principal);
       const previous = access.conversation.avatarAttachmentId;
       if (previous === target) return [];
-      await store.setGroupAvatar(db, id, target);
+      try {
+        await store.setGroupAvatar(db, id, target);
+      } catch (error) {
+        // Doanh nghiệp chưa chạy migration 0027 (ràng buộc cũ chỉ cho nhóm có ảnh): cuộc chung chưa đặt được ảnh.
+        if (access.conversation.kind === 'company' && (error as { code?: string }).code === '23514') throw prefsUnavailable();
+        throw error;
+      }
       const keys = previous ? await store.dropDetachedAvatar(db, previous) : [];
       await this.systemMessage(db, principal, id, { type: 'avatar.changed' });
       await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
@@ -446,12 +486,21 @@ export class ChatService {
     return this.conversation(principal, id);
   }
 
+  /**
+   * Ai được đặt/gỡ ảnh đại diện: nhóm thì mọi thành viên (như trước); cuộc chung toàn công ty chỉ người có quyền
+   * `core.chat.company.manage`; chat 1-1 không có ảnh đại diện.
+   */
+  private requireAvatarTarget(principal: TenantUserPrincipal, kind: ConversationRecord['kind'], verb: 'đặt' | 'gỡ'): void {
+    if (kind === 'company') return requireCompanyManage(principal, `${verb} ảnh đại diện`);
+    if (kind !== 'group') throw new BadRequestException('Chỉ nhóm hoặc cuộc trò chuyện chung mới có ảnh đại diện.');
+  }
+
   /** Gỡ ảnh đại diện nhóm (giao diện quay về chữ viết tắt). Chưa có ảnh thì không làm gì. */
   async removeGroupAvatar(principal: TenantUserPrincipal, conversationId: string): Promise<ChatConversationView> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
-      if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới có ảnh đại diện.');
+      this.requireAvatarTarget(principal, access.conversation.kind, 'gỡ');
       const previous = access.conversation.avatarAttachmentId;
       if (!previous) return [];
       await store.setGroupAvatar(db, id, null);
@@ -505,7 +554,7 @@ export class ChatService {
       before ? Promise.resolve(undefined) : store.listPins(pool, id, clearedAt),
     ]);
     if (!views[0]) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    return { conversation: views[0], messages: page.messages, hasMore: page.hasMore, members, ...(pins ? { pins } : {}) };
+    return { conversation: withManage(principal, views[0]), messages: page.messages, hasMore: page.hasMore, members, ...(pins ? { pins } : {}) };
   }
 
   /**

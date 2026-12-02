@@ -97,14 +97,20 @@ interface ConversationRow {
 
 const CONVERSATION_COLUMNS = 'id, kind, title, created_at, last_message_at, avatar_attachment_id, avatar_version';
 
+/** Tên cuộc chung: tên quản trị đã đặt, trống thì mặc định (`CHAT_COMPANY_TITLE`). */
+function companyTitle(title: string | null | undefined): string {
+  const custom = typeof title === 'string' ? title.trim() : '';
+  return custom || CHAT_COMPANY_TITLE;
+}
+
 function conversation(row: ConversationRow): ConversationRecord {
   return {
     id: row.id,
     kind: row.kind,
-    title: row.kind === 'company' ? CHAT_COMPANY_TITLE : row.title,
+    title: row.kind === 'company' ? companyTitle(row.title) : row.title,
     createdAt: iso(row.created_at),
     lastMessageAt: isoOrNull(row.last_message_at),
-    avatarAttachmentId: row.kind === 'group' ? (row.avatar_attachment_id ?? null) : null,
+    avatarAttachmentId: row.kind === 'group' || row.kind === 'company' ? (row.avatar_attachment_id ?? null) : null,
     avatarVersion: row.avatar_version ?? null,
   };
 }
@@ -405,7 +411,8 @@ export async function resetOpenState(db: ChatDb, conversationId: string, userId:
   return (result.rowCount ?? 0) > 0;
 }
 
-export async function setTitle(db: ChatDb, conversationId: string, title: string): Promise<void> {
+/** `null` chỉ dùng cho cuộc chung (quay về tên mặc định); nhóm luôn có tên (ràng buộc cột). */
+export async function setTitle(db: ChatDb, conversationId: string, title: string | null): Promise<void> {
   await db.query(`UPDATE chat_schema.conversations SET title = $2, updated_at = now() WHERE id = $1`, [conversationId, title]);
 }
 
@@ -431,7 +438,7 @@ export async function setGroupAvatar(db: ChatDb, conversationId: string, attachm
   const result = await db.query<{ avatar_version: number }>(
     `UPDATE chat_schema.conversations
         SET avatar_attachment_id = $2, avatar_version = COALESCE(avatar_version, 0) + 1, updated_at = now()
-      WHERE id = $1 AND kind = 'group'
+      WHERE id = $1 AND kind IN ('group', 'company')
       RETURNING avatar_version`,
     [conversationId, attachmentId],
   );
@@ -464,7 +471,7 @@ export async function groupAvatar(db: ChatDb, conversationId: string): Promise<G
     `SELECT c.avatar_version, a.storage_key, a.content_type
        FROM chat_schema.conversations c
        JOIN chat_schema.attachments a ON a.id = c.avatar_attachment_id
-      WHERE c.id = $1 AND c.kind = 'group' AND c.avatar_version IS NOT NULL
+      WHERE c.id = $1 AND c.kind IN ('group', 'company') AND c.avatar_version IS NOT NULL
         AND a.completed_at IS NOT NULL AND a.is_image`,
     [conversationId],
   );
@@ -637,7 +644,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
   return {
     id: row.id,
     kind: row.kind,
-    title: row.kind === 'company' ? CHAT_COMPANY_TITLE : row.kind === 'group' ? row.title : null,
+    title: row.kind === 'company' ? companyTitle(row.title) : row.kind === 'group' ? row.title : null,
     peerUserId: row.kind === 'direct' ? (memberIds.find((id) => id.toLowerCase() !== userId.toLowerCase()) ?? null) : null,
     memberIds,
     memberCount: Number(row.member_count ?? 0),
@@ -651,7 +658,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
     lastMessage,
     lastMessageAt: isoOrNull(row.last_message_at),
     createdAt: iso(row.created_at),
-    avatarVersion: row.kind === 'group' && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
+    avatarVersion: (row.kind === 'group' || row.kind === 'company') && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
   };
 }
 

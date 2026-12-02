@@ -79,9 +79,12 @@ describe('nội dung thông báo đẩy', () => {
   it('tiêu đề ghi tên người gửi, tên nhóm hoặc kênh chung, và "nhắc đến bạn" cho người được nhắc', () => {
     expect(pushMessageFor(payload({ conversationKind: 'direct', conversationTitle: null }), RECIPIENT).title).toBe('Nguyễn Văn An');
     expect(pushMessageFor(payload(), RECIPIENT).title).toBe('Nguyễn Văn An · Kế toán');
-    expect(pushMessageFor(payload({ conversationKind: 'company', mentionedUserIds: [RECIPIENT] }), RECIPIENT.toUpperCase()).title).toBe(
+    expect(pushMessageFor(payload({ conversationKind: 'company', conversationTitle: 'Tất cả nội bộ', mentionedUserIds: [RECIPIENT] }), RECIPIENT.toUpperCase()).title).toBe(
       'Nguyễn Văn An · Tất cả nội bộ nhắc đến bạn',
     );
+    // Cuộc chung chưa có tên nào lưu (null) thì dùng tên mặc định; quản trị đã đổi tên thì thông báo dùng tên đó.
+    expect(pushMessageFor(payload({ conversationKind: 'company', conversationTitle: null }), RECIPIENT).title).toBe('Nguyễn Văn An · Tất cả nội bộ');
+    expect(pushMessageFor(payload({ conversationKind: 'company', conversationTitle: 'Công ty SVN' }), RECIPIENT).title).toBe('Nguyễn Văn An · Công ty SVN');
   });
 
   it('tin không có chữ thì mô tả ảnh hoặc tệp đính kèm', () => {

@@ -219,7 +219,7 @@ export interface ChatMemberView {
 export interface ChatConversationView {
   readonly id: string;
   readonly kind: ChatConversationKind;
-  /** Nhóm: tên nhóm; chung toàn công ty: `CHAT_COMPANY_TITLE`; 1-1: null (giao diện dùng tên người kia). */
+  /** Nhóm: tên nhóm; chung toàn công ty: tên quản trị đã đặt, mặc định `CHAT_COMPANY_TITLE`; 1-1: null (giao diện dùng tên người kia). */
   readonly title: string | null;
   /** 1-1: người còn lại. */
   readonly peerUserId: string | null;
@@ -241,8 +241,13 @@ export interface ChatConversationView {
   readonly lastMessage: ChatMessagePreview | null;
   readonly lastMessageAt: string | null;
   readonly createdAt: string;
-  /** Nhóm có ảnh đại diện: phiên bản ảnh (dùng với `chatGroupAvatarUrl`); null là chưa có ảnh. */
+  /** Nhóm hoặc cuộc chung có ảnh đại diện: phiên bản ảnh (dùng với `chatGroupAvatarUrl`); null là chưa có ảnh. */
   readonly avatarVersion: number | null;
+  /**
+   * Người xem được đổi ảnh đại diện và tên của cuộc này. Chỉ máy chủ điền cho CUỘC CHUNG toàn công ty (có quyền
+   * `core.chat.company.manage`); vắng ở nhóm và 1-1 (nhóm: mọi thành viên đổi được như trước).
+   */
+  readonly canManage?: boolean;
 }
 
 export interface ChatConversationList {
@@ -370,6 +375,7 @@ export interface ChatSharedPage {
 export const CHAT_SHARED_PAGE_SIZE = 24;
 
 export interface UpdateChatConversationRequest {
+  /** Nhóm: tên mới (không rỗng). Cuộc chung toàn công ty (cần `core.chat.company.manage`): chuỗi rỗng là quay về tên mặc định. */
   readonly title?: string;
   /** Tắt (true) hoặc bật (false) thông báo; `true` kèm `mutedUntil` là tắt tạm thời. */
   readonly muted?: boolean;

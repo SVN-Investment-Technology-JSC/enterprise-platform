@@ -490,6 +490,69 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     });
   });
 
+  describe('cuộc chung toàn công ty: đổi ảnh đại diện và tên (quyền core.chat.company.manage)', () => {
+    const manager = { ...an, permissions: ['core.chat.company.manage'] } as TenantUserPrincipal;
+    const tenantAdmin = { ...an, roles: ['tenant-admin'] } as TenantUserPrincipal;
+
+    it('không có quyền: bị 403 (đặt, gỡ ảnh, đổi tên) và không thấy canManage; nhóm/1-1 giữ nguyên luật cũ', async () => {
+      const company = await chat.company(binh);
+      expect(company.canManage).toBe(false);
+      const photo = await upload(binh, company.id, 'cty.png', 'image/png', PNG);
+      await rejects(chat.setGroupAvatar(binh, company.id, photo.id), 403, /không có quyền đặt ảnh đại diện/);
+      await rejects(chat.removeGroupAvatar(binh, company.id), 403, /không có quyền gỡ ảnh đại diện/);
+      await rejects(chat.updateConversation(binh, company.id, { title: 'Tên mới' }), 403, /không có quyền đổi tên/);
+      expect((await chat.conversation(binh, company.id)).title).toBe('Tất cả nội bộ');
+      // Nhóm thường: thành viên vẫn đổi được như trước, và không có cờ canManage (chỉ cuộc chung mới có).
+      const group = await chat.createGroup(an, { title: 'Nhóm thường', memberIds: [ids.binh] });
+      expect(group.canManage).toBeUndefined();
+      expect((await chat.updateConversation(binh, group.id, { title: 'Nhóm đổi tên' })).title).toBe('Nhóm đổi tên');
+      const direct = await chat.openDirect(an, ids.binh);
+      await rejects(chat.updateConversation(an, direct.id, { title: 'x' }), 400);
+      await rejects(chat.removeGroupAvatar(an, direct.id), 400);
+    });
+
+    it('có quyền (hoặc quản trị tenant): đặt, gỡ ảnh và đổi tên; mọi người thấy; chỉ một tín hiệu cho cả công ty, không thông báo chuông', async () => {
+      const company = await chat.company(manager);
+      expect(company.canManage).toBe(true);
+      expect((await chat.company(binh)).canManage).toBe(false);
+      const photo = await upload(manager, company.id, 'cty.png', 'image/png', PNG);
+      const doc = await upload(manager, company.id, 'cty.pdf', 'application/pdf');
+      await rejects(chat.setGroupAvatar(manager, company.id, doc.id), 400, /PNG, JPEG, WebP hoặc GIF/);
+      await clearOutbox();
+
+      const set = await chat.setGroupAvatar(manager, company.id, photo.id);
+      expect(set).toMatchObject({ kind: 'company', avatarVersion: 1, canManage: true });
+      // Chỉ tín hiệu cập nhật cuộc chung (một dòng cho cả công ty) — không thông báo nhắc tên hay tin mới cho từng người.
+      expect(await outbox('core.chat.changed')).toEqual([
+        expect.objectContaining({ conversationId: company.id, change: 'conversation.updated', audience: 'company', recipientUserIds: [] }),
+      ]);
+      expect(await outbox('core.chat.message.created')).toEqual([]);
+      expect(await outbox('core.chat.mention.created')).toEqual([]);
+      const listed = (await chat.conversations(binh)).items.find((c) => c.kind === 'company');
+      expect(listed).toMatchObject({ avatarVersion: 1, canManage: false });
+      expect((await chat.conversation(dung, company.id)).lastMessage).toMatchObject({ kind: 'system', systemEvent: { type: 'avatar.changed' } });
+      const content = await chat.groupAvatar(binh, company.id);
+      expect(content).toMatchObject({ contentType: 'image/png', version: 1 });
+      expect(Buffer.from(content?.body ?? []).equals(Buffer.from(PNG))).toBe(true);
+
+      expect((await chat.updateConversation(manager, company.id, { title: '  Công ty   SVN  ' })).title).toBe('Công ty SVN');
+      expect((await chat.conversation(binh, company.id)).title).toBe('Công ty SVN');
+      const page = await chat.messages(binh, company.id);
+      expect(page.messages[page.messages.length - 1]).toMatchObject({ kind: 'system', systemEvent: { type: 'title.changed', title: 'Công ty SVN' } });
+      // Rỗng: quay về tên mặc định; đặt lại đúng tên đang dùng thì không thêm tin.
+      await clearOutbox();
+      expect((await chat.updateConversation(manager, company.id, { title: ' ' })).title).toBe('Tất cả nội bộ');
+      await chat.updateConversation(manager, company.id, { title: '' });
+      expect((await outbox('core.chat.changed')).length).toBe(1);
+
+      expect((await chat.removeGroupAvatar(tenantAdmin, company.id)).avatarVersion).toBeNull();
+      expect(await chat.groupAvatar(binh, company.id)).toBeNull();
+      expect((await chat.updateConversation(tenantAdmin, company.id, { title: 'Do quản trị' })).title).toBe('Do quản trị');
+      await chat.updateConversation(tenantAdmin, company.id, { title: '' });
+      expect((await chat.company(binh)).title).toBe('Tất cả nội bộ');
+    });
+  });
+
   describe('ảnh đại diện nhóm', () => {
     it('thành viên đặt từ ảnh đã gửi trong nhóm; có tin hệ thống, tín hiệu; phục vụ byte ảnh cho thành viên', async () => {
       const group = await chat.createGroup(an, { title: 'Ảnh nhóm', memberIds: [ids.binh] });

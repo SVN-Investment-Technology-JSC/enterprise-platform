@@ -603,6 +603,13 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Lịch biểu',
     label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị',
   },
+  // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
+  // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
+  {
+    key: 'core.chat.company.manage',
+    group: 'Chat nội bộ',
+    label: 'Quản lý cuộc trò chuyện chung toàn công ty: đổi ảnh đại diện và tên',
+  },
   { key: 'workspace.read', group: 'Dự án & Công việc', label: 'Xem dự án, công việc và tài liệu' },
   { key: 'workspace.manage', group: 'Dự án & Công việc', label: 'Quản trị dự án, công việc và tài liệu' },
   { key: 'workspace.task.write', group: 'Dự án & Công việc', label: 'Ghi dự án và công việc' },
