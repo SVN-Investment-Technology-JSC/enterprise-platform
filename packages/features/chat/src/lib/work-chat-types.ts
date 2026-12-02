@@ -1,0 +1,138 @@
+import type { ChatReaction } from '@enterprise-platform/contracts-chat';
+
+/**
+ * Kiểu dữ liệu trao đổi công việc mà khung chat nội bộ dùng. Khai lại đúng hình dạng hợp đồng của Workspace
+ * (`ChatInboxItem`, `ChatInboxPage`, `ChatInboxUnread`, `ChatMessage`, `ChatThread` trong `contracts-workspace`):
+ * feature chat là phần lõi nên không phụ thuộc gói Workspace; hai bên khớp nhau qua API.
+ */
+export interface WorkInboxItem {
+  readonly channelId: string;
+  readonly workItemId: string;
+  readonly workItemCode: string;
+  readonly workItemTitle: string;
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly lastMessage: {
+    readonly id: string;
+    readonly senderId: string;
+    readonly body: string;
+    readonly isDeleted: boolean;
+    readonly hasAttachment: boolean;
+    readonly createdAt: string;
+  } | null;
+  readonly lastMessageAt: string;
+  readonly unread: number;
+  readonly unreadMentions: number;
+  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`). */
+  readonly muted: boolean;
+  readonly mutedUntil: string | null;
+  /** Ghim lên đầu hộp thư: thời điểm ghim; null là không ghim. */
+  readonly pinnedAt: string | null;
+  /** Người dùng tự đánh dấu chưa đọc. */
+  readonly markedUnread: boolean;
+  /** Tên gợi nhớ do chính mình đặt cho cuộc trao đổi này (chỉ mình thấy); null/vắng là chưa đặt. */
+  readonly alias?: string | null;
+}
+
+/** Tuỳ chọn riêng của người dùng cho một kênh công việc (`PATCH chat-inbox/:workItemId/prefs`). */
+export interface WorkInboxPrefsPatch {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+  readonly hidden?: boolean;
+  /** Tên gợi nhớ (≤ 100 ký tự); null hoặc rỗng là xoá. */
+  readonly alias?: string | null;
+}
+
+export interface WorkInboxPage {
+  readonly items: readonly WorkInboxItem[];
+  readonly hasMore: boolean;
+  readonly nextBefore: string | null;
+}
+
+export interface WorkInboxUnread {
+  readonly total: number;
+  readonly mentions: number;
+  readonly channels: number;
+}
+
+export interface WorkChatMessage {
+  readonly id: string;
+  readonly channelId: string;
+  readonly parentId?: string;
+  readonly body: string;
+  readonly mentions: readonly string[];
+  readonly attachmentDocumentId?: string;
+  readonly attachmentDocumentIds?: readonly string[];
+  readonly isEdited: boolean;
+  readonly isDeleted: boolean;
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** Tin được trích dẫn khi "Trả lời" (khai lại `ChatMessageQuote`); vắng ở dữ liệu chưa có migration 0045. */
+  readonly replyTo?: WorkChatQuote | null;
+  /** Cảm xúc đã thả, gom theo loại (khai lại `ChatReactionSummary`). */
+  readonly reactions?: readonly WorkChatReactionSummary[];
+}
+
+export interface WorkChatQuote {
+  readonly id: string;
+  readonly createdBy: string;
+  readonly excerpt: string;
+  readonly isDeleted: boolean;
+  readonly hasAttachment: boolean;
+}
+
+export interface WorkChatReactionSummary {
+  readonly reaction: ChatReaction;
+  readonly userIds: readonly string[];
+}
+
+/** Mỗi người đã đọc tới tin nào (`messageId` vắng nếu mốc đọc cũ hơn mọi tin còn lại). */
+export interface WorkChatReader {
+  readonly userId: string;
+  readonly messageId?: string;
+}
+
+export interface WorkChatPin {
+  readonly message: WorkChatMessage;
+  readonly pinnedBy: string;
+  readonly pinnedAt: string;
+}
+
+export interface WorkChatThread {
+  readonly messages: readonly WorkChatMessage[];
+  readonly hasMore?: boolean;
+  /** Chỉ có ở trang mới nhất. */
+  readonly readers?: readonly WorkChatReader[];
+  readonly pins?: readonly WorkChatPin[];
+  /** Chỉ có khi xin theo `until`: danh sách bắt đầu đúng từ tin đó. */
+  readonly focusFound?: boolean;
+}
+
+export interface WorkChatSearchPage {
+  readonly messages: readonly WorkChatMessage[];
+  readonly hasMore: boolean;
+}
+
+/** Tin hiện trong khung nhắn nhanh được sửa trong chừng này phút (khớp `CHAT_EDIT_WINDOW_MINUTES` của Workspace). */
+export const WORK_CHAT_EDIT_WINDOW_MINUTES = 15;
+
+/** Tín hiệu realtime "luồng chat Workspace có thay đổi" (khớp `WorkspaceChatSignal`). */
+export interface WorkChatSignal {
+  readonly channelId: string;
+  readonly entityType: 'project' | 'work_item';
+  readonly entityId: string;
+  readonly projectId: string;
+  readonly messageId: string;
+  /** `prefs`: tuỳ chọn riêng của chính mình (ghim, tắt thông báo, ẩn...) đổi ở tab/thiết bị khác; không có tin kèm theo. */
+  readonly change: 'created' | 'edited' | 'deleted' | 'read' | 'prefs';
+  readonly actorUserId: string;
+}
+
+/** Địa chỉ trang công việc trong Workspace (mở đúng công việc của dự án). */
+export function workItemUrl(item: Pick<WorkInboxItem, 'projectId' | 'workItemId'>): string {
+  return `/modules/workspace?project=${encodeURIComponent(item.projectId)}#projects/work-item/${encodeURIComponent(item.workItemId)}`;
+}

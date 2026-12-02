@@ -263,6 +263,8 @@ export function WorkspaceBoard({
   onUploadEvidence,
   onUploadFile,
   onSendComment,
+  onEditComment,
+  onDeleteComment,
   onRefreshInstance,
   handoffTitle,
   handoff,
@@ -271,6 +273,7 @@ export function WorkspaceBoard({
   onDeleteInstance,
   onRelinkWorkspace,
   onSupplementFile,
+  onDeleteAttachment,
   embedded = false,
   onChanged,
   onNotice,
@@ -350,6 +353,10 @@ export function WorkspaceBoard({
   /** Trả Promise (và từ chối khi lỗi) để hành động kèm tệp chỉ chạy khi tệp đã lên. */
   onUploadFile?: (instanceId: string, file: File) => void | Promise<void>;
   onSendComment?: (instanceId: string, body: string, mentions: string[], replyToId?: string) => void;
+  /** Sửa trao đổi của mình (15 phút đầu); từ chối khi lỗi để hộp sửa hiện lỗi tại chỗ. */
+  onEditComment?: (instanceId: string, commentId: string, body: string, mentions: string[]) => void | Promise<void>;
+  /** Xoá trao đổi (người viết hoặc quản trị): biến mất khỏi hồ sơ. */
+  onDeleteComment?: (instanceId: string, commentId: string) => void | Promise<void>;
   /** Tải lại đúng một hồ sơ khi người khác có trao đổi mới (thời gian thực). */
   onRefreshInstance?: (instanceId: string) => void | Promise<void>;
   handoffTitle?: string;
@@ -363,6 +370,11 @@ export function WorkspaceBoard({
   onRelinkWorkspace?: (instanceId: string, input: RelinkProcedureWorkspaceRequest) => Promise<void>;
   /** Bổ sung tài liệu ngoài bước; nút hiện theo `authorization.canSupplement`. */
   onSupplementFile?: (instanceId: string, file: File) => void;
+  /**
+   * Xoá (mềm) một tài liệu của hồ sơ; nút "Xoá" hiện theo `canDelete` của từng tệp. Từ chối Promise (kèm thông báo của
+   * server) khi không xoá được để hộp xác nhận hiển thị.
+   */
+  onDeleteAttachment?: (instanceId: string, attachmentId: string, reason: string) => Promise<void>;
   initialInstanceId?: string;
 }) {
   // Mặc định mở vào "Đang xử lý" (việc cần làm), "Tất cả" đưa xuống cuối thanh tab.
@@ -1532,6 +1544,12 @@ export function WorkspaceBoard({
           onSend={(body, mentions, replyToId) =>
             onSendComment?.(selected.id, body, mentions, replyToId)
           }
+          onEdit={
+            onEditComment
+              ? (commentId, body, mentions) => onEditComment(selected.id, commentId, body, mentions)
+              : undefined
+          }
+          onDelete={onDeleteComment ? (commentId) => onDeleteComment(selected.id, commentId) : undefined}
         />
       ) : detailTab === 'files' ? (
         <AttachmentPanel
@@ -1542,6 +1560,11 @@ export function WorkspaceBoard({
           onUpload={(file) => onUploadFile?.(selected.id, file)}
           onSupplement={
             onSupplementFile ? (file) => onSupplementFile(selected.id, file) : undefined
+          }
+          onDelete={
+            onDeleteAttachment
+              ? (file, reason) => onDeleteAttachment(selected.id, file.id, reason)
+              : undefined
           }
         />
       ) : (
@@ -1821,6 +1844,12 @@ export function WorkspaceBoard({
                     onSend={(body, mentions, replyToId) =>
                       onSendComment?.(selected.id, body, mentions, replyToId)
                     }
+                    onEdit={
+                      onEditComment
+                        ? (commentId, body, mentions) => onEditComment(selected.id, commentId, body, mentions)
+                        : undefined
+                    }
+                    onDelete={onDeleteComment ? (commentId) => onDeleteComment(selected.id, commentId) : undefined}
                   />
                 </div>
               ) : (
@@ -1835,6 +1864,11 @@ export function WorkspaceBoard({
                     onUpload={(file) => onUploadFile?.(selected.id, file)}
                     onSupplement={
                       onSupplementFile ? (file) => onSupplementFile(selected.id, file) : undefined
+                    }
+                    onDelete={
+                      onDeleteAttachment
+                        ? (file, reason) => onDeleteAttachment(selected.id, file.id, reason)
+                        : undefined
                     }
                   />
                 </div>

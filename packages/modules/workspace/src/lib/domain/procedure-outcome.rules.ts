@@ -23,6 +23,12 @@ export function statusPath(from: WorkItemStatus, to: WorkItemStatus): WorkItemSt
   return undefined;
 }
 
+/** Ghi chú nhật ký khi hồ sơ đã hoàn tất được mở lại vì kế toán huỷ ghi sổ phiếu. */
+export function procedureReopenNote(instanceCode: string, reason?: string): string {
+  const why = reason?.trim();
+  return `Hồ sơ quy trình ${instanceCode} được mở lại vì kế toán huỷ ghi sổ phiếu${why ? ` (${why})` : ''}.`.slice(0, 1000);
+}
+
 /** Đích của cài đặt "khi hồ sơ bị từ chối / huỷ"; `undefined` là không làm gì. */
 export function endedTarget(setting: ProcedureLinkOnEnded): WorkItemStatus | undefined {
   return setting === 'none' ? undefined : setting;

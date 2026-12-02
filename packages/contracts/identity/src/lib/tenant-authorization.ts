@@ -161,6 +161,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Nhập sự kiện từ máy chấm công',
   },
   {
+    key: 'hrm.attendance.adjust',
+    group: 'Nhân sự & Công · Ca và công',
+    label: 'Điều chỉnh dữ liệu chấm công (huỷ lượt chấm thừa, thêm giờ chấm, có lịch sử)',
+  },
+  {
     key: 'hrm.time.configure',
     group: 'Nhân sự & Công · Ca và công',
     label: 'Cấu hình công, IP, GPS, lịch nghỉ',
@@ -620,6 +625,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'finance.transfer.delete', group: 'Tài chính · Chuyển tiền', label: 'Xoá hoặc huỷ phiếu chuyển tiền chưa ghi sổ' },
   { key: 'finance.voucher.source.process', group: 'Tài chính · Phiếu có nguồn', label: 'Xử lý, ghi sổ hoặc trả hồ sơ phiếu có nguồn' },
   { key: 'finance.voucher.source.take_over', group: 'Tài chính · Phiếu có nguồn', label: 'Nhận xử lý thay phiếu có nguồn' },
+  { key: 'finance.voucher.source.unpost', group: 'Tài chính · Phiếu có nguồn', label: 'Huỷ ghi sổ phiếu có nguồn (hồ sơ quay lại chờ ghi sổ)' },
   { key: 'finance.books.lock', group: 'Tài chính · Cấu hình', label: 'Khoá và mở kỳ sổ Tài chính' },
   { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ' },
   { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },
@@ -986,6 +992,7 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.attendance.read': ['hrm.attendance.read.unit'],
       'hrm.attendance.export': ['hrm.attendance.read.unit'],
       'hrm.attendance.import': ['hrm.attendance.read'],
+      'hrm.attendance.adjust': ['hrm.attendance.read'],
       'hrm.timesheet.read': ['hrm.timesheet.read.unit'],
       'hrm.leave.manage': ['hrm.leave.read'],
       'hrm.comp_off.convert': ['hrm.comp_off.view'],

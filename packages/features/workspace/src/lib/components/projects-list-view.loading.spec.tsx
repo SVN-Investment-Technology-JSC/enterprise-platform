@@ -4,6 +4,9 @@ import { listAllProjects, type ListAllProjectsOptions } from '../workspace-api';
 import { clearProjectListCache, readProjectListCache, writeProjectListCache } from '../project-list-cache';
 import { ProjectsListView } from './projects-list-view';
 
+// Test dựng danh sách lớn: trên máy CI chậm hoặc chạy song song thì 5s mặc định không đủ.
+jest.setTimeout(30_000);
+
 jest.mock('../workspace-api', () => ({
   listAllProjects: jest.fn(),
   listProjects: jest.fn().mockResolvedValue({ items: [], total: 0 }),

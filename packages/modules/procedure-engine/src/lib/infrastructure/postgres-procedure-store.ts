@@ -15,6 +15,7 @@ import type {
   ProcedureHistoryRows,
   ProcedureStore,
   ProcedureTenantState,
+  ProcedureTransactionContext,
 } from '../application/procedure-store.port.js';
 import { procedureCommentSignals } from './procedure-comment-signals.js';
 import { procedureInstanceSignals } from './procedure-instance-signals.js';
@@ -101,7 +102,10 @@ export class PostgresProcedureStore implements ProcedureStore {
     return this.readState(pool);
   }
 
-  async transaction<TValue>(tenantId: string, operation: (state: ProcedureTenantState) => Promise<TValue> | TValue): Promise<TValue> {
+  async transaction<TValue>(
+    tenantId: string,
+    operation: (state: ProcedureTenantState, context: ProcedureTransactionContext) => Promise<TValue> | TValue,
+  ): Promise<TValue> {
     const pool = await this.pools.forTenant(this.references.require(tenantId));
     return inTransaction(pool, async (client) => {
       const compatibility = await client.query<StateRow>(
@@ -110,7 +114,14 @@ export class PostgresProcedureStore implements ProcedureStore {
       const legacy = structuredClone(compatibility.rows[0]?.state ?? emptyState());
       const state = await this.readNormalized(client, legacy);
       const before = structuredClone(state);
-      const value = await operation(state);
+      const value = await operation(state, {
+        db: {
+          query: async (text, values) => {
+            const result = await client.query(text, values as unknown[] | undefined);
+            return { rows: result.rows as never[], rowCount: result.rowCount };
+          },
+        },
+      });
       await this.synchronizeNormalized(client, state, before);
       await client.query(`INSERT INTO procedure_schema.runtime_state (singleton,state,updated_at)
         VALUES (true,$1::jsonb,now()) ON CONFLICT (singleton)

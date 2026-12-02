@@ -122,6 +122,16 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0020-calendar', path: 'tenant/core/0020-calendar.sql' },
   // Cấp quyền Lịch biểu mặc định cho vai trò tenant-user (cần các migration RBAC 0005 và 0007).
   { version: '0021-calendar-default-permissions', path: 'tenant/core/0021-calendar-default-permissions.sql' },
+  // Chat nội bộ: ghim, tắt thông báo có thời hạn, đánh dấu chưa đọc, ẩn cuộc trò chuyện (theo từng thành viên).
+  { version: '0022-chat-conversation-prefs', path: 'tenant/core/0022-chat-conversation-prefs.sql' },
+  // Chat nội bộ: ghim tin nhắn ở đầu cuộc trò chuyện.
+  { version: '0023-chat-pinned-messages', path: 'tenant/core/0023-chat-pinned-messages.sql' },
+  // Chat nội bộ: tên gợi nhớ riêng của từng người cho đồng nghiệp (chat 1-1).
+  { version: '0024-chat-contact-aliases', path: 'tenant/core/0024-chat-contact-aliases.sql' },
+  // Chat nội bộ: nhắc hẹn trong hội thoại (kiểu Zalo).
+  { version: '0025-chat-reminders', path: 'tenant/core/0025-chat-reminders.sql' },
+  // Chat nội bộ: chỉ mục cho trả lời tin (xoá tin/cuộc không còn quét toàn bảng).
+  { version: '0026-chat-reply-index', path: 'tenant/core/0026-chat-reply-index.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -199,6 +209,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0010-external-source', path: 'tenant/finance/0010-external-source.sql' },
     { version: '0011-require-allocation', path: 'tenant/finance/0011-require-allocation.sql' },
     { version: '0012-reason-require-project', path: 'tenant/finance/0012-reason-require-project.sql' },
+    { version: '0013-ledger-posting-cycle', path: 'tenant/finance/0013-ledger-posting-cycle.sql' },
   ],
   hrm: [
     { version: '0001-hrm', path: 'tenant/hrm/0001-hrm.sql' },
@@ -749,6 +760,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0015-instance-source-summary',
       path: 'tenant/procedure/0015-instance-source-summary.sql',
     },
+    {
+      version: '0016-attachment-soft-delete',
+      path: 'tenant/procedure/0016-attachment-soft-delete.sql',
+    },
   ],
   maintenance: [
     {
@@ -919,6 +934,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0041-standalone-task-checklist', path: 'tenant/workspace/0041-standalone-task-checklist.sql' },
     { version: '0042-workspace-related-objects', path: 'tenant/workspace/0042-workspace-related-objects.sql' },
     { version: '0043-document-links-standalone-task', path: 'tenant/workspace/0043-document-links-standalone-task.sql' },
+    { version: '0044-chat-channel-prefs', path: 'tenant/workspace/0044-chat-channel-prefs.sql' },
+    // Trao đổi công việc ngang chat nội bộ: trích dẫn khi trả lời, thả cảm xúc, ghim tin.
+    {
+      version: '0045-chat-parity-reply-reactions-pins',
+      path: 'tenant/workspace/0045-chat-parity-reply-reactions-pins.sql',
+    },
+    // Tên gợi nhớ riêng của từng người cho cuộc trao đổi công việc.
+    { version: '0046-chat-channel-alias', path: 'tenant/workspace/0046-chat-channel-alias.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

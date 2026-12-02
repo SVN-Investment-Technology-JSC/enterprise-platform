@@ -51,10 +51,11 @@ export function currentAssigneeLabels(instance: ProcedureInstance): string[] {
 
 /**
  * Số thứ tự tăng dần theo hồ sơ: mỗi hành động ghi một dòng nhật ký (unshift),
- * nên độ dài nhật ký không bao giờ giảm và khác nhau giữa hai giao dịch.
+ * nên độ dài nhật ký không bao giờ giảm và khác nhau giữa hai giao dịch. Trao đổi đã xoá bị gỡ khỏi nhật ký nhưng vẫn còn dấu vết
+ * (`deletedComments`), được cộng lại để xoá một trao đổi không làm số thứ tự lùi hay trùng với lần ghi sau.
  */
 export function instanceSequence(instance: ProcedureInstance): number {
-  return Math.max(1, instance.activity.length);
+  return Math.max(1, instance.activity.length + (instance.deletedComments?.length ?? 0));
 }
 
 /**

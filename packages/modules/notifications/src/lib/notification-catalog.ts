@@ -134,6 +134,16 @@ function chatMessageRefs(payload: Payload): Readonly<Record<string, unknown>> {
   };
 }
 
+/**
+ * Liên kết thông báo với tin của trao đổi Workspace/Quy trình để luật gỡ tìm ra thông báo khi tin bị xoá. Tin nhắn Workspace
+ * có `messageId`; sự kiện nhắc tên cũ chỉ có `mentionId` (chính là id tin, cũng là id trao đổi của Quy trình) nên lấy làm dự phòng.
+ */
+function threadMessageRefs(payload: Payload): Readonly<Record<string, unknown>> {
+  const pick = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const messageId = pick(payload.messageId) ?? pick(payload.mentionId);
+  return messageId ? { messageId, messageIds: [messageId] } : {};
+}
+
 function directPolicy(input: Omit<NotificationPolicy, 'version'>): NotificationPolicy {
   return { ...input, version: 1 };
 }
@@ -486,6 +496,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: text(payload, 'deepLink', '/workspace'),
       sourceType: text(payload, 'sourceType', 'workspace_mention'),
       sourceId: id(payload, 'mentionId'),
+      data: threadMessageRefs(payload),
     }),
     aggregation: {
       windowMinutes: 15,
@@ -514,6 +525,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: text(payload, 'deepLink', '/workspace'),
         sourceType: text(payload, 'sourceType', 'workspace_chat_message'),
         sourceId: id(payload, 'messageId'),
+        data: threadMessageRefs(payload),
       };
     },
     aggregation: {
@@ -551,6 +563,30 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
   }),
   directPolicy({
+    // Nhắc hẹn trong chat nội bộ đến giờ (core). Người nhận do bên phát tính sẵn trong `recipientUserIds`: người tạo,
+    // hoặc mọi thành viên khi tạo nhắc gửi cho cả hội thoại. Mỗi lần nhắc (kể cả lần lặp) là một thông báo riêng nhờ
+    // `sourceId` gắn giờ hẹn; bấm vào mở đúng hội thoại (và tin được nhắc).
+    eventType: 'core.chat.reminder.due',
+    module: 'chat',
+    category: 'chat-reminder',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    // Không đặt `actorField`: người tạo nhắc cũng phải nhận (nhắc "chỉ mình tôi" thì chỉ có họ).
+    template: ({ payload }) => {
+      const conversation = typeof payload.conversationTitle === 'string' && payload.conversationTitle.trim()
+        ? ` trong "${payload.conversationTitle.trim()}"`
+        : ' trong chat';
+      return {
+        title: `Nhắc hẹn: ${text(payload, 'title', 'Đến giờ')}`,
+        body: `${text(payload, 'actorName', 'Một đồng nghiệp')} đặt nhắc hẹn${conversation}.`,
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'core_chat_reminder',
+        sourceId: `${id(payload, 'reminderId')}:${calendarStamp(payload.scheduledFor)}`,
+        data: { reminderId: id(payload, 'reminderId'), conversationId: id(payload, 'conversationId') },
+      };
+    },
+  }),
+  directPolicy({
     // Được nhắc tên trong trao đổi của hồ sơ quy trình. `mentionedUserIds` là id người dùng thật (giao diện
     // đã mở rộng chức danh/đơn vị thành từng người), nên nhận thẳng từ payload như Workspace.
     eventType: 'procedure.mention.created',
@@ -565,6 +601,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: text(payload, 'deepLink', '/modules/procedure'),
       sourceType: text(payload, 'sourceType', 'procedure_comment'),
       sourceId: id(payload, 'mentionId'),
+      data: threadMessageRefs(payload),
     }),
     aggregation: {
       windowMinutes: 15,
@@ -1027,30 +1064,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: `${id(payload, 'eventId')}:${id(payload, 'startAt')}`,
     }),
   }),
-  ...(['workspace.document.published', 'workspace.project.completed'] as const).map(
-    (eventType) =>
-      directPolicy({
-        eventType,
-        module: 'workspace',
-        category: eventType.endsWith('published') ? 'document' : 'project',
-        priority: 'informational',
-        recipients: { kind: 'payload', fields: ['recipientUserIds'] },
-        actorField: 'actorUserId',
-        template: ({ payload, event }) => ({
-          title: eventType.endsWith('published') ? 'Tài liệu đã được phát hành' : 'Dự án đã hoàn thành',
-          body: text(payload, 'name', 'Có cập nhật mới trong Workspace.'),
-          deepLink: eventType.endsWith('published')
-            ? `/workspace/documents/${id(payload, 'documentId')}`
-            : `/workspace/projects/${id(payload, 'projectId')}`,
-          sourceType: eventType.endsWith('published') ? 'workspace_document' : 'workspace_project',
-          // Mỗi phiên bản tài liệu / mỗi lần hoàn thành là một nguồn riêng: khoá chỉ theo
-          // documentId/projectId sẽ đụng ràng buộc duy nhất ở lần thứ hai.
-          sourceId: eventType.endsWith('published')
-            ? `${id(payload, 'documentId')}:${id(payload, 'versionId')}`
-            : `${id(payload, 'projectId')}:${event.id}`,
-        }),
-      }),
-  ),
+  // Tài liệu phát hành (tạo tài liệu, thêm phiên bản, tệp của hồ sơ Quy trình đưa vào dự án) chỉ ghi vào kho lưu trữ của dự án,
+  // không có thông báo: Workspace không còn phát `workspace.document.published`.
+  directPolicy({
+    eventType: 'workspace.project.completed',
+    module: 'workspace',
+    category: 'project',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Dự án đã hoàn thành',
+      body: text(payload, 'name', 'Có cập nhật mới trong Workspace.'),
+      deepLink: `/workspace/projects/${id(payload, 'projectId')}`,
+      sourceType: 'workspace_project',
+      // Mỗi lần hoàn thành là một nguồn riêng: khoá chỉ theo projectId sẽ đụng ràng buộc duy nhất ở lần thứ hai.
+      sourceId: `${id(payload, 'projectId')}:${event.id}`,
+    }),
+  }),
   directPolicy({
     eventType: 'workspace.project.status-changed',
     module: 'workspace',
@@ -1854,8 +1885,9 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
 ];
 
 /**
- * Nguồn bị thu hồi thì gỡ nội dung khỏi thông báo đã tạo. Thu hồi tin chat nghĩa là không ai đọc lại được nội dung,
- * kể cả trong chuông thông báo; thông báo đẩy (Web Push/FCM) đã tới thiết bị thì không rút lại được.
+ * Nguồn bị thu hồi/xoá thì gỡ thông báo đã tạo. Tin chat bị thu hồi hay xoá nghĩa là không ai đọc lại được nội dung, kể cả
+ * trong chuông thông báo: với luật có `remove` thông báo biến khỏi danh sách (số chưa đọc giảm), không để lại dòng "đã thu hồi".
+ * Thông báo đẩy (Web Push/FCM) đã tới thiết bị thì máy chủ gửi bản thay thế cùng thẻ để đóng (chat lõi).
  */
 export const DEFAULT_NOTIFICATION_WITHDRAWALS: readonly NotificationWithdrawalRule[] = [
   {
@@ -1865,8 +1897,36 @@ export const DEFAULT_NOTIFICATION_WITHDRAWALS: readonly NotificationWithdrawalRu
     sourceType: 'core_chat_message',
     messageId: (payload) =>
       typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId.trim() : undefined,
-    title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
-    body: 'Tin nhắn đã được thu hồi',
+    // Thu hồi cũng là xoá: thông báo "nhắc đến bạn" của tin biến khỏi chuông, không để lại dòng "đã thu hồi".
+    // Thông báo gộp còn tin nhắc khác thì ở lại với chữ trung tính (không còn chữ của tin đã thu hồi).
+    remove: true,
+    title: 'Bạn được nhắc đến trong chat nội bộ',
+    body: 'Có tin nhắn nhắc đến bạn.',
+  },
+  {
+    // Tin trong trao đổi công việc/dự án bị xoá (xoá là xoá luôn): thông báo "bạn được nhắc" và "có tin mới" của tin đó biến mất.
+    // Thông báo gộp còn tin khác thì ở lại, không còn chữ của tin đã xoá.
+    eventType: 'workspace.chat-message.deleted',
+    version: 1,
+    module: 'workspace',
+    sourceType: 'workspace_chat_message',
+    remove: true,
+    messageId: (payload) =>
+      typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId.trim() : undefined,
+    title: 'Trao đổi',
+    body: 'Có tin nhắn trong một trao đổi.',
+  },
+  {
+    // Trao đổi của hồ sơ quy trình bị xoá: thông báo "bạn được nhắc" của trao đổi đó biến mất.
+    eventType: 'procedure.comment.deleted',
+    version: 1,
+    module: 'procedure',
+    sourceType: 'procedure_comment',
+    remove: true,
+    messageId: (payload) =>
+      typeof payload.commentId === 'string' && payload.commentId.trim() ? payload.commentId.trim() : undefined,
+    title: 'Trao đổi trong hồ sơ quy trình',
+    body: 'Có trao đổi trong một hồ sơ quy trình.',
   },
   {
     // Bài Mạng nội bộ bị xoá (tác giả hoặc người kiểm duyệt gỡ): thông báo bài mới / thông báo công ty của bài đó không

@@ -339,7 +339,7 @@ export async function closeMonthRequests(
   });
 }
 
-/** Chốt công: tính lại bảng công rồi khóa kỳ (dùng calculateTimesheet và luật khóa sẵn có). */
+/** Chốt công: khóa kỳ và chốt quỹ nghỉ bù; chỉ tính lại bảng công khi dữ liệu đã đổi sau lần tính công gần nhất (dùng calculateTimesheet và luật khóa sẵn có). */
 export async function closeMonth(
   db: Db,
   tenant: string,
@@ -352,11 +352,19 @@ export async function closeMonth(
     throw new ConflictException(`Tháng ${label(range.month)} đã chốt công`);
   const blockers = await lockBlockers(db, tenant, range, { exact: period, others: [] }, today);
   if (blockers.length) throw blocked('Chưa thể chốt công', blockers);
-  const result = await calculateTimesheet(db as PoolClient, tenant, period.id);
-  await lifecycleAudit(db, tenant, actorId, 'TIMESHEET_CALCULATED', period.id, {
-    result,
-    month: range.month,
-  });
+  // Chốt đơn từ đã tính công của tháng, và từ đó mọi thay đổi dữ liệu đầu vào (đơn từ, chấm công, lịch làm việc) đều bị chặn hoặc đặt lại
+  // `calculated_at`. Còn `calculated_at` nghĩa là bảng công đang khớp dữ liệu: chốt công chỉ khoá và chốt quỹ nghỉ bù, không tính lại.
+  // Mất `calculated_at` (có thay đổi sau lần tính, hoặc tháng chưa tính) thì tính lại trước khi khoá. Dòng công điều chỉnh tay được giữ.
+  let result: { count: number; abnormal: number } | { recalculated: false };
+  if (period.calculated_at) {
+    result = { recalculated: false };
+  } else {
+    result = await calculateTimesheet(db as PoolClient, tenant, period.id);
+    await lifecycleAudit(db, tenant, actorId, 'TIMESHEET_CALCULATED', period.id, {
+      result,
+      month: range.month,
+    });
+  }
   await lockTimesheetPeriod(db, tenant, period.id, actorId);
   await lifecycleAudit(db, tenant, actorId, 'TIMESHEET_MONTH_CLOSED', period.id, {
     month: range.month,

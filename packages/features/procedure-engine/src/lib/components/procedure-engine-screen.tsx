@@ -34,6 +34,7 @@ import {
   cancelProcedureSubtask,
   completeProcedureSubtask,
   createProcedureDefinition,
+  deleteProcedureAttachment,
   loadProcedureAttachments,
   archiveProcedureDefinition,
   deleteProcedureDefinition,
@@ -51,6 +52,8 @@ import {
   loadTenantHomePath,
   publishProcedureDefinition,
   reviseProcedureDefinition,
+  deleteProcedureComment,
+  editProcedureComment,
   postProcedureComment,
   saveProcedureSetting,
   setProcedureSubtasks,
@@ -398,6 +401,18 @@ export function ProcedureEngineScreen() {
     await reload();
   };
 
+  /**
+   * Xoá một tài liệu của hồ sơ. Lỗi của server được ném lại để hộp xác nhận hiển thị; thành công thì nạp lại hồ sơ:
+   * lịch sử thao tác có dòng "Đã xoá tài liệu" và bảng tệp tự nạp lại (`attachmentsTick`, tệp chỉ nạp cho hồ sơ đang mở).
+   */
+  const removeAttachment = async (instanceId: string, attachmentId: string, reason: string) => {
+    const result = await deleteProcedureAttachment(instanceId, attachmentId, reason);
+    setError(undefined);
+    setNotice(result.alreadyDeleted ? 'Tài liệu đã được xoá trước đó.' : 'Đã xoá tài liệu.');
+    setAttachmentsTick((tick) => tick + 1);
+    await refreshInstance(instanceId);
+  };
+
   const relinkWorkspace = async (instanceId: string, input: RelinkProcedureWorkspaceRequest) => {
     const pending = await relinkProcedureWorkspace(instanceId, input);
     setNotice(
@@ -684,6 +699,7 @@ export function ProcedureEngineScreen() {
           onReverse={reverse}
           onDeleteInstance={removeInstance}
           onRelinkWorkspace={relinkWorkspace}
+          onDeleteAttachment={removeAttachment}
           onSupplementFile={(instanceId, file) =>
             perform(`supplement:${instanceId}`, async () => {
               await uploadProcedureAttachment(instanceId, file, undefined, true);
@@ -754,6 +770,14 @@ export function ProcedureEngineScreen() {
             perform('comment', () =>
               postProcedureComment(instanceId, body, mentions, replyToId),
             )
+          }
+          onEditComment={async (instanceId, commentId, body, mentions) => {
+            // Lỗi ném thẳng ra hộp sửa của trao đổi (hiện tại chỗ), không đẩy lên dải lỗi của cả màn.
+            await editProcedureComment(instanceId, commentId, body, mentions);
+            await refreshInstance(instanceId);
+          }}
+          onDeleteComment={(instanceId, commentId) =>
+            perform('comment-delete', () => deleteProcedureComment(instanceId, commentId))
           }
         />
       ) : view === 'raci' ? (

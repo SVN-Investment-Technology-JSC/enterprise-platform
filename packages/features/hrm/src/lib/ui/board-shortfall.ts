@@ -33,9 +33,12 @@ export function employeeShortfall(employee: Pick<HrmBoardEmployee, 'days'>): num
   return Math.round(total * 100) / 100;
 }
 
-/** Tổng công chưa trừ công thiếu: công thực tế cộng phần thiếu do đi trễ, về sớm. */
-export function employeeGrossUnits(employee: Pick<HrmBoardEmployee, 'days' | 'totals'>): number {
-  return Math.round((Number(employee.totals.workdayUnits ?? 0) + employeeShortfall(employee)) * 100) / 100;
+/**
+ * Tổng công thực tế theo giờ chấm công (và đơn đã duyệt): bằng tổng số công hiện trong các ô ngày, KHÔNG cộng phần thiếu. Công thiếu
+ * (đi trễ, về sớm) chỉ hiện ở cột riêng để tham khảo.
+ */
+export function employeeActualUnits(employee: Pick<HrmBoardEmployee, 'totals'>): number {
+  return Math.round(Number(employee.totals.workdayUnits ?? 0) * 100) / 100;
 }
 
 /** Số giờ tăng ca dạng thập phân: 30 phút là 0.5, 90 phút là 1.5. */

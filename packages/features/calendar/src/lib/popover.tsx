@@ -14,6 +14,7 @@ export function PopoverButton({
   panelClassName,
   width = 320,
   align = 'start',
+  placement = 'anchor',
   ariaLabel,
   children,
 }: {
@@ -22,6 +23,8 @@ export function PopoverButton({
   readonly panelClassName?: string;
   readonly width?: number;
   readonly align?: 'start' | 'end';
+  /** `center`: bảng lớn giữa màn hình có nền mờ (chọn người trong hộp thoại); `anchor`: bám nút (mặc định). */
+  readonly placement?: 'anchor' | 'center';
   readonly ariaLabel?: string;
   readonly children: (close: () => void) => ReactNode;
 }) {
@@ -35,6 +38,17 @@ export function PopoverButton({
     const anchor = buttonRef.current?.getBoundingClientRect();
     if (!anchor) return;
     const margin = 8;
+    if (placement === 'center') {
+      const centerWidth = Math.min(width, window.innerWidth - 24);
+      const centerHeight = Math.min(Math.round(window.innerHeight * 0.84), 760, window.innerHeight - 24);
+      setStyle({
+        width: centerWidth,
+        height: centerHeight,
+        left: Math.round((window.innerWidth - centerWidth) / 2),
+        top: Math.round((window.innerHeight - centerHeight) / 2),
+      });
+      return;
+    }
     const panelWidth = Math.min(width, window.innerWidth - margin * 2);
     const left = align === 'end' ? anchor.right - panelWidth : anchor.left;
     const below = window.innerHeight - anchor.bottom - margin;
@@ -46,7 +60,7 @@ export function PopoverButton({
       ...(upward ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
       maxHeight: Math.max(upward ? above : below, 220) - 4,
     });
-  }, [align, width]);
+  }, [align, placement, width]);
 
   useLayoutEffect(() => {
     if (open) place();
@@ -92,9 +106,12 @@ export function PopoverButton({
       </button>
       {open && typeof document !== 'undefined'
         ? createPortal(
-            <div ref={panelRef} data-calendar-layer="popover" role="dialog" className={`${styles.popover} ${panelClassName ?? ''}`} style={style}>
-              {children(close)}
-            </div>,
+            <>
+              {placement === 'center' ? <div className={styles.popoverBackdrop} data-calendar-layer="popover" aria-hidden="true" /> : null}
+              <div ref={panelRef} data-calendar-layer="popover" role="dialog" className={`${styles.popover} ${panelClassName ?? ''}`} style={style}>
+                {children(close)}
+              </div>
+            </>,
             document.body,
           )
         : null}

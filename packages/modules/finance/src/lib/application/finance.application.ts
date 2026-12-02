@@ -80,6 +80,7 @@ import {
   isProcedureReachable,
   listPublishedProcedures,
   procedureStepCanAct,
+  procedureStepUnpostCheck,
   procedureUnavailable,
   type ForwardedSession,
 } from '../infrastructure/procedure-api.js';
@@ -95,6 +96,7 @@ import {
   sourceReversalCheck,
   sourcedAllocationProblem,
   takeOverSourcedVoucher,
+  unpostSourcedVoucher,
   updateSourcedVoucher,
 } from '../infrastructure/voucher-sources.store.js';
 import {
@@ -122,6 +124,7 @@ import {
   cancelVoucher,
   isProcedureSource,
   rejectVoucher,
+  reversalBlocker,
   reverseVoucher,
   sourceRequester,
   submitErrors,
@@ -474,6 +477,14 @@ export class FinanceApplication {
           canReturnSource: canProcessSource && act && !heldByOther,
           canTakeOver: canProcessSource && can(actor, 'finance.voucher.source.take_over') && act && heldByOther,
           canRetryReversal: canProcessSource && sourceRow.status === 'REVERSAL_PENDING' && summary.status === 'APPROVED' && canReverse(actor, kind),
+          // Huỷ ghi sổ: phiếu từ hồ sơ Quy trình đã ghi sổ, người có quyền riêng và quyền duyệt loại phiếu (không cần được giao bước).
+          ...(procedureSource &&
+          summary.status === 'APPROVED' &&
+          sourceRow.status === 'POSTED' &&
+          canApprove(actor, kind) &&
+          can(actor, 'finance.voucher.source.unpost')
+            ? { canUnpost: true }
+            : {}),
         };
         // Phiếu nguồn Bán hàng đã ghi sổ: người có quyền đảo xử lý thủ công như phiếu thường (nguồn Quy trình chỉ đảo theo hồ sơ).
         if (!procedureSource) permissions.canReverse = summary.status === 'APPROVED' && canReverse(actor, kind);
@@ -879,6 +890,39 @@ export class FinanceApplication {
     const activation = await this.confirmStep(actor, id);
     await this.database.transaction(actor.tenantId, (db) =>
       postSourcedVoucher(db, actor.tenantId, actor, id, { activation, revision: input.revision }, input.note),
+    );
+    return this.voucher(actor, id);
+  }
+
+  /**
+   * Huỷ ghi sổ phiếu từ hồ sơ Quy trình đã ghi sổ: đảo bút toán, phiếu về nháp, hồ sơ mở lại về bước Tài chính cho tới khi ghi sổ
+   * lại. Hỏi Procedure TRƯỚC (ngoài giao dịch, fail closed) xem hồ sơ có mở lại được không; chặn trước khi sổ khoá hoặc số dư không
+   * đủ cho bút toán đảo. Trong giao dịch kiểm lại quyền, trạng thái, lần kích hoạt và phiên bản.
+   */
+  async unpostSourced(actor: FinanceActor, id: string, input: { reason?: string; revision?: number }): Promise<FinanceVoucher> {
+    this.capabilities(actor);
+    requirePermission(actor, 'finance.voucher.source.unpost', 'Bạn không có quyền huỷ ghi sổ phiếu có nguồn.');
+    const reason = input.reason?.trim() ?? '';
+    if (reason.length < 3) throw invalid('Nhập lý do huỷ ghi sổ (ít nhất 3 ký tự).');
+    if (reason.length > 1000) throw invalid('Lý do huỷ ghi sổ tối đa 1000 ký tự.');
+    const pool = await this.database.pool(actor.tenantId);
+    const row = (await pool.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2`, [actor.tenantId, id])).rows[0] as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) throw notFound('phiếu');
+    const source = await loadSourceRow(pool, actor.tenantId, id);
+    if (row['approval_mode'] !== 'INHERITED' || !source || !isProcedureSource(source))
+      throw conflict('FINANCE_VOUCHER_STATE', 'Chỉ huỷ ghi sổ được phiếu tạo từ hồ sơ quy trình.');
+    if (!canApprove(actor, row['kind'] as FinanceVoucherKind)) throw forbidden('Bạn không có quyền huỷ ghi sổ loại phiếu này.');
+    if (row['status'] !== 'APPROVED' || source.status !== 'POSTED')
+      throw conflict('FINANCE_SOURCE_STATE', 'Phiếu chưa ghi sổ hoặc đã được huỷ ghi sổ trước đó.');
+    const blocker = await reversalBlocker(pool, actor.tenantId, row);
+    if (blocker) throw conflict('FINANCE_UNPOST_BLOCKED', blocker);
+    const activation = num(source.activation);
+    const check = await procedureStepUnpostCheck(actor.tenantId, String(source.instance_id), String(source.step_instance_id), activation);
+    if (!check.allowed) throw conflict('FINANCE_UNPOST_PROCEDURE', check.reason ?? 'Hồ sơ quy trình chưa mở lại được.');
+    await this.database.transaction(actor.tenantId, (db) =>
+      unpostSourcedVoucher(db, actor.tenantId, actor, id, { activation, revision: input.revision, reason }),
     );
     return this.voucher(actor, id);
   }

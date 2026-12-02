@@ -1,10 +1,12 @@
 'use client';
 
-import type {
-  ProcedureActivity,
-  ProcedureInstance,
+import {
+  PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES,
+  type ProcedureActivity,
+  type ProcedureInstance,
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
+  Popconfirm,
   retainProcedureRoom,
   sendRealtime,
   useRealtimeEvent,
@@ -12,7 +14,7 @@ import {
   type ProcedureCommentSignal,
   type ProcedureTypingSignal,
 } from '@enterprise-platform/shared-ui';
-import { Ellipsis, Reply } from 'lucide-react';
+import { Ellipsis, Pencil, Reply, Trash2 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -72,6 +74,8 @@ export function ChatPanel({
   participants,
   currentUserId,
   onSend,
+  onEdit,
+  onDelete,
   onRefreshInstance,
 }: {
   instance: ProcedureInstance;
@@ -80,6 +84,10 @@ export function ChatPanel({
   participants: readonly ChatPerson[];
   currentUserId?: string;
   onSend: (body: string, mentions: string[], replyToId?: string) => void;
+  /** Sửa trao đổi của mình (trong 15 phút sau khi gửi); lỗi ném ra thì hộp sửa giữ nguyên để người dùng sửa tiếp. Vắng thì không có nút Sửa. */
+  onEdit?: (commentId: string, body: string, mentions: string[]) => void | Promise<void>;
+  /** Xoá trao đổi (người viết hoặc quản trị): biến mất khỏi hồ sơ. Vắng thì không có nút Xoá. */
+  onDelete?: (commentId: string) => void | Promise<void>;
   /** Tải lại đúng hồ sơ này khi người khác có trao đổi mới (tín hiệu thời gian thực). */
   onRefreshInstance?: (instanceId: string) => void | Promise<void>;
 }) {
@@ -88,6 +96,16 @@ export function ChatPanel({
   const [mention, setMention] = useState<MentionQuery>();
   const [activeIndex, setActiveIndex] = useState(0);
   const [typers, setTypers] = useState<TypingMap>({});
+  /** Trao đổi đang sửa tại chỗ và nội dung đang gõ. */
+  const [editing, setEditing] = useState<{ id: string; draft: string }>();
+  const [editError, setEditError] = useState<string>();
+  const [editBusy, setEditBusy] = useState(false);
+  /** Đổi mỗi phút để nút "Sửa" tự biến mất khi hết cửa sổ 15 phút (như khung trao đổi công việc). */
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const timer = setInterval(() => setMinute(Math.floor(Date.now() / 60_000)), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   // Trạng thái "tôi đang gõ" đã báo lên máy chủ, để không báo mỗi phím.
@@ -379,6 +397,22 @@ export function ChatPanel({
   );
   const typingNames = activeTypers(typers, Date.now()).map(nameOf);
 
+  const saveEdit = async () => {
+    if (!editing || !onEdit) return;
+    const body = editing.draft.trim();
+    if (!body) return setEditError('Nội dung trao đổi không được để trống.');
+    setEditBusy(true);
+    setEditError(undefined);
+    try {
+      await onEdit(editing.id, body, extractMentionIds(body, participants));
+      setEditing(undefined);
+    } catch (cause) {
+      setEditError(cause instanceof Error ? cause.message : 'Không sửa được trao đổi.');
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
   return (
     <article className={styles.panel}>
       <header className={styles.chatHead}>
@@ -420,6 +454,20 @@ export function ChatPanel({
                   setReplyToId(id);
                   textarea.current?.focus();
                 }}
+                minute={minute}
+                editing={editing}
+                editError={editError}
+                editBusy={editBusy}
+                canEditAny={Boolean(onEdit)}
+                canDeleteAny={Boolean(onDelete)}
+                onStartEdit={(entry) => {
+                  setEditError(undefined);
+                  setEditing({ id: entry.id, draft: entry.comment ?? '' });
+                }}
+                onEditDraft={(draft) => setEditing((current) => (current ? { ...current, draft } : current))}
+                onSaveEdit={() => void saveEdit()}
+                onCancelEdit={() => setEditing(undefined)}
+                onDelete={(id) => void onDelete?.(id)}
               />
             </div>
           );
@@ -597,8 +645,26 @@ function ThreadNode(props: {
   people: readonly ChatPerson[];
   canComment: boolean;
   onReply: (id: string) => void;
+  /** Phút hiện tại (đổi mỗi phút) để ẩn nút Sửa khi hết cửa sổ. */
+  minute: number;
+  editing?: { id: string; draft: string };
+  editError?: string;
+  editBusy: boolean;
+  canEditAny: boolean;
+  canDeleteAny: boolean;
+  onStartEdit: (entry: ProcedureActivity) => void;
+  onEditDraft: (draft: string) => void;
+  onSaveEdit: () => void;
+  onCancelEdit: () => void;
+  onDelete: (id: string) => void;
 }) {
   const { entry, depth, childrenOf } = props;
+  const isEditing = props.editing?.id === entry.id;
+  /** Máy chủ quyết định quyền; giao diện chỉ thêm việc ẩn nút khi cửa sổ sửa đã hết theo đồng hồ của máy. */
+  const withinWindow =
+    props.minute * 60_000 - Date.parse(entry.createdAt) <= PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES * 60_000;
+  const showEdit = props.canEditAny && entry.canEdit === true && withinWindow && !isEditing;
+  const showDelete = props.canDeleteAny && entry.canDelete === true && !isEditing;
   const replies = childrenOf.get(entry.id) ?? [];
 
   return (
@@ -613,6 +679,7 @@ function ThreadNode(props: {
             <span className={styles.chatTimestamp}>
               {activityTime.format(new Date(entry.createdAt))}
             </span>
+            {entry.editedAt ? <em className={styles.chatEdited}>đã sửa</em> : null}
             {replies.length > 0 ? (
               <span className={styles.threadCount} title={`${replies.length} phản hồi`}>
                 {replies.length}
@@ -620,17 +687,45 @@ function ThreadNode(props: {
             ) : null}
           </div>
 
-          {props.canComment ? (
-            <button
-              type="button"
-              className={styles.replyIconButton}
-              title="Trả lời"
-              aria-label="Trả lời"
-              onClick={() => props.onReply(entry.id)}
-            >
-              <Reply size={13} strokeWidth={2.2} />
-            </button>
-          ) : null}
+          <div className={styles.chatMessageTools}>
+            {showEdit ? (
+              <button
+                type="button"
+                className={styles.replyIconButton}
+                title="Sửa"
+                aria-label="Sửa"
+                onClick={() => props.onStartEdit(entry)}
+              >
+                <Pencil size={13} strokeWidth={2.2} />
+              </button>
+            ) : null}
+            {showDelete ? (
+              <Popconfirm
+                title="Xoá bình luận?"
+                description="Bình luận sẽ biến mất khỏi hồ sơ. Các trả lời của nó vẫn còn."
+                okText="Xoá"
+                cancelText="Giữ lại"
+                okType="danger"
+                placement="top-end"
+                onConfirm={() => props.onDelete(entry.id)}
+              >
+                <button type="button" className={styles.replyIconButton} title="Xoá" aria-label="Xoá">
+                  <Trash2 size={13} strokeWidth={2.2} />
+                </button>
+              </Popconfirm>
+            ) : null}
+            {props.canComment ? (
+              <button
+                type="button"
+                className={styles.replyIconButton}
+                title="Trả lời"
+                aria-label="Trả lời"
+                onClick={() => props.onReply(entry.id)}
+              >
+                <Reply size={13} strokeWidth={2.2} />
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {props.orphan ? (
@@ -640,7 +735,44 @@ function ThreadNode(props: {
         ) : null}
 
         {/* Message Body */}
-        {entry.comment ? (
+        {isEditing ? (
+          <div className={styles.chatEditBox}>
+            <textarea
+              className={styles.composerTextarea}
+              rows={3}
+              aria-label="Sửa trao đổi"
+              value={props.editing?.draft ?? ''}
+              autoFocus
+              onChange={(event) => props.onEditDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape') props.onCancelEdit();
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  props.onSaveEdit();
+                }
+              }}
+            />
+            {props.editError ? (
+              <p role="alert" className={styles.chatEditError}>
+                {props.editError}
+              </p>
+            ) : null}
+            <div className={styles.chatEditActions}>
+              <button type="button" className={styles.ghost} onClick={props.onCancelEdit} disabled={props.editBusy}>
+                Huỷ
+              </button>
+              <button
+                type="button"
+                className={styles.composerSendBtn}
+                onClick={props.onSaveEdit}
+                disabled={props.editBusy || !(props.editing?.draft ?? '').trim()}
+              >
+                Lưu
+              </button>
+            </div>
+          </div>
+        ) : entry.comment ? (
           <div className={styles.chatBubble}>
             {renderMentions(entry.comment, props.people)}
           </div>
@@ -657,6 +789,17 @@ function ThreadNode(props: {
           people={props.people}
           canComment={props.canComment}
           onReply={props.onReply}
+          minute={props.minute}
+          editing={props.editing}
+          editError={props.editError}
+          editBusy={props.editBusy}
+          canEditAny={props.canEditAny}
+          canDeleteAny={props.canDeleteAny}
+          onStartEdit={props.onStartEdit}
+          onEditDraft={props.onEditDraft}
+          onSaveEdit={props.onSaveEdit}
+          onCancelEdit={props.onCancelEdit}
+          onDelete={props.onDelete}
         />
       ))}
     </div>

@@ -1,0 +1,582 @@
+'use client';
+
+import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
+import { sendRealtime, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { chatApi, ChatApiError } from './chat-api';
+import { useChat } from './chat-context';
+import { threadItems, type DeliveryStatus } from './chat-model';
+import { reconnectDelay } from './chat-refresh-plan';
+import styles from './chat.module.scss';
+import { copyMessageBody } from './clipboard';
+import { Composer, type ComposerSubmit } from './composer';
+import { ForwardDialog } from './forward-dialog';
+import { flashMessage } from './jump-to-message';
+import { MessageBubble } from './message-bubble';
+import { usePeople } from './people-directory';
+import { PinnedBar } from './pinned-bar';
+import { ThreadSearch, type SearchPage } from './thread-search';
+import { WorkMessageAttachments } from './work-attachments';
+import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
+import { workChatApi } from './work-chat-api';
+import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile } from './work-chat-attachments';
+import {
+  WORK_CHAT_EDIT_WINDOW_MINUTES,
+  workItemUrl,
+  type WorkChatMessage,
+  type WorkChatPin,
+  type WorkChatReader,
+  type WorkChatSignal,
+  type WorkInboxItem,
+} from './work-chat-types';
+
+const RELOAD_DEBOUNCE_MS = 300;
+const TYPING_TTL_MS = 6_000;
+const NEAR_BOTTOM_PX = 80;
+const NEAR_TOP_PX = 60;
+const NO_PROJECT_REASON = 'Chưa xác định được dự án của công việc này nên chưa đính kèm được tệp.';
+
+/** Tin đang gửi (hiện ngay, mờ) hoặc gửi lỗi (có nút "Gửi lại"). */
+interface PendingMessage {
+  readonly clientId: string;
+  readonly view: ChatMessageView;
+  readonly request: ComposerSubmit;
+  readonly state: 'sending' | 'failed';
+}
+
+function newClientId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+}
+
+/**
+ * Luồng trao đổi của MỘT công việc trong tab "Công việc" của khung chat. Dùng đúng các thành phần của chat nội bộ (bong bóng,
+ * ô soạn, biểu tượng cảm xúc, trả lời, tìm tin, tin ghim, chuyển tiếp...) để hai bên là một thể thống nhất; khác ở chỗ xoá
+ * là biến mất luôn (không có dòng "đã thu hồi"), tệp là tài liệu của dự án, và đầu khung ghi đủ dự án, công việc kèm lối vào
+ * trang công việc. Mở luồng là đã đọc.
+ */
+export function WorkThreadView({ workItemId, item, onBack }: { workItemId: string; item: WorkInboxItem | undefined; onBack: () => void }) {
+  const { me, work, openDirect } = useChat();
+  const { people, byId } = usePeople();
+  const myId = me.userId.toLowerCase();
+  const [messages, setMessages] = useState<readonly WorkChatMessage[]>([]);
+  const [readers, setReaders] = useState<readonly WorkChatReader[]>([]);
+  const [pins, setPins] = useState<readonly WorkChatPin[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<readonly PendingMessage[]>([]);
+  const [replyTo, setReplyTo] = useState<ChatMessageView | null>(null);
+  const [editing, setEditing] = useState<ChatMessageView | null>(null);
+  const [typers, setTypers] = useState<ReadonlyMap<string, number>>(new Map());
+  const [searching, setSearching] = useState(false);
+  const [forwarding, setForwarding] = useState<ChatMessageView | null>(null);
+  const [unseenBelow, setUnseenBelow] = useState(false);
+  const [tick, setTick] = useState(0);
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const prepend = useRef<{ height: number; top: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Bản mới nhất của danh sách tin và cờ còn tin cũ, cho các hàm chạy qua nhiều lần chờ (nhảy tới tin, tải tin cũ). */
+  const live = useRef({ messages, hasMore });
+  live.current = { messages, hasMore };
+  const markRead = work.markRead;
+
+  const nameOf = useCallback(
+    (userId: string) => (userId.toLowerCase() === myId ? 'Bạn' : (byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng')),
+    [byId, myId],
+  );
+
+  /** Lúc bắt đầu lần tải luồng gần nhất (bỏ qua tải lại thừa khi vừa có lại kết nối). */
+  const lastLoadAt = useRef(0);
+
+  const loadLatest = useCallback(async () => {
+    lastLoadAt.current = Date.now();
+    try {
+      const thread = await workChatApi.thread(workItemId);
+      const first = live.current.messages.length === 0;
+      setMessages((current) => mergeWork(current, thread.messages));
+      // Lần tải đầu quyết định còn tin cũ hơn không; các lần làm mới sau chỉ thêm tin mới nên giữ nguyên cờ đó.
+      if (first) setHasMore(Boolean(thread.hasMore));
+      if (thread.readers) setReaders(thread.readers);
+      if (thread.pins) setPins(thread.pins);
+      setError(null);
+      // Mở luồng là đã đọc: máy chủ đã ghi mốc đọc, đặt số chưa đọc của dòng về 0 ngay.
+      markRead(workItemId);
+    } catch (cause) {
+      setError(cause instanceof ChatApiError ? cause.message : 'Không tải được trao đổi.');
+    } finally {
+      setLoading(false);
+    }
+  }, [markRead, workItemId]);
+
+  // Đổi công việc: bắt đầu lại.
+  useEffect(() => {
+    setLoading(true);
+    setMessages([]);
+    live.current = { messages: [], hasMore: false };
+    setReaders([]);
+    setPins([]);
+    setPending([]);
+    setReplyTo(null);
+    setEditing(null);
+    setTypers(new Map());
+    setSearching(false);
+    setForwarding(null);
+    setUnseenBelow(false);
+    atBottom.current = true;
+    void loadLatest();
+    return () => clearTimeout(timer.current);
+  }, [loadLatest]);
+
+  // Tin của luồng này đổi (người khác nhắn, sửa, xoá, thả cảm xúc, ghim): tải lại trang mới nhất (gộp các tín hiệu liền nhau).
+  useRealtimeEvent(
+    'workspace.chat.changed',
+    (event) => {
+      const signal = event.data as Partial<WorkChatSignal> | undefined;
+      if (!signal || signal.entityType !== 'work_item' || signal.entityId !== workItemId) return;
+      if (signal.actorUserId) {
+        // Người vừa gửi/sửa tin thì chắc chắn không còn đang gõ nữa.
+        const actor = signal.actorUserId.toLowerCase();
+        setTypers((current) => {
+          if (!current.has(actor)) return current;
+          const next = new Map(current);
+          next.delete(actor);
+          return next;
+        });
+      }
+      if (signal.change === 'read') {
+        // Có người vừa đọc tới tin này: cập nhật "Đã xem" tại chỗ, không tải lại cả luồng.
+        if (signal.actorUserId && signal.messageId) setReaders((current) => withReader(current, signal.actorUserId as string, signal.messageId as string));
+        return;
+      }
+      // `prefs` (tuỳ chọn riêng của mình đổi ở nơi khác) không đổi nội dung luồng; tải lại luồng còn bị tính là đã đọc.
+      if ((signal.change as string | undefined) === 'prefs') return;
+      if (signal.change === 'deleted' && signal.messageId) {
+        const removed = signal.messageId;
+        setMessages((current) => current.filter((message) => message.id !== removed));
+      }
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void loadLatest(), RELOAD_DEBOUNCE_MS);
+    },
+    (connected) => {
+      // Có lại kết nối: bù tín hiệu đã lỡ, rải đều thời điểm để hàng trăm máy không cùng gọi một lúc.
+      if (connected && Date.now() - lastLoadAt.current > 5_000) {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => void loadLatest(), reconnectDelay());
+      }
+    },
+  );
+
+  // Người khác đang gõ ở công việc này.
+  useRealtimeEvent('workspace.chat.typing', (event) => {
+    const typing = event.data as { entityType?: string; entityId?: string; userId?: string; typing?: boolean } | undefined;
+    if (!typing || typing.entityType !== 'work_item' || typing.entityId !== workItemId || !typing.userId || typing.userId.toLowerCase() === myId) return;
+    const who = typing.userId.toLowerCase();
+    setTypers((current) => {
+      const next = new Map(current);
+      if (typing.typing === true) next.set(who, Date.now() + TYPING_TTL_MS);
+      else next.delete(who);
+      return next;
+    });
+  });
+
+  useEffect(() => {
+    if (typers.size === 0) return;
+    const interval = setInterval(() => {
+      setTypers((current) => {
+        const now = Date.now();
+        const next = new Map([...current].filter(([, until]) => until > now));
+        return next.size === current.size ? current : next;
+      });
+    }, 1_000);
+    return () => clearInterval(interval);
+  }, [typers.size]);
+
+  // Nút "Sửa" tự ẩn đúng lúc hết cửa sổ 15 phút.
+  useEffect(() => {
+    const interval = setInterval(() => setTick((value) => value + 1), 30_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const views = useMemo(() => messages.map(toThreadMessage), [messages]);
+  const allViews = useMemo(() => [...views, ...pending.map((entry) => entry.view)], [views, pending]);
+  const items = useMemo(() => threadItems(allViews), [allViews]);
+
+  // Giữ vị trí khi chèn tin cũ lên trên; tự cuộn xuống khi có tin mới mà đang ở cuối.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    if (prepend.current) {
+      element.scrollTop = element.scrollHeight - prepend.current.height + prepend.current.top;
+      prepend.current = null;
+      return;
+    }
+    if (atBottom.current) {
+      element.scrollTop = element.scrollHeight;
+      setUnseenBelow(false);
+    } else setUnseenBelow(true);
+  }, [items.length]);
+
+  const loadOlder = useCallback(async () => {
+    const first = live.current.messages[0];
+    if (loadingOlder || !live.current.hasMore || !first) return;
+    const element = scroller.current;
+    setLoadingOlder(true);
+    try {
+      const thread = await workChatApi.thread(workItemId, first.id);
+      if (element) prepend.current = { height: element.scrollHeight, top: element.scrollTop };
+      setMessages((current) => mergeWork(current, thread.messages));
+      setHasMore(Boolean(thread.hasMore));
+    } catch (cause) {
+      setError(cause instanceof ChatApiError ? cause.message : 'Không tải được tin cũ hơn.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [loadingOlder, workItemId]);
+
+  const onScroll = () => {
+    const element = scroller.current;
+    if (!element) return;
+    atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
+    if (atBottom.current) setUnseenBelow(false);
+    if (element.scrollTop < NEAR_TOP_PX) void loadOlder();
+  };
+
+  const jumpToBottom = () => {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+    atBottom.current = true;
+    setUnseenBelow(false);
+  };
+
+  /**
+   * Cuộn tới một tin và làm nháy nền. Tin chưa được tải thì xin máy chủ luồng "từ tin đó tới mới nhất"; không dùng được
+   * (tin đã xoá, trước mốc xoá hội thoại, hoặc quá xa) thì ném lỗi để nơi gọi báo.
+   */
+  const jumpTo = useCallback(
+    async (messageId: string) => {
+      if (flashMessage(scroller.current, messageId)) return;
+      const thread = await workChatApi.thread(workItemId, null, messageId);
+      if (!thread.focusFound) throw new Error('Không mở được tin nhắn này (tin đã xoá, quá cũ hoặc trước lúc bạn xoá hội thoại).');
+      atBottom.current = false;
+      setMessages((current) => mergeWork(current, thread.messages));
+      setHasMore(Boolean(thread.hasMore));
+      // Chờ React vẽ xong các tin vừa chèn rồi mới cuộn.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (!flashMessage(scroller.current, messageId)) throw new Error('Không mở được tin nhắn này.');
+    },
+    [workItemId],
+  );
+
+  const searchMessages = useCallback(
+    async (query: string, before: string | null): Promise<SearchPage> => {
+      const page = await workChatApi.search(workItemId, query, before);
+      return {
+        hasMore: page.hasMore,
+        hits: page.messages.map((message) => ({
+          id: message.id,
+          senderId: message.createdBy,
+          body: message.body,
+          createdAt: message.createdAt,
+          hasAttachments: attachmentIdsOf(message).length > 0,
+        })),
+      };
+    },
+    [workItemId],
+  );
+
+  const send = useCallback(
+    async (request: ComposerSubmit, clientId = newClientId()) => {
+      const view: ChatMessageView = {
+        id: `pending:${clientId}`,
+        conversationId: item?.channelId ?? workItemId,
+        senderId: me.userId,
+        kind: 'text',
+        body: request.body,
+        mentions: request.mentions,
+        replyTo: request.replyTo
+          ? { id: request.replyTo.id, senderId: request.replyTo.senderId, excerpt: request.replyTo.body, isDeleted: false, hasAttachments: request.replyTo.attachments.length > 0 }
+          : null,
+        attachments: request.attachments,
+        reactions: [],
+        systemEvent: null,
+        clientId,
+        isEdited: false,
+        isDeleted: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      atBottom.current = true;
+      setPending((current) => [...current.filter((entry) => entry.clientId !== clientId), { clientId, view, request, state: 'sending' }]);
+      setReplyTo(null);
+      try {
+        const attachmentIds = request.attachments.map((attachment) => attachment.id);
+        const result = await workChatApi.send(workItemId, request.body, request.mentions, attachmentIds.length > 0 ? attachmentIds : undefined, request.replyTo?.id ?? null);
+        setMessages((current) => mergeWork(current, [result.message]));
+        setPending((current) => current.filter((entry) => entry.clientId !== clientId));
+        if (result.droppedMentions.length > 0) {
+          setError('Có người được nhắc không phải thành viên dự án nên sẽ không nhận được thông báo.');
+        }
+        markRead(workItemId);
+      } catch (cause) {
+        setPending((current) => current.map((entry) => (entry.clientId === clientId ? { ...entry, state: 'failed' } : entry)));
+        setError(cause instanceof ChatApiError ? cause.message : 'Không gửi được tin nhắn.');
+      }
+    },
+    [item?.channelId, markRead, me.userId, workItemId],
+  );
+
+  const saveEdit = async (message: ChatMessageView, body: string, mentions: string[]) => {
+    const updated = await workChatApi.edit(message.id, body, mentions);
+    setMessages((current) => mergeWork(current, [updated]));
+    setEditing(null);
+  };
+
+  const remove = async (message: ChatMessageView) => {
+    try {
+      await workChatApi.remove(message.id);
+      // Xoá là xoá luôn: tin biến khỏi khung ngay, không để lại dòng "đã thu hồi".
+      setMessages((current) => current.filter((candidate) => candidate.id !== message.id));
+      setPins((current) => current.filter((pin) => pin.message.id !== message.id));
+      if (editing?.id === message.id) setEditing(null);
+      if (replyTo?.id === message.id) setReplyTo(null);
+      work.refresh();
+    } catch (cause) {
+      setError(cause instanceof ChatApiError ? cause.message : 'Không xoá được tin nhắn.');
+      throw cause;
+    }
+  };
+
+  const react = async (message: ChatMessageView, reaction: ChatReaction | null) => {
+    try {
+      const updated = await workChatApi.react(message.id, reaction);
+      setMessages((current) => mergeWork(current, [updated]));
+    } catch (cause) {
+      setError(cause instanceof ChatApiError ? cause.message : 'Không thả được cảm xúc.');
+    }
+  };
+
+  const pinMessage = async (message: ChatMessageView, pin: boolean) => {
+    try {
+      const result = await (pin ? workChatApi.pin(message.id) : workChatApi.unpin(message.id));
+      setPins(result.pins);
+    } catch (cause) {
+      setError(cause instanceof ChatApiError ? cause.message : pin ? 'Không ghim được tin nhắn.' : 'Không bỏ ghim được tin nhắn.');
+    }
+  };
+
+  /** Tệp đính kèm là tài liệu của dự án chứa công việc: chưa biết dự án thì chưa đính kèm được. */
+  const uploadFile = useCallback(
+    async (file: File): Promise<ChatAttachmentView> => {
+      if (!item) throw new ChatApiError(NO_PROJECT_REASON, 400);
+      const info = await uploadWorkFile({ projectId: item.projectId, workItemId }, file);
+      return { id: info.id, fileName: info.fileName, contentType: info.contentType, sizeBytes: info.sizeBytes ?? file.size, isImage: info.isImage };
+    },
+    [item, workItemId],
+  );
+
+  const onTyping = useCallback(
+    (typing: boolean) => {
+      sendRealtime('chat.typing', { entityType: 'work_item', entityId: workItemId, typing });
+    },
+    [workItemId],
+  );
+
+  /** Chuyển tiếp sang chat nội bộ: chỉ phần chữ (tệp là tài liệu của dự án, không chuyển được sang chat nội bộ). */
+  const forwardToChat = async (message: ChatMessageView, conversationIds: string[]) => {
+    const source = item ? `${item.workItemCode} · ${item.workItemTitle}` : 'trao đổi công việc';
+    const text = message.body.trim() || `(Tin có tệp đính kèm trong ${source})`;
+    for (const conversationId of conversationIds) await chatApi.send(conversationId, { body: text });
+  };
+
+  // Trạng thái chỉ hiện dưới tin cuối cùng của chính mình (như chat nội bộ).
+  const lastOwn = [...allViews].reverse().find((message) => message.senderId.toLowerCase() === myId);
+  const statusOf = (message: ChatMessageView): DeliveryStatus | undefined => {
+    if (message.id.startsWith('pending:')) {
+      const entry = pending.find((candidate) => candidate.view.id === message.id);
+      return entry ? { kind: entry.state === 'failed' ? 'failed' : 'sending' } : undefined;
+    }
+    if (message.id !== lastOwn?.id) return undefined;
+    return workDeliveryStatus(messages, readers, message.id, myId);
+  };
+
+  const typingNames = [...typers.keys()].map(nameOf);
+  // Tên gợi nhớ của mình (nếu có) là tiêu đề; tên công việc thật xuống dòng phụ.
+  const title = item ? item.alias || `${item.workItemCode} · ${item.workItemTitle}` : 'Trao đổi công việc';
+  const subtitle = item
+    ? item.alias
+      ? `${item.workItemCode} · ${item.workItemTitle} · ${item.projectCode} · ${item.projectName}`
+      : `${item.projectCode} · ${item.projectName}`
+    : '';
+  void tick;
+
+  return (
+    <div className={styles.threadArea}>
+      <section className={styles.thread} aria-label={`Trao đổi công việc: ${title}`}>
+        <header className={styles.threadHeader}>
+          <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
+            <ArrowLeft aria-hidden="true" />
+          </button>
+          <div className={styles.threadTitle}>
+            <strong title={title}>{title}</strong>
+            {subtitle ? <span title={subtitle}>{subtitle}</span> : null}
+          </div>
+          <button
+            type="button"
+            className={searching ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
+            aria-label="Tìm tin nhắn"
+            aria-pressed={searching}
+            title="Tìm tin nhắn trong cuộc trao đổi"
+            onClick={() => setSearching((value) => !value)}
+          >
+            <Search aria-hidden="true" />
+          </button>
+          {item ? (
+            <a
+              className={styles.iconButton}
+              href={workItemUrl(item)}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Mở công việc trong dự án"
+              title="Mở công việc trong dự án (tab mới)"
+            >
+              <ExternalLink aria-hidden="true" />
+            </a>
+          ) : null}
+        </header>
+
+        {searching ? <ThreadSearch search={searchMessages} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
+        <PinnedBar
+          pins={pins.map((pin) => ({
+            id: pin.message.id,
+            senderId: pin.message.createdBy,
+            body: pin.message.body,
+            hasAttachments: attachmentIdsOf(pin.message).length > 0,
+            pinnedBy: pin.pinnedBy,
+          }))}
+          nameOf={nameOf}
+          onJump={(messageId) => void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'))}
+          onUnpin={(messageId) => {
+            const target = pins.find((pin) => pin.message.id === messageId)?.message;
+            if (target) void pinMessage(toThreadMessage(target), false);
+          }}
+        />
+
+        <div className={styles.messages} ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Tin nhắn">
+          {loadingOlder ? <div className={styles.loadingOlder}>Đang tải tin cũ hơn…</div> : null}
+          {loading && messages.length === 0 ? <div className={styles.threadNotice}>Đang tải tin nhắn…</div> : null}
+          {!loading && allViews.length === 0 ? (
+            <div className={styles.empty}>
+              <strong>Chưa có tin nhắn</strong>
+              Gửi tin đầu tiên để trao đổi về công việc này.
+            </div>
+          ) : null}
+          {items.map((entry) => {
+            if (entry.kind === 'date') return <div key={entry.key} className={styles.dateDivider}>{entry.label}</div>;
+            if (entry.kind === 'system') return null;
+            const message = entry.message;
+            const mine = message.senderId.toLowerCase() === myId;
+            const failed = pending.find((candidate) => candidate.view.id === message.id && candidate.state === 'failed');
+            return (
+              <MessageBubble
+                key={entry.key}
+                message={message}
+                me={me.userId}
+                mine={mine}
+                first={entry.first}
+                last={entry.last}
+                showSender
+                nameOf={nameOf}
+                status={statusOf(message)}
+                deleteMode="delete"
+                editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}
+                renderAttachments={(target) => <WorkMessageAttachments documentIds={target.attachments.map((attachment) => attachment.id)} />}
+                onReply={(target) => {
+                  setEditing(null);
+                  setReplyTo(target);
+                }}
+                onEdit={(target) => {
+                  setReplyTo(null);
+                  setEditing(target);
+                }}
+                onRecall={(target) => void remove(target).catch(() => undefined)}
+                onReact={(target, reaction) => void react(target, reaction)}
+                onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
+                onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
+                onCopy={(target) => void copyMessageBody(target.body)}
+                onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
+                onForward={setForwarding}
+                onPin={(target, pin) => void pinMessage(target, pin)}
+                pinned={pins.some((pin) => pin.message.id === message.id)}
+              />
+            );
+          })}
+        </div>
+
+        {unseenBelow ? (
+          <button type="button" className={styles.jumpLatest} onClick={jumpToBottom}>
+            <ArrowDown aria-hidden="true" /> Tin mới
+          </button>
+        ) : null}
+
+        <div className={styles.typing} aria-live="polite">
+          {typingNames.length > 0 ? (
+            <>
+              <span className={styles.typingDots} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              {typingNames.length === 1 ? `${typingNames[0]} đang nhập…` : `${typingNames.slice(0, 2).join(', ')}${typingNames.length > 2 ? ` và ${typingNames.length - 2} người khác` : ''} đang nhập…`}
+            </>
+          ) : error ? (
+            <span className={styles.statusFailed} role="alert">
+              {error}{' '}
+              <button type="button" className={styles.linkButton} onClick={() => setError(null)}>
+                Đóng
+              </button>
+            </span>
+          ) : null}
+        </div>
+
+        <Composer
+          conversationId={workItemId}
+          me={me.userId}
+          people={people}
+          nameOf={nameOf}
+          replyTo={replyTo}
+          editing={editing}
+          onCancelContext={() => {
+            setReplyTo(null);
+            setEditing(null);
+          }}
+          onSubmit={(request) => send(request)}
+          onSaveEdit={saveEdit}
+          onTyping={onTyping}
+          uploadFile={uploadFile}
+          validateFile={problemOfWorkFile}
+          maxFiles={WORK_CHAT_MAX_ATTACHMENTS}
+          attachDisabledReason={item ? null : NO_PROJECT_REASON}
+          imageAccept="image/png,image/jpeg,image/webp"
+          placeholder="Nhập tin nhắn, gõ @ để nhắc tên, dán ảnh..."
+          ariaLabel="Nhập tin nhắn trao đổi công việc"
+          blockSendOnFileError
+          onDiscardUpload={(attachment) => discardWorkUploads([attachment.id])}
+        />
+      </section>
+
+      {forwarding ? (
+        <ForwardDialog
+          body={forwarding.body}
+          attachmentCount={forwarding.attachments.length}
+          attachmentsForwarded={false}
+          forward={(conversationIds) => forwardToChat(forwarding, conversationIds)}
+          onClose={() => setForwarding(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

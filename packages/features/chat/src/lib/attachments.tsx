@@ -3,7 +3,7 @@
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
 import { formatBytes } from './chat-model';
@@ -50,10 +50,26 @@ export function useAttachmentUrl(id: string, enabled = true): string | undefined
   return url;
 }
 
+/** Đã từng hiện trong (gần) khung nhìn chưa: ảnh chỉ xin URL ký sẵn khi cuộn tới, không xin hàng loạt lúc mở luồng tin. */
+export function useInView<T extends Element>(): [RefCallback<T>, boolean] {
+  const [node, setNode] = useState<T | null>(null);
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (seen || !node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    }, { rootMargin: '160px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node, seen]);
+  return [setNode, seen];
+}
+
 function ImageThumb({ attachment, onOpen }: { attachment: ChatAttachmentView; onOpen: (url: string) => void }) {
-  const url = useAttachmentUrl(attachment.id);
+  const [ref, inView] = useInView<HTMLButtonElement>();
+  const url = useAttachmentUrl(attachment.id, inView);
   return (
-    <button type="button" className={styles.imageThumb} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
+    <button ref={ref} type="button" className={styles.imageThumb} onClick={() => url && onOpen(url)} aria-label={`Xem ảnh ${attachment.fileName}`}>
       {url ? <img src={url} alt={attachment.fileName} loading="lazy" /> : null}
     </button>
   );

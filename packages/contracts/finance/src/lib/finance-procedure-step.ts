@@ -18,6 +18,8 @@ export const FINANCE_VOUCHER_LINKED = 'finance.voucher.linked';
 export const FINANCE_VOUCHER_POSTED = 'finance.voucher.posted';
 /** Tài chính → Quy trình: kế toán trả hồ sơ về. */
 export const FINANCE_VOUCHER_RETURNED = 'finance.voucher.returned';
+/** Tài chính → Quy trình: kế toán huỷ ghi sổ; hồ sơ được mở lại về bước Tài chính (khai lại đúng như bên Quy trình). */
+export const FINANCE_VOUCHER_UNPOSTED = 'finance.voucher.unposted';
 
 /** Giá trị lấy từ thuộc tính hồ sơ; `null` khi hồ sơ không có. */
 export interface FinanceStepVoucherRequestedValues {
@@ -115,6 +117,33 @@ export interface FinanceVoucherReturnedPayload {
   readonly actorName?: string;
   readonly sourceModule: FinanceSourceModule;
   readonly sourceRef: string | null;
+}
+
+/** Giống `FinanceVoucherUnpostedPayload` của Quy trình: `newActivation` = `activation + 1` đã đặt cho phiếu nháp. */
+export interface FinanceVoucherUnpostedPayload {
+  readonly instanceId: string;
+  readonly stepInstanceId: string;
+  readonly activation: number;
+  readonly newActivation: number;
+  readonly voucherId: string;
+  readonly code: string;
+  readonly reason: string;
+  readonly actorId: string;
+  readonly actorName?: string;
+}
+
+/** Procedure trả lời `GET .../unpost-check` (xem `ProcedureFinanceUnpostCheckResponse`). */
+export interface FinanceProcedureUnpostCheck {
+  readonly allowed: boolean;
+  readonly reason?: string;
+}
+
+/** `POST /v1/vouchers/:id/unpost-source`: huỷ ghi sổ phiếu từ hồ sơ Quy trình. */
+export interface FinanceUnpostSourcedRequest {
+  /** Bắt buộc, 3–1000 ký tự. */
+  reason: string;
+  /** Phiên bản đang xem, để không huỷ ghi sổ phiếu đã bị người khác đổi. */
+  revision?: number;
 }
 
 /* ------------------------------- API nội bộ ------------------------------- */
@@ -215,6 +244,8 @@ export interface FinanceSourcedVoucherPermissions {
   canTakeOver: boolean;
   /** Hồ sơ đã huỷ hiệu lực nhưng phiếu chưa đảo được: thử đảo lại ngay. */
   canRetryReversal: boolean;
+  /** Phiếu từ hồ sơ Quy trình đã ghi sổ: huỷ ghi sổ để hồ sơ quay lại chờ ghi sổ (quyền `finance.voucher.source.unpost`). */
+  canUnpost?: boolean;
 }
 
 /** Procedure hỏi trước khi huỷ hiệu lực một hồ sơ có bước Tài chính. */

@@ -1510,6 +1510,65 @@ export interface ChatMessage {
   readonly createdBy: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /**
+   * Tin được trích dẫn (Trả lời kiểu Zalo). Chỉ có ở luồng trao đổi một công việc (mở luồng, tìm tin, tin ghim) và khi
+   * tenant đã chạy migration 0045; vắng nghĩa là tin không trích dẫn tin nào hoặc chưa có dữ liệu.
+   */
+  readonly replyTo?: ChatMessageQuote | null;
+  /** Cảm xúc đã thả, gom theo loại; chỉ có ở luồng trao đổi một công việc, vắng nghĩa là chưa ai thả. */
+  readonly reactions?: readonly ChatReactionSummary[];
+}
+
+/**
+ * Cảm xúc thả vào một tin. Giữ ĐÚNG như `CHAT_REACTIONS` của chat nội bộ để hai bên dùng chung một bộ biểu tượng.
+ */
+export const CHAT_MESSAGE_REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'] as const;
+export type ChatMessageReaction = (typeof CHAT_MESSAGE_REACTIONS)[number];
+
+export interface ChatReactionSummary {
+  readonly reaction: ChatMessageReaction;
+  /** Người đã thả, theo thứ tự thả. */
+  readonly userIds: readonly string[];
+}
+
+/** Tin được trích dẫn, rút gọn để hiện dòng trích phía trên câu trả lời. */
+export interface ChatMessageQuote {
+  readonly id: string;
+  readonly createdBy: string;
+  /** Đầu nội dung tin gốc (tối đa 160 ký tự); rỗng khi tin gốc đã xoá. */
+  readonly excerpt: string;
+  readonly isDeleted: boolean;
+  readonly hasAttachment: boolean;
+}
+
+/** Đặt (hoặc bỏ, `null`) cảm xúc của người gọi cho một tin: `PUT chat/messages/:id/reaction`. Mỗi người một cảm xúc. */
+export interface ReactChatMessageRequest {
+  readonly reaction: ChatMessageReaction | null;
+}
+
+/** Số tin ghim tối đa của một luồng trao đổi. */
+export const MAX_CHAT_PINS = 5;
+
+/** Số kết quả mỗi trang tìm tin trong một luồng (mới → cũ); độ dài từ khoá tối đa `CHAT_THREAD_SEARCH_MAX_LENGTH`. */
+export const CHAT_THREAD_SEARCH_PAGE_SIZE = 20;
+export const CHAT_THREAD_SEARCH_MAX_LENGTH = 100;
+
+/** Kết quả tìm tin trong một luồng: mới → cũ; xin trang kế bằng `before` = id tin cuối danh sách. */
+export interface ChatMessageSearchPage {
+  readonly messages: readonly ChatMessage[];
+  readonly hasMore: boolean;
+}
+
+/** Một tin đang được ghim ở đầu luồng. */
+export interface ChatPinnedMessage {
+  readonly message: ChatMessage;
+  readonly pinnedBy: string;
+  readonly pinnedAt: string;
+}
+
+/** Các tin ghim của một luồng, mới ghim trước. */
+export interface ChatPinList {
+  readonly pins: readonly ChatPinnedMessage[];
 }
 
 export interface ChatChannel {
@@ -1541,6 +1600,8 @@ export interface ChatThread {
    * dùng thời điểm để so với tin mới nhất không bao giờ sai vì làm tròn mili giây.
    */
   readonly readers?: readonly ChatReader[];
+  /** Tin đang ghim ở đầu luồng, mới ghim trước (chỉ có ở trang mới nhất, như `readers`). */
+  readonly pins?: readonly ChatPinnedMessage[];
 }
 
 export interface ChatReader {
@@ -1675,6 +1736,11 @@ export interface SendChatMessageRequest {
   readonly entityId: string;
   readonly body: string;
   readonly parentId?: string;
+  /**
+   * Trả lời (trích dẫn) đúng tin này kiểu Zalo. Tin phải thuộc cùng luồng và chưa xoá. Máy chủ vẫn gắn tin vào luồng
+   * trả lời của Workspace (`parentId` = tin gốc của tin được trích) và nhớ riêng tin được trích để hiện dòng trích.
+   */
+  readonly replyToId?: string;
   readonly mentions?: readonly string[];
   /** Một tài liệu (cách cũ); gộp với `attachmentDocumentIds`. */
   readonly attachmentDocumentId?: string;
@@ -1706,6 +1772,90 @@ export interface SendChatMessageResponse {
  * con bên dưới. Cây tô chấm đỏ bằng `rolledUp` để một tin nhắn ở node sâu vẫn
  * nhìn thấy được khi nhánh đang thu gọn.
  */
+/* ----------------------------- Hộp thư trao đổi công việc ----------------------------- */
+
+/** Số kênh trả về mỗi trang của hộp thư trao đổi công việc (tab "Công việc" trong khung chat nội bộ). */
+export const CHAT_INBOX_PAGE_SIZE = 30;
+
+/**
+ * Một trao đổi công việc có liên quan tới người xem, kèm đủ thông tin dự án và công việc để nhắn nhanh mà không phải vào trang
+ * dự án. "Có liên quan" = người phụ trách, người cùng làm (đúng nhóm nhận thông báo tin nhắn công việc) hoặc được nhắc tên trong kênh.
+ * Chỉ kênh công việc, không gồm kênh chung của dự án.
+ */
+export interface ChatInboxItem {
+  readonly channelId: string;
+  readonly workItemId: string;
+  readonly workItemCode: string;
+  readonly workItemTitle: string;
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  /** Tin mới nhất của kênh (nội dung cắt tối đa 300 ký tự; rỗng khi đã thu hồi). */
+  readonly lastMessage: {
+    readonly id: string;
+    readonly senderId: string;
+    readonly body: string;
+    readonly isDeleted: boolean;
+    readonly hasAttachment: boolean;
+    readonly createdAt: string;
+  } | null;
+  /** Thời điểm tin mới nhất; khoá sắp xếp (mới nhất trước) và phân trang. */
+  readonly lastMessageAt: string;
+  /** Số tin chưa đọc của người xem (không tính tin của chính mình, tin đã thu hồi). */
+  readonly unread: number;
+  /** Trong số chưa đọc, số tin nhắc tên người xem. */
+  readonly unreadMentions: number;
+  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`); kênh tắt không tính vào tổng chưa đọc và không báo. */
+  readonly muted: boolean;
+  /** Tắt tạm thời đến thời điểm này (ISO); null khi tắt vô thời hạn hoặc không tắt. */
+  readonly mutedUntil: string | null;
+  /** Ghim lên đầu hộp thư: thời điểm ghim (ghim sau đứng trên); null là không ghim. */
+  readonly pinnedAt: string | null;
+  /** Người dùng tự đánh dấu chưa đọc kênh này. */
+  readonly markedUnread: boolean;
+  /** Tên gợi nhớ do chính người xem đặt cho cuộc trao đổi này (chỉ họ thấy); vắng hoặc null là chưa đặt. */
+  readonly alias?: string | null;
+}
+
+/** Độ dài tối đa của tên gợi nhớ cuộc trao đổi công việc. */
+export const CHAT_INBOX_ALIAS_MAX_LENGTH = 100;
+
+/**
+ * Tuỳ chọn riêng của người dùng cho một kênh trao đổi công việc (giống tuỳ chọn cuộc trò chuyện của chat nội bộ):
+ * `PATCH /v1/chat-inbox/:workItemId/prefs`. Chỉ ghi phía mình. Kênh ẩn không hiện trong hộp thư cho tới khi có tin mới hơn thời
+ * điểm ẩn.
+ */
+export interface UpdateChatInboxPrefsRequest {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+  readonly hidden?: boolean;
+  /** Tên gợi nhớ riêng (≤ `CHAT_INBOX_ALIAS_MAX_LENGTH` ký tự); null hoặc rỗng là xoá. */
+  readonly alias?: string | null;
+}
+
+/*
+ * Xoá hội thoại công việc (phía mình): `POST /v1/chat-inbox/:workItemId/delete`, 204. Từ lúc này các tin cũ không còn hiện với riêng người
+ * dùng (mốc xoá `cleared_at`) và kênh bị ẩn; người khác vẫn thấy đủ. Có tin mới thì kênh hiện lại, chỉ gồm tin sau mốc xoá.
+ */
+
+export interface ChatInboxPage {
+  readonly items: readonly ChatInboxItem[];
+  readonly hasMore: boolean;
+  /** `lastMessageAt` của dòng cuối trang, truyền vào `before` để lấy trang kế; null khi hết. */
+  readonly nextBefore: string | null;
+}
+
+/** Tổng chưa đọc của hộp thư: gộp vào chấm đỏ của biểu tượng chat nội bộ. */
+export interface ChatInboxUnread {
+  /** Tổng số tin chưa đọc ở mọi kênh công việc có liên quan. */
+  readonly total: number;
+  readonly mentions: number;
+  /** Số kênh có tin chưa đọc. */
+  readonly channels: number;
+}
+
 export interface UnreadSummary {
   readonly byNode: Readonly<Record<string, number>>;
   readonly rolledUp: Readonly<Record<string, number>>;
@@ -2172,11 +2322,22 @@ export interface MyWorkSearch {
   readonly personIds?: readonly string[];
 }
 
+/**
+ * Ba số liệu đầu trang bấm được như ba tab; mỗi tab là một "tiêu điểm" của danh sách:
+ * - `open`: việc tôi phải làm (như số "đang mở": không gồm việc ngoài dự án đang chờ tôi duyệt);
+ * - `overdue`: chỉ việc quá hạn (cả việc dự án và việc ngoài dự án);
+ * - `completed_week`: việc TÔI đã hoàn thành trong tuần này (cùng định nghĩa với `completedThisWeek`), chỉ có việc dự án.
+ * Vắng là danh sách mặc định (mọi việc đang mở, nhóm theo hạn).
+ */
+export const MY_WORK_FOCUSES = ['open', 'overdue', 'completed_week'] as const;
+export type MyWorkFocus = (typeof MY_WORK_FOCUSES)[number];
+
 /** Bộ lọc của trang; vắng là không lọc. */
 export interface MyWorkFilter {
   readonly status?: WorkItemStatus;
   readonly priority?: WorkItemPriority;
   readonly projectId?: string;
+  readonly focus?: MyWorkFocus;
   readonly search?: MyWorkSearch;
 }
 
@@ -3910,3 +4071,15 @@ export const PROCEDURE_LINK_OPTIONS: { readonly [K in keyof ProcedureLinkSetting
   engineStartWithoutOrgChart: PROCEDURE_LINK_ENGINE_START_WITHOUT_ORG_CHART,
   engineReasonRequired: PROCEDURE_LINK_ENGINE_REASON_REQUIRED,
 };
+
+/**
+ * Phát khi một tin trong trao đổi công việc/dự án bị xoá: thông báo chuông ("bạn được nhắc", "có tin mới") đã phát vì tin
+ * đó cũng biến mất. Chỉ mang định danh, không mang nội dung tin.
+ */
+export const WORKSPACE_CHAT_MESSAGE_DELETED_EVENT = 'workspace.chat-message.deleted';
+
+export interface WorkspaceChatMessageDeletedPayload {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly actorUserId: string;
+}

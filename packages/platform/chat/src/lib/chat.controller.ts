@@ -2,6 +2,7 @@ import type {
   AddChatMembersRequest,
   CreateDirectChatRequest,
   CreateGroupChatRequest,
+  ForwardChatMessageRequest,
   InitiateChatAttachmentRequest,
   MarkChatReadRequest,
   ReactChatMessageRequest,
@@ -107,6 +108,17 @@ export class ChatController {
     await this.chat.clearHistory(principal, id);
   }
 
+  /**
+   * "Xoá hội thoại" phía mình: xoá lịch sử như `clear` và ẩn cuộc khỏi danh sách của người gọi (không rời nhóm, người
+   * khác không bị ảnh hưởng). Có tin mới thì cuộc hiện lại, chỉ kèm tin sau mốc xoá.
+   */
+  @Post('conversations/:id/delete')
+  @HttpCode(204)
+  async deleteConversation(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    await this.chat.deleteConversation(principal, id);
+  }
+
   /** Mục chia sẻ: `kind` là `media` (ảnh, video), `file` hoặc `link`; `before` là `nextBefore` của trang trước. */
   @Get('conversations/:id/shared')
   async shared(
@@ -176,6 +188,21 @@ export class ChatController {
     return this.chat.messages(await this.access.principal(request), id, { before, limit });
   }
 
+  /**
+   * Tìm tin chữ trong một cuộc (mới → cũ): `q` là từ khoá, `before` là id tin cuối trang trước. Ba đoạn sau `conversations`
+   * nên không đụng `conversations/:id/messages`.
+   */
+  @Get('conversations/:id/messages/search')
+  async searchMessages(
+    @Req() request: Request,
+    @Param('id') id: string,
+    @Query('q') q?: string | string[],
+    @Query('before') before?: string,
+  ) {
+    // Tham số lặp (`?q=a&q=b`) Express đưa vào dạng mảng; chỉ lấy giá trị đầu.
+    return this.chat.searchMessages(await this.access.principal(request), id, { q: Array.isArray(q) ? q[0] : q, before });
+  }
+
   @Post('conversations/:id/messages')
   async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
     const principal = await this.writer(request);
@@ -205,6 +232,27 @@ export class ChatController {
   async recall(@Req() request: Request, @Param('id') id: string) {
     const principal = await this.writer(request);
     return this.chat.recall(principal, id);
+  }
+
+  /** Ghim tin ở đầu cuộc (tối đa `CHAT_MAX_PINS`); trả danh sách tin ghim. */
+  @Put('messages/:id/pin')
+  async pin(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    return this.chat.pinMessage(principal, id);
+  }
+
+  /** Bỏ ghim; trả danh sách tin ghim còn lại. */
+  @Delete('messages/:id/pin')
+  async unpin(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    return this.chat.unpinMessage(principal, id);
+  }
+
+  /** Chuyển tiếp tin (chữ và tệp) sang các cuộc khác của người gọi. */
+  @Post('messages/:id/forward')
+  async forward(@Req() request: Request, @Param('id') id: string, @Body() body: ForwardChatMessageRequest) {
+    const principal = await this.writer(request);
+    return this.chat.forwardMessage(principal, id, body);
   }
 
   @Put('messages/:id/reaction')

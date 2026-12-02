@@ -28,6 +28,7 @@ import { invalidateChatFeed, useChatTimelineInfiniteQuery } from '../chat-feed-s
 import {
   buildTimelineRows,
   chipHueMap,
+  dropDeletedEntries,
   EMPTY_FILTER_DRAFT,
   flattenTimelinePages,
   isTimelineFilterActive,
@@ -49,12 +50,15 @@ import {
   suggestMembers,
   type MentionQuery,
 } from '../mention.model';
+import { canDeleteChatMessage, canEditChatMessage } from '../chat-message-rules';
+import { useChatEditWindow } from '../use-chat-edit-window';
 import { formatDate, formatDateTime } from '../workspace-labels';
 import * as api from '../workspace-api';
 import styles from '../workspace.module.scss';
 import { ChatAttachments, UNKNOWN_ATTACHMENT_NAME } from './chat-attachments';
 import { ChatTimelineFilters } from './chat-timeline-filters';
 import { Choice } from './choice';
+import { ConfirmBox } from './confirm-box';
 import { UploadDialog } from './document-panel';
 import { ContextMenu, type ContextAction } from './project-tree';
 import { Tooltip } from './tooltip';
@@ -65,8 +69,13 @@ import { useFillViewportHeight } from './use-fill-viewport';
 /** Cách đáy tối đa chừng này (px) vẫn coi là "đang đọc tin mới nhất" và tự kéo xuống khi có tin mới. */
 const STICK_TO_BOTTOM_PX = 80;
 const EXCERPT_LENGTH = 90;
-/** Các việc làm được trên một tin, mở từ nút "⋯" hiện khi rê chuột vào tin. */
-const MESSAGE_ACTIONS: readonly ContextAction[] = [{ id: 'reply', label: 'Trả lời' }];
+/**
+ * Các việc làm được trên một tin, mở từ nút "⋯" hiện khi rê chuột vào tin: Trả lời (mọi tin), Sửa (tin của mình, trong cửa sổ
+ * sửa) và Xoá (tin của mình). Luật nằm ở `chat-message-rules`, khớp với server.
+ */
+const REPLY_ACTION: ContextAction = { id: 'reply', label: 'Trả lời' };
+const EDIT_ACTION: ContextAction = { id: 'edit', label: 'Sửa' };
+const DELETE_ACTION: ContextAction = { id: 'delete', label: 'Xoá', danger: true, separatorBefore: true };
 /** Độ rộng cột trái (% của khung) kéo được trong khoảng này, mặc định 60%; nhớ theo máy người dùng. */
 const LEFT_MIN_PCT = 25;
 const LEFT_MAX_PCT = 75;
@@ -95,8 +104,10 @@ export interface ChatTimelinePaneProps {
   readonly canUpload?: boolean;
   /** Gọi sau khi tải tệp lên, để nơi giữ danh sách tài liệu nạp lại. */
   readonly onDocumentUploaded?: () => void;
-  /** Vai trò viewer chỉ đọc nên không có nút "Trả lời" và không có ô chat chung. */
+  /** Vai trò viewer chỉ đọc nên không có nút "Trả lời", "Sửa", "Xoá" và không có ô chat chung. */
   readonly canReply: boolean;
+  /** Người đang xem: chỉ tin của người này mới có "Sửa" và "Xoá" (server cũng chỉ cho người gửi). Vắng thì không có hai nút đó. */
+  readonly currentUserId?: string;
   /** Bấm chip công việc để mở hộp chi tiết của nó. */
   readonly onOpen: (item: WorkItem) => void;
   /** Chỗ trên hàng tab để đặt thanh lọc (xem `ChatTimelineFilters`). */
@@ -146,6 +157,7 @@ export function ChatTimelinePane({
   canUpload = true,
   onDocumentUploaded,
   canReply,
+  currentUserId,
   onOpen,
   toolbarSlot,
 }: ChatTimelinePaneProps) {
@@ -166,7 +178,12 @@ export function ChatTimelinePane({
   const filtering = isTimelineFilterActive(filter);
   const timeline = useChatTimelineInfiniteQuery({ projectId, filter });
   const pages = timeline.data?.pages;
-  const entries = useMemo(() => (pages ? flattenTimelinePages(pages) : []), [pages]);
+  // Tin vừa xoá tại chỗ biến mất ngay, không đợi nạp lại; danh sách nạp sau sẽ không còn tin đó nữa.
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const entries = useMemo(
+    () => (pages ? dropDeletedEntries(flattenTimelinePages(pages), deletedIds) : []),
+    [pages, deletedIds],
+  );
   const columns = useMemo(() => splitTimeline(entries), [entries]);
   const workRows = useMemo(() => buildTimelineRows(columns.work, items), [columns.work, items]);
   const projectRows = useMemo(() => buildTimelineRows(columns.project, items), [columns.project, items]);
@@ -226,7 +243,7 @@ export function ChatTimelinePane({
       toast.error(
         filtering
           ? 'Tin gốc không nằm trong kết quả lọc. Xoá bộ lọc để xem.'
-          : 'Không tìm thấy tin gốc: có thể đã bị thu hồi hoặc quá cũ.',
+          : 'Không tìm thấy tin gốc: có thể đã bị xoá hoặc quá cũ.',
       );
       return;
     }
@@ -300,9 +317,17 @@ export function ChatTimelinePane({
       )}
       renderText={renderText}
       canReply={canReply}
+      currentUserId={currentUserId}
       replying={replyingId === row.key}
       onReply={() => setReplyingId(row.key)}
       onCancelReply={() => setReplyingId(undefined)}
+      // Sửa hay xoá tin của mình: tín hiệu realtime không gửi cho chính người thao tác, nên tự báo để dòng thời gian
+      // và trao đổi của công việc đó tải lại (không kéo cột xuống đáy: tin cũ có thể đang đọc giữa chừng).
+      onChanged={() => invalidateChatFeed(projectId, row.work ? [row.work.id] : [])}
+      onDeleted={() => {
+        setDeletedIds((current) => new Set(current).add(row.entry.message.id));
+        invalidateChatFeed(projectId, row.work ? [row.work.id] : []);
+      }}
       onSent={() => {
         setReplyingId(undefined);
         // Tín hiệu realtime không gửi cho chính người nhắn, nên tự báo để dòng thời gian và trao đổi
@@ -497,9 +522,12 @@ function TimelineMessage({
   attachmentNames,
   renderText,
   canReply,
+  currentUserId,
   replying,
   onReply,
   onCancelReply,
+  onChanged,
+  onDeleted,
   onSent,
   members,
   handles,
@@ -516,9 +544,14 @@ function TimelineMessage({
   attachmentNames: readonly string[];
   renderText: (text: string) => ReactNode;
   canReply: boolean;
+  currentUserId?: string;
   replying: boolean;
   onReply: () => void;
   onCancelReply: () => void;
+  /** Sau khi sửa tin này. */
+  onChanged: () => void;
+  /** Sau khi xoá tin này: tin bị bỏ khỏi danh sách ngay. */
+  onDeleted: () => void;
   onSent: () => void;
   members: readonly ProjectMember[];
   handles: ReturnType<typeof mentionHandles>;
@@ -531,7 +564,34 @@ function TimelineMessage({
   const { message, parent } = entry;
   // Vị trí menu "⋯" của tin này (theo cửa sổ); vắng là đang đóng.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
-  const showMore = canReply && !replying;
+  const [editing, setEditing] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string>();
+  // Sửa chỉ trong cửa sổ 15 phút: nút tự biến mất đúng lúc hết hạn (hook hẹn giờ), không để người dùng bấm rồi nhận lỗi.
+  const mineActive = canReply && canDeleteChatMessage(message, currentUserId);
+  const editWindow = useChatEditWindow(message, mineActive);
+  const canEdit = mineActive && editWindow && canEditChatMessage(message, currentUserId);
+  const actions: readonly ContextAction[] = [
+    ...(canReply ? [REPLY_ACTION] : []),
+    ...(canEdit ? [EDIT_ACTION] : []),
+    ...(mineActive ? [DELETE_ACTION] : []),
+  ];
+  const showMore = actions.length > 0 && !replying && !editing;
+  const remove = async () => {
+    setDeleting(true);
+    setDeleteError(undefined);
+    try {
+      await api.deleteChatMessage(message.id);
+      setDeleteOpen(false);
+      toast.success('Đã xoá tin nhắn.');
+      onDeleted();
+    } catch (cause) {
+      setDeleteError((cause as { message?: string })?.message ?? 'Không xoá được tin nhắn.');
+    } finally {
+      setDeleting(false);
+    }
+  };
   return (
     <article className={styles.timelineMessage} data-message-id={message.id}>
       {showMore ? (
@@ -555,11 +615,16 @@ function TimelineMessage({
         <ContextMenu
           x={menuAt.x}
           y={menuAt.y}
-          actions={MESSAGE_ACTIONS}
+          actions={actions}
           onClose={() => setMenuAt(undefined)}
           onPick={(actionId) => {
             setMenuAt(undefined);
             if (actionId === 'reply') onReply();
+            else if (actionId === 'edit') setEditing(true);
+            else if (actionId === 'delete') {
+              setDeleteError(undefined);
+              setDeleteOpen(true);
+            }
           }}
         />
       ) : null}
@@ -571,28 +636,56 @@ function TimelineMessage({
         <span>{formatDateTime(message.createdAt)}</span>
         {message.isEdited ? <em>đã sửa</em> : null}
       </p>
-      {parent ? (
-        parent.isDeleted ? (
-          <p className={styles.timelineQuote}>
+      {/* Tin gốc đã xoá thì không có dòng trích (xem `dropDeletedEntries`); câu trả lời vẫn hiện. */}
+      {parent && !parent.isDeleted ? (
+        <Tooltip content="Đi tới tin gốc" side="top" align="start">
+          <button
+            type="button"
+            className={styles.timelineQuote}
+            data-slot="reply-quote"
+            onClick={() => onJumpTo(parent.id)}
+          >
             <CornerDownRight size={12} aria-hidden />
-            Trả lời một tin đã thu hồi
-          </p>
-        ) : (
-          <Tooltip content="Đi tới tin gốc" side="top" align="start">
-            <button
-              type="button"
-              className={styles.timelineQuote}
-              data-slot="reply-quote"
-              onClick={() => onJumpTo(parent.id)}
-            >
-              <CornerDownRight size={12} aria-hidden />
-              {`${parentAuthorName ?? ''}: ${excerpt(parent.body)}`}
-            </button>
-          </Tooltip>
-        )
+            {`${parentAuthorName ?? ''}: ${excerpt(parent.body)}`}
+          </button>
+        </Tooltip>
       ) : null}
-      <p className={styles.chatBody}>{renderText(message.body)}</p>
-      <ChatAttachments names={attachmentNames} />
+      {editing ? (
+        <MessageBox
+          autoFocus
+          initialBody={message.body}
+          label="Sửa tin nhắn"
+          members={members}
+          handles={handles}
+          send={async (body, mentions) => {
+            await api.editChatMessage(message.id, { body, mentions });
+            return { droppedMentions: [] };
+          }}
+          successText="Đã sửa tin nhắn."
+          failureText="Không sửa được tin nhắn."
+          nameOf={nameOf}
+          onCancel={() => setEditing(false)}
+          onSent={() => {
+            setEditing(false);
+            onChanged();
+          }}
+        />
+      ) : (
+        <>
+          <p className={styles.chatBody}>{renderText(message.body)}</p>
+          <ChatAttachments names={attachmentNames} />
+        </>
+      )}
+      <ConfirmBox
+        open={deleteOpen}
+        title="Xoá tin nhắn này?"
+        message="Tin sẽ biến mất với mọi người."
+        confirmLabel="Xoá"
+        busy={deleting}
+        error={deleteError}
+        onConfirm={() => void remove()}
+        onCancel={() => setDeleteOpen(false)}
+      />
       {replying ? (
         <MessageBox
           autoFocus
@@ -700,8 +793,9 @@ function ProjectComposer({
  * Ô soạn tin dùng chung cho "Trả lời" và chat chung: Enter gửi, Shift+Enter xuống dòng, Esc huỷ (nếu có nút huỷ).
  * Cách gửi do bên gọi truyền vào, nên ô này không biết tin đi vào kênh nào.
  */
-function MessageBox({
+export function MessageBox({
   label,
+  initialBody,
   members,
   handles,
   send,
@@ -733,10 +827,12 @@ function MessageBox({
   failureText: string;
   nameOf: (userId: string) => string;
   autoFocus?: boolean;
+  /** Nội dung có sẵn trong ô (sửa tin: bản hiện tại); con trỏ đặt ở cuối khi mở. */
+  initialBody?: string;
   onCancel?: () => void;
   onSent: () => void;
 }) {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialBody ?? '');
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -761,6 +857,13 @@ function MessageBox({
     document.addEventListener('mousedown', close, true);
     return () => document.removeEventListener('mousedown', close, true);
   }, [attachOpen]);
+
+  // Sửa tin: đặt con trỏ ở cuối nội dung có sẵn để gõ tiếp ngay.
+  useEffect(() => {
+    const element = input.current;
+    if (autoFocus && initialBody && element) element.setSelectionRange(element.value.length, element.value.length);
+    // Chỉ lúc mở ô.
+  }, []);
 
   // Mặc định cao bằng nút (một dòng); gõ nhiều dòng thì cao dần tới mức trần rồi mới cuộn.
   useLayoutEffect(() => {

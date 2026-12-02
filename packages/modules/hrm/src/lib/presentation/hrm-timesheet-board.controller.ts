@@ -1,4 +1,6 @@
 import type {
+  HrmBoardCalendarDay,
+  HrmBoardEmployee,
   HrmBoardFlag,
   HrmMonthCloseState,
   HrmTimesheetBoard,
@@ -44,6 +46,72 @@ const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 /** Số nhân viên nạp mỗi lượt khi quét cờ lọc toàn tháng, để không giữ cả công ty trong bộ nhớ. */
 const SCAN_CHUNK = 100;
+/**
+ * Bộ nhớ đệm ngắn cho kết quả quét bảng công của một tháng (mọi nhân viên khớp tìm kiếm): chuyển trang, đổi bộ lọc nhanh hay cỡ trang
+ * không phải tính lại cả tháng của cả công ty. Hết hạn sau vài giây nên đơn vừa duyệt hiện lên gần như ngay; các thao tác ghi của chính
+ * màn này (tính công, chốt, mở lại, điều chỉnh) xoá đệm ngay. Khoá gồm cả danh sách nhân viên, ngày hiện tại và trạng thái kỳ công.
+ */
+const SCAN_CACHE_TTL_MS = 15_000;
+const SCAN_CACHE_MAX = 24;
+interface BoardScan {
+  readonly employees: ReadonlyMap<string, HrmBoardEmployee>;
+  readonly flags: ReadonlyMap<string, ReadonlySet<HrmBoardFlag>>;
+  readonly calendar: HrmBoardCalendarDay[];
+}
+const scanCache = new Map<string, { at: number; scan: Promise<BoardScan> }>();
+
+/** Xoá đệm quét: gọi sau mọi thao tác ghi làm đổi số liệu bảng công. */
+export function clearBoardScanCache(): void {
+  scanCache.clear();
+}
+
+/** Giao dịch ghi của màn này (tính công, chốt, mở lại, điều chỉnh): xong (kể cả lỗi) thì xoá đệm quét để lần xem sau thấy số mới. */
+async function writeTransaction<T>(...args: Parameters<typeof hrmTransaction<T>>): Promise<T> {
+  try {
+    return await hrmTransaction(...args);
+  } finally {
+    clearBoardScanCache();
+  }
+}
+
+async function scanBoard(
+  pool: Parameters<typeof loadBoard>[0],
+  tenantId: string,
+  boardInput: Omit<Parameters<typeof loadBoard>[2], 'employeeIds'>,
+  allIds: readonly string[],
+): Promise<BoardScan> {
+  const key = [tenantId, boardInput.from, boardInput.to, boardInput.today, boardInput.lockedPeriodId ?? '', boardInput.periodId ?? '', allIds.join(',')].join('|');
+  const now = Date.now();
+  const hit = scanCache.get(key);
+  if (hit && now - hit.at < SCAN_CACHE_TTL_MS) return hit.scan;
+  const scan = (async (): Promise<BoardScan> => {
+    const employees = new Map<string, HrmBoardEmployee>();
+    const flags = new Map<string, ReadonlySet<HrmBoardFlag>>();
+    let calendar: HrmBoardCalendarDay[] | null = null;
+    for (let i = 0; i < allIds.length; i += SCAN_CHUNK) {
+      const scanned = await loadBoard(pool, tenantId, { ...boardInput, employeeIds: allIds.slice(i, i + SCAN_CHUNK) });
+      calendar ??= scanned.calendar;
+      for (const employee of scanned.employees) {
+        employees.set(employee.employeeId, employee);
+        flags.set(employee.employeeId, boardFlagsOf(employee));
+      }
+    }
+    // Không có nhân viên nào khớp: vẫn cần lịch chung của tháng cho khung bảng.
+    calendar ??= (await loadBoard(pool, tenantId, { ...boardInput, employeeIds: [] })).calendar;
+    return { employees, flags, calendar };
+  })();
+  scanCache.set(key, { at: now, scan });
+  // Quét lỗi thì không giữ lại; đệm quá lớn thì bỏ mục cũ nhất.
+  scan.catch(() => {
+    if (scanCache.get(key)?.scan === scan) scanCache.delete(key);
+  });
+  while (scanCache.size > SCAN_CACHE_MAX) {
+    const oldest = scanCache.keys().next().value;
+    if (oldest === undefined) break;
+    scanCache.delete(oldest);
+  }
+  return scan;
+}
 
 /** Cặp ký tự có dấu -> không dấu (cả chữ hoa và thường) để tìm kiếm tiếng Việt không dấu ngay trong SQL. */
 const ACCENTED: Record<string, string> = {
@@ -165,27 +233,21 @@ export class HrmTimesheetBoardController {
     // nếu chỉ lọc trong trang đang xem thì kết quả đổi theo cỡ trang.
     const counts: Record<HrmBoardFlag | 'ALL', number> = emptyFlagCounts(allIds.length);
     const matched: string[] = [];
-    for (let i = 0; i < allIds.length; i += SCAN_CHUNK) {
-      const chunk = allIds.slice(i, i + SCAN_CHUNK);
-      const scanned = await loadBoard(pool, tenantId, { ...boardInput, employeeIds: chunk });
-      const flagsById = new Map(scanned.employees.map((e) => [e.employeeId, boardFlagsOf(e)]));
-      for (const id of chunk) {
-        const flags = flagsById.get(id) ?? new Set<HrmBoardFlag>();
-        for (const f of flags) counts[f] += 1;
-        if (!flag || flags.has(flag)) matched.push(id);
-      }
+    // Quét một lần cho cả tháng (có đệm ngắn), rồi tính số đếm, lọc và phân trang trên kết quả đó.
+    const scan = await scanBoard(pool, tenantId, boardInput, allIds);
+    for (const id of allIds) {
+      const flags = scan.flags.get(id) ?? new Set<HrmBoardFlag>();
+      for (const f of flags) counts[f] += 1;
+      if (!flag || flags.has(flag)) matched.push(id);
     }
     const pageIds = matched.slice((page - 1) * pageSize, page * pageSize);
-    const loaded = await loadBoard(pool, tenantId, { ...boardInput, employeeIds: pageIds });
-    const order = new Map(pageIds.map((id, i) => [id, i]));
-    const employees = [...loaded.employees].sort(
-      (x, y) => (order.get(x.employeeId) ?? 0) - (order.get(y.employeeId) ?? 0),
-    );
+    const boardCalendar = scan.calendar;
+    const employees = pageIds.map((id) => scan.employees.get(id)).filter((e): e is HrmBoardEmployee => Boolean(e));
     return {
       data: {
         month,
         canViewAll,
-        calendar: loaded.calendar,
+        calendar: boardCalendar,
         employees,
         meta: { total: matched.length, page, pageSize, counts },
       },
@@ -214,8 +276,11 @@ export class HrmTimesheetBoardController {
     const range = parseMonth(month);
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.timesheet.calculate');
     return {
-      data: await hrmTransaction(pool, async (db) => {
+      data: await writeTransaction(pool, async (db) => {
         await closeMonthRequests(db, tenantId, principal.userId, range);
+        // Chốt đơn từ là chốt luôn dữ liệu đầu vào của công (không còn đơn nào đổi được): tính công của tháng ngay trong cùng giao dịch,
+        // người dùng khỏi bấm "Tính công" riêng. Chốt công sau đó chủ yếu để chốt quỹ nghỉ bù và khoá bảng công.
+        await calculateMonth(db, tenantId, principal.userId, range);
         return monthCloseState(db, tenantId, range, undefined, { lockBlockers: false });
       }),
     };
@@ -231,7 +296,7 @@ export class HrmTimesheetBoardController {
     const range = parseMonth(month);
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.timesheet.calculate');
     return {
-      data: await hrmTransaction(pool, async (db) => {
+      data: await writeTransaction(pool, async (db) => {
         const result = await calculateMonth(db, tenantId, principal.userId, range);
         return { ...(await monthCloseState(db, tenantId, range, undefined, { lockBlockers: false })), result };
       }),
@@ -262,7 +327,7 @@ export class HrmTimesheetBoardController {
         throw new BadRequestException('Số công không hợp lệ');
     if (body?.paidMinutes === undefined && body?.workdayUnits === undefined)
       throw new BadRequestException('Cần nhập số công hoặc phút công hưởng lương');
-    const row = await hrmTransaction(pool, (db) =>
+    const row = await writeTransaction(pool, (db) =>
       adjustMonthDay(db, tenantId, principal.userId, range, employeeId, date, {
         paidMinutes: body.paidMinutes,
         workdayUnits: body.workdayUnits,
@@ -281,7 +346,7 @@ export class HrmTimesheetBoardController {
     const range = parseMonth(month);
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.timesheet.calculate');
     return {
-      data: await hrmTransaction(pool, async (db) => {
+      data: await writeTransaction(pool, async (db) => {
         await closeMonth(db, tenantId, principal.userId, range);
         return monthCloseState(db, tenantId, range);
       }),
@@ -298,7 +363,7 @@ export class HrmTimesheetBoardController {
     const range = parseMonth(month);
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.timesheet.reopen');
     return {
-      data: await hrmTransaction(pool, async (db) => {
+      data: await writeTransaction(pool, async (db) => {
         await reopenMonth(db, tenantId, principal.userId, range, reason);
         return monthCloseState(db, tenantId, range, undefined, { lockBlockers: false });
       }),

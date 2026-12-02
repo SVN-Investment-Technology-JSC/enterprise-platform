@@ -51,9 +51,11 @@ import type {
   SaveWorkspaceLabelSettingsRequest,
   SaveProjectGroupRequest,
   SaveProjectRoleRequest,
+  ReactChatMessageRequest,
   ReplyChatMessageRequest,
   SendChatMessageRequest,
   SetProjectMembersRequest,
+  UpdateChatInboxPrefsRequest,
   UpdateChatMessageRequest,
   UpdateDocumentAudienceRequest,
   UpdateEventRequest,
@@ -812,6 +814,13 @@ export class WorkspaceController {
     return this.execute(() => this.documents.archive(this.actor(request), id));
   }
 
+  /** Bỏ tệp vừa tải lên khung trao đổi mà chưa gửi (chỉ tệp của chính mình, vừa tải lên, chưa nằm trong tin nào). */
+  @Post('documents/:id/discard-chat-upload')
+  @HttpCode(204)
+  async discardChatUpload(@Req() request: WorkspaceRequest, @Param('id') id: string): Promise<void> {
+    await this.execute(() => this.documents.discardUnsentChatUpload(this.actor(request), id));
+  }
+
   @Post('documents/:id/links')
   @HttpCode(201)
   linkDocument(
@@ -887,6 +896,25 @@ export class WorkspaceController {
   }
 
   /**
+   * Tìm tin trong luồng của một node (mới → cũ, từ khoá `q`, trang kế bằng `before`). Bốn đoạn đường dẫn nên không bị
+   * `chat/:entityType/:entityId` bắt nhầm.
+   */
+  @Get('chat/:entityType/:entityId/search')
+  chatThreadSearch(
+    @Req() request: WorkspaceRequest,
+    @Param('entityType') entityType: string,
+    @Param('entityId') entityId: string,
+    @Query('q') q?: string | string[],
+    @Query('before') before?: string,
+  ) {
+    // Tham số lặp (`?q=a&q=b`) Express đưa vào dạng mảng; chỉ lấy giá trị đầu.
+    const text = Array.isArray(q) ? q[0] : q;
+    return this.execute(() =>
+      this.chat.search(this.actor(request), entityType, entityId, text, before || undefined),
+    );
+  }
+
+  /**
    * Ai cần nhận tín hiệu "đang nhập" của một node.
    *
    * Dịch vụ realtime gọi bằng cookie của người đang gõ để kiểm quyền và lấy danh
@@ -940,6 +968,28 @@ export class WorkspaceController {
   @Delete('chat/messages/:id')
   deleteChatMessage(@Req() request: WorkspaceRequest, @Param('id') id: string) {
     return this.execute(() => this.chat.remove(this.actor(request), id));
+  }
+
+  /** Thả (hoặc bỏ, `reaction: null`) cảm xúc của người gọi cho một tin. */
+  @Put('chat/messages/:id/reaction')
+  reactChatMessage(
+    @Req() request: WorkspaceRequest,
+    @Param('id') id: string,
+    @Body() body: ReactChatMessageRequest,
+  ) {
+    return this.execute(() => this.chat.react(this.actor(request), id, (body ?? {}).reaction ?? null));
+  }
+
+  /** Ghim một tin vào đầu luồng; trả danh sách tin ghim. */
+  @Put('chat/messages/:id/pin')
+  pinChatMessage(@Req() request: WorkspaceRequest, @Param('id') id: string) {
+    return this.execute(() => this.chat.pin(this.actor(request), id));
+  }
+
+  /** Bỏ ghim một tin; trả danh sách tin ghim còn lại. */
+  @Delete('chat/messages/:id/pin')
+  unpinChatMessage(@Req() request: WorkspaceRequest, @Param('id') id: string) {
+    return this.execute(() => this.chat.unpin(this.actor(request), id));
   }
 
   @Get('projects/:id/chat-feed')
@@ -1009,6 +1059,53 @@ export class WorkspaceController {
    *
    * Cây 200 node vẫn chỉ tốn một request để biết chỗ nào cần tô chấm đỏ.
    */
+  /**
+   * Hộp thư trao đổi công việc của người gọi (tab "Công việc" trong khung chat nội bộ): kênh công việc có liên quan, mới nhất
+   * trước, kèm thông tin dự án/công việc và số chưa đọc. Tiền tố `chat-inbox` riêng để không bị `chat/:entityType/:entityId` bắt nhầm.
+   */
+  @Get('chat-inbox')
+  chatInbox(@Req() request: WorkspaceRequest, @Query('before') before?: string, @Query('limit') limit?: string) {
+    return this.execute(() =>
+      this.chat.inbox(this.actor(request), {
+        before: before || undefined,
+        limit: limit === undefined || limit === '' ? undefined : Number(limit),
+      }),
+    );
+  }
+
+  /** Tổng chưa đọc của hộp thư trao đổi công việc, nhẹ: khung chat gọi mỗi khi có tín hiệu realtime. */
+  @Get('chat-inbox/unread')
+  chatInboxUnread(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.chat.inboxUnread(this.actor(request)));
+  }
+
+  /**
+   * Tuỳ chọn riêng của người dùng cho kênh trao đổi một công việc (ghim, tắt thông báo có hạn, chưa đọc, ẩn); trả lại dòng hộp thư.
+   * Hai đường `chat-inbox/...` này đặt trước `chat/:entityType/:entityId` và chỉ ghi phía mình.
+   */
+  @Patch('chat-inbox/:workItemId/prefs')
+  chatInboxPrefs(
+    @Req() request: WorkspaceRequest,
+    @Param('workItemId') workItemId: string,
+    @Body() body: UpdateChatInboxPrefsRequest,
+  ) {
+    return this.execute(() => this.chat.updateInboxPrefs(this.actor(request), workItemId, body));
+  }
+
+  /** Xoá hội thoại công việc phía mình (mốc xoá + ẩn); người khác vẫn thấy đủ. */
+  @Post('chat-inbox/:workItemId/delete')
+  @HttpCode(204)
+  async chatInboxDelete(@Req() request: WorkspaceRequest, @Param('workItemId') workItemId: string): Promise<void> {
+    await this.execute(() => this.chat.deleteInboxConversation(this.actor(request), workItemId));
+  }
+
+  /** Đánh dấu đã đọc một trao đổi công việc từ danh sách hộp thư (không tải luồng); chỉ ghi phía mình. */
+  @Post('chat-inbox/:workItemId/read')
+  @HttpCode(204)
+  async chatInboxRead(@Req() request: WorkspaceRequest, @Param('workItemId') workItemId: string): Promise<void> {
+    await this.execute(() => this.chat.markInboxRead(this.actor(request), workItemId));
+  }
+
   @Get('projects/:id/unread')
   projectUnread(@Req() request: WorkspaceRequest, @Param('id') id: string) {
     return this.execute(() => this.chat.unread(this.actor(request), id));
@@ -1090,11 +1187,12 @@ export class WorkspaceController {
     @Query('q') q?: string,
     @Query('fields') fields?: string,
     @Query('personIds') personIds?: string,
+    @Query('focus') focus?: string,
   ) {
     return this.execute(() =>
       this.myWorkService.overview(
         this.actor(request),
-        { status, priority, projectId, q, fields, personIds },
+        { status, priority, projectId, focus, q, fields, personIds },
         sort,
       ),
     );
@@ -1119,12 +1217,13 @@ export class WorkspaceController {
     @Query('q') q?: string,
     @Query('fields') fields?: string,
     @Query('personIds') personIds?: string,
+    @Query('focus') focus?: string,
   ) {
     return this.execute(() =>
       this.myWorkService.groupItems(
         this.actor(request),
         projectId,
-        { status, priority, q, fields, personIds },
+        { status, priority, focus, q, fields, personIds },
         sort,
         page,
         pageSize,
@@ -1142,6 +1241,7 @@ export class WorkspaceController {
     @Query('q') q?: string,
     @Query('fields') fields?: string,
     @Query('personIds') personIds?: string,
+    @Query('focus') focus?: string,
   ) {
     return this.execute(() =>
       this.myWorkService.standalonePage(
@@ -1151,6 +1251,7 @@ export class WorkspaceController {
         pageSize,
         undefined,
         { q, fields, personIds },
+        focus,
       ),
     );
   }

@@ -1,8 +1,11 @@
 import {
+  PROCEDURE_COMMENT_DELETED,
   PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED,
+  PROCEDURE_INSTANCE_REOPENED,
   PROCEDURE_INSTANCE_REVERSED,
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInstance,
+  type ProcedureInstanceReopenedPayload,
   type ProcedureInstanceReversedPayload,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MAX_MENTION_RECIPIENTS } from '../domain/procedure-mentions.js';
@@ -15,10 +18,12 @@ export interface ProcedureNotificationEvent {
     | 'procedure.step.processed'
     | 'procedure.instance.completed'
     | 'procedure.mention.created'
+    | typeof PROCEDURE_COMMENT_DELETED
     | 'procedure.subtask.assigned'
     | typeof PROCEDURE_APPROVAL_NOT_REQUIRED
     | typeof PROCEDURE_INSTANCE_RELINKED
     | typeof PROCEDURE_INSTANCE_REVERSED
+    | typeof PROCEDURE_INSTANCE_REOPENED
     | typeof PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED;
   readonly aggregateType: 'procedure-instance';
   readonly aggregateId: string;
@@ -98,9 +103,10 @@ function submitters(instance: ProcedureInstance) {
 }
 
 /**
- * Thông báo "bạn được nhắc" cho từng trao đổi MỚI có nhắc tên người.
+ * Thông báo "bạn được nhắc" cho từng trao đổi MỚI có nhắc tên người, và cho người MỚI được nhắc khi một trao đổi được sửa.
  *
- * Chỉ nhìn các mục `comment` chưa có ở bản trước, nên sửa/ghi lại hồ sơ không báo lại những lần nhắc cũ.
+ * Chỉ nhìn các mục `comment` chưa có ở bản trước hoặc vừa đổi `editedAt`, nên ghi lại hồ sơ không báo lại những lần nhắc cũ và sửa
+ * trao đổi không báo lại người đã được nhắc.
  * Không báo cho chính người gửi. `mentions` là id người dùng (giao diện đã mở rộng chức danh/đơn vị
  * thành từng người), nên không cần giải sơ đồ tổ chức ở đây.
  */
@@ -108,12 +114,16 @@ export function procedureMentionEvents(
   prior: ProcedureInstance | undefined,
   instance: ProcedureInstance,
 ): readonly ProcedureNotificationEvent[] {
-  const known = new Set((prior?.activity ?? []).map((entry) => entry.id));
+  const before = new Map((prior?.activity ?? []).map((entry) => [entry.id, entry]));
   const events: ProcedureNotificationEvent[] = [];
   for (const entry of instance.activity) {
-    if (known.has(entry.id) || entry.action !== 'comment' || !entry.mentions?.length) continue;
+    if (entry.action !== 'comment' || !entry.mentions?.length) continue;
+    const old = before.get(entry.id);
+    // Trao đổi đã có: chỉ khi vừa được sửa, và chỉ người MỚI được nhắc (người đã được báo ở lần gửi hoặc lần sửa trước thì không báo lại).
+    if (old && old.editedAt === entry.editedAt) continue;
+    const alreadyNotified = new Set(old?.mentions ?? []);
     const recipients = [...new Set(entry.mentions)]
-      .filter((userId) => userId && userId !== entry.actorId)
+      .filter((userId) => userId && userId !== entry.actorId && !alreadyNotified.has(userId))
       .slice(0, MAX_MENTION_RECIPIENTS);
     if (recipients.length === 0) continue;
     const body = (entry.comment ?? '').replace(/\s+/g, ' ').trim();
@@ -136,6 +146,27 @@ export function procedureMentionEvents(
     });
   }
   return events;
+}
+
+/**
+ * Trao đổi vừa bị xoá: một sự kiện cho mỗi trao đổi mới có dấu vết xoá (`deletedComments`) so với bản trước, để
+ * notification-worker xoá thông báo "bạn được nhắc" đã phát vì trao đổi đó. Chỉ mang định danh, không mang nội dung. Ghi lại hồ sơ
+ * mà không xoá thêm gì thì không phát lại (so với bản trước).
+ */
+export function procedureCommentDeletedEvents(
+  prior: ProcedureInstance | undefined,
+  instance: ProcedureInstance,
+): readonly ProcedureNotificationEvent[] {
+  if (!prior) return [];
+  const known = new Set((prior.deletedComments ?? []).map((trace) => trace.id));
+  return (instance.deletedComments ?? [])
+    .filter((trace) => !known.has(trace.id))
+    .map((trace) => ({
+      type: PROCEDURE_COMMENT_DELETED,
+      aggregateType: 'procedure-instance' as const,
+      aggregateId: instance.id,
+      payload: { commentId: trace.id, instanceId: instance.id, deletedBy: trace.deletedBy },
+    }));
 }
 
 /**
@@ -437,6 +468,7 @@ export function procedureNotificationEvents(
   for (const instance of after) {
     const prior = previous.get(instance.id);
     events.push(...procedureMentionEvents(prior, instance));
+    events.push(...procedureCommentDeletedEvents(prior, instance));
     events.push(...procedureStepProcessedEvents(prior, instance));
     events.push(...procedureApprovalNotRequiredEvents(prior, instance));
     events.push(...procedureRelinkedEvents(prior, instance));
@@ -490,6 +522,34 @@ export function procedureNotificationEvents(
             ? { replacedByInstanceId: instance.replacedByInstanceId ?? instance.deletion?.replacedByInstanceId }
             : {}),
         },
+      });
+    }
+
+    // Hồ sơ đã hoàn thành được mở lại về đang chạy (huỷ ghi sổ ở bước Tài chính): module liên kết (Workspace) đưa phần việc của
+    // mình về "chưa xong". Không có thông báo cho người dùng: người giữ bước nhận "Đến lượt bạn xử lý" ở trên.
+    if (prior?.status === 'completed' && instance.status === 'running') {
+      const workItemId =
+        instance.workspaceLink?.workItemId ??
+        (instance.sourceType === 'workspace_work_item' ? instance.sourceId : undefined);
+      const reopening = instance.activity.find((entry) => entry.action === 'withdraw' && !prior.activity.some((known) => known.id === entry.id));
+      const reopened: ProcedureInstanceReopenedPayload = {
+        instanceId: instance.id,
+        instanceCode: instance.code,
+        title: instance.title,
+        definitionId: instance.definitionId,
+        sourceType: instance.sourceType,
+        sourceId: instance.sourceId,
+        workItemId,
+        projectId: instance.workspaceLink?.projectId,
+        reason: reopening?.comment?.trim() || reopening?.summary || 'Hồ sơ được mở lại.',
+        reopenedBy: reopening?.actorId ?? PROCEDURE_SYSTEM_ACTOR_ID,
+        reopenedByName: reopening?.actorName,
+      };
+      events.push({
+        type: PROCEDURE_INSTANCE_REOPENED,
+        aggregateType: 'procedure-instance',
+        aggregateId: instance.id,
+        payload: { ...reopened },
       });
     }
 

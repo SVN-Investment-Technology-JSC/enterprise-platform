@@ -236,6 +236,42 @@ describe('NotificationProvider', () => {
     expect(screen.getByLabelText('sequence').textContent).toBe('11');
   });
 
+  it('reloads the list after a reconnect sync that carries a summary event (notifications of a deleted message are gone on the server)', async () => {
+    const list = jest.fn().mockResolvedValueOnce({ items: [first, second] }).mockResolvedValue({ items: [second] });
+    const fixture = fakeClient({
+      list,
+      summary: jest.fn().mockResolvedValue({ unreadCount: 2, lastSequence: 11 }),
+      sync: jest.fn().mockResolvedValue({
+        resetRequired: false,
+        events: [
+          {
+            id: 'event-12',
+            event: 'notification.summary-updated',
+            version: 1,
+            tenantId: 'tenant-a',
+            userId: 'user-a',
+            sequence: 12,
+            occurredAt: '2026-10-01T09:00:00.000Z',
+            data: { summary: { unreadCount: 1, lastSequence: 12 } },
+          },
+        ],
+        summary: { unreadCount: 1, lastSequence: 12 },
+      } satisfies NotificationSyncResult),
+    });
+    render(
+      <NotificationProvider client={fixture.client}>
+        <Probe />
+      </NotificationProvider>,
+    );
+    await waitFor(() => expect(screen.getByLabelText('notifications').textContent).toBe('2'));
+
+    await act(async () => fixture.getHandlers()?.onConnected());
+
+    await waitFor(() => expect(screen.getByLabelText('notifications').textContent).toBe('1'));
+    expect(screen.getByLabelText('unread').textContent).toBe('1');
+    expect(screen.getByLabelText('sequence').textContent).toBe('12');
+  });
+
   it('routes chat signals to the realtime bus without touching the notification sequence', async () => {
     const fixture = fakeClient();
     await renderProvider(fixture.client);

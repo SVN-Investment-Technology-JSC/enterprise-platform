@@ -301,6 +301,22 @@ export class ChatEditForbiddenError extends WorkspaceError {
   }
 }
 
+/**
+ * Tính năng chat cần bảng/cột của migration mới mà tenant chưa chạy (cảm xúc, ghim tin).
+ *
+ * 503 như `WorkspaceSchemaNotReadyError`: thử lại sau khi cập nhật dữ liệu xong, không phải lỗi của người dùng.
+ */
+export class ChatFeatureNotReadyError extends WorkspaceError {
+  constructor() {
+    super(
+      'CHAT_FEATURE_NOT_READY',
+      'Tính năng này đang được cập nhật cho đơn vị của bạn. Vui lòng thử lại sau ít phút.',
+      503,
+    );
+    Object.setPrototypeOf(this, ChatFeatureNotReadyError.prototype);
+  }
+}
+
 export class DocumentNotFoundError extends WorkspaceError {
   constructor(reference: string) {
     super('DOCUMENT_NOT_FOUND', `Tài liệu ${reference} không tồn tại.`, 404);

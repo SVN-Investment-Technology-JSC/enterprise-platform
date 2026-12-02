@@ -726,7 +726,7 @@ export const loadUnread = (projectId: string) =>
 /**
  * Id của người đang đăng nhập.
  *
- * Chat cần biết tin nào là của mình để canh phải và cho phép thu hồi. Guard
+ * Chat cần biết tin nào là của mình để canh phải và cho phép sửa, xoá. Guard
  * đã gắn danh tính vào mỗi request phía server, nhưng giao diện vẫn phải tự
  * hỏi một lần — không có endpoint nào của Workspace trả về nó.
  */
@@ -893,13 +893,14 @@ export const loadMyWork = () => request<MyWorkSummary>('/my-work', { cache: 'no-
 
 /** Bộ lọc và cách xếp thành chuỗi truy vấn; giá trị rỗng thì bỏ qua. */
 const myWorkParams = (
-  filter: Pick<MyWorkFilter, 'status' | 'priority'>,
+  filter: Pick<MyWorkFilter, 'status' | 'priority' | 'focus'>,
   sort: MyWorkSortKey,
   search?: MyWorkSearch,
 ) => {
   const params = new URLSearchParams();
   if (filter.status) params.set('status', filter.status);
   if (filter.priority) params.set('priority', filter.priority);
+  if (filter.focus) params.set('focus', filter.focus);
   params.set('sort', sort);
   appendMyWorkSearch(params, search);
   return params;
@@ -928,7 +929,7 @@ export const loadMyWorkProjectLoad = () =>
 /** Một trang dòng việc của MỘT dự án (page tính từ 1). */
 export const loadMyWorkGroupItems = (
   projectId: string,
-  filter: Pick<MyWorkFilter, 'status' | 'priority'>,
+  filter: Pick<MyWorkFilter, 'status' | 'priority' | 'focus'>,
   sort: MyWorkSortKey,
   page: number,
   pageSize: number,
@@ -941,8 +942,15 @@ export const loadMyWorkGroupItems = (
 };
 
 /** Một trang việc ngoài dự án của tôi. */
-export const loadMyWorkStandalonePage = (sort: MyWorkSortKey, page: number, pageSize: number, search?: MyWorkSearch) => {
+export const loadMyWorkStandalonePage = (
+  sort: MyWorkSortKey,
+  page: number,
+  pageSize: number,
+  search?: MyWorkSearch,
+  focus?: MyWorkFilter['focus'],
+) => {
   const params = new URLSearchParams({ sort, page: String(page), pageSize: String(pageSize) });
+  if (focus) params.set('focus', focus);
   appendMyWorkSearch(params, search);
   return request<MyWorkStandalonePage>(`/my-work/standalone?${params}`, { cache: 'no-store' });
 };

@@ -5,7 +5,7 @@ import { HrmContextService } from '../infrastructure/hrm-context.service';
 import { calculateTimesheet } from '../infrastructure/hrm-timesheet-calculation';
 import { adjustTimesheetLine } from '../infrastructure/hrm-timesheet-adjust';
 import { lockTimesheetPeriod, reopenTimesheetPeriod } from '../infrastructure/hrm-timesheet-period';
-import { HrmTimesheetBoardController, normalizeSearch } from './hrm-timesheet-board.controller';
+import { HrmTimesheetBoardController, clearBoardScanCache, normalizeSearch } from './hrm-timesheet-board.controller';
 
 jest.mock('@enterprise-platform/platform-identity', () => ({ PlatformIdentityService: class {} }));
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
@@ -97,7 +97,10 @@ function setup(permissions: string[], fixture: Partial<Fixture> = {}) {
   return { controller: new HrmTimesheetBoardController(service), fx, calls, audits, query };
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  clearBoardScanCache();
+});
 
 describe('GET /timesheet-board: phạm vi do server quyết định', () => {
   it('có hrm.timesheet.read: xem mọi nhân viên, canViewAll = true', async () => {
@@ -173,6 +176,32 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
     expect((await controller.board(req, PAST, undefined, undefined, undefined, undefined, undefined, 'ALL')).data.meta.total).toBe(2);
   });
 
+  it('đệm quét ngắn: chuyển trang, đổi cờ lọc hay cỡ trang không tính lại cả tháng; thao tác ghi thì xoá đệm', async () => {
+    const { controller, calls } = setup(['hrm.timesheet.read', 'hrm.timesheet.calculate']);
+    const scans = () => calls.filter((c) => c.sql.includes('FROM hrm_schema.employee_directory') && Array.isArray(c.params[1])).length;
+    await controller.board(req, PAST);
+    const first = scans();
+    expect(first).toBeGreaterThan(0);
+    await controller.board(req, PAST, undefined, undefined, '2', '1');
+    await controller.board(req, PAST, undefined, undefined, '1', '50', undefined, 'ABNORMAL');
+    expect(scans()).toBe(first); // cùng tháng, cùng danh sách nhân viên: dùng lại kết quả quét
+    await controller.calculate(req, PAST);
+    await controller.board(req, PAST);
+    expect(scans()).toBeGreaterThan(first); // tính công xong phải quét lại để thấy số mới
+  });
+
+  it('đệm quét tách theo tháng và theo danh sách nhân viên (tìm kiếm khác nhau không dùng chung)', async () => {
+    const { controller, calls } = setup(['hrm.timesheet.read']);
+    const scans = () => calls.filter((c) => c.sql.includes('FROM hrm_schema.employee_directory') && Array.isArray(c.params[1])).length;
+    await controller.board(req, PAST);
+    const first = scans();
+    await controller.board(req, '2020-02');
+    expect(scans()).toBeGreaterThan(first);
+    const second = scans();
+    await controller.board(req, PAST, ME);
+    expect(scans()).toBeGreaterThan(second);
+  });
+
   it('flag không hợp lệ: 400', async () => {
     const { controller } = setup(['hrm.timesheet.read']);
     await expect(controller.board(req, PAST, undefined, undefined, undefined, undefined, undefined, 'FOO')).rejects.toMatchObject({ status: 400 });
@@ -226,6 +255,14 @@ describe('POST /timesheet-months/:month/close-requests', () => {
     expect(audits).toContain('TIMESHEET_REQUESTS_CLOSED');
     expect(data.month.state).toBe('REQUESTS_CLOSED');
     expect(data.month.requestsClosedAt).not.toBeNull();
+  });
+
+  it('chốt đơn từ tính công của tháng luôn (không cần bấm Tính công riêng), sau khi đã chốt đơn từ', async () => {
+    const { controller, audits } = setup(['hrm.timesheet.calculate']);
+    await controller.closeRequests(req, PAST);
+    expect(calculateTimesheet).toHaveBeenCalledTimes(1);
+    expect(audits).toEqual(expect.arrayContaining(['TIMESHEET_REQUESTS_CLOSED', 'TIMESHEET_CALCULATED']));
+    expect(audits.indexOf('TIMESHEET_REQUESTS_CLOSED')).toBeLessThan(audits.indexOf('TIMESHEET_CALCULATED'));
   });
 
   it('phản hồi sau chốt đơn từ không nạp bảng công để tính điều kiện chốt công (tốn nhiều nhất)', async () => {
@@ -308,12 +345,21 @@ describe('POST /timesheet-months/:month/close (chốt công)', () => {
     expect(calculateTimesheet).not.toHaveBeenCalled();
   });
 
-  it('đủ điều kiện: tính lại rồi khóa bằng luật khóa sẵn có, có audit', async () => {
+  it('chưa có lần tính công khớp dữ liệu (calculated_at trống): tính lại rồi khóa bằng luật khóa sẵn có, có audit', async () => {
     const { controller, audits } = setup(['hrm.timesheet.calculate'], { periods: [period()] });
     await controller.close(req, PAST);
     expect(calculateTimesheet).toHaveBeenCalledWith(expect.anything(), 'tenant', 'p1');
     expect(lockTimesheetPeriod).toHaveBeenCalledWith(expect.anything(), 'tenant', 'p1', USER);
     expect(audits).toEqual(expect.arrayContaining(['TIMESHEET_CALCULATED', 'TIMESHEET_MONTH_CLOSED']));
+  });
+
+  it('bảng công đã tính và dữ liệu không đổi từ đó (calculated_at còn): chốt công chỉ khóa, không tính lại', async () => {
+    const { controller, audits } = setup(['hrm.timesheet.calculate'], { periods: [period({ calculated_at: '2020-02-01T01:00:00.000Z' })] });
+    await controller.close(req, PAST);
+    expect(calculateTimesheet).not.toHaveBeenCalled();
+    expect(lockTimesheetPeriod).toHaveBeenCalledWith(expect.anything(), 'tenant', 'p1', USER);
+    expect(audits).toContain('TIMESHEET_MONTH_CLOSED');
+    expect(audits).not.toContain('TIMESHEET_CALCULATED');
   });
 
   it('sau khi tính còn dòng ABNORMAL: vẫn khóa (ngày đó 0 công, HR xử lý sau)', async () => {

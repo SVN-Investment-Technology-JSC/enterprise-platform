@@ -5,13 +5,14 @@ import { downloadXlsx } from '../hrm-xlsx';
 import { currentMonthVn, monthRange } from '../hrm-timesheet-format';
 import AttendanceDataScreen from './attendance-data-screen';
 
+let mockAdjustAllowed = true;
 jest.mock('../hrm-permissions', () => ({
   useHrmPermissions: () => ({
     actions: ['hrm.attendance.read'],
     loading: false,
     error: '',
     displayName: '',
-    can: () => true,
+    can: (permission: string) => (permission === 'hrm.attendance.adjust' ? mockAdjustAllowed : true),
     any: () => true,
   }),
 }));
@@ -66,6 +67,10 @@ const events = [
     source: 'WEB',
     evidence: {},
     voided_by_correction_id: 'c1',
+    voided_reason: 'Chấm hai lần, lượt này thừa',
+    voided_reason_name: 'Điều chỉnh của HR',
+    voided_by_name: 'Lê Thị HR',
+    voided_at: '2026-12-02T03:00:00Z',
   },
   {
     id: 'ev1',
@@ -87,6 +92,7 @@ function route() {
       return { data: [attendanceRow], meta: { total: 1, page: 1, pageSize: 200 } };
     }
     if (path.startsWith('/attendance-events?')) return { data: events, meta: { total: 2 } };
+    if (path.startsWith('/attendance-events/adjust')) return { data: { adjustmentId: 'adj1', voided: 0, added: 1 } };
     throw new Error(`Unexpected request ${path}`);
   }) as never);
 }
@@ -173,7 +179,54 @@ describe('AttendanceDataScreen', () => {
     expect(within(items[0]).getByText('10.1.1.9')).toBeTruthy();
     expect(within(items[0]).getByText('Trụ sở chính')).toBeTruthy();
     expect(within(items[0]).getByText('10.5, 106.7')).toBeTruthy();
-    expect(within(items[1]).getByText('đã hủy bởi giải trình')).toBeTruthy();
+    expect(within(items[1]).getByText('đã huỷ bởi điều chỉnh của HR')).toBeTruthy();
+  });
+
+  const openEvents = async () => {
+    render(<AttendanceDataScreen />);
+    fireEvent.click(await screen.findByText('Nguyễn Văn An', { exact: false }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByLabelText(/Xem lượt quẹt ngày/));
+    await within(dialog).findAllByTestId('attendance-event');
+    return dialog;
+  };
+
+  it('người có quyền điều chỉnh: huỷ được lượt còn hiệu lực, lượt đã huỷ hiện lý do và người điều chỉnh', async () => {
+    mockAdjustAllowed = true;
+    const dialog = await openEvents();
+    const items = await within(dialog).findAllByTestId('attendance-event');
+    expect(within(items[0]).getByRole('button', { name: 'Huỷ lượt này' })).toBeTruthy();
+    expect(within(items[1]).queryByRole('button', { name: 'Huỷ lượt này' })).toBeNull();
+    expect(within(items[1]).getByText('đã huỷ bởi điều chỉnh của HR')).toBeTruthy();
+    expect(within(items[1]).getByTestId('event-void-history').textContent).toContain('Chấm hai lần, lượt này thừa');
+    expect(within(items[1]).getByTestId('event-void-history').textContent).toContain('Lê Thị HR');
+  });
+
+  it('không có quyền hrm.attendance.adjust: không có nút huỷ lượt chấm hay thêm giờ chấm', async () => {
+    mockAdjustAllowed = false;
+    const dialog = await openEvents();
+    expect(within(dialog).queryByRole('button', { name: 'Huỷ lượt này' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Thêm giờ chấm' })).toBeNull();
+    mockAdjustAllowed = true;
+  });
+
+  it('thêm giờ chấm: bắt buộc giờ và lý do, gửi giờ theo múi giờ Việt Nam kèm lý do', async () => {
+    mockAdjustAllowed = true;
+    const dialog = await openEvents();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm giờ chấm' }));
+    const form = await screen.findByText(/Thêm giờ chấm ngày/);
+    const box = form.closest('[role="dialog"]') as HTMLElement;
+    fireEvent.click(within(box).getByRole('button', { name: 'Lưu điều chỉnh' }));
+    expect(await within(box).findByRole('alert')).toBeTruthy();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith('/attendance-events/adjust'))).toBe(false);
+    fireEvent.change(within(box).getByLabelText('Giờ chấm'), { target: { value: '17:05' } });
+    fireEvent.change(within(box).getByLabelText('Lý do điều chỉnh'), { target: { value: 'Quên chấm ra' } });
+    fireEvent.click(within(box).getByRole('button', { name: 'Lưu điều chỉnh' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith('/attendance-events/adjust'))).toBe(true));
+    const call = fetchMock.mock.calls.find((c) => String(c[0]).startsWith('/attendance-events/adjust'))!;
+    const body = JSON.parse(String((call[1] as RequestInit).body));
+    expect(body).toMatchObject({ employeeId: 'e1', workDate: range.from, reason: 'Quên chấm ra' });
+    expect(body.addPunches).toEqual([{ kind: 'OUT', at: new Date(`${range.from}T17:05:00+07:00`).toISOString() }]);
   });
 
   it('exports the whole filtered result set as Excel', async () => {

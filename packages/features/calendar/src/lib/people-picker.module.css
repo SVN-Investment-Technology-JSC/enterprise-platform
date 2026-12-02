@@ -22,15 +22,16 @@
 }
 
 .pickerPanel {
-  max-height: min(86vh, 760px);
+  max-height: none;
 }
 
 .panelBody {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  padding: 8px;
+  padding: 12px;
 }
 
 .panelFoot {
@@ -56,6 +57,22 @@
   min-height: 260px;
   max-height: min(58vh, 520px);
   overflow-y: auto;
+}
+
+/* Trong bảng lớn giữa màn hình: danh sách chiếm hết chỗ còn lại, chân bảng luôn nằm dưới cùng, không đè lên danh sách. */
+.pickerPanel .treeWrap,
+.pickerPanel .groupsWrap {
+  flex: 1;
+}
+
+.pickerPanel .treeScroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.pickerPanel .panelFoot {
+  flex: none;
 }
 
 .unitRow {

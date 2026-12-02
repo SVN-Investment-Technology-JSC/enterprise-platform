@@ -121,9 +121,32 @@ export function splitBody(body: string, mentioned: readonly { readonly id: strin
 /* ------------------------------ Danh sách tin ------------------------------ */
 
 /** Gộp trang tin mới tải vào danh sách đang có: tin trùng id lấy bản mới, sắp theo thời gian. */
+/**
+ * Chữ ký những gì giao diện của một tin phụ thuộc: cùng chữ ký thì dùng lại đúng đối tượng cũ để bong bóng (đã `memo`) không vẽ
+ * lại. Cảm xúc, tệp, trích dẫn không làm đổi `updatedAt` nên phải nằm trong chữ ký.
+ */
+function messageSignature(message: ChatMessageView): string {
+  return JSON.stringify([
+    message.updatedAt,
+    message.body,
+    message.isEdited,
+    message.isDeleted,
+    message.mentions,
+    message.reactions,
+    message.attachments.map((file) => file.id),
+    message.replyTo,
+    message.systemEvent,
+  ]);
+}
+
 export function mergeMessages(current: readonly ChatMessageView[], incoming: readonly ChatMessageView[]): ChatMessageView[] {
   const byId = new Map(current.map((message) => [message.id, message]));
-  for (const message of incoming) byId.set(message.id, message);
+  for (const message of incoming) {
+    const existing = byId.get(message.id);
+    // Tải lại trang mới nhất trả về cả trang: tin không đổi giữ nguyên đối tượng cũ (không kéo theo vẽ lại cả dải tin).
+    if (existing && existing !== message && messageSignature(existing) === messageSignature(message)) continue;
+    byId.set(message.id, message);
+  }
   return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 

@@ -12,6 +12,7 @@ import {
   type CreateWorkItemRequest,
   type MyWorkEvent,
   type MyWorkGroupCounts,
+  type MyWorkFocus,
   type MyWorkGroupSummary,
   type MyWorkItem,
   type MyWorkSortKey,
@@ -256,8 +257,18 @@ export function MyWorkView(props: MyWorkViewProps = {}) {
 
 function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
   const directory = useDirectory();
-  const { ui, setFilter, setSort, clearFilter, setSearch, toggleGroup, toggleStandalone, setPage, setPageSize } =
-    useMyWorkUi();
+  const {
+    ui,
+    setFilter,
+    toggleFocus,
+    setSort,
+    clearFilter,
+    setSearch,
+    toggleGroup,
+    toggleStandalone,
+    setPage,
+    setPageSize,
+  } = useMyWorkUi();
 
   // Tìm kiếm: `draft` là chữ đang gõ (hiện ngay), vào store sau 300ms hoặc khi bấm Enter.
   const [draft, setDraft] = useState(ui.search.q);
@@ -308,13 +319,14 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
   const [closedBySearch, setClosedBySearch] = useState<readonly string[]>([]);
   useEffect(() => {
     setClosedBySearch([]);
-  }, [ui.search.q, ui.search.fields]);
+  }, [ui.search.q, ui.search.fields, ui.focus]);
 
   const overviewQuery = useMyWorkOverviewQuery({
     sort: ui.sort,
     status: (ui.status || undefined) as WorkItemStatus | undefined,
     priority: (ui.priority || undefined) as WorkItemPriority | undefined,
     projectId: ui.projectId || undefined,
+    focus: ui.focus || undefined,
     search,
   });
   // `data` giữ bản của lần trước trong lúc đổi bộ lọc nạp lại, nên số liệu và danh sách không nháy trống.
@@ -349,6 +361,13 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const panelBox = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const listScroll = useRef<HTMLDivElement>(null);
+
+  /** Bấm một ô số liệu: chọn (hoặc bỏ chọn) tab đó và đưa danh sách về đầu, để thấy ngay kết quả của tab. */
+  const pickFocus = (focus: MyWorkFocus) => {
+    toggleFocus(focus);
+    listScroll.current?.scrollTo?.({ top: 0 });
+  };
 
   // Cột phụ: mặc định ẩn; mở/đóng và độ rộng nhớ theo trình duyệt của người dùng.
   const [sideOpen, setSideOpen] = useState(false);
@@ -684,8 +703,9 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
   const totalItems = groups.reduce((sum, group) => sum + group.total, 0);
   const hasStandalone = Boolean(standalone && standalone.total > 0);
   const searchEmpty = searchActive && Boolean(overview) && groups.length === 0 && !hasStandalone;
-  // Đang tìm và kết quả gọn thì mở sẵn các nhóm khớp; không đụng `ui.expanded` đã nhớ.
-  const autoOpen = searchActive && groups.length + (hasStandalone ? 1 : 0) <= SEARCH_AUTO_OPEN_MAX_GROUPS;
+  // Đang tìm hoặc đang chọn một tab đầu trang mà kết quả gọn thì mở sẵn các nhóm khớp; không đụng `ui.expanded` đã nhớ.
+  const autoOpen =
+    (searchActive || Boolean(ui.focus)) && groups.length + (hasStandalone ? 1 : 0) <= SEARCH_AUTO_OPEN_MAX_GROUPS;
   const isOpen = (key: string, remembered: boolean) => (autoOpen ? !closedBySearch.includes(key) : remembered);
   const toggleOpen = (key: string, remembered: () => void) =>
     autoOpen
@@ -699,33 +719,33 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
       <div className={styles.myWorkHead}>
         <div className={`${styles.pageHeadCard} ${styles.myWorkHeadCard}`}>
           <h1 className={styles.pageTitle}>Công việc của tôi</h1>
-          {/* Ba số liệu, mỗi số một màu: xanh dương (đang mở), đỏ (quá hạn, xám khi không có), xanh lá (đã xong). */}
-          <div className={styles.myWorkStats}>
-            <span className={`${styles.myWorkStat} ${styles.myWorkStatOpen}`}>
-              <span className={styles.myWorkStatIcon} aria-hidden>
-                <ClipboardList size={15} />
-              </span>
-              <b>{counters?.openItems ?? '—'}</b>
-              <span className={styles.myWorkStatLabel}>đang mở</span>
-            </span>
-            <span
-              className={`${styles.myWorkStat} ${
-                counters && counters.overdueItems > 0 ? styles.myWorkStatLate : styles.myWorkStatQuiet
-              }`}
-            >
-              <span className={styles.myWorkStatIcon} aria-hidden>
-                <AlarmClock size={15} />
-              </span>
-              <b>{counters?.overdueItems ?? '—'}</b>
-              <span className={styles.myWorkStatLabel}>quá hạn</span>
-            </span>
-            <span className={`${styles.myWorkStat} ${styles.myWorkStatDone}`}>
-              <span className={styles.myWorkStatIcon} aria-hidden>
-                <CircleCheck size={15} />
-              </span>
-              <b>{counters?.completedThisWeek ?? '—'}</b>
-              <span className={styles.myWorkStatLabel}>xong tuần này</span>
-            </span>
+          {/* Ba số liệu, mỗi số một màu: xanh dương (đang mở), đỏ (quá hạn, xám khi không có), xanh lá (đã xong).
+              Mỗi số là một nút lọc: bấm thì danh sách bên dưới chỉ còn việc đúng trạng thái đó, bấm lại để bỏ lọc. */}
+          <div className={styles.myWorkStats} role="group" aria-label="Lọc công việc theo trạng thái">
+            <StatChip
+              tone={styles.myWorkStatOpen}
+              icon={<ClipboardList size={15} />}
+              value={counters?.openItems}
+              label="đang mở"
+              active={ui.focus === 'open'}
+              onClick={() => pickFocus('open')}
+            />
+            <StatChip
+              tone={counters && counters.overdueItems > 0 ? styles.myWorkStatLate : styles.myWorkStatQuiet}
+              icon={<AlarmClock size={15} />}
+              value={counters?.overdueItems}
+              label="quá hạn"
+              active={ui.focus === 'overdue'}
+              onClick={() => pickFocus('overdue')}
+            />
+            <StatChip
+              tone={styles.myWorkStatDone}
+              icon={<CircleCheck size={15} />}
+              value={counters?.completedThisWeek}
+              label="xong tuần này"
+              active={ui.focus === 'completed_week'}
+              onClick={() => pickFocus('completed_week')}
+            />
           </div>
         </div>
         <div className={styles.pageHeadEnd}>
@@ -981,7 +1001,7 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
             </p>
           ) : null}
 
-          <div className={styles.ledgerScroll}>
+          <div ref={listScroll} className={styles.ledgerScroll}>
             <table
               hidden={searchEmpty}
               className={`${styles.table} ${styles.ledgerTable} ${styles.treeTable} ${styles.myWorkTable}${sizing.customized ? ` ${styles.columnsResized}` : ''}`}
@@ -1058,9 +1078,11 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
             {overview && groups.length === 0 ? (
               <p className={styles.emptyRow}>
                 {searchEmpty
-                  ? `Không có việc nào khớp “${ui.search.q.trim()}”${hasFilter ? ' với bộ lọc hiện tại' : ''}.`
+                  ? `Không có việc nào khớp “${ui.search.q.trim()}”${hasFilter || ui.focus ? ' với bộ lọc hiện tại' : ''}.`
                   : hasFilter
                   ? 'Không có việc nào khớp bộ lọc.'
+                  : ui.focus
+                    ? FOCUS_EMPTY[ui.focus]
                   : standalone && standalone.total > 0
                     ? 'Bạn không có việc dự án nào đang mở.'
                     : 'Bạn không có việc nào đang mở.'}
@@ -1263,6 +1285,47 @@ function MyWorkBody({ onOpen, onOpenTask, target }: MyWorkViewProps) {
   );
 }
 
+/** Lời nhắn khi tab đầu trang đang chọn mà không có việc nào. */
+const FOCUS_EMPTY: Record<MyWorkFocus, string> = {
+  open: 'Bạn không có việc nào đang mở.',
+  overdue: 'Bạn không có việc nào quá hạn.',
+  completed_week: 'Tuần này bạn chưa hoàn thành việc nào.',
+};
+
+/** Một ô số liệu đầu trang, bấm được như tab lọc (`aria-pressed`); màu ô do `tone`. */
+function StatChip({
+  tone,
+  icon,
+  value,
+  label,
+  active,
+  onClick,
+}: {
+  tone: string;
+  icon: ReactNode;
+  value: number | undefined;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip content={active ? `Đang lọc: ${label}. Bấm để bỏ lọc` : `Lọc: ${label}`}>
+      <button
+        type="button"
+        className={`${styles.myWorkStat} ${styles.myWorkStatButton} ${tone}${active ? ` ${styles.myWorkStatActive}` : ''}`}
+        aria-pressed={active}
+        onClick={onClick}
+      >
+        <span className={styles.myWorkStatIcon} aria-hidden>
+          {icon}
+        </span>
+        <b>{value ?? '—'}</b>
+        <span className={styles.myWorkStatLabel}>{label}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
 /** Số trang của một nhóm từ tổng số việc và cỡ trang (tối thiểu 1). */
 const pagesOf = (total: number, pageSize: number) => Math.max(1, Math.ceil(total / pageSize));
 
@@ -1368,6 +1431,7 @@ function ProjectGroupBody({
       projectId: group.projectId,
       status: (ui.status || undefined) as WorkItemStatus | undefined,
       priority: (ui.priority || undefined) as WorkItemPriority | undefined,
+      focus: ui.focus || undefined,
       sort: ui.sort,
       page,
       pageSize: ui.pageSize,
@@ -1533,7 +1597,7 @@ function StandaloneBody({
 }) {
   const page = ui.pages[MY_WORK_STANDALONE_KEY] ?? 1;
   const query = useMyWorkStandaloneQuery(
-    { sort: ui.sort, page, pageSize: ui.pageSize, search },
+    { sort: ui.sort, page, pageSize: ui.pageSize, search, focus: ui.focus || undefined },
     { skip: !open },
   );
   const data = query.data;

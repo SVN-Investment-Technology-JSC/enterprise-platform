@@ -84,6 +84,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.time.configure',
       'hrm.attendance.read',
       'hrm.attendance.import',
+      'hrm.attendance.adjust',
       'hrm.request.approve',
       'hrm.leave.read',
       'hrm.leave.manage',

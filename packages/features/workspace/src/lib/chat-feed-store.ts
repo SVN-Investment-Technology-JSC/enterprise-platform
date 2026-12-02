@@ -110,7 +110,7 @@ export const chatFeedStore = configureStore({
 });
 
 /**
- * Có tin mới/sửa/thu hồi: danh sách (tin xem trước, thứ tự, bộ lọc) của dự án đã cũ, và trao đổi của
+ * Có tin mới/sửa/xoá: danh sách (tin xem trước, thứ tự, bộ lọc) của dự án đã cũ, và trao đổi của
  * những công việc đó nếu biết là công việc nào.
  */
 export const invalidateChatFeed = (projectId: string, workItemIds: readonly string[] = []) =>

@@ -5,9 +5,12 @@ import type {
   DeleteProcedureInstanceRequest,
   RelinkProcedureWorkspaceRequest,
   CreateProcedureAttachmentRequest,
+  DeleteProcedureAttachmentRequest,
   CreateProcedureDefinitionRequest,
   CreateProcedureDelegationRequest,
   CreateProcedureInstanceRequest,
+  DeleteProcedureCommentRequest,
+  EditProcedureCommentRequest,
   PostProcedureCommentRequest,
   ProcedureBulkActionRequest,
   ProcedureDefinitionBulkActions,
@@ -380,6 +383,23 @@ export class ProcedureEngineController {
     );
   }
 
+  /**
+   * Tài chính hỏi trước khi huỷ ghi sổ phiếu của bước Tài chính: hồ sơ có mở lại được về bước đó không (chỉ đọc, service
+   * token). Query `activation` là lần kích hoạt của bước lúc phiếu đã ghi sổ.
+   */
+  @Get('internal/instances/:instanceId/steps/:stepInstanceId/unpost-check')
+  internalFinanceStepUnpostCheck(
+    @Req() request: any,
+    @Param('instanceId') instanceId: string,
+    @Param('stepInstanceId') stepInstanceId: string,
+    @Query('activation') activation?: string,
+  ) {
+    const tenantId = this.internalTenant(request);
+    return this.execute(() =>
+      this.procedures.checkFinanceUnpostForService(tenantId, instanceId, stepInstanceId, Number(activation)),
+    );
+  }
+
   /** HRM hỏi: trong các hồ sơ này, người dùng này đang xử lý được hồ sơ nào (tối đa 100 mã). */
   @Post('internal/instances/actionable')
   @HttpCode(200)
@@ -477,6 +497,36 @@ export class ProcedureEngineController {
   ) {
     return this.execute(() =>
       this.procedures.postComment(this.actor(request), instanceId, input),
+    );
+  }
+
+  /** Sửa trao đổi của chính mình trong 15 phút sau khi gửi (người nhắc tên mới nhận thông báo, người cũ không nhận lại). */
+  @Patch('instances/:instanceId/comments/:commentId')
+  editComment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('commentId') commentId: string,
+    @Body() input: EditProcedureCommentRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.editComment(this.actor(request), instanceId, commentId, input),
+    );
+  }
+
+  /**
+   * Xoá trao đổi: người viết hoặc quản trị quy trình. Dùng POST thay vì DELETE để mang lý do (tuỳ chọn) trong body. Trao đổi biến mất
+   * khỏi mọi phản hồi; chỉ còn dấu vết kiểm toán không mang nội dung.
+   */
+  @Post('instances/:instanceId/comments/:commentId/delete')
+  @HttpCode(200)
+  deleteComment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('commentId') commentId: string,
+    @Body() input: DeleteProcedureCommentRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.deleteComment(this.actor(request), instanceId, commentId, input),
     );
   }
 
@@ -634,6 +684,23 @@ export class ProcedureEngineController {
   ) {
     return this.execute(() => this.attachments.create(this.actor(request), instanceId, input));
   }
+  /**
+   * Xoá (mềm) một tài liệu đính kèm, kèm lý do tuỳ chọn. Dùng POST thay vì DELETE để mang lý do trong body (như xoá đơn).
+   * Gọi lại với tệp đã xoá trả 200 với `alreadyDeleted: true`.
+   */
+  @Post('instances/:instanceId/attachments/:attachmentId/delete')
+  @HttpCode(200)
+  deleteAttachment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('attachmentId') attachmentId: string,
+    @Body() input: DeleteProcedureAttachmentRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.deleteAttachment(this.actor(request), instanceId, attachmentId, input),
+    );
+  }
+
   /** Trình duyệt báo đã tải tệp lên xong; đơn gắn dự án thì tệp được đưa sang tài liệu dự án. */
   @Post('instances/:instanceId/attachments/:attachmentId/complete')
   @HttpCode(200)

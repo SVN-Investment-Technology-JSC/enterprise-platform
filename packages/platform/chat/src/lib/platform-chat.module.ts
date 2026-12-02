@@ -1,6 +1,10 @@
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
+import { ChatAliasController } from './chat-alias.controller.js';
+import { ChatAliasService } from './chat-alias.service.js';
+import { ChatReminderController } from './chat-reminder.controller.js';
+import { ChatReminderService } from './chat-reminder.service.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
 import { PushController } from './push.controller.js';
@@ -11,8 +15,18 @@ import { PushController } from './push.controller.js';
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ChatController, PushController],
+  controllers: [ChatController, ChatAliasController, ChatReminderController, PushController],
   providers: [
+    {
+      provide: ChatAliasService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new ChatAliasService(access),
+    },
+    {
+      provide: ChatReminderService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new ChatReminderService(access),
+    },
     {
       provide: ChatService,
       inject: [TenantCoreAccess],

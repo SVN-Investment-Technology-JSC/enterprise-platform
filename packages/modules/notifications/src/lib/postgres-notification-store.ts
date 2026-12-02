@@ -67,9 +67,13 @@ export interface NotificationWithdrawalInput {
   readonly messageId: string;
   readonly title: string;
   readonly body: string;
+  /** Tin bị xoá hẳn: xoá thông báo chỉ gắn với tin đó khỏi danh sách (xem `NotificationWithdrawalRule.remove`). */
+  readonly remove?: boolean;
 }
 
 export interface NotificationWithdrawalResult {
+  /** Thông báo vừa bị xoá khỏi danh sách vì mọi tin gắn với nó đã bị xoá (chỉ khi `remove`). */
+  readonly removed?: number;
   /** Thông báo đang hiện nội dung tin bị thu hồi, vừa được thay bằng chữ trung tính. */
   readonly withdrawn: number;
   /** Bản ghi sự kiện cũ (để đồng bộ lại) vừa được xoá nội dung. */
@@ -311,6 +315,7 @@ export class PostgresNotificationStore {
       );
       let withdrawn = 0;
       let redacted = 0;
+      let removed = 0;
       let changedUsers = 0;
       // Khoá theo thứ tự user_state rồi mới tới dòng thông báo, cùng thứ tự với process() để không tự khoá chéo.
       for (const { user_id: userId } of users.rows) {
@@ -323,9 +328,64 @@ export class PostgresNotificationStore {
           [...params, userId],
         );
         let changed = false;
+        let removedUnread = 0;
         for (const row of rows.rows) {
           const data = isRecord(row.data) ? row.data : {};
           const showing = data.messageId === input.messageId;
+          if (input.remove) {
+            const ids = Array.isArray(data.messageIds)
+              ? data.messageIds.filter((item): item is string => typeof item === 'string' && item.length > 0)
+              : typeof data.messageId === 'string'
+                ? [data.messageId]
+                : [];
+            const remaining = ids.filter((item) => item !== input.messageId);
+            if (remaining.length === 0) {
+              // Chỉ còn tin bị xoá: bỏ cả thông báo lẫn mọi bản ghi sự kiện đã chép tiêu đề, nội dung của nó.
+              await client.query(`DELETE FROM notification_schema.notification_events WHERE notification_id = $1`, [row.id]);
+              await client.query(`DELETE FROM notification_schema.notifications WHERE id = $1 AND user_id = $2`, [row.id, userId]);
+              if (!row.read_at) removedUnread += 1;
+              removed += 1;
+              changed = true;
+              continue;
+            }
+            // Thông báo gộp còn tin khác: bỏ id tin này. Tin bị xoá không phải tin đang hiện thì nội dung hiện không đổi.
+            if (!showing) {
+              await client.query(
+                `UPDATE notification_schema.notifications
+                    SET data = data || jsonb_build_object('messageIds', $3::jsonb)
+                  WHERE id = $1 AND user_id = $2`,
+                [row.id, userId, JSON.stringify(remaining)],
+              );
+              // Sự kiện cũ của thông báo gộp còn chép chữ của tin bị xoá (đoạn trích lúc tin đó đang hiện).
+              redacted += await this.scrubEvents(client, row.id, input.title, input.body);
+              continue;
+            }
+            // Đang hiện đúng tin bị xoá: lùi về chữ trung tính (không có bản gốc của tin trước để dựng lại), giữ nguyên
+            // trạng thái đã/chưa đọc.
+            const sequence = await this.nextSequence(client, userId, 0);
+            const updated = await client.query<NotificationRow>(
+              `UPDATE notification_schema.notifications
+                  SET title = CASE WHEN $6::boolean THEN $3 ELSE title END,
+                      body = CASE WHEN $6::boolean THEN $4 ELSE body END,
+                      data = CASE WHEN $6::boolean
+                                  THEN ((data - 'excerpt') || jsonb_build_object('messageIds', $7::jsonb, 'messageId', $8::text))
+                                  ELSE (data || jsonb_build_object('messageIds', $7::jsonb)) END,
+                      sequence = $5,
+                      updated_at = now()
+                WHERE id = $1 AND user_id = $2
+                RETURNING *`,
+              [row.id, userId, input.title, input.body, sequence, showing, JSON.stringify(remaining), remaining[remaining.length - 1]],
+            );
+            const notification = mapNotification(updated.rows[0]);
+            await this.appendEvent(client, tenantId, userId, sequence, 'notification.updated', notification.id, {
+              notification,
+              toastEnabled: false,
+            });
+            redacted += await this.scrubEvents(client, row.id, input.title, input.body);
+            withdrawn += 1;
+            changed = true;
+            continue;
+          }
           if (showing && data.withdrawnMessageId !== input.messageId) {
             const sequence = await this.nextSequence(client, userId, row.read_at ? 0 : -1);
             const updated = await client.query<NotificationRow>(
@@ -354,27 +414,12 @@ export class PostgresNotificationStore {
             changed = true;
           }
           // Sự kiện cũ của thông báo này (trừ sự kiện nội dung mới nhất) còn chép tiêu đề, nội dung từng tin đã gộp.
-          const scrubbed = await client.query(
-            `UPDATE notification_schema.notification_events event
-                SET payload = jsonb_set(
-                      jsonb_set(event.payload, '{notification,title}', to_jsonb($2::text)),
-                      '{notification,body}', to_jsonb($3::text))
-              WHERE event.notification_id = $1
-                AND event.event_name IN ('notification.created', 'notification.updated')
-                AND jsonb_typeof(event.payload->'notification') = 'object'
-                AND event.sequence < (
-                      SELECT max(latest.sequence) FROM notification_schema.notification_events latest
-                       WHERE latest.notification_id = $1
-                         AND latest.event_name IN ('notification.created', 'notification.updated'))
-                AND (event.payload->'notification'->>'title' IS DISTINCT FROM $2
-                     OR event.payload->'notification'->>'body' IS DISTINCT FROM $3)`,
-            [row.id, input.title, input.body],
-          );
-          redacted += scrubbed.rowCount ?? 0;
+          redacted += await this.scrubEvents(client, row.id, input.title, input.body);
         }
         if (!changed) continue;
         changedUsers += 1;
-        const sequence = await this.nextSequence(client, userId, 0);
+        // Thông báo chưa đọc bị xoá thì số chưa đọc giảm đúng bấy nhiêu (chấm đỏ của chuông).
+        const sequence = await this.nextSequence(client, userId, -removedUnread);
         const state = await client.query<UserStateRow>(
           `SELECT last_sequence, unread_count
              FROM notification_schema.user_state
@@ -391,8 +436,29 @@ export class PostgresNotificationStore {
           { summary: mapSummary(state.rows[0]) },
         );
       }
-      return { withdrawn, redacted, users: changedUsers };
+      return { withdrawn, redacted, ...(input.remove ? { removed } : {}), users: changedUsers };
     });
+  }
+
+  /** Xoá nội dung khỏi các sự kiện cũ (không phải sự kiện nội dung mới nhất) của một thông báo; trả số bản ghi đã đổi. */
+  private async scrubEvents(client: PoolClient, notificationId: string, title: string, body: string): Promise<number> {
+    const scrubbed = await client.query(
+      `UPDATE notification_schema.notification_events event
+          SET payload = jsonb_set(
+                jsonb_set(event.payload, '{notification,title}', to_jsonb($2::text)),
+                '{notification,body}', to_jsonb($3::text))
+        WHERE event.notification_id = $1
+          AND event.event_name IN ('notification.created', 'notification.updated')
+          AND jsonb_typeof(event.payload->'notification') = 'object'
+          AND event.sequence < (
+                SELECT max(latest.sequence) FROM notification_schema.notification_events latest
+                 WHERE latest.notification_id = $1
+                   AND latest.event_name IN ('notification.created', 'notification.updated'))
+          AND (event.payload->'notification'->>'title' IS DISTINCT FROM $2
+               OR event.payload->'notification'->>'body' IS DISTINCT FROM $3)`,
+      [notificationId, title, body],
+    );
+    return scrubbed.rowCount ?? 0;
   }
 
   async setRead(

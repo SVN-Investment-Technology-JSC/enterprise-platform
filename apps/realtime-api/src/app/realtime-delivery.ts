@@ -254,7 +254,7 @@ function procedureInstance(value: unknown): ProcedureInstanceSignal {
   return { instanceId, actorUserId };
 }
 /** Phải khớp `WorkspaceChatSignal['change']`: thiếu một giá trị là sự kiện đó bị đẩy vào DLQ. */
-const CHAT_CHANGES: ReadonlySet<string> = new Set(['created', 'edited', 'deleted', 'read']);
+const CHAT_CHANGES: ReadonlySet<string> = new Set(['created', 'edited', 'deleted', 'read', 'prefs']);
 
 function isChatChange(value: unknown): value is WorkspaceChatSignal['change'] {
   return typeof value === 'string' && CHAT_CHANGES.has(value);
@@ -268,20 +268,22 @@ function chatSignal(value: unknown): {
   const channelId = text(value.channelId);
   const entityId = text(value.entityId);
   const projectId = text(value.projectId);
-  const messageId = text(value.messageId);
   const actorUserId = text(value.actorUserId);
   const entityType = value.entityType;
   const change = value.change;
+  // `prefs` (tuỳ chọn riêng của một người) không gắn với tin nào nên không cần `messageId`.
+  const messageId = text(value.messageId) ?? (change === 'prefs' ? '' : undefined);
   if (
-    !channelId || !entityId || !projectId || !messageId || !actorUserId ||
+    !channelId || !entityId || !projectId || messageId === undefined || !actorUserId ||
     (entityType !== 'project' && entityType !== 'work_item') ||
     !isChatChange(change) ||
     !Array.isArray(value.recipientUserIds)
   ) {
     throw new PermanentMessageError('Chat signal payload is incomplete.');
   }
+  // `prefs` đi tới chính người đổi (thiết bị khác của họ); các tín hiệu khác bỏ người làm.
   const recipients = [...new Set(value.recipientUserIds.map(text).filter((id): id is string => Boolean(id)))]
-    .filter((id) => id !== actorUserId)
+    .filter((id) => change === 'prefs' || id !== actorUserId)
     .slice(0, MAX_CHAT_RECIPIENTS);
   return {
     recipients,
@@ -307,7 +309,8 @@ function coreChatSignal(value: unknown): {
     throw new PermanentMessageError('Core chat payload is incomplete.');
   }
   const recipients = [...new Set(value.recipientUserIds.map(text).filter((id): id is string => Boolean(id)))]
-    .filter((id) => id !== actorUserId)
+    // `prefs.changed` đi tới chính người làm (thiết bị khác của họ); các tín hiệu khác bỏ người làm.
+    .filter((id) => value.change === 'prefs.changed' || id !== actorUserId)
     .slice(0, MAX_CHAT_RECIPIENTS);
   return { audience, recipients, signal: { conversationId, messageId, change: value.change, actorUserId } };
 }

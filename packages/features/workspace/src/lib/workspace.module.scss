@@ -1557,13 +1557,6 @@
   border-left: 2px solid var(--ep-line);
 }
 
-.chatFeedDeleted {
-  margin: 0;
-  color: var(--ep-text-muted);
-  font-size: 13px;
-  font-style: italic;
-}
-
 /*
  * Trao đổi theo thời gian: MỘT khung dài, tin của mọi công việc xếp chung theo giờ. Khung tự cuộn, không có thẻ
  * nào chồng thẻ; mỗi tin mang chip công việc ở đầu mạch.
@@ -4433,15 +4426,6 @@
   margin-left: auto;
   border-color: var(--ep-accent-strong);
   background: var(--ep-accent-soft);
-}
-
-.chatBubbleDeleted {
-  padding: 6px 12px;
-  border: 1px dashed var(--ep-border-strong);
-  border-radius: var(--ep-radius-xl);
-  color: var(--ep-text-muted);
-  font-size: 12.5px;
-  font-style: italic;
 }
 
 // Trả lời chỉ sâu một bậc; luồng cấp ba bị chặn ở tầng ứng dụng.
@@ -11731,6 +11715,35 @@ button.kpiCard {
     font-variant-numeric: tabular-nums;
     font-weight: 700;
     line-height: 1;
+  }
+}
+
+/* Ô số liệu bấm được như một tab lọc: giữ nguyên dáng ô, thêm con trỏ tay, đổ bóng khi rê và viền đậm khi đang chọn. */
+.myWorkStatButton {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    box-shadow 0.12s ease,
+    filter 0.12s ease;
+
+  &:hover {
+    filter: brightness(0.97);
+    box-shadow: inset 0 0 0 1px var(--stat-fg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--stat-fg);
+    outline-offset: 2px;
+  }
+}
+
+.myWorkStatActive {
+  box-shadow: inset 0 0 0 2px var(--stat-fg);
+
+  .myWorkStatLabel {
+    color: var(--stat-fg);
+    font-weight: 600;
   }
 }
 

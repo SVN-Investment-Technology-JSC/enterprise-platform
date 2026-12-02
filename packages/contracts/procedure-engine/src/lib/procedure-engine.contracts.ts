@@ -452,7 +452,11 @@ export interface ProcedureMaterialOrder {
 
 export interface ProcedureActivity {
   id: string;
-  action: ProcedureApplyAction | 'start' | 'publish' | 'reverse' | 'delete' | 'relink';
+  /**
+   * `attachment_delete`: xoá (mềm) một tài liệu đính kèm; `summary` ghi tên tệp, `comment` là lý do (nếu có). Không đổi
+   * trạng thái bước nào.
+   */
+  action: ProcedureApplyAction | 'start' | 'publish' | 'reverse' | 'delete' | 'relink' | 'attachment_delete';
   actorId: string;
   actorName: string;
   summary: string;
@@ -468,6 +472,14 @@ export interface ProcedureActivity {
    * bị xoá thì client tự xử lý bằng cách hiện "trao đổi đã bị gỡ".
    */
   replyToId?: string;
+  /** Lần sửa gần nhất của trao đổi (chỉ người viết, trong `PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES` phút); giao diện hiện "đã sửa". */
+  editedAt?: string;
+  /**
+   * Chỉ trong phản hồi API, tính theo người xem (không lưu): người xem sửa / xoá được trao đổi này không. Chỉ có ở trao đổi do
+   * người dùng gửi (`isProcedureUserComment`).
+   */
+  canEdit?: boolean;
+  canDelete?: boolean;
   /** Step the action was taken on; absent for instance-level events. */
   stepInstanceId?: string;
   /**
@@ -568,6 +580,53 @@ export interface ProcedureRuntimeAuthorization {
   canSupplement?: boolean;
 }
 
+/** Số phút sau khi gửi mà người viết còn sửa được trao đổi của mình (xoá thì không giới hạn). */
+export const PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES = 15;
+
+/** Tóm tắt của dòng nhật ký do người dùng gửi trao đổi (đường `comments` và đường `actions` cũ). */
+export const PROCEDURE_COMMENT_SUMMARIES: readonly string[] = ['Đã gửi trao đổi.', 'Đã thêm trao đổi vào hồ sơ.'];
+
+/**
+ * Dòng nhật ký có action `comment` còn dùng để ghi các thông tin hệ thống (rẽ nhánh, uỷ quyền, cảnh báo...). Chỉ dòng do người dùng
+ * gửi trao đổi mới sửa / xoá được: không phải người hệ thống, có nội dung và tóm tắt đúng của lúc gửi.
+ */
+export function isProcedureUserComment(entry: Pick<ProcedureActivity, 'action' | 'actorId' | 'summary' | 'comment'>): boolean {
+  return (
+    entry.action === 'comment' &&
+    entry.actorId !== PROCEDURE_SYSTEM_ACTOR_ID &&
+    Boolean(entry.comment) &&
+    PROCEDURE_COMMENT_SUMMARIES.includes(entry.summary)
+  );
+}
+
+/** Sửa nội dung một trao đổi của chính mình trong cửa sổ `PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES` phút. */
+export interface EditProcedureCommentRequest {
+  readonly body: string;
+  /** Id người được nhắc tên theo nội dung mới; chỉ người MỚI được nhắc nhận thông báo. */
+  readonly mentions?: readonly string[];
+}
+
+/** Xoá một trao đổi: người viết (bất cứ lúc nào) hoặc quản trị quy trình. Trao đổi biến mất khỏi mọi phản hồi API. */
+export interface DeleteProcedureCommentRequest {
+  /** Lý do (tuỳ chọn, tối đa 500 ký tự) lưu ở dấu vết kiểm toán, không hiện ra giao diện. */
+  readonly reason?: string;
+}
+
+/**
+ * Dấu vết kiểm toán của trao đổi đã xoá, lưu trong state của hồ sơ. KHÔNG mang nội dung và không bao giờ có trong phản hồi API
+ * (`withAuthorization` bỏ trường `deletedComments`).
+ */
+export interface ProcedureDeletedComment {
+  id: string;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  deletedAt: string;
+  deletedBy: string;
+  deletedByName: string;
+  reason?: string;
+}
+
 export interface PostProcedureCommentRequest {
   readonly body: string;
   readonly idempotencyKey: string;
@@ -631,6 +690,8 @@ export interface ProcedureInstance {
   adjustmentOf?: { instanceId: string; instanceCode: string };
   steps: ProcedureInstanceStep[];
   activity: ProcedureActivity[];
+  /** Dấu vết các trao đổi đã xoá (chỉ trong state, không có trong phản hồi API). */
+  deletedComments?: ProcedureDeletedComment[];
   delegations?: ProcedureDelegation[];
   /** Role E decomposition of the current step's work. */
   subtasks?: ProcedureSubtask[];
@@ -833,8 +894,41 @@ export interface ReverseProcedureInstanceRequest {
 
 /** Phát khi một hồ sơ đã hoàn thành bị huỷ hiệu lực; module liên kết tự hoàn tác. */
 export const PROCEDURE_INSTANCE_REVERSED = 'procedure.instance.reversed';
+/**
+ * Phát khi hồ sơ ĐÃ HOÀN THÀNH được mở lại về đang chạy (hiện chỉ do huỷ ghi sổ phiếu ở bước Tài chính). Module liên kết (Workspace)
+ * tự đưa phần việc của mình về "chưa xong" tương ứng.
+ */
+export const PROCEDURE_INSTANCE_REOPENED = 'procedure.instance.reopened';
 /** Phát khi admin yêu cầu lập hồ sơ điều chỉnh; gửi tới người giữ vai S. */
 export const PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED = 'procedure.instance.adjustment_requested';
+
+export interface ProcedureInstanceReopenedPayload {
+  instanceId: string;
+  instanceCode: string;
+  title: string;
+  definitionId: string;
+  sourceType?: ProcedureInstanceSourceType;
+  sourceId?: string;
+  /** Công việc Workspace liên kết, nếu có. */
+  workItemId?: string;
+  projectId?: string;
+  reason: string;
+  reopenedBy: string;
+  reopenedByName?: string;
+}
+
+/**
+ * Phát khi một trao đổi (bình luận) của hồ sơ bị xoá: thông báo "bạn được nhắc" đã phát vì trao đổi đó cũng biến mất.
+ * Chỉ mang định danh, không mang nội dung.
+ */
+export const PROCEDURE_COMMENT_DELETED = 'procedure.comment.deleted';
+
+export interface ProcedureCommentDeletedPayload {
+  /** Id trao đổi đã xoá (cũng là `mentionId` của thông báo nhắc tên). */
+  commentId: string;
+  instanceId: string;
+  deletedBy: string;
+}
 
 export interface ProcedureInstanceReversedPayload {
   instanceId: string;
@@ -893,6 +987,25 @@ export interface ProcedureAttachment {
    * bước, hay do hệ thống sinh (bảng kê…).
    */
   readonly origin?: 'step' | 'supplement' | 'system';
+  /**
+   * Người đang xem được phép xoá tệp này (cùng luật với `POST .../attachments/:attachmentId/delete`). Chỉ có ở
+   * danh sách tệp; vắng nghĩa là không xoá được (kể cả khi tenant chưa nâng cấp để hỗ trợ xoá).
+   */
+  readonly canDelete?: boolean;
+}
+
+/** Lý do xoá tài liệu: tuỳ chọn, tối đa chừng này ký tự. */
+export const PROCEDURE_ATTACHMENT_DELETE_REASON_MAX = 500;
+
+export interface DeleteProcedureAttachmentRequest {
+  /** Vì sao xoá (VD: tải nhầm tệp, tải trùng). Tuỳ chọn, tối đa `PROCEDURE_ATTACHMENT_DELETE_REASON_MAX` ký tự. */
+  readonly reason?: string;
+}
+
+export interface DeleteProcedureAttachmentResponse {
+  readonly attachmentId: string;
+  /** Tệp đã được xoá từ trước (bấm trùng, hai người cùng xoá): không ghi thêm nhật ký. */
+  readonly alreadyDeleted: boolean;
 }
 
 /**

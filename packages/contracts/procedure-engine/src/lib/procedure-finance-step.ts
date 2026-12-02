@@ -158,6 +158,11 @@ export const FINANCE_VOUCHER_LINKED = 'finance.voucher.linked';
 export const FINANCE_VOUCHER_POSTED = 'finance.voucher.posted';
 /** Tài chính → Quy trình: kế toán trả hồ sơ về. */
 export const FINANCE_VOUCHER_RETURNED = 'finance.voucher.returned';
+/**
+ * Tài chính → Quy trình: kế toán HUỶ GHI SỔ phiếu của bước (đã ghi bút toán đảo, phiếu về nháp, nguồn về chờ ghi sổ). Hồ sơ đã
+ * xong (hoặc đã đi tiếp) được mở lại về bước Tài chính cho tới khi phiếu được ghi sổ lại.
+ */
+export const FINANCE_VOUCHER_UNPOSTED = 'finance.voucher.unposted';
 
 /** Giá trị lấy từ thuộc tính hồ sơ; `null` khi hồ sơ không có. */
 export interface ProcedureFinanceVoucherRequestedValues {
@@ -238,6 +243,24 @@ export interface FinanceVoucherReturnedPayload {
   readonly actorName?: string;
 }
 
+/**
+ * Tài chính → Quy trình: phiếu của bước đã được HUỶ GHI SỔ. `activation` là lần kích hoạt của bước lúc phiếu đã ghi sổ (khớp
+ * `ProcedureStepFinanceVoucher.activation` đang ở trạng thái `posted`); `newActivation` là lần kích hoạt mới Tài chính đã đặt cho
+ * phiếu nháp (= `activation + 1`) — Quy trình ghi nó vào bước để lần ghi sổ lại (`finance.voucher.posted` mang `newActivation`) được
+ * áp, không bị khoá idempotency của lần cũ chặn.
+ */
+export interface FinanceVoucherUnpostedPayload {
+  readonly instanceId: string;
+  readonly stepInstanceId: string;
+  readonly activation: number;
+  readonly newActivation: number;
+  readonly voucherId: string;
+  readonly code: string;
+  readonly reason: string;
+  readonly actorId: string;
+  readonly actorName?: string;
+}
+
 /* ------------------------------ API nội bộ ------------------------------ */
 
 /** `GET {FINANCE_API_URL}/v1/internal/integration/capabilities` — Quy trình hỏi lúc công bố. */
@@ -256,4 +279,14 @@ export interface ProcedureFinanceStepCanActResponse {
   readonly reason?: string;
   readonly viaDelegation?: boolean;
   readonly viaEscalation?: boolean;
+}
+
+/**
+ * `GET /api/procedure/v1/internal/instances/:instanceId/steps/:stepInstanceId/unpost-check?activation=N` (chỉ đọc, service
+ * token): Tài chính hỏi TRƯỚC khi huỷ ghi sổ — hồ sơ có mở lại được về bước Tài chính này không. Không được thì Tài chính không
+ * đổi gì và báo `reason` cho người dùng.
+ */
+export interface ProcedureFinanceUnpostCheckResponse {
+  readonly allowed: boolean;
+  readonly reason?: string;
 }

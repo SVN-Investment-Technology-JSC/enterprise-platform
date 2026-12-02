@@ -35,7 +35,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
   const manager = actor('Quản trị tài chính', ['finance.manage']);
 
   // ---- Procedure / Workspace giả lập ----
-  const pe = { available: true, allowed: new Set<string>(), calls: 0 };
+  const pe = { available: true, allowed: new Set<string>(), calls: 0, unpost: { allowed: true, reason: undefined as string | undefined }, unpostCalls: 0 };
   const ws = { available: true };
   const PROJECT = { id: randomUUID(), code: 'DA001', name: 'Dự án A', status: 'active' };
   const WORK_ITEM = { id: randomUUID(), code: 'CV-7', title: 'Mua vật tư', status: 'in_progress', project: { id: PROJECT.id } };
@@ -50,6 +50,10 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
         pe.calls += 1;
         const body = JSON.parse(String(init.body)) as { userId: string };
         return json(pe.allowed.has(body.userId) ? { allowed: true } : { allowed: false, reason: 'Bạn không giữ vai R của bước này.' });
+      }
+      if (/^\/v1\/internal\/instances\/[^/]+\/steps\/[^/]+\/unpost-check\?activation=\d+$/.test(url.slice(PE.length)) && (!init?.method || init.method === 'GET')) {
+        pe.unpostCalls += 1;
+        return json(pe.unpost.allowed ? { allowed: true } : { allowed: false, reason: pe.unpost.reason });
       }
       return json({}, 404);
     }
@@ -111,7 +115,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
       await pool.query(`SELECT event_type, payload FROM integration_schema.outbox_events WHERE aggregate_id=$1 AND event_type LIKE 'finance.voucher.%' ORDER BY occurred_at, id`, [
         voucherId,
       ])
-    ).rows.filter((row) => ['finance.voucher.linked', 'finance.voucher.posted', 'finance.voucher.returned'].includes(row.event_type)) as {
+    ).rows.filter((row) => ['finance.voucher.linked', 'finance.voucher.posted', 'finance.voucher.returned', 'finance.voucher.unposted'].includes(row.event_type)) as {
       event_type: string;
       payload: { payload: Record<string, unknown> };
     }[];
@@ -173,6 +177,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
   beforeEach(() => {
     pe.available = true;
     pe.allowed = new Set([cashierA.userId, cashierB.userId]);
+    pe.unpost = { allowed: true, reason: undefined };
     ws.available = true;
   });
 
@@ -558,6 +563,90 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     const reversals = (await pool.query(`SELECT posted_date, is_reversal FROM finance_schema.ledger_entries WHERE voucher_id=$1 AND is_reversal`, [id])).rows;
     expect(reversals).toHaveLength(1);
     expect(await receiveFinanceProcedureEvent(pool, tenantId, reversed(payload.instanceId))).toBe('ignored'); // phiếu đã huỷ
+  });
+
+  it('huỷ ghi sổ phiếu từ hồ sơ: đảo bút toán, phiếu về nháp giữ mã, nguồn chờ ghi sổ lần mới, báo unposted; ghi sổ lại dùng lần mới và không cấp mã mới', async () => {
+    const unposter = actor('Kế toán trưởng', ['finance.payment.approve', 'finance.voucher.source.process', 'finance.voucher.source.unpost']);
+    const before = await balance();
+    const { payload, id } = await postedFromInstance();
+    const posted = await app.voucher(cashierA, id);
+    const officialCode = posted.code;
+    expect(officialCode).toMatch(/^PC-\d{4}-\d{4}$/);
+    expect(await balance()).toBe(before - 2_500_000);
+
+    // Quyền riêng: người chỉ có quyền xử lý/đảo thường không thấy nút và bị chặn; người có quyền thấy nút.
+    expect(posted.permissions.sourced.canUnpost).toBeUndefined();
+    expect((await app.voucher(unposter, id)).permissions.sourced.canUnpost).toBe(true);
+    await rejects(app.unpostSourced(cashierA, id, { reason: 'Nhập sai số tiền' }), 'FINANCE_FORBIDDEN');
+    await rejects(app.unpostSourced(unposter, id, { reason: ' a ' }), 'FINANCE_INVALID');
+    await rejects(app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền', revision: 1 }), 'FINANCE_REVISION_CONFLICT');
+
+    // Procedure không cho mở lại, hoặc không hỏi được: không đổi gì (fail closed).
+    pe.unpost = { allowed: false, reason: 'Bước sau đã có người xử lý.' };
+    await rejects(app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền' }), 'FINANCE_UNPOST_PROCEDURE');
+    pe.unpost = { allowed: true, reason: undefined };
+    pe.available = false;
+    await rejects(app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền' }), 'FINANCE_PROCEDURE_UNAVAILABLE');
+    pe.available = true;
+    expect(await balance()).toBe(before - 2_500_000);
+    expect((await app.voucher(cashierA, id)).status).toBe('APPROVED');
+
+    const result = await app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền' });
+    expect(result).toMatchObject({ status: 'DRAFT', code: officialCode, decidedBy: null });
+    expect(result.source).toMatchObject({ status: 'OPEN', activation: 2 });
+    expect(await balance()).toBe(before);
+    expect(Number((await pool.query(`SELECT count(*) FROM finance_schema.ledger_entries WHERE voucher_id=$1`, [id])).rows[0].count)).toBe(2);
+    expect(result.events.some((e) => e.action === 'REVERSED' && e.actorName === 'Kế toán trưởng' && e.note?.includes('Nhập sai số tiền'))).toBe(true);
+    const unposted = (await outbox(id)).filter((row) => row.event_type === 'finance.voucher.unposted');
+    expect(unposted).toHaveLength(1);
+    expect(unposted[0].payload.payload).toMatchObject({
+      instanceId: payload.instanceId,
+      stepInstanceId: payload.stepInstanceId,
+      activation: 1,
+      newActivation: 2,
+      voucherId: id,
+      code: officialCode,
+      reason: 'Nhập sai số tiền',
+      actorId: unposter.userId,
+    });
+
+    // Đã huỷ ghi sổ rồi thì không huỷ lần hai; phiếu về lại luồng chờ ghi sổ thường (lần kích hoạt mới).
+    await rejects(app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền' }), 'FINANCE_SOURCE_STATE');
+    expect((await app.voucher(cashierA, id)).permissions.sourced).toMatchObject({ canEditSourced: true, canPost: true });
+
+    // Ghi sổ lại: mã chính thức giữ nguyên, báo posted với lần mới (Procedure hoàn thành lại hồ sơ).
+    await app.postSourced(cashierA, id, {});
+    const again = await app.voucher(cashierA, id);
+    expect(again).toMatchObject({ status: 'APPROVED', code: officialCode });
+    expect(again.source?.status).toBe('POSTED');
+    expect(await balance()).toBe(before - 2_500_000);
+    const postedEvents = (await outbox(id)).filter((row) => row.event_type === 'finance.voucher.posted');
+    expect(postedEvents.map((row) => row.payload.payload['activation'])).toEqual([1, 2]);
+    expect((await app.voucher(unposter, id)).permissions.sourced.canUnpost).toBe(true);
+  });
+
+  it('huỷ ghi sổ: kỳ hôm nay đã khoá sổ thì chặn trước khi hỏi Procedure, không đổi gì', async () => {
+    const unposter = actor('Kế toán trưởng', ['finance.payment.approve', 'finance.voucher.source.process', 'finance.voucher.source.unpost']);
+    const { id } = await postedFromInstance();
+    const before = await balance();
+    const calls = pe.unpostCalls;
+    await lockBooks(today);
+    try {
+      await rejects(app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền' }), 'FINANCE_UNPOST_BLOCKED');
+    } finally {
+      await lockBooks(null);
+    }
+    expect(pe.unpostCalls).toBe(calls);
+    expect(await balance()).toBe(before);
+    expect((await app.voucher(cashierA, id)).status).toBe('APPROVED');
+  });
+
+  it('huỷ ghi sổ chỉ áp cho phiếu từ hồ sơ Quy trình: phiếu nháp chưa ghi sổ bị từ chối', async () => {
+    const unposter = actor('Kế toán trưởng', ['finance.payment.approve', 'finance.voucher.source.process', 'finance.voucher.source.unpost']);
+    const payload = requested();
+    await receiveFinanceProcedureEvent(pool, tenantId, event(payload));
+    const id = await voucherIdOf(payload.instanceId);
+    await rejects(app.unpostSourced(unposter, id, { reason: 'Nhập sai số tiền' }), 'FINANCE_SOURCE_STATE');
   });
 
   it('kỳ hiện tại đã khoá sổ: reversal-check chặn; nếu vẫn huỷ hiệu lực thì nguồn chờ đảo (không ném lỗi), mở khoá thì đảo lại được', async () => {

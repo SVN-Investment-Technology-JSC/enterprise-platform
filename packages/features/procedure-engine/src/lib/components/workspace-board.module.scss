@@ -2629,6 +2629,37 @@
   transform: scale(1.08);
 }
 
+.chatMessageTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chatEdited {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--faint);
+}
+
+.chatEditBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 26px;
+}
+
+.chatEditError {
+  margin: 0;
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+.chatEditActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .chatBubble {
   font-size: 13px;
   color: var(--ink);
@@ -4035,6 +4066,18 @@
   background: #dbeafe;
   border-color: #93c5fd;
   color: #1e40af;
+}
+
+/* Nút "Xoá" tệp: cùng cỡ với các nút tệp khác, chữ và viền đỏ nhạt. */
+.fileActionBtnDanger {
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.fileActionBtnDanger:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
 }
 
 /* ========================================================================= */

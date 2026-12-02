@@ -6,12 +6,16 @@ import type {
   CreateProcedureDefinitionRequest,
   CreateProcedureAttachmentRequest,
   CreateProcedureAttachmentResponse,
+  DeleteProcedureAttachmentRequest,
+  DeleteProcedureAttachmentResponse,
   CreateProcedureStepInput,
   ProcedureDefinition,
   ProcedureAttachment,
   ProcedureInstance,
   ProcedureInstanceExportRow,
   ProcedureApplyAction,
+  DeleteProcedureCommentRequest,
+  EditProcedureCommentRequest,
   PostProcedureCommentRequest,
   ProcedureBulkAction,
   ProcedureBulkActionRequest,
@@ -449,6 +453,24 @@ export function loadProcedureAttachments(
   });
 }
 
+/**
+ * Xoá (mềm) một tài liệu đính kèm của hồ sơ, kèm lý do tuỳ chọn. Server kiểm quyền: người tải lên, người khởi tạo, người
+ * đang xử lý bước hiện tại, người duyệt, quản trị; hồ sơ đã kết thúc chỉ quản trị. Lỗi trả về với thông báo tiếng Việt.
+ */
+export function deleteProcedureAttachment(
+  instanceId: string,
+  attachmentId: string,
+  reason?: string,
+): Promise<DeleteProcedureAttachmentResponse> {
+  return request<DeleteProcedureAttachmentResponse>(
+    `/instances/${encodeURIComponent(instanceId)}/attachments/${encodeURIComponent(attachmentId)}/delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify((reason?.trim() ? { reason: reason.trim() } : {}) satisfies DeleteProcedureAttachmentRequest),
+    },
+  );
+}
+
 /** Phiếu xem trước một tệp đính kèm: URL ký sẵn mở inline, cấp tươi mỗi lần mở. */
 export interface ProcedureAttachmentPreviewTicket {
   readonly downloadUrl: string;
@@ -485,6 +507,27 @@ export function postProcedureComment(
       replyToId,
       idempotencyKey: newIdempotencyKey(),
     } satisfies PostProcedureCommentRequest),
+  });
+}
+
+/** Sửa trao đổi của chính mình (trong 15 phút sau khi gửi); trả hồ sơ đã cập nhật. */
+export function editProcedureComment(
+  instanceId: string,
+  commentId: string,
+  body: string,
+  mentions: string[] = [],
+): Promise<ProcedureInstance> {
+  return request<ProcedureInstance>(`/instances/${instanceId}/comments/${commentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ body, mentions } satisfies EditProcedureCommentRequest),
+  });
+}
+
+/** Xoá trao đổi (người viết hoặc quản trị quy trình): biến mất khỏi hồ sơ; trả hồ sơ đã cập nhật. */
+export function deleteProcedureComment(instanceId: string, commentId: string, reason?: string): Promise<ProcedureInstance> {
+  return request<ProcedureInstance>(`/instances/${instanceId}/comments/${commentId}/delete`, {
+    method: 'POST',
+    body: JSON.stringify({ reason } satisfies DeleteProcedureCommentRequest),
   });
 }
 

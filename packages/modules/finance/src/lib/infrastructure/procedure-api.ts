@@ -4,7 +4,7 @@ import type {
   ProcedureDefinition,
   ProcedureInstanceProgress,
 } from '@enterprise-platform/contracts-procedure-engine';
-import type { FinanceStepCanActRequest, FinanceStepCanActResponse } from '@enterprise-platform/contracts-finance';
+import type { FinanceProcedureUnpostCheck, FinanceStepCanActRequest, FinanceStepCanActResponse } from '@enterprise-platform/contracts-finance';
 import { FinanceError } from '../domain/finance.error.js';
 
 /**
@@ -179,5 +179,35 @@ export async function procedureStepCanAct(
     return result;
   } catch {
     throw stepUnverified();
+  }
+}
+
+/**
+ * Hỏi Procedure TRƯỚC khi huỷ ghi sổ: hồ sơ có mở lại được về bước Tài chính này không (chỉ đọc). Fail closed: không hỏi được
+ * (mạng, token, 5xx, phản hồi lạ) thì không cho huỷ ghi sổ, để Tài chính không đảo tiền mà hồ sơ vẫn đứng ở "đã xong".
+ */
+export async function procedureStepUnpostCheck(
+  tenantId: string,
+  instanceId: string,
+  stepInstanceId: string,
+  activation: number,
+): Promise<FinanceProcedureUnpostCheck> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${baseUrl()}/v1/internal/instances/${encodeURIComponent(instanceId)}/steps/${encodeURIComponent(stepInstanceId)}/unpost-check?activation=${encodeURIComponent(String(activation))}`,
+      { redirect: 'error', headers: serviceHeaders(tenantId), signal: AbortSignal.timeout(6000) },
+    );
+  } catch {
+    throw procedureUnavailable('Không hỏi được Procedure có mở lại hồ sơ được không; thử lại sau.');
+  }
+  if (response.status === 404) return { allowed: false, reason: 'Hồ sơ hoặc bước quy trình không còn tồn tại.' };
+  if (!response.ok) throw procedureUnavailable('Không hỏi được Procedure có mở lại hồ sơ được không; thử lại sau.');
+  try {
+    const result = (await response.json()) as FinanceProcedureUnpostCheck;
+    if (typeof result?.allowed !== 'boolean') throw new Error('shape');
+    return result;
+  } catch {
+    throw procedureUnavailable('Procedure trả lời không hợp lệ; thử lại sau.');
   }
 }

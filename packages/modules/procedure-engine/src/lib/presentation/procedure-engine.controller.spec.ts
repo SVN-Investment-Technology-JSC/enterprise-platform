@@ -103,3 +103,37 @@ describe('GET instances/:instanceId/attachments/:attachmentId/preview', () => {
     await expect(controller.previewAttachment(request, 'i-1', 'att-x')).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe('POST instances/:instanceId/attachments/:attachmentId/delete', () => {
+  const deleteAttachment = jest.fn();
+  const controller = new ProcedureEngineController(
+    { deleteAttachment } as unknown as ProcedureEngineApplication,
+    {} as ProcedureAttachmentService,
+  );
+  const actor = { userId: 'u-1', tenantId: 't-1' };
+  const request = { procedureActor: actor } as unknown as Parameters<ProcedureEngineController['deleteAttachment']>[0];
+
+  beforeEach(() => deleteAttachment.mockReset());
+
+  it('chuyển cho application theo người gọi, hồ sơ, tệp và lý do; trả nguyên kết quả', async () => {
+    deleteAttachment.mockResolvedValueOnce({ attachmentId: 'att-1', alreadyDeleted: false });
+    await expect(controller.deleteAttachment(request, 'i-1', 'att-1', { reason: 'Tải nhầm' })).resolves.toEqual({
+      attachmentId: 'att-1',
+      alreadyDeleted: false,
+    });
+    expect(deleteAttachment).toHaveBeenCalledWith(actor, 'i-1', 'att-1', { reason: 'Tải nhầm' });
+  });
+
+  it('không có quyền xoá trả 403, tệp lạ 404, lý do quá dài 400, đầu việc đã xong 409', async () => {
+    const cases: [ProcedureEngineError, number][] = [
+      [new ProcedureEngineError('forbidden', 'Chỉ người tải tệp lên … mới xoá được tài liệu.'), 403],
+      [new ProcedureEngineError('not_found', 'Không tìm thấy tệp đính kèm.'), 404],
+      [new ProcedureEngineError('validation', 'Lý do xoá tài liệu tối đa 500 ký tự.'), 400],
+      [new ProcedureEngineError('conflict', 'Tệp là bằng chứng của đầu việc đã hoàn thành.'), 409],
+    ];
+    for (const [error, status] of cases) {
+      deleteAttachment.mockRejectedValueOnce(error);
+      await expect(controller.deleteAttachment(request, 'i-1', 'att-1', {})).rejects.toMatchObject({ status });
+    }
+  });
+});

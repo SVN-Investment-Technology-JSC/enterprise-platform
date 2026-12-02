@@ -18,6 +18,7 @@ import type {
   FinancePostSourcedRequest,
   FinanceProcedureActionRequest,
   FinanceReturnSourceRequest,
+  FinanceUnpostSourcedRequest,
   FinanceVoucherKind,
   FinanceVoucherListQuery,
   FinanceVoucherStatus,
@@ -275,6 +276,11 @@ export class FinanceController {
   @HttpCode(200)
   returnSource(@Req() request: FinanceRequest, @Param('id') id: string, @Body() body: FinanceReturnSourceRequest & { revision?: number }) {
     return this.run(() => this.app.returnSourced(this.actor(request), id, { reason: body?.reason, revision: body?.revision }));
+  }
+  @Post('vouchers/:id/unpost-source')
+  @HttpCode(200)
+  unpostSource(@Req() request: FinanceRequest, @Param('id') id: string, @Body() body: FinanceUnpostSourcedRequest) {
+    return this.run(() => this.app.unpostSourced(this.actor(request), id, { reason: body?.reason, revision: body?.revision }));
   }
   @Post('vouchers/:id/take-over')
   @HttpCode(200)

@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  CHAT_EDIT_WINDOW_MINUTES,
   CHAT_UNREAD_POLL_MS,
   MAX_CHAT_ATTACHMENTS,
   MAX_CHAT_BODY_LENGTH,
@@ -59,6 +58,7 @@ import {
   withTyping,
   type TypingMap,
 } from '../chat.model';
+import { chatEditWindowOpen, withoutDeletedMessages } from '../chat-message-rules';
 import * as api from '../workspace-api';
 import { formatDateTime } from '../workspace-labels';
 import styles from '../workspace.module.scss';
@@ -125,7 +125,7 @@ const NO_MESSAGES: readonly ChatMessage[] = [];
  * Drawer chat theo node, trượt từ cạnh phải đè lên nội dung.
  *
  * Realtime: máy chủ đẩy tín hiệu `workspace.chat.changed` (chỉ có id, không có
- * nội dung) khi có người gửi/sửa/thu hồi tin. Drawer đang mở thì tải lại luồng
+ * nội dung) khi có người gửi/sửa/xoá tin. Drawer đang mở thì tải lại luồng
  * qua API có kiểm quyền. Tab đang ở nền thì chưa tải, để tin không bị đánh dấu
  * đã đọc khi chưa ai xem; tải ngay khi tab hiện lại. Nhịp hỏi lại của
  * `projects-view` vẫn là lưới an toàn khi mất kết nối.
@@ -157,6 +157,8 @@ export function ChatDrawer({
     [members, directory],
   );
   const [messages, setMessages] = useState<readonly ChatMessage[]>([]);
+  /** Tin vừa xoá tại chỗ: bỏ khỏi luồng dù lần tải lại kế tiếp còn mang bản cũ của nó về. */
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
   // Danh sách tin thực sự vẽ ra được hoãn một nhịp: lần mở đầu tiên vẽ ngay khung và hiệu
   // ứng trượt, rồi mới dựng các tin ở mức ưu tiên thấp, thay vì chặn khung hình ~100ms.
   const shownMessages = useDeferredValue(messages, NO_MESSAGES);
@@ -395,6 +397,8 @@ export function ChatDrawer({
       if (!open) return;
       const signal = event.data as Partial<WorkspaceChatSignal> | undefined;
       if (signal?.entityType !== entityType || signal.entityId !== entityId) return;
+      // Tuỳ chọn riêng của chính mình đổi ở nơi khác: không đổi luồng và không phải người đang gõ.
+      if (signal.change === 'prefs') return;
       if (signal.actorUserId) {
         // Người vừa gửi/sửa tin thì chắc chắn không còn đang gõ nữa.
         setTypers((current) => withTyping(current, signal.actorUserId as string, false, Date.now()));
@@ -585,10 +589,13 @@ export function ChatDrawer({
       setError(undefined);
       try {
         await api.deleteChatMessage(message.id);
+        // Bỏ tin khỏi luồng ngay, không đợi tải lại (nạp lại có thể còn mang bản trước lúc xoá về).
+        setDeletedIds((current) => new Set(current).add(message.id));
+        setMessages((current) => current.filter((entry) => entry.id !== message.id));
         await reload(true);
         onChangedRef.current();
       } catch (cause) {
-        setError((cause as { message?: string })?.message ?? 'Không thu hồi được tin nhắn.');
+        setError((cause as { message?: string })?.message ?? 'Không xoá được tin nhắn.');
       }
     },
     [reload],
@@ -656,8 +663,10 @@ export function ChatDrawer({
     chatAttachmentIds(message)
       .map((id) => documentName.get(id) ?? UNKNOWN_ATTACHMENT_NAME)
       .join('\n');
-  const { roots, repliesOf } = groupThread(shownMessages);
-  const seenNames = seenByNewest(shownMessages, readers, currentUserId).map(directory.nameOf);
+  // Tin đã xoá không hiện (không có dòng "đã thu hồi"); trả lời của tin gốc đã xoá vẫn ở lại, xếp như tin gốc.
+  const visibleMessages = withoutDeletedMessages(shownMessages, deletedIds);
+  const { roots, repliesOf } = groupThread(visibleMessages);
+  const seenNames = seenByNewest(visibleMessages, readers, currentUserId).map(directory.nameOf);
   const typingNames = activeTypers(typers, Date.now()).map(directory.nameOf);
   // Đổi mỗi phút để nút "Sửa" của các tin (đã `memo`) biến mất đúng lúc hết cửa sổ 15 phút.
   const minute = Math.floor(Date.now() / 60_000);
@@ -717,7 +726,7 @@ export function ChatDrawer({
           </button>
         ) : null}
         {loading && messages.length === 0 ? <p className={styles.muted}>Đang tải…</p> : null}
-        {!loading && messages.length === 0 ? (
+        {!loading && visibleMessages.length === 0 ? (
           <p className={styles.muted}>Chưa có trao đổi nào ở mục này.</p>
         ) : null}
 
@@ -985,18 +994,11 @@ function BubbleImpl({
   onEdit: (message: ChatMessage) => void;
   onDelete: (message: ChatMessage) => void;
 }) {
-  if (message.isDeleted) {
-    return (
-      <div className={styles.chatBubbleDeleted}>
-        <span>Tin nhắn đã được thu hồi.</span>
-      </div>
-    );
-  }
+  // Tin đã xoá không hiện gì cả.
+  if (message.isDeleted) return null;
 
   // Cửa sổ sửa đã đóng thì ẩn hẳn nút, thay vì để người dùng bấm rồi nhận 409.
-  const editable =
-    mine &&
-    (Date.now() - new Date(message.createdAt).getTime()) / 60_000 <= CHAT_EDIT_WINDOW_MINUTES;
+  const editable = mine && chatEditWindowOpen(message);
 
   return (
     <div className={mine ? styles.chatBubbleMine : styles.chatBubble}>
@@ -1019,17 +1021,17 @@ function BubbleImpl({
               Sửa
             </button>
           ) : null}
-          {/* Chỉ người gửi mới thu hồi được tin của chính mình, kể cả quản lý hay chủ dự án. */}
+          {/* Chỉ người gửi mới xoá được tin của chính mình, kể cả quản lý hay chủ dự án. */}
           {mine ? (
             <Confirm
-              title="Bạn có chắc chắn muốn thu hồi tin nhắn này?"
-              description="Mọi người trong luồng sẽ chỉ thấy dòng “Tin nhắn đã được thu hồi”."
-              okText="Thu hồi"
+              title="Xoá tin nhắn này?"
+              description="Tin sẽ biến mất với mọi người."
+              okText="Xoá"
               okType="danger"
               onConfirm={() => onDelete(message)}
             >
               <button type="button" className={styles.chatActionDanger}>
-                <Trash2 size={12} /> Thu hồi
+                <Trash2 size={12} /> Xoá
               </button>
             </Confirm>
           ) : null}

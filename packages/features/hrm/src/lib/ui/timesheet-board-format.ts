@@ -12,7 +12,7 @@ import type {
 } from '@enterprise-platform/contracts-hrm';
 import { buildCsv } from '../hrm-csv';
 import { formatMinutes } from '../hrm-timesheet-format';
-import { employeeGrossUnits, employeeShortfall, otCoefficient } from './board-shortfall';
+import { employeeActualUnits, employeeShortfall, otCoefficient } from './board-shortfall';
 import { payrollDayCell } from './payroll-timesheet-sheet';
 
 export interface BoardStatusMeta {
@@ -258,6 +258,8 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (day.earlyLeaveMinutes > 0) lines.push(`Về sớm: ${day.earlyLeaveMinutes} phút`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
+  if (day.requests?.some((r) => r.status === 'PENDING'))
+    lines.push('Có đơn chờ duyệt: số công chưa tính theo đơn, sẽ tính lại khi đơn được duyệt');
   const remote = remoteOnSymbol(day);
   if (remote === REMOTE_ON_HALF_SYMBOL)
     lines.push(`${remote}: nửa ngày ${REMOTE_ON_LABEL.toLowerCase()} (đơn đã duyệt), nửa ngày còn lại làm tại văn phòng`);
@@ -282,7 +284,7 @@ export interface BoardTotalColumn {
 }
 
 export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
-  { key: 'units', label: 'Công', value: (_t, emp) => formatUnits(employeeGrossUnits(emp)) },
+  { key: 'units', label: 'Công', value: (_t, emp) => formatUnits(employeeActualUnits(emp)) },
   { key: 'shortfall', label: 'Công thiếu (đi trễ, về sớm)', value: (_t, emp) => formatUnits(employeeShortfall(emp)) },
   { key: 'abnormal', label: 'Bất thường', value: (t) => formatUnits(t.abnormalDays) },
   { key: 'absent', label: 'Nghỉ không phép', value: (t) => formatUnits(t.absentDays) },
@@ -295,7 +297,7 @@ export const BOARD_TOTAL_COLUMNS: readonly BoardTotalColumn[] = [
 
 /** Cột đồ thị gọn trong lưới (giá trị ngắn). */
 export const BOARD_GRID_TOTALS: readonly BoardTotalColumn[] = [
-  { key: 'units', label: 'Công', value: (_t, emp) => formatUnits(employeeGrossUnits(emp)) },
+  { key: 'units', label: 'Công', value: (_t, emp) => formatUnits(employeeActualUnits(emp)) },
   { key: 'shortfall', label: 'Công thiếu', value: (_t, emp) => formatUnits(employeeShortfall(emp)) },
   { key: 'abnormal', label: 'Bất thường', value: (t) => formatUnits(t.abnormalDays) },
   { key: 'absent', label: 'Không phép', value: (t) => formatUnits(t.absentDays) },
@@ -339,7 +341,7 @@ interface SheetTotalGroup {
 
 /** Các nhóm cột tổng của tệp Excel: nhóm có nhiều cột con thì tiêu đề nhóm gộp ngang ở tầng trên. */
 const SHEET_TOTAL_GROUPS: readonly SheetTotalGroup[] = [
-  { label: 'Tổng công', subs: [{ label: 'Tổng công', value: (_t, emp) => employeeGrossUnits(emp) }] },
+  { label: 'Tổng công', subs: [{ label: 'Tổng công', value: (_t, emp) => employeeActualUnits(emp) }] },
   { label: 'Công thiếu (đi trễ, về sớm)', subs: [{ label: 'Công thiếu', value: (_t, emp) => employeeShortfall(emp) }] },
   { label: 'Bất thường', subs: [{ label: 'Bất thường', value: (t) => t.abnormalDays }] },
   { label: 'Nghỉ không phép', subs: [{ label: 'Nghỉ không phép', value: (t) => t.absentDays }] },

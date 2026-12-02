@@ -431,6 +431,19 @@ describe('procedureMentionEvents (thông báo "bạn được nhắc")', () => {
     expect(mentionEvents(old, old)).toEqual([]);
   });
 
+  it('sửa trao đổi: chỉ người MỚI được nhắc nhận thông báo, người đã được báo thì không báo lại', () => {
+    const old = instance({ activity: [activity('c1', { mentions: ['user-b'] })] });
+    const edited = instance({
+      activity: [activity('c1', { mentions: ['user-b', 'user-c'], editedAt: '2026-10-01T08:05:00.000Z', comment: 'Nhờ @B và @C' })],
+    });
+    const [event] = mentionEvents(old, edited);
+    expect(event.payload.mentionedUserIds).toEqual(['user-c']);
+    expect(mentionEvents(old, instance({ activity: [activity('c1', { mentions: ['user-b'], editedAt: '2026-10-01T08:05:00.000Z' })] }))).toEqual([]);
+    // Sửa bỏ bớt người được nhắc: không báo gì.
+    const trimmed = instance({ activity: [activity('c1', { mentions: [], editedAt: '2026-10-01T08:05:00.000Z' })] });
+    expect(mentionEvents(old, trimmed)).toEqual([]);
+  });
+
   it('không báo khi trao đổi không nhắc ai, hoặc khi mục không phải trao đổi', () => {
     const plain = instance({ activity: [activity('c1')] });
     const approve = instance({
@@ -557,5 +570,49 @@ describe('procedureSubtaskAssignmentEvents (thông báo "bạn được giao đ�
     });
     const [event] = assigned(instance(), after);
     expect(event?.payload).toMatchObject({ subtaskCount: 5, subtaskTitles: ['A', 'B', 'C'] });
+  });
+});
+
+describe('procedureCommentDeletedEvents (xoá trao đổi thì thông báo của nó cũng biến mất)', () => {
+  const trace = (id: string) => ({
+    id,
+    actorId: 'user-actor',
+    actorName: 'Đậu Bá Kiên',
+    createdAt: '2026-10-01T08:00:00.000Z',
+    deletedAt: '2026-10-01T09:00:00.000Z',
+    deletedBy: 'user-actor',
+    deletedByName: 'Đậu Bá Kiên',
+  });
+  const deletions = (before: ProcedureInstance, after: ProcedureInstance) =>
+    procedureNotificationEvents([before], [after]).filter((event) => event.type === 'procedure.comment.deleted');
+
+  it('phát một sự kiện chỉ mang định danh cho mỗi trao đổi vừa xoá', () => {
+    const before = instance();
+    const after = instance({ deletedComments: [trace('c2'), trace('c1')] });
+    expect(deletions(before, after)).toEqual([
+      {
+        type: 'procedure.comment.deleted',
+        aggregateType: 'procedure-instance',
+        aggregateId: after.id,
+        payload: { commentId: 'c2', instanceId: after.id, deletedBy: 'user-actor' },
+      },
+      {
+        type: 'procedure.comment.deleted',
+        aggregateType: 'procedure-instance',
+        aggregateId: after.id,
+        payload: { commentId: 'c1', instanceId: after.id, deletedBy: 'user-actor' },
+      },
+    ]);
+  });
+
+  it('chỉ phát cho trao đổi mới xoá: ghi lại hồ sơ có dấu vết cũ thì không phát lại', () => {
+    const before = instance({ deletedComments: [trace('c1')] });
+    expect(deletions(before, instance({ deletedComments: [trace('c1')] }))).toEqual([]);
+    expect(deletions(before, instance({ deletedComments: [trace('c2'), trace('c1')] })).map((event) => event.payload.commentId)).toEqual(['c2']);
+  });
+
+  it('hồ sơ không có trao đổi nào bị xoá, hoặc hồ sơ mới tạo, thì không phát gì', () => {
+    expect(deletions(instance(), instance())).toEqual([]);
+    expect(procedureNotificationEvents([], [instance({ deletedComments: [trace('c1')] })]).filter((event) => event.type === 'procedure.comment.deleted')).toEqual([]);
   });
 });

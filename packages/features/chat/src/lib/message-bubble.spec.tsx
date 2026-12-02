@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ChatMessageView } from '@enterprise-platform/contracts-chat';
-import { MessageBubble } from './message-bubble';
+import { MessageBubble, bubblePropsEqual, type BubbleProps } from './message-bubble';
 
 jest.mock('./chat-api', () => ({ chatApi: { people: jest.fn(async () => ({ people: [] })) } }));
 
@@ -76,5 +76,70 @@ describe('thả cảm xúc theo tin nhắn', () => {
     expect(screen.queryByLabelText('Thả tim')).toBeNull();
     fireEvent.doubleClick(screen.getByText('Tin nhắn đã được thu hồi'));
     expect(onReact).not.toHaveBeenCalled();
+  });
+});
+
+describe('nhắn riêng từ avatar và tên người gửi', () => {
+  function withDirect(view: ChatMessageView) {
+    const onOpenDirect = jest.fn();
+    render(
+      <MessageBubble message={view} me={ME} mine={view.senderId === ME} first last showSender nameOf={(id) => (id === ME ? 'Bạn' : 'Nguyễn Văn An')}
+        onReply={jest.fn()} onEdit={jest.fn()} onRecall={jest.fn()} onReact={jest.fn()} onOpenDirect={onOpenDirect} />,
+    );
+    return onOpenDirect;
+  }
+  it('bấm avatar hoặc tên của người khác mở chat 1-1; tin của mình thì không có', () => {
+    const open = withDirect(message());
+    fireEvent.click(screen.getAllByTitle('Nhắn tin riêng với Nguyễn Văn An')[0]);
+    fireEvent.click(screen.getAllByTitle('Nhắn tin riêng với Nguyễn Văn An')[1]);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith(AN);
+  });
+  it('tin của mình không có nút nhắn riêng; menu chuột phải có đủ thao tác', () => {
+    withDirect(message({ senderId: ME }));
+    expect(screen.queryByTitle(/Nhắn tin riêng/)).toBeNull();
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    expect(screen.getByRole('menuitem', { name: /Trả lời/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Thả cảm xúc/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Thu hồi/ })).toBeTruthy();
+  });
+});
+
+describe('bubblePropsEqual (để memo có tác dụng)', () => {
+  const nameOf = (id: string) => id;
+  const shared = message();
+  const base = (over: Partial<BubbleProps> = {}): BubbleProps => ({
+    message: shared,
+    me: ME,
+    mine: false,
+    first: true,
+    last: true,
+    showSender: true,
+    nameOf,
+    onReply: () => undefined,
+    onEdit: () => undefined,
+    onRecall: () => undefined,
+    onReact: () => undefined,
+    ...over,
+  });
+
+  it('hàm xử lý mới ở mỗi lần vẽ không làm bong bóng vẽ lại', () => {
+    const prev = base();
+    const next = base({ onReply: () => undefined, onReact: () => undefined, onJump: undefined });
+    expect(bubblePropsEqual(prev, next)).toBe(true);
+  });
+
+  it('có/mất hàm xử lý (ví dụ nút "Gửi lại" của tin lỗi) thì vẽ lại', () => {
+    expect(bubblePropsEqual(base(), base({ onRetry: () => undefined }))).toBe(false);
+    expect(bubblePropsEqual(base({ onRetry: () => undefined }), base())).toBe(false);
+  });
+
+  it('tin đổi, trạng thái gửi đổi (so theo nội dung) hoặc nameOf đổi (danh bạ tải xong) thì vẽ lại', () => {
+    const view = shared;
+    expect(bubblePropsEqual(base(), base())).toBe(true);
+    expect(bubblePropsEqual(base({ message: view }), base({ message: { ...view, body: 'Khác' } }))).toBe(false);
+    expect(bubblePropsEqual(base({ status: { kind: 'sending' } }), base({ status: { kind: 'sending' } }))).toBe(true);
+    expect(bubblePropsEqual(base({ status: { kind: 'sending' } }), base({ status: { kind: 'failed' } }))).toBe(false);
+    expect(bubblePropsEqual(base(), base({ nameOf: (id) => id.toUpperCase() }))).toBe(false);
   });
 });

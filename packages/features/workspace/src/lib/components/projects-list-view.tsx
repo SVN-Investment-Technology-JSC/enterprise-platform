@@ -174,6 +174,25 @@ const SPLIT_COLUMNS: ReadonlySet<ProjectColumn> = new Set<ProjectColumn>([
  * Bấm vào điều khiển trong dòng (nút, ô chọn, chip, liên kết...) thì làm việc của điều khiển đó, không chọn dòng để xem
  * nhanh.
  */
+/** Địa chỉ trang chi tiết của một dự án (`?project=`), giữ nguyên đường dẫn hiện tại; bỏ khung xem nhanh và các tham số của dự án khác. */
+export function projectPageUrl(projectId: string, current: string = window.location.href): string {
+  const url = new URL(current);
+  url.searchParams.set('project', projectId);
+  for (const key of ['quick', 'item', 'tab']) url.searchParams.delete(key);
+  url.hash = '';
+  return url.href;
+}
+
+/** Mở một dự án ở tab trình duyệt mới (bấm nút giữa chuột hoặc Ctrl/Cmd + bấm), danh sách hiện tại giữ nguyên. */
+function openProjectInNewTab(projectId: string): void {
+  window.open(projectPageUrl(projectId), '_blank', 'noopener');
+}
+
+/** Bấm nút giữa chuột (cuộn) trên dòng: chặn chế độ tự cuộn của trình duyệt để nút giữa dùng được như mở tab mới. */
+const suppressMiddleAutoscroll = (event: { button: number; preventDefault: () => void }) => {
+  if (event.button === 1) event.preventDefault();
+};
+
 function fromRowControl(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
@@ -1869,9 +1888,15 @@ const ProjectRow = memo(function ProjectRow({
           <button
             type="button"
             className={styles.cellTitleButton}
-            title="Bấm để xem nhanh, bấm đúp để mở trang dự án"
-            onClick={() => onQuick(project.id)}
+            title="Bấm để xem nhanh, bấm đúp để mở trang dự án, bấm nút giữa chuột để mở tab mới"
+            onClick={(event) => (event.ctrlKey || event.metaKey ? openProjectInNewTab(project.id) : onQuick(project.id))}
             onDoubleClick={() => onOpen(project.id)}
+            onMouseDown={suppressMiddleAutoscroll}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return;
+              event.stopPropagation();
+              openProjectInNewTab(project.id);
+            }}
           >
             {/* Chỉ hiện tên dự án (mã ít ai nhớ, chiếm chỗ); mã vẫn tìm được và hiện khi rê chuột. */}
             <Tooltip content={`${project.name} · ${project.code}`}>
@@ -2045,7 +2070,15 @@ const ProjectRow = memo(function ProjectRow({
         .join(' ')}
       aria-current={active ? 'true' : undefined}
       onClick={(event) => {
-        if (!fromRowControl(event.target)) onQuick(project.id);
+        if (fromRowControl(event.target)) return;
+        if (event.ctrlKey || event.metaKey) openProjectInNewTab(project.id);
+        else onQuick(project.id);
+      }}
+      onMouseDown={(event) => {
+        if (!fromRowControl(event.target)) suppressMiddleAutoscroll(event);
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1 && !fromRowControl(event.target)) openProjectInNewTab(project.id);
       }}
       onDoubleClick={(event) => {
         if (!fromRowControl(event.target)) onOpen(project.id);

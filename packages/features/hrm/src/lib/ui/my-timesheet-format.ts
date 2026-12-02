@@ -6,7 +6,7 @@ import type {
   HrmDayRequest,
 } from '@enterprise-platform/contracts-hrm';
 import { formatMinutes } from '../hrm-timesheet-format';
-import { dayCapacity, employeeGrossUnits, employeeShortfall } from './board-shortfall';
+import { dayCapacity, employeeActualUnits, employeeShortfall } from './board-shortfall';
 import {
   dayRequestKindLabel,
   formatDateTimeVn,
@@ -64,6 +64,16 @@ export function isFutureDay(day: HrmBoardDay, today: string): boolean {
   return day.status === 'FUTURE' || day.date > today;
 }
 
+/** Ngày có đơn chờ duyệt: số công chưa tính theo đơn đó, sẽ tính lại khi đơn được duyệt. */
+export function hasPendingRequest(day: Pick<HrmBoardDay, 'requests'> | undefined): boolean {
+  return Boolean(day?.requests?.some((r) => r.status === 'PENDING'));
+}
+
+/** Ngày lễ của công ty (kể cả đã đặt trước hoặc lặp hằng năm): trạng thái hoặc loại ngày là lễ. */
+export function isHolidayDay(day: Pick<HrmBoardDay, 'kind' | 'status'>): boolean {
+  return day.kind === 'HOLIDAY' || day.status === 'HOLIDAY';
+}
+
 export interface DayCoefficient {
   readonly text: string;
   /** ok: xanh (đủ công hoặc nửa công có đơn); bad: đỏ (trễ, sớm, thiếu công, quên chấm công). */
@@ -75,15 +85,15 @@ const MISSING_PUNCH = ['MISSING_CHECK_IN', 'MISSING_CHECK_OUT'];
 export { dayCapacity };
 
 /**
- * Hệ số công hiển thị của một ngày đã qua: đủ công là 1 (xanh); đi trễ, về sớm hoặc thiếu công vẫn hiện công chuẩn của
- * ngày (1) nhưng màu đỏ, phần thiếu gom vào cột "Công thiếu"; nửa ngày có đơn nghỉ là 0.5 (xanh); ca nửa ngày (sáng T7)
- * làm đủ cũng là 0.5 (xanh); quên chấm công là 0 (đỏ).
+ * Hệ số công hiển thị của một ngày đã qua, đúng theo giờ chấm công hiện tại: đủ công là 1 (xanh); đi trễ, về sớm hoặc thiếu công
+ * hiện số công thực tế (ví dụ 0.49) màu đỏ, phần thiếu hiện ở cột "Công thiếu" để tham khảo; có đơn nghỉ được duyệt thì tính lại theo
+ * đơn (nửa ngày nghỉ là 0.5, xanh); ca nửa ngày (sáng T7) làm đủ là 0.5 (xanh); quên chấm công là 0 (đỏ). Đơn chưa duyệt không đổi số công.
  */
 export function dayCoefficient(day: HrmBoardDay): DayCoefficient {
   if (day.leave && day.leave.days > 0 && day.leave.days < 1) return { text: formatUnits(day.leave.days), tone: 'ok' };
   if (day.anomalies.some((a) => MISSING_PUNCH.includes(a))) return { text: '0', tone: 'bad' };
   const units = Math.round(Number(day.workdayUnits ?? 0) * 100) / 100;
-  if (isLateOrEarly(day) || units < dayCapacity(day) - 0.005) return { text: formatUnits(dayCapacity(day)), tone: 'bad' };
+  if (isLateOrEarly(day) || units < dayCapacity(day) - 0.005) return { text: formatUnits(units), tone: 'bad' };
   return { text: formatUnits(units), tone: 'ok' };
 }
 
@@ -99,8 +109,8 @@ export function isLateOrEarly(day: HrmBoardDay | undefined): boolean {
 export function myCellText(day: HrmBoardDay | undefined, today: string): string {
   if (!day) return '';
   if (isFutureDay(day, today)) {
+    if (isHolidayDay(day)) return 'L';
     if (day.shiftCode) return day.shiftCode;
-    if (day.kind === 'HOLIDAY') return 'L';
     if (day.kind === 'OFF') return 'OFF';
     return '-';
   }
@@ -391,8 +401,8 @@ export function compactTotals(employee: HrmBoardEmployee): CompactTotals {
   const t = employee.totals;
   const lateEarlyDays = Object.values(employee.days).filter((d) => d.lateMinutes > 0 || d.earlyLeaveMinutes > 0).length;
   return {
-    // Công chưa trừ phần thiếu; công thiếu hiện ở cột riêng.
-    units: employeeGrossUnits(employee),
+    // Công thực tế theo giờ chấm (không cộng phần thiếu); công thiếu hiện ở cột riêng để tham khảo.
+    units: employeeActualUnits(employee),
     lateEarlyDays,
     shortfallUnits: employeeShortfall(employee),
     lateMinutes: t.lateMinutes,
@@ -462,7 +472,8 @@ export function gridCellClass(day: HrmBoardDay, future: boolean): string {
 /** Nội dung ô trong lưới gọn: ngày chưa tới hiện mã ca ngắn; ngày đã qua hiện số công; ngày vắng hiện KP; nghỉ hằng tuần hiện chấm. */
 export function gridCellText(day: HrmBoardDay | undefined, today: string): string {
   if (!day) return '';
-  if (isFutureDay(day, today)) return day.shiftCode ? shortShiftCode(day.shiftCode) : day.kind === 'OFF' ? '' : day.kind === 'HOLIDAY' ? 'L' : '-';
+  // Ngày lễ đặt trước (kể cả lặp hằng năm) hiện L ngay cả khi chưa tới ngày và lịch còn giữ mã ca.
+  if (isFutureDay(day, today)) return isHolidayDay(day) ? 'L' : day.shiftCode ? shortShiftCode(day.shiftCode) : day.kind === 'OFF' ? '' : '-';
   if (day.status === 'ABSENT') return 'KP';
   if (day.status === 'ABNORMAL') return '!';
   if (day.kind === 'OFF') return '';
@@ -530,8 +541,8 @@ export function myCellContent(
   today: string,
 ): { text: string; units: string } {
   if (isFutureDay(day, today)) {
+    if (isHolidayDay(day)) return { text: 'L', units: '' };
     if (day.shiftCode) return { text: day.shiftCode, units: '' };
-    if (day.kind === 'HOLIDAY') return { text: 'L', units: '' };
     if (day.kind === 'OFF') return { text: 'OFF', units: '' };
     return { text: '-', units: '' };
   }
@@ -607,8 +618,9 @@ export function gridCellView(day: HrmBoardDay | undefined, today: string): GridC
   const remote = remoteOnSymbol(day);
   if (remote) return { type: 'remote', text: remote };
   if (isFutureDay(day, today)) {
+    // Ngày lễ chưa tới vẫn hiện L nổi (màu lễ), không phải mã ca mờ: người xem biết ngay ngày đó là lễ.
+    if (isHolidayDay(day)) return { type: 'text', text: 'L', muted: false };
     if (day.shiftCode) return { type: 'text', text: shortShiftCode(day.shiftCode), muted: true };
-    if (day.kind === 'HOLIDAY') return { type: 'text', text: 'L', muted: true };
     if (day.kind === 'OFF') return { type: 'text', text: 'OFF', muted: true };
     return { type: 'text', text: '-', muted: true };
   }

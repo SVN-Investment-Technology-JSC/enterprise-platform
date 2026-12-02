@@ -137,4 +137,47 @@ integration('Tín hiệu hồ sơ vừa đổi (PostgreSQL)', () => {
     ]);
     expect(JSON.stringify(changed)).not.toContain('bí mật');
   }, 30_000);
+
+  it('sửa và xoá trao đổi qua PostgreSQL: lưu đúng, phát tín hiệu trao đổi (không lộ nội dung), bảng nhật ký không còn dòng đã xoá, dấu vết không mang nội dung', async () => {
+    const created = await application.startInstance(seller, {
+      workspaceLink: TEST_WORKSPACE_LINK,
+      definitionId,
+      title: 'Hồ sơ sửa xoá trao đổi',
+      idempotencyKey: randomUUID(),
+    });
+    const posted = await application.postComment(seller, created.id, { body: 'Nội dung ban đầu', idempotencyKey: randomUUID() });
+    const second = await application.postComment(seller, created.id, { body: 'Nội dung sẽ bị xoá', idempotencyKey: randomUUID() });
+    const [secondEntry, firstEntry] = [second.activity[0]!, posted.activity[0]!];
+    const base = (await signals(created.id)).length;
+
+    const edited = await application.editComment(seller, created.id, firstEntry.id, { body: 'Nội dung đã sửa' });
+    expect(edited.activity.find((entry) => entry.id === firstEntry.id)).toMatchObject({ comment: 'Nội dung đã sửa', canEdit: true });
+    const afterEdit = await signals(created.id);
+    expect(afterEdit.slice(base).map(([type, payload]) => [type, payload.activityId])).toEqual([['procedure.comment.posted', firstEntry.id]]);
+
+    await application.deleteComment(admin, created.id, secondEntry.id, { reason: 'Vi phạm quy định' });
+    const afterDelete = await signals(created.id);
+    expect(afterDelete.slice(afterEdit.length).map(([type, payload]) => [type, payload.activityId])).toEqual([
+      ['procedure.comment.posted', secondEntry.id],
+    ]);
+    expect(JSON.stringify(afterDelete)).not.toContain('Nội dung');
+
+    // Đọc lại từ DB: dòng đã xoá không còn trong phản hồi, bảng nhật ký và bảng hành động; bản sửa được lưu.
+    const reloaded = await application.getInstance(seller, created.id);
+    expect(reloaded.activity.map((entry) => entry.id)).not.toContain(secondEntry.id);
+    expect(reloaded.activity.find((entry) => entry.id === firstEntry.id)).toMatchObject({ comment: 'Nội dung đã sửa' });
+    expect(reloaded.deletedComments).toBeUndefined();
+    const logs = await pool.query<{ id: string }>(`SELECT id FROM procedure_schema.activity_logs WHERE instance_id = $1`, [created.id]);
+    expect(logs.rows.map((row) => row.id)).not.toContain(secondEntry.id);
+    const actions = await pool.query<{ id: string }>(`SELECT id FROM procedure_schema.actions WHERE instance_id = $1`, [created.id]);
+    expect(actions.rows.map((row) => row.id)).not.toContain(secondEntry.id);
+    const snapshot = await pool.query<{ snapshot: { deletedComments?: { id: string; deletedBy: string; reason?: string }[] } }>(
+      `SELECT snapshot FROM procedure_schema.instances WHERE id = $1`,
+      [created.id],
+    );
+    expect(snapshot.rows[0]?.snapshot.deletedComments).toEqual([
+      expect.objectContaining({ id: secondEntry.id, deletedBy: admin.userId, reason: 'Vi phạm quy định' }),
+    ]);
+    expect(JSON.stringify(snapshot.rows[0]?.snapshot.deletedComments)).not.toContain('Nội dung sẽ bị xoá');
+  }, 30_000);
 });

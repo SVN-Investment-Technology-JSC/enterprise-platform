@@ -163,6 +163,7 @@ export class NotificationProcessor {
       messageId,
       title: rule.title,
       body: rule.body,
+      ...(rule.remove ? { remove: true } : {}),
     });
     // Như handle(): lần trước có thể đã ghi xong mà chưa phát được sự kiện giao, nên luôn đẩy outbox thông báo.
     await tenant.relay.flush();

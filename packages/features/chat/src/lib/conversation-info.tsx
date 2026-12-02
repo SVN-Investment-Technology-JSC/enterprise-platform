@@ -10,14 +10,15 @@ import {
   type ChatSharedKind,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
-import { Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefCallback } from 'react';
-import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, type SetGroupAvatar } from './attachments';
+import { AlarmClock, Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, useInView, type SetGroupAvatar } from './attachments';
 import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
+import { DirectAliasControls } from './direct-alias-controls';
 import { UserAvatar } from './user-avatar';
 
 /** Số mục xem trước trong panel; "Xem tất cả" mở hộp thoại có phân trang. */
@@ -125,20 +126,6 @@ function useSharedList(conversationId: string, kind: ChatSharedKind, limit: numb
 }
 
 /** Chỉ xin URL ảnh khi ô đã cuộn tới gần (trình duyệt không có IntersectionObserver thì xin luôn). */
-function useInView<T extends Element>(): [RefCallback<T>, boolean] {
-  const [node, setNode] = useState<T | null>(null);
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    if (seen || !node) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
-    }, { rootMargin: '160px' });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [node, seen]);
-  return [setNode, seen];
-}
-
 /* ---------------------------------- Từng mục ---------------------------------- */
 
 type OpenImage = (url: string, attachment: ChatAttachmentView) => void;
@@ -553,6 +540,8 @@ export interface ConversationInfoPanelProps {
   readonly onLeft: () => void;
   /** Chỉ có ở nhóm. */
   readonly onSetGroupAvatar?: SetGroupAvatar;
+  /** Có thì hiện dòng "Nhắc hẹn" mở danh sách nhắc hẹn của hội thoại. */
+  readonly onOpenReminders?: () => void;
 }
 
 /**
@@ -571,6 +560,7 @@ export function ConversationInfoPanel({
   onCleared,
   onLeft,
   onSetGroupAvatar,
+  onOpenReminders,
 }: ConversationInfoPanelProps) {
   const [sections, setSections] = useState<SectionState>(readSections);
   const [library, setLibrary] = useState<ChatSharedKind | null>(null);
@@ -682,6 +672,9 @@ export function ConversationInfoPanel({
             )}
             <strong className={styles.infoTitle}>{conversation.kind === 'company' ? (conversation.title ?? CHAT_COMPANY_TITLE) : title}</strong>
             <span className={styles.infoSubtitle}>{subtitle}</span>
+            {conversation.kind === 'direct' && conversation.peerUserId ? (
+              <DirectAliasControls peerUserId={conversation.peerUserId} realName={nameOf(conversation.peerUserId)} />
+            ) : null}
             {isGroup && isMember ? (
               <div className={styles.infoHeroActions}>
                 <button type="button" className={styles.infoChip} onClick={onOpenGroupInfo}>
@@ -731,6 +724,20 @@ export function ConversationInfoPanel({
                 </span>
               </button>
             </Section>
+          ) : null}
+
+          {onOpenReminders ? (
+            <div>
+              <button type="button" className={styles.sharedRow} onClick={onOpenReminders}>
+                <span className={styles.sharedRowIcon} aria-hidden="true">
+                  <AlarmClock />
+                </span>
+                <span className={styles.sharedRowText}>
+                  <span className={styles.sharedRowTitle}>Nhắc hẹn</span>
+                  <span className={styles.sharedRowMeta}>Xem, tạo và sửa nhắc hẹn của cuộc trò chuyện này</span>
+                </span>
+              </button>
+            </div>
           ) : null}
 
           <SharedSection

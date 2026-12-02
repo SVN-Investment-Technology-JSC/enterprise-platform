@@ -4,7 +4,7 @@ import { listAllProjects, listProjectReportGroups } from '../workspace-api';
 import { downloadProjectReportXlsx, downloadProjectsXlsx } from '../project-export-xlsx';
 import { PROJECT_CELL_WRAP_STORAGE_KEY } from '../project-cell-wrap';
 import type { ProjectReportSheet } from '../project-report-export';
-import { ProjectsListView } from './projects-list-view';
+import { ProjectsListView, projectPageUrl } from './projects-list-view';
 
 jest.mock('../workspace-api', () => ({
   listAllProjects: jest.fn(),
@@ -106,6 +106,37 @@ describe('bảng dự án: xuống dòng hay gọn một dòng', () => {
     cleanup();
     const again = await renderList();
     await waitFor(() => expect(again.className).not.toContain('projectsWrap'));
+  });
+
+  it('projectPageUrl: đặt ?project=, giữ đường dẫn, bỏ khung xem nhanh, việc và tab của dự án khác', () => {
+    expect(projectPageUrl('p-9', 'https://erp.test/modules/workspace?quick=p-1&item=i-1&tab=gantt&q=abc#projects')).toBe(
+      'https://erp.test/modules/workspace?q=abc&project=p-9',
+    );
+  });
+
+  it('bấm nút giữa chuột (hoặc Ctrl+bấm) vào dòng hay tên dự án: mở dự án ở tab mới, danh sách không đổi', async () => {
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const table = await renderList();
+    const title = within(table).getByRole('button', { name: new RegExp(LONG_NAME.slice(0, 20)) });
+    const row = title.closest('tr') as HTMLElement;
+    // Nút giữa: chặn chế độ tự cuộn rồi mở tab mới.
+    const down = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true });
+    title.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    fireEvent(title, new MouseEvent('auxclick', { button: 1, bubbles: true }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(String(open.mock.calls[0]![0])).toContain('project=p-1');
+    expect(open.mock.calls[0]![1]).toBe('_blank');
+    // Bấm nút giữa ở ô khác của dòng cũng mở tab mới (một lần, không lặp qua tên dự án).
+    fireEvent(within(row).getAllByRole('cell')[1]!, new MouseEvent('auxclick', { button: 1, bubbles: true }));
+    expect(open).toHaveBeenCalledTimes(2);
+    // Ctrl + bấm trên tên dự án.
+    fireEvent.click(title, { ctrlKey: true });
+    expect(open).toHaveBeenCalledTimes(3);
+    // Nút phải không mở tab mới (bấm thường mở khung xem nhanh, không thuộc ca này).
+    fireEvent(title, new MouseEvent('auxclick', { button: 2, bubbles: true }));
+    expect(open).toHaveBeenCalledTimes(3);
+    open.mockRestore();
   });
 
   it('STT vẫn đánh số và căn phải như cột số', async () => {

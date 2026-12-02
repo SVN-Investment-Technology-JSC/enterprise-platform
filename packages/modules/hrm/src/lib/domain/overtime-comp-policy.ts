@@ -32,6 +32,11 @@ export interface OvertimeCompPolicy {
   readonly maxCarryoverDays: number | null;
   /** Tháng hết hạn phần chuyển từ năm trước (1-12, cuối tháng đó ở năm sau). */
   readonly carryoverExpiryMonth: number;
+  /**
+   * Thứ Bảy và Chủ nhật là ngày nghỉ khi phân loại ca đêm: đơn làm thêm qua đêm mà ngày hôm sau là thứ Bảy hoặc Chủ nhật tính như
+   * sáng hôm sau nghỉ cả ngày (ca đêm tối đa số giờ chuẩn một ngày, phần vượt là làm thêm), dù đơn khai "đi làm". Mặc định tắt.
+   */
+  readonly weekendDayOff: boolean;
 }
 
 export const DEFAULT_OVERTIME_COMP_POLICY: OvertimeCompPolicy = {
@@ -52,6 +57,7 @@ export const DEFAULT_OVERTIME_COMP_POLICY: OvertimeCompPolicy = {
   carryoverAllowed: false,
   maxCarryoverDays: null,
   carryoverExpiryMonth: 3,
+  weekendDayOff: false,
 };
 
 const ROUNDINGS: readonly RoundingMethod[] = ['HALF_UP', 'DOWN', 'UP'];
@@ -98,6 +104,7 @@ export function parseOvertimeCompPolicy(config: Record<string, unknown> | null |
     carryoverAllowed: typeof raw.carryoverAllowed === 'boolean' ? raw.carryoverAllowed : d.carryoverAllowed,
     maxCarryoverDays: numOrNull(raw.maxCarryoverDays, d.maxCarryoverDays),
     carryoverExpiryMonth: num(raw.carryoverExpiryMonth, d.carryoverExpiryMonth),
+    weekendDayOff: typeof raw.weekendDayOff === 'boolean' ? raw.weekendDayOff : d.weekendDayOff,
   };
 }
 
@@ -128,6 +135,7 @@ export function validateOvertimeCompPolicy(input: unknown): string | null {
   if (has('fundEnabled') && typeof input.fundEnabled !== 'boolean') return 'Ô bật quản lý quỹ nghỉ bù phải là đúng hoặc sai';
   if (has('autoAccrue') && typeof input.autoAccrue !== 'boolean') return 'Ô tự cộng quỹ nghỉ bù phải là đúng hoặc sai';
   if (has('carryoverAllowed') && typeof input.carryoverAllowed !== 'boolean') return 'Ô bật lũy kế nghỉ bù phải là đúng hoặc sai';
+  if (has('weekendDayOff') && typeof input.weekendDayOff !== 'boolean') return 'Ô thứ Bảy và Chủ nhật là ngày nghỉ phải là đúng hoặc sai';
   if (has('rounding') && !ROUNDINGS.includes(input.rounding as RoundingMethod))
     return 'Phương pháp làm tròn phải là HALF_UP, DOWN hoặc UP';
   const errors = [

@@ -1,4 +1,4 @@
-import { chatMessageNoticeEvent, chatSignalEvent, mentionEvent, qualified } from './postgres-workspace-store.js';
+import { chatMessageDeletedEvent, chatMessageNoticeEvent, chatSignalEvent, mentionEvent, qualified } from './postgres-workspace-store.js';
 
 describe('chatSignalEvent', () => {
   const message = { id: 'm1', channelId: 'c1', createdBy: 'actor' };
@@ -115,6 +115,7 @@ describe('mentionEvent', () => {
       aggregateId: 'message-1',
       payload: {
         mentionId: 'message-1',
+        messageId: 'message-1',
         threadId: 'channel-1',
         mentionedUserIds: ['user-2'],
         actorUserId: 'user-1',
@@ -122,6 +123,17 @@ describe('mentionEvent', () => {
         deepLink: '/workspace/chat/channel-1?message=message-1',
         sourceType: 'workspace_chat_message',
       },
+    });
+  });
+});
+
+describe('chatMessageDeletedEvent', () => {
+  it('chỉ mang định danh (không có nội dung tin) để thông báo của tin bị xoá cũng biến mất', () => {
+    expect(chatMessageDeletedEvent({ id: 'message-1', channelId: 'channel-1' }, 'user-1')).toEqual({
+      type: 'workspace.chat-message.deleted',
+      aggregateType: 'workspace-chat-message',
+      aggregateId: 'message-1',
+      payload: { messageId: 'message-1', threadId: 'channel-1', actorUserId: 'user-1' },
     });
   });
 });

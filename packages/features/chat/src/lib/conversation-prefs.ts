@@ -1,0 +1,175 @@
+/**
+ * Tuỳ chọn riêng của người dùng cho một cuộc trò chuyện (ghim, tắt thông báo có hạn, đánh dấu chưa đọc) và các hàm thuần dùng
+ * chung cho chat nội bộ lẫn trao đổi công việc: sắp xếp ghim, tắt thông báo còn hiệu lực hay không, số chưa đọc tính vào tổng.
+ */
+
+export type MuteChoiceId = '1h' | '4h' | 'tomorrow' | 'forever';
+
+export interface MuteChoice {
+  readonly id: MuteChoiceId;
+  readonly label: string;
+}
+
+export const MUTE_CHOICES: readonly MuteChoice[] = [
+  { id: '1h', label: 'Trong 1 giờ' },
+  { id: '4h', label: 'Trong 4 giờ' },
+  { id: 'tomorrow', label: 'Cho đến 8:00 sáng mai' },
+  { id: 'forever', label: 'Cho đến khi mở lại' },
+];
+
+/** Thời điểm hết tắt thông báo (ISO) của một lựa chọn; `null` là vô thời hạn. */
+export function muteUntil(choice: MuteChoiceId, now: Date = new Date()): string | null {
+  if (choice === 'forever') return null;
+  if (choice === '1h') return new Date(now.getTime() + 3_600_000).toISOString();
+  if (choice === '4h') return new Date(now.getTime() + 4 * 3_600_000).toISOString();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8, 0, 0, 0).toISOString();
+}
+
+export interface MuteState {
+  readonly muted: boolean;
+  readonly mutedUntil?: string | null;
+}
+
+/** Còn đang tắt thông báo: đã tắt và (vô thời hạn, hoặc chưa tới `mutedUntil`). Hết hạn là tự bật lại. */
+export function isMutedNow(state: MuteState, now: Date = new Date()): boolean {
+  if (!state.muted) return false;
+  if (!state.mutedUntil) return true;
+  return Date.parse(state.mutedUntil) > now.getTime();
+}
+
+const two = (value: number) => String(value).padStart(2, '0');
+
+/** Chú thích hạn tắt thông báo: "đến 14:30", "đến 03/12 08:00" (khác ngày) hoặc "vô thời hạn". */
+export function muteNote(state: MuteState, now: Date = new Date()): string {
+  if (!state.mutedUntil) return 'vô thời hạn';
+  const until = new Date(state.mutedUntil);
+  const clock = `${two(until.getHours())}:${two(until.getMinutes())}`;
+  const sameDay = until.toDateString() === now.toDateString();
+  return sameDay ? `đến ${clock}` : `đến ${two(until.getDate())}/${two(until.getMonth() + 1)} ${clock}`;
+}
+
+/** Ghim đứng trước; cả hai cùng ghim thì ghim sau đứng trên. Trả 0 khi cùng nhóm ghim (so tiếp theo tiêu chí khác). */
+export function comparePinned(a: { readonly pinnedAt?: string | null }, b: { readonly pinnedAt?: string | null }): number {
+  if (a.pinnedAt && b.pinnedAt) return b.pinnedAt.localeCompare(a.pinnedAt);
+  if (a.pinnedAt) return -1;
+  if (b.pinnedAt) return 1;
+  return 0;
+}
+
+/**
+ * Số tin chưa đọc một cuộc đóng góp vào huy hiệu và tổng: cuộc đang tắt thông báo không tính; có tin chưa đọc thì tính theo số tin;
+ * không có tin chưa đọc mà người dùng đã "Đánh dấu chưa đọc" thì tính 1.
+ */
+export function unreadWeight(input: { readonly unread: number; readonly markedUnread?: boolean; readonly muted: boolean }): number {
+  if (input.muted) return 0;
+  if (input.unread > 0) return input.unread;
+  return input.markedUnread ? 1 : 0;
+}
+
+/** Hiện dấu chưa đọc (đậm tên, chấm hoặc số) cho dòng: có tin chưa đọc hoặc đã đánh dấu thủ công. */
+export function showsUnread(input: { readonly unread: number; readonly markedUnread?: boolean }): boolean {
+  return input.unread > 0 || Boolean(input.markedUnread);
+}
+
+/* ------------------------------ Mục của menu ------------------------------ */
+
+export interface MenuItemSpec {
+  readonly id: string;
+  readonly label: string;
+  /** Chú thích nhỏ bên phải (ví dụ hạn tắt thông báo). */
+  readonly note?: string;
+  readonly danger?: boolean;
+  readonly separatorBefore?: boolean;
+  /** Có thì mục mở menu con. */
+  readonly children?: readonly MenuItemSpec[];
+  readonly onSelect?: () => void;
+}
+
+export interface ConversationMenuInput {
+  readonly pinned: boolean;
+  /** Cuộc chung toàn công ty luôn đứng đầu nên không có mục ghim. */
+  readonly canPin?: boolean;
+  /** Đang có dấu chưa đọc (tin chưa đọc hoặc đánh dấu thủ công): mục đổi thành "Đánh dấu đã đọc". */
+  readonly unread: boolean;
+  readonly muted: boolean;
+  readonly muteNote?: string;
+  /** Chỉ chat nội bộ 1-1. */
+  readonly canAddToGroup: boolean;
+  /** Cuộc chung toàn công ty không xoá được. */
+  readonly canDelete: boolean;
+  readonly now?: Date;
+  readonly onPin: (pinned: boolean) => void;
+  readonly onMarkUnread: (unread: boolean) => void;
+  readonly onAddToGroup: () => void;
+  /** Có thì thêm mục "Đổi tên gợi nhớ" (chat 1-1 và trao đổi công việc; nhóm và cuộc chung không có). */
+  readonly onRename?: () => void;
+  /** Có thì thêm mục "Đổi tên nhóm" (chỉ nhóm; mọi thành viên đều thấy tên mới). */
+  readonly onRenameGroup?: () => void;
+  /** `until` null là vô thời hạn; `unmute` bật lại thông báo. */
+  readonly onMute: (until: string | null) => void;
+  readonly onUnmute: () => void;
+  readonly onHide: () => void;
+  readonly onDelete: () => void;
+}
+
+/** Các mục menu cuộc trò chuyện (kiểu Zalo, không có Phân loại và Báo xấu); chat nội bộ và công việc dùng chung. */
+export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpec[] {
+  const items: MenuItemSpec[] = [];
+  if (input.canPin !== false) {
+    items.push({ id: 'pin', label: input.pinned ? 'Bỏ ghim hội thoại' : 'Ghim hội thoại', onSelect: () => input.onPin(!input.pinned) });
+  }
+  items.push(
+    {
+      id: 'unread',
+      label: input.unread ? 'Đánh dấu đã đọc' : 'Đánh dấu chưa đọc',
+      onSelect: () => input.onMarkUnread(!input.unread),
+    },
+  );
+  if (input.onRename) items.push({ id: 'rename-alias', label: 'Đổi tên gợi nhớ', onSelect: input.onRename });
+  if (input.onRenameGroup) items.push({ id: 'rename-group', label: 'Đổi tên nhóm', onSelect: input.onRenameGroup });
+  if (input.canAddToGroup) items.push({ id: 'add-to-group', label: 'Thêm vào nhóm', onSelect: input.onAddToGroup });
+  items.push(
+    input.muted
+      ? { id: 'unmute', label: 'Bật thông báo', note: input.muteNote, onSelect: input.onUnmute }
+      : {
+          id: 'mute',
+          label: 'Tắt thông báo',
+          children: MUTE_CHOICES.map((choice) => ({
+            id: `mute-${choice.id}`,
+            label: choice.label,
+            onSelect: () => input.onMute(muteUntil(choice.id, input.now)),
+          })),
+        },
+    { id: 'hide', label: 'Ẩn trò chuyện', onSelect: input.onHide },
+  );
+  if (input.canDelete) items.push({ id: 'delete', label: 'Xoá hội thoại', danger: true, separatorBefore: true, onSelect: input.onDelete });
+  return items;
+}
+
+/* --------------------------- Áp tuỳ chọn tức thì ---------------------------- */
+
+export interface PrefsFields {
+  muted: boolean;
+  mutedUntil?: string | null;
+  pinnedAt?: string | null;
+  markedUnread?: boolean;
+}
+
+export interface PrefsPatch {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+}
+
+/** Áp một thay đổi tuỳ chọn lên dòng (cập nhật lạc quan trước khi máy chủ trả lời); `hidden` do nơi gọi xử lý (bỏ khỏi danh sách). */
+export function applyPrefs<T extends PrefsFields>(item: T, patch: PrefsPatch, now: Date = new Date()): T {
+  const next: T = { ...item };
+  if (patch.pinned !== undefined) next.pinnedAt = patch.pinned ? now.toISOString() : null;
+  if (patch.muted !== undefined) {
+    next.muted = patch.muted;
+    next.mutedUntil = patch.muted ? (patch.mutedUntil ?? null) : null;
+  }
+  if (patch.markedUnread !== undefined) next.markedUnread = patch.markedUnread;
+  return next;
+}

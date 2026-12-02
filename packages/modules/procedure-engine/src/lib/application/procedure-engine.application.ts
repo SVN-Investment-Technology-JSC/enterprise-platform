@@ -12,6 +12,7 @@ import {
   type ProcedureHistoryPage,
   type ProcedureHistoryQuery,
   PROCEDURE_INVENTORY_SOURCE_TYPE,
+  PROCEDURE_COMMENT_SUMMARIES,
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInventoryStockIssuedPayload,
   type ProcedureIssueMaterialOrder,
@@ -37,10 +38,15 @@ import {
   type ProcedureWorkspace,
   type ExportProcedureInstancesRequest,
   type ProcedureInstanceExportRow,
+  type DeleteProcedureCommentRequest,
+  type EditProcedureCommentRequest,
   type PostProcedureCommentRequest,
   type ProcedureInstanceSourceType,
   type ReverseProcedureInstanceRequest,
   type DeleteProcedureInstanceRequest,
+  type DeleteProcedureAttachmentRequest,
+  type DeleteProcedureAttachmentResponse,
+  PROCEDURE_ATTACHMENT_DELETE_REASON_MAX,
   type RelinkProcedureWorkspaceRequest,
   type StartProcedureInstanceRequest,
   type UpdateProcedureDefinitionRequest,
@@ -60,6 +66,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
   canDeleteProcedureInstance,
+  evaluateProcedureAttachmentDelete,
   isWorkspaceLinkedInstance,
   type ProcedureDeleteLinkedMode,
   canRelinkProcedureWorkspace,
@@ -95,7 +102,13 @@ import {
   snapshotApprovalExceptions,
 } from '../domain/procedure-approval-exception.js';
 import { ProcedureEngineError } from '../domain/procedure-engine.error.js';
-import { hasFinanceVoucher, isFinanceStep, isFinanceStepWaiting, normalizeStepIntegrations } from '../domain/procedure-finance-step.js';
+import {
+  evaluateFinanceUnpost,
+  hasFinanceVoucher,
+  isFinanceStep,
+  isFinanceStepWaiting,
+  normalizeStepIntegrations,
+} from '../domain/procedure-finance-step.js';
 import {
   missingRequiredAttributes,
   normalizeAttributeDefinitions,
@@ -103,6 +116,11 @@ import {
 } from '../domain/procedure-attributes.js';
 import { resolveGatewayStepReferences } from '../domain/procedure-flow.policy.js';
 import { sanitizeMentions } from '../domain/procedure-mentions.js';
+import {
+  evaluateProcedureCommentDelete,
+  evaluateProcedureCommentEdit,
+  withCommentPermissions,
+} from '../domain/procedure-comment.js';
 import {
   buildInstanceProgress,
   buildInstanceStatusEntry,
@@ -137,8 +155,10 @@ import {
   type FinanceVoucherLinkedPayload,
   type FinanceVoucherPostedPayload,
   type FinanceVoucherReturnedPayload,
+  type FinanceVoucherUnpostedPayload,
   type ProcedureFinanceStepCanActRequest,
   type ProcedureFinanceStepCanActResponse,
+  type ProcedureFinanceUnpostCheckResponse,
   type ProcedureFinanceVoucherKind,
   type ProcedureValidationReport,
   type ProcedureGatewayDecision,
@@ -388,6 +408,18 @@ function pickWarehouses(
 }
 
 /** Quy trình chạy hồ sơ RCSI: định nghĩa, khởi tạo, xử lý từng bước, uỷ quyền, đầu việc, vật tư. */
+/** Nội dung trao đổi: bắt buộc, tối đa 4000 ký tự; trả về bản đã cắt khoảng trắng hai đầu. */
+function requireCommentBody(value: string | undefined): string {
+  const body = value?.trim();
+  if (!body) {
+    throw new ProcedureEngineError('validation', 'Nội dung trao đổi không được để trống.');
+  }
+  if (body.length > 4000) {
+    throw new ProcedureEngineError('validation', 'Nội dung trao đổi tối đa 4000 ký tự.');
+  }
+  return body;
+}
+
 export class ProcedureEngineApplication {
   private readonly logger = new Logger(ProcedureEngineApplication.name);
 
@@ -1335,6 +1367,29 @@ export class ProcedureEngineApplication {
     return evaluateFinanceStepActor(instance, stepInstanceId, activation, actor);
   }
 
+  /**
+   * Tài chính hỏi TRƯỚC khi huỷ ghi sổ phiếu của bước Tài chính (chỉ đọc): hồ sơ có mở lại được về bước đó không (xem
+   * `evaluateFinanceUnpost`). Không mở lại được thì Tài chính không đổi gì và báo lý do cho kế toán.
+   */
+  async checkFinanceUnpostForService(
+    tenantId: string,
+    instanceId: string,
+    stepInstanceId: string,
+    activation: number,
+  ): Promise<ProcedureFinanceUnpostCheckResponse> {
+    if (!Number.isInteger(activation) || activation < 1) {
+      throw new ProcedureEngineError('validation', 'Cần activation (số nguyên dương).');
+    }
+    const instances = (await this.store.read(tenantId)).instances;
+    const evaluation = evaluateFinanceUnpost(
+      instances,
+      instances.find((candidate) => candidate.id === instanceId),
+      stepInstanceId,
+      activation,
+    );
+    return evaluation.allowed ? { allowed: true } : { allowed: false, reason: evaluation.reason };
+  }
+
   /** Ngừng nhận hồ sơ mới / lưu trữ bản nháp, nhưng giữ nguyên cấu hình và các hồ sơ đã khởi tạo. */
   async archiveDefinition(
     actor: ProcedureActor,
@@ -1531,6 +1586,67 @@ export class ProcedureEngineApplication {
     // Nhả giữ chỗ vật tư SAU khi commit: nhả trước mà transaction hỏng thì kho mất chỗ giữ của một đơn
     // vẫn đang chạy. Mã còn trong hàng đợi của hồ sơ nên Kho lỗi cũng không mất dấu.
     await this.flushReservationReleases(actor.tenantId, [instanceId]);
+  }
+
+  /**
+   * Xoá MỀM một tài liệu đính kèm của hồ sơ (tải nhầm, tải trùng). Quyền: `evaluateProcedureAttachmentDelete`. Dòng tệp
+   * (đánh dấu đã xoá) và dòng nhật ký `attachment_delete` của hồ sơ ghi trong CÙNG transaction. Đối tượng trong kho lưu
+   * trữ giữ nguyên. Không phát sự kiện: không ai cần được báo về một tệp tải nhầm, và tài liệu đã đưa sang dự án
+   * Workspace là bản của dự án, vẫn giữ.
+   *
+   * Gọi lại với tệp đã xoá không lỗi và không ghi thêm nhật ký (`alreadyDeleted`).
+   */
+  async deleteAttachment(
+    actor: ProcedureActor,
+    instanceId: string,
+    attachmentId: string,
+    input?: DeleteProcedureAttachmentRequest,
+  ): Promise<DeleteProcedureAttachmentResponse> {
+    const reason = (typeof input?.reason === 'string' ? input.reason : '').trim();
+    if (reason.length > PROCEDURE_ATTACHMENT_DELETE_REASON_MAX) {
+      throw new ProcedureEngineError(
+        'validation',
+        `Lý do xoá tài liệu tối đa ${PROCEDURE_ATTACHMENT_DELETE_REASON_MAX} ký tự.`,
+      );
+    }
+    const attachments = this.attachments;
+    if (!attachments?.softDeleteAttachment) {
+      throw new ProcedureEngineError('conflict', 'Chưa hỗ trợ xoá tài liệu trên hệ thống này.');
+    }
+    return this.store.transaction(actor.tenantId, async (state, context): Promise<DeleteProcedureAttachmentResponse> => {
+      const instance = state.instances.find((candidate) => candidate.id === instanceId);
+      if (!instance || instance.deletion) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+      // Cùng thông điệp với danh sách tệp và xem trước.
+      if (!isProcedureParticipant(instance, actor)) {
+        throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
+      }
+      if (!context.db) throw new ProcedureEngineError('conflict', 'Chưa hỗ trợ xoá tài liệu trên hệ thống này.');
+      const removed = await attachments.softDeleteAttachment!({
+        instanceId,
+        attachmentId,
+        deletedBy: actor.userId,
+        reason: reason || undefined,
+        db: context.db,
+        authorize: (attachment) => {
+          const verdict = evaluateProcedureAttachmentDelete(instance, actor, attachment);
+          if (!verdict.allowed) throw new ProcedureEngineError(verdict.code, verdict.message);
+        },
+      });
+      if (removed.alreadyDeleted) return { attachmentId, alreadyDeleted: true };
+      const stepKnown = removed.stepInstanceId && instance.steps.some((step) => step.id === removed.stepInstanceId);
+      instance.activity.unshift({
+        id: this.ids.next(),
+        action: 'attachment_delete',
+        actorId: actor.userId,
+        actorName: actor.displayName,
+        summary: `Đã xoá tài liệu “${removed.fileName}”.`,
+        ...(reason ? { comment: reason } : {}),
+        createdAt: this.clock.now().toISOString(),
+        ...(stepKnown ? { stepInstanceId: removed.stepInstanceId } : {}),
+        idempotencyKey: `attachment-delete:${attachmentId}`,
+      });
+      return { attachmentId, alreadyDeleted: false };
+    });
   }
 
   private assertDeletable(
@@ -3913,13 +4029,7 @@ export class ProcedureEngineApplication {
     if (!input.idempotencyKey?.trim()) {
       throw new ProcedureEngineError('validation', 'Cần idempotency key khi gửi trao đổi.');
     }
-    const body = input.body?.trim();
-    if (!body) {
-      throw new ProcedureEngineError('validation', 'Nội dung trao đổi không được để trống.');
-    }
-    if (body.length > 4000) {
-      throw new ProcedureEngineError('validation', 'Nội dung trao đổi tối đa 4000 ký tự.');
-    }
+    const body = requireCommentBody(input.body);
 
     const result = await this.store.transaction(actor.tenantId, (state) => {
       const instance = state.instances.find((candidate) => candidate.id === instanceId);
@@ -3948,7 +4058,7 @@ export class ProcedureEngineApplication {
         action: 'comment',
         actorId: actor.userId,
         actorName: actor.displayName,
-        summary: 'Đã gửi trao đổi.',
+        summary: PROCEDURE_COMMENT_SUMMARIES[0] as string,
         comment: body,
         mentions: sanitizeMentions(input.mentions),
         // Chỉ nhận id trỏ tới một trao đổi CÓ THẬT trong chính hồ sơ này. Id lạ
@@ -3967,6 +4077,99 @@ export class ProcedureEngineApplication {
       return instance;
     });
     return this.withAuthorization(result, actor);
+  }
+
+  /**
+   * Sửa một trao đổi của chính mình trong `PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES` phút (xem `evaluateProcedureCommentEdit`). Đổi nội dung
+   * và người được nhắc, đánh dấu `editedAt`, giữ nguyên chỗ trong nhật ký và không tạo dòng mới. Nội dung không đổi thì không làm gì.
+   * Thông báo nhắc tên chỉ đến người MỚI được nhắc (xem `procedureMentionEvents`).
+   */
+  async editComment(
+    actor: ProcedureActor,
+    instanceId: string,
+    commentId: string,
+    input: EditProcedureCommentRequest,
+  ): Promise<ProcedureInstance> {
+    const body = requireCommentBody(input?.body);
+    const result = await this.store.transaction(actor.tenantId, (state) => {
+      const { instance, entry } = this.findCommentFor(state.instances, actor, instanceId, commentId);
+      const now = this.clock.now();
+      const verdict = evaluateProcedureCommentEdit(instance, actor, entry, now.getTime());
+      if (!verdict.allowed) throw new ProcedureEngineError(verdict.code, verdict.message);
+      const mentions = sanitizeMentions(input.mentions);
+      if (entry.comment === body && JSON.stringify(entry.mentions ?? []) === JSON.stringify(mentions ?? [])) return instance;
+      entry.comment = body;
+      entry.mentions = mentions;
+      entry.editedAt = now.toISOString();
+      return instance;
+    });
+    return this.withAuthorization(result, actor);
+  }
+
+  /**
+   * Xoá một trao đổi: người viết (bất cứ lúc nào) hoặc quản trị quy trình. Dòng bị GỠ HẲN khỏi `activity` nên biến mất khỏi mọi nơi
+   * hiển thị và mọi phản hồi API (tab Trao đổi, nhật ký, đếm, xuất tệp, tóm tắt, thông báo); chỉ còn dấu vết kiểm toán không mang nội dung
+   * (`deletedComments`: ai viết, ai xoá, khi nào, lý do) trong state của hồ sơ. Trả lời của trao đổi này thành trao đổi gốc. Gọi lại khi đã
+   * xoá thì không làm gì thêm.
+   */
+  async deleteComment(
+    actor: ProcedureActor,
+    instanceId: string,
+    commentId: string,
+    input: DeleteProcedureCommentRequest | undefined,
+  ): Promise<ProcedureInstance> {
+    const reason = input?.reason?.trim() || undefined;
+    if (reason && reason.length > 500) {
+      throw new ProcedureEngineError('validation', 'Lý do xoá tối đa 500 ký tự.');
+    }
+    const result = await this.store.transaction(actor.tenantId, (state) => {
+      const instance = state.instances.find((candidate) => candidate.id === instanceId);
+      if (!instance) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+      // Xoá lần hai (gửi lại do mạng): đã xoá thì coi như xong, nhưng vẫn chỉ cho người có quyền biết hồ sơ.
+      if (instance.deletedComments?.some((trace) => trace.id === commentId)) {
+        if (!isProcedureParticipant(instance, actor)) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+        return instance;
+      }
+      const { entry } = this.findCommentFor(state.instances, actor, instanceId, commentId);
+      const verdict = evaluateProcedureCommentDelete(instance, actor, entry);
+      if (!verdict.allowed) throw new ProcedureEngineError(verdict.code, verdict.message);
+      instance.activity = instance.activity.filter((candidate) => candidate.id !== commentId);
+      instance.deletedComments = [
+        {
+          id: entry.id,
+          actorId: entry.actorId,
+          actorName: entry.actorName,
+          createdAt: entry.createdAt,
+          deletedAt: this.clock.now().toISOString(),
+          deletedBy: actor.userId,
+          deletedByName: actor.displayName,
+          ...(reason ? { reason } : {}),
+        },
+        ...(instance.deletedComments ?? []),
+      ];
+      return instance;
+    });
+    return this.withAuthorization(result, actor);
+  }
+
+  /**
+   * Tìm trao đổi cần sửa / xoá. Người không viết nó và không có mặt trong hồ sơ nhận 404 như thể hồ sơ không tồn tại; id không phải dòng
+   * nhật ký trao đổi cũng là 404 (không lộ dòng nhật ký khác).
+   */
+  private findCommentFor(
+    instances: readonly ProcedureInstance[],
+    actor: ProcedureActor,
+    instanceId: string,
+    commentId: string,
+  ) {
+    const instance = instances.find((candidate) => candidate.id === instanceId);
+    if (!instance) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+    const entry = instance.activity.find((candidate) => candidate.id === commentId && candidate.action === 'comment');
+    if (!entry) throw new ProcedureEngineError('not_found', 'Không tìm thấy trao đổi.');
+    if (entry.actorId !== actor.userId && !isProcedureParticipant(instance, actor)) {
+      throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+    }
+    return { instance, entry };
   }
 
   /**
@@ -4593,8 +4796,11 @@ export class ProcedureEngineApplication {
     instance: ProcedureInstance,
     actor: ProcedureActor,
   ): ProcedureInstance {
+    // Dấu vết trao đổi đã xoá chỉ nằm trong state; cờ sửa/xoá của từng trao đổi tính theo người xem trên bản sao.
+    const { deletedComments: _auditTrail, ...visible } = instance;
     return {
-      ...instance,
+      ...visible,
+      activity: withCommentPermissions(instance, actor, this.clock.now().getTime()),
       sourceSummary: instance.sourceSummary ?? null,
       authorization: deriveProcedureAuthorization(
         instance,
@@ -5302,6 +5508,93 @@ export class ProcedureEngineApplication {
         actorName,
         summary: `Kế toán trả hồ sơ về từ bước ${step.name}.`,
         comment: reason,
+        createdAt: now,
+        stepInstanceId: step.id,
+        idempotencyKey,
+      });
+      state.idempotency[idempotencyKey] = instance.id;
+    });
+  }
+
+  /**
+   * Tài chính đã HUỶ GHI SỔ phiếu của bước: hồ sơ (đã hoàn thành, hoặc đã đi tiếp một bước chưa ai đụng tới) mở lại về bước Tài chính
+   * cho tới khi phiếu được ghi sổ lại. Tái dùng đường Hoàn duyệt (`withdrawApproval`): đoạn đường tới bước kế và quyết định rẽ
+   * nhánh sau bước này hết hiệu lực nhưng không xoá dấu vết, đồng hồ SLA của bước chạy lại. Tài chính đã giữ sẵn phiếu nháp ở lần
+   * kích hoạt `newActivation`, nên bước nhận luôn lần này (trạng thái `linked`, không phát yêu cầu tạo phiếu mới) để lần ghi sổ lại
+   * không bị khoá idempotency của lần cũ chặn.
+   *
+   * Sự kiện không còn khớp (lần kích hoạt cũ, hồ sơ đã đổi) thì bỏ qua; nếu bước vẫn đúng là bước đã ghi sổ nhưng hồ sơ không còn mở
+   * lại được (vd. bước sau đã được xử lý trong lúc chờ) thì để lại cảnh báo trong nhật ký vì hai bên đang lệch nhau.
+   */
+  async applyFinanceVoucherUnposted(tenantId: string, payload: FinanceVoucherUnpostedPayload): Promise<void> {
+    const snapshot = (await this.store.read(tenantId)).instances.find((candidate) => candidate.id === payload?.instanceId);
+    if (!snapshot) return;
+    const managers = needsManagerChain(snapshot)
+      ? (await this.loadManagers(tenantId, snapshot.initiatedBy, snapshot.initiatorPositionId, true)).managers
+      : undefined;
+
+    await this.store.transaction(tenantId, (state) => {
+      const idempotencyKey = `finance:unposted:${payload.stepInstanceId}:${payload.activation}`;
+      if (state.idempotency[idempotencyKey]) return;
+      const instance = state.instances.find((candidate) => candidate.id === payload.instanceId);
+      if (!instance) return;
+      const evaluation = evaluateFinanceUnpost(state.instances, instance, payload.stepInstanceId, payload.activation);
+      const now = this.clock.now().toISOString();
+      const actorName = payload.actorName?.trim() || 'Kế toán';
+      if (!evaluation.allowed) {
+        // Chỉ cảnh báo khi đúng là bước đã ghi sổ ở lần đó: sự kiện muộn của lần cũ thì im lặng bỏ qua.
+        const posted = instance.steps.find((candidate) => candidate.id === payload.stepInstanceId)?.financeVoucher;
+        if (posted?.state === 'posted' && posted.activation === payload.activation) {
+          instance.activity.unshift({
+            id: this.ids.next(),
+            action: 'comment',
+            actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+            actorName: 'Hệ thống',
+            summary: `Cảnh báo: ${actorName} đã huỷ ghi sổ ${payload.code} nhưng hồ sơ không mở lại được: ${evaluation.reason}`,
+            createdAt: now,
+            stepInstanceId: payload.stepInstanceId,
+            idempotencyKey: `${idempotencyKey}:warning`,
+          });
+          // Giao lại sự kiện không thêm cảnh báo thứ hai.
+          state.idempotency[idempotencyKey] = instance.id;
+        }
+        return;
+      }
+      const { plan, step } = evaluation;
+      ensurePath(instance);
+      withdrawApproval(
+        instance,
+        plan,
+        this.flowContext(now, managers),
+        (target) => this.resetStepWork(instance, target),
+        (target) => this.stopStepClock(target),
+      );
+      // Hồ sơ đã hoàn thành thì quay lại đang chạy; đang chạy thì đã nằm ở bước Tài chính nhờ `withdrawApproval`.
+      instance.status = 'running';
+      instance.completedAt = undefined;
+      instance.currentStepId = step.id;
+      step.stageDecisions = undefined;
+      const voucher = step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>;
+      step.financeVoucher = {
+        activation: payload.newActivation,
+        state: 'linked',
+        requestedAt: voucher.requestedAt,
+        voucherId: payload.voucherId,
+        code: payload.code,
+        ...(voucher.amount !== undefined ? { amount: voucher.amount } : {}),
+        updatedAt: now,
+      };
+      recomputeProgress(instance);
+      // `withdraw` (không phải `return`): đây là rút lại chính thao tác ghi sổ. Dòng này đứng cuối nhật ký nên người nào cũng
+      // không còn kế hoạch Hoàn duyệt (`findWithdrawPlan` chỉ xét `complete`/`approve`), và người tạo hồ sơ không bị báo "đã xử lý
+      // bước" vì hồ sơ vừa từ hoàn thành về đang chạy.
+      instance.activity.unshift({
+        id: this.ids.next(),
+        action: 'withdraw',
+        actorId: payload.actorId,
+        actorName,
+        summary: `${actorName} đã huỷ ghi sổ ${payload.code}; hồ sơ quay lại bước “${step.name}” chờ ghi sổ.`,
+        comment: payload.reason?.trim() || undefined,
         createdAt: now,
         stepInstanceId: step.id,
         idempotencyKey,

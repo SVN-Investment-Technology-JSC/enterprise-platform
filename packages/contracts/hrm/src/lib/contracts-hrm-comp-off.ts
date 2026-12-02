@@ -33,6 +33,8 @@ export interface HrmOvertimeCompConfig {
   readonly maxCarryoverDays?: number | null;
   /** Tháng hết hạn phần nghỉ bù chuyển từ năm trước (1-12, cuối tháng đó ở năm sau). */
   readonly carryoverExpiryMonth?: number;
+  /** Thứ Bảy và Chủ nhật là ngày nghỉ khi phân loại ca đêm: đơn qua đêm sang thứ Bảy hoặc Chủ nhật tính như sáng hôm sau nghỉ cả ngày. */
+  readonly weekendDayOff?: boolean;
 }
 
 export interface HrmOvertimeCompVersionSummary {

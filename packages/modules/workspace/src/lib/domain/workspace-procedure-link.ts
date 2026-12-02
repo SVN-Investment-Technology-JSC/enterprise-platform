@@ -29,6 +29,27 @@ export const WORK_ITEM_PROCEDURE_LINK_REJECTED = 'workspace.work_item.procedure_
 export const WORK_ITEM_REVERSED = 'workspace.work_item.reversed';
 /** Quy trình → Workspace: hồ sơ đã bị huỷ hiệu lực. */
 export const PROCEDURE_INSTANCE_REVERSED = 'procedure.instance.reversed';
+/**
+ * Quy trình → Workspace: hồ sơ ĐÃ HOÀN THÀNH được mở lại về đang chạy (kế toán huỷ ghi sổ phiếu ở bước Tài chính). Công việc gắn
+ * hồ sơ về "chưa xong" cho tới khi hồ sơ hoàn thành lại.
+ */
+export const PROCEDURE_INSTANCE_REOPENED = 'procedure.instance.reopened';
+
+export interface ProcedureInstanceReopenedPayload {
+  readonly instanceId: string;
+  readonly instanceCode: string;
+  readonly title?: string;
+  readonly definitionId?: string;
+  /** Nguồn mở hồ sơ; `workspace_standalone_task` là việc ngoài dự án. */
+  readonly sourceType?: string;
+  readonly sourceId?: string;
+  /** Công việc Workspace liên kết, nếu có. */
+  readonly workItemId?: string;
+  readonly projectId?: string;
+  readonly reason: string;
+  readonly reopenedBy: string;
+  readonly reopenedByName?: string;
+}
 
 export interface ProcedureInstanceReversedPayload {
   readonly instanceId: string;
