@@ -31,6 +31,9 @@ import {
 import {
   applyDueDecisions,
   defaultOrgAppointmentPort,
+  defaultSecondmentDeps,
+  handleSecondmentProcedureEvent,
+  SECONDMENT_SOURCE_TYPE,
   runAutoAttendance,
   runHrmAutomation,
   processHrmProcedureSync,
@@ -171,6 +174,8 @@ const hrmConsumer = new RabbitMqConsumer(
       'procedure.instance.step_changed',
       // Procedure huỷ hiệu lực hồ sơ → HRM huỷ hiệu lực đơn đứng sau.
       'procedure.instance.reversed',
+      // Hồ sơ duyệt lệnh điều động được mở lại → lệnh quay về chờ duyệt.
+      'procedure.instance.reopened',
       // Workspace nhờ huỷ hiệu lực đơn từ không chạy qua Quy trình.
       HRM_WORKSPACE_REVERSAL_BINDING,
       // Workspace trả lời đơn gắn dự án: mã DTxxx hoặc lý do từ chối.
@@ -507,12 +512,11 @@ void hrmConsumer
       (HRM_WORKSPACE_EVENT_BINDINGS as readonly string[]).includes(event.type) ||
       event.type === HRM_WORKSPACE_REVERSAL_BINDING;
     const fleetBooking = isFleetBookingInboundEvent(event.type);
-    if (
-      !fromWorkspace &&
-      !fleetBooking &&
-      (event.payload as { sourceType?: string })?.sourceType !== 'hrm_request'
-    )
-      return;
+    const sourceType = (event.payload as { sourceType?: string })?.sourceType;
+    const secondment = sourceType === SECONDMENT_SOURCE_TYPE;
+    if (!fromWorkspace && !fleetBooking && !secondment && sourceType !== 'hrm_request') return;
+    // Sự kiện mở lại chỉ dùng cho lệnh điều động.
+    if (event.type === 'procedure.instance.reopened' && !secondment) return;
     const database = await activeTenantDatabase(event.tenantId);
     if (!database) return;
     if (!(await hrmEnabled(event.tenantId)))
@@ -526,7 +530,8 @@ void hrmConsumer
           throw new TransientConsumerError(
             'HRM cần migration trước khi nhận callback',
           );
-        if (fleetBooking) await receiveFleetBookingEvent(pool, event.tenantId, event);
+        if (secondment) await handleSecondmentProcedureEvent(pool, event.tenantId, event, defaultSecondmentDeps());
+        else if (fleetBooking) await receiveFleetBookingEvent(pool, event.tenantId, event);
         else if (event.type === HRM_WORKSPACE_REVERSAL_BINDING)
           await receiveWorkspaceReversalRequest(pool, event.tenantId, event);
         else if (fromWorkspace)

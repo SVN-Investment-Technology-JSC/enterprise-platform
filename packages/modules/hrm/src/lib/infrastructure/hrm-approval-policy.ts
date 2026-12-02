@@ -14,10 +14,14 @@ import { fetchActionableProcedureInstanceIds, fetchParticipatingProcedureInstanc
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { fallbackMayAct, loadRequestTimeRule } from './hrm-request-time-rules.js';
 import {
+  actingManagerOf,
   chiefFallbackUserIds,
+  HRM_REQUEST_DATE_SQL,
   loadOrgFacts,
   managerUserIdsOf,
+  type OrgFacts,
 } from './hrm-chief-fallback.js';
+import { requestOnDate } from './hrm-request-date.js';
 
 /**
  * FIX-E-07 - Chính sách duyệt đơn ở chế độ DIRECT (ISS-BE-001).
@@ -187,13 +191,23 @@ export async function assertCanDecide(
         actor.userId,
       );
     } else {
-      const subordinates = row.user_id
+      // Lệnh điều động có hiệu lực vào ngày của đơn: chỉ QLTT duyệt theo tư cách quản lý; chuỗi quản lý cũ (phạm vi cấp
+      // dưới, Tổng giám đốc dự phòng) vẫn XEM được nhưng không duyệt. Người giữ chức danh dự phòng của cấu hình vẫn theo
+      // luật cũ (isDesignatedDirectApprover bên dưới).
+      const acting = actingManagerOf(
+        await loadOrgFacts(deps.db, deps.tenantId),
+        row.employee_id,
+        await requestOnDate(deps.db, deps.tenantId, kind, request.id),
+      );
+      const subordinates = row.user_id && !acting
         ? await deps.orgScope.subordinateUserIds(deps.tenantId, actor.userId)
         : new Set<string>();
       inScope =
         !!row.user_id &&
-        (subordinates.has(row.user_id) ||
-          (await chiefFallbackUserIds(deps.db, deps.tenantId, actor.userId)).has(row.user_id));
+        (acting
+          ? acting === actor.userId
+          : subordinates.has(row.user_id) ||
+            (await chiefFallbackUserIds(deps.db, deps.tenantId, actor.userId)).has(row.user_id));
       // Người duyệt được cấu hình của đơn DIRECT (quản lý trực tiếp, chức danh chỉ định, chức danh dự phòng).
       if (!inScope)
         inScope = await isDesignatedDirectApprover(
@@ -577,7 +591,7 @@ export async function isDesignatedDirectApprover(
   if (!binding) return false;
   if (binding.source === 'DIRECT_MANAGER') {
     const facts = await loadOrgFacts(db, tenantId);
-    if (managerUserIdsOf(facts, employeeId).includes(userId)) return true;
+    if (managerUserIdsOf(facts, employeeId, await requestOnDate(db, tenantId, kind, requestId)).includes(userId)) return true;
   }
   const positions = [binding.source === 'POSITION' ? binding.approverPositionId : null];
   // Người dự phòng chỉ được xử lý khi đơn chờ đủ số ngày chuyển dự phòng (nếu tenant có đặt).
@@ -594,6 +608,8 @@ export interface DirectCandidate {
   employee_id: string;
   created_at: Date | string | null;
   sub_type_code: string | null;
+  /** Ngày của đơn (ngày bắt đầu, không có thì ngày tạo; giờ VN) để chọn quản lý trực tiếp khi có lệnh điều động. */
+  request_date?: string | null;
 }
 
 /** Đơn loại `kind` đang chờ duyệt trực tiếp (chưa có hồ sơ quy trình đang chạy), kèm mã lý do để chọn cấu hình. */
@@ -605,17 +621,17 @@ export async function loadDirectCandidates(
   const table = HRM_REQUEST_TABLES[kind];
   let candidateSql: string;
   if (kind === 'leave') {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, lt.code AS sub_type_code
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, lt.code AS sub_type_code
                       FROM hrm_schema.leave_requests r
                       LEFT JOIN hrm_schema.leave_types lt ON lt.tenant_id = r.tenant_id AND lt.id = r.leave_type_id`;
   } else if (kind === 'custom') {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, r.type_code AS sub_type_code FROM hrm_schema.custom_requests r`;
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, r.type_code AS sub_type_code FROM hrm_schema.custom_requests r`;
   } else if (['ot', 'business_trip', 'correction', 'shift_change'].includes(kind)) {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, rr.code AS sub_type_code
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, rr.code AS sub_type_code
                       FROM hrm_schema.${table} r
                       LEFT JOIN hrm_schema.request_reasons rr ON rr.tenant_id = r.tenant_id AND rr.id = r.reason_id`;
   } else {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, NULL::text AS sub_type_code FROM hrm_schema.${table} r`;
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, NULL::text AS sub_type_code FROM hrm_schema.${table} r`;
   }
   return (
     await db.query(
@@ -649,16 +665,14 @@ export async function directApproverScopes(
   if (!candidates.length) return { assigned: [], positionExcluded: [] };
   const timeRule = await loadRequestTimeRule(db, tenantId, kind);
 
-  let managed: ReadonlySet<string> | null = null;
-  const managedEmployees = async (): Promise<ReadonlySet<string>> => {
-    if (managed) return managed;
-    const facts = await loadOrgFacts(db, tenantId);
-    managed = new Set(
-      facts.employees
-        .filter((e) => !e.inactive && managerUserIdsOf(facts, e.employeeId).includes(userId))
-        .map((e) => e.employeeId),
-    );
-    return managed;
+  let factsCache: OrgFacts | null = null;
+  const orgFacts = async (): Promise<OrgFacts> => (factsCache ??= await loadOrgFacts(db, tenantId));
+  // Quản lý trực tiếp tính THEO NGÀY CỦA ĐƠN: trong thời gian lệnh điều động có hiệu lực, chỉ QLTT (có thể không giữ chức danh nào).
+  const managesRequest = async (row: DirectCandidate): Promise<boolean> => {
+    const facts = await orgFacts();
+    const employee = facts.employees.find((e) => e.employeeId === row.employee_id);
+    if (employee?.inactive) return false;
+    return managerUserIdsOf(facts, row.employee_id, row.request_date ?? undefined).includes(userId);
   };
   const assigned: string[] = [];
   const positionExcluded: string[] = [];
@@ -679,7 +693,7 @@ export async function directApproverScopes(
         positionExcluded.push(row.id);
       }
     } else if (binding.source === 'DIRECT_MANAGER') {
-      const isDirect = positionIds.length > 0 && (await managedEmployees()).has(row.employee_id);
+      const isDirect = await managesRequest(row);
       const isFallback =
         positionIds.length > 0 &&
         !!binding.fallbackPositionId &&

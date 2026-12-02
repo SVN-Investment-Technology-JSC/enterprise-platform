@@ -52,6 +52,7 @@ export const HRM_ROLE_TEMPLATES: readonly HrmRoleTemplate[] = [
       'hrm.custody.manage',
       'hrm.appointment.read',
       'hrm.appointment.manage',
+      'hrm.secondment.manage',
       'hrm.dependent.read',
       'hrm.dependent.manage',
     ],

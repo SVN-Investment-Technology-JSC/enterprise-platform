@@ -37,6 +37,17 @@ export interface OrgEmployee {
   inactive: boolean;
 }
 
+/**
+ * Quản lý trực tiếp TẠM THỜI (lệnh điều động đã có hiệu lực; Core `acting_managers`, migration core 0028): trong
+ * [fromDate, toDate] (giờ VN) quản lý trực tiếp của `userId` là `managerUserId`, thay cho chuỗi "Báo cáo cho".
+ */
+export interface OrgActingManager {
+  userId: string;
+  managerUserId: string;
+  fromDate: string;
+  toDate: string;
+}
+
 export interface OrgFacts {
   positions: OrgPosition[];
   /** Đã xếp chức danh chính trước. */
@@ -44,7 +55,40 @@ export interface OrgFacts {
   employees: OrgEmployee[];
   /** Chức danh dự phòng cuối do tenant chọn; thiếu hoặc null = không dùng bậc dự phòng cuối. */
   lastResortPositionId?: string | null;
+  /** Các khoảng quản lý trực tiếp tạm thời đang hiệu lực (rỗng khi tenant chưa có bảng). */
+  actingManagers?: OrgActingManager[];
 }
+
+/** Hôm nay theo giờ Việt Nam (YYYY-MM-DD). */
+export function vietnamToday(now: Date = new Date()): string {
+  return new Date(now.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * QLTT của nhân viên vào ngày `onDate` (mặc định hôm nay giờ VN): user id của QLTT hoặc null. Ngày của đơn từ quyết định
+ * (đơn nhiều ngày lấy NGÀY BẮT ĐẦU của đơn, xem `HRM_REQUEST_DATE_SQL`).
+ */
+export function actingManagerOf(facts: OrgFacts, employeeId: string, onDate: string = vietnamToday()): string | null {
+  const acting = facts.actingManagers ?? [];
+  if (!acting.length) return null;
+  const userId = facts.employees.find((e) => e.employeeId === employeeId)?.userId
+    ?? facts.holders.find((h) => h.employeeId === employeeId)?.userId;
+  if (!userId) return null;
+  const day = onDate.slice(0, 10);
+  const hit = acting.find((a) => a.userId === userId && a.fromDate <= day && a.toDate >= day && a.managerUserId !== userId);
+  return hit?.managerUserId ?? null;
+}
+
+/**
+ * Ngày của một đơn từ để chọn người duyệt (lệnh điều động có hiệu lực theo ngày): ngày bắt đầu đơn (`from_date`, `work_date`,
+ * `request_date`, `from_at` theo giờ VN), không có thì ngày tạo đơn. Dùng với bí danh bảng `r`.
+ */
+export const HRM_REQUEST_DATE_SQL = `COALESCE(
+  left(to_jsonb(r)->>'from_date', 10),
+  left(to_jsonb(r)->>'work_date', 10),
+  left(to_jsonb(r)->>'request_date', 10),
+  to_char(((to_jsonb(r)->>'from_at')::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD'),
+  to_char((r.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD'))`;
 
 export interface ChiefApprover {
   employeeId: string;
@@ -131,6 +175,19 @@ async function loadLastResortRow(db: Queryable, tenantId: string): Promise<{ row
   return db.query('SELECT last_resort_position_id::text AS position_id FROM hrm_schema.approval_policy_settings WHERE tenant_id = $1', [tenantId]);
 }
 
+/** Khoảng QLTT đang hiệu lực (Core 0028); tenant chưa có bảng thì rỗng. Kiểm bảng bằng truy vấn riêng như cột dự phòng cuối. */
+async function loadActingManagerRows(db: Queryable): Promise<{ rows: Record<string, unknown>[] }> {
+  const ready = await db.query(`SELECT to_regclass('core_schema.acting_managers') IS NOT NULL AS ready`);
+  if (ready.rows?.[0]?.ready !== true) return { rows: [] };
+  return db.query(
+    `SELECT a.user_id::text AS user_id, a.manager_user_id::text AS manager_user_id,
+            to_char(a.from_date, 'YYYY-MM-DD') AS from_date, to_char(a.to_date, 'YYYY-MM-DD') AS to_date
+       FROM core_schema.acting_managers a
+       JOIN core_schema.users m ON m.id = a.manager_user_id AND m.status = 'active' AND m.is_active = true
+      WHERE a.status = 'active'`,
+  );
+}
+
 /** Đọc Core và HRM; dòng không đúng hình dạng bị bỏ qua để lỗi dữ liệu không làm hỏng luồng duyệt. */
 export async function loadOrgFacts(db: Queryable, tenantId: string): Promise<OrgFacts> {
   const tableCheck = await db.query(
@@ -145,7 +202,7 @@ export async function loadOrgFacts(db: Queryable, tenantId: string): Promise<Org
   const hasReportsTo = (column.rows?.length ?? 0) > 0;
   const reportsTo = hasReportsTo ? 'n.reports_to_position_id' : 'NULL::uuid';
   const override = hasReportsTo ? 'a.reports_to_position_override_id' : 'NULL::uuid';
-  const [positions, holders, employees, lastResort] = await Promise.all([
+  const [positions, holders, employees, lastResort, acting] = await Promise.all([
     db.query(
       `SELECT n.id, n.name, ${reportsTo} AS reports_to_id
          FROM core_schema.organization_nodes n
@@ -172,9 +229,22 @@ export async function loadOrgFacts(db: Queryable, tenantId: string): Promise<Org
       [tenantId],
     ),
     loadLastResortRow(db, tenantId),
+    loadActingManagerRows(db),
   ]);
   const inactive = (status: unknown) => typeof status === 'string' && INACTIVE_EMPLOYMENT.includes(status);
   return {
+    actingManagers: (acting.rows ?? []).flatMap((row: Record<string, unknown>) =>
+      text(row['user_id']) && text(row['manager_user_id']) && text(row['from_date']) && text(row['to_date'])
+        ? [
+            {
+              userId: row['user_id'] as string,
+              managerUserId: row['manager_user_id'] as string,
+              fromDate: row['from_date'] as string,
+              toDate: row['to_date'] as string,
+            },
+          ]
+        : [],
+    ),
     lastResortPositionId: text(lastResort.rows?.[0]?.['position_id']),
     positions: (positions.rows ?? []).flatMap((row: Record<string, unknown>) =>
       text(row['id']) && text(row['name'])
@@ -245,7 +315,10 @@ export async function chiefFallbackUserIds(
  * Quản lý trực tiếp của nhân viên: người đang làm việc giữ chức danh đầu tiên còn người trên chuỗi "Báo cáo cho"
  * (cùng quy tắc với `hasCoreManager`). Không có ai thì Tổng giám đốc (không phải chính nhân viên) duyệt thay.
  */
-export function managerUserIdsOf(facts: OrgFacts, employeeId: string): string[] {
+export function managerUserIdsOf(facts: OrgFacts, employeeId: string, onDate?: string): string[] {
+  // Lệnh điều động đang hiệu lực vào ngày xét: chỉ QLTT là quản lý trực tiếp.
+  const acting = actingManagerOf(facts, employeeId, onDate);
+  if (acting) return [acting];
   const reportsTo = new Map(facts.positions.map((p) => [p.id, p.reportsToId]));
   const holdersOf = new Map<string, OrgHolder[]>();
   for (const holder of facts.holders)
@@ -274,7 +347,10 @@ export function managerUserIdsOf(facts: OrgFacts, employeeId: string): string[] 
  * Mọi cấp trên của nhân viên trên chuỗi "Báo cáo cho" (không chỉ cấp gần nhất): chính là những người có nhân viên này trong
  * phạm vi cấp dưới (`computeSubordinateUserIds`). Dùng để chọn người nhận thông báo trong số người giữ quyền duyệt.
  */
-export function superiorUserIdsOf(facts: OrgFacts, employeeId: string): string[] {
+export function superiorUserIdsOf(facts: OrgFacts, employeeId: string, onDate?: string): string[] {
+  // Trong thời gian điều động chỉ QLTT nhận thông báo; chuỗi quản lý cũ vẫn xem được đơn (phạm vi cấp dưới) nhưng không được báo.
+  const acting = actingManagerOf(facts, employeeId, onDate);
+  if (acting) return [acting];
   const reportsTo = new Map(facts.positions.map((p) => [p.id, p.reportsToId]));
   const found = new Set<string>();
   for (const own of facts.holders.filter((h) => h.employeeId === employeeId)) {

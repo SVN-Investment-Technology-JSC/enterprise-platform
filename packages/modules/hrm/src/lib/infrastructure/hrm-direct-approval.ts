@@ -11,7 +11,7 @@ import {
   type DirectBinding,
   type Queryable,
 } from './hrm-approval-policy.js';
-import { loadOrgFacts, managerUserIdsOf, type OrgFacts } from './hrm-chief-fallback.js';
+import { actingManagerOf, HRM_REQUEST_DATE_SQL, loadOrgFacts, managerUserIdsOf, type OrgFacts } from './hrm-chief-fallback.js';
 import { directApprovalSchemaReady } from './hrm-direct-approval-schema.js';
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { hrmTransaction } from './hrm-transaction.js';
@@ -54,7 +54,13 @@ interface DecisionRow {
 }
 
 /** Nhãn từng suất: chức danh + người đang giữ, hoặc "Quản lý trực tiếp" + tên quản lý. */
-export function directSlotLabel(facts: OrgFacts, binding: DirectBinding, slot: DirectSlotKey, employeeId: string): string {
+export function directSlotLabel(
+  facts: OrgFacts,
+  binding: DirectBinding,
+  slot: DirectSlotKey,
+  employeeId: string,
+  onDate?: string,
+): string {
   const positionName = (id: string | null) => facts.positions.find((p) => p.id === id)?.name ?? 'Chức danh duyệt';
   const holders = (positionId: string | null) =>
     [
@@ -68,7 +74,7 @@ export function directSlotLabel(facts: OrgFacts, binding: DirectBinding, slot: D
   const withNames = (title: string, names: string[]) => (names.length ? `${title} (${names.join(', ')})` : title);
   if (slot === 'FALLBACK') return withNames(positionName(binding.fallbackPositionId), holders(binding.fallbackPositionId));
   if (binding.source === 'POSITION') return withNames(positionName(binding.approverPositionId), holders(binding.approverPositionId));
-  const managerIds = managerUserIdsOf(facts, employeeId);
+  const managerIds = managerUserIdsOf(facts, employeeId, onDate);
   const names = [...new Set(facts.holders.filter((h) => managerIds.includes(h.userId)).map((h) => h.name))];
   return withNames('Quản lý trực tiếp', names);
 }
@@ -76,14 +82,16 @@ export function directSlotLabel(facts: OrgFacts, binding: DirectBinding, slot: D
 async function requestState(db: Queryable, tenantId: string, kind: HrmRequestKind, requestId: string, lock: boolean) {
   const row = (
     await db.query(
-      `SELECT r.status, r.employee_id, e.user_id AS employee_user_id,
+      `SELECT r.status, r.employee_id, e.user_id AS employee_user_id, ${HRM_REQUEST_DATE_SQL} AS request_date,
               COALESCE(to_jsonb(r)->>'updated_at', to_jsonb(r)->>'created_at', '') AS version
          FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r
          LEFT JOIN core_schema.employees e ON e.tenant_id = r.tenant_id AND e.id = r.employee_id
         WHERE r.tenant_id = $1 AND r.id = $2${lock ? ' FOR UPDATE OF r' : ''}`,
       [tenantId, requestId],
     )
-  ).rows[0] as { status: string; employee_id: string; employee_user_id: string | null; version: string } | undefined;
+  ).rows[0] as
+    | { status: string; employee_id: string; employee_user_id: string | null; version: string; request_date: string | null }
+    | undefined;
   return row;
 }
 
@@ -95,12 +103,17 @@ export async function actorDirectSlots(
   employeeId: string,
   actorUserId: string,
   isManagerByScope: () => Promise<boolean>,
+  onDate?: string,
 ): Promise<DirectSlotKey[]> {
   const slots: DirectSlotKey[] = [];
   if (binding.source === 'POSITION') {
     if (binding.approverPositionId && (await actorHoldsPosition(db, actorUserId, binding.approverPositionId)))
       slots.push('PRIMARY');
-  } else if (managerUserIdsOf(facts, employeeId).includes(actorUserId) || (await isManagerByScope())) {
+  } else if (
+    managerUserIdsOf(facts, employeeId, onDate).includes(actorUserId) ||
+    // Lệnh điều động đang hiệu lực vào ngày của đơn: chuỗi quản lý cũ không duyệt thay QLTT.
+    (!actingManagerOf(facts, employeeId, onDate) && (await isManagerByScope()))
+  ) {
     slots.push('PRIMARY');
   }
   if (binding.fallbackPositionId && (await actorHoldsPosition(db, actorUserId, binding.fallbackPositionId)))
@@ -153,8 +166,14 @@ export async function recordDirectApproval(
         ).rows.map((row: { slot: DirectSlotKey }) => row.slot),
       );
     const before = await decided();
-    const mine = await actorDirectSlots(db, binding, facts, state.employee_id, actorUserId, () =>
-      input.isManagerByScope(state.employee_user_id),
+    const mine = await actorDirectSlots(
+      db,
+      binding,
+      facts,
+      state.employee_id,
+      actorUserId,
+      () => input.isManagerByScope(state.employee_user_id),
+      state.request_date ?? undefined,
     );
     let target = mine.filter((slot) => !before.has(slot));
     let override = false;
@@ -166,7 +185,7 @@ export async function recordDirectApproval(
       } else {
         const waiting = slots
           .filter((slot) => !before.has(slot))
-          .map((slot) => directSlotLabel(facts, binding, slot, state.employee_id));
+          .map((slot) => directSlotLabel(facts, binding, slot, state.employee_id, state.request_date ?? undefined));
         throw new ConflictException({
           code: 'HRM_DIRECT_APPROVAL_RECORDED',
           message: `Bạn đã duyệt phần của mình; đơn đang chờ ${waiting.join(', ')} duyệt.`,
@@ -195,7 +214,7 @@ export async function recordDirectApproval(
       status: 'partial',
       approvedCount: slots.length - waiting.length,
       requiredCount: slots.length,
-      waiting: waiting.map((slot) => directSlotLabel(facts, binding, slot, state.employee_id)),
+      waiting: waiting.map((slot) => directSlotLabel(facts, binding, slot, state.employee_id, state.request_date ?? undefined)),
     } as const;
   });
 }
@@ -301,7 +320,7 @@ export async function directApprovalSummaries(
     const mine = decisions.filter((d) => d.request_id === candidate.id && d.request_version === version);
     const approvers = directSlotKeys(binding).map((slot): DirectApprovalEntry => {
       const decision = mine.find((d) => d.slot === slot);
-      const label = directSlotLabel(facts, binding, slot, candidate.employee_id);
+      const label = directSlotLabel(facts, binding, slot, candidate.employee_id, candidate.request_date ?? undefined);
       return decision
         ? { stepId: 'direct', stepName: STEP_NAME, slotId: slot, label, status: 'approved', actorName: decision.user_name ?? undefined, at: iso(decision.created_at), approvalMode: 'all' }
         : { stepId: 'direct', stepName: STEP_NAME, slotId: slot, label, status: 'pending', approvalMode: 'all' };

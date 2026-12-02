@@ -291,3 +291,78 @@ export async function fetchProcedureReversalCheck(
     reason: typeof body.reason === 'string' ? body.reason : undefined,
   };
 }
+
+async function internalPost(tenantId: string, path: string, body: unknown, timeoutMs: number): Promise<Response> {
+  const headers = serviceHeaders(tenantId);
+  let response: Response;
+  try {
+    response = await procedureFetch(`${baseUrl()}${path}`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw procedureUnavailable();
+  }
+  if ([401, 403].includes(response.status) || response.status >= 500) throw procedureUnavailable();
+  return response;
+}
+
+async function errorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: string | string[] };
+    const text = Array.isArray(body.message) ? body.message.join('; ') : body.message;
+    return text || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Mở một hồ sơ Quy trình qua API nội bộ (service token), ví dụ hồ sơ duyệt lệnh điều động mở THAY nhân viên. Lỗi nghiệp vụ
+ * của Procedure (4xx) ném ConflictException kèm thông điệp tiếng Việt của Procedure.
+ */
+export async function startProcedureInstanceForService(
+  tenantId: string,
+  body: Record<string, unknown>,
+): Promise<{ id: string; code: string; currentStepName?: string; warnings?: string[] }> {
+  const response = await internalPost(tenantId, '/v1/internal/instances', body, 10_000);
+  if (!response.ok) throw new ConflictException(await errorMessage(response, 'Quy trình từ chối mở hồ sơ duyệt.'));
+  const instance = (await response.json()) as { id?: string; code?: string; currentStepName?: string; warnings?: string[] };
+  if (!instance?.id) throw procedureUnavailable();
+  return { id: instance.id, code: instance.code ?? '', currentStepName: instance.currentStepName, warnings: instance.warnings };
+}
+
+/** Huỷ hồ sơ đang chạy (chứng từ gốc bị huỷ). Hồ sơ đã huỷ: thành công; đã kết thúc khác: ConflictException. */
+export async function cancelProcedureInstanceForService(
+  tenantId: string,
+  instanceId: string,
+  input: { reason: string; actorUserId?: string; actorName?: string },
+): Promise<void> {
+  const response = await internalPost(
+    tenantId,
+    `/v1/internal/instances/${encodeURIComponent(instanceId)}/cancel`,
+    input,
+    8000,
+  );
+  if (response.status === 404) return;
+  if (!response.ok) throw new ConflictException(await errorMessage(response, 'Không huỷ được hồ sơ duyệt.'));
+}
+
+/**
+ * Báo Quy trình quản lý trực tiếp của người khởi tạo `userId` vừa đổi (lệnh điều động): bước "quản lý trực tiếp của người
+ * khởi tạo" đang chờ, chưa ai quyết định, được giao lại. Trả về id các hồ sơ đã giao lại.
+ */
+export async function refreshInitiatorManagersForService(tenantId: string, userId: string): Promise<string[]> {
+  const response = await internalPost(
+    tenantId,
+    `/v1/internal/initiators/${encodeURIComponent(userId)}/refresh-managers`,
+    {},
+    10_000,
+  );
+  if (!response.ok) return [];
+  const body = (await response.json()) as { refreshed?: string[] };
+  return Array.isArray(body.refreshed) ? body.refreshed : [];
+}

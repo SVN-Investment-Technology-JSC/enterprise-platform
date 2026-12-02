@@ -1236,6 +1236,23 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     }),
   }),
   directPolicy({
+    // Lệnh điều động: có hiệu lực, đổi ngày, kết thúc sớm, huỷ, không duyệt. HRM tính sẵn người nhận (nhân viên, QLTT,
+    // quản lý cũ theo sơ đồ, người lập lệnh), đã loại người thao tác.
+    eventType: 'hrm.secondment.updated',
+    module: 'hrm',
+    category: 'request-status',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: text(payload, 'title', 'Lệnh điều động được cập nhật'),
+      body: text(payload, 'summary', 'Lệnh điều động của nhân viên đã được cập nhật.'),
+      deepLink: text(payload, 'deepLink', '/modules/hrm/secondments'),
+      sourceType: 'hrm_secondment',
+      sourceId: `${id(payload, 'orderId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
     eventType: 'hrm.payslip.published',
     module: 'hrm',
     category: 'payslip',

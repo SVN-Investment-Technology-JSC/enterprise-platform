@@ -96,6 +96,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Duyệt và áp dụng quyết định nhân sự',
   },
   {
+    key: 'hrm.secondment.manage',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Lập lệnh điều động nhân viên (gửi duyệt theo quy trình, sửa ngày, kết thúc sớm, huỷ)',
+  },
+  {
     key: 'hrm.dashboard.read',
     group: 'Nhân sự & Công · Báo cáo',
     label: 'Xem tổng quan nhân sự toàn tenant',
@@ -988,6 +993,7 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.custody.manage': ['hrm.employee.read'],
       'hrm.appointment.manage': ['hrm.appointment.read', 'hrm.employee.read'],
       'hrm.appointment.approve': ['hrm.appointment.read', 'hrm.employee.read'],
+      'hrm.secondment.manage': ['hrm.employee.read'],
       'hrm.shift.manage': ['hrm.shift.read'],
       'hrm.schedule.manage': ['hrm.schedule.read'],
       'hrm.schedule.bulk': ['hrm.schedule.manage', 'hrm.schedule.read'],

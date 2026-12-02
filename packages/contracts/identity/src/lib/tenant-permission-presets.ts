@@ -20,6 +20,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'hrm.appointment.read',
   'hrm.appointment.manage',
   'hrm.appointment.approve',
+  'hrm.secondment.manage',
   'hrm.contract.read',
   'hrm.contract.manage',
   'hrm.shift.read',
