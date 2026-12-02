@@ -497,23 +497,50 @@ export async function markRead(db: ChatDb, conversationId: string, userId: strin
   return (result.rowCount ?? 0) > 0;
 }
 
+/** Cửa sổ tối đa tìm người gửi tin chưa được báo "đã nhận" (cuộc lâu không mở không cần quét cả lịch sử). */
+const DELIVERY_SENDER_WINDOW = `interval '14 days'`;
+
 /**
- * "Đã nhận": dời mốc đã nhận của người dùng tới tin mới nhất ở mọi cuộc 1-1 và nhóm của họ (gọi khi trình duyệt của
- * họ tải danh sách). Trả các cuộc có mốc vừa tiến để báo cho người gửi.
+ * "Đã nhận": dời mốc đã nhận của người này tới tin mới nhất của mỗi cuộc (hoặc chỉ cuộc `conversationId`), bỏ qua cuộc chung, rồi
+ * trả cho mỗi cuộc vừa dời NHỮNG NGƯỜI ĐÃ GỬI tin trong khoảng người này vừa nhận (từ mốc nhận cũ trở đi; không chặn trên vì giờ tin được ghi bằng `clock_timestamp()` có thể muộn hơn `last_message_at` vài phần nghìn giây). Chỉ người gửi mới cần biết "đã nhận" (dấu ✓✓ nằm trên tin của họ), nên tín hiệu chỉ gửi cho họ thay vì cả nhóm:
+ * nhóm 50 người, mỗi tin tới sinh 49 người nhận × 49 tín hiệu, tức hàng nghìn lần phát chỉ để báo cho 1-2 người.
  */
-export async function markDelivered(db: ChatDb, userId: string, conversationId: string | null = null): Promise<string[]> {
-  const result = await db.query<{ conversation_id: string }>(
-    `UPDATE chat_schema.members m
-        SET last_delivered_at = c.last_message_at
-       FROM chat_schema.conversations c
-      WHERE m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
-        AND ($2::uuid IS NULL OR m.conversation_id = $2::uuid)
-        AND c.kind <> 'company' AND c.last_message_at IS NOT NULL
-        AND (m.last_delivered_at IS NULL OR m.last_delivered_at < c.last_message_at)
-      RETURNING m.conversation_id`,
+export async function markDeliveredWithSenders(
+  db: ChatDb,
+  userId: string,
+  conversationId: string | null = null,
+): Promise<{ readonly conversationId: string; readonly senderIds: readonly string[] }[]> {
+  const result = await db.query<{ conversation_id: string; senders: string[] | null }>(
+    `WITH target AS (
+       SELECT m.conversation_id, m.last_delivered_at AS since, c.last_message_at AS upto
+         FROM chat_schema.members m
+         JOIN chat_schema.conversations c ON c.id = m.conversation_id
+        WHERE m.user_id = $1 AND m.left_at IS NULL
+          AND ($2::uuid IS NULL OR m.conversation_id = $2::uuid)
+          AND c.kind <> 'company' AND c.last_message_at IS NOT NULL
+          AND (m.last_delivered_at IS NULL OR m.last_delivered_at < c.last_message_at)
+        FOR UPDATE OF m
+     ), moved AS (
+       UPDATE chat_schema.members m SET last_delivered_at = t.upto
+         FROM target t
+        WHERE m.conversation_id = t.conversation_id AND m.user_id = $1
+       RETURNING m.conversation_id
+     )
+     SELECT t.conversation_id,
+            (SELECT array_agg(DISTINCT msg.sender_id)
+               FROM chat_schema.messages msg
+              WHERE msg.conversation_id = t.conversation_id
+                -- Hai điều kiện: dòng đầu dùng được chỉ mục (conversation_id, created_at); dòng sau so ở độ chính xác mili giây vì
+                -- last_message_at được ghi từ Date của Node (mili giây) còn created_at có micro giây: không so thế thì tin cuối của
+                -- lần nhận trước bị tính lại ở lần sau.
+                AND msg.created_at >= GREATEST(COALESCE(t.since, '-infinity'::timestamptz), now() - ${DELIVERY_SENDER_WINDOW})
+                AND date_trunc('milliseconds', msg.created_at) > COALESCE(t.since, '-infinity'::timestamptz)
+                AND msg.sender_id <> $1) AS senders
+       FROM target t
+       JOIN moved mv ON mv.conversation_id = t.conversation_id`,
     [userId, conversationId],
   );
-  return result.rows.map((row) => row.conversation_id);
+  return result.rows.map((row) => ({ conversationId: row.conversation_id, senderIds: row.senders ?? [] }));
 }
 
 /** Thành viên đang trong cuộc của NHIỀU cuộc trong một truy vấn (tránh N+1 khi báo "đã nhận" cho nhiều cuộc cùng lúc). */
