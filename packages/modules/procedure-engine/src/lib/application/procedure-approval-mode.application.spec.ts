@@ -295,7 +295,7 @@ describe('Cách duyệt khi một bước có nhiều người duyệt', () => {
       expect((await approve(application, first, instanceId, 'p2')).status).toBe('completed');
     });
 
-    it('quản lý trực tiếp và người dự phòng là một suất (người dự phòng duyệt thay quản lý)', async () => {
+    it('có quản lý trực tiếp: chỉ quản lý là một suất, người dự phòng không phải duyệt', async () => {
       const managers = new FakeManagers();
       managers.result = {
         initiatorPositionId: 'pos-emp',
@@ -316,11 +316,36 @@ describe('Cách duyệt khi một bước có nhiều người duyệt', () => {
         managers,
       );
       expect(buildApprovalSummary(await raw()).requiredCount).toBe(2);
-      await approve(application, second, instanceId, 'fb');
+      // Người dự phòng không được giao khi đã có quản lý: không duyệt được.
+      await expect(approve(application, second, instanceId, 'fb')).rejects.toThrow();
+      const manager = person('mgr', { positionIds: ['pos-manager'] });
+      await approve(application, manager, instanceId, 'mg');
       expect(approversOf(await raw())).toEqual([
-        ['Quản lý trực tiếp / Trần B (dự phòng)', 'approved', 'Trần B'],
+        ['Quản lý trực tiếp', 'approved', 'Người mgr'],
         ['Nguyễn A', 'pending', null],
       ]);
+      expect((await approve(application, first, instanceId, 'a1')).status).toBe('completed');
+    });
+
+    it('không có quản lý: người dự phòng là suất của vai động và duyệt thay', async () => {
+      const managers = new FakeManagers();
+      managers.result = { initiatorPositionId: 'pos-emp', chain: [] };
+      const { application, instanceId, raw } = await setup(
+        definitionInput(
+          approvalStep('all', [
+            {
+              role: 'A',
+              subjectType: 'initiator_manager',
+              subjectId: '',
+              managerFallback: { subjectType: 'user', subjectId: second.userId, subjectLabel: 'Trần B (dự phòng)' },
+            },
+            { role: 'A', subjectType: 'user', subjectId: first.userId, subjectLabel: 'Nguyễn A' },
+          ]),
+        ),
+        managers,
+      );
+      expect(buildApprovalSummary(await raw()).requiredCount).toBe(2);
+      await approve(application, second, instanceId, 'fb');
       expect((await approve(application, first, instanceId, 'a1')).status).toBe('completed');
     });
 
