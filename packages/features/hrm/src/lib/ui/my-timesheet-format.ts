@@ -6,7 +6,7 @@ import type {
   HrmDayRequest,
 } from '@enterprise-platform/contracts-hrm';
 import { formatMinutes } from '../hrm-timesheet-format';
-import { dayCapacity, employeeGrossUnits, employeeShortfall } from './board-shortfall';
+import { dayCapacity, employeeActualUnits, employeeShortfall } from './board-shortfall';
 import {
   dayRequestKindLabel,
   formatDateTimeVn,
@@ -80,15 +80,15 @@ const MISSING_PUNCH = ['MISSING_CHECK_IN', 'MISSING_CHECK_OUT'];
 export { dayCapacity };
 
 /**
- * Hệ số công hiển thị của một ngày đã qua: đủ công là 1 (xanh); đi trễ, về sớm hoặc thiếu công vẫn hiện công chuẩn của
- * ngày (1) nhưng màu đỏ, phần thiếu gom vào cột "Công thiếu"; nửa ngày có đơn nghỉ là 0.5 (xanh); ca nửa ngày (sáng T7)
- * làm đủ cũng là 0.5 (xanh); quên chấm công là 0 (đỏ).
+ * Hệ số công hiển thị của một ngày đã qua, đúng theo giờ chấm công hiện tại: đủ công là 1 (xanh); đi trễ, về sớm hoặc thiếu công
+ * hiện số công thực tế (ví dụ 0.49) màu đỏ, phần thiếu hiện ở cột "Công thiếu" để tham khảo; có đơn nghỉ được duyệt thì tính lại theo
+ * đơn (nửa ngày nghỉ là 0.5, xanh); ca nửa ngày (sáng T7) làm đủ là 0.5 (xanh); quên chấm công là 0 (đỏ). Đơn chưa duyệt không đổi số công.
  */
 export function dayCoefficient(day: HrmBoardDay): DayCoefficient {
   if (day.leave && day.leave.days > 0 && day.leave.days < 1) return { text: formatUnits(day.leave.days), tone: 'ok' };
   if (day.anomalies.some((a) => MISSING_PUNCH.includes(a))) return { text: '0', tone: 'bad' };
   const units = Math.round(Number(day.workdayUnits ?? 0) * 100) / 100;
-  if (isLateOrEarly(day) || units < dayCapacity(day) - 0.005) return { text: formatUnits(dayCapacity(day)), tone: 'bad' };
+  if (isLateOrEarly(day) || units < dayCapacity(day) - 0.005) return { text: formatUnits(units), tone: 'bad' };
   return { text: formatUnits(units), tone: 'ok' };
 }
 
@@ -396,8 +396,8 @@ export function compactTotals(employee: HrmBoardEmployee): CompactTotals {
   const t = employee.totals;
   const lateEarlyDays = Object.values(employee.days).filter((d) => d.lateMinutes > 0 || d.earlyLeaveMinutes > 0).length;
   return {
-    // Công chưa trừ phần thiếu; công thiếu hiện ở cột riêng.
-    units: employeeGrossUnits(employee),
+    // Công thực tế theo giờ chấm (không cộng phần thiếu); công thiếu hiện ở cột riêng để tham khảo.
+    units: employeeActualUnits(employee),
     lateEarlyDays,
     shortfallUnits: employeeShortfall(employee),
     lateMinutes: t.lateMinutes,

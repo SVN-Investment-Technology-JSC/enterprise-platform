@@ -38,7 +38,7 @@ import {
   myMonthStats,
   type MyKpiKey,
 } from './my-timesheet-format';
-import { employeeGrossUnits, employeeShortfall } from './board-shortfall';
+import { employeeActualUnits, employeeShortfall } from './board-shortfall';
 import { formatUnits } from './timesheet-board-format';
 import { KpiButton, KpiDropdownList } from './kpi-list-sheet';
 
@@ -167,7 +167,7 @@ export function MyKpiStrip({
   const totals = employee.totals;
   const stats = useMemo(() => myMonthStats(employee), [employee]);
   const shortfall = useMemo(() => employeeShortfall(employee), [employee]);
-  const gross = useMemo(() => employeeGrossUnits(employee), [employee]);
+  const gross = useMemo(() => employeeActualUnits(employee), [employee]);
   const standard = stats.find((s) => s.key === 'standard');
   const standardDays = employee.standard?.workdays ?? 0;
   const leaveDays =
