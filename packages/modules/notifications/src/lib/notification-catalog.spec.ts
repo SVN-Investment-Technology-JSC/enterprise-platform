@@ -77,67 +77,40 @@ describe('maintenance notification content', () => {
   });
 });
 
-describe('workspace chat message notifications', () => {
-  const base = {
-    messageId: '20000000-0000-4000-8000-000000000001',
-    threadId: '20000000-0000-4000-8000-000000000002',
-    projectId: 'project-1',
-    entityId: 'item-1',
-    recipientUserIds: ['user-b', 'user-c'],
-    actorUserId: 'user-a',
-    excerpt: 'Anh xem giúp phần thanh toán nhé',
-    deepLink: '/workspace/chat/20000000-0000-4000-8000-000000000002?message=20000000-0000-4000-8000-000000000001',
-  };
+describe('tin nhắn chat không tạo thông báo chuông', () => {
+  const none = async (type: string, payload: Record<string, unknown>) =>
+    expect(registry.resolve(event(type, payload), directory())).resolves.toBeUndefined();
 
-  it('tells the people of a work item about a new message, names the item and opens that message', async () => {
-    const resolved = await registry.resolve(
-      event('workspace.chat.message.created', {
-        ...base,
-        entityType: 'work_item',
-        entityLabel: 'CV003 · Thanh toán đợt 1',
-      }),
-      directory(),
-    );
-    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
-    expect(resolved?.policy).toMatchObject({ module: 'workspace', category: 'comment', priority: 'informational' });
-    expect(resolved?.template.title).toBe('Trao đổi mới ở CV003 · Thanh toán đợt 1');
-    expect(resolved?.template.body).toBe('Anh xem giúp phần thanh toán nhé');
-    expect(resolved?.template.deepLink).toBe(`/modules/workspace#my-work/mention/${base.messageId}`);
+  it('tin mới ở trao đổi công việc/dự án và nhắc tên (@, @all) ở Workspace không có thông báo: đã có số chưa đọc dưới biểu tượng chat', async () => {
+    await none('workspace.chat.message.created', {
+      messageId: 'm-1', threadId: 't-1', entityType: 'work_item', entityLabel: 'CV005 · Báo giá',
+      recipientUserIds: ['u-2', 'u-3'], actorUserId: 'u-1', excerpt: 'hi',
+    });
+    await none('workspace.mention.created', {
+      mentionId: 'm-2', messageId: 'm-2', threadId: 't-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1', excerpt: '@Thọ xem giúp',
+    });
+    await none('workspace.mention.created', {
+      mentionId: 'm-3', messageId: 'm-3', threadId: 't-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1', mentionAll: true,
+    });
   });
 
-  it('labels the project-wide chat differently from a work item chat', async () => {
-    const resolved = await registry.resolve(
-      event('workspace.chat.message.created', { ...base, entityType: 'project', entityLabel: 'DA-001 · Dự án A' }),
-      directory(),
-    );
-    expect(resolved?.template.title).toBe('Trao đổi chung của dự án DA-001 · Dự án A');
+  it('nhắc tên và @all ở chat nội bộ lõi không có thông báo chuông', async () => {
+    await none('core.chat.mention', {
+      mentionId: 'mn-1', messageId: 'msg-1', conversationId: 'conv-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1',
+      actorName: 'Thọ', excerpt: 'xem giúp', deepLink: '/dashboard#chat/conv-1',
+    });
+    await none('core.chat.mention', {
+      mentionId: 'mn-2', messageId: 'msg-2', conversationId: 'conv-1', mentionedUserIds: ['u-2', 'u-3'], actorUserId: 'u-1', mentionAll: true,
+    });
   });
 
-  it('never notifies the sender, and groups a burst of messages in one thread per recipient', async () => {
-    const first = await registry.resolve(
-      event('workspace.chat.message.created', { ...base, entityType: 'work_item', recipientUserIds: ['user-a', 'user-b'] }),
-      directory(),
-    );
-    expect(first?.recipients).toEqual(['user-b']);
-    const second = await registry.resolve(
-      event('workspace.chat.message.created', {
-        ...base,
-        messageId: '20000000-0000-4000-8000-000000000009',
-        entityType: 'work_item',
-      }),
-      directory(),
-    );
-    expect(second?.aggregationKey).toBe(first?.aggregationKey);
-    expect(first?.aggregationWindowMinutes).toBe(15);
-    expect(second?.template.sourceId).not.toBe(first?.template.sourceId);
-  });
-
-  it('does not notify inactive users', async () => {
-    const resolved = await registry.resolve(
-      event('workspace.chat.message.created', { ...base, entityType: 'work_item' }),
-      directory({ activeUsers: jest.fn(async () => ['user-c']) }),
-    );
-    expect(resolved?.recipients).toEqual(['user-c']);
+  it('danh mục không còn chính sách nào cho ba loại sự kiện chat; nhắc hẹn trong chat vẫn có', () => {
+    const types = new Set(DEFAULT_NOTIFICATION_POLICIES.map((policy) => policy.eventType));
+    for (const type of ['workspace.chat.message.created', 'workspace.mention.created', 'core.chat.mention']) {
+      expect(types.has(type)).toBe(false);
+    }
+    expect(types.has('core.chat.reminder.due')).toBe(true);
+    expect(types.has('procedure.mention.created')).toBe(true);
   });
 });
 
@@ -217,91 +190,7 @@ describe('procedure assignment recipients', () => {
   });
 });
 
-describe('core chat mentions', () => {
-  it('notifies only the mentioned people, names the sender and the group, and opens the conversation', async () => {
-    const resolved = await registry.resolve(
-      event('core.chat.mention', {
-        mentionId: 'mention-1',
-        conversationId: 'conv-1',
-        messageId: 'msg-1',
-        mentionedUserIds: ['user-b', 'user-a'],
-        actorUserId: 'user-a',
-        actorName: 'Nguyễn Văn An',
-        conversationTitle: 'Dự án A',
-        excerpt: '@Bình xem giúp',
-        deepLink: '/chat/conv-1',
-      }),
-      directory(),
-    );
-    expect(resolved?.policy.module).toBe('chat');
-    expect(resolved?.recipients).toEqual(['user-b']);
-    expect(resolved?.template).toMatchObject({
-      title: 'Nguyễn Văn An nhắc đến bạn trong "Dự án A"',
-      body: '@Bình xem giúp',
-      deepLink: '/dashboard#chat/conv-1',
-      sourceType: 'core_chat_message',
-    });
-    expect(resolved?.aggregationKey).toBe('chat:mention:conv-1');
-  });
-
-  it('thẻ @all: tiêu đề "nhắc tất cả mọi người", người nhận là danh sách đã tính sẵn (trừ người gửi), vẫn gắn id tin để thu hồi gỡ được', async () => {
-    const resolved = await registry.resolve(
-      event('core.chat.mention', {
-        mentionId: 'mention-9',
-        conversationId: 'conv-1',
-        messageId: 'msg-9',
-        mentionedUserIds: ['user-a', 'user-b', 'user-c'],
-        actorUserId: 'user-a',
-        actorName: 'Nguyễn Văn An',
-        conversationTitle: 'Dự án A',
-        excerpt: '@all họp lúc 9h',
-        deepLink: '/chat/conv-1',
-        mentionAll: true,
-      }),
-      directory(),
-    );
-    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
-    expect(resolved?.template.title).toBe('Nguyễn Văn An nhắc tất cả mọi người trong "Dự án A"');
-    expect(resolved?.template.data).toMatchObject({ conversationId: 'conv-1', messageId: 'msg-9' });
-  });
-
-  it('thẻ @all ở trao đổi công việc: tiêu đề cho cả nhóm liên quan, vẫn gắn id tin', async () => {
-    const resolved = await registry.resolve(
-      event('workspace.mention.created', {
-        mentionId: 'm-9',
-        messageId: 'm-9',
-        threadId: 't-1',
-        mentionedUserIds: ['u-2', 'u-3'],
-        actorUserId: 'u-1',
-        excerpt: '@all nộp báo cáo',
-        mentionAll: true,
-      }),
-      directory(),
-    );
-    expect(resolved?.recipients).toEqual(['u-2', 'u-3']);
-    expect(resolved?.template.title).toBe('Tất cả mọi người được nhắc đến');
-    expect(resolved?.template.data).toEqual({ messageId: 'm-9', messageIds: ['m-9'] });
-  });
-
-  it('lưu id tin và cuộc trò chuyện vào data (không chép nội dung) để gỡ được khi tin bị thu hồi', async () => {
-    const resolved = await registry.resolve(
-      event('core.chat.mention', {
-        mentionId: 'mention-1',
-        conversationId: 'conv-1',
-        messageId: 'msg-1',
-        mentionedUserIds: ['user-b'],
-        actorUserId: 'user-a',
-        actorName: 'Nguyễn Văn An',
-        conversationTitle: null,
-        excerpt: '@Bình xem giúp',
-        deepLink: '/chat/conv-1',
-      }),
-      directory(),
-    );
-    expect(resolved?.template.data).toEqual({ conversationId: 'conv-1', messageId: 'msg-1', messageIds: ['msg-1'] });
-    expect(JSON.stringify(resolved?.template.data)).not.toContain('xem giúp');
-  });
-
+describe('xoá/thu hồi tin: luật gỡ thông báo (thông báo chat cũ còn trong chuông vẫn được dọn)', () => {
   it('xoá tin trao đổi Workspace và trao đổi Quy trình có luật xoá thông báo riêng (xoá là xoá luôn)', async () => {
     const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
     const workspace = withdrawals.find('workspace.chat-message.deleted', 1);
@@ -316,17 +205,7 @@ describe('core chat mentions', () => {
     await expect(registry.resolve(event('procedure.comment.deleted', { commentId: 'c-1' }), directory())).resolves.toBeUndefined();
   });
 
-  it('thông báo Workspace/Quy trình lưu id tin trong data để luật xoá tìm ra (sự kiện nhắc tên cũ chỉ có mentionId vẫn gắn được)', async () => {
-    const mention = await registry.resolve(
-      event('workspace.mention.created', { mentionId: 'm-1', threadId: 't-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1' }),
-      directory(),
-    );
-    expect(mention?.template.data).toEqual({ messageId: 'm-1', messageIds: ['m-1'] });
-    const notice = await registry.resolve(
-      event('workspace.chat.message.created', { messageId: 'm-2', threadId: 't-1', recipientUserIds: ['u-2'], actorUserId: 'u-1' }),
-      directory(),
-    );
-    expect(notice?.template.data).toEqual({ messageId: 'm-2', messageIds: ['m-2'] });
+  it('thông báo nhắc tên của hồ sơ Quy trình lưu id trao đổi trong data để luật xoá tìm ra (sự kiện cũ chỉ có mentionId vẫn gắn được)', async () => {
     const comment = await registry.resolve(
       event('procedure.mention.created', { mentionId: 'c-1', threadId: 'i-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1' }),
       directory(),

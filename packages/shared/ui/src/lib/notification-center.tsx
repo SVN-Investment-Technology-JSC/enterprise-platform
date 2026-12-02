@@ -224,7 +224,14 @@ export function NotificationProvider({ children, client: suppliedClient }: Notif
         return;
       }
       // Thông báo đã đọc sẵn (vd. thông báo nhắc tên bị gỡ vì tin đã thu hồi) chỉ cập nhật danh sách, không bật toast.
-      if (notification && !notification.readAt && shouldToast(notification, stateRef.current.preferences)) {
+      // Máy chủ đánh dấu `toastEnabled: false` cho các cập nhật chỉ đổi chữ (xoá/thu hồi tin): không bao giờ bật toast
+      // cho chúng, kể cả khi thông báo đang chưa đọc (đó không phải thông báo mới).
+      if (
+        notification &&
+        eventData(event).toastEnabled !== false &&
+        !notification.readAt &&
+        shouldToast(notification, stateRef.current.preferences)
+      ) {
         toast.info(notification.title, { description: notification.body });
       }
     },

@@ -15,6 +15,11 @@ import {
   useRealtimeNotifications,
 } from './notification-center';
 import { sendRealtime, subscribeRealtime, subscribeRealtimeStatus } from './realtime-bus';
+import { toast } from './sonner';
+
+jest.mock('./sonner', () => ({
+  toast: { info: jest.fn(), error: jest.fn(), success: jest.fn(), warning: jest.fn(), message: jest.fn(), dismiss: jest.fn() },
+}));
 
 const first: NotificationRecord = {
   id: 'notification-1',
@@ -234,6 +239,34 @@ describe('NotificationProvider', () => {
     await waitFor(() => expect(screen.getByText(/Yêu cầu cần duyệt/)).toBeTruthy());
     expect(screen.getByLabelText('unread').textContent).toBe('2');
     expect(screen.getByLabelText('sequence').textContent).toBe('11');
+  });
+
+  it('toast chỉ cho thông báo mới: cập nhật chỉ đổi chữ (toastEnabled=false, vd xoá tin) không bật toast dù thông báo chưa đọc', async () => {
+    (toast.info as jest.Mock).mockClear();
+    const fixture = fakeClient();
+    await renderProvider(fixture.client);
+    const handlers = fixture.getHandlers();
+    const base: RealtimeEventEnvelope = {
+      id: 'event-11',
+      event: 'notification.updated',
+      version: 1,
+      tenantId: 'tenant-a',
+      userId: 'user-a',
+      sequence: 11,
+      occurredAt: '2026-10-01T07:05:00.000Z',
+      data: { notification: { ...first, title: 'Trao đổi', body: 'Có tin nhắn trong một trao đổi.', sequence: 11 }, toastEnabled: false },
+    };
+    await act(async () => handlers?.onEvent(base));
+    expect(toast.info).not.toHaveBeenCalled();
+    // Vẫn cập nhật chữ trong danh sách, giữ nguyên chưa đọc (không cộng thêm).
+    await waitFor(() => expect(screen.getByText('Trao đổi')).toBeTruthy());
+    expect(screen.getByLabelText('unread').textContent).toBe('1');
+
+    // Thông báo mới (hoặc gộp thêm tin mới) do máy chủ bật toast thì vẫn có toast.
+    await act(async () =>
+      handlers?.onEvent({ ...base, id: 'event-12', event: 'notification.created', sequence: 12, data: { notification: { ...second, sequence: 12 }, toastEnabled: true } }),
+    );
+    await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1));
   });
 
   it('reloads the list after a reconnect sync that carries a summary event (notifications of a deleted message are gone on the server)', async () => {
