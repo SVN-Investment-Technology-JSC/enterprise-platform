@@ -96,10 +96,10 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   };
   const names = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
 
-  it('chuột phải mở menu đủ 5 mục (không có Thêm vào nhóm), Xoá hội thoại nằm cuối', () => {
+  it('chuột phải mở menu đủ 6 mục (có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', () => {
     render(<WorkInboxList />);
     openMenu('CV292 · Tạm ứng dầu');
-    expect(names()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(names()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
 
   it('nút "…" cũng mở menu và không mở luồng', () => {

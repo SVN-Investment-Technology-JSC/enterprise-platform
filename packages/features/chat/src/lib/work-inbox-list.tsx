@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { fold, shortTime } from './chat-model';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
+import { AliasDialog } from './alias-dialog';
 import { DeleteConversationDialog } from './conversation-dialogs';
 import { comparePinned, conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
@@ -30,6 +31,7 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
 export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId } = useChat();
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
+  const [renaming, setRenaming] = useState<WorkInboxItem | null>(null);
   const { byId } = usePeople();
   const [query, setQuery] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
@@ -39,7 +41,9 @@ export function WorkInboxList() {
     // Ghim đứng trên (sắp xếp ổn định: các dòng cùng nhóm ghim giữ thứ tự mới nhất trước của máy chủ).
     const pinnedFirst = [...work.items].sort(comparePinned);
     if (!needle) return pinnedFirst;
-    return pinnedFirst.filter((item) => fold(`${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle));
+    return pinnedFirst.filter((item) =>
+      fold(`${item.alias ?? ''} ${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle),
+    );
   }, [query, work.items]);
 
   const buildMenu = (item: WorkInboxItem) =>
@@ -49,6 +53,7 @@ export function WorkInboxList() {
       muted: isMutedNow(item),
       muteNote: muteNote(item),
       canAddToGroup: false,
+      onRename: () => setRenaming(item),
       canDelete: true,
       onPin: (pinned) => void work.setPrefs(item.workItemId, { pinned }),
       onMarkUnread: (unread) => void (unread ? work.setPrefs(item.workItemId, { markedUnread: true }) : work.markAsRead(item.workItemId)),
@@ -90,14 +95,18 @@ export function WorkInboxList() {
               </span>
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemName} title={`${item.workItemCode} · ${item.workItemTitle}\n${item.projectName}`}>
-                    {`${item.workItemCode} · ${item.workItemTitle}`}
+                  <span
+                    className={styles.itemName}
+                    title={item.alias ? `${item.alias}\n${item.workItemCode} · ${item.workItemTitle}\n${item.projectName}` : `${item.workItemCode} · ${item.workItemTitle}\n${item.projectName}`}
+                  >
+                    {item.alias || `${item.workItemCode} · ${item.workItemTitle}`}
                   </span>
                   <span className={styles.itemTime}>{shortTime(item.lastMessageAt)}</span>
                 </span>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemSub} title={item.projectName}>
-                    {item.projectName}
+                  {/* Có tên gợi nhớ thì tên công việc thật xuống dòng phụ, kèm dự án. */}
+                  <span className={styles.itemSub} title={item.alias ? `${item.workItemCode} · ${item.workItemTitle} · ${item.projectName}` : item.projectName}>
+                    {item.alias ? `${item.workItemCode} · ${item.workItemTitle} · ${item.projectName}` : item.projectName}
                   </span>
                 </span>
                 <span className={styles.itemTop}>
@@ -138,6 +147,16 @@ export function WorkInboxList() {
         ) : null}
         {work.loaded && work.items.length > 0 && visible.length === 0 ? <p className={styles.emptyList}>Không tìm thấy công việc phù hợp.</p> : null}
       </div>
+      {renaming ? (
+        <AliasDialog
+          realName={`${renaming.workItemCode} · ${renaming.workItemTitle}`}
+          initial={renaming.alias ?? ''}
+          maxLength={100}
+          description="Chỉ mình bạn thấy tên này trong hộp thư công việc. Tên và mã công việc thật không thay đổi."
+          onSave={(alias) => work.setAlias(renaming.workItemId, alias)}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
       {deleting ? (
         <DeleteConversationDialog
           name={`${deleting.workItemCode} · ${deleting.workItemTitle}`}

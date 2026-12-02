@@ -12,6 +12,8 @@ import { ConversationAvatar } from './conversation-avatar';
 import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialogs';
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
+import { AliasDialog } from './alias-dialog';
+import { directDisplayName, matchesAlias, saveAlias, useContactAliases } from './contact-aliases';
 import { CreateGroupDialog } from './group-dialog';
 import { lastSeenLabel, usePresence } from './presence';
 import { UserAvatar } from './user-avatar';
@@ -40,12 +42,23 @@ export function ConversationList({
   const [deleting, setDeleting] = useState<ChatConversationView | null>(null);
   const [addingToGroup, setAddingToGroup] = useState<ChatConversationView | null>(null);
   const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
+  const [renaming, setRenaming] = useState<{ userId: string; realName: string } | null>(null);
+  const { byId: aliases } = useContactAliases();
   const myId = me.userId.toLowerCase();
 
+  // Chat 1-1 hiện tên gợi nhớ của mình nếu có; nhóm và cuộc chung luôn là tên nhóm.
   const titleOf = (conversation: ChatConversationView) =>
-    conversation.kind === 'direct' ? nameOf(conversation.peerUserId ?? '') : (conversation.title ?? CHAT_COMPANY_TITLE);
+    conversation.kind === 'direct'
+      ? directDisplayName(aliases.get((conversation.peerUserId ?? '').toLowerCase()), nameOf(conversation.peerUserId ?? ''))
+      : (conversation.title ?? CHAT_COMPANY_TITLE);
 
-  const visibleConversations = conversations.filter((conversation) => !query.trim() || fold(titleOf(conversation)).includes(fold(query.trim())));
+  // Tìm theo cả tên gợi nhớ lẫn tên thật.
+  const visibleConversations = conversations.filter((conversation) => {
+    const needle = fold(query.trim());
+    if (!needle) return true;
+    if (fold(titleOf(conversation)).includes(needle)) return true;
+    return conversation.kind === 'direct' && fold(nameOf(conversation.peerUserId ?? '')).includes(needle);
+  });
 
   // Người chưa có chat 1-1 với mình: đang trực tuyến lên trước, rồi theo tên.
   const others = useMemo(() => {
@@ -53,12 +66,20 @@ export function ConversationList({
       conversations.filter((conversation) => conversation.kind === 'direct' && conversation.peerUserId).map((c) => (c.peerUserId as string).toLowerCase()),
     );
     return people
-      .filter((person) => person.id.toLowerCase() !== myId && !withDirect.has(person.id.toLowerCase()) && matchesPerson(person, query))
+      .filter(
+        (person) =>
+          person.id.toLowerCase() !== myId &&
+          !withDirect.has(person.id.toLowerCase()) &&
+          (matchesPerson(person, query) || matchesAlias(aliases.get(person.id.toLowerCase()), fold(query.trim()), fold)),
+      )
       .sort((a, b) => {
         const online = Number(presence.online.has(b.id.toLowerCase())) - Number(presence.online.has(a.id.toLowerCase()));
-        return online || a.fullName.localeCompare(b.fullName, 'vi');
+        return (
+          online ||
+          directDisplayName(aliases.get(a.id.toLowerCase()), a.fullName).localeCompare(directDisplayName(aliases.get(b.id.toLowerCase()), b.fullName), 'vi')
+        );
       });
-  }, [conversations, myId, people, presence.online, query]);
+  }, [aliases, conversations, myId, people, presence.online, query]);
 
   const buildMenu = (conversation: ChatConversationView) =>
     conversationMenuItems({
@@ -68,6 +89,10 @@ export function ConversationList({
       muted: isMutedNow(conversation),
       muteNote: muteNote(conversation),
       canAddToGroup: conversation.kind === 'direct',
+      onRename:
+        conversation.kind === 'direct' && conversation.peerUserId
+          ? () => setRenaming({ userId: conversation.peerUserId as string, realName: nameOf(conversation.peerUserId as string) })
+          : undefined,
       canDelete: conversation.kind !== 'company',
       onPin: (pinned) => void setConversationPrefs(conversation.id, { pinned }),
       onMarkUnread: (unread) =>
@@ -130,7 +155,14 @@ export function ConversationList({
               <ConversationAvatar conversation={conversation} size={38} presence={online ? 'online' : 'offline'} />
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemName} title={titleOf(conversation)}>
+                  <span
+                    className={styles.itemName}
+                    title={
+                      conversation.kind === 'direct' && aliases.has((conversation.peerUserId ?? '').toLowerCase())
+                        ? `${titleOf(conversation)} (${nameOf(conversation.peerUserId ?? '')})`
+                        : titleOf(conversation)
+                    }
+                  >
                     {titleOf(conversation)}
                   </span>
                   <span className={styles.itemTime}>{shortTime(conversation.lastMessage?.createdAt)}</span>
@@ -164,27 +196,44 @@ export function ConversationList({
         {others.length > 0 ? <div className={styles.listSection}>Mọi người</div> : null}
         {others.map((person) => {
           const online = presence.online.has(person.id.toLowerCase());
+          const alias = aliases.get(person.id.toLowerCase());
+          const shown = directDisplayName(alias, person.fullName);
           return (
-            <button
+            <ConversationRow
               key={person.id}
-              type="button"
-              role="listitem"
+              label={shown}
+              active={false}
               className={styles.item}
-              disabled={opening === person.id}
-              onClick={() => void start(person)}
+              onOpen={() => {
+                if (opening !== person.id) void start(person);
+              }}
+              buildMenu={() => [
+                { id: 'rename-alias', label: 'Đổi tên gợi nhớ', onSelect: () => setRenaming({ userId: person.id, realName: person.fullName }) },
+              ]}
             >
               <UserAvatar userId={person.id} name={person.fullName} size={38} presence={online ? 'online' : 'offline'} />
               <span className={styles.itemText}>
-                <span className={styles.itemName}>{person.fullName}</span>
+                <span className={styles.itemName} title={alias ? `${alias} (${person.fullName})` : person.fullName}>
+                  {shown}
+                </span>
                 <span className={online ? `${styles.itemSub} ${styles.itemSubOnline}` : styles.itemSub}>
                   {online ? 'Đang trực tuyến' : lastSeenLabel(presence.lastSeen.get(person.id.toLowerCase()))}
                 </span>
               </span>
-            </button>
+            </ConversationRow>
           );
         })}
         {loaded && visibleConversations.length === 0 && others.length === 0 ? <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p> : null}
       </div>
+      {renaming ? (
+        <AliasDialog
+          realName={renaming.realName}
+          initial={aliases.get(renaming.userId.toLowerCase()) ?? ''}
+          description="Chỉ mình bạn thấy tên này, trong danh sách trò chuyện 1-1. Tên thật và tên trong nhóm không thay đổi."
+          onSave={(alias) => saveAlias(renaming.userId, alias)}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
       {deleting ? (
         <DeleteConversationDialog
           name={titleOf(deleting)}

@@ -80,10 +80,10 @@ beforeEach(() => {
 });
 
 describe('ConversationList: menu tuỳ chọn kiểu Zalo', () => {
-  it('chat 1-1 có đủ 6 mục, gồm Thêm vào nhóm', () => {
+  it('chat 1-1 có đủ 7 mục, gồm Đổi tên gợi nhớ và Thêm vào nhóm', () => {
     renderList();
     openMenu('Nguyễn An');
-    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Thêm vào nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Thêm vào nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
 
   it('nhóm: không có Thêm vào nhóm; cuộc chung toàn công ty: không ghim, không xoá', () => {

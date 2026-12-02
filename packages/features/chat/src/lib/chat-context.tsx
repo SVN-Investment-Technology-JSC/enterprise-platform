@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { chatApi } from './chat-api';
 import { previewText } from './chat-model';
+import { ensureAliases } from './contact-aliases';
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
 import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
@@ -218,6 +219,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
         if (signal.conversationId) toast.dismiss(`ep-chat:${signal.conversationId}`);
       }
       if (signal.change === 'members.changed') void ensurePeople();
+      // Tên gợi nhớ cũng đi theo `prefs.changed`: tải lại (vài dòng) để thiết bị khác của mình thấy ngay.
+      if (signal.change === 'prefs.changed') void ensureAliases(true);
       // Tuỳ chọn đổi từ thiết bị khác của mình: tải lại danh sách; do chính mình vừa đổi (đã cập nhật ngay) thì bỏ qua.
       if (signal.change === 'prefs.changed' && Date.now() - lastSelfPrefsAt.current < SELF_PREFS_ECHO_MS) return;
       scheduleRefresh();
