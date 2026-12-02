@@ -451,15 +451,21 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown; conversationId?: unknown } | null;
-      if (data?.type !== 'ep-chat:open' || typeof data.conversationId !== 'string' || !data.conversationId) return;
+      const data = event.data as { type?: unknown; conversationId?: unknown; workId?: unknown } | null;
+      if (data?.type !== 'ep-chat:open') return;
+      // Tin của chat công việc / trao đổi chung dự án: mở tab "Dự án & Công việc" đúng luồng (cùng cách với liên kết `#chat/work/<id>`).
+      if (typeof data.workId === 'string' && /^[0-9a-f-]{36}$/i.test(data.workId)) {
+        openWork(data.workId.toLowerCase());
+        return;
+      }
+      if (typeof data.conversationId !== 'string' || !data.conversationId) return;
       setTabState('messages');
       setActiveId(data.conversationId);
       setOpen(true);
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [setOpen]);
+  }, [openWork, setOpen]);
 
   // Chấm đỏ của biểu tượng chat gộp tin chưa đọc của trò chuyện và của trao đổi công việc có liên quan.
   const unreadTotal = useMemo(() => {

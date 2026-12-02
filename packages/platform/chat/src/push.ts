@@ -5,4 +5,5 @@
 export * from './lib/push-dispatcher.js';
 export * from './lib/fcm-config.js';
 export * from './lib/fcm-dispatcher.js';
+export * from './lib/workspace-push-payload.js';
 export { CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT } from '@enterprise-platform/contracts-chat';

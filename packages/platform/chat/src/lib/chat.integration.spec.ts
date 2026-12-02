@@ -751,7 +751,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
             body: 'Bình ơi',
             conversationId: direct.id,
             url: `/dashboard#chat/${direct.id}`,
-            icon: '/brand-logo.jpg',
+            icon: '/brand-icon-192.png',
           },
         },
       ]);
@@ -843,7 +843,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
           body: '',
           conversationId: group.id,
           url: `/dashboard#chat/${group.id}`,
-          icon: '/brand-logo.jpg',
+          icon: '/brand-icon-192.png',
         });
       }
     });

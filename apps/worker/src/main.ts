@@ -101,6 +101,8 @@ import {
   ChatPushDispatcher,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
+  WORKSPACE_CHAT_MESSAGE_DELETED,
+  WORKSPACE_PUSH_EVENTS,
   FcmPushDispatcher,
   firebaseAdminSender,
   webPushSender,
@@ -221,7 +223,8 @@ const fcmPush = new FcmPushDispatcher(firebaseAdminSender());
 const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
-  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT],
+  // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, ...WORKSPACE_PUSH_EVENTS],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
@@ -358,6 +361,14 @@ void chatPushConsumer
         // Chat là của core nên không kiểm phân hệ; nhận trùng (giao lại) thì bỏ qua để không báo hai lần.
         // Chạy tuần tự trên cùng pool (mặc định 4 kết nối/tenant) để không tranh chấp kết nối với IdempotentInbox.
         await new IdempotentInbox(pool, CHAT_PUSH_QUEUE).process(event, async () => {
+          if (event.type === WORKSPACE_CHAT_MESSAGE_DELETED) {
+            await chatPush.handleWorkspaceDeleted(pool, event.payload);
+            return;
+          }
+          if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
+            await chatPush.handleWorkspace(pool, event.type, event.payload);
+            return;
+          }
           if (event.type === CORE_CHAT_MESSAGE_RECALLED_EVENT) {
             await chatPush.handleRecall(pool, event.payload);
             await fcmPush.handleChatRecall(pool, event.payload);

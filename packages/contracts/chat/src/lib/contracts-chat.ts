@@ -570,6 +570,8 @@ export interface ChatPushMessage {
   readonly title: string;
   readonly body: string;
   readonly conversationId: string;
+  /** Tin của chat công việc / trao đổi chung dự án: id công việc (hoặc dự án) để mở tab "Dự án & Công việc"; chat nội bộ không có. */
+  readonly workId?: string;
   readonly url: string;
   readonly icon: string;
 }

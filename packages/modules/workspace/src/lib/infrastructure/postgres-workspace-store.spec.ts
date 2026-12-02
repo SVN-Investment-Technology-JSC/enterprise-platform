@@ -137,3 +137,38 @@ describe('chatMessageDeletedEvent', () => {
     });
   });
 });
+
+describe('sự kiện cho thông báo đẩy của trình duyệt', () => {
+  it('nhắc tên mang nơi gửi (id, nhãn, dự án) để đẩy ghi được "Người gửi · CV005 · Báo giá"', () => {
+    const event = mentionEvent(
+      { id: 'm1', channelId: 'c1', body: '@An xem giúp', mentions: ['u2'], createdBy: 'u1' },
+      false,
+      'work_item',
+      'w1',
+      'CV005 · Báo giá',
+      'p1',
+    );
+    expect(event.payload).toMatchObject({
+      entityType: 'work_item',
+      entityId: 'w1',
+      entityLabel: 'CV005 · Báo giá',
+      projectId: 'p1',
+      deepLink: '/dashboard#chat/work/w1',
+      mentionedUserIds: ['u2'],
+    });
+  });
+
+  it('tin xoá mang người nhận đẩy và id công việc/dự án khi có; không có thì giữ payload cũ chỉ định danh', () => {
+    const withRecipients = chatMessageDeletedEvent({ id: 'm1', channelId: 'c1' }, 'u1', ['u2', 'u3'], 'w1');
+    expect(withRecipients.payload).toEqual({ messageId: 'm1', threadId: 'c1', actorUserId: 'u1', recipientUserIds: ['u2', 'u3'], entityId: 'w1' });
+    expect(chatMessageDeletedEvent({ id: 'm1', channelId: 'c1' }, 'u1').payload).toEqual({ messageId: 'm1', threadId: 'c1', actorUserId: 'u1' });
+  });
+
+  it('tin mới mang id công việc/dự án, nhãn và dự án (đủ để dựng thông báo đẩy)', () => {
+    const event = chatMessageNoticeEvent(
+      { id: 'm1', channelId: 'c1', body: 'Chào', mentions: [], createdBy: 'u1' },
+      { entityType: 'project', entityId: 'p1', projectId: 'p1', entityLabel: 'DA-IMP-224', memberUserIds: ['u2'] },
+    );
+    expect(event?.payload).toMatchObject({ entityType: 'project', entityId: 'p1', entityLabel: 'DA-IMP-224', recipientUserIds: ['u2'], deepLink: '/dashboard#chat/work/p1' });
+  });
+});

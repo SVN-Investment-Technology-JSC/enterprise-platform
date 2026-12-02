@@ -4217,7 +4217,14 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         if (parity.pins) await client.query(`DELETE FROM ${CHAT_PINS_TABLE} WHERE message_id = $1`, [messageId]);
         const message = mapMessage(row);
         await writeChatSignal(client, tenantId, message, actorUserId, 'deleted');
-        await writeOutbox(client, tenantId, chatMessageDeletedEvent(message, actorUserId));
+        // Người nhận thông báo đẩy của tin (thành viên dự án): để worker thay thông báo cũ còn trên máy bằng chữ trung tính.
+        const related = await relatedChatUsers(client, message.channelId, actorUserId);
+        const channelRow = await client.query<Row>(`SELECT entity_id FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
+        await writeOutbox(
+          client,
+          tenantId,
+          chatMessageDeletedEvent(message, actorUserId, related.userIds, str(channelRow.rows[0]?.entity_id)),
+        );
         return message;
       });
     },
@@ -7420,8 +7427,24 @@ async function writeMentionNotice(
   const candidates = [...new Set([...named, ...everyone])].filter((userId) => userId !== message.createdBy);
   if (candidates.length === 0) return;
   const mentions = candidates;
-  const channel = await client.query<{ entity_type: string; entity_id: string }>(`SELECT entity_type, entity_id FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
-  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }, wantsAll, str(channel.rows[0]?.entity_type), str(channel.rows[0]?.entity_id)));
+  // Nhãn "CV003 · tên việc" (hoặc "mã · tên dự án") và dự án: để thông báo đẩy ghi được 'Người gửi · nơi gửi' mà không phải tra thêm.
+  const channel = await client.query<Row>(
+    `SELECT c.entity_type, c.entity_id, c.project_id,
+            CASE c.entity_type WHEN 'work_item' THEN w.code ELSE p.code END AS code,
+            CASE c.entity_type WHEN 'work_item' THEN w.title ELSE p.name END AS title
+       FROM workspace_schema.chat_channels c
+       LEFT JOIN workspace_schema.projects p ON p.id = c.project_id
+       LEFT JOIN workspace_schema.work_items w ON c.entity_type = 'work_item' AND w.id = c.entity_id
+      WHERE c.id = $1`,
+    [message.channelId],
+  );
+  const row = channel.rows[0];
+  const label = row ? [row.code, row.title].filter(Boolean).map(str).join(' · ') : '';
+  await writeOutbox(
+    client,
+    tenantId,
+    mentionEvent({ ...message, mentions }, wantsAll, str(row?.entity_type), str(row?.entity_id), label, str(row?.project_id)),
+  );
 }
 
 export function mentionEvent(
@@ -7432,6 +7455,8 @@ export function mentionEvent(
   mentionAll = false,
   entityType = '',
   entityId = '',
+  entityLabel = '',
+  projectId = '',
 ): OutboxInput {
   return {
     type: 'workspace.mention.created',
@@ -7450,6 +7475,10 @@ export function mentionEvent(
       sourceType: 'workspace_chat_message',
       // Loại kênh ('project' = trao đổi chung của dự án): catalog chỉ báo chuông cho kênh dự án, chat công việc đã có số chưa đọc ở biểu tượng chat.
       ...(entityType ? { entityType } : {}),
+      // Nơi gửi (nhãn việc/dự án) và dự án, cho thông báo đẩy của trình duyệt; thiếu thì thôi (sự kiện cũ).
+      ...(entityId ? { entityId } : {}),
+      ...(entityLabel ? { entityLabel } : {}),
+      ...(projectId ? { projectId } : {}),
       // Thẻ @all: thông báo ghi "nhắc tất cả mọi người" (xem catalog `workspace.mention.created`).
       ...(mentionAll ? { mentionAll: true } : {}),
     },
@@ -7463,12 +7492,21 @@ export function mentionEvent(
 export function chatMessageDeletedEvent(
   message: Pick<ChatMessage, 'id' | 'channelId'>,
   actorUserId: string,
+  /** Những người có thể đã nhận thông báo đẩy của tin (thành viên dự án trừ người xoá): để worker thay thông báo đẩy còn trên máy. */
+  recipientUserIds: readonly string[] = [],
+  entityId = '',
 ): OutboxInput {
   return {
     type: WORKSPACE_CHAT_MESSAGE_DELETED_EVENT,
     aggregateType: 'workspace-chat-message',
     aggregateId: message.id,
-    payload: { messageId: message.id, threadId: message.channelId, actorUserId },
+    payload: {
+      messageId: message.id,
+      threadId: message.channelId,
+      actorUserId,
+      ...(recipientUserIds.length > 0 ? { recipientUserIds: [...recipientUserIds] } : {}),
+      ...(entityId ? { entityId } : {}),
+    },
   };
 }
 

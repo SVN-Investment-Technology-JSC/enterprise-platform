@@ -5,7 +5,7 @@
  * Đặt ở gốc trang nên phạm vi là cả hệ thống (kể cả các phân hệ dưới /modules). Không có trình xử lý `fetch`: service
  * worker này không chặn hay lưu đệm bất kỳ request nào của trang.
  */
-const NOTICE_ICON = '/brand-logo.jpg';
+const NOTICE_ICON = '/brand-icon-192.png';
 /** Thông báo "đã thu hồi" thay thông báo cũ thì để người dùng kịp thấy rồi tự đóng. */
 const RECALL_LINGER_MS = 3000;
 
@@ -45,7 +45,7 @@ self.addEventListener('push', (event) => {
         // Cùng thẻ với thông báo trang tự tạo (nếu tab còn mở ở nền): thông báo sau thay thông báo trước, không trùng.
         tag: typeof message.tag === 'string' ? message.tag : undefined,
         renotify: false,
-        data: { url: message.url, conversationId: message.conversationId },
+        data: { url: message.url, conversationId: message.conversationId, workId: message.workId },
       });
     })(),
   );
@@ -81,6 +81,8 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const conversationId = typeof data.conversationId === 'string' ? data.conversationId : '';
+  // Chat công việc / trao đổi chung dự án: `workId` là id công việc hoặc dự án (tab "Dự án & Công việc"), `conversationId` là id kênh.
+  const workId = typeof data.workId === 'string' ? data.workId : '';
   const url = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/dashboard';
   event.waitUntil(
     (async () => {
@@ -89,7 +91,7 @@ self.addEventListener('notificationclick', (event) => {
       const target = windows.find(isLooking) || windows[0];
       if (target) {
         await target.focus();
-        target.postMessage({ type: 'ep-chat:open', conversationId });
+        target.postMessage({ type: 'ep-chat:open', conversationId, workId });
         return;
       }
       await self.clients.openWindow(url);

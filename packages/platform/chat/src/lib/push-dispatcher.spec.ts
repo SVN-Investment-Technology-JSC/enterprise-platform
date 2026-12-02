@@ -144,7 +144,7 @@ describe('thu hồi tin: thông báo đẩy thay thế', () => {
       body: '',
       conversationId: recalled.conversationId,
       url: original.url,
-      icon: '/brand-logo.jpg',
+      icon: '/brand-icon-192.png',
     });
     expect(JSON.stringify(replacement)).not.toMatch(/Nguyễn Văn An|Chào cả nhà/);
     expect(parseRecalledPayload({ ...recalled, messageId: '' })).toBeNull();
