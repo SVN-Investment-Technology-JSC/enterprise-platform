@@ -773,9 +773,11 @@ $danger: #dc2626;
 }
 
 /* Hộp thoại mở từ menu danh sách: phủ cả màn hình (portal ra body), cao hơn khung chat. */
-.overlayFloating {
+/* Chọn kép (.overlay.overlayFloating) để thắng `.overlay` khai báo phía dưới (position: absolute; z-index: 50), nếu không hộp nằm DƯỚI khung chat. */
+.overlay.overlayFloating {
   position: fixed;
   z-index: 1150;
+  inset: 0;
 }
 
 .dialogNarrow {
