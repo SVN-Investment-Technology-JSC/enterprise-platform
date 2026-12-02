@@ -19,6 +19,7 @@ export const metadata = {
   description: 'Bảng tin, bài viết và trao đổi nội bộ của công ty.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

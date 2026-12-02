@@ -19,6 +19,7 @@ export const metadata = {
   description: 'Thiết kế và vận hành quy trình cho từng tenant.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

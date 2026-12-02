@@ -20,6 +20,7 @@ export const metadata = {
   description: 'Phiếu thu, phiếu chi, chuyển tiền, tài khoản và báo cáo thu chi.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

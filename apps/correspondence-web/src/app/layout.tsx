@@ -19,6 +19,7 @@ export const metadata = {
   description: 'Công văn đến, chỉ đạo, phòng ban xử lý, phát hành và lưu trữ hồ sơ.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

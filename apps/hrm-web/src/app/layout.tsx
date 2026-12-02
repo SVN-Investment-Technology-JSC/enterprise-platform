@@ -20,6 +20,7 @@ export const metadata = {
   description: 'Quản lý nhân sự, chấm công, ca làm việc và đơn từ phê duyệt.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

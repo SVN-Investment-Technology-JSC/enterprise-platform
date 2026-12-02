@@ -19,6 +19,7 @@ export const metadata = {
   description: 'Tài liệu công ty và dịch vụ dùng chung giữa các phân hệ.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

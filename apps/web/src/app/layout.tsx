@@ -22,6 +22,7 @@ export const metadata = {
   description: 'Multi-tenant modular SaaS platform',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

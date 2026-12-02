@@ -19,6 +19,7 @@ export const metadata = {
   description: 'Dự án, công việc, tài liệu và lịch biểu theo tenant.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 
