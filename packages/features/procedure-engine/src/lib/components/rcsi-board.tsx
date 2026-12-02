@@ -31,7 +31,9 @@ import {
   addStepToBranch,
   branchLetters,
   flowRowInfo,
+  insertTrunkStep,
   moveStepToBranch,
+  moveTrunkStep,
   removeFlowStep,
   removeGateway,
   replaceGateway,
@@ -68,6 +70,7 @@ import {
   Check,
   ChevronDown,
   Eye,
+  GripVertical,
   Layers,
   Link2,
   Network,
@@ -582,6 +585,25 @@ export function RcsiBoard({
       ...definition.steps.map(toStepInput),
       { key, order, name, assignments: [] },
     ]);
+  };
+
+  /** Chèn bước mới vào trục chính ngay trước bước `beforeStepId` (kéo thả "Thêm bước" vào giữa); `null` = cuối. */
+  const insertStepBefore = (definition: ProcedureDefinition, beforeStepId: string | null, customName?: string) => {
+    if (!onUpdateDefinition) return;
+    const inBranch = new Set(
+      (definition.gateways ?? []).flatMap((gateway) => gateway.branches.flatMap((branch) => branch.stepIds)),
+    );
+    const name = customName?.trim() || `Bước ${definition.steps.filter((step) => !inBranch.has(step.id)).length + 1}`;
+    const change = insertTrunkStep(definition, beforeStepId, name, toStepInput);
+    if (!change) return;
+    if (!openRows.has(definition.id)) setOpenRows((prev) => new Set([...prev, definition.id]));
+    applyFlow(definition, change);
+  };
+
+  /** Kéo một bước trên trục chính tới ngay trước bước `beforeStepId`; `null` = xuống cuối trục chính. */
+  const moveStepBefore = (definition: ProcedureDefinition, stepId: string, beforeStepId: string | null) => {
+    const change = moveTrunkStep(definition, stepId, beforeStepId, toStepInput);
+    if (change) applyFlow(definition, change);
   };
 
   const renameStep = (definition: ProcedureDefinition, stepId: string, newName: string) => {
@@ -1143,6 +1165,8 @@ export function RcsiBoard({
                   busy={busy}
                   onToggle={() => toggleRow(definition.id)}
                   onAddStep={(name) => addStep(definition, name)}
+                  onInsertStepBefore={(beforeStepId, name) => insertStepBefore(definition, beforeStepId, name)}
+                  onMoveStepBefore={(stepId, beforeStepId) => moveStepBefore(definition, stepId, beforeStepId)}
                   onRenameStep={(stepId, name) => renameStep(definition, stepId, name)}
                   onRenameDefinition={(name) => renameDefinition(definition, name)}
                   onRemoveStep={(stepId) => removeStep(definition, stepId)}
@@ -2095,6 +2119,8 @@ function DefinitionRows({
   busy,
   onToggle,
   onAddStep,
+  onInsertStepBefore,
+  onMoveStepBefore,
   onRenameStep,
   onRenameDefinition,
   onRemoveStep,
@@ -2133,6 +2159,10 @@ function DefinitionRows({
   busy: boolean;
   onToggle: () => void;
   onAddStep: (name?: string) => void;
+  /** Chèn bước mới trước một bước trên trục chính (`null` = cuối); gọi khi kéo "Thêm bước" thả vào giữa các bước. */
+  onInsertStepBefore?: (beforeStepId: string | null, name?: string) => void;
+  /** Đổi chỗ một bước trên trục chính bằng kéo thả (`null` = xuống cuối). */
+  onMoveStepBefore?: (stepId: string, beforeStepId: string | null) => void;
   onRenameStep?: (stepId: string, name: string) => void;
   /** Đổi tên quy trình ngay trên dòng; chỉ truyền khi quy trình là bản nháp và người dùng được sửa. */
   onRenameDefinition?: (name: string) => void;
@@ -2161,6 +2191,22 @@ function DefinitionRows({
   const [stepMenu, setStepMenu] = useState<{ x: number; y: number; stepId: string } | null>(null);
   /** QT-U15: ô nhập "thêm bước trên trục chính" chỉ hiện sau khi bấm dấu cộng. */
   const [trunkAddOpen, setTrunkAddOpen] = useState(false);
+  /** Đang kéo: một bước có sẵn (đổi chỗ) hoặc nút "Thêm bước" (chèn bước mới). */
+  const [drag, setDrag] = useState<{ kind: 'move'; stepId: string } | { kind: 'new'; name: string } | null>(null);
+  /** Bước trục chính đang được rê tới: bước kéo sẽ rơi NGAY TRƯỚC nó; `'end'` = cuối trục chính. */
+  const [dropBefore, setDropBefore] = useState<string | 'end' | null>(null);
+  const endDrag = () => {
+    setDrag(null);
+    setDropBefore(null);
+  };
+  const finishDrop = (beforeStepId: string | null) => {
+    const current = drag;
+    endDrag();
+    if (!current) return;
+    if (current.kind === 'move') onMoveStepBefore?.(current.stepId, beforeStepId);
+    else onInsertStepBefore?.(beforeStepId, current.name || undefined);
+  };
+  const canDragSteps = Boolean(editable && onMoveStepBefore && onInsertStepBefore);
   const stepKeyById = new Map(definition.steps.map((step) => [step.id, step.key]));
   const flow = useMemo(() => flowRowInfo(definition), [definition]);
   const letters = useMemo(() => branchLetters(definition), [definition]);
@@ -2483,8 +2529,36 @@ function DefinitionRows({
           return (
           <Fragment key={step.id}>
           <tr
-            className={`${styles.stepRow} ${info?.branch ? styles.branchStepRow : ''}`}
+            className={`${styles.stepRow} ${info?.branch ? styles.branchStepRow : ''} ${
+              dropBefore === step.id ? styles.dropBeforeRow : ''
+            }`}
             data-branch={info?.branch ? info.branch.branchIndex % 6 : undefined}
+            onDragEnter={
+              canDragSteps && drag && !info?.branch
+                ? (event) => {
+                    // Chấp nhận thả ngay khi vào hàng, không đợi sự kiện dragover đầu tiên.
+                    event.preventDefault();
+                    if (dropBefore !== step.id) setDropBefore(step.id);
+                  }
+                : undefined
+            }
+            onDragOver={
+              canDragSteps && drag && !info?.branch
+                ? (event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = drag.kind === 'move' ? 'move' : 'copy';
+                    if (dropBefore !== step.id) setDropBefore(step.id);
+                  }
+                : undefined
+            }
+            onDrop={
+              canDragSteps && drag && !info?.branch
+                ? (event) => {
+                    event.preventDefault();
+                    finishDrop(step.id);
+                  }
+                : undefined
+            }
           >
             <td className={styles.masterCell}>
               {/* QT-U11: cây luồng bên trái mô phỏng cây commit (nhánh tách ra, sáng lên, gộp về trục chính). */}
@@ -2511,6 +2585,24 @@ function DefinitionRows({
                 {info?.branch ? (
                   <span className={styles.branchChip} title={`Nhánh ${info.branch.letter}: “${info.branch.branch.label}”`}>
                     {info.branch.letter}
+                  </span>
+                ) : null}
+                {canDragSteps && !info?.branch ? (
+                  <span
+                    className={styles.dragHandle}
+                    draggable
+                    title="Kéo để đổi vị trí bước"
+                    aria-label={`Kéo bước ${step.name} để đổi vị trí`}
+                    onDragStart={(event) => {
+                      setDrag({ kind: 'move', stepId: step.id });
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', step.id);
+                      const row = event.currentTarget.closest('tr');
+                      if (row) event.dataTransfer.setDragImage(row, 16, 16);
+                    }}
+                    onDragEnd={endDrag}
+                  >
+                    <GripVertical size={14} aria-hidden="true" />
                   </span>
                 ) : null}
                 <span className={styles.stepOrderBadge}>{info?.label ?? step.order}</span>
@@ -2644,7 +2736,35 @@ function DefinitionRows({
 
       {/* DIRECT INLINE ADD STEP ROW (QT-U15: ô nhập tên chỉ hiện sau khi bấm dấu cộng) */}
       {open && editable ? (
-        <tr key="direct-add-step" className={styles.addStepRow}>
+        <tr
+          key="direct-add-step"
+          className={`${styles.addStepRow} ${dropBefore === 'end' ? styles.dropBeforeRow : ''}`}
+          onDragEnter={
+            canDragSteps && drag
+              ? (event) => {
+                  event.preventDefault();
+                  if (dropBefore !== 'end') setDropBefore('end');
+                }
+              : undefined
+          }
+          onDragOver={
+            canDragSteps && drag
+              ? (event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = drag.kind === 'move' ? 'move' : 'copy';
+                  if (dropBefore !== 'end') setDropBefore('end');
+                }
+              : undefined
+          }
+          onDrop={
+            canDragSteps && drag
+              ? (event) => {
+                  event.preventDefault();
+                  finishDrop(null);
+                }
+              : undefined
+          }
+        >
           <td className={styles.masterCell}>
             <div className={styles.addStepInner}>
               {trunkAddOpen ? (
@@ -2682,6 +2802,15 @@ function DefinitionRows({
                     type="submit"
                     className={styles.addStepButton}
                     disabled={busy}
+                    draggable={canDragSteps}
+                    title="Nhấp để thêm vào cuối, hoặc kéo thả vào giữa các bước để chèn"
+                    onDragStart={(event) => {
+                      const input = event.currentTarget.form?.elements.namedItem('directStepName') as HTMLInputElement | null;
+                      setDrag({ kind: 'new', name: input?.value?.trim() ?? '' });
+                      event.dataTransfer.effectAllowed = 'copy';
+                      event.dataTransfer.setData('text/plain', 'new-step');
+                    }}
+                    onDragEnd={endDrag}
                   >
                     <span aria-hidden="true">+</span> Thêm bước
                   </button>
@@ -2701,6 +2830,14 @@ function DefinitionRows({
                   className={styles.addStepReveal}
                   disabled={busy}
                   onClick={() => setTrunkAddOpen(true)}
+                  draggable={canDragSteps}
+                  title="Nhấp để thêm bước, hoặc kéo thả vào giữa các bước để chèn"
+                  onDragStart={(event) => {
+                    setDrag({ kind: 'new', name: '' });
+                    event.dataTransfer.effectAllowed = 'copy';
+                    event.dataTransfer.setData('text/plain', 'new-step');
+                  }}
+                  onDragEnd={endDrag}
                 >
                   <span className={styles.addStepNumberBadge}>+{trunkCount + 1}</span>
                   Thêm bước
