@@ -63,6 +63,21 @@ describe('Hiển thị ai đã duyệt của đơn nhiều người duyệt', ()
     expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Quản Lý đã duyệt');
   });
 
+  it('cột Người duyệt: tên kèm giờ quyết định; chưa quyết định thì kèm trạng thái ngắn', () => {
+    const { unmount } = render(
+      <ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'approved', at: '2026-12-02T02:58:00.000Z' }} />,
+    );
+    expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Minh Trí 02/12/2026 09:58');
+    unmount();
+    const rejected = render(
+      <ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'rejected', at: '2026-12-02T02:58:00.000Z' }} />,
+    );
+    expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Minh Trí 02/12/2026 09:58');
+    rejected.unmount();
+    render(<ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'pending' }} />);
+    expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Minh Trí đang chờ');
+  });
+
   it('sắp xếp theo tỉ lệ đã duyệt; đơn không có dữ liệu xếp cuối khi tăng dần ngược', () => {
     const done = rowApprovalSummary({ ...row, status: 'APPROVED', approvedByName: 'X' } as unknown as Row, undefined);
     expect(compareApprovalSummaries(partial, done)).toBeLessThan(0);

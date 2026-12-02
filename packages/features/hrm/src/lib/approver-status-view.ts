@@ -106,6 +106,8 @@ export interface ApproverColumnItem {
   status: ApproverStatus;
   /** Nhãn chữ ngắn (dự án không dùng ký hiệu/emoji). */
   short: string;
+  /** Giờ quyết định dd/MM/yyyy HH:mm; rỗng khi chưa quyết định. */
+  time: string;
   title: string;
 }
 
@@ -132,6 +134,7 @@ export function approvalColumnView(summary: ApprovalSummaryView | null | undefin
       name,
       status: item.status,
       short: SHORT_LABEL[item.status],
+      time: item.at && item.status !== 'not_required' ? formatDateTime(item.at) : '',
       title: [`${item.stepName}: ${approverName(item)}`, APPROVER_STATUS_LABEL[item.status], detail].filter(Boolean).join(' — '),
     };
   });

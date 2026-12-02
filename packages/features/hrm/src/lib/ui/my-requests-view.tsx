@@ -353,7 +353,7 @@ export function RequestListPanel({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 text-slate-800">
+          <tbody className="divide-y divide-slate-100 align-middle text-[13px] text-slate-800">
             {loading ? (
               <tr>
                 <td colSpan={columnCount} className="p-8 text-center text-slate-400">
@@ -403,11 +403,11 @@ export function RequestListPanel({
                       <StatusPill meta={rowStatusMeta(row)} />
                     </td>
                     {approverColumn ? (
-                      <td className="px-3 py-2.5 align-top" data-testid={`request-approvers-${row.id}`}>
+                      <td className="px-3 py-2.5" data-testid={`request-approvers-${row.id}`}>
                         {approverColumn.render(row.id)}
                       </td>
                     ) : null}
-                    <td className="px-3 py-2.5 font-mono text-[12px] text-slate-600">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-[12px] tabular-nums text-slate-600">
                       {row.createdAt}
                     </td>
                     <td className="px-2 py-2.5 text-slate-400">
