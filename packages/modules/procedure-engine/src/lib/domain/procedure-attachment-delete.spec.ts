@@ -80,13 +80,12 @@ describe('evaluateProcedureAttachmentDelete', () => {
     expect(allowed(inst, actor('later'), file('worker'))).toBe(true);
   });
 
-  it('người không liên quan đến hồ sơ và người chỉ có quyền xem toàn bộ hồ sơ (chỉ đọc) bị từ chối', () => {
-    for (const who of [actor('stranger'), actor('reader', { canReadAllInstances: true })]) {
-      expect(evaluateProcedureAttachmentDelete(instance(), who, file('someone'))).toMatchObject({
-        allowed: false,
-        code: 'forbidden',
-      });
-    }
+  it('người không liên quan đến hồ sơ bị từ chối; người có quyền xem toàn bộ hồ sơ xoá được', () => {
+    expect(evaluateProcedureAttachmentDelete(instance(), actor('stranger'), file('someone'))).toMatchObject({
+      allowed: false,
+      code: 'forbidden',
+    });
+    expect(allowed(instance(), actor('reader', { canReadAllInstances: true }))).toBe(true);
   });
 
   it('hồ sơ đã hoàn thành, huỷ, từ chối hay huỷ hiệu lực: chỉ quản trị (override) xoá được', () => {

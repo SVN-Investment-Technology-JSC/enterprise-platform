@@ -148,14 +148,14 @@ export class ProcedureAttachmentService {
     const instance = await this.loadInstance(pool, instanceId);
     let stepInstanceId: string | null;
     if (input.supplement) {
-      // Bổ sung: mọi người tham gia đơn trừ người chỉ có vai I; không gắn vào bước nào nên hiện thẻ
+      // Bổ sung: mọi người có liên quan đến đơn (kể cả theo dõi và người xem toàn bộ hồ sơ); không gắn vào bước nào nên hiện thẻ
       // "Bổ sung" thay vì "Bước N".
       if (input.subtaskId) {
         throw new ProcedureEngineError('validation', 'Tài liệu bổ sung không gắn vào đầu việc.');
       }
       if (!canSupplementProcedureInstance(instance, actor)) {
         throw new ProcedureEngineError('forbidden',
-          'Chỉ người tham gia xử lý đơn mới bổ sung được tài liệu (người xem thì không).');
+          'Chỉ người có liên quan đến đơn mới bổ sung được tài liệu.');
       }
       stepInstanceId = null;
     } else {

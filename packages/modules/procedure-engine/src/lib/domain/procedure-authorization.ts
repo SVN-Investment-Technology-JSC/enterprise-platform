@@ -336,13 +336,13 @@ export function canRelinkProcedureWorkspace(
   return isProcedureContributor(instance, actor);
 }
 
-/** Bổ sung tài liệu: người tham gia đơn trừ người xem (`isProcedureContributor`), khi đơn còn nhận tài liệu. */
+/** Bổ sung tài liệu: mọi người có liên quan đến đơn (kể cả người theo dõi và người có quyền xem toàn bộ hồ sơ), khi đơn còn nhận tài liệu. */
 export function canSupplementProcedureInstance(
   instance: ProcedureInstance,
   actor: ProcedureActor,
 ): boolean {
   if (instance.deletion || !SUPPLEMENTABLE_STATUSES.includes(instance.status)) return false;
-  return isProcedureContributor(instance, actor);
+  return isProcedureParticipant(instance, actor);
 }
 
 /** Thông tin về tệp đủ để xét quyền xoá; tách khỏi dòng DB để domain không biết cột. */
@@ -365,7 +365,7 @@ export type ProcedureAttachmentDeleteVerdict =
  * - Hồ sơ không còn chạy (hoàn thành, huỷ, từ chối, huỷ hiệu lực): chỉ quản trị.
  * - Hồ sơ đang chạy: mọi người có liên quan đến hồ sơ xoá được mọi tệp của hồ sơ (không chỉ người tải lên): người khởi tạo
  *   (hoặc người tạo hộ), người giữ vai bất kỳ ở bất kỳ bước nào (kể cả theo dõi), người được uỷ quyền, người được giao đầu việc
- *   và người đang có phần việc ở bước hiện tại. Quyền xem toàn bộ hồ sơ (chỉ đọc) không đủ để xoá.
+ *   và người đang có phần việc ở bước hiện tại, cùng người có quyền xem hồ sơ (kể cả xem toàn bộ hồ sơ).
  * - Hai tệp không thuộc nhóm trên dù là người của hồ sơ: tệp hệ thống sinh (bảng kê) và bằng chứng của đầu việc đã hoàn
  *   thành (xoá sẽ làm đầu việc "xong" mà không còn bằng chứng); chỉ quản trị xoá.
  * - Tệp gắn bước đã hoàn thành thì KHÔNG khoá: tải nhầm vào bước cũ vẫn sửa được. Dấu vết nằm ở nhật ký hồ sơ.
@@ -404,11 +404,11 @@ export function evaluateProcedureAttachmentDelete(
     };
   }
   // Mọi người có mặt trong hồ sơ đều xoá được mọi tệp (không chỉ người tải lên): người khởi tạo, người tạo hộ, người giữ vai ở bất
-  // kỳ bước nào (kể cả I theo dõi), người được uỷ quyền, người được giao đầu việc và người đang có phần việc ở bước hiện tại.
-  // Quyền "xem toàn bộ hồ sơ" (chỉ đọc) và quản trị override không đi qua cửa này: quản trị đã được cho phép ở trên.
+  // kỳ bước nào (kể cả I theo dõi), người được uỷ quyền, người được giao đầu việc, người đang có phần việc ở bước hiện tại, và
+  // người có quyền xem hồ sơ (kể cả quyền xem toàn bộ hồ sơ): ai xem được hồ sơ thì xoá và bổ sung được tài liệu của nó.
   const involved =
     instance.createdOnBehalfBy?.userId === actor.userId ||
-    isProcedureParticipant(instance, { ...actor, isOverride: false, canReadAllInstances: false }) ||
+    isProcedureParticipant(instance, actor) ||
     canActOnCurrentStep(instance, actor);
   if (attachment.uploadedBy === actor.userId || involved) return { allowed: true };
   return {

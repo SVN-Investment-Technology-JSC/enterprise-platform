@@ -81,7 +81,7 @@ describe('tệp đã xoá mềm bị loại khỏi mọi truy vấn đọc', () 
     expect(owner[0].canDelete).toBe(true);
     // Người khởi tạo của hồ sơ giả là user-1; user-2 là quản trị đọc-hết nhưng không phải người tải: không xoá được.
     const reader = await build([row()]).service.list(actor({ userId: 'user-2', canReadAllInstances: true }), 'inst-1');
-    expect(reader[0].canDelete).toBe(false);
+    expect(reader[0].canDelete).toBe(true); // người có quyền xem toàn bộ hồ sơ cũng xoá được
     const legacy = await build([row({ soft_delete_ready: false })]).service.list(actor(), 'inst-1');
     expect(legacy[0].canDelete).toBe(false);
   });
