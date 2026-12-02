@@ -588,7 +588,7 @@ async function notify(
       recipientUserIds: [...new Set(recipients)].filter((userId) => userId && userId !== actorUserId),
       title,
       summary,
-      deepLink: `/modules/hrm/secondments?order=${encodeURIComponent(order.id)}`,
+      deepLink: `/modules/hrm/employees?view=secondments&order=${encodeURIComponent(order.id)}`,
     },
   });
   await db.query(

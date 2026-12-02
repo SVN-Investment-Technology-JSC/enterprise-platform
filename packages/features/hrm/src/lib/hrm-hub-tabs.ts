@@ -24,6 +24,7 @@ export const HRM_HUBS = {
   '/employees': [
     { id: 'employees', label: 'Nhân viên', permissions: ['hrm.employee.read'] },
     { id: 'decisions', label: 'Quyết định nhân sự', permissions: ['hrm.appointment.read'] },
+    { id: 'secondments', label: 'Điều động', permissions: ['hrm.secondment.manage'] },
   ],
   '/leave': [
     { id: 'balances', label: 'Quỹ phép năm', permissions: ['hrm.leave.read'] },

@@ -1247,7 +1247,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     template: ({ payload, event }) => ({
       title: text(payload, 'title', 'Lệnh điều động được cập nhật'),
       body: text(payload, 'summary', 'Lệnh điều động của nhân viên đã được cập nhật.'),
-      deepLink: text(payload, 'deepLink', '/modules/hrm/secondments'),
+      deepLink: text(payload, 'deepLink', '/modules/hrm/employees?view=secondments'),
       sourceType: 'hrm_secondment',
       sourceId: `${id(payload, 'orderId')}:${event.id}`,
     }),
