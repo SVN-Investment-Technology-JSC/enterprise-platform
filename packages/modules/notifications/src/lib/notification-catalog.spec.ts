@@ -78,20 +78,41 @@ describe('maintenance notification content', () => {
 });
 
 describe('tin nhắn chat không tạo thông báo chuông', () => {
-  const none = async (type: string, payload: Record<string, unknown>) =>
-    expect(registry.resolve(event(type, payload), directory())).resolves.toBeUndefined();
+  // Không có thông báo = không có chính sách, hoặc chính sách chọn ra danh sách người nhận rỗng.
+  const none = async (type: string, payload: Record<string, unknown>) => {
+    const resolved = await registry.resolve(event(type, payload), directory());
+    expect(resolved?.recipients ?? []).toEqual([]);
+  };
 
-  it('tin mới ở trao đổi công việc/dự án và nhắc tên (@, @all) ở Workspace không có thông báo: đã có số chưa đọc dưới biểu tượng chat', async () => {
+  it('tin mới và nhắc tên (@, @all) ở chat của CÔNG VIỆC không có thông báo chuông: đã có số chưa đọc dưới biểu tượng chat', async () => {
     await none('workspace.chat.message.created', {
       messageId: 'm-1', threadId: 't-1', entityType: 'work_item', entityLabel: 'CV005 · Báo giá',
       recipientUserIds: ['u-2', 'u-3'], actorUserId: 'u-1', excerpt: 'hi',
     });
     await none('workspace.mention.created', {
-      mentionId: 'm-2', messageId: 'm-2', threadId: 't-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1', excerpt: '@Thọ xem giúp',
+      mentionId: 'm-2', messageId: 'm-2', threadId: 't-1', entityType: 'work_item', mentionedUserIds: ['u-2'], actorUserId: 'u-1', excerpt: '@Thọ xem giúp',
     });
     await none('workspace.mention.created', {
-      mentionId: 'm-3', messageId: 'm-3', threadId: 't-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1', mentionAll: true,
+      mentionId: 'm-3', messageId: 'm-3', threadId: 't-1', entityType: 'work_item', mentionedUserIds: ['u-2'], actorUserId: 'u-1', mentionAll: true,
     });
+  });
+
+  it('trao đổi CHUNG CỦA DỰ ÁN (không nằm trong hộp thư chat) vẫn có thông báo chuông: tin mới và nhắc tên', async () => {
+    const created = await registry.resolve(
+      event('workspace.chat.message.created', {
+        messageId: 'm-4', threadId: 't-2', entityType: 'project', entityLabel: 'DA-IMP-389',
+        recipientUserIds: ['u-2', 'u-3'], actorUserId: 'u-1', excerpt: 'họp lúc 9h',
+      }),
+      directory(),
+    );
+    expect(created?.recipients).toEqual(['u-2', 'u-3']);
+    const mention = await registry.resolve(
+      event('workspace.mention.created', {
+        mentionId: 'm-5', messageId: 'm-5', threadId: 't-2', entityType: 'project', mentionedUserIds: ['u-2'], actorUserId: 'u-1', excerpt: '@Thọ xem giúp',
+      }),
+      directory(),
+    );
+    expect(mention?.recipients).toEqual(['u-2']);
   });
 
   it('nhắc tên và @all ở chat nội bộ lõi không có thông báo chuông', async () => {
@@ -104,10 +125,11 @@ describe('tin nhắn chat không tạo thông báo chuông', () => {
     });
   });
 
-  it('danh mục không còn chính sách nào cho ba loại sự kiện chat; nhắc hẹn trong chat vẫn có', () => {
+  it('danh mục không còn chính sách cho chat nội bộ; chính sách Workspace chỉ còn cho trao đổi dự án; nhắc hẹn trong chat vẫn có', () => {
     const types = new Set(DEFAULT_NOTIFICATION_POLICIES.map((policy) => policy.eventType));
-    for (const type of ['workspace.chat.message.created', 'workspace.mention.created', 'core.chat.mention']) {
-      expect(types.has(type)).toBe(false);
+    expect(types.has('core.chat.mention')).toBe(false);
+    for (const type of ['workspace.chat.message.created', 'workspace.mention.created']) {
+      expect(DEFAULT_NOTIFICATION_POLICIES.filter((policy) => policy.eventType === type).every((policy) => policy.recipients.kind === 'conditional')).toBe(true);
     }
     expect(types.has('core.chat.reminder.due')).toBe(true);
     expect(types.has('procedure.mention.created')).toBe(true);

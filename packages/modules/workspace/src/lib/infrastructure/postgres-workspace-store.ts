@@ -7170,7 +7170,8 @@ async function writeMentionNotice(
   const muted = await mutedChatUsers(client, message.channelId, candidates);
   const mentions = candidates.filter((userId) => !muted.has(userId));
   if (mentions.length === 0) return;
-  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }, wantsAll));
+  const channel = await client.query<{ entity_type: string }>(`SELECT entity_type FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
+  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }, wantsAll, str(channel.rows[0]?.entity_type)));
 }
 
 export function mentionEvent(
@@ -7179,6 +7180,7 @@ export function mentionEvent(
     'id' | 'channelId' | 'body' | 'mentions' | 'createdBy'
   >,
   mentionAll = false,
+  entityType = '',
 ): OutboxInput {
   return {
     type: 'workspace.mention.created',
@@ -7194,6 +7196,8 @@ export function mentionEvent(
       excerpt: message.body.trim().slice(0, 160),
       deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
       sourceType: 'workspace_chat_message',
+      // Loại kênh ('project' = trao đổi chung của dự án): catalog chỉ báo chuông cho kênh dự án, chat công việc đã có số chưa đọc ở biểu tượng chat.
+      ...(entityType ? { entityType } : {}),
       // Thẻ @all: thông báo ghi "nhắc tất cả mọi người" (xem catalog `workspace.mention.created`).
       ...(mentionAll ? { mentionAll: true } : {}),
     },
