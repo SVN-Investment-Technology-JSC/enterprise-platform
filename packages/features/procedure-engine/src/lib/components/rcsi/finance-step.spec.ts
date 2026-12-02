@@ -8,6 +8,7 @@ import {
   candidatesForField,
   cleanIntegration,
   financeAttributeCandidates,
+  financeFormulaChoices,
   financeReturnTargets,
   financeVoucherCard,
   financeVoucherEmbedHref,
@@ -32,7 +33,7 @@ const step = (id: string, order: number, attributes?: ProcedureAttributeDefiniti
 });
 
 /** Lập đề nghị → (nhánh a | nhánh b) → chi tiền. Thuộc tính của nhánh không chắc đã đi qua. */
-function definition(): ProcedureDefinition {
+function makeDefinition(): ProcedureDefinition {
   return {
     id: 'def',
     code: 'DNTT',
@@ -64,12 +65,12 @@ function definition(): ProcedureDefinition {
 
 describe('bước Tài chính trên màn thiết kế', () => {
   it('chỉ chào mời thuộc tính cấp quy trình và của bước chắc chắn đã đi qua', () => {
-    const keys = financeAttributeCandidates(definition(), 'chi').map((item) => item.key);
+    const keys = financeAttributeCandidates(makeDefinition(), 'chi').map((item) => item.key);
     expect(keys).toEqual(['process:noi_dung', 'step:lap:so_tien', 'step:lap:ghi_chu']);
   });
 
   it('lọc theo kiểu và tự khớp theo thứ tự mã của server', () => {
-    const candidates = financeAttributeCandidates(definition(), 'chi');
+    const candidates = financeAttributeCandidates(makeDefinition(), 'chi');
     expect(candidatesForField('amount', candidates).map((item) => item.key)).toEqual(['step:lap:so_tien']);
     expect(autoMatchedCandidate('amount', candidates)?.key).toBe('step:lap:so_tien');
     expect(autoMatchedCandidate('content', candidates)?.key).toBe('process:noi_dung');
@@ -77,7 +78,7 @@ describe('bước Tài chính trên màn thiết kế', () => {
   });
 
   it('bước nhận hồ sơ khi trả về là các bước chắc chắn đứng trước', () => {
-    expect(financeReturnTargets(definition(), 'chi').map((item) => item.id)).toEqual(['lap']);
+    expect(financeReturnTargets(makeDefinition(), 'chi').map((item) => item.id)).toEqual(['lap']);
   });
 
   it('bỏ ánh xạ trống trước khi gửi', () => {
@@ -94,6 +95,27 @@ describe('bước Tài chính trên màn thiết kế', () => {
       action: 'voucher',
       voucherKind: 'RECEIPT',
     });
+  });
+});
+
+describe('công thức cho Số tiền của bước Tài chính trên màn thiết kế', () => {
+  const definition = makeDefinition();
+
+  it('giữ công thức khác rỗng và bỏ công thức trống khi gửi', () => {
+    expect(
+      cleanIntegration({ module: 'finance', action: 'voucher', voucherKind: 'PAYMENT', formulas: { amount: '[so_tien] * 1.1' } }),
+    ).toEqual({ module: 'finance', action: 'voucher', voucherKind: 'PAYMENT', formulas: { amount: '[so_tien] * 1.1' } });
+    expect(
+      cleanIntegration({ module: 'finance', action: 'voucher', voucherKind: 'PAYMENT', formulas: { amount: '  ' } }),
+    ).toEqual({ module: 'finance', action: 'voucher', voucherKind: 'PAYMENT' });
+  });
+
+  it('biến chọn được chỉ gồm thuộc tính số bước Tài chính đọc được, biến cấp bước kèm mã bước', () => {
+    const choices = financeFormulaChoices(definition, financeAttributeCandidates(definition, 'chi'));
+    const tokens = choices.map((choice) => choice.token);
+    expect(tokens).toContain('[LAP.so_tien]');
+    expect(tokens).not.toContain('[LAP.ghi_chu]');
+    expect(tokens).not.toContain('[noi_dung]');
   });
 });
 

@@ -809,8 +809,8 @@ export function ProcedureEngineScreen() {
           onChangeBulkActionsDefinition={canDesign ? (id, value) =>
             perform(`bulk-actions:${id}`, () => setProcedureDefinitionBulkActions(id, value))
           : undefined}
-          onUpdateDefinition={canDesign ? (id, steps, flow) =>
-            perform(`update:${id}`, () => updateProcedureDefinition(id, steps, flow))
+          onUpdateDefinition={canDesign ? (id, steps, flow, meta) =>
+            perform(`update:${id}`, () => updateProcedureDefinition(id, steps, flow, meta))
           : undefined}
           onValidateDefinition={(id) => validateProcedureDefinition(id)}
           onPublishDefinition={workspace.permissions.canPublishDefinitions ? (id) =>

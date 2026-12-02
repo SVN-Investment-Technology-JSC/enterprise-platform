@@ -138,7 +138,7 @@ describe('Kiểm thử quy trình duyệt PE với 2 người nhận (Quản lý
     return { application, atApproval, events };
   }
 
-  it('Yêu cầu 1 & 2: Phiếu hiển thị trong PE và phát thông báo Bell cho CẢ 2 người (Quản lý & Dự phòng)', async () => {
+  it('Có quản lý: chỉ quản lý được giao, thấy phiếu và nhận thông báo Bell; người dự phòng không nhận thừa', async () => {
     const managers = new FakeManagers();
     managers.result = {
       initiatorPositionId: 'pos-emp',
@@ -147,40 +147,44 @@ describe('Kiểm thử quy trình duyệt PE với 2 người nhận (Quản lý
 
     const { application, atApproval, events } = await createAndSubmitLeave(managers);
 
-    // 1. Kiểm tra cấu hình phân giải bước A: Cả 2 cùng được gán
+    // 1. Phân giải bước A: chỉ có quản lý, không sinh bản người dự phòng
     const approvalStep = atApproval.steps.find((s) => s.key === 'A_DUYET');
     expect(approvalStep?.assignments.map((item) => [item.subjectType, item.subjectId])).toEqual([
       ['position', 'pos-manager'],
-      ['user', backup.userId],
     ]);
-    expect(approvalStep?.assignments[1].fallbackOfAssignmentId).toBe(approvalStep?.assignments[0].id);
 
-    // 2. Kiểm tra hiển thị phiếu trong PE (Workspace): Cả 2 đều thấy phiếu và đều có quyền 'approve'
+    // 2. Hiển thị phiếu: quản lý thấy và duyệt được; người dự phòng và người ngoài không duyệt được
     const viewOf = async (actor: ProcedureActor) =>
       (await application.getWorkspace(actor)).instances.find((item) => item.id === atApproval.id);
+    expect((await viewOf(manager))?.authorization?.availableActions).toContain('approve');
+    expect((await viewOf(backup))?.authorization?.availableActions ?? []).not.toContain('approve');
+    expect((await viewOf(person('nguoi-ngoai-cuoc')))?.authorization?.availableActions ?? []).not.toContain('approve');
 
-    const managerWorkspace = await viewOf(manager);
-    expect(managerWorkspace).toBeDefined();
-    expect(managerWorkspace?.authorization?.availableActions).toContain('approve');
-
-    const backupWorkspace = await viewOf(backup);
-    expect(backupWorkspace).toBeDefined();
-    expect(backupWorkspace?.authorization?.availableActions).toContain('approve');
-
-    // Người ngoài không thấy quyền approve
-    const stranger = person('nguoi-ngoai-cuoc');
-    expect((await viewOf(stranger))?.authorization?.availableActions ?? []).not.toContain('approve');
-
-    // 3. Kiểm tra thông báo Bell: Sự kiện procedure.assignment.created mang thông tin cả 2
+    // 3. Thông báo Bell: chỉ chức danh quản lý, không có người dự phòng
     const assignmentEvent = events.find((e) => e.type === 'procedure.assignment.created');
     expect(assignmentEvent).toBeDefined();
-    expect(assignmentEvent?.payload.assigneeUserIds).toContain(backup.userId);
+    expect(assignmentEvent?.payload.assigneeUserIds).not.toContain(backup.userId);
     expect(assignmentEvent?.payload.assignments).toEqual([
       { subjectType: 'position', subjectId: 'pos-manager', role: 'A' },
     ]);
   });
 
-  it('Trường hợp 1: Quản lý trực tiếp duyệt -> Hoàn thành hồ sơ, chặn người dự phòng thao tác lại', async () => {
+  it('Không có quản lý: người dự phòng được giao, thấy phiếu và nhận thông báo Bell', async () => {
+    const managers = new FakeManagers();
+    managers.result = { initiatorPositionId: 'pos-emp', chain: [] };
+
+    const { application, atApproval, events } = await createAndSubmitLeave(managers);
+
+    const approvalStep = atApproval.steps.find((s) => s.key === 'A_DUYET');
+    expect(approvalStep?.assignments.map((item) => [item.subjectType, item.subjectId])).toEqual([['user', backup.userId]]);
+    const viewOf = async (actor: ProcedureActor) =>
+      (await application.getWorkspace(actor)).instances.find((item) => item.id === atApproval.id);
+    expect((await viewOf(backup))?.authorization?.availableActions).toContain('approve');
+    const assignmentEvent = events.find((e) => e.type === 'procedure.assignment.created');
+    expect(assignmentEvent?.payload.assigneeUserIds).toContain(backup.userId);
+  });
+
+  it('Trường hợp 1: Quản lý trực tiếp duyệt -> Hoàn thành hồ sơ, người dự phòng không thao tác được', async () => {
     const managers = new FakeManagers();
     managers.result = {
       initiatorPositionId: 'pos-emp',
@@ -217,7 +221,7 @@ describe('Kiểm thử quy trình duyệt PE với 2 người nhận (Quản lý
     ).rejects.toThrow();
   });
 
-  it('Trường hợp 2: Người dự phòng duyệt -> Hoàn thành hồ sơ, chặn quản lý thao tác lại', async () => {
+  it('Trường hợp 2: Có quản lý thì người dự phòng không duyệt được, hồ sơ vẫn chờ quản lý', async () => {
     const managers = new FakeManagers();
     managers.result = {
       initiatorPositionId: 'pos-emp',
@@ -226,31 +230,19 @@ describe('Kiểm thử quy trình duyệt PE với 2 người nhận (Quản lý
 
     const { application, atApproval } = await createAndSubmitLeave(managers);
 
-    // Người dự phòng (Trưởng HC-VP) bấm Duyệt thay thế
-    const beforeApproval = [atApproval];
-    const completedInstance = await application.applyAction(backup, atApproval.id, {
-      action: 'approve',
-      comment: 'Trưởng HC - VP duyệt thay quản lý',
-      idempotencyKey: 'backup-approve-key',
-    });
-
-    // Trạng thái hồ sơ PE chuyển thành completed
-    expect(completedInstance.status).toBe('completed');
-    expect(completedInstance.steps.find((s) => s.key === 'A_DUYET')?.status).toBe('completed');
-
-    // Sự kiện kết thúc hồ sơ được phát ra với đúng actorId là người dự phòng
-    const completionEvents = procedureNotificationEvents(beforeApproval, [completedInstance]);
-    const completedEvent = completionEvents.find((e) => e.type === 'procedure.instance.completed');
-    expect(completedEvent).toBeDefined();
-    expect(completedEvent?.payload.status).toBe('completed');
-
-    // Quản lý sau đó bấm Duyệt sẽ bị từ chối vì bước/hồ sơ đã kết thúc
     await expect(
-      application.applyAction(manager, atApproval.id, {
+      application.applyAction(backup, atApproval.id, {
         action: 'approve',
-        comment: 'Quản lý duyệt sau',
-        idempotencyKey: 'manager-late-approve',
+        comment: 'Dự phòng thử duyệt thay quản lý',
+        idempotencyKey: 'backup-approve-key',
       }),
     ).rejects.toThrow();
+
+    const completed = await application.applyAction(manager, atApproval.id, {
+      action: 'approve',
+      comment: 'Quản lý duyệt',
+      idempotencyKey: 'manager-approve-after',
+    });
+    expect(completed.status).toBe('completed');
   });
 });

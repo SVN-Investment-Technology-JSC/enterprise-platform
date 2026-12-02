@@ -806,22 +806,17 @@ describe('Người duyệt: quản lý trực tiếp của người khởi tạo
     expect(view?.authorization?.availableActions).toContain('approve');
   });
 
-  it('có cả quản lý và người dự phòng: cả hai cùng được giao, cùng được báo và cùng duyệt được', async () => {
+  it('có quản lý: chỉ giao và báo quản lý, người dự phòng không nhận việc hay thông báo thừa', async () => {
     const managers = new FakeManagers();
     managers.result = {
       chain: [{ positionId: 'pos-tp', positionName: 'Trưởng phòng', holderUserIds: ['tp-kd'] }],
     };
     const { application, atApproval } = await reachApproval(managers);
     const step = approvalStep(atApproval);
-    expect(step?.assignments.map((item) => [item.subjectType, item.subjectId])).toEqual([
-      ['position', 'pos-tp'],
-      ['user', 'du-phong'],
-    ]);
-    // Bản người dự phòng đi kèm bản quản lý; nhật ký ghi rõ bản nào là dự phòng.
-    expect(step?.assignments[1].fallbackOfAssignmentId).toBe(step?.assignments[0].id);
-    expect(step?.resolutions?.map((item) => item.usedFallback)).toEqual([false, true]);
-    // Người dự phòng là người cụ thể nên được báo trực tiếp; chức danh quản lý được báo qua sơ đồ tổ chức.
-    expect(procedureStepRecipientUserIds(atApproval)).toContain('du-phong');
+    expect(step?.assignments.map((item) => [item.subjectType, item.subjectId])).toEqual([['position', 'pos-tp']]);
+    expect(step?.resolutions?.map((item) => item.usedFallback)).toEqual([false]);
+    // Người dự phòng không được báo; chức danh quản lý được báo qua sơ đồ tổ chức.
+    expect(procedureStepRecipientUserIds(atApproval)).not.toContain('du-phong');
     expect(procedureStepOrganizationAssignments(atApproval)).toEqual([
       { subjectType: 'position', subjectId: 'pos-tp', role: 'A' },
     ]);
@@ -831,9 +826,22 @@ describe('Người duyệt: quản lý trực tiếp của người khởi tạo
     const viewOf = async (actor: ProcedureActor) =>
       (await application.getWorkspace(actor)).instances.find((item) => item.id === atApproval.id);
     expect((await viewOf(manager))?.authorization?.availableActions).toContain('approve');
-    expect((await viewOf(backup))?.authorization?.availableActions).toContain('approve');
-    // Người ngoài hai nhóm này không duyệt được.
+    // Người dự phòng và người ngoài không duyệt được khi đã có quản lý.
+    expect((await viewOf(backup))?.authorization?.availableActions ?? []).not.toContain('approve');
     expect((await viewOf(person('nguoi-la')))?.authorization?.availableActions ?? []).not.toContain('approve');
+  });
+
+  it('không có quản lý: người dự phòng được giao, được báo và duyệt được', async () => {
+    const managers = new FakeManagers();
+    managers.result = { chain: [] };
+    const { application, atApproval } = await reachApproval(managers);
+    const step = approvalStep(atApproval);
+    expect(step?.assignments.map((item) => [item.subjectType, item.subjectId])).toEqual([['user', 'du-phong']]);
+    expect(step?.resolutions?.map((item) => item.usedFallback)).toEqual([true]);
+    expect(procedureStepRecipientUserIds(atApproval)).toContain('du-phong');
+    const viewOf = async (actor: ProcedureActor) =>
+      (await application.getWorkspace(actor)).instances.find((item) => item.id === atApproval.id);
+    expect((await viewOf(person('du-phong')))?.authorization?.availableActions).toContain('approve');
   });
 
   it('người dự phòng trùng đúng chức danh quản lý thì chỉ có một assignment', async () => {
@@ -867,7 +875,7 @@ describe('Người duyệt: quản lý trực tiếp của người khởi tạo
     expect(approvalStep(atApproval)?.assignments).toHaveLength(1);
   });
 
-  it('trả lại rồi duyệt lại: phân giải lại không nhân đôi bản người dự phòng', async () => {
+  it('trả lại rồi duyệt lại: phân giải lại vẫn chỉ có quản lý, không sinh bản người dự phòng', async () => {
     const managers = new FakeManagers();
     managers.result = {
       chain: [{ positionId: 'pos-tp', positionName: 'Trưởng phòng', holderUserIds: ['tp-kd'] }],
@@ -881,7 +889,7 @@ describe('Người duyệt: quản lý trực tiếp của người khởi tạo
     });
     expect(returned.steps.find((step) => step.key === 'LAP')?.status).not.toBe('completed');
     const again = await application.applyAction(sales, atApproval.id, { action: 'complete', idempotencyKey: 'lap-lai' });
-    expect(approvalStep(again)?.assignments.map((item) => item.subjectId)).toEqual(['pos-tp', 'du-phong']);
+    expect(approvalStep(again)?.assignments.map((item) => item.subjectId)).toEqual(['pos-tp']);
   });
 
   it('vai R: người dự phòng chỉ thay khi không có quản lý (R là "tất cả phải làm")', async () => {

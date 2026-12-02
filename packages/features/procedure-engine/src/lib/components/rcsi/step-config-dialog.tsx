@@ -1,6 +1,7 @@
 'use client';
 
 import type {
+  FinanceVoucherFormulaField,
   FinanceVoucherSourceField,
   ProcedureApprovalMode,
   ProcedureApprovalException,
@@ -15,6 +16,7 @@ import {
   procedureApproverCounts,
   PROCEDURE_APPROVAL_MODE_LABELS,
   PROCEDURE_MULTI_APPROVER_ROLES,
+  FINANCE_VOUCHER_FORMULA_FIELDS,
   FINANCE_VOUCHER_SOURCE_ATTRIBUTE_CODES,
   FINANCE_VOUCHER_SOURCE_FIELD_LABELS,
   FINANCE_VOUCHER_SOURCE_FIELDS,
@@ -22,12 +24,14 @@ import {
   PROCEDURE_FINANCE_VOUCHER_KINDS,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MinimalPopupForm, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { FormulaOperandEditor } from './formula-operand-editor';
 import { Landmark, ListChecks } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   autoMatchedCandidate,
   candidatesForField,
   cleanIntegration,
+  financeFormulaChoices,
   financeAttributeCandidates,
   financeReturnTargets,
 } from './finance-step';
@@ -75,6 +79,8 @@ export function multiApproverSummary(assignments: ProcedureStepDefinition['assig
 const TRUNK = '__trunk__';
 /** Giá trị của ô ánh xạ khi để server tự khớp theo mã chuẩn. */
 const AUTO = '';
+/** Giá trị đặc biệt trong ô chọn nguồn của trường phiếu: nhập công thức thay vì chọn thuộc tính. */
+const FORMULA = '__formula__';
 /** Vai được phép ở bước Tài chính: không có pha nào cần người bấm hoàn thành. */
 const FINANCE_ALLOWED_ROLES = new Set(['R', 'I']);
 
@@ -123,10 +129,29 @@ export function StepConfigDialog({
   );
 
   const financeCandidates = useMemo(() => financeAttributeCandidates(definition, step.id), [definition, step.id]);
+  const financeFormulaVariables = useMemo(
+    () => financeFormulaChoices(definition, financeCandidates),
+    [definition, financeCandidates],
+  );
   const returnTargets = useMemo(() => financeReturnTargets(definition, step.id), [definition, step.id]);
   const extraRoles = [...new Set(step.assignments.map((item) => item.role))].filter((role) => !FINANCE_ALLOWED_ROLES.has(role));
   const setMapping = (field: FinanceVoucherSourceField, key: string) =>
-    setFinance((current) => (current ? { ...current, mapping: { ...current.mapping, [field]: key || undefined } } : current));
+    setFinance((current) => {
+      if (!current) return current;
+      // Chọn lại thuộc tính thì bỏ công thức của trường đó.
+      const { [field as FinanceVoucherFormulaField]: _dropped, ...formulas } = current.formulas ?? {};
+      return {
+        ...current,
+        mapping: { ...current.mapping, [field]: key || undefined },
+        formulas: Object.keys(formulas).length ? formulas : undefined,
+      };
+    });
+  const setFormula = (field: FinanceVoucherFormulaField, source: string) =>
+    setFinance((current) =>
+      current
+        ? { ...current, mapping: { ...current.mapping, [field]: undefined }, formulas: { ...current.formulas, [field]: source } }
+        : current,
+    );
 
   // Bước đang có điểm rẽ nhánh đứng sau thì không đưa vào nhánh được: đó là
   // rẽ nhánh lồng nhau, chưa hỗ trợ.
@@ -151,6 +176,10 @@ export function StepConfigDialog({
     const slaHours = trimmed ? Number(trimmed) : undefined;
     if (slaHours !== undefined && (!Number.isInteger(slaHours) || slaHours < 1 || slaHours > 8760)) {
       setError('SLA phải là số giờ nguyên từ 1 đến 8760.');
+      return;
+    }
+    if (finance && Object.values(finance.formulas ?? {}).some((source) => typeof source === 'string' && !source.trim())) {
+      setError('Nhập công thức cho trường phiếu đã chọn "Tính bằng công thức", hoặc chọn lại thuộc tính.');
       return;
     }
     const previous = current ? `${current.gatewayId}:${current.branchId}` : TRUNK;
@@ -354,6 +383,8 @@ export function StepConfigDialog({
                     const autoLabel = auto
                       ? `Tự khớp theo mã chuẩn: ${auto.attribute.name} (${auto.attribute.code})`
                       : `Tự khớp theo mã chuẩn (${codes}): chưa có thuộc tính khớp`;
+                    const canFormula = FINANCE_VOUCHER_FORMULA_FIELDS.includes(field as FinanceVoucherFormulaField);
+                    const formulaSource = canFormula ? finance.formulas?.[field as FinanceVoucherFormulaField] : undefined;
                     return (
                       <div key={field} className={styles.mappingRow}>
                         <span className={styles.mappingLabel}>
@@ -363,17 +394,29 @@ export function StepConfigDialog({
                         <SearchableSelect
                           options={[
                             { value: AUTO, label: autoLabel },
+                            ...(canFormula ? [{ value: FORMULA, label: 'Tính bằng công thức…', description: 'Ví dụ [so_tien] * 1.1 + [phi]' }] : []),
                             ...candidatesForField(field, financeCandidates).map((candidate) => ({
                               value: candidate.key,
                               label: candidate.attribute.name,
                               description: `${candidate.attribute.code} · ${candidate.scopeLabel}`,
                             })),
                           ]}
-                          value={finance.mapping?.[field] ?? AUTO}
+                          value={formulaSource !== undefined ? FORMULA : (finance.mapping?.[field] ?? AUTO)}
                           clearable={false}
                           disabled={readOnly}
-                          onChange={(value) => setMapping(field, value)}
+                          onChange={(value) => (value === FORMULA ? setFormula(field as FinanceVoucherFormulaField, formulaSource ?? '') : setMapping(field, value))}
                         />
+                        {formulaSource !== undefined ? (
+                          <div className={styles.mappingFormula}>
+                            <FormulaOperandEditor
+                              fixedFormula
+                              label={FINANCE_VOUCHER_SOURCE_FIELD_LABELS[field]}
+                              value={formulaSource}
+                              choices={financeFormulaVariables}
+                              onChange={(text) => setFormula(field as FinanceVoucherFormulaField, text)}
+                            />
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })}

@@ -174,7 +174,40 @@ describe('ngoại lệ và người duyệt động (initiator_manager)', () => 
     const instance = instanceOf([step]);
     activateStep(instance, step, context({ managers }));
     expect(step.exemptions?.map((item) => item.exceptionId)).toEqual(['exc-m']);
-    // Người dự phòng (vai A, "một người là đủ") vẫn còn nên pha A vẫn chạy.
-    expect(step.assignments.some((item) => item.subjectId === 'du-phong')).toBe(true);
+    // Bản người dự phòng (xử lý thay) đi kèm quản lý cũng bị bỏ: không để hồ sơ kẹt ở người xử lý thay.
+    expect(step.assignments.some((item) => item.subjectId === 'du-phong')).toBe(false);
+    expect(step.assignments.some((item) => item.role === 'A')).toBe(false);
+  });
+
+  it('bỏ pha quản lý và bản dự phòng: bước tự hoàn tất, hồ sơ đi tiếp thay vì kẹt', () => {
+    const exceptionManager: ProcedureResolvedApprovalException = {
+      id: 'exc-m',
+      name: 'Ngoại lệ quản lý',
+      role: 'A',
+      subject: { subjectType: 'position', subjectId: 'pos-quan-ly', subjectLabel: 'Trưởng phòng' },
+    };
+    const first = stepOf(1, [dynamic], { exceptionApproval: { enabled: true, exceptionIds: ['exc-m'], resolved: [exceptionManager] } });
+    const second = stepOf(2, [aKeToan]);
+    const instance = instanceOf([first, second]);
+    activateStep(instance, first, context({ managers }));
+    expect(first.status).toBe('completed');
+    expect(instance.currentStepId).toBe('si-2');
+  });
+
+  it('trả về rồi kích hoạt lại: bản dự phòng được phục hồi rồi bị bỏ lại cùng quản lý', () => {
+    const exceptionManager: ProcedureResolvedApprovalException = {
+      id: 'exc-m',
+      name: 'Ngoại lệ quản lý',
+      role: 'A',
+      subject: { subjectType: 'position', subjectId: 'pos-quan-ly', subjectLabel: 'Trưởng phòng' },
+    };
+    const step = stepOf(1, [dynamic, aKeToan], { exceptionApproval: { enabled: true, exceptionIds: ['exc-m'], resolved: [exceptionManager] } });
+    const instance = instanceOf([step]);
+    activateStep(instance, step, context({ managers }));
+    restoreDynamicAssignments(step);
+    expect(step.assignments.map((item) => item.id)).toEqual(['a-dyn', 'a-a']);
+    activateStep(instance, step, context({ managers }));
+    expect(step.assignments.some((item) => item.subjectId === 'du-phong')).toBe(false);
+    expect(step.assignments.map((item) => item.id)).toEqual(['a-a']);
   });
 });

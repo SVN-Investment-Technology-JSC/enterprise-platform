@@ -178,9 +178,6 @@ export interface ProcedureManagerContext {
   readonly chain: readonly ProcedureManagerChainLink[];
 }
 
-/** Vai duyệt kiểu "một người trong nhóm là đủ": quản lý trực tiếp và người dự phòng cùng được giao, ai duyệt cũng được. */
-const ANY_ONE_ROLES: readonly ProcedureRaciRole[] = ['A', 'C', 'I'];
-
 /**
  * Thay các assignment `initiator_manager` của bước bằng chủ thể cụ thể.
  *
@@ -188,8 +185,8 @@ const ANY_ONE_ROLES: readonly ProcedureRaciRole[] = ['A', 'C', 'I'];
  * trong lúc hồ sơ chạy, và người duyệt phải là người đang giữ chức danh khi tới
  * lượt. Bản gốc được cất ở `dynamicAssignments` để trả về thì phân giải lại.
  *
- * Quản lý trực tiếp VÀ người dự phòng cùng được giao ở các vai duyệt (A, C) và nhận thông tin (I): cả hai đều được
- * báo và đều duyệt được. Vai R/E là "tất cả phải làm" nên người dự phòng chỉ thay thế khi không có quản lý, như trước.
+ * Người dự phòng CHỈ được giao khi không tìm được quản lý trực tiếp (leo hết chuỗi chức danh mà không có ai). Có
+ * quản lý thì chỉ quản lý được giao và được báo, người dự phòng không nhận việc hay thông báo thừa.
  */
 export function resolveDynamicAssignments(
   instance: ProcedureInstance,
@@ -231,16 +228,10 @@ export function resolveDynamicAssignments(
         `Bước “${step.name}” không tìm được quản lý trực tiếp của người khởi tạo và chưa cấu hình người dự phòng.`,
       );
     }
-    // Có quản lý thì quản lý đi trước; người dự phòng đi kèm ở vai "một người là đủ" (nếu khác quản lý),
-    // còn lại chỉ dùng người dự phòng khi không có quản lý.
+    // Có quản lý thì chỉ giao quản lý; người dự phòng chỉ thay thế khi không có quản lý.
     const targets: { target: NonNullable<typeof manager | typeof fallback>; isFallback: boolean }[] = [];
     if (manager) targets.push({ target: manager, isFallback: false });
-    if (fallback && (!manager || ANY_ONE_ROLES.includes(original.role))) {
-      const duplicate = targets.some(
-        ({ target }) => target.subjectType === fallback.subjectType && target.subjectId === fallback.subjectId,
-      );
-      if (!duplicate) targets.push({ target: fallback, isFallback: true });
-    }
+    else if (fallback) targets.push({ target: fallback, isFallback: true });
     const assignments: ProcedureRaciAssignment[] = [];
     const logs: ProcedureAssignmentResolution[] = [];
     targets.forEach(({ target, isFallback }, index) => {

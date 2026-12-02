@@ -99,6 +99,11 @@ export function applyApprovalExceptions(step: ProcedureInstanceStep): ProcedureS
   if (!matches.length) return [];
 
   const exempted = new Set(matches.map((match) => match.assignment.id));
+  // Người duyệt động (quản lý trực tiếp) đi kèm bản "người dự phòng/xử lý thay" cùng vai ("một người là đủ"). Bỏ pha của
+  // quản lý mà để bản dự phòng ở lại thì pha vẫn chờ người dự phòng: hồ sơ kẹt dù người được ngoại lệ đã "qua".
+  for (const assignment of step.assignments) {
+    if (assignment.fallbackOfAssignmentId && exempted.has(assignment.fallbackOfAssignmentId)) exempted.add(assignment.id);
+  }
   const kept = step.assignments.filter((assignment) => !exempted.has(assignment.id));
   if (stagesOf(kept).length === 0 && cannotAutoComplete(step)) return [];
 

@@ -271,6 +271,69 @@ export function addStepToBranch(
   return { steps: renumber(steps, refResolver(definition), gateways), gateways };
 }
 
+/** Bước trên trục chính (không nằm trong nhánh nào) theo thứ tự `order`. */
+function trunkStepsOf(definition: ProcedureDefinition): ProcedureStepDefinition[] {
+  const inBranch = new Set(
+    (definition.gateways ?? []).flatMap((gateway) => gateway.branches.flatMap((branch) => branch.stepIds)),
+  );
+  return definition.steps.filter((step) => !inBranch.has(step.id)).sort((left, right) => left.order - right.order);
+}
+
+/** `order` để đặt một bước ngay TRƯỚC bước trục chính `beforeStepId`; `null` = cuối trục chính. */
+function orderBeforeTrunkStep(definition: ProcedureDefinition, beforeStepId: string | null): number | undefined {
+  if (beforeStepId === null) return Number.MAX_SAFE_INTEGER;
+  const target = trunkStepsOf(definition).find((step) => step.id === beforeStepId);
+  // Nửa đơn vị đủ để chen giữa hai bước trục chính liền nhau; `renumber` đánh lại 1..n.
+  return target ? target.order - 0.5 : undefined;
+}
+
+/**
+ * Chèn một bước mới vào TRỤC CHÍNH, ngay trước bước `beforeStepId` (`null` = cuối trục chính). Bước đứng sau một điểm rẽ
+ * nhánh thì nằm sau toàn bộ các nhánh của điểm đó, vì nhánh luôn đi liền sau bước đặt gateway.
+ * Trả `undefined` khi `beforeStepId` không phải bước trên trục chính.
+ */
+export function insertTrunkStep(
+  definition: ProcedureDefinition,
+  beforeStepId: string | null,
+  name: string,
+  toInput: (step: ProcedureStepDefinition) => CreateProcedureStepInput,
+): FlowChange | undefined {
+  const order = orderBeforeTrunkStep(definition, beforeStepId);
+  if (order === undefined) return undefined;
+  const key = nextKey(definition.steps.map((step) => step.key), 'B');
+  const gateways = definition.gateways ?? [];
+  const steps: CreateProcedureStepInput[] = [
+    ...definition.steps.map(toInput),
+    { key, order, name, assignments: [] },
+  ];
+  return { steps: renumber(steps, refResolver(definition), gateways), gateways: [...gateways] };
+}
+
+/**
+ * Chuyển một bước trên TRỤC CHÍNH tới ngay trước bước `beforeStepId` (`null` = cuối trục chính). Điểm rẽ nhánh đặt sau
+ * bước đó đi theo bước (cùng các nhánh của nó). Trả `undefined` khi không có gì để đổi: bước không thuộc trục chính,
+ * đích không thuộc trục chính, thả lên chính nó, hoặc đã đứng đúng chỗ.
+ */
+export function moveTrunkStep(
+  definition: ProcedureDefinition,
+  stepId: string,
+  beforeStepId: string | null,
+  toInput: (step: ProcedureStepDefinition) => CreateProcedureStepInput,
+): FlowChange | undefined {
+  const trunk = trunkStepsOf(definition);
+  const moving = trunk.find((step) => step.id === stepId);
+  if (!moving || beforeStepId === stepId) return undefined;
+  const order = orderBeforeTrunkStep(definition, beforeStepId);
+  if (order === undefined) return undefined;
+  const position = trunk.indexOf(moving);
+  const next = trunk[position + 1];
+  // Đã đứng đúng chỗ: thả ngay trước bước liền sau (hoặc cuối trục khi đã là bước cuối).
+  if ((beforeStepId === null && !next) || next?.id === beforeStepId) return undefined;
+  const gateways = definition.gateways ?? [];
+  const steps = definition.steps.map((step) => ({ ...toInput(step), order: step.id === stepId ? order : step.order }));
+  return { steps: renumber(steps, refResolver(definition), gateways), gateways: [...gateways] };
+}
+
 /**
  * Xoá một bước và dọn mọi tham chiếu tới nó: khỏi nhánh, khỏi điểm quay về của C,
  * và gỡ gateway đặt ngay sau nó (gateway đó không còn chỗ đứng).
