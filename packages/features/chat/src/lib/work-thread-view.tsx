@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { chatApi, ChatApiError } from './chat-api';
 import { useChat } from './chat-context';
 import { threadItems, type DeliveryStatus } from './chat-model';
+import { reconnectDelay } from './chat-refresh-plan';
 import styles from './chat.module.scss';
 import { copyMessageBody } from './clipboard';
 import { Composer, type ComposerSubmit } from './composer';
@@ -87,7 +88,11 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     [byId, myId],
   );
 
+  /** Lúc bắt đầu lần tải luồng gần nhất (bỏ qua tải lại thừa khi vừa có lại kết nối). */
+  const lastLoadAt = useRef(0);
+
   const loadLatest = useCallback(async () => {
+    lastLoadAt.current = Date.now();
     try {
       const thread = await workChatApi.thread(workItemId);
       const first = live.current.messages.length === 0;
@@ -156,7 +161,11 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       timer.current = setTimeout(() => void loadLatest(), RELOAD_DEBOUNCE_MS);
     },
     (connected) => {
-      if (connected) void loadLatest();
+      // Có lại kết nối: bù tín hiệu đã lỡ, rải đều thời điểm để hàng trăm máy không cùng gọi một lúc.
+      if (connected && Date.now() - lastLoadAt.current > 5_000) {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => void loadLatest(), reconnectDelay());
+      }
     },
   );
 

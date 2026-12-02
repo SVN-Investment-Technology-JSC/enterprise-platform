@@ -14,7 +14,12 @@ export function attachmentIdsOf(message: Pick<WorkChatMessage, 'attachmentDocume
  */
 export function mergeWork(current: readonly WorkChatMessage[], incoming: readonly WorkChatMessage[]): WorkChatMessage[] {
   const byId = new Map(current.map((message) => [message.id, message]));
-  for (const message of incoming) byId.set(message.id, message);
+  for (const message of incoming) {
+    const existing = byId.get(message.id);
+    // Tải lại trang mới nhất trả về cả trang: tin không đổi giữ nguyên đối tượng cũ để bong bóng (đã `memo`) không vẽ lại.
+    if (existing && existing !== message && JSON.stringify(existing) === JSON.stringify(message)) continue;
+    byId.set(message.id, message);
+  }
   return [...byId.values()].filter((message) => !message.isDeleted).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
@@ -23,6 +28,17 @@ export function mergeWork(current: readonly WorkChatMessage[], incoming: readonl
  * LIỆU của Workspace nên chỉ có id (tên, ảnh lấy riêng khi hiện): `attachments` chỉ là chỗ giữ id cho nơi cần đếm tệp.
  */
 export function toThreadMessage(message: WorkChatMessage): ChatMessageView {
+  const cached = THREAD_MESSAGE_CACHE.get(message);
+  if (cached) return cached;
+  const view = buildThreadMessage(message);
+  THREAD_MESSAGE_CACHE.set(message, view);
+  return view;
+}
+
+/** Cùng một tin (cùng đối tượng) luôn ra cùng một `ChatMessageView`: bong bóng `memo` so được theo tham chiếu. */
+const THREAD_MESSAGE_CACHE = new WeakMap<WorkChatMessage, ChatMessageView>();
+
+function buildThreadMessage(message: WorkChatMessage): ChatMessageView {
   const attachments: ChatAttachmentView[] = attachmentIdsOf(message).map((id) => ({ id, fileName: '', contentType: '', sizeBytes: 0, isImage: false }));
   return {
     id: message.id,

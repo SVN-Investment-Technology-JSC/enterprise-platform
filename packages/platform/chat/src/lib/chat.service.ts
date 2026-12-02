@@ -50,6 +50,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -185,6 +187,8 @@ export class ChatService {
   private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
+  /** Số tin mỗi người gửi trong cửa sổ hiện tại (chặn vòng lặp lỗi/kịch bản gửi dồn dập làm nghẽn cả cuộc trò chuyện). */
+  private readonly sendWindows = new Map<string, { start: number; count: number }>();
 
   constructor(
     private readonly databases: ChatDatabases,
@@ -665,6 +669,7 @@ export class ChatService {
   }
 
   async send(principal: TenantUserPrincipal, conversationId: string, input: SendChatMessageRequest): Promise<SendChatMessageResponse> {
+    this.throttleSend(principal.tenantId, principal.userId);
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     const body = cleanBody(input?.body);
     const attachmentIds = uuidList(input?.attachmentIds, 'Tệp đính kèm');
@@ -1029,6 +1034,28 @@ export class ChatService {
     await store.markOwnMessage(db, conversationId, principal.userId, created.createdAt);
   }
 
+  /**
+   * Giới hạn tần suất gửi tin theo người: tối đa `SEND_LIMIT_PER_WINDOW` tin mỗi `SEND_WINDOW_MS` (6 tin/giây kéo dài, thừa sức cho người
+   * thật kể cả dán nhiều dòng liền nhau). Đếm trong bộ nhớ từng tiến trình API nên khi chạy nhiều bản sao là giới hạn gần đúng, đủ để
+   * một vòng lặp lỗi hay kịch bản không làm nghẽn khoá của cả cuộc trò chuyện.
+   */
+  private throttleSend(tenantId: string, userId: string): void {
+    const now = this.now().getTime();
+    const key = `${tenantId}:${userId.toLowerCase()}`;
+    const current = this.sendWindows.get(key);
+    if (!current || now - current.start >= SEND_WINDOW_MS) {
+      if (this.sendWindows.size >= SEND_WINDOWS_MAX_ENTRIES) {
+        for (const [entryKey, entry] of this.sendWindows) if (now - entry.start >= SEND_WINDOW_MS) this.sendWindows.delete(entryKey);
+      }
+      this.sendWindows.set(key, { start: now, count: 1 });
+      return;
+    }
+    current.count += 1;
+    if (current.count > SEND_LIMIT_PER_WINDOW) {
+      throw new HttpException('Bạn gửi tin quá nhanh. Vui lòng chờ vài giây rồi gửi tiếp.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
   /** Doanh nghiệp đã có cột tuỳ chọn cuộc trò chuyện (migration 0022)? Có rồi thì nhớ mãi; chưa có thì hỏi lại sau 1 phút. */
   private async prefsReady(db: ChatDb, tenantId: string): Promise<boolean> {
     const known = this.prefsColumns.get(tenantId);
@@ -1089,6 +1116,9 @@ function unreadTotal(items: readonly ChatConversationView[]): number {
 }
 
 const PREFS_RECHECK_MS = 60_000;
+const SEND_WINDOW_MS = 10_000;
+const SEND_LIMIT_PER_WINDOW = 60;
+const SEND_WINDOWS_MAX_ENTRIES = 5_000;
 /** Tắt thông báo có hạn tối đa 1 năm kể từ bây giờ. */
 const MUTE_MAX_MS = 365 * 24 * 60 * 60 * 1000;
 
