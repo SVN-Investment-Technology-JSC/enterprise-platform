@@ -31,7 +31,7 @@ interface LoginFormProps {
 const TESTIMONIALS = [
   {
     quote:
-      'Enterprise Platform tối ưu toàn bộ quy trình nhân sự, phê duyệt và điều phối kho vận trong một hệ thống đồng nhất, cắt giảm hơn 40% chi phí vận hành.',
+      'SVN ERP tối ưu toàn bộ quy trình nhân sự, phê duyệt và điều phối kho vận trong một hệ thống đồng nhất, cắt giảm hơn 40% chi phí vận hành.',
     author: 'Nguyễn Hoàng Nam',
     role: 'Giám đốc Vận hành',
     organization: 'SAVINA Group',
@@ -244,7 +244,7 @@ export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
               <Layers className="size-5" />
             </div>
             <span className="block text-sm font-bold tracking-tight text-slate-900 leading-none">
-              Enterprise Platform
+              SVN ERP
             </span>
           </div>
 

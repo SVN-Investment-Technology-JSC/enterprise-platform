@@ -18,7 +18,7 @@ const fontSans = Be_Vietnam_Pro({
 });
 
 export const metadata = {
-  title: 'Enterprise Platform',
+  title: 'SVN ERP',
   description: 'Multi-tenant modular SaaS platform',
   icons: {
     icon: '/favicon.ico',

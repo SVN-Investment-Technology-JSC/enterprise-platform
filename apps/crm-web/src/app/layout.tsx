@@ -15,7 +15,7 @@ const fontSans = Be_Vietnam_Pro({
 });
 
 export const metadata = {
-  title: 'Kinh doanh · Enterprise Platform',
+  title: 'Kinh doanh · SVN ERP',
   description: 'Khách hàng, cơ hội, báo giá, hợp đồng, đơn bán, công nợ và bảo hành.',
   icons: {
     icon: '/favicon.ico',

@@ -15,7 +15,7 @@ const fontSans = Be_Vietnam_Pro({
 });
 
 export const metadata = {
-  title: 'Quy trình · Enterprise Platform',
+  title: 'Quy trình · SVN ERP',
   description: 'Thiết kế và vận hành quy trình cho từng tenant.',
   icons: {
     icon: '/favicon.ico',
