@@ -189,6 +189,20 @@ export interface AttendanceRawEvent {
     longitude?: number;
   } | null;
   voided_by_correction_id: string | null;
+  /** Lịch sử điều chỉnh: lý do, người và thời điểm huỷ lượt này (điều chỉnh của HR hoặc giải trình công). */
+  voided_reason?: string | null;
+  voided_reason_name?: string | null;
+  voided_at?: string | null;
+  voided_by_name?: string | null;
+  /** Lượt do HR thêm: lý do và người thêm. */
+  added_reason?: string | null;
+  added_by_name?: string | null;
+}
+
+/** Giờ chấm thêm (HH:mm trên ngày công) thành thời điểm ISO theo múi giờ Việt Nam; rỗng hoặc sai định dạng thì null. */
+export function punchIsoOf(workDate: string, time: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) return null;
+  return new Date(`${workDate}T${time.trim()}:00+07:00`).toISOString();
 }
 
 export function eventKindLabel(kind: string): string {
