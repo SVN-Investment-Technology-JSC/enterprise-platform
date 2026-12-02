@@ -12,6 +12,7 @@ import {
   compactTotals,
   gridCellView,
   isFutureDay,
+  isHolidayDay,
   isLateOrEarly,
 } from './my-timesheet-format';
 import { RowMenu } from './row-menu';
@@ -276,7 +277,7 @@ export function BoardGrid({
                           </span>
                         )}
                         {view.type === 'text' &&
-                          (future && day.shiftCode ? (
+                          (future && day.shiftCode && !isHolidayDay(day) ? (
                             <span data-testid="cell-shift-code" className="truncate px-px text-[12px] font-medium leading-4 text-slate-400">
                               {view.text}
                             </span>

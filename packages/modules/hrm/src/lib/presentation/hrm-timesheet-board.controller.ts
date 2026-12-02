@@ -1,4 +1,6 @@
 import type {
+  HrmBoardCalendarDay,
+  HrmBoardEmployee,
   HrmBoardFlag,
   HrmMonthCloseState,
   HrmTimesheetBoard,
@@ -165,9 +167,14 @@ export class HrmTimesheetBoardController {
     // nếu chỉ lọc trong trang đang xem thì kết quả đổi theo cỡ trang.
     const counts: Record<HrmBoardFlag | 'ALL', number> = emptyFlagCounts(allIds.length);
     const matched: string[] = [];
+    // Dữ liệu ngày của mọi nhân viên đã quét được giữ lại để dựng luôn trang đang xem, không nạp và tính lại lần hai.
+    const scannedById = new Map<string, HrmBoardEmployee>();
+    let calendar: HrmBoardCalendarDay[] | null = null;
     for (let i = 0; i < allIds.length; i += SCAN_CHUNK) {
       const chunk = allIds.slice(i, i + SCAN_CHUNK);
       const scanned = await loadBoard(pool, tenantId, { ...boardInput, employeeIds: chunk });
+      calendar ??= scanned.calendar;
+      for (const employee of scanned.employees) scannedById.set(employee.employeeId, employee);
       const flagsById = new Map(scanned.employees.map((e) => [e.employeeId, boardFlagsOf(e)]));
       for (const id of chunk) {
         const flags = flagsById.get(id) ?? new Set<HrmBoardFlag>();
@@ -176,16 +183,14 @@ export class HrmTimesheetBoardController {
       }
     }
     const pageIds = matched.slice((page - 1) * pageSize, page * pageSize);
-    const loaded = await loadBoard(pool, tenantId, { ...boardInput, employeeIds: pageIds });
-    const order = new Map(pageIds.map((id, i) => [id, i]));
-    const employees = [...loaded.employees].sort(
-      (x, y) => (order.get(x.employeeId) ?? 0) - (order.get(y.employeeId) ?? 0),
-    );
+    // Không có nhân viên nào khớp: vẫn cần lịch chung của tháng cho khung bảng.
+    const boardCalendar = calendar ?? (await loadBoard(pool, tenantId, { ...boardInput, employeeIds: [] })).calendar;
+    const employees = pageIds.map((id) => scannedById.get(id)).filter((e): e is HrmBoardEmployee => Boolean(e));
     return {
       data: {
         month,
         canViewAll,
-        calendar: loaded.calendar,
+        calendar: boardCalendar,
         employees,
         meta: { total: matched.length, page, pageSize, counts },
       },
