@@ -382,7 +382,18 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
           [gone.id],
         )
       ).rows.map((r) => (r.payload as { payload: Record<string, unknown> }).payload);
-      expect(removed).toEqual([{ messageId: gone.id, threadId: expect.any(String), actorUserId: owner }]);
+      // Sự kiện chỉ mang định danh (không có nội dung tin); kèm nơi chứa tin và người nhận để thay thông báo đẩy còn trên máy.
+      expect(removed).toEqual([
+        {
+          messageId: gone.id,
+          threadId: expect.any(String),
+          actorUserId: owner,
+          entityId: expect.any(String),
+          recipientUserIds: expect.any(Array),
+        },
+      ]);
+      expect(removed[0]).not.toHaveProperty('body');
+      expect(removed[0]['recipientUserIds']).not.toContain(owner);
       await expect(service.locate(actor, gone.id)).rejects.toMatchObject({ statusCode: 404 });
       await expect(service.reply(actor, gone.id, { body: 'Ok' })).rejects.toMatchObject({ statusCode: 400 });
       // Xoá xong, đọc luồng qua service không còn thấy tin.
