@@ -22,6 +22,8 @@ export interface WorkInboxState {
   readonly available: boolean;
   readonly loaded: boolean;
   readonly items: readonly WorkInboxItem[];
+  /** Tăng mỗi lần hộp thư tải lại xong (tín hiệu realtime, đổi tuỳ chọn...): danh sách phân trang nghe để tải lại đúng trang đang xem. */
+  readonly refreshTick: number;
   readonly unread: WorkInboxUnread;
   readonly hasMore: boolean;
   readonly loadMore: () => Promise<void>;
@@ -67,6 +69,7 @@ export function useWorkInbox(options: {
   const [items, setItems] = useState<readonly WorkInboxItem[]>([]);
   const [unread, setUnread] = useState<WorkInboxUnread>(NO_UNREAD);
   const [hasMore, setHasMore] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const nextBefore = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingNotices = useRef(new Set<string>());
@@ -88,12 +91,14 @@ export function useWorkInbox(options: {
       nextBefore.current = page.nextBefore;
       setUnread(counts ?? NO_UNREAD);
       setLoaded(true);
+      setRefreshTick((tick) => tick + 1);
       // Báo các tin mới do người khác gửi mà người dùng chưa đang xem.
       for (const messageId of [...pendingNotices.current]) {
         const item = page.items.find((candidate) => candidate.lastMessage?.id === messageId);
         if (!item?.lastMessage) continue;
         pendingNotices.current.delete(messageId);
-        if (item.unread === 0 || isMutedNow(item) || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
+        // Kênh đang tắt thông báo chỉ báo khi tin mới nhắc đích danh người dùng (`@tên`, `@all` vượt qua việc tắt).
+        if (item.unread === 0 || (isMutedNow(item) && !item.lastMessage.mentionsMe) || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
         if (latest.current.isWatching(item.workItemId) && isLookingAtPage()) continue;
         const heading = workItemLabel(item);
         const body = noticeBody(item, latest.current.nameOf);
@@ -264,5 +269,5 @@ export function useWorkInbox(options: {
     [removeLocal, schedule],
   );
 
-  return { available, loaded, items, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, deleteConversation };
+  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, deleteConversation };
 }

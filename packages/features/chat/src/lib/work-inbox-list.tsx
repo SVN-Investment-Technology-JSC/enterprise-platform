@@ -1,16 +1,48 @@
 'use client';
 
-import { AtSign, BellOff, Briefcase, FolderOpen, Pin, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { fold, shortTime } from './chat-model';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { AtSign, BellOff, Briefcase, ChevronLeft, ChevronRight, FolderOpen, Pin, Search } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { shortTime } from './chat-model';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
 import { AliasDialog } from './alias-dialog';
 import { DeleteConversationDialog } from './conversation-dialogs';
-import { comparePinned, conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
+import { applyPrefs, conversationMenuItems, isMutedNow, muteNote, showsUnread, type PrefsPatch } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
-import { workItemLabel, type WorkInboxItem } from './work-chat-types';
+import { workChatApi } from './work-chat-api';
+import { pageSizeFor, useWorkInboxPager, WORK_FALLBACK_PAGE_SIZE } from './work-inbox-pager';
+import { workItemLabel, type WorkInboxFilter, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
+
+const FILTERS: readonly { readonly id: WorkInboxFilter; readonly label: string; readonly title: string }[] = [
+  { id: 'all', label: 'Tất cả', title: 'Mọi trao đổi' },
+  { id: 'unread', label: 'Chưa đọc', title: 'Chỉ trao đổi còn tin chưa đọc hoặc bạn đã đánh dấu chưa đọc' },
+  { id: 'mentions', label: 'Có @', title: 'Chỉ trao đổi có người nhắc đến bạn mà bạn chưa đọc' },
+];
+
+/**
+ * Số dòng vừa khít vùng danh sách: đo chiều cao khung (ResizeObserver) rồi chia cho chiều cao dòng cố định, nên mỗi trang là đúng
+ * chừng đó dòng và không cần thanh cuộn. Chưa đo được (null) thì danh sách chưa tải; môi trường không có ResizeObserver dùng cỡ tạm.
+ */
+function useBoxPageSize(box: { readonly current: HTMLElement | null }): number | null {
+  const [size, setSize] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return undefined;
+    const measure = () => {
+      const height = element.clientHeight;
+      if (height > 0) setSize(pageSizeFor(height));
+      else if (typeof ResizeObserver === 'undefined') setSize(WORK_FALLBACK_PAGE_SIZE);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [box]);
+  return size;
+}
 
 function badge(count: number): string {
   return count > 99 ? '99+' : String(count);
@@ -25,26 +57,38 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
 }
 
 /**
- * Cột trái của tab "Công việc": các công việc thuộc dự án mình tham gia đã có trao đổi, mới nhất trước. Mỗi dòng ghi đủ công việc
- * và dự án (không cần vào dự án để biết tin của việc nào), kèm số tin chưa đọc.
+ * Cột trái của tab "Dự án & Công việc": chat của các công việc và trao đổi chung của dự án mình tham gia, ghim trước rồi mới nhất trước.
+ * Danh sách PHÂN TRANG theo chiều cao khung (mỗi trang vừa khít, không có thanh cuộn), thanh phân trang ghim ở đáy cột; có ô tìm (không dấu),
+ * lọc nhanh Tất cả / Chưa đọc / Có @ và lọc theo dự án. Mỗi dòng ghi đủ công việc và dự án, kèm số tin chưa đọc.
  */
 export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId } = useChat();
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
   const [renaming, setRenaming] = useState<WorkInboxItem | null>(null);
+  const [projects, setProjects] = useState<readonly WorkInboxProject[]>([]);
   const { byId } = usePeople();
-  const [query, setQuery] = useState('');
-  const [loadingMore, setLoadingMore] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const pageSize = useBoxPageSize(box);
+  const pager = useWorkInboxPager({ pageSize, refreshTick: work.refreshTick });
   const nameOf = (userId: string) => byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
-  const visible = useMemo(() => {
-    const needle = fold(query.trim());
-    // Ghim đứng trên (sắp xếp ổn định: các dòng cùng nhóm ghim giữ thứ tự mới nhất trước của máy chủ).
-    const pinnedFirst = [...work.items].sort(comparePinned);
-    if (!needle) return pinnedFirst;
-    return pinnedFirst.filter((item) =>
-      fold(`${item.alias ?? ''} ${workItemLabel(item)} ${item.projectCode} ${item.projectName}`).includes(needle),
-    );
-  }, [query, work.items]);
+
+  // Dự án có trao đổi (ô lọc): tải một lần khi mở tab, và tải lại khi chưa có dự án nào mà hộp thư vừa có dữ liệu.
+  useEffect(() => {
+    let alive = true;
+    void workChatApi
+      .inboxProjects()
+      .then((list) => alive && setProjects(list))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const patch = (item: WorkInboxItem, change: PrefsPatch & { readonly hidden?: boolean }) => {
+    if (change.hidden) pager.removeItem(item.workItemId);
+    else pager.patchItem(item.workItemId, (current) => applyPrefs(current, change));
+    void work.setPrefs(item.workItemId, change);
+  };
 
   const buildMenu = (item: WorkInboxItem) =>
     conversationMenuItems({
@@ -55,29 +99,88 @@ export function WorkInboxList() {
       canAddToGroup: false,
       onRename: () => setRenaming(item),
       canDelete: true,
-      onPin: (pinned) => void work.setPrefs(item.workItemId, { pinned }),
-      onMarkUnread: (unread) => void (unread ? work.setPrefs(item.workItemId, { markedUnread: true }) : work.markAsRead(item.workItemId)),
+      onPin: (pinned) => patch(item, { pinned }),
+      onMarkUnread: (unread) => {
+        if (unread) patch(item, { markedUnread: true });
+        else {
+          pager.patchItem(item.workItemId, (current) => ({ ...current, unread: 0, unreadMentions: 0, markedUnread: false }));
+          void work.markAsRead(item.workItemId);
+        }
+      },
       onAddToGroup: () => undefined,
-      onMute: (mutedUntil) => void work.setPrefs(item.workItemId, { muted: true, mutedUntil }),
-      onUnmute: () => void work.setPrefs(item.workItemId, { muted: false }),
-      onHide: () => void work.setPrefs(item.workItemId, { hidden: true }),
+      onMute: (mutedUntil) => patch(item, { muted: true, mutedUntil }),
+      onUnmute: () => patch(item, { muted: false }),
+      onHide: () => patch(item, { hidden: true }),
       onDelete: () => setDeleting(item),
     });
 
+  const onPagerKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'ArrowLeft' && pager.page > 1) {
+      event.preventDefault();
+      pager.goTo(pager.page - 1);
+    } else if (event.key === 'ArrowRight' && pager.page < pager.pageCount) {
+      event.preventDefault();
+      pager.goTo(pager.page + 1);
+    }
+  };
+
+  const empty = !pager.loading && pager.total === 0;
   return (
-    <aside className={styles.sidebar} aria-label="Trao đổi công việc">
+    <aside className={styles.sidebar} aria-label="Trao đổi dự án và công việc">
       <div className={styles.sidebarTools}>
         <label className={styles.search}>
           <Search aria-hidden="true" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm công việc hoặc dự án..." aria-label="Tìm công việc hoặc dự án" />
+          <input
+            value={pager.query}
+            onChange={(event) => pager.setQuery(event.target.value)}
+            placeholder="Tìm công việc hoặc dự án..."
+            aria-label="Tìm công việc hoặc dự án"
+          />
         </label>
       </div>
-      <div className={styles.list} role="list">
-        {!work.loaded ? <p className={styles.emptyList}>Đang tải…</p> : null}
-        {work.loaded && work.items.length === 0 ? (
-          <p className={styles.emptyList}>Chưa có trao đổi nào ở các dự án và công việc bạn tham gia.</p>
+      <div className={styles.workFilters}>
+        <div className={styles.workFilterTabs} role="group" aria-label="Lọc trao đổi">
+          {FILTERS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              className={pager.filter === entry.id ? `${styles.workFilterTab} ${styles.workFilterTabActive}` : styles.workFilterTab}
+              aria-pressed={pager.filter === entry.id}
+              title={entry.title}
+              onClick={() => pager.setFilter(entry.id)}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+        {projects.length > 1 ? (
+          <div className={styles.workProjectFilter}>
+            <SearchableSelect
+              options={projects.map((project) => ({ value: project.id, label: `${project.code} · ${project.name}` }))}
+              value={pager.projectId}
+              placeholder="Tất cả dự án"
+              searchPlaceholder="Tìm dự án..."
+              emptyText="Không có dự án phù hợp"
+              height={32}
+              searchInDropdown
+              dropdownMinWidth={260}
+              onChange={(value) => pager.setProjectId(value)}
+            />
+          </div>
         ) : null}
-        {visible.map((item) => {
+      </div>
+      <div ref={box} className={styles.workListBox} role="list" aria-busy={pager.fetching || undefined}>
+        {pager.loading ? <p className={styles.emptyList}>Đang tải…</p> : null}
+        {empty && !pager.filtered ? <p className={styles.emptyList}>Chưa có trao đổi nào ở các dự án và công việc bạn tham gia.</p> : null}
+        {empty && pager.filtered ? (
+          <p className={styles.emptyList}>
+            Không tìm thấy trao đổi phù hợp.{' '}
+            <button type="button" className={styles.linkButton} onClick={pager.clearFilters}>
+              Xoá bộ lọc
+            </button>
+          </p>
+        ) : null}
+        {pager.items.map((item) => {
           const active = item.workItemId === activeWorkId;
           const unread = showsUnread({ unread: item.unread, markedUnread: item.markedUnread });
           const muted = isMutedNow(item);
@@ -132,28 +235,42 @@ export function WorkInboxList() {
             </ConversationRow>
           );
         })}
-        {work.hasMore && !query.trim() ? (
-          <button
-            type="button"
-            className={styles.linkButton}
-            disabled={loadingMore}
-            onClick={() => {
-              setLoadingMore(true);
-              void work.loadMore().finally(() => setLoadingMore(false));
-            }}
-          >
-            {loadingMore ? 'Đang tải…' : 'Xem thêm'}
-          </button>
-        ) : null}
-        {work.loaded && work.items.length > 0 && visible.length === 0 ? <p className={styles.emptyList}>Không tìm thấy công việc phù hợp.</p> : null}
       </div>
+      <nav className={styles.workPager} aria-label="Phân trang trao đổi" onKeyDown={onPagerKey}>
+        <button
+          type="button"
+          className={styles.workPagerButton}
+          disabled={pager.page <= 1}
+          aria-label="Trang trước"
+          title="Trang trước (←)"
+          onClick={() => pager.goTo(pager.page - 1)}
+        >
+          <ChevronLeft aria-hidden="true" />
+        </button>
+        <span className={styles.workPagerInfo} aria-live="polite">
+          {pager.loading ? '' : pager.total === 0 ? 'Không có kênh nào' : `Trang ${pager.page}/${pager.pageCount} · ${pager.total} kênh`}
+        </span>
+        <button
+          type="button"
+          className={styles.workPagerButton}
+          disabled={pager.page >= pager.pageCount}
+          aria-label="Trang sau"
+          title="Trang sau (→)"
+          onClick={() => pager.goTo(pager.page + 1)}
+        >
+          <ChevronRight aria-hidden="true" />
+        </button>
+      </nav>
       {renaming ? (
         <AliasDialog
           realName={workItemLabel(renaming)}
           initial={renaming.alias ?? ''}
           maxLength={100}
           description="Chỉ mình bạn thấy tên này trong hộp thư công việc. Tên và mã công việc thật không thay đổi."
-          onSave={(alias) => work.setAlias(renaming.workItemId, alias)}
+          onSave={async (alias) => {
+            await work.setAlias(renaming.workItemId, alias);
+            pager.patchItem(renaming.workItemId, (current) => ({ ...current, alias }));
+          }}
           onClose={() => setRenaming(null)}
         />
       ) : null}
@@ -161,7 +278,10 @@ export function WorkInboxList() {
         <DeleteConversationDialog
           name={workItemLabel(deleting)}
           description="Toàn bộ tin nhắn của công việc này sẽ bị xoá khỏi hộp thư của bạn và công việc biến khỏi danh sách. Những người khác vẫn thấy đủ trao đổi; công việc và dự án không bị ảnh hưởng. Hành động này không hoàn tác được."
-          onConfirm={() => work.deleteConversation(deleting.workItemId)}
+          onConfirm={async () => {
+            await work.deleteConversation(deleting.workItemId);
+            pager.removeItem(deleting.workItemId);
+          }}
           onClose={() => setDeleting(null)}
         />
       ) : null}

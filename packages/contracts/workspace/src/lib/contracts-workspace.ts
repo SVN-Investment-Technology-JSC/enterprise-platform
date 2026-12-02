@@ -1810,6 +1810,8 @@ export interface ChatInboxItem {
     readonly isDeleted: boolean;
     readonly hasAttachment: boolean;
     readonly createdAt: string;
+    /** Tin có nhắc người xem (`@tên` hoặc `@all`): kênh đang tắt thông báo vẫn báo. Thiếu là false (máy chủ cũ). */
+    readonly mentionsMe?: boolean;
   } | null;
   /** Thời điểm tin mới nhất; khoá sắp xếp (mới nhất trước) và phân trang. */
   readonly lastMessageAt: string;
@@ -1817,7 +1819,7 @@ export interface ChatInboxItem {
   readonly unread: number;
   /** Trong số chưa đọc, số tin nhắc tên người xem. */
   readonly unreadMentions: number;
-  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`); kênh tắt không tính vào tổng chưa đọc và không báo. */
+  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`); kênh tắt chỉ tính các tin nhắc đích danh (`@tên`, `@all`) vào tổng chưa đọc và chỉ báo khi tin cuối nhắc người xem. */
   readonly muted: boolean;
   /** Tắt tạm thời đến thời điểm này (ISO); null khi tắt vô thời hạn hoặc không tắt. */
   readonly mutedUntil: string | null;
@@ -1857,6 +1859,27 @@ export interface ChatInboxPage {
   readonly hasMore: boolean;
   /** `lastMessageAt` của dòng cuối trang, truyền vào `before` để lấy trang kế; null khi hết. */
   readonly nextBefore: string | null;
+  /** Chỉ có khi xin theo số trang (`page`): tổng số kênh khớp bộ lọc. */
+  readonly total?: number;
+  /** Trang thực trả về (1 là đầu); nếu xin trang quá cuối thì lùi về trang cuối. */
+  readonly page?: number;
+  readonly pageCount?: number;
+  readonly pageSize?: number;
+}
+
+/**
+ * Lọc nhanh hộp thư theo số trang: tất cả, chỉ kênh có tin chưa đọc (kể cả tự đánh dấu chưa đọc), hoặc có tin nhắc tên mình chưa đọc.
+ * Truy vấn: `GET chat-inbox?page=1&limit=12&q=...&filter=unread&projectId=...` (chỉ THÊM; không có `page` thì phân trang theo mốc như cũ).
+ */
+export const CHAT_INBOX_FILTERS = ['all', 'unread', 'mentions'] as const;
+export type ChatInboxFilter = (typeof CHAT_INBOX_FILTERS)[number];
+export const CHAT_INBOX_SEARCH_MAX_LENGTH = 100;
+
+/** Dự án có trao đổi trong hộp thư của người xem, cho ô lọc theo dự án (`GET chat-inbox/projects`). */
+export interface ChatInboxProject {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
 }
 
 /** Tổng chưa đọc của hộp thư: gộp vào chấm đỏ của biểu tượng chat nội bộ. */

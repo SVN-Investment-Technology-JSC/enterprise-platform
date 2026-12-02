@@ -6,7 +6,9 @@ import {
   CHAT_FEED_PAGE_SIZES,
   CHAT_FEED_SEARCH_MAX_LENGTH,
   CHAT_FEED_THREAD_LIMIT,
+  CHAT_INBOX_FILTERS,
   CHAT_INBOX_PAGE_SIZE,
+  CHAT_INBOX_SEARCH_MAX_LENGTH,
   CHAT_JUMP_CONTEXT_MESSAGES,
   CHAT_JUMP_MAX_MESSAGES,
   CHAT_PAGE_SIZE,
@@ -22,7 +24,9 @@ import {
   MAX_CHAT_BODY_LENGTH,
   type ChatEntityType,
   type ChatInboxItem,
+  type ChatInboxFilter,
   type ChatInboxPage,
+  type ChatInboxProject,
   type ChatInboxUnread,
   type ChatMessage,
   type ChatMessageLocation,
@@ -253,7 +257,11 @@ export class ChatService {
    * mới nhất trước, kèm đủ thông tin dự án và công việc, số chưa đọc. Chỉ đọc: không đánh dấu đã đọc (mở luồng mới đánh dấu).
    * Người chưa vào dự án chứa kênh không thấy kênh đó (trừ người thấy mọi dự án), như quyền đọc luồng. Mỗi trang một truy vấn.
    */
-  async inbox(actor: WorkspaceActor, query: { before?: string; limit?: number } = {}): Promise<ChatInboxPage> {
+  async inbox(
+    actor: WorkspaceActor,
+    query: { before?: string; limit?: number; page?: number; q?: string; filter?: string; projectId?: string } = {},
+  ): Promise<ChatInboxPage> {
+    if (query.page !== undefined) return this.inboxByPage(actor, query as typeof query & { page: number });
     let limit = CHAT_INBOX_PAGE_SIZE;
     if (query.limit !== undefined) {
       if (!Number.isInteger(query.limit) || query.limit < 1) {
@@ -274,6 +282,64 @@ export class ChatService {
       limit,
       allProjects: seesAllProjects(actor),
     });
+  }
+
+  /** Dự án có trao đổi trong hộp thư của người gọi, cho ô lọc theo dự án (chỉ dự án mình là thành viên, trừ người thấy mọi dự án). */
+  async inboxProjects(actor: WorkspaceActor): Promise<readonly ChatInboxProject[]> {
+    const projects = await this.store.chat.listInboxProjects(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+    // Xếp theo tiếng Việt ở đây (không phụ thuộc collation của cơ sở dữ liệu: Đ phải đứng sau D).
+    return [...projects].sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.code.localeCompare(b.code, 'vi'));
+  }
+
+  /**
+   * Hộp thư theo SỐ TRANG (giao diện đo số dòng vừa khung rồi xin đúng chừng đó): kênh ghim trước rồi mới nhất trước, có tìm kiếm không dấu
+   * (`q`), lọc nhanh (`filter`: all, unread, mentions) và lọc theo dự án (`projectId`). Trả thêm `total`, `page`, `pageCount`; xin trang
+   * quá cuối thì trả trang cuối. Cùng phạm vi thành viên dự án và cùng luật ẩn/xoá phía mình với trang theo mốc.
+   */
+  private async inboxByPage(actor: WorkspaceActor, query: { page: number; limit?: number; q?: string; filter?: string; projectId?: string }): Promise<ChatInboxPage> {
+    if (!Number.isInteger(query.page) || query.page < 1 || query.page > MAX_FEED_PAGE) {
+      throw new WorkspaceValidationError('Số trang phải là số nguyên dương.');
+    }
+    let limit = CHAT_INBOX_PAGE_SIZE;
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1) {
+        throw new WorkspaceValidationError('Số kênh mỗi trang phải là số nguyên dương.');
+      }
+      limit = Math.min(query.limit, MAX_INBOX_PAGE_SIZE);
+    }
+    const filter = query.filter === undefined || query.filter === '' ? 'all' : query.filter;
+    if (!(CHAT_INBOX_FILTERS as readonly string[]).includes(filter)) {
+      throw new WorkspaceValidationError('Bộ lọc hộp thư phải là all, unread hoặc mentions.');
+    }
+    const search = (query.q ?? '').trim();
+    if (search.length > CHAT_INBOX_SEARCH_MAX_LENGTH) {
+      throw new WorkspaceValidationError(`Từ khoá tìm kiếm tối đa ${CHAT_INBOX_SEARCH_MAX_LENGTH} ký tự.`);
+    }
+    const projectId = query.projectId === undefined || query.projectId === '' ? undefined : query.projectId;
+    if (projectId !== undefined && !UUID.test(projectId)) throw new WorkspaceValidationError('Mã dự án không hợp lệ.');
+    const base = {
+      limit,
+      allProjects: seesAllProjects(actor),
+      search,
+      filter: filter as ChatInboxFilter,
+      projectId,
+    };
+    let page = query.page;
+    let result = await this.store.chat.listInboxPage(actor.tenantId, actor.userId, { ...base, page });
+    const pageCount = Math.max(1, Math.ceil(result.total / limit));
+    if (page > pageCount) {
+      page = pageCount;
+      result = await this.store.chat.listInboxPage(actor.tenantId, actor.userId, { ...base, page });
+    }
+    return {
+      items: result.items,
+      hasMore: page < pageCount,
+      nextBefore: null,
+      total: result.total,
+      page,
+      pageCount,
+      pageSize: limit,
+    };
   }
 
   /**

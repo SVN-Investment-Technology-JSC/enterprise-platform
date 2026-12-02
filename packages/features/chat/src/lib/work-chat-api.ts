@@ -1,7 +1,16 @@
 import { authFetch } from '@enterprise-platform/shared-ui';
 import { ChatApiError } from './chat-api';
 import type { ChatReaction } from '@enterprise-platform/contracts-chat';
-import type { WorkChatMessage, WorkChatPin, WorkChatSearchPage, WorkChatThread, WorkInboxPage, WorkInboxUnread } from './work-chat-types';
+import type {
+  WorkChatMessage,
+  WorkChatPin,
+  WorkChatSearchPage,
+  WorkChatThread,
+  WorkInboxPage,
+  WorkInboxPageQuery,
+  WorkInboxProject,
+  WorkInboxUnread,
+} from './work-chat-types';
 
 const ROOT = '/api/workspace/v1';
 
@@ -27,6 +36,16 @@ const json = (method: string, body: unknown): RequestInit => ({
 export const workChatApi = {
   inbox: (before?: string | null) =>
     request<WorkInboxPage>(`${ROOT}/chat-inbox${before ? `?before=${encodeURIComponent(before)}` : ''}`),
+  /** Hộp thư theo SỐ TRANG (tab "Dự án & Công việc"): `limit` do giao diện đo theo chiều cao khung; kèm tìm kiếm, lọc nhanh, lọc dự án. */
+  inboxPage: (query: WorkInboxPageQuery) => {
+    const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit) });
+    if (query.q?.trim()) params.set('q', query.q.trim());
+    if (query.filter && query.filter !== 'all') params.set('filter', query.filter);
+    if (query.projectId) params.set('projectId', query.projectId);
+    return request<WorkInboxPage>(`${ROOT}/chat-inbox?${params.toString()}`);
+  },
+  /** Dự án có trao đổi trong hộp thư của mình (ô lọc theo dự án). */
+  inboxProjects: async () => (await request<{ projects: readonly WorkInboxProject[] }>(`${ROOT}/chat-inbox/projects`))?.projects ?? [],
   unread: () => request<WorkInboxUnread>(`${ROOT}/chat-inbox/unread`),
   /** Luồng tin của một công việc; mở trang mới nhất là đã đọc (máy chủ ghi mốc đọc). `before` = id tin đầu danh sách. */
   thread: (workItemId: string, before?: string | null, until?: string | null, entityType: 'work_item' | 'project' = 'work_item') => {

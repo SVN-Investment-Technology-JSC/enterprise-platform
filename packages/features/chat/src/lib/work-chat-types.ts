@@ -23,6 +23,8 @@ export interface WorkInboxItem {
     readonly isDeleted: boolean;
     readonly hasAttachment: boolean;
     readonly createdAt: string;
+    /** Tin có nhắc người xem (`@tên`, `@all`): kênh đang tắt thông báo vẫn báo. */
+    readonly mentionsMe?: boolean;
   } | null;
   readonly lastMessageAt: string;
   readonly unread: number;
@@ -53,6 +55,29 @@ export interface WorkInboxPage {
   readonly items: readonly WorkInboxItem[];
   readonly hasMore: boolean;
   readonly nextBefore: string | null;
+  /** Chỉ có khi xin theo số trang: tổng số kênh khớp bộ lọc, trang thực trả về (máy chủ lùi về trang cuối nếu xin quá), số trang. */
+  readonly total?: number;
+  readonly page?: number;
+  readonly pageCount?: number;
+  readonly pageSize?: number;
+}
+
+/** Lọc nhanh của tab: tất cả, chỉ kênh còn chưa đọc, chỉ kênh có người nhắc tên mình (khớp `ChatInboxFilter`). */
+export type WorkInboxFilter = 'all' | 'unread' | 'mentions';
+
+/** Dự án có trao đổi trong hộp thư, cho ô lọc theo dự án (khớp `ChatInboxProject`). */
+export interface WorkInboxProject {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export interface WorkInboxPageQuery {
+  readonly page: number;
+  readonly limit: number;
+  readonly q?: string;
+  readonly filter?: WorkInboxFilter;
+  readonly projectId?: string;
 }
 
 export interface WorkInboxUnread {

@@ -1064,13 +1064,32 @@ export class WorkspaceController {
    * trước, kèm thông tin dự án/công việc và số chưa đọc. Tiền tố `chat-inbox` riêng để không bị `chat/:entityType/:entityId` bắt nhầm.
    */
   @Get('chat-inbox')
-  chatInbox(@Req() request: WorkspaceRequest, @Query('before') before?: string, @Query('limit') limit?: string) {
+  chatInbox(
+    @Req() request: WorkspaceRequest,
+    @Query('before') before?: string,
+    @Query('limit') limit?: string,
+    @Query('page') page?: string,
+    @Query('q') q?: string,
+    @Query('filter') filter?: string,
+    @Query('projectId') projectId?: string,
+  ) {
     return this.execute(() =>
       this.chat.inbox(this.actor(request), {
         before: before || undefined,
         limit: limit === undefined || limit === '' ? undefined : Number(limit),
+        // Có `page` thì phân trang theo số trang (tab "Dự án & Công việc" của khung chat); không thì theo mốc như cũ.
+        page: page === undefined || page === '' ? undefined : Number(page),
+        q,
+        filter,
+        projectId,
       }),
     );
+  }
+
+  /** Dự án có trao đổi trong hộp thư của người gọi (ô lọc theo dự án của tab "Dự án & Công việc"). */
+  @Get('chat-inbox/projects')
+  chatInboxProjects(@Req() request: WorkspaceRequest) {
+    return this.execute(async () => ({ projects: await this.chat.inboxProjects(this.actor(request)) }));
   }
 
   /** Tổng chưa đọc của hộp thư trao đổi công việc, nhẹ: khung chat gọi mỗi khi có tín hiệu realtime. */
