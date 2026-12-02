@@ -4,7 +4,7 @@ import { useBrandSlot } from '@enterprise-platform/shared-ui';
 import { useState, type ImgHTMLAttributes } from 'react';
 
 export interface BrandLogoProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> {
-  /** Đường dẫn ảnh mặc định khi tenant chưa cấu hình slot `brand.logo` hoặc tải SVG lỗi. */
+  /** Logo mặc định CHUNG của cả hệ thống (mọi tenant) khi chưa cấu hình slot `brand.logo` hoặc tải SVG lỗi. */
   readonly fallbackSrc?: string;
 }
 
@@ -18,7 +18,7 @@ const useBrandSlotSafe =
  * khi chưa cấu hình hoặc khi tải ảnh SVG thất bại.
  */
 export function BrandLogo({
-  fallbackSrc = '/brand-logo.jpg',
+  fallbackSrc = '/brand-logo.svg',
   alt = '',
   onError,
   ...rest
