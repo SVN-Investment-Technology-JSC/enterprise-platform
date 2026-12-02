@@ -10,18 +10,22 @@ import {
   type UpdateWorkItemRequest,
   type WorkItem,
   type WorkItemDependency,
+  type WorkItemPriority,
   type WorkItemStatus,
   type WorkItemStatusHistoryEntry,
 } from '@enterprise-platform/contracts-workspace';
 import { toast } from '@enterprise-platform/shared-ui';
 import { ExternalLink } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { canEditChecklist, canShowChecklist } from '../checklist-access';
 import * as api from '../workspace-api';
 import {
   WORK_ITEM_STATUS_LABELS,
   formatDate,
   isOverdue,
+  priorityKeys,
+  priorityLabel,
+  priorityTone,
   workItemStatusKeys,
   workItemStatusLabel,
   workItemStatusTone,
@@ -31,7 +35,7 @@ import { BlockedReasonNotice } from './blocked-reason-dialog';
 import { ChatDrawer } from './chat-drawer';
 import { ChecklistPanel } from './checklist-panel';
 import { DocumentPanel } from './document-panel';
-import { ChipSelect, DateChip } from './inline-cells';
+import { ChipSelect, DateChip, PriorityIcon } from './inline-cells';
 import { NodeHeader } from './node-header';
 import quick from './project-quick-panel.module.scss';
 import { TabActivity } from './tab-activity';
@@ -96,7 +100,7 @@ export function QuickStatusCell({
 }: {
   item: WorkItem;
   access: QuickItemAccess;
-  statusActions: WorkItemStatusActions;
+  statusActions: Pick<WorkItemStatusActions, 'changeStatus'>;
 }) {
   const { me, canWrite, canManage, canCancel, archived } = access;
   const editable = !lockedRecord(item, archived) && (canWrite || isWorkItemPerformer(item, me));
@@ -496,5 +500,41 @@ export function QuickWorkItemDialog({
         )}
       />
     </WorkItemDialog>
+  );
+}
+
+/**
+ * Chip mức ưu tiên của một việc: người có quyền ghi (hoặc người thực hiện việc) đổi ngay tại chỗ. Việc đã khoá, đã xong hay đã
+ * huỷ thì hiện `fallback` (nhãn chỉ xem của nơi gọi). Server kiểm lại quyền.
+ */
+export function QuickPriorityCell({
+  item,
+  access,
+  onPatch,
+  fallback,
+}: {
+  item: WorkItem;
+  access: QuickItemAccess;
+  onPatch: PatchItem;
+  fallback: ReactNode;
+}) {
+  const locked = lockedRecord(item, access.archived) || item.status === 'done' || item.status === 'cancelled';
+  const editable = !locked && (access.canWrite || isWorkItemPerformer(item, access.me));
+  if (!editable) return <>{fallback}</>;
+  const options = [...priorityKeys()]
+    .reverse()
+    .map((priority) => ({ value: priority, label: priorityLabel(priority), tone: priorityTone(priority) }));
+  if (!options.some((option) => option.value === item.priority)) {
+    options.push({ value: item.priority, label: priorityLabel(item.priority), tone: priorityTone(item.priority) });
+  }
+  return (
+    <ChipSelect
+      label={`Ưu tiên của ${item.code}`}
+      value={item.priority}
+      options={options}
+      toned={false}
+      lead={<PriorityIcon priority={item.priority} />}
+      onChange={(priority) => void onPatch(item, { priority: priority as WorkItemPriority }, 'Không đổi được mức ưu tiên.')}
+    />
   );
 }
