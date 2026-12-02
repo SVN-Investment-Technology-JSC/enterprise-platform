@@ -5,7 +5,7 @@ import { HrmContextService } from '../infrastructure/hrm-context.service';
 import { calculateTimesheet } from '../infrastructure/hrm-timesheet-calculation';
 import { adjustTimesheetLine } from '../infrastructure/hrm-timesheet-adjust';
 import { lockTimesheetPeriod, reopenTimesheetPeriod } from '../infrastructure/hrm-timesheet-period';
-import { HrmTimesheetBoardController, normalizeSearch } from './hrm-timesheet-board.controller';
+import { HrmTimesheetBoardController, clearBoardScanCache, normalizeSearch } from './hrm-timesheet-board.controller';
 
 jest.mock('@enterprise-platform/platform-identity', () => ({ PlatformIdentityService: class {} }));
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
@@ -97,7 +97,10 @@ function setup(permissions: string[], fixture: Partial<Fixture> = {}) {
   return { controller: new HrmTimesheetBoardController(service), fx, calls, audits, query };
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  clearBoardScanCache();
+});
 
 describe('GET /timesheet-board: phạm vi do server quyết định', () => {
   it('có hrm.timesheet.read: xem mọi nhân viên, canViewAll = true', async () => {
@@ -171,6 +174,32 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
       expect(firstPage.employees.length).toBe(Math.min(1, counts[flag]));
     }
     expect((await controller.board(req, PAST, undefined, undefined, undefined, undefined, undefined, 'ALL')).data.meta.total).toBe(2);
+  });
+
+  it('đệm quét ngắn: chuyển trang, đổi cờ lọc hay cỡ trang không tính lại cả tháng; thao tác ghi thì xoá đệm', async () => {
+    const { controller, calls } = setup(['hrm.timesheet.read', 'hrm.timesheet.calculate']);
+    const scans = () => calls.filter((c) => c.sql.includes('FROM hrm_schema.employee_directory') && Array.isArray(c.params[1])).length;
+    await controller.board(req, PAST);
+    const first = scans();
+    expect(first).toBeGreaterThan(0);
+    await controller.board(req, PAST, undefined, undefined, '2', '1');
+    await controller.board(req, PAST, undefined, undefined, '1', '50', undefined, 'ABNORMAL');
+    expect(scans()).toBe(first); // cùng tháng, cùng danh sách nhân viên: dùng lại kết quả quét
+    await controller.calculate(req, PAST);
+    await controller.board(req, PAST);
+    expect(scans()).toBeGreaterThan(first); // tính công xong phải quét lại để thấy số mới
+  });
+
+  it('đệm quét tách theo tháng và theo danh sách nhân viên (tìm kiếm khác nhau không dùng chung)', async () => {
+    const { controller, calls } = setup(['hrm.timesheet.read']);
+    const scans = () => calls.filter((c) => c.sql.includes('FROM hrm_schema.employee_directory') && Array.isArray(c.params[1])).length;
+    await controller.board(req, PAST);
+    const first = scans();
+    await controller.board(req, '2020-02');
+    expect(scans()).toBeGreaterThan(first);
+    const second = scans();
+    await controller.board(req, PAST, ME);
+    expect(scans()).toBeGreaterThan(second);
   });
 
   it('flag không hợp lệ: 400', async () => {
