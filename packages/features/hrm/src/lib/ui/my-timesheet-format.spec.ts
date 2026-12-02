@@ -61,10 +61,19 @@ describe('myCellText', () => {
     expect(myCellText(day({ date: '2026-09-20', status: 'FUTURE', workdayUnits: 0 }), today)).toBe('HC');
     expect(myCellText(day({ date: '2026-09-10', workdayUnits: 1 }), today)).toBe('1');
     expect(myCellText(day({ date: '2026-09-10', scheduledMinutes: 240, workdayUnits: 0.5 }), today)).toBe('0.5');
-    // Làm thiếu công trong ca đủ ngày vẫn hiện 1 (đỏ), phần thiếu nằm ở cột Công thiếu.
-    expect(myCellText(day({ date: '2026-09-10', workdayUnits: 0.5 }), today)).toBe('1');
+    // Làm thiếu công trong ca đủ ngày hiện đúng số công thực tế theo giờ chấm (đỏ), phần thiếu ở cột Công thiếu chỉ để tham khảo.
+    expect(myCellText(day({ date: '2026-09-10', workdayUnits: 0.5 }), today)).toBe('0.5');
     expect(myCellText(day({ date: '2026-09-10', status: 'ABSENT', workdayUnits: 0 }), today)).toBe('0');
   });
+  it('đi làm buổi sáng, đơn nghỉ chiều chưa duyệt: ô hiện công thực tế theo giờ chấm (đỏ), duyệt xong mới tính lại theo đơn', () => {
+    const pending = day({ date: '2026-09-10', status: 'EARLY_LEAVE', earlyLeaveMinutes: 245, lateMinutes: 6, workdayUnits: 0.49 });
+    expect(myCellText(pending, today)).toBe('0.49');
+    expect(gridCellView(pending, today)).toEqual({ type: 'units', text: '0.49', tone: 'bad' });
+    // Đơn nghỉ nửa ngày được duyệt: tính lại, hiện 0.5 xanh.
+    const approved = day({ date: '2026-09-10', status: 'UNPAID_LEAVE', leave: { requestId: 'l1', reasonName: null, paid: false, annual: false, days: 0.5 }, workdayUnits: 0.5 });
+    expect(myCellText(approved, today)).toBe('0.5');
+  });
+
   it('hôm nay chưa có chấm công vẫn là ngày chưa tới: hiện mã ca', () => {
     expect(myCellText(day({ date: today, status: 'FUTURE', workdayUnits: 0 }), today)).toBe('HC');
   });
@@ -326,13 +335,13 @@ import { gridCellView } from './my-timesheet-format';
 
 describe('gridCellView: ô ngày của bảng công nhiều nhân viên', () => {
   const TODAY = '2026-09-15';
-  it('ngày đã qua có công: hệ số công, 1 xanh; trễ hoặc sớm vẫn 1 đỏ (phần thiếu ở cột Công thiếu); nửa ngày có đơn 0.5 xanh; quên chấm công 0 đỏ', () => {
+  it('ngày đã qua có công: hệ số công, 1 xanh; trễ hoặc sớm hiện công thực tế theo giờ chấm, màu đỏ; nửa ngày có đơn 0.5 xanh; quên chấm công 0 đỏ', () => {
     expect(gridCellView(day(), TODAY)).toEqual({ type: 'units', text: '1', tone: 'ok' });
     // Ca sáng T7 (240 phút) làm đủ là 0.5 công và vẫn xanh; trễ trong ca đó thì đỏ.
     expect(gridCellView(day({ scheduledMinutes: 240, paidMinutes: 240, workdayUnits: 0.5 }), TODAY)).toEqual({ type: 'units', text: '0.5', tone: 'ok' });
-    expect(gridCellView(day({ status: 'LATE', lateMinutes: 20, scheduledMinutes: 240, paidMinutes: 220, workdayUnits: 0.46 }), TODAY)).toEqual({ type: 'units', text: '0.5', tone: 'bad' });
-    expect(gridCellView(day({ status: 'LATE', lateMinutes: 10, workdayUnits: 0.9333 }), TODAY)).toEqual({ type: 'units', text: '1', tone: 'bad' });
-    expect(gridCellView(day({ status: 'EARLY_LEAVE', earlyLeaveMinutes: 5, workdayUnits: 0.9 }), TODAY)).toEqual({ type: 'units', text: '1', tone: 'bad' });
+    expect(gridCellView(day({ status: 'LATE', lateMinutes: 20, scheduledMinutes: 240, paidMinutes: 220, workdayUnits: 0.46 }), TODAY)).toEqual({ type: 'units', text: '0.46', tone: 'bad' });
+    expect(gridCellView(day({ status: 'LATE', lateMinutes: 10, workdayUnits: 0.9333 }), TODAY)).toEqual({ type: 'units', text: '0.93', tone: 'bad' });
+    expect(gridCellView(day({ status: 'EARLY_LEAVE', earlyLeaveMinutes: 5, workdayUnits: 0.9 }), TODAY)).toEqual({ type: 'units', text: '0.9', tone: 'bad' });
     expect(gridCellView(day({ status: 'ANNUAL_LEAVE', leave: { requestId: 'l1', reasonName: null, paid: true, annual: true, days: 0.5 }, workdayUnits: 1 }), TODAY)).toEqual({ type: 'units', text: '1P', tone: 'ok' });
     expect(gridCellView(day({ status: 'ABNORMAL', anomalies: ['MISSING_CHECK_OUT'], workedMinutes: 0, workdayUnits: 0 }), TODAY)).toEqual({ type: 'units', text: '0', tone: 'bad' });
   });
