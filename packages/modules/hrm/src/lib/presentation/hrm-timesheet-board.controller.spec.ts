@@ -345,12 +345,21 @@ describe('POST /timesheet-months/:month/close (chốt công)', () => {
     expect(calculateTimesheet).not.toHaveBeenCalled();
   });
 
-  it('đủ điều kiện: tính lại rồi khóa bằng luật khóa sẵn có, có audit', async () => {
+  it('chưa có lần tính công khớp dữ liệu (calculated_at trống): tính lại rồi khóa bằng luật khóa sẵn có, có audit', async () => {
     const { controller, audits } = setup(['hrm.timesheet.calculate'], { periods: [period()] });
     await controller.close(req, PAST);
     expect(calculateTimesheet).toHaveBeenCalledWith(expect.anything(), 'tenant', 'p1');
     expect(lockTimesheetPeriod).toHaveBeenCalledWith(expect.anything(), 'tenant', 'p1', USER);
     expect(audits).toEqual(expect.arrayContaining(['TIMESHEET_CALCULATED', 'TIMESHEET_MONTH_CLOSED']));
+  });
+
+  it('bảng công đã tính và dữ liệu không đổi từ đó (calculated_at còn): chốt công chỉ khóa, không tính lại', async () => {
+    const { controller, audits } = setup(['hrm.timesheet.calculate'], { periods: [period({ calculated_at: '2020-02-01T01:00:00.000Z' })] });
+    await controller.close(req, PAST);
+    expect(calculateTimesheet).not.toHaveBeenCalled();
+    expect(lockTimesheetPeriod).toHaveBeenCalledWith(expect.anything(), 'tenant', 'p1', USER);
+    expect(audits).toContain('TIMESHEET_MONTH_CLOSED');
+    expect(audits).not.toContain('TIMESHEET_CALCULATED');
   });
 
   it('sau khi tính còn dòng ABNORMAL: vẫn khóa (ngày đó 0 công, HR xử lý sau)', async () => {

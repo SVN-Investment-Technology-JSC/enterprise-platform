@@ -12,6 +12,7 @@ import {
   dayTone,
   hoursDecimal,
   isFutureDay,
+  hasPendingRequest,
   isHolidayDay,
   isLateOrEarly,
   monthRequests,
@@ -72,6 +73,14 @@ describe('myCellText', () => {
     // Đơn nghỉ nửa ngày được duyệt: tính lại, hiện 0.5 xanh.
     const approved = day({ date: '2026-09-10', status: 'UNPAID_LEAVE', leave: { requestId: 'l1', reasonName: null, paid: false, annual: false, days: 0.5 }, workdayUnits: 0.5 });
     expect(myCellText(approved, today)).toBe('0.5');
+  });
+
+  it('hasPendingRequest: chỉ đơn chờ duyệt mới đánh dấu ô', () => {
+    const request = (status: string) => ({ kind: 'LEAVE', id: 'r1', status, label: 'Nghỉ không lương' }) as never;
+    expect(hasPendingRequest(day({ requests: [request('PENDING')] }))).toBe(true);
+    expect(hasPendingRequest(day({ requests: [request('APPROVED'), request('REJECTED')] }))).toBe(false);
+    expect(hasPendingRequest(day({ requests: [] }))).toBe(false);
+    expect(hasPendingRequest(undefined)).toBe(false);
   });
 
   it('hôm nay chưa có chấm công vẫn là ngày chưa tới: hiện mã ca', () => {
