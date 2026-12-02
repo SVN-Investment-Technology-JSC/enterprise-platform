@@ -363,9 +363,9 @@ export type ProcedureAttachmentDeleteVerdict =
  * - Quản trị quy trình (`isOverride`): xoá được mọi tệp ở mọi trạng thái hồ sơ, kể cả tệp hệ thống và bằng chứng đầu
  *   việc đã xong.
  * - Hồ sơ không còn chạy (hoàn thành, huỷ, từ chối, huỷ hiệu lực): chỉ quản trị.
- * - Hồ sơ đang chạy: người tải tệp lên xoá được tệp của chính mình; người khởi tạo (hoặc người tạo hộ), người giữ vai A
- *   ở bất kỳ bước nào, và người đang có phần việc ở bước hiện tại (cùng điều kiện được đính kèm tệp) xoá được mọi tệp
- *   của hồ sơ.
+ * - Hồ sơ đang chạy: mọi người có liên quan đến hồ sơ xoá được mọi tệp của hồ sơ (không chỉ người tải lên): người khởi tạo
+ *   (hoặc người tạo hộ), người giữ vai bất kỳ ở bất kỳ bước nào (kể cả theo dõi), người được uỷ quyền, người được giao đầu việc
+ *   và người đang có phần việc ở bước hiện tại. Quyền xem toàn bộ hồ sơ (chỉ đọc) không đủ để xoá.
  * - Hai tệp không thuộc nhóm trên dù là người của hồ sơ: tệp hệ thống sinh (bảng kê) và bằng chứng của đầu việc đã hoàn
  *   thành (xoá sẽ làm đầu việc "xong" mà không còn bằng chứng); chỉ quản trị xoá.
  * - Tệp gắn bước đã hoàn thành thì KHÔNG khoá: tải nhầm vào bước cũ vẫn sửa được. Dấu vết nằm ở nhật ký hồ sơ.
@@ -403,17 +403,18 @@ export function evaluateProcedureAttachmentDelete(
       message: 'Tệp là bằng chứng của đầu việc đã hoàn thành: chỉ quản trị quy trình mới xoá được.',
     };
   }
-  const mayDeleteAny =
-    instance.initiatedBy === actor.userId ||
+  // Mọi người có mặt trong hồ sơ đều xoá được mọi tệp (không chỉ người tải lên): người khởi tạo, người tạo hộ, người giữ vai ở bất
+  // kỳ bước nào (kể cả I theo dõi), người được uỷ quyền, người được giao đầu việc và người đang có phần việc ở bước hiện tại.
+  // Quyền "xem toàn bộ hồ sơ" (chỉ đọc) và quản trị override không đi qua cửa này: quản trị đã được cho phép ở trên.
+  const involved =
     instance.createdOnBehalfBy?.userId === actor.userId ||
-    holdsProcedureRole(instance, actor, 'A') ||
+    isProcedureParticipant(instance, { ...actor, isOverride: false, canReadAllInstances: false }) ||
     canActOnCurrentStep(instance, actor);
-  if (attachment.uploadedBy === actor.userId || mayDeleteAny) return { allowed: true };
+  if (attachment.uploadedBy === actor.userId || involved) return { allowed: true };
   return {
     allowed: false,
     code: 'forbidden',
-    message:
-      'Chỉ người tải tệp lên, người khởi tạo, người đang xử lý bước hiện tại hoặc người duyệt hồ sơ mới xoá được tài liệu.',
+    message: 'Chỉ người có liên quan đến hồ sơ (người khởi tạo, người xử lý, người duyệt, người theo dõi) mới xoá được tài liệu.',
   };
 }
 

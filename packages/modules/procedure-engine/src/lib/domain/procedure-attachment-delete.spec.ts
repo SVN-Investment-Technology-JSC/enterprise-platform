@@ -64,25 +64,28 @@ const allowed = (inst: ProcedureInstance, who: ProcedureActor, f = file('someone
   evaluateProcedureAttachmentDelete(inst, who, f).allowed;
 
 describe('evaluateProcedureAttachmentDelete', () => {
-  it('người tải tệp xoá được tệp của chính mình khi hồ sơ đang chạy', () => {
-    // `viewer` chỉ có vai I nhưng đã tải tệp (bổ sung trước khi đổi phân công): vẫn xoá được tệp của mình.
-    expect(allowed(instance(), actor('viewer'), file('viewer'))).toBe(true);
-    expect(allowed(instance(), actor('viewer'), file('worker'))).toBe(false);
+  it('người tải tệp xoá được tệp của chính mình dù không còn liên quan đến hồ sơ', () => {
+    expect(allowed(instance(), actor('stranger'), file('stranger'))).toBe(true);
   });
 
-  it('người khởi tạo, người tạo hộ, người giữ vai A và người đang xử lý bước hiện tại xoá được tệp của người khác', () => {
+  it('mọi người có liên quan đến hồ sơ xoá được tệp của người khác, không chỉ người tải lên', () => {
     expect(allowed(instance(), actor('starter'))).toBe(true);
     expect(allowed(instance({ createdOnBehalfBy: { userId: 'proxy', displayName: 'Hộ' } } as never), actor('proxy'))).toBe(true);
     expect(allowed(instance(), actor('approver'))).toBe(true);
     expect(allowed(instance(), actor('worker'))).toBe(true);
-  });
-
-  it('người không liên quan, người chỉ xem (vai I) và người của bước chưa tới lượt (không phải vai A) bị từ chối', () => {
+    // Người chỉ theo dõi (vai I) và người của bước chưa tới lượt cũng là người trong hồ sơ.
     const inst = instance();
     inst.steps[1].assignments.push({ id: 'a4', role: 'R', subjectType: 'user', subjectId: 'later' } as never);
-    for (const who of ['stranger', 'viewer', 'later']) {
-      const verdict = evaluateProcedureAttachmentDelete(inst, actor(who), file('someone'));
-      expect(verdict).toMatchObject({ allowed: false, code: 'forbidden' });
+    expect(allowed(inst, actor('viewer'), file('worker'))).toBe(true);
+    expect(allowed(inst, actor('later'), file('worker'))).toBe(true);
+  });
+
+  it('người không liên quan đến hồ sơ và người chỉ có quyền xem toàn bộ hồ sơ (chỉ đọc) bị từ chối', () => {
+    for (const who of [actor('stranger'), actor('reader', { canReadAllInstances: true })]) {
+      expect(evaluateProcedureAttachmentDelete(instance(), who, file('someone'))).toMatchObject({
+        allowed: false,
+        code: 'forbidden',
+      });
     }
   });
 
