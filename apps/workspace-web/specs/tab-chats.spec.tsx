@@ -228,7 +228,7 @@ describe('Màn "Trao đổi công việc"', () => {
     expect(bodies).toEqual(['Tin 1', 'Tin 2', 'Tin 3', 'Tin 4', 'Tin 5', 'Tin 6', 'Tin 7']);
   });
 
-  it('trả lời hiện lồng dưới tin gốc; tin đã thu hồi hiện dòng thu hồi', async () => {
+  it('trả lời hiện lồng dưới tin gốc; tin đã xoá biến mất luôn, không hiện dòng thu hồi', async () => {
     mount({
       3: [
         message('m1', 'Gốc', 1),
@@ -237,7 +237,7 @@ describe('Màn "Trao đổi công việc"', () => {
       ],
     });
     expect(await screen.findByText('Trả lời gốc', { selector: 'p' })).toBeTruthy();
-    expect(screen.getByText('Tin nhắn đã được thu hồi.')).toBeTruthy();
+    expect(screen.queryByText('Tin nhắn đã được thu hồi.')).toBeNull();
     const reply = screen.getByText('Trả lời gốc', { selector: 'p' });
     expect(reply.closest('[class*="chatFeedReply"]')).not.toBeNull();
   });

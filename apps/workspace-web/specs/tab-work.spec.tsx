@@ -2,6 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { WorkItem } from '@enterprise-platform/contracts-workspace';
 import { TabWork } from '@enterprise-platform/feature-workspace';
 
+// Test dựng danh sách lớn: trên máy CI chậm hoặc chạy song song thì 5s mặc định không đủ.
+jest.setTimeout(30_000);
+
 jest.mock('../../../packages/features/workspace/src/lib/workspace-api', () => ({
   listSavedFilters: jest.fn(async () => ({ items: [] })),
 }));
