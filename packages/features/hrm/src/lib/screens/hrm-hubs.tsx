@@ -25,7 +25,6 @@ const ProfileScreen = lazyScreen(() => import('./profile-screen'));
 const PayslipsScreen = lazyScreen(() => import('./payslips-screen'));
 const EmployeesScreen = lazyScreen(() => import('./employees-screen'));
 const PersonnelDecisionsScreen = lazyScreen(() => import('./personnel-decisions-screen'));
-const SecondmentsScreen = lazyScreen(() => import('./secondments-screen'));
 const LeaveBalancesScreen = lazyScreen(() => import('./leave-balances-screen'));
 const LeaveAdjustmentHistoryScreen = lazyScreen(() => import('./leave-adjustment-history-screen'));
 const CompOffScreen = lazyScreen(() => import('./comp-off-screen'));
@@ -65,7 +64,6 @@ const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
   '/employees': {
     employees: EmployeesScreen,
     decisions: PersonnelDecisionsScreen,
-    secondments: SecondmentsScreen,
   },
   '/leave': { balances: LeaveBalancesScreen, adjustments: LeaveAdjustmentHistoryScreen, 'comp-off': CompOffScreen },
   '/timekeeping': {

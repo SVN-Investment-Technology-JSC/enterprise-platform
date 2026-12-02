@@ -132,6 +132,8 @@ export const hrmPagePermissions: Record<string, HrmAction[]> = {
   '/profile': hubPagePermissions('/profile'),
   // Trang gộp tab: quyền trang = hợp quyền các tab (hrm-hub-tabs.ts); từng tab tự ẩn theo quyền riêng.
   '/employees': hubPagePermissions('/employees'),
+  // Điều động nhân viên: trang riêng ở nhóm Quản lý, chỉ người có quyền lập lệnh điều động.
+  '/secondments': ['hrm.secondment.manage'],
   '/leave': hubPagePermissions('/leave'),
   '/timekeeping': hubPagePermissions('/timekeeping'),
   '/reports': hubPagePermissions('/reports'),

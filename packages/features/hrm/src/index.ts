@@ -49,6 +49,7 @@ export * from './lib/utils';
 export { default as AdvancesScreen } from './lib/screens/advances-screen';
 
 export { default as PersonnelDecisionsScreen } from './lib/screens/personnel-decisions-screen';
+export { default as SecondmentsScreen } from './lib/screens/secondments-screen';
 export * from './lib/hrm-personnel-decisions-api';
 export * from './lib/personnel-decision-rules';
 export { PersonnelDecisionDialog } from './lib/ui/personnel-decision-dialog';
