@@ -278,6 +278,7 @@ export function WorkspaceBoard({
   loadHistory,
   loadInstance,
   loadAttachments,
+  attachmentsRefreshKey,
 }: {
   /**
    * Hồ sơ lịch sử 1Office theo trang (`GET /v1/history`): hiện dưới danh sách ở các tab Hoàn thành / Đã huỷ / Tất cả.
@@ -291,6 +292,8 @@ export function WorkspaceBoard({
    * không có trong `attachments` (màn cha chỉ nạp tệp của hồ sơ trong `instances`). Vắng thì hồ sơ lịch sử không có tệp.
    */
   loadAttachments?: (instanceId: string) => Promise<ProcedureAttachment[]>;
+  /** Đổi giá trị này để nạp lại tệp của hồ sơ đang mở (màn cha tăng sau mỗi lần nạp lại dữ liệu). */
+  attachmentsRefreshKey?: number;
   /**
    * Giao diện mới: nạp lại danh sách sau khi duyệt / không duyệt hàng loạt trên bảng (vắng thì nạp lại từng hồ sơ đã chọn
    * bằng `onRefreshInstance`).
@@ -468,6 +471,7 @@ export function WorkspaceBoard({
   const [historyCounts, setHistoryCounts] = useState<ProcedureHistoryCounts>();
   const [historyPage, setHistoryPage] = useState<ProcedureHistoryPage>();
   const [historyOffset, setHistoryOffset] = useState(0);
+  const [historyPageSize, setHistoryPageSize] = useState(HISTORY_PAGE_SIZE);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string>();
   /** Hồ sơ lịch sử đang mở (bấm từ bảng lịch sử hay mở qua đường dẫn): giữ khi trang lịch sử đổi. */
@@ -505,7 +509,7 @@ export function WorkspaceBoard({
         to: to || undefined,
         sort: 'newest',
         offset: historyOffset,
-        limit: HISTORY_PAGE_SIZE,
+        limit: historyPageSize,
       })
         .then((page) => {
           if (!live) return;
@@ -524,7 +528,7 @@ export function WorkspaceBoard({
       live = false;
       clearTimeout(timer);
     };
-  }, [loadHistory, showHistory, filter, query, from, to, historyOffset]);
+  }, [loadHistory, showHistory, filter, query, from, to, historyOffset, historyPageSize]);
   // Mở thẳng một hồ sơ lịch sử qua đường dẫn: không có trong `instances` nên hỏi riêng, rồi đưa về đúng tab của nó.
   useEffect(() => {
     if (!initialInstanceId || !loadInstance || deepLinked.current === initialInstanceId) return;
@@ -593,32 +597,34 @@ export function WorkspaceBoard({
   useEffect(() => (selected?.id ? retainProcedureRoom(selected.id) : undefined), [selected?.id]);
   // Hồ sơ lịch sử 1Office đang mở: tệp của nó nạp riêng theo id rồi ghép vào danh sách tệp (đếm ở tab, liệt kê ở
   // "Tệp & tài liệu"). Đổi sang hồ sơ khác trước khi nạp xong thì bỏ kết quả cũ.
-  const historySelectedId = selected && isProcedureHistoryInstance(selected) ? selected.id : undefined;
-  const [historyFiles, setHistoryFiles] = useState<{
+  // Tệp đính kèm CHỈ nạp cho hồ sơ đang mở (không nạp cho cả danh sách: mỗi hồ sơ một request làm trang Hồ sơ xử lý bắn
+  // hàng trăm request mỗi lần tải lại). Nạp lại khi chuyển hồ sơ và khi màn cha báo đã có thay đổi
+  // (`attachmentsRefreshKey`, ví dụ sau khi tải tệp lên). Đổi hồ sơ trước khi nạp xong thì bỏ kết quả cũ.
+  const openedId = selected?.id;
+  const [openedFiles, setOpenedFiles] = useState<{
     readonly instanceId: string;
     readonly files: readonly ProcedureAttachment[];
   }>();
   useEffect(() => {
-    if (!historySelectedId || !loadAttachments) return;
+    if (!openedId || !loadAttachments) return;
     let live = true;
-    loadAttachments(historySelectedId)
+    loadAttachments(openedId)
       .then((files) => {
-        if (live) setHistoryFiles({ instanceId: historySelectedId, files });
+        if (live) setOpenedFiles({ instanceId: openedId, files });
       })
       .catch(() => {
-        if (live) setHistoryFiles({ instanceId: historySelectedId, files: [] });
+        if (live) setOpenedFiles({ instanceId: openedId, files: [] });
       });
     return () => {
       live = false;
     };
-  }, [historySelectedId, loadAttachments]);
-  const attachments = useMemo(
-    () =>
-      historyFiles && historyFiles.instanceId === historySelectedId
-        ? [...engineAttachments, ...historyFiles.files]
-        : engineAttachments,
-    [engineAttachments, historyFiles, historySelectedId],
-  );
+  }, [openedId, loadAttachments, attachmentsRefreshKey]);
+  const attachments = useMemo(() => {
+    if (!openedFiles || openedFiles.instanceId !== openedId) return engineAttachments;
+    const known = new Set(openedFiles.files.map((file) => file.id));
+    return [...engineAttachments.filter((file) => !known.has(file.id)), ...openedFiles.files];
+  }, [engineAttachments, openedFiles, openedId]);
+
   // Tên người tải tệp: theo sơ đồ tổ chức, thiếu thì theo nhật ký của hồ sơ (người đã nghỉ, dữ liệu 1Office).
   const memberNames = useMemo(
     () => new Map((organization?.members ?? []).map((member) => [member.userId, member.displayName])),
@@ -938,6 +944,11 @@ export function WorkspaceBoard({
       error={historyError}
       offset={historyOffset}
       onOffset={setHistoryOffset}
+      pageSize={historyPageSize}
+      onPageSize={(size) => {
+        setHistoryPageSize(size);
+        setHistoryOffset(0);
+      }}
       onOpen={openHistory}
       openId={selected?.id}
     />
