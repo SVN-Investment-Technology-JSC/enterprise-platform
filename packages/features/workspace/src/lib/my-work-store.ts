@@ -4,6 +4,7 @@ import {
   MY_WORK_DEFAULT_PAGE_SIZE,
   MY_WORK_SEARCH_FIELDS,
   type MyWorkFilter,
+  type MyWorkFocus,
   type MyWorkItemsPage,
   type MyWorkOverview,
   type MyWorkSearch,
@@ -29,6 +30,7 @@ export interface MyWorkGroupItemsArgs {
   readonly projectId: string;
   readonly status?: MyWorkFilter['status'];
   readonly priority?: MyWorkFilter['priority'];
+  readonly focus?: MyWorkFocus;
   readonly sort: MyWorkSortKey;
   readonly page: number;
   readonly pageSize: number;
@@ -36,6 +38,7 @@ export interface MyWorkGroupItemsArgs {
 }
 
 export interface MyWorkStandaloneArgs {
+  readonly focus?: MyWorkFocus;
   readonly sort: MyWorkSortKey;
   readonly page: number;
   readonly pageSize: number;
@@ -80,10 +83,10 @@ export const myWorkApi = createApi({
       providesTags: () => ['MyWork'],
     }),
     myWorkGroupItems: build.query<MyWorkItemsPage, MyWorkGroupItemsArgs>({
-      queryFn: async ({ projectId, status, priority, sort, page, pageSize, search }) => {
+      queryFn: async ({ projectId, status, priority, focus, sort, page, pageSize, search }) => {
         try {
           return {
-            data: await api.loadMyWorkGroupItems(projectId, { status, priority }, sort, page, pageSize, search),
+            data: await api.loadMyWorkGroupItems(projectId, { status, priority, focus }, sort, page, pageSize, search),
           };
         } catch (cause) {
           return failure(cause, 'Không tải được công việc của dự án.');
@@ -92,9 +95,9 @@ export const myWorkApi = createApi({
       providesTags: () => ['MyWork'],
     }),
     myWorkStandalone: build.query<MyWorkStandalonePage, MyWorkStandaloneArgs>({
-      queryFn: async ({ sort, page, pageSize, search }) => {
+      queryFn: async ({ sort, page, pageSize, search, focus }) => {
         try {
-          return { data: await api.loadMyWorkStandalonePage(sort, page, pageSize, search) };
+          return { data: await api.loadMyWorkStandalonePage(sort, page, pageSize, search, focus) };
         } catch (cause) {
           return failure(cause, 'Không tải được công việc ngoài dự án.');
         }
@@ -117,6 +120,8 @@ export interface MyWorkUiState {
   readonly status: string;
   readonly priority: string;
   readonly projectId: string;
+  /** Tab đầu trang đang chọn (đang mở / quá hạn / xong tuần này); rỗng là không chọn tab nào. */
+  readonly focus: '' | MyWorkFocus;
   readonly sort: MyWorkSortKey;
   /** Mã các dự án đang mở nhóm. */
   readonly expanded: readonly string[];
@@ -133,6 +138,7 @@ const initialUi: MyWorkUiState = {
   status: '',
   priority: '',
   projectId: '',
+  focus: '',
   sort: 'due',
   expanded: [],
   standaloneOpen: false,
@@ -148,6 +154,11 @@ const uiSlice = createSlice({
     /** Đổi bộ lọc thì mọi nhóm về trang 1: số việc của nhóm có thể đã khác. */
     setFilter(state, action: PayloadAction<Partial<Pick<MyWorkUiState, 'status' | 'priority' | 'projectId'>>>) {
       Object.assign(state, action.payload);
+      state.pages = {};
+    },
+    /** Bấm một ô số liệu đầu trang: chọn tab đó; bấm lại tab đang chọn (hoặc truyền rỗng) thì bỏ chọn. Về trang 1 mọi nhóm. */
+    toggleFocus(state, action: PayloadAction<MyWorkFocus | ''>) {
+      state.focus = state.focus === action.payload ? '' : action.payload;
       state.pages = {};
     },
     setSort(state, action: PayloadAction<MyWorkSortKey>) {
@@ -212,6 +223,7 @@ export function useMyWorkUi() {
     () => ({
       setFilter: (patch: Partial<Pick<MyWorkUiState, 'status' | 'priority' | 'projectId'>>) =>
         dispatch(uiSlice.actions.setFilter(patch)),
+      toggleFocus: (focus: MyWorkFocus | '') => dispatch(uiSlice.actions.toggleFocus(focus)),
       setSort: (sort: MyWorkSortKey) => dispatch(uiSlice.actions.setSort(sort)),
       clearFilter: () => dispatch(uiSlice.actions.clearFilter()),
       setSearch: (search: { q: string; fields: readonly MyWorkSearchField[] }) =>
