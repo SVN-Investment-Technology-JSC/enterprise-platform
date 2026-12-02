@@ -95,7 +95,13 @@ import {
   snapshotApprovalExceptions,
 } from '../domain/procedure-approval-exception.js';
 import { ProcedureEngineError } from '../domain/procedure-engine.error.js';
-import { hasFinanceVoucher, isFinanceStep, isFinanceStepWaiting, normalizeStepIntegrations } from '../domain/procedure-finance-step.js';
+import {
+  evaluateFinanceUnpost,
+  hasFinanceVoucher,
+  isFinanceStep,
+  isFinanceStepWaiting,
+  normalizeStepIntegrations,
+} from '../domain/procedure-finance-step.js';
 import {
   missingRequiredAttributes,
   normalizeAttributeDefinitions,
@@ -137,8 +143,10 @@ import {
   type FinanceVoucherLinkedPayload,
   type FinanceVoucherPostedPayload,
   type FinanceVoucherReturnedPayload,
+  type FinanceVoucherUnpostedPayload,
   type ProcedureFinanceStepCanActRequest,
   type ProcedureFinanceStepCanActResponse,
+  type ProcedureFinanceUnpostCheckResponse,
   type ProcedureFinanceVoucherKind,
   type ProcedureValidationReport,
   type ProcedureGatewayDecision,
@@ -1333,6 +1341,29 @@ export class ProcedureEngineApplication {
         positionIds: [],
       };
     return evaluateFinanceStepActor(instance, stepInstanceId, activation, actor);
+  }
+
+  /**
+   * Tài chính hỏi TRƯỚC khi huỷ ghi sổ phiếu của bước Tài chính (chỉ đọc): hồ sơ có mở lại được về bước đó không (xem
+   * `evaluateFinanceUnpost`). Không mở lại được thì Tài chính không đổi gì và báo lý do cho kế toán.
+   */
+  async checkFinanceUnpostForService(
+    tenantId: string,
+    instanceId: string,
+    stepInstanceId: string,
+    activation: number,
+  ): Promise<ProcedureFinanceUnpostCheckResponse> {
+    if (!Number.isInteger(activation) || activation < 1) {
+      throw new ProcedureEngineError('validation', 'Cần activation (số nguyên dương).');
+    }
+    const instances = (await this.store.read(tenantId)).instances;
+    const evaluation = evaluateFinanceUnpost(
+      instances,
+      instances.find((candidate) => candidate.id === instanceId),
+      stepInstanceId,
+      activation,
+    );
+    return evaluation.allowed ? { allowed: true } : { allowed: false, reason: evaluation.reason };
   }
 
   /** Ngừng nhận hồ sơ mới / lưu trữ bản nháp, nhưng giữ nguyên cấu hình và các hồ sơ đã khởi tạo. */
@@ -5302,6 +5333,93 @@ export class ProcedureEngineApplication {
         actorName,
         summary: `Kế toán trả hồ sơ về từ bước ${step.name}.`,
         comment: reason,
+        createdAt: now,
+        stepInstanceId: step.id,
+        idempotencyKey,
+      });
+      state.idempotency[idempotencyKey] = instance.id;
+    });
+  }
+
+  /**
+   * Tài chính đã HUỶ GHI SỔ phiếu của bước: hồ sơ (đã hoàn thành, hoặc đã đi tiếp một bước chưa ai đụng tới) mở lại về bước Tài chính
+   * cho tới khi phiếu được ghi sổ lại. Tái dùng đường Hoàn duyệt (`withdrawApproval`): đoạn đường tới bước kế và quyết định rẽ
+   * nhánh sau bước này hết hiệu lực nhưng không xoá dấu vết, đồng hồ SLA của bước chạy lại. Tài chính đã giữ sẵn phiếu nháp ở lần
+   * kích hoạt `newActivation`, nên bước nhận luôn lần này (trạng thái `linked`, không phát yêu cầu tạo phiếu mới) để lần ghi sổ lại
+   * không bị khoá idempotency của lần cũ chặn.
+   *
+   * Sự kiện không còn khớp (lần kích hoạt cũ, hồ sơ đã đổi) thì bỏ qua; nếu bước vẫn đúng là bước đã ghi sổ nhưng hồ sơ không còn mở
+   * lại được (vd. bước sau đã được xử lý trong lúc chờ) thì để lại cảnh báo trong nhật ký vì hai bên đang lệch nhau.
+   */
+  async applyFinanceVoucherUnposted(tenantId: string, payload: FinanceVoucherUnpostedPayload): Promise<void> {
+    const snapshot = (await this.store.read(tenantId)).instances.find((candidate) => candidate.id === payload?.instanceId);
+    if (!snapshot) return;
+    const managers = needsManagerChain(snapshot)
+      ? (await this.loadManagers(tenantId, snapshot.initiatedBy, snapshot.initiatorPositionId, true)).managers
+      : undefined;
+
+    await this.store.transaction(tenantId, (state) => {
+      const idempotencyKey = `finance:unposted:${payload.stepInstanceId}:${payload.activation}`;
+      if (state.idempotency[idempotencyKey]) return;
+      const instance = state.instances.find((candidate) => candidate.id === payload.instanceId);
+      if (!instance) return;
+      const evaluation = evaluateFinanceUnpost(state.instances, instance, payload.stepInstanceId, payload.activation);
+      const now = this.clock.now().toISOString();
+      const actorName = payload.actorName?.trim() || 'Kế toán';
+      if (!evaluation.allowed) {
+        // Chỉ cảnh báo khi đúng là bước đã ghi sổ ở lần đó: sự kiện muộn của lần cũ thì im lặng bỏ qua.
+        const posted = instance.steps.find((candidate) => candidate.id === payload.stepInstanceId)?.financeVoucher;
+        if (posted?.state === 'posted' && posted.activation === payload.activation) {
+          instance.activity.unshift({
+            id: this.ids.next(),
+            action: 'comment',
+            actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+            actorName: 'Hệ thống',
+            summary: `Cảnh báo: ${actorName} đã huỷ ghi sổ ${payload.code} nhưng hồ sơ không mở lại được: ${evaluation.reason}`,
+            createdAt: now,
+            stepInstanceId: payload.stepInstanceId,
+            idempotencyKey: `${idempotencyKey}:warning`,
+          });
+          // Giao lại sự kiện không thêm cảnh báo thứ hai.
+          state.idempotency[idempotencyKey] = instance.id;
+        }
+        return;
+      }
+      const { plan, step } = evaluation;
+      ensurePath(instance);
+      withdrawApproval(
+        instance,
+        plan,
+        this.flowContext(now, managers),
+        (target) => this.resetStepWork(instance, target),
+        (target) => this.stopStepClock(target),
+      );
+      // Hồ sơ đã hoàn thành thì quay lại đang chạy; đang chạy thì đã nằm ở bước Tài chính nhờ `withdrawApproval`.
+      instance.status = 'running';
+      instance.completedAt = undefined;
+      instance.currentStepId = step.id;
+      step.stageDecisions = undefined;
+      const voucher = step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>;
+      step.financeVoucher = {
+        activation: payload.newActivation,
+        state: 'linked',
+        requestedAt: voucher.requestedAt,
+        voucherId: payload.voucherId,
+        code: payload.code,
+        ...(voucher.amount !== undefined ? { amount: voucher.amount } : {}),
+        updatedAt: now,
+      };
+      recomputeProgress(instance);
+      // `withdraw` (không phải `return`): đây là rút lại chính thao tác ghi sổ. Dòng này đứng cuối nhật ký nên người nào cũng
+      // không còn kế hoạch Hoàn duyệt (`findWithdrawPlan` chỉ xét `complete`/`approve`), và người tạo hồ sơ không bị báo "đã xử lý
+      // bước" vì hồ sơ vừa từ hoàn thành về đang chạy.
+      instance.activity.unshift({
+        id: this.ids.next(),
+        action: 'withdraw',
+        actorId: payload.actorId,
+        actorName,
+        summary: `${actorName} đã huỷ ghi sổ ${payload.code}; hồ sơ quay lại bước “${step.name}” chờ ghi sổ.`,
+        comment: payload.reason?.trim() || undefined,
         createdAt: now,
         stepInstanceId: step.id,
         idempotencyKey,

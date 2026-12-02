@@ -7,6 +7,7 @@ import {
   FINANCE_VOUCHER_LINKED,
   FINANCE_VOUCHER_POSTED,
   FINANCE_VOUCHER_RETURNED,
+  FINANCE_VOUCHER_UNPOSTED,
   roundMoney,
   type FinanceSourceLockedField,
   type FinanceStepAssigneeSubject,
@@ -17,6 +18,7 @@ import {
   type FinanceVoucherLinkedPayload,
   type FinanceVoucherPostedPayload,
   type FinanceVoucherReturnedPayload,
+  type FinanceVoucherUnpostedPayload,
   type FinanceVoucherSource,
   type FinanceVoucherSourceStatus,
 } from '@enterprise-platform/contracts-finance';
@@ -33,6 +35,7 @@ import {
   postApproval,
   postReversal,
   reversalBlocker,
+  reverseLedgerForUnpost,
   sourceEventFields,
   sourceRequester,
   submitErrors,
@@ -231,7 +234,7 @@ export async function emitSourceEvent(
   tenantId: string,
   type: string,
   voucherId: string,
-  payload: FinanceVoucherLinkedPayload | FinanceVoucherPostedPayload | FinanceVoucherReturnedPayload,
+  payload: FinanceVoucherLinkedPayload | FinanceVoucherPostedPayload | FinanceVoucherReturnedPayload | FinanceVoucherUnpostedPayload,
 ): Promise<void> {
   const event = createIntegrationEvent({
     id: randomUUID(),
@@ -684,6 +687,63 @@ export async function postSourcedVoucher(
     postedByName: actor.displayName,
     ...fields,
   });
+}
+
+/**
+ * HUỶ GHI SỔ phiếu từ hồ sơ Quy trình đã ghi sổ: ghi bút toán đảo (hôm nay), đưa phiếu về nháp, nguồn về chờ ghi sổ với lần kích
+ * hoạt MỚI (`activation + 1`) rồi báo Quy trình mở lại hồ sơ về bước Tài chính. Mã phiếu chính thức giữ nguyên (ghi sổ lại không cấp
+ * mã mới). Lần kích hoạt mới là khoá để lần ghi sổ lại không bị khoá idempotency của lần cũ chặn. Chỉ nguồn Quy trình: nguồn Bán
+ * hàng đảo theo luồng riêng. Người gọi đã kiểm quyền và đã hỏi Procedure (`unpost-check`) NGOÀI giao dịch.
+ */
+export async function unpostSourcedVoucher(
+  db: Db,
+  tenantId: string,
+  actor: FinanceActor,
+  voucherId: string,
+  input: SourcedAction & { reason: string },
+): Promise<{ newActivation: number }> {
+  const row = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, voucherId])).rows[0] as
+    | Row
+    | undefined;
+  if (!row || !canViewVoucher(actor, row)) throw notFound('phiếu');
+  const source = await loadSourceRow(db, tenantId, voucherId, true);
+  if (row.approval_mode !== 'INHERITED' || !source || !isProcedureSource(source))
+    throw conflict('FINANCE_VOUCHER_STATE', 'Chỉ huỷ ghi sổ được phiếu tạo từ hồ sơ quy trình.');
+  const kind = row.kind as FinanceVoucherKind;
+  if (!canApprove(actor, kind) || !can(actor, 'finance.voucher.source.unpost')) throw forbidden('Bạn không có quyền huỷ ghi sổ phiếu có nguồn.');
+  if (row.status !== 'APPROVED' || source.status !== 'POSTED')
+    throw conflict('FINANCE_SOURCE_STATE', row.status === 'CANCELLED' ? 'Phiếu đã huỷ.' : 'Phiếu chưa ghi sổ hoặc đã được huỷ ghi sổ trước đó.');
+  if (num(source.activation) !== input.activation)
+    throw conflict('FINANCE_SOURCE_STALE', 'Hồ sơ đã chuyển sang lần xử lý khác; tải lại phiếu.');
+  if (input.revision !== undefined && input.revision !== num(row.revision))
+    throw conflict('FINANCE_REVISION_CONFLICT', 'Phiếu đã được thay đổi bởi lần lưu khác; tải lại trước khi thao tác.');
+
+  await reverseLedgerForUnpost(db, tenantId, row, actor);
+  const newActivation = input.activation + 1;
+  await db.query(
+    `UPDATE finance_schema.vouchers SET status='DRAFT', decided_by=NULL, decided_by_name=NULL, decided_at=NULL, decision_note=NULL, posted_at=NULL,
+            revision=revision+1, updated_at=now()
+      WHERE tenant_id=$1 AND id=$2`,
+    [tenantId, voucherId],
+  );
+  await db.query(
+    `UPDATE finance_schema.voucher_sources SET status='OPEN', activation=$3, handling_by=NULL, handling_by_name=NULL, handling_since=NULL, updated_at=now()
+      WHERE tenant_id=$1 AND voucher_id=$2`,
+    [tenantId, voucherId, newActivation],
+  );
+  await addEvent(db, tenantId, voucherId, 'REVERSED', actor, `Huỷ ghi sổ, phiếu về chờ ghi sổ: ${input.reason}`.slice(0, 2000));
+  await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_UNPOSTED, voucherId, {
+    instanceId: String(source.instance_id),
+    stepInstanceId: String(source.step_instance_id),
+    activation: input.activation,
+    newActivation,
+    voucherId,
+    code: String(row.code),
+    reason: input.reason.slice(0, 1000),
+    actorId: actor.userId,
+    actorName: actor.displayName,
+  });
+  return { newActivation };
 }
 
 /** Bước quy trình mà sự kiện nhắm tới; nguồn khác để null (Quy trình bỏ qua sự kiện đó). */

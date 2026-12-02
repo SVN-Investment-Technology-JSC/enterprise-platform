@@ -41,6 +41,7 @@ import { evaluateCompletion, parseCompletionInput } from '../domain/completion.r
 import {
   isClosedStatus,
   procedureOutcomeNote,
+  procedureReopenNote,
   statusPath,
   workItemOutcomeTarget,
   type ProcedureOutcomeKind,
@@ -1339,6 +1340,80 @@ export class WorkItemService {
     }
     await this.recalculate(system, item.projectId);
     if (target === 'cancelled') await this.fleet?.release(tenantId, 'WORK_ITEM', item.id);
+  }
+
+  /**
+   * Hồ sơ Quy trình đã hoàn tất được MỞ LẠI (kế toán huỷ ghi sổ phiếu ở bước Tài chính) → công việc gắn hồ sơ về "chưa xong",
+   * đối xứng với `applyProcedureOutcome(..., 'completed')`: chỉ đổi khi công việc đang đúng ở trạng thái mà hồ sơ hoàn tất đã đưa
+   * nó tới (Hoàn thành hoặc Chờ duyệt theo cài đặt liên kết), nên cài đặt "không đổi gì" và việc người dùng đã tự đổi thì để nguyên.
+   * Chạy từ sự kiện: không kiểm vai trò dự án, không kiểm quy định hoàn tác (`reopenPolicy`) vì Quy trình là nơi quyết định hồ sơ
+   * còn mở hay đã xong; lỗi nghiệp vụ thì bỏ qua và gọi lại không làm gì thêm.
+   *
+   * Hệ quả đi kèm giống một lần người dùng hoàn tác việc đã xong (`changeStatus`): tiến độ khôi phục về báo cáo gần nhất (việc
+   * tính theo khối lượng/đầu việc thì tính lại từ dữ liệu), các cha đã Hoàn thành phía trên mở lại, dự án đã Hoàn thành về Đang
+   * chạy nếu tenant cấu hình như vậy.
+   */
+  async reopenForProcedure(
+    tenantId: string,
+    workItemId: string,
+    input: { readonly instanceCode: string; readonly reason?: string },
+  ): Promise<void> {
+    const item = await this.store.workItem.findById(tenantId, workItemId);
+    if (!item || item.reversal || item.status === 'cancelled') return;
+    const settings = await this.projects.procedureLinkSettings(tenantId);
+    const system: WorkspaceActor = {
+      tenantId,
+      userId: STANDALONE_TASK_SYSTEM_ACTOR_ID,
+      displayName: 'Hệ thống',
+      isTenantAdmin: true,
+      canManage: false,
+      canWriteTasks: true,
+      canWriteDocuments: false,
+      canDeleteDocuments: false,
+    };
+    const selfComputing = (item.progressMethod ?? 'manual') === 'quantity' || item.progressMethod === 'checklist';
+
+    // "Chỉ đặt tiến độ 100%": hồ sơ hoàn tất không đổi trạng thái, nên mở lại chỉ trả tiến độ về báo cáo gần nhất (nếu có).
+    if (settings.onCompletedWorkItem === 'progress100') {
+      if (item.progressPercent < 100 || selfComputing) return;
+      if (await this.restoreProgress(system, item)) await this.recalculate(system, item.projectId);
+      return;
+    }
+    const target = workItemOutcomeTarget('completed', settings);
+    if (!target || item.status !== target) return;
+
+    const note = procedureReopenNote(input.instanceCode, input.reason);
+    const today = todayKey(timezoneOf(tenantId));
+    let updated: WorkItem | undefined;
+    try {
+      updated = await this.store.workItem.changeStatus(tenantId, item.id, system.userId, 'in_progress', note, today);
+    } catch (error) {
+      if (error instanceof WorkspaceValidationError) return;
+      throw error;
+    }
+    // Rời Hoàn thành / Chờ duyệt: store đưa tiến độ về 0%; trả lại số của báo cáo gần nhất, hoặc tính lại từ khối lượng / đầu việc.
+    if (selfComputing) {
+      if (updated) await this.writeComputedProgress(system, updated);
+    } else {
+      await this.restoreProgress(system, item);
+    }
+    if (item.status === 'done') {
+      // Như hoàn tác việc con: các cha đã Hoàn thành phía trên không còn đúng là đã xong, mở lại từ ngoài vào trong.
+      const all = await this.store.workItem.listByProject(tenantId, item.projectId);
+      const parentNode = item.parentId ? all.find((node) => node.id === item.parentId) : undefined;
+      for (const ancestor of parentNode ? [...doneChain(all, parentNode)].reverse() : []) {
+        await this.store.workItem.changeStatus(
+          tenantId,
+          ancestor.id,
+          system.userId,
+          'in_progress',
+          `Mở lại vì hồ sơ quy trình ${input.instanceCode} của công việc con ${item.code} được mở lại.`,
+          today,
+        );
+      }
+      await this.projects.onItemReopened(tenantId, system.userId, item.projectId);
+    }
+    await this.recalculate(system, item.projectId);
   }
 
   /**

@@ -69,6 +69,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'finance.transfer.reverse',
   'finance.voucher.source.process',
   'finance.voucher.source.take_over',
+  'finance.voucher.source.unpost',
   'finance.books.lock',
   // Kho & Tài sản
   'inventory.material.delete',

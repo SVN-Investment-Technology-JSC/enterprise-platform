@@ -2,9 +2,11 @@ import {
   FINANCE_VOUCHER_LINKED,
   FINANCE_VOUCHER_POSTED,
   FINANCE_VOUCHER_RETURNED,
+  FINANCE_VOUCHER_UNPOSTED,
   type FinanceVoucherLinkedPayload,
   type FinanceVoucherPostedPayload,
   type FinanceVoucherReturnedPayload,
+  type FinanceVoucherUnpostedPayload,
 } from '@enterprise-platform/contracts-procedure-engine';
 import type { ProcedureEngineApplication } from './procedure-engine.application.js';
 
@@ -13,6 +15,7 @@ export const PROCEDURE_FINANCE_EVENT_TYPES = [
   FINANCE_VOUCHER_LINKED,
   FINANCE_VOUCHER_POSTED,
   FINANCE_VOUCHER_RETURNED,
+  FINANCE_VOUCHER_UNPOSTED,
 ] as const;
 
 /** Payload tối thiểu để biết sự kiện nhắm tới bước nào; thiếu thì bỏ qua thay vì thử lại mãi. */
@@ -45,6 +48,8 @@ export class ProcedureFinanceEvents {
       await this.procedures.applyFinanceVoucherPosted(tenantId, payload as FinanceVoucherPostedPayload);
     } else if (type === FINANCE_VOUCHER_RETURNED) {
       await this.procedures.applyFinanceVoucherReturned(tenantId, payload as FinanceVoucherReturnedPayload);
+    } else if (type === FINANCE_VOUCHER_UNPOSTED) {
+      await this.procedures.applyFinanceVoucherUnposted(tenantId, payload as FinanceVoucherUnpostedPayload);
     }
   }
 }

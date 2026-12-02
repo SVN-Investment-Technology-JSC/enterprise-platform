@@ -66,6 +66,8 @@ describe('luật manage bao hàm quyền hẹp', () => {
     ['finance.manage', 'finance.payment.reverse'],
     ['finance.manage', 'finance.transfer.reverse'],
     ['finance.payment.approve', 'finance.payment.reverse'],
+    ['finance.manage', 'finance.voucher.source.unpost'],
+    ['finance.payment.approve', 'finance.voucher.source.unpost'],
     ['shared.manage', 'shared.trash.purge'],
     ['shared.document.write', 'shared.nas.delete'],
     ['correspondence.manage', 'correspondence.letter.delete'],

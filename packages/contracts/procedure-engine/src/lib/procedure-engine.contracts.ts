@@ -833,8 +833,28 @@ export interface ReverseProcedureInstanceRequest {
 
 /** Phát khi một hồ sơ đã hoàn thành bị huỷ hiệu lực; module liên kết tự hoàn tác. */
 export const PROCEDURE_INSTANCE_REVERSED = 'procedure.instance.reversed';
+/**
+ * Phát khi hồ sơ ĐÃ HOÀN THÀNH được mở lại về đang chạy (hiện chỉ do huỷ ghi sổ phiếu ở bước Tài chính). Module liên kết (Workspace)
+ * tự đưa phần việc của mình về "chưa xong" tương ứng.
+ */
+export const PROCEDURE_INSTANCE_REOPENED = 'procedure.instance.reopened';
 /** Phát khi admin yêu cầu lập hồ sơ điều chỉnh; gửi tới người giữ vai S. */
 export const PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED = 'procedure.instance.adjustment_requested';
+
+export interface ProcedureInstanceReopenedPayload {
+  instanceId: string;
+  instanceCode: string;
+  title: string;
+  definitionId: string;
+  sourceType?: ProcedureInstanceSourceType;
+  sourceId?: string;
+  /** Công việc Workspace liên kết, nếu có. */
+  workItemId?: string;
+  projectId?: string;
+  reason: string;
+  reopenedBy: string;
+  reopenedByName?: string;
+}
 
 export interface ProcedureInstanceReversedPayload {
   instanceId: string;

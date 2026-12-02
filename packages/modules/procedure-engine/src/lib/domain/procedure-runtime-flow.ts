@@ -526,7 +526,10 @@ export interface ProcedureWithdrawPlan {
   readonly stepId: string;
   readonly stepName: string;
   readonly stage: ProcedureRaciRole | null;
-  /** Bước kế tiếp đang chờ (chỉ có khi `kind = 'step'`): bị đưa về chưa bắt đầu. */
+  /**
+   * Bước kế tiếp đang chờ (chỉ có khi `kind = 'step'`): bị đưa về chưa bắt đầu. Vắng khi bước vừa xong là bước CUỐI (hồ sơ
+   * đã hoàn thành, huỷ ghi sổ ở bước Tài chính) — không có bước nào để đưa về chưa bắt đầu.
+   */
   readonly nextStepId?: string;
   /** Người hoàn duyệt: lượt duyệt của họ ở pha `stage` bị rút lại (các lượt duyệt của người khác giữ nguyên). */
   readonly revokeUserId?: string;
@@ -612,19 +615,21 @@ export function withdrawApproval(
   if (!target) throw new ProcedureEngineError('not_found', 'Không tìm thấy bước muốn hoàn duyệt.');
 
   if (plan.kind === 'step') {
-    const next = instance.steps.find((step) => step.id === plan.nextStepId);
-    if (!next) throw new ProcedureEngineError('conflict', 'Không còn bước kế tiếp để hoàn duyệt.');
-    const entry = [...ensurePath(instance)]
-      .reverse()
-      .find((item) => item.stepInstanceId === next.id && !item.supersededAt);
-    if (entry) entry.supersededAt = context.now;
-    next.status = 'pending';
-    next.startedAt = undefined;
-    next.completedAt = undefined;
-    stopClock(next);
-    restoreDynamicAssignments(next);
-    next.currentRoleStage = runtimeStages(next.assignments)[0] ?? null;
-    resetStepWork(next);
+    const next = plan.nextStepId ? instance.steps.find((step) => step.id === plan.nextStepId) : undefined;
+    if (plan.nextStepId && !next) throw new ProcedureEngineError('conflict', 'Không còn bước kế tiếp để hoàn duyệt.');
+    if (next) {
+      const entry = [...ensurePath(instance)]
+        .reverse()
+        .find((item) => item.stepInstanceId === next.id && !item.supersededAt);
+      if (entry) entry.supersededAt = context.now;
+      next.status = 'pending';
+      next.startedAt = undefined;
+      next.completedAt = undefined;
+      stopClock(next);
+      restoreDynamicAssignments(next);
+      next.currentRoleStage = runtimeStages(next.assignments)[0] ?? null;
+      resetStepWork(next);
+    }
 
     // Quyết định rẽ nhánh đưa ra sau bước này hết hiệu lực: làm lại sẽ đánh giá lại trên giá trị mới.
     const index = instanceFlowIndex(instance);

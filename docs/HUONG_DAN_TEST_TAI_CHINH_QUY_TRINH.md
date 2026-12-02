@@ -4,7 +4,7 @@ Tài liệu này dành cho người kiểm thử (QA, kế toán tham gia UAT, l
 
 1. **Mã phiếu mới.** Mã chính thức có dạng `PC-2610-0045`. Mã nháp có dạng `NHAP_PC_2610_0045`.
 2. **Bước Tài chính trong Quy trình.** Khi hồ sơ tới bước này, hệ thống tự tạo phiếu thu hoặc phiếu chi. Kế toán ghi sổ thì bước đóng lại; kế toán trả hồ sơ thì hồ sơ quay về bước trước.
-3. **Đảo và huỷ.** Huỷ hiệu lực hồ sơ thì phiếu tự đảo bút toán. Phiếu tạo từ hồ sơ không được đảo trực tiếp.
+3. **Đảo và huỷ.** Huỷ hiệu lực hồ sơ thì phiếu tự đảo bút toán. Phiếu tạo từ hồ sơ không được đảo trực tiếp (không thành Đã huỷ); muốn rút lại thì **Huỷ ghi sổ** (TC-06b): phiếu về chờ ghi sổ, hồ sơ mở lại.
 
 ---
 
@@ -148,6 +148,21 @@ Ghi kết quả vào bảng ở mục 5. Mỗi kịch bản ghi lại mã hồ s
 | 4 | Mở khoá sổ rồi huỷ hiệu lực lại | Huỷ thành công. Phiếu chuyển **Đã huỷ**, có 1 bút toán đảo ngày hôm nay, số dư được hoàn lại. Khối Nguồn hiện "Đã đóng" |
 | 5 | Tạo hồ sơ mới, huỷ hồ sơ khi phiếu còn nháp | Phiếu nháp chuyển **Đã huỷ**, không có bút toán |
 
+### TC-06b: Huỷ ghi sổ phiếu từ hồ sơ (hồ sơ quay lại chờ ghi sổ)
+
+Quyền cần có: duyệt loại phiếu và `finance.voucher.source.unpost` (quyền riêng, `finance.manage` không bao hàm; quản trị tenant có sẵn). Chỉ áp cho phiếu tạo từ hồ sơ Quy trình đã ghi sổ. Hồ sơ nguồn là công việc Workspace trong dự án, hoặc hồ sơ không có module nào nghe kết quả; hồ sơ Bảo trì, Bán hàng, HRM, Kho và việc ngoài dự án bị chặn kèm lý do.
+
+| # | Thao tác | Kết quả mong đợi |
+|---|---|---|
+| 1 | Hồ sơ đã ghi sổ và hoàn thành (công việc gắn hồ sơ đã Hoàn thành). Mở phiếu bằng tài khoản có quyền | Có nút **Huỷ ghi sổ**. Tài khoản chỉ có quyền duyệt thì không thấy nút |
+| 2 | Bấm Huỷ ghi sổ, để trống lý do | Không gửi được; lý do 3 đến 1000 ký tự |
+| 3 | Nhập lý do, xác nhận | Phiếu về **Nháp** (giữ nguyên mã chính thức), nguồn "Chờ ghi sổ", có thêm 1 bút toán đảo ngày hôm nay, số dư được hoàn lại. Lịch sử phiếu có dòng "Huỷ ghi sổ, phiếu về chờ ghi sổ: …" |
+| 4 | Mở hồ sơ ở Quy trình (sau vài giây) | Hồ sơ **Đang xử lý**, đứng ở bước Tài chính, nhật ký ghi ai huỷ ghi sổ và lý do; kế toán được giao bước nhận thông báo giao việc |
+| 5 | Mở công việc Workspace gắn hồ sơ | Công việc quay về **Đang làm** (nhật ký có dòng hồ sơ được mở lại); việc cha đã tự đóng cũng được mở lại |
+| 6 | Kế toán sửa phiếu nếu cần rồi **Ghi sổ** lại | Phiếu về Đã duyệt với đúng mã cũ, có bút toán ghi sổ mới (lượt 2). Hồ sơ và công việc tự **Hoàn thành** lại |
+| 7 | Khoá sổ đến hôm nay rồi thử Huỷ ghi sổ | Bị chặn: "Sổ đã khoá đến ngày …" |
+| 8 | Hồ sơ đã có bước sau bước Tài chính được xử lý | Bị chặn, lý do nêu bước sau đã có người xử lý |
+
 ### TC-07: Mã phiếu (phiếu lập trực tiếp)
 
 | # | Thao tác | Kết quả mong đợi |
@@ -213,7 +228,7 @@ Test integration tạo database tạm `finance_test_*` trên tenant-db rồi xo�
 | Logo sidebar Tài chính vỡ khi mở thẳng `:3009` | Hiển thị | Mở qua gateway |
 
 **Hành vi đã chốt nên không coi là lỗi:**
-- Phiếu tạo từ hồ sơ không đảo trực tiếp được; muốn huỷ thì phải huỷ hiệu lực hồ sơ.
+- Phiếu tạo từ hồ sơ không đảo trực tiếp được (nút Huỷ ẩn); muốn huỷ hẳn thì huỷ hiệu lực hồ sơ, muốn ghi sổ lại thì Huỷ ghi sổ (TC-06b).
 - Đảo phiếu theo hồ sơ mà lỗi thì **không tự thử lại**. Phiếu chỉ báo lỗi, kế toán xử lý nguyên nhân rồi bấm "Đảo lại".
 - Bước Tài chính chỉ được có vai R và I, và phải là bước có hành động cuối cùng.
 

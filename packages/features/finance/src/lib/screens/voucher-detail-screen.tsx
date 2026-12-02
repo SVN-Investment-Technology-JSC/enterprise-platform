@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Ban, BookCheck, Check, Copy, CornerUpLeft, Lock, Paperclip, Pencil, RefreshCw, Send, UserCheck, X } from 'lucide-react';
+import { Ban, BookCheck, Check, Copy, CornerUpLeft, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
 import {
   MODULE_EMBED_MESSAGE,
   postModuleEmbedMessage,
@@ -385,6 +385,19 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
           onConfirm={() => act('take-over', {}, 'Đã nhận xử lý phiếu')}
         >
           <Button type="button" variant="outline" disabled={busy}><UserCheck aria-hidden /> Nhận xử lý thay</Button>
+        </Popconfirm>
+      ) : null}
+      {sourced.canUnpost ? (
+        <Popconfirm
+          title="Huỷ ghi sổ phiếu này?"
+          description="Hệ thống ghi bút toán đảo vào hôm nay, phiếu về nháp (giữ mã) và hồ sơ quy trình quay lại bước Tài chính; công việc gắn hồ sơ trở về chưa hoàn thành cho tới khi phiếu được ghi sổ lại."
+          reasonRequired
+          reasonLabel="Lý do huỷ ghi sổ"
+          reasonPlaceholder="Nhập lý do huỷ ghi sổ (lưu vào lịch sử phiếu và hồ sơ)"
+          okText="Huỷ ghi sổ"
+          onConfirm={(reason) => act('unpost-source', { reason, revision: voucher.revision }, 'Đã huỷ ghi sổ, hồ sơ quay lại chờ ghi sổ')}
+        >
+          <Button type="button" variant="destructive" disabled={busy}><Undo2 aria-hidden /> Huỷ ghi sổ</Button>
         </Popconfirm>
       ) : null}
       {sourced.canRetryReversal ? (

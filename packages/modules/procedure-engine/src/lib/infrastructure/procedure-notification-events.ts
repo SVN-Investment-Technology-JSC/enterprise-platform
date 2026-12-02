@@ -1,8 +1,10 @@
 import {
   PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED,
+  PROCEDURE_INSTANCE_REOPENED,
   PROCEDURE_INSTANCE_REVERSED,
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInstance,
+  type ProcedureInstanceReopenedPayload,
   type ProcedureInstanceReversedPayload,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MAX_MENTION_RECIPIENTS } from '../domain/procedure-mentions.js';
@@ -19,6 +21,7 @@ export interface ProcedureNotificationEvent {
     | typeof PROCEDURE_APPROVAL_NOT_REQUIRED
     | typeof PROCEDURE_INSTANCE_RELINKED
     | typeof PROCEDURE_INSTANCE_REVERSED
+    | typeof PROCEDURE_INSTANCE_REOPENED
     | typeof PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED;
   readonly aggregateType: 'procedure-instance';
   readonly aggregateId: string;
@@ -490,6 +493,34 @@ export function procedureNotificationEvents(
             ? { replacedByInstanceId: instance.replacedByInstanceId ?? instance.deletion?.replacedByInstanceId }
             : {}),
         },
+      });
+    }
+
+    // Hồ sơ đã hoàn thành được mở lại về đang chạy (huỷ ghi sổ ở bước Tài chính): module liên kết (Workspace) đưa phần việc của
+    // mình về "chưa xong". Không có thông báo cho người dùng: người giữ bước nhận "Đến lượt bạn xử lý" ở trên.
+    if (prior?.status === 'completed' && instance.status === 'running') {
+      const workItemId =
+        instance.workspaceLink?.workItemId ??
+        (instance.sourceType === 'workspace_work_item' ? instance.sourceId : undefined);
+      const reopening = instance.activity.find((entry) => entry.action === 'withdraw' && !prior.activity.some((known) => known.id === entry.id));
+      const reopened: ProcedureInstanceReopenedPayload = {
+        instanceId: instance.id,
+        instanceCode: instance.code,
+        title: instance.title,
+        definitionId: instance.definitionId,
+        sourceType: instance.sourceType,
+        sourceId: instance.sourceId,
+        workItemId,
+        projectId: instance.workspaceLink?.projectId,
+        reason: reopening?.comment?.trim() || reopening?.summary || 'Hồ sơ được mở lại.',
+        reopenedBy: reopening?.actorId ?? PROCEDURE_SYSTEM_ACTOR_ID,
+        reopenedByName: reopening?.actorName,
+      };
+      events.push({
+        type: PROCEDURE_INSTANCE_REOPENED,
+        aggregateType: 'procedure-instance',
+        aggregateId: instance.id,
+        payload: { ...reopened },
       });
     }
 

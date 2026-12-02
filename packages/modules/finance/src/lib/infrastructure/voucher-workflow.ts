@@ -194,12 +194,33 @@ async function postEntries(
       );
   }
   const description = `${voucher.code}${options.reversal ? ' (đảo)' : ''}`;
+  const cycle = await ledgerCycle(db, voucher.id);
   for (const entry of plan)
     await db.query(
-      `INSERT INTO finance_schema.ledger_entries (tenant_id, account_id, voucher_id, posted_date, amount, description, is_reversal, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [tenantId, entry.accountId, voucher.id, options.postedDate, entry.amount, description, options.reversal, actor.userId],
+      cycle === 1
+        ? `INSERT INTO finance_schema.ledger_entries (tenant_id, account_id, voucher_id, posted_date, amount, description, is_reversal, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`
+        : `INSERT INTO finance_schema.ledger_entries (tenant_id, account_id, voucher_id, posted_date, amount, description, is_reversal, created_by, cycle)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [tenantId, entry.accountId, voucher.id, options.postedDate, entry.amount, description, options.reversal, actor.userId, ...(cycle === 1 ? [] : [cycle])],
     );
+}
+
+/**
+ * Lượt ghi sổ của phiếu: = số lần phiếu đã bị đảo + 1, cho cả bút toán ghi sổ lẫn bút toán đảo (lượt 1 là ghi sổ đầu và đảo đầu;
+ * huỷ ghi sổ rồi ghi sổ lại là lượt 2...). Phiếu chưa từng bị đảo là lượt 1 và KHÔNG đụng tới cột `cycle` (migration 0013 chưa áp thì
+ * mọi đường ghi sổ thường vẫn chạy); chỉ khi phiếu đã có bút toán đảo mới đọc cột (lúc đó cột phải tồn tại).
+ */
+async function ledgerCycle(db: Db, voucherId: string): Promise<number> {
+  const reversed = Number(
+    (await db.query(`SELECT count(*)::int AS n FROM finance_schema.ledger_entries WHERE voucher_id=$1 AND is_reversal`, [voucherId])).rows[0]?.n ?? 0,
+  );
+  if (reversed === 0) return 1;
+  return (
+    Number(
+      (await db.query(`SELECT COALESCE(MAX(cycle), 0)::int AS c FROM finance_schema.ledger_entries WHERE voucher_id=$1 AND is_reversal`, [voucherId])).rows[0]?.c ?? 0,
+    ) + 1
+  );
 }
 
 function toPostable(row: Row) {
@@ -474,6 +495,18 @@ export async function postReversal(
   );
   await addEvent(db, tenantId, String(row.id), 'REVERSED', decider, reason);
   await notifyOutcome(db, notificationFacts(tenantId, row), 'REVERSED', decider.userId, decider.displayName, reason, eventExtra);
+}
+
+/**
+ * Huỷ ghi sổ: ghi bút toán đảo (ngày hôm nay, kỳ đang mở) cho phiếu đã ghi sổ MÀ KHÔNG chuyển phiếu sang Đã huỷ — phiếu được trả
+ * về nháp và ghi sổ lại sau (sổ cái chỉ thêm: dòng gốc, dòng đảo rồi dòng ghi sổ mới). Khoá sổ hoặc số dư không đủ thì ném lỗi
+ * TRƯỚC khi ghi gì. Người gọi đổi trạng thái phiếu/nguồn và phát sự kiện.
+ */
+export async function reverseLedgerForUnpost(db: Db, tenantId: string, row: Row, decider: Decider): Promise<void> {
+  const settings = await loadSettings(db, tenantId);
+  const today = todayVn();
+  assertPostingDateAllowed(today, settings.booksLockedUntil, today);
+  await postEntries(db, tenantId, decider, toPostable(row), { reversal: true, postedDate: today, checkOpeningDate: false });
 }
 
 /** Lỗi nếu đảo phiếu này vào hôm nay: kỳ hiện tại đã khoá sổ, hoặc tài khoản không đủ số dư cho bút toán đảo. Chỉ đọc. */

@@ -6,6 +6,7 @@ import {
   type ProcedureInstanceDeletedPayload,
   type ProcedureRelinkRequestedPayload,
   PROCEDURE_INSTANCE_COMPLETED,
+  PROCEDURE_INSTANCE_REOPENED,
   PROCEDURE_INSTANCE_REVERSED,
   PROCEDURE_STANDALONE_TASK_START_REJECTED,
   PROCEDURE_STARTED_FOR_STANDALONE_TASK,
@@ -18,6 +19,7 @@ import {
   PROCEDURE_WORKSPACE_LINK_REQUESTED,
   WORK_ITEM_PROCEDURE_LINKED,
   WORK_ITEM_PROCEDURE_LINK_REJECTED,
+  type ProcedureInstanceReopenedPayload,
   type ProcedureInstanceReversedPayload,
   type ProcedureLinkRequestedPayload,
   type ProcedureStartedForWorkItemPayload,
@@ -47,6 +49,8 @@ export const WORKSPACE_PROCEDURE_EVENT_TYPES = [
   PROCEDURE_STARTED_FOR_WORK_ITEM,
   PROCEDURE_WORK_ITEM_START_REJECTED,
   PROCEDURE_INSTANCE_REVERSED,
+  // Hồ sơ đã hoàn tất được mở lại (huỷ ghi sổ phiếu Tài chính): công việc gắn hồ sơ về chưa xong.
+  PROCEDURE_INSTANCE_REOPENED,
   // Công việc ngoài dự án theo quy trình.
   PROCEDURE_STARTED_FOR_STANDALONE_TASK,
   PROCEDURE_STANDALONE_TASK_START_REJECTED,
@@ -131,6 +135,8 @@ export class WorkspaceProcedureEvents {
         reversedByName: reversed.reversedByName,
         adjustmentRequested: reversed.adjustmentRequested,
       });
+    } else if (type === PROCEDURE_INSTANCE_REOPENED) {
+      await this.onInstanceReopened(tenantId, payload as ProcedureInstanceReopenedPayload);
     } else if (type === PROCEDURE_WORK_ITEM_START_REJECTED) {
       const rejected = payload as ProcedureWorkItemStartRejectedPayload;
       await this.store.procedureRequest.markRejected(tenantId, rejected.workItemId, rejected.reason);
@@ -202,6 +208,31 @@ export class WorkspaceProcedureEvents {
         outcome === 'completed' ||
         parentProcedureWaitRules(await loadProcedureLinkSettings(this.store, tenantId)).stopWaitingWhenProcedureFailed;
       if (reevaluate) await this.reevaluateParents(tenantId, reference.entityId);
+    }
+  }
+
+  /**
+   * Hồ sơ đã hoàn tất được mở lại (kế toán huỷ ghi sổ phiếu): công việc gắn hồ sơ về "chưa xong" cho tới khi hồ sơ hoàn tất lần nữa
+   * (khi đó `procedure.instance.completed` đưa công việc về Hoàn thành như lần đầu). Việc ngoài dự án: Quy trình không cho huỷ ghi sổ
+   * với loại hồ sơ này (chưa có đường mở lại bên kho việc ngoài dự án) nên bỏ qua an toàn. Giao lại sự kiện không đổi thêm gì.
+   */
+  private async onInstanceReopened(tenantId: string, reopened: ProcedureInstanceReopenedPayload): Promise<void> {
+    if (!reopened?.instanceId) return;
+    if (reopened.sourceType === STANDALONE_TASK_PROCEDURE_SOURCE) return;
+    const reference = await this.store.externalRef.findByExternalId(tenantId, 'procedure-engine', reopened.instanceId);
+    const workItemId = reference?.entityType === 'work_item' ? reference.entityId : reopened.workItemId;
+    if (!workItemId) return;
+    // Liên kết ngoài về "đang chạy": luật "cha chờ hồ sơ" không còn coi hồ sơ là hoàn tất cho tới khi hoàn tất lại.
+    if (reference?.entityType === 'work_item') {
+      await this.store.externalRef.refreshCache(tenantId, [{ id: reference.id, cachedStatus: 'running' }]);
+    }
+    try {
+      await this.workItems.reopenForProcedure(tenantId, workItemId, {
+        instanceCode: reopened.instanceCode,
+        reason: reopened.reason,
+      });
+    } catch (error) {
+      if (!(error instanceof WorkspaceError) || error instanceof WorkspaceSchemaNotReadyError) throw error;
     }
   }
 

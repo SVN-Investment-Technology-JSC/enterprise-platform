@@ -16,6 +16,7 @@ import {
   PROCEDURE_FINANCE_VOUCHER_KINDS,
   PROCEDURE_FINANCE_VOUCHER_KIND_LABELS,
   PROCEDURE_FORMULA_MAX_LENGTH,
+  PROCEDURE_STAGE_ORDER,
   PROCEDURE_STEP_FINANCE_VOUCHER_REQUESTED,
   buildFlowIndex,
   dominatorStepIds,
@@ -42,7 +43,7 @@ import {
   type ProcedureValidationReport,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { ProcedureEngineError } from './procedure-engine.error.js';
-import { livePath } from './procedure-runtime-flow.js';
+import { livePath, type ProcedureWithdrawPlan } from './procedure-runtime-flow.js';
 
 /** Tiền tố mọi lỗi công bố của bước Tài chính; `inspectDefinitionForPublish` dựa vào nó. */
 export const FINANCE_STEP_ISSUE_PREFIX = 'Bước Tài chính';
@@ -600,4 +601,108 @@ export function financeStepEvents(
     });
   }
   return events;
+}
+
+/* --------------------------- Huỷ ghi sổ (mở lại hồ sơ) --------------------------- */
+
+/** Nhãn nguồn hồ sơ chưa hỗ trợ mở lại, để nói rõ lý do với kế toán. */
+const UNPOST_UNSUPPORTED_SOURCES: Readonly<Record<string, string>> = {
+  hrm_request: 'đơn từ Nhân sự',
+  finance_voucher: 'phiếu Tài chính',
+  maintenance_occurrence: 'Bảo trì',
+  auto_from_parent: 'xin vật tư (Kho)',
+  workspace_standalone_task: 'việc ngoài dự án',
+  crm_quote: 'Bán hàng',
+  crm_order_credit: 'Bán hàng',
+  crm_tender_plan: 'Bán hàng',
+  crm_business_plan: 'Bán hàng',
+  oneoffice_history: 'lịch sử 1Office',
+};
+
+/** Kết quả đánh giá huỷ ghi sổ: có kế hoạch mở lại, hoặc lý do không mở lại được. */
+export type FinanceUnpostEvaluation =
+  | { readonly allowed: true; readonly plan: ProcedureWithdrawPlan; readonly step: ProcedureInstanceStep }
+  | { readonly allowed: false; readonly reason: string };
+
+/** Bước kế tiếp còn nguyên chưa ai đụng tới: đúng tinh thần điều kiện của `findWithdrawPlan` (kind `step`). */
+function untouchedNextStep(step: ProcedureInstanceStep, instance: ProcedureInstance): boolean {
+  if (step.integration || step.linkedDefinitionId || step.financeVoucher) return false;
+  if (step.status !== 'active' && step.status !== 'ready') return false;
+  const stages = PROCEDURE_STAGE_ORDER.filter((role) => step.assignments.some((assignment) => assignment.role === role));
+  if ((step.currentRoleStage ?? null) !== (stages[0] ?? null)) return false;
+  return !(instance.subtasks ?? []).some((subtask) => subtask.stepInstanceId === step.id);
+}
+
+/**
+ * Hồ sơ có mở lại được về bước Tài chính (vì phiếu của bước vừa được huỷ ghi sổ) không, và nếu được thì mở lại chỗ nào.
+ *
+ * Điều kiện, tất cả cùng đúng:
+ * - Hồ sơ còn, chưa xoá, đang chạy hoặc đã hoàn thành (đã từ chối / huỷ / huỷ hiệu lực thì không).
+ * - Bước là bước Tài chính đã đóng với phiếu `posted` ĐÚNG lần kích hoạt `activation` (lần cũ thì phiếu đã sang xử lý khác).
+ * - Các bước sau bước Tài chính trên đường đã đi chưa ai đụng tới: hồ sơ đã hoàn thành thì không còn bước nào sau nó; hồ sơ đang
+ *   chạy thì chỉ có một bước kế tiếp, là bước hiện tại và còn nguyên (pha đầu, không đầu việc, không liên kết ra nơi khác).
+ * - Không có hồ sơ xin vật tư đã sinh từ hồ sơ này (vật tư có thể đã xuất kho).
+ * - Hồ sơ ĐÃ HOÀN THÀNH mà có module khác đã nhận kết quả thì chỉ mở lại được khi module đó biết mở lại: hiện là công việc
+ *   Workspace trong dự án (và hồ sơ mở tay). Nguồn khác (Nhân sự, Bảo trì, Bán hàng, Kho...) phải huỷ hiệu lực hồ sơ.
+ */
+export function evaluateFinanceUnpost(
+  instances: readonly ProcedureInstance[],
+  instance: ProcedureInstance | undefined,
+  stepInstanceId: string,
+  activation: number,
+): FinanceUnpostEvaluation {
+  const refuse = (reason: string): FinanceUnpostEvaluation => ({ allowed: false, reason });
+  if (!instance || instance.deletion) return refuse('Không tìm thấy hồ sơ quy trình.');
+  if (instance.status !== 'completed' && instance.status !== 'running') {
+    return refuse(`Hồ sơ ${instance.code} đã ${instance.status === 'reversed' ? 'huỷ hiệu lực' : 'kết thúc không hoàn thành'}; không mở lại được.`);
+  }
+  const step = instance.steps.find((candidate) => candidate.id === stepInstanceId);
+  if (!step || !isFinanceStep(step)) return refuse(`Bước ${stepInstanceId} không phải bước Tài chính của hồ sơ ${instance.code}.`);
+  const voucher = step.financeVoucher;
+  if (!voucher || voucher.state !== 'posted' || step.status !== 'completed') {
+    return refuse(`Phiếu của bước “${step.name}” chưa ghi sổ nên hồ sơ ${instance.code} không có gì để mở lại.`);
+  }
+  if (voucher.activation !== activation) {
+    return refuse(`Hồ sơ ${instance.code} đã sang lần xử lý khác ở bước “${step.name}”; tải lại phiếu.`);
+  }
+  const children = instances.filter(
+    (candidate) =>
+      candidate.sourceType === 'auto_from_parent' &&
+      candidate.sourceId === instance.id &&
+      (candidate.status === 'running' || candidate.status === 'completed'),
+  );
+  if (children.length > 0) {
+    return refuse(
+      `Không mở lại được hồ sơ ${instance.code}: còn hồ sơ xin vật tư ${children.map((child) => child.code).join(', ')} đang chạy hoặc đã xuất kho.`,
+    );
+  }
+  if (instance.status === 'completed' && instance.sourceType && UNPOST_UNSUPPORTED_SOURCES[instance.sourceType]) {
+    return refuse(
+      `Hồ sơ ${instance.code} thuộc nguồn ${UNPOST_UNSUPPORTED_SOURCES[instance.sourceType]} đã nhận kết quả hoàn thành và chưa hỗ trợ mở lại; muốn đảo phiếu hãy huỷ hiệu lực hồ sơ.`,
+    );
+  }
+
+  const path = livePath(instance);
+  let position = -1;
+  path.forEach((entry, index) => {
+    if (entry.stepInstanceId === step.id) position = index;
+  });
+  if (position < 0) return refuse(`Bước “${step.name}” không còn nằm trên đường đi của hồ sơ ${instance.code}.`);
+  const later = path.slice(position + 1);
+  let nextStepId: string | undefined;
+  if (instance.status === 'completed') {
+    if (later.length > 0) return refuse(`Hồ sơ ${instance.code} đã đi tiếp sau bước “${step.name}”; không mở lại được.`);
+  } else {
+    const next = later.length === 1 ? instance.steps.find((candidate) => candidate.id === later[0]?.stepInstanceId) : undefined;
+    if (!next || instance.currentStepId !== next.id || !untouchedNextStep(next, instance)) {
+      return refuse(`Bước sau “${step.name}” của hồ sơ ${instance.code} đã được xử lý; không mở lại được.`);
+    }
+    nextStepId = next.id;
+  }
+  const stage = PROCEDURE_STAGE_ORDER.find((role) => step.assignments.some((assignment) => assignment.role === role)) ?? null;
+  return {
+    allowed: true,
+    step,
+    plan: { kind: 'step', stepId: step.id, stepName: step.name, stage, ...(nextStepId ? { nextStepId } : {}) },
+  };
 }

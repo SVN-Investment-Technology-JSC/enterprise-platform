@@ -380,6 +380,23 @@ export class ProcedureEngineController {
     );
   }
 
+  /**
+   * Tài chính hỏi trước khi huỷ ghi sổ phiếu của bước Tài chính: hồ sơ có mở lại được về bước đó không (chỉ đọc, service
+   * token). Query `activation` là lần kích hoạt của bước lúc phiếu đã ghi sổ.
+   */
+  @Get('internal/instances/:instanceId/steps/:stepInstanceId/unpost-check')
+  internalFinanceStepUnpostCheck(
+    @Req() request: any,
+    @Param('instanceId') instanceId: string,
+    @Param('stepInstanceId') stepInstanceId: string,
+    @Query('activation') activation?: string,
+  ) {
+    const tenantId = this.internalTenant(request);
+    return this.execute(() =>
+      this.procedures.checkFinanceUnpostForService(tenantId, instanceId, stepInstanceId, Number(activation)),
+    );
+  }
+
   /** HRM hỏi: trong các hồ sơ này, người dùng này đang xử lý được hồ sơ nào (tối đa 100 mã). */
   @Post('internal/instances/actionable')
   @HttpCode(200)
