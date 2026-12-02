@@ -41,12 +41,13 @@ export function useChatReminders(adapter: ReminderAdapter): ChatRemindersState {
     }
   }, []);
 
-  // `adapter` đổi (sang hội thoại khác) thì tải lại; adapter được tạo mới mỗi lần render nên so theo `key` do bên gọi giữ ổn định.
-  const key = adapter.allLabel + String(adapter.allowAll);
+  // Sang hội thoại khác (id đổi) thì xoá danh sách cũ và tải lại; bộ điều hợp có thể được tạo mới mỗi lần render nên so theo id.
+  const scope = adapter.id;
   useEffect(() => {
+    setReminders([]);
     setLoading(true);
     void reload();
-  }, [reload, key]);
+  }, [reload, scope]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30_000);

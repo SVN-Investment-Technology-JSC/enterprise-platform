@@ -8,6 +8,7 @@ import {
   type ChatReminderRepeat,
   type CreateChatReminderRequest,
 } from '@enterprise-platform/contracts-chat';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DateTimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useState } from 'react';
 import styles from './chat.module.scss';
@@ -108,14 +109,18 @@ export function ReminderDialog({
           <DateTimePickerInput id="chat-reminder-time" aria-label="Ngày giờ nhắc hẹn" value={remindAt} onChange={setRemindAt} height={38} />
         </div>
         <div className={styles.field}>
-          <label htmlFor="chat-reminder-repeat">Lặp lại</label>
-          <select id="chat-reminder-repeat" className={rstyles.select} value={repeat} onChange={(event) => setRepeat(event.target.value as ChatReminderRepeat)}>
-            {CHAT_REMINDER_REPEATS.map((value) => (
-              <option key={value} value={value}>
-                {CHAT_REMINDER_REPEAT_LABEL[value]}
-              </option>
-            ))}
-          </select>
+          <span className={styles.fieldLabel}>Lặp lại</span>
+          <SearchableSelect
+            name="chat-reminder-repeat"
+            options={CHAT_REMINDER_REPEATS.map((value) => ({ value, label: CHAT_REMINDER_REPEAT_LABEL[value] }))}
+            value={repeat}
+            height={38}
+            clearable={false}
+            searchInDropdown
+            hideDropdownSearch
+            dropdownMinWidth={200}
+            onChange={(value) => setRepeat(value as ChatReminderRepeat)}
+          />
         </div>
         <div className={styles.field} role="radiogroup" aria-label="Thông báo cho">
           <span className={styles.fieldLabel}>Thông báo cho</span>
