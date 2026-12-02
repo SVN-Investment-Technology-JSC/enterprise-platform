@@ -3,7 +3,14 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { Client } = require(process.env.CS_PG_MODULE ?? '/home/tho/ERP/node_modules/.pnpm/pg@8.23.0/node_modules/pg');
 
-export const PG_URL = process.env.CS_PG_URL ?? 'postgres://postgres:test@127.0.0.1:55490/postgres';
+// Mật khẩu KHÔNG nằm trong repo: đặt CS_PG_URL, hoặc CS_PG_PASSWORD (mật khẩu của container Postgres thử, xem README).
+export const PG_URL =
+  process.env.CS_PG_URL ??
+  (process.env.CS_PG_PASSWORD
+    ? `postgres://postgres:${encodeURIComponent(process.env.CS_PG_PASSWORD)}@127.0.0.1:55490/postgres`
+    : (() => {
+        throw new Error('Đặt CS_PG_URL hoặc CS_PG_PASSWORD (mật khẩu container Postgres thử).');
+      })());
 
 export async function connect() {
   const client = new Client({ connectionString: PG_URL });

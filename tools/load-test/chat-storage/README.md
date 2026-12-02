@@ -7,7 +7,7 @@ Kết luận và số liệu: `docs/chat-storage-research-2026-12-02.md`. Không
 
 ```bash
 # 1. Postgres tạm (cần --shm-size lớn, mặc định 64 MB làm truy vấn song song và VACUUM lỗi)
-docker run -d --rm --name cs-pg --network host --shm-size=4g -e POSTGRES_PASSWORD=test postgres:16-alpine \
+docker run -d --rm --name cs-pg --network host --shm-size=4g -e POSTGRES_PASSWORD="$CS_PG_PASSWORD" postgres:16-alpine \
   -c port=55490 -c shared_buffers=1GB -c max_wal_size=8GB -c synchronous_commit=off -c fsync=off -c autovacuum=off -c maintenance_work_mem=512MB -c jit=off
 docker exec cs-pg psql -p 55490 -U postgres -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
 
@@ -24,7 +24,7 @@ node tools/load-test/chat-storage/extras.mjs
 docker rm -f cs-pg
 ```
 
-Biến môi trường: `CS_PG_URL` (mặc định `postgres://postgres:test@127.0.0.1:55490/postgres`), `CS_KEEP=1` giữ lại schema của phương án để xem thêm.
+Biến môi trường: `CS_PG_URL` (chuỗi kết nối tới Postgres tạm, ví dụ `postgres://postgres:<mật khẩu>@127.0.0.1:55490/postgres`; hoặc chỉ đặt `CS_PG_PASSWORD` trùng mật khẩu của container thử; ví dụ `export CS_PG_PASSWORD=$(openssl rand -hex 12)` trước khi chạy container), `CS_KEEP=1` giữ lại schema của phương án để xem thêm.
 
 ## Các phương án
 
