@@ -11,8 +11,8 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
 import { AlarmClock, Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefCallback } from 'react';
-import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, type SetGroupAvatar } from './attachments';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, useInView, type SetGroupAvatar } from './attachments';
 import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
@@ -126,20 +126,6 @@ function useSharedList(conversationId: string, kind: ChatSharedKind, limit: numb
 }
 
 /** Chỉ xin URL ảnh khi ô đã cuộn tới gần (trình duyệt không có IntersectionObserver thì xin luôn). */
-function useInView<T extends Element>(): [RefCallback<T>, boolean] {
-  const [node, setNode] = useState<T | null>(null);
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    if (seen || !node) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
-    }, { rootMargin: '160px' });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [node, seen]);
-  return [setNode, seen];
-}
-
 /* ---------------------------------- Từng mục ---------------------------------- */
 
 type OpenImage = (url: string, attachment: ChatAttachmentView) => void;

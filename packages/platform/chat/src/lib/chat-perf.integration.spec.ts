@@ -159,4 +159,17 @@ integration('Chat nội bộ: tải danh sách và làm mới một cuộc (Post
     expect(forBinh).toMatchObject({ unreadCount: 4, unreadMentionCount: 2 });
     expect(forChi).toMatchObject({ unreadCount: 4, unreadMentionCount: 2 });
   });
+
+  it('giới hạn tần suất gửi: quá 60 tin trong 10 giây thì từ chối (429), sang cửa sổ mới thì gửi lại được; người khác không bị ảnh hưởng', async () => {
+    let clock = new Date('2026-12-02T09:00:00.000Z');
+    const limited = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, {} as ChatStorage, () => clock);
+    const direct = await limited.openDirect(an, ids.binh);
+    for (let index = 0; index < 60; index += 1) await limited.send(an, direct.id, { body: `tin ${index}` });
+    const blocked = await limited.send(an, direct.id, { body: 'tin 61' }).then(() => null, (error: { getStatus?: () => number }) => error);
+    expect(blocked?.getStatus?.()).toBe(429);
+    // Người khác cùng lúc vẫn gửi được.
+    await limited.send(binh, direct.id, { body: 'Bình trả lời' });
+    clock = new Date(clock.getTime() + 10_001);
+    await limited.send(an, direct.id, { body: 'tin sau khi hết cửa sổ' });
+  });
 });

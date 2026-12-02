@@ -13,7 +13,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { chatApi } from './chat-api';
+import { ChatApiError, chatApi } from './chat-api';
+import { coalesceRefresh, planListRefresh, reconnectDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import { previewText } from './chat-model';
 import { ensureAliases } from './contact-aliases';
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
@@ -179,7 +180,13 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     if (pendingNotices.current.size > 20) pendingNotices.current.clear();
   }, [me.userId, setOpen]);
 
+  /** Cuộc cần làm mới riêng / cần tải cả danh sách trong nhịp gộp kế tiếp, và lúc bắt đầu lần tải cả danh sách gần nhất. */
+  const pendingIds = useRef(new Set<string>());
+  const needFull = useRef(false);
+  const lastFullAt = useRef(0);
+
   const refresh = useCallback(async () => {
+    lastFullAt.current = Date.now();
     try {
       const list = await chatApi.conversations();
       if (!Array.isArray(list?.items)) throw new Error('Không tải được danh sách trò chuyện.');
@@ -193,10 +200,48 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     }
   }, [notifyNew]);
 
-  const scheduleRefresh = useCallback(() => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-  }, [refresh]);
+  /**
+   * Làm mới đúng MỘT cuộc (máy chủ trả cả "đã nhận" của cuộc đó). Không còn là thành viên (bị mời ra) thì bỏ khỏi danh sách;
+   * lỗi khác thì tải cả danh sách để không bị lệch.
+   */
+  const refreshConversation = useCallback(
+    async (conversationId: string) => {
+      try {
+        const view = await chatApi.conversation(conversationId);
+        if (!view?.id) throw new Error('Không tải được cuộc trò chuyện.');
+        setConversations((current) => [view, ...current.filter((item) => item.id !== view.id)].sort(compareConversations));
+        notifyNew([view]);
+      } catch (cause) {
+        if (cause instanceof ChatApiError && (cause.status === 404 || cause.status === 403)) {
+          setConversations((current) => current.filter((item) => item.id !== conversationId));
+          setActiveId((current) => (current === conversationId ? null : current));
+          return;
+        }
+        void refresh();
+      }
+    },
+    [notifyNew, refresh],
+  );
+
+  const flushRefresh = useCallback(() => {
+    const plan = coalesceRefresh({ full: needFull.current, conversationIds: pendingIds.current });
+    const ids = [...pendingIds.current];
+    pendingIds.current = new Set();
+    needFull.current = false;
+    if (plan.kind === 'full') void refresh();
+    else if (plan.kind === 'conversations') for (const id of ids) void refreshConversation(id);
+  }, [refresh, refreshConversation]);
+
+  /** Gộp các yêu cầu làm mới liền nhau; `conversationId` vắng nghĩa là cần tải cả danh sách. */
+  const scheduleRefresh = useCallback(
+    (conversationId?: string, delayMs: number = REFRESH_DEBOUNCE_MS) => {
+      if (conversationId) pendingIds.current.add(conversationId);
+      else needFull.current = true;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flushRefresh, delayMs);
+    },
+    [flushRefresh],
+  );
 
   useEffect(() => {
     void ensurePeople();
@@ -223,10 +268,17 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
       if (signal.change === 'prefs.changed') void ensureAliases(true);
       // Tuỳ chọn đổi từ thiết bị khác của mình: tải lại danh sách; do chính mình vừa đổi (đã cập nhật ngay) thì bỏ qua.
       if (signal.change === 'prefs.changed' && Date.now() - lastSelfPrefsAt.current < SELF_PREFS_ECHO_MS) return;
-      scheduleRefresh();
+      // Chỉ làm mới đúng phần bị ảnh hưởng: "đã đọc", "đã nhận", cảm xúc không đổi dòng nào; tin mới chỉ cần cuộc đó.
+      const known = state.current.conversations.some((item) => item.id === signal.conversationId);
+      const plan = planListRefresh(signal.change, known);
+      if (plan === 'none') return;
+      if (plan === 'conversation' && signal.conversationId) scheduleRefresh(signal.conversationId);
+      else scheduleRefresh();
     },
     (isConnected) => {
-      if (isConnected) scheduleRefresh();
+      // Có lại kết nối: tải cả danh sách để bù tín hiệu đã lỡ, rải đều thời điểm để hàng trăm máy không cùng gọi một lúc;
+      // bỏ qua nếu vừa mới tải (lần tải khi mở trang).
+      if (isConnected && Date.now() - lastFullAt.current > 5_000) scheduleRefresh(undefined, REFRESH_DEBOUNCE_MS + reconnectDelay());
     },
   );
 
@@ -241,7 +293,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         refreshDesktopPermission();
-        scheduleRefresh();
+        // Tín hiệu vẫn tới khi tab ẩn nên danh sách đã mới; chỉ tải lại khi lần tải gần nhất đã cũ.
+        if (shouldRefreshOnVisible(lastFullAt.current, Date.now())) scheduleRefresh();
       }
     };
     document.addEventListener('visibilitychange', onVisible);

@@ -95,6 +95,19 @@ describe('dải tin', () => {
     ]);
   });
 
+  it('tải lại cả trang: tin không đổi giữ nguyên đối tượng cũ, tin đổi (nội dung, cảm xúc, tệp) lấy bản mới', () => {
+    const a = message({ id: 'a', createdAt: '2026-10-23T08:00:00.000Z' });
+    const b = message({ id: 'b', createdAt: '2026-10-23T08:01:00.000Z' });
+    const current = [a, b];
+    // Máy chủ trả lại bản sao có cùng nội dung (đối tượng khác).
+    const sameA = JSON.parse(JSON.stringify(a)) as ChatMessageView;
+    const reacted = { ...JSON.parse(JSON.stringify(b)), reactions: [{ reaction: 'like', userIds: [ME] }] } as ChatMessageView;
+    const merged = mergeMessages(current, [sameA, reacted]);
+    expect(merged[0]).toBe(a);
+    expect(merged[1]).toBe(reacted);
+    expect(merged[1]).not.toBe(b);
+  });
+
   it('chia mốc ngày, gom tin liền nhau của cùng người, tin hệ thống đứng riêng', () => {
     const now = new Date('2026-10-23T12:00:00');
     const items = threadItems(

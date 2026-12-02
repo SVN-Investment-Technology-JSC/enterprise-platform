@@ -17,6 +17,7 @@ import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { copyMessageBody } from './clipboard';
 import { deliveryStatus, mergeMessages, systemText, threadItems, type DeliveryStatus } from './chat-model';
+import { reconnectDelay } from './chat-refresh-plan';
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
 import { directDisplayName, useContactAlias } from './contact-aliases';
@@ -124,6 +125,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const prepend = useRef<{ height: number; top: number } | null>(null);
   const lastMarked = useRef<string | null>(null);
   const sequence = useRef(0);
+  /** Lúc bắt đầu lần tải trang mới nhất gần nhất (bỏ qua tải lại thừa khi vừa có lại kết nối). */
+  const lastLoadAt = useRef(0);
   const firstLoad = useRef(true);
   /** Bản mới nhất của danh sách tin và cờ còn tin cũ, cho việc nhảy tới tin cũ (chạy qua nhiều lần chờ). */
   const live = useRef({ messages, hasMore });
@@ -137,6 +140,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   );
 
   const loadLatest = useCallback(async () => {
+    lastLoadAt.current = Date.now();
     const mine = ++sequence.current;
     try {
       const page = await chatApi.messages(id);
@@ -213,7 +217,11 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       reloadTimer.current = setTimeout(() => void loadLatest(), 200);
     },
     (connected) => {
-      if (connected) void loadLatest();
+      // Có lại kết nối: bù tín hiệu đã lỡ, rải đều thời điểm để hàng trăm máy không cùng gọi một lúc.
+      if (connected && Date.now() - lastLoadAt.current > 5_000) {
+        clearTimeout(reloadTimer.current);
+        reloadTimer.current = setTimeout(() => void loadLatest(), reconnectDelay());
+      }
     },
   );
   useEffect(() => () => clearTimeout(reloadTimer.current), []);

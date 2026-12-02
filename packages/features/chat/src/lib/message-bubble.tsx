@@ -394,4 +394,34 @@ function BubbleImpl(props: BubbleProps) {
   );
 }
 
-export const MessageBubble = memo(BubbleImpl);
+/** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
+const HANDLER_PROPS = new Set<keyof BubbleProps>([
+  'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin',
+  'onOpenDirect', 'extraMenuItems', 'renderAttachments',
+]);
+
+/**
+ * So sánh props để `memo` thật sự có tác dụng. Nơi dùng thường truyền hàm mới ở mỗi lần vẽ (`onReply={(t) => ...}`) nên so theo
+ * tham chiếu thì mọi bong bóng vẽ lại mỗi lần có tin mới, đang nhập hay đổi trạng thái gửi; với dải tin dài là hàng trăm lần vẽ.
+ * Quy ước: các hàm xử lý chỉ được dùng trạng thái ổn định (setState, API, ref), nên hai lần vẽ cùng "có hàm" là như nhau.
+ * `nameOf` (phụ thuộc danh bạ, đổi khi danh bạ tải xong) so theo tham chiếu; `status` so theo nội dung.
+ */
+export function bubblePropsEqual(prev: BubbleProps, next: BubbleProps): boolean {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof BubbleProps>;
+  for (const key of keys) {
+    const a = prev[key];
+    const b = next[key];
+    if (HANDLER_PROPS.has(key)) {
+      if ((a === undefined) !== (b === undefined)) return false;
+      continue;
+    }
+    if (key === 'status') {
+      if (JSON.stringify(a) !== JSON.stringify(b)) return false;
+      continue;
+    }
+    if (!Object.is(a, b)) return false;
+  }
+  return true;
+}
+
+export const MessageBubble = memo(BubbleImpl, bubblePropsEqual);

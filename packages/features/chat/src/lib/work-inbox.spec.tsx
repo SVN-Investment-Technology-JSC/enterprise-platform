@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ChatApiError } from './chat-api';
-import { notifyChat } from './desktop-notify';
+import { notifyChat, retractChatNotice } from './desktop-notify';
 import { toast } from '@enterprise-platform/shared-ui';
 import { workChatApi } from './work-chat-api';
 import { workChatPrefsApi } from './work-chat-prefs-api';
@@ -18,7 +18,11 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     realtime = handler;
   },
 }));
-jest.mock('./desktop-notify', () => ({ isLookingAtPage: () => true, notifyChat: jest.fn(async () => 'desktop') }));
+jest.mock('./desktop-notify', () => ({
+  isLookingAtPage: () => true,
+  notifyChat: jest.fn(async () => 'desktop'),
+  retractChatNotice: jest.fn(),
+}));
 jest.mock('./work-chat-api', () => ({ workChatApi: { inbox: jest.fn(), unread: jest.fn() } }));
 jest.mock('./work-chat-prefs-api', () => ({
   workChatPrefsApi: { update: jest.fn(), markRead: jest.fn(), deleteConversation: jest.fn() },
@@ -26,6 +30,7 @@ jest.mock('./work-chat-prefs-api', () => ({
 const api = workChatApi as jest.Mocked<typeof workChatApi>;
 const prefsApi = workChatPrefsApi as jest.Mocked<typeof workChatPrefsApi>;
 const notify = notifyChat as jest.Mock;
+const retract = retractChatNotice as jest.Mock;
 
 const item = (over: Partial<WorkInboxItem> = {}): WorkInboxItem => ({
   channelId: 'c1',
@@ -80,6 +85,17 @@ describe('useWorkInbox', () => {
     expect(notice.title).toBe('CV045 · Thanh toán vé máy bay');
     expect(notice.body).toContain('Tư vấn PPA');
     expect(notice.body).toContain('Nguyễn An: Ai gửi chứng từ chưa?');
+  });
+
+  it('tin bị xoá: bỏ khỏi hàng chờ báo, đóng thông báo Windows và toast của tin đó (xoá là xoá luôn)', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => realtime?.({ data: { entityType: 'work_item', change: 'created', messageId: 'm9', actorUserId: AN } }));
+    act(() => realtime?.({ data: { entityType: 'work_item', entityId: 'w1', change: 'deleted', messageId: 'm9', actorUserId: AN } }));
+    expect(retract).toHaveBeenCalledWith('work:m9');
+    expect(toast.dismiss).toHaveBeenCalledWith('ep-work-chat:w1');
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('không báo tin của chính mình, tin công việc không liên quan, hay luồng đang xem', async () => {

@@ -3,7 +3,8 @@
 import { toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
-import { isLookingAtPage, notifyChat } from './desktop-notify';
+import { isLookingAtPage, notifyChat, retractChatNotice } from './desktop-notify';
+import { reconnectDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import type { NameOf } from './chat-model';
 import { applyPrefs, isMutedNow, type PrefsPatch } from './conversation-prefs';
 import { workChatApi } from './work-chat-api';
@@ -73,9 +74,12 @@ export function useWorkInbox(options: {
   latest.current = options;
   const availableRef = useRef(true);
   const lastSelfPrefsAt = useRef(0);
+  /** Lúc bắt đầu lần tải hộp thư gần nhất (để bỏ qua tải lại thừa khi có lại kết nối hoặc tab hiện lại). */
+  const lastRefreshAt = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!availableRef.current) return;
+    lastRefreshAt.current = Date.now();
     try {
       const [page, counts] = await Promise.all([workChatApi.inbox(), workChatApi.unread()]);
       if (!Array.isArray(page?.items)) throw new Error('Không tải được trao đổi công việc.');
@@ -117,10 +121,13 @@ export function useWorkInbox(options: {
     }
   }, []);
 
-  const schedule = useCallback(() => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-  }, [refresh]);
+  const schedule = useCallback(
+    (delayMs: number = REFRESH_DEBOUNCE_MS) => {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void refresh(), delayMs);
+    },
+    [refresh],
+  );
 
   useEffect(() => {
     void refresh();
@@ -141,12 +148,20 @@ export function useWorkInbox(options: {
       if (signal.change === 'created' && signal.messageId && signal.actorUserId?.toLowerCase() !== meId.toLowerCase()) {
         pendingNotices.current.add(signal.messageId);
       }
-      if (signal.change === 'deleted' && signal.messageId) pendingNotices.current.delete(signal.messageId);
+      if (signal.change === 'deleted' && signal.messageId) {
+        // Tin bị xoá: bỏ khỏi hàng chờ báo, đóng thông báo Windows và toast của tin đó (xoá là xoá luôn).
+        pendingNotices.current.delete(signal.messageId);
+        retractChatNotice(`work:${signal.messageId}`);
+        if (signal.entityId) toast.dismiss(`ep-work-chat:${signal.entityId}`);
+      }
+      // Người khác đọc tới tin nào không làm đổi dòng nào trong hộp thư của mình (số chưa đọc của mình do chính mình đọc mới đổi).
+      if (signal.change === 'read') return;
       schedule();
     },
     (connected) => {
       connectedRef.current = connected;
-      if (connected) schedule();
+      // Có lại kết nối: bù tín hiệu đã lỡ, rải đều thời điểm (hàng trăm máy không cùng gọi một lúc); bỏ qua nếu vừa mới tải.
+      if (connected && Date.now() - lastRefreshAt.current > 5_000) schedule(REFRESH_DEBOUNCE_MS + reconnectDelay());
     },
   );
 
@@ -160,7 +175,7 @@ export function useWorkInbox(options: {
 
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') schedule();
+      if (document.visibilityState === 'visible' && shouldRefreshOnVisible(lastRefreshAt.current, Date.now())) schedule();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
