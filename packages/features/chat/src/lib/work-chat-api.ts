@@ -30,10 +30,17 @@ export const workChatApi = {
   /** Luồng tin của một công việc; mở trang mới nhất là đã đọc (máy chủ ghi mốc đọc). `before` = id tin đầu danh sách. */
   thread: (workItemId: string, before?: string | null) =>
     request<WorkChatThread>(`${ROOT}/chat/work_item/${encodeURIComponent(workItemId)}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
-  send: (workItemId: string, body: string, mentions: readonly string[]) =>
+  /** `attachmentDocumentIds`: tài liệu đã tải lên kho dự án (xem `uploadWorkFile`); tin chỉ có tệp thì `body` rỗng. */
+  send: (workItemId: string, body: string, mentions: readonly string[], attachmentDocumentIds?: readonly string[]) =>
     request<{ message: WorkChatMessage; droppedMentions: readonly string[] }>(
       `${ROOT}/chat/messages`,
-      json('POST', { entityType: 'work_item', entityId: workItemId, body, mentions }),
+      json('POST', {
+        entityType: 'work_item',
+        entityId: workItemId,
+        body,
+        mentions,
+        ...(attachmentDocumentIds?.length ? { attachmentDocumentIds } : {}),
+      }),
     ),
   edit: (messageId: string, body: string, mentions: readonly string[]) =>
     request<WorkChatMessage>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}`, json('PATCH', { body, mentions })),

@@ -384,6 +384,11 @@ export const CORE_CHAT_CHANGES = [
   'delivered',
   'conversation.updated',
   'members.changed',
+  /**
+   * Tuỳ chọn cuộc trò chuyện của CHÍNH người nhận đổi (ghim, tắt thông báo, chưa đọc, ẩn, xoá hội thoại): chỉ gửi cho
+   * các thiết bị khác của người đó (khác mọi tín hiệu còn lại, người làm vẫn nhận), người khác trong cuộc không biết.
+   */
+  'prefs.changed',
 ] as const;
 export type CoreChatChange = (typeof CORE_CHAT_CHANGES)[number];
 

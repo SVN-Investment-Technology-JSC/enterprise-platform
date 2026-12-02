@@ -2249,11 +2249,22 @@ export interface MyWorkSearch {
   readonly personIds?: readonly string[];
 }
 
+/**
+ * Ba số liệu đầu trang bấm được như ba tab; mỗi tab là một "tiêu điểm" của danh sách:
+ * - `open`: việc tôi phải làm (như số "đang mở": không gồm việc ngoài dự án đang chờ tôi duyệt);
+ * - `overdue`: chỉ việc quá hạn (cả việc dự án và việc ngoài dự án);
+ * - `completed_week`: việc TÔI đã hoàn thành trong tuần này (cùng định nghĩa với `completedThisWeek`), chỉ có việc dự án.
+ * Vắng là danh sách mặc định (mọi việc đang mở, nhóm theo hạn).
+ */
+export const MY_WORK_FOCUSES = ['open', 'overdue', 'completed_week'] as const;
+export type MyWorkFocus = (typeof MY_WORK_FOCUSES)[number];
+
 /** Bộ lọc của trang; vắng là không lọc. */
 export interface MyWorkFilter {
   readonly status?: WorkItemStatus;
   readonly priority?: WorkItemPriority;
   readonly projectId?: string;
+  readonly focus?: MyWorkFocus;
   readonly search?: MyWorkSearch;
 }
 

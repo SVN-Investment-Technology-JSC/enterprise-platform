@@ -50,6 +50,16 @@ describe('core.chat.changed delivery', () => {
     });
   });
 
+  it('prefs.changed: tuỳ chọn riêng của người làm, tín hiệu đi tới chính người làm (thiết bị khác của họ)', async () => {
+    const gateway = { emitUserEvent: jest.fn(), emitRoomEvent: jest.fn() };
+    const handler = new RealtimeDeliveryHandler(gateway as never, async (_id, operation) => operation());
+    await handler.handle(chatEvent({ change: 'prefs.changed', messageId: null, recipientUserIds: ['user-actor'] }));
+    expect(gateway.emitUserEvent.mock.calls.map(([event]) => event.userId)).toEqual(['user-actor']);
+    expect(gateway.emitUserEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'core.chat.changed', data: expect.objectContaining({ change: 'prefs.changed', actorUserId: 'user-actor' }) }),
+    );
+  });
+
   it('cuộc chung toàn công ty: một bao thư vào phòng của công ty, mang người làm ở userId', async () => {
     const gateway = { emitUserEvent: jest.fn(), emitRoomEvent: jest.fn() };
     const handler = new RealtimeDeliveryHandler(gateway as never, async (_id, operation) => operation());

@@ -121,6 +121,18 @@ interface MemberRow {
 
 const MEMBER_COLUMNS = 'user_id, role, joined_at, left_at, last_read_at, last_delivered_at, muted, cleared_at';
 
+/*
+ * Tuỳ chọn cuộc trò chuyện theo từng người (migration 0022: pinned_at, muted_until, marked_unread, hidden_at). Phần ĐỌC
+ * lấy cột qua `to_jsonb(m)` để doanh nghiệp chưa chạy migration vẫn đọc được (cột vắng thì ra NULL); phần GHI chỉ
+ * gọi khi `ChatService` đã kiểm cột có thật. Bí danh bảng thành viên trong các truy vấn dưới đây luôn là `m`.
+ */
+const M_MUTED_UNTIL = `(to_jsonb(m)->>'muted_until')::timestamptz`;
+const M_PINNED_AT = `(to_jsonb(m)->>'pinned_at')::timestamptz`;
+const M_HIDDEN_AT = `(to_jsonb(m)->>'hidden_at')::timestamptz`;
+const M_MARKED_UNREAD = `COALESCE((to_jsonb(m)->>'marked_unread')::boolean, false)`;
+/** Đang tắt thông báo thật sự: bật `muted` và chưa hết hạn (không hạn thì mãi mãi). Hết hạn là tự bật lại. */
+const M_MUTED_NOW = `(COALESCE(m.muted, false) AND COALESCE(${M_MUTED_UNTIL} > now(), true))`;
+
 function membership(row: MemberRow): MembershipRecord {
   return {
     userId: row.user_id,
@@ -270,11 +282,11 @@ export async function pushRecipients(
     conversation.kind === 'company'
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
-          WHERE ${ACTIVE_USER} AND u.id <> $2 AND (COALESCE(m.muted, false) = false OR u.id = ANY($3::uuid[]))`
+          WHERE ${ACTIVE_USER} AND u.id <> $2 AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.left_at IS NULL AND m.user_id <> $2
-            AND (m.muted = false OR m.user_id = ANY($3::uuid[]))`,
+            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
     [conversation.id, senderId, mentioned],
   );
   return result.rows.map((row) => row.id);
@@ -298,19 +310,98 @@ export async function pushRecipientsAt(
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
           WHERE ${ACTIVE_USER} AND u.id <> $2 AND u.created_at <= $4::timestamptz
-            AND (COALESCE(m.muted, false) = false OR u.id = ANY($3::uuid[]))`
+            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.user_id <> $2
             AND m.joined_at <= $4::timestamptz AND (m.left_at IS NULL OR m.left_at > $4::timestamptz)
-            AND (m.muted = false OR m.user_id = ANY($3::uuid[]))`,
+            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
     [conversation.id, senderId, mentioned, sentAt],
   );
   return result.rows.map((row) => row.id);
 }
 
-export async function setMuted(db: ChatDb, conversationId: string, userId: string, muted: boolean): Promise<void> {
-  await db.query(`UPDATE chat_schema.members SET muted = $3 WHERE conversation_id = $1 AND user_id = $2`, [conversationId, userId, muted]);
+/**
+ * Tắt/bật thông báo của một người. `mutedUntil` (ISO) là hạn tự bật lại, null là vô thời hạn; bật thông báo thì xoá cả
+ * hạn. `withUntil = false` (doanh nghiệp chưa có cột `muted_until`) chỉ ghi cờ `muted`.
+ */
+export async function setMuted(
+  db: ChatDb,
+  conversationId: string,
+  userId: string,
+  muted: boolean,
+  mutedUntil: string | null = null,
+  withUntil = true,
+): Promise<void> {
+  if (!withUntil) {
+    await db.query(`UPDATE chat_schema.members SET muted = $3 WHERE conversation_id = $1 AND user_id = $2`, [conversationId, userId, muted]);
+    return;
+  }
+  await db.query(
+    `UPDATE chat_schema.members SET muted = $3, muted_until = $4::timestamptz WHERE conversation_id = $1 AND user_id = $2`,
+    [conversationId, userId, muted, muted ? mutedUntil : null],
+  );
+}
+
+/** Doanh nghiệp đã chạy migration 0022 chưa (có đủ cột tuỳ chọn cuộc trò chuyện). */
+export async function hasPrefsColumns(db: ChatDb): Promise<boolean> {
+  const result = await db.query<{ n: string }>(
+    `SELECT count(*) AS n FROM information_schema.columns
+      WHERE table_schema = 'chat_schema' AND table_name = 'members'
+        AND column_name IN ('pinned_at', 'muted_until', 'marked_unread', 'hidden_at')`,
+  );
+  return Number(result.rows[0]?.n ?? 0) === 4;
+}
+
+/** Ghim (`pinned_at` = lúc bấm, ghim sau xếp trước) hoặc bỏ ghim. */
+export async function setPinned(db: ChatDb, conversationId: string, userId: string, pinned: boolean): Promise<void> {
+  await db.query(
+    `UPDATE chat_schema.members SET pinned_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END
+      WHERE conversation_id = $1 AND user_id = $2`,
+    [conversationId, userId, pinned],
+  );
+}
+
+export async function setMarkedUnread(db: ChatDb, conversationId: string, userId: string, markedUnread: boolean): Promise<void> {
+  await db.query(`UPDATE chat_schema.members SET marked_unread = $3 WHERE conversation_id = $1 AND user_id = $2`, [conversationId, userId, markedUnread]);
+}
+
+/**
+ * Ẩn cuộc khỏi danh sách của người này (`hidden_at` = lúc bấm, bằng `clock_timestamp()` như giờ của tin) hoặc hiện lại.
+ * Ẩn thì bỏ luôn dấu "chưa đọc" đánh tay.
+ */
+export async function setHidden(db: ChatDb, conversationId: string, userId: string, hidden: boolean): Promise<void> {
+  await db.query(
+    `UPDATE chat_schema.members
+        SET hidden_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
+            marked_unread = CASE WHEN $3 THEN false ELSE marked_unread END
+      WHERE conversation_id = $1 AND user_id = $2`,
+    [conversationId, userId, hidden],
+  );
+}
+
+/**
+ * "Xoá hội thoại" phía mình: cùng một mốc vừa là mốc xoá lịch sử (`cleared_at`) vừa là mốc ẩn (`hidden_at`), bỏ ghim và
+ * dấu chưa đọc. Không rời nhóm, người khác không bị ảnh hưởng.
+ */
+export async function deleteForMe(db: ChatDb, conversationId: string, userId: string): Promise<void> {
+  await db.query(
+    `UPDATE chat_schema.members m
+        SET cleared_at = t.ts, hidden_at = t.ts, pinned_at = NULL, marked_unread = false
+       FROM (SELECT clock_timestamp() AS ts) t
+      WHERE m.conversation_id = $1 AND m.user_id = $2`,
+    [conversationId, userId],
+  );
+}
+
+/** Người này mở/đọc/gửi tin vào cuộc: bỏ dấu "chưa đọc" đánh tay và hiện lại nếu đang ẩn. */
+export async function resetOpenState(db: ChatDb, conversationId: string, userId: string): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE chat_schema.members SET marked_unread = false, hidden_at = NULL
+      WHERE conversation_id = $1 AND user_id = $2 AND (marked_unread OR hidden_at IS NOT NULL)`,
+    [conversationId, userId],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function setTitle(db: ChatDb, conversationId: string, title: string): Promise<void> {
@@ -419,6 +510,9 @@ export async function markDelivered(db: ChatDb, userId: string): Promise<string[
 interface ListRow extends ConversationRow {
   role: 'owner' | 'member' | null;
   muted: boolean | null;
+  muted_until: Date | null;
+  pinned_at: Date | null;
+  marked_unread: boolean | null;
   member_ids: string[] | null;
   member_count: string;
   unread_count: string;
@@ -440,20 +534,25 @@ interface ListRow extends ConversationRow {
  * Mốc tính chưa đọc khi chưa từng đọc: lúc vào nhóm, hoặc lúc tài khoản được tạo (cuộc chung).
  * Người đã "Xoá lịch sử trò chuyện" (`cleared_at`): tin cuối, chưa đọc và nhắc tên chỉ tính tin sau mốc; cuộc vẫn
  * nằm trong danh sách (trống thì `lastMessage` null), xếp theo mốc xoá cho tới khi có tin mới.
+ * Tuỳ chọn của người xem: cuộc ghim xếp trước (ghim sau trước); `muted` là đang tắt thông báo thật sự (hết hạn thì
+ * false); cuộc đã ẩn (`hidden_at`) chỉ hiện khi có tin mới hơn mốc ẩn. Tải riêng một cuộc (`conversationId`) thì không
+ * lọc theo ẩn, để trả lại kết quả của chính thao tác ẩn/xoá.
  */
 export async function listConversations(db: ChatDb, userId: string, conversationId?: string): Promise<ChatConversationView[]> {
   const result = await db.query<ListRow>(
     `WITH me AS (SELECT created_at FROM core_schema.users WHERE id = $1),
      mine AS (
        SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
-              m.role, m.muted, m.cleared_at,
+              m.role, ${M_MUTED_NOW} AS muted, CASE WHEN ${M_MUTED_NOW} THEN ${M_MUTED_UNTIL} END AS muted_until,
+              ${M_PINNED_AT} AS pinned_at, ${M_MARKED_UNREAD} AS marked_unread, ${M_HIDDEN_AT} AS hidden_at, m.cleared_at,
               GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at) AS read_mark
          FROM chat_schema.conversations c
          JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
         WHERE c.kind <> 'company'
        UNION ALL
        SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
-              NULL::varchar, m.muted, m.cleared_at,
+              NULL::varchar, ${M_MUTED_NOW}, CASE WHEN ${M_MUTED_NOW} THEN ${M_MUTED_UNTIL} END,
+              ${M_PINNED_AT}, ${M_MARKED_UNREAD}, ${M_HIDDEN_AT}, m.cleared_at,
               GREATEST(COALESCE(m.last_read_at, (SELECT created_at FROM me), c.created_at), m.cleared_at)
          FROM chat_schema.conversations c
          LEFT JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1
@@ -462,7 +561,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
      SELECT mine.id, mine.kind, mine.title, mine.created_at,
             CASE WHEN mine.cleared_at IS NOT NULL AND mine.last_message_at <= mine.cleared_at THEN NULL
                  ELSE mine.last_message_at END AS last_message_at,
-            mine.avatar_attachment_id, mine.avatar_version, mine.role, mine.muted,
+            mine.avatar_attachment_id, mine.avatar_version, mine.role, mine.muted, mine.muted_until, mine.pinned_at, mine.marked_unread,
             members.ids AS member_ids,
             CASE WHEN mine.kind = 'company'
                  THEN (SELECT count(*) FROM core_schema.users u WHERE ${ACTIVE_USER})
@@ -495,7 +594,8 @@ export async function listConversations(db: ChatDb, userId: string, conversation
           LIMIT 1
        ) last ON true
       WHERE ($2::uuid IS NULL OR mine.id = $2::uuid)
-      ORDER BY (mine.kind = 'company') DESC,
+        AND ($2::uuid IS NOT NULL OR mine.hidden_at IS NULL OR last.created_at > mine.hidden_at)
+      ORDER BY (mine.pinned_at IS NOT NULL) DESC, (mine.kind = 'company') DESC, mine.pinned_at DESC NULLS LAST,
                GREATEST(COALESCE(mine.last_message_at, mine.created_at), mine.cleared_at) DESC, mine.id`,
     [userId, conversationId ?? null],
   );
@@ -526,6 +626,9 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
     memberCount: Number(row.member_count ?? 0),
     myRole: row.kind === 'company' ? null : (row.role ?? 'member'),
     muted: Boolean(row.muted),
+    mutedUntil: row.muted && row.muted_until ? iso(row.muted_until) : null,
+    pinnedAt: isoOrNull(row.pinned_at),
+    markedUnread: Boolean(row.marked_unread),
     unreadCount: Number(row.unread_count ?? 0),
     unreadMentionCount: Number(row.unread_mentions ?? 0),
     lastMessage,

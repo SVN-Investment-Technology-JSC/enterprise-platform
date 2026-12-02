@@ -2,7 +2,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ChatApiError } from './chat-api';
 import { notifyChat } from './desktop-notify';
+import { toast } from '@enterprise-platform/shared-ui';
 import { workChatApi } from './work-chat-api';
+import { workChatPrefsApi } from './work-chat-prefs-api';
 import { useWorkInbox } from './work-inbox';
 import type { WorkInboxItem } from './work-chat-types';
 
@@ -11,14 +13,18 @@ const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
 
 let realtime: ((event: { data: unknown }) => void) | undefined;
 jest.mock('@enterprise-platform/shared-ui', () => ({
-  toast: Object.assign(jest.fn(), { dismiss: jest.fn() }),
+  toast: Object.assign(jest.fn(), { dismiss: jest.fn(), error: jest.fn() }),
   useRealtimeEvent: (_name: string, handler: (event: { data: unknown }) => void) => {
     realtime = handler;
   },
 }));
 jest.mock('./desktop-notify', () => ({ isLookingAtPage: () => true, notifyChat: jest.fn(async () => 'desktop') }));
 jest.mock('./work-chat-api', () => ({ workChatApi: { inbox: jest.fn(), unread: jest.fn() } }));
+jest.mock('./work-chat-prefs-api', () => ({
+  workChatPrefsApi: { update: jest.fn(), markRead: jest.fn(), deleteConversation: jest.fn() },
+}));
 const api = workChatApi as jest.Mocked<typeof workChatApi>;
+const prefsApi = workChatPrefsApi as jest.Mocked<typeof workChatPrefsApi>;
 const notify = notifyChat as jest.Mock;
 
 const item = (over: Partial<WorkInboxItem> = {}): WorkInboxItem => ({
@@ -33,12 +39,17 @@ const item = (over: Partial<WorkInboxItem> = {}): WorkInboxItem => ({
   lastMessageAt: new Date().toISOString(),
   unread: 1,
   unreadMentions: 0,
+  muted: false,
+  mutedUntil: null,
+  pinnedAt: null,
+  markedUnread: false,
   ...over,
 });
 
+const onRemoved = jest.fn();
 const setup = (watching = false) =>
   renderHook(() =>
-    useWorkInbox({ meId: ME, nameOf: () => 'Nguyễn An', isWatching: () => watching, onOpenWork: jest.fn() }),
+    useWorkInbox({ meId: ME, nameOf: () => 'Nguyễn An', isWatching: () => watching, onOpenWork: jest.fn(), onRemoved }),
   );
 
 beforeEach(() => {
@@ -46,6 +57,9 @@ beforeEach(() => {
   realtime = undefined;
   api.inbox.mockResolvedValue({ items: [item()], hasMore: false, nextBefore: null });
   api.unread.mockResolvedValue({ total: 1, mentions: 0, channels: 1 });
+  prefsApi.update.mockResolvedValue(item());
+  prefsApi.markRead.mockResolvedValue(undefined);
+  prefsApi.deleteConversation.mockResolvedValue(undefined);
 });
 
 describe('useWorkInbox', () => {
@@ -112,3 +126,84 @@ describe('useWorkInbox', () => {
     expect(result.current.items[0]!.unread).toBe(0);
   });
 });
+
+describe('useWorkInbox: tuỳ chọn riêng của từng kênh', () => {
+  it('ghim cập nhật ngay trên dòng rồi gọi máy chủ', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(async () => {
+      await result.current.setPrefs('w1', { pinned: true });
+    });
+    expect(result.current.items[0]!.pinnedAt).toBeTruthy();
+    expect(prefsApi.update).toHaveBeenCalledWith('w1', { pinned: true });
+  });
+
+  it('tắt thông báo có hạn: ghi hạn lên dòng; bật lại thì xoá hạn', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    await act(async () => {
+      await result.current.setPrefs('w1', { muted: true, mutedUntil: until });
+    });
+    expect(result.current.items[0]).toMatchObject({ muted: true, mutedUntil: until });
+    await act(async () => {
+      await result.current.setPrefs('w1', { muted: false });
+    });
+    expect(result.current.items[0]).toMatchObject({ muted: false, mutedUntil: null });
+  });
+
+  it('ẩn bỏ kênh khỏi danh sách và báo để đóng luồng đang mở', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(async () => {
+      await result.current.setPrefs('w1', { hidden: true });
+    });
+    expect(result.current.items).toHaveLength(0);
+    expect(onRemoved).toHaveBeenCalledWith('w1');
+    expect(prefsApi.update).toHaveBeenCalledWith('w1', { hidden: true });
+  });
+
+  it('máy chủ lỗi: báo lỗi và tải lại danh sách thật', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    prefsApi.update.mockRejectedValueOnce(new ChatApiError('Không có quyền', 403));
+    api.inbox.mockClear();
+    await act(async () => {
+      await result.current.setPrefs('w1', { pinned: true });
+    });
+    expect(toast.error).toHaveBeenCalledWith('Không có quyền');
+    await waitFor(() => expect(api.inbox).toHaveBeenCalled());
+  });
+
+  it('"Đánh dấu đã đọc": số chưa đọc về 0 ngay và máy chủ ghi mốc đọc', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(async () => {
+      await result.current.markAsRead('w1');
+    });
+    expect(result.current.items[0]).toMatchObject({ unread: 0, markedUnread: false });
+    expect(prefsApi.markRead).toHaveBeenCalledWith('w1', true);
+  });
+
+  it('xoá hội thoại: gọi máy chủ rồi bỏ khỏi danh sách; lỗi thì ném ra và giữ nguyên', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    prefsApi.deleteConversation.mockRejectedValueOnce(new ChatApiError('Lỗi máy chủ', 500));
+    await expect(result.current.deleteConversation('w1')).rejects.toThrow('Lỗi máy chủ');
+    expect(result.current.items).toHaveLength(1);
+    await act(async () => {
+      await result.current.deleteConversation('w1');
+    });
+    expect(result.current.items).toHaveLength(0);
+  });
+
+  it('kênh đang tắt thông báo thì tin mới không báo Windows', async () => {
+    api.inbox.mockResolvedValue({ items: [item({ muted: true })], hasMore: false, nextBefore: null });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    act(() => realtime?.({ data: { entityType: 'work_item', change: 'created', messageId: 'm9', actorUserId: AN } }));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
+

@@ -15,6 +15,7 @@ import {
   MAX_CHAT_ATTACHMENTS,
   MAX_CHAT_BODY_LENGTH,
   type ChatEntityType,
+  type ChatInboxItem,
   type ChatInboxPage,
   type ChatInboxUnread,
   type ChatMessage,
@@ -30,6 +31,7 @@ import {
   type SendChatMessageRequest,
   type SendChatMessageResponse,
   type UnreadSummary,
+  type UpdateChatInboxPrefsRequest,
   type UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-workspace';
 import {
@@ -42,7 +44,7 @@ import {
 import { requireProjectRole, seesAllProjects, type ProjectService } from './project.service.js';
 import { canSeeTaskDocument } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
-import type { ProjectTimelineQuery, WorkspaceStore } from './workspace-store.port.js';
+import type { ChatChannelPrefsPatch, ProjectTimelineQuery, WorkspaceStore } from './workspace-store.port.js';
 
 /** Số trang tối đa của màn "Trao đổi công việc"; chặn số quá lớn làm OFFSET vượt giới hạn của Postgres. */
 const MAX_FEED_PAGE = 100_000;
@@ -54,6 +56,36 @@ const MAX_INBOX_PAGE_SIZE = 50;
 
 /** Mốc phân trang hộp thư: ISO, có thể kèm `|id kênh` (xem `nextBefore` của `ChatInboxPage`). */
 const INBOX_CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))(?:\|([0-9a-f-]{36}))?$/i;
+
+/** Tắt thông báo xa nhất cho phép: một năm (tắt lâu hơn thì dùng tắt vô thời hạn, `mutedUntil: null`). */
+const MAX_MUTE_MS = 366 * 24 * 60 * 60 * 1000;
+
+/** Kiểm tra và chuẩn hoá tuỳ chọn kênh từ client; trường lạ bị bỏ, kiểu sai hoặc không có gì để đổi thì báo lỗi. */
+function parseInboxPrefs(input: UpdateChatInboxPrefsRequest, now: number = Date.now()): ChatChannelPrefsPatch {
+  const raw = (input ?? {}) as Record<string, unknown>;
+  const patch: { -readonly [K in keyof ChatChannelPrefsPatch]: ChatChannelPrefsPatch[K] } = {};
+  for (const key of ['pinned', 'muted', 'markedUnread', 'hidden'] as const) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') throw new WorkspaceValidationError(`Trường "${key}" phải là true hoặc false.`);
+    patch[key] = value;
+  }
+  if (raw['mutedUntil'] !== undefined) {
+    const value = raw['mutedUntil'];
+    if (value === null) patch.mutedUntil = null;
+    else {
+      const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+      if (Number.isNaN(time)) throw new WorkspaceValidationError('"mutedUntil" phải là thời điểm hợp lệ hoặc null.');
+      if (time <= now) throw new WorkspaceValidationError('"mutedUntil" phải ở tương lai.');
+      if (time - now > MAX_MUTE_MS) throw new WorkspaceValidationError('Không tắt thông báo quá một năm; hãy tắt vô thời hạn.');
+      patch.mutedUntil = new Date(time).toISOString();
+    }
+  }
+  if (Object.keys(patch).length === 0) throw new WorkspaceValidationError('Không có tuỳ chọn nào để đổi.');
+  // Bật lại thông báo thì không còn hạn nào để giữ.
+  if (patch.muted === false) delete patch.mutedUntil;
+  return patch;
+}
 
 export class ChatService {
   constructor(
@@ -88,6 +120,9 @@ export class ChatService {
     );
     if (!channel) return { messages: [], hasMore: false };
 
+    // Người đã "xoá hội thoại" (phía mình) chỉ thấy tin sau mốc xoá; người khác vẫn thấy đủ.
+    const sinceAt = (await this.store.chat.channelClearedAt(actor.tenantId, channel.id, actor.userId)) ?? undefined;
+
     // `until` (đi từ thông báo nhắc tên): lấy một lượt từ tin đó tới tin mới nhất để giao diện cuộn tới nó, thay vì
     // tải từng trang cũ. Chỉ khi không kèm `before`; không dùng được thì rơi về trang mới nhất như thường.
     const jump =
@@ -98,10 +133,11 @@ export class ChatService {
             until,
             CHAT_JUMP_MAX_MESSAGES,
             CHAT_JUMP_CONTEXT_MESSAGES,
+            sinceAt,
           )
         : undefined;
     const page =
-      jump ?? (await this.store.chat.listMessages(actor.tenantId, channel.id, CHAT_PAGE_SIZE, before));
+      jump ?? (await this.store.chat.listMessages(actor.tenantId, channel.id, CHAT_PAGE_SIZE, before, sinceAt));
     const focusFound = until && !before ? { focusFound: jump !== undefined } : {};
     // Xin trang cũ hơn chỉ là cuộn lại quá khứ, không phải xem thêm tin mới.
     if (before) return { channel, messages: page.messages, hasMore: page.hasMore };
@@ -144,6 +180,45 @@ export class ChatService {
       limit,
       allProjects: seesAllProjects(actor),
     });
+  }
+
+  /**
+   * Đổi tuỳ chọn riêng của người gọi cho kênh trao đổi của một công việc: ghim, tắt thông báo (có thể có hạn), đánh dấu chưa đọc, ẩn.
+   * Chỉ ghi phía mình. Người không có liên quan tới kênh (hoặc kênh chưa có tin nào còn hiện với họ) nhận 404 như không thấy kênh.
+   * Trả lại dòng hộp thư sau khi đổi (kể cả khi vừa ẩn) để giao diện cập nhật ngay.
+   */
+  async updateInboxPrefs(
+    actor: WorkspaceActor,
+    workItemId: string,
+    input: UpdateChatInboxPrefsRequest,
+  ): Promise<ChatInboxItem> {
+    const patch = parseInboxPrefs(input);
+    const options = { allProjects: seesAllProjects(actor) };
+    const current = await this.requireInboxItem(actor, workItemId, options);
+    await this.store.chat.updateChannelPrefs(actor.tenantId, actor.userId, current.channelId, patch);
+    const updated = await this.store.chat.findInboxItem(actor.tenantId, actor.userId, workItemId, options);
+    if (!updated) throw new WorkItemNotFoundError(workItemId);
+    return updated;
+  }
+
+  /**
+   * Xoá hội thoại công việc phía mình: các tin cũ không còn hiện với riêng người gọi (người khác vẫn thấy đủ), kênh bị ẩn và hiện lại
+   * khi có tin mới (chỉ gồm tin sau mốc xoá). Bỏ ghim và dấu chưa đọc.
+   */
+  async deleteInboxConversation(actor: WorkspaceActor, workItemId: string): Promise<void> {
+    const current = await this.requireInboxItem(actor, workItemId, { allProjects: seesAllProjects(actor) });
+    await this.store.chat.clearChannelForUser(actor.tenantId, actor.userId, current.channelId);
+  }
+
+  private async requireInboxItem(
+    actor: WorkspaceActor,
+    workItemId: string,
+    options: { readonly allProjects: boolean },
+  ): Promise<ChatInboxItem> {
+    if (!UUID.test(workItemId)) throw new WorkItemNotFoundError(workItemId);
+    const item = await this.store.chat.findInboxItem(actor.tenantId, actor.userId, workItemId, options);
+    if (!item) throw new WorkItemNotFoundError(workItemId);
+    return item;
   }
 
   /** Tổng chưa đọc của hộp thư trao đổi công việc (cùng tập kênh với `inbox`): gộp vào chấm đỏ của biểu tượng chat. */
@@ -341,7 +416,10 @@ export class ChatService {
     // Dự án đã lưu trữ: tenant chọn chặn hay vẫn cho nhắn (Cấu hình chung).
     await this.projects.requireChatOpen(actor.tenantId, target.access.project);
 
-    const body = requireBody(input.body);
+    // Tin chỉ có tệp (ảnh, tài liệu) không cần chữ; tin không có tệp thì bắt buộc có chữ.
+    const sendsAttachments =
+      (input.attachmentDocumentIds?.length ?? 0) > 0 || Boolean(input.attachmentDocumentId);
+    const body = sendsAttachments && !String(input.body ?? '').trim() ? '' : requireBody(input.body);
     const parentId = await this.resolveParent(actor, input.parentId);
     const { mentions, dropped } = await this.filterMentions(
       actor,
@@ -353,6 +431,7 @@ export class ChatService {
       ...(input.attachmentDocumentIds ?? []),
       ...(input.attachmentDocumentId ? [input.attachmentDocumentId] : []),
     ]);
+    if (!body && attachmentDocumentIds.length === 0) requireBody(body);
 
     const channel = await this.store.chat.ensureChannel(actor.tenantId, actor.userId, {
       entityType: target.entityType,
@@ -402,7 +481,9 @@ export class ChatService {
       );
     }
 
-    const body = requireBody(input.body);
+    // Tin chỉ có tệp được sửa thành rỗng chữ; tin chữ thì vẫn không được xoá sạch nội dung.
+    const hasAttachments = Boolean(message.attachmentDocumentIds?.length || message.attachmentDocumentId);
+    const body = hasAttachments && !String(input.body ?? '').trim() ? '' : requireBody(input.body);
     const { mentions } = await this.filterMentions(actor, projectId, input.mentions);
     const alreadyMentioned = new Set(message.mentions);
     return this.store.chat.editMessage(

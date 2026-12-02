@@ -1,10 +1,13 @@
 'use client';
 
-import { AtSign, Briefcase, Search } from 'lucide-react';
+import { AtSign, BellOff, Briefcase, Pin, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { fold, shortTime } from './chat-model';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
+import { DeleteConversationDialog } from './conversation-dialogs';
+import { comparePinned, conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
+import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
 import type { WorkInboxItem } from './work-chat-types';
 
@@ -26,15 +29,35 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
  */
 export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId } = useChat();
+  const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
   const { byId } = usePeople();
   const [query, setQuery] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const nameOf = (userId: string) => byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
   const visible = useMemo(() => {
     const needle = fold(query.trim());
-    if (!needle) return work.items;
-    return work.items.filter((item) => fold(`${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle));
+    // Ghim đứng trên (sắp xếp ổn định: các dòng cùng nhóm ghim giữ thứ tự mới nhất trước của máy chủ).
+    const pinnedFirst = [...work.items].sort(comparePinned);
+    if (!needle) return pinnedFirst;
+    return pinnedFirst.filter((item) => fold(`${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle));
   }, [query, work.items]);
+
+  const buildMenu = (item: WorkInboxItem) =>
+    conversationMenuItems({
+      pinned: Boolean(item.pinnedAt),
+      unread: showsUnread({ unread: item.unread, markedUnread: item.markedUnread }),
+      muted: isMutedNow(item),
+      muteNote: muteNote(item),
+      canAddToGroup: false,
+      canDelete: true,
+      onPin: (pinned) => void work.setPrefs(item.workItemId, { pinned }),
+      onMarkUnread: (unread) => void (unread ? work.setPrefs(item.workItemId, { markedUnread: true }) : work.markAsRead(item.workItemId)),
+      onAddToGroup: () => undefined,
+      onMute: (mutedUntil) => void work.setPrefs(item.workItemId, { muted: true, mutedUntil }),
+      onUnmute: () => void work.setPrefs(item.workItemId, { muted: false }),
+      onHide: () => void work.setPrefs(item.workItemId, { hidden: true }),
+      onDelete: () => setDeleting(item),
+    });
 
   return (
     <aside className={styles.sidebar} aria-label="Trao đổi công việc">
@@ -51,26 +74,31 @@ export function WorkInboxList() {
         ) : null}
         {visible.map((item) => {
           const active = item.workItemId === activeWorkId;
-          const unread = item.unread > 0;
+          const unread = showsUnread({ unread: item.unread, markedUnread: item.markedUnread });
+          const muted = isMutedNow(item);
           return (
-            <button
+            <ConversationRow
               key={item.channelId}
-              type="button"
-              role="listitem"
-              aria-current={active ? 'true' : undefined}
+              label={`${item.workItemCode} ${item.workItemTitle}`}
+              active={active}
               className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
-              onClick={() => setActiveWorkId(item.workItemId)}
+              onOpen={() => setActiveWorkId(item.workItemId)}
+              buildMenu={() => buildMenu(item)}
             >
               <span className={styles.workAvatar} aria-hidden="true">
                 <Briefcase />
               </span>
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemName}>{`${item.workItemCode} · ${item.workItemTitle}`}</span>
+                  <span className={styles.itemName} title={`${item.workItemCode} · ${item.workItemTitle}\n${item.projectName}`}>
+                    {`${item.workItemCode} · ${item.workItemTitle}`}
+                  </span>
                   <span className={styles.itemTime}>{shortTime(item.lastMessageAt)}</span>
                 </span>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemSub}>{item.projectName}</span>
+                  <span className={styles.itemSub} title={item.projectName}>
+                    {item.projectName}
+                  </span>
                 </span>
                 <span className={styles.itemTop}>
                   <span className={styles.itemSub}>{previewOf(item, nameOf, me.userId)}</span>
@@ -80,15 +108,19 @@ export function WorkInboxList() {
                         <AtSign aria-hidden="true" />
                       </span>
                     ) : null}
-                    {unread ? (
-                      <span className={styles.unreadBadge} aria-label={`${item.unread} tin chưa đọc`}>
+                    {item.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
+                    {muted ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
+                    {item.unread > 0 ? (
+                      <span className={muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${item.unread} tin chưa đọc`}>
                         {badge(item.unread)}
                       </span>
+                    ) : item.markedUnread ? (
+                      <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
                     ) : null}
                   </span>
                 </span>
               </span>
-            </button>
+            </ConversationRow>
           );
         })}
         {work.hasMore && !query.trim() ? (
@@ -106,6 +138,14 @@ export function WorkInboxList() {
         ) : null}
         {work.loaded && work.items.length > 0 && visible.length === 0 ? <p className={styles.emptyList}>Không tìm thấy công việc phù hợp.</p> : null}
       </div>
+      {deleting ? (
+        <DeleteConversationDialog
+          name={`${deleting.workItemCode} · ${deleting.workItemTitle}`}
+          description="Toàn bộ tin nhắn của công việc này sẽ bị xoá khỏi hộp thư của bạn và công việc biến khỏi danh sách. Những người khác vẫn thấy đủ trao đổi; công việc và dự án không bị ảnh hưởng. Hành động này không hoàn tác được."
+          onConfirm={() => work.deleteConversation(deleting.workItemId)}
+          onClose={() => setDeleting(null)}
+        />
+      ) : null}
     </aside>
   );
 }

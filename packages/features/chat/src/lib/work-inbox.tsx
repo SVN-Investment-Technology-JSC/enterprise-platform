@@ -5,7 +5,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
 import { isLookingAtPage, notifyChat } from './desktop-notify';
 import type { NameOf } from './chat-model';
+import { applyPrefs, isMutedNow, type PrefsPatch } from './conversation-prefs';
 import { workChatApi } from './work-chat-api';
+import { workChatPrefsApi } from './work-chat-prefs-api';
 import type { WorkChatSignal, WorkInboxItem, WorkInboxUnread } from './work-chat-types';
 
 const REFRESH_DEBOUNCE_MS = 400;
@@ -23,6 +25,12 @@ export interface WorkInboxState {
   readonly refresh: () => Promise<void>;
   /** Đặt số chưa đọc của một kênh về 0 ngay (đã mở đọc), không đợi tải lại. */
   readonly markRead: (workItemId: string) => void;
+  /** Ghim, tắt thông báo, đánh dấu chưa đọc hoặc ẩn một kênh (cập nhật ngay, lỗi thì tải lại và báo). */
+  readonly setPrefs: (workItemId: string, patch: PrefsPatch & { readonly hidden?: boolean }) => Promise<void>;
+  /** "Đánh dấu đã đọc" từ menu: đặt về 0 ngay và ghi mốc đọc phía máy chủ. */
+  readonly markAsRead: (workItemId: string) => Promise<void>;
+  /** Xoá hội thoại phía mình (ẩn kênh và xoá lịch sử của riêng mình); lỗi thì ném ra để hộp xác nhận hiện. */
+  readonly deleteConversation: (workItemId: string) => Promise<void>;
 }
 
 /** Tin của hộp thư dùng để báo: tên người gửi + nội dung rút gọn. */
@@ -45,6 +53,8 @@ export function useWorkInbox(options: {
   /** Người dùng đang xem đúng luồng công việc này trong khung chat (khung mở, tab Công việc, cửa sổ đang chọn). */
   readonly isWatching: (workItemId: string) => boolean;
   readonly onOpenWork: (workItemId: string) => void;
+  /** Kênh đang mở bị ẩn hoặc xoá: đóng luồng đang xem. */
+  readonly onRemoved?: (workItemId: string) => void;
 }): WorkInboxState {
   const { meId } = options;
   const [available, setAvailable] = useState(true);
@@ -74,7 +84,7 @@ export function useWorkInbox(options: {
         const item = page.items.find((candidate) => candidate.lastMessage?.id === messageId);
         if (!item?.lastMessage) continue;
         pendingNotices.current.delete(messageId);
-        if (item.unread === 0 || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
+        if (item.unread === 0 || isMutedNow(item) || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
         if (latest.current.isWatching(item.workItemId) && isLookingAtPage()) continue;
         const heading = `${item.workItemCode} · ${item.workItemTitle}`;
         const body = noticeBody(item, latest.current.nameOf);
@@ -158,9 +168,63 @@ export function useWorkInbox(options: {
   }, []);
 
   const markRead = useCallback((workItemId: string) => {
-    setItems((current) => current.map((item) => (item.workItemId === workItemId && item.unread > 0 ? { ...item, unread: 0, unreadMentions: 0 } : item)));
+    setItems((current) =>
+      current.map((item) =>
+        item.workItemId === workItemId && (item.unread > 0 || item.markedUnread) ? { ...item, unread: 0, unreadMentions: 0, markedUnread: false } : item,
+      ),
+    );
     schedule();
   }, [schedule]);
 
-  return { available, loaded, items, unread, hasMore, loadMore, refresh, markRead };
+  const fail = useCallback(
+    (cause: unknown, fallback: string) => {
+      toast.error(cause instanceof Error ? cause.message : fallback);
+      void refresh();
+    },
+    [refresh],
+  );
+
+  const removeLocal = useCallback((workItemId: string) => {
+    setItems((current) => current.filter((item) => item.workItemId !== workItemId));
+    latest.current.onRemoved?.(workItemId);
+  }, []);
+
+  const setPrefs = useCallback(
+    async (workItemId: string, patch: PrefsPatch & { readonly hidden?: boolean }) => {
+      if (patch.hidden) removeLocal(workItemId);
+      else setItems((current) => current.map((item) => (item.workItemId === workItemId ? applyPrefs(item, patch) : item)));
+      try {
+        await workChatPrefsApi.update(workItemId, patch);
+        schedule();
+      } catch (cause) {
+        fail(cause, 'Không cập nhật được tuỳ chọn cuộc trò chuyện.');
+      }
+    },
+    [fail, removeLocal, schedule],
+  );
+
+  const markAsRead = useCallback(
+    async (workItemId: string) => {
+      const before = items.find((item) => item.workItemId === workItemId);
+      markRead(workItemId);
+      if (!before) return;
+      try {
+        await workChatPrefsApi.markRead(workItemId, before.unread > 0);
+      } catch (cause) {
+        fail(cause, 'Không đánh dấu đã đọc được.');
+      }
+    },
+    [fail, items, markRead],
+  );
+
+  const deleteConversation = useCallback(
+    async (workItemId: string) => {
+      await workChatPrefsApi.deleteConversation(workItemId);
+      removeLocal(workItemId);
+      schedule();
+    },
+    [removeLocal, schedule],
+  );
+
+  return { available, loaded, items, unread, hasMore, loadMore, refresh, markRead, setPrefs, markAsRead, deleteConversation };
 }

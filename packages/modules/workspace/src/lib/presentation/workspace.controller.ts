@@ -54,6 +54,7 @@ import type {
   ReplyChatMessageRequest,
   SendChatMessageRequest,
   SetProjectMembersRequest,
+  UpdateChatInboxPrefsRequest,
   UpdateChatMessageRequest,
   UpdateDocumentAudienceRequest,
   UpdateEventRequest,
@@ -1029,6 +1030,26 @@ export class WorkspaceController {
     return this.execute(() => this.chat.inboxUnread(this.actor(request)));
   }
 
+  /**
+   * Tuỳ chọn riêng của người dùng cho kênh trao đổi một công việc (ghim, tắt thông báo có hạn, chưa đọc, ẩn); trả lại dòng hộp thư.
+   * Hai đường `chat-inbox/...` này đặt trước `chat/:entityType/:entityId` và chỉ ghi phía mình.
+   */
+  @Patch('chat-inbox/:workItemId/prefs')
+  chatInboxPrefs(
+    @Req() request: WorkspaceRequest,
+    @Param('workItemId') workItemId: string,
+    @Body() body: UpdateChatInboxPrefsRequest,
+  ) {
+    return this.execute(() => this.chat.updateInboxPrefs(this.actor(request), workItemId, body));
+  }
+
+  /** Xoá hội thoại công việc phía mình (mốc xoá + ẩn); người khác vẫn thấy đủ. */
+  @Post('chat-inbox/:workItemId/delete')
+  @HttpCode(204)
+  async chatInboxDelete(@Req() request: WorkspaceRequest, @Param('workItemId') workItemId: string): Promise<void> {
+    await this.execute(() => this.chat.deleteInboxConversation(this.actor(request), workItemId));
+  }
+
   @Get('projects/:id/unread')
   projectUnread(@Req() request: WorkspaceRequest, @Param('id') id: string) {
     return this.execute(() => this.chat.unread(this.actor(request), id));
@@ -1110,11 +1131,12 @@ export class WorkspaceController {
     @Query('q') q?: string,
     @Query('fields') fields?: string,
     @Query('personIds') personIds?: string,
+    @Query('focus') focus?: string,
   ) {
     return this.execute(() =>
       this.myWorkService.overview(
         this.actor(request),
-        { status, priority, projectId, q, fields, personIds },
+        { status, priority, projectId, focus, q, fields, personIds },
         sort,
       ),
     );
@@ -1139,12 +1161,13 @@ export class WorkspaceController {
     @Query('q') q?: string,
     @Query('fields') fields?: string,
     @Query('personIds') personIds?: string,
+    @Query('focus') focus?: string,
   ) {
     return this.execute(() =>
       this.myWorkService.groupItems(
         this.actor(request),
         projectId,
-        { status, priority, q, fields, personIds },
+        { status, priority, focus, q, fields, personIds },
         sort,
         page,
         pageSize,
@@ -1162,6 +1185,7 @@ export class WorkspaceController {
     @Query('q') q?: string,
     @Query('fields') fields?: string,
     @Query('personIds') personIds?: string,
+    @Query('focus') focus?: string,
   ) {
     return this.execute(() =>
       this.myWorkService.standalonePage(
@@ -1171,6 +1195,7 @@ export class WorkspaceController {
         pageSize,
         undefined,
         { q, fields, personIds },
+        focus,
       ),
     );
   }

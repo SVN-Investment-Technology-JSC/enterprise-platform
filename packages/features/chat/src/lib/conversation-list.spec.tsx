@@ -1,0 +1,170 @@
+/** @jest-environment jsdom */
+import type { ChatConversationView, ChatPerson } from '@enterprise-platform/contracts-chat';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { chatApi } from './chat-api';
+import { ConversationList } from './conversation-list';
+
+const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
+const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
+const mockSetActive = jest.fn();
+const mockSetPrefs = jest.fn();
+const mockMarkRead = jest.fn();
+const mockDelete = jest.fn();
+const mockUpsert = jest.fn();
+let mockConversations: ChatConversationView[] = [];
+
+jest.mock('@enterprise-platform/shared-ui', () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
+jest.mock('./chat-api', () => ({ chatApi: { addMembers: jest.fn(), group: jest.fn() } }));
+jest.mock('./chat-context', () => ({
+  useChat: () => ({
+    me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001' },
+    conversations: mockConversations,
+    activeId: null,
+    setActiveId: mockSetActive,
+    openDirect: jest.fn(),
+    loaded: true,
+    error: null,
+    upsert: mockUpsert,
+    setConversationPrefs: mockSetPrefs,
+    markConversationRead: mockMarkRead,
+    deleteConversation: mockDelete,
+  }),
+}));
+jest.mock('./presence', () => ({
+  usePresence: () => ({ online: new Set<string>(), lastSeen: new Map() }),
+  lastSeenLabel: () => 'Vừa truy cập',
+}));
+jest.mock('./user-avatar', () => ({ UserAvatar: () => <span /> }));
+jest.mock('./conversation-avatar', () => ({ ConversationAvatar: () => <span /> }));
+
+const person = (id: string, fullName: string): ChatPerson => ({ id, fullName, email: `${fullName}@x.vn`, avatarVersion: null }) as ChatPerson;
+const people = [person(ME, 'Tôi'), person(AN, 'Nguyễn An')];
+const nameOf = (id: string) => (id === AN ? 'Nguyễn An' : 'Người dùng');
+
+const conv = (over: Partial<ChatConversationView>): ChatConversationView =>
+  ({
+    id: 'c1',
+    kind: 'direct',
+    title: null,
+    peerUserId: AN,
+    memberIds: [ME, AN],
+    memberCount: 2,
+    myRole: 'member',
+    muted: false,
+    mutedUntil: null,
+    pinnedAt: null,
+    markedUnread: false,
+    unreadCount: 0,
+    unreadMentionCount: 0,
+    lastMessage: null,
+    lastMessageAt: '2026-12-02T01:00:00Z',
+    createdAt: '2026-12-01T01:00:00Z',
+    avatarVersion: null,
+    ...over,
+  }) as ChatConversationView;
+
+const renderList = () => render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+const openMenu = (name: string) => {
+  fireEvent.contextMenu(screen.getByText(name).closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+};
+const labels = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockDelete.mockResolvedValue(undefined);
+  mockConversations = [
+    conv({ id: 'company', kind: 'company', title: 'Toàn công ty', peerUserId: null, memberIds: [], memberCount: 50 }),
+    conv({ id: 'direct', kind: 'direct' }),
+    conv({ id: 'group', kind: 'group', title: 'Nhóm Kế toán', peerUserId: null, memberIds: [ME], memberCount: 5 }),
+  ];
+});
+
+describe('ConversationList: menu tuỳ chọn kiểu Zalo', () => {
+  it('chat 1-1 có đủ 6 mục, gồm Thêm vào nhóm', () => {
+    renderList();
+    openMenu('Nguyễn An');
+    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Thêm vào nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+  });
+
+  it('nhóm: không có Thêm vào nhóm; cuộc chung toàn công ty: không ghim, không xoá', () => {
+    renderList();
+    openMenu('Nhóm Kế toán');
+    expect(labels()).not.toContain('Thêm vào nhóm');
+    expect(labels()).toContain('Xoá hội thoại');
+    fireEvent.mouseDown(document.body);
+    openMenu('Toàn công ty');
+    expect(labels()).toEqual(['Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện']);
+  });
+
+  it('ghim, tắt thông báo có hạn, ẩn gọi đúng thao tác với id cuộc', () => {
+    renderList();
+    openMenu('Nguyễn An');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim hội thoại' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('direct', { pinned: true });
+    openMenu('Nguyễn An');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('direct', { muted: true, mutedUntil: null });
+    openMenu('Nguyễn An');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('direct', { hidden: true });
+  });
+
+  it('có tin chưa đọc: "Đánh dấu đã đọc" ghi mốc đọc; không có: "Đánh dấu chưa đọc" đặt cờ', () => {
+    mockConversations = [conv({ id: 'direct', unreadCount: 4 })];
+    renderList();
+    openMenu('Nguyễn An');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc' }));
+    expect(mockMarkRead).toHaveBeenCalledWith('direct');
+  });
+
+  it('chấm xanh khi đã đánh dấu chưa đọc; biểu tượng ghim; chuông gạch khi đang tắt thông báo', () => {
+    mockConversations = [conv({ id: 'direct', markedUnread: true, pinnedAt: '2026-12-02T01:00:00Z', muted: true })];
+    renderList();
+    expect(screen.getByLabelText('Đã đánh dấu chưa đọc')).toBeTruthy();
+    expect(screen.getByLabelText('Đã ghim')).toBeTruthy();
+    expect(screen.getByLabelText('Đã tắt thông báo')).toBeTruthy();
+  });
+
+  it('tắt thông báo đã hết hạn thì không còn hiện chuông gạch', () => {
+    mockConversations = [conv({ id: 'direct', muted: true, mutedUntil: new Date(Date.now() - 60_000).toISOString() })];
+    renderList();
+    expect(screen.queryByLabelText('Đã tắt thông báo')).toBeNull();
+  });
+
+  it('xoá hội thoại cần xác nhận rồi mới gọi', async () => {
+    renderList();
+    openMenu('Nhóm Kế toán');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xoá hội thoại' }));
+    expect(mockDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá hội thoại' }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('group'));
+  });
+
+  it('thêm vào nhóm: chỉ liệt kê nhóm chưa có người này; chọn nhóm gọi addMembers', async () => {
+    (chatApi.addMembers as jest.Mock).mockResolvedValue(conv({ id: 'group', kind: 'group', title: 'Nhóm Kế toán' }));
+    renderList();
+    openMenu('Nguyễn An');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Thêm vào nhóm' }));
+    const dialog = screen.getByRole('dialog', { name: 'Thêm vào nhóm' });
+    fireEvent.click(within(dialog).getByText('Nhóm Kế toán'));
+    await waitFor(() => expect(chatApi.addMembers).toHaveBeenCalledWith('group', [AN]));
+    expect(mockUpsert).toHaveBeenCalled();
+  });
+
+  it('thêm vào nhóm: nhóm đã có người này bị loại khỏi danh sách', () => {
+    mockConversations = [conv({ id: 'direct' }), conv({ id: 'group', kind: 'group', title: 'Nhóm đủ', peerUserId: null, memberIds: [ME, AN], memberCount: 2 })];
+    renderList();
+    openMenu('Nguyễn An');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Thêm vào nhóm' }));
+    const dialog = screen.getByRole('dialog', { name: 'Thêm vào nhóm' });
+    expect(within(dialog).queryByText('Nhóm đủ')).toBeNull();
+    expect(within(dialog).getByText(/Không có nhóm nào để thêm/)).toBeTruthy();
+  });
+
+  it('tên hội thoại bị cắt có tooltip tên đầy đủ', () => {
+    mockConversations = [conv({ id: 'group', kind: 'group', title: 'Nhóm Kế toán tổng hợp và báo cáo thuế quý', peerUserId: null })];
+    renderList();
+    expect(screen.getByText('Nhóm Kế toán tổng hợp và báo cáo thuế quý').getAttribute('title')).toBe('Nhóm Kế toán tổng hợp và báo cáo thuế quý');
+  });
+});

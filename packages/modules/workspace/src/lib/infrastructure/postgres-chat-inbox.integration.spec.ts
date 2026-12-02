@@ -332,4 +332,222 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       expect(thread.messages).toEqual([]);
     });
   });
+
+  describe('tuỳ chọn riêng của người dùng (ghim, tắt thông báo, chưa đọc, ẩn, xoá hội thoại)', () => {
+    const as = (userId: string): WorkspaceActor => ({ ...actor, userId });
+    const service = () => new ChatService(store, new ProjectService(store));
+    const row = async (userId: string, workItemId: string) =>
+      (await inbox(userId, { limit: 100 })).items.find((entry) => entry.workItemId === workItemId);
+    const noticesFor = async (messageId: string, type: string) =>
+      (
+        await pool.query(
+          `SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 AND aggregate_id = $2`,
+          [type, messageId],
+        )
+      ).rows.map((r) => r.payload as { data?: Record<string, unknown> } & Record<string, unknown>);
+    const recipients = (payload: Record<string, unknown> | undefined): string[] => {
+      const body = ((payload as { payload?: unknown })?.payload ?? payload) as { recipientUserIds?: string[]; mentionedUserIds?: string[] };
+      return body?.recipientUserIds ?? body?.mentionedUserIds ?? [];
+    };
+
+    it('mặc định không ghim/tắt/ẩn; ghim đưa kênh lên đầu (ghim sau đứng trên), bỏ ghim trả về thứ tự theo tin cuối', async () => {
+      const project = await newProject('QA-PF1', 'Ghim');
+      const a = await work(project, 'Việc A', { participantUserIds: [coWorker] });
+      const b = await work(project, 'Việc B');
+      const c = await work(project, 'Việc C');
+      await say('work_item', a.id, project, owner, 'a');
+      await say('work_item', b.id, project, owner, 'b');
+      await say('work_item', c.id, project, owner, 'c');
+      expect(await row(assignee, a.id)).toMatchObject({ muted: false, mutedUntil: null, pinnedAt: null, markedUnread: false });
+      const base = (await titles(assignee)).filter((t) => ['Việc A', 'Việc B', 'Việc C'].includes(t));
+      expect(base).toEqual(['Việc C', 'Việc B', 'Việc A']);
+
+      const svc = service();
+      const pinnedA = await svc.updateInboxPrefs(as(assignee), a.id, { pinned: true });
+      expect(pinnedA.pinnedAt).not.toBeNull();
+      await svc.updateInboxPrefs(as(assignee), b.id, { pinned: true });
+      // Bấm ghim lại không đổi mốc ghim cũ.
+      expect((await svc.updateInboxPrefs(as(assignee), a.id, { pinned: true })).pinnedAt).toBe(pinnedA.pinnedAt);
+      const order = (await titles(assignee)).filter((t) => ['Việc A', 'Việc B', 'Việc C'].includes(t));
+      expect(order).toEqual(['Việc B', 'Việc A', 'Việc C']);
+      // Chỉ ghim phía mình: người khác (cùng làm) không thấy đổi gì.
+      expect((await row(coWorker, a.id))?.pinnedAt).toBeNull();
+
+      await svc.updateInboxPrefs(as(assignee), b.id, { pinned: false });
+      await svc.updateInboxPrefs(as(assignee), a.id, { pinned: false });
+      const after = (await titles(assignee)).filter((t) => ['Việc A', 'Việc B', 'Việc C'].includes(t));
+      expect(after).toEqual(['Việc C', 'Việc B', 'Việc A']);
+    });
+
+    it('kênh ghim luôn ở trang đầu, không lặp ở các trang sau, phân trang vẫn đủ và đúng thứ tự', async () => {
+      const project = await newProject('QA-PF2', 'Ghim phân trang');
+      const tasks = [];
+      for (let i = 0; i < 5; i += 1) {
+        const task = await work(project, `Ghim-trang ${i}`);
+        await say('work_item', task.id, project, owner, `tin ${i}`);
+        tasks.push(task);
+      }
+      const svc = service();
+      await svc.updateInboxPrefs(as(assignee), (tasks[0] as { id: string }).id, { pinned: true });
+      const first = await inbox(assignee, { limit: 2 });
+      expect(first.items[0]?.workItemTitle).toBe('Ghim-trang 0');
+      const seen = [...first.items.map((e) => e.workItemId)];
+      let cursor = first.nextBefore;
+      let guard = 0;
+      while (cursor && guard++ < 50) {
+        const page = await inbox(assignee, { limit: 2, before: cursor });
+        expect(page.items.every((e) => e.pinnedAt === null)).toBe(true);
+        seen.push(...page.items.map((e) => e.workItemId));
+        cursor = page.nextBefore;
+      }
+      expect(new Set(seen).size).toBe(seen.length);
+      expect(seen).toEqual(expect.arrayContaining(tasks.map((t) => (t as { id: string }).id)));
+    });
+
+    it('tắt thông báo: dòng báo muted + hạn; không tính vào chấm đỏ; hết hạn tự bật lại; bật lại tính lại', async () => {
+      const project = await newProject('QA-PF3', 'Tắt thông báo');
+      const task = await work(project, 'Việc tắt thông báo');
+      await say('work_item', task.id, project, owner, 'một');
+      const unmuted = await store.chat.inboxUnread(tenantId, assignee, { allProjects: false });
+      const svc = service();
+      const until = new Date(Date.now() + 3_600_000).toISOString();
+      const muted = await svc.updateInboxPrefs(as(assignee), task.id, { muted: true, mutedUntil: until });
+      expect(muted).toMatchObject({ muted: true, unread: 1 });
+      expect(new Date(muted.mutedUntil as string).getTime()).toBe(new Date(until).getTime());
+      const during = await store.chat.inboxUnread(tenantId, assignee, { allProjects: false });
+      expect(during.total).toBe(unmuted.total - 1);
+      expect(during.channels).toBe(unmuted.channels - 1);
+
+      // Hết hạn (ép mốc về quá khứ): tự coi là đã bật, không cần tác vụ nền.
+      await pool.query(`UPDATE workspace_schema.chat_channel_prefs SET muted_until = now() - interval '1 minute' WHERE channel_id = $1`, [
+        muted.channelId,
+      ]);
+      expect(await row(assignee, task.id)).toMatchObject({ muted: false, mutedUntil: null });
+      expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBe(unmuted.total);
+
+      // Tắt vô thời hạn rồi bật lại.
+      expect(await svc.updateInboxPrefs(as(assignee), task.id, { muted: true })).toMatchObject({ muted: true, mutedUntil: null });
+      expect(await svc.updateInboxPrefs(as(assignee), task.id, { muted: false })).toMatchObject({ muted: false, mutedUntil: null });
+      expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBe(unmuted.total);
+    });
+
+    it('đánh dấu chưa đọc: dòng báo markedUnread, chấm đỏ sáng (tính 1 khi không còn tin chưa đọc); mở luồng hoặc gửi tin thì tắt', async () => {
+      const project = await newProject('QA-PF4', 'Chưa đọc thủ công');
+      const task = await work(project, 'Việc đánh dấu');
+      const sent = await say('work_item', task.id, project, owner, 'một');
+      const channelId = (await row(assignee, task.id))?.channelId as string;
+      await store.chat.markRead(tenantId, channelId, assignee, sent.id);
+      const base = await store.chat.inboxUnread(tenantId, assignee, { allProjects: false });
+      const svc = service();
+      expect(await svc.updateInboxPrefs(as(assignee), task.id, { markedUnread: true })).toMatchObject({ markedUnread: true, unread: 0 });
+      const marked = await store.chat.inboxUnread(tenantId, assignee, { allProjects: false });
+      expect(marked.total).toBe(base.total + 1);
+      expect(marked.channels).toBe(base.channels + 1);
+
+      await svc.thread(as(assignee), 'work_item', task.id);
+      expect((await row(assignee, task.id))?.markedUnread).toBe(false);
+      expect(await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).toEqual(base);
+
+      await svc.updateInboxPrefs(as(assignee), task.id, { markedUnread: true });
+      const reply = await say('work_item', task.id, project, assignee, 'tôi trả lời');
+      await store.chat.markRead(tenantId, channelId, assignee, reply.id);
+      expect((await row(assignee, task.id))?.markedUnread).toBe(false);
+    });
+
+    it('ẩn: biến khỏi hộp thư và chấm đỏ cho tới khi có tin MỚI; tin mới đưa kênh hiện lại; bỏ ẩn hiện lại ngay', async () => {
+      const project = await newProject('QA-PF5', 'Ẩn');
+      const task = await work(project, 'Việc bị ẩn', { participantUserIds: [coWorker] });
+      await say('work_item', task.id, project, owner, 'cũ');
+      const svc = service();
+      const unreadBefore = (await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total;
+      const hidden = await svc.updateInboxPrefs(as(assignee), task.id, { hidden: true });
+      expect(hidden.workItemId).toBe(task.id);
+      expect(await row(assignee, task.id)).toBeUndefined();
+      expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBe(unreadBefore - 1);
+      // Người khác vẫn thấy kênh.
+      expect(await row(coWorker, task.id)).toBeDefined();
+      await say('work_item', task.id, project, owner, 'mới');
+      // Ẩn không xoá lịch sử: hiện lại đủ 2 tin chưa đọc.
+      expect(await row(assignee, task.id)).toMatchObject({ unread: 2 });
+      await svc.updateInboxPrefs(as(assignee), task.id, { hidden: true });
+      expect(await row(assignee, task.id)).toBeUndefined();
+      await svc.updateInboxPrefs(as(assignee), task.id, { hidden: false });
+      expect(await row(assignee, task.id)).toBeDefined();
+    });
+
+    it('xoá hội thoại phía mình: tin cũ biến khỏi luồng của riêng người đó, người khác vẫn đủ; có tin mới thì hiện lại chỉ với tin sau mốc; bỏ ghim', async () => {
+      const project = await newProject('QA-PF6', 'Xoá hội thoại');
+      const task = await work(project, 'Việc xoá phía mình', { participantUserIds: [coWorker] });
+      await say('work_item', task.id, project, owner, 'cũ 1');
+      await say('work_item', task.id, project, owner, 'cũ 2');
+      const svc = service();
+      await svc.updateInboxPrefs(as(assignee), task.id, { pinned: true, markedUnread: true });
+      await svc.deleteInboxConversation(as(assignee), task.id);
+      expect(await row(assignee, task.id)).toBeUndefined();
+      expect((await svc.thread(as(assignee), 'work_item', task.id)).messages).toEqual([]);
+      expect((await svc.thread(as(owner), 'work_item', task.id)).messages.map((m) => m.body)).toEqual(['cũ 1', 'cũ 2']);
+      expect(await row(coWorker, task.id)).toBeDefined();
+
+      await say('work_item', task.id, project, owner, 'mới sau xoá');
+      const back = await row(assignee, task.id);
+      expect(back).toMatchObject({ unread: 1, pinnedAt: null, markedUnread: false });
+      expect(back?.lastMessage.body).toBe('mới sau xoá');
+      expect((await svc.thread(as(assignee), 'work_item', task.id)).messages.map((m) => m.body)).toEqual(['mới sau xoá']);
+      // Phía người gửi vẫn nguyên.
+      expect((await svc.thread(as(owner), 'work_item', task.id)).messages).toHaveLength(3);
+    });
+
+    it('người không liên quan (hoặc ngoài dự án) nhận 404 khi đổi tuỳ chọn hay xoá hội thoại', async () => {
+      const project = await newProject('QA-PF7', 'Không liên quan');
+      const task = await work(project, 'Việc riêng tư');
+      await say('work_item', task.id, project, owner, 'riêng');
+      const svc = service();
+      await expect(svc.updateInboxPrefs(as(bystander), task.id, { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
+      await expect(svc.deleteInboxConversation(as(outsider), task.id)).rejects.toMatchObject({ statusCode: 404 });
+      await expect(svc.updateInboxPrefs(as(assignee), randomUUID(), { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it('thông báo: người tắt kênh không nhận thông báo "có tin mới" lẫn nhắc tên; người khác vẫn nhận; hết hạn tắt thì nhận lại', async () => {
+      const project = await newProject('QA-PF8', 'Thông báo tắt');
+      const task = await work(project, 'Việc thông báo', { participantUserIds: [coWorker] });
+      await say('work_item', task.id, project, owner, 'khởi động');
+      const svc = service();
+      await svc.updateInboxPrefs(as(assignee), task.id, { muted: true });
+      await svc.updateInboxPrefs(as(coWorker), task.id, { muted: true, mutedUntil: new Date(Date.now() + 3_600_000).toISOString() });
+
+      const hello = await say('work_item', task.id, project, owner, 'xin chào cả nhà');
+      expect(recipients((await noticesFor(hello.id, 'workspace.chat.message.created'))[0])).toEqual([]);
+      // Không còn ai để báo thì không ghi sự kiện nào.
+      expect(await noticesFor(hello.id, 'workspace.chat.message.created')).toHaveLength(0);
+
+      const ping = await say('work_item', task.id, project, owner, 'gọi @assignee và @mentioned', [assignee, mentioned]);
+      const mentionNotice = await noticesFor(ping.id, 'workspace.mention.created');
+      expect(mentionNotice).toHaveLength(1);
+      expect(recipients(mentionNotice[0])).toEqual([mentioned]);
+
+      // Coworker hết hạn tắt thì nhận lại.
+      await pool.query(`UPDATE workspace_schema.chat_channel_prefs SET muted_until = now() - interval '1 minute' WHERE user_id = $1`, [coWorker]);
+      const later = await say('work_item', task.id, project, owner, 'tin sau khi hết hạn');
+      const notice = await noticesFor(later.id, 'workspace.chat.message.created');
+      expect(recipients(notice[0]).sort()).toEqual([coWorker].sort());
+    });
+
+    it('tenant chưa chạy migration 0044: hộp thư và chấm đỏ vẫn chạy, mặc định không ghim/tắt; mở luồng và gửi tin không lỗi', async () => {
+      const project = await newProject('QA-PF9', 'Thiếu bảng');
+      const task = await work(project, 'Việc thiếu bảng');
+      const sent = await say('work_item', task.id, project, owner, 'một');
+      const channelId = (await row(assignee, task.id))?.channelId as string;
+      await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs RENAME TO chat_channel_prefs_off');
+      try {
+        expect(await row(assignee, task.id)).toMatchObject({ muted: false, pinnedAt: null, markedUnread: false, unread: 1 });
+        expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBeGreaterThanOrEqual(1);
+        const svc = service();
+        expect((await svc.thread(as(assignee), 'work_item', task.id)).messages).toHaveLength(1);
+        await store.chat.markRead(tenantId, channelId, assignee, sent.id);
+        await say('work_item', task.id, project, owner, 'hai', [assignee]);
+      } finally {
+        await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs_off RENAME TO chat_channel_prefs');
+      }
+    });
+  });
 });
