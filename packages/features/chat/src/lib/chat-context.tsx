@@ -62,6 +62,8 @@ export interface ChatContextValue {
   readonly setConversationPrefs: (conversationId: string, patch: ConversationPrefsChange) => Promise<void>;
   /** "Đánh dấu đã đọc" từ menu: đặt số chưa đọc về 0 ngay và ghi mốc đọc. */
   readonly markConversationRead: (conversationId: string) => Promise<void>;
+  /** "Đánh dấu đã đọc tất cả" các cuộc trò chuyện: đặt về 0 ngay, máy chủ ghi trong một lệnh; trả số cuộc vừa đánh dấu (0 nếu lỗi hoặc bấm lặp). */
+  readonly markAllRead: () => Promise<number>;
   /** Xoá hội thoại phía mình; lỗi thì ném ra để hộp xác nhận hiện. */
   readonly deleteConversation: (conversationId: string) => Promise<void>;
   /** Mở chat 1-1 với một người (tạo nếu chưa có). */
@@ -353,6 +355,24 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     [refresh, upsert],
   );
 
+  const markAllRead = useCallback(async (): Promise<number> => {
+    lastSelfPrefsAt.current = Date.now();
+    setConversations((current) =>
+      current.map((item) =>
+        item.unreadCount > 0 || item.unreadMentionCount > 0 || item.markedUnread ? { ...item, unreadCount: 0, unreadMentionCount: 0, markedUnread: false } : item,
+      ),
+    );
+    try {
+      const result = await chatApi.readAll();
+      lastSelfPrefsAt.current = Date.now();
+      return result?.count ?? 0;
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'Không đánh dấu đã đọc tất cả được.');
+      void refresh();
+      return 0;
+    }
+  }, [refresh]);
+
   const deleteConversation = useCallback(
     async (conversationId: string) => {
       lastSelfPrefsAt.current = Date.now();
@@ -463,8 +483,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   }, [open, tab, activeId, activeWorkId]);
 
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
   );
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }

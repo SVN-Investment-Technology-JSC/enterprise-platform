@@ -36,6 +36,8 @@ export interface WorkInboxState {
   readonly setAlias: (workItemId: string, alias: string | null) => Promise<void>;
   /** "Đánh dấu đã đọc" từ menu: đặt về 0 ngay và ghi mốc đọc phía máy chủ. */
   readonly markAsRead: (workItemId: string) => Promise<void>;
+  /** "Đánh dấu đã đọc tất cả" mọi kênh trong hộp thư (không phụ thuộc trang/bộ lọc đang xem): đặt về 0 ngay; trả số kênh máy chủ vừa đánh dấu. */
+  readonly markAllAsRead: () => Promise<number>;
   /** Xoá hội thoại phía mình (ẩn kênh và xoá lịch sử của riêng mình); lỗi thì ném ra để hộp xác nhận hiện. */
   readonly deleteConversation: (workItemId: string) => Promise<void>;
 }
@@ -259,6 +261,24 @@ export function useWorkInbox(options: {
     [fail, items, markRead],
   );
 
+  const markAllAsRead = useCallback(async (): Promise<number> => {
+    setItems((current) =>
+      current.map((item) => (item.unread > 0 || item.markedUnread ? { ...item, unread: 0, unreadMentions: 0, markedUnread: false } : item)),
+    );
+    setUnread(NO_UNREAD);
+    lastSelfPrefsAt.current = Date.now();
+    try {
+      const result = await workChatPrefsApi.readAll();
+      lastSelfPrefsAt.current = Date.now();
+      // Tải lại một lần để danh sách phân trang (cột trái) và tổng chưa đọc khớp với máy chủ.
+      schedule();
+      return result?.count ?? 0;
+    } catch (cause) {
+      fail(cause, 'Không đánh dấu đã đọc tất cả được.');
+      return 0;
+    }
+  }, [fail, schedule]);
+
   const deleteConversation = useCallback(
     async (workItemId: string) => {
       await workChatPrefsApi.deleteConversation(workItemId);
@@ -269,5 +289,5 @@ export function useWorkInbox(options: {
     [removeLocal, schedule],
   );
 
-  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, deleteConversation };
+  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, markAllAsRead, deleteConversation };
 }

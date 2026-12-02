@@ -1,7 +1,7 @@
 'use client';
 
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { AtSign, BellOff, Briefcase, ChevronLeft, ChevronRight, FolderOpen, Pin, Search } from 'lucide-react';
+import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { AtSign, BellOff, Briefcase, CheckCheck, ChevronLeft, ChevronRight, FolderOpen, Pin, Search } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { shortTime } from './chat-model';
 import { useChat } from './chat-context';
@@ -65,6 +65,7 @@ export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId } = useChat();
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
   const [renaming, setRenaming] = useState<WorkInboxItem | null>(null);
+  const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [projects, setProjects] = useState<readonly WorkInboxProject[]>([]);
   const { byId } = usePeople();
   const box = useRef<HTMLDivElement>(null);
@@ -88,6 +89,19 @@ export function WorkInboxList() {
     if (change.hidden) pager.removeItem(item.workItemId);
     else pager.patchItem(item.workItemId, (current) => applyPrefs(current, change));
     void work.setPrefs(item.workItemId, change);
+  };
+
+  // "Đánh dấu đã đọc tất cả": MỌI kênh của người dùng (không phụ thuộc trang, bộ lọc hay ô tìm đang xem). Số kênh lấy từ tổng của máy chủ.
+  const unreadChannels = work.unread.channels;
+  const hasUnread = work.unread.total > 0 || unreadChannels > 0 || work.items.some((item) => item.unread > 0 || item.markedUnread);
+  const readAll = async () => {
+    for (const item of pager.items) {
+      if (item.unread > 0 || item.unreadMentions > 0 || item.markedUnread) {
+        pager.patchItem(item.workItemId, (current) => ({ ...current, unread: 0, unreadMentions: 0, markedUnread: false }));
+      }
+    }
+    const count = await work.markAllAsRead();
+    if (count > 0) toast.success(`Đã đánh dấu đã đọc ${count} cuộc trò chuyện.`);
   };
 
   const buildMenu = (item: WorkInboxItem) =>
@@ -137,6 +151,18 @@ export function WorkInboxList() {
             aria-label="Tìm công việc hoặc dự án"
           />
         </label>
+        <button
+          type="button"
+          className={styles.iconButton}
+          aria-label="Đánh dấu đã đọc tất cả"
+          title="Đánh dấu đã đọc tất cả"
+          disabled={!hasUnread}
+          // Nhiều kênh thì hỏi lại cho chắc; chỉ một kênh thì làm luôn.
+          onClick={() => (unreadChannels > 1 ? setConfirmingReadAll(true) : void readAll())}
+          style={{ width: 36, height: 36 }}
+        >
+          <CheckCheck aria-hidden="true" />
+        </button>
       </div>
       <div className={styles.workFilters}>
         <div className={styles.workFilterTabs} role="group" aria-label="Lọc trao đổi">
@@ -272,6 +298,19 @@ export function WorkInboxList() {
             pager.patchItem(renaming.workItemId, (current) => ({ ...current, alias }));
           }}
           onClose={() => setRenaming(null)}
+        />
+      ) : null}
+      {confirmingReadAll ? (
+        <DeleteConversationDialog
+          title="Đánh dấu đã đọc tất cả?"
+          name={`${unreadChannels} cuộc trò chuyện`}
+          description="Mọi trao đổi chưa đọc của các dự án và công việc bạn tham gia (không phụ thuộc trang, ô tìm hay bộ lọc đang xem), kể cả kênh đã tắt thông báo và kênh bạn đánh dấu chưa đọc, sẽ chuyển sang đã đọc."
+          confirmLabel="Đánh dấu đã đọc"
+          busyLabel="Đang đánh dấu…"
+          errorFallback="Không đánh dấu đã đọc tất cả được."
+          danger={false}
+          onConfirm={readAll}
+          onClose={() => setConfirmingReadAll(false)}
         />
       ) : null}
       {deleting ? (

@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, Pin, Search, UsersRound } from 'lucide-react';
+import { AtSign, BellOff, CheckCheck, Pin, Search, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
 import { chatApi } from './chat-api';
@@ -35,11 +35,12 @@ export function ConversationList({
   nameOf: NameOf;
   onCreateGroup: () => void;
 }) {
-  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, deleteConversation } = useChat();
+  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
   const presence = usePresence();
   const [query, setQuery] = useState('');
   const [opening, setOpening] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ChatConversationView | null>(null);
+  const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [addingToGroup, setAddingToGroup] = useState<ChatConversationView | null>(null);
   const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
   const [renaming, setRenaming] = useState<{ userId: string; realName: string } | null>(null);
@@ -81,6 +82,16 @@ export function ConversationList({
         );
       });
   }, [aliases, conversations, myId, people, presence.online, query]);
+
+  // Cuộc còn tin chưa đọc, tin nhắc tên chưa đọc, hoặc đang bị "đánh dấu chưa đọc" (kể cả cuộc tắt thông báo): đối tượng của "Đánh dấu đã đọc tất cả".
+  const unreadConversations = useMemo(
+    () => conversations.filter((item) => item.unreadCount > 0 || item.unreadMentionCount > 0 || item.markedUnread).length,
+    [conversations],
+  );
+  const readAll = async () => {
+    const count = await markAllRead();
+    if (count > 0) toast.success(`Đã đánh dấu đã đọc ${count} cuộc trò chuyện.`);
+  };
 
   const buildMenu = (conversation: ChatConversationView) =>
     conversationMenuItems({
@@ -126,6 +137,18 @@ export function ConversationList({
           <Search aria-hidden="true" />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm người hoặc nhóm..." aria-label="Tìm người hoặc nhóm" />
         </label>
+        <button
+          type="button"
+          className={styles.iconButton}
+          aria-label="Đánh dấu đã đọc tất cả"
+          title="Đánh dấu đã đọc tất cả"
+          disabled={unreadConversations === 0}
+          // Nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn.
+          onClick={() => (unreadConversations > 1 ? setConfirmingReadAll(true) : void readAll())}
+          style={{ width: 36, height: 36 }}
+        >
+          <CheckCheck aria-hidden="true" />
+        </button>
         <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
           <UsersRound aria-hidden="true" />
         </button>
@@ -252,6 +275,19 @@ export function ConversationList({
             upsert(await chatApi.update(renamingGroup.id, { title }));
           }}
           onClose={() => setRenamingGroup(null)}
+        />
+      ) : null}
+      {confirmingReadAll ? (
+        <DeleteConversationDialog
+          title="Đánh dấu đã đọc tất cả?"
+          name={`${unreadConversations} cuộc trò chuyện`}
+          description="Mọi cuộc trò chuyện chưa đọc, kể cả cuộc đã tắt thông báo và cuộc bạn đánh dấu chưa đọc, sẽ chuyển sang đã đọc. Người gửi sẽ thấy tin đã được xem ở các cuộc nhỏ."
+          confirmLabel="Đánh dấu đã đọc"
+          busyLabel="Đang đánh dấu…"
+          errorFallback="Không đánh dấu đã đọc tất cả được."
+          danger={false}
+          onConfirm={readAll}
+          onClose={() => setConfirmingReadAll(false)}
         />
       ) : null}
       {deleting ? (

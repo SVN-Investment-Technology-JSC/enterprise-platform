@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from '@enterprise-platform/shared-ui';
 import { fold } from './chat-model';
 import { WorkInboxList } from './work-inbox-list';
 import type { WorkInboxItem, WorkInboxPage, WorkInboxPageQuery } from './work-chat-types';
@@ -10,6 +11,8 @@ const mockSetActive = jest.fn();
 const mockSetPrefs = jest.fn();
 const mockMarkAsRead = jest.fn();
 const mockDelete = jest.fn();
+const mockMarkAllAsRead = jest.fn();
+let mockUnread = { total: 0, mentions: 0, channels: 0 };
 let mockItems: WorkInboxItem[] = [];
 const mockInboxPage = jest.fn<Promise<WorkInboxPage>, [WorkInboxPageQuery]>();
 const mockInboxProjects = jest.fn();
@@ -36,6 +39,7 @@ jest.mock('./work-chat-api', () => ({
 }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   authFetch: jest.fn(),
+  toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }),
   SearchableSelect: ({ value, onChange, options, placeholder }: { value?: string; onChange?: (value: string) => void; options: { value: string; label: string }[]; placeholder?: string }) => (
     <select aria-label="Lọc theo dự án" value={value} onChange={(event) => onChange?.(event.target.value)}>
       <option value="">{placeholder}</option>
@@ -64,9 +68,10 @@ jest.mock('./chat-context', () => ({
       refreshTick: 0,
       hasMore: false,
       loadMore: jest.fn(),
-      unread: { total: 0, mentions: 0, channels: 0 },
+      unread: mockUnread,
       setPrefs: mockSetPrefs,
       markAsRead: mockMarkAsRead,
+      markAllAsRead: mockMarkAllAsRead,
       deleteConversation: mockDelete,
     },
     activeWorkId: 'w2',
@@ -98,6 +103,7 @@ const make = (over: Partial<WorkInboxItem>): WorkInboxItem => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUnread = { total: 0, mentions: 0, channels: 0 };
   mockInboxPage.mockImplementation(async (query) => serve(mockItems, query));
   mockInboxProjects.mockResolvedValue([]);
   mockDelete.mockResolvedValue(undefined);
@@ -354,5 +360,40 @@ describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
     expect(screen.queryByText('CV002 · Việc số 2')).toBeNull();
     expect(screen.getByText('Trang 1/1 · 2 kênh')).toBeTruthy();
+  });
+});
+
+describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
+  const button = () => screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' }) as HTMLButtonElement;
+
+  it('tắt khi không còn gì chưa đọc ở cả trang đang xem lẫn tổng của máy chủ', async () => {
+    mockItems = [make({ channelId: 'c1', workItemId: 'w1' })];
+    await mount();
+    expect(button().disabled).toBe(true);
+  });
+
+  it('nhiều kênh chưa đọc (tổng của máy chủ, không chỉ trang đang xem): hỏi xác nhận rồi gọi markAllAsRead và báo số kênh', async () => {
+    mockUnread = { total: 40, mentions: 1, channels: 7 };
+    mockMarkAllAsRead.mockResolvedValue(7);
+    await mount();
+    expect(button().disabled).toBe(false);
+    fireEvent.click(button());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('7 cuộc trò chuyện')).toBeTruthy();
+    expect(mockMarkAllAsRead).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu đã đọc' }));
+    await waitFor(() => expect(mockMarkAllAsRead).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Đã đánh dấu đã đọc 7 cuộc trò chuyện.'));
+    // Danh sách đang xem được đặt về đã đọc ngay (không đợi tải lại).
+    await waitFor(() => expect(screen.queryByLabelText('3 tin chưa đọc')).toBeNull());
+  });
+
+  it('một kênh chưa đọc: làm luôn, không hỏi lại', async () => {
+    mockUnread = { total: 3, mentions: 0, channels: 1 };
+    mockMarkAllAsRead.mockResolvedValue(1);
+    await mount();
+    fireEvent.click(button());
+    await waitFor(() => expect(mockMarkAllAsRead).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
