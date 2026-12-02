@@ -1,0 +1,74 @@
+{
+ "name": "b_jsonb_all",
+ "startedAt": "2026-12-02T15:22:54.579Z",
+ "loadSeconds": 40.2,
+ "walMB": 1415,
+ "messages": 2000000,
+ "sizes": {
+  "messages": {
+   "heap": 545439744,
+   "toast": 0,
+   "idx": 532996096,
+   "parts": 1,
+   "indexes": {
+    "uq_client": 233095168,
+    "idx_conversation": 203997184,
+    "messages_pkey": 78913536,
+    "idx_meta_mentions": 9158656,
+    "idx_reply": 7798784,
+    "idx_links": 8192
+   }
+  }
+ },
+ "totalBytes": 1078435840,
+ "bytesPerMessage": 539.2,
+ "messagesBytesPerMessage": 539.2,
+ "convSizes": {
+  "company": 188302,
+  "mid": 20254
+ },
+ "page200": {
+  "p50": 0.48,
+  "p95": 1.36,
+  "n": 80
+ },
+ "page200_company": {
+  "p50": 0.41,
+  "p95": 0.48,
+  "n": 30
+ },
+ "unread_40convs": {
+  "p50": 4.95,
+  "p95": 7.09,
+  "n": 5
+ },
+ "search_rare_mid": {
+  "p50": 36.07,
+  "p95": 37.63,
+  "n": 5
+ },
+ "search_rare_company": {
+  "p50": 631.99,
+  "p95": 635.26,
+  "n": 3
+ },
+ "search_common_company": {
+  "p50": 0.67,
+  "p95": 1.25,
+  "n": 10
+ },
+ "single_insert": {
+  "p50": 0.06,
+  "p95": 0.14,
+  "n": 1500
+ },
+ "soft_delete": {
+  "p50": 0.08,
+  "p95": 0.27,
+  "n": 500
+ },
+ "delete_mid_conv": {
+  "rows": 20267,
+  "ms": 87.05
+ }
+}
