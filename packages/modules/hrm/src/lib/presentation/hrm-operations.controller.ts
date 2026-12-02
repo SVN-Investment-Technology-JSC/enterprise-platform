@@ -496,7 +496,12 @@ export class HrmOperationsController {
           const found = await pendingDirectApproverNames(pool, tenantId, kind);
           return found
             .filter((item) => !employeeId || item.employeeId === employeeId)
-            .map((item) => ({ requestKind: kind, requestId: item.requestId, assigneeName: item.names.join(', ') }));
+            .map((item) => ({
+              requestKind: kind,
+              requestId: item.requestId,
+              assigneeName: item.names.join(', '),
+              ...(item.actingManagerUserId ? { actingManagerUserId: item.actingManagerUserId } : {}),
+            }));
         } catch {
           // Không xác định được người duyệt thì màn hình giữ nhãn chung, không làm hỏng danh sách đơn.
           return [];

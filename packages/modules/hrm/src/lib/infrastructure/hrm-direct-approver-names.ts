@@ -1,11 +1,13 @@
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
-import { loadOrgFacts, managerUserIdsOf } from './hrm-chief-fallback.js';
+import { actingManagerOf, loadOrgFacts, managerUserIdsOf } from './hrm-chief-fallback.js';
 import { directBindingOf, loadBindingRows, loadDirectCandidates, type Queryable } from './hrm-approval-policy.js';
 
 export interface PendingDirectApprover {
   requestId: string;
   employeeId: string;
   names: string[];
+  /** Lệnh điều động hiệu lực vào ngày của đơn: người duy nhất duyệt theo tư cách quản lý (QLTT). */
+  actingManagerUserId?: string;
 }
 
 /**
@@ -43,7 +45,12 @@ export async function pendingDirectApproverNames(
             .map((holder) => holder.userId)
         : managerUserIdsOf(facts, row.employee_id, row.request_date ?? undefined);
     const names = [...new Set(userIds.map((id) => nameOfUser.get(id)).filter((name): name is string => Boolean(name)))];
-    if (names.length) result.push({ requestId: row.id, employeeId: row.employee_id, names });
+    // Chỉ nguồn DIRECT_MANAGER mới chịu lệnh điều động; nguồn POSITION duyệt theo chức danh chỉ định, không đổi.
+    const acting =
+      binding.source === 'POSITION' && binding.approverPositionId
+        ? null
+        : actingManagerOf(facts, row.employee_id, row.request_date ?? undefined);
+    if (names.length) result.push({ requestId: row.id, employeeId: row.employee_id, names, ...(acting ? { actingManagerUserId: acting } : {}) });
   }
   return result;
 }

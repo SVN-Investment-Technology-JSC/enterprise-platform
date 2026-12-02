@@ -20,6 +20,9 @@ import type { Pool } from 'pg';
 import { isProcedureReachable } from './hrm-procedure-api.js';
 import { HrmRequestProxyService, requireProxyReason, type ProxyKind } from './hrm-request-proxy.js';
 
+/** Thời gian giữ kết quả "được giao duyệt riêng" của một người (ngắn: đơn mới tạo phải hiện nhanh). */
+const ASSIGNED_KINDS_TTL_MS = 10_000;
+
 @Injectable()
 export class HrmContextService {
   private readonly jwks = createRemoteJWKSet(
@@ -29,6 +32,9 @@ export class HrmContextService {
   );
 
   private proxyService?: HrmRequestProxyService;
+
+  /** Kết quả "được giao duyệt riêng" của từng người, giữ ngắn hạn và dùng chung giữa năng lực, danh sách duyệt và Bàn làm việc. */
+  private readonly assignedKindsCache = new Map<string, { at: number; kinds: HrmRequestKind[]; running?: Promise<HrmRequestKind[]> }>();
 
   constructor(
     private readonly identity: PlatformIdentityService,
@@ -241,6 +247,34 @@ export class HrmContextService {
   }
 
   /**
+   * Các loại đơn người dùng CHƯA có quyền duyệt HRM nhưng đang được giao xử lý (quản lý trực tiếp hoặc QLTT theo ngày của đơn,
+   * chức danh chỉ định/dự phòng, người được Procedure giao). Một lần tính dùng chung cho nhiều lời gọi đồng thời (mở màn duyệt
+   * gọi 6 danh sách + năng lực cùng lúc) và giữ vài giây; `fresh` bỏ qua phần đã giữ. Phần đọc từ Procedure có thời gian chờ
+   * riêng nên Procedure chậm không làm mất phần đơn do quản lý trực tiếp / QLTT được giao.
+   */
+  async assignedKinds(
+    context: { pool: Pool; tenantId: string; principal: { userId: string; permissions?: readonly string[] } },
+    options: { fresh?: boolean } = {},
+  ): Promise<HrmRequestKind[]> {
+    const key = `${context.tenantId}:${context.principal.userId}`;
+    const cached = this.assignedKindsCache.get(key);
+    if (cached?.running) return cached.running;
+    if (cached && !options.fresh && Date.now() - cached.at < ASSIGNED_KINDS_TTL_MS) return cached.kinds;
+    const running = assignedKindsWithoutPermission(context.pool, context.tenantId, {
+      userId: context.principal.userId,
+      permissions: context.principal.permissions,
+    })
+      .catch(() => cached?.kinds ?? [])
+      .then((kinds) => {
+        if (this.assignedKindsCache.size > 2000) this.assignedKindsCache.clear();
+        this.assignedKindsCache.set(key, { at: Date.now(), kinds });
+        return kinds;
+      });
+    this.assignedKindsCache.set(key, { at: cached?.at ?? 0, kinds: cached?.kinds ?? [], running });
+    return running;
+  }
+
+  /**
    * Phạm vi đọc: có `permission` (đọc toàn tenant) thì xem mọi nhân viên; ngược lại chỉ xem dữ liệu của chính mình.
    * `approverPermissions` chỉ truyền khi người dùng đang mở danh sách CHỜ DUYỆT (forApproval): người có một trong
    * các quyền duyệt được đọc, và danh sách khi đó bị giới hạn theo phạm vi cấp dưới bởi bộ lọc duyệt của handler.
@@ -263,10 +297,8 @@ export class HrmContextService {
     // quyền; bộ lọc duyệt của handler vẫn giới hạn danh sách đúng các đơn được giao của loại đang mở.
     if (
       approverPermissions.length > 0 &&
-      (await assignedKindsWithoutPermission(context.pool, context.tenantId, {
-        userId: context.principal.userId,
-        permissions: context.principal.permissions,
-      })).length > 0
+      // Danh sách duyệt luôn tính lại (đơn mới giao phải hiện ngay); các danh sách mở đồng thời dùng chung MỘT lần tính.
+      (await this.assignedKinds(context, { fresh: true })).length > 0
     )
       return { ...context, employeeId: requestedEmployeeId };
     await this.getContext(request, 'hrm.self.read');

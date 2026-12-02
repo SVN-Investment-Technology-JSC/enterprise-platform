@@ -334,6 +334,13 @@ export interface HrmApprovalScope {
 const MAX_PROCEDURE_CANDIDATES = 500;
 
 /**
+ * Thời gian tối đa chờ Procedure khi dựng "đơn được giao". Procedure chậm (đang khởi động lại, máy bận) không được kéo theo
+ * danh sách duyệt và năng lực duyệt của người dùng: phần đơn do QUẢN LÝ TRỰC TIẾP / QLTT / chức danh được giao tính từ cơ sở
+ * dữ liệu HRM, không phụ thuộc Procedure.
+ */
+export const PROCEDURE_ASSIGNMENT_TIMEOUT_MS = 2500;
+
+/**
  * Mã các đơn loại `kind` đang chạy qua Procedure Engine mà PE giao cho `userId` xử lý. Chỉ xét đơn có liên kết đang
  * RUNNING (bản liên kết mới nhất). Procedure không trả lời thì bỏ qua (danh sách vẫn hiện phần còn lại).
  */
@@ -359,7 +366,7 @@ export async function procedureActionableRequestIds(
   const requestOf = new Map(candidates.map((row) => [row.instance_id, row.request_id]));
   const instanceIds = [...requestOf.keys()];
   const actionable: string[] = [];
-  try {
+  const ask = async () => {
     for (let index = 0; index < instanceIds.length; index += 100) {
       const ids = await fetchActionableProcedureInstanceIds(tenantId, userId, instanceIds.slice(index, index + 100));
       for (const id of ids) {
@@ -367,10 +374,19 @@ export async function procedureActionableRequestIds(
         if (requestId) actionable.push(requestId);
       }
     }
+  };
+  try {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      ask(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, PROCEDURE_ASSIGNMENT_TIMEOUT_MS);
+      }),
+    ]).finally(() => timer && clearTimeout(timer));
   } catch {
     // Procedure không phục vụ được: chỉ thiếu phần đơn PE giao riêng, không làm hỏng cả danh sách duyệt.
   }
-  return actionable;
+  return [...actionable];
 }
 
 /**
@@ -653,20 +669,29 @@ export async function loadDirectCandidates(
  * Đồng thời trả về `positionExcluded`: các đơn có nguồn POSITION mà `userId` KHÔNG giữ chức danh chỉ định/dự phòng
  * (cần loại trừ khỏi phạm vi cấp dưới để cấp trên không thấy đơn chờ duyệt).
  */
+/**
+ * Dữ liệu dựng một lần rồi dùng chung cho nhiều loại đơn của CÙNG một người trong một lần tính (sơ đồ tổ chức và chức danh
+ * đang giữ), để tính "được giao duyệt loại nào" không phải nạp lại sơ đồ cho từng loại đơn.
+ */
+export interface DirectScopeShared {
+  facts?: Promise<OrgFacts>;
+  positionIds?: Promise<string[]>;
+}
+
 export async function directApproverScopes(
   db: Queryable,
   tenantId: string,
   kind: HrmRequestKind,
   userId: string,
+  shared: DirectScopeShared = {},
 ): Promise<{ assigned: string[]; positionExcluded: string[] }> {
-  const positionIds = await heldPositionIds(db, userId);
+  const positionIds = await (shared.positionIds ??= heldPositionIds(db, userId));
   const rows = await loadBindingRows(db, tenantId, kind);
   const candidates = await loadDirectCandidates(db, tenantId, kind);
   if (!candidates.length) return { assigned: [], positionExcluded: [] };
   const timeRule = await loadRequestTimeRule(db, tenantId, kind);
 
-  let factsCache: OrgFacts | null = null;
-  const orgFacts = async (): Promise<OrgFacts> => (factsCache ??= await loadOrgFacts(db, tenantId));
+  const orgFacts = async (): Promise<OrgFacts> => (shared.facts ??= loadOrgFacts(db, tenantId));
   // Quản lý trực tiếp tính THEO NGÀY CỦA ĐƠN: trong thời gian lệnh điều động có hiệu lực, chỉ QLTT (có thể không giữ chức danh nào).
   const managesRequest = async (row: DirectCandidate): Promise<boolean> => {
     const facts = await orgFacts();
@@ -710,8 +735,9 @@ export async function directAssignedRequestIds(
   tenantId: string,
   kind: HrmRequestKind,
   userId: string,
+  shared: DirectScopeShared = {},
 ): Promise<string[]> {
-  return (await directApproverScopes(db, tenantId, kind, userId)).assigned;
+  return (await directApproverScopes(db, tenantId, kind, userId, shared)).assigned;
 }
 
 /** Tên cũ của `directAssignedRequestIds` (trước đây chỉ tính người giữ chức danh dự phòng). */
@@ -741,12 +767,19 @@ export async function assignedKindsWithoutPermission(
   db: Queryable,
   tenantId: string,
   actor: HrmApprovalActor,
+  options: { procedure?: boolean } = {},
 ): Promise<HrmRequestKind[]> {
   const kinds = ALL_REQUEST_KINDS.filter((kind) => !hasApprovePermission(actor, kind));
+  // Sơ đồ tổ chức và chức danh đang giữ nạp MỘT lần cho mọi loại đơn (trước đây mỗi loại nạp lại, chậm hẳn qua mạng).
+  const shared: DirectScopeShared = {};
+  const withProcedure = options.procedure !== false;
   const found = await Promise.all(
     kinds.map(async (kind) => {
       try {
-        return (await assignedRequestIds(db, tenantId, kind, actor.userId)).length > 0 ? kind : null;
+        const direct = (await directAssignedRequestIds(db, tenantId, kind, actor.userId, shared)).length > 0;
+        if (direct) return kind;
+        if (!withProcedure) return null;
+        return (await procedureActionableRequestIds(db, tenantId, kind, actor.userId)).length > 0 ? kind : null;
       } catch {
         return null;
       }

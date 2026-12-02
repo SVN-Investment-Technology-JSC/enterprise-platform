@@ -1,8 +1,8 @@
 'use client';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { FileText } from 'lucide-react';
-import { directApproverIndex, withDirectApprover, type DirectApproverEntry } from '../direct-approver-view';
+import { actingAllowsDecision, directActingIndex, directApproverIndex, withDirectApprover, type DirectApproverEntry } from '../direct-approver-view';
 import { HrmApiError, hrmFetch, hrmEmployeeOptions } from '../hrm-api';
 import { newUuid } from '../hrm-uuid';
 import { reviseHrmRequest } from '../hrm-request-revise-api';
@@ -16,7 +16,7 @@ import {
 import { formatRequestPeriod } from '../request-time-format';
 import { isLeaveGroupFollower, leaveGroupSummary, overtimeGroupSummary } from '../leave-group-view';
 import { otPeriodCompact } from '../ot-request-view';
-import { useHrmPermissions } from '../hrm-permissions';
+import { HRM_PERMISSIONS_REFRESH_FRESH_EVENT, useHrmPermissions } from '../hrm-permissions';
 import { HrmActionDialog, type HrmAction } from '../ui/hrm-action-dialog';
 import { revisionKindOf } from '../request-revision-model';
 import { useProcedureProgress } from '../ui/procedure-progress-panel';
@@ -86,7 +86,9 @@ function ApprovalsContent() {
     [loading, setLoading] = useState(true),
     [selected, setSelected] = useState<string[]>([]),
     [threadRefresh, setThreadRefresh] = useState(0),
-    [action, setAction] = useState<HrmAction | null>(null);
+    [action, setAction] = useState<HrmAction | null>(null),
+    [actingByRequest, setActingByRequest] = useState<ReadonlyMap<string, string>>(new Map());
+  const healedCapabilities = useRef(false);
   const patch = (next: Partial<ApprovalFilter>) => {
     setFilter((f) => ({ ...f, ...next }));
     setPage(1);
@@ -181,8 +183,8 @@ function ApprovalsContent() {
       ),
       // Đơn chờ duyệt trực tiếp không có liên kết quy trình; lấy tên người duyệt dự kiến để hiện thay nhãn chung.
       hrmFetch<{ data: DirectApproverEntry[] }>('/request-direct-approvers').then(
-        (res) => directApproverIndex(res?.data),
-        () => new Map<string, string>(),
+        (res) => ({ names: directApproverIndex(res?.data), acting: directActingIndex(res?.data) }),
+        () => ({ names: new Map<string, string>(), acting: new Map<string, string>() }),
       ),
     ]);
     // Danh sách mới nhất trước: đơn bị hủy phê duyệt nhiều lần lấy lần gần nhất (Map giữ giá trị đặt sau cùng).
@@ -230,7 +232,7 @@ function ApprovalsContent() {
             const otGroup = kind === 'OT' ? overtimeGroupSummary(r) : null;
             const otPeriod = kind === 'OT' ? otPeriodCompact(r) : null;
             return {
-              ...withDirectApprover(r, isPendingStatus(String(r.status)), directApprovers),
+              ...withDirectApprover(r, isPendingStatus(String(r.status)), directApprovers.names),
               ...(group ? { duration: group.totalDays, groupCount: group.count } : {}),
               ...(otGroup ? { plannedMinutes: otGroup.totalMinutes } : {}),
               // Đơn đã duyệt rồi bị huỷ hiệu lực: tách khỏi "Đã rút / hủy".
@@ -259,8 +261,20 @@ function ApprovalsContent() {
     const failureOf = (settled: Awaited<ReturnType<typeof fetchLists>>) =>
       // Loại đơn không đọc được (403) bị bỏ qua; lỗi khác được báo sau khi hiển thị phần tải được.
       settled.find((item) => !item.ok && !(item.reason instanceof HrmApiError && item.reason.status === 403));
+    setActingByRequest(directApprovers.acting);
     const first = await fetchLists(true);
     setRows(build(first));
+    // Máy chủ trả đơn chờ cho người CHƯA có quyền duyệt nghĩa là họ đang được giao riêng (quản lý trực tiếp, QLTT, chức danh duyệt
+    // dự phòng...) mà năng lực chưa kịp có: hỏi lại ngay (một lần) để "Chờ tôi duyệt" và nút duyệt hiện đúng, khỏi đợi 2 phút.
+    if (
+      !healedCapabilities.current &&
+      !permissions.can('hrm.request.approve') &&
+      !permissions.can('hrm.request.approve.all') &&
+      first.some((item) => item.ok && item.data.some((r) => isPendingStatus(String(r.status))))
+    ) {
+      healedCapabilities.current = true;
+      window.dispatchEvent(new Event(HRM_PERMISSIONS_REFRESH_FRESH_EVENT));
+    }
     setLoading(false);
     const firstFailure = failureOf(first);
     if (firstFailure && !firstFailure.ok) throw firstFailure.reason;
@@ -286,7 +300,9 @@ function ApprovalsContent() {
     permissions.can(r.source.permission) &&
     isPendingStatus(r.status) &&
     !hasProcedure(r) &&
-    !directApprovals.approvedByMe(r.source.kind, r.id);
+    !directApprovals.approvedByMe(r.source.kind, r.id) &&
+    // Nhân viên đang được điều động (QLTT phụ trách vào ngày của đơn): quản lý cũ vẫn xem được nhưng không có nút duyệt.
+    actingAllowsDecision(actingByRequest, r.id, permissions.userId, permissions.can('hrm.request.approve.all'));
   const procedureActionable = (r: Row) =>
     permissions.can(r.source.permission) &&
     isPendingStatus(r.status) &&
