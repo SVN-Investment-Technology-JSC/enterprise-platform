@@ -1,7 +1,6 @@
 'use client';
 
 import type {
-  ProcedureAttachment,
   ProcedureAttributeValue,
   ProcedureDefinition,
   ProcedureInstance,
@@ -134,7 +133,8 @@ export function ProcedureEngineScreen() {
   /** Thông báo việc đã xong, ví dụ mã hồ sơ vừa mở. Lỗi vẫn đi đường `error`. */
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState<string>();
-  const [attachments, setAttachments] = useState<ProcedureAttachment[]>([]);
+  /** Tăng sau mỗi lần nạp lại dữ liệu để bảng nạp lại tệp của hồ sơ đang mở (không nạp tệp của cả danh sách). */
+  const [attachmentsTick, setAttachmentsTick] = useState(0);
   const [homePath, setHomePath] = useState('/');
   const [settings, setSettings] = useState<ProcedureSettingsSnapshot>();
   const [savingCards, setSavingCards] = useState(false);
@@ -206,13 +206,9 @@ export function ProcedureEngineScreen() {
       setOrganization(organizationData);
       setMaterialCatalog(materials);
       setAssetCatalog(assets);
-
-      // Tải đính kèm cho MỌI hồ sơ nhìn thấy được, không chỉ hồ sơ đang chạy:
-      // AC-ATT-05 yêu cầu tra cứu lại tài liệu sau khi hồ sơ đã kết thúc.
-      const files = await Promise.all(
-        procedureData.instances.map((item) => loadProcedureAttachments(item.id).catch(() => [])),
-      );
-      setAttachments(files.flat());
+      // Tệp đính kèm KHÔNG nạp ở đây nữa: nạp theo từng hồ sơ khi người dùng mở nó (xem `WorkspaceBoard`), kể cả hồ
+      // sơ đã kết thúc (AC-ATT-05). `attachmentsTick` báo bảng nạp lại tệp của hồ sơ đang mở sau mỗi lần nạp lại.
+      setAttachmentsTick((tick) => tick + 1);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -714,7 +710,7 @@ export function ProcedureEngineScreen() {
           actorName={workspace.actor.name}
           actorId={workspace.actor.id}
           organization={organization}
-          attachments={attachments}
+          attachmentsRefreshKey={attachmentsTick}
           definitions={workspace.definitions}
           instances={workspace.instances}
           // Lịch sử 1Office: server cắt trang, không đi kèm `/workspace` (Dashboard và các module khác không nạp nó).

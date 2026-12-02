@@ -2,12 +2,16 @@
 
 import type { ProcedureHistoryPage, ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import { formatDate } from '@enterprise-platform/shared-ui';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Avatar, CasePager } from './case-table/case-table';
+import tableStyles from './case-table/case-table.module.scss';
 import { instanceStatusLabel } from './workspace-board-options';
 import styles from './workspace-board.module.scss';
 
-/** Số dòng mỗi trang của phần lịch sử 1Office; trang do server cắt (`GET /v1/history`). */
+/** Cỡ trang mặc định của phần lịch sử 1Office; trang do server cắt (`GET /v1/history`). */
 export const HISTORY_PAGE_SIZE = 20;
+
+/** Các cỡ trang chọn được: lịch sử có hàng nghìn hồ sơ nên cho chọn cỡ lớn để lướt nhanh. */
+export const HISTORY_PAGE_SIZE_OPTIONS = [20, 50, 100].map((size) => ({ value: String(size), label: `${size} / trang` }));
 
 /** Người mở hồ sơ trên 1Office: mục "start" của nhật ký. */
 function initiatorName(instance: ProcedureInstance): string {
@@ -17,7 +21,8 @@ function initiatorName(instance: ProcedureInstance): string {
 /**
  * Hồ sơ lịch sử chuyển từ 1Office ở các tab Hoàn thành / Đã huỷ / Tất cả. Server lọc theo người xem và cắt trang,
  * nên danh sách hồ sơ của máy chạy quy trình (`/workspace`) không phải mang hàng nghìn hồ sơ cũ. Bấm một dòng mở cùng
- * khung chi tiết, chỉ đọc.
+ * khung chi tiết, chỉ đọc. Bảng dùng cùng kiểu với bảng hồ sơ phía trên; phân trang có số trang, nhảy tới trang và
+ * chọn cỡ trang. Trang cũ vẫn hiện (mờ đi) trong lúc nạp trang mới để bảng không nháy.
  */
 export function HistorySection({
   page,
@@ -25,6 +30,8 @@ export function HistorySection({
   error,
   offset,
   onOffset,
+  pageSize = HISTORY_PAGE_SIZE,
+  onPageSize,
   onOpen,
   openId,
 }: {
@@ -33,85 +40,86 @@ export function HistorySection({
   error?: string;
   offset: number;
   onOffset: (offset: number) => void;
+  pageSize?: number;
+  onPageSize?: (size: number) => void;
   onOpen: (instance: ProcedureInstance) => void;
   openId?: string;
 }) {
   const total = page?.total ?? 0;
   if (!error && !loading && total === 0) return null;
-  const limit = page?.limit ?? HISTORY_PAGE_SIZE;
+  const limit = page?.limit ?? pageSize;
+  const pageCount = Math.max(1, Math.ceil(total / limit));
+  const current = Math.min(pageCount, Math.floor(offset / limit) + 1);
   const from = total === 0 ? 0 : offset + 1;
   const to = Math.min(offset + limit, total);
   return (
     <section className={styles.historySection} aria-label="Lịch sử 1Office" aria-busy={loading}>
-      <div className={styles.listHead}>
+      <div className={tableStyles.historyHead}>
         <span>
-          <strong>{total}</strong> hồ sơ lịch sử 1Office
+          <strong>{total.toLocaleString('vi-VN')}</strong> hồ sơ lịch sử 1Office
         </span>
       </div>
       {error ? <p className={styles.panelHint}>{error}</p> : null}
       {page && page.items.length > 0 ? (
-        <table className={styles.masterTable}>
-          <thead>
-            <tr>
-              <th>Mã hồ sơ</th>
-              <th>Tiêu đề</th>
-              <th>Quy trình</th>
-              <th>Người tạo</th>
-              <th>Ngày mở</th>
-              <th>Trạng thái</th>
-            </tr>
-          </thead>
-          <tbody>
-            {page.items.map((instance) => (
-              <tr
-                key={instance.id}
-                onClick={() => onOpen(instance)}
-                className={`${styles.masterTableRow} ${instance.id === openId ? styles.masterTableRowActive : ''}`}
-              >
-                <td className={styles.code}>{instance.code}</td>
-                <td className={styles.tdTitle} title={instance.title}>
-                  <span className={styles.clamp2}>{instance.title}</span>
-                </td>
-                <td className={styles.tdMuted} title={instance.definitionName}>
-                  {instance.definitionName}
-                </td>
-                <td className={styles.tdMuted}>{initiatorName(instance)}</td>
-                <td className={styles.tdMuted}>{formatDate(instance.startedAt)}</td>
-                <td>
-                  <span className={`${styles.badge} ${styles[instance.status]}`}>{instanceStatusLabel(instance)}</span>
-                </td>
+        <div className={`${tableStyles.tableWrap} ${loading ? tableStyles.historyBusy : ''}`}>
+          <table className={`${tableStyles.table} ${tableStyles.historyTable}`} style={{ minWidth: 860 }}>
+            <colgroup>
+              <col style={{ width: 104 }} />
+              <col />
+              <col style={{ width: 230 }} />
+              <col style={{ width: 190 }} />
+              <col style={{ width: 104 }} />
+              <col style={{ width: 112 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Mã hồ sơ</th>
+                <th>Tiêu đề</th>
+                <th>Quy trình</th>
+                <th>Người tạo</th>
+                <th>Ngày mở</th>
+                <th>Trạng thái</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-      {total > limit ? (
-        <div className={styles.pager}>
-          <span className={styles.pagerInfo}>
-            {from}–{to} / {total}
-          </span>
-          <button
-            type="button"
-            className={styles.pagerBtn}
-            aria-label="Trang trước"
-            disabled={loading || offset <= 0}
-            onClick={() => onOffset(Math.max(0, offset - limit))}
-          >
-            <ChevronLeft size={15} aria-hidden />
-          </button>
-          <span className={styles.pagerPage}>
-            {Math.floor(offset / limit) + 1}/{Math.max(1, Math.ceil(total / limit))}
-          </span>
-          <button
-            type="button"
-            className={styles.pagerBtn}
-            aria-label="Trang sau"
-            disabled={loading || offset + limit >= total}
-            onClick={() => onOffset(offset + limit)}
-          >
-            <ChevronRight size={15} aria-hidden />
-          </button>
+            </thead>
+            <tbody>
+              {page.items.map((instance) => (
+                <tr
+                  key={instance.id}
+                  onClick={() => onOpen(instance)}
+                  className={`${tableStyles.rowOpenable} ${instance.id === openId ? tableStyles.rowOpen : ''}`}
+                >
+                  <td className={tableStyles.historyCode}>{instance.code}</td>
+                  <td className={tableStyles.historyTitle} title={instance.title}>
+                    <span>{instance.title}</span>
+                  </td>
+                  <td className={tableStyles.historyCell} title={instance.definitionName}>
+                    {instance.definitionName}
+                  </td>
+                  <td className={tableStyles.ownerCell}>
+                    <Avatar name={initiatorName(instance)} />
+                  </td>
+                  <td className={tableStyles.historyCell}>{formatDate(instance.startedAt)}</td>
+                  <td className={tableStyles.statusCell}>
+                    <span className={`${styles.badge} ${styles[instance.status]}`}>{instanceStatusLabel(instance)}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
+      ) : null}
+      {total > 0 ? (
+        <CasePager
+          numbered
+          disabled={loading}
+          page={current}
+          pageCount={pageCount}
+          onPage={(target) => onOffset((target - 1) * limit)}
+          range={`${from.toLocaleString('vi-VN')}–${to.toLocaleString('vi-VN')} / ${total.toLocaleString('vi-VN')} hồ sơ`}
+          pageSize={pageSize}
+          pageSizeOptions={HISTORY_PAGE_SIZE_OPTIONS}
+          onPageSize={onPageSize ? (value) => onPageSize(Number(value)) : undefined}
+        />
       ) : null}
     </section>
   );
