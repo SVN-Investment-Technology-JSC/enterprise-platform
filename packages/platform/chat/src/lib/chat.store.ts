@@ -494,18 +494,32 @@ export async function markRead(db: ChatDb, conversationId: string, userId: strin
  * "Đã nhận": dời mốc đã nhận của người dùng tới tin mới nhất ở mọi cuộc 1-1 và nhóm của họ (gọi khi trình duyệt của
  * họ tải danh sách). Trả các cuộc có mốc vừa tiến để báo cho người gửi.
  */
-export async function markDelivered(db: ChatDb, userId: string): Promise<string[]> {
+export async function markDelivered(db: ChatDb, userId: string, conversationId: string | null = null): Promise<string[]> {
   const result = await db.query<{ conversation_id: string }>(
     `UPDATE chat_schema.members m
         SET last_delivered_at = c.last_message_at
        FROM chat_schema.conversations c
       WHERE m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
+        AND ($2::uuid IS NULL OR m.conversation_id = $2::uuid)
         AND c.kind <> 'company' AND c.last_message_at IS NOT NULL
         AND (m.last_delivered_at IS NULL OR m.last_delivered_at < c.last_message_at)
       RETURNING m.conversation_id`,
-    [userId],
+    [userId, conversationId],
   );
   return result.rows.map((row) => row.conversation_id);
+}
+
+/** Thành viên đang trong cuộc của NHIỀU cuộc trong một truy vấn (tránh N+1 khi báo "đã nhận" cho nhiều cuộc cùng lúc). */
+export async function activeMemberIdsOf(db: ChatDb, conversationIds: readonly string[]): Promise<Map<string, string[]>> {
+  if (conversationIds.length === 0) return new Map();
+  const result = await db.query<{ conversation_id: string; ids: string[] }>(
+    `SELECT conversation_id, array_agg(user_id ORDER BY joined_at, user_id) AS ids
+       FROM chat_schema.members
+      WHERE conversation_id = ANY($1::uuid[]) AND left_at IS NULL
+      GROUP BY conversation_id`,
+    [conversationIds],
+  );
+  return new Map(result.rows.map((row) => [row.conversation_id, row.ids]));
 }
 
 interface ListRow extends ConversationRow {
@@ -575,7 +589,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
-                  AND x.kind = 'text' AND NOT x.is_deleted AND $1 = ANY(x.mentions)
+                  AND x.kind = 'text' AND NOT x.is_deleted AND x.mentions @> ARRAY[$1]::uuid[]
                 LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS unread_mentions,
             last.id AS m_id, last.sender_id AS m_sender_id, last.kind AS m_kind, last.body AS m_body,
             last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.created_at AS m_created_at,

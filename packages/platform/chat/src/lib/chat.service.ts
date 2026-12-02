@@ -53,7 +53,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { writeChatSignal, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
+import { writeChatSignal, writeChatSignals, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import * as store from './chat.store.js';
@@ -201,14 +201,7 @@ export class ChatService {
    */
   async conversations(principal: TenantUserPrincipal): Promise<ChatConversationList> {
     await this.ensureCompany(principal);
-    await this.databases.transaction(principal.tenantId, async (db) => {
-      const delivered = await store.markDelivered(db, principal.userId);
-      for (const conversationId of delivered) {
-        const members = await store.activeMembers(db, conversationId);
-        if (members.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) continue;
-        await this.signal(db, principal, conversationId, null, 'delivered', 'members', members.map((m) => m.userId));
-      }
-    });
+    await this.markDeliveredAndSignal(principal, null);
     const items = await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId);
     return { items, unreadTotal: unreadTotal(items) };
   }
@@ -223,9 +216,30 @@ export class ChatService {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     const pool = await this.databases.pool(principal.tenantId);
     await this.requireAccess(pool, principal, id);
+    // Giao diện chỉ làm mới đúng cuộc có tín hiệu (không tải cả danh sách), nên "đã nhận" của cuộc này ghi ở đây.
+    await this.markDeliveredAndSignal(principal, id);
     const [view] = await store.listConversations(pool, principal.userId, id);
     if (!view) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     return view;
+  }
+
+  /**
+   * "Đã nhận": dời mốc đã nhận của người này (tới mọi cuộc, hoặc chỉ cuộc `conversationId`) rồi báo cho người gửi ở các cuộc
+   * nhỏ. Thành viên của mọi cuộc vừa dời lấy bằng MỘT truy vấn và các tín hiệu ghi bằng MỘT câu lệnh (trước đây mỗi cuộc hai lần).
+   * Không có gì để dời thì không mở giao dịch ghi nào ngoài một câu UPDATE rỗng.
+   */
+  private async markDeliveredAndSignal(principal: TenantUserPrincipal, conversationId: string | null): Promise<void> {
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      const delivered = await store.markDelivered(db, principal.userId, conversationId);
+      if (delivered.length === 0) return;
+      const membersOf = await store.activeMemberIdsOf(db, delivered);
+      const signals = delivered.flatMap((id) => {
+        const members = membersOf.get(id) ?? [];
+        if (members.length === 0 || members.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return [];
+        return [{ conversationId: id, messageId: null, change: 'delivered' as const, audience: 'members' as const, recipientUserIds: members }];
+      });
+      await writeChatSignals(db, principal.tenantId, principal.userId, signals, this.newId);
+    });
   }
 
   async company(principal: TenantUserPrincipal): Promise<ChatConversationView> {
