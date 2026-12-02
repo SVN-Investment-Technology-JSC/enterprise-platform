@@ -917,6 +917,19 @@ export interface ProcedureInstanceReopenedPayload {
   reopenedByName?: string;
 }
 
+/**
+ * Phát khi một trao đổi (bình luận) của hồ sơ bị xoá: thông báo "bạn được nhắc" đã phát vì trao đổi đó cũng biến mất.
+ * Chỉ mang định danh, không mang nội dung.
+ */
+export const PROCEDURE_COMMENT_DELETED = 'procedure.comment.deleted';
+
+export interface ProcedureCommentDeletedPayload {
+  /** Id trao đổi đã xoá (cũng là `mentionId` của thông báo nhắc tên). */
+  commentId: string;
+  instanceId: string;
+  deletedBy: string;
+}
+
 export interface ProcedureInstanceReversedPayload {
   instanceId: string;
   instanceCode: string;

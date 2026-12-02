@@ -214,8 +214,9 @@ describe('NotificationProcessor', () => {
         module: 'chat',
         sourceType: 'core_chat_message',
         messageId: '20000000-0000-4000-8000-000000000001',
-        title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
-        body: 'Tin nhắn đã được thu hồi',
+        title: 'Bạn được nhắc đến trong chat nội bộ',
+        body: 'Có tin nhắn nhắc đến bạn.',
+        remove: true,
       });
       expect(tenant.store.process).not.toHaveBeenCalled();
       expect(tenant.relay.flush).toHaveBeenCalledTimes(1);

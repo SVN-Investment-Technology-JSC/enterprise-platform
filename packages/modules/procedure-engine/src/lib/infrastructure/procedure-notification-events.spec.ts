@@ -572,3 +572,46 @@ describe('procedureSubtaskAssignmentEvents (thông báo "bạn được giao đ�
     expect(event?.payload).toMatchObject({ subtaskCount: 5, subtaskTitles: ['A', 'B', 'C'] });
   });
 });
+
+describe('procedureCommentDeletedEvents (xoá trao đổi thì thông báo của nó cũng biến mất)', () => {
+  const trace = (id: string) => ({
+    id,
+    actorId: 'user-actor',
+    actorName: 'Đậu Bá Kiên',
+    createdAt: '2026-10-01T08:00:00.000Z',
+    deletedAt: '2026-10-01T09:00:00.000Z',
+    deletedBy: 'user-actor',
+  });
+  const deletions = (before: ProcedureInstance, after: ProcedureInstance) =>
+    procedureNotificationEvents([before], [after]).filter((event) => event.type === 'procedure.comment.deleted');
+
+  it('phát một sự kiện chỉ mang định danh cho mỗi trao đổi vừa xoá', () => {
+    const before = instance();
+    const after = instance({ deletedComments: [trace('c2'), trace('c1')] });
+    expect(deletions(before, after)).toEqual([
+      {
+        type: 'procedure.comment.deleted',
+        aggregateType: 'procedure-instance',
+        aggregateId: after.id,
+        payload: { commentId: 'c2', instanceId: after.id, deletedBy: 'user-actor' },
+      },
+      {
+        type: 'procedure.comment.deleted',
+        aggregateType: 'procedure-instance',
+        aggregateId: after.id,
+        payload: { commentId: 'c1', instanceId: after.id, deletedBy: 'user-actor' },
+      },
+    ]);
+  });
+
+  it('chỉ phát cho trao đổi mới xoá: ghi lại hồ sơ có dấu vết cũ thì không phát lại', () => {
+    const before = instance({ deletedComments: [trace('c1')] });
+    expect(deletions(before, instance({ deletedComments: [trace('c1')] }))).toEqual([]);
+    expect(deletions(before, instance({ deletedComments: [trace('c2'), trace('c1')] })).map((event) => event.payload.commentId)).toEqual(['c2']);
+  });
+
+  it('hồ sơ không có trao đổi nào bị xoá, hoặc hồ sơ mới tạo, thì không phát gì', () => {
+    expect(deletions(instance(), instance())).toEqual([]);
+    expect(procedureNotificationEvents([], [instance({ deletedComments: [trace('c1')] })]).filter((event) => event.type === 'procedure.comment.deleted')).toEqual([]);
+  });
+});

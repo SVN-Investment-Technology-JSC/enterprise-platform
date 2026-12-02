@@ -130,6 +130,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0024-chat-contact-aliases', path: 'tenant/core/0024-chat-contact-aliases.sql' },
   // Chat nội bộ: nhắc hẹn trong hội thoại (kiểu Zalo).
   { version: '0025-chat-reminders', path: 'tenant/core/0025-chat-reminders.sql' },
+  // Chat nội bộ: chỉ mục cho trả lời tin (xoá tin/cuộc không còn quét toàn bảng).
+  { version: '0026-chat-reply-index', path: 'tenant/core/0026-chat-reply-index.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

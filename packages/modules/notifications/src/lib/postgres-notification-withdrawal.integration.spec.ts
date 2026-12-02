@@ -8,6 +8,9 @@ import { NotificationPolicyRegistry, NotificationWithdrawalRegistry } from './no
 import { PostgresNotificationStore } from './postgres-notification-store.js';
 
 const integration = process.env.NOTIFICATIONS_TEST_ADMIN_URL ? describe : describe.skip;
+// Chữ trung tính của luật thu hồi tin chat lõi (cờ `remove` được kiểm ở postgres-notification-removal.integration.spec.ts).
+const NEUTRAL_TITLE = 'Bạn được nhắc đến trong chat nội bộ';
+const NEUTRAL_BODY = 'Có tin nhắn nhắc đến bạn.';
 
 /**
  * Thu hồi tin chat có nhắc tên: thông báo "A nhắc đến bạn" không được còn đoạn trích của tin đã thu hồi. Đi đúng đường
@@ -165,8 +168,8 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
     const [after] = await notificationsOf(users.binh);
     expect(after).toMatchObject({
       id: before.id,
-      title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
-      body: 'Tin nhắn đã được thu hồi',
+      title: NEUTRAL_TITLE,
+      body: NEUTRAL_BODY,
     });
     expect(after.read_at).not.toBeNull();
     expect(after.data).not.toHaveProperty('excerpt');
@@ -180,12 +183,12 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
     ]);
     expect(events[0].payload).toMatchObject({
       toastEnabled: false,
-      notification: { id: before.id, title: 'Tin nhắn nhắc đến bạn đã được thu hồi', body: 'Tin nhắn đã được thu hồi', readAt: expect.any(String) },
+      notification: { id: before.id, title: NEUTRAL_TITLE, body: NEUTRAL_BODY, readAt: expect.any(String) },
     });
     expect(events[1].payload).toEqual({ summary: { unreadCount: 0, lastSequence: lastBefore + 2 } });
     // Sự kiện cũ (đồng bộ lại sau khi mất kết nối) cũng không còn đoạn trích.
     const created = (await eventsOf(users.binh)).find((event) => event.event_name === 'notification.created');
-    expect(created?.payload.notification).toMatchObject({ body: 'Tin nhắn đã được thu hồi' });
+    expect(created?.payload.notification).toMatchObject({ body: NEUTRAL_BODY });
     expect(await allEventPayloads()).not.toContain('check tag tên web');
 
     // Gọi lại (giao lại sự kiện): không đổi gì, không phát thêm sự kiện.
@@ -231,7 +234,7 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
 
     await expect(recall(newer)).resolves.toMatchObject({ withdrawn: 1, users: 1 });
     const [withdrawn] = await notificationsOf(users.dung);
-    expect(withdrawn).toMatchObject({ body: 'Tin nhắn đã được thu hồi', aggregate_count: 2 });
+    expect(withdrawn).toMatchObject({ body: NEUTRAL_BODY, aggregate_count: 2 });
     expect(withdrawn.read_at).not.toBeNull();
     expect(await store.summary(users.dung)).toEqual({ unreadCount: 0, lastSequence: sequence + 2 });
     expect(await allEventPayloads()).not.toContain('Nội dung tin mới');
@@ -245,7 +248,7 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
     await mention({ messageId: older, conversationId, mentioned: [users.em], excerpt: 'Tin cũ', occurredAt: start });
     await mention({ messageId: newer, conversationId, mentioned: [users.em], excerpt: 'Tin mới bị thu hồi', occurredAt: new Date(start.getTime() + 60_000) });
     await expect(recall(newer)).resolves.toMatchObject({ withdrawn: 1, users: 1 });
-    expect((await notificationsOf(users.em))[0]).toMatchObject({ body: 'Tin nhắn đã được thu hồi' });
+    expect((await notificationsOf(users.em))[0]).toMatchObject({ body: NEUTRAL_BODY });
     const sequence = (await store.summary(users.em)).lastSequence;
     await expect(recall(older)).resolves.toMatchObject({ withdrawn: 0, users: 0 });
     expect(await store.summary(users.em)).toEqual({ unreadCount: 0, lastSequence: sequence });
@@ -264,7 +267,7 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
 
     await expect(recall(message)).resolves.toMatchObject({ withdrawn: 1, users: 1 });
     const rows = await notificationsOf(users.giang);
-    expect(rows.map((row) => row.body)).toEqual(['Tin nhắn đã được thu hồi', 'Tin khác chưa đọc']);
+    expect(rows.map((row) => row.body)).toEqual([NEUTRAL_BODY, 'Tin khác chưa đọc']);
     expect(rows[0].read_at?.toISOString()).toBe(readAt?.toISOString());
     expect(await store.summary(users.giang)).toEqual({ unreadCount: 1, lastSequence: sequence + 2 });
     const events = (await eventsOf(users.giang)).filter((event) => event.sequence > sequence);

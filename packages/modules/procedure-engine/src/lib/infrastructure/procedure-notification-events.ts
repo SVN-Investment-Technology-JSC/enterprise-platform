@@ -1,4 +1,5 @@
 import {
+  PROCEDURE_COMMENT_DELETED,
   PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED,
   PROCEDURE_INSTANCE_REOPENED,
   PROCEDURE_INSTANCE_REVERSED,
@@ -17,6 +18,7 @@ export interface ProcedureNotificationEvent {
     | 'procedure.step.processed'
     | 'procedure.instance.completed'
     | 'procedure.mention.created'
+    | typeof PROCEDURE_COMMENT_DELETED
     | 'procedure.subtask.assigned'
     | typeof PROCEDURE_APPROVAL_NOT_REQUIRED
     | typeof PROCEDURE_INSTANCE_RELINKED
@@ -144,6 +146,27 @@ export function procedureMentionEvents(
     });
   }
   return events;
+}
+
+/**
+ * Trao đổi vừa bị xoá: một sự kiện cho mỗi trao đổi mới có dấu vết xoá (`deletedComments`) so với bản trước, để
+ * notification-worker xoá thông báo "bạn được nhắc" đã phát vì trao đổi đó. Chỉ mang định danh, không mang nội dung. Ghi lại hồ sơ
+ * mà không xoá thêm gì thì không phát lại (so với bản trước).
+ */
+export function procedureCommentDeletedEvents(
+  prior: ProcedureInstance | undefined,
+  instance: ProcedureInstance,
+): readonly ProcedureNotificationEvent[] {
+  if (!prior) return [];
+  const known = new Set((prior.deletedComments ?? []).map((trace) => trace.id));
+  return (instance.deletedComments ?? [])
+    .filter((trace) => !known.has(trace.id))
+    .map((trace) => ({
+      type: PROCEDURE_COMMENT_DELETED,
+      aggregateType: 'procedure-instance' as const,
+      aggregateId: instance.id,
+      payload: { commentId: trace.id, instanceId: instance.id, deletedBy: trace.deletedBy },
+    }));
 }
 
 /**
@@ -445,6 +468,7 @@ export function procedureNotificationEvents(
   for (const instance of after) {
     const prior = previous.get(instance.id);
     events.push(...procedureMentionEvents(prior, instance));
+    events.push(...procedureCommentDeletedEvents(prior, instance));
     events.push(...procedureStepProcessedEvents(prior, instance));
     events.push(...procedureApprovalNotRequiredEvents(prior, instance));
     events.push(...procedureRelinkedEvents(prior, instance));
