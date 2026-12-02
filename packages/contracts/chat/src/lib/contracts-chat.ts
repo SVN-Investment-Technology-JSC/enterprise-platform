@@ -407,6 +407,14 @@ export interface MarkChatReadRequest {
   readonly messageId: string;
 }
 
+/**
+ * Kết quả "Đánh dấu đã đọc tất cả": số cuộc trò chuyện (đang hiện trong danh sách) vừa chuyển từ chưa đọc, hoặc đang bị
+ * "đánh dấu chưa đọc" đánh tay, sang đã đọc. 0 khi không còn gì để đánh dấu.
+ */
+export interface ChatReadAllResponse {
+  readonly count: number;
+}
+
 export interface ReactChatMessageRequest {
   /** Null để bỏ cảm xúc đã thả. */
   readonly reaction: ChatReaction | null;

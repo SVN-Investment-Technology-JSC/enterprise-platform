@@ -30,6 +30,7 @@ import {
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
+  type ChatReadAllResponse,
   type ChatSharedItem,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -212,6 +213,8 @@ export class ChatService {
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
   /** Số tin mỗi người gửi trong cửa sổ hiện tại (chặn vòng lặp lỗi/kịch bản gửi dồn dập làm nghẽn cả cuộc trò chuyện). */
   private readonly sendWindows = new Map<string, { start: number; count: number }>();
+  /** Lần "Đánh dấu đã đọc tất cả" gần nhất của từng người (chống bấm đúp: lần thứ hai trong vài giây không làm gì). */
+  private readonly readAllAt = new Map<string, number>();
 
   constructor(
     private readonly databases: ChatDatabases,
@@ -719,6 +722,41 @@ export class ChatService {
     return this.conversation(principal, id);
   }
 
+  /**
+   * "Đánh dấu đã đọc tất cả": đọc tới tin mới nhất ở mọi cuộc của CHÍNH người gọi (userId lấy từ phiên, không nhận từ client) và gỡ dấu "chưa
+   * đọc" đánh tay, bằng các câu lệnh theo lô trong MỘT giao dịch. Chỉ MỘT tín hiệu `prefs.changed` cho các thiết bị khác của họ; tín hiệu
+   * "đã xem" cho người gửi chỉ báo ở các cuộc nhỏ (tối đa `READ_ALL_RECEIPT_MAX_CONVERSATIONS` cuộc, mỗi cuộc không quá
+   * `READ_ALL_RECEIPT_MAX_MEMBERS` người), các cuộc lớn tự cập nhật khi người gửi mở lại. Bấm lại trong vài giây thì trả 0 (không làm gì).
+   */
+  async markAllRead(principal: TenantUserPrincipal): Promise<ChatReadAllResponse> {
+    const key = `${principal.tenantId}:${principal.userId.toLowerCase()}`;
+    const nowMs = this.now().getTime();
+    const last = this.readAllAt.get(key);
+    if (last !== undefined && nowMs - last < READ_ALL_MIN_INTERVAL_MS) return { count: 0 };
+    if (this.readAllAt.size >= SEND_WINDOWS_MAX_ENTRIES) {
+      for (const [entryKey, at] of this.readAllAt) if (nowMs - at >= READ_ALL_MIN_INTERVAL_MS) this.readAllAt.delete(entryKey);
+    }
+    this.readAllAt.set(key, nowMs);
+    const count = await this.databases.transaction(principal.tenantId, async (db) => {
+      const items = await store.markAllRead(db, principal.userId, await this.prefsReady(db, principal.tenantId));
+      const first = items[0];
+      if (!first) return 0;
+      await this.signalSelf(db, principal, first.conversationId);
+      const small = items.filter((item) => item.kind !== 'company').slice(0, READ_ALL_RECEIPT_MAX_CONVERSATIONS);
+      const ids = small.map((item) => item.conversationId);
+      const [membersOf, latest] = await Promise.all([store.activeMemberIdsOf(db, ids), store.latestMessageIds(db, ids)]);
+      const signals = ids.flatMap((id) => {
+        const members = membersOf.get(id) ?? [];
+        const messageId = latest.get(id);
+        if (!messageId || members.length === 0 || members.length > READ_ALL_RECEIPT_MAX_MEMBERS) return [];
+        return [{ conversationId: id, messageId, change: 'read' as const, audience: 'members' as const, recipientUserIds: members }];
+      });
+      await writeChatSignals(db, principal.tenantId, principal.userId, signals, this.newId);
+      return items.filter((item) => item.visible).length;
+    });
+    return { count };
+  }
+
   async send(principal: TenantUserPrincipal, conversationId: string, input: SendChatMessageRequest): Promise<SendChatMessageResponse> {
     this.throttleSend(principal.tenantId, principal.userId);
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
@@ -1194,6 +1232,10 @@ function unreadTotal(items: readonly ChatConversationView[]): number {
 
 const PREFS_RECHECK_MS = 60_000;
 const SEND_WINDOW_MS = 10_000;
+/** "Đánh dấu đã đọc tất cả": khoảng cách tối thiểu giữa hai lần của cùng một người. */
+const READ_ALL_MIN_INTERVAL_MS = 2_000;
+const READ_ALL_RECEIPT_MAX_CONVERSATIONS = 30;
+const READ_ALL_RECEIPT_MAX_MEMBERS = 20;
 const SEND_LIMIT_PER_WINDOW = 60;
 const SEND_WINDOWS_MAX_ENTRIES = 5_000;
 /** Tắt thông báo có hạn tối đa 1 năm kể từ bây giờ. */

@@ -499,6 +499,86 @@ export async function markRead(db: ChatDb, conversationId: string, userId: strin
   return (result.rowCount ?? 0) > 0;
 }
 
+/** Một cuộc vừa được "Đánh dấu đã đọc tất cả". */
+export interface ReadAllItem {
+  readonly conversationId: string;
+  readonly kind: ChatConversationKind;
+  /** Cuộc đang hiện trong danh sách của người này (không bị ẩn): chỉ những cuộc này tính vào số đếm cho người dùng. */
+  readonly visible: boolean;
+}
+
+/**
+ * "Đánh dấu đã đọc tất cả": dời mốc đã đọc (và đã nhận) của người này tới `created_at` của tin mới nhất ở MỌI cuộc (không dùng `conversations.last_message_at`: nó bị làm tròn mili giây nên có thể nhỏ hơn giờ thật của tin vài micro giây và để sót tin) còn tin chưa đọc hoặc đang bị "đánh dấu
+ * chưa đọc" đánh tay, bằng hai câu lệnh theo lô (cuộc 1-1/nhóm, và cuộc chung), không lặp từng cuộc. Cuộc chung chưa có dòng thành viên thì
+ * tạo dòng như `ensureMemberRow`. Mốc chỉ tiến, không lùi; `withPrefs` = doanh nghiệp đã có cột tuỳ chọn (migration 0022) thì gỡ luôn dấu
+ * "chưa đọc" đánh tay. Cuộc ẩn vẫn được đánh dấu đọc (khi hiện lại vì có tin mới thì không dính tin cũ) nhưng `visible = false`.
+ * Mốc chưa đọc tính như `listConversations`: sau mốc đọc (hoặc lúc vào nhóm / lúc tạo tài khoản với cuộc chung) và sau mốc xoá lịch sử.
+ */
+export async function markAllRead(db: ChatDb, userId: string, withPrefs: boolean): Promise<ReadAllItem[]> {
+  const direct = await db.query<{ conversation_id: string; kind: ChatConversationKind; visible: boolean }>(
+    `UPDATE chat_schema.members m
+        SET last_read_at = GREATEST(COALESCE(m.last_read_at, nm.created_at), nm.created_at),
+            last_delivered_at = GREATEST(COALESCE(m.last_delivered_at, nm.created_at), nm.created_at)
+            ${withPrefs ? ', marked_unread = false' : ''}
+       FROM chat_schema.conversations c
+       CROSS JOIN LATERAL (
+              SELECT x.created_at FROM chat_schema.messages x
+               WHERE x.conversation_id = c.id ORDER BY x.created_at DESC, x.id DESC LIMIT 1) nm
+      WHERE m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
+        AND c.kind <> 'company' AND c.last_message_at IS NOT NULL
+        AND (${withPrefs ? 'm.marked_unread OR ' : ''}EXISTS (
+               SELECT 1 FROM chat_schema.messages x
+                WHERE x.conversation_id = c.id
+                  AND x.created_at > GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at)
+                  AND x.sender_id <> $1 AND x.kind = 'text' AND NOT x.is_deleted))
+      RETURNING c.id AS conversation_id, c.kind,
+                ${withPrefs ? '(m.hidden_at IS NULL OR c.last_message_at > m.hidden_at)' : 'true'} AS visible`,
+    [userId],
+  );
+  const company = await db.query<{ conversation_id: string; kind: ChatConversationKind; visible: boolean }>(
+    `INSERT INTO chat_schema.members (conversation_id, user_id, role, last_read_at, last_delivered_at)
+     SELECT c.id, $1, 'member', nm.created_at, nm.created_at
+       FROM chat_schema.conversations c
+       CROSS JOIN LATERAL (
+              SELECT x.created_at FROM chat_schema.messages x
+               WHERE x.conversation_id = c.id ORDER BY x.created_at DESC, x.id DESC LIMIT 1) nm
+       LEFT JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1
+      WHERE c.kind = 'company' AND c.last_message_at IS NOT NULL
+        AND (${withPrefs ? 'COALESCE(m.marked_unread, false) OR ' : ''}EXISTS (
+               SELECT 1 FROM chat_schema.messages x
+                WHERE x.conversation_id = c.id
+                  AND x.created_at > GREATEST(
+                        COALESCE(m.last_read_at, (SELECT u.created_at FROM core_schema.users u WHERE u.id = $1), c.created_at),
+                        m.cleared_at)
+                  AND x.sender_id <> $1 AND x.kind = 'text' AND NOT x.is_deleted))
+     ON CONFLICT (conversation_id, user_id) DO UPDATE
+        SET last_read_at = GREATEST(COALESCE(chat_schema.members.last_read_at, EXCLUDED.last_read_at), EXCLUDED.last_read_at),
+            last_delivered_at = GREATEST(COALESCE(chat_schema.members.last_delivered_at, EXCLUDED.last_delivered_at), EXCLUDED.last_delivered_at)
+            ${withPrefs ? ', marked_unread = false' : ''}
+     RETURNING conversation_id, 'company'::varchar AS kind,
+               ${withPrefs ? '(hidden_at IS NULL OR hidden_at < (SELECT last_message_at FROM chat_schema.conversations WHERE id = conversation_id))' : 'true'} AS visible`,
+    [userId],
+  );
+  return [...direct.rows, ...company.rows].map((row) => ({
+    conversationId: row.conversation_id,
+    kind: row.kind,
+    visible: row.visible !== false,
+  }));
+}
+
+/** Id tin mới nhất của từng cuộc trong một truy vấn (để báo "đã xem" cho người gửi sau khi đánh dấu đọc hàng loạt). */
+export async function latestMessageIds(db: ChatDb, conversationIds: readonly string[]): Promise<Map<string, string>> {
+  if (conversationIds.length === 0) return new Map();
+  const result = await db.query<{ conversation_id: string; id: string }>(
+    `SELECT DISTINCT ON (conversation_id) conversation_id, id
+       FROM chat_schema.messages
+      WHERE conversation_id = ANY($1::uuid[])
+      ORDER BY conversation_id, created_at DESC, id DESC`,
+    [conversationIds],
+  );
+  return new Map(result.rows.map((row) => [row.conversation_id, row.id]));
+}
+
 /**
  * "Đã nhận": dời mốc đã nhận của người dùng tới tin mới nhất ở mọi cuộc 1-1 và nhóm của họ (gọi khi trình duyệt của
  * họ tải danh sách). Trả các cuộc có mốc vừa tiến để báo cho người gửi.
