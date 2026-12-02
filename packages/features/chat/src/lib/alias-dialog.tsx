@@ -15,6 +15,9 @@ export function AliasDialog({
   title = 'Đổi tên gợi nhớ',
   description,
   maxLength = CHAT_ALIAS_MAX_LENGTH,
+  fieldLabel = 'Tên gợi nhớ',
+  clearLabel = 'Xoá tên gợi nhớ',
+  showRealName = true,
   onSave,
   onClose,
 }: {
@@ -25,6 +28,12 @@ export function AliasDialog({
   title?: string;
   description?: string;
   maxLength?: number;
+  /** Nhãn ô nhập (mặc định 'Tên gợi nhớ'; đổi tên nhóm dùng 'Tên nhóm'). */
+  fieldLabel?: string;
+  /** Nhãn nút xoá tên; `null` ẩn nút (đổi tên nhóm không có xoá). */
+  clearLabel?: string | null;
+  /** Hiện dòng 'Tên thật' dưới ô nhập. */
+  showRealName?: boolean;
   /** `null` là xoá tên gợi nhớ; ném lỗi thì hộp giữ nguyên và hiện lỗi. */
   onSave: (alias: string | null) => Promise<void>;
   onClose: () => void;
@@ -55,9 +64,9 @@ export function AliasDialog({
       onClose={onClose}
       foot={
         <div className={styles.dialogFoot}>
-          {initial ? (
+          {initial && clearLabel ? (
             <button type="button" className={styles.ghost} disabled={busy} onClick={() => void submit(null)}>
-              Xoá tên gợi nhớ
+              {clearLabel}
             </button>
           ) : null}
           <button type="button" className={styles.ghost} disabled={busy} onClick={onClose}>
@@ -72,7 +81,7 @@ export function AliasDialog({
       <div className={styles.dialogBody}>
         <div className={styles.field}>
           <div className={styles.fieldHeader}>
-            <label htmlFor="chat-alias-input">Tên gợi nhớ</label>
+            <label htmlFor="chat-alias-input">{fieldLabel}</label>
             <span className={styles.fieldHint}>
               {value.length}/{maxLength}
             </span>
@@ -88,7 +97,7 @@ export function AliasDialog({
               if (event.key === 'Enter' && !event.nativeEvent.isComposing && clean !== initial.trim()) void submit(clean || null);
             }}
           />
-          <small className={styles.fieldHint}>Tên thật: {realName}</small>
+          {showRealName ? <small className={styles.fieldHint}>Tên thật: {realName}</small> : null}
         </div>
         {error ? (
           <p className={styles.formError} role="alert">

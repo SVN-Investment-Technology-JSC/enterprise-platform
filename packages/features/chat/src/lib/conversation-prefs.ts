@@ -103,6 +103,8 @@ export interface ConversationMenuInput {
   readonly onAddToGroup: () => void;
   /** Có thì thêm mục "Đổi tên gợi nhớ" (chat 1-1 và trao đổi công việc; nhóm và cuộc chung không có). */
   readonly onRename?: () => void;
+  /** Có thì thêm mục "Đổi tên nhóm" (chỉ nhóm; mọi thành viên đều thấy tên mới). */
+  readonly onRenameGroup?: () => void;
   /** `until` null là vô thời hạn; `unmute` bật lại thông báo. */
   readonly onMute: (until: string | null) => void;
   readonly onUnmute: () => void;
@@ -124,6 +126,7 @@ export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpe
     },
   );
   if (input.onRename) items.push({ id: 'rename-alias', label: 'Đổi tên gợi nhớ', onSelect: input.onRename });
+  if (input.onRenameGroup) items.push({ id: 'rename-group', label: 'Đổi tên nhóm', onSelect: input.onRenameGroup });
   if (input.canAddToGroup) items.push({ id: 'add-to-group', label: 'Thêm vào nhóm', onSelect: input.onAddToGroup });
   items.push(
     input.muted
