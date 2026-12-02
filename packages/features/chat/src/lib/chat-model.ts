@@ -268,7 +268,8 @@ export function canEdit(message: Pick<ChatMessageView, 'createdAt'>, windowMinut
 
 export type NameOf = (userId: string) => string;
 
-export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf): string {
+/** `kind` 'company': cuộc chung toàn công ty (không gọi là "nhóm" khi quản trị đổi tên hoặc ảnh). */
+export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf, kind?: ChatConversationKind): string {
   switch (event.type) {
     case 'group.created':
       return `${actor} đã tạo nhóm "${event.title}"`;
@@ -279,8 +280,9 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
     case 'member.left':
       return `${actor} đã rời nhóm`;
     case 'title.changed':
-      return `${actor} đã đổi tên nhóm thành "${event.title}"`;
+      return kind === 'company' ? `${actor} đã đổi tên cuộc trò chuyện thành "${event.title}"` : `${actor} đã đổi tên nhóm thành "${event.title}"`;
     case 'avatar.changed':
+      if (kind === 'company') return event.removed ? `${actor} đã gỡ ảnh đại diện` : `${actor} đã đổi ảnh đại diện`;
       return event.removed ? `${actor} đã gỡ ảnh nhóm` : `${actor} đã đổi ảnh nhóm`;
   }
 }
@@ -293,7 +295,7 @@ export function previewText(
   if (!preview) return 'Chưa có tin nhắn';
   const mine = preview.senderId.toLowerCase() === options.me.toLowerCase();
   const sender = mine ? 'Bạn' : options.nameOf(preview.senderId);
-  if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf);
+  if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf, options.kind);
   if (preview.isDeleted) return `${sender} đã thu hồi một tin nhắn`;
   const content =
     preview.excerpt ||

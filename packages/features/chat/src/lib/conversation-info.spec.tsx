@@ -11,6 +11,7 @@ jest.mock('./chat-api', () => ({
     shared: jest.fn(),
     clearHistory: jest.fn(),
     removeGroupAvatar: jest.fn(),
+    update: jest.fn(),
     upload: jest.fn(),
     setGroupAvatar: jest.fn(),
     leave: jest.fn(),
@@ -394,5 +395,81 @@ describe('Đổi ảnh nhóm bằng ảnh chọn từ máy', () => {
     setup({ conversation: conversation({ kind: 'direct', title: null, peerUserId: AN }), title: 'Nguyễn Văn An', onSetGroupAvatar: undefined });
     expect(screen.queryByTestId('group-avatar-input')).toBeNull();
     expect(screen.queryByRole('button', { name: /Đổi ảnh/ })).toBeNull();
+  });
+});
+
+describe('Cuộc chung toàn công ty: đổi ảnh đại diện và tên (người có quyền quản lý)', () => {
+  const company = (over: Partial<ChatConversationView> = {}) =>
+    conversation({ kind: 'company', title: 'Tất cả nội bộ', myRole: null, memberIds: [], memberCount: 52, ...over });
+
+  it('có quyền (canManage): thấy ảnh bấm đổi được, nút Đổi tên và Đổi ảnh; không có mục Thành viên', () => {
+    mockShared({});
+    setup({ conversation: company({ canManage: true }), title: 'Tất cả nội bộ' });
+    expect(screen.getByRole('button', { name: 'Đổi ảnh đại diện' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Đổi tên$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Đổi ảnh$/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Gỡ ảnh/ })).toBeNull();
+    expect(screen.queryByText('Thành viên')).toBeNull();
+  });
+
+  it('không có quyền hoặc máy chủ không báo canManage: không thấy nút đổi nào, ảnh không bấm được', () => {
+    mockShared({});
+    const view = setup({ conversation: company({ canManage: false }), title: 'Tất cả nội bộ' });
+    expect(screen.queryByRole('button', { name: /Đổi ảnh/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Đổi tên/ })).toBeNull();
+    expect(screen.queryByTestId('group-avatar-input')).toBeNull();
+    view.rerender({ conversation: company() });
+    expect(screen.queryByRole('button', { name: /Đổi ảnh/ })).toBeNull();
+  });
+
+  it('có ảnh: Gỡ ảnh có xác nhận rồi gọi đúng API và cập nhật cuộc', async () => {
+    mockShared({});
+    const next = company({ canManage: true, avatarVersion: null });
+    api.removeGroupAvatar.mockResolvedValue(next);
+    const view = setup({ conversation: company({ canManage: true, avatarVersion: 4 }), title: 'Tất cả nội bộ' });
+    fireEvent.click(screen.getByRole('button', { name: 'Gỡ ảnh đại diện' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Gỡ ảnh' }));
+    await waitFor(() => expect(api.removeGroupAvatar).toHaveBeenCalledWith('c1'));
+    await waitFor(() => expect(view.onChanged).toHaveBeenCalledWith(next));
+  });
+
+  it('Đổi tên mở hộp thoại nổi; lưu gửi tên mới, "Dùng tên mặc định" gửi chuỗi rỗng', async () => {
+    mockShared({});
+    api.update.mockImplementation(async (_id, input) => company({ canManage: true, title: input.title || 'Tất cả nội bộ' }));
+    const view = setup({ conversation: company({ canManage: true, title: 'Công ty SVN' }), title: 'Công ty SVN' });
+    fireEvent.click(screen.getByRole('button', { name: /Đổi tên$/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Đổi tên cuộc trò chuyện chung' });
+    const input = within(dialog).getByLabelText('Tên hiển thị') as HTMLInputElement;
+    expect(input.value).toBe('Công ty SVN');
+    fireEvent.change(input, { target: { value: '  Savina JSC  ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('c1', { title: 'Savina JSC' }));
+    await waitFor(() => expect(view.onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Đổi tên cuộc trò chuyện chung' })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: /Đổi tên$/ }));
+    const again = await screen.findByRole('dialog', { name: 'Đổi tên cuộc trò chuyện chung' });
+    fireEvent.click(within(again).getByRole('button', { name: 'Dùng tên mặc định' }));
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith('c1', { title: '' }));
+  });
+
+  it('lỗi từ máy chủ hiện ngay trong hộp, hộp không đóng', async () => {
+    mockShared({});
+    api.update.mockRejectedValue(new Error('Bạn không có quyền đổi tên của cuộc trò chuyện chung toàn công ty.'));
+    setup({ conversation: company({ canManage: true }), title: 'Tất cả nội bộ' });
+    fireEvent.click(screen.getByRole('button', { name: /Đổi tên$/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Đổi tên cuộc trò chuyện chung' });
+    fireEvent.change(within(dialog).getByLabelText('Tên hiển thị'), { target: { value: 'Tên mới' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/không có quyền đổi tên/);
+  });
+
+  it('ConversationAvatar: cuộc chung có ảnh thì hiện ảnh, chưa có thì icon toà nhà', () => {
+    const withImage = render(<ConversationAvatar conversation={company({ avatarVersion: 2 })} />);
+    expect(withImage.container.querySelector('img')?.getAttribute('src')).toBe('/api/platform/v1/chat/conversations/c1/avatar?v=2');
+    withImage.unmount();
+    const plain = render(<ConversationAvatar conversation={company()} />);
+    expect(plain.container.querySelector('img')).toBeNull();
+    expect(plain.container.querySelector('svg')).toBeTruthy();
   });
 });

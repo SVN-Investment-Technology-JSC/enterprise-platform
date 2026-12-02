@@ -3,6 +3,7 @@
 import {
   AVATAR_MAX_SOURCE_BYTES,
   CHAT_COMPANY_TITLE,
+  CHAT_MAX_TITLE_LENGTH,
   CHAT_SHARED_PAGE_SIZE,
   type ChatAttachmentView,
   type ChatConversationView,
@@ -18,6 +19,7 @@ import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
+import { AliasDialog } from './alias-dialog';
 import { DirectAliasControls } from './direct-alias-controls';
 import { UserAvatar } from './user-avatar';
 
@@ -567,6 +569,7 @@ export function ConversationInfoPanel({
   const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [renamingCompany, setRenamingCompany] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   // Gộp các lần tăng liền nhau (nhiều tín hiệu cùng lúc) thành một lần tải lại.
   const [settledVersion, setSettledVersion] = useState(version);
@@ -578,6 +581,10 @@ export function ConversationInfoPanel({
   const id = conversation.id;
   const isGroup = conversation.kind === 'group';
   const isMember = conversation.myRole !== null;
+  // Nhóm: mọi thành viên đổi ảnh/tên. Cuộc chung toàn công ty: chỉ người có quyền quản lý (máy chủ báo `canManage`).
+  const isCompany = conversation.kind === 'company';
+  const canEditIdentity = (isGroup && isMember) || (isCompany && conversation.canManage === true);
+  const customCompanyTitle = isCompany && conversation.title && conversation.title !== CHAT_COMPANY_TITLE ? conversation.title : '';
 
   const toggle = (key: SectionKey) =>
     setSections((current) => {
@@ -601,7 +608,8 @@ export function ConversationInfoPanel({
       onCleared();
     }, 'Không xoá được lịch sử trò chuyện.');
 
-  const removeAvatar = () => run(async () => onChanged(await chatApi.removeGroupAvatar(id)), 'Không gỡ được ảnh nhóm.');
+  const removeAvatar = () =>
+    run(async () => onChanged(await chatApi.removeGroupAvatar(id)), isCompany ? 'Không gỡ được ảnh đại diện.' : 'Không gỡ được ảnh nhóm.');
 
   const leave = () =>
     run(async () => {
@@ -628,7 +636,7 @@ export function ConversationInfoPanel({
 
   const subtitle =
     conversation.kind === 'direct' ? 'Trò chuyện 1-1' : `${conversation.memberCount} thành viên`;
-  const groupAvatarAction = isGroup && isMember ? onSetGroupAvatar : undefined;
+  const groupAvatarAction = canEditIdentity ? onSetGroupAvatar : undefined;
   const openImage: OpenImage = (url, attachment) => setPreview({ url, attachment });
 
   return (
@@ -642,13 +650,13 @@ export function ConversationInfoPanel({
         </div>
         <div className={styles.infoScroll}>
           <div className={styles.infoHero}>
-            {isGroup && isMember ? (
+            {canEditIdentity ? (
               <>
                 <button
                   type="button"
                   className={styles.infoAvatarButton}
-                  aria-label="Đổi ảnh nhóm"
-                  title="Đổi ảnh nhóm"
+                  aria-label={isCompany ? 'Đổi ảnh đại diện' : 'Đổi ảnh nhóm'}
+                  title={isCompany ? 'Đổi ảnh đại diện' : 'Đổi ảnh nhóm'}
                   disabled={avatarFile !== null}
                   onClick={pickAvatar}
                 >
@@ -675,9 +683,9 @@ export function ConversationInfoPanel({
             {conversation.kind === 'direct' && conversation.peerUserId ? (
               <DirectAliasControls peerUserId={conversation.peerUserId} realName={nameOf(conversation.peerUserId)} />
             ) : null}
-            {isGroup && isMember ? (
+            {canEditIdentity ? (
               <div className={styles.infoHeroActions}>
-                <button type="button" className={styles.infoChip} onClick={onOpenGroupInfo}>
+                <button type="button" className={styles.infoChip} onClick={isCompany ? () => setRenamingCompany(true) : onOpenGroupInfo}>
                   <Pencil aria-hidden="true" /> Đổi tên
                 </button>
                 <button type="button" className={styles.infoChip} disabled={avatarFile !== null} onClick={pickAvatar}>
@@ -685,15 +693,15 @@ export function ConversationInfoPanel({
                 </button>
                 {conversation.avatarVersion !== null && conversation.avatarVersion !== undefined ? (
                   <Popconfirm
-                    title="Gỡ ảnh nhóm?"
-                    description="Nhóm sẽ quay về biểu tượng mặc định."
+                    title={isCompany ? 'Gỡ ảnh đại diện?' : 'Gỡ ảnh nhóm?'}
+                    description={isCompany ? 'Cuộc trò chuyện chung sẽ quay về biểu tượng toà nhà mặc định.' : 'Nhóm sẽ quay về biểu tượng mặc định.'}
                     okText="Gỡ ảnh"
                     okType="danger"
                     placement="bottom"
                     onConfirm={removeAvatar}
                   >
                     <button type="button" className={styles.infoChip}>
-                      <ImageMinus aria-hidden="true" /> Gỡ ảnh nhóm
+                      <ImageMinus aria-hidden="true" /> {isCompany ? 'Gỡ ảnh đại diện' : 'Gỡ ảnh nhóm'}
                     </button>
                   </Popconfirm>
                 ) : null}
@@ -798,6 +806,20 @@ export function ConversationInfoPanel({
           </div>
         </div>
       </aside>
+      {renamingCompany ? (
+        <AliasDialog
+          realName={CHAT_COMPANY_TITLE}
+          initial={customCompanyTitle}
+          title="Đổi tên cuộc trò chuyện chung"
+          description="Mọi người trong công ty đều thấy tên mới. Để trống để quay về tên mặc định."
+          fieldLabel="Tên hiển thị"
+          clearLabel="Dùng tên mặc định"
+          showRealName={false}
+          maxLength={CHAT_MAX_TITLE_LENGTH}
+          onSave={async (name) => onChanged(await chatApi.update(id, { title: name?.trim() ?? '' }))}
+          onClose={() => setRenamingCompany(false)}
+        />
+      ) : null}
       {avatarFile ? (
         <GroupAvatarDialog
           conversationId={id}

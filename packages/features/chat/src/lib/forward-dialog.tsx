@@ -22,7 +22,7 @@ type Target = { readonly key: string; readonly conversationId?: string; readonly
 
 export function conversationTitle(conversation: ChatConversationView, nameOf: (userId: string) => string): string {
   if (conversation.kind === 'direct') return nameOf(conversation.peerUserId ?? '');
-  if (conversation.kind === 'company') return CHAT_COMPANY_TITLE;
+  if (conversation.kind === 'company') return conversation.title ?? CHAT_COMPANY_TITLE;
   return conversation.title ?? 'Nhóm';
 }
 

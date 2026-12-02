@@ -462,6 +462,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
 
   // Đặt một ảnh đã gửi trong nhóm làm ảnh nhóm (từ hộp xem ảnh hoặc lưới Ảnh/Video của panel).
   const isGroup = conversation.kind === 'group';
+  // Đặt ảnh từ một ảnh đã gửi: thành viên nhóm, hoặc người quản lý cuộc chung (quyền do máy chủ báo qua `canManage`).
+  const canSetAvatar = (isGroup && conversation.myRole !== null) || (conversation.kind === 'company' && conversation.canManage === true);
   const setGroupAvatar = useCallback(
     async (attachment: ChatAttachmentView) => {
       try {
@@ -621,7 +623,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               const event = item.message.systemEvent;
               return (
                 <div key={item.key} className={styles.systemMessage}>
-                  {event ? systemText(event, nameOf(item.message.senderId), nameOf) : null}
+                  {event ? systemText(event, nameOf(item.message.senderId), nameOf, conversation.kind) : null}
                 </div>
               );
             }
@@ -651,7 +653,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 onReact={(target, reaction) => void react(target, reaction)}
                 onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
                 onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
-                onSetGroupAvatar={isGroup && conversation.myRole !== null ? setGroupAvatar : undefined}
+                onSetGroupAvatar={canSetAvatar ? setGroupAvatar : undefined}
                 onCopy={(target) => void copyMessageBody(target.body)}
                 onOpenDirect={(userId) => void openDirect(userId)}
                 onForward={setForwarding}
@@ -731,7 +733,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             onChanged={upsert}
             onCleared={onCleared}
             onLeft={() => remove(id)}
-            onSetGroupAvatar={isGroup ? setGroupAvatar : undefined}
+            onSetGroupAvatar={isGroup || conversation.canManage === true ? setGroupAvatar : undefined}
             onOpenReminders={() => setRemindersOpen(true)}
           />
         </>

@@ -202,6 +202,10 @@ describe('chữ hiển thị', () => {
     expect(systemText({ type: 'title.changed', title: 'Kế toán' }, 'An', nameOf)).toBe('An đã đổi tên nhóm thành "Kế toán"');
     expect(systemText({ type: 'avatar.changed' }, 'An', nameOf)).toBe('An đã đổi ảnh nhóm');
     expect(systemText({ type: 'avatar.changed', removed: true }, 'Bạn', nameOf)).toBe('Bạn đã gỡ ảnh nhóm');
+    // Cuộc chung toàn công ty không gọi là "nhóm".
+    expect(systemText({ type: 'title.changed', title: 'Công ty SVN' }, 'An', nameOf, 'company')).toBe('An đã đổi tên cuộc trò chuyện thành "Công ty SVN"');
+    expect(systemText({ type: 'avatar.changed' }, 'An', nameOf, 'company')).toBe('An đã đổi ảnh đại diện');
+    expect(systemText({ type: 'avatar.changed', removed: true }, 'An', nameOf, 'company')).toBe('An đã gỡ ảnh đại diện');
   });
 
   it('xem trước tin "đổi ảnh nhóm" ở danh sách', () => {
