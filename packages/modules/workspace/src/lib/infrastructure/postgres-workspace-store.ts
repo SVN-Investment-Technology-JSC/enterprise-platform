@@ -4197,18 +4197,24 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
 
     softDeleteMessage: async (tenantId: string, actorUserId: string, messageId: string) => {
       const pool = await this.poolFor(tenantId);
+      // Chưa chạy migration 0045 thì chưa có cột trích dẫn, bảng cảm xúc và bảng ghim: bỏ qua các phần đó.
+      const parity = await chatParityReady(pool);
       return inTransaction(pool, async (client) => {
-        // Nội dung bị xoá thật khỏi cột, chỉ giữ lại cái vỏ: giữ nguyên chữ
-        // trong CSDL nghĩa là "thu hồi" chỉ là một lớp che ở giao diện.
+        // "Xoá là xoá luôn": nội dung, nhắc tên, danh sách tài liệu đính kèm và dòng trích của tin bị xoá THẬT khỏi CSDL, cùng cảm xúc và ghim
+        // của nó; chỉ giữ lại cái vỏ (để thứ tự và các tin trả lời không đứt). Tin khác từng trích dẫn tin này vẫn hiện "đã xoá".
         const result = await client.query<Row>(
           `UPDATE workspace_schema.chat_messages
-              SET is_deleted = true, body = '', mentions = '{}', updated_at = now()
+              SET is_deleted = true, body = '', mentions = '{}',
+                  attachment_document_id = NULL, attachment_document_ids = '{}'${parity.quotes ? ', quoted_message_id = NULL' : ''},
+                  updated_at = now()
             WHERE id = $1
             RETURNING ${MESSAGE_COLUMNS}`,
           [messageId],
         );
         const row = result.rows[0];
         if (!row) throw new ChatMessageNotFoundError(messageId);
+        if (parity.reactions) await client.query(`DELETE FROM ${CHAT_REACTIONS_TABLE} WHERE message_id = $1`, [messageId]);
+        if (parity.pins) await client.query(`DELETE FROM ${CHAT_PINS_TABLE} WHERE message_id = $1`, [messageId]);
         const message = mapMessage(row);
         await writeChatSignal(client, tenantId, message, actorUserId, 'deleted');
         await writeOutbox(client, tenantId, chatMessageDeletedEvent(message, actorUserId));

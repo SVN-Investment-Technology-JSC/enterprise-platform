@@ -192,6 +192,8 @@ function normalizedVariant(name) {
 
 const VARIANTS = {
   a_current: () => ({ ...aLike('a_current', {}), repo: true }),
+  // Sau khi áp dụng khuyến nghị: ĐÚNG migration thật của repo gồm 0029 (khoá tạm, has_link, fillfactor, trigram) và 0030 (gỡ chỉ mục cũ).
+  a8_applied: () => ({ ...aLike('a8_applied', { noClient: true }), repo: true, applied: true }),
   a1_bigint: () => aLike('a1_bigint', { id: 'bigint' }),
   a2_uuidv7: () => aLike('a2_uuidv7', { id: 'v7' }),
   a3_tuned_idx: () => aLike('a3_tuned_idx', { tuned: true }),
@@ -221,14 +223,23 @@ async function run(name) {
   if (v.repo) {
     // Dùng ĐÚNG file migration của repo cho phương án nền (chat_schema), kèm bảng core_schema.users giả.
     await client.query('DROP SCHEMA IF EXISTS chat_schema CASCADE; CREATE SCHEMA IF NOT EXISTS core_schema; CREATE TABLE IF NOT EXISTS core_schema.users (id uuid PRIMARY KEY)');
-    for (const f of ['0015-core-chat.sql', '0019-chat-clear-history-group-avatar.sql', '0023-chat-pinned-messages.sql', '0026-chat-reply-index.sql']) {
+    const files = ['0015-core-chat.sql', '0019-chat-clear-history-group-avatar.sql', '0023-chat-pinned-messages.sql', '0026-chat-reply-index.sql'];
+    if (v.applied) files.push('0029-chat-storage-optimizations.sql', '0030-chat-drop-legacy-indexes.sql');
+    for (const f of files) {
       const sql = fs.readFileSync(path.join(repo, 'migrations/tenant/core', f), 'utf8');
       await client.query('BEGIN'); await client.query(sql); await client.query('COMMIT');
     }
     v.s = 'chat_schema'; v.schema = 'chat_schema';
-    for (const k of ['page', 'unread', 'search', 'softDelete', 'delConv']) v[k] = v[k].replaceAll('v_a_current.', 'chat_schema.');
-    v.insertOne = () => ["INSERT INTO chat_schema.messages (id, conversation_id, sender_id, kind, client_id, body, mentions) VALUES ($1, $2, $3, 'text', $4, 'tin thử nghiệm đo tốc độ ghi', '{}')", true];
-    v.load = v.load.map((sql) => sql.replaceAll('v_a_current.', 'chat_schema.'));
+    const from = v.applied ? 'v_a8_applied.' : 'v_a_current.';
+    for (const k of ['page', 'unread', 'search', 'softDelete', 'delConv']) v[k] = v[k].replaceAll(from, 'chat_schema.');
+    v.insertOne = v.applied
+      ? () => ["INSERT INTO chat_schema.messages (id, conversation_id, sender_id, kind, body, mentions, has_link) VALUES ($1, $2, $3, 'text', 'tin thử nghiệm đo tốc độ ghi', '{}', false)", false]
+      : () => ["INSERT INTO chat_schema.messages (id, conversation_id, sender_id, kind, client_id, body, mentions) VALUES ($1, $2, $3, 'text', $4, 'tin thử nghiệm đo tốc độ ghi', '{}')", true];
+    // Phương án áp dụng: mỗi lần gửi tin ghi thêm một khoá chống gửi trùng (bảng tạm) cùng giao dịch.
+    if (v.applied) v.tables = ['messages', 'attachments', 'reactions', 'message_client_keys'];
+    if (v.applied) v.keyInsert = "INSERT INTO chat_schema.message_client_keys (conversation_id, sender_id, client_id, message_id) VALUES ($1, $2, $3::text, $4)";
+    v.load = v.load.map((sql) => sql.replaceAll(from, 'chat_schema.'));
+    if (v.applied) v.load = v.load.map((sql) => sql.includes('.client_keys') ? `INSERT INTO chat_schema.message_client_keys (conversation_id, sender_id, client_id, message_id, created_at) SELECT s.conv_id, s.sender_id, s.client_id, s.id, s.created_at FROM stage s WHERE s.client_id IS NOT NULL AND s.created_at >= timestamptz '2026-12-30'` : sql);
     // Bảng conversations của repo có thêm cột bắt buộc; nạp riêng.
     v.load[0] = `INSERT INTO chat_schema.conversations (id, kind, title, direct_key, created_by) SELECT id, kind, CASE WHEN kind = 'group' THEN 'Nhóm ' || idx END, CASE WHEN kind = 'direct' THEN id::text END, (SELECT id FROM stage_users LIMIT 1) FROM stage_conv`;
   } else {
@@ -284,6 +295,7 @@ async function run(name) {
     for (let i = 0; i < 1500; i++) {
       const id = v.idMode === 'bigint' ? 100000000 + i : (await client.query('SELECT gen_random_uuid() AS id')).rows[0].id;
       const t = ms();
+      if (v.keyInsert) await client.query(v.keyInsert, [pool[i % pool.length], user, id, id]);
       await client.query(sql, withClient ? [id, pool[i % pool.length], user, id] : [id, pool[i % pool.length], user]);
       xs.push(ms() - t); }
     res.single_insert = { p50: round(percentile(xs, 50)), p95: round(percentile(xs, 95)), n: xs.length }; }

@@ -155,6 +155,56 @@ integration('Workspace: trích dẫn, cảm xúc, tìm tin và ghim tin trong tr
     expect((await messagesOf(channel)).find((entry) => entry.id === message.id)).toBeUndefined();
   });
 
+  it('xoá tin là xoá luôn: nội dung, tài liệu đính kèm, dòng trích, cảm xúc và ghim đều bị dọn; tin trích dẫn nó vẫn hiện đã xoá', async () => {
+    const channel = await newChannel('Xoá sạch');
+    const root = await say(channel, owner, 'Gốc để trích');
+    const doomed = await say(channel, mate, 'Sắp xoá https://savina.vn/xoa', { quotedMessageId: root.id, parentId: root.id });
+    const quoting = await say(channel, other, 'Tôi trích tin này', { quotedMessageId: doomed.id, parentId: root.id });
+    await pool.query(`UPDATE workspace_schema.chat_messages SET attachment_document_ids = ARRAY[gen_random_uuid(), gen_random_uuid()] WHERE id = $1`, [doomed.id]);
+    const ref = { id: doomed.id, channelId: channel, createdBy: mate };
+    await store.chat.setReaction(tenantId, owner, ref, 'like');
+    await store.chat.setReaction(tenantId, other, ref, 'love');
+    await store.chat.pinMessage(tenantId, owner, ref, MAX_CHAT_PINS);
+    const count = async (sql: string) => Number((await pool.query<{ n: string }>(sql, [doomed.id])).rows[0]?.n);
+    expect(await count(`SELECT count(*) n FROM workspace_schema.chat_message_reactions WHERE message_id = $1`)).toBe(2);
+    expect(await count(`SELECT count(*) n FROM workspace_schema.chat_pinned_messages WHERE message_id = $1`)).toBe(1);
+
+    await store.chat.softDeleteMessage(tenantId, mate, doomed.id);
+
+    const row = (await pool.query<{ body: string; is_deleted: boolean; attachment_document_id: string | null; attachment_document_ids: string[]; quoted_message_id: string | null; mentions: string[] }>(
+      `SELECT body, is_deleted, attachment_document_id, attachment_document_ids, quoted_message_id, mentions FROM workspace_schema.chat_messages WHERE id = $1`,
+      [doomed.id],
+    )).rows[0]!;
+    expect(row).toEqual({ body: '', is_deleted: true, attachment_document_id: null, attachment_document_ids: [], quoted_message_id: null, mentions: [] });
+    expect(await count(`SELECT count(*) n FROM workspace_schema.chat_message_reactions WHERE message_id = $1`)).toBe(0);
+    expect(await count(`SELECT count(*) n FROM workspace_schema.chat_pinned_messages WHERE message_id = $1`)).toBe(0);
+    expect(await store.chat.isDocumentAttached(tenantId, '00000000-0000-4000-8000-000000000001')).toBe(false);
+    // Tin khác trích dẫn tin đã xoá: dòng trích còn, hiện đã xoá, không lộ nội dung.
+    const after = (await messagesOf(channel)).find((entry) => entry.id === quoting.id);
+    expect(after?.replyTo).toEqual({ id: doomed.id, createdBy: mate, excerpt: '', isDeleted: true, hasAttachment: false });
+    // Tin đã xoá không còn trong luồng.
+    expect((await messagesOf(channel)).some((entry) => entry.id === doomed.id)).toBe(false);
+  });
+
+  it('migration 0048: chỉ mục parent_id một phần thay chỉ mục đầy đủ, fillfactor 90, trigram nếu có; chạy lại an toàn', async () => {
+    const indexes = (await pool.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'workspace_schema' AND tablename = 'chat_messages'`,
+    )).rows;
+    const names = indexes.map((entry) => entry.indexname);
+    expect(names).toContain('idx_chat_messages_parent_partial');
+    expect(names).not.toContain('idx_chat_messages_parent');
+    expect(indexes.find((entry) => entry.indexname === 'idx_chat_messages_parent_partial')?.indexdef).toMatch(/WHERE \(parent_id IS NOT NULL\)/);
+    const options = (await pool.query<{ reloptions: string[] | null }>(`SELECT reloptions FROM pg_class WHERE oid = 'workspace_schema.chat_messages'::regclass`)).rows[0]?.reloptions ?? [];
+    expect(options).toContain('fillfactor=90');
+    const trigramAvailable = (await pool.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm'`)).rowCount === 1;
+    expect(names.includes('idx_chat_messages_body_trgm')).toBe(trigramAvailable);
+    await pool.query(await readFile(resolve(process.cwd(), '../../../migrations/tenant/workspace/0048-chat-storage-optimizations.sql'), 'utf8'));
+    // Tìm tin (ILIKE) vẫn chạy đúng với chỉ mục trigram.
+    const channel = await newChannel('Tìm trigram');
+    await say(channel, owner, 'Hợp đồng số 42/2026 đã ký');
+    expect((await store.chat.searchMessages(tenantId, channel, 'đồng số 42', 10)).messages.length).toBe(1);
+  });
+
   it('tìm tin: không phân biệt hoa thường, ký tự % _ \\ là chữ thường, mới → cũ, phân trang, bỏ tin xoá và tin trước mốc xoá hội thoại', async () => {
     const channel = await newChannel('Tìm tin');
     const a = await say(channel, owner, 'Hợp đồng ABC đã ký');
