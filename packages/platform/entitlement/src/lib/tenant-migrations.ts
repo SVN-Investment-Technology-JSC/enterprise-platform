@@ -134,6 +134,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0026-chat-reply-index', path: 'tenant/core/0026-chat-reply-index.sql' },
   // Chat nội bộ: cuộc chung toàn công ty có ảnh đại diện (nới ràng buộc avatar).
   { version: '0027-chat-company-avatar', path: 'tenant/core/0027-chat-company-avatar.sql' },
+  { version: '0028-acting-managers', path: 'tenant/core/0028-acting-managers.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -622,6 +623,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0094-hrm-remote-work-request-type',
       path: 'tenant/hrm/0094-hrm-remote-work-request-type.sql',
+    },
+    {
+      version: '0095-hrm-secondment-orders',
+      path: 'tenant/hrm/0095-hrm-secondment-orders.sql',
     },
   ],
   inventory: [

@@ -34,6 +34,7 @@ import {
 import type { Request } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
 import { AuthRateLimiter, defaultAuthRateLimiter, type AuthLockStatus } from './auth-rate-limiter.js';
+import { vietnamToday } from './acting-managers.js';
 
 @Controller('platform')
 export class PlatformAccessController {
@@ -91,9 +92,10 @@ export class PlatformAccessController {
     @Param('tenantId') tenantId: string,
     @Param('userId') userId: string,
     @Query('positionId') positionId?: string,
+    @Query('onDate') onDate?: string,
   ) {
     this.requireService(request);
-    return this.identity.managerChain(tenantId, userId, positionId?.trim() || undefined);
+    return this.identity.managerChain(tenantId, userId, positionId?.trim() || undefined, onDate?.trim() || undefined);
   }
 
   /** Tab Chức danh của Sơ đồ tổ chức (Tenant Portal) ghi "Báo cáo cho". */
@@ -134,6 +136,54 @@ export class PlatformAccessController {
   ) {
     this.requireService(request);
     return this.identity.applyAppointment(tenantId, input ?? {});
+  }
+
+  /**
+   * HRM ghi quản lý trực tiếp tạm thời khi lệnh điều động có hiệu lực, đổi ngày hoặc bị huỷ (`status: 'cancelled'`).
+   * Idempotent theo (sourceType, sourceId).
+   */
+  @Post('internal/v1/organization-contexts/:tenantId/acting-managers')
+  applyActingManagerForService(
+    @Req() request: Request,
+    @Param('tenantId') tenantId: string,
+    @Body() input: Record<string, unknown>,
+  ) {
+    this.requireService(request);
+    return this.identity.applyActingManager(tenantId, input);
+  }
+
+  /** Quản lý trực tiếp tạm thời đang hiệu lực, cho module khác (lọc `userId`, `onDate`, `fromDate`). */
+  @Get('internal/v1/organization-contexts/:tenantId/acting-managers')
+  actingManagersForService(
+    @Req() request: Request,
+    @Param('tenantId') tenantId: string,
+    @Query('userId') userId?: string,
+    @Query('onDate') onDate?: string,
+    @Query('fromDate') fromDate?: string,
+  ) {
+    this.requireService(request);
+    return this.identity.actingManagers(tenantId, {
+      userId: userId?.trim() || undefined,
+      onDate: onDate?.trim() || undefined,
+      fromDate: fromDate?.trim() || undefined,
+    });
+  }
+
+  /**
+   * Nhãn "QLTT" trên Sơ đồ tổ chức và hồ sơ nhân sự: các khoảng quản lý tạm thời chưa kết thúc (mặc định từ hôm nay).
+   * Chỉ đọc, cần quyền xem tổ chức.
+   */
+  @Get('v1/tenant-organization/acting-managers')
+  async actingManagersForPortal(
+    @Req() request: Request,
+    @Query('userId') userId?: string,
+    @Query('fromDate') fromDate?: string,
+  ) {
+    const principal = await this.tenantAction(request, 'core.organization.read');
+    return this.identity.actingManagers(principal.tenantId, {
+      userId: userId?.trim() || undefined,
+      fromDate: fromDate?.trim() || vietnamToday(),
+    });
   }
 
   /** Ô ghi đè quản lý trực tiếp trong hồ sơ nhân sự (Tenant Portal). */

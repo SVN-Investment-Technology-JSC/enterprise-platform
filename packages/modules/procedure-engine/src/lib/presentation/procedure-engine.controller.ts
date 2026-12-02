@@ -319,6 +319,17 @@ export class ProcedureEngineController {
     return this.execute(() => this.procedures.cancelInstanceForService(tenantId, instanceId, input));
   }
 
+  /**
+   * HRM báo quản lý trực tiếp của một người vừa đổi (lệnh điều động): giao lại bước "quản lý trực tiếp của người khởi tạo" đang
+   * chờ (chưa ai quyết định) của các hồ sơ người đó khởi tạo.
+   */
+  @Post('internal/initiators/:userId/refresh-managers')
+  @HttpCode(200)
+  internalRefreshInitiatorManagers(@Req() request: { headers: Record<string, unknown> }, @Param('userId') userId: string) {
+    const tenantId = this.internalTenant(request);
+    return this.execute(() => this.procedures.refreshInitiatorManagersForService(tenantId, userId));
+  }
+
   /** Workspace hỏi trước khi huỷ hiệu lực công việc gắn hồ sơ (chỉ đọc). */
   @Get('internal/instances/:instanceId/reversal-check')
   internalReversalCheck(@Req() request: any, @Param('instanceId') instanceId: string) {

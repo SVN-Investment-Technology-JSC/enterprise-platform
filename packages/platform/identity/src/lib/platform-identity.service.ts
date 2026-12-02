@@ -52,6 +52,7 @@ import {
   SignJWT,
   type JWK,
 } from 'jose';
+import { actingManagerOn, listActingManagers, parseActingManagerCommand, upsertActingManager, vietnamToday } from './acting-managers.js';
 import { retryOnConnectionError } from './retry-on-connection-error.js';
 import { tenantSlugFromEmail } from './tenant-login.js';
 import { TenantAuthorizationService, uuid } from './tenant-authorization.js';
@@ -963,11 +964,67 @@ export class PlatformIdentityService implements OnModuleDestroy {
     tenantId: string,
     userId: string,
     positionId?: string,
+    onDate?: string,
   ): Promise<{
     initiatorPositionId: string | null;
-    chain: { positionId: string; positionName: string; holderUserIds: string[] }[];
+    chain: { positionId: string; positionName: string; holderUserIds: string[]; actingUserId?: string }[];
   }> {
     return this.withTenantCoreDatabase(tenantId, async (pool) => {
+      const base = await this.positionManagerChain(pool, userId, positionId);
+      // Lệnh điều động đang hiệu lực vào ngày xét: quản lý trực tiếp tạm thời đứng đầu chuỗi (đúng người đó), rồi mới tới
+      // chuỗi "Báo cáo cho" cũ (người duyệt dự phòng khi bên gọi cần leo tiếp).
+      const acting = await actingManagerOn(pool, userId, onDate && /^\d{4}-\d{2}-\d{2}$/.test(onDate) ? onDate : vietnamToday());
+      if (!acting) return base;
+      const position = await pool.query<{ id: string; name: string }>(
+        `SELECT n.id, n.name
+           FROM core_schema.organization_node_assignments a
+           JOIN core_schema.organization_nodes n ON n.id = a.node_id AND n.deleted_at IS NULL AND n.category = 'position'
+          WHERE a.user_id = $1 AND a.deleted_at IS NULL AND a.status = 'active'
+            AND (a.start_date IS NULL OR a.start_date <= CURRENT_DATE)
+            AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)
+          ORDER BY a.is_primary DESC, a.created_at LIMIT 1`,
+        [acting.managerUserId],
+      );
+      const managerPosition = position.rows[0];
+      return {
+        initiatorPositionId: base.initiatorPositionId,
+        chain: [
+          {
+            positionId: managerPosition?.id ?? `acting:${acting.id}`,
+            positionName: `${acting.managerName ?? managerPosition?.name ?? 'Quản lý'} (quản lý trực tiếp tạm thời)`,
+            holderUserIds: [acting.managerUserId],
+            actingUserId: acting.managerUserId,
+          },
+          ...base.chain,
+        ],
+      };
+    });
+  }
+
+  /** HRM ghi/sửa/gỡ một khoảng quản lý trực tiếp tạm thời (lệnh điều động). Core là nơi duy nhất ghi bảng này. */
+  async applyActingManager(tenantId: string, input: Record<string, unknown> | null | undefined) {
+    const command = parseActingManagerCommand(input);
+    return this.withTenantCoreDatabase(tenantId, (pool) => upsertActingManager(pool, command));
+  }
+
+  /** Các khoảng quản lý trực tiếp tạm thời đang hiệu lực (lọc theo người, ngày, hoặc chưa kết thúc từ ngày). */
+  async actingManagers(
+    tenantId: string,
+    filter: { userId?: string; onDate?: string; fromDate?: string },
+  ) {
+    return this.withTenantCoreDatabase(tenantId, (pool) => listActingManagers(pool, filter));
+  }
+
+  /** Chuỗi "Báo cáo cho" theo chức danh (chưa tính quản lý tạm thời). */
+  private async positionManagerChain(
+    pool: ReturnType<typeof createPostgresPool>,
+    userId: string,
+    positionId?: string,
+  ): Promise<{
+    initiatorPositionId: string | null;
+    chain: { positionId: string; positionName: string; holderUserIds: string[]; actingUserId?: string }[];
+  }> {
+    {
       const active = `a.deleted_at IS NULL AND a.status = 'active'
         AND (a.start_date IS NULL OR a.start_date <= CURRENT_DATE)
         AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)`;
@@ -1000,7 +1057,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
         holdersOf.set(row.nodeId, [...(holdersOf.get(row.nodeId) ?? []), row.userId]);
       }
 
-      const chain: { positionId: string; positionName: string; holderUserIds: string[] }[] = [];
+      const chain: { positionId: string; positionName: string; holderUserIds: string[]; actingUserId?: string }[] = [];
       const seen = new Set<string>([origin.nodeId]);
       let cursor = origin.overrideId ?? byId.get(origin.nodeId)?.reportsTo ?? null;
       // Chặn vòng lặp dù ghi đã kiểm: dữ liệu cũ hoặc sửa tay có thể vẫn lọt.
@@ -1016,7 +1073,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
         cursor = position.reportsTo;
       }
       return { initiatorPositionId: origin.nodeId, chain };
-    });
+    }
   }
 
   /**

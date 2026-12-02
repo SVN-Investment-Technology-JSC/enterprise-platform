@@ -136,6 +136,8 @@ import {
   moveToNextStep,
   needsManagerChain,
   recomputeProgress,
+  resolveDynamicAssignments,
+  restoreDynamicAssignments,
   returnTargetStepIds,
   retireStepReservations,
   returnToStep,
@@ -305,12 +307,24 @@ function autoCompleteKey(startKey: string): string {
 /** Nguồn được tự hoàn thành bước S của người khởi tạo (chỉ qua dịch vụ nội bộ). */
 export const AUTO_COMPLETE_SOURCE_TYPES: readonly string[] = [
   'hrm_request',
+  // Lệnh điều động: hồ sơ mở thay nhân viên được điều động, bước vai S của họ hoàn thành ngay như khi tự gửi.
+  'hrm_secondment',
   'finance_voucher',
   'crm_quote',
   'crm_order_credit',
   'crm_tender_plan',
   'crm_business_plan',
 ];
+/** Người tạo thật khi dịch vụ nội bộ mở hồ sơ thay người khởi tạo; sai hình dạng thì bỏ qua (không chặn khởi tạo). */
+function parseCreatedOnBehalfBy(value: unknown): { userId: string; name: string } | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const userId = typeof record['userId'] === 'string' ? record['userId'].trim() : '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) return undefined;
+  const name = typeof record['name'] === 'string' ? record['name'].trim().slice(0, 160) : '';
+  return { userId, name: name || 'Người tạo' };
+}
+
 /** Lỗi khi người dùng tự mở hồ sơ mà chưa chọn dự án. */
 export const PROJECT_REQUIRED_MESSAGE = 'Hãy chọn dự án cho hồ sơ.';
 
@@ -361,6 +375,11 @@ export function parseSourceSummary(input: unknown): ProcedureSourceSummary | nul
 /** Yêu cầu khởi tạo của người dùng, kèm thông tin nguồn tuỳ chọn (contracts chưa khai trên `StartProcedureInstanceRequest`). */
 export type StartProcedureInstanceInput = StartProcedureInstanceRequest & {
   readonly sourceSummary?: ProcedureSourceSummary | null;
+  /**
+   * Dịch vụ nội bộ khởi tạo hồ sơ cho người khởi tạo `initiatedBy` theo thao tác của một người khác (vd HCNS tạo lệnh điều
+   * động, nhân viên được điều động là người khởi tạo). Chỉ nhận từ actor hệ thống; ghi vào `createdOnBehalfBy` và nhật ký.
+   */
+  readonly createdOnBehalfBy?: { readonly userId: string; readonly name: string };
 };
 
 /** Kết quả tự hoàn thành bước S khi khởi tạo hồ sơ. */
@@ -2698,6 +2717,18 @@ export class ProcedureEngineApplication {
         // lúc mở đơn và người mở đơn.
         const opened = instance.activity.find((entry) => entry.action === 'start');
         if (opened) opened.summary = `${opened.summary} (do ${actor.displayName} tạo đơn hộ)`;
+      } else if (
+        actor.userId === PROCEDURE_SYSTEM_ACTOR_ID &&
+        input.createdOnBehalfBy?.userId &&
+        input.createdOnBehalfBy.userId !== initiatedBy
+      ) {
+        // Dịch vụ nội bộ mở hồ sơ cho người khởi tạo theo thao tác của người khác (lệnh điều động: HCNS tạo, nhân viên
+        // được điều động là người khởi tạo). Chỉ ghi nhận người tạo thật, không uỷ quyền vai S: bước của người khởi tạo
+        // vẫn do chính nhân viên xác nhận.
+        const by = { userId: input.createdOnBehalfBy.userId, name: input.createdOnBehalfBy.name?.trim() || 'Người tạo' };
+        instance.createdOnBehalfBy = by;
+        const opened = instance.activity.find((entry) => entry.action === 'start');
+        if (opened) opened.summary = `${opened.summary} (do ${by.name} tạo thay)`;
       }
       if (workspaceLink) {
         // Chỉ ghi yêu cầu vào hồ sơ; sự kiện gửi sang Workspace được phát cùng
@@ -3137,6 +3168,7 @@ export class ProcedureEngineApplication {
       attributeValues: input.attributeValues,
       expectedDefinitionSnapshot: input.expectedDefinitionSnapshot,
       autoCompleteInitiatorStep: input.autoCompleteInitiatorStep,
+      createdOnBehalfBy: parseCreatedOnBehalfBy(input.createdOnBehalfBy),
     });
 
     const current = instance.steps.find((step) => step.id === instance.currentStepId);
@@ -3235,6 +3267,52 @@ export class ProcedureEngineApplication {
     });
     await this.flushReservationReleases(tenantId, [instanceId]);
     return result;
+  }
+
+  /**
+   * Quản lý trực tiếp của người khởi tạo vừa đổi (lệnh điều động có hiệu lực / đổi ngày / huỷ): hồ sơ đang chạy của người đó mà
+   * bước hiện tại là bước "quản lý trực tiếp của người khởi tạo" CHƯA có ai quyết định thì giao lại theo chuỗi quản lý hôm nay.
+   * Bước đã qua, bước đã có người duyệt một phần, bước đang theo duyệt ngoại lệ thì giữ nguyên. Trả về id các hồ sơ đã giao lại.
+   */
+  async refreshInitiatorManagersForService(tenantId: string, userId: string): Promise<{ readonly refreshed: string[] }> {
+    const snapshot = await this.store.read(tenantId);
+    const waiting = (instance: ProcedureInstance) => {
+      if (instance.status !== 'running' || instance.deletion || instance.initiatedBy !== userId) return undefined;
+      const step = instance.steps.find((candidate) => candidate.id === instance.currentStepId);
+      if (!step?.dynamicAssignments?.length || step.exceptionOriginalAssignments || step.stageDecisions?.length) return undefined;
+      if (!['ready', 'active'].includes(step.status)) return undefined;
+      return step;
+    };
+    const candidates = snapshot.instances.filter((instance) => waiting(instance));
+    const refreshed: string[] = [];
+    for (const candidate of candidates) {
+      const managers = (await this.loadManagers(tenantId, userId, candidate.initiatorPositionId, true)).managers;
+      if (!managers) continue;
+      await this.store.transaction(tenantId, (state) => {
+        const instance = state.instances.find((item) => item.id === candidate.id);
+        const step = instance ? waiting(instance) : undefined;
+        if (!instance || !step) return;
+        const before = JSON.stringify(step.assignments.map((item) => [item.subjectType, item.subjectId]));
+        const now = this.clock.now().toISOString();
+        restoreDynamicAssignments(step);
+        resolveDynamicAssignments(instance, step, managers, now);
+        const after = step.assignments.map((item) => [item.subjectType, item.subjectId]);
+        if (JSON.stringify(after) === before) return;
+        const labels = [...new Set(step.assignments.filter((item) => item.role !== 'S').map((item) => item.subjectLabel).filter(Boolean))];
+        instance.activity.unshift({
+          id: this.ids.next(),
+          action: 'manager_refresh',
+          actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+          actorName: 'Hệ thống',
+          summary: `Quản lý trực tiếp của người khởi tạo thay đổi (lệnh điều động): bước "${step.name}" giao lại cho ${
+            labels.join(', ') || 'quản lý mới'
+          }.`,
+          createdAt: now,
+        });
+        refreshed.push(instance.id);
+      });
+    }
+    return { refreshed };
   }
 
   /**
