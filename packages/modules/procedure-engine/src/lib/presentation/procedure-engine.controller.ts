@@ -5,6 +5,7 @@ import type {
   DeleteProcedureInstanceRequest,
   RelinkProcedureWorkspaceRequest,
   CreateProcedureAttachmentRequest,
+  DeleteProcedureAttachmentRequest,
   CreateProcedureDefinitionRequest,
   CreateProcedureDelegationRequest,
   CreateProcedureInstanceRequest,
@@ -651,6 +652,23 @@ export class ProcedureEngineController {
   ) {
     return this.execute(() => this.attachments.create(this.actor(request), instanceId, input));
   }
+  /**
+   * Xoá (mềm) một tài liệu đính kèm, kèm lý do tuỳ chọn. Dùng POST thay vì DELETE để mang lý do trong body (như xoá đơn).
+   * Gọi lại với tệp đã xoá trả 200 với `alreadyDeleted: true`.
+   */
+  @Post('instances/:instanceId/attachments/:attachmentId/delete')
+  @HttpCode(200)
+  deleteAttachment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('attachmentId') attachmentId: string,
+    @Body() input: DeleteProcedureAttachmentRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.deleteAttachment(this.actor(request), instanceId, attachmentId, input),
+    );
+  }
+
   /** Trình duyệt báo đã tải tệp lên xong; đơn gắn dự án thì tệp được đưa sang tài liệu dự án. */
   @Post('instances/:instanceId/attachments/:attachmentId/complete')
   @HttpCode(200)

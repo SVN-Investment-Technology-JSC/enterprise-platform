@@ -14,11 +14,27 @@ export interface ProcedureTenantState {
   idempotency: Record<string, string>;
 }
 
+/** Chạy SQL trong ĐÚNG transaction của `ProcedureStore.transaction` (cùng kết nối, cùng commit / rollback). */
+export interface ProcedureTransactionDb {
+  query<TRow = Record<string, unknown>>(
+    text: string,
+    values?: readonly unknown[],
+  ): Promise<{ rows: TRow[]; rowCount: number | null }>;
+}
+
+export interface ProcedureTransactionContext {
+  /**
+   * Chỉ có ở kho PostgreSQL. Cho các bảng nằm ngoài `ProcedureTenantState` (như `attachments`) ghi cùng giao dịch với
+   * state, để việc ở bảng đó và dòng nhật ký của hồ sơ cùng thành công hoặc cùng huỷ. Kho trong bộ nhớ không có.
+   */
+  readonly db?: ProcedureTransactionDb;
+}
+
 export interface ProcedureStore {
   read(tenantId: string): Promise<ProcedureTenantState>;
   transaction<TValue>(
     tenantId: string,
-    operation: (state: ProcedureTenantState) => Promise<TValue> | TValue,
+    operation: (state: ProcedureTenantState, context: ProcedureTransactionContext) => Promise<TValue> | TValue,
   ): Promise<TValue>;
   /**
    * Cấu hình module nằm ngoài `ProcedureTenantState` một cách có chủ đích.

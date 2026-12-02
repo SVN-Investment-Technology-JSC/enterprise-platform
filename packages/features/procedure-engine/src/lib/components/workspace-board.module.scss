@@ -4037,6 +4037,18 @@
   color: #1e40af;
 }
 
+/* Nút "Xoá" tệp: cùng cỡ với các nút tệp khác, chữ và viền đỏ nhạt. */
+.fileActionBtnDanger {
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.fileActionBtnDanger:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
 /* ========================================================================= */
 /* LINKED PANEL (HỒ SƠ LIÊN QUAN & NHÁNH RẼ VẬT TƯ)                          */
 /* ========================================================================= */

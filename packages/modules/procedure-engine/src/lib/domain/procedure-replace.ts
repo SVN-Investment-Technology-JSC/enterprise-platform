@@ -77,7 +77,13 @@ export function replaceableInstanceReason(
   const strict = mode === 'untouched';
   if (
     strict &&
-    instance.activity.some((entry) => entry.action !== 'start' && !(keepsLink && entry.action === 'relink'))
+    instance.activity.some(
+      (entry) =>
+        entry.action !== 'start' &&
+        // Xoá tài liệu tải nhầm không làm hồ sơ "đã bị đụng tới": các tệp còn lại đã được đếm riêng.
+        entry.action !== 'attachment_delete' &&
+        !(keepsLink && entry.action === 'relink'),
+    )
   ) {
     return REPLACE_REASON_ACTIVITY;
   }

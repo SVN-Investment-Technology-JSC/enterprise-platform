@@ -1,5 +1,7 @@
 import {
   PROCEDURE_STAGE_ORDER,
+  PROCEDURE_SYSTEM_ACTOR_ID,
+  isProcedureHistoryInstance,
   type ProcedureInstance,
   type ProcedureRaciAssignment,
   type ProcedureRaciRole,
@@ -334,13 +336,92 @@ export function canRelinkProcedureWorkspace(
   return isProcedureContributor(instance, actor);
 }
 
-/** Bổ sung tài liệu: người tham gia đơn trừ người xem (`isProcedureContributor`), khi đơn còn nhận tài liệu. */
+/** Bổ sung tài liệu: mọi người có liên quan đến đơn (kể cả người theo dõi và người có quyền xem toàn bộ hồ sơ), khi đơn còn nhận tài liệu. */
 export function canSupplementProcedureInstance(
   instance: ProcedureInstance,
   actor: ProcedureActor,
 ): boolean {
   if (instance.deletion || !SUPPLEMENTABLE_STATUSES.includes(instance.status)) return false;
-  return isProcedureContributor(instance, actor);
+  return isProcedureParticipant(instance, actor);
+}
+
+/** Thông tin về tệp đủ để xét quyền xoá; tách khỏi dòng DB để domain không biết cột. */
+export interface ProcedureAttachmentRef {
+  readonly uploadedBy: string;
+  /** Tệp là bằng chứng của một đầu việc E(x). */
+  readonly subtaskId?: string | null;
+}
+
+export type ProcedureAttachmentDeleteVerdict =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly code: 'forbidden' | 'conflict'; readonly message: string };
+
+/**
+ * Xoá (mềm) một tài liệu đính kèm của hồ sơ.
+ *
+ * - Hồ sơ đã xoá, hoặc là hồ sơ lịch sử 1Office chỉ xem: không ai xoá được tệp.
+ * - Quản trị quy trình (`isOverride`): xoá được mọi tệp ở mọi trạng thái hồ sơ, kể cả tệp hệ thống và bằng chứng đầu
+ *   việc đã xong.
+ * - Hồ sơ không còn chạy (hoàn thành, huỷ, từ chối, huỷ hiệu lực): chỉ quản trị.
+ * - Hồ sơ đang chạy: mọi người có liên quan đến hồ sơ xoá được mọi tệp của hồ sơ (không chỉ người tải lên): người khởi tạo
+ *   (hoặc người tạo hộ), người giữ vai bất kỳ ở bất kỳ bước nào (kể cả theo dõi), người được uỷ quyền, người được giao đầu việc
+ *   và người đang có phần việc ở bước hiện tại, cùng người có quyền xem hồ sơ (kể cả xem toàn bộ hồ sơ).
+ * - Hai tệp không thuộc nhóm trên dù là người của hồ sơ: tệp hệ thống sinh (bảng kê) và bằng chứng của đầu việc đã hoàn
+ *   thành (xoá sẽ làm đầu việc "xong" mà không còn bằng chứng); chỉ quản trị xoá.
+ * - Tệp gắn bước đã hoàn thành thì KHÔNG khoá: tải nhầm vào bước cũ vẫn sửa được. Dấu vết nằm ở nhật ký hồ sơ.
+ */
+export function evaluateProcedureAttachmentDelete(
+  instance: ProcedureInstance,
+  actor: ProcedureActor,
+  attachment: ProcedureAttachmentRef,
+): ProcedureAttachmentDeleteVerdict {
+  if (instance.deletion || isProcedureHistoryInstance(instance)) {
+    return { allowed: false, code: 'forbidden', message: 'Không xoá được tài liệu của hồ sơ này.' };
+  }
+  if (actor.isOverride) return { allowed: true };
+  if (instance.status !== 'running') {
+    return {
+      allowed: false,
+      code: 'forbidden',
+      message: 'Hồ sơ đã kết thúc: chỉ quản trị quy trình mới xoá được tài liệu.',
+    };
+  }
+  if (attachment.uploadedBy === PROCEDURE_SYSTEM_ACTOR_ID) {
+    return {
+      allowed: false,
+      code: 'forbidden',
+      message: 'Tệp do hệ thống tạo (bảng kê…): chỉ quản trị quy trình mới xoá được.',
+    };
+  }
+  const evidenceFor = attachment.subtaskId
+    ? (instance.subtasks ?? []).find((subtask) => subtask.id === attachment.subtaskId)
+    : undefined;
+  if (evidenceFor?.status === 'completed') {
+    return {
+      allowed: false,
+      code: 'conflict',
+      message: 'Tệp là bằng chứng của đầu việc đã hoàn thành: chỉ quản trị quy trình mới xoá được.',
+    };
+  }
+  // Mọi người có mặt trong hồ sơ đều xoá được mọi tệp (không chỉ người tải lên): người khởi tạo, người tạo hộ, người giữ vai ở bất
+  // kỳ bước nào (kể cả I theo dõi), người được uỷ quyền, người được giao đầu việc, người đang có phần việc ở bước hiện tại, và
+  // người có quyền xem hồ sơ (kể cả quyền xem toàn bộ hồ sơ): ai xem được hồ sơ thì xoá và bổ sung được tài liệu của nó.
+  const involved =
+    instance.createdOnBehalfBy?.userId === actor.userId ||
+    isProcedureParticipant(instance, actor) ||
+    canActOnCurrentStep(instance, actor);
+  if (attachment.uploadedBy === actor.userId || involved) return { allowed: true };
+  return {
+    allowed: false,
+    code: 'forbidden',
+    message: 'Chỉ người có liên quan đến hồ sơ (người khởi tạo, người xử lý, người duyệt, người theo dõi) mới xoá được tài liệu.',
+  };
+}
+
+/** Người có phần việc ở bước hiện tại: cùng điều kiện được đính kèm tệp vào bước (xem `ProcedureAttachmentService.create`). */
+function canActOnCurrentStep(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  const authorization = deriveProcedureAuthorization(instance, actor);
+  return authorization.canManageSubtasks || authorization.availableActions.length > 0;
 }
 
 /**

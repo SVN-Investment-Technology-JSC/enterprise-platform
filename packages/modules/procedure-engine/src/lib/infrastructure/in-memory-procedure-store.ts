@@ -10,6 +10,7 @@ import type {
   ProcedureHistoryRows,
   ProcedureStore,
   ProcedureTenantState,
+  ProcedureTransactionContext,
 } from '../application/procedure-store.port.js';
 
 export class InMemoryProcedureStore implements ProcedureStore {
@@ -98,12 +99,12 @@ export class InMemoryProcedureStore implements ProcedureStore {
 
   async transaction<TValue>(
     tenantId: string,
-    operation: (state: ProcedureTenantState) => Promise<TValue> | TValue,
+    operation: (state: ProcedureTenantState, context: ProcedureTransactionContext) => Promise<TValue> | TValue,
   ): Promise<TValue> {
     const previous = this.queues.get(tenantId) ?? Promise.resolve();
     const run = previous.then(async () => {
       const working = structuredClone(this.ensureState(tenantId));
-      const result = await operation(working);
+      const result = await operation(working, {});
       this.states.set(tenantId, working);
       return structuredClone(result);
     });

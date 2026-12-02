@@ -145,10 +145,10 @@ describe('Xoá đơn (xoá mềm)', () => {
 });
 
 describe('Quyền theo đơn', () => {
-  it('người xem (chỉ vai I) không xoá, không bổ sung tài liệu; người khởi tạo bổ sung được', async () => {
+  it('người xem (chỉ vai I) bổ sung và xoá được tài liệu nhưng không xoá được đơn; người khởi tạo bổ sung được', async () => {
     const { application, instanceId } = await setup();
     const asViewer = await application.getInstance(viewer, instanceId);
-    expect(asViewer.authorization).toMatchObject({ canDelete: false, canSupplement: false });
+    expect(asViewer.authorization).toMatchObject({ canDelete: false, canSupplement: true });
     const asInitiator = await application.getInstance(initiator, instanceId);
     // Người submit xoá được khi đơn chưa qua nút C/A nào.
     expect(asInitiator.authorization).toMatchObject({ canDelete: true, canSupplement: true });

@@ -34,6 +34,7 @@ import {
   cancelProcedureSubtask,
   completeProcedureSubtask,
   createProcedureDefinition,
+  deleteProcedureAttachment,
   loadProcedureAttachments,
   archiveProcedureDefinition,
   deleteProcedureDefinition,
@@ -398,6 +399,23 @@ export function ProcedureEngineScreen() {
     await reload();
   };
 
+  /**
+   * Xoá một tài liệu của hồ sơ. Lỗi của server được ném lại để hộp xác nhận hiển thị; thành công thì cập nhật danh
+   * sách tệp của hồ sơ này (không nạp lại cả màn) và nạp lại hồ sơ để lịch sử thao tác có dòng "Đã xoá tài liệu".
+   */
+  const removeAttachment = async (instanceId: string, attachmentId: string, reason: string) => {
+    const result = await deleteProcedureAttachment(instanceId, attachmentId, reason);
+    setError(undefined);
+    setNotice(result.alreadyDeleted ? 'Tài liệu đã được xoá trước đó.' : 'Đã xoá tài liệu.');
+    const fresh = await loadProcedureAttachments(instanceId).catch(() => undefined);
+    setAttachments((current) =>
+      fresh
+        ? [...current.filter((file) => file.instanceId !== instanceId), ...fresh]
+        : current.filter((file) => file.id !== attachmentId),
+    );
+    await refreshInstance(instanceId);
+  };
+
   const relinkWorkspace = async (instanceId: string, input: RelinkProcedureWorkspaceRequest) => {
     const pending = await relinkProcedureWorkspace(instanceId, input);
     setNotice(
@@ -684,6 +702,7 @@ export function ProcedureEngineScreen() {
           onReverse={reverse}
           onDeleteInstance={removeInstance}
           onRelinkWorkspace={relinkWorkspace}
+          onDeleteAttachment={removeAttachment}
           onSupplementFile={(instanceId, file) =>
             perform(`supplement:${instanceId}`, async () => {
               await uploadProcedureAttachment(instanceId, file, undefined, true);

@@ -271,6 +271,7 @@ export function WorkspaceBoard({
   onDeleteInstance,
   onRelinkWorkspace,
   onSupplementFile,
+  onDeleteAttachment,
   embedded = false,
   onChanged,
   onNotice,
@@ -363,6 +364,11 @@ export function WorkspaceBoard({
   onRelinkWorkspace?: (instanceId: string, input: RelinkProcedureWorkspaceRequest) => Promise<void>;
   /** Bổ sung tài liệu ngoài bước; nút hiện theo `authorization.canSupplement`. */
   onSupplementFile?: (instanceId: string, file: File) => void;
+  /**
+   * Xoá (mềm) một tài liệu của hồ sơ; nút "Xoá" hiện theo `canDelete` của từng tệp. Từ chối Promise (kèm thông báo của
+   * server) khi không xoá được để hộp xác nhận hiển thị.
+   */
+  onDeleteAttachment?: (instanceId: string, attachmentId: string, reason: string) => Promise<void>;
   initialInstanceId?: string;
 }) {
   // Mặc định mở vào "Đang xử lý" (việc cần làm), "Tất cả" đưa xuống cuối thanh tab.
@@ -1543,6 +1549,11 @@ export function WorkspaceBoard({
           onSupplement={
             onSupplementFile ? (file) => onSupplementFile(selected.id, file) : undefined
           }
+          onDelete={
+            onDeleteAttachment
+              ? (file, reason) => onDeleteAttachment(selected.id, file.id, reason)
+              : undefined
+          }
         />
       ) : (
         <HistoryPanel instance={selected} />
@@ -1835,6 +1846,11 @@ export function WorkspaceBoard({
                     onUpload={(file) => onUploadFile?.(selected.id, file)}
                     onSupplement={
                       onSupplementFile ? (file) => onSupplementFile(selected.id, file) : undefined
+                    }
+                    onDelete={
+                      onDeleteAttachment
+                        ? (file, reason) => onDeleteAttachment(selected.id, file.id, reason)
+                        : undefined
                     }
                   />
                 </div>

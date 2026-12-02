@@ -452,7 +452,11 @@ export interface ProcedureMaterialOrder {
 
 export interface ProcedureActivity {
   id: string;
-  action: ProcedureApplyAction | 'start' | 'publish' | 'reverse' | 'delete' | 'relink';
+  /**
+   * `attachment_delete`: xoá (mềm) một tài liệu đính kèm; `summary` ghi tên tệp, `comment` là lý do (nếu có). Không đổi
+   * trạng thái bước nào.
+   */
+  action: ProcedureApplyAction | 'start' | 'publish' | 'reverse' | 'delete' | 'relink' | 'attachment_delete';
   actorId: string;
   actorName: string;
   summary: string;
@@ -913,6 +917,25 @@ export interface ProcedureAttachment {
    * bước, hay do hệ thống sinh (bảng kê…).
    */
   readonly origin?: 'step' | 'supplement' | 'system';
+  /**
+   * Người đang xem được phép xoá tệp này (cùng luật với `POST .../attachments/:attachmentId/delete`). Chỉ có ở
+   * danh sách tệp; vắng nghĩa là không xoá được (kể cả khi tenant chưa nâng cấp để hỗ trợ xoá).
+   */
+  readonly canDelete?: boolean;
+}
+
+/** Lý do xoá tài liệu: tuỳ chọn, tối đa chừng này ký tự. */
+export const PROCEDURE_ATTACHMENT_DELETE_REASON_MAX = 500;
+
+export interface DeleteProcedureAttachmentRequest {
+  /** Vì sao xoá (VD: tải nhầm tệp, tải trùng). Tuỳ chọn, tối đa `PROCEDURE_ATTACHMENT_DELETE_REASON_MAX` ký tự. */
+  readonly reason?: string;
+}
+
+export interface DeleteProcedureAttachmentResponse {
+  readonly attachmentId: string;
+  /** Tệp đã được xoá từ trước (bấm trùng, hai người cùng xoá): không ghi thêm nhật ký. */
+  readonly alreadyDeleted: boolean;
 }
 
 /**
