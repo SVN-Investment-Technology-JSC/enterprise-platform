@@ -134,8 +134,8 @@ export function ProcedureEngineScreen() {
   /** Thông báo việc đã xong, ví dụ mã hồ sơ vừa mở. Lỗi vẫn đi đường `error`. */
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState<string>();
-  /** Tăng mỗi lần nạp lại đầy đủ: bảng nạp lại tệp của hồ sơ đang mở (tệp không còn nạp trước cho cả danh sách). */
-  const [attachmentsVersion, setAttachmentsVersion] = useState(0);
+  /** Tăng sau mỗi lần nạp lại dữ liệu để bảng nạp lại tệp của hồ sơ đang mở (không nạp tệp của cả danh sách). */
+  const [attachmentsTick, setAttachmentsTick] = useState(0);
   const [homePath, setHomePath] = useState('/');
   const [settings, setSettings] = useState<ProcedureSettingsSnapshot>();
   const [savingCards, setSavingCards] = useState(false);
@@ -207,9 +207,9 @@ export function ProcedureEngineScreen() {
       setOrganization(organizationData);
       setMaterialCatalog(materials);
       setAssetCatalog(assets);
-      // Tệp đính kèm KHÔNG nạp trước cho cả danh sách (người xem hàng nghìn hồ sơ sẽ bắn hàng nghìn request): bảng nạp
-      // tệp của hồ sơ khi mở nó, kể cả hồ sơ đã kết thúc (AC-ATT-05), và nạp lại khi `attachmentsVersion` đổi.
-      setAttachmentsVersion((current) => current + 1);
+      // Tệp đính kèm KHÔNG nạp ở đây nữa: nạp theo từng hồ sơ khi người dùng mở nó (xem `WorkspaceBoard`), kể cả hồ
+      // sơ đã kết thúc (AC-ATT-05). `attachmentsTick` báo bảng nạp lại tệp của hồ sơ đang mở sau mỗi lần nạp lại.
+      setAttachmentsTick((tick) => tick + 1);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -707,7 +707,7 @@ export function ProcedureEngineScreen() {
           actorName={workspace.actor.name}
           actorId={workspace.actor.id}
           organization={organization}
-          attachmentsVersion={attachmentsVersion}
+          attachmentsRefreshKey={attachmentsTick}
           definitions={workspace.definitions}
           instances={workspace.instances}
           // Lịch sử 1Office: server cắt trang, không đi kèm `/workspace` (Dashboard và các module khác không nạp nó).

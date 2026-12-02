@@ -182,6 +182,54 @@ describe('Lịch sử 1Office ở "Hồ sơ xử lý"', () => {
     expect(within(historyTable()).getByText('1O-1020')).toBeTruthy();
   });
 
+  it('phân trang có số trang: bấm số trang, nhảy tới trang, trang đầu / cuối', async () => {
+    const loadHistory = loader();
+    render(<WorkspaceBoard {...baseProps} instances={[ENGINE]} loadHistory={loadHistory} />);
+    await settle();
+    fireEvent.click(within(tabs()).getByRole('tab', { name: /Hoàn thành/ }));
+    await settle();
+    const section = within(screen.getByLabelText('Lịch sử 1Office'));
+    expect(section.getByRole('button', { name: 'Trang 1' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(section.getByRole('button', { name: 'Trang 2' }));
+    await settle();
+    expect(loadHistory).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20 }));
+    fireEvent.click(section.getByRole('button', { name: 'Trang đầu' }));
+    await settle();
+    expect(loadHistory).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+    fireEvent.change(section.getByLabelText('Đến trang'), { target: { value: '2' } });
+    fireEvent.submit(section.getByLabelText('Đến trang').closest('form') as HTMLFormElement);
+    await settle();
+    expect(loadHistory).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20 }));
+    // Vượt quá số trang thì dồn về trang cuối, không hỏi offset ngoài tổng.
+    fireEvent.change(section.getByLabelText('Đến trang'), { target: { value: '99' } });
+    fireEvent.submit(section.getByLabelText('Đến trang').closest('form') as HTMLFormElement);
+    await settle();
+    expect(loadHistory).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20 }));
+  });
+
+  it('tệp đính kèm chỉ nạp cho hồ sơ đang mở, không nạp cho cả danh sách', async () => {
+    const loadAttachments = jest.fn(async (): Promise<ProcedureAttachment[]> => []);
+    const second = { ...ENGINE, id: 'e-2', code: 'QT-2', title: 'Hồ sơ ERP thứ hai' } as ProcedureInstance;
+    render(
+      <WorkspaceBoard
+        {...baseProps}
+        instances={[ENGINE, second]}
+        loadHistory={loader()}
+        loadAttachments={loadAttachments}
+      />,
+    );
+    await settle();
+    // Danh sách có 2 hồ sơ nhưng chưa mở hồ sơ nào: không request tệp nào.
+    expect(loadAttachments).not.toHaveBeenCalled();
+    fireEvent.click(within(tabs()).getByRole('tab', { name: /Tất cả/ }));
+    await settle();
+    expect(loadAttachments).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(/Hồ sơ ERP đang chạy/));
+    await settle();
+    await waitFor(() => expect(loadAttachments).toHaveBeenCalledTimes(1));
+    expect(loadAttachments).toHaveBeenCalledWith('e-1');
+  });
+
   it('mở một hồ sơ lịch sử: khung chi tiết chỉ đọc, không Huỷ hiệu lực, không nút thao tác', async () => {
     const loadHistory = loader();
     render(

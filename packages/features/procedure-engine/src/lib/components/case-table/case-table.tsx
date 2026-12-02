@@ -18,6 +18,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronsLeft,
+  ChevronsRight,
   Columns3,
   Play,
   RotateCcw,
@@ -93,7 +95,8 @@ function initials(name: string): string {
   return (parts.length > 1 ? `${parts[0]?.[0] ?? ''}${last[0] ?? ''}` : last.slice(0, 2)).toUpperCase();
 }
 
-function Avatar({ name }: { name?: string }) {
+/** Ảnh chữ tắt kèm họ tên một dòng; dùng chung cho bảng hồ sơ và bảng lịch sử. */
+export function Avatar({ name }: { name?: string }) {
   if (!name) return <span className={styles.muted}>--</span>;
   const tone = AVATAR_TONES[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % AVATAR_TONES.length];
   return (
@@ -480,7 +483,29 @@ export function CaseTable({
   );
 }
 
-/** Phân trang: nút trước / sau và "Trang x / y"; có `range` và `pageSize` thì thêm số bản ghi và ô chọn cỡ trang. */
+/**
+ * Các số trang hiện trong thanh phân trang: luôn có trang đầu, trang cuối và hai trang quanh trang hiện tại; chỗ cách
+ * quãng là `'gap'` (dấu "…"). Ít trang thì liệt kê hết. Ví dụ 244 trang, đang ở 100: 1 … 99 100 101 … 244.
+ */
+export function pageWindow(page: number, pageCount: number): (number | 'gap')[] {
+  const last = Math.max(1, pageCount);
+  const current = Math.min(Math.max(1, page), last);
+  const wanted = new Set([1, last, current - 1, current, current + 1].filter((value) => value >= 1 && value <= last));
+  const sorted = [...wanted].sort((left, right) => left - right);
+  const result: (number | 'gap')[] = [];
+  sorted.forEach((value, index) => {
+    const before = sorted[index - 1];
+    if (before !== undefined && value - before === 2) result.push(before + 1);
+    else if (before !== undefined && value - before > 2) result.push('gap');
+    result.push(value);
+  });
+  return result;
+}
+
+/**
+ * Phân trang: nút trước / sau và "Trang x / y"; có `range` và `pageSize` thì thêm số bản ghi và ô chọn cỡ trang.
+ * `numbered` thêm trang đầu / cuối, dãy số trang và ô nhảy tới trang: dùng khi có hàng trăm trang (lịch sử 1Office).
+ */
 export function CasePager({
   page,
   pageCount,
@@ -489,6 +514,8 @@ export function CasePager({
   pageSize,
   pageSizeOptions,
   onPageSize,
+  numbered = false,
+  disabled = false,
 }: {
   page: number;
   pageCount: number;
@@ -497,7 +524,12 @@ export function CasePager({
   pageSize?: number;
   pageSizeOptions?: readonly { value: string; label: string }[];
   onPageSize?: (value: string) => void;
+  numbered?: boolean;
+  /** Đang nạp trang: khoá nút để không bắn nhiều request chồng nhau. */
+  disabled?: boolean;
 }) {
+  const [jump, setJump] = useState('');
+  const go = (target: number) => onPage(Math.min(Math.max(1, target), Math.max(1, pageCount)));
   return (
     <nav className={styles.pager} aria-label="Phân trang">
       {range ? <span className={styles.pagerRange}>{range}</span> : null}
@@ -514,15 +546,75 @@ export function CasePager({
           onChange={onPageSize}
         />
       ) : null}
-      <button type="button" aria-label="Trang trước" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+      {numbered ? (
+        <button type="button" aria-label="Trang đầu" disabled={disabled || page <= 1} onClick={() => go(1)}>
+          <ChevronsLeft size={14} aria-hidden="true" />
+        </button>
+      ) : null}
+      <button type="button" aria-label="Trang trước" disabled={disabled || page <= 1} onClick={() => go(page - 1)}>
         <ChevronLeft size={14} aria-hidden="true" />
       </button>
-      <span>
-        Trang {page} / {pageCount}
-      </span>
-      <button type="button" aria-label="Trang sau" disabled={page >= pageCount} onClick={() => onPage(page + 1)}>
+      {numbered ? (
+        pageWindow(page, pageCount).map((entry, index) =>
+          entry === 'gap' ? (
+            <span key={`gap-${index}`} className={styles.pagerGap} aria-hidden="true">
+              …
+            </span>
+          ) : (
+            <button
+              key={entry}
+              type="button"
+              className={entry === page ? styles.pagerNumOn : styles.pagerNum}
+              aria-label={`Trang ${entry}`}
+              aria-current={entry === page ? 'page' : undefined}
+              disabled={disabled}
+              onClick={() => go(entry)}
+            >
+              {entry}
+            </button>
+          ),
+        )
+      ) : (
+        <span>
+          Trang {page} / {pageCount}
+        </span>
+      )}
+      <button
+        type="button"
+        aria-label="Trang sau"
+        disabled={disabled || page >= pageCount}
+        onClick={() => go(page + 1)}
+      >
         <ChevronRight size={14} aria-hidden="true" />
       </button>
+      {numbered ? (
+        <>
+          <button type="button" aria-label="Trang cuối" disabled={disabled || page >= pageCount} onClick={() => go(pageCount)}>
+            <ChevronsRight size={14} aria-hidden="true" />
+          </button>
+          <form
+            className={styles.pagerJump}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const target = Number.parseInt(jump, 10);
+              if (Number.isFinite(target)) go(target);
+              setJump('');
+            }}
+          >
+            <input
+              type="number"
+              min={1}
+              max={pageCount}
+              inputMode="numeric"
+              placeholder="Đến trang"
+              aria-label="Đến trang"
+              value={jump}
+              disabled={disabled}
+              onChange={(event) => setJump(event.target.value)}
+            />
+          </form>
+        </>
+      ) : null}
     </nav>
   );
 }

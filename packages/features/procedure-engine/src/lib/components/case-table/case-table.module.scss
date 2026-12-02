@@ -651,3 +651,95 @@
   width: 112px;
   font-size: ui.$fs-small;
 }
+
+// Phân trang có dãy số trang (lịch sử 1Office, hàng trăm trang): số trang, "…", ô nhảy tới trang.
+.pager > button.pagerNum,
+.pager > button.pagerNumOn {
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: ui.$fs-small;
+}
+
+.pager > button.pagerNumOn {
+  border-color: ui.$blue;
+  background: ui.$blue-soft;
+  color: ui.$blue;
+  font-weight: 700;
+}
+
+.pagerGap {
+  padding: 0 2px;
+  color: ui.$muted;
+}
+
+.pagerJump input {
+  width: 84px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid ui.$line;
+  border-radius: ui.$radius-sm;
+  background: #fff;
+  color: ui.$ink;
+  font: inherit;
+  font-size: ui.$fs-small;
+
+  &:focus {
+    border-color: ui.$blue;
+    outline: none;
+  }
+}
+
+// Bảng lịch sử 1Office: cùng kiểu bảng hồ sơ ở trên, một dòng chữ có "…" (tiêu đề tối đa hai dòng), dòng cao gọn hơn.
+.historyTable tbody tr td {
+  height: 44px;
+}
+
+.historyCode {
+  overflow: hidden;
+  color: ui.$muted;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.historyTitle {
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 18px;
+
+  > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+}
+
+.historyCell {
+  overflow: hidden;
+  color: ui.$muted;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.historyBusy {
+  opacity: 0.6;
+  transition: opacity 0.15s ease;
+}
+
+.historyHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: ui.$space-3;
+  padding: ui.$space-2 2px;
+  color: ui.$muted;
+  font-size: ui.$fs-small;
+
+  strong {
+    color: ui.$ink;
+  }
+}

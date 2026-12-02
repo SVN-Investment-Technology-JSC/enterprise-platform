@@ -97,17 +97,17 @@ describe('Tệp đính kèm của bảng hồ sơ', () => {
     expect(loadAttachments).not.toHaveBeenCalledWith('inst-3');
   });
 
-  it('màn cha nạp lại sau thao tác (attachmentsVersion đổi) thì nạp lại tệp của hồ sơ đang mở', async () => {
+  it('màn cha nạp lại sau thao tác (attachmentsRefreshKey đổi) thì nạp lại tệp của hồ sơ đang mở', async () => {
     const loadAttachments = jest.fn(async (): Promise<ProcedureAttachment[]> => []);
     const view = render(
-      <WorkspaceBoard {...baseProps} instances={instances} loadAttachments={loadAttachments} attachmentsVersion={0} />,
+      <WorkspaceBoard {...baseProps} instances={instances} loadAttachments={loadAttachments} attachmentsRefreshKey={0} />,
     );
     fireEvent.click(screen.getByRole('link', { name: 'Quy trình: Hồ sơ một' }));
     await flush();
     loadAttachments.mockClear();
 
     view.rerender(
-      <WorkspaceBoard {...baseProps} instances={instances} loadAttachments={loadAttachments} attachmentsVersion={1} />,
+      <WorkspaceBoard {...baseProps} instances={instances} loadAttachments={loadAttachments} attachmentsRefreshKey={1} />,
     );
     await flush();
     expect(loadAttachments).toHaveBeenCalledTimes(1);
