@@ -278,6 +278,9 @@ export class HrmTimesheetBoardController {
     return {
       data: await writeTransaction(pool, async (db) => {
         await closeMonthRequests(db, tenantId, principal.userId, range);
+        // Chốt đơn từ là chốt luôn dữ liệu đầu vào của công (không còn đơn nào đổi được): tính công của tháng ngay trong cùng giao dịch,
+        // người dùng khỏi bấm "Tính công" riêng. Chốt công sau đó chủ yếu để chốt quỹ nghỉ bù và khoá bảng công.
+        await calculateMonth(db, tenantId, principal.userId, range);
         return monthCloseState(db, tenantId, range, undefined, { lockBlockers: false });
       }),
     };
