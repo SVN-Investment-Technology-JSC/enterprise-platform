@@ -66,6 +66,7 @@ import {
   startProcedureInstance,
 } from '../procedure-api';
 import { loadOrganization } from '../organization-api';
+import { usePendingLinkRefresh } from '../use-pending-link-refresh';
 import { mergeInstances, useProcedureLive } from '../use-procedure-live';
 import { loadWorkItemProjectId, type ProjectWorkItemInput } from '../workspace-api';
 import { ApprovalExceptionEditor } from './approval-exception-editor';
@@ -275,8 +276,8 @@ export function ProcedureEngineScreen() {
       operation: () => Promise<unknown>,
       /**
        * Nạp lại nền, không bắt người dùng chờ: form tạo đơn đóng ngay khi hồ
-       * sơ đã mở, danh sách tự cập nhật sau. Nạp lại cả workspace (kèm đính
-       * kèm của mọi hồ sơ) có lúc mất nhiều giây.
+       * sơ đã mở, danh sách tự cập nhật sau. Nạp lại cả workspace (kèm sơ đồ
+       * tổ chức và danh mục) có lúc mất nhiều giây.
        */
       options?: { readonly reloadInBackground?: boolean },
     ) => {
@@ -405,16 +406,12 @@ export function ProcedureEngineScreen() {
     await reload();
   };
 
-  // Hồ sơ gắn dự án chờ Workspace tạo công việc qua sự kiện (vài giây): nạp lại
-  // định kỳ tới khi có kết quả, để tên hồ sơ có mã công việc mà không cần F5.
+  // Hồ sơ gắn dự án chờ Workspace tạo công việc qua sự kiện (vài giây): làm mới nhẹ (chỉ `/workspace`), giãn dần rồi
+  // dừng, để tên hồ sơ có mã công việc mà không cần F5. Hồ sơ không gắn công việc thì không có gì để chờ.
   const hasPendingWorkspaceLink = Boolean(
     workspace?.instances.some((instance) => instance.workspaceLink?.status === 'pending'),
   );
-  useEffect(() => {
-    if (!hasPendingWorkspaceLink) return;
-    const timer = setTimeout(() => void reload(), 3000);
-    return () => clearTimeout(timer);
-  }, [hasPendingWorkspaceLink, workspace, reload]);
+  usePendingLinkRefresh({ pending: hasPendingWorkspaceLink, refresh: refreshList });
 
   const start = (
     definition: ProcedureDefinition,
