@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Download, Loader2, Search } from 'lucide-react';
 import type {
   HrmBoardEmployee,
-  HrmOvertimeMonthSummary,
+  HrmCompOffMonthReport,
   HrmReportCell,
   HrmReportResult,
   HrmTimesheetBoard,
@@ -44,13 +44,14 @@ async function approvedReportRows(kind: 'business-trips' | 'overtime', month: st
   }
 }
 
-/** Tổng hợp làm thêm theo chính sách; null khi chưa bật quy tắc hoặc không đủ quyền xem (khi đó lấy giờ làm thêm đã duyệt trong bảng công). */
-async function overtimePolicySummary(month: string): Promise<HrmOvertimeMonthSummary[] | null> {
+/**
+ * Báo cáo làm thêm giờ và quỹ nghỉ bù của tháng (một nguồn cho cột giờ làm thêm, trang QUY-NB và ngày nghỉ sau ca đêm).
+ * Không đọc được (thiếu quyền xem quỹ nghỉ bù, API cũ) thì null: khi đó giờ làm thêm lấy theo đơn đã duyệt trong bảng công.
+ */
+async function compOffMonthReport(month: string): Promise<HrmCompOffMonthReport | null> {
   try {
-    const response = await hrmFetch<{ data: { enabled: boolean; rows: HrmOvertimeMonthSummary[] } }>(
-      `/overtime-comp/month-summary?month=${month}`,
-    );
-    return response.data.enabled ? response.data.rows : null;
+    const response = await hrmFetch<{ data: HrmCompOffMonthReport }>(`/comp-off/month-report?month=${month}`);
+    return response.data;
   } catch {
     return null;
   }
@@ -60,20 +61,21 @@ interface LoadedSheet {
   readonly month: string;
   readonly board: HrmTimesheetBoard;
   readonly employees: readonly HrmBoardEmployee[];
-  readonly overtime: readonly HrmOvertimeMonthSummary[] | null;
+  readonly fund: HrmCompOffMonthReport | null;
   readonly trips: readonly Record<string, HrmReportCell>[];
   readonly overtimeRequests: readonly Record<string, HrmReportCell>[];
 }
 
 const COLUMN_PICKER_OPTIONS = PAYROLL_COLUMNS.filter((c) => !c.locked).map((c) => ({ value: c.key, label: c.label }));
 
-type ToggleKey = 'weekdayRow' | 'legend' | 'formulas' | 'tripsSheet' | 'overtimeSheet';
+type ToggleKey = 'weekdayRow' | 'legend' | 'formulas' | 'tripsSheet' | 'overtimeSheet' | 'fundSheet';
 const TOGGLES: { key: ToggleKey; label: string; hint: string }[] = [
   { key: 'weekdayRow', label: 'Dòng thứ trong tuần', hint: 'Dòng T2, T3... phía trên số ngày' },
   { key: 'legend', label: 'Bảng ký hiệu', hint: 'Chú thích CT, KL, P... cuối trang TH (chỉ có trong file xuất)' },
   { key: 'formulas', label: 'Công thức Excel ở cột tổng', hint: 'Sửa tay ô ngày thì cột tổng tự tính lại' },
   { key: 'tripsSheet', label: 'Trang CT (công tác)', hint: 'Đơn công tác đã duyệt trong tháng' },
   { key: 'overtimeSheet', label: 'Trang LTG-CĐ (làm thêm giờ)', hint: 'Đơn làm thêm giờ, ca đêm đã duyệt' },
+  { key: 'fundSheet', label: 'Trang QUY-NB (quỹ nghỉ bù)', hint: 'Giờ vượt trần, ngày nghỉ bù đã nghỉ và số dư quỹ' },
 ];
 
 function dayCellClass(cell: PayrollCell): string {
@@ -131,12 +133,12 @@ export function TimesheetReportPanel() {
         setError('Không có nhân viên nào khớp bộ lọc trong tháng này.');
         return;
       }
-      const [trips, overtimeRequests, overtime] = await Promise.all([
+      const [trips, overtimeRequests, fund] = await Promise.all([
         approvedReportRows('business-trips', scope.month),
         approvedReportRows('overtime', scope.month),
-        overtimePolicySummary(scope.month),
+        compOffMonthReport(scope.month),
       ]);
-      setLoaded({ month: scope.month, board, employees: chosen, overtime, trips, overtimeRequests });
+      setLoaded({ month: scope.month, board, employees: chosen, fund, trips, overtimeRequests });
     } catch (e) {
       setLoaded(null);
       setError(e instanceof Error ? e.message : 'Không tải được bảng chấm công');
@@ -148,15 +150,18 @@ export function TimesheetReportPanel() {
   // Thứ tự nhân viên theo cột đang sắp: xem trước và file xuất dùng chung.
   const input = useMemo(() => {
     if (!loaded) return null;
+    // Chưa bật quy tắc làm thêm (hoặc không đọc được báo cáo): giờ làm thêm lấy theo đơn đã duyệt, không áp trần.
+    const overtime = loaded.fund?.policyEnabled ? loaded.fund.rows : null;
     const employees = sortPayrollEmployees(loaded.employees, sort?.key ?? null, sort?.dir ?? 'asc', {
       board: loaded.board,
-      overtime: loaded.overtime,
+      overtime,
     });
     return {
       board: loaded.board,
       employees,
       month: loaded.month,
-      overtime: loaded.overtime,
+      overtime,
+      fund: loaded.fund,
       trips: loaded.trips,
       overtimeRequests: loaded.overtimeRequests,
       options,

@@ -328,6 +328,15 @@ export const ICON_SLOTS = [
     recommendedSize: 24,
   },
   {
+    id: 'module.calendar',
+    group: 'module',
+    label: 'Lịch biểu',
+    description:
+      'Biểu tượng nhận diện Lịch biểu (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ và mục "Ứng dụng đang dùng", kết quả tìm nhanh, và avatar thông báo của Lịch biểu.',
+    colorMode: 'brand',
+    recommendedSize: 24,
+  },
+  {
     id: 'module.correspondence',
     group: 'module',
     label: 'Công văn',
@@ -903,6 +912,7 @@ const MODULE_KEY_TO_SLOT: Record<string, IconSlotId> = {
   social: 'module.social',
   assistant: 'module.assistant',
   chat: 'module.chat',
+  calendar: 'module.calendar',
   correspondence: 'module.correspondence',
 };
 

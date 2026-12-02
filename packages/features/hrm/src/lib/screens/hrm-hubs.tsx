@@ -20,6 +20,7 @@ function lazyScreen(loader: () => Promise<{ default: ComponentType }>): Componen
 }
 
 const MyTimesheetScreen = lazyScreen(() => import('./my-timesheet-screen'));
+const MyLeaveScreen = lazyScreen(() => import('./my-leave-screen'));
 const ProfileScreen = lazyScreen(() => import('./profile-screen'));
 const PayslipsScreen = lazyScreen(() => import('./payslips-screen'));
 const EmployeesScreen = lazyScreen(() => import('./employees-screen'));
@@ -58,7 +59,7 @@ const FleetDriversScreen = lazyScreen(() => import('./fleet-drivers-screen'));
 
 /** Gắn màn hình vào từng tab; nhãn và quyền lấy từ `HRM_HUBS`. */
 const SCREENS: Record<HrmHubPath, Record<string, ComponentType>> = {
-  '/my-work': { timesheet: MyTimesheetScreen },
+  '/my-work': { timesheet: MyTimesheetScreen, leave: MyLeaveScreen },
   '/profile': { profile: ProfileScreen, payslips: PayslipsScreen },
   '/employees': {
     employees: EmployeesScreen,
@@ -101,7 +102,7 @@ function tabsOf(path: HrmHubPath): HrmHubTab[] {
   return HRM_HUBS[path].map((tab) => ({ ...tab, Screen: SCREENS[path][tab.id] }));
 }
 
-/** Công của tôi: bảng công tháng của chính mình (chấm công thực hiện trên ứng dụng di động). */
+/** Công của tôi: bảng công tháng của chính mình (chấm công thực hiện trên ứng dụng di động) và phép năm, quỹ nghỉ bù của mình. */
 export const MyWorkHub = () => <HrmTabHub tabs={tabsOf('/my-work')} />;
 /** Hồ sơ và phiếu lương của tôi. */
 export const MyProfileHub = () => <HrmTabHub tabs={tabsOf('/profile')} tabsInHeader />;

@@ -63,6 +63,8 @@ let otPostCount = 0;
 let otFailFrom = 0;
 // Khi có: POST /leave-requests bị máy chủ từ chối với thông báo này.
 let leaveFailMessage = '';
+/** Loại đơn tạo hộ được mà máy chủ báo qua /request-proxy/capabilities. */
+let proxyKindsResult: string[] = [];
 
 const respond = (body: unknown, ok = true, status = 200) =>
   Promise.resolve({ ok, status, json: async () => body } as Response);
@@ -120,6 +122,7 @@ beforeEach(() => {
   otPostCount = 0;
   otFailFrom = 0;
   leaveFailMessage = '';
+  proxyKindsResult = ['leave', 'ot'];
   mockActions.clear();
   mockActions.add('hrm.self.request');
   hrmFetchMock.mockReset();
@@ -131,6 +134,7 @@ beforeEach(() => {
     }
     if (path.startsWith('/requests/time-preview'))
       return { data: timePreviewFn ? timePreviewFn(path) : timePreviewResult };
+    if (path.startsWith('/request-proxy/capabilities')) return { data: { kinds: proxyKindsResult } };
     if (path.startsWith('/approval-route')) {
       if (approvalRoute instanceof Error) throw approvalRoute;
       return { data: approvalRoute };
@@ -337,6 +341,33 @@ describe('Đơn từ của tôi', () => {
     await waitFor(() =>
       expect(hrmPaths.some((p) => p.startsWith('/request-proxy/candidates') && p.includes('kind=leave'))).toBe(true),
     );
+  });
+
+  it('có quyền tạo hộ nhưng máy chủ báo chưa được cấu hình (không có phạm vi): ẩn nút Tạo đơn hộ', async () => {
+    mockActions.add('hrm.request.create.behalf');
+    proxyKindsResult = [];
+    render(<RequestsPage />);
+    await screen.findByRole('heading', { name: 'Đơn từ của tôi' });
+    await waitFor(() => expect(hrmPaths.some((p) => p.startsWith('/request-proxy/capabilities'))).toBe(true));
+    expect(screen.queryByRole('button', { name: /Tạo đơn hộ/ })).toBeNull();
+  });
+
+  it('không có quyền tạo hộ thì không hỏi máy chủ về phạm vi tạo hộ', async () => {
+    render(<RequestsPage />);
+    await screen.findByRole('heading', { name: 'Đơn từ của tôi' });
+    expect(hrmPaths.some((p) => p.startsWith('/request-proxy/capabilities'))).toBe(false);
+  });
+
+  it('hộp thoại tạo hộ chỉ cho chọn các loại đơn máy chủ báo được phép', async () => {
+    mockActions.add('hrm.request.create.behalf');
+    proxyKindsResult = ['ot'];
+    render(<RequestsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Tạo đơn hộ/ }));
+    await screen.findByText('Tạo đơn hộ nhân viên');
+    await waitFor(() =>
+      expect(hrmPaths.some((p) => p.startsWith('/request-proxy/candidates') && p.includes('kind=ot'))).toBe(true),
+    );
+    expect(hrmPaths.some((p) => p.startsWith('/request-proxy/candidates') && p.includes('kind=leave'))).toBe(false);
   });
 
   it('không có hrm.self.request thì ẩn nút tạo đơn', async () => {
@@ -920,6 +951,50 @@ describe('Danh sách và chi tiết đơn: Lý do tách khỏi Mô tả', () => 
     fireEvent.click(screen.getByTestId(`request-row-${ID.legacy}`));
     expect(screen.getByTestId('card-reason').textContent).toBe('—');
     expect(screen.getByTestId('card-description').textContent).toBe('Việc gia đình (đơn cũ)');
+  });
+
+  it('chi tiết đơn làm thêm giờ nhiều khoảng: thời lượng bằng giờ, bảng từng khoảng kèm sáng hôm sau, không xếp chồng chữ', async () => {
+    rows();
+    const at = (date: string, time: string) => new Date(`${date}T${time}:00+07:00`).toISOString();
+    const part = (id: string, from: [string, string], to: [string, string], plannedMinutes: number, nextDayRest: string) => ({
+      id,
+      workDate: from[0],
+      startTime: `${from[1]}:00`,
+      endTime: `${to[1]}:00`,
+      fromAt: at(...from),
+      toAt: at(...to),
+      plannedMinutes,
+      nextDayRest,
+      status: 'PENDING',
+    });
+    const manyId = 'bbbbbbbb-0000-0000-0000-000000000009';
+    otRows = [
+      {
+        ...otRows[0]!,
+        id: manyId,
+        groupId: manyId,
+        createdAt: '2026-09-12T01:00:00.000Z',
+        plannedMinutes: 600,
+        groupRanges: [
+          part(manyId, ['2026-11-26', '17:00'], ['2026-11-27', '03:00'], 600, 'NONE'),
+          part('bbbbbbbb-0000-0000-0000-00000000000a', ['2026-11-27', '17:00'], ['2026-11-28', '00:00'], 420, 'FULL'),
+        ],
+      },
+      ...otRows,
+    ];
+    render(<RequestsPage />);
+    await showAllMonths();
+    fireEvent.click(await screen.findByTestId(`request-row-${manyId}`));
+    const table = await screen.findByTestId('ot-ranges-table');
+    expect(within(table).getAllByTestId('ot-range-row')).toHaveLength(2);
+    expect(within(table).getByTestId('ot-ranges-total').textContent).toBe('17 giờ');
+    expect(within(table).getByText('Nghỉ cả ngày')).toBeTruthy();
+    expect(screen.getAllByText('17 giờ (2 khoảng)').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\d+ phút/)).toBeNull();
+    // Đơn một khoảng không qua đêm: giờ, không có sáng hôm sau.
+    fireEvent.click(screen.getByTestId(`request-row-${ID.ot}`));
+    await screen.findByText(/03\/10\/2026 \(17:30 - 19:30\) · 2 giờ/);
+    expect(screen.queryByTestId('ot-next-day-rest')).toBeNull();
   });
 
   it('chi tiết đơn làm thêm giờ có khối Lý do kèm thẻ Không lương và khối Mô tả riêng', async () => {

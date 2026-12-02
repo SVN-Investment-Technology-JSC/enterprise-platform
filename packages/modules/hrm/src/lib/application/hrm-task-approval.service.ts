@@ -589,7 +589,8 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
   private mapOtToTask(row: Record<string, any>, tenantId: string): UniversalTaskDto {
     const isWorkflow = Boolean(row.link_instance_id);
     const minutes = Number(row.planned_minutes || 0);
-    const hours = (minutes / 60).toFixed(1);
+    // Giờ có số lẻ, tối đa hai chữ số thập phân, dấu phẩy: 90 phút là "1,5", 45 phút là "0,75".
+    const hours = String(Math.round((minutes / 60) * 100) / 100).replace('.', ',');
     const timeRange = row.start_time && row.end_time
       ? `${formatIsoTime(row.start_time)} – ${formatIsoTime(row.end_time)}`
       : [row.start_time, row.end_time].filter(Boolean).map(formatIsoTime).join(' – ') || '—';
@@ -634,7 +635,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
           items: [
             { label: 'Ngày làm thêm', value: formatIsoDate(row.work_date) },
             { label: 'Khung giờ', value: timeRange },
-            { label: 'Thời lượng OT', value: `${minutes} phút (~${hours} giờ)` },
+            { label: 'Thời lượng OT', value: `${hours} giờ` },
             { label: 'Chế độ công', value: row.paid === false ? 'Không tính lương' : 'Có tính lương' },
             ...(createdOnBehalf
               ? [

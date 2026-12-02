@@ -933,6 +933,8 @@ export interface HrmRequestType {
   readonly requiresAttachment: boolean;
   /** Form đơn của loại này hiện khối "Phương tiện di chuyển" (xe công ty hoặc tự sắp xếp). */
   readonly requiresTransport?: boolean;
+  /** true: đơn đã duyệt của loại GENERIC này là làm việc từ xa; bảng công hiện ký hiệu ON (không tính vào ngày công). */
+  readonly isRemote?: boolean;
   readonly fields: readonly HrmRequestTypeField[];
   readonly icon: string | null;
   readonly isSystem: boolean;
@@ -955,6 +957,8 @@ export interface SaveRequestTypeRequest {
   readonly timeMode?: HrmRequestTimeMode;
   readonly requiresAttachment?: boolean;
   readonly requiresTransport?: boolean;
+  /** Chỉ loại GENERIC nhập theo ngày (DATE_RANGE hoặc SINGLE_DATE) mới bật được. */
+  readonly isRemote?: boolean;
   readonly fields?: readonly HrmRequestTypeField[];
   readonly icon?: string | null;
   readonly active?: boolean;
@@ -1483,6 +1487,8 @@ export interface HrmLeaveRequest extends HrmRequestReasonView, HrmRequestOnBehal
   readonly isNegativeLeave?: boolean;
   readonly leaveTypeCode?: string;
   readonly leaveTypeName?: string;
+  /** Đơn vị của `duration` (và `groupRanges[].duration`): theo ngày hoặc theo giờ, lấy từ loại nghỉ. Thiếu khi API cũ. */
+  readonly leaveUnit?: 'DAYS' | 'HOURS';
   readonly isPaid?: boolean;
   readonly seniorityDaysUsed?: number;
   readonly workflowInstanceId?: string | null;
@@ -1561,6 +1567,8 @@ export interface HrmOtGroupRange {
   readonly fromAt: string | null;
   readonly toAt: string | null;
   readonly plannedMinutes: number;
+  /** Sáng hôm sau của khoảng qua đêm: NONE đi làm, HALF nghỉ nửa ngày, FULL nghỉ cả ngày. Thiếu khi API cũ. */
+  readonly nextDayRest?: 'NONE' | 'HALF' | 'FULL';
   readonly status: HrmOtStatus;
 }
 
@@ -1580,6 +1588,11 @@ export interface HrmOtRequest extends HrmRequestReasonView, HrmRequestOnBehalfVi
   /** Nguồn hệ số: REASON = hệ số cấu hình của lý do OT, POLICY = chính sách OT (ngày thường / nghỉ / lễ / đêm). */
   readonly rateSource?: 'REASON' | 'POLICY';
   readonly isNightOt?: boolean;
+  /**
+   * Sau khoảng làm thêm qua đêm (kết thúc từ 00:00 ngày kế tiếp): NONE sáng hôm sau đi làm, HALF nghỉ nửa ngày, FULL nghỉ cả
+   * ngày. Quyết định phân loại làm thêm / ca đêm. Chỉ có nghĩa với khoảng qua đêm; thiếu khi API cũ (coi như NONE).
+   */
+  readonly nextDayRest?: 'NONE' | 'HALF' | 'FULL';
   readonly exceedsDailyLimit?: boolean;
   readonly exceedsMonthlyLimit?: boolean;
   readonly policyVersionId?: string | null;
@@ -2888,6 +2901,12 @@ export interface HrmHoliday {
   readonly paid?: boolean;
   readonly note?: string | null;
   readonly status?: 'ACTIVE' | 'CANCELLED';
+  /** Thời điểm cập nhật gần nhất (ISO); gửi lại ở expectedUpdatedAt khi sửa để chống ghi đè. */
+  readonly updatedAt?: string;
+  /** Ngày lễ lặp hằng năm: mã series chung của các năm (null nếu là ngày lễ tạo tay). */
+  readonly seriesId?: string | null;
+  /** true nếu dòng thuộc series đang lặp (chưa dừng). Lặp theo dương lịch. */
+  readonly repeatYearly?: boolean;
 }
 
 export interface HrmScheduleGrid {
@@ -2927,6 +2946,62 @@ export interface CreateHolidayRequest {
   readonly shiftId?: string | null;
   readonly paid?: boolean;
   readonly note?: string | null;
+  /**
+   * Lặp lại hằng năm theo dương lịch (cùng ngày/tháng). Chỉ cho loại HOLIDAY và SPECIAL; ngày lễ tính theo âm lịch
+   * (Tết, Giỗ Tổ) đổi ngày dương mỗi năm nên phải tạo lại mỗi năm.
+   */
+  readonly repeatYearly?: boolean;
+}
+
+/** Sửa một ngày lễ đang áp dụng: gửi đủ nội dung mới (như tạo), không có repeatYearly. */
+export interface UpdateHolidayRequest {
+  readonly name: string;
+  readonly kind: HrmHolidayKind;
+  readonly fromDate: string;
+  readonly toDate: string;
+  readonly scope: HrmScheduleScope;
+  readonly treatment: 'OFF' | 'SHIFT';
+  readonly shiftId?: string | null;
+  readonly paid?: boolean;
+  readonly note?: string | null;
+  /** updated_at của dòng vừa tải; lệch thì server trả 409 HRM_STALE_VERSION. */
+  readonly expectedUpdatedAt?: string | null;
+  /**
+   * Chỉ cho dòng thuộc ngày lễ lặp hằng năm đang lặp (loại HOLIDAY, SPECIAL): áp dụng luôn cho khuôn của series và các
+   * năm sau đang áp dụng. Không bật thì chỉ sửa đúng năm này.
+   */
+  readonly applyToFollowingYears?: boolean;
+  /**
+   * Chỉ cho ngày lễ tạo tay (chưa lặp) loại HOLIDAY, SPECIAL: bật lặp lại hằng năm từ chính dòng này và sinh các năm tới.
+   */
+  readonly repeatYearly?: boolean;
+}
+
+/** Kết quả sửa ngày lễ. */
+export interface HrmUpdateHolidayResult {
+  readonly id: string;
+  /** false: nội dung không đổi so với bản đang lưu. */
+  readonly changed: boolean;
+  /** NONE không đổi; TEXT chỉ đổi tên hoặc ghi chú; FULL đã áp lại lịch công. */
+  readonly mode: 'NONE' | 'TEXT' | 'FULL';
+  readonly removedDays?: number;
+  readonly restoredDays?: number;
+  readonly employeeCount?: number;
+  readonly seriesId?: string;
+  /** Các năm sau đã cập nhật theo (khi bật applyToFollowingYears). */
+  readonly followingYears?: readonly number[];
+  /** Các năm sau bị bỏ qua kèm lý do (kỳ công đã khoá, có đơn đã duyệt...). */
+  readonly followingSkipped?: readonly { readonly year: number; readonly reason: string }[];
+  /** Khi bật repeatYearly: các năm đã có ngày lễ (gồm năm đang sửa) và các năm bị bỏ qua kèm lý do. */
+  readonly repeatYears?: readonly number[];
+  readonly repeatSkipped?: readonly { readonly year: number; readonly reason: string }[];
+}
+
+/** Kết quả dừng lặp hằng năm: các năm tương lai đã huỷ. */
+export interface HrmStopHolidaySeriesResult {
+  readonly id: string;
+  readonly cancelledCount: number;
+  readonly cancelled: readonly { readonly id: string; readonly fromDate: string }[];
 }
 
 export interface HrmScheduleAuditEntry {
@@ -2983,6 +3058,8 @@ export interface HrmBoardLeaveInfo {
   readonly annual: boolean;
   /** Số ngày nghỉ rơi vào ngày này (0.5 cho nửa ngày). */
   readonly days: number;
+  /** Phần của `days` là nghỉ bù (trừ quỹ nghỉ bù). Vắng mặt là 0. */
+  readonly compOffDays?: number;
 }
 
 /** Đơn tác động tới một ngày công (truy vết từ ô công về đơn gốc). */
@@ -3019,6 +3096,8 @@ export interface HrmDayRequest {
   /** Giải trình công: giờ vào/ra theo đơn (ISO). */
   readonly punchIn?: string | null;
   readonly punchOut?: string | null;
+  /** Đơn tuỳ chỉnh thuộc loại làm việc từ xa (cờ `isRemote` của loại đơn). */
+  readonly remote?: boolean;
 }
 
 export interface HrmBoardDay {
@@ -3058,6 +3137,16 @@ export interface HrmBoardDay {
   readonly sources?: readonly HrmDaySource[];
   /** Mọi đơn từ dính tới ngày này (đã duyệt, chờ duyệt, từ chối) để mở xem từ ô công. */
   readonly requests?: readonly HrmDayRequest[];
+  /**
+   * true: ngày làm việc theo lịch có phần làm việc từ xa theo đơn ĐÃ DUYỆT (báo cáo bảng chấm công ghi ON hoặc ON/2; nghỉ
+   * phép/công tác/nghỉ bù cùng ngày thắng ON). Đơn chờ duyệt không đặt cờ này.
+   */
+  readonly remote?: boolean;
+  /**
+   * Phần ngày làm việc từ xa: 1 cả ngày, 0.5 nửa ngày. Là giao của khoảng đơn (từ ngày giờ - đến ngày giờ) với ca làm việc của
+   * ngày, quy đổi như số ngày của đơn nghỉ (cả ca = 1, nửa ca = 0.5). Thiếu khi `remote` đặt từ dữ liệu cũ: coi như cả ngày (1).
+   */
+  readonly remoteShare?: number;
 }
 
 export interface HrmBoardTotals {

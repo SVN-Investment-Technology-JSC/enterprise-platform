@@ -29,8 +29,8 @@ export class HrmRequestTimeController {
       employeeId ? requireUuid(employeeId, 'employeeId') : undefined,
       kind === 'ot' ? 'ot' : kind === 'trip' ? 'business_trip' : 'leave',
     );
-    if (kind !== undefined && kind !== 'leave' && kind !== 'ot' && kind !== 'trip')
-      throw new BadRequestException('Loại đơn chỉ nhận leave, ot hoặc trip.');
+    if (kind !== undefined && kind !== 'leave' && kind !== 'ot' && kind !== 'trip' && kind !== 'remote')
+      throw new BadRequestException('Loại đơn chỉ nhận leave, ot, trip hoặc remote.');
     if (unit !== undefined && unit !== 'DAYS' && unit !== 'HOURS')
       throw new BadRequestException('Đơn vị chỉ nhận DAYS hoặc HOURS.');
     let effectiveUnit: 'DAYS' | 'HOURS' = unit === 'HOURS' ? 'HOURS' : 'DAYS';
@@ -52,8 +52,8 @@ export class HrmRequestTimeController {
       fromAt,
       toAt,
       effectiveUnit,
-      // Đơn làm thêm giờ và công tác có cách tính riêng (không theo ca như đơn nghỉ).
-      kind === 'ot' ? 'OT' : kind === 'trip' ? 'TRIP' : 'LEAVE',
+      // Đơn làm thêm giờ, công tác và làm việc từ xa có cách tính riêng (không chặn như đơn nghỉ).
+      kind === 'ot' ? 'OT' : kind === 'trip' ? 'TRIP' : kind === 'remote' ? 'REMOTE' : 'LEAVE',
     );
     return { data: toTimePreview(fromMs, toMs, timezone, result) };
   }

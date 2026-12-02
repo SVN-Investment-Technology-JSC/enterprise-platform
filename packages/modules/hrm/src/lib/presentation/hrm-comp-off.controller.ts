@@ -37,9 +37,11 @@ import {
 } from '../infrastructure/hrm-overtime-blocks.js';
 import { readOvertimeCompSettings, removeOvertimeCompVersion, saveOvertimeCompSettings } from '../infrastructure/hrm-overtime-comp-settings.js';
 import {
+  ensureBlocksForMonth,
   loadOvertimeCompPolicy,
   type LoadedOvertimeCompPolicy,
 } from '../infrastructure/hrm-overtime-blocks.js';
+import { compOffMonthReport } from '../infrastructure/hrm-comp-off-month-report.js';
 import { overtimeMonthFigures, withEmployeeNames } from '../infrastructure/hrm-overtime-month.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { canDecideTripDayLines, decideTripDayLines, loadTripDayLines, saveTripDayLines } from '../infrastructure/hrm-trip-day-lines.js';
@@ -178,12 +180,30 @@ export class HrmCompOffController {
   @Get('overtime-comp/month-summary')
   @RequirePermission('hrm.comp_off.view')
   async monthSummary(@Req() req: Request, @Query('month') month?: string) {
-    const { pool, tenantId } = await this.ctx.getContext(req, 'hrm.comp_off.view');
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.comp_off.view');
     const range = parseMonth(month);
     const loaded: LoadedOvertimeCompPolicy = await loadOvertimeCompPolicy(pool, tenantId, range.month);
+    // Đơn duyệt trước khi bật quy tắc chưa có ca phân loại: sinh bù trước khi tổng hợp, nếu không giờ làm thêm bị thiếu.
+    if (loaded.policy.enabled)
+      await hrmTransaction(pool, (db) => ensureBlocksForMonth(db, tenantId, range.month, principal.userId));
     const figures = loaded.policy.enabled ? await overtimeMonthFigures(pool, tenantId, range.month, loaded.policy) : [];
     return {
       data: { month: range.month, enabled: loaded.policy.enabled, rows: await withEmployeeNames(pool, tenantId, range.month, figures) },
+      meta: meta(req),
+    };
+  }
+
+  /**
+   * Báo cáo làm thêm giờ và quỹ nghỉ bù của tháng (một dòng mỗi nhân viên), dùng cho bảng chấm công xuất lương:
+   * giờ làm thêm theo chính sách, ngày nghỉ bù đã nghỉ, và số dư quỹ.
+   */
+  @Get('comp-off/month-report')
+  @RequirePermission('hrm.comp_off.view')
+  async monthReport(@Req() req: Request, @Query('month') month?: string) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.comp_off.view');
+    const range = parseMonth(month);
+    return {
+      data: await hrmTransaction(pool, (db) => compOffMonthReport(db, tenantId, principal.userId, range.month)),
       meta: meta(req),
     };
   }

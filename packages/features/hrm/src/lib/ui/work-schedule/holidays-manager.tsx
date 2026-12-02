@@ -27,6 +27,8 @@ import {
   cancelHoliday,
   createHoliday,
   fetchHolidays,
+  stopHolidaySeries,
+  updateHoliday,
   type HrmHolidayRow,
 } from '../../hrm-work-schedule-api';
 import { cn } from '../../utils';
@@ -45,6 +47,9 @@ const KIND_OPTIONS: SearchableSelectOption[] = (
   Object.keys(HOLIDAY_KIND_LABELS) as HrmHolidayKind[]
 ).map((k) => ({ value: k, label: HOLIDAY_KIND_LABELS[k] }));
 
+/** Chỉ ngày lễ thường và ngày đặc biệt lặp được; Tết và ngày bù đổi ngày theo từng năm. */
+const REPEATABLE_KINDS: readonly HrmHolidayKind[] = ['HOLIDAY', 'SPECIAL'];
+
 const STATUS_OPTIONS: SearchableSelectOption[] = [
   { value: 'ALL', label: 'Tất cả trạng thái' },
   { value: 'ACTIVE', label: 'Đang áp dụng' },
@@ -57,7 +62,22 @@ const SCOPE_TEXT: Record<string, string> = {
   EMPLOYEES: 'Nhân viên chỉ định',
 };
 
+/** Phạm vi đã lưu của ngày lễ -> bản nháp trong form. */
+function scopeDraftOf(row: HrmHolidayRow): ScopeDraft {
+  const stored = row.scope;
+  const draft = emptyScopeDraft(row.scopeType);
+  if (!stored) return draft;
+  return {
+    ...draft,
+    employeeIds: [...(stored.employeeIds ?? [])],
+    unitIds: [...(stored.unitIds ?? [])],
+    includeChildUnits: stored.includeChildUnits !== false,
+    excludeEmployeeIds: [...(stored.excludeEmployeeIds ?? [])],
+  };
+}
+
 function HolidayForm({
+  editing,
   shifts,
   units,
   employeeOptions,
@@ -67,6 +87,8 @@ function HolidayForm({
   onCancel,
   onState,
 }: {
+  /** Có giá trị thì là sửa ngày lễ đã tạo (điền sẵn dữ liệu, gọi API sửa). */
+  editing?: HrmHolidayRow | null;
   shifts: readonly HrmShiftDefinition[];
   units: readonly HrmOrgUnitOption[];
   employeeOptions: readonly SearchableSelectOption[];
@@ -76,24 +98,30 @@ function HolidayForm({
   onCancel: () => void;
   onState: (state: SubFormState) => void;
 }) {
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<HrmHolidayKind>('HOLIDAY');
-  const [fromDate, setFromDate] = useState(todayIso());
-  const [toDate, setToDate] = useState(todayIso());
-  const [scope, setScope] = useState<ScopeDraft>(emptyScopeDraft('COMPANY'));
-  const [treatment, setTreatment] = useState<'OFF' | 'SHIFT'>('OFF');
-  const [shiftId, setShiftId] = useState('');
-  const [paid, setPaid] = useState(true);
-  const [note, setNote] = useState('');
+  const [name, setName] = useState(editing?.name ?? '');
+  const [kind, setKind] = useState<HrmHolidayKind>(editing?.kind ?? 'HOLIDAY');
+  const [fromDate, setFromDate] = useState(editing?.fromDate ?? todayIso());
+  const [toDate, setToDate] = useState(editing?.toDate ?? todayIso());
+  const [scope, setScope] = useState<ScopeDraft>(editing ? scopeDraftOf(editing) : emptyScopeDraft('COMPANY'));
+  const [treatment, setTreatment] = useState<'OFF' | 'SHIFT'>(editing?.treatment ?? 'OFF');
+  const [shiftId, setShiftId] = useState(editing?.shiftId ?? '');
+  const [paid, setPaid] = useState(editing?.paid !== false);
+  const [note, setNote] = useState(editing?.note ?? '');
+  const [repeatYearly, setRepeatYearly] = useState(false);
+  const [followingYears, setFollowingYears] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const shiftOptions = useShiftOptions(shifts);
   const guard = useSubFormGuard({
-    snapshot: JSON.stringify([name, kind, fromDate, toDate, scope, treatment, shiftId, paid, note]),
+    snapshot: JSON.stringify([name, kind, fromDate, toDate, scope, treatment, shiftId, paid, note, repeatYearly, followingYears]),
     busy,
     onBack: onCancel,
     onState,
   });
+
+  const canRepeat = REPEATABLE_KINDS.includes(kind);
+  // Chỉ dòng của ngày lễ đang lặp mới có "các năm sau" để áp dụng cùng.
+  const canApplyFollowing = !!editing?.repeatYearly && canRepeat;
 
   async function save() {
     const invalid =
@@ -115,12 +143,43 @@ function HolidayForm({
       shiftId: treatment === 'SHIFT' ? shiftId : null,
       paid,
       note: note.trim() || null,
+      ...(!editing && repeatYearly && canRepeat ? { repeatYearly: true } : {}),
     };
     setBusy(true);
     setError('');
     try {
-      await createHoliday(body);
-      toast.success('Đã tạo ngày lễ và cập nhật lịch của nhân viên liên quan.');
+      if (editing) {
+        const { repeatYearly: _ignored, ...fields } = body;
+        const res = await updateHoliday(editing.id, {
+          ...fields,
+          expectedUpdatedAt: editing.updatedAt ?? null,
+          ...(followingYears && canApplyFollowing ? { applyToFollowingYears: true } : {}),
+          ...(repeatYearly && canRepeat && !editing.seriesId ? { repeatYearly: true } : {}),
+        });
+        const skippedYears = [...(res.data?.followingSkipped ?? []), ...(res.data?.repeatSkipped ?? [])];
+        toast.success(
+          res.data?.changed === false
+            ? 'Ngày lễ không có thay đổi nào.'
+            : 'Đã lưu ngày lễ và cập nhật lịch của nhân viên liên quan.',
+        );
+        if (skippedYears.length)
+          toast.warning(
+            `Chưa cập nhật được năm ${skippedYears.map((s) => s.year).join(', ')}: ${skippedYears[0].reason}`,
+          );
+        onSaved();
+        return;
+      }
+      const res = await createHoliday(body);
+      const skipped = res.data?.repeatSkipped ?? [];
+      toast.success(
+        repeatYearly && canRepeat
+          ? 'Đã tạo ngày lễ lặp hằng năm và cập nhật lịch của nhân viên liên quan.'
+          : 'Đã tạo ngày lễ và cập nhật lịch của nhân viên liên quan.',
+      );
+      if (skipped.length)
+        toast.warning(
+          `Chưa tạo được năm ${skipped.map((s) => s.year).join(', ')} (đang có đơn nghỉ hoặc công tác đã duyệt trùng ngày). Hệ thống sẽ thử lại mỗi ngày.`,
+        );
       onSaved();
     } catch (e) {
       setError(classifyScheduleError(e).message);
@@ -142,7 +201,11 @@ function HolidayForm({
               options={KIND_OPTIONS}
               value={kind}
               clearable={false}
-              onChange={(v) => v && setKind(v as HrmHolidayKind)}
+              onChange={(v) => {
+                if (!v) return;
+                setKind(v as HrmHolidayKind);
+                if (!REPEATABLE_KINDS.includes(v as HrmHolidayKind)) setRepeatYearly(false);
+              }}
             />
           </Field>
           <Field label="Từ ngày">
@@ -203,6 +266,49 @@ function HolidayForm({
             </Field>
           ) : null}
           <Checkbox checked={paid} onChange={setPaid} label="Hưởng lương ngày lễ" />
+          {editing ? (
+            canApplyFollowing ? (
+              <div className="flex flex-col gap-1">
+                <Checkbox checked={followingYears} onChange={setFollowingYears} label="Áp dụng cho các năm sau" />
+                <div className="text-[13px] text-slate-500">
+                  Cập nhật luôn khuôn lặp hằng năm và các năm sau đang áp dụng; năm nào vướng kỳ công đã khoá hoặc đơn đã
+                  duyệt sẽ được bỏ qua. Không tích thì chỉ sửa năm này và năm này không bị sinh lại.
+                </div>
+              </div>
+            ) : editing.seriesId ? (
+              <div className="text-[13px] text-slate-500">
+                Dòng này thuộc ngày lễ lặp hằng năm: chỉ sửa năm này, và chỉ đổi ngày trong cùng năm.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <Checkbox
+                  checked={repeatYearly && canRepeat}
+                  onChange={setRepeatYearly}
+                  disabled={!canRepeat}
+                  label="Lặp lại hằng năm"
+                />
+                <div className="text-[13px] text-slate-500">
+                  {canRepeat
+                    ? 'Bật thì ngày lễ này lặp theo ngày dương lịch và hệ thống tự tạo các năm sau; ngày lễ tính theo âm lịch như Tết, Giỗ Tổ cần tạo lại mỗi năm.'
+                    : 'Loại Tết và Bù đổi ngày theo từng năm nên không lặp tự động; hãy tạo riêng mỗi năm.'}
+                </div>
+              </div>
+            )
+          ) : (
+            <div className="flex flex-col gap-1">
+              <Checkbox
+                checked={repeatYearly && canRepeat}
+                onChange={setRepeatYearly}
+                disabled={!canRepeat}
+                label="Lặp lại hằng năm"
+              />
+              <div className="text-[13px] text-slate-500">
+                {canRepeat
+                  ? 'Lặp theo ngày dương lịch; ngày lễ tính theo âm lịch như Tết, Giỗ Tổ cần tạo lại mỗi năm.'
+                  : 'Loại Tết và Bù đổi ngày theo từng năm nên không lặp tự động; hãy tạo riêng mỗi năm.'}
+              </div>
+            </div>
+          )}
           <Field label="Ghi chú (tuỳ chọn)">
             <textarea className={textareaClass} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
@@ -217,7 +323,7 @@ function HolidayForm({
           Quay lại danh sách
         </Button>
         <Button disabled={busy} onClick={() => void save()}>
-          {busy ? 'Đang lưu…' : 'Lưu ngày lễ'}
+          {busy ? 'Đang lưu…' : editing ? 'Lưu thay đổi' : 'Lưu ngày lễ'}
         </Button>
       </div>
       {guard.confirm}
@@ -245,6 +351,7 @@ export function HolidaysManager({
   onChanged: () => void;
 }) {
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<HrmHolidayRow | null>(null);
   const [year, setYear] = useState(() => Number(todayIso().slice(0, 4)));
   const [status, setStatus] = useState('ALL');
   const [rows, setRows] = useState<HrmHolidayRow[] | null>(null);
@@ -274,13 +381,28 @@ export function HolidaysManager({
   useEffect(() => {
     if (open) {
       setCreating(false);
+      setEditing(null);
     }
   }, [open]);
+  const formOpen = creating || editing !== null;
   useEffect(() => {
-    if (open && !creating) void load();
-  }, [open, creating, load]);
+    if (open && !formOpen) void load();
+  }, [open, formOpen, load]);
 
   const shiftCodeOf = useMemo(() => new Map(shifts.map((s) => [s.id, s.code])), [shifts]);
+
+  async function stopRepeat(row: HrmHolidayRow) {
+    try {
+      const res = await stopHolidaySeries(row.seriesId ?? '');
+      toast.success(
+        `Đã dừng lặp ${row.name}; huỷ ${res.data.cancelledCount} năm sau. Các năm đã qua và năm đang diễn ra được giữ lại.`,
+      );
+      onChanged();
+      await load();
+    } catch (e) {
+      setError(classifyScheduleError(e).message);
+    }
+  }
 
   async function cancel(row: HrmHolidayRow, reason?: string) {
     try {
@@ -301,20 +423,26 @@ export function HolidaysManager({
     >
       <DialogContent className="@container h-[min(88dvh,760px)] max-w-5xl" aria-label="Lịch lễ và Tết">
         <DialogHeader className="shrink-0 border-b border-slate-200 bg-slate-50 px-6 py-4">
-          <DialogTitle className="text-lg">{creating ? 'Tạo ngày lễ, Tết' : 'Lịch lễ và Tết'}</DialogTitle>
+          <DialogTitle className="text-lg">{editing ? 'Sửa ngày lễ' : creating ? 'Tạo ngày lễ, Tết' : 'Lịch lễ và Tết'}</DialogTitle>
         </DialogHeader>
-        {creating ? (
+        {formOpen ? (
           <HolidayForm
+            key={editing?.id ?? 'new'}
+            editing={editing}
             shifts={shifts}
             units={units}
             employeeOptions={employeeOptions}
             employeesLoading={employeesLoading}
             employeesError={employeesError}
-            onCancel={() => setCreating(false)}
+            onCancel={() => {
+              setCreating(false);
+              setEditing(null);
+            }}
             onState={setFormState}
             onSaved={() => {
               onChanged();
               setCreating(false);
+              setEditing(null);
             }}
           />
         ) : (
@@ -365,7 +493,18 @@ export function HolidaysManager({
                     {rows.map((h) => (
                       <tr key={h.id} className="hover:bg-slate-50">
                         <td className="border-b border-slate-100 px-3 py-2">
-                          <div className="font-semibold text-slate-900">{h.name}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-slate-900">{h.name}</span>
+                            {h.repeatYearly ? (
+                              <span className="inline-flex rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[12px] font-medium text-blue-700">
+                                Lặp hằng năm
+                              </span>
+                            ) : h.seriesId ? (
+                              <span className="inline-flex rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[12px] font-medium text-slate-500">
+                                Đã dừng lặp
+                              </span>
+                            ) : null}
+                          </div>
                           {h.note ? <div className="text-[12px] text-slate-500">{h.note}</div> : null}
                         </td>
                         <td className="border-b border-slate-100 px-3 py-2">{HOLIDAY_KIND_LABELS[h.kind]}</td>
@@ -393,23 +532,49 @@ export function HolidaysManager({
                           </span>
                         </td>
                         <td className="border-b border-slate-100 px-3 py-2">
-                          {h.status !== 'CANCELLED' ? (
-                            <Popconfirm
-                              title={`Hủy ngày lễ ${h.name}?`}
-                              description="Lịch ngày lễ của nhân viên liên quan sẽ được gỡ. Nhập lý do hủy."
-                              okText="Hủy ngày lễ"
-                              cancelText="Không"
-                              okType="danger"
-                              placement="left"
-                              reasonRequired
-                              reasonLabel="Lý do hủy"
-                              onConfirm={(reason) => cancel(h, reason)}
-                            >
-                              <Button size="sm" variant="destructive">
-                                Hủy
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {h.status !== 'CANCELLED' ? (
+                              <Button size="sm" variant="outline" onClick={() => setEditing(h)}>
+                                Sửa
                               </Button>
-                            </Popconfirm>
-                          ) : null}
+                            ) : null}
+                            {h.status !== 'CANCELLED' ? (
+                              <Popconfirm
+                                title={h.repeatYearly ? `Huỷ riêng năm này của ${h.name}?` : `Hủy ngày lễ ${h.name}?`}
+                                description={
+                                  h.repeatYearly
+                                    ? 'Chỉ huỷ ngày lễ của năm này; các năm khác vẫn giữ và năm này sẽ không được sinh lại. Nhập lý do hủy.'
+                                    : 'Lịch ngày lễ của nhân viên liên quan sẽ được gỡ. Nhập lý do hủy.'
+                                }
+                                okText={h.repeatYearly ? 'Huỷ riêng năm này' : 'Hủy ngày lễ'}
+                                cancelText="Không"
+                                okType="danger"
+                                placement="left"
+                                reasonRequired
+                                reasonLabel="Lý do hủy"
+                                onConfirm={(reason) => cancel(h, reason)}
+                              >
+                                <Button size="sm" variant="destructive">
+                                  {h.repeatYearly ? 'Huỷ riêng năm này' : 'Hủy'}
+                                </Button>
+                              </Popconfirm>
+                            ) : null}
+                            {h.repeatYearly && h.seriesId ? (
+                              <Popconfirm
+                                title={`Dừng lặp ${h.name} từ năm sau?`}
+                                description="Các năm sau hôm nay sẽ bị huỷ và không sinh thêm. Các năm đã qua và năm đang diễn ra được giữ lại."
+                                okText="Dừng lặp"
+                                cancelText="Không"
+                                okType="danger"
+                                placement="left"
+                                onConfirm={() => stopRepeat(h)}
+                              >
+                                <Button size="sm" variant="outline">
+                                  Dừng lặp từ năm sau
+                                </Button>
+                              </Popconfirm>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     ))}

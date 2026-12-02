@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import {
   calendarDatesOf,
   computeOvertimeTime,
+  computeRemoteTime,
   computeRequestTime,
   computeTripTime,
   deriveOvertimeTime,
@@ -540,5 +541,42 @@ describe('computeTripTime: thứ Bảy ca ngắn', () => {
     );
     expect(r.errors).toEqual([]);
     expect(r.totalDays).toBe(2);
+  });
+});
+
+describe('computeRemoteTime: số ngày làm việc từ xa theo ca (không chặn gửi đơn)', () => {
+  const remote = (days: RequestShiftDay[], from: [string, string], to: [string, string]) =>
+    computeRemoteTime(days, at(...from), at(...to), TZ);
+
+  it('cả ngày 08:00-17:00 là 1 ngày (480 phút); nửa ngày sáng hoặc chiều là 0.5 ngày (240 phút)', () => {
+    const day = [workDay('2026-10-12')];
+    expect(remote(day, ['2026-10-12', '08:00'], ['2026-10-12', '17:00'])).toMatchObject({ totalDays: 1, totalMinutes: 480, errors: [] });
+    expect(remote(day, ['2026-10-12', '08:00'], ['2026-10-12', '12:00'])).toMatchObject({ totalDays: 0.5, totalMinutes: 240, errors: [] });
+    expect(remote(day, ['2026-10-12', '13:00'], ['2026-10-12', '17:00'])).toMatchObject({ totalDays: 0.5, totalMinutes: 240 });
+    expect(remote(day, ['2026-10-12', '08:00'], ['2026-10-12', '12:00']).days).toEqual([{ date: '2026-10-12', kind: 'WORK', minutes: 240, quantity: 0.5 }]);
+  });
+
+  it('nhiều ngày: ngày nghỉ và ngày lễ chỉ là cảnh báo, ngày đầu/cuối một phần ra 0.5', () => {
+    const days = [workDay('2026-10-15'), workDay('2026-10-16'), off('2026-10-17'), off('2026-10-18'), workDay('2026-10-19')];
+    const result = remote(days, ['2026-10-15', '13:00'], ['2026-10-19', '12:00']);
+    expect(result.days.map((d) => [d.date, d.quantity])).toEqual([
+      ['2026-10-15', 0.5],
+      ['2026-10-16', 1],
+      ['2026-10-17', 0],
+      ['2026-10-18', 0],
+      ['2026-10-19', 0.5],
+    ]);
+    expect(result.totalDays).toBe(2);
+    expect(result.warnings).toHaveLength(2);
+    expect(result.errors).toEqual([]);
+  });
+
+  it('ngày chưa phân ca và khoảng ngoài ca không có phần remote, chỉ cảnh báo; khoảng không có giờ làm nào thì totalDays = 0', () => {
+    const noShiftResult = remote([noShift('2026-10-12')], ['2026-10-12', '08:00'], ['2026-10-12', '17:00']);
+    expect(noShiftResult).toMatchObject({ totalDays: 0, errors: [] });
+    expect(noShiftResult.warnings.join(' ')).toContain('Chưa phân ca');
+    const outside = remote([workDay('2026-10-12')], ['2026-10-12', '18:00'], ['2026-10-12', '20:00']);
+    expect(outside).toMatchObject({ totalDays: 0, totalMinutes: 0, errors: [] });
+    expect(outside.warnings.join(' ')).toContain('không nằm trong giờ làm việc');
   });
 });

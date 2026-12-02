@@ -34,6 +34,8 @@ export interface ProxyRequestDialogProps {
   readonly leaveTypes: LeaveTypeItem[];
   readonly shifts: ShiftItem[];
   readonly projects: LinkableProject[];
+  /** Loại đơn máy chủ báo người dùng tạo hộ được (có phạm vi khác rỗng). Bỏ trống: hiện đủ các loại. */
+  readonly kinds?: readonly ProxyKind[];
   readonly onSubmitted: (result: RequestFormResult) => void | Promise<void>;
   readonly onAbandoned: (message: string) => void | Promise<void>;
 }
@@ -44,8 +46,12 @@ export interface ProxyRequestDialogProps {
  * và lý do khi gửi nên giao diện chỉ là lớp dẫn đường.
  */
 export function ProxyRequestDialog(props: ProxyRequestDialogProps) {
-  const { open, onOpenChange } = props;
-  const [kind, setKind] = useState<ProxyKind>('leave');
+  const { open, onOpenChange, kinds } = props;
+  const kindOptions = useMemo(
+    () => (kinds ? PROXY_KIND_OPTIONS.filter((o) => kinds.includes(o.value)) : PROXY_KIND_OPTIONS),
+    [kinds],
+  );
+  const [kind, setKind] = useState<ProxyKind>(kindOptions[0]?.value ?? 'leave');
   const [employeeId, setEmployeeId] = useState('');
   const [reason, setReason] = useState('');
   const [step, setStep] = useState<'pick' | 'form'>('pick');
@@ -54,6 +60,11 @@ export function ProxyRequestDialog(props: ProxyRequestDialogProps) {
   const [error, setError] = useState('');
   const [balances, setBalances] = useState<ReturnType<typeof leaveBalancesOf>>({});
   const [balancesLoading, setBalancesLoading] = useState(false);
+
+  // Loại đang chọn không còn được phép (máy chủ vừa báo lại) thì chuyển sang loại đầu tiên được phép.
+  useEffect(() => {
+    if (kindOptions.length && !kindOptions.some((o) => o.value === kind)) setKind(kindOptions[0].value);
+  }, [kindOptions, kind]);
 
   // Mỗi lần mở là một lần làm mới: không giữ nhân viên và lý do của lần trước.
   useEffect(() => {
@@ -139,7 +150,7 @@ export function ProxyRequestDialog(props: ProxyRequestDialogProps) {
                 <span className="font-semibold text-slate-700">Loại đơn</span>
                 <SearchableSelect
                   height={36}
-                  options={PROXY_KIND_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                  options={kindOptions.map((o) => ({ value: o.value, label: o.label }))}
                   value={kind}
                   onChange={(v) => v && setKind(v as ProxyKind)}
                   clearable={false}

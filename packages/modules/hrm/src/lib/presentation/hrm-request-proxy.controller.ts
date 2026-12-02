@@ -22,7 +22,7 @@ const meta = (req: Request) => ({ requestId: req.headers['x-request-id'] as stri
 export class HrmRequestProxyController {
   constructor(private readonly ctx: HrmContextService) {}
 
-  /** Nhân viên người dùng được tạo hộ cho loại đơn này. 403 khi không có quyền tạo hộ. */
+  /** Nhân viên người dùng được tạo hộ cho loại đơn này. 403 khi không có quyền hoặc chưa được cấu hình tạo hộ. */
   @RequirePermission('hrm.read')
   @Get('candidates')
   async candidates(@Req() req: Request, @Query('kind') kind?: string, @Query('q') q?: string) {
@@ -31,6 +31,18 @@ export class HrmRequestProxyController {
     const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.read');
     const data = await this.ctx.proxyScope.candidates({ pool, tenantId, principal }, kind, q ?? '');
     return { data, meta: meta(req) };
+  }
+
+  /**
+   * Các loại đơn người dùng đang tạo hộ được (có phạm vi khác rỗng). Giao diện chỉ hiện nút "Tạo đơn hộ" khi danh sách
+   * này khác rỗng. Không bao giờ 403: không có quyền hoặc chưa được cấu hình thì `kinds` rỗng.
+   */
+  @RequirePermission('hrm.read')
+  @Get('capabilities')
+  async capabilities(@Req() req: Request) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.read');
+    const kinds = await this.ctx.proxyScope.capabilities({ pool, tenantId, principal });
+    return { data: { kinds }, meta: meta(req) };
   }
 
   /** Cấu hình hiện có kèm danh sách đơn vị để chọn phạm vi. */

@@ -1,6 +1,8 @@
 import {
   HRM_ROLE_TEMPLATES,
+  TENANT_MODULE_PRESETS,
   TENANT_PERMISSION_ACTIONS,
+  expandTenantActions,
   invalidHrmTemplateActions,
 } from '@enterprise-platform/contracts-identity';
 import { TenantAuthorizationService, hrmTemplateId } from './tenant-authorization';
@@ -139,5 +141,80 @@ describe('seedHrmRoleTemplates đồng bộ vai trò mẫu đã có', () => {
     const result = await service.seedHrmRoleTemplates('t', 'a', true);
     expect(result.updated).toEqual([]);
     expect(result.created).toEqual([]);
+  });
+});
+
+describe('Quyền hrm.self.leave (xem phép năm và quỹ nghỉ bù của chính mình)', () => {
+  const action = TENANT_PERMISSION_ACTIONS.find((a) => a.key === 'hrm.self.leave');
+
+  it('có trong danh mục, nhóm Phép và đơn, nhãn tiếng Việt, không phải quyền nâng cao', () => {
+    expect(action).toMatchObject({
+      group: 'Nhân sự & Công · Phép và đơn',
+      label: 'Xem phép năm và quỹ nghỉ bù của chính mình',
+    });
+  });
+
+  it('thuộc họ hrm.self.*: kéo theo quyền vào HRM và hrm.self.read, không kéo theo quyền toàn tenant', () => {
+    const effective = expandTenantActions(['hrm.self.leave']);
+    expect(effective).toEqual(expect.arrayContaining(['hrm.self.leave', 'hrm.self.read', 'hrm.read']));
+    for (const wide of ['hrm.leave.read', 'hrm.comp_off.view', 'hrm.leave.manage'])
+      expect(effective).not.toContain(wide);
+  });
+
+  it('quyền toàn tenant không tự cấp quyền của chính mình (hai quyền độc lập)', () => {
+    for (const manager of ['hrm.leave.read', 'hrm.leave.manage', 'hrm.comp_off.view', 'hrm.comp_off.adjust'])
+      expect(expandTenantActions([manager])).not.toContain('hrm.self.leave');
+  });
+
+  it('mọi vai trò mẫu HRM đều có quyền sau khi mở rộng (vì ai cũng là nhân viên), kể cả Nhân viên mặc định', () => {
+    // Vai trò quản trị có hrm.manage (bao hàm mọi quyền HRM); các vai trò còn lại có quyền trực tiếp.
+    for (const template of HRM_ROLE_TEMPLATES)
+      expect(expandTenantActions(template.actions)).toContain('hrm.self.leave');
+    expect(HRM_ROLE_TEMPLATES.find((t) => t.key === 'employee')?.actions).toContain('hrm.self.leave');
+  });
+
+  it('gói chọn nhanh "Cá nhân" có quyền; gói quản lý không tự thêm', () => {
+    const preset = (id: string) => TENANT_MODULE_PRESETS.find((p) => p.id === id)?.actionKeys ?? [];
+    expect(preset('hrm-self')).toContain('hrm.self.leave');
+    expect(preset('hrm-manager')).not.toContain('hrm.self.leave');
+  });
+
+  it('sync vai trò mẫu: vai trò Nhân viên đã có sẽ được bổ sung quyền mới, không gỡ quyền đang có', async () => {
+    const actions = new Map<string, Set<string>>();
+    const roles = new Set<string>();
+    const service = new TenantAuthorizationService(async () => {
+      throw new Error('unused');
+    });
+    jest.spyOn(service as never, 'audit' as never).mockImplementation((async () => undefined) as never);
+    jest.spyOn(service, 'mutate').mockImplementation(async (_t, _a, op) =>
+      op({
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('INSERT INTO core_schema.roles')) {
+            const id = params[0] as string;
+            if (roles.has(id)) return { rowCount: 0, rows: [] };
+            roles.add(id);
+            return { rowCount: 1, rows: [] };
+          }
+          if (sql.startsWith('INSERT INTO core_schema.permission_actions')) {
+            const set = actions.get(params[0] as string) ?? new Set<string>();
+            set.add(params[1] as string);
+            actions.set(params[0] as string, set);
+            return { rowCount: 1, rows: [] };
+          }
+          if (sql.startsWith('SELECT action_key FROM core_schema.permission_actions'))
+            return { rows: [...(actions.get(params[0] as string) ?? [])].map((action_key) => ({ action_key })), rowCount: 1 };
+          if (sql.startsWith('SELECT id FROM core_schema.permissions')) return { rowCount: 1, rows: [{ id: params[0] }] };
+          return { rowCount: 1, rows: [] };
+        },
+      } as never),
+    );
+    await service.seedHrmRoleTemplates('t', 'a');
+    const employee = actions.get(hrmTemplateId('permission', 'employee'))!;
+    employee.delete('hrm.self.leave'); // vai trò tạo trước khi có quyền mới
+    const result = await service.seedHrmRoleTemplates('t', 'a', true);
+    const updated = result.updated.find((u) => u.name === 'HRM - Nhân viên');
+    expect(updated?.added).toEqual(['hrm.self.leave']);
+    expect(updated?.removed).toEqual([]);
+    expect(employee.has('hrm.self.leave')).toBe(true);
   });
 });

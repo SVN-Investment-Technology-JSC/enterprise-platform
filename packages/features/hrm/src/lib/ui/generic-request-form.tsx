@@ -80,7 +80,10 @@ export function GenericRequestForm({
           fromAt={fromAt}
           toAt={toAt}
           onChange={onTimeChange}
-          showPreview={false}
+          // Loại làm việc từ xa hiện "Số ngày làm việc từ xa" (máy chủ tính theo ca như đơn nghỉ, không chặn gửi đơn);
+          // loại tuỳ chỉnh khác chỉ ghi nhận khoảng thời gian.
+          kind={type.isRemote ? 'remote' : undefined}
+          showPreview={type.isRemote === true}
           disabled={disabled}
         />
       )}

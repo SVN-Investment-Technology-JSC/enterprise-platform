@@ -185,6 +185,66 @@ export async function resolveCustomTime(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Làm việc từ xa: chống trùng
+// ---------------------------------------------------------------------------------------------------------------
+
+const REMOTE_STATUS_LABEL: Record<string, string> = { PENDING: 'đang chờ duyệt', APPROVED: 'đã duyệt' };
+const vnDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+const vnRange = (from: string, to: string) => (from === to ? vnDate(from) : `${vnDate(from)} - ${vnDate(to)}`);
+
+/**
+ * Đơn làm việc từ xa (loại có cờ `is_remote`) đổi ký hiệu bảng công của ngày nên không được chồng ngày: một người không có
+ * hai đơn làm việc từ xa cùng chờ duyệt hoặc đã duyệt trùng ngày, và không trùng ngày nghỉ phép hoặc công tác đang chờ
+ * hoặc đã duyệt (nghỉ phép, công tác thắng ký hiệu ON nên đơn từ xa trùng ngày đó vô nghĩa). Ném 409 tiếng Việt.
+ * Gọi trong giao dịch đã khoá nhân viên, sau `resolveCustomTime`.
+ */
+export async function assertNoRemoteOverlap(
+  db: Db,
+  tenant: string,
+  employeeId: string,
+  time: Pick<CustomTime, 'fromAt' | 'toAt' | 'fromDate' | 'toDate'>,
+): Promise<void> {
+  if (!time.fromAt || !time.toAt || !time.fromDate || !time.toDate) return;
+  const remote = (
+    await db.query(
+      `SELECT q.type_name, q.status,
+              to_char(q.from_at AT TIME ZONE $5, 'YYYY-MM-DD') AS from_date,
+              to_char((q.to_at - interval '1 millisecond') AT TIME ZONE $5, 'YYYY-MM-DD') AS to_date
+         FROM hrm_schema.custom_requests q
+         JOIN hrm_schema.request_reason_categories c ON c.tenant_id = q.tenant_id AND c.id = q.type_id AND c.is_remote
+        WHERE q.tenant_id = $1 AND q.employee_id = $2 AND q.status IN ('PENDING','APPROVED')
+          AND q.from_at < $4::timestamptz AND q.to_at > $3::timestamptz
+        ORDER BY q.from_at LIMIT 1`,
+      [tenant, employeeId, time.fromAt, time.toAt, DEFAULT_TIMEZONE],
+    )
+  ).rows[0];
+  if (remote)
+    throw new ConflictException(
+      `Đã có đơn ${String(remote.type_name).toLowerCase()} ${REMOTE_STATUS_LABEL[remote.status] ?? String(remote.status).toLowerCase()} (${vnRange(remote.from_date, remote.to_date)}) trùng thời gian với đơn này; hai đơn làm việc từ xa không được chồng giờ`,
+    );
+  const busy = (
+    await db.query(
+      `SELECT kind, status, from_date, to_date FROM (
+         SELECT 'nghỉ phép' AS kind, status, to_char(from_date,'YYYY-MM-DD') AS from_date, to_char(to_date,'YYYY-MM-DD') AS to_date
+           FROM hrm_schema.leave_requests
+          WHERE tenant_id = $1 AND employee_id = $2 AND status IN ('PENDING','APPROVED')
+            AND daterange(from_date, to_date, '[]') && daterange($3::date, $4::date, '[]')
+         UNION ALL
+         SELECT 'công tác', status, to_char(from_date,'YYYY-MM-DD'), to_char(to_date,'YYYY-MM-DD')
+           FROM hrm_schema.business_trip_requests
+          WHERE tenant_id = $1 AND employee_id = $2 AND status IN ('PENDING','APPROVED')
+            AND daterange(from_date, to_date, '[]') && daterange($3::date, $4::date, '[]')
+       ) r ORDER BY from_date LIMIT 1`,
+      [tenant, employeeId, time.fromDate, time.toDate],
+    )
+  ).rows[0];
+  if (busy)
+    throw new ConflictException(
+      `Đã có đơn ${busy.kind} ${REMOTE_STATUS_LABEL[busy.status] ?? String(busy.status).toLowerCase()} (${vnRange(busy.from_date, busy.to_date)}) trùng ngày với đơn làm việc từ xa này; hãy chọn ngày khác`,
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Tạo đơn, duyệt
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -230,6 +290,7 @@ export async function createCustomRequest(
   const time = await resolveCustomTime(db, tenant, body.employeeId, type.time_mode, body);
   // Khoá tháng: không tạo đơn có ngày thuộc tháng đã chốt đơn từ hoặc đã khoá công.
   if (time.fromDate && time.toDate) await assertOpenRange(db, tenant, time.fromDate, time.toDate);
+  if (type.is_remote === true) await assertNoRemoteOverlap(db, tenant, body.employeeId, time);
   if (type.requires_attachment && !body.attachmentFileId)
     throw new BadRequestException('Loại đơn yêu cầu chứng từ đính kèm');
   if (body.attachmentFileId) {

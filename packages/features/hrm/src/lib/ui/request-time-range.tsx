@@ -24,7 +24,7 @@ export function useRequestTimePreview({
   fromAt: string;
   toAt: string;
   leaveTypeId?: string;
-  kind: 'leave' | 'ot' | 'trip';
+  kind: 'leave' | 'ot' | 'trip' | 'remote';
   showPreview?: boolean;
   /** Báo kết quả tính cho form cha; null khi chưa đủ dữ liệu hoặc đang tính. */
   onPreview?: (preview: HrmRequestTimePreview | null) => void;
@@ -107,9 +107,10 @@ export function RequestTimeRange({
   leaveTypeId?: string;
   /**
    * Loại đơn quyết định cách máy chủ tính: `leave` theo ca (bỏ ngày nghỉ), `ot` chỉ tính khoảng đã chọn và bắt lỗi khi trùng
-   * giờ ca, `trip` tính số ngày công tác theo ca (mỗi ngày cả ca hoặc nửa ca, ngày nghỉ và ngày lễ không tính) và báo lỗi khi sai khung ca.
+   * giờ ca, `trip` tính số ngày công tác theo ca (mỗi ngày cả ca hoặc nửa ca, ngày nghỉ và ngày lễ không tính) và báo lỗi khi sai khung ca,
+   * `remote` tính số ngày làm việc từ xa theo ca (cả ca = 1, nửa ca = 0,5; ngày nghỉ, lễ không tính) và không chặn gửi đơn.
    */
-  kind?: 'leave' | 'ot' | 'trip';
+  kind?: 'leave' | 'ot' | 'trip' | 'remote';
   showPreview?: boolean;
   fromLabel?: string;
   toLabel?: string;
@@ -200,9 +201,18 @@ export function RequestTimeRange({
           className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700"
         >
           <p className="font-semibold text-slate-900" data-testid="time-total">
-            {kind !== 'leave' ? 'Tổng thời gian: ' : ''}
-            {formatHours(preview.totalMinutes)} giờ
-            {preview.totalDays > 0 ? ` (${formatDays(preview.totalDays)} ngày công)` : ''}
+            {kind === 'remote' ? (
+              <>
+                Số ngày làm việc từ xa: {formatDays(preview.totalDays)} ngày
+                {preview.totalMinutes > 0 ? ` (${formatHours(preview.totalMinutes)} giờ)` : ''}
+              </>
+            ) : (
+              <>
+                {kind !== 'leave' ? 'Tổng thời gian: ' : ''}
+                {formatHours(preview.totalMinutes)} giờ
+                {preview.totalDays > 0 ? ` (${formatDays(preview.totalDays)} ngày công)` : ''}
+              </>
+            )}
           </p>
           {preview.errors.map((text) => (
             <p key={text} className="font-semibold text-rose-600">

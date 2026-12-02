@@ -1,18 +1,7 @@
 'use client';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { SearchableSelect, Popconfirm } from '@enterprise-platform/shared-ui';
-import { DatePickerInput } from '../ui/date-picker-input';
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  RefreshCw,
-  Search,
-} from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { directApproverIndex, withDirectApprover, type DirectApproverEntry } from '../direct-approver-view';
 import { HrmApiError, hrmFetch, hrmEmployeeOptions } from '../hrm-api';
 import { reviseHrmRequest } from '../hrm-request-revise-api';
@@ -25,33 +14,32 @@ import {
 } from '../hrm-approval-kinds';
 import { formatRequestPeriod } from '../request-time-format';
 import { isLeaveGroupFollower, leaveGroupSummary, overtimeGroupSummary } from '../leave-group-view';
+import { otPeriodCompact } from '../ot-request-view';
 import { useHrmPermissions } from '../hrm-permissions';
-import { Button } from '../ui/button';
 import { HrmActionDialog, type HrmAction } from '../ui/hrm-action-dialog';
+import { revisionKindOf } from '../request-revision-model';
 import { useProcedureProgress } from '../ui/procedure-progress-panel';
 import { ApprovalDetailPanel } from '../ui/approvals/approval-detail-panel';
-import { ApproverColumnCell } from '../ui/approvals/approver-list';
+import { ApprovalRow } from '../ui/approvals/approval-row';
+import { ApprovalFilterBar } from '../ui/approvals/approval-filter-bar';
+import { ApprovalDetailModal } from '../ui/approvals/approval-detail-modal';
+import { ApprovalStatCards, type ApprovalStatCard } from '../ui/approvals/approval-stat-cards';
+import { ApprovalTable } from '../ui/approvals/approval-table';
+import { ApprovalFooter } from '../ui/approvals/approval-footer';
+import { useIsNarrow, useTableFit } from '../ui/approvals/use-table-fit';
 import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
 import { useDirectApprovals } from '../ui/approvals/use-direct-approvals';
-import { compareApprovalSummaries } from '../approver-status-view';
+import { kindCounts, nextSort, sortApprovals, type ApprovalSortKey, type ApprovalSortState } from '../ui/approvals/approval-list-model';
 import {
-  approverFallback,
-  rowApprovalSummary,
   withDirectRejecter,
   approvalCounts,
   filterApprovals,
-  initialsOf,
-  isOverdue,
-  isUnpaidOt,
-  kindChip,
+  isMine,
+  normalizeTab,
   pageOf,
   reasonColumns,
-  rowKindLabel,
-  states,
-  statusTone,
   type ActionAbility,
   type ApprovalFilter,
-  type ApprovalTab,
   type Link,
   type Raw,
   type Row,
@@ -64,16 +52,7 @@ import {
   isTerminalProcedureStatus,
   type ProcedureActionKind,
 } from '../procedure-progress-view';
-import { OnBehalfName } from '../ui/on-behalf-name';
 
-const PAGE_SIZE = 20;
-const CARD = 'rounded-2xl border border-slate-200/70 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]';
-
-const DECISION_OF: Partial<Record<ProcedureActionKind, string>> = {
-  APPROVE: 'APPROVE',
-  REJECT: 'REJECT',
-  // Trả lại: máy chủ tự ghi lý do vào trao đổi của đơn (xem POST /requests/:kind/:id/return).
-};
 
 export default function ApprovalsScreen() {
   // useSearchParams cần ranh giới Suspense để trang vẫn prerender được.
@@ -84,28 +63,11 @@ export default function ApprovalsScreen() {
   );
 }
 
-function FilterBox({ label, children, className = "min-w-[140px] flex-1" }: { label: string; children: React.ReactNode; className?: string }) {
-  return (
-    <div className={className}>
-      <span className="mb-1 block text-[12px] font-semibold text-slate-500">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 function ApprovalsContent() {
   const searchParams = useSearchParams();
   const kindFromQuery = approvalKindFromType(searchParams?.get('type'));
-  const rawTab = searchParams?.get('tab')?.toUpperCase();
-  const initialTab: ApprovalTab =
-    rawTab === 'ALL' ||
-    rawTab === 'MINE' ||
-    rawTab === 'PROCESSING' ||
-    rawTab === 'DONE' ||
-    rawTab === 'OVERDUE' ||
-    rawTab === 'DONE_MONTH'
-      ? (rawTab as ApprovalTab)
-      : 'MINE';
+  // Liên kết cũ ?tab=OVERDUE (và mọi giá trị lạ) rơi về tab mặc định "Chờ tôi duyệt".
+  const initialTab = normalizeTab(searchParams?.get('tab'));
 
   const permissions = useHrmPermissions(),
     permissionKey = permissions.actions.join('|');
@@ -114,6 +76,9 @@ function ApprovalsContent() {
     [panelError, setPanelError] = useState(''),
     [filter, setFilter] = useState<ApprovalFilter>({ tab: initialTab, kind: kindFromQuery, department: '', status: '', search: '', from: '', to: '' }),
     [currentStep, setCurrentStep] = useState(''),
+    [sort, setSort] = useState<ApprovalSortState | null>(null),
+    [noteDirty, setNoteDirty] = useState(false),
+    [autoRevise, setAutoRevise] = useState(false),
     [page, setPage] = useState(1),
     [detailKey, setDetailKey] = useState(''),
     [busy, setBusy] = useState(false),
@@ -147,20 +112,11 @@ function ApprovalsContent() {
   useEffect(() => {
     if (kindFromQuery) patch({ kind: kindFromQuery });
   }, [kindFromQuery]);
-  // ?tab=<nhóm đơn> từ liên kết ngoài module: chọn sẵn tab nhóm đơn tương ứng.
+  // ?tab=<nhóm đơn> từ liên kết ngoài module: chọn sẵn tab tương ứng; giá trị lạ hoặc đã bỏ (OVERDUE) rơi về mặc định.
+  const tabParam = searchParams?.get('tab') ?? '';
   useEffect(() => {
-    const tabParam = searchParams?.get('tab')?.toUpperCase();
-    if (
-      tabParam === 'ALL' ||
-      tabParam === 'MINE' ||
-      tabParam === 'PROCESSING' ||
-      tabParam === 'DONE' ||
-      tabParam === 'OVERDUE' ||
-      tabParam === 'DONE_MONTH'
-    ) {
-      patch({ tab: tabParam as ApprovalTab });
-    }
-  }, [searchParams]);
+    if (tabParam) patch({ tab: normalizeTab(tabParam) });
+  }, [tabParam]);
   const availableSources = useMemo(
     () => approvalSourcesFor(permissionKey ? permissionKey.split('|') : []),
     [permissionKey],
@@ -267,12 +223,15 @@ function ApprovalsContent() {
             const approver = approvedBy ? people.get(approvedBy) : undefined;
             const approvedByName = approver?.name || text(r.approvedByName) || text(r.approved_by_name) || '';
             // Đơn nghỉ nhiều khoản: hiện đủ các khoản và tổng số ngày; duyệt hay từ chối là áp dụng cho cả nhóm.
-            const group = leaveGroupSummary(r);
-            const otGroup = overtimeGroupSummary(r);
+            // Mỗi loại đơn chỉ dùng tóm tắt của mình: khoảng làm thêm không có `duration` nên nếu coi như khoản nghỉ sẽ ra "Số lượng nghỉ 0".
+            const kind = available[i].kind;
+            const group = kind === 'LEAVE' ? leaveGroupSummary(r) : null;
+            const otGroup = kind === 'OT' ? overtimeGroupSummary(r) : null;
+            const otPeriod = kind === 'OT' ? otPeriodCompact(r) : null;
             return {
               ...withDirectApprover(r, isPendingStatus(String(r.status)), directApprovers),
               ...(group ? { duration: group.totalDays, groupCount: group.count } : {}),
-              ...(otGroup ? { plannedMinutes: otGroup.totalMinutes, groupCount: otGroup.count } : {}),
+              ...(otGroup ? { plannedMinutes: otGroup.totalMinutes } : {}),
               // Đơn đã duyệt rồi bị huỷ hiệu lực: tách khỏi "Đã rút / hủy".
               status: r.status === 'CANCELLED' && reversedReasons.has(r.id) ? 'REVERSED' : r.status,
               reversalReason: reversedReasons.get(r.id),
@@ -283,7 +242,8 @@ function ApprovalsContent() {
               department: person?.department ?? '',
               approvedByName,
               created: r.createdAt || r.created_at || '',
-              period: group ? group.periods.join('\n') : otGroup ? otGroup.periods.join('\n') : formatRequestPeriod(r),
+              period: group ? group.periods.join('\n') : otPeriod ? otPeriod.lines.join('\n') : formatRequestPeriod(r),
+              ...(otPeriod ? { periodTitle: otPeriod.title } : {}),
               ...reasonColumns(available[i].kind, r),
               link: linkOf.get(`${available[i].kind}:${r.id}`),
             };
@@ -314,6 +274,7 @@ function ApprovalsContent() {
       setError(e.message);
     });
   }, [load]);
+
 
   const detail = useMemo(() => rows.find((r) => r.key === detailKey) ?? null, [rows, detailKey]);
 
@@ -356,59 +317,72 @@ function ApprovalsContent() {
     setThreadRefresh((n) => n + 1);
   }
 
-  async function procedureAction(r: Row, act: ProcedureActionKind, comment: string) {
+  /** Lỗi của một thao tác: hiện trong panel nếu đang mở đúng đơn đó, không thì ở thanh cảnh báo đầu trang. */
+  function fail(r: Row, message: string) {
+    if (r.key === detailKey) setPanelError(message);
+    else setError(message);
+  }
+
+  /**
+   * Duyệt hoặc từ chối một đơn, từ dòng danh sách hoặc từ panel. Đơn đang chạy quy trình đi qua Procedure Engine
+   * (`procedureActionable`), đơn duyệt trực tiếp gọi duyệt / từ chối của loại đơn (`eligible`); quyền vẫn do máy chủ kiểm.
+   * Ném `Error` kèm thông báo đã dịch để hộp thoại từ chối hiện lỗi; nơi gọi khác tự bắt.
+   */
+  async function decide(r: Row, act: Extract<ProcedureActionKind, 'APPROVE' | 'REJECT'>, note: string) {
+    const viaProcedure = procedureActionable(r);
     setBusy(true);
     setPanelError('');
+    setError('');
     try {
-      await hrmFetch(`/requests/${r.source.kind}/${r.id}/actions`, {
-        method: 'POST',
-        body: JSON.stringify(
-          procedureActionBody(act, { comment, idempotencyKey: crypto.randomUUID(), revision: procedureFieldsOf(r).revision ?? r.link?.revision }),
-        ),
-      });
-      const decision = DECISION_OF[act];
-      if (decision) await recordDecision(r, decision, comment);
-      await Promise.all([refreshDetailProgress(true), load()]);
+      if (viaProcedure) {
+        await hrmFetch(`/requests/${r.source.kind}/${r.id}/actions`, {
+          method: 'POST',
+          body: JSON.stringify(
+            procedureActionBody(act, { comment: note, idempotencyKey: crypto.randomUUID(), revision: procedureFieldsOf(r).revision ?? r.link?.revision }),
+          ),
+        });
+        await recordDecision(r, act, note);
+        await Promise.all([r.key === detailKey ? refreshDetailProgress(true) : Promise.resolve(), load()]);
+      } else {
+        await transition(r, act === 'APPROVE' ? 'approve' : 'reject', act === 'REJECT' ? { reason: note } : {});
+        await recordDecision(r, act, note);
+        await load();
+      }
     } catch (e) {
-      setPanelError(approvalErrorMessage(e, 'procedure'));
+      const message = approvalErrorMessage(e, viaProcedure ? 'procedure' : undefined);
+      fail(r, message);
       // 403/409: tiến độ có thể đã đổi (đã có người xử lý), làm mới để phản ánh.
-      void refreshDetailProgress(true);
-      throw e;
+      if (viaProcedure && r.key === detailKey) void refreshDetailProgress(true);
+      throw new Error(message);
     } finally {
       setBusy(false);
     }
+  }
+  const approveRow = (r: Row, note = '') => decide(r, 'APPROVE', note);
+  /** Nút Duyệt trên dòng: lỗi đã hiện ở thanh cảnh báo, không để lọt thành lỗi chưa bắt. */
+  const approveFromRow = async (r: Row) => {
+    try {
+      await approveRow(r);
+    } catch {
+      /* đã hiển thị */
+    }
+  };
+  /** Từ chối luôn hỏi lý do (bắt buộc) trong hộp thoại; `note` là ý kiến người duyệt đã gõ sẵn ở panel. */
+  function askReject(r: Row, note = '') {
+    setAction({
+      title: `Từ chối đơn của ${r.employeeName}`,
+      description: 'Từ chối sẽ kết thúc đơn, người nộp phải tạo đơn mới. Nếu chỉ cần sửa, hãy dùng Chỉnh sửa hoặc nhắn ở mục trao đổi.',
+      fields: [{ key: 'reason', label: 'Lý do từ chối', value: note }],
+      submit: async (v) => {
+        await decide(r, 'REJECT', (v.reason ?? '').trim());
+      },
+    });
   }
 
   async function transition(r: Row, target: 'approve' | 'reject', body: unknown = {}) {
     await hrmFetch(`/${r.source.path}/${r.id}/${target}`, { method: 'POST', body: JSON.stringify(body) });
   }
-  async function approve(r: Row, note: string) {
-    setBusy(true);
-    setPanelError('');
-    try {
-      await transition(r, 'approve');
-      await recordDecision(r, 'APPROVE', note);
-      await load();
-    } catch (e) {
-      setPanelError(approvalErrorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function reject(r: Row, note: string) {
-    setBusy(true);
-    setPanelError('');
-    try {
-      await transition(r, 'reject', { reason: note });
-      await recordDecision(r, 'REJECT', note);
-      await load();
-    } catch (e) {
-      setPanelError(approvalErrorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  /** Người duyệt chỉnh sửa đơn; "Lưu và phê duyệt" duyệt luôn và ghi ý kiến kèm như nút Phê duyệt. Lỗi hiện trong hộp thoại. */
+  /** Người duyệt chỉnh sửa đơn; "Lưu và phê duyệt" duyệt luôn và ghi ý kiến kèm như nút Duyệt. Lỗi hiện trong hộp thoại. */
   async function reviseRow(r: Row, fields: Record<string, unknown>, options: { approve: boolean; note: string }) {
     setBusy(true);
     setPanelError('');
@@ -465,14 +439,12 @@ function ApprovalsContent() {
     });
   }
 
-
-
-  // Số trên các tab không phụ thuộc bộ lọc Trạng thái, nếu không "Tất cả" đổi số khi người dùng chọn trạng thái.
-  const counts = useMemo(
-    () => approvalCounts(filterApprovals(rows, { ...filter, tab: 'ALL', status: '' }, ability), ability),
-    [rows, filter, permissionKey],
-  );
-  // Cột "Người duyệt": tóm tắt ai đã duyệt / đang chờ của các đơn đi qua quy trình (theo lô 100 hồ sơ, không N+1).
+  // Số trên tab "Chờ tôi duyệt" và trên thẻ thống kê không phụ thuộc bộ lọc Trạng thái, tab và loại đơn đang chọn (nếu không
+  // con số đổi theo từng lựa chọn của người dùng); vẫn theo tìm kiếm, phòng ban, bước duyệt và Ngày công.
+  const baseFilter = useMemo(() => filterApprovals(rows, { ...filter, tab: 'ALL', status: '', kind: '' }, ability), [rows, filter, permissionKey]);
+  const counts = useMemo(() => approvalCounts(baseFilter, ability), [baseFilter, permissionKey]);
+  const mineByKind = useMemo(() => kindCounts(baseFilter.filter((r) => isMine(r, ability))), [baseFilter, permissionKey]);
+  // Người duyệt chỉ hiện ở chi tiết: tóm tắt ai đã duyệt / đang chờ theo lô 100 hồ sơ, không N+1.
   const approvalSummaries = useApprovalSummaries(
     useMemo(() => rows.map((r) => instanceIdOf(r)), [rows]),
     rows,
@@ -481,303 +453,199 @@ function ApprovalsContent() {
     const id = instanceIdOf(r);
     return (id ? approvalSummaries.get(id) : undefined) ?? withDirectRejecter(r, directApprovals.summaryOf(r.source.kind, r.id));
   };
-  // Sắp xếp theo cột "Người duyệt": 1 tăng dần (ít người duyệt trước), -1 giảm dần, 0 giữ thứ tự mặc định.
-  const [approverSort, setApproverSort] = useState<0 | 1 | -1>(0);
   const filtered = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, permissionKey]);
-  const visible = useMemo(
-    () =>
-      approverSort
-        ? [...filtered].sort(
-            (a, b) => approverSort * compareApprovalSummaries(rowApprovalSummary(a, summaryOf(a)), rowApprovalSummary(b, summaryOf(b))),
-          )
-        : filtered,
-    // summaryOf đọc approvalSummaries.
-    [filtered, approverSort, approvalSummaries],
-  );
-  const paged = pageOf(visible, page, PAGE_SIZE);
+  const visible = useMemo(() => sortApprovals(filtered, sort), [filtered, sort]);
+  const narrow = useIsNarrow();
+  const { frameRef, areaRef, pageSize, frameHeight } = useTableFit(!narrow);
+  const paged = pageOf(visible, page, pageSize);
+  const currentPage = Math.min(page, paged.pages);
   const departments = useMemo(() => [...new Set(rows.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi')), [rows]);
   const selectable = paged.items.filter((r) => eligible(r));
   const allSelected = selectable.length > 0 && selectable.every((r) => selected.includes(r.key));
-
-  const tabs: { id: ApprovalTab; label: string; count: number }[] = [
-    { id: 'ALL', label: 'Tất cả', count: counts.all },
-    { id: 'MINE', label: 'Chờ tôi duyệt', count: counts.mine },
-    { id: 'PROCESSING', label: 'Đang xử lý', count: counts.processing },
-    { id: 'DONE', label: 'Đã xử lý', count: counts.done },
+  const selectedRows = rows.filter((r) => selected.includes(r.key) && eligible(r));
+  const cards: ApprovalStatCard[] = [
+    { id: 'ALL', label: 'Chờ tôi duyệt', count: counts.mine },
+    ...availableSources.map((s) => ({ id: s.kind, label: s.label, count: mineByKind[s.kind] ?? 0 })),
   ];
+  const filtering = Boolean(filter.search || filter.kind || filter.department || filter.status || filter.from || filter.to || currentStep);
+  const emptyText =
+    filter.tab === 'MINE' && !filtering ? 'Không có đơn nào cần bạn duyệt' : 'Không có đơn nào khớp bộ lọc.';
+  const refresh = () => void load().catch((e) => setError(e.message));
+  const canReverse = (r: Row) =>
+    r.status === 'APPROVED' && ['LEAVE', 'OT', 'BUSINESS_TRIP', 'ATTENDANCE', 'ADVANCE'].includes(r.source.kind) && permissions.can(r.source.permission);
+  const canAct = (r: Row) => eligible(r) || procedureActionable(r);
+  const openRow = (r: Row, revise = false) => {
+    setDetailKey(r.key);
+    setPanelError('');
+    setAutoRevise(revise);
+  };
+  const closeDetail = () => {
+    setDetailKey('');
+    setPanelError('');
+    setAutoRevise(false);
+    setNoteDirty(false);
+  };
+  const detailIndex = detail ? paged.items.findIndex((r) => r.key === detail.key) : -1;
+  const neighbour = (step: -1 | 1) => (detailIndex >= 0 ? paged.items[detailIndex + step] : undefined);
+  const prevRow = neighbour(-1);
+  const nextRow = neighbour(1);
+  const toggleSort = (key: ApprovalSortKey) => {
+    setSort((current) => nextSort(current, key));
+    setPage(1);
+  };
+  const clearSelection = () => setSelected([]);
+  /** Từ chối hàng loạt: một lý do bắt buộc áp cho mọi đơn đã chọn (duyệt trực tiếp), dừng ở lỗi đầu tiên. */
+  function askRejectSelected() {
+    const targets = selectedRows;
+    setAction({
+      title: `Từ chối ${targets.length} đơn đã chọn`,
+      description: 'Từ chối sẽ kết thúc đơn, người nộp phải tạo đơn mới. Lý do dưới đây được gửi cho tất cả các đơn đã chọn.',
+      fields: [{ key: 'reason', label: 'Lý do từ chối' }],
+      submit: async (v) => {
+        const reason = (v.reason ?? '').trim();
+        let done = 0;
+        try {
+          for (const r of targets) {
+            await transition(r, 'reject', { reason });
+            await recordDecision(r, 'REJECT', reason);
+            done++;
+          }
+          setSelected([]);
+        } catch (e) {
+          await load();
+          throw new Error(`Đã từ chối ${done} đơn; dừng tại lỗi: ${approvalErrorMessage(e)}`);
+        }
+        await load();
+      },
+    });
+  }
+  const actionDialog = action ? <HrmActionDialog action={action} onClose={() => setAction(null)} /> : null;
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-3 pb-4">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-[26px] font-extrabold leading-tight tracking-tight text-slate-900">Đơn từ cần xử lý</h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => void load().catch((e) => setError(e.message))} className="gap-1.5">
-            <RefreshCw className="size-3.5" />
-            <span>Làm mới</span>
-          </Button>
-          {permissions.can('hrm.leave.read') && (
-            <a
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#2563eb] hover:bg-slate-50"
-              href="/modules/hrm/leave?view=balances"
-            >
-              Quỹ phép
-            </a>
-          )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+            <FileText className="size-5" aria-hidden="true" />
+          </span>
+          <h1 className="text-[24px] font-extrabold leading-tight tracking-tight text-slate-900">Đơn từ cần xử lý</h1>
         </div>
       </div>
 
-
-
       {error && (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
-          {error}
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-[14px] font-semibold text-red-700">
+          <span className="min-w-0 break-words">{error}</span>
+          <button type="button" onClick={() => setError('')} className="shrink-0 text-[13px] font-semibold underline">
+            Đóng
+          </button>
         </div>
       )}
       {scopeWarning && (
-        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800">
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[14px] font-semibold text-amber-800">
           {scopeWarning}
         </div>
       )}
 
-      <div className="flex flex-wrap items-end gap-2.5" aria-label="Bộ lọc">
-        <FilterBox label="Tìm kiếm" className="min-w-[280px] flex-[2]">
-          <div className="flex h-[38px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-100">
-            <Search className="size-4 shrink-0 text-slate-400" />
-            <input
-              aria-label="Tìm đơn"
-              placeholder="Tên nhân viên, mã đơn"
-              value={filter.search}
-              onChange={(e) => patch({ search: e.target.value })}
-              className="h-full w-full bg-transparent text-[14px] outline-none placeholder:text-slate-400"
-            />
-          </div>
-        </FilterBox>
-        <FilterBox label="Loại đơn">
-          <SearchableSelect
-            value={filter.kind}
-            onChange={(v) => patch({ kind: v || '' })}
-            clearable
-            placeholder="Tất cả"
-            options={availableSources.map((s) => ({ value: s.kind, label: s.label }))}
-          />
-        </FilterBox>
-        <FilterBox label="Phòng ban">
-          <SearchableSelect
-            value={filter.department}
-            onChange={(v) => patch({ department: v || '' })}
-            clearable
-            placeholder="Tất cả"
-            options={departments.map((d) => ({ value: d, label: d }))}
-          />
-        </FilterBox>
-        <FilterBox label="Bước duyệt">
-          <SearchableSelect
-            value={currentStep}
-            onChange={(v) => setCurrentStep(v || '')}
-            clearable
-            placeholder="Tất cả"
-            options={stepOptions.map((name) => ({ value: name, label: name }))}
-          />
-        </FilterBox>
-        <FilterBox label="Trạng thái">
-          <SearchableSelect
-            value={filter.status}
-            onChange={(v) => patch({ status: v || '' })}
-            clearable
-            placeholder="Tất cả"
-            options={Object.entries(states)
-              .filter(([v]) => v !== 'PEER_CONFIRMED' && v !== 'CANCELLED')
-              .map(([value, label]) => ({ value, label }))}
-          />
-        </FilterBox>
-        <FilterBox label="Từ ngày">
-          <DatePickerInput aria-label="Từ ngày" height={38} value={filter.from} max={filter.to || undefined} onChange={(v: string) => patch({ from: v })} />
-        </FilterBox>
-        <FilterBox label="Đến ngày">
-          <DatePickerInput aria-label="Đến ngày" height={38} value={filter.to} min={filter.from || undefined} onChange={(v: string) => patch({ to: v })} />
-        </FilterBox>
-      </div>
+      <ApprovalFilterBar
+        filter={filter}
+        step={currentStep}
+        stepOptions={stepOptions}
+        departments={departments}
+        counts={counts}
+        onPatch={patch}
+        onStep={setCurrentStep}
+        onRefresh={refresh}
+      />
 
-      <div className="grid gap-3 xl:h-[calc(100dvh-320px)] xl:min-h-[520px] xl:grid-cols-[minmax(0,1fr)_430px]">
-        <section className={`${CARD} flex min-h-[420px] min-w-0 flex-col overflow-hidden`} aria-label="Danh sách đơn">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-3">
-            <div className="flex gap-1 text-sm" aria-label="Nhóm đơn">
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-pressed={filter.tab === t.id}
-                  data-testid={`tab-${t.id}`}
-                  onClick={() => patch({ tab: t.id })}
-                  className={`-mb-px border-b-2 px-3 py-2 transition-colors ${filter.tab === t.id ? 'border-[#2563eb] font-semibold text-[#2563eb]' : 'border-transparent font-medium text-slate-600 hover:text-slate-900'}`}
-                >
-                  {t.label} ({t.count})
-                </button>
-              ))}
-              {(filter.tab === 'OVERDUE' || filter.tab === 'DONE_MONTH') && (
-                <button
-                  type="button"
-                  data-testid="tab-card-filter"
-                  onClick={() => patch({ tab: 'ALL' })}
-                  className="-mb-px border-b-2 border-[#2563eb] px-3 py-2 font-semibold text-[#2563eb]"
-                  title="Bỏ lọc theo thẻ tổng quan"
-                >
-                  {filter.tab === 'OVERDUE' ? `Quá hạn (${counts.overdue})` : `Đã xử lý tháng này (${counts.doneThisMonth})`} ×
-                </button>
-              )}
-            </div>
-            <Popconfirm title={`Duyệt ${selected.length} đơn đã chọn?`} description="Các đơn liên kết Procedure được xử lý tại quy trình tương ứng." onConfirm={batch}>
-              <Button disabled={busy || !selected.length} className="h-8 gap-1.5 border-0 bg-emerald-600 text-xs text-white hover:bg-emerald-700">
-                <CheckCircle2 className="size-3.5" />
-                Duyệt đã chọn ({selected.length})
-              </Button>
-            </Popconfirm>
-          </div>
+      <ApprovalStatCards
+        cards={cards}
+        activeId={filter.kind || 'ALL'}
+        onSelect={(id) => patch({ kind: id === 'ALL' ? '' : id, tab: 'MINE' })}
+      />
 
-          <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[820px] border-collapse text-[14px]" aria-label="Danh sách đơn từ">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-left text-[13px] font-semibold text-slate-700">
-                <tr>
-                  <th className="w-10 px-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      aria-label="Chọn tất cả đơn được duyệt trong trang"
-                      checked={allSelected}
-                      disabled={busy || selectable.length === 0}
-                      onChange={(e) =>
-                        setSelected((prev) => [
-                          ...prev.filter((k) => !selectable.some((r) => r.key === k)),
-                          ...(e.target.checked ? selectable.map((r) => r.key) : []),
-                        ])
-                      }
-                    />
-                  </th>
-                  <th className="px-2 py-2.5">Nhân viên</th>
-                  <th className="px-2 py-2.5">Loại đơn</th>
-                  <th className="px-2 py-2.5">Thời gian</th>
-                  <th className="px-2 py-2.5">Lý do</th>
-                  <th className="px-2 py-2.5">Trạng thái</th>
-                  <th
-                    className="min-w-[180px] px-2 py-2.5"
-                    aria-sort={approverSort === 1 ? 'ascending' : approverSort === -1 ? 'descending' : 'none'}
-                  >
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 font-semibold hover:text-slate-900"
-                      title="Sắp xếp theo số người đã duyệt"
-                      onClick={() => {
-                        setApproverSort((prev) => (prev === 0 ? 1 : prev === 1 ? -1 : 0));
-                        setPage(1);
-                      }}
-                    >
-                      Người duyệt
-                      {approverSort === 1 ? (
-                        <ArrowUp className="size-3.5" aria-hidden="true" />
-                      ) : approverSort === -1 ? (
-                        <ArrowDown className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <ArrowUpDown className="size-3.5 text-slate-400" aria-hidden="true" />
-                      )}
-                    </button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  <tr>
-                    <td colSpan={7} className="px-3 py-10 text-center text-sm text-slate-500" role="status">
-                      Đang tải danh sách đơn...
-                    </td>
-                  </tr>
-                ) : paged.items.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-3 py-10 text-center text-sm text-slate-500">
-                      Không có đơn nào khớp bộ lọc.
-                    </td>
-                  </tr>
-                ) : (
-                  paged.items.map((r) => {
-                    const active = r.key === detailKey;
-                    return (
-                      <tr
-                        key={r.key}
-                        data-testid={`approval-row-${r.id}`}
-                        aria-selected={active}
-                        onClick={() => {
-                          setDetailKey(r.key);
-                          setPanelError('');
-                        }}
-                        className={`cursor-pointer border-b border-slate-100 align-middle transition-colors ${active ? 'bg-amber-50/70' : 'hover:bg-slate-50'}`}
-                      >
-                        <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Chọn đơn của ${r.employeeName}`}
-                            checked={selected.includes(r.key)}
-                            disabled={busy || !eligible(r)}
-                            onChange={(e) => setSelected((prev) => (e.target.checked ? [...prev, r.key] : prev.filter((k) => k !== r.key)))}
-                          />
-                        </td>
-                        <td className="px-2 py-2.5">
-                          <div className="flex items-center gap-2.5">
-                            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[12px] font-bold text-slate-600">{initialsOf(r.employeeName)}</span>
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-slate-900"><OnBehalfName name={r.employeeName} onBehalf={r.createdOnBehalf === true} byName={r.onBehalfByName} reason={r.onBehalfReason} /></p>
-                              <p className="truncate text-[12px] text-slate-500">{[r.employeeCode, r.department].filter(Boolean).join(' · ')}</p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-2 py-2.5">
-                          <span className={`inline-flex max-w-[170px] items-center truncate rounded-lg px-2.5 py-1 text-[13px] font-semibold ${kindChip(r.source.kind)}`}>{rowKindLabel(r)}</span>
-                        </td>
-                        <td className="px-2 py-2.5">
-                          <p className="whitespace-pre-line font-medium tabular-nums text-slate-900">{r.period || '—'}</p>
-                        </td>
-                        <td className="max-w-[200px] px-2 py-2.5">
-                          <p className="truncate text-slate-800" title={r.reasonLabel}>
-                            {r.reasonLabel}
-                            {isUnpaidOt(r) ? <span className="ml-1.5 rounded bg-amber-50 px-1 text-[12px] font-semibold text-amber-800">Không lương</span> : null}
-                          </p>
-                        </td>
-                        <td className="px-2 py-2.5">
-                          <span
-                            className={`inline-flex rounded-lg px-2.5 py-1 text-[13px] font-semibold ${statusTone(r.status)}`}
-                            title={r.reversalReason ? `Lý do: ${r.reversalReason}` : undefined}
-                          >
-                            {states[r.status] || r.status}
-                          </span>
-                          {isOverdue(r) ? <span className="ml-1.5 text-[12px] font-semibold text-rose-600">Quá hạn</span> : null}
-                        </td>
-                        <td className="px-2 py-2.5 align-top" data-testid={`approver-col-${r.id}`}>
-                          <ApproverColumnCell summary={summaryOf(r)} fallback={approverFallback(r)} />
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+      <section
+        ref={frameRef}
+        aria-label="Danh sách đơn"
+        style={frameHeight ? { height: frameHeight } : undefined}
+        className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+      >
+        {narrow ? (
+          <div ref={areaRef} className="p-2.5">
+            {loading ? (
+              <div role="status" aria-label="Đang tải danh sách đơn" className="space-y-2.5 py-2">
+                <span className="sr-only">Đang tải danh sách đơn...</span>
+                {[0, 1, 2].map((i) => (
+                  <span key={i} className="block h-20 animate-pulse rounded-2xl bg-slate-100" />
+                ))}
+              </div>
+            ) : paged.items.length === 0 ? (
+              <p className="px-4 py-12 text-center text-[16px] font-semibold text-slate-800">{emptyText}</p>
+            ) : (
+              <ul className="space-y-2.5" aria-label="Danh sách đơn từ">
+                {paged.items.map((r) => (
+                  <ApprovalRow
+                    key={r.key}
+                    row={r}
+                    active={r.key === detailKey}
+                    canAct={canAct(r)}
+                    selectable={eligible(r)}
+                    selected={selected.includes(r.key)}
+                    busy={busy}
+                    onOpen={() => openRow(r)}
+                    onToggleSelect={(checked) => setSelected((prev) => (checked ? [...prev, r.key] : prev.filter((k) => k !== r.key)))}
+                    onApprove={() => approveFromRow(r)}
+                    onReject={() => askReject(r)}
+                  />
+                ))}
+              </ul>
+            )}
           </div>
+        ) : (
+          <ApprovalTable
+            rows={paged.items}
+            loading={loading}
+            emptyText={emptyText}
+            emptyHint={filtering ? 'Thử bỏ bớt bộ lọc hoặc đổi từ khoá tìm kiếm.' : undefined}
+            sort={sort}
+            onSort={toggleSort}
+            areaRef={areaRef}
+            busy={busy}
+            selectedKeys={selected}
+            isSelectable={eligible}
+            allSelected={allSelected}
+            anySelectable={selectable.length > 0}
+            onToggleAll={(checked) =>
+              setSelected((prev) => [
+                ...prev.filter((k) => !selectable.some((r) => r.key === k)),
+                ...(checked ? selectable.map((r) => r.key) : []),
+              ])
+            }
+            onToggle={(r, checked) => setSelected((prev) => (checked ? [...prev, r.key] : prev.filter((k) => k !== r.key)))}
+            canAct={canAct}
+            canRevise={(r) => revisionKindOf(r.source.kind) !== null}
+            canReverse={canReverse}
+            onOpen={(r) => openRow(r)}
+            onApprove={approveFromRow}
+            onReject={(r) => askReject(r)}
+            onRevise={(r) => openRow(r, true)}
+            onReverse={reverse}
+          />
+        )}
+        <ApprovalFooter
+          selectedCount={selectedRows.length}
+          busy={busy}
+          rangeText={`Hiển thị ${paged.from}–${paged.to} trên ${visible.length} đơn`}
+          page={currentPage}
+          pages={paged.pages}
+          onPage={(next) => setPage(Math.min(Math.max(1, next), paged.pages))}
+          onClearSelection={clearSelection}
+          onApproveSelected={batch}
+          onRejectSelected={askRejectSelected}
+        />
+      </section>
 
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 px-3 py-2.5 text-[13px] text-slate-600">
-            <span>
-              Hiển thị {paged.from}–{paged.to} trên {visible.length} đơn
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button type="button" aria-label="Trang trước" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="flex size-8 items-center justify-center rounded-lg border border-slate-200 disabled:opacity-40">
-                <ChevronLeft className="size-4" />
-              </button>
-              <span className="flex size-8 items-center justify-center rounded-lg bg-amber-100 text-[13px] font-bold text-amber-900">{Math.min(page, paged.pages)}</span>
-              <button type="button" aria-label="Trang sau" disabled={page >= paged.pages} onClick={() => setPage((p) => Math.min(paged.pages, p + 1))} className="flex size-8 items-center justify-center rounded-lg border border-slate-200 disabled:opacity-40">
-                <ChevronRight className="size-4" />
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <div className="min-h-[420px] xl:min-h-0">
+      {detail ? (
+        <ApprovalDetailModal title={`Đơn của ${detail.employeeName}`} dirty={noteDirty} onClose={closeDetail} nested={actionDialog}>
           <ApprovalDetailPanel
             row={detail}
             progress={detailProgress}
@@ -785,27 +653,27 @@ function ApprovalsContent() {
             onRefreshProgress={(silent) => void refreshDetailProgress(silent)}
             busy={busy}
             error={panelError}
-            canDecide={detail ? eligible(detail) : false}
-            canProcedure={detail ? procedureActionable(detail) && !isTerminalProcedureStatus(detailProgress?.status) : false}
-            canReverse={Boolean(
-              detail &&
-                detail.status === 'APPROVED' &&
-                ['LEAVE', 'OT', 'BUSINESS_TRIP', 'ATTENDANCE', 'ADVANCE'].includes(detail.source.kind) &&
-                permissions.can(detail.source.permission),
-            )}
-            onApprove={(note) => (detail ? approve(detail, note) : Promise.resolve())}
-            onReject={(note) => (detail ? reject(detail, note) : Promise.resolve())}
-            onProcedureAction={(act, comment) => (detail ? procedureAction(detail, act, comment) : Promise.resolve())}
-            onRevise={(fields, options) => (detail ? reviseRow(detail, fields, options) : Promise.resolve())}
-            onReverse={() => detail && reverse(detail)}
+            canDecide={eligible(detail)}
+            canProcedure={procedureActionable(detail) && !isTerminalProcedureStatus(detailProgress?.status)}
+            canReverse={canReverse(detail)}
+            onApprove={(note) => approveRow(detail, note)}
+            onReject={(note) => askReject(detail, note)}
+            onRevise={(fields, options) => reviseRow(detail, fields, options)}
+            onReverse={() => reverse(detail)}
             onError={setPanelError}
+            onPrev={prevRow ? () => openRow(prevRow) : undefined}
+            onNext={nextRow ? () => openRow(nextRow) : undefined}
+            position={detailIndex >= 0 ? `${paged.from + detailIndex} / ${visible.length}` : undefined}
+            onDirtyChange={setNoteDirty}
+            autoRevise={autoRevise}
             threadRefresh={threadRefresh}
-            directApprovals={detail ? summaryOf(detail) : undefined}
-            highlightCommentId={linkedComment && linkedComment.requestId === detail?.id ? linkedComment.commentId : undefined}
+            directApprovals={summaryOf(detail)}
+            highlightCommentId={linkedComment && linkedComment.requestId === detail.id ? linkedComment.commentId : undefined}
           />
-        </div>
-      </div>
-      {action && <HrmActionDialog action={action} onClose={() => setAction(null)} />}
+        </ApprovalDetailModal>
+      ) : (
+        actionDialog
+      )}
     </div>
   );
 }

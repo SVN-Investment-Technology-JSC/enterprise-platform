@@ -102,6 +102,10 @@ function createFake() {
         );
       return result(created.map((r) => ({ id: r.id })));
     }
+    // Loại REMOTE mặc định (và lý do của nó) cho tenant mới: các test ở đây xét 7 loại hệ thống và loại tự tạo, nên coi như không tạo.
+    // Hành vi này được kiểm trên PostgreSQL thật ở hrm-remote-work.integration.spec.ts.
+    if (sql.includes("'GENERIC', $5::text, false, $6::jsonb")) return result([]);
+    if (sql.startsWith('INSERT INTO hrm_schema.request_reasons')) return result([]);
     if (sql.startsWith('INSERT INTO hrm_schema.request_reason_categories')) {
       const [tenant, code, name, description, timeMode, requiresAttachment, fields, icon, active, sortOrder] = params;
       const max = Math.max(0, ...rows.filter(live).map((r) => r.sort_order));

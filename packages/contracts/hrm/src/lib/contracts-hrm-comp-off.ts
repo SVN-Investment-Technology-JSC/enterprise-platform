@@ -406,3 +406,48 @@ export interface DecideHrmTripDayLinesRequest {
   /** Bắt buộc khi từ chối. */
   readonly note?: string;
 }
+
+/**
+ * Báo cáo làm thêm giờ và quỹ nghỉ bù của một tháng, một dòng mỗi nhân viên (nguồn của trang NGHI-BU trong bảng chấm công
+ * xuất lương). Giờ làm thêm theo chính sách của tháng (tháng đã chốt công thì theo ảnh chụp lúc chốt); số ngày nghỉ bù đã
+ * nghỉ lấy theo ngày nghỉ của đơn nghỉ bù đã duyệt, nên khớp với ô NB trên bảng công dù đơn có được trừ quỹ hay chưa.
+ */
+export interface HrmCompOffMonthRow {
+  readonly employeeId: string;
+  readonly employeeCode: string | null;
+  readonly employeeName: string | null;
+  /** Giờ làm thêm thực tế (chưa áp trần), giờ tính lương (đã áp trần), giờ vượt trần, giờ ca đêm. */
+  readonly actualOtHours: number;
+  readonly countedOtHours: number;
+  readonly excessOtHours: number;
+  readonly nightHours: number;
+  /** Cột "Giờ làm thêm/Ca đêm" của bảng công: giờ tính lương cộng giờ ca đêm. */
+  readonly payrollHours: number;
+  /** Ngày nghỉ bù đề xuất từ giờ vượt trần (chưa chắc đã chuyển vào quỹ). */
+  readonly proposedCompDays: number;
+  /** Tổng ngày nghỉ sau ca đêm của tháng (trừ vào ngày công). */
+  readonly nightRestDays: number;
+  /** Các ngày nghỉ sau ca đêm của tháng (yyyy-mm-dd) và phần ngày nghỉ (0,5 hoặc 1), để ghi chú trên bảng làm thêm giờ. */
+  readonly nightRestDates: readonly { readonly date: string; readonly fraction: number }[];
+  /** Ngày nghỉ bù đã duyệt rơi vào tháng (theo ngày nghỉ). */
+  readonly compOffDaysTaken: number;
+  /** Trong số đó, ngày của các đơn chưa có dòng nào trong sổ quỹ (tạo trước khi bật quản lý quỹ). */
+  readonly compOffDaysNotInFund: number;
+  /** Ngày nghỉ bù của đơn đang chờ duyệt rơi vào tháng. */
+  readonly compOffDaysPending: number;
+  /** Số ngày đã chuyển vào quỹ cho chính tháng này (ACCRUAL của tháng, đã trừ phần đảo). */
+  readonly fundAccruedForMonth: number;
+  /** Số dư quỹ còn dùng được và đang giữ chỗ tại thời điểm xem báo cáo (sổ quỹ không lưu số dư theo từng ngày). */
+  readonly fundAvailable: number;
+  readonly fundReserved: number;
+}
+
+export interface HrmCompOffMonthReport {
+  readonly month: string;
+  /** Quy tắc làm thêm và quỹ có bật ở tháng này không. */
+  readonly policyEnabled: boolean;
+  readonly fundEnabled: boolean;
+  /** Tháng đã chốt công: giờ làm thêm lấy từ ảnh chụp lúc chốt. */
+  readonly locked: boolean;
+  readonly rows: readonly HrmCompOffMonthRow[];
+}

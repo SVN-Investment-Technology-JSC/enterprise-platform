@@ -267,6 +267,14 @@ export function BoardGrid({
                             <UnitText text={view.text} />
                           </span>
                         )}
+                        {view.type === 'remote' && (
+                          <span
+                            data-testid="cell-remote"
+                            className="rounded bg-sky-100 px-1 py-0.5 font-mono text-[10px] font-bold leading-none text-sky-700"
+                          >
+                            {view.text}
+                          </span>
+                        )}
                         {view.type === 'text' &&
                           (future && day.shiftCode ? (
                             <span data-testid="cell-shift-code" className="truncate px-px text-[12px] font-medium leading-4 text-slate-400">

@@ -77,6 +77,7 @@ import {
   rejectionNote,
 } from '../infrastructure/hrm-validation.js';
 import { markOnBehalf, onBehalfView } from '../infrastructure/hrm-request-proxy.js';
+import { nextDayRestOf, otGroupRangesView } from '../infrastructure/hrm-ot-view.js';
 import { businessTripDetails } from '../infrastructure/hrm-trip-details.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
@@ -252,7 +253,8 @@ export class HrmRequestController {
       `SELECT ot_requests.*,
               CASE WHEN group_id = id THEN (
                 SELECT json_agg(json_build_object('id', g.id, 'workDate', g.work_date, 'startTime', g.start_time, 'endTime', g.end_time,
-                                                  'fromAt', g.from_at, 'toAt', g.to_at, 'plannedMinutes', g.planned_minutes, 'status', g.status)
+                                                  'fromAt', g.from_at, 'toAt', g.to_at, 'plannedMinutes', g.planned_minutes,
+                                                  'nextDayRest', to_jsonb(g)->>'next_day_rest', 'status', g.status)
                                 ORDER BY g.work_date, g.start_time, g.id)
                   FROM hrm_schema.ot_requests g WHERE g.tenant_id = ot_requests.tenant_id AND g.group_id = ot_requests.id) END AS group_ranges
        FROM hrm_schema.ot_requests
@@ -1215,6 +1217,7 @@ export class HrmRequestController {
       otRateMultiplier: Number(row.ot_rate_multiplier || 1.5),
       rateSource: row.rate_source === 'REASON' ? 'REASON' : 'POLICY',
       isNightOt: Boolean(row.is_night_ot),
+      nextDayRest: nextDayRestOf(row.next_day_rest),
       exceedsDailyLimit: Boolean(row.exceeds_daily_limit),
       exceedsMonthlyLimit: Boolean(row.exceeds_monthly_limit),
       policyVersionId: row.policy_version_id as string | null,
@@ -1232,7 +1235,9 @@ export class HrmRequestController {
       approvedBy: row.approved_by as string | null,
       approvedAt: row.approved_at ? String(row.approved_at) : null,
       groupId: (row.group_id as string | null | undefined) ?? null,
-      ...(Array.isArray(row.group_ranges) ? { groupRanges: row.group_ranges as HrmOtRequest['groupRanges'] } : {}),
+      ...(Array.isArray(row.group_ranges)
+        ? { groupRanges: otGroupRangesView(row.group_ranges as Record<string, unknown>[]) }
+        : {}),
       createdAt: new Date(row.created_at as string).toISOString(),
       updatedAt: new Date(row.updated_at as string).toISOString(),
     };
