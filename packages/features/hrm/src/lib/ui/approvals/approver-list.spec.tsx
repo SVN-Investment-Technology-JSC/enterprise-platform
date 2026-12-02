@@ -11,6 +11,10 @@ import { ApproverColumnCell, ApproverList } from './approver-list';
 import { FlowStepper } from './approval-detail-panel';
 import { approverFallback, flowSteps, rowApprovalSummary, type Row } from './approvals-model';
 import { approverName, personNameOf, personNamesOf } from '../../approver-status-view';
+import { formatDateTime } from '@enterprise-platform/shared-ui';
+
+// Giờ hiển thị theo múi giờ máy chạy test (CI là UTC), nên so với formatDateTime thay vì viết cứng.
+const DECIDED_AT = '2026-12-02T02:58:00.000Z';
 
 const AT = '2026-12-01T02:05:00.000Z';
 
@@ -65,14 +69,14 @@ describe('Hiển thị ai đã duyệt của đơn nhiều người duyệt', ()
 
   it('cột Người duyệt: tên kèm giờ quyết định; chưa quyết định thì kèm trạng thái ngắn', () => {
     const { unmount } = render(
-      <ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'approved', at: '2026-12-02T02:58:00.000Z' }} />,
+      <ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'approved', at: DECIDED_AT }} />,
     );
-    expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Minh Trí 02/12/2026 09:58');
+    expect(screen.getByTestId('approver-cell').textContent).toBe(`Lê Minh Trí ${formatDateTime(DECIDED_AT)}`);
     unmount();
     const rejected = render(
-      <ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'rejected', at: '2026-12-02T02:58:00.000Z' }} />,
+      <ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'rejected', at: DECIDED_AT }} />,
     );
-    expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Minh Trí 02/12/2026 09:58');
+    expect(screen.getByTestId('approver-cell').textContent).toBe(`Lê Minh Trí ${formatDateTime(DECIDED_AT)}`);
     rejected.unmount();
     render(<ApproverColumnCell summary={undefined} fallback={{ name: 'Lê Minh Trí', status: 'pending' }} />);
     expect(screen.getByTestId('approver-cell').textContent).toBe('Lê Minh Trí đang chờ');
