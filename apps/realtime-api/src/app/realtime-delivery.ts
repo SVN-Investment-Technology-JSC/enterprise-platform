@@ -19,6 +19,28 @@ import {
 import { RealtimeGateway, tenantRoom } from './realtime.gateway';
 import { procedureRoom } from './realtime-procedure-rooms';
 
+/** Số người nhận gửi song song cho một tín hiệu chat (mỗi lần gửi là một vòng tới Redis/cluster; nhóm 200 người gửi nối đuôi nhau mất cả trăm mili giây). */
+const FANOUT_CONCURRENCY = 25;
+
+/** Chạy `work` cho từng phần tử với tối đa `limit` việc cùng lúc; lỗi đầu tiên được ném sau khi các việc đang chạy xong. */
+export async function forEachBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  let failure: unknown;
+  const worker = async (): Promise<void> => {
+    while (next < items.length && failure === undefined) {
+      const item = items[next];
+      next += 1;
+      try {
+        await work(item);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure !== undefined) throw failure;
+}
+
 export class RealtimeDeliveryHandler {
   constructor(
     private readonly gateway: Pick<
@@ -87,8 +109,8 @@ export class RealtimeDeliveryHandler {
       // Mỗi người nhận một bao thư riêng vào phòng cá nhân của họ: dùng lại đúng
       // đường xác thực và thu hồi phiên của thông báo, không thêm phòng mới.
       await this.withActiveTenant(event.tenantId, async () => {
-        for (const userId of recipients) {
-          await this.gateway.emitUserEvent({
+        await forEachBounded(recipients, FANOUT_CONCURRENCY, (userId) =>
+          this.gateway.emitUserEvent({
             id: `${event.id}:${userId}`,
             event: 'workspace.chat.changed',
             version: 1,
@@ -99,8 +121,8 @@ export class RealtimeDeliveryHandler {
             sequence: 1,
             occurredAt: event.occurredAt,
             data: signal,
-          });
-        }
+          }),
+        );
       });
       return;
     }
@@ -124,7 +146,7 @@ export class RealtimeDeliveryHandler {
           await this.gateway.emitRoomEvent(tenantRoom(event.tenantId), { ...envelope(signal.actorUserId), id: event.id });
           return;
         }
-        for (const userId of recipients) await this.gateway.emitUserEvent(envelope(userId));
+        await forEachBounded(recipients, FANOUT_CONCURRENCY, (userId) => this.gateway.emitUserEvent(envelope(userId)));
       });
       return;
     }
