@@ -1,7 +1,9 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from '@enterprise-platform/shared-ui';
+import { fold } from './chat-model';
 import { WorkInboxList } from './work-inbox-list';
-import type { WorkInboxItem } from './work-chat-types';
+import type { WorkInboxItem, WorkInboxPage, WorkInboxPageQuery } from './work-chat-types';
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
 const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
@@ -9,7 +11,53 @@ const mockSetActive = jest.fn();
 const mockSetPrefs = jest.fn();
 const mockMarkAsRead = jest.fn();
 const mockDelete = jest.fn();
+const mockMarkAllAsRead = jest.fn();
+let mockUnread = { total: 0, mentions: 0, channels: 0 };
 let mockItems: WorkInboxItem[] = [];
+const mockInboxPage = jest.fn<Promise<WorkInboxPage>, [WorkInboxPageQuery]>();
+const mockInboxProjects = jest.fn();
+
+/** Máy chủ giả: ghim trước, tìm không dấu, lọc Chưa đọc / Có @, cắt trang như `GET chat-inbox?page=`. */
+function serve(all: readonly WorkInboxItem[], query: WorkInboxPageQuery): WorkInboxPage {
+  const needle = fold((query.q ?? '').trim());
+  let list = [...all].sort((a, b) => Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)));
+  if (needle) list = list.filter((item) => fold(`${item.alias ?? ''} ${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle));
+  if (query.filter === 'unread') list = list.filter((item) => item.unread > 0 || item.markedUnread);
+  if (query.filter === 'mentions') list = list.filter((item) => item.unreadMentions > 0);
+  if (query.projectId) list = list.filter((item) => item.projectId === query.projectId);
+  const pageCount = Math.max(1, Math.ceil(list.length / query.limit));
+  const page = Math.min(query.page, pageCount);
+  const items = list.slice((page - 1) * query.limit, page * query.limit);
+  return { items, hasMore: page < pageCount, nextBefore: null, total: list.length, page, pageCount, pageSize: query.limit };
+}
+
+jest.mock('./work-chat-api', () => ({
+  workChatApi: {
+    inboxPage: (query: WorkInboxPageQuery) => mockInboxPage(query),
+    inboxProjects: () => mockInboxProjects(),
+  },
+}));
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  authFetch: jest.fn(),
+  toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }),
+  SearchableSelect: ({ value, onChange, options, placeholder }: { value?: string; onChange?: (value: string) => void; options: { value: string; label: string }[]; placeholder?: string }) => (
+    <select aria-label="Lọc theo dự án" value={value} onChange={(event) => onChange?.(event.target.value)}>
+      <option value="">{placeholder}</option>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  ),
+}));
+
+/** Vẽ danh sách rồi đợi trang đầu về (thanh phân trang có chữ). */
+async function mount() {
+  const view = render(<WorkInboxList />);
+  await screen.findByText(/Trang \d+\/\d+|Không có kênh nào/);
+  return view;
+}
 
 jest.mock('./chat-context', () => ({
   useChat: () => ({
@@ -17,11 +65,13 @@ jest.mock('./chat-context', () => ({
     work: {
       items: mockItems,
       loaded: true,
+      refreshTick: 0,
       hasMore: false,
       loadMore: jest.fn(),
-      unread: { total: 0, mentions: 0, channels: 0 },
+      unread: mockUnread,
       setPrefs: mockSetPrefs,
       markAsRead: mockMarkAsRead,
+      markAllAsRead: mockMarkAllAsRead,
       deleteConversation: mockDelete,
     },
     activeWorkId: 'w2',
@@ -53,6 +103,9 @@ const make = (over: Partial<WorkInboxItem>): WorkInboxItem => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUnread = { total: 0, mentions: 0, channels: 0 };
+  mockInboxPage.mockImplementation(async (query) => serve(mockItems, query));
+  mockInboxProjects.mockResolvedValue([]);
   mockDelete.mockResolvedValue(undefined);
   mockItems = [
     make({ channelId: 'c1', workItemId: 'w1', workItemCode: 'CV045', workItemTitle: 'Thanh toán vé máy bay', projectName: 'Tư vấn PPA', unread: 3, unreadMentions: 1 }),
@@ -61,8 +114,8 @@ beforeEach(() => {
 });
 
 describe('WorkInboxList: trao đổi của các công việc có liên quan', () => {
-  it('mỗi dòng ghi đủ công việc, dự án, tin cuối và số chưa đọc', () => {
-    render(<WorkInboxList />);
+  it('mỗi dòng ghi đủ công việc, dự án, tin cuối và số chưa đọc', async () => {
+    await mount();
     const first = screen.getByText('CV045 · Thanh toán vé máy bay').closest('button') as HTMLElement;
     expect(within(first).getByText('Tư vấn PPA')).toBeTruthy();
     expect(within(first).getByText('Nguyễn An: Đã xong')).toBeTruthy();
@@ -73,18 +126,32 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect(second.getAttribute('aria-current')).toBe('true');
   });
 
-  it('bấm một dòng mở luồng của công việc đó; tìm theo mã, tên công việc hoặc dự án', () => {
-    render(<WorkInboxList />);
+  it('bấm một dòng mở luồng của công việc đó; tìm theo mã, tên công việc hoặc dự án', async () => {
+    await mount();
     fireEvent.click(screen.getByText('CV045 · Thanh toán vé máy bay'));
     expect(mockSetActive).toHaveBeenCalledWith('w1');
     fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'tay nguyen' } });
-    expect(screen.queryByText('CV045 · Thanh toán vé máy bay')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('CV045 · Thanh toán vé máy bay')).toBeNull());
     expect(screen.getByText('CV292 · Tạm ứng dầu')).toBeTruthy();
   });
 
-  it('chưa có trao đổi nào: nói rõ lý do', () => {
+  it('kênh trao đổi CHUNG của dự án: tên "Trao đổi chung · dự án", mở luồng bằng id dự án, tìm được theo tên dự án', async () => {
+    mockItems = [
+      make({ channelId: 'cp', kind: 'project', workItemId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung', projectId: 'p9', projectName: 'Tư vấn PPA', unread: 2 }),
+    ];
+    await mount();
+    const row = screen.getByText('Trao đổi chung · Tư vấn PPA').closest('button') as HTMLElement;
+    expect(within(row).getByLabelText('2 tin chưa đọc')).toBeTruthy();
+    fireEvent.click(row);
+    expect(mockSetActive).toHaveBeenCalledWith('p9');
+    fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'ppa' } });
+    await waitFor(() => expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'ppa' })));
+    expect(await screen.findByText('Trao đổi chung · Tư vấn PPA')).toBeTruthy();
+  });
+
+  it('chưa có trao đổi nào: nói rõ lý do', async () => {
     mockItems = [];
-    render(<WorkInboxList />);
+    await mount();
     expect(screen.getByText(/Chưa có trao đổi nào/)).toBeTruthy();
   });
 });
@@ -96,28 +163,28 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   };
   const names = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
 
-  it('chuột phải mở menu đủ 6 mục (có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', () => {
-    render(<WorkInboxList />);
+  it('chuột phải mở menu đủ 6 mục (có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
+    await mount();
     openMenu('CV292 · Tạm ứng dầu');
     expect(names()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
 
-  it('nút "…" cũng mở menu và không mở luồng', () => {
-    render(<WorkInboxList />);
+  it('nút "…" cũng mở menu và không mở luồng', async () => {
+    await mount();
     fireEvent.click(screen.getByLabelText('Tuỳ chọn cuộc trò chuyện CV045 Thanh toán vé máy bay'));
     expect(screen.getByRole('menu')).toBeTruthy();
     expect(mockSetActive).not.toHaveBeenCalled();
   });
 
-  it('dòng có tin chưa đọc: mục đổi thành "Đánh dấu đã đọc"', () => {
-    render(<WorkInboxList />);
+  it('dòng có tin chưa đọc: mục đổi thành "Đánh dấu đã đọc"', async () => {
+    await mount();
     openMenu('CV045 · Thanh toán vé máy bay');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc' }));
     expect(mockMarkAsRead).toHaveBeenCalledWith('w1');
   });
 
-  it('ghim, đánh dấu chưa đọc và ẩn gọi đúng thao tác', () => {
-    render(<WorkInboxList />);
+  it('ghim, đánh dấu chưa đọc và ẩn gọi đúng thao tác', async () => {
+    await mount();
     openMenu('CV292 · Tạm ứng dầu');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim hội thoại' }));
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { pinned: true });
@@ -129,8 +196,8 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { hidden: true });
   });
 
-  it('tắt thông báo mở menu con với 4 lựa chọn; "Cho đến khi mở lại" là vô thời hạn', () => {
-    render(<WorkInboxList />);
+  it('tắt thông báo mở menu con với 4 lựa chọn; "Cho đến khi mở lại" là vô thời hạn', async () => {
+    await mount();
     openMenu('CV292 · Tạm ứng dầu');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
     expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual(
@@ -140,9 +207,9 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
     expect(mockSetPrefs).toHaveBeenCalledWith('w2', { muted: true, mutedUntil: null });
   });
 
-  it('kênh đã ghim hiện biểu tượng ghim và mục "Bỏ ghim"; kênh tắt thông báo hiện "Bật thông báo"', () => {
+  it('kênh đã ghim hiện biểu tượng ghim và mục "Bỏ ghim"; kênh tắt thông báo hiện "Bật thông báo"', async () => {
     mockItems = [make({ channelId: 'c3', workItemId: 'w3', workItemCode: 'CV300', workItemTitle: 'Việc ghim', pinnedAt: new Date().toISOString(), muted: true })];
-    render(<WorkInboxList />);
+    await mount();
     expect(screen.getByLabelText('Đã ghim')).toBeTruthy();
     expect(screen.getByLabelText('Đã tắt thông báo')).toBeTruthy();
     openMenu('CV300 · Việc ghim');
@@ -151,24 +218,24 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
     expect(mockSetPrefs).toHaveBeenCalledWith('w3', { muted: false });
   });
 
-  it('ghim đứng trên cùng dù tin cũ hơn', () => {
+  it('ghim đứng trên cùng dù tin cũ hơn', async () => {
     mockItems = [
       make({ channelId: 'a', workItemId: 'wa', workItemCode: 'A1', workItemTitle: 'Mới' }),
       make({ channelId: 'b', workItemId: 'wb', workItemCode: 'B1', workItemTitle: 'Cũ ghim', pinnedAt: new Date().toISOString() }),
     ];
-    render(<WorkInboxList />);
+    await mount();
     const rows = screen.getAllByRole('listitem').map((node) => node.textContent ?? '');
     expect(rows[0]).toContain('B1');
   });
 
-  it('đã đánh dấu chưa đọc (không có tin mới): hiện chấm xanh', () => {
+  it('đã đánh dấu chưa đọc (không có tin mới): hiện chấm xanh', async () => {
     mockItems = [make({ markedUnread: true })];
-    render(<WorkInboxList />);
+    await mount();
     expect(screen.getByLabelText('Đã đánh dấu chưa đọc')).toBeTruthy();
   });
 
   it('xoá hội thoại cần xác nhận; huỷ thì không xoá, xác nhận thì xoá', async () => {
-    render(<WorkInboxList />);
+    await mount();
     openMenu('CV292 · Tạm ứng dầu');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Xoá hội thoại' }));
     expect(screen.getByRole('dialog', { name: 'Xoá hội thoại?' })).toBeTruthy();
@@ -182,16 +249,151 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
 
   it('xoá lỗi: hộp xác nhận giữ lại và hiện lỗi', async () => {
     mockDelete.mockRejectedValueOnce(new Error('Không xoá được'));
-    render(<WorkInboxList />);
+    await mount();
     openMenu('CV292 · Tạm ứng dầu');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Xoá hội thoại' }));
     fireEvent.click(screen.getByRole('button', { name: 'Xoá hội thoại' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Không xoá được');
   });
 
-  it('tên công việc và dự án bị cắt có tooltip đầy đủ', () => {
-    render(<WorkInboxList />);
+  it('tên công việc và dự án bị cắt có tooltip đầy đủ', async () => {
+    await mount();
     expect(screen.getByText('CV045 · Thanh toán vé máy bay').getAttribute('title')).toBe('CV045 · Thanh toán vé máy bay\nTư vấn PPA');
     expect(screen.getByText('Tư vấn PPA').getAttribute('title')).toBe('Tư vấn PPA');
+  });
+});
+
+describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
+  const many = (count: number): WorkInboxItem[] =>
+    Array.from({ length: count }, (_, index) =>
+      make({
+        channelId: `c${index}`,
+        workItemId: `w${index}`,
+        workItemCode: `CV${String(index).padStart(3, '0')}`,
+        workItemTitle: `Việc số ${index}`,
+        projectId: index % 2 === 0 ? 'pa' : 'pb',
+        projectName: index % 2 === 0 ? 'Tư vấn PPA' : 'Kho vận',
+        unread: index === 11 ? 4 : 0,
+        unreadMentions: index === 11 ? 1 : 0,
+      }),
+    );
+
+  it('mỗi trang là đúng số dòng vừa khung; thanh phân trang ghi trang X/Y và tổng số kênh; không có thanh cuộn (vùng danh sách ẩn phần dư)', async () => {
+    mockItems = many(12);
+    await mount();
+    // jsdom không đo được khung nên dùng cỡ trang tạm 10.
+    expect(mockInboxPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, limit: 10 }));
+    expect(screen.getByText('Trang 1/2 · 12 kênh')).toBeTruthy();
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    expect((screen.getByRole('button', { name: 'Trang trước' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Trang sau' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('bấm Trang sau / Trang trước (và phím mũi tên trên thanh phân trang) đổi trang', async () => {
+    mockItems = many(12);
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+    expect(await screen.findByText('Trang 2/2 · 12 kênh')).toBeTruthy();
+    expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect((screen.getByRole('button', { name: 'Trang sau' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('navigation', { name: 'Phân trang trao đổi' }), { key: 'ArrowLeft' });
+    expect(await screen.findByText('Trang 1/2 · 12 kênh')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('navigation', { name: 'Phân trang trao đổi' }), { key: 'ArrowRight' });
+    expect(await screen.findByText('Trang 2/2 · 12 kênh')).toBeTruthy();
+  });
+
+  it('tìm không dấu hỏi máy chủ (sau một nhịp ngắn) và về trang 1', async () => {
+    mockItems = many(12);
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+    await screen.findByText('Trang 2/2 · 12 kênh');
+    fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'KHO van' } });
+    await waitFor(() => expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'KHO van', page: 1 })));
+    expect(await screen.findByText('Trang 1/1 · 6 kênh')).toBeTruthy();
+  });
+
+  it('lọc Chưa đọc và Có @ gửi đúng bộ lọc; không có kết quả thì có nút Xoá bộ lọc', async () => {
+    mockItems = many(12);
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Chưa đọc' }));
+    expect(await screen.findByText('Trang 1/1 · 1 kênh')).toBeTruthy();
+    expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ filter: 'unread' }));
+    expect(screen.getByRole('button', { name: 'Chưa đọc' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Có @' }));
+    expect(await screen.findByText('Trang 1/1 · 1 kênh')).toBeTruthy();
+    expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ filter: 'mentions' }));
+    fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'không có chữ này' } });
+    expect(await screen.findByText(/Không tìm thấy trao đổi phù hợp/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá bộ lọc' }));
+    expect(await screen.findByText('Trang 1/2 · 12 kênh')).toBeTruthy();
+  });
+
+  it('lọc theo dự án chỉ hiện khi có từ 2 dự án; chọn dự án gửi projectId', async () => {
+    mockItems = many(12);
+    mockInboxProjects.mockResolvedValue([
+      { id: 'pa', code: 'DA-A', name: 'Tư vấn PPA' },
+      { id: 'pb', code: 'DA-B', name: 'Kho vận' },
+    ]);
+    await mount();
+    const select = await screen.findByLabelText('Lọc theo dự án');
+    fireEvent.change(select, { target: { value: 'pb' } });
+    expect(await screen.findByText('Trang 1/1 · 6 kênh')).toBeTruthy();
+    expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'pb', page: 1 }));
+  });
+
+  it('một dự án thì không hiện ô lọc theo dự án', async () => {
+    mockItems = many(3);
+    mockInboxProjects.mockResolvedValue([{ id: 'pa', code: 'DA-A', name: 'Tư vấn PPA' }]);
+    await mount();
+    expect(screen.queryByLabelText('Lọc theo dự án')).toBeNull();
+  });
+
+  it('ghim một dòng cập nhật ngay trên trang đang xem rồi gọi đổi tuỳ chọn; ẩn thì dòng biến mất và tổng giảm', async () => {
+    mockItems = many(3);
+    await mount();
+    fireEvent.contextMenu(screen.getByText('CV001 · Việc số 1').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim hội thoại' }));
+    expect(mockSetPrefs).toHaveBeenCalledWith('w1', { pinned: true });
+    expect(await screen.findByLabelText('Đã ghim')).toBeTruthy();
+    fireEvent.contextMenu(screen.getByText('CV002 · Việc số 2').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
+    expect(screen.queryByText('CV002 · Việc số 2')).toBeNull();
+    expect(screen.getByText('Trang 1/1 · 2 kênh')).toBeTruthy();
+  });
+});
+
+describe('WorkInboxList: Đánh dấu đã đọc tất cả', () => {
+  const button = () => screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' }) as HTMLButtonElement;
+
+  it('tắt khi không còn gì chưa đọc ở cả trang đang xem lẫn tổng của máy chủ', async () => {
+    mockItems = [make({ channelId: 'c1', workItemId: 'w1' })];
+    await mount();
+    expect(button().disabled).toBe(true);
+  });
+
+  it('nhiều kênh chưa đọc (tổng của máy chủ, không chỉ trang đang xem): hỏi xác nhận rồi gọi markAllAsRead và báo số kênh', async () => {
+    mockUnread = { total: 40, mentions: 1, channels: 7 };
+    mockMarkAllAsRead.mockResolvedValue(7);
+    await mount();
+    expect(button().disabled).toBe(false);
+    fireEvent.click(button());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('7 cuộc trò chuyện')).toBeTruthy();
+    expect(mockMarkAllAsRead).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu đã đọc' }));
+    await waitFor(() => expect(mockMarkAllAsRead).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Đã đánh dấu đã đọc 7 cuộc trò chuyện.'));
+    // Danh sách đang xem được đặt về đã đọc ngay (không đợi tải lại).
+    await waitFor(() => expect(screen.queryByLabelText('3 tin chưa đọc')).toBeNull());
+  });
+
+  it('một kênh chưa đọc: làm luôn, không hỏi lại', async () => {
+    mockUnread = { total: 3, mentions: 0, channels: 1 };
+    mockMarkAllAsRead.mockResolvedValue(1);
+    await mount();
+    fireEvent.click(button());
+    await waitFor(() => expect(mockMarkAllAsRead).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

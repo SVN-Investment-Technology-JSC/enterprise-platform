@@ -50,6 +50,7 @@ export function DeleteConversationDialog({
   confirmLabel = 'Xoá hội thoại',
   busyLabel = 'Đang xoá…',
   errorFallback = 'Không xoá được hội thoại.',
+  danger = true,
 }: {
   name: string;
   description: string;
@@ -59,6 +60,8 @@ export function DeleteConversationDialog({
   confirmLabel?: string;
   busyLabel?: string;
   errorFallback?: string;
+  /** Nút xác nhận màu đỏ (mặc định, cho việc xoá); đặt false với việc không phá huỷ (vd. đánh dấu đã đọc tất cả). */
+  danger?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +87,7 @@ export function DeleteConversationDialog({
           <button type="button" className={styles.ghost} onClick={onClose} disabled={busy}>
             Huỷ
           </button>
-          <button type="button" className={`${styles.primary} ${styles.primaryDanger}`} disabled={busy} onClick={() => void confirm()}>
+          <button type="button" className={danger ? `${styles.primary} ${styles.primaryDanger}` : styles.primary} disabled={busy} onClick={() => void confirm()}>
             {busy ? busyLabel : confirmLabel}
           </button>
         </div>

@@ -1,10 +1,14 @@
 import {
   CHAT_EDIT_WINDOW_MINUTES,
+  CHAT_MENTION_ALL_ID,
+  CHAT_MENTION_ALL_PATTERN,
   CHAT_ENTITY_TYPES,
   CHAT_FEED_PAGE_SIZES,
   CHAT_FEED_SEARCH_MAX_LENGTH,
   CHAT_FEED_THREAD_LIMIT,
+  CHAT_INBOX_FILTERS,
   CHAT_INBOX_PAGE_SIZE,
+  CHAT_INBOX_SEARCH_MAX_LENGTH,
   CHAT_JUMP_CONTEXT_MESSAGES,
   CHAT_JUMP_MAX_MESSAGES,
   CHAT_PAGE_SIZE,
@@ -20,7 +24,10 @@ import {
   MAX_CHAT_BODY_LENGTH,
   type ChatEntityType,
   type ChatInboxItem,
+  type ChatInboxFilter,
   type ChatInboxPage,
+  type ChatInboxProject,
+  type ChatInboxReadAll,
   type ChatInboxUnread,
   type ChatMessage,
   type ChatMessageLocation,
@@ -104,7 +111,14 @@ function parseInboxPrefs(input: UpdateChatInboxPrefsRequest, now: number = Date.
   return patch;
 }
 
+/** Khoảng cách tối thiểu giữa hai lần "Đánh dấu đã đọc tất cả" của cùng một người, và số người nhớ tối đa trong bộ nhớ. */
+const READ_ALL_MIN_INTERVAL_MS = 2_000;
+const READ_ALL_MAX_ENTRIES = 5_000;
+
 export class ChatService {
+  /** Lần "Đánh dấu đã đọc tất cả" gần nhất của từng người trong tiến trình này. */
+  private readonly readAllAt = new Map<string, number>();
+
   constructor(
     private readonly store: WorkspaceStore,
     private readonly projects: ProjectService,
@@ -247,11 +261,15 @@ export class ChatService {
   }
 
   /**
-   * Hộp thư trao đổi công việc của người gọi: các trao đổi công việc có liên quan tới họ (phụ trách, cùng làm, được nhắc tên),
+   * Hộp thư trao đổi công việc của người gọi: các trao đổi của MỌI công việc trong các dự án họ là thành viên (không chỉ việc họ phụ trách),
    * mới nhất trước, kèm đủ thông tin dự án và công việc, số chưa đọc. Chỉ đọc: không đánh dấu đã đọc (mở luồng mới đánh dấu).
    * Người chưa vào dự án chứa kênh không thấy kênh đó (trừ người thấy mọi dự án), như quyền đọc luồng. Mỗi trang một truy vấn.
    */
-  async inbox(actor: WorkspaceActor, query: { before?: string; limit?: number } = {}): Promise<ChatInboxPage> {
+  async inbox(
+    actor: WorkspaceActor,
+    query: { before?: string; limit?: number; page?: number; q?: string; filter?: string; projectId?: string } = {},
+  ): Promise<ChatInboxPage> {
+    if (query.page !== undefined) return this.inboxByPage(actor, query as typeof query & { page: number });
     let limit = CHAT_INBOX_PAGE_SIZE;
     if (query.limit !== undefined) {
       if (!Number.isInteger(query.limit) || query.limit < 1) {
@@ -272,6 +290,64 @@ export class ChatService {
       limit,
       allProjects: seesAllProjects(actor),
     });
+  }
+
+  /** Dự án có trao đổi trong hộp thư của người gọi, cho ô lọc theo dự án (chỉ dự án mình là thành viên, trừ người thấy mọi dự án). */
+  async inboxProjects(actor: WorkspaceActor): Promise<readonly ChatInboxProject[]> {
+    const projects = await this.store.chat.listInboxProjects(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+    // Xếp theo tiếng Việt ở đây (không phụ thuộc collation của cơ sở dữ liệu: Đ phải đứng sau D).
+    return [...projects].sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.code.localeCompare(b.code, 'vi'));
+  }
+
+  /**
+   * Hộp thư theo SỐ TRANG (giao diện đo số dòng vừa khung rồi xin đúng chừng đó): kênh ghim trước rồi mới nhất trước, có tìm kiếm không dấu
+   * (`q`), lọc nhanh (`filter`: all, unread, mentions) và lọc theo dự án (`projectId`). Trả thêm `total`, `page`, `pageCount`; xin trang
+   * quá cuối thì trả trang cuối. Cùng phạm vi thành viên dự án và cùng luật ẩn/xoá phía mình với trang theo mốc.
+   */
+  private async inboxByPage(actor: WorkspaceActor, query: { page: number; limit?: number; q?: string; filter?: string; projectId?: string }): Promise<ChatInboxPage> {
+    if (!Number.isInteger(query.page) || query.page < 1 || query.page > MAX_FEED_PAGE) {
+      throw new WorkspaceValidationError('Số trang phải là số nguyên dương.');
+    }
+    let limit = CHAT_INBOX_PAGE_SIZE;
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1) {
+        throw new WorkspaceValidationError('Số kênh mỗi trang phải là số nguyên dương.');
+      }
+      limit = Math.min(query.limit, MAX_INBOX_PAGE_SIZE);
+    }
+    const filter = query.filter === undefined || query.filter === '' ? 'all' : query.filter;
+    if (!(CHAT_INBOX_FILTERS as readonly string[]).includes(filter)) {
+      throw new WorkspaceValidationError('Bộ lọc hộp thư phải là all, unread hoặc mentions.');
+    }
+    const search = (query.q ?? '').trim();
+    if (search.length > CHAT_INBOX_SEARCH_MAX_LENGTH) {
+      throw new WorkspaceValidationError(`Từ khoá tìm kiếm tối đa ${CHAT_INBOX_SEARCH_MAX_LENGTH} ký tự.`);
+    }
+    const projectId = query.projectId === undefined || query.projectId === '' ? undefined : query.projectId;
+    if (projectId !== undefined && !UUID.test(projectId)) throw new WorkspaceValidationError('Mã dự án không hợp lệ.');
+    const base = {
+      limit,
+      allProjects: seesAllProjects(actor),
+      search,
+      filter: filter as ChatInboxFilter,
+      projectId,
+    };
+    let page = query.page;
+    let result = await this.store.chat.listInboxPage(actor.tenantId, actor.userId, { ...base, page });
+    const pageCount = Math.max(1, Math.ceil(result.total / limit));
+    if (page > pageCount) {
+      page = pageCount;
+      result = await this.store.chat.listInboxPage(actor.tenantId, actor.userId, { ...base, page });
+    }
+    return {
+      items: result.items,
+      hasMore: page < pageCount,
+      nextBefore: null,
+      total: result.total,
+      page,
+      pageCount,
+      pageSize: limit,
+    };
   }
 
   /**
@@ -348,6 +424,23 @@ export class ChatService {
   /** Tổng chưa đọc của hộp thư trao đổi công việc (cùng tập kênh với `inbox`): gộp vào chấm đỏ của biểu tượng chat. */
   async inboxUnread(actor: WorkspaceActor): Promise<ChatInboxUnread> {
     return this.store.chat.inboxUnread(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+  }
+
+  /**
+   * "Đánh dấu đã đọc tất cả" của hộp thư: MỌI kênh công việc và kênh chung của dự án trong phạm vi người gọi (không phụ thuộc trang hay bộ lọc
+   * đang xem). Chỉ ghi phía mình, userId lấy từ phiên. Bấm lại trong vài giây thì trả 0 (chống bấm đúp, không tốn truy vấn).
+   */
+  async markAllInboxRead(actor: WorkspaceActor): Promise<ChatInboxReadAll> {
+    const key = `${actor.tenantId}:${actor.userId.toLowerCase()}`;
+    const nowMs = Date.now();
+    const last = this.readAllAt.get(key);
+    if (last !== undefined && nowMs - last < READ_ALL_MIN_INTERVAL_MS) return { count: 0 };
+    if (this.readAllAt.size >= READ_ALL_MAX_ENTRIES) {
+      for (const [entryKey, at] of this.readAllAt) if (nowMs - at >= READ_ALL_MIN_INTERVAL_MS) this.readAllAt.delete(entryKey);
+    }
+    this.readAllAt.set(key, nowMs);
+    const count = await this.store.chat.markAllRead(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+    return { count };
   }
 
   /**
@@ -499,7 +592,7 @@ export class ChatService {
     if (target.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không trả lời được.');
 
     const body = requireBody(input.body);
-    const { mentions, dropped } = await this.filterMentions(actor, projectId, input.mentions);
+    const { mentions, dropped } = await this.filterMentions(actor, projectId, input.mentions, body);
     const message = await this.store.chat.sendMessage(actor.tenantId, actor.userId, {
       channelId: target.channelId,
       parentId: target.parentId ?? target.id,
@@ -555,6 +648,7 @@ export class ChatService {
       actor,
       target.projectId,
       input.mentions,
+      body,
     );
 
     const attachmentDocumentIds = await this.resolveAttachments(actor, target.projectId, [
@@ -615,7 +709,7 @@ export class ChatService {
     // Tin chỉ có tệp được sửa thành rỗng chữ; tin chữ thì vẫn không được xoá sạch nội dung.
     const hasAttachments = Boolean(message.attachmentDocumentIds?.length || message.attachmentDocumentId);
     const body = hasAttachments && !String(input.body ?? '').trim() ? '' : requireBody(input.body);
-    const { mentions } = await this.filterMentions(actor, projectId, input.mentions);
+    const { mentions } = await this.filterMentions(actor, projectId, input.mentions, body);
     const alreadyMentioned = new Set(message.mentions);
     return this.store.chat.editMessage(
       actor.tenantId,
@@ -806,15 +900,21 @@ export class ChatService {
     actor: WorkspaceActor,
     projectId: string,
     mentions: readonly string[] | undefined,
+    body = '',
   ): Promise<{ mentions: string[]; dropped: string[] }> {
     const requested = [...new Set(mentions ?? [])].filter(Boolean);
     if (requested.length === 0) return { mentions: [], dropped: [] };
 
+    // Thẻ @all (id đặc biệt): chỉ công nhận khi nội dung thật sự có chữ `@all`; ngược lại bỏ qua êm (không lỗi, không vào `dropped`).
+    // Người nhận được tính ở phía lưu trữ: mọi thành viên dự án chứa kênh, trừ người gửi và người tắt thông báo.
+    const wantsAll = requested.includes(CHAT_MENTION_ALL_ID) && CHAT_MENTION_ALL_PATTERN.test(body);
+    const named = requested.filter((userId) => userId !== CHAT_MENTION_ALL_ID);
+    if (named.length === 0) return { mentions: wantsAll ? [CHAT_MENTION_ALL_ID] : [], dropped: [] };
     const members = await this.store.member.list(actor.tenantId, projectId);
     const allowed = new Set(members.map((member) => member.userId));
     return {
-      mentions: requested.filter((userId) => allowed.has(userId)),
-      dropped: requested.filter((userId) => !allowed.has(userId)),
+      mentions: [...named.filter((userId) => allowed.has(userId)), ...(wantsAll ? [CHAT_MENTION_ALL_ID] : [])],
+      dropped: named.filter((userId) => !allowed.has(userId)),
     };
   }
 }

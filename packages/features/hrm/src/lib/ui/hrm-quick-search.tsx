@@ -8,6 +8,7 @@ import {
   Car,
   ClipboardCheck,
   Clock,
+  ArrowRightLeft,
   FilePlus,
   FileText,
   Home,
@@ -187,6 +188,15 @@ const PAGES: readonly PageItem[] = [
     keywords: 'Bổ nhiệm, điều chuyển',
     icon: FilePlus,
     permissions: ['hrm.appointment.read'],
+  },
+  {
+    id: 'secondments',
+    label: 'Điều động nhân viên',
+    href: '/secondments',
+    group: 'Trang',
+    keywords: 'Lệnh điều động, quản lý tạm thời, QLTT',
+    icon: ArrowRightLeft,
+    permissions: ['hrm.secondment.manage'],
   },
   {
     id: 'timekeeping',

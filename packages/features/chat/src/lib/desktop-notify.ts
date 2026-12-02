@@ -204,7 +204,7 @@ function showDesktop(notice: ChatNotice): boolean {
   try {
     const notification = new window.Notification(notice.title, {
       body: notice.body,
-      icon: notice.icon ?? '/brand-logo.jpg',
+      icon: notice.icon ?? '/brand-icon-192.png',
       tag: `ep-chat:${notice.id}`,
     });
     shownDesktop.set(notice.id, notification);

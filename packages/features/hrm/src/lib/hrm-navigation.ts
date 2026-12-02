@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowRightLeft,
   CalendarClock,
   CalendarDays,
   Car,
@@ -53,6 +54,7 @@ export const hrmNavigationSections: NavSection[] = [
     title: 'QUẢN LÝ',
     items: [
       { id: 'people', label: 'Nhân sự', icon: Users, href: '/employees' },
+      { id: 'secondments', label: 'Điều động', icon: ArrowRightLeft, href: '/secondments' },
       { id: 'timekeeping', label: 'Bảng công', icon: CalendarClock, href: '/timekeeping' },
       { id: 'leave', label: 'Phép năm', icon: CalendarDays, href: '/leave' },
       { id: 'reports', label: 'Báo cáo', icon: FileBarChart, href: '/reports' },

@@ -8,6 +8,7 @@ import { SearchableSelect, authFetch } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TenantCoreUser } from './user-types';
 import { CARD_CLASS } from './user-ui';
+import { actingManagerLabel, useActingManagers } from '../organization/acting-managers';
 
 function csrfToken() {
   const value = document.cookie
@@ -45,6 +46,7 @@ export function EmployeeProfileContent({
   >({});
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState<string>();
+  const acting = useActingManagers(user.id);
 
   const load = useCallback(async (userId: string) => {
     setError(undefined);
@@ -144,8 +146,27 @@ export function EmployeeProfileContent({
     }
   };
 
+  const actingRows = acting.get(user.id) ?? [];
   return (
     <div className="grid gap-4">
+      {actingRows.length ? (
+        <div
+          role="note"
+          className={`${CARD_CLASS} border-blue-200 bg-blue-50 px-4 py-3 text-[13px] text-blue-800`}
+        >
+          <p className="m-0 font-semibold">
+            Quản lý trực tiếp tạm thời (lệnh điều động, nằm ngoài sơ đồ tổ chức)
+          </p>
+          {actingRows.map((row) => (
+            <p key={row.id} className="m-0">
+              {actingManagerLabel(row)}
+            </p>
+          ))}
+          <p className="m-0 text-xs text-blue-700">
+            Trong khoảng ngày này đơn từ và bước &quot;quản lý trực tiếp&quot; của quy trình do QLTT duyệt; ngoài khoảng dùng quản lý bên dưới.
+          </p>
+        </div>
+      ) : null}
       {error ? (
         <div
           role="alert"
@@ -221,7 +242,9 @@ export function EmployeeProfileContent({
                 <dt className="text-slate-500">Quản lý trực tiếp</dt>
                 <dd className="font-medium text-slate-800">
                   {direct
-                    ? positionLabel(direct.positionId)
+                    ? direct.actingUserId
+                      ? direct.positionName
+                      : positionLabel(direct.positionId)
                     : 'Chưa có — sẽ dùng người dự phòng của quy trình'}
                   {direct && direct.holderUserIds.length === 0 && effective ? (
                     <span className="block text-xs font-normal text-amber-700">

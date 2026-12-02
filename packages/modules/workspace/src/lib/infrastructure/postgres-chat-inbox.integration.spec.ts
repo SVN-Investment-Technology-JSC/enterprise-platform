@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-workspace';
 import { ChatService } from '../application/chat.service.js';
 import { ProjectService } from '../application/project.service.js';
 import { WorkItemService } from '../application/work-item.service.js';
@@ -98,31 +99,45 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
   const titles = async (userId: string, allProjects = false) =>
     (await inbox(userId, { limit: 100, allProjects })).items.map((entry) => entry.workItemTitle);
 
-  it('chỉ người liên quan thấy kênh: phụ trách, cùng làm, được nhắc tên; thành viên khác và người ngoài thì không', async () => {
+  it('đã là thành viên dự án thì thấy chat của MỌI công việc trong dự án (không chỉ việc mình phụ trách); người ngoài dự án thì không', async () => {
     const project = await newProject('QA-IB1', 'Quan hệ');
     const shared = await work(project, 'Việc có người cùng làm', { participantUserIds: [coWorker] });
     const quiet = await work(project, 'Việc riêng của người phụ trách');
     await say('work_item', shared.id, project, owner, 'Nhờ cả hai xem giúp');
     await say('work_item', quiet.id, project, owner, 'Hỏi riêng người phụ trách');
+    const both = ['Việc có người cùng làm', 'Việc riêng của người phụ trách'];
 
-    expect(await titles(assignee)).toEqual(expect.arrayContaining(['Việc có người cùng làm', 'Việc riêng của người phụ trách']));
-    // Người cùng làm chỉ thấy việc mình tham gia.
-    expect((await titles(coWorker)).filter((title) => title.startsWith('Việc'))).toEqual(['Việc có người cùng làm']);
-    // Thành viên dự án không liên quan, người ngoài dự án: không thấy gì của dự án này.
-    expect((await titles(bystander)).some((title) => title.startsWith('Việc'))).toBe(false);
+    // Phụ trách, người cùng làm, thành viên không liên quan trực tiếp, người chỉ được nhắc: ai là thành viên dự án đều thấy cả hai kênh.
+    for (const member of [assignee, coWorker, bystander, mentioned]) {
+      expect((await titles(member)).filter((title) => title.startsWith('Việc')).sort()).toEqual([...both].sort());
+    }
+    // Người gửi là chủ dự án (thành viên) cũng thấy; người ngoài dự án không thấy gì.
     expect(await titles(outsider)).toEqual([]);
-
-    // Được nhắc tên trong một tin: kênh đó vào hộp thư của người được nhắc (chỉ kênh đó).
-    await say('work_item', quiet.id, project, owner, 'Nhờ @mentioned góp ý', [mentioned]);
-    expect((await titles(mentioned)).filter((title) => title.startsWith('Việc'))).toEqual(['Việc riêng của người phụ trách']);
   });
 
-  it('không gồm kênh chung của dự án; đủ thông tin dự án, công việc và tin cuối', async () => {
+  it('tín hiệu realtime tin mới báo MỌI thành viên dự án (để chấm đỏ icon chat tăng ngay), trừ người gửi và người ngoài dự án', async () => {
+    const project = await newProject('QA-IB1R', 'Tín hiệu');
+    const task = await work(project, 'Việc để báo tín hiệu');
+    const sent = await say('work_item', task.id, project, owner, 'Có tin mới cho cả dự án');
+    const signal = (
+      await pool.query(
+        `SELECT payload FROM integration_schema.outbox_events
+          WHERE event_type = 'workspace.chat.changed' AND aggregate_id = $1 AND payload->'payload'->>'change' = 'created'`,
+        [sent.id],
+      )
+    ).rows[0]?.payload?.payload as { recipientUserIds?: string[] } | undefined;
+    expect([...(signal?.recipientUserIds ?? [])].sort()).toEqual([assignee, coWorker, bystander, mentioned].sort());
+    expect(signal?.recipientUserIds).not.toContain(outsider);
+    expect(signal?.recipientUserIds).not.toContain(owner);
+  });
+
+  it('gồm cả kênh chung của dự án; đủ thông tin dự án, công việc và tin cuối', async () => {
     const project = await newProject('QA-IB2', 'Dự án thông tin');
     const task = await work(project, 'Việc để nhắn');
     await say('project', project, project, owner, 'Thông báo chung cho cả nhóm');
-    expect((await titles(assignee)).includes('Dự án thông tin')).toBe(false);
-    expect((await inbox(assignee, { limit: 100 })).items.some((entry) => entry.projectId === project)).toBe(false);
+    // Trao đổi CHUNG của dự án cũng nằm trong hộp thư (kind 'project', workItemId là id dự án).
+    const general = (await inbox(assignee, { limit: 100 })).items.find((entry) => entry.kind === 'project' && entry.projectId === project);
+    expect(general).toMatchObject({ workItemId: project, workItemTitle: 'Trao đổi chung', workItemCode: '', projectName: 'Dự án thông tin', unread: 1 });
 
     const first = await say('work_item', task.id, project, owner, 'Dòng đầu');
     const last = await say('work_item', task.id, project, coWorker, 'x'.repeat(400));
@@ -142,6 +157,38 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
     expect(first.id).not.toBe(last.id);
   });
 
+  it('trao đổi CHUNG của dự án: thành viên thấy và tính chưa đọc/@, người ngoài dự án không; ghim, tắt, đánh dấu chưa đọc, ẩn, đọc nhẹ chạy với id dự án', async () => {
+    const project = await newProject('QA-IBP', 'Kênh chung');
+    const task = await work(project, 'Việc cùng dự án');
+    await say('work_item', task.id, project, owner, 'tin ở việc');
+    const hello = await say('project', project, project, owner, 'Họp chung 9h');
+    // Tín hiệu realtime của kênh dự án cũng tới mọi thành viên dự án (chấm đỏ và thông báo Windows), trừ người gửi.
+    const signal = (
+      await pool.query(
+        `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'workspace.chat.changed' AND aggregate_id = $1 AND payload->'payload'->>'change' = 'created'`,
+        [hello.id],
+      )
+    ).rows[0]?.payload?.payload as { recipientUserIds?: string[] } | undefined;
+    expect([...(signal?.recipientUserIds ?? [])].sort()).toEqual([assignee, coWorker, bystander, mentioned].sort());
+    await say('project', project, project, owner, 'Nhắc cả nhóm', [CHAT_MENTION_ALL_ID]);
+    const svc = new ChatService(store, new ProjectService(store));
+    const as = (userId: string): WorkspaceActor => ({ ...actor, userId });
+    const general = async (userId: string) => (await inbox(userId, { limit: 100 })).items.find((entry) => entry.kind === 'project' && entry.projectId === project);
+    for (const member of [assignee, coWorker, bystander, mentioned]) expect(await general(member)).toMatchObject({ unread: 2, unreadMentions: 1 });
+    expect(await general(outsider)).toBeUndefined();
+    expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBeGreaterThanOrEqual(3);
+
+    expect(await svc.updateInboxPrefs(as(assignee), project, { pinned: true })).toMatchObject({ kind: 'project', pinnedAt: expect.any(String) });
+    expect((await inbox(assignee, { limit: 100 })).items[0]).toMatchObject({ kind: 'project', projectId: project });
+    expect(await svc.updateInboxPrefs(as(assignee), project, { muted: true })).toMatchObject({ muted: true });
+    await expect(svc.updateInboxPrefs(as(outsider), project, { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
+    await svc.markInboxRead(as(assignee), project);
+    expect(await general(assignee)).toMatchObject({ unread: 0, unreadMentions: 0 });
+    await svc.deleteInboxConversation(as(assignee), project);
+    expect(await general(assignee)).toBeUndefined();
+    expect(await general(coWorker)).toMatchObject({ unread: 2 });
+  });
+
   it('công việc đã xoá và dự án người xem không còn là thành viên thì biến khỏi hộp thư; người thấy mọi dự án vẫn thấy', async () => {
     const project = await newProject('QA-IB3', 'Quyền dự án');
     const stays = await work(project, 'Việc còn');
@@ -156,8 +203,9 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
     await store.member.replaceAll(tenantId, project, owner, [{ userId: owner, role: 'owner' }]);
     expect(await titles(assignee)).not.toContain('Việc còn');
     expect(await titles(assignee, true)).toContain('Việc còn');
-    // Người thấy mọi dự án vẫn cần có liên quan tới việc: người không liên quan không thấy dù thấy mọi dự án.
-    expect(await titles(outsider, true)).not.toContain('Việc còn');
+    // Người thấy mọi dự án (cờ allProjects) thấy cả dự án họ không phải thành viên; không có cờ thì người ngoài dự án không thấy.
+    expect(await titles(outsider, true)).toContain('Việc còn');
+    expect(await titles(outsider)).not.toContain('Việc còn');
   });
 
   it('tin đã xoá: tin cuối là tin chưa xoá mới nhất, kênh mà mọi tin đã xoá thì không vào hộp thư, không tính chưa đọc', async () => {
@@ -197,7 +245,10 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
     // Tin mới sau mốc đọc: lại chưa đọc.
     await say('work_item', task.id, project, owner, 'ba');
     expect((await inbox(assignee, { limit: 100 })).items.find((candidate) => candidate.workItemId === task.id)?.unread).toBe(1);
-    expect((await store.chat.inboxUnread(tenantId, bystander, { allProjects: false })).total).toBe(0);
+    // Thành viên dự án không phụ trách việc này cũng đếm chưa đọc (4 tin của người khác); người ngoài dự án thì 0.
+    expect((await inbox(bystander, { limit: 100 })).items.find((candidate) => candidate.workItemId === task.id)).toMatchObject({ unread: 4, unreadMentions: 0 });
+    expect((await store.chat.inboxUnread(tenantId, bystander, { allProjects: false })).total).toBeGreaterThanOrEqual(4);
+    expect((await store.chat.inboxUnread(tenantId, outsider, { allProjects: false })).total).toBe(0);
   });
 
   it('phân trang theo mốc: mới nhất trước, không lặp không sót, kể cả nhiều kênh trùng giờ', async () => {
@@ -331,7 +382,18 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
           [gone.id],
         )
       ).rows.map((r) => (r.payload as { payload: Record<string, unknown> }).payload);
-      expect(removed).toEqual([{ messageId: gone.id, threadId: expect.any(String), actorUserId: owner }]);
+      // Sự kiện chỉ mang định danh (không có nội dung tin); kèm nơi chứa tin và người nhận để thay thông báo đẩy còn trên máy.
+      expect(removed).toEqual([
+        {
+          messageId: gone.id,
+          threadId: expect.any(String),
+          actorUserId: owner,
+          entityId: expect.any(String),
+          recipientUserIds: expect.any(Array),
+        },
+      ]);
+      expect(removed[0]).not.toHaveProperty('body');
+      expect(removed[0]['recipientUserIds']).not.toContain(owner);
       await expect(service.locate(actor, gone.id)).rejects.toMatchObject({ statusCode: 404 });
       await expect(service.reply(actor, gone.id, { body: 'Ok' })).rejects.toMatchObject({ statusCode: 400 });
       // Xoá xong, đọc luồng qua service không còn thấy tin.
@@ -504,17 +566,18 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       expect((await svc.thread(as(owner), 'work_item', task.id)).messages).toHaveLength(3);
     });
 
-    it('người không liên quan (hoặc ngoài dự án) nhận 404 khi đổi tuỳ chọn hay xoá hội thoại', async () => {
+    it('người ngoài dự án nhận 404 khi đổi tuỳ chọn hay xoá hội thoại; thành viên dự án (kể cả không phụ trách) đổi được', async () => {
       const project = await newProject('QA-PF7', 'Không liên quan');
       const task = await work(project, 'Việc riêng tư');
       await say('work_item', task.id, project, owner, 'riêng');
       const svc = service();
-      await expect(svc.updateInboxPrefs(as(bystander), task.id, { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
+      await expect(svc.updateInboxPrefs(as(outsider), task.id, { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
       await expect(svc.deleteInboxConversation(as(outsider), task.id)).rejects.toMatchObject({ statusCode: 404 });
+      expect((await svc.updateInboxPrefs(as(bystander), task.id, { pinned: true })).pinnedAt).not.toBeNull();
       await expect(svc.updateInboxPrefs(as(assignee), randomUUID(), { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
     });
 
-    it('thông báo: người tắt kênh không nhận thông báo "có tin mới" lẫn nhắc tên; người khác vẫn nhận; hết hạn tắt thì nhận lại', async () => {
+    it('thông báo: người tắt kênh không nhận thông báo "có tin mới" nhưng VẪN nhận khi bị nhắc đích danh; người khác vẫn nhận; hết hạn tắt thì nhận lại', async () => {
       const project = await newProject('QA-PF8', 'Thông báo tắt');
       const task = await work(project, 'Việc thông báo', { participantUserIds: [coWorker] });
       await say('work_item', task.id, project, owner, 'khởi động');
@@ -522,21 +585,55 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       await svc.updateInboxPrefs(as(assignee), task.id, { muted: true });
       await svc.updateInboxPrefs(as(coWorker), task.id, { muted: true, mutedUntil: new Date(Date.now() + 3_600_000).toISOString() });
 
+      // Mọi thành viên dự án (trừ người gửi) đều nhận "có tin mới" — kể cả người không phụ trách việc này; người tắt kênh thì không.
       const hello = await say('work_item', task.id, project, owner, 'xin chào cả nhà');
-      expect(recipients((await noticesFor(hello.id, 'workspace.chat.message.created'))[0])).toEqual([]);
-      // Không còn ai để báo thì không ghi sự kiện nào.
-      expect(await noticesFor(hello.id, 'workspace.chat.message.created')).toHaveLength(0);
+      expect(recipients((await noticesFor(hello.id, 'workspace.chat.message.created'))[0]).sort()).toEqual([bystander, mentioned].sort());
 
       const ping = await say('work_item', task.id, project, owner, 'gọi @assignee và @mentioned', [assignee, mentioned]);
       const mentionNotice = await noticesFor(ping.id, 'workspace.mention.created');
       expect(mentionNotice).toHaveLength(1);
-      expect(recipients(mentionNotice[0])).toEqual([mentioned]);
+      // Người bị nhắc đích danh vẫn nhận dù đã tắt kênh (assignee đã tắt, mentioned chưa tắt).
+      expect(recipients(mentionNotice[0]).sort()).toEqual([assignee, mentioned].sort());
 
       // Coworker hết hạn tắt thì nhận lại.
       await pool.query(`UPDATE workspace_schema.chat_channel_prefs SET muted_until = now() - interval '1 minute' WHERE user_id = $1`, [coWorker]);
       const later = await say('work_item', task.id, project, owner, 'tin sau khi hết hạn');
       const notice = await noticesFor(later.id, 'workspace.chat.message.created');
-      expect(recipients(notice[0]).sort()).toEqual([coWorker].sort());
+      expect(recipients(notice[0]).sort()).toEqual([bystander, coWorker, mentioned].sort());
+    });
+
+    it('thẻ @all: nhắc mọi thành viên dự án chứa việc, trừ người gửi, KỂ CẢ người đã tắt kênh; không báo "có tin mới" trùng; đếm nhắc chưa đọc', async () => {
+      const project = await newProject('QA-ALL1', 'Nhắc cả nhóm');
+      const task = await work(project, 'Việc nhắc cả nhóm', { participantUserIds: [coWorker] });
+      await say('work_item', task.id, project, owner, 'khởi động');
+      const svc = service();
+      await svc.updateInboxPrefs(as(coWorker), task.id, { muted: true });
+
+      const unreadBefore = await store.chat.inboxUnread(tenantId, coWorker, { allProjects: false });
+      const all = await say('work_item', task.id, project, owner, '@all nộp báo cáo trước 17h', [CHAT_MENTION_ALL_ID]);
+      expect(all.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+      const notice = await noticesFor(all.id, 'workspace.mention.created');
+      expect(notice).toHaveLength(1);
+      // Mọi thành viên dự án nhận (phụ trách, thành viên khác, người chỉ được nhắc ở tin khác, cả người cùng làm đã tắt kênh); người gửi không.
+      expect(recipients(notice[0]).sort()).toEqual([assignee, bystander, coWorker, mentioned].sort());
+      expect((notice[0] as { payload: { payload?: { mentionAll?: boolean } } }).payload).toMatchObject({ mentionAll: true });
+      expect(await noticesFor(all.id, 'workspace.chat.message.created')).toHaveLength(0);
+
+      // Đếm nhắc chưa đọc: mọi người có 1 nhắc (thẻ @all), kể cả người đang tắt kênh (@all vượt qua việc tắt).
+      expect(await row(assignee, task.id)).toMatchObject({ unread: 2, unreadMentions: 1 });
+      expect(await row(bystander, task.id)).toMatchObject({ unread: 2, unreadMentions: 1 });
+      expect(await row(coWorker, task.id)).toMatchObject({ muted: true, unreadMentions: 1 });
+      // Chấm đỏ của kênh đang tắt chỉ tính tin nhắc đích danh: 1 (không phải 2 tin chưa đọc).
+      const unreadAfter = await store.chat.inboxUnread(tenantId, coWorker, { allProjects: false });
+      expect(unreadAfter.total - unreadBefore.total).toBe(1);
+      expect(unreadAfter.mentions - unreadBefore.mentions).toBe(1);
+      expect(unreadAfter.channels - unreadBefore.channels).toBe(1);
+
+      // Nhắc đích danh kèm @all: mỗi người chỉ nhận một thông báo.
+      const both = await say('work_item', task.id, project, owner, '@all và @mentioned xem', [CHAT_MENTION_ALL_ID, mentioned]);
+      const bothNotice = await noticesFor(both.id, 'workspace.mention.created');
+      expect(bothNotice).toHaveLength(1);
+      expect(recipients(bothNotice[0]).sort()).toEqual([assignee, bystander, coWorker, mentioned].sort());
     });
 
     it('tenant chưa chạy migration 0044: hộp thư và chấm đỏ vẫn chạy, mặc định không ghim/tắt; mở luồng và gửi tin không lỗi', async () => {

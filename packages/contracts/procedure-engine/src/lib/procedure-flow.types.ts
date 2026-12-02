@@ -239,6 +239,8 @@ export interface ProcedureManagerChainLink {
   readonly positionId: string;
   readonly positionName: string;
   readonly holderUserIds: readonly string[];
+  /** Mắt xích là quản lý trực tiếp TẠM THỜI (lệnh điều động): giao đúng người này, không giao cả chức danh. */
+  readonly actingUserId?: string;
 }
 
 export interface ProcedureAssignmentResolution {

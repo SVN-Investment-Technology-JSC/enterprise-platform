@@ -4,9 +4,11 @@ import { HrmApiError, hrmFetch } from '../hrm-api';
 import HrmDashboardPage from './dashboard-screen';
 
 let mockActions: string[] = [];
+let mockUserId = 'u-me';
 jest.mock('../hrm-permissions', () => ({
   useHrmPermissions: () => ({
     actions: mockActions,
+    userId: mockUserId,
     loading: false,
     error: '',
     displayName: '',
@@ -110,6 +112,7 @@ describe('HrmDashboardPage', () => {
     expect(accessPaths().sort()).toEqual(
       [
         '/my-attendance-context',
+        '/request-direct-approvers',
         '/leave-requests?forApproval=1',
         '/ot-requests?forApproval=1',
         '/business-trip-requests?forApproval=1',
@@ -120,6 +123,38 @@ describe('HrmDashboardPage', () => {
     expect(screen.queryByRole('link', { name: /Tạm ứng/ })).toBeNull();
     const procedure = screen.getByRole('link', { name: /Theo dõi quy trình/ });
     expect(procedure.getAttribute('href')).toBe('/modules/procedure#workspace');
+  });
+
+  it('đơn của nhân viên đang điều động thuộc QLTT khác: quản lý cũ không đếm; QLTT và người duyệt toàn quyền thì đếm', async () => {
+    const lists = {
+      '/leave-requests': { data: [{ id: 'r-acting', status: 'PENDING' }, { id: 'r-normal', status: 'PENDING' }] },
+      '/ot-requests': { data: [] },
+      ...OTHER_APPROVAL_LISTS,
+      '/request-direct-approvers': { data: [{ requestKind: 'leave', requestId: 'r-acting', assigneeName: 'QLTT', actingManagerUserId: 'u-acting' }] },
+    };
+    // Quản lý cũ (có quyền duyệt theo phạm vi): chỉ đếm đơn thường.
+    mockUserId = 'u-old-manager';
+    mockActions = ['hrm.request.approve'];
+    respond(lists);
+    const first = render(<HrmDashboardPage />);
+    const oldLeave = await screen.findByRole('link', { name: /Nghỉ phép/ });
+    await waitFor(() => expect(within(oldLeave).getByText('1')).toBeTruthy());
+    first.unmount();
+    // QLTT: đếm cả hai đơn (đơn của nhân viên điều động thuộc họ).
+    mockUserId = 'u-acting';
+    respond(lists);
+    const second = render(<HrmDashboardPage />);
+    const actingLeave = await screen.findByRole('link', { name: /Nghỉ phép/ });
+    await waitFor(() => expect(within(actingLeave).getByText('2')).toBeTruthy());
+    second.unmount();
+    // Người duyệt toàn quyền: đếm cả hai.
+    mockUserId = 'u-hr';
+    mockActions = ['hrm.request.approve', 'hrm.request.approve.all'];
+    respond(lists);
+    render(<HrmDashboardPage />);
+    const hrLeave = await screen.findByRole('link', { name: /Nghỉ phép/ });
+    await waitFor(() => expect(within(hrLeave).getByText('2')).toBeTruthy());
+    mockUserId = 'u-me';
   });
 
   it('403 khong hien so 0 gia', async () => {

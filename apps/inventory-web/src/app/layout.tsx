@@ -15,10 +15,11 @@ const fontSans = Be_Vietnam_Pro({
 });
 
 export const metadata = {
-  title: 'Kho & Tài sản · Enterprise Platform',
+  title: 'Kho & Tài sản · SVN ERP',
   description: 'Quản lý tài sản, vật tư và tồn kho theo tenant.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

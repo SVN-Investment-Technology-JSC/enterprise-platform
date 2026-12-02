@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/sonner';
 import { CollapsibleGroup } from '../collapsible-group';
+import { actingManagerLabel, useActingManagers } from './acting-managers';
 
 const csrf = () =>
   decodeURIComponent(
@@ -97,14 +98,18 @@ export function OrganizationPositionTable() {
     () => new Map((positions ?? []).map((position) => [position.id, position])),
     [positions],
   );
+  // Nhãn quản lý trực tiếp tạm thời (lệnh điều động) nằm NGOÀI cây: chỉ ghi kèm tên người giữ, không đổi "Báo cáo cho".
+  const acting = useActingManagers();
   const holdersOf = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const member of members ?? []) {
       if (!member.positionId) continue;
-      map.set(member.positionId, [...(map.get(member.positionId) ?? []), member.displayName]);
+      const labels = (acting.get(member.userId) ?? []).map(actingManagerLabel);
+      const name = labels.length ? `${member.displayName} (${labels.join('; ')})` : member.displayName;
+      map.set(member.positionId, [...(map.get(member.positionId) ?? []), name]);
     }
     return map;
-  }, [members]);
+  }, [members, acting]);
 
   const label = (positionId: string) => {
     const position = positionById.get(positionId);

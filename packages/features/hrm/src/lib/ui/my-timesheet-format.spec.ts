@@ -70,6 +70,12 @@ describe('myCellText', () => {
     const pending = day({ date: '2026-09-10', status: 'EARLY_LEAVE', earlyLeaveMinutes: 245, lateMinutes: 6, workdayUnits: 0.49 });
     expect(myCellText(pending, today)).toBe('0.49');
     expect(gridCellView(pending, today)).toEqual({ type: 'units', text: '0.49', tone: 'bad' });
+    // Nghỉ nửa ngày KHÔNG LƯƠNG đã duyệt (chiều), làm sáng 234 phút, đi trễ 6 phút: hiện đúng công thực tế 0.49 màu đỏ, không làm tròn lên 0.5 xanh.
+    const halfUnpaidLate = day({ date: '2026-09-10', status: 'LATE', lateMinutes: 6, earlyLeaveMinutes: 245, workdayUnits: 0.49, leave: { requestId: 'l2', reasonName: null, paid: false, annual: false, days: 0.5 } });
+    expect(myCellText(halfUnpaidLate, today)).toBe('0.49');
+    expect(gridCellView(halfUnpaidLate, today)).toEqual({ type: 'units', text: '0.49', tone: 'bad' });
+    // Cùng đơn nhưng làm đủ nửa ngày đúng giờ: 0.5 xanh.
+    expect(gridCellView(day({ date: '2026-09-10', status: 'EARLY_LEAVE', earlyLeaveMinutes: 240, workdayUnits: 0.5, leave: { requestId: 'l3', reasonName: null, paid: false, annual: false, days: 0.5 } }), today)).toEqual({ type: 'units', text: '0.5', tone: 'ok' });
     // Đơn nghỉ nửa ngày được duyệt: tính lại, hiện 0.5 xanh.
     const approved = day({ date: '2026-09-10', status: 'UNPAID_LEAVE', leave: { requestId: 'l1', reasonName: null, paid: false, annual: false, days: 0.5 }, workdayUnits: 0.5 });
     expect(myCellText(approved, today)).toBe('0.5');

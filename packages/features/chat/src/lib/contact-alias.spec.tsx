@@ -17,6 +17,20 @@ let mockWorkItems: WorkInboxItem[] = [];
 
 jest.mock('@enterprise-platform/shared-ui', () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
 jest.mock('./chat-api', () => ({ chatApi: { addMembers: jest.fn(), group: jest.fn() } }));
+// Tab "Dự án & Công việc" lấy dòng qua hộp thư phân trang của máy chủ: giả máy chủ có tìm không dấu theo tên gợi nhớ.
+jest.mock('./work-chat-api', () => ({
+  workChatApi: {
+    inboxPage: async (query: { q?: string; limit: number }) => {
+      const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+      const needle = fold((query.q ?? '').trim());
+      const items = mockWorkItems.filter(
+        (item) => !needle || fold(`${item.alias ?? ''} ${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle),
+      );
+      return { items, hasMore: false, nextBefore: null, total: items.length, page: 1, pageCount: 1, pageSize: query.limit };
+    },
+    inboxProjects: async () => [],
+  },
+}));
 jest.mock('./chat-alias-api', () => ({ chatAliasApi: { list: jest.fn(), set: jest.fn() } }));
 jest.mock('./chat-context', () => ({
   useChat: () => ({
@@ -34,6 +48,7 @@ jest.mock('./chat-context', () => ({
     work: {
       items: mockWorkItems,
       loaded: true,
+      refreshTick: 0,
       hasMore: false,
       loadMore: jest.fn(),
       unread: { total: 0, mentions: 0, channels: 0 },
@@ -202,19 +217,19 @@ describe('Tên gợi nhớ trong thông tin hội thoại 1-1', () => {
 });
 
 describe('Tên gợi nhớ của cuộc trao đổi công việc', () => {
-  it('có tên gợi nhớ: là tiêu đề dòng, tên công việc thật xuống dòng phụ; tìm được theo tên gợi nhớ', () => {
+  it('có tên gợi nhớ: là tiêu đề dòng, tên công việc thật xuống dòng phụ; tìm được theo tên gợi nhớ', async () => {
     mockWorkItems = [work({ alias: 'Vé bay Hà Nội' })];
     render(<WorkInboxList />);
-    expect(screen.getByText('Vé bay Hà Nội')).toBeTruthy();
+    expect(await screen.findByText('Vé bay Hà Nội')).toBeTruthy();
     expect(screen.getByText('CV045 · Thanh toán vé máy bay · Tư vấn PPA')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 've bay ha noi' } });
-    expect(screen.getByText('Vé bay Hà Nội')).toBeTruthy();
+    expect(await screen.findByText('Vé bay Hà Nội')).toBeTruthy();
   });
 
   it('menu có Đổi tên gợi nhớ; lưu gọi work.setAlias với tên đã chuẩn hoá', async () => {
     mockSetAlias.mockResolvedValue(undefined);
     render(<WorkInboxList />);
-    fireEvent.contextMenu(screen.getByText('CV045 · Thanh toán vé máy bay').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.contextMenu((await screen.findByText('CV045 · Thanh toán vé máy bay')).closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Đổi tên gợi nhớ' }));
     expect(screen.getByRole('dialog').textContent).toContain('CV045 · Thanh toán vé máy bay');
     fireEvent.change(screen.getByLabelText('Tên gợi nhớ'), { target: { value: ' Vé  bay ' } });

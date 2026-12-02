@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import { Pool } from 'pg';
 import { DEFAULT_NOTIFICATION_POLICIES, DEFAULT_NOTIFICATION_WITHDRAWALS } from './notification-catalog.js';
+import { LEGACY_CHAT_NOTIFICATION_POLICIES } from './legacy-chat-notification-policies.test-support.js';
 import { NotificationPolicyRegistry, NotificationWithdrawalRegistry } from './notification-policy.js';
 import { PostgresNotificationStore } from './postgres-notification-store.js';
 
@@ -20,7 +21,11 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
   const databaseName = `notification_test_${randomUUID().replace(/-/g, '')}`;
   const tenantId = randomUUID();
   const users = { an: randomUUID(), binh: randomUUID(), chi: randomUUID(), dung: randomUUID(), em: randomUUID(), giang: randomUUID() };
-  const policies = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+  const policies = new NotificationPolicyRegistry([
+    // Chính sách chat cũ (fixture) thay thế bản có điều kiện của danh mục cho các loại sự kiện trùng.
+    ...DEFAULT_NOTIFICATION_POLICIES.filter((policy) => !LEGACY_CHAT_NOTIFICATION_POLICIES.some((legacy) => legacy.eventType === policy.eventType)),
+    ...LEGACY_CHAT_NOTIFICATION_POLICIES,
+  ]);
   const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
   const rule = withdrawals.find('core.chat.message.recalled', 1);
   let admin: Pool;

@@ -123,17 +123,6 @@ function socialGroupLink(payload: Payload): string {
   return `/modules/social/groups/${encodeURIComponent(id(payload, 'groupId'))}`;
 }
 
-/** Liên kết thông báo với tin chat (không chép nội dung tin vào `data`); thiếu id thì bỏ trống. */
-function chatMessageRefs(payload: Payload): Readonly<Record<string, unknown>> {
-  const messageId = typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId : undefined;
-  const conversationId =
-    typeof payload.conversationId === 'string' && payload.conversationId.trim() ? payload.conversationId : undefined;
-  return {
-    ...(conversationId ? { conversationId } : {}),
-    ...(messageId ? { messageId, messageIds: [messageId] } : {}),
-  };
-}
-
 /**
  * Liên kết thông báo với tin của trao đổi Workspace/Quy trình để luật gỡ tìm ra thông báo khi tin bị xoá. Tin nhắn Workspace
  * có `messageId`; sự kiện nhắc tên cũ chỉ có `mentionId` (chính là id tin, cũng là id trao đổi của Quy trình) nên lấy làm dự phòng.
@@ -488,10 +477,15 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     module: 'workspace',
     category: 'mention',
     priority: 'actionable',
-    recipients: { kind: 'payload', fields: ['mentionedUserIds'] },
+    // Chỉ trao đổi CHUNG CỦA DỰ ÁN (không có số chưa đọc dưới biểu tượng chat). Chat của công việc đã có số chưa đọc ở biểu tượng chat nên không báo chuông.
+    recipients: {
+      kind: 'conditional',
+      select: (payload) => (payload.entityType === 'project' ? { kind: 'payload', fields: ['mentionedUserIds'] } : undefined),
+    },
     actorField: 'actorUserId',
     template: ({ payload }) => ({
-      title: 'Bạn được nhắc đến',
+      // Thẻ @all (nhắc những người liên quan tới việc): "Mọi người được nhắc đến".
+      title: payload.mentionAll === true ? 'Tất cả mọi người được nhắc đến' : 'Bạn được nhắc đến',
       body: text(payload, 'excerpt', 'Bạn được nhắc đến trong một trao đổi.'),
       deepLink: text(payload, 'deepLink', '/workspace'),
       sourceType: text(payload, 'sourceType', 'workspace_mention'),
@@ -512,7 +506,10 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     module: 'workspace',
     category: 'comment',
     priority: 'informational',
-    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    recipients: {
+      kind: 'conditional',
+      select: (payload) => (payload.entityType === 'project' ? { kind: 'payload', fields: ['recipientUserIds'] } : undefined),
+    },
     actorField: 'actorUserId',
     template: ({ payload }) => {
       const label = text(payload, 'entityLabel', '');
@@ -533,35 +530,10 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       key: ({ payload }) => `workspace:chat-message:${id(payload, 'threadId')}`,
     },
   }),
-  directPolicy({
-    // Được nhắc tên trong chat nội bộ của core (không thuộc phân hệ nào). Nhiều lần nhắc trong cùng một cuộc trò
-    // chuyện trong 15 phút gộp thành một thông báo: nội dung là đoạn trích của tin mới nhất (`data.messageId`), còn
-    // `data.messageIds` gom mọi tin đã gộp để thu hồi tin nào cũng tìm ra thông báo (xem
-    // DEFAULT_NOTIFICATION_WITHDRAWALS).
-    eventType: 'core.chat.mention',
-    module: 'chat',
-    category: 'mention',
-    priority: 'actionable',
-    recipients: { kind: 'payload', fields: ['mentionedUserIds'] },
-    actorField: 'actorUserId',
-    template: ({ payload }) => {
-      const conversation = typeof payload.conversationTitle === 'string' && payload.conversationTitle.trim()
-        ? ` trong "${payload.conversationTitle.trim()}"`
-        : '';
-      return {
-        title: `${text(payload, 'actorName', 'Một đồng nghiệp')} nhắc đến bạn${conversation}`,
-        body: text(payload, 'excerpt', 'Bạn được nhắc đến trong chat nội bộ.'),
-        deepLink: text(payload, 'deepLink', '/dashboard'),
-        sourceType: 'core_chat_message',
-        sourceId: id(payload, 'mentionId'),
-        data: chatMessageRefs(payload),
-      };
-    },
-    aggregation: {
-      windowMinutes: 15,
-      key: ({ payload }) => `chat:mention:${id(payload, 'conversationId')}`,
-    },
-  }),
+  // Tin nhắn chat KHÔNG tạo thông báo chuông: tin mới, nhắc tên (@) và @all ở chat công việc/trao đổi dự án của Workspace
+  // (`workspace.chat.message.created`, `workspace.mention.created`) và chat nội bộ lõi (`core.chat.mention`) đã có số tin
+  // chưa đọc và chấm @ dưới biểu tượng chat; thêm chuông chỉ gây trùng lặp. Thông báo đẩy/toast của chat vẫn do hạ tầng
+  // chat phát. Chuông chỉ dành cho việc ngoài chat (nhắc hẹn trong chat vẫn có: `core.chat.reminder.due`).
   directPolicy({
     // Nhắc hẹn trong chat nội bộ đến giờ (core). Người nhận do bên phát tính sẵn trong `recipientUserIds`: người tạo,
     // hoặc mọi thành viên khi tạo nhắc gửi cho cả hội thoại. Mỗi lần nhắc (kể cả lần lặp) là một thông báo riêng nhờ
@@ -583,6 +555,27 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         sourceType: 'core_chat_reminder',
         sourceId: `${id(payload, 'reminderId')}:${calendarStamp(payload.scheduledFor)}`,
         data: { reminderId: id(payload, 'reminderId'), conversationId: id(payload, 'conversationId') },
+      };
+    },
+  }),
+  directPolicy({
+    // Nhắc hẹn trong trao đổi của công việc hoặc trao đổi chung của dự án (Workspace) đến giờ. Cùng luật với nhắc hẹn chat
+    // nội bộ: người nhận do bên phát tính sẵn (người tạo, hoặc mọi thành viên dự án), người tạo cũng nhận, mỗi lần nhắc là
+    // một thông báo riêng. Bấm vào mở đúng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc").
+    eventType: 'workspace.chat.reminder.due',
+    module: 'workspace',
+    category: 'chat-reminder',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    template: ({ payload }) => {
+      const label = typeof payload.entityLabel === 'string' && payload.entityLabel.trim() ? ` ở ${payload.entityLabel.trim()}` : '';
+      return {
+        title: `Nhắc hẹn: ${text(payload, 'title', 'Đến giờ')}`,
+        body: `${text(payload, 'actorName', 'Một đồng nghiệp')} đặt nhắc hẹn${label}.`,
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'workspace_chat_reminder',
+        sourceId: `${id(payload, 'reminderId')}:${calendarStamp(payload.scheduledFor)}`,
+        data: { reminderId: id(payload, 'reminderId'), entityId: id(payload, 'entityId') },
       };
     },
   }),
@@ -1240,6 +1233,23 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: text(payload, 'deepLink', '/modules/hrm/requests'),
       sourceType: 'hrm_request_revised',
       sourceId: `${id(payload, 'requestId')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
+    // Lệnh điều động: có hiệu lực, đổi ngày, kết thúc sớm, huỷ, không duyệt. HRM tính sẵn người nhận (nhân viên, QLTT,
+    // quản lý cũ theo sơ đồ, người lập lệnh), đã loại người thao tác.
+    eventType: 'hrm.secondment.updated',
+    module: 'hrm',
+    category: 'request-status',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: text(payload, 'title', 'Lệnh điều động được cập nhật'),
+      body: text(payload, 'summary', 'Lệnh điều động của nhân viên đã được cập nhật.'),
+      deepLink: text(payload, 'deepLink', '/modules/hrm/secondments'),
+      sourceType: 'hrm_secondment',
+      sourceId: `${id(payload, 'orderId')}:${event.id}`,
     }),
   }),
   directPolicy({

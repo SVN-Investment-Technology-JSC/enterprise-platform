@@ -11,6 +11,7 @@ import type {
   ChatChannel,
   ChatEntityType,
   ChatInboxItem,
+  ChatInboxProject,
   ChatInboxUnread,
   ProjectChatFeedPage,
   ProjectChatTimeline,
@@ -100,6 +101,7 @@ import type {
   ProjectRequestReversalRequestedPayload,
 } from '@enterprise-platform/contracts-workspace';
 import {
+  CHAT_MENTION_ALL_ID,
   CLOSED_WORK_ITEM_STATUSES,
   DEFAULT_PROJECT_PROGRESS_METHOD,
   LEGACY_PROJECT_PROGRESS_METHOD,
@@ -166,6 +168,8 @@ import type {
   StandaloneTaskProcedureOutcome,
   StandaloneTaskWriteModel,
   ChatChannelPrefsPatch,
+  ChatInboxNumberedPage,
+  ChatInboxPageQuery,
   ChatInboxQuery,
   ChatInboxStorePage,
   UnreadRow,
@@ -732,20 +736,18 @@ const PREFS_MUTED_ACTIVE_SQL = `(COALESCE(pr.muted, false) AND (pr.muted_until I
 
 const INBOX_FROM_SQL = (prefsSource: string): string => `
   FROM workspace_schema.chat_channels c
-  JOIN workspace_schema.work_items w ON w.id = c.entity_id
+  LEFT JOIN workspace_schema.work_items w ON w.id = c.entity_id AND c.entity_type = 'work_item'
   JOIN workspace_schema.projects p ON p.id = c.project_id
   LEFT JOIN ${prefsSource} pr ON pr.channel_id = c.id AND pr.user_id = $1`;
+// Phạm vi "liên quan": ĐÃ LÀ THÀNH VIÊN DỰ ÁN thì thấy chat của MỌI công việc trong dự án đó (không chỉ việc mình phụ trách, cùng
+// thực hiện hay được nhắc tên); người có quyền xem mọi dự án (`$2`) thấy mọi dự án. Người ngoài dự án không thấy gì.
 const INBOX_WHERE_SQL = `
- WHERE c.entity_type = 'work_item'
+ WHERE c.entity_type IN ('work_item', 'project')
+   AND (c.entity_type = 'project' OR w.id IS NOT NULL)
    AND c.last_message_at IS NOT NULL
    AND ($2::boolean OR EXISTS (
          SELECT 1 FROM workspace_schema.project_members pm
-          WHERE pm.project_id = c.project_id AND pm.user_id = $1))
-   AND (w.assignee_user_id = $1
-        OR EXISTS (SELECT 1 FROM workspace_schema.work_item_participants wp
-                    WHERE wp.work_item_id = w.id AND wp.user_id = $1)
-        OR EXISTS (SELECT 1 FROM workspace_schema.chat_messages mm
-                    WHERE mm.channel_id = c.id AND mm.is_deleted = false AND mm.mentions @> ARRAY[$1]::uuid[]))`;
+          WHERE pm.project_id = c.project_id AND pm.user_id = $1))`;
 /**
  * Kênh người dùng chưa ẩn/xoá: còn ít nhất một tin chưa xoá MỚI hơn cả mốc ẩn lẫn mốc xoá phía mình. Có tin mới thì kênh hiện lại,
  * và nó chỉ gồm tin sau mốc xoá.
@@ -785,6 +787,38 @@ interface InboxQueryOptions {
   /** Chỉ một công việc, và bỏ điều kiện ẩn/xoá (để trả lại tuỳ chọn vừa ghi cho kênh đang ẩn). */
   readonly workItemId?: string;
   readonly includeHidden?: boolean;
+}
+
+/** Một dòng kết quả truy vấn hộp thư → `ChatInboxItem`. */
+function mapInboxRow(row: Row): ChatInboxItem {
+  return {
+    channelId: str(row.channel_id),
+    // Kênh trao đổi CHUNG của dự án (`kind: 'project'`): `workItemId` là id dự án (cùng tham số cho các route :workItemId).
+    kind: row.kind === 'project' ? 'project' : 'work_item',
+    workItemId: str(row.work_item_id),
+    workItemCode: str(row.work_item_code),
+    workItemTitle: row.kind === 'project' ? 'Trao đổi chung' : str(row.work_item_title),
+    projectId: str(row.project_id),
+    projectCode: str(row.project_code),
+    projectName: str(row.project_name),
+    lastMessage: {
+      id: str(row.last_id),
+      senderId: str(row.last_by),
+      body: str(row.last_body).slice(0, INBOX_PREVIEW_LENGTH),
+      isDeleted: false,
+      hasAttachment: Boolean(row.last_attachment),
+      createdAt: iso(row.last_created),
+      mentionsMe: Boolean(row.last_mentions_me),
+    },
+    lastMessageAt: iso(row.last_created),
+    unread: num(row.unread),
+    unreadMentions: num(row.mentions),
+    muted: Boolean(row.muted_active),
+    mutedUntil: row.muted_until == null ? null : iso(row.muted_until),
+    pinnedAt: row.pinned_at == null ? null : iso(row.pinned_at),
+    markedUnread: Boolean(row.marked_unread),
+    alias: row.alias == null || row.alias === '' ? null : str(row.alias),
+  };
 }
 
 /**
@@ -831,16 +865,18 @@ async function queryInboxItems(
     pool.query<Row>(
       `WITH page AS (
          SELECT c.id AS channel_id, c.entity_id AS work_item_id, c.project_id,
-                w.code AS work_item_code, w.title AS work_item_title, p.code AS project_code, p.name AS project_name,
+                c.entity_type AS kind, COALESCE(w.code, '') AS work_item_code, COALESCE(w.title, '') AS work_item_title,
+                p.code AS project_code, p.name AS project_name,
                 lm.id AS last_id, lm.created_by AS last_by, lm.body AS last_body, lm.created_at AS last_created,
                 (lm.attachment_document_id IS NOT NULL OR COALESCE(cardinality(lm.attachment_document_ids), 0) > 0) AS last_attachment,
+                (lm.mentions @> ARRAY[$1]::uuid[] OR lm.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) AS last_mentions_me,
                 pr.pinned_at, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread,
                 to_jsonb(pr)->>'alias' AS alias,
                 ${PREFS_MUTED_ACTIVE_SQL} AS muted_active,
                 CASE WHEN ${PREFS_MUTED_ACTIVE_SQL} THEN pr.muted_until END AS muted_until
            ${INBOX_FROM_SQL(prefsSource)}
            JOIN LATERAL (
-                  SELECT m.id, m.created_by, m.body, m.created_at, m.attachment_document_id, m.attachment_document_ids
+                  SELECT m.id, m.created_by, m.body, m.created_at, m.attachment_document_id, m.attachment_document_ids, m.mentions
                     FROM workspace_schema.chat_messages m
                    WHERE m.channel_id = c.id AND m.is_deleted = false
                      AND m.created_at > COALESCE(pr.cleared_at, '-infinity'::timestamptz)
@@ -858,7 +894,8 @@ async function queryInboxItems(
          LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = pg.channel_id AND r.user_id = $1
          CROSS JOIN LATERAL (
                 SELECT COUNT(*)::int AS unread,
-                       COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[])::int AS mentions
+                       COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[]
+                                           OR m.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])::int AS mentions
                   FROM workspace_schema.chat_messages m
                  WHERE m.channel_id = pg.channel_id
                    AND m.is_deleted = false
@@ -869,34 +906,115 @@ async function queryInboxItems(
       params,
     ),
   );
-  return result.rows.map((row) => ({
-    cursorAt: str(row.cursor_at),
-    item: {
-      channelId: str(row.channel_id),
-      workItemId: str(row.work_item_id),
-      workItemCode: str(row.work_item_code),
-      workItemTitle: str(row.work_item_title),
-      projectId: str(row.project_id),
-      projectCode: str(row.project_code),
-      projectName: str(row.project_name),
-      lastMessage: {
-        id: str(row.last_id),
-        senderId: str(row.last_by),
-        body: str(row.last_body).slice(0, INBOX_PREVIEW_LENGTH),
-        isDeleted: false,
-        hasAttachment: Boolean(row.last_attachment),
-        createdAt: iso(row.last_created),
-      },
-      lastMessageAt: iso(row.last_created),
-      unread: num(row.unread),
-      unreadMentions: num(row.mentions),
-      muted: Boolean(row.muted_active),
-      mutedUntil: row.muted_until == null ? null : iso(row.muted_until),
-      pinnedAt: row.pinned_at == null ? null : iso(row.pinned_at),
-      markedUnread: Boolean(row.marked_unread),
-      alias: row.alias == null || row.alias === '' ? null : str(row.alias),
-    },
-  }));
+  return result.rows.map((row) => ({ cursorAt: str(row.cursor_at), item: mapInboxRow(row) }));
+}
+
+/** Chữ có dấu tiếng Việt (thường) và chữ không dấu tương ứng, để tìm không dấu ngay trong SQL bằng `translate`. */
+const FOLD_FROM = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ'.normalize('NFC');
+const FOLD_TO = [...FOLD_FROM].map((ch) => (ch === 'đ' ? 'd' : ch.normalize('NFD').replace(/[̀-ͯ]/g, ''))).join('');
+
+/** Bỏ dấu và chữ hoa của từ khoá tìm kiếm, cùng cách với `translate(lower(...))` trong truy vấn. */
+export function foldInboxSearch(text: string): string {
+  return text.toLowerCase().normalize('NFC').replace(/đ/g, 'd').normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+interface InboxPagedOptions {
+  readonly allProjects: boolean;
+  readonly limit: number;
+  readonly offset: number;
+  readonly search: string;
+  readonly filter: 'all' | 'unread' | 'mentions';
+  readonly projectId?: string;
+}
+
+/**
+ * Hộp thư theo số trang: cùng tập kênh, cùng luật ẩn/xoá phía mình và cùng cách đếm chưa đọc như `queryInboxItems`, nhưng sắp theo
+ * (ghim trước, tin cuối mới nhất) với `LIMIT/OFFSET`, kèm tìm kiếm không dấu, lọc chưa đọc / có nhắc tên và lọc theo dự án. Tổng số kênh khớp
+ * lấy bằng hàm cửa sổ trong cùng truy vấn (một lượt quét); trang trống vì quá cuối thì đếm riêng.
+ */
+async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOptions): Promise<{ items: ChatInboxItem[]; total: number }> {
+  const params: unknown[] = [userId, options.allProjects];
+  const add = (value: unknown): string => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  const ZERO = "'00000000-0000-0000-0000-000000000000'";
+  const unreadMessage = (extra: string): string => `EXISTS (
+        SELECT 1 FROM workspace_schema.chat_messages m
+         WHERE m.channel_id = c.id AND m.is_deleted = false AND m.created_by <> $1
+           AND m.created_at > COALESCE(pr.cleared_at, '-infinity'::timestamptz)
+           AND m.created_at > COALESCE(r.last_read_at, '-infinity'::timestamptz)${extra})`;
+  const conditions: string[] = ["AND lm.created_at > COALESCE(pr.hidden_at, '-infinity'::timestamptz)"];
+  if (options.projectId) conditions.push(`AND c.project_id = ${add(options.projectId)}::uuid`);
+  if (options.search) {
+    const needle = add(foldInboxSearch(options.search));
+    const from = add(FOLD_FROM);
+    const to = add(FOLD_TO);
+    conditions.push(`AND position(${needle} in translate(lower(concat_ws(' ', to_jsonb(pr)->>'alias', w.code, w.title, p.code, p.name,
+              CASE WHEN c.entity_type = 'project' THEN 'trao doi chung' END)), ${from}, ${to})) > 0`);
+  }
+  if (options.filter === 'unread') conditions.push(`AND (COALESCE(pr.marked_unread, false) OR ${unreadMessage('')})`);
+  if (options.filter === 'mentions') {
+    conditions.push(
+      `AND ${unreadMessage(`
+           AND (m.mentions @> ARRAY[$1]::uuid[] OR m.mentions @> ARRAY[${ZERO}]::uuid[])`)}`,
+    );
+  }
+  const countParams = [...params];
+  const limitParam = add(options.limit);
+  const offsetParam = add(options.offset);
+  const base = (prefsSource: string): string => `base AS (
+         SELECT c.id AS channel_id, c.entity_id AS work_item_id, c.project_id,
+                c.entity_type AS kind, COALESCE(w.code, '') AS work_item_code, COALESCE(w.title, '') AS work_item_title,
+                p.code AS project_code, p.name AS project_name,
+                lm.id AS last_id, lm.created_by AS last_by, lm.body AS last_body, lm.created_at AS last_created,
+                (lm.attachment_document_id IS NOT NULL OR COALESCE(cardinality(lm.attachment_document_ids), 0) > 0) AS last_attachment,
+                (lm.mentions @> ARRAY[$1]::uuid[] OR lm.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) AS last_mentions_me,
+                pr.pinned_at, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread,
+                to_jsonb(pr)->>'alias' AS alias, r.last_read_at,
+                ${PREFS_MUTED_ACTIVE_SQL} AS muted_active,
+                CASE WHEN ${PREFS_MUTED_ACTIVE_SQL} THEN pr.muted_until END AS muted_until
+           ${INBOX_FROM_SQL(prefsSource)}
+           LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = c.id AND r.user_id = $1
+           JOIN LATERAL (
+                  SELECT m.id, m.created_by, m.body, m.created_at, m.attachment_document_id, m.attachment_document_ids, m.mentions
+                    FROM workspace_schema.chat_messages m
+                   WHERE m.channel_id = c.id AND m.is_deleted = false
+                     AND m.created_at > COALESCE(pr.cleared_at, '-infinity'::timestamptz)
+                   ORDER BY m.created_at DESC, m.id DESC
+                   LIMIT 1) lm ON true
+           ${INBOX_WHERE_SQL}
+           ${conditions.join('\n           ')}
+       )`;
+  const result = await withChatPrefs((prefsSource) =>
+    pool.query<Row>(
+      `WITH ${base(prefsSource)},
+       page AS (
+         SELECT b.*, COUNT(*) OVER()::int AS total_count FROM base b
+          ORDER BY b.pinned_at DESC NULLS LAST, b.last_created DESC, b.channel_id DESC
+          LIMIT ${limitParam} OFFSET ${offsetParam}
+       )
+       SELECT pg.*, u.unread, u.mentions
+         FROM page pg
+         CROSS JOIN LATERAL (
+                SELECT COUNT(*)::int AS unread,
+                       COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[]
+                                           OR m.mentions @> ARRAY[${ZERO}]::uuid[])::int AS mentions
+                  FROM workspace_schema.chat_messages m
+                 WHERE m.channel_id = pg.channel_id AND m.is_deleted = false AND m.created_by <> $1
+                   AND m.created_at > COALESCE(pg.cleared_at, '-infinity'::timestamptz)
+                   AND m.created_at > COALESCE(pg.last_read_at, '-infinity'::timestamptz)) u
+        ORDER BY pg.pinned_at DESC NULLS LAST, pg.last_created DESC, pg.channel_id DESC`,
+      params,
+    ),
+  );
+  if (result.rows.length > 0) return { items: result.rows.map(mapInboxRow), total: num(result.rows[0]?.total_count) };
+  if (options.offset === 0) return { items: [], total: 0 };
+  // Trang quá cuối: đếm riêng để người gọi lùi về trang cuối.
+  const counted = await withChatPrefs((prefsSource) =>
+    pool.query<Row>(`WITH ${base(prefsSource)} SELECT COUNT(*)::int AS n FROM base`, countParams),
+  );
+  return { items: [], total: num(counted.rows[0]?.n) };
 }
 
 const MESSAGE_COLUMNS = `id, channel_id, parent_id, body, mentions, attachment_document_id, attachment_document_ids,
@@ -4079,21 +4197,34 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
 
     softDeleteMessage: async (tenantId: string, actorUserId: string, messageId: string) => {
       const pool = await this.poolFor(tenantId);
+      // Chưa chạy migration 0045 thì chưa có cột trích dẫn, bảng cảm xúc và bảng ghim: bỏ qua các phần đó.
+      const parity = await chatParityReady(pool);
       return inTransaction(pool, async (client) => {
-        // Nội dung bị xoá thật khỏi cột, chỉ giữ lại cái vỏ: giữ nguyên chữ
-        // trong CSDL nghĩa là "thu hồi" chỉ là một lớp che ở giao diện.
+        // "Xoá là xoá luôn": nội dung, nhắc tên, danh sách tài liệu đính kèm và dòng trích của tin bị xoá THẬT khỏi CSDL, cùng cảm xúc và ghim
+        // của nó; chỉ giữ lại cái vỏ (để thứ tự và các tin trả lời không đứt). Tin khác từng trích dẫn tin này vẫn hiện "đã xoá".
         const result = await client.query<Row>(
           `UPDATE workspace_schema.chat_messages
-              SET is_deleted = true, body = '', mentions = '{}', updated_at = now()
+              SET is_deleted = true, body = '', mentions = '{}',
+                  attachment_document_id = NULL, attachment_document_ids = '{}'${parity.quotes ? ', quoted_message_id = NULL' : ''},
+                  updated_at = now()
             WHERE id = $1
             RETURNING ${MESSAGE_COLUMNS}`,
           [messageId],
         );
         const row = result.rows[0];
         if (!row) throw new ChatMessageNotFoundError(messageId);
+        if (parity.reactions) await client.query(`DELETE FROM ${CHAT_REACTIONS_TABLE} WHERE message_id = $1`, [messageId]);
+        if (parity.pins) await client.query(`DELETE FROM ${CHAT_PINS_TABLE} WHERE message_id = $1`, [messageId]);
         const message = mapMessage(row);
         await writeChatSignal(client, tenantId, message, actorUserId, 'deleted');
-        await writeOutbox(client, tenantId, chatMessageDeletedEvent(message, actorUserId));
+        // Người nhận thông báo đẩy của tin (thành viên dự án): để worker thay thông báo cũ còn trên máy bằng chữ trung tính.
+        const related = await relatedChatUsers(client, message.channelId, actorUserId);
+        const channelRow = await client.query<Row>(`SELECT entity_id FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
+        await writeOutbox(
+          client,
+          tenantId,
+          chatMessageDeletedEvent(message, actorUserId, related.userIds, str(channelRow.rows[0]?.entity_id)),
+        );
         return message;
       });
     },
@@ -4299,6 +4430,44 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       }
     },
 
+    listInboxProjects: async (tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<readonly ChatInboxProject[]> => {
+      const pool = await this.poolFor(tenantId);
+      try {
+        const result = await pool.query<Row>(
+          `SELECT p.id, p.code, p.name
+             FROM workspace_schema.projects p
+            WHERE EXISTS (SELECT 1 FROM workspace_schema.chat_channels c
+                           WHERE c.project_id = p.id AND c.entity_type IN ('work_item', 'project') AND c.last_message_at IS NOT NULL)
+              AND ($2::boolean OR EXISTS (SELECT 1 FROM workspace_schema.project_members pm WHERE pm.project_id = p.id AND pm.user_id = $1))
+            ORDER BY p.name, p.id
+            LIMIT 500`,
+          [userId, options.allProjects],
+        );
+        return result.rows.map((row) => ({ id: str(row.id), code: str(row.code), name: str(row.name) }));
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return [];
+        throw error;
+      }
+    },
+
+    listInboxPage: async (tenantId: string, userId: string, query: ChatInboxPageQuery): Promise<ChatInboxNumberedPage> => {
+      const pool = await this.poolFor(tenantId);
+      try {
+        return await queryInboxPaged(pool, userId, {
+          allProjects: query.allProjects,
+          limit: query.limit,
+          offset: (query.page - 1) * query.limit,
+          search: query.search,
+          filter: query.filter,
+          projectId: query.projectId,
+        });
+      } catch (error) {
+        // Tenant chưa chạy migration chat: hộp thư rỗng, không phải lỗi 500.
+        if ((error as { code?: string } | null)?.code === '42P01') return { items: [], total: 0 };
+        throw error;
+      }
+    },
+
     findInboxItem: async (
       tenantId: string,
       userId: string,
@@ -4443,25 +4612,28 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
     ): Promise<ChatInboxUnread> => {
       const pool = await this.poolFor(tenantId);
       try {
-        // Kênh đang tắt thông báo hoặc đã ẩn/xoá không tính vào chấm đỏ. Kênh tự đánh dấu chưa đọc mà không còn tin chưa đọc
-        // tính là 1 (chấm đỏ phải sáng lên như người dùng muốn) và vào số kênh chưa đọc.
+        // Kênh đã ẩn/xoá không tính vào chấm đỏ. Kênh đang tắt thông báo chỉ tính các tin nhắc đích danh người xem (`@tên`, `@all`:
+        // vẫn vượt qua việc tắt). Kênh tự đánh dấu chưa đọc mà không còn tin chưa đọc tính là 1 (chấm đỏ phải sáng lên như người
+        // dùng muốn) và vào số kênh chưa đọc.
         const result = await withChatPrefs((prefsSource) =>
           pool.query<Row>(
             `WITH related AS (
-             SELECT c.id AS channel_id, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread
+             SELECT c.id AS channel_id, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread,
+                    ${PREFS_MUTED_ACTIVE_SQL} AS muted_active
                ${INBOX_FROM_SQL(prefsSource)}
                ${INBOX_WHERE_SQL}
                ${INBOX_NOT_HIDDEN_SQL}
-               AND NOT ${PREFS_MUTED_ACTIVE_SQL}
            )
-           SELECT COALESCE(SUM(u.unread + CASE WHEN rl.marked_unread AND u.unread = 0 THEN 1 ELSE 0 END), 0)::int AS total,
+           SELECT COALESCE(SUM(CASE WHEN rl.muted_active THEN u.mentions
+                                    ELSE u.unread + CASE WHEN rl.marked_unread AND u.unread = 0 THEN 1 ELSE 0 END END), 0)::int AS total,
                   COALESCE(SUM(u.mentions), 0)::int AS mentions,
-                  COUNT(*) FILTER (WHERE u.unread > 0 OR rl.marked_unread)::int AS channels
+                  COUNT(*) FILTER (WHERE CASE WHEN rl.muted_active THEN u.mentions > 0 ELSE u.unread > 0 OR rl.marked_unread END)::int AS channels
              FROM related rl
              LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = rl.channel_id AND r.user_id = $1
              CROSS JOIN LATERAL (
                     SELECT COUNT(*)::int AS unread,
-                           COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[])::int AS mentions
+                           COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[]
+                                               OR m.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])::int AS mentions
                       FROM workspace_schema.chat_messages m
                      WHERE m.channel_id = rl.channel_id
                        AND m.is_deleted = false
@@ -4475,6 +4647,93 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         return { total: num(row?.total), mentions: num(row?.mentions), channels: num(row?.channels) };
       } catch (error) {
         if ((error as { code?: string } | null)?.code === '42P01') return { total: 0, mentions: 0, channels: 0 };
+        throw error;
+      }
+    },
+
+    markAllRead: async (tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<number> => {
+      const pool = await this.poolFor(tenantId);
+      try {
+        // MỘT câu lệnh theo lô cho mọi kênh trong hộp thư (cùng phạm vi với `inboxUnread`, kể cả kênh ẩn/xoá phía mình): tìm kênh còn tin chưa
+        // đọc hoặc đang "đánh dấu chưa đọc", rồi dời mốc đọc tới tin mới nhất còn hiện của từng kênh NGAY TRONG SQL (giữ nguyên micro giây:
+        // mốc qua JS Date bị làm tròn mili giây sẽ để sót tin). Mốc chỉ tiến. Kênh đang tắt thông báo cũng được đánh dấu đọc.
+        const result = await withChatPrefs((prefsSource) =>
+          pool.query<Row>(
+            `WITH related AS (
+               SELECT c.id AS channel_id, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread,
+                      EXISTS (SELECT 1 FROM workspace_schema.chat_messages hm
+                               WHERE hm.channel_id = c.id AND hm.is_deleted = false
+                                 AND hm.created_at > COALESCE(pr.hidden_at, '-infinity'::timestamptz)
+                                 AND hm.created_at > COALESCE(pr.cleared_at, '-infinity'::timestamptz)) AS visible
+                 ${INBOX_FROM_SQL(prefsSource)}
+                 ${INBOX_WHERE_SQL}
+             ),
+             todo AS (
+               SELECT rl.channel_id, rl.marked_unread, rl.visible, nm.created_at AS newest_at,
+                      EXISTS (SELECT 1 FROM workspace_schema.chat_messages m
+                               WHERE m.channel_id = rl.channel_id AND m.is_deleted = false AND m.created_by <> $1
+                                 AND m.created_at > COALESCE(rl.cleared_at, '-infinity'::timestamptz)
+                                 AND m.created_at > COALESCE(r.last_read_at, '-infinity'::timestamptz)) AS has_unread
+                 FROM related rl
+                 LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = rl.channel_id AND r.user_id = $1
+                 LEFT JOIN LATERAL (
+                        SELECT m.created_at FROM workspace_schema.chat_messages m
+                         WHERE m.channel_id = rl.channel_id AND m.is_deleted = false
+                           AND m.created_at > COALESCE(rl.cleared_at, '-infinity'::timestamptz)
+                         ORDER BY m.created_at DESC, m.id DESC LIMIT 1) nm ON true
+             ),
+             marked AS (
+               INSERT INTO workspace_schema.chat_reads (channel_id, user_id, last_read_at)
+               SELECT t.channel_id, $1, t.newest_at FROM todo t WHERE t.has_unread AND t.newest_at IS NOT NULL
+               ON CONFLICT (channel_id, user_id)
+               DO UPDATE SET last_read_at = EXCLUDED.last_read_at, updated_at = now()
+                WHERE workspace_schema.chat_reads.last_read_at < EXCLUDED.last_read_at
+               RETURNING channel_id
+             )
+             SELECT t.channel_id, t.marked_unread, t.visible FROM todo t WHERE t.has_unread OR t.marked_unread`,
+            [userId, options.allProjects],
+          ),
+        );
+        // Kênh ẩn/xoá phía mình cũng được đánh dấu đọc (hiện lại vì có tin mới thì không dính tin cũ) nhưng không tính vào số đếm.
+        const channelIds = result.rows.map((row) => str(row.channel_id));
+        if (channelIds.length === 0) return 0;
+        const visibleCount = result.rows.filter((row) => row.visible === true).length;
+        const markedUnreadIds = result.rows.filter((row) => row.marked_unread === true).map((row) => str(row.channel_id));
+        // Gỡ dấu "chưa đọc" đánh tay ở câu riêng: bảng tuỳ chọn có thể chưa có (42P01), khi đó không có dấu nào để gỡ.
+        if (markedUnreadIds.length > 0) {
+          try {
+            await pool.query(
+              `UPDATE ${CHAT_PREFS_TABLE} SET marked_unread = false, updated_at = now()
+                WHERE user_id = $1 AND channel_id = ANY($2::uuid[]) AND marked_unread`,
+              [userId, markedUnreadIds],
+            );
+          } catch (error) {
+            if ((error as { code?: string } | null)?.code !== '42P01') throw error;
+          }
+        }
+        // Một tín hiệu `prefs` cho các thiết bị khác của chính người này (họ tải lại hộp thư); không báo "đã xem" từng kênh cho người khác
+        // (kênh dự án có thể hàng trăm người), "đã xem" tự cập nhật khi họ mở lại luồng.
+        const firstChannel = channelIds[0] as string;
+        await inTransaction(pool, async (client) => {
+          const channel = await client.query<Row>(
+            `SELECT entity_type, entity_id, project_id FROM workspace_schema.chat_channels WHERE id = $1`,
+            [firstChannel],
+          );
+          const row = channel.rows[0];
+          if (!row) return;
+          await writeOutbox(
+            client,
+            tenantId,
+            chatPrefsSignalEvent(
+              firstChannel,
+              { entityType: str(row.entity_type) as ChatEntityType, entityId: str(row.entity_id), projectId: str(row.project_id) },
+              userId,
+            ),
+          );
+        });
+        return visibleCount;
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return 0;
         throw error;
       }
     },
@@ -7150,17 +7409,42 @@ async function mutedChatUsers(client: PoolClient, channelId: string, userIds: re
   return new Set(muted.rows.map((row) => str(row.user_id)));
 }
 
-/** Ghi sự kiện nhắc tên chỉ cho người được nhắc chưa tắt thông báo kênh; không còn ai thì không ghi gì. */
+/**
+ * Ghi sự kiện nhắc tên cho người được nhắc; không còn ai thì không ghi gì. Người được nhắc VẪN nhận dù đã tắt thông báo kênh (như chat
+ * nội bộ): nhắc đích danh là chỉ đến đúng người đó.
+ * Thẻ @all (id `CHAT_MENTION_ALL_ID` trong `mentions`): mở rộng thành mọi thành viên dự án chứa kênh (cùng nhóm người nhận
+ * "có tin mới", trừ người gửi), kể cả người đã tắt thông báo kênh.
+ */
 async function writeMentionNotice(
   client: PoolClient,
   tenantId: string,
   message: Parameters<typeof mentionEvent>[0],
 ): Promise<void> {
   if (message.mentions.length === 0) return;
-  const muted = await mutedChatUsers(client, message.channelId, message.mentions);
-  const mentions = message.mentions.filter((userId) => !muted.has(userId));
-  if (mentions.length === 0) return;
-  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }));
+  const wantsAll = message.mentions.includes(CHAT_MENTION_ALL_ID);
+  const named = message.mentions.filter((userId) => userId !== CHAT_MENTION_ALL_ID);
+  const everyone = wantsAll ? (await relatedChatUsers(client, message.channelId, message.createdBy)).userIds : [];
+  const candidates = [...new Set([...named, ...everyone])].filter((userId) => userId !== message.createdBy);
+  if (candidates.length === 0) return;
+  const mentions = candidates;
+  // Nhãn "CV003 · tên việc" (hoặc "mã · tên dự án") và dự án: để thông báo đẩy ghi được 'Người gửi · nơi gửi' mà không phải tra thêm.
+  const channel = await client.query<Row>(
+    `SELECT c.entity_type, c.entity_id, c.project_id,
+            CASE c.entity_type WHEN 'work_item' THEN w.code ELSE p.code END AS code,
+            CASE c.entity_type WHEN 'work_item' THEN w.title ELSE p.name END AS title
+       FROM workspace_schema.chat_channels c
+       LEFT JOIN workspace_schema.projects p ON p.id = c.project_id
+       LEFT JOIN workspace_schema.work_items w ON c.entity_type = 'work_item' AND w.id = c.entity_id
+      WHERE c.id = $1`,
+    [message.channelId],
+  );
+  const row = channel.rows[0];
+  const label = row ? [row.code, row.title].filter(Boolean).map(str).join(' · ') : '';
+  await writeOutbox(
+    client,
+    tenantId,
+    mentionEvent({ ...message, mentions }, wantsAll, str(row?.entity_type), str(row?.entity_id), label, str(row?.project_id)),
+  );
 }
 
 export function mentionEvent(
@@ -7168,6 +7452,11 @@ export function mentionEvent(
     ChatMessage,
     'id' | 'channelId' | 'body' | 'mentions' | 'createdBy'
   >,
+  mentionAll = false,
+  entityType = '',
+  entityId = '',
+  entityLabel = '',
+  projectId = '',
 ): OutboxInput {
   return {
     type: 'workspace.mention.created',
@@ -7178,11 +7467,20 @@ export function mentionEvent(
       // Cùng id với `mentionId`; ghi rõ để thông báo gắn được với tin và biến mất khi tin bị xoá.
       messageId: message.id,
       threadId: message.channelId,
-      mentionedUserIds: [...new Set(message.mentions)],
+      mentionedUserIds: [...new Set(message.mentions)].filter((userId) => userId !== CHAT_MENTION_ALL_ID),
       actorUserId: message.createdBy,
       excerpt: message.body.trim().slice(0, 160),
-      deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
+      // Mở thẳng cuộc trò chuyện trong khung chat; thiếu id (sự kiện cũ) thì về trang Workspace.
+      deepLink: entityId ? `/dashboard#chat/work/${entityId}` : '/workspace',
       sourceType: 'workspace_chat_message',
+      // Loại kênh ('project' = trao đổi chung của dự án): catalog chỉ báo chuông cho kênh dự án, chat công việc đã có số chưa đọc ở biểu tượng chat.
+      ...(entityType ? { entityType } : {}),
+      // Nơi gửi (nhãn việc/dự án) và dự án, cho thông báo đẩy của trình duyệt; thiếu thì thôi (sự kiện cũ).
+      ...(entityId ? { entityId } : {}),
+      ...(entityLabel ? { entityLabel } : {}),
+      ...(projectId ? { projectId } : {}),
+      // Thẻ @all: thông báo ghi "nhắc tất cả mọi người" (xem catalog `workspace.mention.created`).
+      ...(mentionAll ? { mentionAll: true } : {}),
     },
   };
 }
@@ -7194,12 +7492,21 @@ export function mentionEvent(
 export function chatMessageDeletedEvent(
   message: Pick<ChatMessage, 'id' | 'channelId'>,
   actorUserId: string,
+  /** Những người có thể đã nhận thông báo đẩy của tin (thành viên dự án trừ người xoá): để worker thay thông báo đẩy còn trên máy. */
+  recipientUserIds: readonly string[] = [],
+  entityId = '',
 ): OutboxInput {
   return {
     type: WORKSPACE_CHAT_MESSAGE_DELETED_EVENT,
     aggregateType: 'workspace-chat-message',
     aggregateId: message.id,
-    payload: { messageId: message.id, threadId: message.channelId, actorUserId },
+    payload: {
+      messageId: message.id,
+      threadId: message.channelId,
+      actorUserId,
+      ...(recipientUserIds.length > 0 ? { recipientUserIds: [...recipientUserIds] } : {}),
+      ...(entityId ? { entityId } : {}),
+    },
   };
 }
 
@@ -7228,6 +7535,8 @@ export function chatMessageNoticeEvent(
   >,
   context: ChatMessageNoticeContext,
 ): OutboxInput | undefined {
+  // Tin có @all: mọi người liên quan đã có thông báo nhắc tên (trừ người tắt thông báo, cũng không nhận cái này).
+  if (message.mentions.includes(CHAT_MENTION_ALL_ID)) return undefined;
   const mentioned = new Set(message.mentions);
   const recipientUserIds = [...new Set(context.memberUserIds)].filter(
     (userId) => userId !== message.createdBy && !mentioned.has(userId),
@@ -7248,7 +7557,8 @@ export function chatMessageNoticeEvent(
       recipientUserIds,
       actorUserId: message.createdBy,
       excerpt: message.body.trim().slice(0, 160) || (hasAttachment ? 'Đã gửi tệp đính kèm.' : ''),
-      deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
+      // Mở thẳng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc"); id là công việc, hoặc dự án với trao đổi chung của dự án.
+      deepLink: `/dashboard#chat/work/${context.entityId}`,
       sourceType: 'workspace_chat_message',
     },
   };
@@ -7280,18 +7590,7 @@ async function writeChatMessageNotice(
   const row = channel.rows[0];
   if (!row) return;
   const entityType = str(row.entity_type) as ChatEntityType;
-  const members =
-    entityType === 'work_item'
-      ? await client.query<Row>(
-          `SELECT user_id FROM workspace_schema.work_item_participants WHERE work_item_id = $1 AND user_id <> $2`,
-          [row.entity_id, actorUserId],
-        )
-      : await client.query<Row>(
-          `SELECT user_id FROM workspace_schema.project_members WHERE project_id = $1 AND user_id <> $2`,
-          [row.project_id, actorUserId],
-        );
-  const allMemberIds = members.rows.map((member) => str(member.user_id));
-  if (entityType === 'work_item' && row.assignee_user_id) allMemberIds.push(str(row.assignee_user_id));
+  const allMemberIds = await relatedUserIdsOf(client, row, actorUserId);
   // Người đã tắt thông báo kênh này không nhận thông báo "có tin mới" (người được nhắc tên đã bị loại ở thông báo nhắc tên nên
   // cũng không nhận cái này, dù họ tắt hay không).
   const muted = await mutedChatUsers(client, message.channelId, allMemberIds);
@@ -7304,6 +7603,32 @@ async function writeChatMessageNotice(
     memberUserIds,
   });
   if (event) await writeOutbox(client, tenantId, event);
+}
+
+/**
+ * Những người liên quan tới luồng chat của một việc/dự án (chưa loại người gửi): MỌI thành viên của dự án chứa kênh, cho cả chat của
+ * từng công việc lẫn trao đổi chung của dự án (đã tham gia dự án thì mọi chat trong dự án đều báo về). `row` có `project_id`.
+ */
+async function relatedUserIdsOf(client: PoolClient, row: Row, actorUserId: string): Promise<string[]> {
+  const members = await client.query<Row>(
+    `SELECT user_id FROM workspace_schema.project_members WHERE project_id = $1 AND user_id <> $2`,
+    [row.project_id, actorUserId],
+  );
+  return members.rows.map((member) => str(member.user_id));
+}
+
+/** Người liên quan tới một kênh chat (cho thẻ @all), tính phía máy chủ từ kênh; kênh không còn thì rỗng. */
+async function relatedChatUsers(client: PoolClient, channelId: string, actorUserId: string): Promise<{ userIds: string[] }> {
+  const channel = await client.query<Row>(
+    `SELECT c.entity_type, c.entity_id, c.project_id, w.assignee_user_id
+       FROM workspace_schema.chat_channels c
+       LEFT JOIN workspace_schema.work_items w ON c.entity_type = 'work_item' AND w.id = c.entity_id
+      WHERE c.id = $1`,
+    [channelId],
+  );
+  const row = channel.rows[0];
+  if (!row) return { userIds: [] };
+  return { userIds: [...new Set(await relatedUserIdsOf(client, row, actorUserId))].filter((userId) => userId !== actorUserId) };
 }
 
 /** Mọi thành viên của dự án; tài liệu không thuộc dự án nào thì không có người nhận. */

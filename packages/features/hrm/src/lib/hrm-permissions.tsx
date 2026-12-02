@@ -14,38 +14,46 @@ import {
 } from './hrm-api';
 import { hubPagePermissions } from './hrm-hub-tabs';
 
+/** Làm mới quyền NGAY và bỏ qua phần máy chủ đang giữ (đơn mới được giao cho người này). */
+export const HRM_PERMISSIONS_REFRESH_FRESH_EVENT = 'hrm:permissions-refresh-fresh';
+
 const HrmPermissionsContext = createContext<{
   actions: readonly string[];
   loading: boolean;
   error: string;
   displayName: string;
-}>({ actions: [], loading: true, error: '', displayName: '' });
+  /** Mã người dùng hiện tại (từ /capabilities). */
+  userId: string;
+}>({ actions: [], loading: true, error: '', displayName: '', userId: '' });
 export function HrmPermissionsProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState({
     actions: [] as string[],
     loading: true,
     error: '',
     displayName: '',
+    userId: '',
   });
   useEffect(() => {
     let active = true;
-    async function refresh() {
+    async function refresh(fresh = false) {
       try {
         const result = await hrmFetch<{
-          data: { actions: string[]; displayName: string };
-        }>('/capabilities');
+          data: { actions: string[]; displayName: string; userId?: string };
+        }>(fresh ? '/capabilities?fresh=1' : '/capabilities');
         if (active)
           // Không đổi state khi dữ liệu y nguyên để các màn đang mở không phải render lại mỗi lần làm mới.
           setState((prev) =>
             !prev.loading &&
             !prev.error &&
             prev.displayName === (result.data.displayName || '') &&
+            prev.userId === (result.data.userId || '') &&
             prev.actions.length === result.data.actions.length &&
             prev.actions.every((a, i) => a === result.data.actions[i])
               ? prev
               : {
                   actions: result.data.actions,
                   displayName: result.data.displayName || '',
+                  userId: result.data.userId || '',
                   loading: false,
                   error: '',
                 },
@@ -55,6 +63,7 @@ export function HrmPermissionsProvider({ children }: { children: ReactNode }) {
           setState({
             actions: [],
             displayName: '',
+            userId: '',
             loading: false,
             error:
               error instanceof Error
@@ -68,6 +77,11 @@ export function HrmPermissionsProvider({ children }: { children: ReactNode }) {
       lastAt = Date.now();
       void refresh();
     };
+    // Màn duyệt / Bàn làm việc thấy đơn được giao riêng mà năng lực chưa có: hỏi lại ngay, bỏ qua kết quả máy chủ đang giữ.
+    const runFresh = () => {
+      lastAt = Date.now();
+      void refresh(true);
+    };
     run();
     // Quyền ít đổi: làm mới định kỳ 2 phút; quay lại cửa sổ chỉ làm mới nếu đã quá 30 giây; sự kiện đổi quyền thì làm mới ngay.
     const timer = setInterval(run, 120000);
@@ -76,11 +90,13 @@ export function HrmPermissionsProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener('focus', focused);
     window.addEventListener(HRM_PERMISSIONS_INVALIDATED_EVENT, run);
+    window.addEventListener(HRM_PERMISSIONS_REFRESH_FRESH_EVENT, runFresh);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener('focus', focused);
       window.removeEventListener(HRM_PERMISSIONS_INVALIDATED_EVENT, run);
+      window.removeEventListener(HRM_PERMISSIONS_REFRESH_FRESH_EVENT, runFresh);
     };
   }, []);
   return (
@@ -132,6 +148,8 @@ export const hrmPagePermissions: Record<string, HrmAction[]> = {
   '/profile': hubPagePermissions('/profile'),
   // Trang gộp tab: quyền trang = hợp quyền các tab (hrm-hub-tabs.ts); từng tab tự ẩn theo quyền riêng.
   '/employees': hubPagePermissions('/employees'),
+  // Điều động nhân viên: trang riêng ở nhóm Quản lý, chỉ người có quyền lập lệnh điều động.
+  '/secondments': ['hrm.secondment.manage'],
   '/leave': hubPagePermissions('/leave'),
   '/timekeeping': hubPagePermissions('/timekeeping'),
   '/reports': hubPagePermissions('/reports'),

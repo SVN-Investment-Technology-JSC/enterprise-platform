@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { ChatMessageView } from '@enterprise-platform/contracts-chat';
+import { CHAT_MENTION_ALL_ID, type ChatMessageView } from '@enterprise-platform/contracts-chat';
 import { MessageBubble, bubblePropsEqual, type BubbleProps } from './message-bubble';
 
 jest.mock('./chat-api', () => ({ chatApi: { people: jest.fn(async () => ({ people: [] })) } }));
@@ -141,5 +141,19 @@ describe('bubblePropsEqual (để memo có tác dụng)', () => {
     expect(bubblePropsEqual(base({ status: { kind: 'sending' } }), base({ status: { kind: 'sending' } }))).toBe(true);
     expect(bubblePropsEqual(base({ status: { kind: 'sending' } }), base({ status: { kind: 'failed' } }))).toBe(false);
     expect(bubblePropsEqual(base(), base({ nameOf: (id) => id.toUpperCase() }))).toBe(false);
+  });
+});
+
+describe('thẻ @all', () => {
+  it('tô nổi thẻ @all khi tin có id đặc biệt; tin không có id thì @all là chữ thường', () => {
+    setup(message({ body: '@all họp lúc 9h', mentions: [CHAT_MENTION_ALL_ID] }));
+    const tag = screen.getByText('@all');
+    expect(tag.className).toContain('mentionAll');
+    expect(tag.getAttribute('title')).toBe('Nhắc tất cả mọi người trong nhóm');
+  });
+
+  it('client cũ/tin không mang id đặc biệt: @all hiện như chữ thường', () => {
+    setup(message({ id: 'm2', body: '@all họp lúc 9h', mentions: [] }));
+    expect(screen.getByText('@all họp lúc 9h').className).not.toContain('mention');
   });
 });

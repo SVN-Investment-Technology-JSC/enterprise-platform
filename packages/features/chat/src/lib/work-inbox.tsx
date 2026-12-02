@@ -9,7 +9,7 @@ import type { NameOf } from './chat-model';
 import { applyPrefs, isMutedNow, type PrefsPatch } from './conversation-prefs';
 import { workChatApi } from './work-chat-api';
 import { workChatPrefsApi } from './work-chat-prefs-api';
-import type { WorkChatSignal, WorkInboxItem, WorkInboxUnread } from './work-chat-types';
+import { workItemLabel, type WorkChatSignal, type WorkInboxItem, type WorkInboxUnread } from './work-chat-types';
 
 const REFRESH_DEBOUNCE_MS = 400;
 const FALLBACK_POLL_MS = 45_000;
@@ -22,6 +22,8 @@ export interface WorkInboxState {
   readonly available: boolean;
   readonly loaded: boolean;
   readonly items: readonly WorkInboxItem[];
+  /** Tăng mỗi lần hộp thư tải lại xong (tín hiệu realtime, đổi tuỳ chọn...): danh sách phân trang nghe để tải lại đúng trang đang xem. */
+  readonly refreshTick: number;
   readonly unread: WorkInboxUnread;
   readonly hasMore: boolean;
   readonly loadMore: () => Promise<void>;
@@ -34,6 +36,8 @@ export interface WorkInboxState {
   readonly setAlias: (workItemId: string, alias: string | null) => Promise<void>;
   /** "Đánh dấu đã đọc" từ menu: đặt về 0 ngay và ghi mốc đọc phía máy chủ. */
   readonly markAsRead: (workItemId: string) => Promise<void>;
+  /** "Đánh dấu đã đọc tất cả" mọi kênh trong hộp thư (không phụ thuộc trang/bộ lọc đang xem): đặt về 0 ngay; trả số kênh máy chủ vừa đánh dấu. */
+  readonly markAllAsRead: () => Promise<number>;
   /** Xoá hội thoại phía mình (ẩn kênh và xoá lịch sử của riêng mình); lỗi thì ném ra để hộp xác nhận hiện. */
   readonly deleteConversation: (workItemId: string) => Promise<void>;
 }
@@ -47,7 +51,7 @@ function noticeBody(item: WorkInboxItem, nameOf: NameOf): string {
 }
 
 /**
- * Hộp thư trao đổi công việc của người dùng (các công việc có liên quan tới mình) cho tab "Công việc" của khung chat.
+ * Hộp thư trao đổi công việc của người dùng (chat của MỌI công việc trong các dự án mình tham gia) cho tab "Công việc" của khung chat.
  * Nghe tín hiệu `workspace.chat.changed` để làm mới (gộp tín hiệu liền nhau) và báo tin mới bằng thông báo Windows khi
  * người dùng không đang xem đúng luồng đó. Mất kết nối realtime thì hỏi lại định kỳ. Tenant không có Workspace (403/404)
  * thì tắt hẳn, không gọi lại.
@@ -67,6 +71,7 @@ export function useWorkInbox(options: {
   const [items, setItems] = useState<readonly WorkInboxItem[]>([]);
   const [unread, setUnread] = useState<WorkInboxUnread>(NO_UNREAD);
   const [hasMore, setHasMore] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const nextBefore = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingNotices = useRef(new Set<string>());
@@ -88,14 +93,16 @@ export function useWorkInbox(options: {
       nextBefore.current = page.nextBefore;
       setUnread(counts ?? NO_UNREAD);
       setLoaded(true);
+      setRefreshTick((tick) => tick + 1);
       // Báo các tin mới do người khác gửi mà người dùng chưa đang xem.
       for (const messageId of [...pendingNotices.current]) {
         const item = page.items.find((candidate) => candidate.lastMessage?.id === messageId);
         if (!item?.lastMessage) continue;
         pendingNotices.current.delete(messageId);
-        if (item.unread === 0 || isMutedNow(item) || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
+        // Kênh đang tắt thông báo chỉ báo khi tin mới nhắc đích danh người dùng (`@tên`, `@all` vượt qua việc tắt).
+        if (item.unread === 0 || (isMutedNow(item) && !item.lastMessage.mentionsMe) || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
         if (latest.current.isWatching(item.workItemId) && isLookingAtPage()) continue;
-        const heading = `${item.workItemCode} · ${item.workItemTitle}`;
+        const heading = workItemLabel(item);
         const body = noticeBody(item, latest.current.nameOf);
         const open = () => latest.current.onOpenWork(item.workItemId);
         void notifyChat({
@@ -139,7 +146,8 @@ export function useWorkInbox(options: {
     'workspace.chat.changed',
     (event) => {
       const signal = event.data as Partial<WorkChatSignal> | undefined;
-      if (!signal || signal.entityType !== 'work_item') return;
+      // Cả kênh công việc lẫn kênh trao đổi chung của dự án (cùng nằm trong hộp thư).
+      if (!signal || (signal.entityType !== 'work_item' && signal.entityType !== 'project')) return;
       // Tuỳ chọn riêng đổi từ tab/thiết bị khác của chính mình: tải lại hộp thư (bỏ qua tiếng vọng của thao tác vừa làm ở đây).
       if (signal.change === 'prefs') {
         if (Date.now() - lastSelfPrefsAt.current >= SELF_PREFS_ECHO_MS) schedule();
@@ -253,6 +261,24 @@ export function useWorkInbox(options: {
     [fail, items, markRead],
   );
 
+  const markAllAsRead = useCallback(async (): Promise<number> => {
+    setItems((current) =>
+      current.map((item) => (item.unread > 0 || item.markedUnread ? { ...item, unread: 0, unreadMentions: 0, markedUnread: false } : item)),
+    );
+    setUnread(NO_UNREAD);
+    lastSelfPrefsAt.current = Date.now();
+    try {
+      const result = await workChatPrefsApi.readAll();
+      lastSelfPrefsAt.current = Date.now();
+      // Tải lại một lần để danh sách phân trang (cột trái) và tổng chưa đọc khớp với máy chủ.
+      schedule();
+      return result?.count ?? 0;
+    } catch (cause) {
+      fail(cause, 'Không đánh dấu đã đọc tất cả được.');
+      return 0;
+    }
+  }, [fail, schedule]);
+
   const deleteConversation = useCallback(
     async (workItemId: string) => {
       await workChatPrefsApi.deleteConversation(workItemId);
@@ -263,5 +289,5 @@ export function useWorkInbox(options: {
     [removeLocal, schedule],
   );
 
-  return { available, loaded, items, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, deleteConversation };
+  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, markAllAsRead, deleteConversation };
 }

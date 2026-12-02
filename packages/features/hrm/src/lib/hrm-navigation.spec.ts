@@ -35,6 +35,7 @@ describe('HRM navigation', () => {
         'QUẢN LÝ',
         [
           'Nhân sự /employees',
+          'Điều động /secondments',
           'Bảng công /timekeeping',
           'Phép năm /leave',
           'Báo cáo /reports',

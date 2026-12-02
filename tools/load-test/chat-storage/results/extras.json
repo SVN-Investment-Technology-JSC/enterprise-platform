@@ -1,0 +1,143 @@
+{
+ "search": {
+  "baseBytes": 364281856,
+  "before": {
+   "rare_company": {
+    "p50": 139.98,
+    "p95": 153.76
+   },
+   "common_company": {
+    "p50": 0.82,
+    "p95": 1.21
+   },
+   "rare_40convs": {
+    "p50": 610.12,
+    "p95": 613.48
+   },
+   "common_40convs": {
+    "p50": 632.67,
+    "p95": 635.21
+   },
+   "rare_word_40convs": {
+    "p50": 630.82,
+    "p95": 633.03
+   }
+  },
+  "insert_before": {
+   "p50": 0.09,
+   "p95": 0.25
+  },
+  "trgm_build_s": 13.4,
+  "trgm_bytes": 133152768,
+  "after": {
+   "rare_company": {
+    "p50": 0.28,
+    "p95": 0.96
+   },
+   "common_company": {
+    "p50": 0.72,
+    "p95": 0.87
+   },
+   "rare_40convs": {
+    "p50": 0.29,
+    "p95": 0.34
+   },
+   "common_40convs": {
+    "p50": 234.78,
+    "p95": 241.11
+   },
+   "rare_word_40convs": {
+    "p50": 379.22,
+    "p95": 379.42
+   }
+  },
+  "insert_after": {
+   "p50": 0.05,
+   "p95": 0.13
+  }
+ },
+ "toast": {
+  "long_pglz": {
+   "heapMB": 130.9,
+   "toastMB": 0,
+   "totalMB": 130.9,
+   "insertS": 14.9,
+   "avgLen": 3806
+  },
+  "long_lz4": {
+   "heapMB": 108.2,
+   "toastMB": 105.6,
+   "totalMB": 213.8,
+   "insertS": 12.5,
+   "avgLen": 3806
+  },
+  "mid_pglz": {
+   "heapMB": 119.8,
+   "toastMB": 0,
+   "totalMB": 119.8,
+   "insertS": 2.4,
+   "avgLen": 885
+  },
+  "mid_lz4": {
+   "heapMB": 119.8,
+   "toastMB": 0,
+   "totalMB": 119.8,
+   "insertS": 2.4,
+   "avgLen": 885
+  },
+  "mid_lz4_tt256": {
+   "heapMB": 119.8,
+   "toastMB": 0,
+   "totalMB": 119.8,
+   "insertS": 2.5,
+   "avgLen": 885
+  }
+ },
+ "brin": {
+  "btreeMB": 42.9,
+  "brinMB": 0.1,
+  "range_btree": {
+   "p50": 14.81,
+   "p95": 16.92
+  },
+  "range_brin": {
+   "p50": 13.87,
+   "p95": 14.19
+  }
+ },
+ "workspace": {
+  "rows": 2000000,
+  "heapMB": 440.1,
+  "ws_channel_MB": 77.5,
+  "ws_parent_full_MB": 15.6,
+  "ws_parent_part_MB": 3,
+  "ws_mentions_full_MB": 4.3,
+  "ws_mentions_part_MB": 2.4
+ },
+ "hot": {
+  "core_full": {
+   "updates": 39901,
+   "hot": 160,
+   "hotPct": 0.4,
+   "growthMB": 3.3
+  },
+  "core_no_links": {
+   "updates": 39901,
+   "hot": 8624,
+   "hotPct": 21.6,
+   "growthMB": 3.1
+  },
+  "core_no_links_ff90": {
+   "updates": 39901,
+   "hot": 37800,
+   "hotPct": 94.7,
+   "growthMB": 0.1
+  },
+  "core_no_links_no_gin_ff90": {
+   "updates": 39901,
+   "hot": 39758,
+   "hotPct": 99.6,
+   "growthMB": 0
+  }
+ }
+}

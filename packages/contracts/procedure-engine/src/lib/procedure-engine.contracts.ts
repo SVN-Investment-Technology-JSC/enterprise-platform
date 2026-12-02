@@ -456,7 +456,8 @@ export interface ProcedureActivity {
    * `attachment_delete`: xoá (mềm) một tài liệu đính kèm; `summary` ghi tên tệp, `comment` là lý do (nếu có). Không đổi
    * trạng thái bước nào.
    */
-  action: ProcedureApplyAction | 'start' | 'publish' | 'reverse' | 'delete' | 'relink' | 'attachment_delete';
+  /** `manager_refresh`: hệ thống giao lại bước "quản lý trực tiếp" vì quản lý của người khởi tạo đổi (lệnh điều động). */
+  action: ProcedureApplyAction | 'start' | 'publish' | 'reverse' | 'delete' | 'relink' | 'attachment_delete' | 'manager_refresh';
   actorId: string;
   actorName: string;
   summary: string;
@@ -1178,7 +1179,9 @@ export type ProcedureInstanceSourceType =
   /** Duyệt phương án kinh doanh (PAKD) trình riêng của Bán hàng; sourceId là id lần gửi duyệt (CRM phase 3, D3-30). */
   | 'crm_business_plan'
   /** Hồ sơ lịch sử chuyển từ 1Office: chỉ xem, nằm ngoài máy chạy quy trình (xem `PROCEDURE_HISTORY_SOURCE_TYPE`). */
-  | 'oneoffice_history';
+  | 'oneoffice_history'
+  /** Lệnh điều động nhân viên của HRM; sourceId là id lệnh. Người khởi tạo là nhân viên được điều động. */
+  | 'hrm_secondment';
 
 /**
  * Các trường của công việc sẽ được Workspace tạo khi hồ sơ gắn một dự án.
@@ -1333,11 +1336,16 @@ export interface CreateProcedureInstanceRequest {
   readonly initiatedByName?: string;
   /**
    * Tự hoàn thành bước S của người khởi tạo ngay trong giao dịch tạo hồ sơ.
-   * Chỉ nhận khi `sourceType` là 'hrm_request', 'finance_voucher' hoặc nguồn Bán hàng (`crm_*`) và gọi bằng service token. Không đủ
+   * Chỉ nhận khi `sourceType` là 'hrm_request', 'hrm_secondment', 'finance_voucher' hoặc nguồn Bán hàng (`crm_*`) và gọi bằng service token. Không đủ
    * điều kiện (bước đầu không chỉ có vai S, người khởi tạo không khớp phân công S)
    * thì bỏ qua, hồ sơ nằm ở bước đầu và kết quả có cảnh báo.
    */
   readonly autoCompleteInitiatorStep?: boolean;
+  /**
+   * Người tạo thật khi dịch vụ mở hồ sơ thay người khởi tạo `initiatedBy` (vd HCNS tạo lệnh điều động, nhân viên được
+   * điều động là người khởi tạo). Ghi vào `createdOnBehalfBy` của hồ sơ và nhật ký; không uỷ quyền vai S.
+   */
+  readonly createdOnBehalfBy?: { readonly userId: string; readonly name: string };
 }
 
 export interface CreateProcedureInstanceResponse {

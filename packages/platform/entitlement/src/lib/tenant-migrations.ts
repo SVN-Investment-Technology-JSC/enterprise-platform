@@ -132,6 +132,12 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0025-chat-reminders', path: 'tenant/core/0025-chat-reminders.sql' },
   // Chat nội bộ: chỉ mục cho trả lời tin (xoá tin/cuộc không còn quét toàn bảng).
   { version: '0026-chat-reply-index', path: 'tenant/core/0026-chat-reply-index.sql' },
+  // Chat nội bộ: cuộc chung toàn công ty có ảnh đại diện (nới ràng buộc avatar).
+  { version: '0027-chat-company-avatar', path: 'tenant/core/0027-chat-company-avatar.sql' },
+  { version: '0028-acting-managers', path: 'tenant/core/0028-acting-managers.sql' },
+  // Tối ưu lưu trữ chat nội bộ: khoá chống gửi trùng tạm, cột has_link, fillfactor, chỉ mục trigram tìm tin (0029); gỡ hai chỉ mục cũ (0030).
+  { version: '0029-chat-storage-optimizations', path: 'tenant/core/0029-chat-storage-optimizations.sql' },
+  { version: '0030-chat-drop-legacy-indexes', path: 'tenant/core/0030-chat-drop-legacy-indexes.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -621,6 +627,14 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0094-hrm-remote-work-request-type',
       path: 'tenant/hrm/0094-hrm-remote-work-request-type.sql',
     },
+    {
+      version: '0095-hrm-secondment-orders',
+      path: 'tenant/hrm/0095-hrm-secondment-orders.sql',
+    },
+    {
+      version: '0096-hrm-secondment-projects',
+      path: 'tenant/hrm/0096-hrm-secondment-projects.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },
@@ -942,6 +956,9 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     },
     // Tên gợi nhớ riêng của từng người cho cuộc trao đổi công việc.
     { version: '0046-chat-channel-alias', path: 'tenant/workspace/0046-chat-channel-alias.sql' },
+    { version: '0047-chat-reminders', path: 'tenant/workspace/0047-chat-reminders.sql' },
+    // Tối ưu lưu trữ chat công việc: chỉ mục parent_id một phần, fillfactor, chỉ mục trigram tìm tin.
+    { version: '0048-chat-storage-optimizations', path: 'tenant/workspace/0048-chat-storage-optimizations.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

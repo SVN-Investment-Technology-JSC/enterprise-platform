@@ -40,7 +40,7 @@ export function SocialTopBar({
           <ModuleSwitcher moduleKey="social" homeHref={homeHref} />
           <SocialLink className={styles.topbarTitle} to={{ name: 'feed' }}>
             <img
-              src={customLogoSrc ?? `${SOCIAL_BASE_PATH}/brand-logo.jpg`}
+              src={customLogoSrc ?? `${SOCIAL_BASE_PATH}/brand-logo.svg`}
               alt=""
               width={30}
               height={30}

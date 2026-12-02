@@ -15,10 +15,11 @@ const fontSans = Be_Vietnam_Pro({
 });
 
 export const metadata = {
-  title: 'Mạng nội bộ · Enterprise Platform',
+  title: 'Mạng nội bộ · SVN ERP',
   description: 'Bảng tin, bài viết và trao đổi nội bộ của công ty.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

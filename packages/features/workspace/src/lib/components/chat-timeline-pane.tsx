@@ -1093,7 +1093,7 @@ export function MessageBox({
           <textarea
             ref={input}
             autoFocus={autoFocus}
-            rows={1}
+            rows={2}
             value={draft}
             maxLength={MAX_CHAT_BODY_LENGTH}
             disabled={busy}

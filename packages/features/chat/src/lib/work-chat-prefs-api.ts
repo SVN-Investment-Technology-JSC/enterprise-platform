@@ -30,6 +30,8 @@ export const workChatPrefsApi = {
    */
   markRead: (workItemId: string) =>
     request<void>(`${ROOT}/${encodeURIComponent(workItemId)}/read`, { method: 'POST' }),
+  /** "Đánh dấu đã đọc tất cả" kênh trong hộp thư (công việc và trao đổi chung của dự án): một lệnh; trả số kênh vừa chuyển sang đã đọc. */
+  readAll: () => request<{ readonly count: number }>(`${ROOT}/read-all`, { method: 'POST' }),
   /** Xoá lịch sử phía mình rồi ẩn kênh; người khác vẫn thấy đủ. */
   deleteConversation: (workItemId: string) =>
     request<void>(`${ROOT}/${encodeURIComponent(workItemId)}/delete`, { method: 'POST' }),

@@ -90,9 +90,19 @@ export { dayCapacity };
  * đơn (nửa ngày nghỉ là 0.5, xanh); ca nửa ngày (sáng T7) làm đủ là 0.5 (xanh); quên chấm công là 0 (đỏ). Đơn chưa duyệt không đổi số công.
  */
 export function dayCoefficient(day: HrmBoardDay): DayCoefficient {
-  if (day.leave && day.leave.days > 0 && day.leave.days < 1) return { text: formatUnits(day.leave.days), tone: 'ok' };
-  if (day.anomalies.some((a) => MISSING_PUNCH.includes(a))) return { text: '0', tone: 'bad' };
   const units = Math.round(Number(day.workdayUnits ?? 0) * 100) / 100;
+  const halfLeave = day.leave && day.leave.days > 0 && day.leave.days < 1 ? day.leave : null;
+  if (halfLeave) {
+    // Nghỉ nửa ngày được duyệt: số công hiện đúng theo giờ chấm thực tế (ví dụ 0.49, không làm tròn lên 0.5). Nghỉ không lương thì phần
+    // chờ được tính công chỉ là nửa còn lại; nghỉ có lương thì số công đã gồm cả nửa nghỉ. Đi trễ ở nửa còn lại, hoặc chưa đủ công của
+    // nửa đó, thì đỏ; về sớm do phần nghỉ bao phủ không tính.
+    if (units > 0 && !day.anomalies.some((a) => MISSING_PUNCH.includes(a))) {
+      const expected = halfLeave.paid ? dayCapacity(day) : Math.max(0, dayCapacity(day) - halfLeave.days);
+      return { text: formatUnits(units), tone: day.lateMinutes > 0 || units < expected - 0.005 ? 'bad' : 'ok' };
+    }
+    return { text: formatUnits(halfLeave.days), tone: 'ok' };
+  }
+  if (day.anomalies.some((a) => MISSING_PUNCH.includes(a))) return { text: '0', tone: 'bad' };
   if (isLateOrEarly(day) || units < dayCapacity(day) - 0.005) return { text: formatUnits(units), tone: 'bad' };
   return { text: formatUnits(units), tone: 'ok' };
 }
@@ -163,7 +173,12 @@ export function monthCellNumber(day: HrmBoardDay, today: string): MonthCellNumbe
       const units = Math.round(Number(day.workdayUnits ?? 0) * 100) / 100;
       return { text: `${formatUnits(units > 0 ? units : leave.days)}P`, tone: 'ok' };
     }
-    return { text: day.workdayUnits > 0 ? dayCoefficient(day).text : '0', tone: 'ok' };
+    // Nghỉ không lương: số công thực tế theo giờ chấm; đi trễ hoặc thiếu công ở phần còn lại thì đỏ (cùng quy tắc `dayCoefficient`).
+    if (day.workdayUnits > 0) {
+      const coefficient = dayCoefficient(day);
+      return { text: coefficient.text, tone: coefficient.tone };
+    }
+    return { text: '0', tone: 'ok' };
   }
   if (day.workdayUnits > 0 || day.anomalies.some((a) => MISSING_PUNCH.includes(a))) {
     const coefficient = dayCoefficient(day);

@@ -53,6 +53,7 @@ import {
   type DetailTab,
 } from './detail-tabs';
 import { HistoryTab } from './history-tab';
+import { LoginLockNotice } from './login-lock-notice';
 import { OverviewTab } from './overview-tab';
 
 const BTN =
@@ -299,6 +300,7 @@ function DetailContent({
           <p className="m-0 text-[12px] text-slate-500">
             Tạo ngày {formatDate(user.createdAt)}
           </p>
+          {canUpdate ? <LoginLockNotice userId={user.id} userName={user.fullName} /> : null}
         </div>
         {canUpdate || canDelete ? (
           <div className="flex flex-wrap items-center gap-2 max-sm:w-full">

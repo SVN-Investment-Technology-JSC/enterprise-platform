@@ -212,8 +212,11 @@ export function resolveDynamicAssignments(
         candidate.holderUserIds.length > 0 &&
         candidate.holderUserIds.some((userId) => userId !== instance.initiatedBy),
     );
+    // Quản lý trực tiếp TẠM THỜI (lệnh điều động đang hiệu lực): giao đúng người đó, không giao cả chức danh của họ.
     const manager = link
-      ? { subjectType: 'position' as const, subjectId: link.positionId, label: link.positionName }
+      ? link.actingUserId
+        ? { subjectType: 'user' as const, subjectId: link.actingUserId, label: link.positionName }
+        : { subjectType: 'position' as const, subjectId: link.positionId, label: link.positionName }
       : undefined;
     const fallback = original.managerFallback
       ? {

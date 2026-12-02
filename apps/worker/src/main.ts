@@ -31,6 +31,9 @@ import {
 import {
   applyDueDecisions,
   defaultOrgAppointmentPort,
+  defaultSecondmentDeps,
+  handleSecondmentProcedureEvent,
+  SECONDMENT_SOURCE_TYPE,
   runAutoAttendance,
   runHrmAutomation,
   processHrmProcedureSync,
@@ -68,8 +71,10 @@ import {
   isProjectRequestEvent,
   projectRequestsReady,
   receiveWorkspaceIntegrationEvent,
+  sweepWorkspaceChatReminders,
   WORKSPACE_INTEGRATION_BINDINGS,
   WORKSPACE_INTEGRATION_QUEUE,
+  workspaceChatReminderReady,
 } from '@enterprise-platform/module-workspace';
 import {
   createSocialActivityEvents,
@@ -96,6 +101,8 @@ import {
   ChatPushDispatcher,
   CORE_CHAT_MESSAGE_EVENT,
   CORE_CHAT_MESSAGE_RECALLED_EVENT,
+  WORKSPACE_CHAT_MESSAGE_DELETED,
+  WORKSPACE_PUSH_EVENTS,
   FcmPushDispatcher,
   firebaseAdminSender,
   webPushSender,
@@ -117,12 +124,22 @@ const platformPool = createPostgresPool(
   process.env.PLATFORM_DATABASE_URL ??
     'postgresql://platform:platform@localhost:55432/platform',
 );
+// Mỗi sự kiện của consumer dùng HAI kết nối cùng lúc (IdempotentInbox giữ một kết nối trong giao dịch, handler cần thêm kết nối
+// khác), nên số kết nối phải lớn hơn 2 × (số sự kiện xử lý song song); 4 kết nối với prefetch 8 làm cả pool kẹt (4 kết nối
+// "idle in transaction" chờ nhau tới hết hạn) và làm đói luôn relay outbox. Mặc định mới là 8 kết nối cho consumer.
 const tenantPools = new PostgresPoolRegistry(undefined, {
   maxPools: Number(process.env.WORKER_MAX_TENANT_POOLS ?? 100),
   maxConnectionsPerPool: Number(
-    process.env.WORKER_MAX_CONNECTIONS_PER_TENANT ?? 4,
+    process.env.WORKER_MAX_CONNECTIONS_PER_TENANT ?? 8,
   ),
 });
+// Relay outbox dùng pool RIÊNG (nhỏ): consumer có kẹt kết nối thì tín hiệu realtime của chat vẫn được phát đi.
+const relayPools = new PostgresPoolRegistry(undefined, {
+  maxPools: Number(process.env.WORKER_MAX_TENANT_POOLS ?? 100),
+  maxConnectionsPerPool: Number(process.env.WORKER_RELAY_CONNECTIONS_PER_TENANT ?? 2),
+});
+const OUTBOX_BATCH_SIZE = Number(process.env.WORKER_OUTBOX_BATCH_SIZE ?? 200);
+const OUTBOX_DRAIN_BUDGET_MS = Number(process.env.WORKER_OUTBOX_DRAIN_BUDGET_MS ?? 800);
 const platformRelay = new TransactionalOutboxRelay(
   platformPool,
   publisher,
@@ -159,6 +176,8 @@ const hrmConsumer = new RabbitMqConsumer(
       'procedure.instance.step_changed',
       // Procedure huỷ hiệu lực hồ sơ → HRM huỷ hiệu lực đơn đứng sau.
       'procedure.instance.reversed',
+      // Hồ sơ duyệt lệnh điều động được mở lại → lệnh quay về chờ duyệt.
+      'procedure.instance.reopened',
       // Workspace nhờ huỷ hiệu lực đơn từ không chạy qua Quy trình.
       HRM_WORKSPACE_REVERSAL_BINDING,
       // Workspace trả lời đơn gắn dự án: mã DTxxx hoặc lý do từ chối.
@@ -204,7 +223,10 @@ const fcmPush = new FcmPushDispatcher(firebaseAdminSender());
 const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
-  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT],
+  // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, ...WORKSPACE_PUSH_EVENTS],
+  // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
+  prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
 const fcmPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: FCM_PUSH_QUEUE,
@@ -339,6 +361,14 @@ void chatPushConsumer
         // Chat là của core nên không kiểm phân hệ; nhận trùng (giao lại) thì bỏ qua để không báo hai lần.
         // Chạy tuần tự trên cùng pool (mặc định 4 kết nối/tenant) để không tranh chấp kết nối với IdempotentInbox.
         await new IdempotentInbox(pool, CHAT_PUSH_QUEUE).process(event, async () => {
+          if (event.type === WORKSPACE_CHAT_MESSAGE_DELETED) {
+            await chatPush.handleWorkspaceDeleted(pool, event.payload);
+            return;
+          }
+          if ((WORKSPACE_PUSH_EVENTS as readonly string[]).includes(event.type)) {
+            await chatPush.handleWorkspace(pool, event.type, event.payload);
+            return;
+          }
           if (event.type === CORE_CHAT_MESSAGE_RECALLED_EVENT) {
             await chatPush.handleRecall(pool, event.payload);
             await fcmPush.handleChatRecall(pool, event.payload);
@@ -493,12 +523,11 @@ void hrmConsumer
       (HRM_WORKSPACE_EVENT_BINDINGS as readonly string[]).includes(event.type) ||
       event.type === HRM_WORKSPACE_REVERSAL_BINDING;
     const fleetBooking = isFleetBookingInboundEvent(event.type);
-    if (
-      !fromWorkspace &&
-      !fleetBooking &&
-      (event.payload as { sourceType?: string })?.sourceType !== 'hrm_request'
-    )
-      return;
+    const sourceType = (event.payload as { sourceType?: string })?.sourceType;
+    const secondment = sourceType === SECONDMENT_SOURCE_TYPE;
+    if (!fromWorkspace && !fleetBooking && !secondment && sourceType !== 'hrm_request') return;
+    // Sự kiện mở lại chỉ dùng cho lệnh điều động.
+    if (event.type === 'procedure.instance.reopened' && !secondment) return;
     const database = await activeTenantDatabase(event.tenantId);
     if (!database) return;
     if (!(await hrmEnabled(event.tenantId)))
@@ -512,7 +541,8 @@ void hrmConsumer
           throw new TransientConsumerError(
             'HRM cần migration trước khi nhận callback',
           );
-        if (fleetBooking) await receiveFleetBookingEvent(pool, event.tenantId, event);
+        if (secondment) await handleSecondmentProcedureEvent(pool, event.tenantId, event, defaultSecondmentDeps());
+        else if (fleetBooking) await receiveFleetBookingEvent(pool, event.tenantId, event);
         else if (event.type === HRM_WORKSPACE_REVERSAL_BINDING)
           await receiveWorkspaceReversalRequest(pool, event.tenantId, event);
         else if (fromWorkspace)
@@ -627,16 +657,23 @@ async function processPendingDeletions(): Promise<void> {
   await deletion.processPending();
 }
 
+// Tenant đã có bảng outbox (chỉ hỏi một lần; vòng relay nhanh gọi hàm này nhiều lần mỗi giây).
+const outboxTableReady = new Set<string>();
+
 async function flushTenantOutbox(
   database: TenantDatabaseReference,
 ): Promise<void> {
-  const pool = await tenantPools.forTenant(database);
-  const exists = await pool.query<{ exists: string | null }>(
-    `SELECT to_regclass('integration_schema.outbox_events')::text AS exists`,
-  );
-  if (!exists.rows[0]?.exists) return;
+  const pool = await relayPools.forTenant(database);
+  if (!outboxTableReady.has(database.tenantId)) {
+    const exists = await pool.query<{ exists: string | null }>(
+      `SELECT to_regclass('integration_schema.outbox_events')::text AS exists`,
+    );
+    if (!exists.rows[0]?.exists) return;
+    outboxTableReady.add(database.tenantId);
+  }
   try {
-    await new TransactionalOutboxRelay(pool, publisher, 50, undefined, database.tenantId).flush();
+    // Lô 200 và phát liên tục tới khi hết sự kiện chờ (tối đa ~0,8 giây mỗi tick): một lô 50 mỗi giây là trần 50 sự kiện/giây.
+    await new TransactionalOutboxRelay(pool, publisher, OUTBOX_BATCH_SIZE, undefined, database.tenantId).flushUntilDrained(OUTBOX_DRAIN_BUDGET_MS);
   } finally {
     await reportOutboxHealth(database.tenantId, pool);
   }
@@ -808,6 +845,25 @@ async function processChatReminderJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[chat] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat.`);
 }
 
+const workspaceChatReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc hẹn trong trao đổi của công việc và trao đổi chung của dự án (Workspace): cùng nhịp 30 giây với nhắc hẹn chat nội bộ, ghi
+ * `workspace.chat.reminder.due` vào outbox. Chống gửi trùng nằm trong `sweepWorkspaceChatReminders`. Tenant chưa chạy migration
+ * workspace 0047 (hoặc chưa bật Workspace) thì bỏ qua.
+ */
+async function processWorkspaceChatReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (workspaceChatReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  // Đặt mốc trước khi chạy để một lần lỗi không làm tick 1 giây gọi lại liên tục.
+  workspaceChatReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await workspaceChatReminderReady(pool))) return;
+  const result = await sweepWorkspaceChatReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[workspace] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn trao đổi.`);
+}
+
 /** Một lần withActiveTenant (khóa SHARED) cho mỗi tenant mỗi tick: outbox rồi HRM, Finance, Social, CRM và Inventory jobs, tuần tự. */
 async function processTenantTick(
   database: TenantDatabaseReference,
@@ -817,7 +873,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processChatReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
         try {
           await step(database);
         } catch (error) {
@@ -955,6 +1011,8 @@ void consumer.start(handleMaintenanceEvent).catch((error) => {
   );
 });
 
+let relayDatabases: readonly TenantDatabaseReference[] = [];
+
 async function tick() {
   if (running) return;
   running = true;
@@ -962,9 +1020,10 @@ async function tick() {
     await processPendingDeletions();
     await provisioning.processPending();
     const databases = await activeTenantDatabases();
-    await tenantPools.retainTenants(
-      new Set(databases.map((database) => database.tenantId)),
-    );
+    relayDatabases = databases;
+    const retained = new Set(databases.map((database) => database.tenantId));
+    await tenantPools.retainTenants(retained);
+    await relayPools.retainTenants(retained);
     const results = await Promise.allSettled([
       platformRelay.flush(),
       ...databases.map(processTenantTick),
@@ -994,8 +1053,29 @@ const timer = setInterval(() => {
 }, 1_000);
 void tick();
 
+// Vòng relay outbox NHANH, độc lập với tick 1 giây (tick còn làm nhiều việc khác nên có thể dài hơn 1 giây): tin chat không phải
+// chờ tới nhịp tick kế tiếp mới được phát đi (trước đây độ trễ trung bình ~0,5 giây, tối đa trên 1 giây, chỉ vì chờ nhịp).
+// Các lần relay chồng nhau vẫn an toàn nhờ FOR UPDATE SKIP LOCKED; `fastRelayRunning` chỉ để không dồn việc.
+const RELAY_FAST_INTERVAL_MS = Number(process.env.WORKER_OUTBOX_FAST_INTERVAL_MS ?? 200);
+let fastRelayRunning = false;
+const fastRelayTimer = RELAY_FAST_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (fastRelayRunning || relayDatabases.length === 0) return;
+      fastRelayRunning = true;
+      // Cùng khoá vòng đời SHARED như tick (tenant đang xoá/migrate giữ khoá exclusive thì bỏ qua lượt này).
+      void Promise.allSettled(
+        relayDatabases.map((database) =>
+          withActiveTenant(platformPool, database.tenantId, () => flushTenantOutbox(database), { mode: 'shared' }),
+        ),
+      ).finally(() => {
+        fastRelayRunning = false;
+      });
+    }, RELAY_FAST_INTERVAL_MS)
+  : undefined;
+
 async function shutdown() {
   clearInterval(timer);
+  if (fastRelayTimer) clearInterval(fastRelayTimer);
   deletion.close();
   await Promise.all([
     provisioning.close(),
@@ -1010,6 +1090,7 @@ async function shutdown() {
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),
+    relayPools.closeAll(),
     platformPool.end(),
   ]);
 }

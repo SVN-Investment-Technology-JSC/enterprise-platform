@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { Pool, type PoolClient } from 'pg';
-import { CHAT_GROUP_AVATAR_MAX_BYTES } from '@enterprise-platform/contracts-chat';
+import { CHAT_GROUP_AVATAR_MAX_BYTES, CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-chat';
 import { ChatService, type ChatDatabases, type ChatStorage } from './chat.service.js';
 import { resolveVapid } from './push-config.js';
 import { ChatPushDispatcher, type PushSender } from './push-dispatcher.js';
@@ -236,6 +236,74 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     expect(mine).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
   });
 
+  it('thẻ @all: nhắc mọi thành viên (trừ người gửi, KỂ CẢ người đã tắt thông báo), tính vào số nhắc chưa đọc; sửa thêm @all chỉ báo một lần', async () => {
+    const group = await chat.createGroup(an, { title: 'Họp cả nhóm', memberIds: [ids.binh, ids.chi, ids.dung] });
+    await chat.updateConversation(chi, group.id, { muted: true });
+    await clearOutbox();
+    const sent = await chat.send(binh, group.id, { body: '@all họp lúc 9h', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(sent.message.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+    expect(sent.droppedMentions).toEqual([]);
+    const events = await outbox('core.chat.mention');
+    expect(events).toEqual([
+      expect.objectContaining({ messageId: sent.message.id, mentionAll: true, actorName: 'Trần Thị Bình', conversationTitle: 'Họp cả nhóm' }),
+    ]);
+    // Người gửi (Bình) không nhận; An, Dũng và cả Chi (đã tắt thông báo, @all vẫn vượt qua) đều nhận.
+    expect([...(events[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.chi, ids.dung].sort());
+    const countFor = async (who: TenantUserPrincipal) => (await chat.conversations(who)).items.find((c) => c.id === group.id);
+    expect(await countFor(an)).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
+    expect(await countFor(chi)).toMatchObject({ unreadCount: 1, unreadMentionCount: 1, muted: true });
+    // Hội thoại đang tắt nhưng có tin @ thì xem trước tin cuối báo mentionsMe, tổng chưa đọc chỉ tính tin nhắc.
+    expect((await countFor(chi))?.lastMessage?.mentionsMe).toBe(true);
+    expect((await chat.unread(chi)).unreadTotal).toBe(1);
+    expect(await countFor(binh)).toMatchObject({ unreadMentionCount: 0 });
+
+    // Nhắc tên đích danh người đã tắt thông báo vẫn có hiệu lực và đi cùng @all.
+    await clearOutbox();
+    const both = await chat.send(binh, group.id, { body: '@all và @Lê Chi xem nhé', mentions: [CHAT_MENTION_ALL_ID, ids.chi] });
+    expect(both.message.mentions).toEqual([ids.chi, CHAT_MENTION_ALL_ID]);
+    const bothEvents = await outbox('core.chat.mention');
+    expect([...(bothEvents[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.chi, ids.dung].sort());
+    expect(await countFor(chi)).toMatchObject({ unreadMentionCount: 2 });
+
+    // Sửa tin thường thành có @all: báo một lần; sửa lần nữa vẫn có @all thì không báo lại.
+    const plain = await chat.send(an, group.id, { body: 'Thông báo' });
+    await clearOutbox();
+    await chat.edit(an, plain.message.id, { body: '@all Thông báo', mentions: [CHAT_MENTION_ALL_ID] });
+    expect((await outbox('core.chat.mention')).length).toBe(1);
+    await chat.edit(an, plain.message.id, { body: '@all Thông báo sửa', mentions: [CHAT_MENTION_ALL_ID] });
+    expect((await outbox('core.chat.mention')).length).toBe(1);
+  });
+
+  it('thẻ @all bị bỏ qua êm: thiếu chữ @all, chat 1-1; người ngoài nhóm không dùng được; cuộc chung thì dùng được', async () => {
+    const group = await chat.createGroup(an, { title: 'Nhóm nhỏ', memberIds: [ids.binh] });
+    await clearOutbox();
+    const noToken = await chat.send(an, group.id, { body: 'không có thẻ', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(noToken.message.mentions).toEqual([]);
+    const embedded = await chat.send(an, group.id, { body: 'email@allhands.vn', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(embedded.message.mentions).toEqual([]);
+    const direct = await chat.openDirect(an, ids.dung);
+    const inDirect = await chat.send(an, direct.id, { body: '@all ơi', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(inDirect.message.mentions).toEqual([]);
+    expect(await outbox('core.chat.mention')).toEqual([]);
+    await rejects(chat.send(chi, group.id, { body: '@all xin chào', mentions: [CHAT_MENTION_ALL_ID] }), 404);
+    // Cuộc chung toàn công ty cho @all: mọi người đang hoạt động (trừ người gửi), kể cả người đã tắt thông báo cuộc chung.
+    const company = await chat.company(an);
+    await chat.updateConversation(chi, company.id, { muted: true });
+    await clearOutbox();
+    const inCompany = await chat.send(an, company.id, { body: '@all cả công ty', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(inCompany.message.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+    expect(inCompany.droppedMentions).toEqual([]);
+    const companyEvents = await outbox('core.chat.mention');
+    expect(companyEvents).toEqual([expect.objectContaining({ messageId: inCompany.message.id, mentionAll: true })]);
+    const everyone = companyEvents[0]?.mentionedUserIds as string[];
+    expect(everyone).toContain(ids.chi);
+    expect(everyone).not.toContain(ids.an);
+    // Cuộc chỉ còn một người: không có ai để nhắc.
+    await chat.leave(binh, group.id);
+    const alone = await chat.send(an, group.id, { body: '@all còn ai không', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(alone.message.mentions).toEqual([]);
+  });
+
   it('trả lời, sửa trong 15 phút (nhắc tên mới thì báo), thu hồi xoá nội dung và tệp; chỉ người gửi', async () => {
     const direct = await chat.openDirect(an, ids.dung);
     const first = await chat.send(an, direct.id, { body: 'Tin gốc' });
@@ -433,6 +501,69 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     });
   });
 
+  describe('cuộc chung toàn công ty: đổi ảnh đại diện và tên (quyền core.chat.company.manage)', () => {
+    const manager = { ...an, permissions: ['core.chat.company.manage'] } as TenantUserPrincipal;
+    const tenantAdmin = { ...an, roles: ['tenant-admin'] } as TenantUserPrincipal;
+
+    it('không có quyền: bị 403 (đặt, gỡ ảnh, đổi tên) và không thấy canManage; nhóm/1-1 giữ nguyên luật cũ', async () => {
+      const company = await chat.company(binh);
+      expect(company.canManage).toBe(false);
+      const photo = await upload(binh, company.id, 'cty.png', 'image/png', PNG);
+      await rejects(chat.setGroupAvatar(binh, company.id, photo.id), 403, /không có quyền đặt ảnh đại diện/);
+      await rejects(chat.removeGroupAvatar(binh, company.id), 403, /không có quyền gỡ ảnh đại diện/);
+      await rejects(chat.updateConversation(binh, company.id, { title: 'Tên mới' }), 403, /không có quyền đổi tên/);
+      expect((await chat.conversation(binh, company.id)).title).toBe('Tất cả nội bộ');
+      // Nhóm thường: thành viên vẫn đổi được như trước, và không có cờ canManage (chỉ cuộc chung mới có).
+      const group = await chat.createGroup(an, { title: 'Nhóm thường', memberIds: [ids.binh] });
+      expect(group.canManage).toBeUndefined();
+      expect((await chat.updateConversation(binh, group.id, { title: 'Nhóm đổi tên' })).title).toBe('Nhóm đổi tên');
+      const direct = await chat.openDirect(an, ids.binh);
+      await rejects(chat.updateConversation(an, direct.id, { title: 'x' }), 400);
+      await rejects(chat.removeGroupAvatar(an, direct.id), 400);
+    });
+
+    it('có quyền (hoặc quản trị tenant): đặt, gỡ ảnh và đổi tên; mọi người thấy; chỉ một tín hiệu cho cả công ty, không thông báo chuông', async () => {
+      const company = await chat.company(manager);
+      expect(company.canManage).toBe(true);
+      expect((await chat.company(binh)).canManage).toBe(false);
+      const photo = await upload(manager, company.id, 'cty.png', 'image/png', PNG);
+      const doc = await upload(manager, company.id, 'cty.pdf', 'application/pdf');
+      await rejects(chat.setGroupAvatar(manager, company.id, doc.id), 400, /PNG, JPEG, WebP hoặc GIF/);
+      await clearOutbox();
+
+      const set = await chat.setGroupAvatar(manager, company.id, photo.id);
+      expect(set).toMatchObject({ kind: 'company', avatarVersion: 1, canManage: true });
+      // Chỉ tín hiệu cập nhật cuộc chung (một dòng cho cả công ty) — không thông báo nhắc tên hay tin mới cho từng người.
+      expect(await outbox('core.chat.changed')).toEqual([
+        expect.objectContaining({ conversationId: company.id, change: 'conversation.updated', audience: 'company', recipientUserIds: [] }),
+      ]);
+      expect(await outbox('core.chat.message.created')).toEqual([]);
+      expect(await outbox('core.chat.mention.created')).toEqual([]);
+      const listed = (await chat.conversations(binh)).items.find((c) => c.kind === 'company');
+      expect(listed).toMatchObject({ avatarVersion: 1, canManage: false });
+      expect((await chat.conversation(dung, company.id)).lastMessage).toMatchObject({ kind: 'system', systemEvent: { type: 'avatar.changed' } });
+      const content = await chat.groupAvatar(binh, company.id);
+      expect(content).toMatchObject({ contentType: 'image/png', version: 1 });
+      expect(Buffer.from(content?.body ?? []).equals(Buffer.from(PNG))).toBe(true);
+
+      expect((await chat.updateConversation(manager, company.id, { title: '  Công ty   SVN  ' })).title).toBe('Công ty SVN');
+      expect((await chat.conversation(binh, company.id)).title).toBe('Công ty SVN');
+      const page = await chat.messages(binh, company.id);
+      expect(page.messages[page.messages.length - 1]).toMatchObject({ kind: 'system', systemEvent: { type: 'title.changed', title: 'Công ty SVN' } });
+      // Rỗng: quay về tên mặc định; đặt lại đúng tên đang dùng thì không thêm tin.
+      await clearOutbox();
+      expect((await chat.updateConversation(manager, company.id, { title: ' ' })).title).toBe('Tất cả nội bộ');
+      await chat.updateConversation(manager, company.id, { title: '' });
+      expect((await outbox('core.chat.changed')).length).toBe(1);
+
+      expect((await chat.removeGroupAvatar(tenantAdmin, company.id)).avatarVersion).toBeNull();
+      expect(await chat.groupAvatar(binh, company.id)).toBeNull();
+      expect((await chat.updateConversation(tenantAdmin, company.id, { title: 'Do quản trị' })).title).toBe('Do quản trị');
+      await chat.updateConversation(tenantAdmin, company.id, { title: '' });
+      expect((await chat.company(binh)).title).toBe('Tất cả nội bộ');
+    });
+  });
+
   describe('ảnh đại diện nhóm', () => {
     it('thành viên đặt từ ảnh đã gửi trong nhóm; có tin hệ thống, tín hiệu; phục vụ byte ảnh cho thành viên', async () => {
       const group = await chat.createGroup(an, { title: 'Ảnh nhóm', memberIds: [ids.binh] });
@@ -620,7 +751,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
             body: 'Bình ơi',
             conversationId: direct.id,
             url: `/dashboard#chat/${direct.id}`,
-            icon: '/brand-logo.jpg',
+            icon: '/brand-icon-192.png',
           },
         },
       ]);
@@ -712,7 +843,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
           body: '',
           conversationId: group.id,
           url: `/dashboard#chat/${group.id}`,
-          icon: '/brand-logo.jpg',
+          icon: '/brand-icon-192.png',
         });
       }
     });

@@ -2,7 +2,13 @@ import type { AuthenticatedPrincipal, LoginRequest } from '@enterprise-platform/
 import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Optional, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
+import { createHmac, randomBytes } from 'node:crypto';
 import { AuthRateLimiter, defaultAuthRateLimiter } from './auth-rate-limiter.js';
+
+/** Khoá ngẫu nhiên theo tiến trình để băm mật khẩu vừa thử thành dấu vân tay ngắn (chỉ giữ ~1 giây trong bộ nhớ, để loại request gửi đôi). */
+const FINGERPRINT_KEY = randomBytes(16);
+const passwordFingerprint = (password: unknown) =>
+  typeof password === 'string' ? createHmac('sha256', FINGERPRINT_KEY).update(password).digest('hex').slice(0, 16) : undefined;
 
 const ACCESS_COOKIE = 'ep_access';
 const REFRESH_COOKIE = 'ep_refresh';
@@ -37,7 +43,7 @@ export class PlatformIdentityController {
       session = await this.identity.login(input);
     } catch (error) {
       if (error instanceof UnauthorizedException || error instanceof ForbiddenException)
-        this.limiter.recordFailure('login', ip, input?.email);
+        this.limiter.recordFailure('login', ip, input?.email, passwordFingerprint(input?.password));
       throw error;
     }
     this.limiter.recordSuccess('login', input?.email);

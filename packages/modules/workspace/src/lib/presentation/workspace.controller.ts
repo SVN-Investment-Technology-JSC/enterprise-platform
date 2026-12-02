@@ -1060,17 +1060,46 @@ export class WorkspaceController {
    * Cây 200 node vẫn chỉ tốn một request để biết chỗ nào cần tô chấm đỏ.
    */
   /**
-   * Hộp thư trao đổi công việc của người gọi (tab "Công việc" trong khung chat nội bộ): kênh công việc có liên quan, mới nhất
+   * Hộp thư trao đổi công việc của người gọi (tab "Công việc" trong khung chat nội bộ): kênh công việc của các dự án mình tham gia, mới nhất
    * trước, kèm thông tin dự án/công việc và số chưa đọc. Tiền tố `chat-inbox` riêng để không bị `chat/:entityType/:entityId` bắt nhầm.
    */
   @Get('chat-inbox')
-  chatInbox(@Req() request: WorkspaceRequest, @Query('before') before?: string, @Query('limit') limit?: string) {
+  chatInbox(
+    @Req() request: WorkspaceRequest,
+    @Query('before') before?: string,
+    @Query('limit') limit?: string,
+    @Query('page') page?: string,
+    @Query('q') q?: string,
+    @Query('filter') filter?: string,
+    @Query('projectId') projectId?: string,
+  ) {
     return this.execute(() =>
       this.chat.inbox(this.actor(request), {
         before: before || undefined,
         limit: limit === undefined || limit === '' ? undefined : Number(limit),
+        // Có `page` thì phân trang theo số trang (tab "Dự án & Công việc" của khung chat); không thì theo mốc như cũ.
+        page: page === undefined || page === '' ? undefined : Number(page),
+        q,
+        filter,
+        projectId,
       }),
     );
+  }
+
+  /** Dự án có trao đổi trong hộp thư của người gọi (ô lọc theo dự án của tab "Dự án & Công việc"). */
+  @Get('chat-inbox/projects')
+  chatInboxProjects(@Req() request: WorkspaceRequest) {
+    return this.execute(async () => ({ projects: await this.chat.inboxProjects(this.actor(request)) }));
+  }
+
+  /**
+   * "Đánh dấu đã đọc tất cả" mọi kênh trong hộp thư của người gọi (công việc và trao đổi chung của dự án; không phụ thuộc trang hay bộ lọc).
+   * Route tĩnh, đặt trước các route `chat-inbox/:workItemId/...`.
+   */
+  @Post('chat-inbox/read-all')
+  @HttpCode(200)
+  chatInboxReadAll(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.chat.markAllInboxRead(this.actor(request)));
   }
 
   /** Tổng chưa đọc của hộp thư trao đổi công việc, nhẹ: khung chat gọi mỗi khi có tín hiệu realtime. */

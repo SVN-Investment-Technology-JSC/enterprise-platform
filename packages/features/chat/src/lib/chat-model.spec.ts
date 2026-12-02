@@ -1,4 +1,4 @@
-import type { ChatMemberView, ChatMessageView, ChatPerson } from '@enterprise-platform/contracts-chat';
+import { CHAT_MENTION_ALL_ID, type ChatMemberView, type ChatMessageView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import {
   applyMention,
   canEdit,
@@ -10,6 +10,8 @@ import {
   isSafeLink,
   keptMentions,
   linkHost,
+  matchesMentionAll,
+  mentionIdsOf,
   mergeMessages,
   namePastedFile,
   previewText,
@@ -81,6 +83,36 @@ describe('nhắc tên', () => {
       { kind: 'text', text: ', nhé @Nguyễn' },
     ]);
     expect(fold('Đặng Thị Ánh')).toBe('dang thi anh');
+  });
+
+  it('thẻ @all: gợi ý khi gõ trống/"al"/"tat ca", không gợi ý khi gõ tên khác', () => {
+    expect(['', 'a', 'al', 'ALL', 'tat ca', 'moi ng', 'tất'].map(matchesMentionAll)).toEqual([true, true, true, true, true, true, true]);
+    expect(['binh', 'x', 'alo', 'ngu', 't', 'ca'].map(matchesMentionAll)).toEqual([false, false, false, false, false, false]);
+  });
+
+  it('mentionIdsOf: thêm id đặc biệt khi còn chữ @all đứng riêng và cuộc cho phép', () => {
+    const picked = new Map([[AN, 'Nguyễn Văn An']]);
+    expect(mentionIdsOf('@all và @Nguyễn Văn An', picked, true)).toEqual([AN, CHAT_MENTION_ALL_ID]);
+    expect(mentionIdsOf('Chào @ALL.', new Map(), true)).toEqual([CHAT_MENTION_ALL_ID]);
+    expect(mentionIdsOf('@all', new Map(), false)).toEqual([]);
+    expect(mentionIdsOf('gửi email@allhands.vn', new Map(), true)).toEqual([]);
+    expect(mentionIdsOf('đã xoá chữ', new Map(), true)).toEqual([]);
+  });
+
+  it('splitBody tô thẻ @all (id đặc biệt) khi đứng riêng; "email@allhands" và client cũ (không có id) thì là chữ thường', () => {
+    const mentioned = [{ id: AN, name: 'Nguyễn Văn An' }, { id: CHAT_MENTION_ALL_ID, name: 'Người dùng' }];
+    expect(splitBody('@all họp, cc @Nguyễn Văn An và email@allhands.vn', mentioned)).toEqual([
+      { kind: 'mention', text: '@all', userId: CHAT_MENTION_ALL_ID },
+      { kind: 'text', text: ' họp, cc ' },
+      { kind: 'mention', text: '@Nguyễn Văn An', userId: AN },
+      { kind: 'text', text: ' và email@allhands.vn' },
+    ]);
+    expect(splitBody('Chào @ALL!', mentioned)).toEqual([
+      { kind: 'text', text: 'Chào ' },
+      { kind: 'mention', text: '@ALL', userId: CHAT_MENTION_ALL_ID },
+      { kind: 'text', text: '!' },
+    ]);
+    expect(splitBody('@all họp', [])).toEqual([{ kind: 'text', text: '@all họp' }]);
   });
 });
 
@@ -170,6 +202,10 @@ describe('chữ hiển thị', () => {
     expect(systemText({ type: 'title.changed', title: 'Kế toán' }, 'An', nameOf)).toBe('An đã đổi tên nhóm thành "Kế toán"');
     expect(systemText({ type: 'avatar.changed' }, 'An', nameOf)).toBe('An đã đổi ảnh nhóm');
     expect(systemText({ type: 'avatar.changed', removed: true }, 'Bạn', nameOf)).toBe('Bạn đã gỡ ảnh nhóm');
+    // Cuộc chung toàn công ty không gọi là "nhóm".
+    expect(systemText({ type: 'title.changed', title: 'Công ty SVN' }, 'An', nameOf, 'company')).toBe('An đã đổi tên cuộc trò chuyện thành "Công ty SVN"');
+    expect(systemText({ type: 'avatar.changed' }, 'An', nameOf, 'company')).toBe('An đã đổi ảnh đại diện');
+    expect(systemText({ type: 'avatar.changed', removed: true }, 'An', nameOf, 'company')).toBe('An đã gỡ ảnh đại diện');
   });
 
   it('xem trước tin "đổi ảnh nhóm" ở danh sách', () => {

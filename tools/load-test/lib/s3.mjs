@@ -22,15 +22,20 @@ function loadDotEnv() {
 // Thứ tự ưu tiên: biến môi trường, .env của repo, rồi mặc định dev (khớp s3-attachment-storage.ts).
 export function loadS3Config(overrides = {}) {
   const file = loadDotEnv();
-  const get = (k, d) => process.env[k] ?? file[k] ?? d;
+  const get = (k, d) => {
+    const v = process.env[k] ?? file[k] ?? d;
+    // Khoá truy cập kho KHÔNG có mặc định trong repo: phải đặt bằng biến môi trường hoặc .env.
+    if (v === undefined) throw new Error(`Thiếu biến ${k} (đặt trong môi trường hoặc .env, không ghi vào repo).`);
+    return v;
+  };
   const endpoint =
     overrides.endpoint ?? get('S3_PUBLIC_ENDPOINT', get('S3_ENDPOINT', get('S3_INTERNAL_ENDPOINT', 'http://localhost:9010')));
   return {
     endpoint: endpoint.replace(/\/+$/, ''),
     region: get('S3_REGION', 'us-east-1'),
     bucket: overrides.bucket ?? get('S3_BUCKET', 'enterprise-platform'),
-    accessKeyId: get('S3_ACCESS_KEY_ID', 'platform'),
-    secretAccessKey: get('S3_SECRET_ACCESS_KEY', 'platform-development-secret'),
+    accessKeyId: get('S3_ACCESS_KEY_ID'),
+    secretAccessKey: get('S3_SECRET_ACCESS_KEY'),
   };
 }
 

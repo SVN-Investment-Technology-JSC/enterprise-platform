@@ -17,7 +17,7 @@ export default function GlobalError({
   return (
     <html lang="vi">
       <body className={styles.page}>
-        <p className={styles.code}>Enterprise Platform</p>
+        <p className={styles.code}>SVN ERP</p>
         <h1>Ứng dụng đang tạm thời gián đoạn.</h1>
         <button className={styles.action} type="button" onClick={reset}>
           Tải lại

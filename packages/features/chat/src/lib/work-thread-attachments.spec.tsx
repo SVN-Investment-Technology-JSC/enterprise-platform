@@ -118,7 +118,7 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Gửi' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
 
-    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', '', [], ['doc1'], null));
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', '', [], ['doc1'], null, 'work_item'));
     // Gửi xong: danh sách chờ gửi trống, tin hiện thẻ tệp có tên và dung lượng.
     await waitFor(() => expect(screen.queryByLabelText('Bỏ bao-gia.pdf')).toBeNull());
     const card = await screen.findByRole('button', { name: 'Tải bao-gia.pdf' });
@@ -137,7 +137,7 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     fireEvent.change(screen.getByLabelText('Nhập tin nhắn trao đổi công việc'), { target: { value: 'Xem giúp' } });
     await waitFor(() => expect(screen.queryByText('Đang tải lên…')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
-    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', 'Xem giúp', [], ['d1', 'd2'], null));
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith('w1', 'Xem giúp', [], ['d1', 'd2'], null, 'work_item'));
   });
 
   it('gửi ảnh: nút Gửi ảnh chỉ nhận ảnh, xem trước ảnh trong danh sách chờ', async () => {

@@ -35,7 +35,32 @@ export interface OrganizationManagerChain {
     readonly positionName: string;
     /** Rỗng = chức danh đang trống. */
     readonly holderUserIds: readonly string[];
+    /**
+     * Có nghĩa mắt xích này là QUẢN LÝ TRỰC TIẾP TẠM THỜI (lệnh điều động đang hiệu lực): người duyệt là đúng người này,
+     * không phải mọi người giữ `positionId` (chức danh chính của QLTT, chỉ để hiển thị). Luôn là mắt xích đầu.
+     */
+    readonly actingUserId?: string;
   }[];
+}
+
+/**
+ * Quản lý trực tiếp TẠM THỜI (QLTT) của một người trong khoảng ngày (lệnh điều động của HRM đã có hiệu lực). Nằm ngoài cây
+ * sơ đồ tổ chức; ngoài khoảng ngày thì quản lý trực tiếp quay về theo "Báo cáo cho" của chức danh.
+ */
+export interface OrganizationActingManager {
+  readonly id: string;
+  readonly userId: string;
+  readonly userName?: string;
+  readonly managerUserId: string;
+  readonly managerName?: string;
+  /** YYYY-MM-DD, theo giờ Việt Nam, tính cả hai đầu. */
+  readonly fromDate: string;
+  readonly toDate: string;
+  /** Chứng từ nguồn, ví dụ `hrm_secondment` + id lệnh điều động. */
+  readonly sourceType: string;
+  readonly sourceId: string;
+  readonly status: 'active' | 'cancelled';
+  readonly note?: string;
 }
 
 export interface OrganizationMember {

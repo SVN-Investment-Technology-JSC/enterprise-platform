@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ChatApiError, chatApi } from './chat-api';
-import { coalesceRefresh, planListRefresh, reconnectDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
+import { coalesceRefresh, planListRefresh, reconnectDelay, refreshDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import { previewText } from './chat-model';
 import { ensureAliases } from './contact-aliases';
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
@@ -62,6 +62,8 @@ export interface ChatContextValue {
   readonly setConversationPrefs: (conversationId: string, patch: ConversationPrefsChange) => Promise<void>;
   /** "Đánh dấu đã đọc" từ menu: đặt số chưa đọc về 0 ngay và ghi mốc đọc. */
   readonly markConversationRead: (conversationId: string) => Promise<void>;
+  /** "Đánh dấu đã đọc tất cả" các cuộc trò chuyện: đặt về 0 ngay, máy chủ ghi trong một lệnh; trả số cuộc vừa đánh dấu (0 nếu lỗi hoặc bấm lặp). */
+  readonly markAllRead: () => Promise<number>;
   /** Xoá hội thoại phía mình; lỗi thì ném ra để hộp xác nhận hiện. */
   readonly deleteConversation: (conversationId: string) => Promise<void>;
   /** Mở chat 1-1 với một người (tạo nếu chưa có). */
@@ -108,6 +110,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   const { settings, permission } = useChatSettings();
   const [push, setPush] = useState<PushState>('off');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Lúc tín hiệu đầu tiên của đợt làm mới đang chờ (0 = chưa có đợt nào): để debounce không bị "đói" khi tin tới dồn dập. */
+  const firstPendingAt = useRef(0);
   const pendingNotices = useRef(new Set<string>());
   /** Lúc thiết bị này vừa tự đổi tuỳ chọn: tín hiệu `prefs.changed` dội lại ngay sau đó không cần tải lại. */
   const lastSelfPrefsAt = useRef(0);
@@ -149,7 +153,9 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
       const current = state.current;
       // Đang nhìn đúng cuộc này (khung mở, tab đang xem, cửa sổ đang chọn) thì tin hiện ngay trước mắt, không cần báo.
       const watching = current.open && current.tab === 'messages' && current.activeId === conversation.id && isLookingAtPage();
-      if (isMutedNow(conversation) || watching || conversation.lastMessage.senderId.toLowerCase() === me.userId.toLowerCase()) continue;
+      // Cuộc đang tắt thông báo chỉ báo khi tin mới nhắc đích danh người dùng (`@tên`, `@all` vượt qua việc tắt).
+      const muted = isMutedNow(conversation) && !conversation.lastMessage.mentionsMe;
+      if (muted || watching || conversation.lastMessage.senderId.toLowerCase() === me.userId.toLowerCase()) continue;
       const nameOf = (userId: string) => current.byId.get(userId.toLowerCase())?.fullName ?? 'Đồng nghiệp';
       const sender = conversation.lastMessage.senderId;
       const senderPerson = current.byId.get(sender.toLowerCase());
@@ -228,6 +234,7 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     const ids = [...pendingIds.current];
     pendingIds.current = new Set();
     needFull.current = false;
+    firstPendingAt.current = 0;
     if (plan.kind === 'full') void refresh();
     else if (plan.kind === 'conversations') for (const id of ids) void refreshConversation(id);
   }, [refresh, refreshConversation]);
@@ -238,7 +245,9 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
       if (conversationId) pendingIds.current.add(conversationId);
       else needFull.current = true;
       clearTimeout(timer.current);
-      timer.current = setTimeout(flushRefresh, delayMs);
+      const now = Date.now();
+      if (firstPendingAt.current === 0) firstPendingAt.current = now;
+      timer.current = setTimeout(flushRefresh, refreshDelay(delayMs, firstPendingAt.current, now));
     },
     [flushRefresh],
   );
@@ -351,6 +360,24 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     [refresh, upsert],
   );
 
+  const markAllRead = useCallback(async (): Promise<number> => {
+    lastSelfPrefsAt.current = Date.now();
+    setConversations((current) =>
+      current.map((item) =>
+        item.unreadCount > 0 || item.unreadMentionCount > 0 || item.markedUnread ? { ...item, unreadCount: 0, unreadMentionCount: 0, markedUnread: false } : item,
+      ),
+    );
+    try {
+      const result = await chatApi.readAll();
+      lastSelfPrefsAt.current = Date.now();
+      return result?.count ?? 0;
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'Không đánh dấu đã đọc tất cả được.');
+      void refresh();
+      return 0;
+    }
+  }, [refresh]);
+
   const deleteConversation = useCallback(
     async (conversationId: string) => {
       lastSelfPrefsAt.current = Date.now();
@@ -424,26 +451,36 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown; conversationId?: unknown } | null;
-      if (data?.type !== 'ep-chat:open' || typeof data.conversationId !== 'string' || !data.conversationId) return;
+      const data = event.data as { type?: unknown; conversationId?: unknown; workId?: unknown } | null;
+      if (data?.type !== 'ep-chat:open') return;
+      // Tin của chat công việc / trao đổi chung dự án: mở tab "Dự án & Công việc" đúng luồng (cùng cách với liên kết `#chat/work/<id>`).
+      if (typeof data.workId === 'string' && /^[0-9a-f-]{36}$/i.test(data.workId)) {
+        openWork(data.workId.toLowerCase());
+        return;
+      }
+      if (typeof data.conversationId !== 'string' || !data.conversationId) return;
       setTabState('messages');
       setActiveId(data.conversationId);
       setOpen(true);
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [setOpen]);
+  }, [openWork, setOpen]);
 
   // Chấm đỏ của biểu tượng chat gộp tin chưa đọc của trò chuyện và của trao đổi công việc có liên quan.
   const unreadTotal = useMemo(() => {
     const messages = conversations.reduce(
-      (sum, item) => sum + unreadWeight({ unread: item.unreadCount, markedUnread: item.markedUnread, muted: isMutedNow(item) }),
+      (sum, item) =>
+        sum + unreadWeight({ unread: item.unreadCount, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentionCount }),
       0,
     );
     // Hộp thư công việc đã tải đủ thì cộng tại chỗ (đổi ghim, tắt thông báo, đánh dấu chưa đọc có hiệu lực ngay); còn trang sau thì dùng tổng của máy chủ.
     const tasks = work.hasMore
       ? work.unread.total
-      : work.items.reduce((sum, item) => sum + unreadWeight({ unread: item.unread, markedUnread: item.markedUnread, muted: isMutedNow(item) }), 0);
+      : work.items.reduce(
+          (sum, item) => sum + unreadWeight({ unread: item.unread, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentions }),
+          0,
+        );
     return messages + (work.available ? tasks : 0);
   }, [conversations, work.available, work.hasMore, work.items, work.unread.total]);
 
@@ -457,8 +494,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   }, [open, tab, activeId, activeWorkId]);
 
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
   );
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }

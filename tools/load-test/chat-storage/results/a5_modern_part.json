@@ -1,0 +1,111 @@
+{
+ "name": "a5_modern_part",
+ "startedAt": "2026-12-02T15:17:03.873Z",
+ "loadSeconds": 10.8,
+ "walMB": 970,
+ "messages": 2000000,
+ "sizes": {
+  "messages": {
+   "heap": 423526400,
+   "toast": 0,
+   "idx": 226344960,
+   "parts": 13,
+   "indexes": {
+    "messagesconversation_id_created_at_id_idx": 146751488,
+    "messagespkey": 63184896,
+    "messagesmentions_idx": 13492224,
+    "messagesreply_to_id_idx": 2457600,
+    "messagesconversation_id_created_at_id_idx1": 98304,
+    "messages_pdef_mentions_idx": 16384,
+    "messages_pdef_pkey": 16384,
+    "messages_pdef_conversation_id_created_at_id_idx": 16384,
+    "messages_pdef_conversation_id_created_at_id_idx1": 8192,
+    "messages_pdef_reply_to_id_idx": 8192,
+    "idx_mentions": 0,
+    "messages_pkey": 0,
+    "idx_conversation": 0,
+    "idx_links": 0,
+    "idx_reply": 0
+   }
+  },
+  "attachments": {
+   "heap": 32169984,
+   "toast": 0,
+   "idx": 36831232,
+   "parts": 1,
+   "indexes": {
+    "attachments_storage_key_key": 24698880,
+    "idx_att_conversation": 5578752,
+    "attachments_pkey": 4341760,
+    "idx_att_message": 2203648,
+    "idx_att_pending": 8192
+   }
+  },
+  "reactions": {
+   "heap": 7913472,
+   "toast": 0,
+   "idx": 4710400,
+   "parts": 1,
+   "indexes": {
+    "reactions_pkey": 4710400
+   }
+  },
+  "client_keys": {
+   "heap": 794624,
+   "toast": 0,
+   "idx": 647168,
+   "parts": 1,
+   "indexes": {
+    "client_keys_pkey": 647168
+   }
+  }
+ },
+ "totalBytes": 732938240,
+ "bytesPerMessage": 366.5,
+ "messagesBytesPerMessage": 324.9,
+ "convSizes": {
+  "company": 188302,
+  "mid": 20254
+ },
+ "page200": {
+  "p50": 2.48,
+  "p95": 4.16,
+  "n": 80
+ },
+ "page200_company": {
+  "p50": 1.41,
+  "p95": 2.71,
+  "n": 30
+ },
+ "unread_40convs": {
+  "p50": 7.54,
+  "p95": 8.94,
+  "n": 5
+ },
+ "search_rare_mid": {
+  "p50": 37.73,
+  "p95": 38.9,
+  "n": 5
+ },
+ "search_rare_company": {
+  "p50": 113.79,
+  "p95": 116.72,
+  "n": 3
+ },
+ "search_common_company": {
+  "p50": 2.97,
+  "p95": 3.85,
+  "n": 10
+ },
+ "single_insert": {
+  "p50": 0.05,
+  "p95": 0.2,
+  "n": 1500
+ },
+ "soft_delete": {
+  "p50": 0.54,
+  "p95": 0.77,
+  "n": 500
+ },
+ "drop_oldest_month_ms": 15.21
+}

@@ -571,7 +571,7 @@ export function ChatPanel({
                 ref={textarea}
                 rows={3}
                 className={styles.composerTextarea}
-                placeholder="Nhập trao đổi, gõ @ để nhắc một người…"
+                placeholder="Nhập trao đổi, gõ @ để nhắc một người… (Shift+Enter xuống dòng)"
                 value={draft}
                 onChange={(event) =>
                   onDraftChange(event.target.value, event.target.selectionStart ?? event.target.value.length)

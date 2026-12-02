@@ -2,6 +2,7 @@
 
 import {
   CHAT_EDIT_WINDOW_MINUTES,
+  CHAT_MENTION_ALL_ID,
   CHAT_REACTIONS,
   CHAT_REACTION_LABELS,
   type ChatMessageView,
@@ -65,9 +66,14 @@ function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; n
   );
   return segments.map((segment, index) => {
     if (segment.kind === 'mention') {
+      const isAll = segment.userId === CHAT_MENTION_ALL_ID;
       const isMe = segment.userId.toLowerCase() === me.toLowerCase();
       return (
-        <span key={index} className={isMe ? `${styles.mention} ${styles.mentionMe}` : styles.mention}>
+        <span
+          key={index}
+          className={isAll ? `${styles.mention} ${styles.mentionAll}` : isMe ? `${styles.mention} ${styles.mentionMe}` : styles.mention}
+          title={isAll ? 'Nhắc tất cả mọi người trong nhóm' : undefined}
+        >
           {segment.text}
         </span>
       );

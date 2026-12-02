@@ -25,7 +25,7 @@ jest.mock('./desktop-notify', () => ({
 }));
 jest.mock('./work-chat-api', () => ({ workChatApi: { inbox: jest.fn(), unread: jest.fn() } }));
 jest.mock('./work-chat-prefs-api', () => ({
-  workChatPrefsApi: { update: jest.fn(), markRead: jest.fn(), deleteConversation: jest.fn() },
+  workChatPrefsApi: { update: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), deleteConversation: jest.fn() },
 }));
 const api = workChatApi as jest.Mocked<typeof workChatApi>;
 const prefsApi = workChatPrefsApi as jest.Mocked<typeof workChatPrefsApi>;
@@ -64,6 +64,7 @@ beforeEach(() => {
   api.unread.mockResolvedValue({ total: 1, mentions: 0, channels: 1 });
   prefsApi.update.mockResolvedValue(item());
   prefsApi.markRead.mockResolvedValue(undefined);
+  prefsApi.readAll.mockResolvedValue({ count: 2 });
   prefsApi.deleteConversation.mockResolvedValue(undefined);
 });
 
@@ -118,12 +119,14 @@ describe('useWorkInbox', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('kênh dự án (không phải công việc) không vào hộp thư và không báo', async () => {
+  it('kênh trao đổi chung của dự án cũng báo Windows như kênh công việc; loại lạ thì bỏ qua', async () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.loaded).toBe(true));
-    act(() => realtime?.({ data: { entityType: 'project', change: 'created', messageId: 'm9', actorUserId: AN } }));
+    act(() => realtime?.({ data: { entityType: 'khac', change: 'created', messageId: 'm9', actorUserId: AN } }));
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(notify).not.toHaveBeenCalled();
+    act(() => realtime?.({ data: { entityType: 'project', change: 'created', messageId: 'm9', actorUserId: AN } }));
+    await waitFor(() => expect(notify).toHaveBeenCalled());
   });
 
   it('tuỳ chọn riêng đổi ở thiết bị khác (tín hiệu prefs): tải lại hộp thư, không báo Windows', async () => {
@@ -224,6 +227,29 @@ describe('useWorkInbox: tuỳ chọn riêng của từng kênh', () => {
     });
     expect(result.current.items[0]).toMatchObject({ unread: 0, markedUnread: false });
     expect(prefsApi.markRead).toHaveBeenCalledWith('w1');
+  });
+
+  it('"Đánh dấu đã đọc tất cả": mọi dòng và tổng về 0 ngay, máy chủ gọi một lần, trả số kênh; lỗi thì báo và tải lại', async () => {
+    api.inbox.mockResolvedValue({ items: [item(), item({ channelId: 'c2', workItemId: 'w2', unread: 4, unreadMentions: 2 }), item({ channelId: 'c3', workItemId: 'w3', unread: 0, markedUnread: true })], hasMore: false, nextBefore: null });
+    const { result } = setup();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    let count = -1;
+    await act(async () => {
+      count = await result.current.markAllAsRead();
+    });
+    expect(count).toBe(2);
+    expect(prefsApi.readAll).toHaveBeenCalledTimes(1);
+    for (const entry of result.current.items) expect(entry).toMatchObject({ unread: 0, unreadMentions: 0, markedUnread: false });
+    expect(result.current.unread).toEqual({ total: 0, mentions: 0, channels: 0 });
+
+    prefsApi.readAll.mockRejectedValueOnce(new Error('Mất kết nối'));
+    api.inbox.mockClear();
+    await act(async () => {
+      count = await result.current.markAllAsRead();
+    });
+    expect(count).toBe(0);
+    expect(toast.error).toHaveBeenCalledWith('Mất kết nối');
+    await waitFor(() => expect(api.inbox).toHaveBeenCalled());
   });
 
   it('xoá hội thoại: gọi máy chủ rồi bỏ khỏi danh sách; lỗi thì ném ra và giữ nguyên', async () => {

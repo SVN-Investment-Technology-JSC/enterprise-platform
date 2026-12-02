@@ -6,6 +6,7 @@ import type {
 } from '@enterprise-platform/contracts-workspace';
 import {
   CHAT_FEED_PAGE_SIZES,
+  CHAT_MENTION_ALL_ID,
   CHAT_MESSAGE_REACTIONS,
   CHAT_FEED_SEARCH_MAX_LENGTH,
   CHAT_FEED_THREAD_LIMIT,
@@ -259,6 +260,28 @@ describe('ChatService — gửi tin', () => {
     expect(result.droppedMentions).toEqual(['outsider']);
     expect(sent[0]?.mentions).toEqual(['mate']);
   });
+
+  it('thẻ @all: chỉ công nhận khi nội dung có chữ @all đứng riêng; không vào danh sách bị loại; id lạ khác vẫn bị loại', async () => {
+    const { store, sent } = makeStore({ roles: { me: 'member', mate: 'member' } });
+    const withAll = await serviceFor(store).send(actorOf('me'), {
+      ...toProject,
+      body: '@all họp lúc 9h',
+      mentions: [CHAT_MENTION_ALL_ID, 'mate', 'outsider'],
+    });
+    expect(sent[0]?.mentions).toEqual(['mate', CHAT_MENTION_ALL_ID]);
+    expect(withAll.droppedMentions).toEqual(['outsider']);
+
+    const onlyAll = await serviceFor(store).send(actorOf('me'), { ...toProject, body: 'Chào @ALL!', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(sent[1]?.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+    expect(onlyAll.droppedMentions).toEqual([]);
+
+    // Thiếu chữ @all (hoặc "email@allhands"): bỏ qua êm, tin vẫn gửi.
+    const noToken = await serviceFor(store).send(actorOf('me'), { ...toProject, body: 'không có thẻ', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(sent[2]?.mentions).toEqual([]);
+    expect(noToken.droppedMentions).toEqual([]);
+    await serviceFor(store).send(actorOf('me'), { ...toProject, body: 'gửi email@allhands.vn', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(sent[3]?.mentions).toEqual([]);
+  });
 });
 
 describe('ChatService — mở luồng từ tin được nhắc (until) và tra vị trí tin', () => {
@@ -475,6 +498,15 @@ describe('ChatService — sửa tin và nhắc tên', () => {
     });
     await serviceFor(store).edit(actorOf('me'), 'm1', { body: 'Nhờ @mate @boss', mentions: ['mate', 'boss'] });
     expect(edits).toEqual([{ mentions: ['mate', 'boss'], newlyMentioned: ['boss'] }]);
+  });
+
+  it('sửa thêm @all thì báo một lần; sửa lại khi đã có @all thì không báo lại', async () => {
+    const first = makeStore({ roles: { me: 'member' }, messages: stored([]) });
+    await serviceFor(first.store).edit(actorOf('me'), 'm1', { body: '@all nhắc', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(first.edits).toEqual([{ mentions: [CHAT_MENTION_ALL_ID], newlyMentioned: [CHAT_MENTION_ALL_ID] }]);
+    const again = makeStore({ roles: { me: 'member' }, messages: stored([CHAT_MENTION_ALL_ID]) });
+    await serviceFor(again.store).edit(actorOf('me'), 'm1', { body: '@all nhắc lại', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(again.edits).toEqual([{ mentions: [CHAT_MENTION_ALL_ID], newlyMentioned: [] }]);
   });
 
   it('người ngoài dự án vẫn bị loại khi sửa', async () => {

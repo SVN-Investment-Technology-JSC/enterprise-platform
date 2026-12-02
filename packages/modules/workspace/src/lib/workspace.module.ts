@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { CalendarService } from './application/calendar.service.js';
 import { CatalogService } from './application/catalog.service.js';
 import { ChatService } from './application/chat.service.js';
+import { ThrottledChatService } from './application/throttled-chat.service.js';
 import { ContractService } from './application/contract.service.js';
 import { CustomerService } from './application/customer.service.js';
 import { CrmCustomerLinkService } from './application/crm-customer-link.service.js';
@@ -67,6 +68,13 @@ import {
 } from './application/related-object.port.js';
 import { createLinkableProviderRegistry } from './infrastructure/http-linkable-provider.js';
 import { PostgresRelatedObjectStore } from './infrastructure/postgres-related-object-store.js';
+import {
+  WORKSPACE_CHAT_REMINDER_STORE,
+  type WorkspaceChatReminderStore,
+} from './application/workspace-chat-reminder.port.js';
+import { WorkspaceChatReminderService } from './application/workspace-chat-reminder.service.js';
+import { PostgresWorkspaceChatReminderStore } from './infrastructure/postgres-workspace-chat-reminder.store.js';
+import { WorkspaceChatRemindersController } from './presentation/workspace-chat-reminders.controller.js';
 
 /**
  * Composition root của module.
@@ -80,7 +88,13 @@ import { PostgresRelatedObjectStore } from './infrastructure/postgres-related-ob
  * guard đăng ký `TenantDatabaseReference` sau mỗi access-decision.
  */
 @Module({
-  controllers: [WorkspaceController, RelatedObjectsController, ProjectReportGroupsController, ProjectRefsController],
+  controllers: [
+    WorkspaceController,
+    RelatedObjectsController,
+    ProjectReportGroupsController,
+    ProjectRefsController,
+    WorkspaceChatRemindersController,
+  ],
   providers: [
     TenantDatabaseRegistry,
     PostgresPoolRegistry,
@@ -211,10 +225,24 @@ import { PostgresRelatedObjectStore } from './infrastructure/postgres-related-ob
       inject: [WORKSPACE_STORE, ProjectService, DirectoryService, FleetTransportService],
     },
     {
+      // Có giới hạn tần suất gửi tin (60 tin/10 giây/người, như chat nội bộ).
       provide: ChatService,
       useFactory: (store: WorkspaceStore, projects: ProjectService) =>
-        new ChatService(store, projects),
+        new ThrottledChatService(store, projects),
       inject: [WORKSPACE_STORE, ProjectService],
+    },
+    {
+      // Nhắc hẹn trong trao đổi công việc/dự án: kho riêng (bảng chat_reminders, migration 0047).
+      provide: WORKSPACE_CHAT_REMINDER_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresWorkspaceChatReminderStore((tenantId) => pools.forTenant(references.require(tenantId))),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: WorkspaceChatReminderService,
+      useFactory: (reminders: WorkspaceChatReminderStore, store: WorkspaceStore, projects: ProjectService) =>
+        new WorkspaceChatReminderService(reminders, store, projects),
+      inject: [WORKSPACE_CHAT_REMINDER_STORE, WORKSPACE_STORE, ProjectService],
     },
     {
       // Tham số thứ ba để mặc định: service tự dựng `S3ObjectStorage` từ biến

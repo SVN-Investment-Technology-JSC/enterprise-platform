@@ -56,6 +56,13 @@ export class ChatController {
     return this.chat.company(await this.access.principal(request));
   }
 
+  /** "Đánh dấu đã đọc tất cả" của chính người gọi. Route tĩnh, đặt trước các route `conversations/:id/...`. */
+  @Post('conversations/read-all')
+  @HttpCode(200)
+  async readAll(@Req() request: Request) {
+    return this.chat.markAllRead(await this.writer(request));
+  }
+
   @Post('conversations/direct')
   @HttpCode(200)
   async direct(@Req() request: Request, @Body() body: CreateDirectChatRequest) {

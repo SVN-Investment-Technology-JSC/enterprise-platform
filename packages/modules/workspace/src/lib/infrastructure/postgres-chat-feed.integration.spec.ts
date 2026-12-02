@@ -285,7 +285,7 @@ integration('Workspace: trao đổi công việc theo trang (PostgreSQL)', () =>
     expect(thread.hasMore).toBe(false);
   });
 
-  it('tin mới ghi sự kiện báo đúng người: việc → người phụ trách + người cùng thực hiện, dự án → mọi thành viên; trừ người gửi và người được nhắc', async () => {
+  it('tin mới ghi sự kiện báo đúng người: việc và dự án đều → mọi thành viên dự án; trừ người gửi và người được nhắc', async () => {
     const [assignee, coWorker, bystander] = [randomUUID(), randomUUID(), randomUUID()];
     const project = (await store.project.create(tenantId, owner, { code: 'QA-NT', name: 'Thông báo tin' } as never)).id;
     await store.member.replaceAll(tenantId, project, owner, [
@@ -325,23 +325,23 @@ integration('Workspace: trao đổi công việc theo trang (PostgreSQL)', () =>
     };
     const sorted = (ids: string[] | undefined) => [...(ids ?? [])].sort();
 
-    // Người ngoài việc (chủ dự án) nhắn trong việc: báo người phụ trách và người cùng thực hiện, không báo người chỉ là thành viên dự án.
+    // Chủ dự án nhắn trong việc: báo MỌI thành viên dự án (kể cả người không phụ trách và không cùng thực hiện việc này), trừ người gửi.
     const first = await send('work_item', node.id, owner, 'Nhờ hai bạn xem việc này');
     const firstNotice = await notice(first.id);
-    expect(sorted(firstNotice?.recipientUserIds)).toEqual(sorted([assignee, coWorker]));
+    expect(sorted(firstNotice?.recipientUserIds)).toEqual(sorted([assignee, coWorker, bystander]));
     expect(firstNotice?.entityLabel).toContain('Việc có người thực hiện cùng');
 
-    // Người phụ trách nhắn: không tự báo cho mình, người cùng thực hiện vẫn nhận.
+    // Người phụ trách nhắn: không tự báo cho mình, các thành viên còn lại vẫn nhận.
     const second = await send('work_item', node.id, assignee, 'Mình đã nhận');
-    expect((await notice(second.id))?.recipientUserIds).toEqual([coWorker]);
+    expect(sorted((await notice(second.id))?.recipientUserIds)).toEqual(sorted([owner, coWorker, bystander]));
 
     // Nhắc tên người cùng thực hiện: họ đã có thông báo nhắc tên nên không nhận thêm thông báo tin mới.
     const third = await send('work_item', node.id, owner, 'Nhờ @coWorker', [coWorker]);
-    expect((await notice(third.id))?.recipientUserIds).toEqual([assignee]);
+    expect(sorted((await notice(third.id))?.recipientUserIds)).toEqual(sorted([assignee, bystander]));
 
-    // Chỉ còn người được nhắc để báo: không ghi sự kiện tin mới.
+    // Người được nhắc đích danh bị loại khỏi "tin mới"; thành viên còn lại vẫn nhận.
     const fourth = await send('work_item', node.id, owner, 'Riêng @assignee', [assignee, coWorker]);
-    expect(await notice(fourth.id)).toBeUndefined();
+    expect((await notice(fourth.id))?.recipientUserIds).toEqual([bystander]);
 
     // Trao đổi chung của dự án: mọi thành viên trừ người gửi.
     const general = await send('project', project, owner, 'Thông báo chung cho cả nhóm');

@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CHAT_COMPANY_TITLE,
   CHAT_EDIT_WINDOW_MINUTES,
   CHAT_GROUP_AVATAR_MAX_BYTES,
   CHAT_MAX_ATTACHMENT_BYTES,
   CHAT_MAX_ATTACHMENTS_PER_MESSAGE,
   CHAT_MAX_BODY_LENGTH,
+  CHAT_MENTION_ALL_ID,
+  CHAT_MENTION_ALL_PATTERN,
   CHAT_MAX_FORWARD_TARGETS,
   CHAT_MAX_GROUP_MEMBERS,
   CHAT_MAX_PAGE_SIZE,
@@ -27,6 +30,7 @@ import {
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
+  type ChatReadAllResponse,
   type ChatSharedItem,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -44,7 +48,7 @@ import {
   type UpdateChatConversationRequest,
   type UpdateChatMessageRequest,
 } from '@enterprise-platform/contracts-chat';
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
   BadRequestException,
@@ -107,6 +111,26 @@ function uuidList(value: unknown, field: string): string[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new BadRequestException(`${field} không hợp lệ.`);
   return [...new Set(value.map((item) => uuid(item, field)))];
+}
+
+/** Quyền quản lý cuộc chung toàn công ty (đổi ảnh đại diện, tên). Quản trị tenant có đủ mọi quyền, như các dịch vụ core khác. */
+export const CHAT_COMPANY_MANAGE_ACTION = 'core.chat.company.manage';
+
+function mayManageCompany(principal: TenantUserPrincipal): boolean {
+  return (
+    isTenantAdmin(principal.roles) ||
+    principal.permissions.includes('tenant.manage') ||
+    tenantActionHeld(principal.permissions, CHAT_COMPANY_MANAGE_ACTION)
+  );
+}
+
+function requireCompanyManage(principal: TenantUserPrincipal, what: string): void {
+  if (!mayManageCompany(principal)) throw new ForbiddenException(`Bạn không có quyền ${what} của cuộc trò chuyện chung toàn công ty.`);
+}
+
+/** Cuộc chung: người xem biết có được đổi ảnh/tên không (giao diện không phải đoán quyền). Nhóm và 1-1 giữ nguyên. */
+function withManage(principal: TenantUserPrincipal, view: ChatConversationView): ChatConversationView {
+  return view.kind === 'company' ? { ...view, canManage: mayManageCompany(principal) } : view;
 }
 
 function cleanTitle(value: unknown): string {
@@ -187,8 +211,14 @@ export class ChatService {
   private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
+  /** Tính năng lưu trữ của migration 0029 mà từng tenant đã có (khoá chống gửi trùng tạm, cột has_link); xem `storageFeatures`. */
+  private readonly storageCache = new Map<string, { features: store.StorageFeatures; checkedAt: number }>();
+  /** Lần dọn khoá chống gửi trùng gần nhất của từng tenant (dọn theo lô, tối đa vài phút một lần). */
+  private readonly keysPrunedAt = new Map<string, number>();
   /** Số tin mỗi người gửi trong cửa sổ hiện tại (chặn vòng lặp lỗi/kịch bản gửi dồn dập làm nghẽn cả cuộc trò chuyện). */
   private readonly sendWindows = new Map<string, { start: number; count: number }>();
+  /** Lần "Đánh dấu đã đọc tất cả" gần nhất của từng người (chống bấm đúp: lần thứ hai trong vài giây không làm gì). */
+  private readonly readAllAt = new Map<string, number>();
 
   constructor(
     private readonly databases: ChatDatabases,
@@ -206,7 +236,7 @@ export class ChatService {
   async conversations(principal: TenantUserPrincipal): Promise<ChatConversationList> {
     await this.ensureCompany(principal);
     await this.markDeliveredAndSignal(principal, null);
-    const items = await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId);
+    const items = (await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId)).map((view) => withManage(principal, view));
     return { items, unreadTotal: unreadTotal(items) };
   }
 
@@ -224,7 +254,7 @@ export class ChatService {
     await this.markDeliveredAndSignal(principal, id);
     const [view] = await store.listConversations(pool, principal.userId, id);
     if (!view) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    return view;
+    return withManage(principal, view);
   }
 
   /**
@@ -234,13 +264,15 @@ export class ChatService {
    */
   private async markDeliveredAndSignal(principal: TenantUserPrincipal, conversationId: string | null): Promise<void> {
     await this.databases.transaction(principal.tenantId, async (db) => {
-      const delivered = await store.markDelivered(db, principal.userId, conversationId);
+      const delivered = await store.markDeliveredWithSenders(db, principal.userId, conversationId);
       if (delivered.length === 0) return;
-      const membersOf = await store.activeMemberIdsOf(db, delivered);
-      const signals = delivered.flatMap((id) => {
-        const members = membersOf.get(id) ?? [];
-        if (members.length === 0 || members.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return [];
-        return [{ conversationId: id, messageId: null, change: 'delivered' as const, audience: 'members' as const, recipientUserIds: members }];
+      const membersOf = await store.activeMemberIdsOf(db, delivered.map((item) => item.conversationId));
+      const signals = delivered.flatMap((item) => {
+        const members = new Set(membersOf.get(item.conversationId) ?? []);
+        // Chỉ người GỬI tin vừa được nhận mới cần tín hiệu (dấu ✓✓ nằm trên tin của họ); người gửi đã rời nhóm thì bỏ.
+        const senders = item.senderIds.filter((id) => members.has(id));
+        if (senders.length === 0 || senders.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return [];
+        return [{ conversationId: item.conversationId, messageId: null, change: 'delivered' as const, audience: 'members' as const, recipientUserIds: senders }];
       });
       await writeChatSignals(db, principal.tenantId, principal.userId, signals, this.newId);
     });
@@ -291,12 +323,25 @@ export class ChatService {
     await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       if (input?.title !== undefined) {
-        if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ đổi được tên nhóm.');
-        const title = cleanTitle(input.title);
-        if (title !== access.conversation.title) {
-          await store.setTitle(db, id, title);
-          await this.systemMessage(db, principal, id, { type: 'title.changed', title });
-          await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+        if (access.conversation.kind === 'company') {
+          // Cuộc chung: chỉ người có quyền quản lý; chuỗi rỗng là quay về tên mặc định.
+          requireCompanyManage(principal, 'đổi tên');
+          const typed = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
+          const custom = typed ? cleanTitle(typed) : null;
+          const effective = custom ?? CHAT_COMPANY_TITLE;
+          if (effective !== access.conversation.title) {
+            await store.setTitle(db, id, custom);
+            await this.systemMessage(db, principal, id, { type: 'title.changed', title: effective });
+            await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+          }
+        } else {
+          if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ đổi được tên nhóm.');
+          const title = cleanTitle(input.title);
+          if (title !== access.conversation.title) {
+            await store.setTitle(db, id, title);
+            await this.systemMessage(db, principal, id, { type: 'title.changed', title });
+            await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
+          }
         }
       }
       if (prefs.touched) {
@@ -424,17 +469,23 @@ export class ChatService {
     // Kiểm byte ảnh trước giao dịch: đọc tới 5 MB từ kho không nên giữ khoá cuộc trò chuyện.
     const pool = await this.databases.pool(principal.tenantId);
     const checked = await this.requireAccess(pool, principal, id);
-    if (checked.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới đặt được ảnh đại diện.');
+    this.requireAvatarTarget(principal, checked.conversation.kind, 'đặt');
     const candidate = avatarCandidate(await store.findAttachment(pool, target), id, principal);
     if (checked.conversation.avatarAttachmentId !== target) await this.requireRealImage(candidate.storageKey);
 
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
-      if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới đặt được ảnh đại diện.');
+      this.requireAvatarTarget(principal, access.conversation.kind, 'đặt');
       avatarCandidate(await store.findAttachment(db, target), id, principal);
       const previous = access.conversation.avatarAttachmentId;
       if (previous === target) return [];
-      await store.setGroupAvatar(db, id, target);
+      try {
+        await store.setGroupAvatar(db, id, target);
+      } catch (error) {
+        // Doanh nghiệp chưa chạy migration 0027 (ràng buộc cũ chỉ cho nhóm có ảnh): cuộc chung chưa đặt được ảnh.
+        if (access.conversation.kind === 'company' && (error as { code?: string }).code === '23514') throw prefsUnavailable();
+        throw error;
+      }
       const keys = previous ? await store.dropDetachedAvatar(db, previous) : [];
       await this.systemMessage(db, principal, id, { type: 'avatar.changed' });
       await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
@@ -444,12 +495,21 @@ export class ChatService {
     return this.conversation(principal, id);
   }
 
+  /**
+   * Ai được đặt/gỡ ảnh đại diện: nhóm thì mọi thành viên (như trước); cuộc chung toàn công ty chỉ người có quyền
+   * `core.chat.company.manage`; chat 1-1 không có ảnh đại diện.
+   */
+  private requireAvatarTarget(principal: TenantUserPrincipal, kind: ConversationRecord['kind'], verb: 'đặt' | 'gỡ'): void {
+    if (kind === 'company') return requireCompanyManage(principal, `${verb} ảnh đại diện`);
+    if (kind !== 'group') throw new BadRequestException('Chỉ nhóm hoặc cuộc trò chuyện chung mới có ảnh đại diện.');
+  }
+
   /** Gỡ ảnh đại diện nhóm (giao diện quay về chữ viết tắt). Chưa có ảnh thì không làm gì. */
   async removeGroupAvatar(principal: TenantUserPrincipal, conversationId: string): Promise<ChatConversationView> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
-      if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm mới có ảnh đại diện.');
+      this.requireAvatarTarget(principal, access.conversation.kind, 'gỡ');
       const previous = access.conversation.avatarAttachmentId;
       if (!previous) return [];
       await store.setGroupAvatar(db, id, null);
@@ -503,7 +563,7 @@ export class ChatService {
       before ? Promise.resolve(undefined) : store.listPins(pool, id, clearedAt),
     ]);
     if (!views[0]) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    return { conversation: views[0], messages: page.messages, hasMore: page.hasMore, members, ...(pins ? { pins } : {}) };
+    return { conversation: withManage(principal, views[0]), messages: page.messages, hasMore: page.hasMore, members, ...(pins ? { pins } : {}) };
   }
 
   /**
@@ -643,7 +703,7 @@ export class ChatService {
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
-    if (kind === 'link') return this.sharedLinks(pool, id, clearedAt, before, limit);
+    if (kind === 'link') return this.sharedLinks(pool, principal.tenantId, id, clearedAt, before, limit);
     const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, limit });
     return { items: page.items, hasMore: page.hasMore, nextBefore: page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null };
   }
@@ -668,6 +728,41 @@ export class ChatService {
     return this.conversation(principal, id);
   }
 
+  /**
+   * "Đánh dấu đã đọc tất cả": đọc tới tin mới nhất ở mọi cuộc của CHÍNH người gọi (userId lấy từ phiên, không nhận từ client) và gỡ dấu "chưa
+   * đọc" đánh tay, bằng các câu lệnh theo lô trong MỘT giao dịch. Chỉ MỘT tín hiệu `prefs.changed` cho các thiết bị khác của họ; tín hiệu
+   * "đã xem" cho người gửi chỉ báo ở các cuộc nhỏ (tối đa `READ_ALL_RECEIPT_MAX_CONVERSATIONS` cuộc, mỗi cuộc không quá
+   * `READ_ALL_RECEIPT_MAX_MEMBERS` người), các cuộc lớn tự cập nhật khi người gửi mở lại. Bấm lại trong vài giây thì trả 0 (không làm gì).
+   */
+  async markAllRead(principal: TenantUserPrincipal): Promise<ChatReadAllResponse> {
+    const key = `${principal.tenantId}:${principal.userId.toLowerCase()}`;
+    const nowMs = this.now().getTime();
+    const last = this.readAllAt.get(key);
+    if (last !== undefined && nowMs - last < READ_ALL_MIN_INTERVAL_MS) return { count: 0 };
+    if (this.readAllAt.size >= SEND_WINDOWS_MAX_ENTRIES) {
+      for (const [entryKey, at] of this.readAllAt) if (nowMs - at >= READ_ALL_MIN_INTERVAL_MS) this.readAllAt.delete(entryKey);
+    }
+    this.readAllAt.set(key, nowMs);
+    const count = await this.databases.transaction(principal.tenantId, async (db) => {
+      const items = await store.markAllRead(db, principal.userId, await this.prefsReady(db, principal.tenantId));
+      const first = items[0];
+      if (!first) return 0;
+      await this.signalSelf(db, principal, first.conversationId);
+      const small = items.filter((item) => item.kind !== 'company').slice(0, READ_ALL_RECEIPT_MAX_CONVERSATIONS);
+      const ids = small.map((item) => item.conversationId);
+      const [membersOf, latest] = await Promise.all([store.activeMemberIdsOf(db, ids), store.latestMessageIds(db, ids)]);
+      const signals = ids.flatMap((id) => {
+        const members = membersOf.get(id) ?? [];
+        const messageId = latest.get(id);
+        if (!messageId || members.length === 0 || members.length > READ_ALL_RECEIPT_MAX_MEMBERS) return [];
+        return [{ conversationId: id, messageId, change: 'read' as const, audience: 'members' as const, recipientUserIds: members }];
+      });
+      await writeChatSignals(db, principal.tenantId, principal.userId, signals, this.newId);
+      return items.filter((item) => item.visible).length;
+    });
+    return { count };
+  }
+
   async send(principal: TenantUserPrincipal, conversationId: string, input: SendChatMessageRequest): Promise<SendChatMessageResponse> {
     this.throttleSend(principal.tenantId, principal.userId);
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
@@ -683,24 +778,38 @@ export class ChatService {
 
     const outcome = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
+      const features = await this.storageFeatures(db, principal.tenantId);
+      // Chống gửi trùng: doanh nghiệp đã chạy migration 0029 dùng bảng khoá tạm (tin mới ghi client_id = NULL); chưa chạy thì dùng cột
+      // `client_id` + chỉ mục duy nhất như cũ. Tin cũ gửi bằng cột `client_id` vẫn được nhận ra trong cửa sổ 2 ngày.
+      let newMessageId: string | undefined;
       if (clientId) {
-        const existing = await store.findByClientId(db, id, principal.userId, clientId);
-        if (existing) return { messageId: existing, droppedMentions: [] as string[] };
+        const legacy = await store.findByClientId(db, id, principal.userId, clientId, features.clientKeys);
+        if (legacy) return { messageId: legacy, droppedMentions: [] as string[] };
+        if (features.clientKeys) {
+          newMessageId = this.newId();
+          const duplicate = await store.reserveClientKey(db, { conversationId: id, senderId: principal.userId, clientId, messageId: newMessageId });
+          if (duplicate) return { messageId: duplicate, droppedMentions: [] as string[] };
+        }
       }
       if (replyToId) {
         const parent = await store.findMessage(db, replyToId);
         if (!parent || parent.conversationId !== id || parent.kind !== 'text') throw new BadRequestException('Tin được trả lời không còn trong cuộc trò chuyện.');
       }
-      const { kept, dropped } = await this.filterMentions(db, access.conversation, requestedMentions);
+      const { kept, dropped, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
+      // @all: MỌI thành viên (cuộc chung: mọi người đang hoạt động), kể cả người đã tắt thông báo, như `@tên` đích danh.
+      const allRecipients = all ? await store.pushRecipients(db, access.conversation, principal.userId, [], true) : [];
+      const mentionedNow = [...new Set([...kept, ...allRecipients])];
       const created = await store.insertMessage(db, {
         conversationId: id,
         senderId: principal.userId,
         kind: 'text',
         body,
-        mentions: kept,
+        mentions: all ? [...kept, CHAT_MENTION_ALL_ID] : kept,
         replyToId,
-        clientId,
+        clientId: features.clientKeys ? null : clientId,
         systemEvent: null,
+        ...(newMessageId ? { id: newMessageId } : {}),
+        ...(features.hasLink ? { hasLink: store.bodyHasLink(body) } : {}),
       });
       const attached = await store.attachToMessage(db, { messageId: created.id, conversationId: id, uploadedBy: principal.userId, attachmentIds });
       if (attached !== attachmentIds.length) throw new BadRequestException('Có tệp đính kèm chưa tải lên xong hoặc không thuộc cuộc trò chuyện này.');
@@ -728,29 +837,31 @@ export class ChatService {
           excerpt: store.excerptOf(body),
           attachmentCount: Number(attachments.rows[0]?.n ?? 0),
           hasImage: Number(attachments.rows[0]?.images ?? 0) > 0,
-          mentionedUserIds: kept,
-          recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, kept),
+          mentionedUserIds: mentionedNow,
+          recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, mentionedNow),
         },
         this.newId,
       );
-      if (kept.length > 0) {
+      if (mentionedNow.length > 0) {
         await writeMentionEvent(
           db,
           {
             tenantId: principal.tenantId,
             conversationId: id,
             messageId: created.id,
-            mentionedUserIds: kept,
+            mentionedUserIds: mentionedNow,
             actorUserId: principal.userId,
             actorName: principal.displayName,
             conversationTitle: access.conversation.kind === 'direct' ? null : access.conversation.title,
             excerpt: store.excerptOf(body) || 'Đã gửi tệp đính kèm.',
+            mentionAll: all,
           },
           this.newId,
         );
       }
       return { messageId: created.id, droppedMentions: dropped };
     });
+    void this.pruneClientKeys(principal.tenantId);
     const message = await this.loadMessage(principal, outcome.messageId);
     return { message, droppedMentions: outcome.droppedMentions };
   }
@@ -766,10 +877,16 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, message.conversationId, true);
       const attachments = await db.query<{ n: string }>(`SELECT count(*) AS n FROM chat_schema.attachments WHERE message_id = $1`, [id]);
       if (!body && Number(attachments.rows[0]?.n ?? 0) === 0) throw new BadRequestException('Nhập nội dung tin nhắn.');
-      const { kept } = await this.filterMentions(db, access.conversation, requestedMentions);
-      await store.updateMessageBody(db, id, body, kept);
+      const { kept, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
+      const features = await this.storageFeatures(db, principal.tenantId);
+      await store.updateMessageBody(db, id, body, all ? [...kept, CHAT_MENTION_ALL_ID] : kept, features.hasLink ? store.bodyHasLink(body) : undefined);
       await this.signalMembers(db, principal, access.conversation, id, 'message.edited');
-      const newly = kept.filter((userId) => !message.mentions.map((m) => m.toLowerCase()).includes(userId));
+      const before = message.mentions.map((m) => m.toLowerCase());
+      const newlyNamed = kept.filter((userId) => !before.includes(userId));
+      // Sửa tin thêm @all thì nhắc một lần; đã nhắc @all trước đó thì không bắn lại.
+      const newlyAll = all && !before.includes(CHAT_MENTION_ALL_ID);
+      const allRecipients = newlyAll ? await store.pushRecipients(db, access.conversation, principal.userId, [], true) : [];
+      const newly = [...new Set([...newlyNamed, ...allRecipients])];
       if (newly.length > 0) {
         await writeMentionEvent(
           db,
@@ -782,6 +899,7 @@ export class ChatService {
             actorName: principal.displayName,
             conversationTitle: access.conversation.kind === 'direct' ? null : access.conversation.title,
             excerpt: store.excerptOf(body),
+            mentionAll: newlyAll,
           },
           this.newId,
         );
@@ -801,7 +919,7 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, message.conversationId, true);
       // Tính trước khi thu hồi (thu hồi xoá danh sách người được nhắc).
       const pushed = await store.pushRecipientsAt(db, access.conversation, principal.userId, message.mentions, message.createdAt);
-      const removed = await store.recallMessage(db, id);
+      const removed = await store.recallMessage(db, id, (await this.storageFeatures(db, principal.tenantId)).hasLink);
       await this.signalMembers(db, principal, access.conversation, id, 'message.deleted');
       await writeMessageRecalledEvent(
         db,
@@ -928,12 +1046,13 @@ export class ChatService {
   }
 
   /**
-   * Liên kết không có bảng riêng: đọc lần lượt từng lô tin có "http(s)://" (chỉ mục riêng của migration 0018) rồi tách
+   * Liên kết không có bảng riêng: đọc lần lượt từng lô tin có "http(s)://" (chỉ mục riêng: `idx_chat_messages_has_link` của migration 0029, hoặc chỉ mục điều kiện cũ khi chưa áp) rồi tách
    * trong mã, tới khi đủ một trang và biết còn nữa hay không. Đọc quá `LINK_SCAN_MAX_MESSAGES` tin mà chưa đủ trang thì
    * trả trang dở, mốc là tin cuối đã đọc với chỉ số vượt mọi liên kết của tin đó.
    */
   private async sharedLinks(
     db: ChatDb,
+    tenantId: string,
     conversationId: string,
     clearedAt: string | null,
     before: SharedCursor | null,
@@ -944,7 +1063,14 @@ export class ChatService {
     let inclusive = before !== null;
     let scanned = 0;
     for (;;) {
-      const batch = await store.listLinkMessages(db, { conversationId, clearedAt, before: cursor, inclusive, limit: LINK_SCAN_BATCH });
+      const batch = await store.listLinkMessages(db, {
+        conversationId,
+        clearedAt,
+        before: cursor,
+        inclusive,
+        limit: LINK_SCAN_BATCH,
+        hasLink: (await this.storageFeatures(db, tenantId)).hasLink,
+      });
       for (const message of batch) {
         extractLinks(message.body).forEach((url, index) => {
           if (before && message.id === before.messageId && index <= before.index) return;
@@ -1008,15 +1134,27 @@ export class ChatService {
   }
 
   /** Chỉ nhắc được người trong cuộc trò chuyện (cuộc chung: mọi người đang hoạt động). */
-  private async filterMentions(db: ChatDb, conversation: ConversationRecord, requested: readonly string[]) {
-    if (requested.length === 0) return { kept: [] as string[], dropped: [] as string[] };
+  /**
+   * Lọc người được nhắc. Id đặc biệt `CHAT_MENTION_ALL_ID` (thẻ @all) tách riêng: công nhận ở NHÓM có từ 2 thành viên và ở cuộc
+   * chung toàn công ty, khi nội dung thật sự có chữ `@all` (ai là thành viên cũng dùng được; giới hạn tốc độ gửi tin là chống lạm
+   * dụng). Ở chat 1-1 hay thiếu chữ `@all` thì bỏ qua êm (không lỗi, không vào `dropped`).
+   */
+  private async filterMentions(db: ChatDb, conversation: ConversationRecord, requested: readonly string[], body = '') {
+    const wantsAll = requested.includes(CHAT_MENTION_ALL_ID);
+    const named = requested.filter((id) => id !== CHAT_MENTION_ALL_ID);
+    if (named.length === 0 && !wantsAll) return { kept: [] as string[], dropped: [] as string[], all: false };
+    const members = conversation.kind === 'company' ? [] : await store.activeMembers(db, conversation.id);
     const allowed =
       conversation.kind === 'company'
-        ? new Set((await store.activeUsers(db, requested)).map((u) => u.id.toLowerCase()))
-        : new Set((await store.activeMembers(db, conversation.id)).map((m) => m.userId.toLowerCase()));
+        ? new Set((await store.activeUsers(db, named)).map((u) => u.id.toLowerCase()))
+        : new Set(members.map((m) => m.userId.toLowerCase()));
     return {
-      kept: requested.filter((id) => allowed.has(id)),
-      dropped: requested.filter((id) => !allowed.has(id)),
+      kept: named.filter((id) => allowed.has(id)),
+      dropped: named.filter((id) => !allowed.has(id)),
+      all:
+        wantsAll &&
+        (conversation.kind === 'company' || (conversation.kind === 'group' && members.length >= 2)) &&
+        CHAT_MENTION_ALL_PATTERN.test(body),
     };
   }
 
@@ -1065,6 +1203,38 @@ export class ChatService {
     return ready;
   }
 
+  /**
+   * Tính năng lưu trữ của migration 0029 mà tenant đã có. Đã có thì nhớ mãi (migration không bị gỡ); chưa có thì hỏi lại sau mỗi phút để
+   * tự nhận ra khi migration vừa được áp, không cần khởi động lại.
+   */
+  private async storageFeatures(db: ChatDb, tenantId: string): Promise<store.StorageFeatures> {
+    const known = this.storageCache.get(tenantId);
+    const complete = known?.features.clientKeys && known.features.hasLink;
+    if (known && (complete || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.features;
+    const features = await store.storageFeatures(db);
+    this.storageCache.set(tenantId, { features, checkedAt: this.now().getTime() });
+    return features;
+  }
+
+  /**
+   * Dọn khoá chống gửi trùng quá hạn (2 ngày) theo lô nhỏ, tối đa 10 phút một lần cho mỗi tenant, sau khi gửi tin; lỗi bỏ qua (khoá thừa
+   * không làm sai gì, lần sau dọn tiếp). Không cần tác vụ nền riêng.
+   */
+  private async pruneClientKeys(tenantId: string): Promise<void> {
+    const now = this.now().getTime();
+    if (now - (this.keysPrunedAt.get(tenantId) ?? 0) < KEYS_PRUNE_INTERVAL_MS) return;
+    this.keysPrunedAt.set(tenantId, now);
+    try {
+      if (!this.storageCache.get(tenantId)?.features.clientKeys) return;
+      const pool = await this.databases.pool(tenantId);
+      for (let round = 0; round < 5; round += 1) {
+        if ((await store.pruneClientKeys(pool, 1000)) < 1000) break;
+      }
+    } catch {
+      // Khoá thừa vô hại; lần sau dọn tiếp.
+    }
+  }
+
   /** Báo cho các thiết bị khác của chính người này (tuỳ chọn cuộc trò chuyện chỉ của riêng họ, người khác không biết). */
   private signalSelf(db: ChatDb, principal: TenantUserPrincipal, conversationId: string): Promise<void> {
     return this.signal(db, principal, conversationId, null, 'prefs.changed', 'members', [principal.userId]);
@@ -1108,15 +1278,25 @@ export class ChatService {
   }
 }
 
-/** Tổng chưa đọc, bỏ cuộc đang tắt thông báo; cuộc "đánh dấu chưa đọc" mà không có tin chưa đọc tính 1 (như chấm đỏ Zalo). */
+/**
+ * Tổng chưa đọc: cuộc đang tắt thông báo chỉ tính các tin nhắc đích danh người xem (`@tên`, `@all`: vẫn vượt qua việc tắt); cuộc
+ * "đánh dấu chưa đọc" mà không có tin chưa đọc tính 1 (như chấm đỏ Zalo).
+ */
 function unreadTotal(items: readonly ChatConversationView[]): number {
-  return items
-    .filter((item) => !item.muted)
-    .reduce((sum, item) => sum + (item.unreadCount > 0 ? item.unreadCount : item.markedUnread ? 1 : 0), 0);
+  return items.reduce((sum, item) => {
+    if (item.muted) return sum + item.unreadMentionCount;
+    return sum + (item.unreadCount > 0 ? item.unreadCount : item.markedUnread ? 1 : 0);
+  }, 0);
 }
 
 const PREFS_RECHECK_MS = 60_000;
+/** Khoảng cách tối thiểu giữa hai lần dọn khoá chống gửi trùng của một tenant. */
+const KEYS_PRUNE_INTERVAL_MS = 10 * 60_000;
 const SEND_WINDOW_MS = 10_000;
+/** "Đánh dấu đã đọc tất cả": khoảng cách tối thiểu giữa hai lần của cùng một người. */
+const READ_ALL_MIN_INTERVAL_MS = 2_000;
+const READ_ALL_RECEIPT_MAX_CONVERSATIONS = 30;
+const READ_ALL_RECEIPT_MAX_MEMBERS = 20;
 const SEND_LIMIT_PER_WINDOW = 60;
 const SEND_WINDOWS_MAX_ENTRIES = 5_000;
 /** Tắt thông báo có hạn tối đa 1 năm kể từ bây giờ. */

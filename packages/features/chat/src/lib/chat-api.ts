@@ -1,6 +1,7 @@
 import {
   CHAT_API_ROOT,
   PEOPLE_API_ROOT,
+  PEOPLE_ORGANIZATION_API_PATH,
   PROFILE_API_ROOT,
   type ChatAttachmentUrl,
   type ChatAttachmentView,
@@ -10,6 +11,7 @@ import {
   type ChatMessageSearchPage,
   type ChatMessageView,
   type ChatPinList,
+  type ChatReadAllResponse,
   type ChatReaction,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -18,6 +20,7 @@ import {
   type InitiateChatAttachmentResponse,
   type MyProfile,
   type PeopleDirectory,
+  type PeopleOrganization,
   type SendChatMessageRequest,
   type SetChatGroupAvatarRequest,
   type SendChatMessageResponse,
@@ -89,6 +92,8 @@ export const chatApi = {
   messages: (id: string, before?: string) =>
     request<ChatMessagePage>(`${conversation(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   send: (id: string, body: SendChatMessageRequest) => request<SendChatMessageResponse>(`${conversation(id)}/messages`, json('POST', body)),
+  /** "Đánh dấu đã đọc tất cả": mọi cuộc của mình trong một lệnh; trả số cuộc vừa chuyển sang đã đọc (0 nếu bấm lặp trong vài giây). */
+  readAll: () => request<ChatReadAllResponse>(`${CHAT_API_ROOT}/conversations/read-all`, { method: 'POST' }),
   markRead: (id: string, messageId: string) => request<ChatConversationView>(`${conversation(id)}/read`, json('POST', { messageId })),
   edit: (id: string, body: UpdateChatMessageRequest) => request<ChatMessageView>(message(id), json('PATCH', body)),
   recall: (id: string) => request<ChatMessageView>(message(id), { method: 'DELETE' }),
@@ -120,6 +125,8 @@ export const chatApi = {
   },
 
   people: () => request<PeopleDirectory>(PEOPLE_API_ROOT),
+  /** Đơn vị và chức danh của từng người, cho bộ chọn thành viên theo phòng ban (tải khi mở tab đó). */
+  organization: () => request<PeopleOrganization>(PEOPLE_ORGANIZATION_API_PATH),
   profile: () => request<MyProfile>(PROFILE_API_ROOT),
   async setAvatar(image: Blob): Promise<MyProfile> {
     const form = new FormData();

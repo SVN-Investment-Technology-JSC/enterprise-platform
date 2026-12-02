@@ -10,7 +10,7 @@ import type {
 } from '@enterprise-platform/contracts-task-approval';
 import { validateTaskActionInput } from '@enterprise-platform/contracts-task-approval';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { HrmApprovalPolicyService, type HrmApprovalActor } from '../infrastructure/hrm-approval-policy.js';
+import { HrmApprovalPolicyService, type DirectScopeShared, type HrmApprovalActor } from '../infrastructure/hrm-approval-policy.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { applyHrmRequestResult } from '../infrastructure/hrm-request-transition.js';
 import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
@@ -79,6 +79,12 @@ export interface HrmTaskActorPrincipal extends HrmApprovalActor {
   email?: string;
 }
 
+/**
+ * Số đơn chờ tối đa nạp mỗi loại khi dựng danh sách tác vụ. Trước đây mỗi loại chỉ nạp `limit` dòng nên `total` bị cắt theo
+ * `limit` (Bàn làm việc xin 5 dòng thì tổng không bao giờ quá 5 × số loại). Danh sách chờ duyệt vốn nhỏ nên nạp đủ rồi cắt trang.
+ */
+const PENDING_PER_KIND_CAP = 500;
+
 @Injectable()
 export class HrmTaskApprovalService implements UniversalApprovalProvider {
   constructor(
@@ -101,6 +107,8 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
     const offset = options?.offset ?? 0;
 
     const tasks: UniversalTaskDto[] = [];
+    // Sơ đồ tổ chức nạp một lần cho cả 7 loại đơn khi loại đơn thuộc QLTT khác.
+    const shared: DirectScopeShared = {};
 
     // 1. Leave Requests
     try {
@@ -109,6 +117,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'leave',
         'lr',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT lr.id, lr.employee_id, lr.from_date, lr.to_date, lr.duration, lr.reason,
@@ -122,7 +131,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = lr.tenant_id AND pl.request_kind = 'leave' AND pl.request_id = lr.id
           WHERE lr.tenant_id = $1 AND lr.status = 'PENDING' AND (lr.group_id IS NULL OR lr.group_id = lr.id) AND ${scope.sql}
           ORDER BY lr.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {
@@ -139,6 +148,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'ot',
         'ot',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT ot.id, ot.employee_id, ot.work_date, ot.start_time, ot.end_time,
@@ -152,7 +162,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = ot.tenant_id AND pl.request_kind = 'ot' AND pl.request_id = ot.id
           WHERE ot.tenant_id = $1 AND ot.status = 'PENDING' AND (ot.group_id IS NULL OR ot.group_id = ot.id) AND ${scope.sql}
           ORDER BY ot.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {
@@ -169,6 +179,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'business_trip',
         'bt',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT bt.id, bt.employee_id, bt.from_date, bt.to_date, bt.destination,
@@ -181,7 +192,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = bt.tenant_id AND pl.request_kind = 'business_trip' AND pl.request_id = bt.id
           WHERE bt.tenant_id = $1 AND bt.status = 'PENDING' AND ${scope.sql}
           ORDER BY bt.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {
@@ -198,6 +209,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'correction',
         'ac',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT ac.id, ac.employee_id, ac.request_date, ac.reason,
@@ -211,7 +223,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = ac.tenant_id AND pl.request_kind = 'correction' AND pl.request_id = ac.id
           WHERE ac.tenant_id = $1 AND ac.status = 'PENDING' AND ${scope.sql}
           ORDER BY ac.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {
@@ -228,6 +240,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'shift_change',
         'sc',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT sc.id, sc.employee_id, sc.from_date as work_date, sc.reason,
@@ -239,7 +252,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = sc.tenant_id AND pl.request_kind = 'shift_change' AND pl.request_id = sc.id
           WHERE sc.tenant_id = $1 AND sc.status = 'PENDING' AND ${scope.sql}
           ORDER BY sc.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {
@@ -256,6 +269,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'advance',
         'sa',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT sa.id, sa.employee_id, sa.requested_amount, sa.reason,
@@ -267,7 +281,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = sa.tenant_id AND pl.request_kind = 'advance' AND pl.request_id = sa.id
           WHERE sa.tenant_id = $1 AND sa.status = 'PENDING' AND ${scope.sql}
           ORDER BY sa.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {
@@ -284,6 +298,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
         'custom',
         'cr',
         2,
+        { decidableOnly: true, shared },
       );
       const res = await pool.query(
         `SELECT cr.id, cr.employee_id, cr.type_name, cr.status, cr.created_at,
@@ -295,7 +310,7 @@ export class HrmTaskApprovalService implements UniversalApprovalProvider {
            LEFT JOIN hrm_schema.procedure_links pl ON pl.tenant_id = cr.tenant_id AND pl.request_kind = 'custom' AND pl.request_id = cr.id
           WHERE cr.tenant_id = $1 AND cr.status = 'PENDING' AND ${scope.sql}
           ORDER BY cr.created_at DESC LIMIT $${scope.params.length + 2}`,
-        [tenantId, ...scope.params, limit],
+        [tenantId, ...scope.params, PENDING_PER_KIND_CAP],
       );
 
       for (const row of res.rows) {

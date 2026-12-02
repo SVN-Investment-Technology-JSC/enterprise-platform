@@ -26,6 +26,8 @@ export interface CoreChatMentionPayload {
   readonly conversationTitle: string | null;
   readonly excerpt: string;
   readonly deepLink: string;
+  /** Tin có thẻ `@all` (nhắc cả nhóm): thông báo ghi "nhắc tất cả mọi người" thay vì "nhắc đến bạn". */
+  readonly mentionAll?: boolean;
 }
 
 async function insertOutbox(
@@ -175,6 +177,7 @@ export async function writeMentionEvent(
     conversationTitle: input.conversationTitle,
     excerpt: input.excerpt,
     deepLink: chatNotificationLink(input.conversationId),
+    ...(input.mentionAll ? { mentionAll: true } : {}),
   };
   await insertOutbox(db, input.tenantId, CORE_CHAT_MENTION_EVENT, input.conversationId, payload, newId);
 }

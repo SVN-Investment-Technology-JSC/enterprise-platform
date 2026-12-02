@@ -302,12 +302,12 @@ def build_excel():
     ws_overview['B12'].font = font_section_header
 
     env_rows = [
-        (13, 'Domain triển khai thực tế', 'https://enterprise-platform.savinatestinghub.com/ (hoặc http://localhost:3000)'),
-        (14, 'Cổng Platform Superadmin', 'https://enterprise-platform.savinatestinghub.com/platform/login'),
-        (15, 'Cổng Đăng nhập SAVINA Tenant', 'https://enterprise-platform.savinatestinghub.com/tenant/login'),
-        (16, 'Module Quản trị Nhân sự (HRM)', 'https://enterprise-platform.savinatestinghub.com/modules/hrm'),
-        (17, 'Module Không gian làm việc (Workspace)', 'https://enterprise-platform.savinatestinghub.com/modules/workspace'),
-        (18, 'Module Động cơ Quy trình (Procedure)', 'https://enterprise-platform.savinatestinghub.com/modules/procedure'),
+        (13, 'Địa chỉ hệ thống', 'Tên miền hiện hành của hệ thống (hoặc http://localhost:3000)'),
+        (14, 'Cổng Platform Superadmin', '/platform/login'),
+        (15, 'Cổng Đăng nhập SAVINA Tenant', '/tenant/login'),
+        (16, 'Module Quản trị Nhân sự (HRM)', '/modules/hrm'),
+        (17, 'Module Không gian làm việc (Workspace)', '/modules/workspace'),
+        (18, 'Module Động cơ Quy trình (Procedure)', '/modules/procedure'),
         (19, 'Tài khoản Tenant Admin SAVINA', 'Email: nguyen.tran.nhu.quynh@savina.local  |  Pass: Savina-Member-Demo-2026'),
         (20, 'Mật khẩu chung thành viên SAVINA', 'Savina-Member-Demo-2026 (theo file seed SAVINA_DATA_IMPORT_SAMPLE.xlsx)')
     ]

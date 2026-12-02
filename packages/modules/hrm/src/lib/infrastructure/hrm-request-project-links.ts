@@ -51,8 +51,10 @@ export interface RequestProjectInput {
   readonly name?: string;
 }
 
+// Chỉ kiểm hình dạng 8-4-4-4-12 chữ số hex, KHÔNG ép version/variant RFC-4122: dự án nhập từ dữ liệu cũ (DA-IMP-*) có id sinh bằng cách
+// khác (vd 7298bf20-...-9732-d0a0-...) vẫn hợp lệ, Postgres nhận mọi UUID hình dạng này.
 const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Đọc trường dự án từ body; rỗng nghĩa là đơn không gắn dự án. */
 export function readRequestProject(body: {

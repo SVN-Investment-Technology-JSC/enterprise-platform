@@ -14,11 +14,11 @@ export interface ConversationAvatarProps {
 }
 
 /**
- * Ảnh của một cuộc trò chuyện: 1-1 là ảnh người kia, nhóm có ảnh thì hiện ảnh nhóm (lỗi ảnh thì rơi về icon nhóm),
- * cuộc chung toàn công ty là icon toà nhà.
+ * Ảnh của một cuộc trò chuyện: 1-1 là ảnh người kia, nhóm và cuộc chung toàn công ty có ảnh thì hiện ảnh đó (lỗi ảnh thì rơi
+ * về icon mặc định: icon nhóm, hoặc icon toà nhà với cuộc chung).
  */
 export function ConversationAvatar({ conversation, size = 38, presence }: ConversationAvatarProps) {
-  const version = conversation.kind === 'group' ? (conversation.avatarVersion ?? null) : null;
+  const version = conversation.kind === 'group' || conversation.kind === 'company' ? (conversation.avatarVersion ?? null) : null;
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [conversation.id, version]);
 

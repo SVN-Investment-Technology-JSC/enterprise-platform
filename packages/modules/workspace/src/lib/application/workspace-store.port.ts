@@ -3,6 +3,7 @@ import type {
   ChatChannel,
   ChatEntityType,
   ChatInboxItem,
+  ChatInboxProject,
   ChatInboxUnread,
   ChatMessage,
   ChatMessageReaction,
@@ -386,6 +387,25 @@ export interface ChatChannelPrefsPatch {
   readonly hidden?: boolean;
   /** Tên gợi nhớ riêng đã chuẩn hoá; null là xoá. */
   readonly alias?: string | null;
+}
+
+/**
+ * Hộp thư theo SỐ TRANG (`page` từ 1): kênh ghim đứng đầu rồi mới nhất trước, có tìm kiếm (không dấu), lọc nhanh và lọc theo dự án.
+ * Số kênh mỗi trang do giao diện đo theo chiều cao khung (`limit`).
+ */
+export interface ChatInboxPageQuery {
+  readonly page: number;
+  readonly limit: number;
+  readonly allProjects: boolean;
+  /** Đã cắt khoảng trắng, chưa bỏ dấu (store tự bỏ dấu); rỗng là không tìm. */
+  readonly search: string;
+  readonly filter: 'all' | 'unread' | 'mentions';
+  readonly projectId?: string;
+}
+
+export interface ChatInboxNumberedPage {
+  readonly items: readonly ChatInboxItem[];
+  readonly total: number;
 }
 
 /** Một trang hộp thư từ store; `nextBefore` là mốc cho trang kế (null khi hết). */
@@ -1161,6 +1181,10 @@ export interface WorkspaceStore {
      * MỘT truy vấn cho cả trang. Không gồm kênh chung của dự án, kênh của công việc đã xoá.
      */
     listInbox(tenantId: string, userId: string, query: ChatInboxQuery): Promise<ChatInboxStorePage>;
+    /** Dự án có ít nhất một kênh trao đổi đã có tin mà người đó thấy được (ô lọc theo dự án của hộp thư), tên A→Z. */
+    listInboxProjects(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<readonly ChatInboxProject[]>;
+    /** Cùng tập kênh và cùng luật hiển thị với `listInbox` nhưng phân trang theo số trang, kèm tổng số kênh khớp. */
+    listInboxPage(tenantId: string, userId: string, query: ChatInboxPageQuery): Promise<ChatInboxNumberedPage>;
     /**
      * Một dòng hộp thư theo công việc (kể cả kênh đang ẩn), cùng luật "có liên quan" với `listInbox`; `undefined` khi người đó không có
      * liên quan, không thấy dự án, hoặc kênh chưa có tin nào còn hiện với họ.
@@ -1192,6 +1216,12 @@ export interface WorkspaceStore {
      * (gọi mỗi khi có tín hiệu realtime).
      */
     inboxUnread(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<ChatInboxUnread>;
+    /**
+     * "Đánh dấu đã đọc tất cả" của hộp thư: đọc tới tin mới nhất còn hiện (sau mốc xoá phía mình) ở MỌI kênh của người dùng (kênh công việc và
+     * kênh chung của dự án, không phụ thuộc trang hay bộ lọc), kể cả kênh đang tắt thông báo, và gỡ dấu "chưa đọc" đánh tay, bằng các
+     * câu lệnh theo lô trong một giao dịch. Chỉ một tín hiệu `prefs` cho chính người đó. Trả số kênh vừa chuyển sang đã đọc.
+     */
+    markAllRead(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<number>;
     /**
      * Đánh dấu đã đọc TỚI đúng tin `upToMessageId`, không phải tới "bây giờ".
      *

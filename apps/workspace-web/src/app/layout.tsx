@@ -15,10 +15,11 @@ const fontSans = Be_Vietnam_Pro({
 });
 
 export const metadata = {
-  title: 'Dự án & Công việc · Enterprise Platform',
+  title: 'Dự án & Công việc · SVN ERP',
   description: 'Dự án, công việc, tài liệu và lịch biểu theo tenant.',
   icons: {
     icon: '/favicon.ico',
+    apple: '/apple-touch-icon.png',
   },
 };
 

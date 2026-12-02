@@ -14,10 +14,14 @@ import { fetchActionableProcedureInstanceIds, fetchParticipatingProcedureInstanc
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { fallbackMayAct, loadRequestTimeRule } from './hrm-request-time-rules.js';
 import {
+  actingManagerOf,
   chiefFallbackUserIds,
+  HRM_REQUEST_DATE_SQL,
   loadOrgFacts,
   managerUserIdsOf,
+  type OrgFacts,
 } from './hrm-chief-fallback.js';
+import { requestOnDate } from './hrm-request-date.js';
 
 /**
  * FIX-E-07 - Chính sách duyệt đơn ở chế độ DIRECT (ISS-BE-001).
@@ -187,13 +191,23 @@ export async function assertCanDecide(
         actor.userId,
       );
     } else {
-      const subordinates = row.user_id
+      // Lệnh điều động có hiệu lực vào ngày của đơn: chỉ QLTT duyệt theo tư cách quản lý; chuỗi quản lý cũ (phạm vi cấp
+      // dưới, Tổng giám đốc dự phòng) vẫn XEM được nhưng không duyệt. Người giữ chức danh dự phòng của cấu hình vẫn theo
+      // luật cũ (isDesignatedDirectApprover bên dưới).
+      const acting = actingManagerOf(
+        await loadOrgFacts(deps.db, deps.tenantId),
+        row.employee_id,
+        await requestOnDate(deps.db, deps.tenantId, kind, request.id),
+      );
+      const subordinates = row.user_id && !acting
         ? await deps.orgScope.subordinateUserIds(deps.tenantId, actor.userId)
         : new Set<string>();
       inScope =
         !!row.user_id &&
-        (subordinates.has(row.user_id) ||
-          (await chiefFallbackUserIds(deps.db, deps.tenantId, actor.userId)).has(row.user_id));
+        (acting
+          ? acting === actor.userId
+          : subordinates.has(row.user_id) ||
+            (await chiefFallbackUserIds(deps.db, deps.tenantId, actor.userId)).has(row.user_id));
       // Người duyệt được cấu hình của đơn DIRECT (quản lý trực tiếp, chức danh chỉ định, chức danh dự phòng).
       if (!inScope)
         inScope = await isDesignatedDirectApprover(
@@ -320,6 +334,13 @@ export interface HrmApprovalScope {
 const MAX_PROCEDURE_CANDIDATES = 500;
 
 /**
+ * Thời gian tối đa chờ Procedure khi dựng "đơn được giao". Procedure chậm (đang khởi động lại, máy bận) không được kéo theo
+ * danh sách duyệt và năng lực duyệt của người dùng: phần đơn do QUẢN LÝ TRỰC TIẾP / QLTT / chức danh được giao tính từ cơ sở
+ * dữ liệu HRM, không phụ thuộc Procedure.
+ */
+export const PROCEDURE_ASSIGNMENT_TIMEOUT_MS = 2500;
+
+/**
  * Mã các đơn loại `kind` đang chạy qua Procedure Engine mà PE giao cho `userId` xử lý. Chỉ xét đơn có liên kết đang
  * RUNNING (bản liên kết mới nhất). Procedure không trả lời thì bỏ qua (danh sách vẫn hiện phần còn lại).
  */
@@ -345,7 +366,7 @@ export async function procedureActionableRequestIds(
   const requestOf = new Map(candidates.map((row) => [row.instance_id, row.request_id]));
   const instanceIds = [...requestOf.keys()];
   const actionable: string[] = [];
-  try {
+  const ask = async () => {
     for (let index = 0; index < instanceIds.length; index += 100) {
       const ids = await fetchActionableProcedureInstanceIds(tenantId, userId, instanceIds.slice(index, index + 100));
       for (const id of ids) {
@@ -353,10 +374,19 @@ export async function procedureActionableRequestIds(
         if (requestId) actionable.push(requestId);
       }
     }
+  };
+  try {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      ask(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, PROCEDURE_ASSIGNMENT_TIMEOUT_MS);
+      }),
+    ]).finally(() => timer && clearTimeout(timer));
   } catch {
     // Procedure không phục vụ được: chỉ thiếu phần đơn PE giao riêng, không làm hỏng cả danh sách duyệt.
   }
-  return actionable;
+  return [...actionable];
 }
 
 /**
@@ -577,7 +607,7 @@ export async function isDesignatedDirectApprover(
   if (!binding) return false;
   if (binding.source === 'DIRECT_MANAGER') {
     const facts = await loadOrgFacts(db, tenantId);
-    if (managerUserIdsOf(facts, employeeId).includes(userId)) return true;
+    if (managerUserIdsOf(facts, employeeId, await requestOnDate(db, tenantId, kind, requestId)).includes(userId)) return true;
   }
   const positions = [binding.source === 'POSITION' ? binding.approverPositionId : null];
   // Người dự phòng chỉ được xử lý khi đơn chờ đủ số ngày chuyển dự phòng (nếu tenant có đặt).
@@ -594,6 +624,8 @@ export interface DirectCandidate {
   employee_id: string;
   created_at: Date | string | null;
   sub_type_code: string | null;
+  /** Ngày của đơn (ngày bắt đầu, không có thì ngày tạo; giờ VN) để chọn quản lý trực tiếp khi có lệnh điều động. */
+  request_date?: string | null;
 }
 
 /** Đơn loại `kind` đang chờ duyệt trực tiếp (chưa có hồ sơ quy trình đang chạy), kèm mã lý do để chọn cấu hình. */
@@ -605,17 +637,17 @@ export async function loadDirectCandidates(
   const table = HRM_REQUEST_TABLES[kind];
   let candidateSql: string;
   if (kind === 'leave') {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, lt.code AS sub_type_code
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, lt.code AS sub_type_code
                       FROM hrm_schema.leave_requests r
                       LEFT JOIN hrm_schema.leave_types lt ON lt.tenant_id = r.tenant_id AND lt.id = r.leave_type_id`;
   } else if (kind === 'custom') {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, r.type_code AS sub_type_code FROM hrm_schema.custom_requests r`;
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, r.type_code AS sub_type_code FROM hrm_schema.custom_requests r`;
   } else if (['ot', 'business_trip', 'correction', 'shift_change'].includes(kind)) {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, rr.code AS sub_type_code
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, rr.code AS sub_type_code
                       FROM hrm_schema.${table} r
                       LEFT JOIN hrm_schema.request_reasons rr ON rr.tenant_id = r.tenant_id AND rr.id = r.reason_id`;
   } else {
-    candidateSql = `SELECT r.id, r.employee_id, r.created_at, NULL::text AS sub_type_code FROM hrm_schema.${table} r`;
+    candidateSql = `SELECT r.id, r.employee_id, r.created_at, ${HRM_REQUEST_DATE_SQL} AS request_date, NULL::text AS sub_type_code FROM hrm_schema.${table} r`;
   }
   return (
     await db.query(
@@ -637,28 +669,35 @@ export async function loadDirectCandidates(
  * Đồng thời trả về `positionExcluded`: các đơn có nguồn POSITION mà `userId` KHÔNG giữ chức danh chỉ định/dự phòng
  * (cần loại trừ khỏi phạm vi cấp dưới để cấp trên không thấy đơn chờ duyệt).
  */
+/**
+ * Dữ liệu dựng một lần rồi dùng chung cho nhiều loại đơn của CÙNG một người trong một lần tính (sơ đồ tổ chức và chức danh
+ * đang giữ), để tính "được giao duyệt loại nào" không phải nạp lại sơ đồ cho từng loại đơn.
+ */
+export interface DirectScopeShared {
+  facts?: Promise<OrgFacts>;
+  positionIds?: Promise<string[]>;
+}
+
 export async function directApproverScopes(
   db: Queryable,
   tenantId: string,
   kind: HrmRequestKind,
   userId: string,
+  shared: DirectScopeShared = {},
 ): Promise<{ assigned: string[]; positionExcluded: string[] }> {
-  const positionIds = await heldPositionIds(db, userId);
+  const positionIds = await (shared.positionIds ??= heldPositionIds(db, userId));
   const rows = await loadBindingRows(db, tenantId, kind);
   const candidates = await loadDirectCandidates(db, tenantId, kind);
   if (!candidates.length) return { assigned: [], positionExcluded: [] };
   const timeRule = await loadRequestTimeRule(db, tenantId, kind);
 
-  let managed: ReadonlySet<string> | null = null;
-  const managedEmployees = async (): Promise<ReadonlySet<string>> => {
-    if (managed) return managed;
-    const facts = await loadOrgFacts(db, tenantId);
-    managed = new Set(
-      facts.employees
-        .filter((e) => !e.inactive && managerUserIdsOf(facts, e.employeeId).includes(userId))
-        .map((e) => e.employeeId),
-    );
-    return managed;
+  const orgFacts = async (): Promise<OrgFacts> => (shared.facts ??= loadOrgFacts(db, tenantId));
+  // Quản lý trực tiếp tính THEO NGÀY CỦA ĐƠN: trong thời gian lệnh điều động có hiệu lực, chỉ QLTT (có thể không giữ chức danh nào).
+  const managesRequest = async (row: DirectCandidate): Promise<boolean> => {
+    const facts = await orgFacts();
+    const employee = facts.employees.find((e) => e.employeeId === row.employee_id);
+    if (employee?.inactive) return false;
+    return managerUserIdsOf(facts, row.employee_id, row.request_date ?? undefined).includes(userId);
   };
   const assigned: string[] = [];
   const positionExcluded: string[] = [];
@@ -679,7 +718,7 @@ export async function directApproverScopes(
         positionExcluded.push(row.id);
       }
     } else if (binding.source === 'DIRECT_MANAGER') {
-      const isDirect = positionIds.length > 0 && (await managedEmployees()).has(row.employee_id);
+      const isDirect = await managesRequest(row);
       const isFallback =
         positionIds.length > 0 &&
         !!binding.fallbackPositionId &&
@@ -691,13 +730,38 @@ export async function directApproverScopes(
   return { assigned, positionExcluded };
 }
 
+/**
+ * Mã các đơn loại `kind` đang chờ duyệt trực tiếp mà ngày của đơn nằm trong lệnh điều động có hiệu lực của nhân viên và người
+ * phụ trách là một QLTT KHÁC `userId`. Quản lý cũ vẫn XEM được các đơn này nhưng chúng không thuộc "chờ tôi duyệt": Bàn làm việc,
+ * số đếm và danh sách tác vụ loại chúng ra (người duyệt toàn quyền không bị loại, xem `listFilter` với `decidableOnly`).
+ */
+export async function actingCoveredRequestIds(
+  db: Queryable,
+  tenantId: string,
+  kind: HrmRequestKind,
+  userId: string,
+  shared: DirectScopeShared = {},
+): Promise<string[]> {
+  const candidates = await loadDirectCandidates(db, tenantId, kind);
+  if (!candidates.length) return [];
+  const facts = await (shared.facts ??= loadOrgFacts(db, tenantId));
+  if (!(facts.actingManagers ?? []).length) return [];
+  return candidates
+    .filter((row) => {
+      const acting = actingManagerOf(facts, row.employee_id, row.request_date ?? undefined);
+      return !!acting && acting !== userId;
+    })
+    .map((row) => row.id);
+}
+
 export async function directAssignedRequestIds(
   db: Queryable,
   tenantId: string,
   kind: HrmRequestKind,
   userId: string,
+  shared: DirectScopeShared = {},
 ): Promise<string[]> {
-  return (await directApproverScopes(db, tenantId, kind, userId)).assigned;
+  return (await directApproverScopes(db, tenantId, kind, userId, shared)).assigned;
 }
 
 /** Tên cũ của `directAssignedRequestIds` (trước đây chỉ tính người giữ chức danh dự phòng). */
@@ -727,12 +791,19 @@ export async function assignedKindsWithoutPermission(
   db: Queryable,
   tenantId: string,
   actor: HrmApprovalActor,
+  options: { procedure?: boolean } = {},
 ): Promise<HrmRequestKind[]> {
   const kinds = ALL_REQUEST_KINDS.filter((kind) => !hasApprovePermission(actor, kind));
+  // Sơ đồ tổ chức và chức danh đang giữ nạp MỘT lần cho mọi loại đơn (trước đây mỗi loại nạp lại, chậm hẳn qua mạng).
+  const shared: DirectScopeShared = {};
+  const withProcedure = options.procedure !== false;
   const found = await Promise.all(
     kinds.map(async (kind) => {
       try {
-        return (await assignedRequestIds(db, tenantId, kind, actor.userId)).length > 0 ? kind : null;
+        const direct = (await directAssignedRequestIds(db, tenantId, kind, actor.userId, shared)).length > 0;
+        if (direct) return kind;
+        if (!withProcedure) return null;
+        return (await procedureActionableRequestIds(db, tenantId, kind, actor.userId)).length > 0 ? kind : null;
       } catch {
         return null;
       }
@@ -1085,6 +1156,28 @@ export class HrmApprovalPolicyService {
 
   /** Điều kiện SQL cho danh sách duyệt; chỉ áp khi người dùng có quyền duyệt loại đơn đó. */
   async listFilter(
+    ctx: {
+      pool: Queryable;
+      tenantId: string;
+      principal: { userId: string; permissions?: readonly string[] };
+    },
+    kind: HrmRequestKind,
+    alias: string,
+    firstParam: number,
+    options: { decidableOnly?: boolean; shared?: DirectScopeShared } = {},
+  ) {
+    const filtered = await this.listFilterBase(ctx, kind, alias, firstParam);
+    if (!options.decidableOnly || hasApproveAll(ctx.principal, kind)) return filtered;
+    // Chỉ đơn người này duyệt được: bỏ đơn thuộc QLTT khác (quản lý cũ chỉ xem).
+    const covered = await actingCoveredRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId, options.shared);
+    if (!covered.length) return filtered;
+    return {
+      sql: `(${filtered.sql}) AND NOT (${alias}.id = ANY($${firstParam + filtered.params.length}::uuid[]))`,
+      params: [...filtered.params, covered] as unknown[],
+    };
+  }
+
+  private async listFilterBase(
     ctx: {
       pool: Queryable;
       tenantId: string;

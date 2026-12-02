@@ -39,3 +39,8 @@ export * from './lib/infrastructure/crm-customer-events.js';
 export * from './lib/application/related-object.port.js';
 export * from './lib/application/related-object.service.js';
 export * from './lib/presentation/related-objects.controller.js';
+export * from './lib/application/workspace-chat-reminder.port.js';
+export * from './lib/application/workspace-chat-reminder.service.js';
+export * from './lib/infrastructure/workspace-chat-reminder-sweep.js';
+export * from './lib/presentation/workspace-chat-reminders.controller.js';
+export * from './lib/application/throttled-chat.service.js';

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import type { ChatConversationView, ChatPerson } from '@enterprise-platform/contracts-chat';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from '@enterprise-platform/shared-ui';
 import { chatApi } from './chat-api';
 import { ConversationList } from './conversation-list';
 
@@ -10,6 +11,7 @@ const mockSetActive = jest.fn();
 const mockSetPrefs = jest.fn();
 const mockMarkRead = jest.fn();
 const mockDelete = jest.fn();
+const mockMarkAll = jest.fn();
 const mockUpsert = jest.fn();
 let mockConversations: ChatConversationView[] = [];
 
@@ -27,6 +29,7 @@ jest.mock('./chat-context', () => ({
     upsert: mockUpsert,
     setConversationPrefs: mockSetPrefs,
     markConversationRead: mockMarkRead,
+    markAllRead: mockMarkAll,
     deleteConversation: mockDelete,
   }),
 }));
@@ -166,5 +169,60 @@ describe('ConversationList: menu tuỳ chọn kiểu Zalo', () => {
     mockConversations = [conv({ id: 'group', kind: 'group', title: 'Nhóm Kế toán tổng hợp và báo cáo thuế quý', peerUserId: null })];
     renderList();
     expect(screen.getByText('Nhóm Kế toán tổng hợp và báo cáo thuế quý').getAttribute('title')).toBe('Nhóm Kế toán tổng hợp và báo cáo thuế quý');
+  });
+});
+
+describe('ConversationList: Đánh dấu đã đọc tất cả', () => {
+  const button = () => screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' });
+
+  it('tắt khi không còn gì chưa đọc', () => {
+    renderList();
+    expect((button() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('một cuộc chưa đọc: bấm là làm luôn, không hỏi lại, rồi báo số cuộc', async () => {
+    mockMarkAll.mockResolvedValue(1);
+    mockConversations = [conv({ id: 'direct', kind: 'direct', unreadCount: 2 })];
+    renderList();
+    expect((button() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(button());
+    await waitFor(() => expect(mockMarkAll).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Đã đánh dấu đã đọc 1 cuộc trò chuyện.'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('nhiều cuộc (kể cả cuộc tắt thông báo và cuộc tự đánh dấu chưa đọc): hỏi xác nhận, đồng ý mới gọi', async () => {
+    mockMarkAll.mockResolvedValue(3);
+    mockConversations = [
+      conv({ id: 'direct', kind: 'direct', unreadCount: 2 }),
+      conv({ id: 'group', kind: 'group', title: 'Nhóm Kế toán', peerUserId: null, memberIds: [ME], memberCount: 5, muted: true, unreadCount: 4 }),
+      conv({ id: 'g2', kind: 'group', title: 'Nhóm Kho', peerUserId: null, memberIds: [ME], memberCount: 5, markedUnread: true }),
+    ];
+    renderList();
+    fireEvent.click(button());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('3 cuộc trò chuyện')).toBeTruthy();
+    expect(mockMarkAll).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu đã đọc' }));
+    await waitFor(() => expect(mockMarkAll).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Đã đánh dấu đã đọc 3 cuộc trò chuyện.'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('huỷ ở hộp xác nhận thì không đánh dấu gì', async () => {
+    mockConversations = [conv({ id: 'direct', kind: 'direct', unreadCount: 1 }), conv({ id: 'g2', kind: 'group', title: 'Nhóm Kho', peerUserId: null, memberIds: [ME], memberCount: 5, unreadCount: 1 })];
+    renderList();
+    fireEvent.click(button());
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Huỷ' }));
+    expect(mockMarkAll).not.toHaveBeenCalled();
+  });
+
+  it('bấm lặp (máy chủ trả 0) không hiện thông báo "Đã đánh dấu 0 cuộc"', async () => {
+    mockMarkAll.mockResolvedValue(0);
+    mockConversations = [conv({ id: 'direct', kind: 'direct', unreadCount: 1 })];
+    renderList();
+    fireEvent.click(button());
+    await waitFor(() => expect(mockMarkAll).toHaveBeenCalled());
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });

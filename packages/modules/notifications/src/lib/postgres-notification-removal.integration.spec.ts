@@ -5,6 +5,7 @@ import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-in
 import { notificationDeepLink } from '@enterprise-platform/contracts-realtime';
 import { Pool } from 'pg';
 import { DEFAULT_NOTIFICATION_POLICIES, DEFAULT_NOTIFICATION_WITHDRAWALS } from './notification-catalog.js';
+import { LEGACY_CHAT_NOTIFICATION_POLICIES } from './legacy-chat-notification-policies.test-support.js';
 import { NotificationPolicyRegistry, NotificationWithdrawalRegistry } from './notification-policy.js';
 import { PostgresNotificationStore } from './postgres-notification-store.js';
 
@@ -19,7 +20,11 @@ integration('Xoá thông báo khi tin nguồn bị xoá/thu hồi (PostgreSQL)',
   const databaseName = `notification_test_${randomUUID().replace(/-/g, '')}`;
   const tenantId = randomUUID();
   const users = { an: randomUUID(), binh: randomUUID(), chi: randomUUID(), dung: randomUUID(), em: randomUUID() };
-  const policies = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+  const policies = new NotificationPolicyRegistry([
+    // Chính sách chat cũ (fixture) thay thế bản có điều kiện của danh mục cho các loại sự kiện trùng.
+    ...DEFAULT_NOTIFICATION_POLICIES.filter((policy) => !LEGACY_CHAT_NOTIFICATION_POLICIES.some((legacy) => legacy.eventType === policy.eventType)),
+    ...LEGACY_CHAT_NOTIFICATION_POLICIES,
+  ]);
   const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
   let admin: Pool;
   let pool: Pool;
@@ -236,6 +241,53 @@ integration('Xoá thông báo khi tin nguồn bị xoá/thu hồi (PostgreSQL)',
     expect(row.data).not.toHaveProperty('excerpt');
     expect(await store.summary(users.em)).toMatchObject({ unreadCount: 1 });
     expect(await everyStoredText()).not.toContain('Tin sau bị xoá');
+  });
+
+  it('xoá tin KHÔNG tạo thông báo mới: không đổi đã/chưa đọc, thời điểm tạo, không có sự kiện "created", sự kiện cập nhật tắt toast', async () => {
+    // Bắt đầu từ bảng trống để mỗi người chỉ có đúng một thông báo gộp (các test trước để lại dữ liệu).
+    await pool.query('DELETE FROM notification_schema.notification_events');
+    await pool.query('DELETE FROM notification_schema.notifications');
+    await pool.query('UPDATE notification_schema.user_state SET unread_count = 0');
+    const conversationId = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
+    const start = new Date(Date.now() - 3_600_000);
+    await deliver(chatMention({ messageId: first, conversationId, mentioned: [users.dung, users.chi], excerpt: 'Tin đầu', at: start }));
+    await deliver(chatMention({ messageId: second, conversationId, mentioned: [users.dung, users.chi], excerpt: 'Tin sau', at: new Date(start.getTime() + 60_000) }));
+    // `dung` đã đọc thông báo gộp; `chi` chưa đọc.
+    const [dungRow] = await notificationsOf(users.dung);
+    await store.setRead(tenantId, users.dung, dungRow.id, true);
+    const stamp = async (userId: string) =>
+      (await pool.query<{ created_at: Date; read_at: Date | null }>(
+        'SELECT created_at, read_at FROM notification_schema.notifications WHERE user_id = $1', [userId],
+      )).rows[0];
+    const before = { dung: await stamp(users.dung), chi: await stamp(users.chi) };
+    const lastEvent = async (userId: string) =>
+      Number((await pool.query<{ s: string }>('SELECT max(sequence) s FROM notification_schema.notification_events WHERE user_id = $1', [userId])).rows[0].s);
+    const seqBefore = { dung: await lastEvent(users.dung), chi: await lastEvent(users.chi) };
+
+    await removeBy('core.chat.message.recalled', { messageId: second });
+
+    const after = { dung: await stamp(users.dung), chi: await stamp(users.chi) };
+    // Đã đọc vẫn đã đọc; chưa đọc vẫn chưa đọc; thời điểm tạo (thứ tự trong chuông) không đổi.
+    expect(after.dung.read_at).not.toBeNull();
+    expect(after.dung.read_at?.getTime()).toBe(before.dung.read_at?.getTime());
+    expect(after.chi.read_at).toBeNull();
+    expect(after.dung.created_at.getTime()).toBe(before.dung.created_at.getTime());
+    expect(after.chi.created_at.getTime()).toBe(before.chi.created_at.getTime());
+    // Các sự kiện phát ra sau khi xoá chỉ là cập nhật/tóm tắt, không có "created", và cập nhật không bật toast.
+    for (const [userId, seq] of [[users.dung, seqBefore.dung], [users.chi, seqBefore.chi]] as const) {
+      const events = await pool.query<{ event_name: string; payload: { toastEnabled?: boolean } }>(
+        'SELECT event_name, payload FROM notification_schema.notification_events WHERE user_id = $1 AND sequence > $2 ORDER BY sequence',
+        [userId, seq],
+      );
+      expect(events.rows.map((row) => row.event_name)).not.toContain('notification.created');
+      for (const row of events.rows.filter((item) => item.event_name === 'notification.updated')) {
+        expect(row.payload.toastEnabled).toBe(false);
+      }
+    }
+    expect(await store.summary(users.dung)).toMatchObject({ unreadCount: 0 });
+    expect(await store.summary(users.chi)).toMatchObject({ unreadCount: 1 });
   });
 
   it('Workspace: xoá tin thì thông báo "được nhắc" và "có tin mới" của tin đó biến mất, không đụng thông báo của tin khác', async () => {

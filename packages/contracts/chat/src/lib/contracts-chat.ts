@@ -24,6 +24,17 @@ export type ChatConversationKind = (typeof CHAT_CONVERSATION_KINDS)[number];
 export const CHAT_COMPANY_TITLE = 'Tất cả nội bộ';
 
 export const CHAT_MAX_BODY_LENGTH = 5000;
+
+/**
+ * Thẻ `@all`: nhắc TẤT CẢ thành viên của nhóm. Không thêm cột: tin có thẻ này mang id đặc biệt (UUID rỗng) trong
+ * `mentions`, kèm chữ `@all` trong nội dung. Máy chủ chỉ công nhận khi nội dung thật sự có `@all` và cuộc là nhóm có từ
+ * 2 thành viên (không phải chat 1-1 hay cuộc chung toàn công ty); người tắt thông báo nhóm không bị làm phiền.
+ * Client cũ gặp id lạ này thì bỏ qua (tên rỗng) và hiện `@all` như chữ thường.
+ */
+export const CHAT_MENTION_ALL_ID = '00000000-0000-0000-0000-000000000000';
+export const CHAT_MENTION_ALL_TOKEN = '@all';
+/** `@all` đứng riêng: đầu dòng hoặc sau khoảng trắng, theo sau là hết chữ, khoảng trắng hoặc dấu câu. */
+export const CHAT_MENTION_ALL_PATTERN = /(^|\s)@all(?=$|[\s.,;:!?)\]])/i;
 export const CHAT_MAX_TITLE_LENGTH = 120;
 /** Sửa tin trong 15 phút sau khi gửi; thu hồi thì lúc nào cũng được. */
 export const CHAT_EDIT_WINDOW_MINUTES = 15;
@@ -93,6 +104,30 @@ export interface ChatPerson {
 
 export interface PeopleDirectory {
   readonly people: readonly ChatPerson[];
+}
+
+/** Đường dẫn lấy sơ đồ tổ chức để chọn thành viên theo phòng ban (tải một lần khi mở bộ chọn). */
+export const PEOPLE_ORGANIZATION_API_PATH = '/api/platform/v1/people/organization';
+
+/** Một đơn vị (phòng ban) của sơ đồ tổ chức. */
+export interface ChatOrgUnit {
+  readonly id: string;
+  readonly name: string;
+  readonly parentId: string | null;
+  readonly sortOrder: number;
+}
+
+/** Một người đứng ở đâu trong sơ đồ: đơn vị gần nhất đi lên từ vị trí được bổ nhiệm, và tên vị trí (chức danh). */
+export interface ChatPersonPlacement {
+  readonly userId: string;
+  readonly unitId: string | null;
+  readonly positionName: string | null;
+}
+
+/** Sơ đồ tổ chức cho bộ chọn thành viên: danh bạ (`PeopleDirectory`) cho tên và ảnh, đây cho đơn vị và chức danh. */
+export interface PeopleOrganization {
+  readonly units: readonly ChatOrgUnit[];
+  readonly placements: readonly ChatPersonPlacement[];
 }
 
 export interface MyProfile {
@@ -171,6 +206,8 @@ export interface ChatMessagePreview {
   readonly isDeleted: boolean;
   readonly systemEvent: ChatSystemEvent | null;
   readonly createdAt: string;
+  /** Tin có nhắc người xem (`@tên` hoặc `@all`): người đã tắt thông báo cuộc này vẫn được báo. Thiếu là false (máy chủ cũ). */
+  readonly mentionsMe?: boolean;
 }
 
 /** Mốc đã đọc / đã nhận của một thành viên. */
@@ -184,7 +221,7 @@ export interface ChatMemberView {
 export interface ChatConversationView {
   readonly id: string;
   readonly kind: ChatConversationKind;
-  /** Nhóm: tên nhóm; chung toàn công ty: `CHAT_COMPANY_TITLE`; 1-1: null (giao diện dùng tên người kia). */
+  /** Nhóm: tên nhóm; chung toàn công ty: tên quản trị đã đặt, mặc định `CHAT_COMPANY_TITLE`; 1-1: null (giao diện dùng tên người kia). */
   readonly title: string | null;
   /** 1-1: người còn lại. */
   readonly peerUserId: string | null;
@@ -206,8 +243,13 @@ export interface ChatConversationView {
   readonly lastMessage: ChatMessagePreview | null;
   readonly lastMessageAt: string | null;
   readonly createdAt: string;
-  /** Nhóm có ảnh đại diện: phiên bản ảnh (dùng với `chatGroupAvatarUrl`); null là chưa có ảnh. */
+  /** Nhóm hoặc cuộc chung có ảnh đại diện: phiên bản ảnh (dùng với `chatGroupAvatarUrl`); null là chưa có ảnh. */
   readonly avatarVersion: number | null;
+  /**
+   * Người xem được đổi ảnh đại diện và tên của cuộc này. Chỉ máy chủ điền cho CUỘC CHUNG toàn công ty (có quyền
+   * `core.chat.company.manage`); vắng ở nhóm và 1-1 (nhóm: mọi thành viên đổi được như trước).
+   */
+  readonly canManage?: boolean;
 }
 
 export interface ChatConversationList {
@@ -335,6 +377,7 @@ export interface ChatSharedPage {
 export const CHAT_SHARED_PAGE_SIZE = 24;
 
 export interface UpdateChatConversationRequest {
+  /** Nhóm: tên mới (không rỗng). Cuộc chung toàn công ty (cần `core.chat.company.manage`): chuỗi rỗng là quay về tên mặc định. */
   readonly title?: string;
   /** Tắt (true) hoặc bật (false) thông báo; `true` kèm `mutedUntil` là tắt tạm thời. */
   readonly muted?: boolean;
@@ -362,6 +405,14 @@ export interface AddChatMembersRequest {
 
 export interface MarkChatReadRequest {
   readonly messageId: string;
+}
+
+/**
+ * Kết quả "Đánh dấu đã đọc tất cả": số cuộc trò chuyện (đang hiện trong danh sách) vừa chuyển từ chưa đọc, hoặc đang bị
+ * "đánh dấu chưa đọc" đánh tay, sang đã đọc. 0 khi không còn gì để đánh dấu.
+ */
+export interface ChatReadAllResponse {
+  readonly count: number;
 }
 
 export interface ReactChatMessageRequest {
@@ -519,6 +570,8 @@ export interface ChatPushMessage {
   readonly title: string;
   readonly body: string;
   readonly conversationId: string;
+  /** Tin của chat công việc / trao đổi chung dự án: id công việc (hoặc dự án) để mở tab "Dự án & Công việc"; chat nội bộ không có. */
+  readonly workId?: string;
   readonly url: string;
   readonly icon: string;
 }

@@ -974,9 +974,34 @@ $danger: #dc2626;
   color: #1e3a8a;
 }
 
+.mentionAllIcon {
+  display: inline-grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fef3c7;
+  color: #92400e;
+
+  svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
 .mentionMe {
   padding: 0 2px;
   background: rgb(29 78 216 / 12%);
+}
+
+/* Thẻ @all: nổi bật hơn thẻ tên người (nền cam nhạt, chữ đậm) để nhìn là biết nhắc cả nhóm. */
+.mentionAll,
+.bubbleMine .mentionAll {
+  padding: 0 4px;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 700;
 }
 
 .messageLink {
@@ -1408,7 +1433,8 @@ $danger: #dc2626;
 
 .inputRow {
   display: flex;
-  align-items: flex-end;
+  /* Nút ảnh, đính kèm và gửi căn GIỮA theo chiều cao ô nhập (ô nhập cao 2 dòng trở lên không để nút nằm sát đáy). */
+  align-items: center;
   gap: 6px;
 }
 
@@ -1429,8 +1455,8 @@ $danger: #dc2626;
 
   textarea {
     width: 100%;
-    max-height: 132px;
-    min-height: 34px;
+    max-height: 200px;
+    min-height: 54px;
     padding: 7px 0;
     border: 0;
     outline: none;
@@ -1743,6 +1769,163 @@ $danger: #dc2626;
     color: $muted;
     font-size: 13px;
     line-height: 1.4;
+  }
+}
+
+/* ---------- Hộp chọn thành viên (tạo nhóm, thông tin nhóm, thêm thành viên) ---------- */
+
+/*
+ * Hộp rộng và cao: tab, chip và ô tìm đứng trên, vùng danh sách/cây cuộn chiếm hết chỗ còn lại, thanh chân ghim ở đáy
+ * (không đè lên danh sách: cột flex với `min-height: 0` thay vì `max-height` theo khoảng trống). Màn hẹp thì kín màn hình.
+ */
+.dialog.dialogWide {
+  box-sizing: border-box;
+  width: min(760px, calc(100vw - 32px));
+  height: min(84vh, 760px);
+  max-height: calc(100vh - 32px);
+}
+
+.dialogBody.dialogBodyFill {
+  overflow: hidden;
+}
+
+.fieldFill {
+  flex: 1;
+  min-height: 0;
+}
+
+.memberPicker {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pickerFill {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pickTabs {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+  padding: 3px;
+  border-radius: 9px;
+  background: #f1f5f9;
+  gap: 2px;
+}
+
+.pickTab {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pickTabOn {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
+  color: #1d4ed8;
+}
+
+.pickChips {
+  flex: none;
+  max-height: 88px;
+  overflow-y: auto;
+}
+
+.pickNotice {
+  flex: none;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 13px;
+}
+
+.pickList.pickListFill {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.pickRowLocked {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pickRowTag {
+  flex: none;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.pickMore {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: #2563eb;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.footInfo {
+  margin-right: auto;
+  color: #475569;
+  font-size: 13px;
+}
+
+.groupMembers {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groupMembersScroll {
+  @include hover-scrollbar;
+
+  flex: 1;
+  min-height: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+
+/* Màn thấp: chip người đã chọn thấp hơn để dành chỗ cho danh sách. */
+@media (max-height: 760px) {
+  .pickChips {
+    max-height: 56px;
+  }
+}
+
+/* Màn hẹp (di động): hộp chọn thành viên kín màn hình (bỏ lề của lớp phủ bằng :has; trình duyệt cũ chưa có :has thì còn lề 16px). */
+@media (max-width: 720px) {
+  .overlay:has(> .dialogWide) {
+    padding: 0;
+  }
+
+  .dialog.dialogWide {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
   }
 }
 
@@ -2843,6 +3026,131 @@ div.sharedRow {
     width: 18px;
     height: 18px;
   }
+}
+
+/* ------------- Tab "Dự án & Công việc": danh sách phân trang vừa khít khung (không cuộn) ------------- */
+
+.workFilters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.workFilterTabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #eef0f3;
+}
+
+.workFilterTab {
+  flex: 1;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: $muted;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    color: $text;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.workFilterTabActive {
+  background: #ffffff;
+  color: $text;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
+}
+
+.workProjectFilter {
+  min-width: 0;
+}
+
+/*
+ * Vùng danh sách: chiếm hết chỗ còn lại giữa bộ lọc và thanh phân trang, KHÔNG cuộn. Giao diện đo chiều cao vùng này rồi chia cho
+ * chiều cao dòng để biết mỗi trang có bao nhiêu dòng, nên `--work-row-height` phải bằng `WORK_ROW_HEIGHT` trong work-inbox-pager.ts.
+ */
+.workListBox {
+  --work-row-height: 80px;
+
+  flex: 1;
+  min-height: 0;
+  padding: 0 6px;
+  overflow: hidden;
+
+  .itemRow {
+    height: var(--work-row-height);
+  }
+
+  .item {
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+.workPager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid $border;
+  background: #fbfbfc;
+}
+
+.workPagerButton {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #d6dbe2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: $text;
+  cursor: pointer;
+  place-items: center;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  &:hover:not(:disabled) {
+    background: #f1f3f6;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+}
+
+.workPagerInfo {
+  overflow: hidden;
+  color: $muted;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- Tìm tin, tin ghim, chuyển tiếp, nháy tin khi nhảy tới (chat nội bộ và trao đổi công việc dùng chung) ---- */

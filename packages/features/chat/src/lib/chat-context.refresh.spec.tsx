@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { ChatConversationView, MyProfile } from '@enterprise-platform/contracts-chat';
 import { act, render } from '@testing-library/react';
-import { ChatProvider } from './chat-context';
+import { ChatProvider, useChat, type ChatContextValue } from './chat-context';
 
 type Handler = (event: { data: unknown }) => void;
 const realtime: { handler?: Handler; onStatus?: (connected: boolean) => void } = {};
@@ -23,6 +23,7 @@ const mockApi = {
   conversation: jest.fn(),
   update: jest.fn(),
   markRead: jest.fn(),
+  readAll: jest.fn(),
 };
 jest.mock('./chat-api', () => {
   class ChatApiError extends Error {
@@ -164,5 +165,67 @@ describe('ChatProvider: làm mới theo tín hiệu realtime', () => {
     await flush();
     expect(mockApi.conversation).toHaveBeenCalledWith(A);
     expect(mockApi.conversations).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ChatProvider: Đánh dấu đã đọc tất cả', () => {
+  let ctx: ChatContextValue | undefined;
+  function Probe() {
+    ctx = useChat();
+    return null;
+  }
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-02T09:00:00.000Z'));
+    ctx = undefined;
+    realtime.handler = undefined;
+    mockApi.conversations.mockReset().mockResolvedValue({
+      items: [view(A, { unreadCount: 3, unreadMentionCount: 1 }), view(B, { markedUnread: true }), view('ffffffff-0000-4000-8000-00000000000f', { muted: true, unreadCount: 5 })],
+      unreadTotal: 9,
+    });
+    mockApi.readAll.mockReset().mockResolvedValue({ count: 3 });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('đặt mọi cuộc về đã đọc ngay (kể cả cuộc tắt thông báo và dấu chưa đọc tay), gọi máy chủ một lần và trả số cuộc; tiếng vọng prefs.changed của chính mình không tải lại', async () => {
+    render(
+      <ChatProvider me={ME}>
+        <Probe />
+      </ChatProvider>,
+    );
+    await flush(0);
+    expect(ctx?.unreadTotal).toBeGreaterThan(0);
+    let count = -1;
+    await act(async () => {
+      count = (await ctx?.markAllRead()) ?? -1;
+    });
+    expect(count).toBe(3);
+    expect(mockApi.readAll).toHaveBeenCalledTimes(1);
+    for (const item of ctx?.conversations ?? []) {
+      expect(item.unreadCount).toBe(0);
+      expect(item.unreadMentionCount).toBe(0);
+      expect(item.markedUnread).toBe(false);
+    }
+    expect(ctx?.unreadTotal).toBe(0);
+    act(() => realtime.handler?.(signal('prefs.changed', A)));
+    await flush();
+    expect(mockApi.conversations).toHaveBeenCalledTimes(1);
+  });
+
+  it('máy chủ lỗi: báo lỗi, tải lại danh sách thật và trả 0', async () => {
+    mockApi.readAll.mockRejectedValueOnce(new Error('Mạng chập chờn'));
+    render(
+      <ChatProvider me={ME}>
+        <Probe />
+      </ChatProvider>,
+    );
+    await flush(0);
+    let count = -1;
+    await act(async () => {
+      count = (await ctx?.markAllRead()) ?? -1;
+    });
+    await flush(0);
+    expect(count).toBe(0);
+    expect(mockApi.conversations).toHaveBeenCalledTimes(2);
   });
 });

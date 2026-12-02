@@ -96,6 +96,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Duyệt và áp dụng quyết định nhân sự',
   },
   {
+    key: 'hrm.secondment.manage',
+    group: 'Nhân sự & Công · Nhân sự',
+    label: 'Lập lệnh điều động nhân viên (gửi duyệt theo quy trình, sửa ngày, kết thúc sớm, huỷ)',
+  },
+  {
     key: 'hrm.dashboard.read',
     group: 'Nhân sự & Công · Báo cáo',
     label: 'Xem tổng quan nhân sự toàn tenant',
@@ -603,6 +608,13 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Lịch biểu',
     label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị',
   },
+  // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
+  // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
+  {
+    key: 'core.chat.company.manage',
+    group: 'Chat nội bộ',
+    label: 'Quản lý cuộc trò chuyện chung toàn công ty: đổi ảnh đại diện và tên',
+  },
   { key: 'workspace.read', group: 'Dự án & Công việc', label: 'Xem dự án, công việc và tài liệu' },
   { key: 'workspace.manage', group: 'Dự án & Công việc', label: 'Quản trị dự án, công việc và tài liệu' },
   { key: 'workspace.task.write', group: 'Dự án & Công việc', label: 'Ghi dự án và công việc' },
@@ -981,6 +993,7 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.custody.manage': ['hrm.employee.read'],
       'hrm.appointment.manage': ['hrm.appointment.read', 'hrm.employee.read'],
       'hrm.appointment.approve': ['hrm.appointment.read', 'hrm.employee.read'],
+      'hrm.secondment.manage': ['hrm.employee.read'],
       'hrm.shift.manage': ['hrm.shift.read'],
       'hrm.schedule.manage': ['hrm.schedule.read'],
       'hrm.schedule.bulk': ['hrm.schedule.manage', 'hrm.schedule.read'],

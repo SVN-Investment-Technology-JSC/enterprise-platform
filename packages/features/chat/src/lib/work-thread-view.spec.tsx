@@ -77,6 +77,15 @@ beforeEach(() => {
 });
 
 describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () => {
+  it('kênh trao đổi CHUNG của dự án: tải luồng và gửi tin với entityType project, lối vào mở dự án', async () => {
+    const general = { ...item, kind: 'project' as const, workItemId: 'p1', workItemCode: '', workItemTitle: 'Trao đổi chung' };
+    render(<WorkThreadView workItemId="p1" item={general} onBack={jest.fn()} />);
+    expect(await screen.findByText('Ai gửi chứng từ chưa?')).toBeTruthy();
+    expect(screen.getByText('Trao đổi chung · Tư vấn đàm phán PPA')).toBeTruthy();
+    expect(api.thread).toHaveBeenCalledWith('p1', null, null, 'project');
+    expect(screen.getByRole('link', { name: /Mở công việc trong dự án/ }).getAttribute('href')).toBe('/modules/workspace?project=p1');
+  });
+
   it('hiện đủ công việc và dự án, tải luồng, đánh dấu đã đọc và có lối vào trang công việc', async () => {
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
     expect(await screen.findByText('Ai gửi chứng từ chưa?')).toBeTruthy();
@@ -84,7 +93,7 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     expect(screen.getByText('DA-IMP-389 · Tư vấn đàm phán PPA')).toBeTruthy();
     const link = screen.getByRole('link', { name: /Mở công việc trong dự án/ });
     expect(link.getAttribute('href')).toBe('/modules/workspace?project=p1#projects/work-item/w1');
-    expect(api.thread).toHaveBeenCalledWith('w1');
+    expect(api.thread).toHaveBeenCalledWith('w1', null, null, 'work_item');
     await waitFor(() => expect(mockMarkRead).toHaveBeenCalledWith('w1'));
   });
 

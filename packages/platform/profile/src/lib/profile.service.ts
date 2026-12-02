@@ -4,6 +4,7 @@ import {
   CORE_USER_AVATAR_UPDATED_EVENT,
   type MyProfile,
   type PeopleDirectory,
+  type PeopleOrganization,
 } from '@enterprise-platform/contracts-chat';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
@@ -12,6 +13,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { avatarExtension, avatarProblem, detectAvatarImage } from './avatar-image.js';
 import {
   listPeople,
+  loadOrganization,
   loadAvatar,
   loadProfile,
   replaceAvatar,
@@ -56,6 +58,11 @@ export class ProfileService {
     const profile = await loadProfile(await this.databases.pool(principal.tenantId), principal.userId);
     if (!profile) throw new NotFoundException('Không tìm thấy tài khoản.');
     return profile;
+  }
+
+  /** Sơ đồ tổ chức cho bộ chọn thành viên theo phòng ban: cùng quyền với danh bạ (mọi người dùng đã đăng nhập của công ty). */
+  async organization(principal: TenantUserPrincipal): Promise<PeopleOrganization> {
+    return loadOrganization(await this.databases.pool(principal.tenantId));
   }
 
   async people(principal: TenantUserPrincipal): Promise<PeopleDirectory> {

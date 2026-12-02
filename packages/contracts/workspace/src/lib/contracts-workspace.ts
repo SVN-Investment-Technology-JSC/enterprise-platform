@@ -1522,6 +1522,15 @@ export interface ChatMessage {
 /**
  * Cảm xúc thả vào một tin. Giữ ĐÚNG như `CHAT_REACTIONS` của chat nội bộ để hai bên dùng chung một bộ biểu tượng.
  */
+/**
+ * Thẻ `@all` trong trao đổi công việc: nhắc những người liên quan tới việc (người phụ trách, người cùng thực hiện; trao đổi
+ * chung của dự án thì thành viên dự án), không phải toàn công ty. Giống chat nội bộ, tin mang id đặc biệt (UUID rỗng) trong
+ * `mentions` kèm chữ `@all` trong nội dung; id lạ này bị client cũ bỏ qua. Người tắt thông báo kênh không bị làm phiền.
+ */
+export const CHAT_MENTION_ALL_ID = '00000000-0000-0000-0000-000000000000';
+/** `@all` đứng riêng: đầu dòng hoặc sau khoảng trắng, theo sau là hết chữ, khoảng trắng hoặc dấu câu. */
+export const CHAT_MENTION_ALL_PATTERN = /(^|\s)@all(?=$|[\s.,;:!?)\]])/i;
+
 export const CHAT_MESSAGE_REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'] as const;
 export type ChatMessageReaction = (typeof CHAT_MESSAGE_REACTIONS)[number];
 
@@ -1784,6 +1793,9 @@ export const CHAT_INBOX_PAGE_SIZE = 30;
  */
 export interface ChatInboxItem {
   readonly channelId: string;
+  /** `project`: trao đổi CHUNG của dự án (không gắn việc nào). Thiếu = `work_item` (bản cũ). */
+  readonly kind?: 'work_item' | 'project';
+  /** Kênh công việc: id công việc. Kênh dự án (`kind: 'project'`): id DỰ ÁN (dùng cho các route `chat-inbox/:id/...`). */
   readonly workItemId: string;
   readonly workItemCode: string;
   readonly workItemTitle: string;
@@ -1798,6 +1810,8 @@ export interface ChatInboxItem {
     readonly isDeleted: boolean;
     readonly hasAttachment: boolean;
     readonly createdAt: string;
+    /** Tin có nhắc người xem (`@tên` hoặc `@all`): kênh đang tắt thông báo vẫn báo. Thiếu là false (máy chủ cũ). */
+    readonly mentionsMe?: boolean;
   } | null;
   /** Thời điểm tin mới nhất; khoá sắp xếp (mới nhất trước) và phân trang. */
   readonly lastMessageAt: string;
@@ -1805,7 +1819,7 @@ export interface ChatInboxItem {
   readonly unread: number;
   /** Trong số chưa đọc, số tin nhắc tên người xem. */
   readonly unreadMentions: number;
-  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`); kênh tắt không tính vào tổng chưa đọc và không báo. */
+  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`); kênh tắt chỉ tính các tin nhắc đích danh (`@tên`, `@all`) vào tổng chưa đọc và chỉ báo khi tin cuối nhắc người xem. */
   readonly muted: boolean;
   /** Tắt tạm thời đến thời điểm này (ISO); null khi tắt vô thời hạn hoặc không tắt. */
   readonly mutedUntil: string | null;
@@ -1845,6 +1859,27 @@ export interface ChatInboxPage {
   readonly hasMore: boolean;
   /** `lastMessageAt` của dòng cuối trang, truyền vào `before` để lấy trang kế; null khi hết. */
   readonly nextBefore: string | null;
+  /** Chỉ có khi xin theo số trang (`page`): tổng số kênh khớp bộ lọc. */
+  readonly total?: number;
+  /** Trang thực trả về (1 là đầu); nếu xin trang quá cuối thì lùi về trang cuối. */
+  readonly page?: number;
+  readonly pageCount?: number;
+  readonly pageSize?: number;
+}
+
+/**
+ * Lọc nhanh hộp thư theo số trang: tất cả, chỉ kênh có tin chưa đọc (kể cả tự đánh dấu chưa đọc), hoặc có tin nhắc tên mình chưa đọc.
+ * Truy vấn: `GET chat-inbox?page=1&limit=12&q=...&filter=unread&projectId=...` (chỉ THÊM; không có `page` thì phân trang theo mốc như cũ).
+ */
+export const CHAT_INBOX_FILTERS = ['all', 'unread', 'mentions'] as const;
+export type ChatInboxFilter = (typeof CHAT_INBOX_FILTERS)[number];
+export const CHAT_INBOX_SEARCH_MAX_LENGTH = 100;
+
+/** Dự án có trao đổi trong hộp thư của người xem, cho ô lọc theo dự án (`GET chat-inbox/projects`). */
+export interface ChatInboxProject {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
 }
 
 /** Tổng chưa đọc của hộp thư: gộp vào chấm đỏ của biểu tượng chat nội bộ. */
@@ -1854,6 +1889,14 @@ export interface ChatInboxUnread {
   readonly mentions: number;
   /** Số kênh có tin chưa đọc. */
   readonly channels: number;
+}
+
+/**
+ * Kết quả "Đánh dấu đã đọc tất cả" của hộp thư: số kênh (công việc và trao đổi chung của dự án) vừa chuyển từ chưa đọc, hoặc đang bị
+ * "đánh dấu chưa đọc" đánh tay, sang đã đọc. 0 khi không còn gì để đánh dấu.
+ */
+export interface ChatInboxReadAll {
+  readonly count: number;
 }
 
 export interface UnreadSummary {

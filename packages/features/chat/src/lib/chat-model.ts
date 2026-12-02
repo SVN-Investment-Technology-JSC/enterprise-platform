@@ -1,10 +1,13 @@
-import type {
-  ChatConversationKind,
-  ChatMemberView,
-  ChatMessagePreview,
-  ChatMessageView,
-  ChatPerson,
-  ChatSystemEvent,
+import {
+  CHAT_MENTION_ALL_ID,
+  CHAT_MENTION_ALL_PATTERN,
+  CHAT_MENTION_ALL_TOKEN,
+  type ChatConversationKind,
+  type ChatMemberView,
+  type ChatMessagePreview,
+  type ChatMessageView,
+  type ChatPerson,
+  type ChatSystemEvent,
 } from '@enterprise-platform/contracts-chat';
 
 /* -------------------------------- Chữ và tên -------------------------------- */
@@ -67,6 +70,23 @@ export function applyMention(text: string, mention: MentionQuery, caret: number,
   return { text: next, caret: mention.start + inserted.length };
 }
 
+/**
+ * Thẻ @all có nên hiện trong gợi ý khi đang gõ `@query`: gõ trống, "a", "al", "all" hoặc "tat ca"/"moi nguoi". Chỉ gọi khi cuộc
+ * cho phép @all (nhóm có từ 2 người và cuộc chung; chat 1-1 thì không).
+ */
+export function matchesMentionAll(query: string): boolean {
+  const needle = fold(query.trim());
+  if (!needle) return true;
+  // "@a", "@al", "@all"; hoặc đầu cụm "tất cả"/"mọi người" (từ 3 ký tự, để "@t" hay "@ngu" không chen @all vào gợi ý tên người).
+  return 'all'.startsWith(needle) || (needle.length >= 3 && ('tat ca'.startsWith(needle) || 'moi nguoi'.startsWith(needle)));
+}
+
+/** Danh sách id nhắc gửi lên: người còn "@Họ Tên" trong nội dung, cộng id đặc biệt khi còn chữ `@all` (và cuộc cho phép). */
+export function mentionIdsOf(text: string, picked: ReadonlyMap<string, string>, allowAll: boolean): string[] {
+  const ids = keptMentions(text, picked);
+  return allowAll && CHAT_MENTION_ALL_PATTERN.test(text) ? [...ids, CHAT_MENTION_ALL_ID] : ids;
+}
+
 /** Chỉ giữ người còn "@Họ Tên" trong nội dung (người dùng có thể đã xoá lời nhắc). */
 export function keptMentions(text: string, picked: ReadonlyMap<string, string>): string[] {
   return [...picked.entries()].filter(([, name]) => text.includes(`@${name}`)).map(([id]) => id);
@@ -97,15 +117,25 @@ function linkify(text: string): BodySegment[] {
  * nhắc trong tin (`mentions`), dò tên dài trước để "@Nguyễn Văn An" không bị cắt thành "@Nguyễn".
  */
 export function splitBody(body: string, mentioned: readonly { readonly id: string; readonly name: string }[]): BodySegment[] {
-  const names = [...mentioned].filter((m) => m.name).sort((a, b) => b.name.length - a.name.length);
+  const names = [...mentioned].filter((m) => m.name && m.id !== CHAT_MENTION_ALL_ID).sort((a, b) => b.name.length - a.name.length);
+  // Thẻ @all (id đặc biệt trong `mentions`): chỉ tô khi đứng riêng (đầu dòng/sau khoảng trắng), không tô "email@allhands".
+  const hasAll = mentioned.some((m) => m.id === CHAT_MENTION_ALL_ID);
+  const allStarts = hasAll
+    ? [...body.matchAll(new RegExp(CHAT_MENTION_ALL_PATTERN.source, 'gi'))].map((match) => (match.index ?? 0) + match[1].length)
+    : [];
   const segments: BodySegment[] = [];
   let rest = body;
   while (rest.length > 0) {
+    const offset = body.length - rest.length;
     let best: { index: number; id: string; token: string } | null = null;
     for (const person of names) {
       const token = `@${person.name}`;
       const index = rest.indexOf(token);
       if (index >= 0 && (!best || index < best.index)) best = { index, id: person.id, token };
+    }
+    const allAt = allStarts.find((position) => position >= offset);
+    if (allAt !== undefined && (!best || allAt - offset < best.index)) {
+      best = { index: allAt - offset, id: CHAT_MENTION_ALL_ID, token: body.slice(allAt, allAt + CHAT_MENTION_ALL_TOKEN.length) };
     }
     if (!best) {
       segments.push(...linkify(rest));
@@ -238,7 +268,8 @@ export function canEdit(message: Pick<ChatMessageView, 'createdAt'>, windowMinut
 
 export type NameOf = (userId: string) => string;
 
-export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf): string {
+/** `kind` 'company': cuộc chung toàn công ty (không gọi là "nhóm" khi quản trị đổi tên hoặc ảnh). */
+export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf, kind?: ChatConversationKind): string {
   switch (event.type) {
     case 'group.created':
       return `${actor} đã tạo nhóm "${event.title}"`;
@@ -249,8 +280,9 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
     case 'member.left':
       return `${actor} đã rời nhóm`;
     case 'title.changed':
-      return `${actor} đã đổi tên nhóm thành "${event.title}"`;
+      return kind === 'company' ? `${actor} đã đổi tên cuộc trò chuyện thành "${event.title}"` : `${actor} đã đổi tên nhóm thành "${event.title}"`;
     case 'avatar.changed':
+      if (kind === 'company') return event.removed ? `${actor} đã gỡ ảnh đại diện` : `${actor} đã đổi ảnh đại diện`;
       return event.removed ? `${actor} đã gỡ ảnh nhóm` : `${actor} đã đổi ảnh nhóm`;
   }
 }
@@ -263,7 +295,7 @@ export function previewText(
   if (!preview) return 'Chưa có tin nhắn';
   const mine = preview.senderId.toLowerCase() === options.me.toLowerCase();
   const sender = mine ? 'Bạn' : options.nameOf(preview.senderId);
-  if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf);
+  if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf, options.kind);
   if (preview.isDeleted) return `${sender} đã thu hồi một tin nhắn`;
   const content =
     preview.excerpt ||

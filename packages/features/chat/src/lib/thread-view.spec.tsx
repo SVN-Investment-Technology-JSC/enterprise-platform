@@ -150,3 +150,28 @@ describe('ThreadView: panel thông tin hội thoại', () => {
     expect(within(viewer).queryByRole('button', { name: 'Đặt làm ảnh nhóm' })).toBeNull();
   });
 });
+
+describe('ThreadView: thẻ @all', () => {
+  const typeAt = async (view: ChatConversationView) => {
+    api.messages.mockResolvedValue(messagePage([imageMessage], view));
+    render(<ThreadView conversation={view} onBack={jest.fn()} />);
+    await screen.findByText('Ảnh hội thảo');
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '@', selectionStart: 1 } });
+    return screen.queryAllByRole('option').map((option) => option.textContent ?? '');
+  };
+
+  it('nhóm có từ 2 người: gợi ý có @all', async () => {
+    expect((await typeAt(conversation())).join('|')).toContain('@all');
+  });
+
+  it('cuộc chung toàn công ty: gợi ý có @all', async () => {
+    const company = conversation({ kind: 'company', title: 'Tất cả nội bộ', memberIds: [], memberCount: 52 });
+    expect((await typeAt(company)).join('|')).toContain('@all');
+  });
+
+  it('chat 1-1: không có @all', async () => {
+    const direct = conversation({ kind: 'direct', title: null, peerUserId: AN, memberCount: 2 });
+    expect((await typeAt(direct)).join('|')).not.toContain('@all');
+  });
+});

@@ -4,6 +4,7 @@ import { loadOrgFacts, positionHolderUserIds, superiorUserIdsOf } from './hrm-ch
 import { fallbackHolderUserIds, managerUserIdsOf } from './hrm-chief-fallback.js';
 import { resolveDirectBinding } from './hrm-approval-policy.js';
 import { loadRequestTimeRule } from './hrm-request-time-rules.js';
+import { requestOnDate } from './hrm-request-date.js';
 
 export { fallbackHolderUserIds, managerUserIdsOf } from './hrm-chief-fallback.js';
 
@@ -31,16 +32,17 @@ export async function approvalAudienceOf(
   employeeId: string,
 ): Promise<ApprovalAudience> {
   try {
-    const [facts, binding, timeRule] = await Promise.all([
+    const [facts, binding, timeRule, onDate] = await Promise.all([
       loadOrgFacts(db, tenantId),
       resolveDirectBinding(db, tenantId, kind, requestId),
       loadRequestTimeRule(db, tenantId, kind),
+      requestOnDate(db, tenantId, kind, requestId),
     ]);
-    if (!binding) return { assigned: [], superiors: superiorUserIdsOf(facts, employeeId) };
+    if (!binding) return { assigned: [], superiors: superiorUserIdsOf(facts, employeeId, onDate) };
     const primary =
       binding.source === 'POSITION'
         ? positionHolderUserIds(facts, binding.approverPositionId, employeeId)
-        : managerUserIdsOf(facts, employeeId);
+        : managerUserIdsOf(facts, employeeId, onDate);
     return {
       // Đặt chuyển dự phòng sau N ngày thì lúc tạo đơn chưa báo cho người dự phòng (họ chưa được xử lý).
       assigned: [
@@ -51,7 +53,7 @@ export async function approvalAudienceOf(
       ],
       // Chỉ định chức danh thì cấp trên giữ quyền duyệt bị loại khỏi danh sách và không duyệt được (xem `positionExcluded`),
       // nên cũng không báo cho họ.
-      superiors: binding.source === 'POSITION' ? [] : superiorUserIdsOf(facts, employeeId),
+      superiors: binding.source === 'POSITION' ? [] : superiorUserIdsOf(facts, employeeId, onDate),
     };
   } catch {
     return { assigned: [], superiors: [] };

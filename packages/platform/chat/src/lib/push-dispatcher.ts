@@ -11,6 +11,12 @@ import {
 import * as webPush from 'web-push';
 import type { ChatDb } from './chat.store.js';
 import { resolveVapid, type VapidConfig } from './push-config.js';
+import {
+  parseWorkspaceDeletedPayload,
+  parseWorkspacePushPayload,
+  workspaceDeletedPushMessageFor,
+  workspacePushMessageFor,
+} from './workspace-push-payload.js';
 import { markFailed, markSent, messageRecalled, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
 
 export { generateVapidKeys, resolveVapid, vapidFromEnv, type VapidConfig } from './push-config.js';
@@ -77,7 +83,7 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
   const where =
     payload.conversationKind === 'direct'
       ? ''
-      : ` · ${payload.conversationKind === 'company' ? CHAT_COMPANY_TITLE : (payload.conversationTitle ?? 'Nhóm')}`;
+      : ` · ${payload.conversationKind === 'company' ? (payload.conversationTitle?.trim() || CHAT_COMPANY_TITLE) : (payload.conversationTitle ?? 'Nhóm')}`;
   const mentioned = payload.mentionedUserIds.includes(recipientId.toLowerCase());
   const content =
     payload.excerpt ||
@@ -93,7 +99,7 @@ export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: str
     body: content,
     conversationId: payload.conversationId,
     url: `/dashboard#chat/${payload.conversationId}`,
-    icon: '/brand-logo.jpg',
+    icon: '/brand-icon-192.png',
   };
 }
 
@@ -121,13 +127,23 @@ export function recalledPushMessageFor(payload: Pick<CoreChatMessageRecalledPayl
     body: '',
     conversationId: payload.conversationId,
     url: `/dashboard#chat/${payload.conversationId}`,
-    icon: '/brand-logo.jpg',
+    icon: '/brand-icon-192.png',
   };
 }
 
 /** Topic Web Push theo cuộc trò chuyện: tin chờ giao (máy đang tắt) bị tin sau cùng topic thay thế. */
 function pushTopic(conversationId: string): string {
   return conversationId.replace(/-/g, '').slice(0, 32);
+}
+
+/** Tên hiển thị của người gửi (bảng người dùng của core); không tra được thì "Đồng nghiệp". */
+async function userDisplayName(db: ChatDb, userId: string): Promise<string> {
+  try {
+    const result = await db.query<{ full_name: string | null }>(`SELECT full_name FROM core_schema.users WHERE id = $1::uuid`, [userId]);
+    return result.rows[0]?.full_name?.trim() || 'Đồng nghiệp';
+  } catch {
+    return 'Đồng nghiệp';
+  }
 }
 
 function statusOf(error: unknown): number | undefined {
@@ -180,6 +196,35 @@ export class ChatPushDispatcher {
     if (subscriptions.length === 0) return none;
     const message = recalledPushMessageFor(payload);
     return this.deliver(db, subscriptions, pushTopic(payload.conversationId), () => message);
+  }
+
+  /**
+   * Tin mới hoặc nhắc tên ở chat công việc / trao đổi chung dự án (`workspace.chat.message.created`,
+   * `workspace.mention.created`): đẩy tới những người Workspace đã chọn làm người nhận (đã loại người gửi và người tắt kênh;
+   * người được nhắc tên luôn có mặt). Dùng lại đăng ký thuê bao và đường gửi của chat nội bộ. Cố gắng tốt nhất như `handle`.
+   */
+  async handleWorkspace(db: ChatDb, type: string, raw: unknown): Promise<DispatchOutcome> {
+    const payload = parseWorkspacePushPayload(type, raw);
+    const none = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || !payload) return none;
+    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (recipients.length === 0) return none;
+    const subscriptions = await subscriptionsOf(db, recipients);
+    if (subscriptions.length === 0) return none;
+    const actorName = await userDisplayName(db, payload.actorUserId);
+    return this.deliver(db, subscriptions, pushTopic(payload.threadId), () => workspacePushMessageFor(payload, actorName));
+  }
+
+  /** Tin Workspace bị xoá: thay thông báo đẩy còn trên máy (cùng thẻ) bằng chữ trung tính, như thu hồi ở chat nội bộ. */
+  async handleWorkspaceDeleted(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
+    const payload = parseWorkspaceDeletedPayload(raw);
+    const none = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || !payload || payload.recipientUserIds.length === 0) return none;
+    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    const subscriptions = await subscriptionsOf(db, recipients);
+    if (subscriptions.length === 0) return none;
+    const message = workspaceDeletedPushMessageFor(payload);
+    return this.deliver(db, subscriptions, pushTopic(payload.threadId), () => message);
   }
 
   private async deliver(

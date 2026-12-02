@@ -114,7 +114,8 @@ const post = (body: unknown): RequestInit => ({
 /** Việc nhận tệp: dự án và công việc của luồng đang mở. */
 export interface WorkUploadTarget {
   readonly projectId: string;
-  readonly workItemId: string;
+  /** Bỏ trống với trao đổi chung của dự án (tệp nằm ở thư mục cấp dự án). */
+  readonly workItemId?: string;
 }
 
 /**
@@ -130,7 +131,7 @@ export async function uploadWorkFile(target: WorkUploadTarget, file: File): Prom
   try {
     const folder = await request<{ id: string }>(
       `${ROOT}/folders/ensure-path`,
-      post({ projectId: target.projectId, workItemId: target.workItemId }),
+      post({ projectId: target.projectId, ...(target.workItemId ? { workItemId: target.workItemId } : {}) }),
     );
     const created = await request<{
       document: { id: string };
@@ -144,7 +145,7 @@ export async function uploadWorkFile(target: WorkUploadTarget, file: File): Prom
         fileName: file.name,
         contentType,
         sizeBytes: file.size,
-        linkTo: { entityType: 'work_item', entityId: target.workItemId },
+        ...(target.workItemId ? { linkTo: { entityType: 'work_item', entityId: target.workItemId } } : {}),
       }),
     );
     // URL ký sẵn trỏ thẳng vào kho lưu trữ: không gửi cookie, chỉ cần đúng loại nội dung.

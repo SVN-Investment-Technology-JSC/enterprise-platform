@@ -97,14 +97,20 @@ interface ConversationRow {
 
 const CONVERSATION_COLUMNS = 'id, kind, title, created_at, last_message_at, avatar_attachment_id, avatar_version';
 
+/** Tên cuộc chung: tên quản trị đã đặt, trống thì mặc định (`CHAT_COMPANY_TITLE`). */
+function companyTitle(title: string | null | undefined): string {
+  const custom = typeof title === 'string' ? title.trim() : '';
+  return custom || CHAT_COMPANY_TITLE;
+}
+
 function conversation(row: ConversationRow): ConversationRecord {
   return {
     id: row.id,
     kind: row.kind,
-    title: row.kind === 'company' ? CHAT_COMPANY_TITLE : row.title,
+    title: row.kind === 'company' ? companyTitle(row.title) : row.title,
     createdAt: iso(row.created_at),
     lastMessageAt: isoOrNull(row.last_message_at),
-    avatarAttachmentId: row.kind === 'group' ? (row.avatar_attachment_id ?? null) : null,
+    avatarAttachmentId: row.kind === 'group' || row.kind === 'company' ? (row.avatar_attachment_id ?? null) : null,
     avatarVersion: row.avatar_version ?? null,
   };
 }
@@ -271,24 +277,26 @@ export async function ensureMemberRow(db: ChatDb, conversationId: string, userId
 
 /**
  * Người nhận thông báo đẩy của một tin: thành viên đang trong cuộc (cuộc chung: mọi người đang hoạt động), trừ người
- * gửi và người đã tắt thông báo cuộc này; người được nhắc tên vẫn nhận dù đã tắt (như Zalo).
+ * gửi và người đã tắt thông báo cuộc này; người được nhắc tên (`@tên` hoặc `@all`, đều nằm trong `mentioned`) vẫn nhận dù đã tắt (như Zalo).
+ * `includeMuted = true` bỏ qua việc tắt thông báo (dùng để tính người được `@all`: mọi thành viên).
  */
 export async function pushRecipients(
   db: ChatDb,
   conversation: { readonly id: string; readonly kind: ChatConversationKind },
   senderId: string,
   mentioned: readonly string[],
+  includeMuted = false,
 ): Promise<string[]> {
   const result = await db.query<{ id: string }>(
     conversation.kind === 'company'
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
-          WHERE ${ACTIVE_USER} AND u.id <> $2 AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
+          WHERE ${ACTIVE_USER} AND u.id <> $2 AND ($4::boolean OR NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.left_at IS NULL AND m.user_id <> $2
-            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
-    [conversation.id, senderId, mentioned],
+            AND ($4::boolean OR NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
+    [conversation.id, senderId, mentioned, includeMuted],
   );
   return result.rows.map((row) => row.id);
 }
@@ -311,12 +319,12 @@ export async function pushRecipientsAt(
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
           WHERE ${ACTIVE_USER} AND u.id <> $2 AND u.created_at <= $4::timestamptz
-            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
+            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.user_id <> $2
             AND m.joined_at <= $4::timestamptz AND (m.left_at IS NULL OR m.left_at > $4::timestamptz)
-            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
+            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])`,
     [conversation.id, senderId, mentioned, sentAt],
   );
   return result.rows.map((row) => row.id);
@@ -405,7 +413,8 @@ export async function resetOpenState(db: ChatDb, conversationId: string, userId:
   return (result.rowCount ?? 0) > 0;
 }
 
-export async function setTitle(db: ChatDb, conversationId: string, title: string): Promise<void> {
+/** `null` chỉ dùng cho cuộc chung (quay về tên mặc định); nhóm luôn có tên (ràng buộc cột). */
+export async function setTitle(db: ChatDb, conversationId: string, title: string | null): Promise<void> {
   await db.query(`UPDATE chat_schema.conversations SET title = $2, updated_at = now() WHERE id = $1`, [conversationId, title]);
 }
 
@@ -431,7 +440,7 @@ export async function setGroupAvatar(db: ChatDb, conversationId: string, attachm
   const result = await db.query<{ avatar_version: number }>(
     `UPDATE chat_schema.conversations
         SET avatar_attachment_id = $2, avatar_version = COALESCE(avatar_version, 0) + 1, updated_at = now()
-      WHERE id = $1 AND kind = 'group'
+      WHERE id = $1 AND kind IN ('group', 'company')
       RETURNING avatar_version`,
     [conversationId, attachmentId],
   );
@@ -464,7 +473,7 @@ export async function groupAvatar(db: ChatDb, conversationId: string): Promise<G
     `SELECT c.avatar_version, a.storage_key, a.content_type
        FROM chat_schema.conversations c
        JOIN chat_schema.attachments a ON a.id = c.avatar_attachment_id
-      WHERE c.id = $1 AND c.kind = 'group' AND c.avatar_version IS NOT NULL
+      WHERE c.id = $1 AND c.kind IN ('group', 'company') AND c.avatar_version IS NOT NULL
         AND a.completed_at IS NOT NULL AND a.is_image`,
     [conversationId],
   );
@@ -490,23 +499,130 @@ export async function markRead(db: ChatDb, conversationId: string, userId: strin
   return (result.rowCount ?? 0) > 0;
 }
 
+/** Một cuộc vừa được "Đánh dấu đã đọc tất cả". */
+export interface ReadAllItem {
+  readonly conversationId: string;
+  readonly kind: ChatConversationKind;
+  /** Cuộc đang hiện trong danh sách của người này (không bị ẩn): chỉ những cuộc này tính vào số đếm cho người dùng. */
+  readonly visible: boolean;
+}
+
 /**
- * "Đã nhận": dời mốc đã nhận của người dùng tới tin mới nhất ở mọi cuộc 1-1 và nhóm của họ (gọi khi trình duyệt của
- * họ tải danh sách). Trả các cuộc có mốc vừa tiến để báo cho người gửi.
+ * "Đánh dấu đã đọc tất cả": dời mốc đã đọc (và đã nhận) của người này tới `created_at` của tin mới nhất ở MỌI cuộc (không dùng `conversations.last_message_at`: nó bị làm tròn mili giây nên có thể nhỏ hơn giờ thật của tin vài micro giây và để sót tin) còn tin chưa đọc hoặc đang bị "đánh dấu
+ * chưa đọc" đánh tay, bằng hai câu lệnh theo lô (cuộc 1-1/nhóm, và cuộc chung), không lặp từng cuộc. Cuộc chung chưa có dòng thành viên thì
+ * tạo dòng như `ensureMemberRow`. Mốc chỉ tiến, không lùi; `withPrefs` = doanh nghiệp đã có cột tuỳ chọn (migration 0022) thì gỡ luôn dấu
+ * "chưa đọc" đánh tay. Cuộc ẩn vẫn được đánh dấu đọc (khi hiện lại vì có tin mới thì không dính tin cũ) nhưng `visible = false`.
+ * Mốc chưa đọc tính như `listConversations`: sau mốc đọc (hoặc lúc vào nhóm / lúc tạo tài khoản với cuộc chung) và sau mốc xoá lịch sử.
  */
-export async function markDelivered(db: ChatDb, userId: string, conversationId: string | null = null): Promise<string[]> {
-  const result = await db.query<{ conversation_id: string }>(
+export async function markAllRead(db: ChatDb, userId: string, withPrefs: boolean): Promise<ReadAllItem[]> {
+  const direct = await db.query<{ conversation_id: string; kind: ChatConversationKind; visible: boolean }>(
     `UPDATE chat_schema.members m
-        SET last_delivered_at = c.last_message_at
+        SET last_read_at = GREATEST(COALESCE(m.last_read_at, nm.created_at), nm.created_at),
+            last_delivered_at = GREATEST(COALESCE(m.last_delivered_at, nm.created_at), nm.created_at)
+            ${withPrefs ? ', marked_unread = false' : ''}
        FROM chat_schema.conversations c
+       CROSS JOIN LATERAL (
+              SELECT x.created_at FROM chat_schema.messages x
+               WHERE x.conversation_id = c.id ORDER BY x.created_at DESC, x.id DESC LIMIT 1) nm
       WHERE m.conversation_id = c.id AND m.user_id = $1 AND m.left_at IS NULL
-        AND ($2::uuid IS NULL OR m.conversation_id = $2::uuid)
         AND c.kind <> 'company' AND c.last_message_at IS NOT NULL
-        AND (m.last_delivered_at IS NULL OR m.last_delivered_at < c.last_message_at)
-      RETURNING m.conversation_id`,
+        AND (${withPrefs ? 'm.marked_unread OR ' : ''}EXISTS (
+               SELECT 1 FROM chat_schema.messages x
+                WHERE x.conversation_id = c.id
+                  AND x.created_at > GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at)
+                  AND x.sender_id <> $1 AND x.kind = 'text' AND NOT x.is_deleted))
+      RETURNING c.id AS conversation_id, c.kind,
+                ${withPrefs ? '(m.hidden_at IS NULL OR c.last_message_at > m.hidden_at)' : 'true'} AS visible`,
+    [userId],
+  );
+  const company = await db.query<{ conversation_id: string; kind: ChatConversationKind; visible: boolean }>(
+    `INSERT INTO chat_schema.members (conversation_id, user_id, role, last_read_at, last_delivered_at)
+     SELECT c.id, $1, 'member', nm.created_at, nm.created_at
+       FROM chat_schema.conversations c
+       CROSS JOIN LATERAL (
+              SELECT x.created_at FROM chat_schema.messages x
+               WHERE x.conversation_id = c.id ORDER BY x.created_at DESC, x.id DESC LIMIT 1) nm
+       LEFT JOIN chat_schema.members m ON m.conversation_id = c.id AND m.user_id = $1
+      WHERE c.kind = 'company' AND c.last_message_at IS NOT NULL
+        AND (${withPrefs ? 'COALESCE(m.marked_unread, false) OR ' : ''}EXISTS (
+               SELECT 1 FROM chat_schema.messages x
+                WHERE x.conversation_id = c.id
+                  AND x.created_at > GREATEST(
+                        COALESCE(m.last_read_at, (SELECT u.created_at FROM core_schema.users u WHERE u.id = $1), c.created_at),
+                        m.cleared_at)
+                  AND x.sender_id <> $1 AND x.kind = 'text' AND NOT x.is_deleted))
+     ON CONFLICT (conversation_id, user_id) DO UPDATE
+        SET last_read_at = GREATEST(COALESCE(chat_schema.members.last_read_at, EXCLUDED.last_read_at), EXCLUDED.last_read_at),
+            last_delivered_at = GREATEST(COALESCE(chat_schema.members.last_delivered_at, EXCLUDED.last_delivered_at), EXCLUDED.last_delivered_at)
+            ${withPrefs ? ', marked_unread = false' : ''}
+     RETURNING conversation_id, 'company'::varchar AS kind,
+               ${withPrefs ? '(hidden_at IS NULL OR hidden_at < (SELECT last_message_at FROM chat_schema.conversations WHERE id = conversation_id))' : 'true'} AS visible`,
+    [userId],
+  );
+  return [...direct.rows, ...company.rows].map((row) => ({
+    conversationId: row.conversation_id,
+    kind: row.kind,
+    visible: row.visible !== false,
+  }));
+}
+
+/** Id tin mới nhất của từng cuộc trong một truy vấn (để báo "đã xem" cho người gửi sau khi đánh dấu đọc hàng loạt). */
+export async function latestMessageIds(db: ChatDb, conversationIds: readonly string[]): Promise<Map<string, string>> {
+  if (conversationIds.length === 0) return new Map();
+  const result = await db.query<{ conversation_id: string; id: string }>(
+    `SELECT DISTINCT ON (conversation_id) conversation_id, id
+       FROM chat_schema.messages
+      WHERE conversation_id = ANY($1::uuid[])
+      ORDER BY conversation_id, created_at DESC, id DESC`,
+    [conversationIds],
+  );
+  return new Map(result.rows.map((row) => [row.conversation_id, row.id]));
+}
+
+/** Cửa sổ tối đa tìm người gửi tin chưa được báo "đã nhận" (cuộc lâu không mở không cần quét cả lịch sử). */
+const DELIVERY_SENDER_WINDOW = `interval '14 days'`;
+
+/**
+ * "Đã nhận": dời mốc đã nhận của người này tới tin mới nhất của mỗi cuộc (hoặc chỉ cuộc `conversationId`), bỏ qua cuộc chung, rồi
+ * trả cho mỗi cuộc vừa dời NHỮNG NGƯỜI ĐÃ GỬI tin trong khoảng người này vừa nhận (từ mốc nhận cũ trở đi; không chặn trên vì giờ tin được ghi bằng `clock_timestamp()` có thể muộn hơn `last_message_at` vài phần nghìn giây). Chỉ người gửi mới cần biết "đã nhận" (dấu ✓✓ nằm trên tin của họ), nên tín hiệu chỉ gửi cho họ thay vì cả nhóm:
+ * nhóm 50 người, mỗi tin tới sinh 49 người nhận × 49 tín hiệu, tức hàng nghìn lần phát chỉ để báo cho 1-2 người.
+ */
+export async function markDeliveredWithSenders(
+  db: ChatDb,
+  userId: string,
+  conversationId: string | null = null,
+): Promise<{ readonly conversationId: string; readonly senderIds: readonly string[] }[]> {
+  const result = await db.query<{ conversation_id: string; senders: string[] | null }>(
+    `WITH target AS (
+       SELECT m.conversation_id, m.last_delivered_at AS since, c.last_message_at AS upto
+         FROM chat_schema.members m
+         JOIN chat_schema.conversations c ON c.id = m.conversation_id
+        WHERE m.user_id = $1 AND m.left_at IS NULL
+          AND ($2::uuid IS NULL OR m.conversation_id = $2::uuid)
+          AND c.kind <> 'company' AND c.last_message_at IS NOT NULL
+          AND (m.last_delivered_at IS NULL OR m.last_delivered_at < c.last_message_at)
+        FOR UPDATE OF m
+     ), moved AS (
+       UPDATE chat_schema.members m SET last_delivered_at = t.upto
+         FROM target t
+        WHERE m.conversation_id = t.conversation_id AND m.user_id = $1
+       RETURNING m.conversation_id
+     )
+     SELECT t.conversation_id,
+            (SELECT array_agg(DISTINCT msg.sender_id)
+               FROM chat_schema.messages msg
+              WHERE msg.conversation_id = t.conversation_id
+                -- Hai điều kiện: dòng đầu dùng được chỉ mục (conversation_id, created_at); dòng sau so ở độ chính xác mili giây vì
+                -- last_message_at được ghi từ Date của Node (mili giây) còn created_at có micro giây: không so thế thì tin cuối của
+                -- lần nhận trước bị tính lại ở lần sau.
+                AND msg.created_at >= GREATEST(COALESCE(t.since, '-infinity'::timestamptz), now() - ${DELIVERY_SENDER_WINDOW})
+                AND date_trunc('milliseconds', msg.created_at) > COALESCE(t.since, '-infinity'::timestamptz)
+                AND msg.sender_id <> $1) AS senders
+       FROM target t
+       JOIN moved mv ON mv.conversation_id = t.conversation_id`,
     [userId, conversationId],
   );
-  return result.rows.map((row) => row.conversation_id);
+  return result.rows.map((row) => ({ conversationId: row.conversation_id, senderIds: row.senders ?? [] }));
 }
 
 /** Thành viên đang trong cuộc của NHIỀU cuộc trong một truy vấn (tránh N+1 khi báo "đã nhận" cho nhiều cuộc cùng lúc). */
@@ -541,6 +657,7 @@ interface ListRow extends ConversationRow {
   m_created_at: Date | null;
   m_attachments: string | null;
   m_has_image: boolean | null;
+  m_mentions_me: boolean | null;
 }
 
 /**
@@ -589,12 +706,15 @@ export async function listConversations(db: ChatDb, userId: string, conversation
             (SELECT count(*) FROM (
                SELECT 1 FROM chat_schema.messages x
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
-                  AND x.kind = 'text' AND NOT x.is_deleted AND x.mentions @> ARRAY[$1]::uuid[]
+                  AND x.kind = 'text' AND NOT x.is_deleted
+                  AND (x.mentions @> ARRAY[$1]::uuid[]
+                       OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])
                 LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS unread_mentions,
             last.id AS m_id, last.sender_id AS m_sender_id, last.kind AS m_kind, last.body AS m_body,
             last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.created_at AS m_created_at,
             (SELECT count(*) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_attachments,
-            (SELECT bool_or(a.is_image) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_has_image
+            (SELECT bool_or(a.is_image) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_has_image,
+            (last.mentions @> ARRAY[$1]::uuid[] OR last.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) AS m_mentions_me
        FROM mine
        LEFT JOIN LATERAL (
          SELECT array_agg(mm.user_id ORDER BY mm.joined_at) AS ids
@@ -602,7 +722,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
           WHERE mm.conversation_id = mine.id AND mm.left_at IS NULL AND mine.kind <> 'company'
        ) members ON true
        LEFT JOIN LATERAL (
-         SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.created_at
+         SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.created_at, x.mentions
            FROM chat_schema.messages x
           WHERE x.conversation_id = mine.id AND (mine.cleared_at IS NULL OR x.created_at > mine.cleared_at)
           ORDER BY x.created_at DESC, x.id DESC
@@ -630,12 +750,13 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
         isDeleted: Boolean(row.m_is_deleted),
         systemEvent: row.m_system_event ?? null,
         createdAt: iso(row.m_created_at),
+        mentionsMe: !row.m_is_deleted && Boolean(row.m_mentions_me),
       }
     : null;
   return {
     id: row.id,
     kind: row.kind,
-    title: row.kind === 'company' ? CHAT_COMPANY_TITLE : row.kind === 'group' ? row.title : null,
+    title: row.kind === 'company' ? companyTitle(row.title) : row.kind === 'group' ? row.title : null,
     peerUserId: row.kind === 'direct' ? (memberIds.find((id) => id.toLowerCase() !== userId.toLowerCase()) ?? null) : null,
     memberIds,
     memberCount: Number(row.member_count ?? 0),
@@ -649,7 +770,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
     lastMessage,
     lastMessageAt: isoOrNull(row.last_message_at),
     createdAt: iso(row.created_at),
-    avatarVersion: row.kind === 'group' && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
+    avatarVersion: (row.kind === 'group' || row.kind === 'company') && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
   };
 }
 
@@ -894,12 +1015,83 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
   }));
 }
 
-export async function findByClientId(db: ChatDb, conversationId: string, senderId: string, clientId: string): Promise<string | null> {
+/**
+ * Tin cũ đã gửi bằng mã trình duyệt `clientId` (cột `client_id`; tin mới của doanh nghiệp đã chạy migration 0029 không ghi cột này mà ghi
+ * `message_client_keys`). `recentOnly` chỉ tìm trong cửa sổ khoá (2 ngày gần nhất) để dùng được chỉ mục theo cuộc + thời gian khi chỉ mục
+ * duy nhất của `client_id` đã được gỡ (migration 0030).
+ */
+export async function findByClientId(
+  db: ChatDb,
+  conversationId: string,
+  senderId: string,
+  clientId: string,
+  recentOnly = false,
+): Promise<string | null> {
   const result = await db.query<{ id: string }>(
-    `SELECT id FROM chat_schema.messages WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`,
+    `SELECT id FROM chat_schema.messages
+      WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3
+        ${recentOnly ? `AND created_at > now() - interval '${CLIENT_KEY_WINDOW_DAYS} days'` : ''}`,
     [conversationId, senderId, clientId],
   );
   return result.rows[0]?.id ?? null;
+}
+
+/** Số ngày giữ khoá chống gửi trùng (trình duyệt chỉ gửi lại trong vài phút; hai ngày là rất rộng). */
+export const CLIENT_KEY_WINDOW_DAYS = 2;
+
+/** Tính năng lưu trữ của migration 0029 mà doanh nghiệp này đã có (kiểm bằng catalog nên không làm hỏng giao dịch đang chạy). */
+export interface StorageFeatures {
+  /** Bảng `message_client_keys` (khoá chống gửi trùng tạm). */
+  readonly clientKeys: boolean;
+  /** Cột `messages.has_link` (thay chỉ mục điều kiện theo `body`). */
+  readonly hasLink: boolean;
+}
+
+export async function storageFeatures(db: ChatDb): Promise<StorageFeatures> {
+  const result = await db.query<{ keys: boolean; has_link: boolean }>(
+    `SELECT to_regclass('chat_schema.message_client_keys') IS NOT NULL AS keys,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'has_link') AS has_link`,
+  );
+  return { clientKeys: Boolean(result.rows[0]?.keys), hasLink: Boolean(result.rows[0]?.has_link) };
+}
+
+/**
+ * Giữ chỗ khoá chống gửi trùng cho tin sắp tạo (`messageId` do ứng dụng sinh sẵn). Trả `null` nếu giữ chỗ được (tin này là tin mới), hoặc
+ * id tin ĐÃ gửi trước đó bằng cùng mã (gửi lại khi mạng chập chờn). Hai yêu cầu cùng mã chạy đồng thời: yêu cầu sau chờ giao dịch trước
+ * rồi nhận id của tin trước.
+ */
+export async function reserveClientKey(
+  db: ChatDb,
+  input: { readonly conversationId: string; readonly senderId: string; readonly clientId: string; readonly messageId: string },
+): Promise<string | null> {
+  const inserted = await db.query(
+    `INSERT INTO chat_schema.message_client_keys (conversation_id, sender_id, client_id, message_id)
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+    [input.conversationId, input.senderId, input.clientId, input.messageId],
+  );
+  if ((inserted.rowCount ?? 0) > 0) return null;
+  const existing = await db.query<{ message_id: string }>(
+    `SELECT message_id FROM chat_schema.message_client_keys WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`,
+    [input.conversationId, input.senderId, input.clientId],
+  );
+  return existing.rows[0]?.message_id ?? null;
+}
+
+/** Dọn khoá quá hạn theo lô nhỏ (không khoá lâu, không cần tác vụ nền riêng). Trả số dòng đã xoá. */
+export async function pruneClientKeys(db: ChatDb, limit = 1000): Promise<number> {
+  const result = await db.query(
+    `DELETE FROM chat_schema.message_client_keys
+      WHERE ctid IN (SELECT ctid FROM chat_schema.message_client_keys
+                      WHERE created_at < now() - interval '${CLIENT_KEY_WINDOW_DAYS} days' LIMIT $1)`,
+    [limit],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Tin có chứa http(s):// (cùng điều kiện với cột `has_link`). */
+export function bodyHasLink(body: string): boolean {
+  return /https?:\/\//i.test(body);
 }
 
 export async function insertMessage(
@@ -913,22 +1105,37 @@ export async function insertMessage(
     readonly replyToId: string | null;
     readonly clientId: string | null;
     readonly systemEvent: ChatSystemEvent | null;
+    /** Id tin sinh sẵn (khoá chống gửi trùng đã trỏ tới nó); bỏ trống thì CSDL tự sinh. */
+    readonly id?: string;
+    /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029). */
+    readonly hasLink?: boolean;
   },
 ): Promise<{ id: string; createdAt: string }> {
+  const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
+  const values: unknown[] = [
+    input.conversationId,
+    input.senderId,
+    input.kind,
+    input.body,
+    input.mentions,
+    input.replyToId,
+    input.clientId,
+    input.systemEvent ? JSON.stringify(input.systemEvent) : null,
+  ];
+  const placeholders = ['$1', '$2', '$3', '$4', '$5::uuid[]', '$6', '$7', '$8::jsonb'];
+  if (input.id) {
+    values.push(input.id);
+    columns.push('id');
+    placeholders.push(`$${values.length}::uuid`);
+  }
+  if (input.hasLink !== undefined) {
+    values.push(input.hasLink);
+    columns.push('has_link');
+    placeholders.push(`$${values.length}::boolean`);
+  }
   const result = await db.query<{ id: string; created_at: Date }>(
-    `INSERT INTO chat_schema.messages (conversation_id, sender_id, kind, body, mentions, reply_to_id, client_id, system_event)
-     VALUES ($1, $2, $3, $4, $5::uuid[], $6, $7, $8::jsonb)
-     RETURNING id, created_at`,
-    [
-      input.conversationId,
-      input.senderId,
-      input.kind,
-      input.body,
-      input.mentions,
-      input.replyToId,
-      input.clientId,
-      input.systemEvent ? JSON.stringify(input.systemEvent) : null,
-    ],
+    `INSERT INTO chat_schema.messages (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id, created_at`,
+    values,
   );
   const row = result.rows[0];
   await db.query(
@@ -949,20 +1156,38 @@ export async function markOwnMessage(db: ChatDb, conversationId: string, userId:
   );
 }
 
-export async function updateMessageBody(db: ChatDb, id: string, body: string, mentions: readonly string[]): Promise<void> {
+export async function updateMessageBody(
+  db: ChatDb,
+  id: string,
+  body: string,
+  mentions: readonly string[],
+  /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029): tính lại theo nội dung mới. */
+  hasLink?: boolean,
+): Promise<void> {
+  if (hasLink === undefined) {
+    await db.query(
+      `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now() WHERE id = $1`,
+      [id, body, mentions],
+    );
+    return;
+  }
   await db.query(
-    `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now() WHERE id = $1`,
-    [id, body, mentions],
+    `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, has_link = $4, updated_at = now() WHERE id = $1`,
+    [id, body, mentions, hasLink],
   );
 }
 
-/** Thu hồi: xoá hẳn nội dung, nhắc tên, cảm xúc và tệp đính kèm; trả khoá tệp để xoá khỏi kho sau giao dịch. */
-export async function recallMessage(db: ChatDb, id: string): Promise<string[]> {
+/**
+ * Thu hồi: xoá hẳn nội dung, nhắc tên, cảm xúc, ghim và tệp đính kèm (chỉ còn cái vỏ để giữ thứ tự và trích dẫn); trả khoá tệp để xoá
+ * khỏi kho sau giao dịch. `withHasLink`: doanh nghiệp đã có cột `has_link` (migration 0029).
+ */
+export async function recallMessage(db: ChatDb, id: string, withHasLink = false): Promise<string[]> {
   await db.query(
-    `UPDATE chat_schema.messages SET body = '', mentions = '{}', is_deleted = true, updated_at = now() WHERE id = $1`,
+    `UPDATE chat_schema.messages SET body = '', mentions = '{}', is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
     [id],
   );
   await db.query(`DELETE FROM chat_schema.reactions WHERE message_id = $1`, [id]);
+  if (await hasPinsTable(db)) await db.query(`DELETE FROM chat_schema.pinned_messages WHERE message_id = $1`, [id]);
   const removed = await db.query<{ storage_key: string }>(
     `DELETE FROM chat_schema.attachments WHERE message_id = $1 RETURNING storage_key`,
     [id],
@@ -1207,6 +1432,8 @@ export async function listSharedAttachments(
  * (migration core 0018) thì planner mới dùng chỉ mục đó.
  */
 const LINK_MESSAGE_FILTER = `x.kind = 'text' AND NOT x.is_deleted AND x.body ~* 'https?://'`;
+/** Doanh nghiệp đã có cột `has_link` (migration 0029): cùng điều kiện của chỉ mục `idx_chat_messages_has_link`. */
+const LINK_MESSAGE_FILTER_HAS_LINK = `x.has_link`;
 
 export interface LinkMessageRecord {
   readonly id: string;
@@ -1227,12 +1454,14 @@ export async function listLinkMessages(
     readonly before: string | null;
     readonly inclusive: boolean;
     readonly limit: number;
+    /** Doanh nghiệp đã có cột `has_link` (migration 0029): lọc bằng cột này thay vì regex trên `body`. */
+    readonly hasLink?: boolean;
   },
 ): Promise<LinkMessageRecord[]> {
   const result = await db.query<{ id: string; sender_id: string; body: string; created_at: Date }>(
     `SELECT x.id, x.sender_id, x.body, x.created_at
        FROM chat_schema.messages x
-      WHERE x.conversation_id = $1 AND ${LINK_MESSAGE_FILTER}
+      WHERE x.conversation_id = $1 AND ${input.hasLink ? LINK_MESSAGE_FILTER_HAS_LINK : LINK_MESSAGE_FILTER}
         AND ($2::timestamptz IS NULL OR x.created_at > $2::timestamptz)
         AND ($3::uuid IS NULL OR (x.created_at, x.id) ${input.inclusive ? '<=' : '<'} (
               SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $3::uuid AND b.conversation_id = $1))
