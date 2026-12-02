@@ -8,11 +8,13 @@ import { requestOnDate } from './hrm-request-date';
 import {
   cancelSecondment,
   changeSecondmentDates,
+  changeSecondmentProjects,
   createSecondment,
   endSecondmentEarly,
   getSecondment,
   handleSecondmentProcedureEvent,
   listSecondments,
+  resetSecondmentProjectsProbe,
   type SecondmentDeps,
 } from './hrm-secondments';
 
@@ -339,6 +341,111 @@ integration('Lệnh điều động và quản lý trực tiếp tạm thời (P
   it('QLTT không thể là chính nhân viên; quy trình không được phép thì không gửi', async () => {
     await expect(create({ actingManagerUserId: staff.userId })).rejects.toMatchObject({ status: 400 });
     await expect(create({ definitionId: randomUUID() })).rejects.toMatchObject({ status: 400 });
+  });
+
+  describe('nhiều dự án liên quan (thông tin lưu trữ)', () => {
+    const PA = randomUUID();
+    const PB = randomUUID();
+    const PC = randomUUID();
+    const actor = () => ({ userId: hr.userId, name: 'HCNS D' });
+
+    it('lập lệnh với nhiều dự án: lưu theo thứ tự, bỏ trùng, dự án đầu ở cột cũ, tìm theo nhãn dự án, hồ sơ mở thay liệt kê tất cả', async () => {
+      const order = await create({
+        projects: [
+          { id: PA, label: 'DA-001 - Điện mặt trời' },
+          { id: PB, label: 'DA-002 - Trạm biến áp' },
+          { id: PA, label: 'trùng' },
+        ],
+      });
+      expect(order.projects).toEqual([
+        { id: PA, label: 'DA-001 - Điện mặt trời' },
+        { id: PB, label: 'DA-002 - Trạm biến áp' },
+      ]);
+      expect(order.projectId).toBe(PA);
+      expect(order.projectLabel).toBe('DA-001 - Điện mặt trời');
+      const legacy = (await pool.query(`SELECT project_id, project_label FROM hrm_schema.secondment_orders WHERE id = $1`, [order.id])).rows[0];
+      expect(legacy).toMatchObject({ project_id: PA, project_label: 'DA-001 - Điện mặt trời' });
+      const items = (started[0]['sourceSummary'] as { items: { label: string; value: string }[] }).items;
+      expect(items.find((item) => item.label === 'Dự án liên quan')?.value).toBe('DA-001 - Điện mặt trời; DA-002 - Trạm biến áp');
+      // Tìm theo nhãn của dự án KHÔNG phải dự án đầu.
+      const found = await listSecondments(pool as never, tenantId, { q: 'trạm biến áp' }, deps());
+      expect(found.map((row) => row.id)).toEqual([order.id]);
+      expect(await listSecondments(pool as never, tenantId, { q: 'không có dự án này' }, deps())).toEqual([]);
+    });
+
+    it('không bắt buộc: lệnh không có dự án cho mảng rỗng; id sai và quá 20 dự án bị từ chối', async () => {
+      const none = await create();
+      expect(none.projects).toEqual([]);
+      expect(none.projectId).toBeUndefined();
+      await expect(create({ fromDate: '2027-01-05', toDate: '2027-01-06', projects: [{ id: 'sai', label: 'x' }] })).rejects.toMatchObject({ status: 400 });
+      const many = Array.from({ length: 21 }, () => ({ id: randomUUID(), label: 'DA' }));
+      await expect(create({ fromDate: '2027-01-05', toDate: '2027-01-06', projects: many })).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('đổi dự án liên quan sau khi duyệt: không cần duyệt lại, không đổi trạng thái / QLTT / người duyệt, ghi lịch sử, không báo ai', async () => {
+      const order = await create({ projects: [{ id: PA, label: 'DA-001' }] });
+      await complete(order.id, order.procedureInstanceId as string);
+      const before = (await pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events`)).rows[0].n as number;
+      const changed = await changeSecondmentProjects(
+        pool as never,
+        tenantId,
+        actor(),
+        order.id,
+        { projects: [{ id: PB, label: 'DA-002' }, { id: PC, label: 'DA-003' }, { id: PA, label: 'DA-001' }], reason: 'Bổ sung dự án' },
+        deps(),
+      );
+      expect(changed.status).toBe('EFFECTIVE');
+      expect(changed.projects?.map((p) => p.id)).toEqual([PB, PC, PA]);
+      expect(changed.projectId).toBe(PB);
+      expect((await managersOn('2026-12-10'))).toEqual([pm.userId]);
+      const entry = changed.history?.find((item) => item.action === 'PROJECTS_CHANGED');
+      expect(entry?.note).toContain('DA-001 → DA-002; DA-003; DA-001');
+      expect(entry?.note).toContain('Bổ sung dự án');
+      expect(entry?.actorName).toBe('HCNS D');
+      expect((await pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events`)).rows[0].n).toBe(before);
+      // Không đổi gì thì không ghi thêm lịch sử.
+      const again = await changeSecondmentProjects(pool as never, tenantId, actor(), order.id, { projects: changed.projects }, deps());
+      expect(again.history?.filter((item) => item.action === 'PROJECTS_CHANGED')).toHaveLength(1);
+      // Xoá hết dự án.
+      const cleared = await changeSecondmentProjects(pool as never, tenantId, actor(), order.id, { projects: [] }, deps());
+      expect(cleared.projects).toEqual([]);
+      expect(cleared.projectId).toBeUndefined();
+      // Cả lệnh đã huỷ vẫn sửa được (chỉ là thông tin lưu trữ).
+      await cancelSecondment(pool as never, tenantId, actor(), order.id, { reason: 'Nhầm' }, deps());
+      const afterCancel = await changeSecondmentProjects(pool as never, tenantId, actor(), order.id, { projects: [{ id: PA, label: 'DA-001' }] }, deps());
+      expect(afterCancel.status).toBe('CANCELLED');
+      expect(afterCancel.projects).toHaveLength(1);
+      await expect(changeSecondmentProjects(pool as never, tenantId, actor(), randomUUID(), { projects: [] }, deps())).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('tenant chưa chạy migration 0096 (chưa có cột projects): danh sách và lập lệnh vẫn chạy (lùi về dự án đầu), đổi danh sách báo 503', async () => {
+      await pool.query(`ALTER TABLE hrm_schema.secondment_orders DROP COLUMN projects`);
+      resetSecondmentProjectsProbe();
+      try {
+        const legacy = await create({ projects: [{ id: PA, label: 'DA-001' }, { id: PB, label: 'DA-002' }] });
+        expect(legacy.projects).toEqual([{ id: PA, label: 'DA-001' }]);
+        const list = await listSecondments(pool as never, tenantId, {}, deps());
+        expect(list).toHaveLength(1);
+        expect(list[0].projects).toEqual([{ id: PA, label: 'DA-001' }]);
+        expect((await listSecondments(pool as never, tenantId, { q: 'da-001' }, deps())).map((row) => row.id)).toEqual([legacy.id]);
+        await expect(
+          changeSecondmentProjects(pool as never, tenantId, actor(), legacy.id, { projects: [{ id: PB, label: 'DA-002' }] }, deps()),
+        ).rejects.toMatchObject({ status: 503 });
+      } finally {
+        const sql = await readFile(resolve(process.cwd(), '../../../migrations/tenant/hrm/0096-hrm-secondment-projects.sql'), 'utf8');
+        await pool.query(`BEGIN;\n${sql}\nCOMMIT;`);
+        resetSecondmentProjectsProbe();
+      }
+    });
+
+    it('migration 0096 chép dự án cũ (một dự án) sang projects và chạy lại không đổi gì', async () => {
+      const order = await create({ projects: [{ id: PA, label: 'DA-001' }] });
+      await pool.query(`UPDATE hrm_schema.secondment_orders SET projects = '[]'::jsonb WHERE id = $1`, [order.id]);
+      const sql = await readFile(resolve(process.cwd(), '../../../migrations/tenant/hrm/0096-hrm-secondment-projects.sql'), 'utf8');
+      for (let i = 0; i < 2; i += 1) await pool.query(`BEGIN;\n${sql}\nCOMMIT;`);
+      const row = (await pool.query(`SELECT projects FROM hrm_schema.secondment_orders WHERE id = $1`, [order.id])).rows[0];
+      expect(row.projects).toEqual([{ id: PA, label: 'DA-001' }]);
+    });
   });
 
   it('lệnh lập muộn, ngày bắt đầu trong quá khứ: đơn đã duyệt giữ nguyên; đơn đang chờ trong khoảng chuyển sang QLTT và QLTT được báo', async () => {

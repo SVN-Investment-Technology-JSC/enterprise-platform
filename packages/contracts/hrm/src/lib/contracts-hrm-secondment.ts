@@ -28,7 +28,17 @@ export type HrmSecondmentHistoryAction =
   | 'REOPENED'
   | 'DATES_CHANGED'
   | 'ENDED_EARLY'
+  | 'PROJECTS_CHANGED'
   | 'CANCELLED';
+
+/** Số dự án liên quan tối đa của một lệnh. */
+export const HRM_SECONDMENT_MAX_PROJECTS = 20;
+
+/** Dự án Workspace liên quan (thông tin lưu trữ): id và nhãn "mã - tên" lúc chọn. */
+export interface HrmSecondmentProject {
+  readonly id: string;
+  readonly label: string;
+}
 
 export interface HrmSecondmentHistoryEntry {
   readonly id: string;
@@ -52,9 +62,11 @@ export interface HrmSecondmentOrder {
   readonly employeeCode?: string;
   /** Nơi đến: dự án / phòng ban, chữ tự do. */
   readonly destination: string;
-  /** Dự án Workspace liên quan (tuỳ chọn). */
+  /** Dự án Workspace liên quan, dự án ĐẦU của `projects` (giữ để tương thích bản cũ). */
   readonly projectId?: string;
   readonly projectLabel?: string;
+  /** Các dự án liên quan (tuỳ chọn, chỉ để lưu trữ, tối đa 20). Thiếu = bản api cũ: dùng projectId/projectLabel. */
+  readonly projects?: readonly HrmSecondmentProject[];
   readonly fromDate: string;
   readonly toDate: string;
   readonly actingManagerUserId: string;
@@ -83,6 +95,8 @@ export interface CreateHrmSecondmentPayload {
   readonly destination: string;
   readonly projectId?: string | null;
   readonly projectLabel?: string | null;
+  /** Nhiều dự án liên quan; có thì thắng `projectId` / `projectLabel`. */
+  readonly projects?: readonly HrmSecondmentProject[] | null;
   readonly fromDate: string;
   readonly toDate: string;
   readonly actingManagerUserId: string;
@@ -97,6 +111,12 @@ export interface CreateHrmSecondmentPayload {
 export interface UpdateHrmSecondmentDatesPayload {
   readonly fromDate: string;
   readonly toDate: string;
+  readonly reason?: string | null;
+}
+
+/** Đổi danh sách dự án liên quan (mọi trạng thái; chỉ là thông tin lưu trữ nên không cần duyệt lại). */
+export interface ChangeHrmSecondmentProjectsPayload {
+  readonly projects: readonly HrmSecondmentProject[];
   readonly reason?: string | null;
 }
 

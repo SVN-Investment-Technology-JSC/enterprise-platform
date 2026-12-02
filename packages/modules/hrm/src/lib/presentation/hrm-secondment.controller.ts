@@ -6,6 +6,7 @@ import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import {
   cancelSecondment,
   changeSecondmentDates,
+  changeSecondmentProjects,
   createSecondment,
   defaultSecondmentDeps,
   endSecondmentEarly,
@@ -120,6 +121,14 @@ export class HrmSecondmentController {
   async dates(@Req() req: Request, @Param('id') id: string, @Body() body: { fromDate?: unknown; toDate?: unknown; reason?: unknown }) {
     const { pool, tenantId, actor } = await this.context(req);
     return { data: await changeSecondmentDates(pool, tenantId, actor, id, body ?? {}, this.deps), meta: meta(req) };
+  }
+
+  /** Đổi dự án liên quan (nhiều dự án, thông tin lưu trữ): mọi trạng thái, không cần duyệt lại. */
+  @Post('secondments/:id/projects')
+  @RequirePermission(PERMISSION)
+  async projects(@Req() req: Request, @Param('id') id: string, @Body() body: { projects?: unknown; reason?: unknown }) {
+    const { pool, tenantId, actor } = await this.context(req);
+    return { data: await changeSecondmentProjects(pool, tenantId, actor, id, body ?? {}, this.deps), meta: meta(req) };
   }
 
   @Post('secondments/:id/end-early')

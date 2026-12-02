@@ -10,6 +10,7 @@ import type {
   HrmSecondmentHistoryAction,
   HrmSecondmentHistoryEntry,
   HrmSecondmentOrder,
+  HrmSecondmentProject,
   HrmSecondmentSettings,
   HrmSecondmentStatus,
 } from '@enterprise-platform/contracts-hrm';
@@ -25,7 +26,9 @@ import {
   endEarlyDate,
   isUuid,
   isValidDate,
+  parseProjects,
   parseSecondmentInput,
+  sameProjects,
   SecondmentRuleError,
   statusFromProcedure,
 } from '../domain/secondment.js';
@@ -143,6 +146,27 @@ export async function secondmentSchemaReady(db: Queryable): Promise<boolean> {
   return result.rows[0]?.ready === true;
 }
 
+let projectsColumnSeen = false;
+
+/**
+ * Bảng đã có cột `projects` (migration HRM 0096) chưa. Chưa có thì đọc/ghi lùi về `project_id` / `project_label` (một dự án,
+ * dự án đầu), đổi danh sách dự án báo 503 tiếng Việt. Đã thấy một lần thì không hỏi lại (cột không biến mất).
+ */
+export async function secondmentProjectsReady(db: Queryable): Promise<boolean> {
+  if (projectsColumnSeen) return true;
+  const result = await db.query(
+    `SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'hrm_schema' AND table_name = 'secondment_orders' AND column_name = 'projects'`,
+  );
+  projectsColumnSeen = (result.rowCount ?? 0) > 0;
+  return projectsColumnSeen;
+}
+
+/** Chỉ dùng trong test: quên kết quả đã nhớ của `secondmentProjectsReady`. */
+export function resetSecondmentProjectsProbe(): void {
+  projectsColumnSeen = false;
+}
+
 async function requireSchema(db: Queryable): Promise<void> {
   if (!(await secondmentSchemaReady(db)))
     throw new ServiceUnavailableException({
@@ -163,6 +187,8 @@ interface OrderRow {
   destination: string;
   project_id: string | null;
   project_label: string | null;
+  /** `to_jsonb(o)->'projects'`: null khi chưa có cột (migration 0096). */
+  projects_json: unknown;
   from_date: string;
   to_date: string;
   acting_manager_user_id: string;
@@ -187,6 +213,7 @@ const iso = (value: Date | string | null): string | undefined =>
 
 const SELECT_ORDER = `SELECT o.id, o.code, o.employee_id, o.employee_user_id, e.full_name AS employee_name,
                              ep.employee_code, o.destination, o.project_id, o.project_label,
+                             to_jsonb(o) -> 'projects' AS projects_json,
                              to_char(o.from_date, 'YYYY-MM-DD') AS from_date, to_char(o.to_date, 'YYYY-MM-DD') AS to_date,
                              o.acting_manager_user_id, m.full_name AS acting_manager_name, o.reason, o.status,
                              o.definition_id, o.procedure_instance_id, o.procedure_instance_code, o.procedure_error,
@@ -198,7 +225,22 @@ const SELECT_ORDER = `SELECT o.id, o.code, o.employee_id, o.employee_user_id, e.
                                ON ep.tenant_id = o.tenant_id AND ep.employee_id = o.employee_id AND ep.deleted_at IS NULL
                         LEFT JOIN core_schema.users m ON m.id = o.acting_manager_user_id`;
 
+/** Dự án liên quan của một dòng: cột `projects` nếu có dữ liệu, không thì cặp cũ project_id / project_label. */
+function projectsOfRow(row: Pick<OrderRow, 'project_id' | 'project_label' | 'projects_json'>): HrmSecondmentProject[] {
+  if (Array.isArray(row.projects_json)) {
+    const parsed = (row.projects_json as unknown[]).flatMap((entry): HrmSecondmentProject[] => {
+      const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+      return typeof record['id'] === 'string'
+        ? [{ id: record['id'], label: typeof record['label'] === 'string' ? record['label'] : '' }]
+        : [];
+    });
+    if (parsed.length > 0) return parsed;
+  }
+  return row.project_id ? [{ id: row.project_id, label: row.project_label ?? '' }] : [];
+}
+
 function mapOrder(row: OrderRow, today: string, history?: HrmSecondmentHistoryEntry[]): HrmSecondmentOrder {
+  const projects = projectsOfRow(row);
   return {
     id: row.id,
     code: row.code,
@@ -207,8 +249,9 @@ function mapOrder(row: OrderRow, today: string, history?: HrmSecondmentHistoryEn
     employeeName: row.employee_name ?? undefined,
     employeeCode: row.employee_code ?? undefined,
     destination: row.destination,
-    projectId: row.project_id ?? undefined,
-    projectLabel: row.project_label ?? undefined,
+    projectId: projects[0]?.id,
+    projectLabel: projects[0]?.label || undefined,
+    projects,
     fromDate: row.from_date,
     toDate: row.to_date,
     actingManagerUserId: row.acting_manager_user_id,
@@ -328,6 +371,7 @@ export async function listSecondments(
     conditions.push(
       `(lower(o.code) LIKE $${values.length} OR lower(coalesce(e.full_name, '')) LIKE $${values.length}
         OR lower(o.destination) LIKE $${values.length} OR lower(coalesce(o.project_label, '')) LIKE $${values.length}
+        OR lower(coalesce(to_jsonb(o) ->> 'projects', '')) LIKE $${values.length}
         OR lower(coalesce(m.full_name, '')) LIKE $${values.length})`,
     );
   }
@@ -450,11 +494,13 @@ export async function createSecondment(
     // Khoá theo tenant để hai người lập cùng lúc không trùng mã.
     await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`hrm-secondment-code:${tenantId}`]);
     const code = await nextCode(db, tenantId, input.fromDate.slice(0, 4));
+    // Chưa có cột `projects` (migration 0096): chỉ lưu dự án đầu ở cột cũ, lệnh vẫn lập được.
+    const withProjects = await secondmentProjectsReady(db);
     await db.query(
       `INSERT INTO hrm_schema.secondment_orders
          (id, tenant_id, code, employee_id, employee_user_id, destination, project_id, project_label, from_date, to_date,
-          acting_manager_user_id, reason, status, definition_id, created_by, created_by_name)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10::date, $11, $12, 'DRAFT', $13, $14, $15)`,
+          acting_manager_user_id, reason, status, definition_id, created_by, created_by_name${withProjects ? ', projects' : ''})
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10::date, $11, $12, 'DRAFT', $13, $14, $15${withProjects ? ', $16::jsonb' : ''})`,
       [
         id,
         tenantId,
@@ -471,6 +517,7 @@ export async function createSecondment(
         input.definitionId,
         actor.userId,
         actor.name,
+        ...(withProjects ? [JSON.stringify(input.projects)] : []),
       ],
     );
     await addHistory(db, tenantId, id, 'CREATED', actor, { newFrom: input.fromDate, newTo: input.toDate });
@@ -521,7 +568,9 @@ export async function submitSecondment(
         items: [
           { label: 'Nhân viên', value: order.employee_name ?? '' },
           { label: 'Nơi đến', value: order.destination },
-          ...(order.project_label ? [{ label: 'Dự án liên quan', value: order.project_label }] : []),
+          ...(projectsOfRow(order).length
+            ? [{ label: 'Dự án liên quan', value: projectsOfRow(order).map((project) => project.label || project.id).join('; ') }]
+            : []),
           { label: 'Thời gian', value: `${order.from_date} → ${order.to_date}` },
           { label: 'Quản lý trực tiếp tạm thời', value: order.acting_manager_name ?? '' },
           ...(order.reason ? [{ label: 'Lý do', value: order.reason }] : []),
@@ -843,6 +892,44 @@ export async function changeSecondmentDates(
     }
   });
   if (status === 'EFFECTIVE') await syncCore(pool, tenantId, id, deps, actor.userId, true);
+  return getSecondment(pool, tenantId, id, deps);
+}
+
+/**
+ * Đổi danh sách dự án liên quan (thông tin lưu trữ): mọi trạng thái, không cần duyệt lại, không ảnh hưởng quyền / người duyệt /
+ * QLTT, nên không báo ai và không đụng Core; chỉ ghi lịch sử "Đổi dự án liên quan" (trước → sau, kèm lý do nếu có).
+ */
+export async function changeSecondmentProjects(
+  pool: Pool,
+  tenantId: string,
+  actor: SecondmentActor,
+  id: string,
+  body: { projects?: unknown; reason?: unknown },
+  deps: SecondmentDeps,
+): Promise<HrmSecondmentOrder> {
+  await requireSchema(pool);
+  const projects = rule(() => parseProjects(body.projects ?? []));
+  const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 1000) : null;
+  await hrmTransaction(pool, async (db) => {
+    if (!(await secondmentProjectsReady(db)))
+      throw new ServiceUnavailableException({
+        code: 'HRM_SECONDMENT_PROJECTS_NOT_READY',
+        message: 'Hệ thống chưa cập nhật dữ liệu cho nhiều dự án liên quan (thiếu migration HRM 0096). Liên hệ quản trị.',
+      });
+    const order = await findOrder(db, tenantId, id, true);
+    const before = projectsOfRow(order);
+    if (sameProjects(before, projects)) return;
+    await db.query(
+      `UPDATE hrm_schema.secondment_orders
+          SET projects = $3::jsonb, project_id = $4, project_label = $5, updated_at = now()
+        WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, id, JSON.stringify(projects), projects[0]?.id ?? null, projects[0] ? projects[0].label || null : null],
+    );
+    const names = (list: readonly HrmSecondmentProject[]) => (list.length ? list.map((p) => p.label || p.id).join('; ') : 'không có');
+    await addHistory(db, tenantId, id, 'PROJECTS_CHANGED', actor, {
+      note: `Dự án liên quan: ${names(before)} → ${names(projects)}${reason ? `. Lý do: ${reason}` : ''}`.slice(0, 2000),
+    });
+  });
   return getSecondment(pool, tenantId, id, deps);
 }
 

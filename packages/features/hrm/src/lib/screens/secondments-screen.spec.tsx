@@ -22,6 +22,7 @@ const order = (over: Record<string, unknown> = {}) => ({
   employeeUserId: 'u1',
   employeeName: 'Nguyễn Văn An',
   destination: 'Dự án EVN Miền Trung',
+  projectId: 'p-evn',
   projectLabel: 'EVN - Điện lực',
   fromDate: '2026-12-05',
   toDate: '2026-12-20',
@@ -50,7 +51,15 @@ const mockApi = {
   sync: jest.fn(),
   procedureOptions: jest.fn(async () => []),
   saveSettings: jest.fn(),
+  changeProjects: jest.fn(async (_id: string, body: { projects: { id: string; label: string }[] }) =>
+    order({ projects: body.projects, projectId: body.projects[0]?.id, projectLabel: body.projects[0]?.label }),
+  ),
 };
+const PROJECTS = [
+  { id: 'p1', code: 'DA-001', name: 'Điện mặt trời', status: 'active' },
+  { id: 'p2', code: 'DA-002', name: 'Trạm biến áp', status: 'active' },
+  { id: 'p3', code: 'DA-003', name: 'Đường dây 110kV', status: 'completed' },
+];
 jest.mock('../hrm-secondments-api', () => {
   const actual = jest.requireActual('../hrm-secondments-api');
   return {
@@ -58,7 +67,7 @@ jest.mock('../hrm-secondments-api', () => {
     get secondmentsApi() {
       return mockApi;
     },
-    loadOpenProjects: jest.fn(async () => []),
+    loadAllProjects: jest.fn(async () => PROJECTS),
   };
 });
 jest.mock('../hrm-api', () => {
@@ -114,6 +123,103 @@ describe('màn Điều động', () => {
     fireEvent.click((await within(table).findAllByRole('button', { name: 'Chi tiết' }))[0]);
     expect(await screen.findByText('Sửa ngày', { selector: 'span' })).toBeTruthy();
     expect(screen.getByText('Kéo dài')).toBeTruthy();
+  });
+
+  it('danh sách hiện tối đa 2 dự án liên quan kèm "+N"; chi tiết liệt kê hết', async () => {
+    mockApi.list.mockResolvedValueOnce([
+      order({
+        projects: [
+          { id: 'p1', label: 'DA-001 - Điện mặt trời' },
+          { id: 'p2', label: 'DA-002 - Trạm biến áp' },
+          { id: 'p3', label: 'DA-003 - Đường dây 110kV' },
+        ],
+        projectLabel: 'DA-001 - Điện mặt trời',
+      }),
+    ] as never);
+    mockApi.get.mockResolvedValueOnce(
+      order({
+        projects: [
+          { id: 'p1', label: 'DA-001 - Điện mặt trời' },
+          { id: 'p2', label: 'DA-002 - Trạm biến áp' },
+          { id: 'p3', label: 'DA-003 - Đường dây 110kV' },
+        ],
+      }) as never,
+    );
+    render(<SecondmentsScreen />);
+    const table = await screen.findByTestId('secondments-table');
+    expect(await within(table).findByText(/DA-001 - Điện mặt trời · DA-002 - Trạm biến áp/)).toBeTruthy();
+    expect(within(table).getByText('+1')).toBeTruthy();
+    expect(within(table).queryByText(/Đường dây 110kV/)).toBeNull();
+    fireEvent.click(within(table).getByRole('button', { name: 'Chi tiết' }));
+    const list = await screen.findByTestId('secondment-detail-projects');
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'DA-001 - Điện mặt trời',
+      'DA-002 - Trạm biến áp',
+      'DA-003 - Đường dây 110kV',
+    ]);
+  });
+
+  it('lập lệnh: chọn nhiều dự án (cả dự án đã hoàn thành), có chip bỏ được; hộp rộng có nội dung cuộn và chân ghim', async () => {
+    render(<SecondmentsScreen />);
+    await screen.findByTestId('secondments-table');
+    fireEvent.click(screen.getByRole('button', { name: /Lập lệnh điều động/ }));
+    const dialog = await screen.findByTestId('secondment-dialog');
+    // Bố cục: rộng min(860px, 100vw-32px), cao tối đa 90vh, nội dung cuộn riêng, chân ghim.
+    expect(dialog.className).toContain('sm:w-[min(860px,calc(100vw-32px))]');
+    expect(dialog.className).toContain('sm:max-h-[90vh]');
+    expect(dialog.className).toContain('max-sm:h-dvh');
+    const body = within(dialog).getByTestId('secondment-dialog-body');
+    expect(body.className).toContain('overflow-y-auto');
+    expect(body.className).toContain('flex-1');
+    expect((within(dialog).getByRole('button', { name: 'Huỷ' }).parentElement as HTMLElement).className).toContain('shrink-0');
+    expect((within(dialog).getByLabelText('Lý do') as HTMLElement).className).toContain('min-h-[120px]');
+
+    const picker = within(dialog).getByTestId('secondment-project-picker');
+    const open = () => fireEvent.click(within(picker).getAllByRole('textbox')[0]);
+    open();
+    expect(await screen.findByText('DA-003 - Đường dây 110kV')).toBeTruthy();
+    expect(screen.getByText('Đã hoàn thành')).toBeTruthy();
+    fireEvent.click(screen.getByText('DA-001 - Điện mặt trời'));
+    open();
+    fireEvent.click(await screen.findByText('DA-003 - Đường dây 110kV'));
+    expect(within(picker).getByText('Đã chọn 2/20')).toBeTruthy();
+    // Dự án đã chọn không còn trong danh sách xổ ra.
+    open();
+    await screen.findByText('DA-002 - Trạm biến áp');
+    expect(screen.queryAllByText('DA-001 - Điện mặt trời')).toHaveLength(1); // chỉ còn chip
+    fireEvent.keyDown(within(picker).getAllByRole('textbox')[0], { key: 'Escape' });
+    // Bỏ một chip.
+    fireEvent.click(within(picker).getByRole('button', { name: /Bỏ dự án DA-003/ }));
+    expect(within(picker).getByText('Đã chọn 1/20')).toBeTruthy();
+    expect(within(picker).queryByRole('button', { name: /Bỏ dự án DA-003/ })).toBeNull();
+  });
+
+  it('đổi dự án liên quan của lệnh đã duyệt: mở hộp, bỏ một dự án, lưu gọi API đổi dự án (không cần duyệt lại)', async () => {
+    mockApi.list.mockResolvedValueOnce([
+      order({ projects: [{ id: 'p1', label: 'DA-001 - Điện mặt trời' }, { id: 'p2', label: 'DA-002 - Trạm biến áp' }] }),
+    ] as never);
+    render(<SecondmentsScreen />);
+    const table = await screen.findByTestId('secondments-table');
+    fireEvent.click(await within(table).findByRole('button', { name: 'Dự án' }));
+    const dialog = await screen.findByTestId('secondment-dialog');
+    expect(within(dialog).getByText(/không cần duyệt lại/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Bỏ dự án DA-002/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    await waitFor(() =>
+      expect(mockApi.changeProjects).toHaveBeenCalledWith('o1', { projects: [{ id: 'p1', label: 'DA-001 - Điện mặt trời' }], reason: undefined }),
+    );
+  });
+
+  it('các hộp sửa ngày, huỷ cùng chuẩn bố cục (nội dung cuộn, chân ghim, header thoáng)', async () => {
+    render(<SecondmentsScreen />);
+    const table = await screen.findByTestId('secondments-table');
+    await within(table).findByText('Nguyễn Văn An');
+    fireEvent.click(within(table).getAllByRole('button', { name: 'Sửa ngày' })[0]);
+    const dialog = await screen.findByTestId('secondment-dialog');
+    expect(dialog.className).toContain('sm:w-[min(560px,calc(100vw-32px))]');
+    expect(within(dialog).getByTestId('secondment-dialog-body').className).toContain('overflow-y-auto');
+    // Nút đóng ở header (cân với tiêu đề) và nút Đóng ở chân.
+    expect(within(dialog).getAllByRole('button', { name: 'Đóng' })).toHaveLength(2);
   });
 
   it('thao tác theo trạng thái', () => {

@@ -8,9 +8,11 @@
  * - Hồ sơ Quy trình: hoàn thành → có hiệu lực; từ chối → không duyệt; huỷ → đã huỷ; mở lại (đang chạy) → chờ duyệt;
  *   huỷ hiệu lực → về nháp để gửi duyệt lại.
  */
-import type {
-  HrmSecondmentDisplayStatus,
-  HrmSecondmentStatus,
+import {
+  HRM_SECONDMENT_MAX_PROJECTS,
+  type HrmSecondmentDisplayStatus,
+  type HrmSecondmentProject,
+  type HrmSecondmentStatus,
 } from '@enterprise-platform/contracts-hrm';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -46,8 +48,10 @@ export function assertDateRange(fromDate: unknown, toDate: unknown): { fromDate:
 export interface SecondmentInput {
   employeeId: string;
   destination: string;
+  /** Dự án đầu của `projects` (cột cũ project_id / project_label). */
   projectId: string | null;
   projectLabel: string | null;
+  projects: HrmSecondmentProject[];
   fromDate: string;
   toDate: string;
   actingManagerUserId: string;
@@ -59,6 +63,43 @@ export interface SecondmentInput {
 const clip = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 
+/**
+ * Chuẩn hoá danh sách dự án liên quan: mảng {id, label} (hoặc cặp cũ projectId/projectLabel), id phải là uuid, bỏ trùng id
+ * (giữ lần đầu), nhãn cắt 300 ký tự, tối đa 20 dự án. Chỉ là thông tin lưu trữ nên không kiểm dự án có tồn tại hay không.
+ */
+export function parseProjects(
+  projects: unknown,
+  legacyId?: unknown,
+  legacyLabel?: unknown,
+): HrmSecondmentProject[] {
+  let raw: unknown[];
+  if (projects == null) {
+    raw = legacyId == null || legacyId === '' ? [] : [{ id: legacyId, label: legacyLabel }];
+  } else if (Array.isArray(projects)) {
+    raw = projects;
+  } else {
+    throw new SecondmentRuleError('Danh sách dự án liên quan không hợp lệ.');
+  }
+  const seen = new Set<string>();
+  const result: HrmSecondmentProject[] = [];
+  for (const entry of raw) {
+    const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    if (!isUuid(record['id'])) throw new SecondmentRuleError('Dự án liên quan không hợp lệ.');
+    const id = record['id'].toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push({ id, label: clip(record['label'], 300) ?? '' });
+  }
+  if (result.length > HRM_SECONDMENT_MAX_PROJECTS)
+    throw new SecondmentRuleError(`Chọn tối đa ${HRM_SECONDMENT_MAX_PROJECTS} dự án liên quan.`);
+  return result;
+}
+
+/** Cùng danh sách dự án (cùng id, cùng thứ tự, cùng nhãn). */
+export function sameProjects(a: readonly HrmSecondmentProject[], b: readonly HrmSecondmentProject[]): boolean {
+  return a.length === b.length && a.every((project, index) => project.id === b[index]?.id && project.label === b[index]?.label);
+}
+
 /** Chuẩn hoá lệnh mới; ném lỗi tiếng Việt khi thiếu/sai. */
 export function parseSecondmentInput(body: Record<string, unknown> | null | undefined): SecondmentInput {
   const input = body ?? {};
@@ -67,15 +108,15 @@ export function parseSecondmentInput(body: Record<string, unknown> | null | unde
   if (!destination) throw new SecondmentRuleError('Nhập nơi điều động đến (dự án / phòng ban).');
   if (!isUuid(input['actingManagerUserId'])) throw new SecondmentRuleError('Chọn người quản lý trực tiếp tạm thời.');
   const { fromDate, toDate } = assertDateRange(input['fromDate'], input['toDate']);
-  const projectId = input['projectId'] == null || input['projectId'] === '' ? null : input['projectId'];
-  if (projectId !== null && !isUuid(projectId)) throw new SecondmentRuleError('Dự án liên quan không hợp lệ.');
+  const projects = parseProjects(input['projects'], input['projectId'], input['projectLabel']);
   const definitionId = input['definitionId'] == null || input['definitionId'] === '' ? null : input['definitionId'];
   if (definitionId !== null && !isUuid(definitionId)) throw new SecondmentRuleError('Quy trình duyệt không hợp lệ.');
   return {
     employeeId: input['employeeId'] as string,
     destination,
-    projectId: projectId as string | null,
-    projectLabel: projectId ? clip(input['projectLabel'], 300) : null,
+    projectId: projects[0]?.id ?? null,
+    projectLabel: projects[0] ? projects[0].label || null : null,
+    projects,
     fromDate,
     toDate,
     actingManagerUserId: (input['actingManagerUserId'] as string).toLowerCase(),

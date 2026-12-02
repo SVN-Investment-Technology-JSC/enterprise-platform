@@ -6,13 +6,15 @@ import {
   type HrmSecondmentContext,
   type HrmSecondmentDisplayStatus,
   type HrmSecondmentOrder,
+  type HrmSecondmentProject,
 } from '@enterprise-platform/contracts-hrm';
 import { Popconfirm, SearchableSelect, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { hrmEmployeeOptions, type EmployeeOption } from '../hrm-api';
 import { procedureInstanceHref } from '../hrm-approval-kinds';
 import { useHrmPermissions } from '../hrm-permissions';
 import {
-  loadOpenProjects,
+  loadAllProjects,
+  projectsOf,
   secondmentActions,
   secondmentsApi,
   SECONDMENT_STATUS_TONES,
@@ -21,9 +23,17 @@ import {
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { DatePickerInput } from '../ui/date-picker-input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { SortableTable, type SortableColumn } from '../ui/my-leave/sortable-table';
+import {
+  SECONDMENT_CONTROL_HEIGHT,
+  SECONDMENT_FOOTER_BUTTON,
+  SECONDMENT_INPUT,
+  SECONDMENT_LABEL,
+  SECONDMENT_TEXTAREA,
+  SecondmentDialog,
+} from '../ui/secondment-dialog';
+import { SecondmentProjectPicker, type WorkspaceProjectOption } from '../ui/secondment-project-picker';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 import { toast } from '../ui/toast';
 
@@ -39,6 +49,7 @@ const HISTORY_LABELS: Record<string, string> = {
   REOPENED: 'Quay về chờ duyệt / nháp',
   DATES_CHANGED: 'Sửa ngày',
   ENDED_EARLY: 'Kết thúc sớm',
+  PROJECTS_CHANGED: 'Đổi dự án liên quan',
   CANCELLED: 'Huỷ lệnh',
 };
 
@@ -50,9 +61,19 @@ function todayVn(): string {
   return new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
 }
 
-const label = 'mb-1 block text-xs font-semibold text-slate-600';
-const textarea =
-  'min-h-[72px] w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
+/** Danh sách dự án liên quan trong bảng: tối đa 2 nhãn, phần còn lại là "+N" (rê chuột xem đủ). */
+function ProjectsCell({ order }: { order: HrmSecondmentOrder }) {
+  const list = projectsOf(order);
+  if (list.length === 0) return null;
+  const shown = list.slice(0, 2).map((project) => project.label || project.id);
+  const rest = list.length - shown.length;
+  return (
+    <span className="text-[12px] text-blue-700" title={list.map((project) => project.label || project.id).join('\n')}>
+      Dự án: {shown.join(' · ')}
+      {rest > 0 ? <span className="ml-1 rounded-full bg-blue-50 px-1.5 py-0.5 font-semibold">+{rest}</span> : null}
+    </span>
+  );
+}
 
 /** Lệnh điều động: HCNS lập lệnh, gửi duyệt qua Quy trình, theo dõi hiệu lực và quản lý trực tiếp tạm thời (QLTT). */
 export default function SecondmentsScreen() {
@@ -68,6 +89,7 @@ export default function SecondmentsScreen() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [detail, setDetail] = useState<HrmSecondmentOrder | null>(null);
   const [dates, setDates] = useState<{ order: HrmSecondmentOrder; mode: 'dates' | 'end' } | null>(null);
+  const [editingProjects, setEditingProjects] = useState<HrmSecondmentOrder | null>(null);
   const [cancelling, setCancelling] = useState<HrmSecondmentOrder | null>(null);
   const [busy, setBusy] = useState('');
 
@@ -100,7 +122,7 @@ export default function SecondmentsScreen() {
     const q = search.trim().toLocaleLowerCase('vi');
     if (!q) return rows;
     return rows.filter((row) =>
-      `${row.code} ${row.employeeName ?? ''} ${row.employeeCode ?? ''} ${row.destination} ${row.projectLabel ?? ''} ${row.actingManagerName ?? ''}`
+      `${row.code} ${row.employeeName ?? ''} ${row.employeeCode ?? ''} ${row.destination} ${projectsOf(row).map((project) => project.label).join(' ')} ${row.actingManagerName ?? ''}`
         .toLocaleLowerCase('vi')
         .includes(q),
     );
@@ -121,6 +143,16 @@ export default function SecondmentsScreen() {
       void reload();
     } finally {
       setBusy('');
+    }
+  };
+
+  /** Sau khi đổi dự án: nếu chi tiết đang mở thì nạp lại để thấy dòng lịch sử mới. */
+  const openDetailIfOpen = async (order: HrmSecondmentOrder) => {
+    if (detail?.id !== order.id) return;
+    try {
+      setDetail(await secondmentsApi.get(order.id));
+    } catch {
+      // giữ bản vừa lưu
     }
   };
 
@@ -154,7 +186,7 @@ export default function SecondmentsScreen() {
       render: (row) => (
         <div>
           <span className="block">{row.destination}</span>
-          {row.projectLabel ? <span className="text-[12px] text-blue-700">Dự án: {row.projectLabel}</span> : null}
+          <ProjectsCell order={row} />
         </div>
       ),
     },
@@ -220,6 +252,11 @@ export default function SecondmentsScreen() {
         {canManage && a.changeDates ? (
           <Button size="sm" variant="outline" className="h-7 text-xs" disabled={disabled} onClick={() => setDates({ order, mode: 'dates' })}>
             Sửa ngày
+          </Button>
+        ) : null}
+        {canManage ? (
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={disabled} onClick={() => setEditingProjects(order)}>
+            Dự án
           </Button>
         ) : null}
         {canManage && a.endEarly ? (
@@ -331,6 +368,17 @@ export default function SecondmentsScreen() {
           }}
         />
       ) : null}
+      {editingProjects ? (
+        <ProjectsDialog
+          order={editingProjects}
+          onClose={() => setEditingProjects(null)}
+          onSaved={(order) => {
+            replace(order);
+            setEditingProjects(null);
+            void openDetailIfOpen(order);
+          }}
+        />
+      ) : null}
       {cancelling ? (
         <CancelDialog
           order={cancelling}
@@ -343,28 +391,39 @@ export default function SecondmentsScreen() {
       ) : null}
 
       <Sheet open={detail !== null} onOpenChange={(open) => (!open ? setDetail(null) : undefined)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl" data-testid="secondment-detail">
           {detail ? (
             <>
-              <SheetHeader>
-                <SheetTitle className="flex items-center gap-2">
+              <SheetHeader className="px-6 py-4">
+                <SheetTitle className="flex items-center gap-2 text-lg">
                   <ArrowRightLeft className="size-4 text-blue-600" /> Lệnh điều động {detail.code}
                 </SheetTitle>
                 <SheetDescription>
                   {detail.employeeName} → {detail.destination}
                 </SheetDescription>
               </SheetHeader>
-              <div className="space-y-3 p-4 text-sm">
+              <div className="space-y-4 px-6 py-5 text-sm">
                 <StatusBadge status={detail.displayStatus} />
-                <dl className="grid grid-cols-[150px_1fr] gap-x-3 gap-y-2">
+                <dl className="grid grid-cols-[150px_1fr] gap-x-4 gap-y-3">
                   <dt className="text-slate-500">Nhân viên</dt>
                   <dd className="font-semibold">{detail.employeeName}</dd>
                   <dt className="text-slate-500">Nơi đến</dt>
                   <dd>{detail.destination}</dd>
-                  {detail.projectLabel ? (
+                  {projectsOf(detail).length > 0 ? (
                     <>
                       <dt className="text-slate-500">Dự án liên quan</dt>
-                      <dd>{detail.projectLabel}</dd>
+                      <dd>
+                        <ul className="space-y-1" data-testid="secondment-detail-projects">
+                          {projectsOf(detail).map((project) => (
+                            <li key={project.id}>{project.label || project.id}</li>
+                          ))}
+                        </ul>
+                        {canManage ? (
+                          <button type="button" className="mt-2 text-xs text-blue-700 hover:underline" onClick={() => setEditingProjects(detail)}>
+                            Sửa dự án liên quan
+                          </button>
+                        ) : null}
+                      </dd>
                     </>
                   ) : null}
                   <dt className="text-slate-500">Thời gian</dt>
@@ -440,11 +499,12 @@ function CreateDialog({
   onCreated: (order: HrmSecondmentOrder) => void;
 }) {
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
-  const [projects, setProjects] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [projects, setProjects] = useState<WorkspaceProjectOption[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
   const [employeeId, setEmployeeId] = useState('');
   const [managerUserId, setManagerUserId] = useState('');
   const [destination, setDestination] = useState('');
-  const [projectId, setProjectId] = useState('');
+  const [selectedProjects, setSelectedProjects] = useState<HrmSecondmentProject[]>([]);
   const [fromDate, setFromDate] = useState(todayVn());
   const [toDate, setToDate] = useState('');
   const [reason, setReason] = useState('');
@@ -454,7 +514,9 @@ function CreateDialog({
 
   useEffect(() => {
     void hrmEmployeeOptions().then(setEmployees).catch(() => setEmployees([]));
-    void loadOpenProjects().then(setProjects);
+    void loadAllProjects()
+      .then(setProjects)
+      .finally(() => setProjectsLoading(false));
   }, []);
 
   const employeeOptions = employees.map((e) => ({ value: e.value, label: e.label, description: e.department ?? undefined }));
@@ -463,19 +525,16 @@ function CreateDialog({
   const managerOptions = employees
     .filter((e) => e.userId && e.userId !== employeeUserId)
     .map((e) => ({ value: e.userId as string, label: e.label, description: e.department ?? undefined }));
-  const projectOptions = projects.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` }));
   const procedureOptions = (context?.procedures ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.code})` }));
 
   const submit = async (send: boolean) => {
     setSaving(true);
     setError('');
     try {
-      const project = projects.find((p) => p.id === projectId);
       const order = await secondmentsApi.create({
         employeeId,
         destination,
-        projectId: projectId || null,
-        projectLabel: project ? `${project.code} - ${project.name}` : null,
+        projects: selectedProjects,
         fromDate,
         toDate,
         actingManagerUserId: managerUserId,
@@ -494,76 +553,150 @@ function CreateDialog({
 
   const ready = employeeId && managerUserId && destination.trim() && fromDate && toDate;
   return (
-    <Dialog open onOpenChange={(open) => (!open && !saving ? onClose() : undefined)}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Lập lệnh điều động</DialogTitle>
-        </DialogHeader>
-        <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2">
-          <div className="md:col-span-2">
-            <span className={label}>Nhân viên được điều động *</span>
-            <SearchableSelect height={38} options={employeeOptions} value={employeeId} placeholder="Chọn nhân viên" onChange={setEmployeeId} />
-          </div>
-          <div className="md:col-span-2">
-            <label className={label} htmlFor="secondment-destination">
-              Nơi điều động đến (dự án / phòng ban) *
-            </label>
-            <Input id="secondment-destination" value={destination} onChange={(event) => setDestination(event.target.value)} />
-          </div>
-          <div className="md:col-span-2">
-            <span className={label}>Dự án liên quan (không bắt buộc)</span>
-            <SearchableSelect height={38} options={projectOptions} value={projectId} placeholder="Chọn dự án" clearable onChange={setProjectId} />
-          </div>
-          <div>
-            <span className={label}>Từ ngày *</span>
-            <DatePickerInput height={38} value={fromDate} onChange={setFromDate} aria-label="Từ ngày" />
-          </div>
-          <div>
-            <span className={label}>Đến ngày *</span>
-            <DatePickerInput height={38} value={toDate} min={fromDate} onChange={setToDate} aria-label="Đến ngày" />
-          </div>
-          <div className="md:col-span-2">
-            <span className={label}>Người quản lý trực tiếp tạm thời (QLTT) *</span>
-            <SearchableSelect height={38} options={managerOptions} value={managerUserId} placeholder="Chọn người" onChange={setManagerUserId} />
-          </div>
-          <div className="md:col-span-2">
-            <span className={label}>Quy trình duyệt</span>
-            <SearchableSelect
-              height={38}
-              options={procedureOptions}
-              value={definitionId}
-              placeholder={procedureOptions.length ? 'Chọn quy trình' : 'Chưa có quy trình nào được chọn trong cài đặt'}
-              onChange={setDefinitionId}
-            />
-          </div>
-          <div className="md:col-span-2">
-            <label className={label} htmlFor="secondment-reason">
-              Lý do
-            </label>
-            <textarea id="secondment-reason" className={textarea} value={reason} onChange={(event) => setReason(event.target.value)} />
-          </div>
-          <p className="text-[12px] text-slate-500 md:col-span-2">
-            Hồ sơ duyệt được mở thay nhân viên được điều động (họ là người khởi tạo, bạn là người tạo thay). Ngày bắt đầu có thể ở quá khứ.
-          </p>
-          {error ? (
-            <p role="alert" className="text-xs font-semibold text-rose-600 md:col-span-2">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-slate-100 p-3">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>
+    <SecondmentDialog
+      title="Lập lệnh điều động"
+      description="Điều động một nhân viên tới dự án hoặc phòng ban khác trong một khoảng ngày."
+      busy={saving}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="outline" className={SECONDMENT_FOOTER_BUTTON} onClick={onClose} disabled={saving}>
             Huỷ
           </Button>
-          <Button variant="outline" size="sm" disabled={!ready || saving} onClick={() => void submit(false)}>
+          <Button variant="outline" className={SECONDMENT_FOOTER_BUTTON} disabled={!ready || saving} onClick={() => void submit(false)}>
             Lưu nháp
           </Button>
-          <Button size="sm" disabled={!ready || !definitionId || saving} onClick={() => void submit(true)}>
+          <Button className={`${SECONDMENT_FOOTER_BUTTON} font-semibold`} disabled={!ready || !definitionId || saving} onClick={() => void submit(true)}>
             {saving ? 'Đang gửi…' : 'Lập lệnh và gửi duyệt'}
           </Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-1 gap-x-5 gap-y-5 md:grid-cols-2">
+        <div className="md:col-span-2">
+          <span className={SECONDMENT_LABEL}>Nhân viên được điều động *</span>
+          <SearchableSelect height={SECONDMENT_CONTROL_HEIGHT} options={employeeOptions} value={employeeId} placeholder="Chọn nhân viên" onChange={setEmployeeId} />
         </div>
-      </DialogContent>
-    </Dialog>
+        <div className="md:col-span-2">
+          <label className={SECONDMENT_LABEL} htmlFor="secondment-destination">
+            Nơi điều động đến (dự án / phòng ban) *
+          </label>
+          <Input id="secondment-destination" className={SECONDMENT_INPUT} value={destination} onChange={(event) => setDestination(event.target.value)} />
+        </div>
+        <div className="md:col-span-2">
+          <span className={SECONDMENT_LABEL}>Dự án liên quan (không bắt buộc, chọn một hoặc nhiều)</span>
+          <SecondmentProjectPicker projects={projects} value={selectedProjects} onChange={setSelectedProjects} loading={projectsLoading} disabled={saving} />
+        </div>
+        <div>
+          <span className={SECONDMENT_LABEL}>Từ ngày *</span>
+          <DatePickerInput height={SECONDMENT_CONTROL_HEIGHT} value={fromDate} onChange={setFromDate} aria-label="Từ ngày" />
+        </div>
+        <div>
+          <span className={SECONDMENT_LABEL}>Đến ngày *</span>
+          <DatePickerInput height={SECONDMENT_CONTROL_HEIGHT} value={toDate} min={fromDate} onChange={setToDate} aria-label="Đến ngày" />
+        </div>
+        <div>
+          <span className={SECONDMENT_LABEL}>Người quản lý trực tiếp tạm thời (QLTT) *</span>
+          <SearchableSelect height={SECONDMENT_CONTROL_HEIGHT} options={managerOptions} value={managerUserId} placeholder="Chọn người" onChange={setManagerUserId} />
+        </div>
+        <div>
+          <span className={SECONDMENT_LABEL}>Quy trình duyệt</span>
+          <SearchableSelect
+            height={SECONDMENT_CONTROL_HEIGHT}
+            options={procedureOptions}
+            value={definitionId}
+            placeholder={procedureOptions.length ? 'Chọn quy trình' : 'Chưa có quy trình nào được chọn trong cài đặt'}
+            onChange={setDefinitionId}
+          />
+        </div>
+        <div className="md:col-span-2">
+          <label className={SECONDMENT_LABEL} htmlFor="secondment-reason">
+            Lý do
+          </label>
+          <textarea id="secondment-reason" className={SECONDMENT_TEXTAREA} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </div>
+        <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-[13px] leading-5 text-slate-600 md:col-span-2">
+          Hồ sơ duyệt được mở thay nhân viên được điều động (họ là người khởi tạo, bạn là người tạo thay). Ngày bắt đầu có thể ở quá khứ.
+        </p>
+        {error ? (
+          <p role="alert" className="text-sm font-semibold text-rose-600 md:col-span-2">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </SecondmentDialog>
+  );
+}
+
+/** Đổi danh sách dự án liên quan của một lệnh (mọi trạng thái; chỉ là thông tin lưu trữ nên không cần duyệt lại). */
+function ProjectsDialog({
+  order,
+  onClose,
+  onSaved,
+}: {
+  order: HrmSecondmentOrder;
+  onClose: () => void;
+  onSaved: (order: HrmSecondmentOrder) => void;
+}) {
+  const [projects, setProjects] = useState<WorkspaceProjectOption[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [selected, setSelected] = useState<HrmSecondmentProject[]>([...projectsOf(order)]);
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    void loadAllProjects()
+      .then(setProjects)
+      .finally(() => setProjectsLoading(false));
+  }, []);
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const next = await secondmentsApi.changeProjects(order.id, { projects: selected, reason: reason || undefined });
+      toast.success('Đã lưu dự án liên quan');
+      onSaved(next);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không lưu được.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SecondmentDialog
+      title={`Dự án liên quan của ${order.code}`}
+      description="Thông tin lưu trữ: đổi không cần duyệt lại và không ảnh hưởng quyền, người duyệt hay quản lý tạm thời."
+      busy={saving}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="outline" className={SECONDMENT_FOOTER_BUTTON} onClick={onClose} disabled={saving}>
+            Đóng
+          </Button>
+          <Button className={`${SECONDMENT_FOOTER_BUTTON} font-semibold`} disabled={saving} onClick={() => void save()}>
+            {saving ? 'Đang lưu…' : 'Lưu'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <div>
+          <span className={SECONDMENT_LABEL}>Dự án liên quan</span>
+          <SecondmentProjectPicker projects={projects} value={selected} onChange={setSelected} loading={projectsLoading} disabled={saving} />
+        </div>
+        <div>
+          <label className={SECONDMENT_LABEL} htmlFor="secondment-projects-reason">
+            Ghi chú (không bắt buộc)
+          </label>
+          <textarea id="secondment-projects-reason" className={SECONDMENT_TEXTAREA} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </div>
+        {error ? (
+          <p role="alert" className="text-sm font-semibold text-rose-600">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </SecondmentDialog>
   );
 }
 
@@ -600,50 +733,52 @@ function DatesDialog({
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => (!open && !saving ? onClose() : undefined)}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{mode === 'end' ? `Kết thúc sớm ${order.code}` : `Sửa ngày ${order.code}`}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3 p-4">
-          {order.status === 'EFFECTIVE' ? (
-            <p className="rounded-lg bg-blue-50 p-2 text-[12px] text-blue-800">
-              Lệnh đã duyệt: đổi ngày không cần duyệt lại. Quản lý trực tiếp tạm thời và người duyệt các đơn đang chờ đổi theo ngày mới; nhân
-              viên, QLTT và quản lý cũ được báo.
-            </p>
-          ) : null}
-          {mode === 'dates' ? (
-            <div>
-              <span className={label}>Từ ngày</span>
-              <DatePickerInput height={38} value={fromDate} onChange={setFromDate} aria-label="Từ ngày" allowClear={false} />
-            </div>
-          ) : null}
-          <div>
-            <span className={label}>{mode === 'end' ? 'Ngày cuối cùng còn điều động' : 'Đến ngày'}</span>
-            <DatePickerInput height={38} value={toDate} min={fromDate} onChange={setToDate} aria-label="Đến ngày" allowClear={false} />
-          </div>
-          <div>
-            <label className={label} htmlFor="secondment-date-reason">
-              Lý do
-            </label>
-            <textarea id="secondment-date-reason" className={textarea} value={reason} onChange={(event) => setReason(event.target.value)} />
-          </div>
-          {error ? (
-            <p role="alert" className="text-xs font-semibold text-rose-600">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-slate-100 p-3">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>
+    <SecondmentDialog
+      size="compact"
+      title={mode === 'end' ? `Kết thúc sớm ${order.code}` : `Sửa ngày ${order.code}`}
+      busy={saving}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="outline" className={SECONDMENT_FOOTER_BUTTON} onClick={onClose} disabled={saving}>
             Đóng
           </Button>
-          <Button size="sm" disabled={saving || !toDate || !fromDate} onClick={() => void save()}>
-            {saving ? 'Đang lưu…' : 'Lưu'}
+          <Button className={`${SECONDMENT_FOOTER_BUTTON} font-semibold`} disabled={saving || !toDate} onClick={() => void save()}>
+            Lưu
           </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {order.status === 'EFFECTIVE' ? (
+          <p className="rounded-lg bg-blue-50 px-3 py-2.5 text-[13px] leading-5 text-blue-800">
+            Lệnh đã duyệt: đổi ngày không cần duyệt lại. Quản lý trực tiếp tạm thời và người duyệt các đơn đang chờ đổi theo ngày mới; nhân
+            viên, QLTT và quản lý cũ được báo.
+          </p>
+        ) : null}
+        {mode === 'dates' ? (
+          <div>
+            <span className={SECONDMENT_LABEL}>Từ ngày</span>
+            <DatePickerInput height={SECONDMENT_CONTROL_HEIGHT} value={fromDate} onChange={setFromDate} aria-label="Từ ngày" allowClear={false} />
+          </div>
+        ) : null}
+        <div>
+          <span className={SECONDMENT_LABEL}>{mode === 'end' ? 'Ngày cuối cùng còn điều động' : 'Đến ngày'}</span>
+          <DatePickerInput height={SECONDMENT_CONTROL_HEIGHT} value={toDate} min={fromDate} onChange={setToDate} aria-label="Đến ngày" allowClear={false} />
         </div>
-      </DialogContent>
-    </Dialog>
+        <div>
+          <label className={SECONDMENT_LABEL} htmlFor="secondment-date-reason">
+            Lý do
+          </label>
+          <textarea id="secondment-date-reason" className={SECONDMENT_TEXTAREA} value={reason} onChange={(event) => setReason(event.target.value)} />
+        </div>
+        {error ? (
+          <p role="alert" className="text-sm font-semibold text-rose-600">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </SecondmentDialog>
   );
 }
 
@@ -664,41 +799,45 @@ function CancelDialog({ order, onClose, onSaved }: { order: HrmSecondmentOrder; 
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => (!open && !saving ? onClose() : undefined)}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Huỷ lệnh {order.code}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3 p-4">
-          <p className="text-[12px] text-slate-600">
-            {order.status === 'PENDING'
-              ? 'Hồ sơ duyệt đang chạy sẽ bị huỷ theo.'
-              : order.status === 'EFFECTIVE'
-                ? 'Quản lý trực tiếp tạm thời bị gỡ ngay; các đơn đang chờ quay về quản lý cũ.'
-                : 'Lệnh nháp sẽ bị huỷ.'}
-          </p>
-          <label className={label} htmlFor="secondment-cancel-reason">
-            Lý do huỷ *
-          </label>
-          <textarea id="secondment-cancel-reason" className={textarea} value={reason} onChange={(event) => setReason(event.target.value)} />
-          {error ? (
-            <p role="alert" className="text-xs font-semibold text-rose-600">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-slate-100 p-3">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>
+    <SecondmentDialog
+      size="compact"
+      title={`Huỷ lệnh ${order.code}`}
+      busy={saving}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="outline" className={SECONDMENT_FOOTER_BUTTON} onClick={onClose} disabled={saving}>
             Đóng
           </Button>
           <Popconfirm title="Huỷ lệnh điều động này?" okText="Huỷ lệnh" cancelText="Giữ lại" onConfirm={() => void save()}>
-            <Button variant="destructive" size="sm" disabled={saving || !reason.trim()}>
+            <Button variant="destructive" className={SECONDMENT_FOOTER_BUTTON} disabled={saving || !reason.trim()}>
               Huỷ lệnh
             </Button>
           </Popconfirm>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-[13px] leading-5 text-slate-600">
+          {order.status === 'PENDING'
+            ? 'Hồ sơ duyệt đang chạy sẽ bị huỷ theo.'
+            : order.status === 'EFFECTIVE'
+              ? 'Quản lý trực tiếp tạm thời bị gỡ ngay; các đơn đang chờ quay về quản lý cũ.'
+              : 'Lệnh nháp sẽ bị huỷ.'}
+        </p>
+        <div>
+          <label className={SECONDMENT_LABEL} htmlFor="secondment-cancel-reason">
+            Lý do huỷ *
+          </label>
+          <textarea id="secondment-cancel-reason" className={SECONDMENT_TEXTAREA} value={reason} onChange={(event) => setReason(event.target.value)} />
         </div>
-      </DialogContent>
-    </Dialog>
+        {error ? (
+          <p role="alert" className="text-sm font-semibold text-rose-600">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </SecondmentDialog>
   );
 }
 
@@ -738,47 +877,49 @@ function SettingsDialog({
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => (!open && !saving ? onClose() : undefined)}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Quy trình duyệt lệnh điều động</DialogTitle>
-        </DialogHeader>
-        <div className="max-h-[60vh] space-y-2 overflow-y-auto p-4">
-          <p className="text-[12px] text-slate-500">
-            Chọn các quy trình được dùng cho lệnh điều động và quy trình mặc định. Chưa chọn gì thì mọi quy trình đã công bố đều chọn được.
-          </p>
-          {all.map((item) => (
-            <label key={item.id} className="flex items-center gap-2 rounded-lg border border-slate-100 px-3 py-2 text-sm">
-              <input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)} />
-              <span className="flex-1">
-                {item.name} <span className="text-[12px] text-slate-400">({item.code})</span>
-              </span>
-              <input
-                type="radio"
-                name="secondment-default-definition"
-                aria-label={`Mặc định: ${item.name}`}
-                disabled={!selected.includes(item.id)}
-                checked={def === item.id}
-                onChange={() => setDef(item.id)}
-              />
-              <span className="text-[12px] text-slate-500">Mặc định</span>
-            </label>
-          ))}
-          {error ? (
-            <p role="alert" className="text-xs font-semibold text-rose-600">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-slate-100 p-3">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>
+    <SecondmentDialog
+      size="medium"
+      title="Quy trình duyệt lệnh điều động"
+      busy={saving}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="outline" className={SECONDMENT_FOOTER_BUTTON} onClick={onClose} disabled={saving}>
             Đóng
           </Button>
-          <Button size="sm" disabled={saving} onClick={() => void save()}>
+          <Button className={`${SECONDMENT_FOOTER_BUTTON} font-semibold`} disabled={saving} onClick={() => void save()}>
             Lưu
           </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-[13px] leading-5 text-slate-500">
+          Chọn các quy trình được dùng cho lệnh điều động và quy trình mặc định. Chưa chọn gì thì mọi quy trình đã công bố đều chọn được.
+        </p>
+        {all.map((item) => (
+          <label key={item.id} className="flex items-center gap-3 rounded-lg border border-slate-100 px-3.5 py-3 text-sm">
+            <input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)} />
+            <span className="flex-1">
+              {item.name} <span className="text-[12px] text-slate-400">({item.code})</span>
+            </span>
+            <input
+              type="radio"
+              name="secondment-default-definition"
+              aria-label={`Mặc định: ${item.name}`}
+              disabled={!selected.includes(item.id)}
+              checked={def === item.id}
+              onChange={() => setDef(item.id)}
+            />
+            <span className="text-[12px] text-slate-500">Mặc định</span>
+          </label>
+        ))}
+        {error ? (
+          <p role="alert" className="text-sm font-semibold text-rose-600">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </SecondmentDialog>
   );
 }

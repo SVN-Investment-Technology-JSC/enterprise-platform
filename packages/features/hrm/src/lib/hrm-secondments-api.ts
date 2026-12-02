@@ -1,10 +1,12 @@
 'use client';
 import type {
+  ChangeHrmSecondmentProjectsPayload,
   CreateHrmSecondmentPayload,
   HrmSecondmentContext,
   HrmSecondmentDisplayStatus,
   HrmSecondmentOrder,
   HrmSecondmentProcedureOption,
+  HrmSecondmentProject,
   HrmSecondmentSettings,
 } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from './hrm-api';
@@ -45,6 +47,13 @@ export const secondmentsApi = {
         body: JSON.stringify(body),
       })
     ).data,
+  changeProjects: async (id: string, body: ChangeHrmSecondmentProjectsPayload) =>
+    (
+      await hrmFetch<{ data: HrmSecondmentOrder }>(`/secondments/${encodeURIComponent(id)}/projects`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+    ).data,
   endEarly: async (id: string, body: { endDate: string; reason?: string }) =>
     (
       await hrmFetch<{ data: HrmSecondmentOrder }>(`/secondments/${encodeURIComponent(id)}/end-early`, {
@@ -63,8 +72,17 @@ export const secondmentsApi = {
     (await hrmFetch<{ data: HrmSecondmentOrder }>(`/secondments/${encodeURIComponent(id)}/sync`, { method: 'POST' })).data,
 };
 
-/** Dự án Workspace còn mở mà người dùng thấy được, cho ô "Dự án liên quan" (lỗi / chưa bật Workspace: rỗng). */
-export async function loadOpenProjects(): Promise<{ id: string; code: string; name: string }[]> {
+/** Các dự án liên quan của lệnh (bản api cũ chỉ có projectId / projectLabel thì lấy từ đó). */
+export function projectsOf(order: Pick<HrmSecondmentOrder, 'projects' | 'projectId' | 'projectLabel'>): readonly HrmSecondmentProject[] {
+  if (order.projects && order.projects.length > 0) return order.projects;
+  return order.projectId ? [{ id: order.projectId, label: order.projectLabel ?? '' }] : [];
+}
+
+/**
+ * TOÀN BỘ dự án Workspace người dùng xem được (kể cả đã hoàn thành / đã huỷ), cho ô "Dự án liên quan" chỉ để lưu trữ (lỗi / chưa
+ * bật Workspace: rỗng). Xếp theo mã dự án.
+ */
+export async function loadAllProjects(): Promise<{ id: string; code: string; name: string; status: string }[]> {
   const rows: { id: string; code: string; name: string; status: string }[] = [];
   try {
     for (let page = 1; page <= 20; page += 1) {
@@ -81,10 +99,7 @@ export async function loadOpenProjects(): Promise<{ id: string; code: string; na
   } catch {
     return [];
   }
-  return rows
-    .filter((row) => !['completed', 'cancelled'].includes(row.status))
-    .map(({ id, code, name }) => ({ id, code, name }))
-    .sort((a, b) => a.code.localeCompare(b.code));
+  return rows.map(({ id, code, name, status }) => ({ id, code, name, status })).sort((a, b) => a.code.localeCompare(b.code));
 }
 
 export const SECONDMENT_STATUS_TONES: Readonly<Record<HrmSecondmentDisplayStatus, string>> = {

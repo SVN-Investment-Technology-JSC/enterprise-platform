@@ -628,6 +628,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0095-hrm-secondment-orders',
       path: 'tenant/hrm/0095-hrm-secondment-orders.sql',
     },
+    {
+      version: '0096-hrm-secondment-projects',
+      path: 'tenant/hrm/0096-hrm-secondment-projects.sql',
+    },
   ],
   inventory: [
     { version: '0001-inventory', path: 'tenant/inventory/0001-inventory.sql' },
