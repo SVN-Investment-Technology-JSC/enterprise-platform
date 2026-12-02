@@ -58,6 +58,8 @@ services:
 
   tenant-db:
     image: postgres:17-alpine
+    # Chat và worker dùng nhiều kết nối hơn (pool api/worker tăng sau bài đo tải): mặc định 100 không đủ khi nhiều bản api và worker chạy.
+    command: ['postgres', '-c', 'max_connections=300']
     environment:
       POSTGRES_USER: tenant
       POSTGRES_PASSWORD: ${TENANT_DB_PASSWORD:?}
