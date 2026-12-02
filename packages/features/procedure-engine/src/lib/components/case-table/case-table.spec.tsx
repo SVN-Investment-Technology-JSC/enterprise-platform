@@ -15,7 +15,7 @@ import {
   type InlineActionKind,
 } from '../../procedure-overview';
 import { useInstanceProjects } from '../use-instance-project';
-import { CaseBulkBar, CaseTable, ColumnSettings, useCaseTable } from './case-table';
+import { CaseBulkBar, CasePager, CaseTable, ColumnSettings, pageWindow, useCaseTable } from './case-table';
 
 /**
  * Bảng hồ sơ dùng chung (`case-table`), chạy qua một khung tối giản: các luật của bảng (thao tác trên dòng, cột, sắp
@@ -447,5 +447,52 @@ describe('CaseTable - bảng hồ sơ dùng chung', () => {
       expect(mocked.bulkProcedureAction).toHaveBeenCalledWith('reject', ['1'], 'Sai đơn giá');
       expect(screen.getByText('Đã không duyệt (huỷ) 1 hồ sơ')).toBeTruthy();
     });
+  });
+});
+
+describe('pageWindow — dãy số trang', () => {
+  it('ít trang thì liệt kê hết', () => {
+    expect(pageWindow(1, 1)).toEqual([1]);
+    expect(pageWindow(2, 5)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('nhiều trang: luôn có trang đầu, cuối và hai trang quanh trang hiện tại, chỗ cách quãng là gap', () => {
+    expect(pageWindow(1, 244)).toEqual([1, 2, 'gap', 244]);
+    expect(pageWindow(100, 244)).toEqual([1, 'gap', 99, 100, 101, 'gap', 244]);
+    expect(pageWindow(244, 244)).toEqual([1, 'gap', 243, 244]);
+  });
+
+  it('cách đúng một trang thì hiện luôn trang đó thay vì "…"', () => {
+    expect(pageWindow(4, 20)).toEqual([1, 2, 3, 4, 5, 'gap', 20]);
+  });
+
+  it('trang ngoài khoảng được kẹp lại', () => {
+    expect(pageWindow(0, 10)).toEqual([1, 2, 'gap', 10]);
+    expect(pageWindow(99, 10)).toEqual([1, 'gap', 9, 10]);
+  });
+});
+
+describe('CasePager có số trang', () => {
+  it('bấm số trang, trang cuối và nhảy tới trang; khoá nút khi đang nạp', () => {
+    const onPage = jest.fn();
+    const { rerender } = render(<CasePager numbered page={3} pageCount={244} onPage={onPage} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Trang 4' }));
+    expect(onPage).toHaveBeenLastCalledWith(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Trang cuối' }));
+    expect(onPage).toHaveBeenLastCalledWith(244);
+    fireEvent.change(screen.getByLabelText('Đến trang'), { target: { value: '500' } });
+    fireEvent.submit(screen.getByLabelText('Đến trang').closest('form') as HTMLFormElement);
+    expect(onPage).toHaveBeenLastCalledWith(244);
+    expect(screen.getByRole('button', { name: 'Trang 3' }).getAttribute('aria-current')).toBe('page');
+    onPage.mockClear();
+    rerender(<CasePager numbered disabled page={3} pageCount={244} onPage={onPage} />);
+    expect((screen.getByRole('button', { name: 'Trang 4' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Trang sau' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('không numbered: giữ dạng cũ "Trang x / y", không có ô nhảy trang', () => {
+    render(<CasePager page={2} pageCount={5} onPage={jest.fn()} />);
+    expect(screen.getByText('Trang 2 / 5')).toBeTruthy();
+    expect(screen.queryByLabelText('Đến trang')).toBeNull();
   });
 });
