@@ -112,8 +112,8 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
   const { people, byId } = usePeople();
   const connected = useRealtimeStatus();
   const chatBrand = useBrandSlot('module.chat');
-  // Mở khung chat lên là chế độ phóng to; nút thu nhỏ đưa về cỡ ~70% màn hình.
-  const [expanded, setExpanded] = useState(true);
+  // Mở khung chat lên ở cỡ thu nhỏ (~70% màn hình); bấm Phóng to mới mở rộng.
+  const [expanded, setExpanded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
