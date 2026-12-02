@@ -431,6 +431,19 @@ describe('procedureMentionEvents (thông báo "bạn được nhắc")', () => {
     expect(mentionEvents(old, old)).toEqual([]);
   });
 
+  it('sửa trao đổi: chỉ người MỚI được nhắc nhận thông báo, người đã được báo thì không báo lại', () => {
+    const old = instance({ activity: [activity('c1', { mentions: ['user-b'] })] });
+    const edited = instance({
+      activity: [activity('c1', { mentions: ['user-b', 'user-c'], editedAt: '2026-10-01T08:05:00.000Z', comment: 'Nhờ @B và @C' })],
+    });
+    const [event] = mentionEvents(old, edited);
+    expect(event.payload.mentionedUserIds).toEqual(['user-c']);
+    expect(mentionEvents(old, instance({ activity: [activity('c1', { mentions: ['user-b'], editedAt: '2026-10-01T08:05:00.000Z' })] }))).toEqual([]);
+    // Sửa bỏ bớt người được nhắc: không báo gì.
+    const trimmed = instance({ activity: [activity('c1', { mentions: [], editedAt: '2026-10-01T08:05:00.000Z' })] });
+    expect(mentionEvents(old, trimmed)).toEqual([]);
+  });
+
   it('không báo khi trao đổi không nhắc ai, hoặc khi mục không phải trao đổi', () => {
     const plain = instance({ activity: [activity('c1')] });
     const approve = instance({

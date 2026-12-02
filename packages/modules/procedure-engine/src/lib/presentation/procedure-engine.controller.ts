@@ -8,6 +8,8 @@ import type {
   CreateProcedureDefinitionRequest,
   CreateProcedureDelegationRequest,
   CreateProcedureInstanceRequest,
+  DeleteProcedureCommentRequest,
+  EditProcedureCommentRequest,
   PostProcedureCommentRequest,
   ProcedureBulkActionRequest,
   ProcedureDefinitionBulkActions,
@@ -477,6 +479,36 @@ export class ProcedureEngineController {
   ) {
     return this.execute(() =>
       this.procedures.postComment(this.actor(request), instanceId, input),
+    );
+  }
+
+  /** Sửa trao đổi của chính mình trong 15 phút sau khi gửi (người nhắc tên mới nhận thông báo, người cũ không nhận lại). */
+  @Patch('instances/:instanceId/comments/:commentId')
+  editComment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('commentId') commentId: string,
+    @Body() input: EditProcedureCommentRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.editComment(this.actor(request), instanceId, commentId, input),
+    );
+  }
+
+  /**
+   * Xoá trao đổi: người viết hoặc quản trị quy trình. Dùng POST thay vì DELETE để mang lý do (tuỳ chọn) trong body. Trao đổi biến mất
+   * khỏi mọi phản hồi; chỉ còn dấu vết kiểm toán không mang nội dung.
+   */
+  @Post('instances/:instanceId/comments/:commentId/delete')
+  @HttpCode(200)
+  deleteComment(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Param('commentId') commentId: string,
+    @Body() input: DeleteProcedureCommentRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.deleteComment(this.actor(request), instanceId, commentId, input),
     );
   }
 

@@ -4,6 +4,7 @@ import {
   CHAT_FEED_PAGE_SIZES,
   CHAT_FEED_SEARCH_MAX_LENGTH,
   CHAT_FEED_THREAD_LIMIT,
+  CHAT_INBOX_PAGE_SIZE,
   CHAT_JUMP_CONTEXT_MESSAGES,
   CHAT_JUMP_MAX_MESSAGES,
   CHAT_PAGE_SIZE,
@@ -14,6 +15,8 @@ import {
   MAX_CHAT_ATTACHMENTS,
   MAX_CHAT_BODY_LENGTH,
   type ChatEntityType,
+  type ChatInboxPage,
+  type ChatInboxUnread,
   type ChatMessage,
   type ChatMessageLocation,
   type ChatTimelineFilter,
@@ -36,7 +39,7 @@ import {
   WorkItemNotFoundError,
   WorkspaceValidationError,
 } from '../domain/workspace.error.js';
-import { requireProjectRole, type ProjectService } from './project.service.js';
+import { requireProjectRole, seesAllProjects, type ProjectService } from './project.service.js';
 import { canSeeTaskDocument } from './standalone-task-access.js';
 import type { WorkspaceActor } from './workspace.application.js';
 import type { ProjectTimelineQuery, WorkspaceStore } from './workspace-store.port.js';
@@ -45,6 +48,12 @@ import type { ProjectTimelineQuery, WorkspaceStore } from './workspace-store.por
 const MAX_FEED_PAGE = 100_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Số kênh tối đa một trang hộp thư trao đổi công việc. */
+const MAX_INBOX_PAGE_SIZE = 50;
+
+/** Mốc phân trang hộp thư: ISO, có thể kèm `|id kênh` (xem `nextBefore` của `ChatInboxPage`). */
+const INBOX_CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))(?:\|([0-9a-f-]{36}))?$/i;
 
 export class ChatService {
   constructor(
@@ -110,6 +119,39 @@ export class ChatService {
   }
 
   /**
+   * Hộp thư trao đổi công việc của người gọi: các trao đổi công việc có liên quan tới họ (phụ trách, cùng làm, được nhắc tên),
+   * mới nhất trước, kèm đủ thông tin dự án và công việc, số chưa đọc. Chỉ đọc: không đánh dấu đã đọc (mở luồng mới đánh dấu).
+   * Người chưa vào dự án chứa kênh không thấy kênh đó (trừ người thấy mọi dự án), như quyền đọc luồng. Mỗi trang một truy vấn.
+   */
+  async inbox(actor: WorkspaceActor, query: { before?: string; limit?: number } = {}): Promise<ChatInboxPage> {
+    let limit = CHAT_INBOX_PAGE_SIZE;
+    if (query.limit !== undefined) {
+      if (!Number.isInteger(query.limit) || query.limit < 1) {
+        throw new WorkspaceValidationError('Số kênh mỗi trang phải là số nguyên dương.');
+      }
+      limit = Math.min(query.limit, MAX_INBOX_PAGE_SIZE);
+    }
+    let before: string | undefined;
+    if (query.before !== undefined && query.before !== '') {
+      const match = INBOX_CURSOR.exec(query.before);
+      if (!match || Number.isNaN(Date.parse(match[1] as string)) || (match[2] !== undefined && !UUID.test(match[2]))) {
+        throw new WorkspaceValidationError('Mốc phân trang "before" phải là mốc thời gian của trang trước.');
+      }
+      before = query.before;
+    }
+    return this.store.chat.listInbox(actor.tenantId, actor.userId, {
+      before,
+      limit,
+      allProjects: seesAllProjects(actor),
+    });
+  }
+
+  /** Tổng chưa đọc của hộp thư trao đổi công việc (cùng tập kênh với `inbox`): gộp vào chấm đỏ của biểu tượng chat. */
+  async inboxUnread(actor: WorkspaceActor): Promise<ChatInboxUnread> {
+    return this.store.chat.inboxUnread(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+  }
+
+  /**
    * Tin nhắn nằm ở node nào, để link thông báo mở đúng việc hoặc dự án rồi cuộn tới tin.
    *
    * Hai truy vấn theo khoá chính, không phụ thuộc danh sách nhắc tên (vốn chỉ giữ ít tin mới nhất). Quyền
@@ -118,7 +160,8 @@ export class ChatService {
   async locate(actor: WorkspaceActor, messageId: string): Promise<ChatMessageLocation> {
     if (!UUID.test(messageId)) throw new ChatMessageNotFoundError(messageId);
     const message = await this.store.chat.findMessage(actor.tenantId, messageId);
-    if (!message) throw new ChatMessageNotFoundError(messageId);
+    // Tin đã xoá coi như không còn: link thông báo cũ tới nó nhận 404 như tin không tồn tại.
+    if (!message || message.isDeleted) throw new ChatMessageNotFoundError(messageId);
     const channel = await this.store.chat.findChannelById(actor.tenantId, message.channelId);
     if (!channel) throw new ChatMessageNotFoundError(messageId);
     await this.projects.access(actor, channel.projectId);
@@ -250,7 +293,7 @@ export class ChatService {
     const { message: target, projectId, access } = await this.loadMessage(actor, messageId);
     requireProjectRole(access, 'member');
     await this.projects.requireChatOpen(actor.tenantId, access.project);
-    if (target.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã thu hồi, không trả lời được.');
+    if (target.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không trả lời được.');
 
     const body = requireBody(input.body);
     const { mentions, dropped } = await this.filterMentions(actor, projectId, input.mentions);
@@ -350,7 +393,7 @@ export class ChatService {
       throw new ChatEditForbiddenError('Chỉ người gửi mới sửa được tin nhắn của mình.');
     }
     if (message.isDeleted) {
-      throw new ChatEditForbiddenError('Tin nhắn đã thu hồi, không sửa lại được.');
+      throw new ChatEditForbiddenError('Tin nhắn đã bị xoá, không sửa lại được.');
     }
     const ageMinutes = (Date.now() - new Date(message.createdAt).getTime()) / 60_000;
     if (ageMinutes > CHAT_EDIT_WINDOW_MINUTES) {
@@ -373,11 +416,12 @@ export class ChatService {
   }
 
   /**
-   * Thu hồi tin nhắn.
+   * Xoá tin nhắn.
    *
-   * Xoá mềm: dòng ở lại để các trả lời bên dưới không mất ngữ cảnh.
+   * Xoá mềm trong CSDL (dòng ở lại để các trả lời bên dưới không bị xoá theo) nhưng tin KHÔNG còn xuất hiện ở bất kỳ
+   * API đọc nào: luồng, dòng thời gian, danh sách công việc, hộp thư, số chưa đọc. Tin trả lời vẫn hiện, bỏ dòng trích tin cha.
    *
-   * CHỈ người gửi mới thu hồi được tin của chính mình. Không ai khác được thu hồi
+   * CHỈ người gửi mới xoá được tin của chính mình. Không ai khác được xoá
    * hộ — kể cả chủ dự án, quản lý hay quản trị viên tenant: tin nhắn là lời của
    * người gửi, và người khác đã đọc, trả lời dựa trên nó. Cũng giống việc sửa tin,
    * đây là chuyện toàn vẹn của cuộc trao đổi chứ không phải phân quyền.
@@ -387,7 +431,7 @@ export class ChatService {
     const { message, access } = await this.loadMessage(actor, messageId);
     await this.projects.requireChatOpen(actor.tenantId, access.project);
     if (message.createdBy !== actor.userId) {
-      throw new ChatEditForbiddenError('Chỉ người gửi mới thu hồi được tin nhắn của mình.');
+      throw new ChatEditForbiddenError('Chỉ người gửi mới xoá được tin nhắn của mình.');
     }
     return this.store.chat.softDeleteMessage(actor.tenantId, actor.userId, messageId);
   }
@@ -480,6 +524,7 @@ export class ChatService {
     if (!parentId) return null;
     const parent = await this.store.chat.findMessage(actor.tenantId, parentId);
     if (!parent) throw new ChatMessageNotFoundError(parentId);
+    if (parent.isDeleted) throw new WorkspaceValidationError('Tin nhắn đã bị xoá, không trả lời được.');
     if (parent.parentId) throw new ChatDepthExceededError();
     return parent.id;
   }

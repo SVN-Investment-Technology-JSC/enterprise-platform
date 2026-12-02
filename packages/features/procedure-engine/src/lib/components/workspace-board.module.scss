@@ -2629,6 +2629,37 @@
   transform: scale(1.08);
 }
 
+.chatMessageTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chatEdited {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--faint);
+}
+
+.chatEditBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 26px;
+}
+
+.chatEditError {
+  margin: 0;
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+.chatEditActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .chatBubble {
   font-size: 13px;
   color: var(--ink);

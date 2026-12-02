@@ -88,8 +88,31 @@ export function splitTimeline(entries: readonly ProjectChatTimelineItem[]): {
 }
 
 /**
+ * Bỏ tin đã xoá khỏi dòng thời gian (kể cả tin có id trong `deletedIds`: vừa xoá tại chỗ, trang đã nạp chưa kịp cập nhật).
+ * Tin trả lời mà tin gốc đã xoá vẫn ở lại nhưng không còn dòng trích dẫn, vì không còn gì để trích.
+ */
+export function dropDeletedEntries(
+  entries: readonly ProjectChatTimelineItem[],
+  deletedIds?: ReadonlySet<string>,
+): ProjectChatTimelineItem[] {
+  const out: ProjectChatTimelineItem[] = [];
+  for (const entry of entries) {
+    if (entry.message.isDeleted || deletedIds?.has(entry.message.id)) continue;
+    const parent = entry.parent;
+    const parentGone = parent && (parent.isDeleted || deletedIds?.has(parent.id));
+    if (parentGone) {
+      const { parent: _removed, ...rest } = entry;
+      void _removed;
+      out.push(rest);
+    } else out.push(entry);
+  }
+  return out;
+}
+
+/**
  * Gộp các trang của truy vấn nhiều trang thành một danh sách cũ → mới. Trang đầu là tin mới nhất, các trang sau
- * cũ dần; mỗi trang đã xếp cũ → mới. Tin trùng id (trang dịch chỗ khi có tin mới) chỉ giữ một.
+ * cũ dần; mỗi trang đã xếp cũ → mới. Tin trùng id (trang dịch chỗ khi có tin mới) chỉ giữ một. Tin đã xoá bị bỏ
+ * (server không còn trả về, nhưng bản cũ hay máy chủ cũ vẫn có thể gửi).
  */
 export function flattenTimelinePages(
   pages: readonly { readonly items: readonly ProjectChatTimelineItem[] }[],
@@ -103,7 +126,7 @@ export function flattenTimelinePages(
       merged.push(entry);
     }
   }
-  return merged;
+  return dropDeletedEntries(merged);
 }
 
 /** Trạng thái các ô lọc trên giao diện; chuyển thành `ChatTimelineFilter` bằng `toTimelineFilter`. */

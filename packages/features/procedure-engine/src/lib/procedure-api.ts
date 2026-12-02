@@ -12,6 +12,8 @@ import type {
   ProcedureInstance,
   ProcedureInstanceExportRow,
   ProcedureApplyAction,
+  DeleteProcedureCommentRequest,
+  EditProcedureCommentRequest,
   PostProcedureCommentRequest,
   ProcedureBulkAction,
   ProcedureBulkActionRequest,
@@ -485,6 +487,27 @@ export function postProcedureComment(
       replyToId,
       idempotencyKey: newIdempotencyKey(),
     } satisfies PostProcedureCommentRequest),
+  });
+}
+
+/** Sửa trao đổi của chính mình (trong 15 phút sau khi gửi); trả hồ sơ đã cập nhật. */
+export function editProcedureComment(
+  instanceId: string,
+  commentId: string,
+  body: string,
+  mentions: string[] = [],
+): Promise<ProcedureInstance> {
+  return request<ProcedureInstance>(`/instances/${instanceId}/comments/${commentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ body, mentions } satisfies EditProcedureCommentRequest),
+  });
+}
+
+/** Xoá trao đổi (người viết hoặc quản trị quy trình): biến mất khỏi hồ sơ; trả hồ sơ đã cập nhật. */
+export function deleteProcedureComment(instanceId: string, commentId: string, reason?: string): Promise<ProcedureInstance> {
+  return request<ProcedureInstance>(`/instances/${instanceId}/comments/${commentId}/delete`, {
+    method: 'POST',
+    body: JSON.stringify({ reason } satisfies DeleteProcedureCommentRequest),
   });
 }
 

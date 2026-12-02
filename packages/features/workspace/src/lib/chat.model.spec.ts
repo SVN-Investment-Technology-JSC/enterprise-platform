@@ -35,7 +35,7 @@ describe('mergeMessages', () => {
     expect(mergeMessages(older, latest).map((m) => m.id)).toEqual(['a', 'b', 'c']);
   });
 
-  it('tin trùng id lấy bản mới: đã sửa hoặc đã thu hồi', () => {
+  it('tin trùng id lấy bản mới: đã sửa hoặc đã xoá', () => {
     const before = [msg('a', '2026-10-01T08:00:00.000Z')];
     const after = [
       msg('a', '2026-10-01T08:00:00.000Z', { body: '', isDeleted: true, isEdited: false }),
@@ -268,13 +268,22 @@ describe('mergeLatestPage (trang 10 tin, không để lỗ hổng)', () => {
     expect(ids(result.messages)).toEqual(ids(page));
   });
 
-  it('tin đã sửa hoặc thu hồi trong phần chồng nhau lấy bản mới', () => {
+  it('tin đã sửa hoặc xoá trong phần chồng nhau lấy bản mới', () => {
     const current = range(1, 3);
     const page = [msg('m3', at(3), { isDeleted: true, body: '' }), msg('m4', at(4))];
     const result = mergeLatestPage(current, page, true);
     expect(result.reset).toBe(false);
     expect(result.messages.find((m) => m.id === 'm3')?.isDeleted).toBe(true);
     expect(ids(result.messages)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('tin đang có mà nằm trong khoảng trang phủ nhưng trang không trả về là đã bị người khác xoá: bỏ đi, tin cũ hơn giữ', () => {
+    const current = range(1, 6);
+    // m4 bị xoá (server không trả nữa), m6 là tin mới nhất bị xoá; trang phủ từ m3.
+    const page = [msg('m3', at(3)), msg('m5', at(5)), msg('m7', at(7))];
+    const result = mergeLatestPage(current, page, true);
+    expect(result.reset).toBe(false);
+    expect(ids(result.messages)).toEqual(['m1', 'm2', 'm3', 'm5', 'm7']);
   });
 
   it('trang trống thì giữ nguyên danh sách', () => {

@@ -1009,6 +1009,26 @@ export class WorkspaceController {
    *
    * Cây 200 node vẫn chỉ tốn một request để biết chỗ nào cần tô chấm đỏ.
    */
+  /**
+   * Hộp thư trao đổi công việc của người gọi (tab "Công việc" trong khung chat nội bộ): kênh công việc có liên quan, mới nhất
+   * trước, kèm thông tin dự án/công việc và số chưa đọc. Tiền tố `chat-inbox` riêng để không bị `chat/:entityType/:entityId` bắt nhầm.
+   */
+  @Get('chat-inbox')
+  chatInbox(@Req() request: WorkspaceRequest, @Query('before') before?: string, @Query('limit') limit?: string) {
+    return this.execute(() =>
+      this.chat.inbox(this.actor(request), {
+        before: before || undefined,
+        limit: limit === undefined || limit === '' ? undefined : Number(limit),
+      }),
+    );
+  }
+
+  /** Tổng chưa đọc của hộp thư trao đổi công việc, nhẹ: khung chat gọi mỗi khi có tín hiệu realtime. */
+  @Get('chat-inbox/unread')
+  chatInboxUnread(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.chat.inboxUnread(this.actor(request)));
+  }
+
   @Get('projects/:id/unread')
   projectUnread(@Req() request: WorkspaceRequest, @Param('id') id: string) {
     return this.execute(() => this.chat.unread(this.actor(request), id));

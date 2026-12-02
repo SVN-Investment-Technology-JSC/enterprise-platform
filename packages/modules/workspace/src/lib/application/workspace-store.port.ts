@@ -2,6 +2,8 @@ import type {
   CalendarEvent,
   ChatChannel,
   ChatEntityType,
+  ChatInboxItem,
+  ChatInboxUnread,
   ChatMessage,
   ProjectChatFeedPage,
   ProjectChatTimeline,
@@ -353,6 +355,24 @@ export interface UnreadRow {
   readonly entityType: ChatEntityType;
   readonly entityId: string;
   readonly unread: number;
+}
+
+/**
+ * Câu hỏi của hộp thư trao đổi công việc. `allProjects`: người xem thấy mọi dự án (quản trị tenant, quyền xem toàn bộ dự án) nên
+ * không cần là thành viên dự án; ngược lại chỉ kênh của dự án mà người xem là thành viên.
+ */
+export interface ChatInboxQuery {
+  /** Mốc phân trang là `nextBefore` của trang trước (ISO, có thể kèm `|id kênh` để không lặp/sót khi trùng giờ). */
+  readonly before?: string;
+  readonly limit: number;
+  readonly allProjects: boolean;
+}
+
+/** Một trang hộp thư từ store; `nextBefore` là mốc cho trang kế (null khi hết). */
+export interface ChatInboxStorePage {
+  readonly items: readonly ChatInboxItem[];
+  readonly hasMore: boolean;
+  readonly nextBefore: string | null;
 }
 
 /** Lựa chọn phương tiện đã kiểm tra, sẵn sàng ghi. Xe công ty có đủ xe, tài xế và khung giờ. */
@@ -1012,7 +1032,7 @@ export interface WorkspaceStore {
     ): Promise<ProjectChatFeedPage>;
     /**
      * Một trang tin của mọi kênh trong dự án (công việc và chat chung), cũ → mới. `beforeMessageId` lấy
-     * trang liền trước tin đó; vắng thì lấy trang mới nhất. Bỏ tin đã thu hồi; chỉ đọc.
+     * trang liền trước tin đó; vắng thì lấy trang mới nhất. Bỏ tin đã xoá (và dòng trích của tin cha đã xoá); chỉ đọc.
      */
     listProjectTimeline(
       tenantId: string,
@@ -1069,6 +1089,14 @@ export interface WorkspaceStore {
       projectId: string,
       userId: string,
     ): Promise<readonly UnreadRow[]>;
+    /**
+     * Hộp thư trao đổi công việc của một người (tab "Công việc" trong khung chat nội bộ): kênh công việc đã có tin mà người đó
+     * có liên quan (phụ trách, cùng làm, hoặc được nhắc tên), mới nhất trước, kèm thông tin dự án/công việc và số chưa đọc.
+     * MỘT truy vấn cho cả trang. Không gồm kênh chung của dự án, kênh của công việc đã xoá.
+     */
+    listInbox(tenantId: string, userId: string, query: ChatInboxQuery): Promise<ChatInboxStorePage>;
+    /** Tổng chưa đọc của hộp thư, cùng tập kênh với `listInbox`, một truy vấn (gọi mỗi khi có tín hiệu realtime). */
+    inboxUnread(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<ChatInboxUnread>;
     /**
      * Đánh dấu đã đọc TỚI đúng tin `upToMessageId`, không phải tới "bây giờ".
      *

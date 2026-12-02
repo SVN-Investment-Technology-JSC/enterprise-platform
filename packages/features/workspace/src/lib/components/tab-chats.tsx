@@ -28,15 +28,20 @@ import { Provider } from 'react-redux';
 import { buildChatFeedRows, previewOf, splitByTerm, type ChatFeedRow } from '../chat-feed.model';
 import {
   chatFeedStore,
+  invalidateChatFeed,
   useChatFeedPageQuery,
   useChatFeedThreadInfiniteQuery,
 } from '../chat-feed-store';
+import { canDeleteChatMessage, canEditChatMessage, withoutDeletedMessages } from '../chat-message-rules';
 import { groupThread } from '../chat.model';
+import { useChatEditWindow } from '../use-chat-edit-window';
+import * as api from '../workspace-api';
 import { mentionHandles, scanMentions, splitByMentions } from '../mention.model';
 import { formatDateTime } from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { ChatAttachments, UNKNOWN_ATTACHMENT_NAME } from './chat-attachments';
-import { ChatTimelinePane } from './chat-timeline-pane';
+import { ChatTimelinePane, MessageBox } from './chat-timeline-pane';
+import { Confirm } from './confirm-box';
 import { Choice } from './choice';
 import { Pager } from './pager';
 import { Tooltip } from './tooltip';
@@ -241,6 +246,7 @@ function TabChatsBody({
           canUpload={canUpload}
           onDocumentUploaded={onDocumentUploaded}
           canReply={myRole !== 'viewer'}
+          currentUserId={currentUserId}
           onOpen={onOpen}
           toolbarSlot={toolbarSlot}
         />
@@ -326,6 +332,8 @@ function TabChatsBody({
             <ThreadPane
               key={selected.item.id}
               projectId={projectId}
+              currentUserId={currentUserId}
+              canWrite={currentUserId ? members.find((member) => member.userId === currentUserId)?.role !== 'viewer' : false}
               row={selected}
               // Dòng không còn trên trang (vừa trôi đi vì có tin mới) là bản cũ: không tin số tin của nó.
               fresh={Boolean(found)}
@@ -390,6 +398,8 @@ function FeedRowButton({
 
 function ThreadPane({
   projectId,
+  currentUserId,
+  canWrite,
   row,
   fresh,
   members,
@@ -398,6 +408,10 @@ function ThreadPane({
   onOpen,
 }: {
   projectId: string;
+  /** Người đang xem: chỉ tin của người này mới có "Sửa" và "Xoá". */
+  currentUserId?: string;
+  /** Không phải viewer: viewer chỉ đọc nên không có "Sửa" và "Xoá". */
+  canWrite: boolean;
   row: ChatFeedRow;
   /** Dòng lấy từ trang hiện tại; không thì `messageCount` có thể đã cũ. */
   fresh: boolean;
@@ -413,7 +427,10 @@ function ThreadPane({
   const thread = useChatFeedThreadInfiniteQuery({ projectId, workItemId: item.id }, { skip: knownEmpty });
   const pages = thread.data?.pages;
   // Trang đầu là tin mới nhất, các trang sau cũ dần: đảo lại để đọc từ cũ tới mới.
-  const messages = useMemo(() => (pages ? [...pages].reverse().flatMap((entry) => entry.messages) : []), [pages]);
+  const allMessages = useMemo(() => (pages ? [...pages].reverse().flatMap((entry) => entry.messages) : []), [pages]);
+  // Tin đã xoá không hiện (kể cả vừa xoá tại chỗ, trang đã nạp chưa kịp cập nhật). Trả lời của tin gốc đã xoá vẫn ở lại, xếp như tin gốc.
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const messages = useMemo(() => withoutDeletedMessages(allMessages, deletedIds), [allMessages, deletedIds]);
   const { roots, repliesOf } = useMemo(() => groupThread(messages), [messages]);
   const handles = useMemo(
     () => mentionHandles(members, directory.nameOf, (userId) => directory.find(userId)?.unitNames[0]),
@@ -439,6 +456,17 @@ function ThreadPane({
       authorName={directory.nameOf(entry.createdBy)}
       renderText={renderText}
       attachmentNames={chatAttachmentIds(entry).map((id) => documentName.get(id) ?? UNKNOWN_ATTACHMENT_NAME)}
+      canWrite={canWrite}
+      currentUserId={currentUserId}
+      members={members}
+      handles={handles}
+      nameOf={directory.nameOf}
+      // Tín hiệu realtime không gửi cho chính người thao tác: tự báo để danh sách và dòng thời gian tải lại.
+      onEdited={() => invalidateChatFeed(projectId, [item.id])}
+      onDeleted={() => {
+        setDeletedIds((current) => new Set(current).add(entry.id));
+        invalidateChatFeed(projectId, [item.id]);
+      }}
     />
   );
 
@@ -524,15 +552,35 @@ function FeedMessage({
   authorName,
   renderText,
   attachmentNames,
+  canWrite,
+  currentUserId,
+  members,
+  handles,
+  nameOf,
+  onEdited,
+  onDeleted,
 }: {
   message: ChatMessage;
   authorName: string;
   renderText: (text: string) => ReactNode;
   attachmentNames: readonly string[];
+  canWrite: boolean;
+  currentUserId?: string;
+  members: readonly ProjectMember[];
+  handles: ReturnType<typeof mentionHandles>;
+  nameOf: (userId: string) => string;
+  /** Sau khi sửa tin này. */
+  onEdited: () => void;
+  /** Sau khi xoá tin này: tin bị bỏ khỏi danh sách ngay. */
+  onDeleted: () => void;
 }) {
-  if (message.isDeleted) {
-    return <p className={styles.chatFeedDeleted}>Tin nhắn đã được thu hồi.</p>;
-  }
+  const [editing, setEditing] = useState(false);
+  const mineActive = canWrite && canDeleteChatMessage(message, currentUserId);
+  // Sửa chỉ trong cửa sổ 15 phút: nút tự biến mất đúng lúc hết hạn, không để người dùng bấm rồi nhận lỗi.
+  const editWindow = useChatEditWindow(message, mineActive);
+  const canEdit = mineActive && editWindow && canEditChatMessage(message, currentUserId);
+  // Tin đã xoá không hiện gì cả.
+  if (message.isDeleted) return null;
   return (
     <div className={styles.chatFeedMessage}>
       <p className={styles.chatMeta}>
@@ -540,8 +588,57 @@ function FeedMessage({
         <span>{formatDateTime(message.createdAt)}</span>
         {message.isEdited ? <em>đã sửa</em> : null}
       </p>
-      <p className={styles.chatBody}>{renderText(message.body)}</p>
-      <ChatAttachments names={attachmentNames} />
+      {editing ? (
+        <MessageBox
+          autoFocus
+          initialBody={message.body}
+          label="Sửa tin nhắn"
+          members={members}
+          handles={handles}
+          send={async (body, mentions) => {
+            await api.editChatMessage(message.id, { body, mentions });
+            return { droppedMentions: [] };
+          }}
+          successText="Đã sửa tin nhắn."
+          failureText="Không sửa được tin nhắn."
+          nameOf={nameOf}
+          onCancel={() => setEditing(false)}
+          onSent={() => {
+            setEditing(false);
+            onEdited();
+          }}
+        />
+      ) : (
+        <>
+          <p className={styles.chatBody}>{renderText(message.body)}</p>
+          <ChatAttachments names={attachmentNames} />
+          {canEdit || mineActive ? (
+            <p className={styles.chatActions}>
+              {canEdit ? (
+                <button type="button" onClick={() => setEditing(true)}>
+                  Sửa
+                </button>
+              ) : null}
+              {mineActive ? (
+                <Confirm
+                  title="Xoá tin nhắn này?"
+                  description="Tin sẽ biến mất với mọi người."
+                  okText="Xoá"
+                  okType="danger"
+                  onConfirm={async () => {
+                    await api.deleteChatMessage(message.id);
+                    onDeleted();
+                  }}
+                >
+                  <button type="button" className={styles.chatActionDanger}>
+                    Xoá
+                  </button>
+                </Confirm>
+              ) : null}
+            </p>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

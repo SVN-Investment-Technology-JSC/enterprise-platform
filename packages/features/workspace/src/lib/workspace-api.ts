@@ -726,7 +726,7 @@ export const loadUnread = (projectId: string) =>
 /**
  * Id của người đang đăng nhập.
  *
- * Chat cần biết tin nào là của mình để canh phải và cho phép thu hồi. Guard
+ * Chat cần biết tin nào là của mình để canh phải và cho phép sửa, xoá. Guard
  * đã gắn danh tính vào mỗi request phía server, nhưng giao diện vẫn phải tự
  * hỏi một lần — không có endpoint nào của Workspace trả về nó.
  */

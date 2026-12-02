@@ -1,7 +1,7 @@
 'use client';
 
 import { AppIcon, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
-import { BellRing, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
+import { BellRing, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
@@ -10,6 +10,8 @@ import { requestDesktopPermission, updateChatSettings, useChatSettings } from '.
 import { CreateGroupDialog } from './group-dialog';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
+import { WorkInboxList } from './work-inbox-list';
+import { WorkThreadView } from './work-thread-view';
 
 function NotificationBar() {
   const { settings, permission } = useChatSettings();
@@ -106,7 +108,7 @@ function SettingsPopover({ onClose }: { onClose: () => void }) {
 
 /** Khung chat nổi: tiêu đề, thanh thông báo Windows, cột danh sách và cuộc đang mở. */
 export function ChatPanel({ hidden }: { hidden: boolean }) {
-  const { me, conversations, activeId, setActiveId, setOpen, upsert } = useChat();
+  const { me, conversations, activeId, setActiveId, setOpen, upsert, tab, setTab, work, activeWorkId, setActiveWorkId, unreadTotal } = useChat();
   const { people, byId } = usePeople();
   const connected = useRealtimeStatus();
   const chatBrand = useBrandSlot('module.chat');
@@ -114,6 +116,10 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
+  const workTab = work.available && tab === 'work';
+  const activeWork = activeWorkId ? work.items.find((item) => item.workItemId === activeWorkId) : undefined;
+  // Số chưa đọc riêng của từng tab (huy hiệu trên tab); chấm đỏ của biểu tượng chat là tổng của cả hai.
+  const messagesUnread = Math.max(0, unreadTotal - (work.available ? work.unread.total : 0));
   const myId = me.userId.toLowerCase();
 
   const nameOf = useCallback(
@@ -123,10 +129,10 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
 
   // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
   useEffect(() => {
-    if (hidden || activeId || conversations.length === 0) return;
+    if (hidden || activeId || conversations.length === 0 || workTab) return;
     if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeId, conversations, hidden, setActiveId]);
+  }, [activeId, conversations, hidden, setActiveId, workTab]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {
@@ -183,9 +189,47 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
         {settingsOpen ? <SettingsPopover onClose={() => setSettingsOpen(false)} /> : null}
       </header>
       <NotificationBar />
-      <div className={active ? `${styles.body} ${styles.bodyThreadOpen}` : styles.body}>
-        <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />
-        {active ? (
+      {work.available ? (
+        <div className={styles.tabs} role="tablist" aria-label="Loại trò chuyện">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!workTab}
+            className={!workTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+            onClick={() => setTab('messages')}
+          >
+            <MessageCircle size={15} aria-hidden="true" />
+            Tin nhắn
+            {messagesUnread > 0 ? <span className={styles.tabBadge}>{messagesUnread > 99 ? '99+' : messagesUnread}</span> : null}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workTab}
+            className={workTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+            onClick={() => setTab('work')}
+          >
+            <Briefcase size={15} aria-hidden="true" />
+            Công việc
+            {work.unread.total > 0 ? <span className={styles.tabBadge}>{work.unread.total > 99 ? '99+' : work.unread.total}</span> : null}
+          </button>
+        </div>
+      ) : null}
+      <div className={(workTab ? activeWorkId : active) ? `${styles.body} ${styles.bodyThreadOpen}` : styles.body}>
+        {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />}
+        {workTab ? (
+          activeWorkId ? (
+            <WorkThreadView key={activeWorkId} workItemId={activeWorkId} item={activeWork} onBack={() => setActiveWorkId(null)} />
+          ) : (
+            <section className={styles.thread}>
+              <div className={styles.empty}>
+                <Briefcase aria-hidden="true" />
+                <strong>Chọn một công việc</strong>
+                Trao đổi của các công việc bạn tham gia hoặc phụ trách hiện ở cột bên trái; nhắn nhanh ngay tại đây.
+              </div>
+            </section>
+          )
+        ) : active ? (
           <ThreadView key={active.id} conversation={active} onBack={() => setActiveId(null)} />
         ) : (
           <section className={styles.thread}>

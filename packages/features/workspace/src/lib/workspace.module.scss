@@ -1557,13 +1557,6 @@
   border-left: 2px solid var(--ep-line);
 }
 
-.chatFeedDeleted {
-  margin: 0;
-  color: var(--ep-text-muted);
-  font-size: 13px;
-  font-style: italic;
-}
-
 /*
  * Trao đổi theo thời gian: MỘT khung dài, tin của mọi công việc xếp chung theo giờ. Khung tự cuộn, không có thẻ
  * nào chồng thẻ; mỗi tin mang chip công việc ở đầu mạch.
@@ -4433,15 +4426,6 @@
   margin-left: auto;
   border-color: var(--ep-accent-strong);
   background: var(--ep-accent-soft);
-}
-
-.chatBubbleDeleted {
-  padding: 6px 12px;
-  border: 1px dashed var(--ep-border-strong);
-  border-radius: var(--ep-radius-xl);
-  color: var(--ep-text-muted);
-  font-size: 12.5px;
-  font-style: italic;
 }
 
 // Trả lời chỉ sâu một bậc; luồng cấp ba bị chặn ở tầng ứng dụng.
