@@ -97,12 +97,12 @@ describe('Quỹ nghỉ bù: số dư', () => {
     nextExpiry: { days: 2.8, on: '2027-01-31' },
   };
 
-  it('hiện số dư, hạn gần nhất; nút điều chỉnh và hết hạn chỉ có khi có quyền điều chỉnh', async () => {
+  it('hiện số dư, hạn dùng chung; nút điều chỉnh và hết hạn chỉ có khi có quyền điều chỉnh', async () => {
     mockActions.add('hrm.comp_off.view');
     api.balances.mockResolvedValue([balance]);
     const { unmount } = render(<CompOffBalancesPanel />);
     expect(await screen.findByText('Nhân viên 1')).toBeTruthy();
-    expect(screen.getByText('2,8 ngày, hạn 31/01/2027')).toBeTruthy();
+    expect(screen.getByText('31/01/2027')).toBeTruthy();
     expect(screen.queryByText('Điều chỉnh quỹ')).toBeNull();
     unmount();
 

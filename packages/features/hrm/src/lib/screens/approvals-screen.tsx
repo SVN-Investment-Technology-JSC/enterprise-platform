@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { FileText } from 'lucide-react';
 import { directApproverIndex, withDirectApprover, type DirectApproverEntry } from '../direct-approver-view';
 import { HrmApiError, hrmFetch, hrmEmployeeOptions } from '../hrm-api';
+import { newUuid } from '../hrm-uuid';
 import { reviseHrmRequest } from '../hrm-request-revise-api';
 import {
   approvalKindFromType,
@@ -338,7 +339,7 @@ function ApprovalsContent() {
         await hrmFetch(`/requests/${r.source.kind}/${r.id}/actions`, {
           method: 'POST',
           body: JSON.stringify(
-            procedureActionBody(act, { comment: note, idempotencyKey: crypto.randomUUID(), revision: procedureFieldsOf(r).revision ?? r.link?.revision }),
+            procedureActionBody(act, { comment: note, idempotencyKey: newUuid(), revision: procedureFieldsOf(r).revision ?? r.link?.revision }),
           ),
         });
         await recordDecision(r, act, note);

@@ -10,6 +10,7 @@ import {
   type ApproverStatus,
   type ApproverView,
 } from '../../approver-status-view';
+import { formatDateTime } from '@enterprise-platform/shared-ui';
 
 const STATUS_TEXT: Record<ApproverStatus, string> = {
   approved: 'text-emerald-700',
@@ -67,37 +68,65 @@ export function ApproverList({
   );
 }
 
+/** Một dòng của cột: tên người duyệt và giờ quyết định; chưa có giờ (đang chờ, chưa tới lượt) thì hiện trạng thái ngắn. */
+function ApproverLine({
+  name,
+  status,
+  short,
+  time,
+  title,
+}: {
+  name: string;
+  status: ApproverStatus;
+  short: string;
+  time: string;
+  title?: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-5" title={title}>
+      <span className="min-w-0 whitespace-normal break-words font-medium text-slate-800">{name}</span>{' '}
+      {time ? (
+        <span className="shrink-0 text-[12px] tabular-nums text-slate-500">{time}</span>
+      ) : (
+        <span className={`shrink-0 text-[12px] font-semibold ${STATUS_TEXT[status]}`}>{short}</span>
+      )}
+    </div>
+  );
+}
+
 /**
- * Ô "Người duyệt" của bảng danh sách đơn: "1/2 đã duyệt", rồi từng người với trạng thái ngắn. Không có dữ liệu quy
- * trình (đơn duyệt trực tiếp, Procedure chưa trả lời) thì hiện `fallback`.
+ * Ô "Người duyệt" của bảng danh sách đơn: "1/2 đã duyệt", rồi từng người kèm giờ quyết định (dd/MM/yyyy HH:mm); người
+ * chưa quyết định thì kèm trạng thái ngắn. Không có dữ liệu quy trình (đơn duyệt trực tiếp, Procedure chưa trả lời) thì
+ * hiện `fallback`.
  */
 export function ApproverColumnCell({
   summary,
   fallback,
 }: {
   summary: ApprovalSummaryView | null | undefined;
-  fallback?: { name: string; status: ApproverStatus } | null;
+  fallback?: { name: string; status: ApproverStatus; at?: string } | null;
 }) {
   const view = approvalColumnView(summary);
   if (!view) {
     if (!fallback?.name) return <span className="text-slate-400">—</span>;
     return (
-      <span className="block whitespace-normal break-words text-[13px]" data-testid="approver-cell">
-        <span className="font-medium text-slate-800">{fallback.name}</span>{' '}
-        <span className={`text-[12px] font-semibold ${STATUS_TEXT[fallback.status]}`}>
-          {APPROVER_STATUS_LABEL[fallback.status].toLowerCase()}
-        </span>
-      </span>
+      <div className="min-w-[160px]" data-testid="approver-cell">
+        <ApproverLine
+          name={fallback.name}
+          status={fallback.status}
+          short={APPROVER_STATUS_LABEL[fallback.status].toLowerCase()}
+          time={fallback.at ? formatDateTime(fallback.at) : ''}
+        />
+      </div>
     );
   }
   return (
     <div className="min-w-[160px] space-y-0.5" data-testid="approver-cell">
-      <p className="text-[12px] font-semibold text-slate-600 tabular-nums">{view.headline}</p>
+      <p className="text-[12px] font-semibold leading-5 text-slate-600 tabular-nums">{view.headline}</p>
       <ul className="space-y-0.5">
         {view.items.map((item) => (
-          <li key={item.key} className="whitespace-normal break-words text-[13px] leading-snug" title={item.title}>
-            <span className="font-medium text-slate-800">{item.name}</span>{' '}
-            <span className={`text-[12px] font-semibold ${STATUS_TEXT[item.status]}`}>{item.short}</span>
+          <li key={item.key}>
+            <ApproverLine name={item.name} status={item.status} short={item.short} time={item.time} title={item.title} />
           </li>
         ))}
       </ul>

@@ -6,6 +6,7 @@ import {
   pickSelectedId,
   previousMonthLabel,
   requestMonthOf,
+  requestPeriodMonth,
   rowStatusMeta,
   type MyRequestRow,
 } from './my-requests-model';
@@ -39,6 +40,24 @@ describe('my-requests-model', () => {
     expect(requestMonthOf(row({ rawCreatedAt: undefined }))).toBe('');
     expect(inMonth(row(), null)).toBe(true);
     expect(inMonth(row(), '2026-09')).toBe(false);
+  });
+
+  it('lọc tháng theo thời gian của đơn: tạo 02/12 cho 30/11 thì thuộc tháng 11, không thuộc tháng 12', () => {
+    const created = '2026-12-02T03:00:00.000Z';
+    const periodMonth = requestPeriodMonth({ requestDate: '2026-11-30' });
+    expect(periodMonth).toBe('2026-11');
+    expect(inMonth(row({ rawCreatedAt: created, periodMonth }), '2026-11')).toBe(true);
+    expect(inMonth(row({ rawCreatedAt: created, periodMonth }), '2026-12')).toBe(false);
+    // Đơn không có thời gian rơi về tháng tạo.
+    expect(inMonth(row({ rawCreatedAt: created }), '2026-12')).toBe(true);
+  });
+
+  it('tháng của thời gian đơn: mốc giờ theo giờ Việt Nam, cột ngày lấy đúng ngày ghi', () => {
+    expect(requestPeriodMonth({ fromAt: '2026-11-30T17:30:00.000Z' })).toBe('2026-12');
+    expect(requestPeriodMonth({ fromAt: '2026-11-30T16:59:00.000Z' })).toBe('2026-11');
+    expect(requestPeriodMonth({ fromDate: '2026-10-05', toDate: '2026-11-02' })).toBe('2026-10');
+    expect(requestPeriodMonth({ workDate: '2026-09-15T00:00:00.000Z' })).toBe('2026-09');
+    expect(requestPeriodMonth({})).toBe('');
   });
 
   it('nhóm trạng thái: chờ duyệt, đã duyệt (gồm đã áp dụng), từ chối; đơn đã rút chỉ ở bộ lọc riêng', () => {

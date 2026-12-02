@@ -197,6 +197,7 @@ export interface OvertimeCompForm {
   carryoverAllowed: boolean;
   maxCarryoverDays: string;
   carryoverExpiryMonth: string;
+  weekendDayOff: boolean;
 }
 
 const str = (n: number | null | undefined): string => (n === null || n === undefined ? '' : String(n));
@@ -220,6 +221,7 @@ export function configToForm(c: HrmOvertimeCompConfig): OvertimeCompForm {
     carryoverAllowed: c.carryoverAllowed ?? false,
     maxCarryoverDays: str(c.maxCarryoverDays ?? null),
     carryoverExpiryMonth: str(c.carryoverExpiryMonth ?? 3),
+    weekendDayOff: c.weekendDayOff ?? false,
   };
 }
 
@@ -248,6 +250,7 @@ export function formToConfig(f: OvertimeCompForm): Partial<HrmOvertimeCompConfig
     carryoverAllowed: f.carryoverAllowed,
     maxCarryoverDays: f.carryoverAllowed ? numOrNull(f.maxCarryoverDays) : null,
     carryoverExpiryMonth: f.carryoverAllowed ? num(f.carryoverExpiryMonth) : 3,
+    weekendDayOff: f.weekendDayOff,
   };
   return config as Partial<HrmOvertimeCompConfig>;
 }

@@ -35,6 +35,14 @@ describe('parseOvertimeCompPolicy', () => {
     expect(p).toMatchObject({ monthlyCapHours: 40, enabled: false, rounding: 'HALF_UP' });
   });
 
+  it('thứ Bảy và Chủ nhật là ngày nghỉ: mặc định tắt, đọc được khi bật, sai kiểu thì về mặc định', () => {
+    expect(parseOvertimeCompPolicy({}).weekendDayOff).toBe(false);
+    expect(parseOvertimeCompPolicy({ overtimeComp: { weekendDayOff: true } }).weekendDayOff).toBe(true);
+    expect(parseOvertimeCompPolicy({ overtimeComp: { weekendDayOff: 'yes' } }).weekendDayOff).toBe(false);
+    expect(validateOvertimeCompPolicy({ weekendDayOff: 'yes' })).toMatch(/thứ Bảy và Chủ nhật/);
+    expect(validateOvertimeCompPolicy({ weekendDayOff: true })).toBeNull();
+  });
+
   it('số giờ quy đổi một ngày mặc định bằng giờ chuẩn một ngày', () => {
     expect(monthlyCapConfigOf(parseOvertimeCompPolicy({ overtimeComp: { normalHoursPerDay: 7.5 } })).dayBasisHours).toBe(7.5);
     expect(monthlyCapConfigOf(parseOvertimeCompPolicy({ overtimeComp: { normalHoursPerDay: 7.5, dayBasisHours: 8 } })).dayBasisHours).toBe(8);

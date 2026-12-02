@@ -4,6 +4,7 @@ import {
   crossesMidnight,
   splitBlockByMonth,
   weekdayOf,
+  nextDayIsWeekend,
   type OvertimeBlock,
 } from './overtime-classification.js';
 
@@ -67,6 +68,42 @@ describe('classifyBlock (quy tắc công ty: ca đêm theo sáng hôm sau)', () 
     expect(weekdayOf(b('2026-09-23T17:00', '2026-09-24T08:00'))).toBe(3);
     expect(weekdayOf(b('2026-09-26T13:00', '2026-09-26T19:00'))).toBe(6);
     expect(weekdayOf(b('2026-09-27T06:00', '2026-09-27T19:00'))).toBe(0);
+  });
+
+  describe('thứ Bảy và Chủ nhật là ngày nghỉ (weekendDayOff)', () => {
+    const weekendOff = { nextMorningWorked: true, weekendDayOff: true };
+
+    it('thứ Sáu 17:00 đến 04:00 thứ Bảy, đơn khai đi làm: như nghỉ cả ngày, 8 giờ ca đêm, phần vượt là làm thêm', () => {
+      expect(classifyBlock(b('2026-10-09T17:00', '2026-10-10T04:00'), weekendOff)).toMatchObject({ otHours: 3, nightHours: 8 });
+    });
+
+    it('thứ Bảy qua đêm sang Chủ nhật cũng thế, kể cả quy tắc "bắt đầu thứ Bảy toàn bộ là làm thêm" khi tắt tuỳ chọn', () => {
+      const block = b('2026-10-10T18:00', '2026-10-11T03:00');
+      expect(classifyBlock(block, weekendOff)).toMatchObject({ otHours: 1, nightHours: 8 });
+      expect(classifyBlock(block, { nextMorningWorked: true })).toMatchObject({ otHours: 9, nightHours: 0 });
+    });
+
+    it('tắt tuỳ chọn thì thứ Sáu qua đêm đi làm vẫn toàn bộ là làm thêm (quy tắc cũ)', () => {
+      expect(classifyBlock(b('2026-10-09T17:00', '2026-10-10T04:00'), { nextMorningWorked: true })).toMatchObject({ otHours: 11, nightHours: 0 });
+    });
+
+    it('không đổi với ngày hôm sau là ngày thường: thứ Hai đến thứ Năm và Chủ nhật sang thứ Hai', () => {
+      expect(classifyBlock(b('2026-10-06T17:00', '2026-10-07T04:00'), weekendOff)).toMatchObject({ otHours: 11, nightHours: 0 });
+      expect(classifyBlock(b('2026-10-11T17:00', '2026-10-12T04:00'), weekendOff)).toMatchObject({ otHours: 11, nightHours: 0 });
+    });
+
+    it('không qua đêm thì không có ca đêm; ngắn hơn 8 giờ thì toàn bộ là ca đêm; ca đêm tối đa theo tham số', () => {
+      expect(classifyBlock(b('2026-10-09T17:00', '2026-10-09T22:00'), weekendOff)).toMatchObject({ otHours: 5, nightHours: 0 });
+      expect(classifyBlock(b('2026-10-09T22:00', '2026-10-10T03:00'), weekendOff)).toMatchObject({ otHours: 0, nightHours: 5 });
+      expect(classifyBlock(b('2026-10-09T18:00', '2026-10-10T04:00'), { ...weekendOff, nightMaxHours: 6 })).toMatchObject({ otHours: 4, nightHours: 6 });
+    });
+
+    it('nextDayIsWeekend: đúng với khoảng bắt đầu thứ Sáu và thứ Bảy', () => {
+      expect(nextDayIsWeekend(b('2026-10-09T17:00', '2026-10-10T04:00'))).toBe(true);
+      expect(nextDayIsWeekend(b('2026-10-10T17:00', '2026-10-11T04:00'))).toBe(true);
+      expect(nextDayIsWeekend(b('2026-10-11T17:00', '2026-10-12T04:00'))).toBe(false);
+      expect(nextDayIsWeekend(b('2026-10-08T17:00', '2026-10-09T04:00'))).toBe(false);
+    });
   });
 
   it('từ chối khoảng có giờ kết thúc không sau giờ bắt đầu', () => {

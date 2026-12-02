@@ -104,6 +104,17 @@ export interface ClassifyOptions {
   readonly nextMorningHalf?: boolean;
   /** Số giờ tối đa tính là ca đêm cho một khoảng (mặc định 8). */
   readonly nightMaxHours?: number;
+  /**
+   * Thứ Bảy và Chủ nhật là ngày nghỉ (cấu hình): khoảng qua đêm mà ngày hôm sau là thứ Bảy hoặc Chủ nhật (bắt đầu thứ Sáu hoặc
+   * thứ Bảy) tính như sáng hôm sau nghỉ cả ngày, bất kể đơn khai "đi làm": ca đêm tối đa `nightMaxHours`, phần vượt là làm thêm.
+   */
+  readonly weekendDayOff?: boolean;
+}
+
+/** Ngày hôm sau của khoảng (ngày kế tiếp ngày bắt đầu) là thứ Bảy hoặc Chủ nhật: khoảng bắt đầu thứ Sáu hoặc thứ Bảy. */
+export function nextDayIsWeekend(block: OvertimeBlock): boolean {
+  const weekday = weekdayOf(block);
+  return weekday === 5 || weekday === 6;
 }
 
 /** Thứ trong tuần của ngày bắt đầu khoảng: 0 là Chủ nhật, 6 là thứ Bảy. */
@@ -114,9 +125,15 @@ export function weekdayOf(block: OvertimeBlock): number {
 export function classifyBlock(block: OvertimeBlock, options: ClassifyOptions): BlockClassification {
   const hours = blockHours(block);
   const weekday = weekdayOf(block);
-  // Bắt đầu thứ Bảy: D+1 là Chủ nhật nên toàn bộ là làm thêm; bắt đầu Chủ nhật thì D+1 là thứ Hai (ngày có ca).
-  if (!crossesMidnight(block) || weekday === 6 || options.nextMorningWorked) return { otHours: hours, nightHours: 0, warnings: [] };
+  if (!crossesMidnight(block)) return { otHours: hours, nightHours: 0, warnings: [] };
   const max = options.nightMaxHours ?? 8;
+  // Thứ Bảy và Chủ nhật là ngày nghỉ: D+1 là cuối tuần thì như nghỉ cả ngày, kể cả khoảng bắt đầu thứ Bảy.
+  if (options.weekendDayOff === true && nextDayIsWeekend(block)) {
+    const nightHours = round2(Math.min(hours, max));
+    return { otHours: round2(hours - nightHours), nightHours, warnings: [] };
+  }
+  // Mặc định: bắt đầu thứ Bảy thì D+1 là Chủ nhật nên toàn bộ là làm thêm; bắt đầu Chủ nhật thì D+1 là thứ Hai (ngày có ca).
+  if (weekday === 6 || options.nextMorningWorked) return { otHours: hours, nightHours: 0, warnings: [] };
   const nightHours = round2(Math.min(hours, options.nextMorningHalf ? max / 2 : max));
   return { otHours: round2(hours - nightHours), nightHours, warnings: [] };
 }

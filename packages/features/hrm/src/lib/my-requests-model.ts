@@ -9,6 +9,8 @@ export interface MyRequestRow {
   typeName: string;
   createdAt: string;
   rawCreatedAt?: string;
+  /** Tháng (YYYY-MM) của thời gian đơn; bộ lọc tháng dùng nó, không có thì rơi về tháng tạo đơn. */
+  periodMonth?: string;
   effectiveDate: string;
   duration: string;
   reason: string;
@@ -62,19 +64,38 @@ export function matchesStatusFilter(
   return row.requestStatus === 'CANCELLED';
 }
 
-/** Tháng (YYYY-MM, giờ Việt Nam) mà đơn được tạo; rỗng khi đơn không có ngày tạo. */
-export function requestMonthOf(
-  row: Pick<MyRequestRow, 'rawCreatedAt'>,
-): string {
-  if (!row.rawCreatedAt) return '';
-  const ms = Date.parse(row.rawCreatedAt);
+/** Tháng (YYYY-MM, giờ Việt Nam) của một thời điểm ISO; rỗng khi không đọc được. */
+function monthOfInstant(value: unknown): string {
+  if (typeof value !== 'string' || !value) return '';
+  const ms = Date.parse(value);
   if (Number.isNaN(ms)) return '';
   return new Date(ms + 7 * 3_600_000).toISOString().slice(0, 7);
 }
 
-/** Đơn thuộc tháng đã chọn (theo ngày tạo); `month` rỗng nghĩa là mọi tháng. */
+/**
+ * Tháng (YYYY-MM) của thời gian đơn: mốc giờ bắt đầu (`fromAt`, đổi sang giờ Việt Nam), rồi các cột ngày (`fromDate`,
+ * `workDate`, `requestDate`; lấy đúng ngày ghi, như cách hiển thị). Đơn không có thời gian thì rỗng.
+ */
+export function requestPeriodMonth(raw: Record<string, unknown>): string {
+  const fromAt = monthOfInstant(raw['fromAt']);
+  if (fromAt) return fromAt;
+  for (const key of ['fromDate', 'workDate', 'requestDate']) {
+    const match = typeof raw[key] === 'string' ? /^(\d{4}-\d{2})-\d{2}/.exec(raw[key] as string) : null;
+    if (match) return match[1];
+  }
+  return '';
+}
+
+/** Tháng (YYYY-MM) của đơn trên danh sách: theo thời gian của đơn, không có thì theo ngày tạo (giờ Việt Nam). */
+export function requestMonthOf(
+  row: Pick<MyRequestRow, 'rawCreatedAt' | 'periodMonth'>,
+): string {
+  return row.periodMonth || monthOfInstant(row.rawCreatedAt);
+}
+
+/** Đơn thuộc tháng đã chọn (theo thời gian của đơn); `month` rỗng nghĩa là mọi tháng. */
 export function inMonth(
-  row: Pick<MyRequestRow, 'rawCreatedAt'>,
+  row: Pick<MyRequestRow, 'rawCreatedAt' | 'periodMonth'>,
   month: string | null,
 ): boolean {
   return !month || requestMonthOf(row) === month;

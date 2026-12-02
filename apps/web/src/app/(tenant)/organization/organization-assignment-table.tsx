@@ -2,7 +2,7 @@
 import { useOrganizationPermissions } from './organization-permissions';
 
 import { Pencil, Plus, Search, Trash2, UserPlus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { CollapsibleGroup } from '../collapsible-group';
@@ -24,10 +24,12 @@ export function OrganizationAssignmentTable({
   assignments,
   nodes,
   users,
+  onFilteredCountChange,
   onOpenCreate,
   onEdit,
   onDelete,
 }: {
+  onFilteredCountChange?: (count: number) => void;
   assignments: Assignment[];
   nodes: Node[];
   users: OrganizationSnapshot['users'];
@@ -38,7 +40,7 @@ export function OrganizationAssignmentTable({
   const { canCreate, canUpdate, canDelete } = useOrganizationPermissions();
   const [searchTerm, setSearchTerm] = useState('');
   const [primaryFilter, setPrimaryFilter] = useState<'all' | 'primary' | 'secondary'>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>(DEFAULT_STATUS_FILTER);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
@@ -77,9 +79,13 @@ export function OrganizationAssignmentTable({
     });
   }, [assignments, nodeMap, userMap, searchTerm, primaryFilter, statusFilter]);
 
-  const primaryCount = assignments.filter((a) => a.isPrimary).length;
-  const secondaryCount = assignments.filter((a) => !a.isPrimary).length;
-  const filtersActive = Boolean(searchTerm || primaryFilter !== 'all' || statusFilter !== 'all');
+  useEffect(() => {
+    onFilteredCountChange?.(filteredAssignments.length);
+  }, [filteredAssignments.length, onFilteredCountChange]);
+
+  const primaryCount =filteredAssignments.filter((a) => a.isPrimary).length;
+  const secondaryCount = filteredAssignments.filter((a) => !a.isPrimary).length;
+  const filtersActive = Boolean(searchTerm || primaryFilter !== 'all' || statusFilter !== DEFAULT_STATUS_FILTER);
 
   // Nhóm theo vai trò bổ nhiệm, thay cho cột "Vai trò" lặp lại ở mọi dòng.
   const groups = [
@@ -138,7 +144,7 @@ export function OrganizationAssignmentTable({
             onClick={() => {
               setSearchTerm('');
               setPrimaryFilter('all');
-              setStatusFilter('all');
+              setStatusFilter(DEFAULT_STATUS_FILTER);
             }}
             className="cursor-pointer text-xs text-slate-500 hover:text-slate-700 hover:underline"
           >
@@ -294,6 +300,9 @@ export function OrganizationAssignmentTable({
     </div>
   );
 }
+
+/** Mặc định chỉ hiện bổ nhiệm đang hoạt động; chọn "Tất cả trạng thái" để xem cả bổ nhiệm đã kết thúc. */
+const DEFAULT_STATUS_FILTER = 'active' as 'all' | 'active' | 'inactive';
 
 /** Số dòng mỗi nhóm hiện sẵn; còn nữa thì bấm "Xem thêm". Đang lọc thì hiện đủ. */
 const GROUP_PREVIEW = 10;
