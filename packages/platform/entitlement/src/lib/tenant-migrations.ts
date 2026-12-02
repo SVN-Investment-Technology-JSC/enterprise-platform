@@ -944,6 +944,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     },
     // Tên gợi nhớ riêng của từng người cho cuộc trao đổi công việc.
     { version: '0046-chat-channel-alias', path: 'tenant/workspace/0046-chat-channel-alias.sql' },
+    { version: '0047-chat-reminders', path: 'tenant/workspace/0047-chat-reminders.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

@@ -68,8 +68,10 @@ import {
   isProjectRequestEvent,
   projectRequestsReady,
   receiveWorkspaceIntegrationEvent,
+  sweepWorkspaceChatReminders,
   WORKSPACE_INTEGRATION_BINDINGS,
   WORKSPACE_INTEGRATION_QUEUE,
+  workspaceChatReminderReady,
 } from '@enterprise-platform/module-workspace';
 import {
   createSocialActivityEvents,
@@ -808,6 +810,25 @@ async function processChatReminderJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[chat] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat.`);
 }
 
+const workspaceChatReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc hẹn trong trao đổi của công việc và trao đổi chung của dự án (Workspace): cùng nhịp 30 giây với nhắc hẹn chat nội bộ, ghi
+ * `workspace.chat.reminder.due` vào outbox. Chống gửi trùng nằm trong `sweepWorkspaceChatReminders`. Tenant chưa chạy migration
+ * workspace 0047 (hoặc chưa bật Workspace) thì bỏ qua.
+ */
+async function processWorkspaceChatReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (workspaceChatReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  // Đặt mốc trước khi chạy để một lần lỗi không làm tick 1 giây gọi lại liên tục.
+  workspaceChatReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await workspaceChatReminderReady(pool))) return;
+  const result = await sweepWorkspaceChatReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[workspace] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn trao đổi.`);
+}
+
 /** Một lần withActiveTenant (khóa SHARED) cho mỗi tenant mỗi tick: outbox rồi HRM, Finance, Social, CRM và Inventory jobs, tuần tự. */
 async function processTenantTick(
   database: TenantDatabaseReference,
@@ -817,7 +838,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processChatReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
         try {
           await step(database);
         } catch (error) {

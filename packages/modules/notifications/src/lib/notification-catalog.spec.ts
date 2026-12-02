@@ -1361,3 +1361,46 @@ describe('core chat reminders (nhắc hẹn trong chat)', () => {
     expect(first?.template.sourceId).not.toBe(next?.template.sourceId);
   });
 });
+
+describe('workspace chat reminders (nhắc hẹn trong trao đổi công việc/dự án)', () => {
+  const payload = {
+    reminderId: 'rem-9',
+    entityType: 'work_item',
+    entityId: 'wi-1',
+    projectId: 'pr-1',
+    entityLabel: 'CV005 · Báo giá',
+    messageId: null,
+    title: 'Gửi báo giá',
+    scheduledFor: '2026-12-03T01:00:00.000Z',
+    repeat: 'NONE',
+    actorUserId: 'user-a',
+    actorName: 'Nguyễn Văn An',
+    recipientUserIds: ['user-a', 'user-b'],
+    deepLink: '/dashboard#chat/work/wi-1',
+  };
+
+  it('báo chuông cho mọi người nhận (kể cả người tạo) và mở thẳng cuộc trò chuyện trong khung chat', async () => {
+    const resolved = await registry.resolve(event('workspace.chat.reminder.due', payload), directory());
+    expect(resolved?.policy.module).toBe('workspace');
+    expect(resolved?.recipients).toEqual(['user-a', 'user-b']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Nhắc hẹn: Gửi báo giá',
+      body: 'Nguyễn Văn An đặt nhắc hẹn ở CV005 · Báo giá.',
+      deepLink: '/dashboard#chat/work/wi-1',
+      sourceType: 'workspace_chat_reminder',
+    });
+  });
+
+  it('mỗi lần lặp là một thông báo riêng (sourceId gắn giờ hẹn)', async () => {
+    const first = await registry.resolve(event('workspace.chat.reminder.due', payload), directory());
+    const next = await registry.resolve(
+      event('workspace.chat.reminder.due', { ...payload, scheduledFor: '2026-12-04T01:00:00.000Z' }),
+      directory(),
+    );
+    expect(first?.template.sourceId).not.toBe(next?.template.sourceId);
+  });
+
+  it('có trong danh mục chính sách', () => {
+    expect(DEFAULT_NOTIFICATION_POLICIES.some((policy) => policy.eventType === 'workspace.chat.reminder.due')).toBe(true);
+  });
+});

@@ -1,13 +1,15 @@
 'use client';
 
 import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
-import { sendRealtime, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { chatApi, ChatApiError } from './chat-api';
+import { ChatApiError } from './chat-api';
 import { useChat } from './chat-context';
+import { ChatReminders, type ReminderDraft } from './chat-reminders';
 import { threadItems, type DeliveryStatus } from './chat-model';
 import { reconnectDelay } from './chat-refresh-plan';
+import { reminderTitleFromMessage } from './reminder-format';
 import styles from './chat.module.scss';
 import { copyMessageBody } from './clipboard';
 import { Composer, type ComposerSubmit } from './composer';
@@ -21,6 +23,8 @@ import { WorkMessageAttachments } from './work-attachments';
 import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
 import { workChatApi } from './work-chat-api';
 import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile } from './work-chat-attachments';
+import { workReminderAdapter } from './work-chat-reminders-api';
+import { forwardWorkMessage } from './work-forward';
 import {
   WORK_CHAT_EDIT_WINDOW_MINUTES,
   workEntityType,
@@ -76,6 +80,9 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const [typers, setTypers] = useState<ReadonlyMap<string, number>>(new Map());
   const [searching, setSearching] = useState(false);
   const [forwarding, setForwarding] = useState<ChatMessageView | null>(null);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  const reminderAdapter = useMemo(() => workReminderAdapter(workItemId, entityType), [workItemId, entityType]);
   const [unseenBelow, setUnseenBelow] = useState(false);
   const [tick, setTick] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -389,11 +396,19 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     [entityType, workItemId],
   );
 
-  /** Chuyển tiếp sang chat nội bộ: chỉ phần chữ (tệp là tài liệu của dự án, không chuyển được sang chat nội bộ). */
+  /**
+   * Chuyển tiếp sang chat nội bộ kèm tệp: trình duyệt tải tài liệu của dự án về rồi tải lên chat nội bộ (xem `forwardWorkMessage`).
+   * Tệp không chuyển được (quá 25 MB, đã xoá...) thì bỏ qua và báo tên; chữ và các tệp còn lại vẫn được chuyển.
+   */
   const forwardToChat = async (message: ChatMessageView, conversationIds: string[]) => {
     const source = item ? workItemLabel(item) : 'trao đổi công việc';
-    const text = message.body.trim() || `(Tin có tệp đính kèm trong ${source})`;
-    for (const conversationId of conversationIds) await chatApi.send(conversationId, { body: text });
+    const { skipped } = await forwardWorkMessage({
+      body: message.body,
+      documentIds: message.attachments.map((attachment) => attachment.id),
+      fallbackBody: `(Tin có tệp đính kèm trong ${source})`,
+      conversationIds,
+    });
+    if (skipped.length > 0) toast.warning(`Đã chuyển tiếp, nhưng không chuyển được: ${skipped.join(', ')}.`);
   };
 
   // Trạng thái chỉ hiện dưới tin cuối cùng của chính mình (như chat nội bộ).
@@ -428,6 +443,14 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
             <strong title={title}>{title}</strong>
             {subtitle ? <span title={subtitle}>{subtitle}</span> : null}
           </div>
+          <ChatReminders
+            adapter={reminderAdapter}
+            open={remindersOpen}
+            onOpenChange={setRemindersOpen}
+            draft={reminderDraft}
+            onDraftHandled={() => setReminderDraft(null)}
+            onJumpToMessage={(messageId) => void jumpTo(messageId).catch(() => undefined)}
+          />
           <button
             type="button"
             className={searching ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
@@ -515,6 +538,17 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
+                extraMenuItems={(target) =>
+                  target.kind === 'text' && !target.isDeleted && !target.id.startsWith('pending:')
+                    ? [
+                        {
+                          id: 'remind',
+                          label: 'Nhắc về tin này',
+                          onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(target.body), messageId: target.id }),
+                        },
+                      ]
+                    : []
+                }
               />
             );
           })}
@@ -578,7 +612,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
         <ForwardDialog
           body={forwarding.body}
           attachmentCount={forwarding.attachments.length}
-          attachmentsForwarded={false}
+          attachmentsForwarded
           forward={(conversationIds) => forwardToChat(forwarding, conversationIds)}
           onClose={() => setForwarding(null)}
         />

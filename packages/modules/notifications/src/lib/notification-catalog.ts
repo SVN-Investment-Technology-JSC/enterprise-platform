@@ -559,6 +559,27 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
   }),
   directPolicy({
+    // Nhắc hẹn trong trao đổi của công việc hoặc trao đổi chung của dự án (Workspace) đến giờ. Cùng luật với nhắc hẹn chat
+    // nội bộ: người nhận do bên phát tính sẵn (người tạo, hoặc mọi thành viên dự án), người tạo cũng nhận, mỗi lần nhắc là
+    // một thông báo riêng. Bấm vào mở đúng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc").
+    eventType: 'workspace.chat.reminder.due',
+    module: 'workspace',
+    category: 'chat-reminder',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    template: ({ payload }) => {
+      const label = typeof payload.entityLabel === 'string' && payload.entityLabel.trim() ? ` ở ${payload.entityLabel.trim()}` : '';
+      return {
+        title: `Nhắc hẹn: ${text(payload, 'title', 'Đến giờ')}`,
+        body: `${text(payload, 'actorName', 'Một đồng nghiệp')} đặt nhắc hẹn${label}.`,
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'workspace_chat_reminder',
+        sourceId: `${id(payload, 'reminderId')}:${calendarStamp(payload.scheduledFor)}`,
+        data: { reminderId: id(payload, 'reminderId'), entityId: id(payload, 'entityId') },
+      };
+    },
+  }),
+  directPolicy({
     // Được nhắc tên trong trao đổi của hồ sơ quy trình. `mentionedUserIds` là id người dùng thật (giao diện
     // đã mở rộng chức danh/đơn vị thành từng người), nên nhận thẳng từ payload như Workspace.
     eventType: 'procedure.mention.created',
