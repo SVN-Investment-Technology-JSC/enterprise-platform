@@ -707,7 +707,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           me={myId}
           people={mentionable}
           nameOf={nameOf}
-          allowMentionAll={conversation.kind === 'group' && conversation.memberCount >= 2}
+          allowMentionAll={conversation.kind === 'company' || (conversation.kind === 'group' && conversation.memberCount >= 2)}
           replyTo={replyTo}
           editing={editing}
           onCancelContext={() => {

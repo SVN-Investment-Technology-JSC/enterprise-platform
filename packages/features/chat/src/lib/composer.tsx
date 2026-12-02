@@ -60,7 +60,7 @@ export interface ComposerProps {
   readonly people: readonly ChatPerson[];
   readonly nameOf: NameOf;
   /**
-   * Cho phép thẻ `@all` (nhắc cả nhóm): chỉ nhóm có từ 2 người. Chat 1-1 và cuộc chung toàn công ty (rất đông, không có quản trị) không cho.
+   * Cho phép thẻ `@all` (nhắc cả nhóm): nhóm có từ 2 người và cuộc chung toàn công ty. Chat 1-1 không cho.
    * Máy chủ vẫn kiểm lại, thẻ không hợp lệ bị bỏ qua êm.
    */
   readonly allowMentionAll?: boolean;

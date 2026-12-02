@@ -72,7 +72,7 @@ export function applyMention(text: string, mention: MentionQuery, caret: number,
 
 /**
  * Thẻ @all có nên hiện trong gợi ý khi đang gõ `@query`: gõ trống, "a", "al", "all" hoặc "tat ca"/"moi nguoi". Chỉ gọi khi cuộc
- * cho phép @all (nhóm có từ 2 người; chat 1-1 và cuộc chung thì không).
+ * cho phép @all (nhóm có từ 2 người và cuộc chung; chat 1-1 thì không).
  */
 export function matchesMentionAll(query: string): boolean {
   const needle = fold(query.trim());

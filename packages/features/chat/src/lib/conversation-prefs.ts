@@ -57,11 +57,17 @@ export function comparePinned(a: { readonly pinnedAt?: string | null }, b: { rea
 }
 
 /**
- * Số tin chưa đọc một cuộc đóng góp vào huy hiệu và tổng: cuộc đang tắt thông báo không tính; có tin chưa đọc thì tính theo số tin;
- * không có tin chưa đọc mà người dùng đã "Đánh dấu chưa đọc" thì tính 1.
+ * Số tin chưa đọc một cuộc đóng góp vào huy hiệu và tổng: cuộc đang tắt thông báo chỉ tính các tin nhắc đích danh (`mentions`: `@tên`,
+ * `@all` vẫn vượt qua việc tắt); có tin chưa đọc thì tính theo số tin; không có tin chưa đọc mà người dùng đã "Đánh dấu chưa đọc"
+ * thì tính 1.
  */
-export function unreadWeight(input: { readonly unread: number; readonly markedUnread?: boolean; readonly muted: boolean }): number {
-  if (input.muted) return 0;
+export function unreadWeight(input: {
+  readonly unread: number;
+  readonly markedUnread?: boolean;
+  readonly muted: boolean;
+  readonly mentions?: number;
+}): number {
+  if (input.muted) return Math.min(input.mentions ?? 0, input.unread);
   if (input.unread > 0) return input.unread;
   return input.markedUnread ? 1 : 0;
 }

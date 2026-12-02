@@ -236,7 +236,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     expect(mine).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
   });
 
-  it('thẻ @all: nhắc cả nhóm (trừ người gửi và người tắt thông báo), tính vào số nhắc chưa đọc; sửa thêm @all chỉ báo một lần', async () => {
+  it('thẻ @all: nhắc mọi thành viên (trừ người gửi, KỂ CẢ người đã tắt thông báo), tính vào số nhắc chưa đọc; sửa thêm @all chỉ báo một lần', async () => {
     const group = await chat.createGroup(an, { title: 'Họp cả nhóm', memberIds: [ids.binh, ids.chi, ids.dung] });
     await chat.updateConversation(chi, group.id, { muted: true });
     await clearOutbox();
@@ -247,20 +247,23 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     expect(events).toEqual([
       expect.objectContaining({ messageId: sent.message.id, mentionAll: true, actorName: 'Trần Thị Bình', conversationTitle: 'Họp cả nhóm' }),
     ]);
-    // Người gửi (Bình) và người đang tắt thông báo (Chi) không nhận; An và Dũng nhận.
-    expect([...(events[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.dung].sort());
+    // Người gửi (Bình) không nhận; An, Dũng và cả Chi (đã tắt thông báo, @all vẫn vượt qua) đều nhận.
+    expect([...(events[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.chi, ids.dung].sort());
     const countFor = async (who: TenantUserPrincipal) => (await chat.conversations(who)).items.find((c) => c.id === group.id);
     expect(await countFor(an)).toMatchObject({ unreadCount: 1, unreadMentionCount: 1 });
-    expect(await countFor(chi)).toMatchObject({ unreadCount: 1, unreadMentionCount: 0 });
+    expect(await countFor(chi)).toMatchObject({ unreadCount: 1, unreadMentionCount: 1, muted: true });
+    // Hội thoại đang tắt nhưng có tin @ thì xem trước tin cuối báo mentionsMe, tổng chưa đọc chỉ tính tin nhắc.
+    expect((await countFor(chi))?.lastMessage?.mentionsMe).toBe(true);
+    expect((await chat.unread(chi)).unreadTotal).toBe(1);
     expect(await countFor(binh)).toMatchObject({ unreadMentionCount: 0 });
 
-    // Nhắc tên đích danh người đã tắt thông báo vẫn có hiệu lực (luật cũ giữ nguyên) và đi cùng @all.
+    // Nhắc tên đích danh người đã tắt thông báo vẫn có hiệu lực và đi cùng @all.
     await clearOutbox();
     const both = await chat.send(binh, group.id, { body: '@all và @Lê Chi xem nhé', mentions: [CHAT_MENTION_ALL_ID, ids.chi] });
     expect(both.message.mentions).toEqual([ids.chi, CHAT_MENTION_ALL_ID]);
     const bothEvents = await outbox('core.chat.mention');
     expect([...(bothEvents[0]?.mentionedUserIds as string[])].sort()).toEqual([ids.an, ids.chi, ids.dung].sort());
-    expect(await countFor(chi)).toMatchObject({ unreadMentionCount: 1 });
+    expect(await countFor(chi)).toMatchObject({ unreadMentionCount: 2 });
 
     // Sửa tin thường thành có @all: báo một lần; sửa lần nữa vẫn có @all thì không báo lại.
     const plain = await chat.send(an, group.id, { body: 'Thông báo' });
@@ -271,7 +274,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     expect((await outbox('core.chat.mention')).length).toBe(1);
   });
 
-  it('thẻ @all bị bỏ qua êm: thiếu chữ @all, chat 1-1, cuộc chung toàn công ty; người ngoài nhóm không dùng được', async () => {
+  it('thẻ @all bị bỏ qua êm: thiếu chữ @all, chat 1-1; người ngoài nhóm không dùng được; cuộc chung thì dùng được', async () => {
     const group = await chat.createGroup(an, { title: 'Nhóm nhỏ', memberIds: [ids.binh] });
     await clearOutbox();
     const noToken = await chat.send(an, group.id, { body: 'không có thẻ', mentions: [CHAT_MENTION_ALL_ID] });
@@ -281,12 +284,20 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
     const direct = await chat.openDirect(an, ids.dung);
     const inDirect = await chat.send(an, direct.id, { body: '@all ơi', mentions: [CHAT_MENTION_ALL_ID] });
     expect(inDirect.message.mentions).toEqual([]);
-    const company = await chat.company(an);
-    const inCompany = await chat.send(an, company.id, { body: '@all cả công ty', mentions: [CHAT_MENTION_ALL_ID] });
-    expect(inCompany.message.mentions).toEqual([]);
-    expect(inCompany.droppedMentions).toEqual([]);
     expect(await outbox('core.chat.mention')).toEqual([]);
     await rejects(chat.send(chi, group.id, { body: '@all xin chào', mentions: [CHAT_MENTION_ALL_ID] }), 404);
+    // Cuộc chung toàn công ty cho @all: mọi người đang hoạt động (trừ người gửi), kể cả người đã tắt thông báo cuộc chung.
+    const company = await chat.company(an);
+    await chat.updateConversation(chi, company.id, { muted: true });
+    await clearOutbox();
+    const inCompany = await chat.send(an, company.id, { body: '@all cả công ty', mentions: [CHAT_MENTION_ALL_ID] });
+    expect(inCompany.message.mentions).toEqual([CHAT_MENTION_ALL_ID]);
+    expect(inCompany.droppedMentions).toEqual([]);
+    const companyEvents = await outbox('core.chat.mention');
+    expect(companyEvents).toEqual([expect.objectContaining({ messageId: inCompany.message.id, mentionAll: true })]);
+    const everyone = companyEvents[0]?.mentionedUserIds as string[];
+    expect(everyone).toContain(ids.chi);
+    expect(everyone).not.toContain(ids.an);
     // Cuộc chỉ còn một người: không có ai để nhắc.
     await chat.leave(binh, group.id);
     const alone = await chat.send(an, group.id, { body: '@all còn ai không', mentions: [CHAT_MENTION_ALL_ID] });

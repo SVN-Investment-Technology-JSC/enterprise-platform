@@ -277,24 +277,26 @@ export async function ensureMemberRow(db: ChatDb, conversationId: string, userId
 
 /**
  * Người nhận thông báo đẩy của một tin: thành viên đang trong cuộc (cuộc chung: mọi người đang hoạt động), trừ người
- * gửi và người đã tắt thông báo cuộc này; người được nhắc tên vẫn nhận dù đã tắt (như Zalo).
+ * gửi và người đã tắt thông báo cuộc này; người được nhắc tên (`@tên` hoặc `@all`, đều nằm trong `mentioned`) vẫn nhận dù đã tắt (như Zalo).
+ * `includeMuted = true` bỏ qua việc tắt thông báo (dùng để tính người được `@all`: mọi thành viên).
  */
 export async function pushRecipients(
   db: ChatDb,
   conversation: { readonly id: string; readonly kind: ChatConversationKind },
   senderId: string,
   mentioned: readonly string[],
+  includeMuted = false,
 ): Promise<string[]> {
   const result = await db.query<{ id: string }>(
     conversation.kind === 'company'
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
-          WHERE ${ACTIVE_USER} AND u.id <> $2 AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
+          WHERE ${ACTIVE_USER} AND u.id <> $2 AND ($4::boolean OR NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.left_at IS NULL AND m.user_id <> $2
-            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
-    [conversation.id, senderId, mentioned],
+            AND ($4::boolean OR NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
+    [conversation.id, senderId, mentioned, includeMuted],
   );
   return result.rows.map((row) => row.id);
 }
@@ -317,12 +319,12 @@ export async function pushRecipientsAt(
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
           WHERE ${ACTIVE_USER} AND u.id <> $2 AND u.created_at <= $4::timestamptz
-            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]))`
+            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.user_id <> $2
             AND m.joined_at <= $4::timestamptz AND (m.left_at IS NULL OR m.left_at > $4::timestamptz)
-            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]))`,
+            AND (NOT ${M_MUTED_NOW} OR m.user_id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])`,
     [conversation.id, senderId, mentioned, sentAt],
   );
   return result.rows.map((row) => row.id);
@@ -548,6 +550,7 @@ interface ListRow extends ConversationRow {
   m_created_at: Date | null;
   m_attachments: string | null;
   m_has_image: boolean | null;
+  m_mentions_me: boolean | null;
 }
 
 /**
@@ -598,12 +601,13 @@ export async function listConversations(db: ChatDb, userId: string, conversation
                 WHERE x.conversation_id = mine.id AND x.created_at > mine.read_mark AND x.sender_id <> $1
                   AND x.kind = 'text' AND NOT x.is_deleted
                   AND (x.mentions @> ARRAY[$1]::uuid[]
-                       OR (NOT mine.muted AND x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))
+                       OR x.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])
                 LIMIT ${UNREAD_COUNT_CAP}) mentioned) AS unread_mentions,
             last.id AS m_id, last.sender_id AS m_sender_id, last.kind AS m_kind, last.body AS m_body,
             last.is_deleted AS m_is_deleted, last.system_event AS m_system_event, last.created_at AS m_created_at,
             (SELECT count(*) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_attachments,
-            (SELECT bool_or(a.is_image) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_has_image
+            (SELECT bool_or(a.is_image) FROM chat_schema.attachments a WHERE a.message_id = last.id) AS m_has_image,
+            (last.mentions @> ARRAY[$1]::uuid[] OR last.mentions @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]) AS m_mentions_me
        FROM mine
        LEFT JOIN LATERAL (
          SELECT array_agg(mm.user_id ORDER BY mm.joined_at) AS ids
@@ -611,7 +615,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
           WHERE mm.conversation_id = mine.id AND mm.left_at IS NULL AND mine.kind <> 'company'
        ) members ON true
        LEFT JOIN LATERAL (
-         SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.created_at
+         SELECT x.id, x.sender_id, x.kind, x.body, x.is_deleted, x.system_event, x.created_at, x.mentions
            FROM chat_schema.messages x
           WHERE x.conversation_id = mine.id AND (mine.cleared_at IS NULL OR x.created_at > mine.cleared_at)
           ORDER BY x.created_at DESC, x.id DESC
@@ -639,6 +643,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
         isDeleted: Boolean(row.m_is_deleted),
         systemEvent: row.m_system_event ?? null,
         createdAt: iso(row.m_created_at),
+        mentionsMe: !row.m_is_deleted && Boolean(row.m_mentions_me),
       }
     : null;
   return {

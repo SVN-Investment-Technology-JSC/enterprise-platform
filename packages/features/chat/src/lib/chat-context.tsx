@@ -149,7 +149,9 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
       const current = state.current;
       // Đang nhìn đúng cuộc này (khung mở, tab đang xem, cửa sổ đang chọn) thì tin hiện ngay trước mắt, không cần báo.
       const watching = current.open && current.tab === 'messages' && current.activeId === conversation.id && isLookingAtPage();
-      if (isMutedNow(conversation) || watching || conversation.lastMessage.senderId.toLowerCase() === me.userId.toLowerCase()) continue;
+      // Cuộc đang tắt thông báo chỉ báo khi tin mới nhắc đích danh người dùng (`@tên`, `@all` vượt qua việc tắt).
+      const muted = isMutedNow(conversation) && !conversation.lastMessage.mentionsMe;
+      if (muted || watching || conversation.lastMessage.senderId.toLowerCase() === me.userId.toLowerCase()) continue;
       const nameOf = (userId: string) => current.byId.get(userId.toLowerCase())?.fullName ?? 'Đồng nghiệp';
       const sender = conversation.lastMessage.senderId;
       const senderPerson = current.byId.get(sender.toLowerCase());
@@ -437,13 +439,17 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   // Chấm đỏ của biểu tượng chat gộp tin chưa đọc của trò chuyện và của trao đổi công việc có liên quan.
   const unreadTotal = useMemo(() => {
     const messages = conversations.reduce(
-      (sum, item) => sum + unreadWeight({ unread: item.unreadCount, markedUnread: item.markedUnread, muted: isMutedNow(item) }),
+      (sum, item) =>
+        sum + unreadWeight({ unread: item.unreadCount, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentionCount }),
       0,
     );
     // Hộp thư công việc đã tải đủ thì cộng tại chỗ (đổi ghim, tắt thông báo, đánh dấu chưa đọc có hiệu lực ngay); còn trang sau thì dùng tổng của máy chủ.
     const tasks = work.hasMore
       ? work.unread.total
-      : work.items.reduce((sum, item) => sum + unreadWeight({ unread: item.unread, markedUnread: item.markedUnread, muted: isMutedNow(item) }), 0);
+      : work.items.reduce(
+          (sum, item) => sum + unreadWeight({ unread: item.unread, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentions }),
+          0,
+        );
     return messages + (work.available ? tasks : 0);
   }, [conversations, work.available, work.hasMore, work.items, work.unread.total]);
 

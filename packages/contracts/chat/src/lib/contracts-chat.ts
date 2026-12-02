@@ -206,6 +206,8 @@ export interface ChatMessagePreview {
   readonly isDeleted: boolean;
   readonly systemEvent: ChatSystemEvent | null;
   readonly createdAt: string;
+  /** Tin có nhắc người xem (`@tên` hoặc `@all`): người đã tắt thông báo cuộc này vẫn được báo. Thiếu là false (máy chủ cũ). */
+  readonly mentionsMe?: boolean;
 }
 
 /** Mốc đã đọc / đã nhận của một thành viên. */

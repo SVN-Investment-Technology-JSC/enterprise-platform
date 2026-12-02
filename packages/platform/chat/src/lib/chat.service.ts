@@ -743,8 +743,8 @@ export class ChatService {
         if (!parent || parent.conversationId !== id || parent.kind !== 'text') throw new BadRequestException('Tin được trả lời không còn trong cuộc trò chuyện.');
       }
       const { kept, dropped, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
-      // @all: mọi thành viên đang nhận thông báo của nhóm (người tắt thông báo không bị làm phiền).
-      const allRecipients = all ? await store.pushRecipients(db, access.conversation, principal.userId, []) : [];
+      // @all: MỌI thành viên (cuộc chung: mọi người đang hoạt động), kể cả người đã tắt thông báo, như `@tên` đích danh.
+      const allRecipients = all ? await store.pushRecipients(db, access.conversation, principal.userId, [], true) : [];
       const mentionedNow = [...new Set([...kept, ...allRecipients])];
       const created = await store.insertMessage(db, {
         conversationId: id,
@@ -783,7 +783,7 @@ export class ChatService {
           attachmentCount: Number(attachments.rows[0]?.n ?? 0),
           hasImage: Number(attachments.rows[0]?.images ?? 0) > 0,
           mentionedUserIds: mentionedNow,
-          recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, kept),
+          recipientUserIds: await store.pushRecipients(db, access.conversation, principal.userId, mentionedNow),
         },
         this.newId,
       );
@@ -828,7 +828,7 @@ export class ChatService {
       const newlyNamed = kept.filter((userId) => !before.includes(userId));
       // Sửa tin thêm @all thì nhắc một lần; đã nhắc @all trước đó thì không bắn lại.
       const newlyAll = all && !before.includes(CHAT_MENTION_ALL_ID);
-      const allRecipients = newlyAll ? await store.pushRecipients(db, access.conversation, principal.userId, []) : [];
+      const allRecipients = newlyAll ? await store.pushRecipients(db, access.conversation, principal.userId, [], true) : [];
       const newly = [...new Set([...newlyNamed, ...allRecipients])];
       if (newly.length > 0) {
         await writeMentionEvent(
@@ -1070,9 +1070,9 @@ export class ChatService {
 
   /** Chỉ nhắc được người trong cuộc trò chuyện (cuộc chung: mọi người đang hoạt động). */
   /**
-   * Lọc người được nhắc. Id đặc biệt `CHAT_MENTION_ALL_ID` (thẻ @all) tách riêng: chỉ công nhận ở NHÓM có từ 2 thành viên và khi
-   * nội dung thật sự có chữ `@all`; ở chat 1-1, cuộc chung toàn công ty (rất đông, không có quản trị) hay thiếu chữ `@all` thì bỏ qua
-   * êm (không lỗi, không vào `dropped`).
+   * Lọc người được nhắc. Id đặc biệt `CHAT_MENTION_ALL_ID` (thẻ @all) tách riêng: công nhận ở NHÓM có từ 2 thành viên và ở cuộc
+   * chung toàn công ty, khi nội dung thật sự có chữ `@all` (ai là thành viên cũng dùng được; giới hạn tốc độ gửi tin là chống lạm
+   * dụng). Ở chat 1-1 hay thiếu chữ `@all` thì bỏ qua êm (không lỗi, không vào `dropped`).
    */
   private async filterMentions(db: ChatDb, conversation: ConversationRecord, requested: readonly string[], body = '') {
     const wantsAll = requested.includes(CHAT_MENTION_ALL_ID);
@@ -1086,7 +1086,10 @@ export class ChatService {
     return {
       kept: named.filter((id) => allowed.has(id)),
       dropped: named.filter((id) => !allowed.has(id)),
-      all: wantsAll && conversation.kind === 'group' && members.length >= 2 && CHAT_MENTION_ALL_PATTERN.test(body),
+      all:
+        wantsAll &&
+        (conversation.kind === 'company' || (conversation.kind === 'group' && members.length >= 2)) &&
+        CHAT_MENTION_ALL_PATTERN.test(body),
     };
   }
 
@@ -1178,11 +1181,15 @@ export class ChatService {
   }
 }
 
-/** Tổng chưa đọc, bỏ cuộc đang tắt thông báo; cuộc "đánh dấu chưa đọc" mà không có tin chưa đọc tính 1 (như chấm đỏ Zalo). */
+/**
+ * Tổng chưa đọc: cuộc đang tắt thông báo chỉ tính các tin nhắc đích danh người xem (`@tên`, `@all`: vẫn vượt qua việc tắt); cuộc
+ * "đánh dấu chưa đọc" mà không có tin chưa đọc tính 1 (như chấm đỏ Zalo).
+ */
 function unreadTotal(items: readonly ChatConversationView[]): number {
-  return items
-    .filter((item) => !item.muted)
-    .reduce((sum, item) => sum + (item.unreadCount > 0 ? item.unreadCount : item.markedUnread ? 1 : 0), 0);
+  return items.reduce((sum, item) => {
+    if (item.muted) return sum + item.unreadMentionCount;
+    return sum + (item.unreadCount > 0 ? item.unreadCount : item.markedUnread ? 1 : 0);
+  }, 0);
 }
 
 const PREFS_RECHECK_MS = 60_000;

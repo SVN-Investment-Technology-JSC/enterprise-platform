@@ -54,6 +54,10 @@ describe('comparePinned', () => {
 describe('unreadWeight và showsUnread', () => {
   it('cuộc tắt thông báo không tính; chưa đọc tính theo số tin; đánh dấu chưa đọc tính 1', () => {
     expect(unreadWeight({ unread: 5, muted: true })).toBe(0);
+    // Cuộc đang tắt chỉ tính tin nhắc đích danh (@tên, @all vượt qua việc tắt), không vượt số tin chưa đọc.
+    expect(unreadWeight({ unread: 5, muted: true, mentions: 2 })).toBe(2);
+    expect(unreadWeight({ unread: 1, muted: true, mentions: 3 })).toBe(1);
+    expect(unreadWeight({ unread: 5, muted: false, mentions: 2 })).toBe(5);
     expect(unreadWeight({ unread: 5, muted: false })).toBe(5);
     expect(unreadWeight({ unread: 0, markedUnread: true, muted: false })).toBe(1);
     expect(unreadWeight({ unread: 0, markedUnread: true, muted: true })).toBe(0);

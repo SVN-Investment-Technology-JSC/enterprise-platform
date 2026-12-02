@@ -98,7 +98,7 @@ describe('Composer', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ mentions: [] }));
   });
 
-  it('chat 1-1 và cuộc chung (không allowMentionAll): không có mục @all, chữ "@all" gõ tay cũng không gửi kèm id đặc biệt', async () => {
+  it('chat 1-1 (không allowMentionAll): không có mục @all, chữ "@all" gõ tay cũng không gửi kèm id đặc biệt', async () => {
     const { input, onSubmit } = setup();
     fireEvent.change(input, { target: { value: '@', selectionStart: 1 } });
     expect(screen.getAllByRole('option').map((option) => option.textContent).join('|')).not.toContain('@all');
