@@ -69,14 +69,18 @@ export function FormulaOperandEditor({
   value,
   choices,
   onChange,
+  fixedFormula = false,
 }: {
   /** Tên vế ("Vế trái", "Vế phải", "Cận trên") — dùng cho nhãn truy cập. */
   label: string;
   value: string;
   choices: readonly FormulaVariableChoice[];
   onChange: (next: string) => void;
+  /** Chỉ nhập công thức: ẩn lựa chọn "Giá trị | Biến | Công thức" (dùng ngoài điều kiện, ví dụ ô Số tiền của bước Tài chính). */
+  fixedFormula?: boolean;
 }) {
-  const [mode, setMode] = useState<OperandMode>(() => operandModeOf(value));
+  const [pickedMode, setMode] = useState<OperandMode>(() => operandModeOf(value));
+  const mode: OperandMode = fixedFormula ? 'formula' : pickedMode;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const allowed = useMemo(() => new Set(choices.map((choice) => choice.token)), [choices]);
   const options = useMemo(
@@ -104,6 +108,7 @@ export function FormulaOperandEditor({
     <div className={styles.operand}>
       <div className={styles.operandHead}>
         <span className={styles.operandLabel}>{label}</span>
+        {fixedFormula ? null : (
         <div className={styles.operandMode}>
           <SearchableSelect
             options={MODE_OPTIONS}
@@ -120,6 +125,7 @@ export function FormulaOperandEditor({
             }}
           />
         </div>
+        )}
       </div>
 
       {mode === 'value' ? (
