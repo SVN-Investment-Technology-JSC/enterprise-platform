@@ -174,6 +174,18 @@ export async function uploadWorkFile(target: WorkUploadTarget, file: File): Prom
 const infos = new Map<string, WorkAttachmentInfo>();
 const infoInFlight = new Map<string, Promise<WorkAttachmentInfo>>();
 
+/**
+ * Bỏ các tệp đã tải lên nhưng KHÔNG gửi (người dùng bấm "Bỏ", đóng khung soạn, đổi sang việc khác) để không để tệp mồ côi trong
+ * thư mục công việc. Máy chủ chỉ chấp nhận tệp do chính người này vừa tải lên và chưa nằm trong tin nào; lỗi (đã bỏ, hết hạn, mất
+ * mạng) bị bỏ qua vì đây chỉ là dọn dẹp. Không chờ kết quả, nên dùng được cả khi gỡ khung chat.
+ */
+export function discardWorkUploads(documentIds: readonly string[]): void {
+  for (const id of new Set(documentIds)) {
+    infos.delete(id);
+    void authFetch(`${ROOT}/documents/${encodeURIComponent(id)}/discard-chat-upload`, { method: 'POST', cache: 'no-store' }).catch(() => undefined);
+  }
+}
+
 /** Thông tin hiển thị của một tài liệu đính kèm; nhớ trong trang để cuộn qua lại không hỏi lại. */
 export function workAttachmentInfo(id: string): Promise<WorkAttachmentInfo> {
   const known = infos.get(id);

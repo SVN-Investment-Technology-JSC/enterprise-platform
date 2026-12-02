@@ -78,3 +78,29 @@ describe('thả cảm xúc theo tin nhắn', () => {
     expect(onReact).not.toHaveBeenCalled();
   });
 });
+
+describe('nhắn riêng từ avatar và tên người gửi', () => {
+  function withDirect(view: ChatMessageView) {
+    const onOpenDirect = jest.fn();
+    render(
+      <MessageBubble message={view} me={ME} mine={view.senderId === ME} first last showSender nameOf={(id) => (id === ME ? 'Bạn' : 'Nguyễn Văn An')}
+        onReply={jest.fn()} onEdit={jest.fn()} onRecall={jest.fn()} onReact={jest.fn()} onOpenDirect={onOpenDirect} />,
+    );
+    return onOpenDirect;
+  }
+  it('bấm avatar hoặc tên của người khác mở chat 1-1; tin của mình thì không có', () => {
+    const open = withDirect(message());
+    fireEvent.click(screen.getAllByTitle('Nhắn tin riêng với Nguyễn Văn An')[0]);
+    fireEvent.click(screen.getAllByTitle('Nhắn tin riêng với Nguyễn Văn An')[1]);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith(AN);
+  });
+  it('tin của mình không có nút nhắn riêng; menu chuột phải có đủ thao tác', () => {
+    withDirect(message({ senderId: ME }));
+    expect(screen.queryByTitle(/Nhắn tin riêng/)).toBeNull();
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    expect(screen.getByRole('menuitem', { name: /Trả lời/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Thả cảm xúc/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Thu hồi/ })).toBeTruthy();
+  });
+});

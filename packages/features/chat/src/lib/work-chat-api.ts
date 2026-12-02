@@ -1,6 +1,7 @@
 import { authFetch } from '@enterprise-platform/shared-ui';
 import { ChatApiError } from './chat-api';
-import type { WorkChatMessage, WorkChatThread, WorkInboxPage, WorkInboxUnread } from './work-chat-types';
+import type { ChatReaction } from '@enterprise-platform/contracts-chat';
+import type { WorkChatMessage, WorkChatPin, WorkChatSearchPage, WorkChatThread, WorkInboxPage, WorkInboxUnread } from './work-chat-types';
 
 const ROOT = '/api/workspace/v1';
 
@@ -28,10 +29,18 @@ export const workChatApi = {
     request<WorkInboxPage>(`${ROOT}/chat-inbox${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   unread: () => request<WorkInboxUnread>(`${ROOT}/chat-inbox/unread`),
   /** Luồng tin của một công việc; mở trang mới nhất là đã đọc (máy chủ ghi mốc đọc). `before` = id tin đầu danh sách. */
-  thread: (workItemId: string, before?: string | null) =>
-    request<WorkChatThread>(`${ROOT}/chat/work_item/${encodeURIComponent(workItemId)}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
-  /** `attachmentDocumentIds`: tài liệu đã tải lên kho dự án (xem `uploadWorkFile`); tin chỉ có tệp thì `body` rỗng. */
-  send: (workItemId: string, body: string, mentions: readonly string[], attachmentDocumentIds?: readonly string[]) =>
+  thread: (workItemId: string, before?: string | null, until?: string | null) => {
+    const params = new URLSearchParams();
+    if (before) params.set('before', before);
+    else if (until) params.set('until', until);
+    const query = params.toString();
+    return request<WorkChatThread>(`${ROOT}/chat/work_item/${encodeURIComponent(workItemId)}${query ? `?${query}` : ''}`);
+  },
+  /**
+   * `attachmentDocumentIds`: tài liệu đã tải lên kho dự án (xem `uploadWorkFile`); tin chỉ có tệp thì `body` rỗng.
+   * `replyToId`: trả lời (trích dẫn) đúng tin đó.
+   */
+  send: (workItemId: string, body: string, mentions: readonly string[], attachmentDocumentIds?: readonly string[], replyToId?: string | null) =>
     request<{ message: WorkChatMessage; droppedMentions: readonly string[] }>(
       `${ROOT}/chat/messages`,
       json('POST', {
@@ -40,9 +49,22 @@ export const workChatApi = {
         body,
         mentions,
         ...(attachmentDocumentIds?.length ? { attachmentDocumentIds } : {}),
+        ...(replyToId ? { replyToId } : {}),
       }),
     ),
   edit: (messageId: string, body: string, mentions: readonly string[]) =>
     request<WorkChatMessage>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}`, json('PATCH', { body, mentions })),
   remove: (messageId: string) => request<WorkChatMessage>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' }),
+  /** Thả (hoặc bỏ, `null`) cảm xúc của mình cho một tin; trả tin đã cập nhật. */
+  react: (messageId: string, reaction: ChatReaction | null) =>
+    request<WorkChatMessage>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}/reaction`, json('PUT', { reaction })),
+  /** Tìm tin trong luồng của công việc (mới → cũ); trang kế bằng `before` = id tin cuối danh sách. */
+  search: (workItemId: string, query: string, before?: string | null) => {
+    const params = new URLSearchParams({ q: query });
+    if (before) params.set('before', before);
+    return request<WorkChatSearchPage>(`${ROOT}/chat/work_item/${encodeURIComponent(workItemId)}/search?${params.toString()}`);
+  },
+  /** Ghim / bỏ ghim một tin ở đầu luồng (mọi người trong luồng đều thấy); trả danh sách tin ghim. */
+  pin: (messageId: string) => request<{ pins: readonly WorkChatPin[] }>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}/pin`, { method: 'PUT' }),
+  unpin: (messageId: string) => request<{ pins: readonly WorkChatPin[] }>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}/pin`, { method: 'DELETE' }),
 };

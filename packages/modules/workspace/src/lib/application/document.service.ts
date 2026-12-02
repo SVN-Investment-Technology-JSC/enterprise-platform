@@ -55,6 +55,9 @@ import {
 import type { WorkspaceActor } from './workspace.application.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
+/** Người tải lên chỉ tự bỏ được tệp chưa gửi trong khoảng này kể từ lúc tải lên (xem `discardUnsentChatUpload`). */
+const DISCARD_UPLOAD_WINDOW_MS = 2 * 60 * 60 * 1000;
+
 /**
  * Tài liệu của Workspace.
  *
@@ -691,6 +694,27 @@ export class DocumentService {
       throw new ProjectForbiddenError();
     }
     return this.store.document.archive(actor.tenantId, documentId);
+  }
+
+  /**
+   * Bỏ tệp vừa tải lên khung trao đổi công việc nhưng người dùng không gửi (bấm "Bỏ", đóng khung soạn, đổi sang việc khác).
+   *
+   * Khác `archive` (cần quyền xoá riêng và vai trò quản lý dự án): người tải lên được bỏ CHÍNH tệp của mình khi thoả cả ba điều
+   * kiện hẹp: do chính họ tải lên, vừa tải lên (trong `DISCARD_UPLOAD_WINDOW_MS`) và chưa nằm trong tin nhắn nào. Vẫn cần quyền
+   * ghi dự án như lúc tải lên. Cũng chỉ chuyển `status = archived` như `archive` (tệp vật lý chưa có API xoá); gọi lại là không đổi.
+   */
+  async discardUnsentChatUpload(actor: WorkspaceActor, documentId: string): Promise<void> {
+    const document = await this.loadVisible(actor, documentId);
+    await this.requireWriteAccess(actor, document.projectId);
+    if (document.createdBy !== actor.userId) throw new ProjectForbiddenError();
+    if (document.status === 'archived') return;
+    if (Date.now() - Date.parse(document.createdAt) > DISCARD_UPLOAD_WINDOW_MS) {
+      throw new WorkspaceValidationError('Chỉ bỏ được tệp vừa tải lên (trong 2 giờ gần đây) mà chưa gửi.');
+    }
+    if (await this.store.chat.isDocumentAttached(actor.tenantId, documentId)) {
+      throw new WorkspaceValidationError('Tệp đã được gửi trong một tin nhắn nên không bỏ được.');
+    }
+    await this.store.document.archive(actor.tenantId, documentId);
   }
 
   async link(actor: WorkspaceActor, documentId: string, input: LinkDocumentRequest) {

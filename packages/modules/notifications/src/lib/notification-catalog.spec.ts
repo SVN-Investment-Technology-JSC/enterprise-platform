@@ -1351,3 +1351,40 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     expect(rule?.messageId({ eventId: 5 })).toBeUndefined();
   });
 });
+
+describe('core chat reminders (nhắc hẹn trong chat)', () => {
+  const payload = {
+    reminderId: 'rem-1',
+    conversationId: 'conv-1',
+    messageId: null,
+    title: 'Họp giao ban',
+    scheduledFor: '2026-12-03T01:00:00.000Z',
+    repeat: 'NONE',
+    actorUserId: 'user-a',
+    actorName: 'Nguyễn Văn An',
+    conversationTitle: 'Nhóm kế toán',
+    recipientUserIds: ['user-a', 'user-b'],
+    deepLink: '/chat/conv-1',
+  };
+
+  it('gửi cho mọi người nhận, kể cả người tạo, và mở đúng hội thoại', async () => {
+    const resolved = await registry.resolve(event('core.chat.reminder.due', payload), directory());
+    expect(resolved?.policy.module).toBe('chat');
+    expect(resolved?.recipients).toEqual(['user-a', 'user-b']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Nhắc hẹn: Họp giao ban',
+      body: 'Nguyễn Văn An đặt nhắc hẹn trong "Nhóm kế toán".',
+      deepLink: '/dashboard#chat/conv-1',
+      sourceType: 'core_chat_reminder',
+    });
+  });
+
+  it('mỗi lần lặp là một thông báo riêng (sourceId gắn giờ hẹn)', async () => {
+    const first = await registry.resolve(event('core.chat.reminder.due', payload), directory());
+    const next = await registry.resolve(
+      event('core.chat.reminder.due', { ...payload, scheduledFor: '2026-12-04T01:00:00.000Z' }),
+      directory(),
+    );
+    expect(first?.template.sourceId).not.toBe(next?.template.sourceId);
+  });
+});

@@ -1510,6 +1510,65 @@ export interface ChatMessage {
   readonly createdBy: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /**
+   * Tin được trích dẫn (Trả lời kiểu Zalo). Chỉ có ở luồng trao đổi một công việc (mở luồng, tìm tin, tin ghim) và khi
+   * tenant đã chạy migration 0045; vắng nghĩa là tin không trích dẫn tin nào hoặc chưa có dữ liệu.
+   */
+  readonly replyTo?: ChatMessageQuote | null;
+  /** Cảm xúc đã thả, gom theo loại; chỉ có ở luồng trao đổi một công việc, vắng nghĩa là chưa ai thả. */
+  readonly reactions?: readonly ChatReactionSummary[];
+}
+
+/**
+ * Cảm xúc thả vào một tin. Giữ ĐÚNG như `CHAT_REACTIONS` của chat nội bộ để hai bên dùng chung một bộ biểu tượng.
+ */
+export const CHAT_MESSAGE_REACTIONS = ['like', 'love', 'haha', 'wow', 'sad', 'angry'] as const;
+export type ChatMessageReaction = (typeof CHAT_MESSAGE_REACTIONS)[number];
+
+export interface ChatReactionSummary {
+  readonly reaction: ChatMessageReaction;
+  /** Người đã thả, theo thứ tự thả. */
+  readonly userIds: readonly string[];
+}
+
+/** Tin được trích dẫn, rút gọn để hiện dòng trích phía trên câu trả lời. */
+export interface ChatMessageQuote {
+  readonly id: string;
+  readonly createdBy: string;
+  /** Đầu nội dung tin gốc (tối đa 160 ký tự); rỗng khi tin gốc đã xoá. */
+  readonly excerpt: string;
+  readonly isDeleted: boolean;
+  readonly hasAttachment: boolean;
+}
+
+/** Đặt (hoặc bỏ, `null`) cảm xúc của người gọi cho một tin: `PUT chat/messages/:id/reaction`. Mỗi người một cảm xúc. */
+export interface ReactChatMessageRequest {
+  readonly reaction: ChatMessageReaction | null;
+}
+
+/** Số tin ghim tối đa của một luồng trao đổi. */
+export const MAX_CHAT_PINS = 5;
+
+/** Số kết quả mỗi trang tìm tin trong một luồng (mới → cũ); độ dài từ khoá tối đa `CHAT_THREAD_SEARCH_MAX_LENGTH`. */
+export const CHAT_THREAD_SEARCH_PAGE_SIZE = 20;
+export const CHAT_THREAD_SEARCH_MAX_LENGTH = 100;
+
+/** Kết quả tìm tin trong một luồng: mới → cũ; xin trang kế bằng `before` = id tin cuối danh sách. */
+export interface ChatMessageSearchPage {
+  readonly messages: readonly ChatMessage[];
+  readonly hasMore: boolean;
+}
+
+/** Một tin đang được ghim ở đầu luồng. */
+export interface ChatPinnedMessage {
+  readonly message: ChatMessage;
+  readonly pinnedBy: string;
+  readonly pinnedAt: string;
+}
+
+/** Các tin ghim của một luồng, mới ghim trước. */
+export interface ChatPinList {
+  readonly pins: readonly ChatPinnedMessage[];
 }
 
 export interface ChatChannel {
@@ -1541,6 +1600,8 @@ export interface ChatThread {
    * dùng thời điểm để so với tin mới nhất không bao giờ sai vì làm tròn mili giây.
    */
   readonly readers?: readonly ChatReader[];
+  /** Tin đang ghim ở đầu luồng, mới ghim trước (chỉ có ở trang mới nhất, như `readers`). */
+  readonly pins?: readonly ChatPinnedMessage[];
 }
 
 export interface ChatReader {
@@ -1675,6 +1736,11 @@ export interface SendChatMessageRequest {
   readonly entityId: string;
   readonly body: string;
   readonly parentId?: string;
+  /**
+   * Trả lời (trích dẫn) đúng tin này kiểu Zalo. Tin phải thuộc cùng luồng và chưa xoá. Máy chủ vẫn gắn tin vào luồng
+   * trả lời của Workspace (`parentId` = tin gốc của tin được trích) và nhớ riêng tin được trích để hiện dòng trích.
+   */
+  readonly replyToId?: string;
   readonly mentions?: readonly string[];
   /** Một tài liệu (cách cũ); gộp với `attachmentDocumentIds`. */
   readonly attachmentDocumentId?: string;
@@ -1747,7 +1813,12 @@ export interface ChatInboxItem {
   readonly pinnedAt: string | null;
   /** Người dùng tự đánh dấu chưa đọc kênh này. */
   readonly markedUnread: boolean;
+  /** Tên gợi nhớ do chính người xem đặt cho cuộc trao đổi này (chỉ họ thấy); vắng hoặc null là chưa đặt. */
+  readonly alias?: string | null;
 }
+
+/** Độ dài tối đa của tên gợi nhớ cuộc trao đổi công việc. */
+export const CHAT_INBOX_ALIAS_MAX_LENGTH = 100;
 
 /**
  * Tuỳ chọn riêng của người dùng cho một kênh trao đổi công việc (giống tuỳ chọn cuộc trò chuyện của chat nội bộ):
@@ -1760,6 +1831,8 @@ export interface UpdateChatInboxPrefsRequest {
   readonly mutedUntil?: string | null;
   readonly markedUnread?: boolean;
   readonly hidden?: boolean;
+  /** Tên gợi nhớ riêng (≤ `CHAT_INBOX_ALIAS_MAX_LENGTH` ký tự); null hoặc rỗng là xoá. */
+  readonly alias?: string | null;
 }
 
 /*

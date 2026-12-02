@@ -186,8 +186,9 @@ $danger: #dc2626;
   bottom: 88px;
   display: flex;
   flex-direction: column;
-  width: min(960px, calc(100vw - 32px));
-  height: min(760px, calc(100vh - 96px));
+  /* Khoảng 70% màn hình thực tế; đã có nút thu nhỏ/phóng to nên không cần giữ nhỏ. */
+  width: min(max(70vw, 720px), calc(100vw - 32px));
+  height: min(max(70vh, 520px), calc(100vh - 96px));
   overflow: hidden;
   border: 1px solid $border;
   border-radius: 16px;
@@ -203,7 +204,7 @@ $danger: #dc2626;
 }
 
 .panelExpanded {
-  width: min(1180px, calc(100vw - 32px));
+  width: calc(100vw - 32px);
   height: calc(100vh - 112px);
 }
 
@@ -2834,5 +2835,206 @@ div.sharedRow {
   svg {
     width: 18px;
     height: 18px;
+  }
+}
+
+/* ---- Tìm tin, tin ghim, chuyển tiếp, nháy tin khi nhảy tới (chat nội bộ và trao đổi công việc dùng chung) ---- */
+.rowFlash {
+  animation: rowFlash 1.6s ease-out;
+}
+@keyframes rowFlash {
+  0%,
+  60% {
+    background: rgba(255, 201, 10, 0.28);
+  }
+  100% {
+    background: transparent;
+  }
+}
+.pinnedMark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: $link;
+  svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+.pinnedBar {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  padding: 4px 10px;
+  background: rgba(255, 201, 10, 0.1);
+}
+.pinnedList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pinnedItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pinnedIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.pinnedText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  strong,
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  strong {
+    flex: none;
+    max-width: 40%;
+  }
+}
+.pinnedToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  color: $link;
+  font-size: 12px;
+  cursor: pointer;
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+.searchPanel {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  background: #fff;
+}
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    font: inherit;
+    background: transparent;
+  }
+}
+.searchResults {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 0 6px 6px;
+}
+.searchNote {
+  margin: 8px 6px;
+  font-size: 13px;
+}
+.searchHit {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  &:hover,
+  &:focus-visible {
+    background: rgba(0, 0, 0, 0.05);
+  }
+}
+.searchHitMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  small {
+    opacity: 0.65;
+  }
+}
+.searchHitBody {
+  display: block;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.searchMark {
+  background: rgba(255, 201, 10, 0.55);
+  border-radius: 2px;
+}
+.forwardPreview {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid $accent;
+  background: rgba(0, 0, 0, 0.04);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  small {
+    display: block;
+    margin-top: 4px;
+    opacity: 0.7;
+  }
+}
+.forwardSearch {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  border-radius: 6px;
+  font: inherit;
+}
+.pickRowOn {
+  background: rgba(255, 201, 10, 0.18);
+}
+.pickCheck {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  flex: none;
+}
+
+
+.avatarButton {
+  border: 0;
+  padding: 0;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  line-height: 0;
+  &:focus-visible {
+    outline: 2px solid $link;
+    outline-offset: 1px;
+  }
+}
+.senderNameButton {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  &:hover {
+    text-decoration: underline;
   }
 }

@@ -18,6 +18,7 @@ import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
+import { DirectAliasControls } from './direct-alias-controls';
 import { UserAvatar } from './user-avatar';
 
 /** Số mục xem trước trong panel; "Xem tất cả" mở hộp thoại có phân trang. */
@@ -682,6 +683,9 @@ export function ConversationInfoPanel({
             )}
             <strong className={styles.infoTitle}>{conversation.kind === 'company' ? (conversation.title ?? CHAT_COMPANY_TITLE) : title}</strong>
             <span className={styles.infoSubtitle}>{subtitle}</span>
+            {conversation.kind === 'direct' && conversation.peerUserId ? (
+              <DirectAliasControls peerUserId={conversation.peerUserId} realName={nameOf(conversation.peerUserId)} />
+            ) : null}
             {isGroup && isMember ? (
               <div className={styles.infoHeroActions}>
                 <button type="button" className={styles.infoChip} onClick={onOpenGroupInfo}>

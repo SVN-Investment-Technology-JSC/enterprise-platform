@@ -1,3 +1,5 @@
+import type { ChatReaction } from '@enterprise-platform/contracts-chat';
+
 /**
  * Kiểu dữ liệu trao đổi công việc mà khung chat nội bộ dùng. Khai lại đúng hình dạng hợp đồng của Workspace
  * (`ChatInboxItem`, `ChatInboxPage`, `ChatInboxUnread`, `ChatMessage`, `ChatThread` trong `contracts-workspace`):
@@ -29,6 +31,8 @@ export interface WorkInboxItem {
   readonly pinnedAt: string | null;
   /** Người dùng tự đánh dấu chưa đọc. */
   readonly markedUnread: boolean;
+  /** Tên gợi nhớ do chính mình đặt cho cuộc trao đổi này (chỉ mình thấy); null/vắng là chưa đặt. */
+  readonly alias?: string | null;
 }
 
 /** Tuỳ chọn riêng của người dùng cho một kênh công việc (`PATCH chat-inbox/:workItemId/prefs`). */
@@ -38,6 +42,8 @@ export interface WorkInboxPrefsPatch {
   readonly mutedUntil?: string | null;
   readonly markedUnread?: boolean;
   readonly hidden?: boolean;
+  /** Tên gợi nhớ (≤ 100 ký tự); null hoặc rỗng là xoá. */
+  readonly alias?: string | null;
 }
 
 export interface WorkInboxPage {
@@ -65,11 +71,50 @@ export interface WorkChatMessage {
   readonly createdBy: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** Tin được trích dẫn khi "Trả lời" (khai lại `ChatMessageQuote`); vắng ở dữ liệu chưa có migration 0045. */
+  readonly replyTo?: WorkChatQuote | null;
+  /** Cảm xúc đã thả, gom theo loại (khai lại `ChatReactionSummary`). */
+  readonly reactions?: readonly WorkChatReactionSummary[];
+}
+
+export interface WorkChatQuote {
+  readonly id: string;
+  readonly createdBy: string;
+  readonly excerpt: string;
+  readonly isDeleted: boolean;
+  readonly hasAttachment: boolean;
+}
+
+export interface WorkChatReactionSummary {
+  readonly reaction: ChatReaction;
+  readonly userIds: readonly string[];
+}
+
+/** Mỗi người đã đọc tới tin nào (`messageId` vắng nếu mốc đọc cũ hơn mọi tin còn lại). */
+export interface WorkChatReader {
+  readonly userId: string;
+  readonly messageId?: string;
+}
+
+export interface WorkChatPin {
+  readonly message: WorkChatMessage;
+  readonly pinnedBy: string;
+  readonly pinnedAt: string;
 }
 
 export interface WorkChatThread {
   readonly messages: readonly WorkChatMessage[];
   readonly hasMore?: boolean;
+  /** Chỉ có ở trang mới nhất. */
+  readonly readers?: readonly WorkChatReader[];
+  readonly pins?: readonly WorkChatPin[];
+  /** Chỉ có khi xin theo `until`: danh sách bắt đầu đúng từ tin đó. */
+  readonly focusFound?: boolean;
+}
+
+export interface WorkChatSearchPage {
+  readonly messages: readonly WorkChatMessage[];
+  readonly hasMore: boolean;
 }
 
 /** Tin hiện trong khung nhắn nhanh được sửa trong chừng này phút (khớp `CHAT_EDIT_WINDOW_MINUTES` của Workspace). */
@@ -82,7 +127,8 @@ export interface WorkChatSignal {
   readonly entityId: string;
   readonly projectId: string;
   readonly messageId: string;
-  readonly change: 'created' | 'edited' | 'deleted' | 'read';
+  /** `prefs`: tuỳ chọn riêng của chính mình (ghim, tắt thông báo, ẩn...) đổi ở tab/thiết bị khác; không có tin kèm theo. */
+  readonly change: 'created' | 'edited' | 'deleted' | 'read' | 'prefs';
   readonly actorUserId: string;
 }
 

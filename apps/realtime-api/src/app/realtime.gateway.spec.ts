@@ -787,6 +787,33 @@ describe('RealtimeDeliveryHandler', () => {
       expect(gateway.emitUserEvent).not.toHaveBeenCalled();
     });
 
+    it('delivers a "prefs" signal to the actor themselves (their other devices) without a message id', async () => {
+      const gateway = { emitUserEvent: jest.fn() };
+      const handler = new RealtimeDeliveryHandler(gateway as never, async (_id, operation) => operation());
+      await handler.handle(
+        chatEvent({ change: 'prefs', messageId: undefined, actorUserId: 'user-actor', recipientUserIds: ['user-actor'] }),
+      );
+      expect(gateway.emitUserEvent).toHaveBeenCalledTimes(1);
+      const [event] = gateway.emitUserEvent.mock.calls[0];
+      expect(event.userId).toBe('user-actor');
+      expect(event.data).toEqual({
+        channelId: 'channel-1',
+        entityType: 'work_item',
+        entityId: 'item-1',
+        projectId: 'project-1',
+        messageId: '',
+        change: 'prefs',
+        actorUserId: 'user-actor',
+      });
+    });
+
+    it('still requires a message id for every other kind of signal', async () => {
+      const handler = new RealtimeDeliveryHandler({ emitUserEvent: jest.fn() } as never, async (_id, operation) => operation());
+      await expect(handler.handle(chatEvent({ change: 'created', messageId: undefined }))).rejects.toBeInstanceOf(
+        PermanentMessageError,
+      );
+    });
+
     it.each(['created', 'edited', 'deleted', 'read'])(
       'delivers a "%s" signal instead of sending it to the DLQ',
       async (change) => {

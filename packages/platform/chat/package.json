@@ -15,6 +15,11 @@
       "import": "./src/push.ts",
       "default": "./src/push.ts"
     },
+    "./reminders": {
+      "types": "./src/reminders.ts",
+      "import": "./src/reminders.ts",
+      "default": "./src/reminders.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

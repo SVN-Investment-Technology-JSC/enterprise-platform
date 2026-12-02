@@ -43,10 +43,14 @@ export interface WorkspaceChatSignal {
   readonly projectId: string;
   /**
    * Tin bị đổi. Với `read` là tin MỚI NHẤT mà `actorUserId` vừa đọc tới, để người
-   * khác cập nhật "đã xem" ngay mà không phải tải lại cả luồng.
+   * khác cập nhật "đã xem" ngay mà không phải tải lại cả luồng. Với `prefs` không có tin: chuỗi rỗng.
    */
   readonly messageId: string;
-  readonly change: 'created' | 'edited' | 'deleted' | 'read';
+  /**
+   * `prefs`: người dùng vừa đổi tuỳ chọn riêng của kênh (ghim, tắt thông báo, chưa đọc, ẩn, xoá hội thoại, đánh dấu đã đọc). Chỉ gửi
+   * cho CHÍNH `actorUserId` (các thiết bị khác của họ), không mang nội dung và không làm đổi luồng tin.
+   */
+  readonly change: 'created' | 'edited' | 'deleted' | 'read' | 'prefs';
   readonly actorUserId: string;
 }
 

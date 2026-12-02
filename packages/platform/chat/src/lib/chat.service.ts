@@ -5,11 +5,15 @@ import {
   CHAT_MAX_ATTACHMENT_BYTES,
   CHAT_MAX_ATTACHMENTS_PER_MESSAGE,
   CHAT_MAX_BODY_LENGTH,
+  CHAT_MAX_FORWARD_TARGETS,
   CHAT_MAX_GROUP_MEMBERS,
   CHAT_MAX_PAGE_SIZE,
+  CHAT_MAX_PINS,
   CHAT_MAX_TITLE_LENGTH,
   CHAT_PAGE_SIZE,
   CHAT_RECEIPT_SIGNAL_MAX_MEMBERS,
+  CHAT_SEARCH_MAX_LENGTH,
+  CHAT_SEARCH_PAGE_SIZE,
   CHAT_SHARED_KINDS,
   CHAT_SHARED_PAGE_SIZE,
   directChatKey,
@@ -20,7 +24,9 @@ import {
   type ChatConversationList,
   type ChatConversationView,
   type ChatMessagePage,
+  type ChatMessageSearchPage,
   type ChatMessageView,
+  type ChatPinList,
   type ChatSharedItem,
   type ChatSharedKind,
   type ChatSharedPage,
@@ -29,6 +35,8 @@ import {
   type ChatUnreadSummary,
   type CoreChatChange,
   type CreateGroupChatRequest,
+  type ForwardChatMessageRequest,
+  type ForwardChatMessageResponse,
   type InitiateChatAttachmentRequest,
   type InitiateChatAttachmentResponse,
   type SendChatMessageRequest,
@@ -70,6 +78,8 @@ export interface ChatStorage {
   deleteObjects(keys: readonly string[]): Promise<{ readonly failed: readonly string[] }>;
   /** Đọc cả object (ảnh đại diện nhóm); ném lỗi khi không có hoặc lớn hơn `maxBytes`. */
   getObject(key: string, options?: { readonly maxBytes?: number }): Promise<{ readonly body: Uint8Array; readonly contentType: string }>;
+  /** Sao chép ngay trong kho (chuyển tiếp tin kèm tệp); kho không có thì không chuyển tiếp được tệp. */
+  copyObject?(input: { readonly from: string; readonly to: string }): Promise<void>;
 }
 
 /** Ảnh đại diện nhóm trả cho trình duyệt: byte đã kiểm chữ ký ảnh, loại ảnh lấy từ chữ ký chứ không theo lúc khai. */
@@ -466,13 +476,136 @@ export class ChatService {
     const limit = pageLimit(options.limit, CHAT_PAGE_SIZE);
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
-    const [page, members, views] = await Promise.all([
-      store.listMessages(pool, id, before, limit, access.member?.clearedAt ?? null),
+    const clearedAt = access.member?.clearedAt ?? null;
+    const [page, members, views, pins] = await Promise.all([
+      store.listMessages(pool, id, before, limit, clearedAt),
       store.memberWatermarks(pool, id, access.conversation.kind),
       store.listConversations(pool, principal.userId, id),
+      // Tin ghim chỉ cần ở trang mới nhất (trang cũ hơn chỉ là cuộn lại quá khứ).
+      before ? Promise.resolve(undefined) : store.listPins(pool, id, clearedAt),
     ]);
     if (!views[0]) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    return { conversation: views[0], messages: page.messages, hasMore: page.hasMore, members };
+    return { conversation: views[0], messages: page.messages, hasMore: page.hasMore, members, ...(pins ? { pins } : {}) };
+  }
+
+  /**
+   * Tìm tin chữ trong MỘT cuộc theo nội dung, mới → cũ (không phân biệt hoa thường); trang kế bằng `before` = id tin cuối
+   * danh sách. Chỉ thành viên (hoặc mọi người với cuộc chung) tìm được; tin trước mốc "Xoá lịch sử" của người xem và tin đã
+   * thu hồi không có trong kết quả.
+   */
+  async searchMessages(
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    options: { readonly q?: unknown; readonly before?: string } = {},
+  ): Promise<ChatMessageSearchPage> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const query = typeof options.q === 'string' ? options.q.trim() : '';
+    if (!query) throw new BadRequestException('Nhập từ khoá cần tìm.');
+    if (query.length > CHAT_SEARCH_MAX_LENGTH) throw new BadRequestException(`Từ khoá tìm kiếm tối đa ${CHAT_SEARCH_MAX_LENGTH} ký tự.`);
+    // Postgres không nhận byte NUL trong chuỗi, nên chặn ở đây thay vì để thành lỗi 500.
+    if (query.includes('\u0000')) throw new BadRequestException('Từ khoá tìm kiếm chứa ký tự không hợp lệ.');
+    const before = options.before ? uuid(options.before, 'Mốc phân trang') : null;
+    const pool = await this.databases.pool(principal.tenantId);
+    const access = await this.requireAccess(pool, principal, id);
+    return store.searchMessages(pool, id, query, before, CHAT_SEARCH_PAGE_SIZE, access.member?.clearedAt ?? null);
+  }
+
+  /** Ghim một tin (chữ, chưa thu hồi) ở đầu cuộc, tối đa `CHAT_MAX_PINS` tin; ghim lại tin đã ghim là không đổi gì. */
+  async pinMessage(principal: TenantUserPrincipal, messageId: string): Promise<ChatPinList> {
+    const id = uuid(messageId, 'Mã tin nhắn');
+    const conversationId = await this.databases.transaction(principal.tenantId, async (db) => {
+      const message = await store.findMessage(db, id);
+      if (!message) throw new NotFoundException('Không tìm thấy tin nhắn.');
+      // Khoá dòng cuộc trò chuyện: hai người cùng ghim không vượt số tin tối đa.
+      const access = await this.requireAccess(db, principal, message.conversationId, true);
+      if (message.isDeleted || message.kind !== 'text') throw new BadRequestException('Không ghim được tin này.');
+      if (!(await store.hasPinsTable(db))) throw prefsUnavailable();
+      const outcome = await store.pinMessage(db, message.conversationId, id, principal.userId, CHAT_MAX_PINS);
+      if (outcome === 'full') throw new BadRequestException(`Chỉ ghim được tối đa ${CHAT_MAX_PINS} tin. Hãy bỏ ghim bớt một tin rồi thử lại.`);
+      // Dùng lại tín hiệu `message.edited` để các thành viên khác tải lại cuộc (không thêm loại tín hiệu mới nên không phải
+      // deploy realtime-api cùng lúc).
+      if (outcome === 'pinned') await this.signalMembers(db, principal, access.conversation, id, 'message.edited');
+      return message.conversationId;
+    });
+    return this.pinList(principal, conversationId);
+  }
+
+  /** Bỏ ghim một tin; thành viên nào của cuộc cũng bỏ được. Trả danh sách tin ghim còn lại. */
+  async unpinMessage(principal: TenantUserPrincipal, messageId: string): Promise<ChatPinList> {
+    const id = uuid(messageId, 'Mã tin nhắn');
+    const conversationId = await this.databases.transaction(principal.tenantId, async (db) => {
+      const message = await store.findMessage(db, id);
+      if (!message) throw new NotFoundException('Không tìm thấy tin nhắn.');
+      const access = await this.requireAccess(db, principal, message.conversationId, true);
+      if ((await store.hasPinsTable(db)) && (await store.unpinMessage(db, id))) {
+        await this.signalMembers(db, principal, access.conversation, id, 'message.edited');
+      }
+      return message.conversationId;
+    });
+    return this.pinList(principal, conversationId);
+  }
+
+  private async pinList(principal: TenantUserPrincipal, conversationId: string): Promise<ChatPinList> {
+    const pool = await this.databases.pool(principal.tenantId);
+    const access = await this.requireAccess(pool, principal, conversationId);
+    return { pins: await store.listPins(pool, conversationId, access.member?.clearedAt ?? null) };
+  }
+
+  /**
+   * Chuyển tiếp một tin (chữ và tệp) sang tối đa `CHAT_MAX_FORWARD_TARGETS` cuộc khác của người gọi. Mỗi cuộc đích nhận một
+   * tin MỚI do người gọi gửi (qua đúng đường gửi tin: thông báo, tín hiệu, quyền thành viên); nhắc tên không chuyển theo, tệp
+   * được sao chép trong kho sang cuộc đích nên thu hồi bản gốc không làm mất bản chuyển.
+   */
+  async forwardMessage(principal: TenantUserPrincipal, messageId: string, input: ForwardChatMessageRequest): Promise<ForwardChatMessageResponse> {
+    const id = uuid(messageId, 'Mã tin nhắn');
+    const targets = uuidList(input?.conversationIds, 'Cuộc trò chuyện đích');
+    if (targets.length === 0) throw new BadRequestException('Chọn ít nhất một cuộc trò chuyện để chuyển tiếp.');
+    if (targets.length > CHAT_MAX_FORWARD_TARGETS) throw new BadRequestException(`Chỉ chuyển tiếp được tới tối đa ${CHAT_MAX_FORWARD_TARGETS} cuộc cùng lúc.`);
+    const pool = await this.databases.pool(principal.tenantId);
+    const source = await store.loadMessageView(pool, id);
+    if (!source || source.isDeleted || source.kind !== 'text') throw new NotFoundException('Không tìm thấy tin nhắn.');
+    const sourceAccess = await this.requireAccess(pool, principal, source.conversationId);
+    const cleared = sourceAccess.member?.clearedAt;
+    if (cleared && source.createdAt <= cleared) throw new NotFoundException('Không tìm thấy tin nhắn.');
+    // Kiểm quyền mọi cuộc đích TRƯỚC khi sao chép tệp hay gửi gì, để không chuyển dở dang.
+    for (const target of targets) await this.requireAccess(pool, principal, target);
+    if (source.attachments.length > 0 && !this.storage.copyObject) {
+      throw new ServiceUnavailableException('Chưa chuyển tiếp được tệp đính kèm trên hệ thống này.');
+    }
+    const messages: ChatMessageView[] = [];
+    for (const target of targets) {
+      const attachmentIds = await this.copyAttachments(principal, source, target);
+      const sent = await this.send(principal, target, { body: source.body, mentions: [], attachmentIds });
+      messages.push(sent.message);
+    }
+    return { messages };
+  }
+
+  /** Sao chép tệp của một tin sang cuộc đích (bản tải lên đã hoàn tất, chưa gắn tin); trả id các bản sao. */
+  private async copyAttachments(principal: TenantUserPrincipal, source: ChatMessageView, targetConversationId: string): Promise<string[]> {
+    if (source.attachments.length === 0) return [];
+    const pool = await this.databases.pool(principal.tenantId);
+    const copied: string[] = [];
+    for (const attachment of source.attachments) {
+      const original = await store.findAttachment(pool, attachment.id);
+      if (!original || !original.completed || original.messageDeleted) throw new NotFoundException('Tệp đính kèm không còn để chuyển tiếp.');
+      const newId = this.newId();
+      const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageSafe(original.fileName)}`;
+      await (this.storage.copyObject as NonNullable<ChatStorage['copyObject']>)({ from: original.storageKey, to: storageKey });
+      await store.insertAttachment(pool, {
+        id: newId,
+        conversationId: targetConversationId,
+        uploadedBy: principal.userId,
+        fileName: original.fileName,
+        contentType: original.contentType,
+        sizeBytes: original.sizeBytes,
+        storageKey,
+        isImage: original.isImage,
+      });
+      await store.completeAttachment(pool, newId);
+      copied.push(newId);
+    }
+    return copied;
   }
 
   /**
