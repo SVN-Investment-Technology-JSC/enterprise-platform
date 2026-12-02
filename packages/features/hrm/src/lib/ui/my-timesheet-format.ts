@@ -64,6 +64,11 @@ export function isFutureDay(day: HrmBoardDay, today: string): boolean {
   return day.status === 'FUTURE' || day.date > today;
 }
 
+/** Ngày lễ của công ty (kể cả đã đặt trước hoặc lặp hằng năm): trạng thái hoặc loại ngày là lễ. */
+export function isHolidayDay(day: Pick<HrmBoardDay, 'kind' | 'status'>): boolean {
+  return day.kind === 'HOLIDAY' || day.status === 'HOLIDAY';
+}
+
 export interface DayCoefficient {
   readonly text: string;
   /** ok: xanh (đủ công hoặc nửa công có đơn); bad: đỏ (trễ, sớm, thiếu công, quên chấm công). */
@@ -99,8 +104,8 @@ export function isLateOrEarly(day: HrmBoardDay | undefined): boolean {
 export function myCellText(day: HrmBoardDay | undefined, today: string): string {
   if (!day) return '';
   if (isFutureDay(day, today)) {
+    if (isHolidayDay(day)) return 'L';
     if (day.shiftCode) return day.shiftCode;
-    if (day.kind === 'HOLIDAY') return 'L';
     if (day.kind === 'OFF') return 'OFF';
     return '-';
   }
@@ -462,7 +467,8 @@ export function gridCellClass(day: HrmBoardDay, future: boolean): string {
 /** Nội dung ô trong lưới gọn: ngày chưa tới hiện mã ca ngắn; ngày đã qua hiện số công; ngày vắng hiện KP; nghỉ hằng tuần hiện chấm. */
 export function gridCellText(day: HrmBoardDay | undefined, today: string): string {
   if (!day) return '';
-  if (isFutureDay(day, today)) return day.shiftCode ? shortShiftCode(day.shiftCode) : day.kind === 'OFF' ? '' : day.kind === 'HOLIDAY' ? 'L' : '-';
+  // Ngày lễ đặt trước (kể cả lặp hằng năm) hiện L ngay cả khi chưa tới ngày và lịch còn giữ mã ca.
+  if (isFutureDay(day, today)) return isHolidayDay(day) ? 'L' : day.shiftCode ? shortShiftCode(day.shiftCode) : day.kind === 'OFF' ? '' : '-';
   if (day.status === 'ABSENT') return 'KP';
   if (day.status === 'ABNORMAL') return '!';
   if (day.kind === 'OFF') return '';
@@ -530,8 +536,8 @@ export function myCellContent(
   today: string,
 ): { text: string; units: string } {
   if (isFutureDay(day, today)) {
+    if (isHolidayDay(day)) return { text: 'L', units: '' };
     if (day.shiftCode) return { text: day.shiftCode, units: '' };
-    if (day.kind === 'HOLIDAY') return { text: 'L', units: '' };
     if (day.kind === 'OFF') return { text: 'OFF', units: '' };
     return { text: '-', units: '' };
   }
@@ -607,8 +613,9 @@ export function gridCellView(day: HrmBoardDay | undefined, today: string): GridC
   const remote = remoteOnSymbol(day);
   if (remote) return { type: 'remote', text: remote };
   if (isFutureDay(day, today)) {
+    // Ngày lễ chưa tới vẫn hiện L nổi (màu lễ), không phải mã ca mờ: người xem biết ngay ngày đó là lễ.
+    if (isHolidayDay(day)) return { type: 'text', text: 'L', muted: false };
     if (day.shiftCode) return { type: 'text', text: shortShiftCode(day.shiftCode), muted: true };
-    if (day.kind === 'HOLIDAY') return { type: 'text', text: 'L', muted: true };
     if (day.kind === 'OFF') return { type: 'text', text: 'OFF', muted: true };
     return { type: 'text', text: '-', muted: true };
   }

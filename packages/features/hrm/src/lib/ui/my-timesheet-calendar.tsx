@@ -17,6 +17,7 @@ import {
   calendarWeeks,
   textOnlyClass,
   isFutureDay,
+  isHolidayDay,
   isLateOrEarly,
   monthCellNumber,
 } from './my-timesheet-format';
@@ -26,6 +27,8 @@ const WEEKDAY_HEADERS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 /** Ô không tô nền: chỉ viền và màu chữ (đi trễ hoặc về sớm viền và chữ đỏ; còn lại theo trạng thái ngày). */
 function cellClass(day: HrmBoardDay, future: boolean): string {
   if (isLateOrEarly(day)) return 'border-red-400 bg-white text-red-700';
+  // Ngày lễ đặt trước nổi bật màu lễ để người xem biết ngay, không cần mở chi tiết ngày.
+  if (future && isHolidayDay(day)) return 'border-rose-200 bg-rose-50 text-rose-700';
   if (future) return 'border-slate-200 bg-white text-slate-700';
   return `border-slate-200 bg-white ${textOnlyClass(boardStatusCellClass(day.status))}`;
 }
@@ -108,7 +111,9 @@ export function MyTimesheetCalendar({
                       </span>
                       <span
                         className={`mt-2 text-[15px] font-bold ${
-                          cell.tone === 'bad'
+                          future && isHolidayDay(day)
+                            ? 'text-rose-600'
+                            : cell.tone === 'bad'
                             ? 'text-red-600'
                             : cell.tone === 'ok'
                               ? 'text-emerald-700'

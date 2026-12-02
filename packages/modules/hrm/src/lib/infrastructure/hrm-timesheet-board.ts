@@ -831,10 +831,13 @@ export async function loadBoard(
              UNION ALL
              SELECT 'OT', o.id, o.employee_id, o.status, o.reason_name, o.planned_minutes,
                     to_jsonb(o)->>'from_at', to_jsonb(o)->>'to_at', o.reason_name, o.reason, o.created_at, o.ot_rate_multiplier, NULL::text,
-                    NULL::timestamptz, NULL::timestamptz, NULL::boolean, g::date
+                    NULL::timestamptz, NULL::timestamptz, NULL::boolean, v.g::date
                FROM hrm_schema.ot_requests o
-               CROSS JOIN LATERAL generate_series(o.work_date, o.work_date + CASE WHEN o.end_time <= o.start_time THEN 1 ELSE 0 END, interval '1 day') g
-              WHERE o.tenant_id=$1 AND o.employee_id = ANY($2::uuid[]) AND o.status IN ('APPROVED','PENDING','REJECTED')
+               -- Ngày của đơn và (đơn qua đêm) ngày kế tiếp. Không dùng generate_series: bộ ước lượng coi mỗi dòng ra 1000 dòng, đẩy chi phí
+               -- truy vấn lên hàng trăm nghìn và bật JIT của PostgreSQL (biên dịch mất hơn 2 giây cho 50 nhân viên).
+               CROSS JOIN LATERAL (VALUES (o.work_date), (o.work_date + 1)) v(g)
+              WHERE (v.g = o.work_date OR o.end_time <= o.start_time)
+                AND o.tenant_id=$1 AND o.employee_id = ANY($2::uuid[]) AND o.status IN ('APPROVED','PENDING','REJECTED')
                 AND o.work_date <= $4::date AND o.work_date + CASE WHEN o.end_time <= o.start_time THEN 1 ELSE 0 END >= $3::date
              UNION ALL
              SELECT 'TRIP', b.id, b.employee_id, b.status, b.destination, NULL::int,

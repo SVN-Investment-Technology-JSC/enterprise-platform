@@ -12,6 +12,7 @@ import {
   dayTone,
   hoursDecimal,
   isFutureDay,
+  isHolidayDay,
   isLateOrEarly,
   monthRequests,
   myCellContent,
@@ -75,6 +76,16 @@ describe('myCellText', () => {
     expect(myCellText(day({ date: '2026-09-10', status: 'NO_SCHEDULE', kind: 'NO_SCHEDULE' }), today)).toBe('-');
     expect(myCellText(undefined, today)).toBe('');
   });
+  it('ngày lễ đặt trước (chưa tới) hiện L dù lịch còn mã ca, ở mọi kiểu ô', () => {
+    const holiday = day({ date: '2026-09-25', status: 'HOLIDAY', kind: 'HOLIDAY', shiftCode: 'HC', workedMinutes: 0 });
+    expect(myCellText(holiday, today)).toBe('L');
+    expect(gridCellText(holiday, today)).toBe('L');
+    expect(myCellContent(holiday, today)).toEqual({ text: 'L', units: '' });
+    expect(gridCellView(holiday, today)).toEqual({ type: 'text', text: 'L', muted: false });
+    expect(isHolidayDay(holiday)).toBe(true);
+    expect(isHolidayDay(day({ status: 'FUTURE', kind: 'WORK' }))).toBe(false);
+  });
+
   it('isFutureDay theo trạng thái hoặc theo ngày', () => {
     expect(isFutureDay(day({ date: '2026-09-20', status: 'PRESENT' }), today)).toBe(true);
     expect(isFutureDay(day({ date: '2026-09-10', status: 'PRESENT' }), today)).toBe(false);
