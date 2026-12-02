@@ -18,6 +18,7 @@ import {
   isPendingStatus,
   PROCEDURE_INSTANCES_PATH,
 } from '../hrm-approval-kinds';
+import { actingAllowsDecision, directActingIndex, type DirectApproverEntry } from '../direct-approver-view';
 import { dashboardPlan, formatShiftWindow } from '../hrm-dashboard-access';
 import { acquirePosition } from '../hrm-geolocation';
 import { useHrmPermissions } from '../hrm-permissions';
@@ -119,13 +120,27 @@ export default function HrmDashboardPage() {
         }),
       );
     }
+    // Đơn thuộc QLTT khác (nhân viên đang được điều động): quản lý cũ vẫn xem được ở "Đơn từ cần xử lý" nhưng không đếm vào
+    // "chờ tôi duyệt" — cùng luật và cùng nguồn với màn duyệt để hai số luôn khớp.
+    const actingJob = plan.approvals.length
+      ? Promise.resolve(hrmFetch<{ data: DirectApproverEntry[] }>('/request-direct-approvers')).then(
+          (res) => directActingIndex(res?.data),
+          () => new Map<string, string>(),
+        )
+      : Promise.resolve(new Map<string, string>());
+    const approveAll = permissions.can('hrm.request.approve.all');
     for (const source of plan.approvals) {
       jobs.push(
         settle(async () => {
-          const res = await hrmFetch<{ data: { status: string }[] }>(
-            approvalListPath(source),
-          );
-          return res.data.filter((r) => isPendingStatus(r.status)).length;
+          const [res, acting] = await Promise.all([
+            hrmFetch<{ data: { id?: string; status: string }[] }>(approvalListPath(source)),
+            actingJob,
+          ]);
+          return res.data.filter(
+            (r) =>
+              isPendingStatus(r.status) &&
+              (!r.id || actingAllowsDecision(acting, r.id, permissions.userId, approveAll)),
+          ).length;
         }).then((s) => {
           if (current()) setCounts((prev) => ({ ...prev, [source.kind]: s }));
         }),
@@ -133,7 +148,7 @@ export default function HrmDashboardPage() {
     }
     await Promise.all(jobs);
     if (current()) setLoadingAll(false);
-  }, [planKey]);
+  }, [planKey, permissions.userId]);
 
   useEffect(() => {
     if (!planKey) return;

@@ -730,6 +730,30 @@ export async function directApproverScopes(
   return { assigned, positionExcluded };
 }
 
+/**
+ * Mã các đơn loại `kind` đang chờ duyệt trực tiếp mà ngày của đơn nằm trong lệnh điều động có hiệu lực của nhân viên và người
+ * phụ trách là một QLTT KHÁC `userId`. Quản lý cũ vẫn XEM được các đơn này nhưng chúng không thuộc "chờ tôi duyệt": Bàn làm việc,
+ * số đếm và danh sách tác vụ loại chúng ra (người duyệt toàn quyền không bị loại, xem `listFilter` với `decidableOnly`).
+ */
+export async function actingCoveredRequestIds(
+  db: Queryable,
+  tenantId: string,
+  kind: HrmRequestKind,
+  userId: string,
+  shared: DirectScopeShared = {},
+): Promise<string[]> {
+  const candidates = await loadDirectCandidates(db, tenantId, kind);
+  if (!candidates.length) return [];
+  const facts = await (shared.facts ??= loadOrgFacts(db, tenantId));
+  if (!(facts.actingManagers ?? []).length) return [];
+  return candidates
+    .filter((row) => {
+      const acting = actingManagerOf(facts, row.employee_id, row.request_date ?? undefined);
+      return !!acting && acting !== userId;
+    })
+    .map((row) => row.id);
+}
+
 export async function directAssignedRequestIds(
   db: Queryable,
   tenantId: string,
@@ -1132,6 +1156,28 @@ export class HrmApprovalPolicyService {
 
   /** Điều kiện SQL cho danh sách duyệt; chỉ áp khi người dùng có quyền duyệt loại đơn đó. */
   async listFilter(
+    ctx: {
+      pool: Queryable;
+      tenantId: string;
+      principal: { userId: string; permissions?: readonly string[] };
+    },
+    kind: HrmRequestKind,
+    alias: string,
+    firstParam: number,
+    options: { decidableOnly?: boolean; shared?: DirectScopeShared } = {},
+  ) {
+    const filtered = await this.listFilterBase(ctx, kind, alias, firstParam);
+    if (!options.decidableOnly || hasApproveAll(ctx.principal, kind)) return filtered;
+    // Chỉ đơn người này duyệt được: bỏ đơn thuộc QLTT khác (quản lý cũ chỉ xem).
+    const covered = await actingCoveredRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId, options.shared);
+    if (!covered.length) return filtered;
+    return {
+      sql: `(${filtered.sql}) AND NOT (${alias}.id = ANY($${firstParam + filtered.params.length}::uuid[]))`,
+      params: [...filtered.params, covered] as unknown[],
+    };
+  }
+
+  private async listFilterBase(
     ctx: {
       pool: Queryable;
       tenantId: string;

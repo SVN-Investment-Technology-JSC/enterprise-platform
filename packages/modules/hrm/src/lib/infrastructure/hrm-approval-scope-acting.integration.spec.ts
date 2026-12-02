@@ -196,6 +196,20 @@ integration('Phạm vi duyệt đơn với quản lý trực tiếp tạm thời
     expect(await assignedRequestIds(pool as never, tenantId, 'leave', lead.userId)).toEqual([outside]);
   });
 
+  it('đếm cho Bàn làm việc (decidableOnly): quản lý cũ chỉ đếm đơn ngoài khoảng, QLTT đếm đơn trong khoảng, HCNS đếm cả hai', async () => {
+    const countedFor = async (userId: string, permissions: string[]): Promise<string[]> => {
+      const scope = await service().listFilter(ctxOf(userId, permissions), 'leave', 'lr', 2, { decidableOnly: true });
+      const res = await pool.query(
+        `SELECT lr.id FROM hrm_schema.leave_requests lr WHERE lr.tenant_id = $1 AND lr.status = 'PENDING' AND ${scope.sql}`,
+        [tenantId, ...scope.params],
+      );
+      return res.rows.map((row) => row.id as string);
+    };
+    expect(await countedFor(lead.userId, MANAGER_PERMISSIONS)).toEqual([outside]);
+    expect(await countedFor(pm.userId, QLTT_PERMISSIONS)).toEqual([inside]);
+    expect(new Set(await countedFor(hr.userId, APPROVE_ALL_PERMISSIONS))).toEqual(new Set([inside, outside]));
+  });
+
   it('người có quyền duyệt TOÀN TENANT (HCNS): thấy và duyệt mọi đơn, trong và ngoài khoảng điều động, như mọi đơn khác', async () => {
     expect(new Set(await listedFor(hr.userId, APPROVE_ALL_PERMISSIONS))).toEqual(new Set([inside, outside]));
     expect(await canDecide(hr.userId, APPROVE_ALL_PERMISSIONS, inside)).toBe(true);
