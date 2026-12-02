@@ -194,6 +194,8 @@ const VARIANTS = {
   a_current: () => ({ ...aLike('a_current', {}), repo: true }),
   // Sau khi áp dụng khuyến nghị: ĐÚNG migration thật của repo gồm 0029 (khoá tạm, has_link, fillfactor, trigram) và 0030 (gỡ chỉ mục cũ).
   a8_applied: () => ({ ...aLike('a8_applied', { noClient: true }), repo: true, applied: true }),
+  // Như a8 nhưng bỏ chỉ mục trigram và fillfactor: tách riêng tác dụng của bảng khoá tạm + gỡ chỉ mục cũ (đo ảnh hưởng của hai thứ kia).
+  a9_applied_lean: () => ({ ...aLike('a9_applied_lean', { noClient: true }), repo: true, applied: true, lean: true }),
   a1_bigint: () => aLike('a1_bigint', { id: 'bigint' }),
   a2_uuidv7: () => aLike('a2_uuidv7', { id: 'v7' }),
   a3_tuned_idx: () => aLike('a3_tuned_idx', { tuned: true }),
@@ -230,7 +232,8 @@ async function run(name) {
       await client.query('BEGIN'); await client.query(sql); await client.query('COMMIT');
     }
     v.s = 'chat_schema'; v.schema = 'chat_schema';
-    const from = v.applied ? 'v_a8_applied.' : 'v_a_current.';
+    const from = v.lean ? 'v_a9_applied_lean.' : v.applied ? 'v_a8_applied.' : 'v_a_current.';
+    if (v.lean) await client.query('DROP INDEX IF EXISTS chat_schema.idx_chat_messages_body_trgm; ALTER TABLE chat_schema.messages SET (fillfactor = 100)');
     for (const k of ['page', 'unread', 'search', 'softDelete', 'delConv']) v[k] = v[k].replaceAll(from, 'chat_schema.');
     v.insertOne = v.applied
       ? () => ["INSERT INTO chat_schema.messages (id, conversation_id, sender_id, kind, body, mentions, has_link) VALUES ($1, $2, $3, 'text', 'tin thử nghiệm đo tốc độ ghi', '{}', false)", false]

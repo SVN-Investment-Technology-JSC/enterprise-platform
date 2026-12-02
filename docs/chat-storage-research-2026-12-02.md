@@ -143,3 +143,37 @@ Giả định số tin/ngày (52 người hiện tại ≈ vài nghìn đến v�
 - Số "tìm từ hiếm trong cuộc chung" dao động mạnh theo cache.
 - Phương án phân vùng không có khoá ngoại nên thời gian nạp không so sánh được.
 - Lệnh để user tự kiểm dung lượng chat thật (tôi không chạy): `SELECT count(*), pg_size_pretty(pg_total_relation_size('chat_schema.messages')) FROM chat_schema.messages;` và tương tự cho `workspace_schema.chat_messages`.
+
+## 10. Kết quả sau khi áp dụng (2026-12-02)
+
+Đã làm theo khuyến nghị 1–5 (code + migration, **chưa áp vào DB thật**): migration core `0029` (khoá chống gửi trùng tạm, cột `has_link`, trigram) và `0030` (gỡ `uq_chat_messages_client`, `idx_chat_messages_links`), workspace `0048` (chỉ mục `parent_id` một phần, trigram); chat lõi gửi tin dùng bảng khoá, tin mới ghi `client_id = NULL`; Workspace xoá tin dọn đủ cảm xúc, ghim, tài liệu đính kèm, dòng trích. Code chịu được khi migration chưa áp (lùi về cách cũ, tự nhận ra sau tối đa 1 phút khi vừa áp).
+
+Đo lại trên cùng 2 triệu tin giả, **dùng đúng file migration của repo** (phương án `a8_applied` trong `run.mjs`; `a9_applied_lean` = a8 nhưng bỏ trigram để tách tác dụng). Máy dùng chung với các việc khác nên độ trễ nhiễu ±30%; dung lượng và WAL thì chính xác.
+
+| Chỉ số (2 triệu tin) | Trước (a_current) | Sau (a8, đủ trigram) | Sau, không trigram (a9) |
+|---|---|---|---|
+| **Dung lượng tổng** | 1087 MB (570 B/tin) | **989 MB (518 B/tin), −9%** | **815 MB (427 B/tin), −25%** |
+| Bảng tin: dòng / chỉ mục | 495 / 507 MB | 493 / ~410 MB | 443 / 285 MB |
+| WAL khi nạp 2 triệu tin | 1813 MB | 3611 MB (trigram gấp đôi) | 1409 MB (−22%) |
+| Tìm từ hiếm, một cuộc 20 nghìn tin | 36 ms | **0,2 ms** | 32 ms |
+| Tìm từ hiếm, cuộc chung 189 nghìn tin | 165 ms (EXPLAIN: 351 ms) | **0,14 ms (EXPLAIN: 0,3 ms)** | 144 ms |
+| Tin phổ biến, cuộc chung | 1,0 ms | 0,8 ms | 0,8 ms |
+| Trang 200 tin | 2,6–3,2 ms | 2,4–2,6 ms | 1,6 ms |
+| Ghi 1 tin (kèm 1 khoá) | 0,09 ms | 0,12–0,35 ms | 0,13 ms |
+| Xoá mềm 1 tin | 0,08–0,11 ms | 0,08–0,26 ms | 0,09 ms |
+| Xoá cả cuộc 20 nghìn tin | 910 ms | 940 ms | 845 ms |
+
+Đọc kết quả:
+
+- **Bảng khoá tạm đúng như dự đoán:** bỏ chỉ mục `client_id` và gộp chỉ mục liên kết xuống còn 815 MB, **−25%** (báo cáo ước −27%), WAL −22%, ghi 1 tin chỉ thêm khoảng 0,04 ms cho dòng khoá.
+- **Trigram đổi dung lượng lấy tốc độ tìm:** thêm khoảng 175 MB chỉ mục (88 byte/tin, nhiều hơn ước 66 byte vì văn bản thật có nhiều từ) và WAL gấp đôi lúc nạp ồ ạt, nhưng **tìm từ hiếm giảm từ 36–165 ms xuống dưới 0,3 ms** và giữ nhanh khi bảng lớn lên (EXPLAIN dùng `Bitmap Index Scan on idx_chat_messages_body_trgm`). Từ rất phổ biến thì không cần chỉ mục (đã nhanh vì có `LIMIT`). Ghi một tin hơi chậm hơn (0,12 ms, trong khoảng nhiễu) nhưng vẫn rất nhỏ so với việc mạng.
+- **Phát hiện khi đo: trigram và HOT mâu thuẫn.** Chỉ mục trigram nằm trên cột `body` nên mọi lần **sửa/xoá nội dung** đều không dùng được HOT dù có `fillfactor = 90` (đo: 0% HOT; bỏ trigram thì 89,8% HOT khi xoá 20.000 tin). Vì vậy migration chỉ đặt `fillfactor = 90` **khi không tạo được trigram** (không đủ quyền tạo extension); có trigram thì giữ mặc định để khỏi tốn thêm khoảng 10% dung lượng (đo: 1042 MB với fillfactor so với 989 MB không). Sửa/xoá chỉ vài phần trăm số tin nên cái giá này nhỏ.
+- Chỉ mục `has_link` cho mục "Liên kết" thay chỉ mục điều kiện theo `body` (không còn là lý do chặn HOT); dữ liệu giả không có đường dẫn nên chưa đo được lợi ích thực của nó.
+- Workspace: chỉ mục `parent_id` một phần theo đo cũ (15,6 → 3 MB trên 2 triệu tin, −81%); chưa đo lại riêng vì Workspace không có trong bộ seed.
+
+Rủi ro khi áp lên DB thật:
+
+- Dựng chỉ mục (`message_client_keys` nhỏ; `has_link`, trigram, `parent_id` một phần) **khoá ghi** bảng tin trong lúc chạy; migrator bọc mỗi file trong một giao dịch nên không dùng `CREATE INDEX CONCURRENTLY`. Bảng chat hiện còn nhỏ (vài giây); header đặt `lock_timeout = 3s`, `statement_timeout = 60s`.
+- `0030` gỡ hai chỉ mục chỉ sau khi `0029` đã có khoá tạm và `has_link`. Bản app **cũ** chạy sau `0030` vẫn chạy nhưng mất bảo đảm duy nhất của `client_id` (tin gửi trùng khi mạng chập chờn có thể thành hai tin) và mục "Liên kết" chậm hơn; cột `client_id` vẫn giữ (bỏ ở đợt sau).
+- Không đủ quyền `CREATE EXTENSION pg_trgm` trên DB thật: migration chỉ ghi NOTICE và bỏ qua, tìm tin vẫn chạy như cũ.
+- Cách chạy lại bài đo: `node tools/load-test/chat-storage/run.mjs a_current a8_applied a9_applied_lean`.

@@ -1,0 +1,105 @@
+{
+ "name": "a9_applied_lean",
+ "startedAt": "2026-12-02T15:48:17.955Z",
+ "loadSeconds": 36.3,
+ "walMB": 1409,
+ "messages": 2000000,
+ "sizes": {
+  "messages": {
+   "heap": 464420864,
+   "toast": 0,
+   "idx": 298369024,
+   "parts": 1,
+   "indexes": {
+    "idx_chat_messages_conversation": 204275712,
+    "messages_pkey": 79896576,
+    "idx_chat_messages_mentions": 9707520,
+    "idx_chat_messages_reply_to": 4456448,
+    "idx_chat_messages_has_link": 8192
+   }
+  },
+  "attachments": {
+   "heap": 32890880,
+   "toast": 0,
+   "idx": 39247872,
+   "parts": 1,
+   "indexes": {
+    "attachments_storage_key_key": 24387584,
+    "idx_chat_attachments_conversation": 6258688,
+    "attachments_pkey": 4325376,
+    "idx_chat_attachments_message": 4268032,
+    "idx_chat_attachments_pending": 8192
+   }
+  },
+  "reactions": {
+   "heap": 8994816,
+   "toast": 0,
+   "idx": 7708672,
+   "parts": 1,
+   "indexes": {
+    "reactions_pkey": 7708672
+   }
+  },
+  "message_client_keys": {
+   "heap": 1310720,
+   "toast": 0,
+   "idx": 1499136,
+   "parts": 1,
+   "indexes": {
+    "message_client_keys_pkey": 1261568,
+    "idx_chat_message_client_keys_created": 237568
+   }
+  }
+ },
+ "totalBytes": 854441984,
+ "bytesPerMessage": 427.2,
+ "messagesBytesPerMessage": 381.4,
+ "convSizes": {
+  "company": 189048,
+  "mid": 19878
+ },
+ "page200": {
+  "p50": 1.63,
+  "p95": 3.1,
+  "n": 80
+ },
+ "page200_company": {
+  "p50": 1.69,
+  "p95": 3.03,
+  "n": 30
+ },
+ "unread_40convs": {
+  "p50": 4.46,
+  "p95": 11.33,
+  "n": 5
+ },
+ "search_rare_mid": {
+  "p50": 31.56,
+  "p95": 33.64,
+  "n": 5
+ },
+ "search_rare_company": {
+  "p50": 144.48,
+  "p95": 156.49,
+  "n": 3
+ },
+ "search_common_company": {
+  "p50": 0.79,
+  "p95": 1.49,
+  "n": 10
+ },
+ "single_insert": {
+  "p50": 0.13,
+  "p95": 0.44,
+  "n": 1500
+ },
+ "soft_delete": {
+  "p50": 0.09,
+  "p95": 0.32,
+  "n": 500
+ },
+ "delete_mid_conv": {
+  "rows": 19891,
+  "ms": 844.45
+ }
+}

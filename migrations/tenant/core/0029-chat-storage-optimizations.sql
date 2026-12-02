@@ -4,9 +4,11 @@
 --     Cột `client_id` và chỉ mục cũ được GIỮ LẠI ở file này (bản app cũ vẫn dùng); chỉ mục cũ gỡ ở 0030.
 --  2. `messages.has_link` (tin chữ còn hiệu lực có http(s)://) thay cho chỉ mục điều kiện theo `body`: chỉ mục cũ phụ thuộc cột `body` và
 --     `is_deleted` nên mọi lần sửa/xoá tin đều không dùng được HOT và phải cập nhật cả 6 chỉ mục. Chỉ mục cũ gỡ ở 0030.
---  3. `fillfactor = 90` cho bảng tin: chừa chỗ để sửa/xoá tin dùng HOT (chỉ áp cho trang mới ghi).
---  4. Chỉ mục trigram cho tìm tin (ILIKE '%từ%'): tạo extension `pg_trgm` TRONG khối bắt lỗi, không đủ quyền thì bỏ qua (tìm tin vẫn chạy,
+--  3. Chỉ mục trigram cho tìm tin (ILIKE '%từ%'): tạo extension `pg_trgm` TRONG khối bắt lỗi, không đủ quyền thì bỏ qua (tìm tin vẫn chạy,
 --     chỉ chậm hơn); chỉ tạo chỉ mục khi extension có.
+--  4. `fillfactor = 90` cho bảng tin CHỈ KHI KHÔNG có chỉ mục trigram: chừa chỗ để sửa/xoá tin dùng HOT (đo: 0% → 90%). Chỉ mục trigram trên
+--     `body` khiến mọi lần sửa/xoá nội dung không dùng được HOT dù có chừa chỗ (đo: vẫn 0%), nên có trigram thì giữ fillfactor mặc định để
+--     khỏi tốn thêm 10% dung lượng vô ích. Sửa/xoá tin chỉ vài phần trăm số tin nên cái giá này nhỏ so với tìm tin nhanh hơn hàng trăm lần.
 -- Lưu ý khoá: dựng chỉ mục thường khoá GHI bảng `messages` trong lúc chạy (migrator bọc mỗi file trong một giao dịch nên không dùng được
 -- CREATE INDEX CONCURRENTLY). Bảng chat còn nhỏ nên vài giây; bảng lớn (hàng triệu tin) thì dựng bằng tay ngoài migrator trước,
 -- file này chỉ còn `IF NOT EXISTS`. Chỉ thêm cột/bảng/chỉ mục; chạy lại nhiều lần vẫn an toàn. Bản app cũ không đọc những thứ này.
@@ -33,10 +35,7 @@ UPDATE chat_schema.messages SET has_link = true
 CREATE INDEX IF NOT EXISTS idx_chat_messages_has_link
   ON chat_schema.messages (conversation_id, created_at DESC, id DESC) WHERE has_link;
 
--- 3. Chừa chỗ để UPDATE dùng HOT.
-ALTER TABLE chat_schema.messages SET (fillfactor = 90);
-
--- 4. Tìm tin bằng trigram (không đủ quyền tạo extension thì bỏ qua, không làm hỏng migration).
+-- 3-4. Tìm tin bằng trigram (không đủ quyền tạo extension thì bỏ qua, không làm hỏng migration); không có trigram thì chừa chỗ cho HOT.
 DO $$
 DECLARE
   ext_schema text;
@@ -53,6 +52,8 @@ BEGIN
     EXECUTE format(
       'CREATE INDEX IF NOT EXISTS idx_chat_messages_body_trgm ON chat_schema.messages USING gin (body %I.gin_trgm_ops)',
       ext_schema);
+  ELSE
+    ALTER TABLE chat_schema.messages SET (fillfactor = 90);
   END IF;
 END
 $$;

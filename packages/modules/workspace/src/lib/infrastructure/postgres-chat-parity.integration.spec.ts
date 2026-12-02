@@ -186,7 +186,7 @@ integration('Workspace: trích dẫn, cảm xúc, tìm tin và ghim tin trong tr
     expect((await messagesOf(channel)).some((entry) => entry.id === doomed.id)).toBe(false);
   });
 
-  it('migration 0048: chỉ mục parent_id một phần thay chỉ mục đầy đủ, fillfactor 90, trigram nếu có; chạy lại an toàn', async () => {
+  it('migration 0048: chỉ mục parent_id một phần thay chỉ mục đầy đủ, trigram nếu có (không thì fillfactor 90); chạy lại an toàn', async () => {
     const indexes = (await pool.query<{ indexname: string; indexdef: string }>(
       `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'workspace_schema' AND tablename = 'chat_messages'`,
     )).rows;
@@ -195,9 +195,10 @@ integration('Workspace: trích dẫn, cảm xúc, tìm tin và ghim tin trong tr
     expect(names).not.toContain('idx_chat_messages_parent');
     expect(indexes.find((entry) => entry.indexname === 'idx_chat_messages_parent_partial')?.indexdef).toMatch(/WHERE \(parent_id IS NOT NULL\)/);
     const options = (await pool.query<{ reloptions: string[] | null }>(`SELECT reloptions FROM pg_class WHERE oid = 'workspace_schema.chat_messages'::regclass`)).rows[0]?.reloptions ?? [];
-    expect(options).toContain('fillfactor=90');
     const trigramAvailable = (await pool.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm'`)).rowCount === 1;
     expect(names.includes('idx_chat_messages_body_trgm')).toBe(trigramAvailable);
+    // Có trigram thì giữ fillfactor mặc định (HOT vô ích vì `body` được đánh chỉ mục); không có thì chừa chỗ 10% cho HOT.
+    expect(options.includes('fillfactor=90')).toBe(!trigramAvailable);
     await pool.query(await readFile(resolve(process.cwd(), '../../../migrations/tenant/workspace/0048-chat-storage-optimizations.sql'), 'utf8'));
     // Tìm tin (ILIKE) vẫn chạy đúng với chỉ mục trigram.
     const channel = await newChannel('Tìm trigram');
