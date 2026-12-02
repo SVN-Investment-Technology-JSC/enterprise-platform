@@ -164,12 +164,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (replyTo) textarea.current?.focus();
   }, [replyTo]);
 
-  // Ô soạn tự cao theo nội dung (tối đa khoảng 6 dòng).
+  // Ô soạn mặc định cao 2 dòng và tự cao theo nội dung (tối đa khoảng 9 dòng); Enter gửi, Shift+Enter xuống dòng.
   useEffect(() => {
     const element = textarea.current;
     if (!element) return;
     element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, 132)}px`;
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
   }, [text]);
 
   // Ảnh xem trước tạo bằng URL tạm của trình duyệt: gỡ ô soạn thì trả lại bộ nhớ và dọn tệp đã tải lên mà chưa gửi.
@@ -519,10 +519,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <div className={dropping ? `${styles.inputBox} ${styles.dropping}` : styles.inputBox}>
           <textarea
             ref={textarea}
-            rows={1}
+            rows={2}
             value={text}
             maxLength={CHAT_MAX_BODY_LENGTH}
-            placeholder={props.placeholder ?? 'Nhập tin nhắn hoặc dán ảnh...'}
+            placeholder={props.placeholder ?? 'Nhập tin nhắn hoặc dán ảnh... (Shift+Enter xuống dòng)'}
             aria-label={props.ariaLabel ?? 'Nội dung tin nhắn'}
             onChange={(event) => change(event.target.value, event.target.selectionStart ?? event.target.value.length)}
             onKeyDown={onKeyDown}

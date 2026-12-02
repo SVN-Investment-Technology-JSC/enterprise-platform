@@ -601,7 +601,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           maxFiles={WORK_CHAT_MAX_ATTACHMENTS}
           attachDisabledReason={item ? null : NO_PROJECT_REASON}
           imageAccept="image/png,image/jpeg,image/webp"
-          placeholder="Nhập tin nhắn, gõ @ để nhắc tên, dán ảnh..."
+          placeholder="Nhập tin nhắn, gõ @ để nhắc tên, dán ảnh... (Shift+Enter xuống dòng)"
           ariaLabel="Nhập tin nhắn trao đổi công việc"
           blockSendOnFileError
           onDiscardUpload={(attachment) => discardWorkUploads([attachment.id])}
