@@ -11718,6 +11718,35 @@ button.kpiCard {
   }
 }
 
+/* Ô số liệu bấm được như một tab lọc: giữ nguyên dáng ô, thêm con trỏ tay, đổ bóng khi rê và viền đậm khi đang chọn. */
+.myWorkStatButton {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    box-shadow 0.12s ease,
+    filter 0.12s ease;
+
+  &:hover {
+    filter: brightness(0.97);
+    box-shadow: inset 0 0 0 1px var(--stat-fg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--stat-fg);
+    outline-offset: 2px;
+  }
+}
+
+.myWorkStatActive {
+  box-shadow: inset 0 0 0 2px var(--stat-fg);
+
+  .myWorkStatLabel {
+    color: var(--stat-fg);
+    font-weight: 600;
+  }
+}
+
 .myWorkStatIcon {
   display: grid;
   place-items: center;

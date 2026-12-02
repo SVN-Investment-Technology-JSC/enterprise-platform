@@ -307,7 +307,8 @@ function coreChatSignal(value: unknown): {
     throw new PermanentMessageError('Core chat payload is incomplete.');
   }
   const recipients = [...new Set(value.recipientUserIds.map(text).filter((id): id is string => Boolean(id)))]
-    .filter((id) => id !== actorUserId)
+    // `prefs.changed` đi tới chính người làm (thiết bị khác của họ); các tín hiệu khác bỏ người làm.
+    .filter((id) => value.change === 'prefs.changed' || id !== actorUserId)
     .slice(0, MAX_CHAT_RECIPIENTS);
   return { audience, recipients, signal: { conversationId, messageId, change: value.change, actorUserId } };
 }

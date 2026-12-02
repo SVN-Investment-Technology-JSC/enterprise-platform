@@ -68,6 +68,8 @@ export const chatApi = {
   removeMember: (id: string, userId: string) =>
     request<ChatConversationView>(`${conversation(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
   leave: (id: string) => request<void>(`${conversation(id)}/leave`, { method: 'POST' }),
+  /** Xoá hội thoại phía mình: xoá lịch sử phía mình rồi ẩn cuộc khỏi danh sách (không rời nhóm); người khác vẫn thấy đủ. */
+  deleteConversation: (id: string) => request<void>(`${conversation(id)}/delete`, { method: 'POST' }),
   /** Xoá lịch sử trò chuyện phía mình (người khác vẫn thấy đủ). */
   clearHistory: (id: string) => request<void>(`${conversation(id)}/clear`, { method: 'POST' }),
   /** Ảnh/video, tệp, liên kết đã gửi trong cuộc (mới đến cũ); `before` là `nextBefore` của trang trước. */

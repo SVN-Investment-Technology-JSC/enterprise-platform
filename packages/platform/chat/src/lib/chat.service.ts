@@ -43,6 +43,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { writeChatSignal, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
 import { detectChatImage } from './chat-image.js';
@@ -172,6 +173,8 @@ function storageSafe(name: string): string {
 export class ChatService {
   /** Id cuộc chung toàn công ty theo tenant (khỏi ghi DB ở mỗi lần tải danh sách). */
   private readonly companyIds = new Map<string, string>();
+  /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
+  private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
 
   constructor(
     private readonly databases: ChatDatabases,
@@ -254,6 +257,7 @@ export class ChatService {
     input: UpdateChatConversationRequest,
   ): Promise<ChatConversationView> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const prefs = parsePrefs(input, this.now());
     await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       if (input?.title !== undefined) {
@@ -265,10 +269,26 @@ export class ChatService {
           await this.signalMembers(db, principal, access.conversation, null, 'conversation.updated');
         }
       }
-      if (input?.muted !== undefined) {
-        if (typeof input.muted !== 'boolean') throw new BadRequestException('Giá trị tắt thông báo không hợp lệ.');
+      if (prefs.touched) {
+        const ready = await this.prefsReady(db, principal.tenantId);
         if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
-        await store.setMuted(db, id, principal.userId, input.muted);
+        if (prefs.muted !== undefined) {
+          if (!ready && prefs.mutedUntil) throw prefsUnavailable();
+          await store.setMuted(db, id, principal.userId, prefs.muted, prefs.mutedUntil, ready);
+        }
+        if (prefs.pinned !== undefined) {
+          if (!ready) throw prefsUnavailable();
+          await store.setPinned(db, id, principal.userId, prefs.pinned);
+        }
+        if (prefs.markedUnread !== undefined) {
+          if (!ready) throw prefsUnavailable();
+          await store.setMarkedUnread(db, id, principal.userId, prefs.markedUnread);
+        }
+        if (prefs.hidden !== undefined) {
+          if (!ready) throw prefsUnavailable();
+          await store.setHidden(db, id, principal.userId, prefs.hidden);
+        }
+        if (ready) await this.signalSelf(db, principal, id);
       }
     });
     return this.conversation(principal, id);
@@ -339,6 +359,22 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, id, true);
       if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
       await store.clearHistory(db, id, principal.userId);
+    });
+  }
+
+  /**
+   * "Xoá hội thoại" phía mình (như Zalo): xoá lịch sử như {@link clearHistory} và ẩn cuộc khỏi danh sách (bỏ ghim, bỏ
+   * dấu chưa đọc). Không rời nhóm, người khác không bị ảnh hưởng. Có tin mới thì cuộc hiện lại, chỉ kèm các tin sau
+   * mốc xoá. Phát `prefs.changed` cho chính người này để các thiết bị khác của họ làm mới danh sách.
+   */
+  async deleteConversation(principal: TenantUserPrincipal, conversationId: string): Promise<void> {
+    const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      const access = await this.requireAccess(db, principal, id, true);
+      if (!(await this.prefsReady(db, principal.tenantId))) throw prefsUnavailable();
+      if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
+      await store.deleteForMe(db, id, principal.userId);
+      await this.signalSelf(db, principal, id);
     });
   }
 
@@ -467,6 +503,10 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, id);
       if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
       const moved = await store.markRead(db, id, principal.userId, target);
+      // Mở/đọc cuộc: bỏ dấu "chưa đọc" đánh tay và hiện lại nếu đang ẩn; thiết bị khác của người này làm mới theo.
+      if ((await this.prefsReady(db, principal.tenantId)) && (await store.resetOpenState(db, id, principal.userId))) {
+        await this.signalSelf(db, principal, id);
+      }
       if (!moved || access.conversation.kind === 'company') return;
       const members = await store.activeMembers(db, id);
       if (members.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return;
@@ -512,6 +552,10 @@ export class ChatService {
       if (attached !== attachmentIds.length) throw new BadRequestException('Có tệp đính kèm chưa tải lên xong hoặc không thuộc cuộc trò chuyện này.');
       if (access.conversation.kind === 'company') await store.ensureMemberRow(db, id, principal.userId);
       await store.markOwnMessage(db, id, principal.userId, created.createdAt);
+      // Gửi tin vào cuộc đang ẩn thì hiện lại cho người gửi.
+      if ((await this.prefsReady(db, principal.tenantId)) && (await store.resetOpenState(db, id, principal.userId))) {
+        await this.signalSelf(db, principal, id);
+      }
       await this.signalMembers(db, principal, access.conversation, created.id, 'message.created');
       const attachments = await db.query<{ n: string; images: string }>(
         `SELECT count(*) AS n, count(*) FILTER (WHERE is_image) AS images FROM chat_schema.attachments WHERE message_id = $1`,
@@ -836,6 +880,20 @@ export class ChatService {
     await store.markOwnMessage(db, conversationId, principal.userId, created.createdAt);
   }
 
+  /** Doanh nghiệp đã có cột tuỳ chọn cuộc trò chuyện (migration 0022)? Có rồi thì nhớ mãi; chưa có thì hỏi lại sau 1 phút. */
+  private async prefsReady(db: ChatDb, tenantId: string): Promise<boolean> {
+    const known = this.prefsColumns.get(tenantId);
+    if (known && (known.ready || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.ready;
+    const ready = await store.hasPrefsColumns(db);
+    this.prefsColumns.set(tenantId, { ready, checkedAt: this.now().getTime() });
+    return ready;
+  }
+
+  /** Báo cho các thiết bị khác của chính người này (tuỳ chọn cuộc trò chuyện chỉ của riêng họ, người khác không biết). */
+  private signalSelf(db: ChatDb, principal: TenantUserPrincipal, conversationId: string): Promise<void> {
+    return this.signal(db, principal, conversationId, null, 'prefs.changed', 'members', [principal.userId]);
+  }
+
   private async signalMembers(
     db: ChatDb,
     principal: TenantUserPrincipal,
@@ -874,6 +932,56 @@ export class ChatService {
   }
 }
 
+/** Tổng chưa đọc, bỏ cuộc đang tắt thông báo; cuộc "đánh dấu chưa đọc" mà không có tin chưa đọc tính 1 (như chấm đỏ Zalo). */
 function unreadTotal(items: readonly ChatConversationView[]): number {
-  return items.filter((item) => !item.muted).reduce((sum, item) => sum + item.unreadCount, 0);
+  return items
+    .filter((item) => !item.muted)
+    .reduce((sum, item) => sum + (item.unreadCount > 0 ? item.unreadCount : item.markedUnread ? 1 : 0), 0);
+}
+
+const PREFS_RECHECK_MS = 60_000;
+/** Tắt thông báo có hạn tối đa 1 năm kể từ bây giờ. */
+const MUTE_MAX_MS = 365 * 24 * 60 * 60 * 1000;
+
+function prefsUnavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException('Tính năng này chưa sẵn sàng cho doanh nghiệp của bạn, vui lòng thử lại sau khi hệ thống được cập nhật.');
+}
+
+interface ParsedPrefs {
+  readonly touched: boolean;
+  readonly muted: boolean | undefined;
+  /** ISO; null là vô thời hạn hoặc đang bật lại thông báo. */
+  readonly mutedUntil: string | null;
+  readonly pinned: boolean | undefined;
+  readonly markedUnread: boolean | undefined;
+  readonly hidden: boolean | undefined;
+}
+
+function optionalBoolean(value: unknown, label: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new BadRequestException(`Giá trị ${label} không hợp lệ.`);
+  return value;
+}
+
+/**
+ * Kiểm đầu vào tuỳ chọn cuộc trò chuyện trước khi mở giao dịch. `muted: true` không kèm hạn là tắt vô thời hạn; có
+ * `mutedUntil` thì phải là thời điểm tương lai trong vòng 1 năm (gửi `mutedUntil` mà không có `muted` thì coi như
+ * `muted: true`); `muted: false` bật lại và xoá hạn.
+ */
+function parsePrefs(input: UpdateChatConversationRequest | undefined, now: Date): ParsedPrefs {
+  let muted = optionalBoolean(input?.muted, 'tắt thông báo');
+  const pinned = optionalBoolean(input?.pinned, 'ghim');
+  const markedUnread = optionalBoolean(input?.markedUnread, 'đánh dấu chưa đọc');
+  const hidden = optionalBoolean(input?.hidden, 'ẩn trò chuyện');
+  let mutedUntil: string | null = null;
+  const rawUntil = input?.mutedUntil;
+  if (rawUntil !== undefined && rawUntil !== null && muted !== false) {
+    const ms = typeof rawUntil === 'string' ? Date.parse(rawUntil) : Number.NaN;
+    if (!Number.isFinite(ms)) throw new BadRequestException('Thời hạn tắt thông báo không hợp lệ.');
+    if (ms <= now.getTime()) throw new BadRequestException('Thời hạn tắt thông báo phải ở tương lai.');
+    if (ms > now.getTime() + MUTE_MAX_MS) throw new BadRequestException('Chỉ tắt thông báo có hạn tối đa 1 năm.');
+    mutedUntil = new Date(ms).toISOString();
+    muted = true;
+  }
+  return { touched: [muted, pinned, markedUnread, hidden].some((value) => value !== undefined), muted, mutedUntil, pinned, markedUnread, hidden };
 }

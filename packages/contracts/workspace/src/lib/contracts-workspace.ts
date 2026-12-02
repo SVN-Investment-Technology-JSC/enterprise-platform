@@ -1739,7 +1739,33 @@ export interface ChatInboxItem {
   readonly unread: number;
   /** Trong số chưa đọc, số tin nhắc tên người xem. */
   readonly unreadMentions: number;
+  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`); kênh tắt không tính vào tổng chưa đọc và không báo. */
+  readonly muted: boolean;
+  /** Tắt tạm thời đến thời điểm này (ISO); null khi tắt vô thời hạn hoặc không tắt. */
+  readonly mutedUntil: string | null;
+  /** Ghim lên đầu hộp thư: thời điểm ghim (ghim sau đứng trên); null là không ghim. */
+  readonly pinnedAt: string | null;
+  /** Người dùng tự đánh dấu chưa đọc kênh này. */
+  readonly markedUnread: boolean;
 }
+
+/**
+ * Tuỳ chọn riêng của người dùng cho một kênh trao đổi công việc (giống tuỳ chọn cuộc trò chuyện của chat nội bộ):
+ * `PATCH /v1/chat-inbox/:workItemId/prefs`. Chỉ ghi phía mình. Kênh ẩn không hiện trong hộp thư cho tới khi có tin mới hơn thời
+ * điểm ẩn.
+ */
+export interface UpdateChatInboxPrefsRequest {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+  readonly hidden?: boolean;
+}
+
+/*
+ * Xoá hội thoại công việc (phía mình): `POST /v1/chat-inbox/:workItemId/delete`, 204. Từ lúc này các tin cũ không còn hiện với riêng người
+ * dùng (mốc xoá `cleared_at`) và kênh bị ẩn; người khác vẫn thấy đủ. Có tin mới thì kênh hiện lại, chỉ gồm tin sau mốc xoá.
+ */
 
 export interface ChatInboxPage {
   readonly items: readonly ChatInboxItem[];
@@ -2223,11 +2249,22 @@ export interface MyWorkSearch {
   readonly personIds?: readonly string[];
 }
 
+/**
+ * Ba số liệu đầu trang bấm được như ba tab; mỗi tab là một "tiêu điểm" của danh sách:
+ * - `open`: việc tôi phải làm (như số "đang mở": không gồm việc ngoài dự án đang chờ tôi duyệt);
+ * - `overdue`: chỉ việc quá hạn (cả việc dự án và việc ngoài dự án);
+ * - `completed_week`: việc TÔI đã hoàn thành trong tuần này (cùng định nghĩa với `completedThisWeek`), chỉ có việc dự án.
+ * Vắng là danh sách mặc định (mọi việc đang mở, nhóm theo hạn).
+ */
+export const MY_WORK_FOCUSES = ['open', 'overdue', 'completed_week'] as const;
+export type MyWorkFocus = (typeof MY_WORK_FOCUSES)[number];
+
 /** Bộ lọc của trang; vắng là không lọc. */
 export interface MyWorkFilter {
   readonly status?: WorkItemStatus;
   readonly priority?: WorkItemPriority;
   readonly projectId?: string;
+  readonly focus?: MyWorkFocus;
   readonly search?: MyWorkSearch;
 }
 

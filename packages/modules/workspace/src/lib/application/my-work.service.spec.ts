@@ -317,8 +317,10 @@ function task(overrides: Partial<StandaloneTask> & { id: string }): StandaloneTa
 function pagedStore(
   rows: ReturnType<typeof owned>[],
   tasks: { owner: string; task: StandaloneTask }[] = [],
+  completed: ReturnType<typeof owned>[] = [],
 ) {
   const asked: string[] = [];
+  const completedCalls: { userId: string; from: Date; to: Date }[] = [];
   const store = {
     myWork: {
       assignedItems: async (_tenant: string, userId: string) => {
@@ -326,6 +328,10 @@ function pagedStore(
         return rows.filter((entry) => entry.owner === userId).map((entry) => entry.row);
       },
       completedCount: async () => 3,
+      completedItems: async (_tenant: string, userId: string, from: Date, to: Date) => {
+        completedCalls.push({ userId, from, to });
+        return completed.filter((entry) => entry.owner === userId).map((entry) => entry.row);
+      },
       eventsForUser: async () => [],
       pendingInvitations: async () => [],
       mentions: async () => [],
@@ -336,7 +342,7 @@ function pagedStore(
         tasks.filter((entry) => entry.owner === userId).map((entry) => entry.task),
     },
   } as unknown as WorkspaceStore;
-  return { store, asked };
+  return { store, asked, completedCalls };
 }
 
 /** Ba dự án với đủ trạng thái, ưu tiên, hạn; xem phép tính tay ở từng ca. */
@@ -795,5 +801,133 @@ describe('MyWorkService.projectLoad', () => {
   it('không có việc nào được giao thì danh sách rỗng', async () => {
     const { result } = await run({ ...ME, userId: 'nobody' });
     expect(result.items).toEqual([]);
+  });
+});
+
+
+/* -------------------------------------------------------------------------
+   Ba tab đầu trang: đang mở, quá hạn, xong tuần này
+   ------------------------------------------------------------------------- */
+
+describe('MyWorkService — tab đầu trang (focus)', () => {
+  /** Việc tôi đã hoàn thành trong tuần; d3 đã được mở lại sau đó và còn quá hạn. */
+  const DONE = [
+    owned('u1', 'p1', { id: 'd1', status: 'done', plannedEnd: '2026-09-10', progressPercent: 100, updatedAt: '2026-09-23T00:00:00.000Z' }),
+    owned('u1', 'p2', { id: 'd2', status: 'done', plannedEnd: '2026-09-30', progressPercent: 100, updatedAt: '2026-09-22T00:00:00.000Z' }),
+    owned('u1', 'p1', { id: 'd3', status: 'in_progress', plannedEnd: '2026-09-01', progressPercent: 40, updatedAt: '2026-09-21T00:00:00.000Z' }),
+    owned('u2', 'p-other', { id: 'd9', status: 'done', updatedAt: '2026-09-23T00:00:00.000Z' }),
+  ];
+  const make = () => pagedStore(MIXED, TASKS, DONE);
+  const overview = (focus: unknown, extra: Record<string, unknown> = {}, actor = ME) =>
+    new MyWorkService(make().store).overview(actor, { focus, ...extra }, undefined, NOW);
+  const items = (focus: unknown, projectId: string, extra: Record<string, unknown> = {}, actor = ME, store = make().store) =>
+    new MyWorkService(store).groupItems(actor, projectId, { focus, ...extra }, undefined, 1, 20, NOW);
+  const ids = (page: { items: readonly { item: { id: string } }[] }) => page.items.map((entry) => entry.item.id);
+
+  it('"quá hạn": chỉ nhóm và dòng quá hạn, tóm tắt khớp dòng, số khớp chip', async () => {
+    const result = await overview('overdue');
+    // p1: a1 (todo, 20/09) và a3 (done, 01/09); p3: c1 (huỷ, 10/09). p2 không có việc quá hạn nên biến mất.
+    expect(result.groups.map((group) => [group.projectId, group.total, group.counts.overdue])).toEqual([
+      ['p1', 2, 2],
+      ['p3', 1, 1],
+    ]);
+    expect(result.standalone.total).toBe(1);
+    // Chip "quá hạn" = tổng việc trong các nhóm + việc ngoài dự án.
+    const shown = result.groups.reduce((sum, group) => sum + group.total, 0) + result.standalone.total;
+    expect(shown).toBe(result.counters.overdueItems);
+  });
+
+  it('"quá hạn": dòng việc của nhóm cũng chỉ còn việc quá hạn, tổng khớp tóm tắt', async () => {
+    const page = await items('overdue', 'p1');
+    expect(ids(page).sort()).toEqual(['a1', 'a3']);
+    expect(page.total).toBe(2);
+    expect(page.items.every((entry) => entry.bucket === 'overdue')).toBe(true);
+    expect(await items('overdue', 'p2')).toMatchObject({ items: [], total: 0 });
+  });
+
+  it('"quá hạn": việc ngoài dự án chỉ gồm việc quá hạn mà tôi phải làm', async () => {
+    const page = await new MyWorkService(make().store).standalonePage(ME, undefined, 1, 20, NOW, {}, 'overdue');
+    expect(page.items.map((entry) => entry.task.id)).toEqual(['gv001']);
+    expect(page.total).toBe(1);
+  });
+
+  it('"đang mở": như danh sách mặc định nhưng bỏ việc ngoài dự án đang chờ tôi duyệt, khớp chip', async () => {
+    const all = await overview(undefined);
+    const open = await overview('open');
+    expect(open.groups).toEqual(all.groups);
+    expect(open.standalone.total).toBe(3);
+    const shown = open.groups.reduce((sum, group) => sum + group.total, 0) + open.standalone.total;
+    expect(shown).toBe(open.counters.openItems);
+    const page = await new MyWorkService(make().store).standalonePage(ME, undefined, 1, 20, NOW, {}, 'open');
+    expect(page.items.map((entry) => entry.task.id)).not.toContain('gv010');
+  });
+
+  it('"xong tuần này": nhóm là các việc tôi đã hoàn thành, không có việc ngoài dự án', async () => {
+    const { store, completedCalls } = make();
+    const result = await new MyWorkService(store).overview(ME, { focus: 'completed_week' }, undefined, NOW);
+    expect(result.groups.map((group) => [group.projectId, group.total])).toEqual([
+      ['p1', 2],
+      ['p2', 1],
+    ]);
+    expect(result.standalone).toEqual({ total: 0, counts: { overdue: 0, notStarted: 0, active: 0, finished: 0 } });
+    // Số trong tab (counters) vẫn là số đếm thật, không đổi theo tab.
+    expect(result.counters.completedThisWeek).toBe(3);
+    const done = result.groups.reduce((sum, group) => sum + group.total, 0);
+    expect(done).toBe(3);
+    // Việc đã xong không bị tô "quá hạn" dù hạn đã qua; việc đã mở lại sau đó thì vẫn còn quá hạn thật.
+    expect(result.groups.find((group) => group.projectId === 'p1')?.counts).toMatchObject({ overdue: 1, finished: 1, active: 1 });
+    // Chỉ hỏi việc của người gọi, trong đúng cửa sổ tuần theo múi giờ của tenant (thứ Hai 21/09 đến Chủ nhật 27/09 giờ VN).
+    expect(completedCalls).toHaveLength(1);
+    expect(completedCalls[0]?.userId).toBe('u1');
+    expect(completedCalls[0]?.from.toISOString()).toBe('2026-09-20T17:00:00.000Z');
+    expect(completedCalls[0]?.to.getTime()).toBeGreaterThan(Date.parse('2026-09-27T16:59:00Z'));
+  });
+
+  it('"xong tuần này": dòng việc từng nhóm là việc đã xong, đánh dấu không quá hạn', async () => {
+    const page = await items('completed_week', 'p1');
+    expect(ids(page).sort()).toEqual(['d1', 'd3']);
+    expect(page.items.find((entry) => entry.item.id === 'd1')?.bucket).toBe('no_due');
+    expect(page.items.find((entry) => entry.item.id === 'd3')?.bucket).toBe('overdue');
+    expect(page.total).toBe(2);
+  });
+
+  it('"xong tuần này": không lộ việc đã xong của người khác, kể cả tenant-admin', async () => {
+    const { store, completedCalls } = make();
+    const asAdmin = { ...ME, userId: 'u2', isTenantAdmin: true };
+    const result = await new MyWorkService(store).overview(asAdmin, { focus: 'completed_week' }, undefined, NOW);
+    expect(result.groups.map((group) => group.projectId)).toEqual(['p-other']);
+    expect(completedCalls.map((call) => call.userId)).toEqual(['u2']);
+    expect(await items('completed_week', 'p-other')).toMatchObject({ items: [], total: 0 });
+  });
+
+  it('"xong tuần này": việc ngoài dự án rỗng', async () => {
+    const page = await new MyWorkService(make().store).standalonePage(ME, undefined, 1, 20, NOW, {}, 'completed_week');
+    expect(page).toEqual({ items: [], total: 0, page: 1, pageSize: 20 });
+  });
+
+  it('kết hợp được với bộ lọc và tìm kiếm có sẵn', async () => {
+    const urgent = await overview('overdue', { priority: 'urgent' });
+    expect(urgent.groups.map((group) => [group.projectId, group.total])).toEqual([['p1', 1]]);
+    const found = await overview('completed_week', { q: 'd2', fields: 'code' });
+    expect(found.groups.map((group) => group.projectId)).toEqual(['p2']);
+    const byProject = await overview('overdue', { projectId: 'p3' });
+    expect(byProject.groups.map((group) => group.projectId)).toEqual(['p3']);
+  });
+
+  it('không chọn tab thì y như trước: không gọi truy vấn việc đã xong', async () => {
+    const { store, completedCalls } = make();
+    const result = await new MyWorkService(store).overview(ME, {}, undefined, NOW);
+    expect(result.groups).toHaveLength(3);
+    expect(completedCalls).toEqual([]);
+  });
+
+  it('chuỗi rỗng nghĩa là không đặt, giá trị lạ bị từ chối', async () => {
+    expect((await overview('')).groups).toHaveLength(3);
+    await expect(overview('abc')).rejects.toThrow('Tab lọc không hợp lệ.');
+    await expect(overview(['open', 'overdue'])).rejects.toBeInstanceOf(WorkspaceValidationError);
+    await expect(items('abc', 'p1')).rejects.toBeInstanceOf(WorkspaceValidationError);
+    await expect(
+      new MyWorkService(make().store).standalonePage(ME, undefined, 1, 20, NOW, {}, 'abc'),
+    ).rejects.toBeInstanceOf(WorkspaceValidationError);
   });
 });

@@ -1,8 +1,18 @@
 'use client';
 
 import { Popconfirm, useRealtimeEvent } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, ExternalLink, Pencil, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowLeft, ExternalLink, File as FileIcon, ImagePlus, Paperclip, Pencil, Trash2, X } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { ChatApiError } from './chat-api';
 import { useChat } from './chat-context';
 import {
@@ -10,8 +20,11 @@ import {
   canEdit,
   clockTime,
   dayLabel,
+  filesOf,
   findMentionQuery,
+  formatBytes,
   keptMentions,
+  namePastedFile,
   splitBody,
   suggestPeople,
   type MentionQuery,
@@ -19,7 +32,9 @@ import {
 import styles from './chat.module.scss';
 import { usePeople } from './people-directory';
 import { UserAvatar } from './user-avatar';
+import { WorkMessageAttachments } from './work-attachments';
 import { workChatApi } from './work-chat-api';
+import { WORK_CHAT_MAX_ATTACHMENTS, problemOfWorkFile, uploadWorkFile } from './work-chat-attachments';
 import {
   WORK_CHAT_EDIT_WINDOW_MINUTES,
   workItemUrl,
@@ -29,6 +44,24 @@ import {
 } from './work-chat-types';
 
 const RELOAD_DEBOUNCE_MS = 300;
+
+/** Tệp đang chờ gửi: tải lên kho tài liệu ngay khi chọn, nút gửi chờ tải xong. */
+interface PendingFile {
+  readonly key: string;
+  readonly file: File;
+  readonly preview: string | null;
+  readonly state: 'uploading' | 'done' | 'error';
+  readonly documentId?: string;
+  readonly error?: string;
+}
+
+let keySeed = 0;
+
+/** Mọi tài liệu đính kèm của một tin, kể cả tin cũ chỉ có `attachmentDocumentId`. */
+function attachmentIdsOf(message: Pick<WorkChatMessage, 'attachmentDocumentId' | 'attachmentDocumentIds'>): readonly string[] {
+  if (message.attachmentDocumentIds?.length) return message.attachmentDocumentIds;
+  return message.attachmentDocumentId ? [message.attachmentDocumentId] : [];
+}
 
 /** Thêm tin mới vào danh sách đang có: tin trùng id lấy bản mới, bỏ tin đã xoá, sắp theo thời gian. */
 function mergeWork(current: readonly WorkChatMessage[], incoming: readonly WorkChatMessage[]): WorkChatMessage[] {
@@ -81,8 +114,14 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const [editing, setEditing] = useState<WorkChatMessage | null>(null);
   const [sending, setSending] = useState(false);
   const [tick, setTick] = useState(0);
+  const [files, setFiles] = useState<readonly PendingFile[]>([]);
+  const [dropping, setDropping] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const previews = useRef<readonly PendingFile[]>([]);
+  previews.current = files;
   const stickToBottom = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const markRead = work.markRead;
@@ -90,6 +129,20 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const nameOf = useCallback(
     (userId: string) => (userId.toLowerCase() === myId ? 'Bạn' : (byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng')),
     [byId, myId],
+  );
+
+  /** Bỏ hết tệp chờ gửi và trả lại bộ nhớ của ảnh xem trước. */
+  const clearFiles = useCallback(() => {
+    for (const entry of previews.current) if (entry.preview) URL.revokeObjectURL(entry.preview);
+    setFiles([]);
+  }, []);
+
+  // Gỡ khung chat thì trả lại bộ nhớ ảnh xem trước.
+  useEffect(
+    () => () => {
+      for (const entry of previews.current) if (entry.preview) URL.revokeObjectURL(entry.preview);
+    },
+    [],
   );
 
   const loadLatest = useCallback(async () => {
@@ -113,10 +166,11 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     setEditing(null);
     setText('');
     setPicked(new Map());
+    clearFiles();
     stickToBottom.current = true;
     void loadLatest();
     return () => clearTimeout(timer.current);
-  }, [loadLatest]);
+  }, [loadLatest, clearFiles]);
 
   // Tin của luồng này đổi (người khác nhắn, sửa, xoá): tải lại trang mới nhất (gộp các tín hiệu liền nhau).
   useRealtimeEvent(
@@ -191,6 +245,65 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     });
   };
 
+  const canAttach = Boolean(item) && !editing;
+
+  /** Chọn, dán hay kéo thả tệp: kiểm tra rồi tải lên kho tài liệu của dự án ngay, mỗi tệp một dòng trạng thái. */
+  const attach = (incoming: readonly File[]) => {
+    if (editing || incoming.length === 0) return;
+    if (!item) {
+      setError('Chưa xác định được dự án của công việc này nên chưa đính kèm được tệp.');
+      return;
+    }
+    const target = { projectId: item.projectId, workItemId };
+    const problems: string[] = [];
+    const room = WORK_CHAT_MAX_ATTACHMENTS - files.length;
+    const accepted: PendingFile[] = [];
+    incoming.forEach((raw, index) => {
+      const file = namePastedFile(raw, index);
+      const problem = problemOfWorkFile(file);
+      if (problem) problems.push(problem);
+      else if (accepted.length < room) {
+        accepted.push({
+          key: `w${(keySeed += 1)}`,
+          file,
+          preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+          state: 'uploading',
+        });
+      } else problems.push(`Mỗi tin gửi kèm tối đa ${WORK_CHAT_MAX_ATTACHMENTS} tệp.`);
+    });
+    setError(problems.length > 0 ? [...new Set(problems)].join(' ') : null);
+    if (accepted.length === 0) return;
+    setFiles((current) => [...current, ...accepted]);
+    for (const entry of accepted) {
+      uploadWorkFile(target, entry.file)
+        .then((info) =>
+          setFiles((current) => current.map((candidate) => (candidate.key === entry.key ? { ...candidate, state: 'done', documentId: info.id } : candidate))),
+        )
+        .catch((cause: unknown) =>
+          setFiles((current) =>
+            current.map((candidate) =>
+              candidate.key === entry.key
+                ? { ...candidate, state: 'error', error: cause instanceof Error ? cause.message : 'Tải lên lỗi' }
+                : candidate,
+            ),
+          ),
+        );
+    }
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = filesOf(event.clipboardData?.files);
+    if (pasted.length === 0) return;
+    event.preventDefault();
+    attach(pasted);
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDropping(false);
+    attach(filesOf(event.dataTransfer?.files));
+  };
+
   const startEdit = (message: WorkChatMessage) => {
     setEditing(message);
     const names = new Map<string, string>();
@@ -209,9 +322,14 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     setPicked(new Map());
   };
 
+  const body = text.trim();
+  const uploadedIds = files.flatMap((entry) => (entry.state === 'done' && entry.documentId ? [entry.documentId] : []));
+  // Chờ mọi tệp tải xong; tệp lỗi phải bỏ đi (hoặc chọn lại) rồi mới gửi, để không lặng lẽ mất tệp.
+  const filesReady = files.every((entry) => entry.state === 'done');
+  const canSend = !sending && filesReady && (editing ? body.length > 0 || attachmentIdsOf(editing).length > 0 : body.length > 0 || uploadedIds.length > 0);
+
   const submit = async () => {
-    const body = text.trim();
-    if (!body || sending) return;
+    if (!canSend) return;
     setSending(true);
     try {
       const mentions = keptMentions(body, picked);
@@ -220,8 +338,9 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
         setMessages((current) => mergeWork(current, [updated]));
         setEditing(null);
       } else {
-        const result = await workChatApi.send(workItemId, body, mentions);
+        const result = uploadedIds.length > 0 ? await workChatApi.send(workItemId, body, mentions, uploadedIds) : await workChatApi.send(workItemId, body, mentions);
         stickToBottom.current = true;
+        clearFiles();
         setMessages((current) => mergeWork(current, [result.message]));
         if (result.droppedMentions.length > 0) {
           setError('Có người được nhắc không phải thành viên dự án nên sẽ không nhận được thông báo.');
@@ -296,8 +415,8 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
             <ArrowLeft aria-hidden="true" />
           </button>
           <div className={styles.threadTitle}>
-            <strong>{title}</strong>
-            {subtitle ? <span>{subtitle}</span> : null}
+            <strong title={title}>{title}</strong>
+            {subtitle ? <span title={subtitle}>{subtitle}</span> : null}
           </div>
           {item ? (
             <a
@@ -344,9 +463,12 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                   <div className={styles.stack}>
                     {!mine ? <span className={styles.senderName}>{nameOf(message.createdBy)}</span> : null}
                     <div className={[styles.bubble, mine ? styles.bubbleMine : ''].filter(Boolean).join(' ')}>
-                      <p>
-                        <MessageBody message={message} me={myId} nameOf={nameOf} />
-                      </p>
+                      {message.body.trim() ? (
+                        <p>
+                          <MessageBody message={message} me={myId} nameOf={nameOf} />
+                        </p>
+                      ) : null}
+                      <WorkMessageAttachments documentIds={attachmentIdsOf(message)} />
                       <span className={styles.status}>
                         {clockTime(message.createdAt)}
                         {message.isEdited ? <span className={styles.edited}> (đã sửa)</span> : null}
@@ -391,13 +513,49 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
           </div>
         ) : null}
 
-        <div className={styles.composer}>
+        <div
+          className={styles.composer}
+          onDragOver={(event) => {
+            if (!canAttach || !event.dataTransfer?.types.includes('Files')) return;
+            event.preventDefault();
+            setDropping(true);
+          }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={onDrop}
+        >
           {editing ? (
             <div className={styles.contextBar}>
               <span>Đang sửa tin nhắn</span>
               <button type="button" className={styles.iconButton} aria-label="Huỷ sửa" onClick={cancelEdit}>
                 ×
               </button>
+            </div>
+          ) : null}
+          {files.length > 0 ? (
+            <div className={styles.pending} aria-label="Tệp đính kèm">
+              {files.map((entry) => (
+                <div key={entry.key} className={styles.pendingItem}>
+                  {entry.preview ? <img src={entry.preview} alt="" /> : <FileIcon aria-hidden="true" />}
+                  <span style={{ minWidth: 0 }}>
+                    <span className={styles.pendingName}>{entry.file.name}</span>
+                    <br />
+                    <span className={entry.state === 'error' ? `${styles.pendingState} ${styles.pendingError}` : styles.pendingState}>
+                      {entry.state === 'uploading' ? 'Đang tải lên…' : entry.state === 'error' ? (entry.error ?? 'Tải lên lỗi') : formatBytes(entry.file.size)}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className={`${styles.iconButton} ${styles.pendingRemove}`}
+                    aria-label={`Bỏ ${entry.file.name}`}
+                    onClick={() => {
+                      if (entry.preview) URL.revokeObjectURL(entry.preview);
+                      setFiles((current) => current.filter((candidate) => candidate.key !== entry.key));
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
             </div>
           ) : null}
           {suggestions.length > 0 ? (
@@ -421,15 +579,59 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
             </div>
           ) : null}
           <div className={styles.inputRow}>
-            <div className={styles.inputBox}>
+            <button
+              type="button"
+              className={styles.iconButton}
+              aria-label="Gửi ảnh"
+              title={item ? 'Gửi ảnh' : 'Chưa xác định được dự án nên chưa đính kèm được'}
+              disabled={!canAttach}
+              onClick={() => imageInput.current?.click()}
+            >
+              <ImagePlus aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={styles.iconButton}
+              aria-label="Đính kèm tệp"
+              title={item ? 'Đính kèm tệp' : 'Chưa xác định được dự án nên chưa đính kèm được'}
+              disabled={!canAttach}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Paperclip aria-hidden="true" />
+            </button>
+            <input
+              ref={imageInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              hidden
+              aria-label="Chọn ảnh"
+              onChange={(event) => {
+                attach(filesOf(event.target.files));
+                event.target.value = '';
+              }}
+            />
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              aria-label="Chọn tệp đính kèm"
+              onChange={(event) => {
+                attach(filesOf(event.target.files));
+                event.target.value = '';
+              }}
+            />
+            <div className={dropping ? `${styles.inputBox} ${styles.dropping}` : styles.inputBox}>
               <textarea
                 ref={textarea}
                 value={text}
                 rows={1}
-                placeholder="Nhập tin nhắn, gõ @ để nhắc tên..."
+                placeholder="Nhập tin nhắn, gõ @ để nhắc tên, dán ảnh..."
                 aria-label="Nhập tin nhắn trao đổi công việc"
                 onChange={(event) => change(event.target.value, event.target.selectionStart ?? event.target.value.length)}
                 onKeyDown={onKeyDown}
+                onPaste={onPaste}
                 onClick={(event) => setMention(findMentionQuery(text, event.currentTarget.selectionStart ?? text.length))}
               />
             </div>
@@ -437,7 +639,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
               type="button"
               className={styles.sendButton}
               aria-label={editing ? 'Lưu tin đã sửa' : 'Gửi'}
-              disabled={sending || text.trim().length === 0}
+              disabled={!canSend}
               onClick={() => void submit()}
             >
               {editing ? 'Lưu' : 'Gửi'}

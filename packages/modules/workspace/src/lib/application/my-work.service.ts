@@ -1,6 +1,7 @@
 import {
   MY_WORK_BUCKETS,
   MY_WORK_DEFAULT_PAGE_SIZE,
+  MY_WORK_FOCUSES,
   MY_WORK_SORTS,
   WORK_ITEM_PRIORITIES,
   WORK_ITEM_STATUSES,
@@ -8,6 +9,7 @@ import {
   type MyWorkBucket,
   type MyWorkCounters,
   type MyWorkEvent,
+  type MyWorkFocus,
   type MyWorkFilterOptions,
   type MyWorkGroupCounts,
   type MyWorkGroupSummary,
@@ -139,20 +141,32 @@ export class MyWorkService {
     const today = dayWindow(now, timezone);
     const week = weekWindow(timezone, now);
 
-    const [assigned, completedThisWeek, myEvents, pendingInvitations, mentions, externalCards, tasks] =
-      await Promise.all([
-        this.store.myWork.assignedItems(actor.tenantId, actor.userId),
-        this.store.myWork.completedCount(actor.tenantId, actor.userId, week.from, week.to),
-        this.store.myWork.eventsForUser(actor.tenantId, actor.userId, today.from, today.to),
-        this.store.myWork.pendingInvitations(actor.tenantId, actor.userId),
-        this.store.myWork.mentions(actor.tenantId, actor.userId, MENTION_LIMIT),
-        this.store.myWork.externalCards(actor.tenantId, actor.userId),
-        this.store.standaloneTask.forMyWork(actor.tenantId, actor.userId),
-      ]);
-
     const filter = parseFilter(rawFilter);
     const search = parseSearch(rawFilter);
     const sort = parseSort(rawSort);
+
+    const [
+      assigned,
+      completedThisWeek,
+      completedRows,
+      myEvents,
+      pendingInvitations,
+      mentions,
+      externalCards,
+      tasks,
+    ] = await Promise.all([
+      this.store.myWork.assignedItems(actor.tenantId, actor.userId),
+      this.store.myWork.completedCount(actor.tenantId, actor.userId, week.from, week.to),
+      // Danh sách việc đã xong chỉ lấy khi đang xem tab "xong tuần này".
+      filter.focus === 'completed_week'
+        ? this.store.myWork.completedItems(actor.tenantId, actor.userId, week.from, week.to)
+        : Promise.resolve([] as readonly MyWorkAssignedRow[]),
+      this.store.myWork.eventsForUser(actor.tenantId, actor.userId, today.from, today.to),
+      this.store.myWork.pendingInvitations(actor.tenantId, actor.userId),
+      this.store.myWork.mentions(actor.tenantId, actor.userId, MENTION_LIMIT),
+      this.store.myWork.externalCards(actor.tenantId, actor.userId),
+      this.store.standaloneTask.forMyWork(actor.tenantId, actor.userId),
+    ]);
 
     const items = bucketise(assigned, today.dateKey, week.dateKey, timezone, now);
     const standaloneTasks = bucketiseTasks(
@@ -165,13 +179,18 @@ export class MyWorkService {
     );
     const todayEvents = await this.expandToday(actor, myEvents, today.from, today.to);
 
-    const matching = items.filter(
+    // Tab "xong tuần này" đổi nguồn: việc tôi đã hoàn thành thay cho việc đang mở. Số liệu đầu trang vẫn tính trên `items`.
+    const listed =
+      filter.focus === 'completed_week'
+        ? bucketiseCompleted(completedRows, today.dateKey, week.dateKey, timezone, now)
+        : items;
+    const matching = listed.filter(
       (entry) => matchesFilter(entry, filter) && (!search || matchesItemSearch(entry, search)),
     );
-    // Việc ngoài dự án chỉ chịu tìm kiếm, không chịu bộ lọc trạng thái/ưu tiên/dự án (như trước đây).
-    const searchedTasks = search
-      ? standaloneTasks.filter((entry) => matchesTaskSearch(entry, search))
-      : standaloneTasks;
+    // Việc ngoài dự án chỉ chịu tìm kiếm và tab đầu trang, không chịu bộ lọc trạng thái/ưu tiên/dự án (như trước đây).
+    const searchedTasks = standaloneTasks.filter(
+      (entry) => taskMatchesFocus(entry, filter.focus) && (!search || matchesTaskSearch(entry, search)),
+    );
 
     return {
       counters: countersOf(items, standaloneTasks, completedThisWeek),
@@ -232,12 +251,15 @@ export class MyWorkService {
     const today = dayWindow(now, timezone);
     const week = weekWindow(timezone, now);
 
-    const assigned = await this.store.myWork.assignedItems(actor.tenantId, actor.userId);
     const filter = parseFilter(rawFilter);
     const search = parseSearch(rawFilter);
     const sort = parseSort(rawSort);
     const page = parsePage(rawPage);
     const pageSize = parsePageSize(rawPageSize);
+    const completedFocus = filter.focus === 'completed_week';
+    const assigned = completedFocus
+      ? await this.store.myWork.completedItems(actor.tenantId, actor.userId, week.from, week.to)
+      : await this.store.myWork.assignedItems(actor.tenantId, actor.userId);
 
     // Lọc theo dự án và bộ lọc trước khi xếp: chỉ xếp phần cần dùng.
     const mine = assigned.filter(
@@ -248,7 +270,11 @@ export class MyWorkService {
     );
     // Cách xếp khác `due` hoà nhau thì xếp tiếp theo id: phân trang bằng offset cần thứ tự xác định, nếu không hai lần gọi
     // có thể trả cùng một dòng ở hai trang hoặc bỏ sót dòng.
-    const rows = bucketise(mine, today.dateKey, week.dateKey, timezone, now)
+    const bucketed = completedFocus
+      ? bucketiseCompleted(mine, today.dateKey, week.dateKey, timezone, now)
+      : bucketise(mine, today.dateKey, week.dateKey, timezone, now);
+    const rows = bucketed
+      .filter((entry) => itemMatchesFocus(entry, filter.focus))
       .filter((entry) => !search || matchesItemSearch(entry, search))
       .sort(
         sort === 'due'
@@ -272,6 +298,7 @@ export class MyWorkService {
     rawPageSize?: unknown,
     now: Date = new Date(),
     rawSearch: RawMyWorkSearch = {},
+    rawFocus?: unknown,
   ): Promise<MyWorkStandalonePage> {
     const timezone = timezoneOf(actor.tenantId);
     const today = dayWindow(now, timezone);
@@ -280,11 +307,12 @@ export class MyWorkService {
     const sort = parseSort(rawSort);
     const page = parsePage(rawPage);
     const pageSize = parsePageSize(rawPageSize);
+    const focus = parseFocus(rawFocus);
 
     const tasks = await this.store.standaloneTask.forMyWork(actor.tenantId, actor.userId);
     const search = parseSearch(rawSearch);
     const rows = bucketiseTasks(tasks, actor.userId, today.dateKey, week.dateKey, timezone, now).filter(
-      (entry) => !search || matchesTaskSearch(entry, search),
+      (entry) => taskMatchesFocus(entry, focus) && (!search || matchesTaskSearch(entry, search)),
     );
     // `due` giữ thứ tự của bucketiseTasks (nhóm hạn, chờ duyệt, ưu tiên, hạn).
     if (sort !== 'due') {
@@ -384,6 +412,22 @@ export function bucketise(
 }
 
 /**
+ * Dòng việc cho tab "xong tuần này": việc đã đóng không còn "quá hạn" hay "hôm nay" (hạn không còn ý nghĩa với việc đã
+ * xong, ô hạn khỏi tô đỏ) nên vào nhóm `no_due`; việc đã được mở lại sau đó vẫn mang nhóm hạn thật.
+ */
+function bucketiseCompleted(
+  rows: readonly MyWorkAssignedRow[],
+  todayDateKey: string,
+  weekStartKey: string,
+  timezone: string,
+  now: Date,
+): MyWorkItem[] {
+  return bucketise(rows, todayDateKey, weekStartKey, timezone, now).map((entry) =>
+    CLOSED_STATUSES.has(entry.item.status) ? { ...entry, bucket: 'no_due' as const } : entry,
+  );
+}
+
+/**
  * Việc ngoài dự án cho trang "Công việc của tôi": cùng cách chia nhóm theo hạn
  * như việc dự án. Việc chờ tôi duyệt đứng đầu nhóm của nó — nó đang chặn
  * người khác.
@@ -456,12 +500,14 @@ export interface RawMyWorkFilter extends RawMyWorkSearch {
   readonly status?: unknown;
   readonly priority?: unknown;
   readonly projectId?: unknown;
+  readonly focus?: unknown;
 }
 
 interface ParsedFilter {
   status?: WorkItemStatus;
   priority?: WorkItemPriority;
   projectId?: string;
+  focus?: MyWorkFocus;
 }
 
 const MAX_PAGE_SIZE = 100;
@@ -520,7 +566,18 @@ function parseFilter(raw: RawMyWorkFilter): ParsedFilter {
     status: status as WorkItemStatus | undefined,
     priority,
     projectId: textOf(raw.projectId, 'Dự án'),
+    focus: parseFocus(raw.focus),
   };
+}
+
+/** Tab đầu trang đang chọn; giá trị lạ là lỗi để không âm thầm trả danh sách khác với điều người dùng bấm. */
+function parseFocus(raw: unknown): MyWorkFocus | undefined {
+  const value = textOf(raw, 'Tab lọc');
+  if (value === undefined) return undefined;
+  if (!(MY_WORK_FOCUSES as readonly string[]).includes(value)) {
+    throw new WorkspaceValidationError('Tab lọc không hợp lệ.');
+  }
+  return value as MyWorkFocus;
 }
 
 /** Số nguyên từ query; không phải số hữu hạn thì `undefined`. */
@@ -541,8 +598,25 @@ function parsePageSize(raw: unknown): number {
   return Math.min(MAX_PAGE_SIZE, value === undefined || value < 1 ? MY_WORK_DEFAULT_PAGE_SIZE : value);
 }
 
+/** Việc dự án theo tab: chỉ `overdue` thu hẹp (nguồn của `completed_week` đã khác ở tầng trên). */
+function itemMatchesFocus(entry: MyWorkItem, focus: MyWorkFocus | undefined): boolean {
+  return focus !== 'overdue' || entry.bucket === 'overdue';
+}
+
+/**
+ * Việc ngoài dự án theo tab. Khớp cách đếm ở `countersOf`: việc chờ tôi duyệt không phải việc tôi phải làm nên không
+ * thuộc "đang mở" hay "quá hạn"; "xong tuần này" chỉ đếm việc dự án nên không có việc ngoài dự án.
+ */
+function taskMatchesFocus(entry: MyWorkStandaloneTask, focus: MyWorkFocus | undefined): boolean {
+  if (focus === undefined) return true;
+  if (focus === 'completed_week') return false;
+  if (entry.awaitingMyApproval) return false;
+  return focus === 'open' || entry.bucket === 'overdue';
+}
+
 function matchesFilter(entry: MyWorkItem, filter: ParsedFilter): boolean {
   return (
+    itemMatchesFocus(entry, filter.focus) &&
     (!filter.status || entry.item.status === filter.status) &&
     (!filter.priority || entry.item.priority === filter.priority) &&
     (!filter.projectId || entry.item.projectId === filter.projectId)

@@ -1,12 +1,18 @@
 'use client';
 
 import { CHAT_COMPANY_TITLE, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, Search, UsersRound } from 'lucide-react';
+import { AtSign, BellOff, Pin, Search, UsersRound } from 'lucide-react';
+import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
+import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
+import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialogs';
+import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
+import { ConversationRow } from './conversation-row';
+import { CreateGroupDialog } from './group-dialog';
 import { lastSeenLabel, usePresence } from './presence';
 import { UserAvatar } from './user-avatar';
 
@@ -27,10 +33,13 @@ export function ConversationList({
   nameOf: NameOf;
   onCreateGroup: () => void;
 }) {
-  const { me, conversations, activeId, setActiveId, openDirect, loaded, error } = useChat();
+  const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, deleteConversation } = useChat();
   const presence = usePresence();
   const [query, setQuery] = useState('');
   const [opening, setOpening] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<ChatConversationView | null>(null);
+  const [addingToGroup, setAddingToGroup] = useState<ChatConversationView | null>(null);
+  const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
   const myId = me.userId.toLowerCase();
 
   const titleOf = (conversation: ChatConversationView) =>
@@ -50,6 +59,28 @@ export function ConversationList({
         return online || a.fullName.localeCompare(b.fullName, 'vi');
       });
   }, [conversations, myId, people, presence.online, query]);
+
+  const buildMenu = (conversation: ChatConversationView) =>
+    conversationMenuItems({
+      pinned: Boolean(conversation.pinnedAt),
+      canPin: conversation.kind !== 'company',
+      unread: showsUnread({ unread: conversation.unreadCount, markedUnread: conversation.markedUnread }),
+      muted: isMutedNow(conversation),
+      muteNote: muteNote(conversation),
+      canAddToGroup: conversation.kind === 'direct',
+      canDelete: conversation.kind !== 'company',
+      onPin: (pinned) => void setConversationPrefs(conversation.id, { pinned }),
+      onMarkUnread: (unread) =>
+        void (unread ? setConversationPrefs(conversation.id, { markedUnread: true }) : markConversationRead(conversation.id)),
+      onAddToGroup: () => setAddingToGroup(conversation),
+      onMute: (mutedUntil) => void setConversationPrefs(conversation.id, { muted: true, mutedUntil }),
+      onUnmute: () => void setConversationPrefs(conversation.id, { muted: false }),
+      onHide: () => void setConversationPrefs(conversation.id, { hidden: true }),
+      onDelete: () => setDeleting(conversation),
+    });
+
+  const peerOf = (conversation: ChatConversationView) =>
+    people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase());
 
   const start = async (person: ChatPerson) => {
     setOpening(person.id);
@@ -79,7 +110,8 @@ export function ConversationList({
           const active = conversation.id === activeId;
           const peer = conversation.peerUserId?.toLowerCase();
           const online = peer ? presence.online.has(peer) : false;
-          const unread = conversation.unreadCount > 0;
+          const unread = showsUnread({ unread: conversation.unreadCount, markedUnread: conversation.markedUnread });
+          const muted = isMutedNow(conversation);
           const sub =
             conversation.lastMessage || conversation.kind !== 'direct'
               ? previewText(conversation.lastMessage, { me: me.userId, kind: conversation.kind, nameOf })
@@ -87,18 +119,20 @@ export function ConversationList({
                 ? 'Đang trực tuyến'
                 : lastSeenLabel(peer ? presence.lastSeen.get(peer) : undefined);
           return (
-            <button
+            <ConversationRow
               key={conversation.id}
-              type="button"
-              role="listitem"
-              aria-current={active ? 'true' : undefined}
+              label={titleOf(conversation)}
+              active={active}
               className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
-              onClick={() => setActiveId(conversation.id)}
+              onOpen={() => setActiveId(conversation.id)}
+              buildMenu={() => buildMenu(conversation)}
             >
               <ConversationAvatar conversation={conversation} size={38} presence={online ? 'online' : 'offline'} />
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
-                  <span className={styles.itemName}>{titleOf(conversation)}</span>
+                  <span className={styles.itemName} title={titleOf(conversation)}>
+                    {titleOf(conversation)}
+                  </span>
                   <span className={styles.itemTime}>{shortTime(conversation.lastMessage?.createdAt)}</span>
                 </span>
                 <span className={styles.itemTop}>
@@ -106,21 +140,24 @@ export function ConversationList({
                     {conversation.kind === 'company' && !conversation.lastMessage ? 'Gửi cho toàn bộ nhân viên' : sub}
                   </span>
                   <span className={styles.itemBadges}>
-                    {conversation.muted ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
+                    {conversation.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
+                    {muted ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
                     {conversation.unreadMentionCount > 0 ? (
                       <span className={styles.mentionBadge} aria-label="Có người nhắc đến bạn">
                         <AtSign aria-hidden="true" />
                       </span>
                     ) : null}
-                    {unread ? (
-                      <span className={styles.unreadBadge} aria-label={`${conversation.unreadCount} tin chưa đọc`}>
+                    {conversation.unreadCount > 0 ? (
+                      <span className={muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${conversation.unreadCount} tin chưa đọc`}>
                         {badge(conversation.unreadCount)}
                       </span>
+                    ) : conversation.markedUnread ? (
+                      <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
                     ) : null}
                   </span>
                 </span>
               </span>
-            </button>
+            </ConversationRow>
           );
         })}
 
@@ -148,6 +185,47 @@ export function ConversationList({
         })}
         {loaded && visibleConversations.length === 0 && others.length === 0 ? <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p> : null}
       </div>
+      {deleting ? (
+        <DeleteConversationDialog
+          name={titleOf(deleting)}
+          description="Toàn bộ tin nhắn của cuộc trò chuyện này sẽ bị xoá khỏi tài khoản của bạn và cuộc trò chuyện biến khỏi danh sách. Những người khác vẫn thấy đủ tin nhắn. Hành động này không hoàn tác được."
+          onConfirm={() => deleteConversation(deleting.id)}
+          onClose={() => setDeleting(null)}
+        />
+      ) : null}
+      {addingToGroup ? (
+        <AddToGroupDialog
+          personName={titleOf(addingToGroup)}
+          groups={conversations.filter(
+            (candidate) => candidate.kind === 'group' && !candidate.memberIds.some((id) => id.toLowerCase() === addingToGroup.peerUserId?.toLowerCase()),
+          )}
+          onPick={async (group) => {
+            const updated = await chatApi.addMembers(group.id, [addingToGroup.peerUserId as string]);
+            upsert(updated);
+            toast.success(`Đã thêm ${titleOf(addingToGroup)} vào nhóm ${group.title ?? ''}`.trim());
+          }}
+          onCreateNew={() => {
+            const peer = peerOf(addingToGroup);
+            setNewGroupWith(peer ? [peer] : []);
+            setAddingToGroup(null);
+          }}
+          onClose={() => setAddingToGroup(null)}
+        />
+      ) : null}
+      {newGroupWith ? (
+        <CreateGroupDialog
+          floating
+          me={me.userId}
+          people={people}
+          initialMembers={newGroupWith}
+          onClose={() => setNewGroupWith(null)}
+          onCreated={(conversation) => {
+            setNewGroupWith(null);
+            upsert(conversation);
+            setActiveId(conversation.id);
+          }}
+        />
+      ) : null}
     </aside>
   );
 }

@@ -33,6 +33,10 @@ function makeStore(options: {
   jump?: boolean;
   /** Liên kết của từng tài liệu (để thử tài liệu gắn Công việc khác); vắng là không gắn gì. */
   links?: Record<string, { entityType: string; entityId: string }[]>;
+  /** Dòng hộp thư mà `findInboxItem` trả (vắng: người gọi không có liên quan nên là `undefined`). */
+  inboxItem?: Record<string, unknown>;
+  /** Mốc "xoá hội thoại" riêng của người xem (ISO) mà `channelClearedAt` trả. */
+  clearedAt?: string;
 }) {
   const jumped: { channelId: string; until: string; limit: number; context: number }[] = [];
   const sent: {
@@ -50,6 +54,9 @@ function makeStore(options: {
   const inboxCalls: { userId: string; query: unknown }[] = [];
   const inboxUnreadCalls: { userId: string; options: unknown }[] = [];
   const marked: { channelId: string; upTo: string; announce?: boolean }[] = [];
+  const prefsCalls: { userId: string; channelId: string; patch: unknown }[] = [];
+  const clearCalls: { userId: string; channelId: string }[] = [];
+  const sinceCalls: (string | undefined)[] = [];
   const store = {
     project: {
       findById: async (_tenant: string, id: string) =>
@@ -117,16 +124,33 @@ function makeStore(options: {
         inboxUnreadCalls.push({ userId, options: opts });
         return { total: 3, mentions: 1, channels: 2 };
       },
+      findInboxItem: async () => options.inboxItem,
+      updateChannelPrefs: async (_tenant: string, userId: string, channelId: string, patch: unknown) => {
+        prefsCalls.push({ userId, channelId, patch });
+      },
+      clearChannelForUser: async (_tenant: string, userId: string, channelId: string) => {
+        clearCalls.push({ userId, channelId });
+      },
+      channelClearedAt: async () => options.clearedAt ?? null,
       listReaders: async () => options.readers ?? [{ userId: 'mate', messageId: 'm1' }],
       findChannel: async () => ({ id: 'c1', projectId: 'p1' }),
       findChannelById: async () => ({ id: 'c1', projectId: 'p1', entityType: 'project', entityId: 'p1' }),
-      listMessagesFrom: async (_tenant: string, channelId: string, until: string, limit: number, context: number) => {
+      listMessagesFrom: async (
+        _tenant: string,
+        channelId: string,
+        until: string,
+        limit: number,
+        context: number,
+        sinceAt?: string,
+      ) => {
+        sinceCalls.push(sinceAt);
         jumped.push({ channelId, until, limit, context });
         return options.jump
           ? { messages: [{ id: until }, { id: 'm-newest' }] as ChatMessage[], hasMore: true }
           : undefined;
       },
-      listMessages: async (_tenant: string, _channel: string, limit: number, before?: string) => {
+      listMessages: async (_tenant: string, _channel: string, limit: number, before?: string, sinceAt?: string) => {
+        sinceCalls.push(sinceAt);
         listed.push({ limit, before });
         return {
           messages: [{ id: 'm0' }, { id: 'm1' }] as ChatMessage[],
@@ -150,7 +174,7 @@ function makeStore(options: {
       },
     },
   };
-  return { store: store as unknown as WorkspaceStore, jumped, sent, edits, listed, marked, recalled, timelineCalls, timelineFilters, inboxCalls, inboxUnreadCalls };
+  return { store: store as unknown as WorkspaceStore, jumped, sent, edits, listed, marked, recalled, timelineCalls, timelineFilters, inboxCalls, inboxUnreadCalls, prefsCalls, clearCalls, sinceCalls };
 }
 
 const actorOf = (userId: string): WorkspaceActor => ({
@@ -888,5 +912,84 @@ describe('ChatService — hộp thư trao đổi công việc', () => {
   it('inboxUnread trả nguyên tổng của store', async () => {
     const { store } = makeStore({ roles: {} });
     await expect(serviceFor(store).inboxUnread(actorOf('me'))).resolves.toEqual({ total: 3, mentions: 1, channels: 2 });
+  });
+});
+
+describe('ChatService — tuỳ chọn riêng của hộp thư trao đổi công việc', () => {
+  const workItemId = '44444444-4444-4444-8444-444444444444';
+  const channelId = '55555555-5555-4555-8555-555555555555';
+  const item = { channelId, workItemId, pinnedAt: null, muted: false, mutedUntil: null, markedUnread: false };
+  const inFuture = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+  it('ghi tuỳ chọn cho đúng kênh của chính người gọi và trả lại dòng hộp thư', async () => {
+    const { store, prefsCalls } = makeStore({ roles: {}, inboxItem: item });
+    const until = inFuture(3_600_000);
+    const result = await serviceFor(store).updateInboxPrefs(actorOf('me'), workItemId, {
+      pinned: true,
+      muted: true,
+      mutedUntil: until,
+      markedUnread: true,
+      hidden: false,
+    });
+    expect(result).toBe(item);
+    expect(prefsCalls).toEqual([
+      { userId: 'me', channelId, patch: { pinned: true, muted: true, markedUnread: true, hidden: false, mutedUntil: until } },
+    ]);
+  });
+
+  it('bật lại thông báo (muted:false) thì bỏ hạn; mutedUntil:null là tắt vô thời hạn', async () => {
+    const { store, prefsCalls } = makeStore({ roles: {}, inboxItem: item });
+    const service = serviceFor(store);
+    await service.updateInboxPrefs(actorOf('me'), workItemId, { muted: false, mutedUntil: inFuture(1000) });
+    await service.updateInboxPrefs(actorOf('me'), workItemId, { muted: true, mutedUntil: null });
+    expect(prefsCalls.map((call) => call.patch)).toEqual([{ muted: false }, { muted: true, mutedUntil: null }]);
+  });
+
+  it('từ chối dữ liệu sai: kiểu, mốc quá khứ/quá một năm, không có gì để đổi, id không phải uuid', async () => {
+    const { store, prefsCalls } = makeStore({ roles: {}, inboxItem: item });
+    const service = serviceFor(store);
+    const bad: Record<string, unknown>[] = [
+      {},
+      { pinned: 'có' },
+      { muted: 1 },
+      { hidden: null },
+      { mutedUntil: 'ngày mai' },
+      { mutedUntil: new Date(Date.now() - 1000).toISOString() },
+      { mutedUntil: inFuture(400 * 24 * 3_600_000) },
+    ];
+    for (const body of bad) {
+      await expect(service.updateInboxPrefs(actorOf('me'), workItemId, body as never)).rejects.toMatchObject({ statusCode: 400 });
+    }
+    await expect(service.updateInboxPrefs(actorOf('me'), 'không-phải-uuid', { pinned: true })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(prefsCalls).toEqual([]);
+  });
+
+  it('người không liên quan tới kênh nhận 404 và không ghi gì (cũng với xoá hội thoại)', async () => {
+    const { store, prefsCalls, clearCalls } = makeStore({ roles: {} });
+    const service = serviceFor(store);
+    await expect(service.updateInboxPrefs(actorOf('me'), workItemId, { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.deleteInboxConversation(actorOf('me'), workItemId)).rejects.toMatchObject({ statusCode: 404 });
+    expect(prefsCalls).toEqual([]);
+    expect(clearCalls).toEqual([]);
+  });
+
+  it('xoá hội thoại phía mình ghi mốc xoá cho đúng kênh và người gọi', async () => {
+    const { store, clearCalls } = makeStore({ roles: {}, inboxItem: item });
+    await serviceFor(store).deleteInboxConversation(actorOf('me'), workItemId);
+    expect(clearCalls).toEqual([{ userId: 'me', channelId }]);
+  });
+
+  it('mở luồng chỉ trả tin sau mốc xoá của người xem (trang mới nhất và nhảy tới tin)', async () => {
+    const cleared = '2026-12-01T00:00:00.000000Z';
+    const { store, sinceCalls } = makeStore({ roles: { me: 'member' }, clearedAt: cleared, jump: true });
+    const service = serviceFor(store);
+    await service.thread(actorOf('me'), 'project', 'p1');
+    await service.thread(actorOf('me'), 'project', 'p1', undefined, '66666666-6666-4666-8666-666666666666');
+    expect(sinceCalls).toEqual([cleared, cleared]);
+    const none = makeStore({ roles: { me: 'member' } });
+    await serviceFor(none.store).thread(actorOf('me'), 'project', 'p1');
+    expect(none.sinceCalls).toEqual([undefined]);
   });
 });

@@ -69,8 +69,10 @@ export async function writeChatSignal(
   },
   newId: () => string = randomUUID,
 ): Promise<void> {
+  // `prefs.changed` là tuỳ chọn riêng của chính người làm: tín hiệu đi tới các thiết bị khác của họ nên không bỏ người làm.
+  const keepActor = input.change === 'prefs.changed';
   const recipients = [...new Set(input.recipientUserIds.map((id) => id.toLowerCase()))].filter(
-    (id) => id !== input.actorUserId.toLowerCase(),
+    (id) => keepActor || id !== input.actorUserId.toLowerCase(),
   );
   if (input.audience === 'members' && recipients.length === 0) return;
   const payload: CoreChatChangedPayload = {

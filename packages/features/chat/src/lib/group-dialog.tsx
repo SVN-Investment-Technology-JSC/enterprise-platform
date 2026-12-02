@@ -4,6 +4,7 @@ import { CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } fro
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { Check, Search, UserMinus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
 import { matchesPerson } from './chat-model';
 import styles from './chat.module.scss';
@@ -67,7 +68,7 @@ function PeoplePicker({
   );
 }
 
-function useEscape(onClose: () => void) {
+export function useEscape(onClose: () => void) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -86,14 +87,22 @@ export function CreateGroupDialog({
   people,
   onClose,
   onCreated,
+  initialMembers = [],
+  floating = false,
 }: {
   me: string;
   people: readonly ChatPerson[];
   onClose: () => void;
   onCreated: (conversation: ChatConversationView) => void;
+  /** Người đã chọn sẵn khi mở hộp (ví dụ "Tạo nhóm mới với người này" từ menu cuộc trò chuyện). */
+  initialMembers?: readonly ChatPerson[];
+  /** Hiện phủ cả màn hình (portal ra body) thay vì phủ trong khung chat: dùng khi mở từ menu ở danh sách. */
+  floating?: boolean;
 }) {
   const [title, setTitle] = useState('');
-  const [selected, setSelected] = useState<ReadonlyMap<string, ChatPerson>>(new Map());
+  const [selected, setSelected] = useState<ReadonlyMap<string, ChatPerson>>(
+    () => new Map(initialMembers.map((person) => [person.id.toLowerCase(), person])),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEscape(onClose);
@@ -117,8 +126,8 @@ export function CreateGroupDialog({
       setBusy(false);
     }
   };
-  return (
-    <div className={styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+  const view = (
+    <div className={floating ? `${styles.overlay} ${styles.overlayFloating}` : styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="chat-create-group">
         <div className={styles.dialogHead}>
           <div className={styles.dialogHeadInfo}>
@@ -191,6 +200,8 @@ export function CreateGroupDialog({
       </div>
     </div>
   );
+
+  return floating && typeof document !== 'undefined' ? createPortal(view, document.body) : view;
 }
 
 /** Thông tin nhóm: đổi tên, xem và thêm thành viên, mời ra (trưởng nhóm), rời nhóm. */

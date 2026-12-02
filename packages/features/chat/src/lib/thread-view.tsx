@@ -456,8 +456,10 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           </button>
           <ConversationAvatar conversation={conversation} size={36} presence={peerOnline ? 'online' : 'offline'} />
           <div className={styles.threadTitle}>
-            <strong>{title}</strong>
-            <span className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>{subtitle}</span>
+            <strong title={title}>{title}</strong>
+            <span title={subtitle} className={conversation.kind === 'direct' && peerOnline ? styles.threadStatusOnline : undefined}>
+              {subtitle}
+            </span>
           </div>
           <button
             type="button"

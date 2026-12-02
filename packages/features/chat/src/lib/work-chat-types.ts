@@ -22,6 +22,22 @@ export interface WorkInboxItem {
   readonly lastMessageAt: string;
   readonly unread: number;
   readonly unreadMentions: number;
+  /** Tắt thông báo kênh này (vô thời hạn hoặc còn trong `mutedUntil`). */
+  readonly muted: boolean;
+  readonly mutedUntil: string | null;
+  /** Ghim lên đầu hộp thư: thời điểm ghim; null là không ghim. */
+  readonly pinnedAt: string | null;
+  /** Người dùng tự đánh dấu chưa đọc. */
+  readonly markedUnread: boolean;
+}
+
+/** Tuỳ chọn riêng của người dùng cho một kênh công việc (`PATCH chat-inbox/:workItemId/prefs`). */
+export interface WorkInboxPrefsPatch {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+  readonly hidden?: boolean;
 }
 
 export interface WorkInboxPage {

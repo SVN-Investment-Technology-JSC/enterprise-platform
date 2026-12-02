@@ -107,6 +107,17 @@ export class ChatController {
     await this.chat.clearHistory(principal, id);
   }
 
+  /**
+   * "Xoá hội thoại" phía mình: xoá lịch sử như `clear` và ẩn cuộc khỏi danh sách của người gọi (không rời nhóm, người
+   * khác không bị ảnh hưởng). Có tin mới thì cuộc hiện lại, chỉ kèm tin sau mốc xoá.
+   */
+  @Post('conversations/:id/delete')
+  @HttpCode(204)
+  async deleteConversation(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    await this.chat.deleteConversation(principal, id);
+  }
+
   /** Mục chia sẻ: `kind` là `media` (ảnh, video), `file` hoặc `link`; `before` là `nextBefore` của trang trước. */
   @Get('conversations/:id/shared')
   async shared(

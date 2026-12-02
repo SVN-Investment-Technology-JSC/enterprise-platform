@@ -368,6 +368,18 @@ export interface ChatInboxQuery {
   readonly allProjects: boolean;
 }
 
+/**
+ * Thay đổi tuỳ chọn riêng của người dùng cho một kênh (đã kiểm tra ở tầng ứng dụng). Trường vắng là không đổi.
+ * `mutedUntil` là ISO (đã kiểm tra: tương lai); `null` là tắt vô thời hạn.
+ */
+export interface ChatChannelPrefsPatch {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+  readonly hidden?: boolean;
+}
+
 /** Một trang hộp thư từ store; `nextBefore` là mốc cho trang kế (null khi hết). */
 export interface ChatInboxStorePage {
   readonly items: readonly ChatInboxItem[];
@@ -1006,7 +1018,11 @@ export interface WorkspaceStore {
       channelId: string,
       limit: number,
       beforeMessageId?: string,
+      /** Chỉ lấy tin SAU mốc này (ISO): mốc "xoá hội thoại" riêng của người xem (`channelClearedAt`). */
+      sinceAt?: string,
     ): Promise<{ readonly messages: readonly ChatMessage[]; readonly hasMore: boolean }>;
+    /** Mốc "xoá hội thoại" phía `userId` của kênh (ISO), `null` nếu chưa xoá lần nào hoặc tenant chưa có bảng tuỳ chọn. */
+    channelClearedAt(tenantId: string, channelId: string, userId: string): Promise<string | null>;
     /**
      * `contextBefore` tin liền trước `untilMessageId`, rồi mọi tin từ nó (gồm cả nó) tới tin mới nhất, cũ → mới.
      * `hasMore` báo còn tin cũ hơn tin đầu danh sách. `undefined` khi tin không thuộc kênh này hoặc phần từ nó
@@ -1018,6 +1034,8 @@ export interface WorkspaceStore {
       untilMessageId: string,
       limit: number,
       contextBefore: number,
+      /** Chỉ lấy tin SAU mốc này (ISO), như `listMessages`. */
+      sinceAt?: string,
     ): Promise<{ readonly messages: readonly ChatMessage[]; readonly hasMore: boolean } | undefined>;
     /**
      * Một trang trao đổi của các công việc trong dự án: công việc có tin mới nhất trước, rồi công việc
@@ -1095,7 +1113,29 @@ export interface WorkspaceStore {
      * MỘT truy vấn cho cả trang. Không gồm kênh chung của dự án, kênh của công việc đã xoá.
      */
     listInbox(tenantId: string, userId: string, query: ChatInboxQuery): Promise<ChatInboxStorePage>;
-    /** Tổng chưa đọc của hộp thư, cùng tập kênh với `listInbox`, một truy vấn (gọi mỗi khi có tín hiệu realtime). */
+    /**
+     * Một dòng hộp thư theo công việc (kể cả kênh đang ẩn), cùng luật "có liên quan" với `listInbox`; `undefined` khi người đó không có
+     * liên quan, không thấy dự án, hoặc kênh chưa có tin nào còn hiện với họ.
+     */
+    findInboxItem(
+      tenantId: string,
+      userId: string,
+      workItemId: string,
+      options: { readonly allProjects: boolean },
+    ): Promise<ChatInboxItem | undefined>;
+    /** Ghi tuỳ chọn riêng của `userId` cho kênh (ghim, tắt thông báo, chưa đọc, ẩn). Không ảnh hưởng người khác. */
+    updateChannelPrefs(
+      tenantId: string,
+      userId: string,
+      channelId: string,
+      patch: ChatChannelPrefsPatch,
+    ): Promise<void>;
+    /** Xoá hội thoại phía mình: đặt mốc xoá + ẩn kênh, bỏ ghim và dấu chưa đọc; tin của người khác không đổi. */
+    clearChannelForUser(tenantId: string, userId: string, channelId: string): Promise<void>;
+    /**
+     * Tổng chưa đọc của hộp thư, cùng tập kênh với `listInbox` nhưng bỏ kênh đang tắt thông báo hoặc đã ẩn/xoá, một truy vấn
+     * (gọi mỗi khi có tín hiệu realtime).
+     */
     inboxUnread(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<ChatInboxUnread>;
     /**
      * Đánh dấu đã đọc TỚI đúng tin `upToMessageId`, không phải tới "bây giờ".
@@ -1132,6 +1172,16 @@ export interface WorkspaceStore {
     ): Promise<readonly MyWorkAssignedRow[]>;
     /** Số việc tôi đã đóng trong khoảng; nuôi ô "hoàn thành tuần này". */
     completedCount(tenantId: string, userId: string, from: Date, to: Date): Promise<number>;
+    /**
+     * Chính các việc mà `completedCount` đếm (cùng nhật ký, cùng điều kiện), kèm nhãn dự án, mới cập nhật trước; cho tab
+     * "xong tuần này". Chỉ việc trong dự án mà tôi còn là thành viên (người đã rời dự án không còn thấy việc của dự án đó).
+     */
+    completedItems(
+      tenantId: string,
+      userId: string,
+      from: Date,
+      to: Date,
+    ): Promise<readonly MyWorkAssignedRow[]>;
     /**
      * Sự kiện **gốc** tôi có mặt mà có thể có buổi rơi vào khoảng, bỏ những
      * lời mời đã từ chối.

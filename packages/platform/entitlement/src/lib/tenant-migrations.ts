@@ -122,6 +122,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0020-calendar', path: 'tenant/core/0020-calendar.sql' },
   // Cấp quyền Lịch biểu mặc định cho vai trò tenant-user (cần các migration RBAC 0005 và 0007).
   { version: '0021-calendar-default-permissions', path: 'tenant/core/0021-calendar-default-permissions.sql' },
+  // Chat nội bộ: ghim, tắt thông báo có thời hạn, đánh dấu chưa đọc, ẩn cuộc trò chuyện (theo từng thành viên).
+  { version: '0022-chat-conversation-prefs', path: 'tenant/core/0022-chat-conversation-prefs.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -924,6 +926,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0041-standalone-task-checklist', path: 'tenant/workspace/0041-standalone-task-checklist.sql' },
     { version: '0042-workspace-related-objects', path: 'tenant/workspace/0042-workspace-related-objects.sql' },
     { version: '0043-document-links-standalone-task', path: 'tenant/workspace/0043-document-links-standalone-task.sql' },
+    { version: '0044-chat-channel-prefs', path: 'tenant/workspace/0044-chat-channel-prefs.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [
