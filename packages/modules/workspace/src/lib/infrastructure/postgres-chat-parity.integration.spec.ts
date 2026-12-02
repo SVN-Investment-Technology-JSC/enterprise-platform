@@ -137,12 +137,12 @@ integration('Workspace: trích dẫn, cảm xúc, tìm tin và ghim tin trong tr
     ]);
     // Đổi cảm xúc: ghi đè, không thành hai dòng.
     const changed = await store.chat.setReaction(tenantId, mate, ref, 'haha');
-    expect(changed.reactions.flatMap((entry) => entry.userIds.filter((id) => id === mate)).length).toBe(1);
-    expect(changed.reactions.find((entry) => entry.reaction === 'haha')?.userIds).toEqual([mate]);
-    expect(changed.reactions.find((entry) => entry.reaction === 'like')?.userIds).toEqual([owner]);
+    expect((changed.reactions ?? []).flatMap((entry) => entry.userIds.filter((id) => id === mate)).length).toBe(1);
+    expect(changed.reactions?.find((entry) => entry.reaction === 'haha')?.userIds).toEqual([mate]);
+    expect(changed.reactions?.find((entry) => entry.reaction === 'like')?.userIds).toEqual([owner]);
     // Bỏ cảm xúc.
     const removed = await store.chat.setReaction(tenantId, other, ref, null);
-    expect(removed.reactions.map((entry) => entry.reaction).sort()).toEqual(['haha', 'like']);
+    expect((removed.reactions ?? []).map((entry) => entry.reaction).sort()).toEqual(['haha', 'like']);
     // Có trong luồng và phát tín hiệu `edited` cho các thành viên khác (dịch vụ realtime tải lại luồng).
     expect((await messagesOf(channel)).find((entry) => entry.id === message.id)?.reactions).toHaveLength(2);
     expect(await outboxCount(message.id)).toBeGreaterThanOrEqual(4);

@@ -48,7 +48,6 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
   let pool: ReturnType<typeof createPostgresPool>;
   let store: PostgresWorkspaceStore;
   let items: WorkItemService;
-  let projectId: string;
 
   beforeAll(async () => {
     const url = new URL(adminUrl as string);
@@ -61,7 +60,7 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       await pool.query(await readFile(resolve(process.cwd(), '../../../migrations', path), 'utf8'));
     store = new PostgresWorkspaceStore({ require: () => ({}) } as never, { forTenant: async () => pool } as never);
     items = new WorkItemService(store, new ProjectService(store));
-    projectId = await newProject('QA-IB', 'Hộp thư');
+    await newProject('QA-IB', 'Hộp thư');
   }, 180_000);
 
   afterAll(async () => {
@@ -499,7 +498,7 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       await say('work_item', task.id, project, owner, 'mới sau xoá');
       const back = await row(assignee, task.id);
       expect(back).toMatchObject({ unread: 1, pinnedAt: null, markedUnread: false });
-      expect(back?.lastMessage.body).toBe('mới sau xoá');
+      expect(back?.lastMessage?.body).toBe('mới sau xoá');
       expect((await svc.thread(as(assignee), 'work_item', task.id)).messages.map((m) => m.body)).toEqual(['mới sau xoá']);
       // Phía người gửi vẫn nguyên.
       expect((await svc.thread(as(owner), 'work_item', task.id)).messages).toHaveLength(3);

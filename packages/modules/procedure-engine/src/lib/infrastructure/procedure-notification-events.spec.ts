@@ -581,6 +581,7 @@ describe('procedureCommentDeletedEvents (xoá trao đổi thì thông báo của
     createdAt: '2026-10-01T08:00:00.000Z',
     deletedAt: '2026-10-01T09:00:00.000Z',
     deletedBy: 'user-actor',
+    deletedByName: 'Đậu Bá Kiên',
   });
   const deletions = (before: ProcedureInstance, after: ProcedureInstance) =>
     procedureNotificationEvents([before], [after]).filter((event) => event.type === 'procedure.comment.deleted');

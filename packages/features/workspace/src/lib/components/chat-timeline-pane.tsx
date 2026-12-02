@@ -863,7 +863,6 @@ export function MessageBox({
     const element = input.current;
     if (autoFocus && initialBody && element) element.setSelectionRange(element.value.length, element.value.length);
     // Chỉ lúc mở ô.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Mặc định cao bằng nút (một dòng); gõ nhiều dòng thì cao dần tới mức trần rồi mới cuộn.

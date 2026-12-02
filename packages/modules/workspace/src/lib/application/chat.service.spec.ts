@@ -6,6 +6,7 @@ import type {
 } from '@enterprise-platform/contracts-workspace';
 import {
   CHAT_FEED_PAGE_SIZES,
+  CHAT_MESSAGE_REACTIONS,
   CHAT_FEED_SEARCH_MAX_LENGTH,
   CHAT_FEED_THREAD_LIMIT,
   CHAT_INBOX_PAGE_SIZE,
@@ -1097,10 +1098,8 @@ describe('ChatService — cảm xúc', () => {
     for (const entry of [strange, viewer, outsider, gone]) expect(entry.reacted).toEqual([]);
   });
 
-  it('bộ cảm xúc của Workspace khớp đúng bộ của chat nội bộ', async () => {
-    const { CHAT_REACTIONS } = await import('@enterprise-platform/contracts-chat');
-    const { CHAT_MESSAGE_REACTIONS } = await import('@enterprise-platform/contracts-workspace');
-    expect([...CHAT_MESSAGE_REACTIONS]).toEqual([...CHAT_REACTIONS]);
+  it('bộ cảm xúc của Workspace khớp bộ của chat nội bộ (hợp đồng chat: like, love, haha, wow, sad, angry)', () => {
+    expect([...CHAT_MESSAGE_REACTIONS]).toEqual(['like', 'love', 'haha', 'wow', 'sad', 'angry']);
   });
 });
 

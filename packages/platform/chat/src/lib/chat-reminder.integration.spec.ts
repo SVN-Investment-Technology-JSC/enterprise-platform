@@ -63,7 +63,7 @@ integration('Nhắc hẹn trong chat nội bộ của core (PostgreSQL)', () => 
   let pool: Pool;
   let legacyPool: Pool;
   let chat: ChatService;
-  let clock = new Date('2026-12-02T03:00:00.000Z');
+  const clock = new Date('2026-12-02T03:00:00.000Z');
   let reminders: ReminderServiceHandle;
   let legacyReminders: ReminderServiceHandle;
   const storage = {} as ChatStorage;

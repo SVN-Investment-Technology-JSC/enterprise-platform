@@ -402,19 +402,14 @@ export function ProcedureEngineScreen() {
   };
 
   /**
-   * Xoá một tài liệu của hồ sơ. Lỗi của server được ném lại để hộp xác nhận hiển thị; thành công thì cập nhật danh
-   * sách tệp của hồ sơ này (không nạp lại cả màn) và nạp lại hồ sơ để lịch sử thao tác có dòng "Đã xoá tài liệu".
+   * Xoá một tài liệu của hồ sơ. Lỗi của server được ném lại để hộp xác nhận hiển thị; thành công thì nạp lại hồ sơ:
+   * lịch sử thao tác có dòng "Đã xoá tài liệu" và bảng tệp tự nạp lại (`attachmentsTick`, tệp chỉ nạp cho hồ sơ đang mở).
    */
   const removeAttachment = async (instanceId: string, attachmentId: string, reason: string) => {
     const result = await deleteProcedureAttachment(instanceId, attachmentId, reason);
     setError(undefined);
     setNotice(result.alreadyDeleted ? 'Tài liệu đã được xoá trước đó.' : 'Đã xoá tài liệu.');
-    const fresh = await loadProcedureAttachments(instanceId).catch(() => undefined);
-    setAttachments((current) =>
-      fresh
-        ? [...current.filter((file) => file.instanceId !== instanceId), ...fresh]
-        : current.filter((file) => file.id !== attachmentId),
-    );
+    setAttachmentsTick((tick) => tick + 1);
     await refreshInstance(instanceId);
   };
 

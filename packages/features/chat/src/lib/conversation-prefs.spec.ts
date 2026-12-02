@@ -106,7 +106,7 @@ describe('conversationMenuItems', () => {
     const onRenameGroup = jest.fn();
     const items = conversationMenuItems(input({ canAddToGroup: false, onRenameGroup }));
     expect(items.map((item) => item.label)).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
-    items.find((item) => item.id === 'rename-group')?.onSelect();
+    items.find((item) => item.id === 'rename-group')?.onSelect?.();
     expect(onRenameGroup).toHaveBeenCalled();
   });
   it('nhãn đổi theo trạng thái: bỏ ghim, đã đọc, bật thông báo', () => {

@@ -49,6 +49,10 @@ const item: WorkInboxItem = {
   lastMessageAt: new Date().toISOString(),
   unread: 2,
   unreadMentions: 0,
+  muted: false,
+  mutedUntil: null,
+  pinnedAt: null,
+  markedUnread: false,
 };
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();

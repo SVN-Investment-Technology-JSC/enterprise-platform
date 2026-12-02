@@ -33,7 +33,7 @@ async function registeredMigrations(): Promise<string[]> {
 integration('Workspace: tên gợi nhớ riêng của cuộc trao đổi công việc (PostgreSQL)', () => {
   const databaseName = 'ws_test_' + randomUUID().replace(/-/g, '');
   const tenantId = randomUUID();
-  const [owner, assignee, coWorker, bystander, mentioned, outsider] = Array.from({ length: 6 }, () => randomUUID());
+  const [owner, assignee, coWorker, bystander, mentioned] = Array.from({ length: 6 }, () => randomUUID());
   const actor: WorkspaceActor = {
     tenantId,
     userId: owner,
@@ -48,7 +48,6 @@ integration('Workspace: tên gợi nhớ riêng của cuộc trao đổi công v
   let pool: ReturnType<typeof createPostgresPool>;
   let store: PostgresWorkspaceStore;
   let items: WorkItemService;
-  let projectId: string;
 
   beforeAll(async () => {
     const url = new URL(adminUrl as string);
@@ -61,7 +60,7 @@ integration('Workspace: tên gợi nhớ riêng của cuộc trao đổi công v
       await pool.query(await readFile(resolve(process.cwd(), '../../../migrations', path), 'utf8'));
     store = new PostgresWorkspaceStore({ require: () => ({}) } as never, { forTenant: async () => pool } as never);
     items = new WorkItemService(store, new ProjectService(store));
-    projectId = await newProject('QA-IB', 'Hộp thư');
+    await newProject('QA-IB', 'Hộp thư');
   }, 180_000);
 
   afterAll(async () => {
@@ -96,9 +95,6 @@ integration('Workspace: tên gợi nhớ riêng của cuộc trao đổi công v
   };
   const inbox = (userId: string, query: { before?: string; limit?: number; allProjects?: boolean } = {}) =>
     store.chat.listInbox(tenantId, userId, { limit: query.limit ?? 30, before: query.before, allProjects: query.allProjects ?? false });
-  const titles = async (userId: string, allProjects = false) =>
-    (await inbox(userId, { limit: 100, allProjects })).items.map((entry) => entry.workItemTitle);
-
   const as = (userId: string): WorkspaceActor => ({ ...actor, userId });
   const service = () => new ChatService(store, new ProjectService(store));
   const row = async (userId: string, workItemId: string) =>
