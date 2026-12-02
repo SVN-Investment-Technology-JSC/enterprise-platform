@@ -53,6 +53,8 @@ export function DatePickerInput({
       aria-label={ariaLabel}
       className={`w-full ${className ?? ''}`.trim()}
       style={{ height, borderRadius: 6, fontSize: height >= 36 ? 13.5 : 12 }}
+      // Nằm trong hộp thoại có z-index cao (MinimalPopupForm 9999): lịch phải nổi lên trên lớp mờ của hộp thoại.
+      styles={{ popup: { root: { zIndex: 10050 } } }}
       value={current}
       format={DISPLAY_FORMAT}
       placeholder={placeholder}
@@ -127,6 +129,8 @@ export function MonthPickerInput({
       aria-label={ariaLabel}
       className={`w-full ${className ?? ''}`.trim()}
       style={{ height, borderRadius: 6, fontSize: height >= 36 ? 13.5 : 12 }}
+      // Nằm trong hộp thoại có z-index cao (MinimalPopupForm 9999): lịch phải nổi lên trên lớp mờ của hộp thoại.
+      styles={{ popup: { root: { zIndex: 10050 } } }}
       value={current}
       format="MM/YYYY"
       placeholder={placeholder}
