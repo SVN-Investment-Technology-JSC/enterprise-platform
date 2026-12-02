@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { newUuid } from '../hrm-uuid';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
 import { Input } from './input';
 import { Button } from './button';
@@ -176,7 +177,7 @@ export function HrmActionDialog({
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const confirmedRef = useRef(false);
-  const [operationId] = useState(() => crypto.randomUUID());
+  const [operationId] = useState(() => newUuid());
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       action.fields.map((f) => [f.key, String(f.value ?? '')]),

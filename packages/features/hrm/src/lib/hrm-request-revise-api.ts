@@ -2,6 +2,7 @@ import type {
   HrmRequestRevisionResult,
 } from '@enterprise-platform/contracts-hrm';
 import { hrmFetch } from './hrm-api';
+import { newUuid } from './hrm-uuid';
 
 /**
  * Người duyệt chỉnh sửa đơn, người nộp sửa đơn đang chờ duyệt (API HRM). `kind` nhận cả khoá màn duyệt (LEAVE, OT,
@@ -19,7 +20,7 @@ export function reviseHrmRequest(
 ) {
   return hrmFetch<{ data: HrmRequestRevisionResult }>(path(kind, id, 'revise'), {
     method: 'POST',
-    body: JSON.stringify({ ...fields, ...options, idempotencyKey: crypto.randomUUID() }),
+    body: JSON.stringify({ ...fields, ...options, idempotencyKey: newUuid() }),
   });
 }
 
