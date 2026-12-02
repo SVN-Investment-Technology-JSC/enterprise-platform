@@ -536,6 +536,13 @@
   overflow: hidden;
 }
 
+.popoverBackdrop {
+  position: fixed;
+  z-index: 9099;
+  inset: 0;
+  background: rgb(15 23 42 / 38%);
+}
+
 .popBody {
   display: flex;
   flex-direction: column;

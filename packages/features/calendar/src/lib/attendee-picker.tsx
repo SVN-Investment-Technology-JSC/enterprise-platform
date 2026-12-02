@@ -61,7 +61,8 @@ export function AttendeePicker({
             }
             buttonClassName={ui.btnGhostSm}
             panelClassName={styles.pickerPanel}
-            width={600}
+            width={760}
+            placement="center"
             ariaLabel={`Thêm ${label.toLowerCase()}`}
           >
             {(close) => (
