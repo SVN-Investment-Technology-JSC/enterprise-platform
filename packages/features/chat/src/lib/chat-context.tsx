@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ChatApiError, chatApi } from './chat-api';
-import { coalesceRefresh, planListRefresh, reconnectDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
+import { coalesceRefresh, planListRefresh, reconnectDelay, refreshDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import { previewText } from './chat-model';
 import { ensureAliases } from './contact-aliases';
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
@@ -110,6 +110,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   const { settings, permission } = useChatSettings();
   const [push, setPush] = useState<PushState>('off');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Lúc tín hiệu đầu tiên của đợt làm mới đang chờ (0 = chưa có đợt nào): để debounce không bị "đói" khi tin tới dồn dập. */
+  const firstPendingAt = useRef(0);
   const pendingNotices = useRef(new Set<string>());
   /** Lúc thiết bị này vừa tự đổi tuỳ chọn: tín hiệu `prefs.changed` dội lại ngay sau đó không cần tải lại. */
   const lastSelfPrefsAt = useRef(0);
@@ -232,6 +234,7 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     const ids = [...pendingIds.current];
     pendingIds.current = new Set();
     needFull.current = false;
+    firstPendingAt.current = 0;
     if (plan.kind === 'full') void refresh();
     else if (plan.kind === 'conversations') for (const id of ids) void refreshConversation(id);
   }, [refresh, refreshConversation]);
@@ -242,7 +245,9 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
       if (conversationId) pendingIds.current.add(conversationId);
       else needFull.current = true;
       clearTimeout(timer.current);
-      timer.current = setTimeout(flushRefresh, delayMs);
+      const now = Date.now();
+      if (firstPendingAt.current === 0) firstPendingAt.current = now;
+      timer.current = setTimeout(flushRefresh, refreshDelay(delayMs, firstPendingAt.current, now));
     },
     [flushRefresh],
   );

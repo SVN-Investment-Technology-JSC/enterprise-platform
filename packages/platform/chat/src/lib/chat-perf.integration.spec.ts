@@ -55,6 +55,7 @@ integration('Chat nội bộ: tải danh sách và làm mới một cuộc (Post
   const an = principal(ids.an, 'An');
   const binh = principal(ids.binh, 'Bình');
   const chi = principal(ids.chi, 'Chi');
+  const dung = principal(ids.dung, 'Dũng');
 
   const delivered = async () =>
     (
@@ -98,7 +99,7 @@ integration('Chat nội bộ: tải danh sách và làm mới một cuộc (Post
     await clearOutbox();
   });
 
-  it('tải danh sách báo "đã nhận" cho nhiều cuộc cùng lúc: mỗi cuộc một tín hiệu tới đúng người, gộp trong một lần ghi', async () => {
+  it('tải danh sách báo "đã nhận" cho nhiều cuộc cùng lúc: mỗi cuộc một tín hiệu tới đúng người gửi tin, gộp trong một lần ghi', async () => {
     const withBinh = await chat.openDirect(an, ids.binh);
     const withChi = await chat.openDirect(an, ids.chi);
     const group = await chat.createGroup(an, { title: 'Nhóm đo', memberIds: [ids.binh, ids.chi, ids.dung] });
@@ -114,12 +115,33 @@ integration('Chat nội bộ: tải danh sách và làm mới một cuộc (Post
       expect(signal.recipientUserIds).not.toContain(ids.chi);
     }
     expect(signals.find((signal) => signal.conversationId === withChi.id)?.recipientUserIds).toEqual([ids.an]);
-    expect([...(signals.find((signal) => signal.conversationId === group.id)?.recipientUserIds ?? [])].sort()).toEqual([ids.an, ids.binh, ids.dung].sort());
+    // Chỉ NGƯỜI GỬI tin (An) cần biết "đã nhận" (dấu ✓✓ nằm trên tin của An): không báo cả nhóm.
+    expect(signals.find((signal) => signal.conversationId === group.id)?.recipientUserIds).toEqual([ids.an]);
 
     // Đã nhận rồi thì tải lại không ghi gì thêm.
     await clearOutbox();
     await chat.conversations(chi);
     expect(await delivered()).toEqual([]);
+  });
+
+  it('"đã nhận" chỉ báo cho những người ĐÃ GỬI tin vừa được nhận (không báo cả nhóm); tin đã nhận rồi không báo lại', async () => {
+    const group = await chat.createGroup(an, { title: 'Báo người gửi', memberIds: [ids.binh, ids.chi, ids.dung] });
+    await chat.send(an, group.id, { body: 'An nói' });
+    await chat.send(binh, group.id, { body: 'Bình nói' });
+    await clearOutbox();
+
+    await chat.conversation(chi, group.id);
+    let signals = await delivered();
+    expect(signals).toHaveLength(1);
+    expect([...signals[0].recipientUserIds].sort()).toEqual([ids.an, ids.binh].sort());
+
+    // Chỉ Dũng nói thêm: lần nhận kế tiếp của Chi chỉ báo cho Dũng.
+    await chat.send(dung, group.id, { body: 'Dũng nói' });
+    await clearOutbox();
+    await chat.conversation(chi, group.id);
+    signals = await delivered();
+    expect(signals).toHaveLength(1);
+    expect(signals[0].recipientUserIds).toEqual([ids.dung]);
   });
 
   it('làm mới MỘT cuộc cũng ghi "đã nhận" của cuộc đó, không đụng các cuộc khác', async () => {

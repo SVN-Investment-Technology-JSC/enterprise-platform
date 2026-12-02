@@ -32,7 +32,9 @@ const REFERENCE_TTL_MS = 60_000;
 export class TenantCoreAccess implements OnModuleDestroy {
   private readonly pools = new PostgresPoolRegistry(undefined, {
     maxPools: Number(process.env.CORE_TENANT_MAX_POOLS ?? 24),
-    maxConnectionsPerPool: Number(process.env.CORE_TENANT_POOL_SIZE ?? 6),
+    // 6 kết nối là nút cổ chai ở tải chat dày (~800 yêu cầu/giây): độ trễ gửi tin 535 ms → 24 ms khi nâng lên 20 (bài đo tải
+    // tools/load-test/chat). 12 là mặc định vừa phải; muốn hơn thì đặt CORE_TENANT_POOL_SIZE và tăng max_connections của Postgres.
+    maxConnectionsPerPool: Number(process.env.CORE_TENANT_POOL_SIZE ?? 12),
   });
   private readonly references = new Map<string, { readonly reference: TenantDatabaseReference; readonly expiresAt: number }>();
 

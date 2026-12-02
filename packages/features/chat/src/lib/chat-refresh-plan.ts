@@ -58,3 +58,16 @@ export const VISIBLE_REFRESH_MIN_AGE_MS = 30_000;
 export function shouldRefreshOnVisible(lastRefreshAt: number, now: number): boolean {
   return now - lastRefreshAt >= VISIBLE_REFRESH_MIN_AGE_MS;
 }
+
+/** Chờ tối đa bấy nhiêu mili giây kể từ tín hiệu đầu tiên của một đợt trước khi làm mới, dù tín hiệu vẫn tới liên tục. */
+export const REFRESH_MAX_WAIT_MS = 2_000;
+
+/**
+ * Thời gian chờ trước khi làm mới: `delayMs` (debounce cuối) nhưng không quá `REFRESH_MAX_WAIT_MS` kể từ `firstPendingAt`.
+ * Debounce cuối đơn thuần bị "đói" khi tin tới dày hơn `delayMs` (cuộc chung ~10 tin/giây trở lên): số chưa đọc không bao giờ
+ * cập nhật cho tới khi cuộc chung im lặng. `firstPendingAt` là 0 khi chưa có đợt nào đang chờ.
+ */
+export function refreshDelay(delayMs: number, firstPendingAt: number, now: number): number {
+  if (firstPendingAt <= 0) return delayMs;
+  return Math.max(0, Math.min(delayMs, REFRESH_MAX_WAIT_MS - (now - firstPendingAt)));
+}

@@ -2,9 +2,11 @@ import { CORE_CHAT_CHANGES } from '@enterprise-platform/contracts-chat';
 import {
   MAX_SINGLE_REFRESHES,
   RECONNECT_JITTER_MS,
+  REFRESH_MAX_WAIT_MS,
   coalesceRefresh,
   planListRefresh,
   reconnectDelay,
+  refreshDelay,
   shouldRefreshOnVisible,
 } from './chat-refresh-plan';
 
@@ -60,5 +62,18 @@ describe('thời điểm tải lại', () => {
     expect(shouldRefreshOnVisible(1_000, 1_000 + 5_000)).toBe(false);
     expect(shouldRefreshOnVisible(1_000, 1_000 + 30_000)).toBe(true);
     expect(shouldRefreshOnVisible(0, 100_000)).toBe(true);
+  });
+});
+
+describe('refreshDelay (debounce có trần chờ)', () => {
+  it('đợt mới (chưa có tín hiệu đang chờ) dùng nguyên độ trễ debounce', () => {
+    expect(refreshDelay(300, 0, 10_000)).toBe(300);
+  });
+
+  it('tin tới dồn dập: càng gần trần chờ thì độ trễ càng ngắn, tới trần thì làm mới ngay', () => {
+    expect(refreshDelay(300, 10_000, 10_500)).toBe(300);
+    expect(refreshDelay(300, 10_000, 11_900)).toBe(100);
+    expect(refreshDelay(300, 10_000, 10_000 + REFRESH_MAX_WAIT_MS)).toBe(0);
+    expect(refreshDelay(300, 10_000, 20_000)).toBe(0);
   });
 });

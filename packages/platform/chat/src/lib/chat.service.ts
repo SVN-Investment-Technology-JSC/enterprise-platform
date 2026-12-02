@@ -260,13 +260,15 @@ export class ChatService {
    */
   private async markDeliveredAndSignal(principal: TenantUserPrincipal, conversationId: string | null): Promise<void> {
     await this.databases.transaction(principal.tenantId, async (db) => {
-      const delivered = await store.markDelivered(db, principal.userId, conversationId);
+      const delivered = await store.markDeliveredWithSenders(db, principal.userId, conversationId);
       if (delivered.length === 0) return;
-      const membersOf = await store.activeMemberIdsOf(db, delivered);
-      const signals = delivered.flatMap((id) => {
-        const members = membersOf.get(id) ?? [];
-        if (members.length === 0 || members.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return [];
-        return [{ conversationId: id, messageId: null, change: 'delivered' as const, audience: 'members' as const, recipientUserIds: members }];
+      const membersOf = await store.activeMemberIdsOf(db, delivered.map((item) => item.conversationId));
+      const signals = delivered.flatMap((item) => {
+        const members = new Set(membersOf.get(item.conversationId) ?? []);
+        // Chỉ người GỬI tin vừa được nhận mới cần tín hiệu (dấu ✓✓ nằm trên tin của họ); người gửi đã rời nhóm thì bỏ.
+        const senders = item.senderIds.filter((id) => members.has(id));
+        if (senders.length === 0 || senders.length > CHAT_RECEIPT_SIGNAL_MAX_MEMBERS) return [];
+        return [{ conversationId: item.conversationId, messageId: null, change: 'delivered' as const, audience: 'members' as const, recipientUserIds: senders }];
       });
       await writeChatSignals(db, principal.tenantId, principal.userId, signals, this.newId);
     });

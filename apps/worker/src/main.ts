@@ -119,12 +119,22 @@ const platformPool = createPostgresPool(
   process.env.PLATFORM_DATABASE_URL ??
     'postgresql://platform:platform@localhost:55432/platform',
 );
+// Mỗi sự kiện của consumer dùng HAI kết nối cùng lúc (IdempotentInbox giữ một kết nối trong giao dịch, handler cần thêm kết nối
+// khác), nên số kết nối phải lớn hơn 2 × (số sự kiện xử lý song song); 4 kết nối với prefetch 8 làm cả pool kẹt (4 kết nối
+// "idle in transaction" chờ nhau tới hết hạn) và làm đói luôn relay outbox. Mặc định mới là 8 kết nối cho consumer.
 const tenantPools = new PostgresPoolRegistry(undefined, {
   maxPools: Number(process.env.WORKER_MAX_TENANT_POOLS ?? 100),
   maxConnectionsPerPool: Number(
-    process.env.WORKER_MAX_CONNECTIONS_PER_TENANT ?? 4,
+    process.env.WORKER_MAX_CONNECTIONS_PER_TENANT ?? 8,
   ),
 });
+// Relay outbox dùng pool RIÊNG (nhỏ): consumer có kẹt kết nối thì tín hiệu realtime của chat vẫn được phát đi.
+const relayPools = new PostgresPoolRegistry(undefined, {
+  maxPools: Number(process.env.WORKER_MAX_TENANT_POOLS ?? 100),
+  maxConnectionsPerPool: Number(process.env.WORKER_RELAY_CONNECTIONS_PER_TENANT ?? 2),
+});
+const OUTBOX_BATCH_SIZE = Number(process.env.WORKER_OUTBOX_BATCH_SIZE ?? 200);
+const OUTBOX_DRAIN_BUDGET_MS = Number(process.env.WORKER_OUTBOX_DRAIN_BUDGET_MS ?? 800);
 const platformRelay = new TransactionalOutboxRelay(
   platformPool,
   publisher,
@@ -207,6 +217,8 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT],
+  // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
+  prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
 const fcmPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: FCM_PUSH_QUEUE,
@@ -629,16 +641,23 @@ async function processPendingDeletions(): Promise<void> {
   await deletion.processPending();
 }
 
+// Tenant đã có bảng outbox (chỉ hỏi một lần; vòng relay nhanh gọi hàm này nhiều lần mỗi giây).
+const outboxTableReady = new Set<string>();
+
 async function flushTenantOutbox(
   database: TenantDatabaseReference,
 ): Promise<void> {
-  const pool = await tenantPools.forTenant(database);
-  const exists = await pool.query<{ exists: string | null }>(
-    `SELECT to_regclass('integration_schema.outbox_events')::text AS exists`,
-  );
-  if (!exists.rows[0]?.exists) return;
+  const pool = await relayPools.forTenant(database);
+  if (!outboxTableReady.has(database.tenantId)) {
+    const exists = await pool.query<{ exists: string | null }>(
+      `SELECT to_regclass('integration_schema.outbox_events')::text AS exists`,
+    );
+    if (!exists.rows[0]?.exists) return;
+    outboxTableReady.add(database.tenantId);
+  }
   try {
-    await new TransactionalOutboxRelay(pool, publisher, 50, undefined, database.tenantId).flush();
+    // Lô 200 và phát liên tục tới khi hết sự kiện chờ (tối đa ~0,8 giây mỗi tick): một lô 50 mỗi giây là trần 50 sự kiện/giây.
+    await new TransactionalOutboxRelay(pool, publisher, OUTBOX_BATCH_SIZE, undefined, database.tenantId).flushUntilDrained(OUTBOX_DRAIN_BUDGET_MS);
   } finally {
     await reportOutboxHealth(database.tenantId, pool);
   }
@@ -976,6 +995,8 @@ void consumer.start(handleMaintenanceEvent).catch((error) => {
   );
 });
 
+let relayDatabases: readonly TenantDatabaseReference[] = [];
+
 async function tick() {
   if (running) return;
   running = true;
@@ -983,9 +1004,10 @@ async function tick() {
     await processPendingDeletions();
     await provisioning.processPending();
     const databases = await activeTenantDatabases();
-    await tenantPools.retainTenants(
-      new Set(databases.map((database) => database.tenantId)),
-    );
+    relayDatabases = databases;
+    const retained = new Set(databases.map((database) => database.tenantId));
+    await tenantPools.retainTenants(retained);
+    await relayPools.retainTenants(retained);
     const results = await Promise.allSettled([
       platformRelay.flush(),
       ...databases.map(processTenantTick),
@@ -1015,8 +1037,29 @@ const timer = setInterval(() => {
 }, 1_000);
 void tick();
 
+// Vòng relay outbox NHANH, độc lập với tick 1 giây (tick còn làm nhiều việc khác nên có thể dài hơn 1 giây): tin chat không phải
+// chờ tới nhịp tick kế tiếp mới được phát đi (trước đây độ trễ trung bình ~0,5 giây, tối đa trên 1 giây, chỉ vì chờ nhịp).
+// Các lần relay chồng nhau vẫn an toàn nhờ FOR UPDATE SKIP LOCKED; `fastRelayRunning` chỉ để không dồn việc.
+const RELAY_FAST_INTERVAL_MS = Number(process.env.WORKER_OUTBOX_FAST_INTERVAL_MS ?? 200);
+let fastRelayRunning = false;
+const fastRelayTimer = RELAY_FAST_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (fastRelayRunning || relayDatabases.length === 0) return;
+      fastRelayRunning = true;
+      // Cùng khoá vòng đời SHARED như tick (tenant đang xoá/migrate giữ khoá exclusive thì bỏ qua lượt này).
+      void Promise.allSettled(
+        relayDatabases.map((database) =>
+          withActiveTenant(platformPool, database.tenantId, () => flushTenantOutbox(database), { mode: 'shared' }),
+        ),
+      ).finally(() => {
+        fastRelayRunning = false;
+      });
+    }, RELAY_FAST_INTERVAL_MS)
+  : undefined;
+
 async function shutdown() {
   clearInterval(timer);
+  if (fastRelayTimer) clearInterval(fastRelayTimer);
   deletion.close();
   await Promise.all([
     provisioning.close(),
@@ -1031,6 +1074,7 @@ async function shutdown() {
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),
+    relayPools.closeAll(),
     platformPool.end(),
   ]);
 }

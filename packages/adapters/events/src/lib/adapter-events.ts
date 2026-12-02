@@ -76,6 +76,27 @@ export class RabbitMqPublisher {
     await channel.waitForConfirms();
   }
 
+  /**
+   * Phát một lô sự kiện rồi chờ broker xác nhận MỘT lần cho cả lô (thay vì một vòng xác nhận cho mỗi sự kiện). Thứ tự gọi
+   * `publish` giữ nguyên trong kênh. Lỗi (kể cả mất kết nối giữa chừng) được ném ra: nơi gọi tự lùi về `publish` từng sự kiện để
+   * tách sự kiện hỏng, vì không biết sự kiện nào của lô đã được xác nhận.
+   */
+  async publishBatch(events: readonly IntegrationEventEnvelope[]): Promise<void> {
+    if (events.length === 0) return;
+    const channel = await this.ensureChannel();
+    for (const event of events) {
+      channel.publish(EXCHANGE, event.type, Buffer.from(JSON.stringify(event)), {
+        contentType: 'application/json',
+        deliveryMode: 2,
+        messageId: event.id,
+        timestamp: eventTimestamp(event.occurredAt),
+        type: event.type,
+        headers: { eventVersion: event.version, tenantId: event.tenantId },
+      });
+    }
+    await channel.waitForConfirms();
+  }
+
   async close(): Promise<void> {
     // Giữ tham chiếu trước: đóng channel phát `close`, handler `reset` sẽ xoá
     // `this.connection` và connection không còn được đóng (treo tiến trình).
@@ -188,27 +209,60 @@ export class TransactionalOutboxRelay {
           LIMIT $1`,
         [this.batchSize, this.maxAttempts, OUTBOX_INTERNALLY_CONSUMED_TYPES],
       );
+      const done: string[] = [];
+      const failed: { id: string; message: string }[] = [];
+      // Bước 1: chuẩn hoá bao thư và hỏi `mayPublish` (nếu có); sự kiện bị từ chối vẫn được đánh dấu đã xử lý như trước.
+      const ready: { id: string; event: IntegrationEventEnvelope }[] = [];
       for (const row of result.rows) {
         try {
           const event = normalizeOutboxEnvelope(row, this.tenantId);
-          if (!this.mayPublish || await this.mayPublish(event)) await this.publisher.publish(event);
-          await client.query(
-            `UPDATE integration_schema.outbox_events
-                SET published_at = now(), attempts = attempts + 1, last_error = NULL
-              WHERE id = $1`,
-            [row.id],
-          );
-          published += 1;
+          if (!this.mayPublish || await this.mayPublish(event)) ready.push({ id: row.id, event });
+          else done.push(row.id);
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          failures.push(`${row.id}: ${message}`);
-          await client.query(
-            `UPDATE integration_schema.outbox_events
-                SET attempts = attempts + 1, last_error = left($2, 2000)
-              WHERE id = $1 AND published_at IS NULL`,
-            [row.id, message],
-          );
+          failed.push({ id: row.id, message: error instanceof Error ? error.message : String(error) });
         }
+      }
+      // Bước 2: phát CẢ LÔ rồi chờ một lần xác nhận. Lô lỗi thì lùi về phát từng sự kiện để chỉ sự kiện hỏng bị tính lỗi.
+      if (ready.length > 0) {
+        let batchOk = false;
+        if (ready.length > 1 && typeof this.publisher.publishBatch === 'function') {
+          try {
+            await this.publisher.publishBatch(ready.map((item) => item.event));
+            batchOk = true;
+          } catch {
+            batchOk = false;
+          }
+        }
+        if (batchOk) done.push(...ready.map((item) => item.id));
+        else {
+          for (const item of ready) {
+            try {
+              await this.publisher.publish(item.event);
+              done.push(item.id);
+            } catch (error) {
+              failed.push({ id: item.id, message: error instanceof Error ? error.message : String(error) });
+            }
+          }
+        }
+      }
+      // Bước 3: ghi kết quả bằng hai câu lệnh cho cả lô (trước đây một UPDATE cho mỗi sự kiện).
+      if (done.length > 0) {
+        await client.query(
+          `UPDATE integration_schema.outbox_events
+              SET published_at = now(), attempts = attempts + 1, last_error = NULL
+            WHERE id = ANY($1::uuid[])`,
+          [done],
+        );
+        published = done.length;
+      }
+      for (const item of failed) {
+        failures.push(`${item.id}: ${item.message}`);
+        await client.query(
+          `UPDATE integration_schema.outbox_events
+              SET attempts = attempts + 1, last_error = left($2, 2000)
+            WHERE id = $1 AND published_at IS NULL`,
+          [item.id, item.message],
+        );
       }
       await client.query('COMMIT');
     } catch (error) {
@@ -221,6 +275,20 @@ export class TransactionalOutboxRelay {
       throw new Error(`Outbox: ${failures.length} sự kiện lỗi (đã phát ${published}); ${failures[0]}`);
     }
     return published;
+  }
+
+  /**
+   * Phát liên tục từng lô cho tới khi hết sự kiện chờ hoặc hết `budgetMs`. Một lần `flush` mỗi giây giới hạn thông lượng ở
+   * `batchSize` sự kiện/giây và làm tin chat trễ hàng chục giây khi có đợt dồn (vd. 300 người mở chat cùng lúc).
+   */
+  async flushUntilDrained(budgetMs = 800): Promise<number> {
+    const deadline = Date.now() + budgetMs;
+    let total = 0;
+    for (;;) {
+      const published = await this.flush();
+      total += published;
+      if (published < this.batchSize || Date.now() >= deadline) return total;
+    }
   }
 }
 
