@@ -90,7 +90,7 @@ async function setup() {
   const act = (actor: ProcedureActor, action: 'complete' | 'approve' | 'withdraw' | 'return', comment?: string) =>
     application.applyAction(actor, started.id, { action, comment, idempotencyKey: `k-${(counter += 1)}` });
   const view = (actor: ProcedureActor) => application.getInstance(actor, started.id);
-  return { application, started, act, view };
+  return { application, store, started, act, view };
 }
 
 const currentKey = (instance: ProcedureInstance) =>
@@ -126,6 +126,22 @@ describe('Hoàn duyệt', () => {
     const again = await act(requester, 'complete');
     expect(currentKey(again)).toBe('KT');
     expect(stage(again, 'KT')).toBe('R');
+  });
+
+  it('xoá một tài liệu đính kèm sau khi hoàn tất không làm mất quyền hoàn duyệt (nhật ký attachment_delete không đổi trạng thái bước)', async () => {
+    const { store, act, view, started } = await setup();
+    await act(requester, 'complete');
+    await store.transaction('tenant-withdraw', (state) => {
+      state.instances.find((item) => item.id === started.id)?.activity.unshift({
+        id: 'xoa-tep',
+        action: 'attachment_delete',
+        actorId: requester.userId,
+        actorName: requester.displayName,
+        summary: 'Đã xoá tài liệu “HD đèn tầng 3.pdf”.',
+        createdAt: '2026-11-27T08:00:00.000Z',
+      });
+    });
+    expect((await view(requester)).authorization?.canWithdraw).toBe(true);
   });
 
   it('xong một pha mà pha sau cùng bước chưa ai làm thì lùi về đúng pha đó', async () => {

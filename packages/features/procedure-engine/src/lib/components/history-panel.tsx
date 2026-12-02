@@ -99,6 +99,7 @@ export function HistoryPanel({ instance }: { instance: ProcedureInstance }) {
                     const isReject = entry.action === 'reject' || entry.action === 'cancel';
                     const isApprove = entry.action === 'approve' || entry.action === 'complete';
                     const isStart = entry.action === 'start';
+                    const isAttachmentDelete = entry.action === 'attachment_delete';
 
                     const itemTypeClass = isReturn
                       ? styles.historyItemReturn
@@ -118,7 +119,9 @@ export function HistoryPanel({ instance }: { instance: ProcedureInstance }) {
                           ? '✓ Phê duyệt / Hoàn tất'
                           : isStart
                             ? 'Khởi tạo'
-                            : 'Thao tác';
+                            : isAttachmentDelete
+                              ? 'Xoá tài liệu'
+                              : 'Thao tác';
 
                     const stepName = entry.stepInstanceId
                       ? stepNameById.get(entry.stepInstanceId)

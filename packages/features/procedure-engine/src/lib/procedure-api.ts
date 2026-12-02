@@ -6,6 +6,8 @@ import type {
   CreateProcedureDefinitionRequest,
   CreateProcedureAttachmentRequest,
   CreateProcedureAttachmentResponse,
+  DeleteProcedureAttachmentRequest,
+  DeleteProcedureAttachmentResponse,
   CreateProcedureStepInput,
   ProcedureDefinition,
   ProcedureAttachment,
@@ -445,6 +447,24 @@ export function loadProcedureAttachments(
   return request<ProcedureAttachment[]>(`/instances/${instanceId}/attachments`, {
     cache: 'no-store',
   });
+}
+
+/**
+ * Xoá (mềm) một tài liệu đính kèm của hồ sơ, kèm lý do tuỳ chọn. Server kiểm quyền: người tải lên, người khởi tạo, người
+ * đang xử lý bước hiện tại, người duyệt, quản trị; hồ sơ đã kết thúc chỉ quản trị. Lỗi trả về với thông báo tiếng Việt.
+ */
+export function deleteProcedureAttachment(
+  instanceId: string,
+  attachmentId: string,
+  reason?: string,
+): Promise<DeleteProcedureAttachmentResponse> {
+  return request<DeleteProcedureAttachmentResponse>(
+    `/instances/${encodeURIComponent(instanceId)}/attachments/${encodeURIComponent(attachmentId)}/delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify((reason?.trim() ? { reason: reason.trim() } : {}) satisfies DeleteProcedureAttachmentRequest),
+    },
+  );
 }
 
 /** Phiếu xem trước một tệp đính kèm: URL ký sẵn mở inline, cấp tươi mỗi lần mở. */

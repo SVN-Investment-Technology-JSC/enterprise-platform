@@ -558,8 +558,10 @@ export function findWithdrawPlan(instance: ProcedureInstance, userId: string): P
   if (!current || (current.status !== 'active' && current.status !== 'ready')) return undefined;
 
   // Thao tác xử lý gần nhất, mới nhất ở đầu. Trao đổi (kể cả dòng hệ thống ghi quyết định rẽ nhánh) không đổi trạng thái.
-  // Đổi công việc liên kết (`relink`) cũng không đổi trạng thái các bước.
-  const last = instance.activity.find((entry) => entry.action !== 'comment' && entry.action !== 'relink');
+  // Đổi công việc liên kết (`relink`) và xoá tài liệu (`attachment_delete`) cũng không đổi trạng thái các bước.
+  const last = instance.activity.find(
+    (entry) => entry.action !== 'comment' && entry.action !== 'relink' && entry.action !== 'attachment_delete',
+  );
   if (!last || (last.action !== 'complete' && last.action !== 'approve')) return undefined;
   if (last.actorId !== userId || !last.stepInstanceId) return undefined;
   const done = instance.steps.find((step) => step.id === last.stepInstanceId);

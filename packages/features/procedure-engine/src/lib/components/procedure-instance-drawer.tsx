@@ -20,6 +20,7 @@ import {
   deleteProcedureInstance,
   loadAssetCatalog,
   loadMaterialCatalog,
+  deleteProcedureAttachment,
   loadProcedureAttachments,
   loadProcedureInstance,
   loadProcedureWorkspace,
@@ -369,6 +370,13 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
               onSupplementFile={(id, file) =>
                 void perform(`supplement:${id}`, () => uploadProcedureAttachment(id, file, undefined, true))
               }
+              onDeleteAttachment={async (id, attachmentId, reason) => {
+                // Lỗi (không đủ quyền, hồ sơ đã kết thúc…) ném lên để hộp xác nhận hiện đúng thông báo của server.
+                const result = await deleteProcedureAttachment(id, attachmentId, reason);
+                setError(undefined);
+                setNotice(result.alreadyDeleted ? 'Tài liệu đã được xoá trước đó.' : 'Đã xoá tài liệu.');
+                await refresh().catch(() => undefined);
+              }}
               onSendComment={(id, body, mentions, replyToId) =>
                 void perform('comment', () => postProcedureComment(id, body, mentions, replyToId))
               }

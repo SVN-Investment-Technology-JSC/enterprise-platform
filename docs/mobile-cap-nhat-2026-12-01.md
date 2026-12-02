@@ -49,6 +49,7 @@ cho biết mỗi mục thuộc loại nào; nhóm mobile đối chiếu với so
 | 15 | HRM: quyền tạo đơn hộ nay phải được cấu hình, route mới `capabilities` (3.8) | **Chỉnh** (lỗi 403 mới, ẩn nút) | Chỉ hiện "Tạo đơn hộ" khi `kinds` khác rỗng; xử lý 403 `HRM_PROXY_FORBIDDEN` bằng thông báo máy chủ trả | Trung bình |
 | 16 | HRM: loại đơn "Làm việc từ xa" (REMOTE), cờ `isRemote`, ngày công có `remote` và `remoteShare` (3.9) | **Tuỳ chọn** (loại đơn tuỳ chỉnh mới + trường mới) | Form đơn tuỳ chỉnh đã dùng được (nhập từ ... đến ... như đơn nghỉ phép); nếu app hiện ngày công thì hiện nhãn "ON" (`remoteShare` 1 hoặc thiếu) hoặc "ON/2" (`remoteShare` 0.5) khi `remote` | Thấp |
 | 17 | HRM: "Phép của tôi", route `me/leave-balances` và `me/comp-off`, quyền `hrm.self.leave` (3.10) | **Làm mới** (màn mới, quyền mới) | Màn xem phép năm và quỹ nghỉ bù của chính mình; chỉ hiện khi có `hrm.self.leave` | Trung bình |
+| 18 | Quy trình: xoá tài liệu đính kèm (mục 5) | **Tuỳ chọn** (route mới, cờ `canDelete` mới trên từng tệp) | Hiện nút Xoá ở tệp có `canDelete = true`, gọi route xoá kèm lý do tuỳ chọn; tệp đã xoá không còn trong danh sách | Thấp |
 
 Cách dùng tài liệu: đọc cột "Loại"; mục "Làm mới" cần thiết kế màn/luồng mới, mục "Chỉnh" chỉ đổi hành vi hay thêm xử lý nhỏ.
 Kiểu dữ liệu chính xác nằm ở các file `packages/contracts/*` được trích dẫn trong từng mục; khi có khác biệt giữa tài liệu và contract, **contract là chuẩn**.
@@ -239,6 +240,11 @@ Các route chat (`/api/platform/v1/chat`) mới gồm:
   Có thêm một route mới mà mobile **có thể dùng** nếu muốn xem trước tệp bằng khung nhúng: `GET /api/procedure/v1/instances/:instanceId/attachments/:attachmentId/preview`
   trả URL ký mới (hạn 300 giây, `Content-Disposition: inline`), cùng quyền với route danh sách tệp; chỉ cấp cho PDF, ảnh (không SVG), docx, xlsx, csv, văn bản, video, âm thanh, loại khác trả 400.
   `downloadUrl` trong danh sách tệp cũng chỉ sống 300 giây, nên mobile mở tệp sau thời gian đó thì phải tải lại danh sách hoặc gọi route trên.
+- **Quy trình: xoá tài liệu đính kèm (đợt 02/12, tuỳ chọn cho mobile).** Người tải nhầm hoặc tải trùng tệp xoá được ngay trong tab "Tệp & tài liệu".
+  - Route mới: `POST /api/procedure/v1/instances/:instanceId/attachments/:attachmentId/delete`, body `{ "reason"?: string }` (lý do tuỳ chọn, tối đa 500 ký tự), trả 200 `{ attachmentId, alreadyDeleted }`; gọi lại với tệp đã xoá trả 200 `alreadyDeleted: true`, không ghi thêm nhật ký. Lỗi: 403 (không đủ quyền hoặc không có mặt trong hồ sơ), 404 (không thấy hồ sơ hoặc tệp), 400 (lý do quá dài), 409 (tệp là bằng chứng của đầu việc đã hoàn thành, hoặc tenant chưa nâng cấp); `message` là câu tiếng Việt hiển thị thẳng cho người dùng.
+  - `GET .../attachments` trả thêm `canDelete` (boolean) trên từng tệp: chỉ hiện nút Xoá khi `true`. Máy chủ vẫn kiểm quyền khi gọi xoá. Ai xoá được: người tải tệp (hồ sơ đang chạy), người khởi tạo, người đang xử lý bước hiện tại, người giữ vai A, quản trị; hồ sơ đã hoàn thành, huỷ hoặc từ chối chỉ quản trị quy trình (override) xoá được.
+  - Tệp đã xoá không còn trong danh sách, không xem trước hay tải về được (route `preview` trả 404). Việc xoá hiện trong nhật ký hồ sơ (`activity[].action = "attachment_delete"`, `summary` "Đã xoá tài liệu “<tên tệp>”.", `comment` là lý do); app hiển thị mục này như một thao tác thường, không cần xử lý riêng. Không có thông báo đẩy.
+  - Xoá mềm: đối tượng trong kho vẫn giữ; tài liệu đã được đưa sang dự án Workspace là bản riêng của dự án và không bị xoá theo.
 
 - **HRM > Báo cáo > Bảng chấm công (đợt 02/12):** tab TH theo đúng file mẫu của công ty (2 dòng trống đầu, khối ký tên); nghỉ bù ghi `P`/`P/2` như phép (không còn ký hiệu và cột NB, việc tách nghỉ bù chỉ ở tab QUY-NB); tab CT có hai cột con "Ko GĐĐ", "Có GĐĐ"; tab LTG-CĐ tách giờ làm thêm và ca đêm theo ca phân loại, kèm giờ được tính (trần 40 giờ), giờ quy ra nghỉ bù và ghi chú ngày nghỉ sau ca đêm. Logic đầy đủ: `docs/hrm-logic-lam-them-nghi-bu-bang-cong.md`.
 - **HRM > Duyệt đơn (web):** màn "Đơn từ cần xử lý" làm lại dạng bảng, bấm biểu tượng mắt mở cửa sổ chi tiết, bỏ cảnh báo quá hạn, bộ lọc ngày theo ngày áp dụng.
@@ -256,4 +262,5 @@ Các route chat (`/api/platform/v1/chat`) mới gồm:
   1. Phân quyền: tích "Xem phép năm và quỹ nghỉ bù của chính mình" (`hrm.self.leave`) cho vai trò cần dùng; vai trò đã tạo trong DB không tự nhận.
   2. Cấu hình > đường duyệt: đặt người duyệt cho loại đơn tuỳ chỉnh mã `REMOTE` (savina đã có cấu hình mặc định: quản lý trực tiếp, dự phòng theo chức danh, chế độ ANY).
   3. Phân quyền: tạo đơn hộ nay cần dòng trong Cấu hình tạo đơn hộ; gói "Nhân viên" và "Quản lý" mất khả năng tạo hộ mặc định.
+- **Migration Quy trình mới (đợt 02/12):** `0016-attachment-soft-delete` (thêm cột `deleted_at`, `deleted_by`, `delete_reason` cho `procedure_schema.attachments`). Chưa áp vào DB nào. Code đọc cột qua `to_jsonb` nên bản mới chạy được cả trước khi migrator áp migration; khi đó danh sách tệp trả `canDelete = false` và route xoá trả 409 "Hệ thống chưa được nâng cấp để xoá tài liệu".
 - Các thay đổi trên **chưa deploy**; app mobile nên test trên bản local hoặc dev trước.

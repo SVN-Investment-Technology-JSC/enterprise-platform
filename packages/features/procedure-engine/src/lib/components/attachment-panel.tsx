@@ -6,9 +6,10 @@ import {
   type ProcedureInstance,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { SearchableSelect, formatDateTime } from '@enterprise-platform/shared-ui';
-import { Download, Eye, FilePlus, FileText } from 'lucide-react';
+import { Download, Eye, FilePlus, FileText, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useFilePreview } from '../file-preview/file-preview-dialog';
+import { DeleteAttachmentDialog } from './delete-attachment-dialog';
 import styles from './workspace-board.module.scss';
 
 function formatSize(bytes?: number): string {
@@ -43,6 +44,7 @@ export function AttachmentPanel({
   uploaderName,
   busy,
   onSupplement,
+  onDelete,
 }: {
   instance: ProcedureInstance;
   attachments: readonly ProcedureAttachment[];
@@ -52,8 +54,14 @@ export function AttachmentPanel({
   onUpload?: (file: File) => void;
   /** Bổ sung tài liệu ngoài bước; chỉ hiện khi người này được bổ sung (`canSupplement`). */
   onSupplement?: (file: File) => void;
+  /**
+   * Xoá một tệp (xoá mềm, kèm lý do tuỳ chọn); nút chỉ hiện ở tệp có `canDelete` do server tính. Trả Promise và từ chối
+   * với thông báo lỗi của server để hộp xác nhận hiển thị.
+   */
+  onDelete?: (file: ProcedureAttachment, reason: string) => Promise<void>;
 }) {
   const [stepFilter, setStepFilter] = useState('all');
+  const [deleting, setDeleting] = useState<ProcedureAttachment>();
   const { preview, openPreview } = useFilePreview();
   const picker = useRef<HTMLInputElement>(null);
   const canSupplement = Boolean(onSupplement && instance.authorization?.canSupplement);
@@ -197,6 +205,18 @@ export function AttachmentPanel({
                 ) : (
                   <span style={{ fontSize: '12px', color: '#94a3b8' }}>Đang xử lý link...</span>
                 )}
+                {onDelete && file.canDelete && !history ? (
+                  <button
+                    type="button"
+                    className={`${styles.fileActionBtn} ${styles.fileActionBtnDanger}`}
+                    title="Xoá tệp tải lên nhầm"
+                    aria-label={`Xoá ${file.fileName}`}
+                    onClick={() => setDeleting(file)}
+                  >
+                    <Trash2 size={13} strokeWidth={2} />
+                    <span>Xoá</span>
+                  </button>
+                ) : null}
               </div>
             </div>
             );
@@ -204,6 +224,9 @@ export function AttachmentPanel({
         </div>
       )}
       {preview}
+      {deleting && onDelete ? (
+        <DeleteAttachmentDialog file={deleting} onClose={() => setDeleting(undefined)} onDelete={onDelete} />
+      ) : null}
     </article>
   );
 }

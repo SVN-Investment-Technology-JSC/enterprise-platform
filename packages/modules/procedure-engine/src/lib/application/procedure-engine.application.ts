@@ -41,6 +41,9 @@ import {
   type ProcedureInstanceSourceType,
   type ReverseProcedureInstanceRequest,
   type DeleteProcedureInstanceRequest,
+  type DeleteProcedureAttachmentRequest,
+  type DeleteProcedureAttachmentResponse,
+  PROCEDURE_ATTACHMENT_DELETE_REASON_MAX,
   type RelinkProcedureWorkspaceRequest,
   type StartProcedureInstanceRequest,
   type UpdateProcedureDefinitionRequest,
@@ -60,6 +63,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import {
   canDeleteProcedureInstance,
+  evaluateProcedureAttachmentDelete,
   isWorkspaceLinkedInstance,
   type ProcedureDeleteLinkedMode,
   canRelinkProcedureWorkspace,
@@ -1531,6 +1535,67 @@ export class ProcedureEngineApplication {
     // Nhả giữ chỗ vật tư SAU khi commit: nhả trước mà transaction hỏng thì kho mất chỗ giữ của một đơn
     // vẫn đang chạy. Mã còn trong hàng đợi của hồ sơ nên Kho lỗi cũng không mất dấu.
     await this.flushReservationReleases(actor.tenantId, [instanceId]);
+  }
+
+  /**
+   * Xoá MỀM một tài liệu đính kèm của hồ sơ (tải nhầm, tải trùng). Quyền: `evaluateProcedureAttachmentDelete`. Dòng tệp
+   * (đánh dấu đã xoá) và dòng nhật ký `attachment_delete` của hồ sơ ghi trong CÙNG transaction. Đối tượng trong kho lưu
+   * trữ giữ nguyên. Không phát sự kiện: không ai cần được báo về một tệp tải nhầm, và tài liệu đã đưa sang dự án
+   * Workspace là bản của dự án, vẫn giữ.
+   *
+   * Gọi lại với tệp đã xoá không lỗi và không ghi thêm nhật ký (`alreadyDeleted`).
+   */
+  async deleteAttachment(
+    actor: ProcedureActor,
+    instanceId: string,
+    attachmentId: string,
+    input?: DeleteProcedureAttachmentRequest,
+  ): Promise<DeleteProcedureAttachmentResponse> {
+    const reason = (typeof input?.reason === 'string' ? input.reason : '').trim();
+    if (reason.length > PROCEDURE_ATTACHMENT_DELETE_REASON_MAX) {
+      throw new ProcedureEngineError(
+        'validation',
+        `Lý do xoá tài liệu tối đa ${PROCEDURE_ATTACHMENT_DELETE_REASON_MAX} ký tự.`,
+      );
+    }
+    const attachments = this.attachments;
+    if (!attachments?.softDeleteAttachment) {
+      throw new ProcedureEngineError('conflict', 'Chưa hỗ trợ xoá tài liệu trên hệ thống này.');
+    }
+    return this.store.transaction(actor.tenantId, async (state, context): Promise<DeleteProcedureAttachmentResponse> => {
+      const instance = state.instances.find((candidate) => candidate.id === instanceId);
+      if (!instance || instance.deletion) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+      // Cùng thông điệp với danh sách tệp và xem trước.
+      if (!isProcedureParticipant(instance, actor)) {
+        throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
+      }
+      if (!context.db) throw new ProcedureEngineError('conflict', 'Chưa hỗ trợ xoá tài liệu trên hệ thống này.');
+      const removed = await attachments.softDeleteAttachment!({
+        instanceId,
+        attachmentId,
+        deletedBy: actor.userId,
+        reason: reason || undefined,
+        db: context.db,
+        authorize: (attachment) => {
+          const verdict = evaluateProcedureAttachmentDelete(instance, actor, attachment);
+          if (!verdict.allowed) throw new ProcedureEngineError(verdict.code, verdict.message);
+        },
+      });
+      if (removed.alreadyDeleted) return { attachmentId, alreadyDeleted: true };
+      const stepKnown = removed.stepInstanceId && instance.steps.some((step) => step.id === removed.stepInstanceId);
+      instance.activity.unshift({
+        id: this.ids.next(),
+        action: 'attachment_delete',
+        actorId: actor.userId,
+        actorName: actor.displayName,
+        summary: `Đã xoá tài liệu “${removed.fileName}”.`,
+        ...(reason ? { comment: reason } : {}),
+        createdAt: this.clock.now().toISOString(),
+        ...(stepKnown ? { stepInstanceId: removed.stepInstanceId } : {}),
+        idempotencyKey: `attachment-delete:${attachmentId}`,
+      });
+      return { attachmentId, alreadyDeleted: false };
+    });
   }
 
   private assertDeletable(

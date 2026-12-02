@@ -23,9 +23,11 @@ import { ProcedureEngineError } from '../domain/procedure-engine.error.js';
 import {
   canSupplementProcedureInstance,
   deriveProcedureAuthorization,
+  evaluateProcedureAttachmentDelete,
   isProcedureParticipant,
   type ProcedureActor,
 } from '../domain/procedure-authorization.js';
+import type { RemovedProcedureAttachment, SoftDeleteProcedureAttachmentInput } from './subtask-evidence.port.js';
 import {
   ATTACHMENT_ADDED_EVENT,
   type AttachmentAddedPayload,
@@ -34,7 +36,19 @@ import {
 interface AttachmentRow {
   id:string;instance_id:string;step_instance_id:string|null;subtask_id:string|null;object_key:string;
   file_name:string;content_type:string;size_bytes:string|null;uploaded_by:string;created_at:Date;
+  /** Chỉ có ở câu truy vấn dùng `ATTACHMENT_SOFT_DELETE_COLUMNS`: bảng đã có cột `deleted_at` (migration 0016). */
+  soft_delete_ready?:boolean;
+  deleted_at_text?:string|null;
 }
+
+/**
+ * Tệp còn hiệu lực (chưa bị xoá mềm). Cột `deleted_at` đọc qua `to_jsonb` để câu truy vấn vẫn chạy trên tenant chưa
+ * có migration 0016 (khi đó không có tệp nào bị xoá). Bảng phải được đặt bí danh `a`.
+ */
+const ATTACHMENT_LIVE = `(to_jsonb(a)->>'deleted_at') IS NULL`;
+
+/** Cho biết bảng đã hỗ trợ xoá mềm chưa, và tệp đã xoá lúc nào; cũng đọc qua `to_jsonb`. */
+const ATTACHMENT_SOFT_DELETE_COLUMNS = `jsonb_exists(to_jsonb(a),'deleted_at') AS soft_delete_ready, to_jsonb(a)->>'deleted_at' AS deleted_at_text`;
 
 /** Thời hạn URL xem trước; đủ cho một lần mở (tải trọn tệp Word/Excel về dựng), ngắn để lộ URL cũng ít hại. */
 const PREVIEW_URL_TTL_SECONDS = 300;
@@ -245,7 +259,7 @@ export class ProcedureAttachmentService {
     const pool = await this.pools.forTenant(this.references.require(actor.tenantId));
     const instance = await this.loadInstance(pool, instanceId);
     const result = await pool.query<AttachmentRow>(
-      `SELECT * FROM procedure_schema.attachments WHERE id=$1 AND instance_id=$2`, [attachmentId, instanceId]);
+      `SELECT a.* FROM procedure_schema.attachments a WHERE a.id=$1 AND a.instance_id=$2 AND ${ATTACHMENT_LIVE}`, [attachmentId, instanceId]);
     const row = result.rows[0];
     // Chỉ người đã tải tệp lên mới báo xong được tệp đó.
     if (!row || row.uploaded_by !== actor.userId) {
@@ -334,8 +348,14 @@ export class ProcedureAttachmentService {
       throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
     }
 
-    const result=await pool.query<AttachmentRow>(`SELECT * FROM procedure_schema.attachments WHERE instance_id=$1 ORDER BY created_at DESC`,[instanceId]);
-    return Promise.all(result.rows.map(async(row)=>({...this.map(row),downloadUrl:await this.storage.createDownloadUrl(row.object_key)})));
+    const result=await pool.query<AttachmentRow>(`SELECT a.*, ${ATTACHMENT_SOFT_DELETE_COLUMNS}
+      FROM procedure_schema.attachments a WHERE a.instance_id=$1 AND ${ATTACHMENT_LIVE} ORDER BY a.created_at DESC`,[instanceId]);
+    return Promise.all(result.rows.map(async(row)=>({
+      ...this.map(row),
+      downloadUrl:await this.storage.createDownloadUrl(row.object_key),
+      // Tenant chưa nâng cấp (chưa có cột xoá mềm) thì không ai xoá được: ẩn nút thay vì để bấm rồi báo lỗi.
+      canDelete:row.soft_delete_ready===true && evaluateProcedureAttachmentDelete(instance,actor,{uploadedBy:row.uploaded_by,subtaskId:row.subtask_id}).allowed,
+    })));
   }
 
   /**
@@ -354,7 +374,7 @@ export class ProcedureAttachmentService {
     }
 
     const result = await pool.query<AttachmentRow>(
-      `SELECT * FROM procedure_schema.attachments WHERE id=$1 AND instance_id=$2`, [attachmentId, instanceId]);
+      `SELECT a.* FROM procedure_schema.attachments a WHERE a.id=$1 AND a.instance_id=$2 AND ${ATTACHMENT_LIVE}`, [attachmentId, instanceId]);
     const row = result.rows[0];
     if (!row) throw new ProcedureEngineError('not_found', 'Không tìm thấy tệp đính kèm.');
     if (!isInlinePreviewContentType(row.content_type)) {
@@ -373,19 +393,47 @@ export class ProcedureAttachmentService {
     };
   }
 
+  /**
+   * Xoá MỀM một tệp trong transaction của `ProcedureStore` (cùng kết nối với dòng nhật ký của hồ sơ). Chỉ đánh dấu
+   * `deleted_at / deleted_by / delete_reason`; dòng và đối tượng trong kho lưu trữ đều giữ nguyên, vì tệp có thể dùng
+   * chung `object_key` với tài liệu dự án bên Workspace.
+   *
+   * Khoá dòng (`FOR UPDATE`) rồi mới xét quyền, nên hai người cùng xoá một tệp chỉ có một người ghi nhật ký.
+   */
+  async softDeleteAttachment(input: SoftDeleteProcedureAttachmentInput): Promise<RemovedProcedureAttachment> {
+    const found = await input.db.query<AttachmentRow>(
+      `SELECT a.*, ${ATTACHMENT_SOFT_DELETE_COLUMNS} FROM procedure_schema.attachments a
+        WHERE a.id=$1 AND a.instance_id=$2 FOR UPDATE OF a`,
+      [input.attachmentId, input.instanceId]);
+    const row = found.rows[0];
+    if (!row) throw new ProcedureEngineError('not_found', 'Không tìm thấy tệp đính kèm.');
+    if (row.soft_delete_ready !== true) {
+      throw new ProcedureEngineError('conflict',
+        'Hệ thống chưa được nâng cấp để xoá tài liệu. Vui lòng liên hệ quản trị viên.');
+    }
+    input.authorize({ uploadedBy: row.uploaded_by, subtaskId: row.subtask_id });
+    const removed = { fileName: row.file_name, stepInstanceId: row.step_instance_id ?? undefined };
+    if (row.deleted_at_text) return { ...removed, alreadyDeleted: true };
+    await input.db.query(
+      `UPDATE procedure_schema.attachments SET deleted_at=now(), deleted_by=$3, delete_reason=$4
+        WHERE id=$1 AND instance_id=$2 AND deleted_at IS NULL`,
+      [input.attachmentId, input.instanceId, input.deletedBy, input.reason ?? null]);
+    return { ...removed, alreadyDeleted: false };
+  }
+
   /** Bằng chứng đã nộp cho một đầu việc — cửa chặn của completeSubtask. */
   async countForSubtask(tenantId: string, instanceId: string, subtaskId: string): Promise<number> {
     const pool=await this.pools.forTenant(this.references.require(tenantId));
     const result=await pool.query<{count:string}>(
-      `SELECT count(*)::text AS count FROM procedure_schema.attachments
-        WHERE instance_id=$1 AND subtask_id=$2`,[instanceId,subtaskId]);
+      `SELECT count(*)::text AS count FROM procedure_schema.attachments a
+        WHERE a.instance_id=$1 AND a.subtask_id=$2 AND ${ATTACHMENT_LIVE}`,[instanceId,subtaskId]);
     return Number(result.rows[0]?.count ?? 0);
   }
 
   async countForInstance(tenantId: string, instanceId: string): Promise<number> {
     const pool=await this.pools.forTenant(this.references.require(tenantId));
     const result=await pool.query<{count:string}>(
-      `SELECT count(*)::text AS count FROM procedure_schema.attachments WHERE instance_id=$1`,[instanceId]);
+      `SELECT count(*)::text AS count FROM procedure_schema.attachments a WHERE a.instance_id=$1 AND ${ATTACHMENT_LIVE}`,[instanceId]);
     return Number(result.rows[0]?.count ?? 0);
   }
 

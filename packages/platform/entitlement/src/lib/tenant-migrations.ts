@@ -749,6 +749,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0015-instance-source-summary',
       path: 'tenant/procedure/0015-instance-source-summary.sql',
     },
+    {
+      version: '0016-attachment-soft-delete',
+      path: 'tenant/procedure/0016-attachment-soft-delete.sql',
+    },
   ],
   maintenance: [
     {

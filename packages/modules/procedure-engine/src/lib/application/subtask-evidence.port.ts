@@ -1,3 +1,25 @@
+import type { ProcedureAttachmentRef } from '../domain/procedure-authorization.js';
+import type { ProcedureTransactionDb } from './procedure-store.port.js';
+
+/** Tệp bị xoá mềm: đủ thông tin để ghi nhật ký của hồ sơ. */
+export interface RemovedProcedureAttachment {
+  readonly fileName: string;
+  readonly stepInstanceId?: string;
+  /** Đã xoá từ trước: bên gọi không ghi thêm nhật ký. */
+  readonly alreadyDeleted: boolean;
+}
+
+export interface SoftDeleteProcedureAttachmentInput {
+  readonly instanceId: string;
+  readonly attachmentId: string;
+  readonly deletedBy: string;
+  readonly reason?: string;
+  /** Kết nối của transaction đang mở (`ProcedureTransactionContext.db`): xoá và nhật ký cùng giao dịch. */
+  readonly db: ProcedureTransactionDb;
+  /** Gọi sau khi khoá dòng tệp, trước khi xoá; ném lỗi để từ chối. */
+  readonly authorize: (attachment: ProcedureAttachmentRef) => void;
+}
+
 /**
  * Đếm bằng chứng đã đính kèm cho một đầu việc E(x).
  *
@@ -13,6 +35,12 @@ export interface SubtaskEvidenceCounter {
 
   /** Tổng số tệp đính kèm của hồ sơ; "Đổi quy trình" chỉ cho hồ sơ chưa có tệp nào. */
   countForInstance?(tenantId: string, instanceId: string): Promise<number>;
+
+  /**
+   * Xoá MỀM một tệp đính kèm của hồ sơ trong transaction của bên gọi. Không đụng tới đối tượng trong kho lưu trữ.
+   * Tệp không có (hoặc không thuộc hồ sơ) thì `not_found`; đã xoá rồi thì trả `alreadyDeleted` mà không ghi lại.
+   */
+  softDeleteAttachment?(input: SoftDeleteProcedureAttachmentInput): Promise<RemovedProcedureAttachment>;
 
   /**
    * Đính kèm một tệp do hệ thống sinh ra vào hồ sơ.

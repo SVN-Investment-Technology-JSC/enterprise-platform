@@ -1,5 +1,7 @@
 import {
   PROCEDURE_STAGE_ORDER,
+  PROCEDURE_SYSTEM_ACTOR_ID,
+  isProcedureHistoryInstance,
   type ProcedureInstance,
   type ProcedureRaciAssignment,
   type ProcedureRaciRole,
@@ -341,6 +343,84 @@ export function canSupplementProcedureInstance(
 ): boolean {
   if (instance.deletion || !SUPPLEMENTABLE_STATUSES.includes(instance.status)) return false;
   return isProcedureContributor(instance, actor);
+}
+
+/** Thông tin về tệp đủ để xét quyền xoá; tách khỏi dòng DB để domain không biết cột. */
+export interface ProcedureAttachmentRef {
+  readonly uploadedBy: string;
+  /** Tệp là bằng chứng của một đầu việc E(x). */
+  readonly subtaskId?: string | null;
+}
+
+export type ProcedureAttachmentDeleteVerdict =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly code: 'forbidden' | 'conflict'; readonly message: string };
+
+/**
+ * Xoá (mềm) một tài liệu đính kèm của hồ sơ.
+ *
+ * - Hồ sơ đã xoá, hoặc là hồ sơ lịch sử 1Office chỉ xem: không ai xoá được tệp.
+ * - Quản trị quy trình (`isOverride`): xoá được mọi tệp ở mọi trạng thái hồ sơ, kể cả tệp hệ thống và bằng chứng đầu
+ *   việc đã xong.
+ * - Hồ sơ không còn chạy (hoàn thành, huỷ, từ chối, huỷ hiệu lực): chỉ quản trị.
+ * - Hồ sơ đang chạy: người tải tệp lên xoá được tệp của chính mình; người khởi tạo (hoặc người tạo hộ), người giữ vai A
+ *   ở bất kỳ bước nào, và người đang có phần việc ở bước hiện tại (cùng điều kiện được đính kèm tệp) xoá được mọi tệp
+ *   của hồ sơ.
+ * - Hai tệp không thuộc nhóm trên dù là người của hồ sơ: tệp hệ thống sinh (bảng kê) và bằng chứng của đầu việc đã hoàn
+ *   thành (xoá sẽ làm đầu việc "xong" mà không còn bằng chứng); chỉ quản trị xoá.
+ * - Tệp gắn bước đã hoàn thành thì KHÔNG khoá: tải nhầm vào bước cũ vẫn sửa được. Dấu vết nằm ở nhật ký hồ sơ.
+ */
+export function evaluateProcedureAttachmentDelete(
+  instance: ProcedureInstance,
+  actor: ProcedureActor,
+  attachment: ProcedureAttachmentRef,
+): ProcedureAttachmentDeleteVerdict {
+  if (instance.deletion || isProcedureHistoryInstance(instance)) {
+    return { allowed: false, code: 'forbidden', message: 'Không xoá được tài liệu của hồ sơ này.' };
+  }
+  if (actor.isOverride) return { allowed: true };
+  if (instance.status !== 'running') {
+    return {
+      allowed: false,
+      code: 'forbidden',
+      message: 'Hồ sơ đã kết thúc: chỉ quản trị quy trình mới xoá được tài liệu.',
+    };
+  }
+  if (attachment.uploadedBy === PROCEDURE_SYSTEM_ACTOR_ID) {
+    return {
+      allowed: false,
+      code: 'forbidden',
+      message: 'Tệp do hệ thống tạo (bảng kê…): chỉ quản trị quy trình mới xoá được.',
+    };
+  }
+  const evidenceFor = attachment.subtaskId
+    ? (instance.subtasks ?? []).find((subtask) => subtask.id === attachment.subtaskId)
+    : undefined;
+  if (evidenceFor?.status === 'completed') {
+    return {
+      allowed: false,
+      code: 'conflict',
+      message: 'Tệp là bằng chứng của đầu việc đã hoàn thành: chỉ quản trị quy trình mới xoá được.',
+    };
+  }
+  const mayDeleteAny =
+    instance.initiatedBy === actor.userId ||
+    instance.createdOnBehalfBy?.userId === actor.userId ||
+    holdsProcedureRole(instance, actor, 'A') ||
+    canActOnCurrentStep(instance, actor);
+  if (attachment.uploadedBy === actor.userId || mayDeleteAny) return { allowed: true };
+  return {
+    allowed: false,
+    code: 'forbidden',
+    message:
+      'Chỉ người tải tệp lên, người khởi tạo, người đang xử lý bước hiện tại hoặc người duyệt hồ sơ mới xoá được tài liệu.',
+  };
+}
+
+/** Người có phần việc ở bước hiện tại: cùng điều kiện được đính kèm tệp vào bước (xem `ProcedureAttachmentService.create`). */
+function canActOnCurrentStep(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  const authorization = deriveProcedureAuthorization(instance, actor);
+  return authorization.canManageSubtasks || authorization.availableActions.length > 0;
 }
 
 /**
