@@ -893,6 +893,19 @@ export const PROCEDURE_INSTANCE_REVERSED = 'procedure.instance.reversed';
 /** Phát khi admin yêu cầu lập hồ sơ điều chỉnh; gửi tới người giữ vai S. */
 export const PROCEDURE_INSTANCE_ADJUSTMENT_REQUESTED = 'procedure.instance.adjustment_requested';
 
+/**
+ * Phát khi một trao đổi (bình luận) của hồ sơ bị xoá: thông báo "bạn được nhắc" đã phát vì trao đổi đó cũng biến mất.
+ * Chỉ mang định danh, không mang nội dung.
+ */
+export const PROCEDURE_COMMENT_DELETED = 'procedure.comment.deleted';
+
+export interface ProcedureCommentDeletedPayload {
+  /** Id trao đổi đã xoá (cũng là `mentionId` của thông báo nhắc tên). */
+  commentId: string;
+  instanceId: string;
+  deletedBy: string;
+}
+
 export interface ProcedureInstanceReversedPayload {
   instanceId: string;
   instanceCode: string;

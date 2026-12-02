@@ -267,14 +267,47 @@ describe('core chat mentions', () => {
     expect(JSON.stringify(resolved?.template.data)).not.toContain('xem giúp');
   });
 
+  it('xoá tin trao đổi Workspace và trao đổi Quy trình có luật xoá thông báo riêng (xoá là xoá luôn)', async () => {
+    const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
+    const workspace = withdrawals.find('workspace.chat-message.deleted', 1);
+    expect(workspace).toMatchObject({ module: 'workspace', sourceType: 'workspace_chat_message', remove: true });
+    expect(workspace?.messageId({ messageId: ' m-1 ' })).toBe('m-1');
+    expect(workspace?.messageId({})).toBeUndefined();
+    const procedure = withdrawals.find('procedure.comment.deleted', 1);
+    expect(procedure).toMatchObject({ module: 'procedure', sourceType: 'procedure_comment', remove: true });
+    expect(procedure?.messageId({ commentId: 'c-1' })).toBe('c-1');
+    // Sự kiện xoá không tạo thông báo mới.
+    await expect(registry.resolve(event('workspace.chat-message.deleted', { messageId: 'm-1' }), directory())).resolves.toBeUndefined();
+    await expect(registry.resolve(event('procedure.comment.deleted', { commentId: 'c-1' }), directory())).resolves.toBeUndefined();
+  });
+
+  it('thông báo Workspace/Quy trình lưu id tin trong data để luật xoá tìm ra (sự kiện nhắc tên cũ chỉ có mentionId vẫn gắn được)', async () => {
+    const mention = await registry.resolve(
+      event('workspace.mention.created', { mentionId: 'm-1', threadId: 't-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1' }),
+      directory(),
+    );
+    expect(mention?.template.data).toEqual({ messageId: 'm-1', messageIds: ['m-1'] });
+    const notice = await registry.resolve(
+      event('workspace.chat.message.created', { messageId: 'm-2', threadId: 't-1', recipientUserIds: ['u-2'], actorUserId: 'u-1' }),
+      directory(),
+    );
+    expect(notice?.template.data).toEqual({ messageId: 'm-2', messageIds: ['m-2'] });
+    const comment = await registry.resolve(
+      event('procedure.mention.created', { mentionId: 'c-1', threadId: 'i-1', mentionedUserIds: ['u-2'], actorUserId: 'u-1' }),
+      directory(),
+    );
+    expect(comment?.template.data).toEqual({ messageId: 'c-1', messageIds: ['c-1'] });
+  });
+
   it('thu hồi tin chat có luật gỡ nội dung riêng, không tạo thông báo mới', async () => {
     const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
     const rule = withdrawals.find('core.chat.message.recalled', 1);
     expect(rule).toMatchObject({
       module: 'chat',
       sourceType: 'core_chat_message',
-      title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
-      body: 'Tin nhắn đã được thu hồi',
+      remove: true,
+      title: 'Bạn được nhắc đến trong chat nội bộ',
+      body: 'Có tin nhắn nhắc đến bạn.',
     });
     expect(rule?.messageId({ messageId: ' msg-1 ' })).toBe('msg-1');
     expect(rule?.messageId({ messageId: 5 })).toBeUndefined();

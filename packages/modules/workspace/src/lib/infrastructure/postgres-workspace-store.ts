@@ -107,6 +107,7 @@ import {
   CHAT_TIMELINE_PROJECT_NODE,
   nextProjectCodeNumber,
   STANDALONE_TASK_SYSTEM_ACTOR_ID,
+  WORKSPACE_CHAT_MESSAGE_DELETED_EVENT,
   WORKSPACE_PROJECT_REQUEST_REVERSAL_REQUESTED,
 } from '@enterprise-platform/contracts-workspace';
 import { randomUUID } from 'node:crypto';
@@ -4106,6 +4107,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         if (!row) throw new ChatMessageNotFoundError(messageId);
         const message = mapMessage(row);
         await writeChatSignal(client, tenantId, message, actorUserId, 'deleted');
+        await writeOutbox(client, tenantId, chatMessageDeletedEvent(message, actorUserId));
         return message;
       });
     },
@@ -7187,6 +7189,8 @@ export function mentionEvent(
     aggregateId: message.id,
     payload: {
       mentionId: message.id,
+      // Cùng id với `mentionId`; ghi rõ để thông báo gắn được với tin và biến mất khi tin bị xoá.
+      messageId: message.id,
       threadId: message.channelId,
       mentionedUserIds: [...new Set(message.mentions)],
       actorUserId: message.createdBy,
@@ -7194,6 +7198,22 @@ export function mentionEvent(
       deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
       sourceType: 'workspace_chat_message',
     },
+  };
+}
+
+/**
+ * Tin bị xoá: notification-worker xoá mọi thông báo đã phát vì tin đó ("bạn được nhắc", "có tin mới"). Chỉ mang định danh,
+ * không mang nội dung tin. Ghi cùng giao dịch với việc xoá tin.
+ */
+export function chatMessageDeletedEvent(
+  message: Pick<ChatMessage, 'id' | 'channelId'>,
+  actorUserId: string,
+): OutboxInput {
+  return {
+    type: WORKSPACE_CHAT_MESSAGE_DELETED_EVENT,
+    aggregateType: 'workspace-chat-message',
+    aggregateId: message.id,
+    payload: { messageId: message.id, threadId: message.channelId, actorUserId },
   };
 }
 

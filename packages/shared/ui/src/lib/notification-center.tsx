@@ -183,7 +183,19 @@ export function NotificationProvider({ children, client: suppliedClient }: Notif
         error: undefined,
       };
     });
-  }, [client, commit, hardReload]);
+    // Sự kiện tổng hợp đi kèm việc xoá thông báo (tin nguồn bị xoá/thu hồi): danh sách đang hiện có thể còn thông báo đã biến mất ở
+    // máy chủ, nên tải lại trang đầu (đường realtime cũng làm vậy khi nhận `notification.summary-updated`).
+    if (result.events.some((event) => event.event === 'notification.summary-updated')) {
+      const seq = requestSeq.current;
+      try {
+        const page = await loadPage(stateRef.current);
+        if (seq !== requestSeq.current) return;
+        commit((stateNow) => ({ ...stateNow, notifications: page.items, nextCursor: page.nextCursor, error: undefined }));
+      } catch (error) {
+        commit((stateNow) => ({ ...stateNow, error: messageOf(error) }));
+      }
+    }
+  }, [client, commit, hardReload, loadPage]);
 
   const handleRealtimeEvent = useCallback(
     async (event: RealtimeEventEnvelope) => {
@@ -1183,6 +1195,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   assignment: 'Giao việc',
   calendar: 'Lịch',
   'calendar-reminder': 'Nhắc lịch',
+  'chat-reminder': 'Nhắc hẹn trong chat',
   comment: 'Trao đổi',
   deadline: 'Hạn xử lý',
   dispatch: 'Điều phối',

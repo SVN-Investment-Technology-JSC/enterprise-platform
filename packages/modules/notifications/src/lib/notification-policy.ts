@@ -106,6 +106,12 @@ export interface NotificationWithdrawalRule {
   readonly when?: (payload: Readonly<Record<string, unknown>>) => boolean;
   /** Sau khi gỡ, sự kiện này vẫn đi tiếp qua chính sách tạo thông báo (vd. lịch bị huỷ: gỡ thông báo cũ rồi báo huỷ). */
   readonly alsoNotify?: boolean;
+  /**
+   * `true`: tin bị XOÁ (xoá là xoá luôn): thông báo chỉ gắn với tin đó bị xoá khỏi danh sách, số chưa đọc giảm. Thông báo gộp
+   * còn tin khác thì giữ lại, bỏ id tin này và đổi sang chữ trung tính (`title`, `body`) nếu tin đang hiện là tin bị xoá.
+   * Không đặt: chỉ thay chữ trung tính và đánh dấu đã đọc, thông báo vẫn nằm trong danh sách.
+   */
+  readonly remove?: boolean;
   /** Id tin bị thu hồi trong payload; không có thì sự kiện hỏng. */
   readonly messageId: (payload: Readonly<Record<string, unknown>>) => string | undefined;
   readonly title: string;

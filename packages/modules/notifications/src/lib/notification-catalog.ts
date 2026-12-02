@@ -134,6 +134,16 @@ function chatMessageRefs(payload: Payload): Readonly<Record<string, unknown>> {
   };
 }
 
+/**
+ * Liên kết thông báo với tin của trao đổi Workspace/Quy trình để luật gỡ tìm ra thông báo khi tin bị xoá. Tin nhắn Workspace
+ * có `messageId`; sự kiện nhắc tên cũ chỉ có `mentionId` (chính là id tin, cũng là id trao đổi của Quy trình) nên lấy làm dự phòng.
+ */
+function threadMessageRefs(payload: Payload): Readonly<Record<string, unknown>> {
+  const pick = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const messageId = pick(payload.messageId) ?? pick(payload.mentionId);
+  return messageId ? { messageId, messageIds: [messageId] } : {};
+}
+
 function directPolicy(input: Omit<NotificationPolicy, 'version'>): NotificationPolicy {
   return { ...input, version: 1 };
 }
@@ -486,6 +496,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: text(payload, 'deepLink', '/workspace'),
       sourceType: text(payload, 'sourceType', 'workspace_mention'),
       sourceId: id(payload, 'mentionId'),
+      data: threadMessageRefs(payload),
     }),
     aggregation: {
       windowMinutes: 15,
@@ -514,6 +525,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         deepLink: text(payload, 'deepLink', '/workspace'),
         sourceType: text(payload, 'sourceType', 'workspace_chat_message'),
         sourceId: id(payload, 'messageId'),
+        data: threadMessageRefs(payload),
       };
     },
     aggregation: {
@@ -589,6 +601,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: text(payload, 'deepLink', '/modules/procedure'),
       sourceType: text(payload, 'sourceType', 'procedure_comment'),
       sourceId: id(payload, 'mentionId'),
+      data: threadMessageRefs(payload),
     }),
     aggregation: {
       windowMinutes: 15,
@@ -1878,8 +1891,9 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
 ];
 
 /**
- * Nguồn bị thu hồi thì gỡ nội dung khỏi thông báo đã tạo. Thu hồi tin chat nghĩa là không ai đọc lại được nội dung,
- * kể cả trong chuông thông báo; thông báo đẩy (Web Push/FCM) đã tới thiết bị thì không rút lại được.
+ * Nguồn bị thu hồi/xoá thì gỡ thông báo đã tạo. Tin chat bị thu hồi hay xoá nghĩa là không ai đọc lại được nội dung, kể cả
+ * trong chuông thông báo: với luật có `remove` thông báo biến khỏi danh sách (số chưa đọc giảm), không để lại dòng "đã thu hồi".
+ * Thông báo đẩy (Web Push/FCM) đã tới thiết bị thì máy chủ gửi bản thay thế cùng thẻ để đóng (chat lõi).
  */
 export const DEFAULT_NOTIFICATION_WITHDRAWALS: readonly NotificationWithdrawalRule[] = [
   {
@@ -1889,8 +1903,36 @@ export const DEFAULT_NOTIFICATION_WITHDRAWALS: readonly NotificationWithdrawalRu
     sourceType: 'core_chat_message',
     messageId: (payload) =>
       typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId.trim() : undefined,
-    title: 'Tin nhắn nhắc đến bạn đã được thu hồi',
-    body: 'Tin nhắn đã được thu hồi',
+    // Thu hồi cũng là xoá: thông báo "nhắc đến bạn" của tin biến khỏi chuông, không để lại dòng "đã thu hồi".
+    // Thông báo gộp còn tin nhắc khác thì ở lại với chữ trung tính (không còn chữ của tin đã thu hồi).
+    remove: true,
+    title: 'Bạn được nhắc đến trong chat nội bộ',
+    body: 'Có tin nhắn nhắc đến bạn.',
+  },
+  {
+    // Tin trong trao đổi công việc/dự án bị xoá (xoá là xoá luôn): thông báo "bạn được nhắc" và "có tin mới" của tin đó biến mất.
+    // Thông báo gộp còn tin khác thì ở lại, không còn chữ của tin đã xoá.
+    eventType: 'workspace.chat-message.deleted',
+    version: 1,
+    module: 'workspace',
+    sourceType: 'workspace_chat_message',
+    remove: true,
+    messageId: (payload) =>
+      typeof payload.messageId === 'string' && payload.messageId.trim() ? payload.messageId.trim() : undefined,
+    title: 'Trao đổi',
+    body: 'Có tin nhắn trong một trao đổi.',
+  },
+  {
+    // Trao đổi của hồ sơ quy trình bị xoá: thông báo "bạn được nhắc" của trao đổi đó biến mất.
+    eventType: 'procedure.comment.deleted',
+    version: 1,
+    module: 'procedure',
+    sourceType: 'procedure_comment',
+    remove: true,
+    messageId: (payload) =>
+      typeof payload.commentId === 'string' && payload.commentId.trim() ? payload.commentId.trim() : undefined,
+    title: 'Trao đổi trong hồ sơ quy trình',
+    body: 'Có trao đổi trong một hồ sơ quy trình.',
   },
   {
     // Bài Mạng nội bộ bị xoá (tác giả hoặc người kiểm duyệt gỡ): thông báo bài mới / thông báo công ty của bài đó không

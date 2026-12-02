@@ -4071,3 +4071,15 @@ export const PROCEDURE_LINK_OPTIONS: { readonly [K in keyof ProcedureLinkSetting
   engineStartWithoutOrgChart: PROCEDURE_LINK_ENGINE_START_WITHOUT_ORG_CHART,
   engineReasonRequired: PROCEDURE_LINK_ENGINE_REASON_REQUIRED,
 };
+
+/**
+ * Phát khi một tin trong trao đổi công việc/dự án bị xoá: thông báo chuông ("bạn được nhắc", "có tin mới") đã phát vì tin
+ * đó cũng biến mất. Chỉ mang định danh, không mang nội dung tin.
+ */
+export const WORKSPACE_CHAT_MESSAGE_DELETED_EVENT = 'workspace.chat-message.deleted';
+
+export interface WorkspaceChatMessageDeletedPayload {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly actorUserId: string;
+}

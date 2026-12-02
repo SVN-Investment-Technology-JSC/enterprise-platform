@@ -325,6 +325,14 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
       const service = new ChatService(store, new ProjectService(store));
       await expect(service.locate(actor, gone.id)).resolves.toMatchObject({ messageId: gone.id });
       await service.remove(actor, gone.id);
+      // Xoá tin ghi sự kiện cùng giao dịch để notification-worker xoá thông báo đã phát vì tin đó (không mang nội dung tin).
+      const removed = (
+        await pool.query(
+          `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'workspace.chat-message.deleted' AND aggregate_id = $1`,
+          [gone.id],
+        )
+      ).rows.map((r) => (r.payload as { payload: Record<string, unknown> }).payload);
+      expect(removed).toEqual([{ messageId: gone.id, threadId: expect.any(String), actorUserId: owner }]);
       await expect(service.locate(actor, gone.id)).rejects.toMatchObject({ statusCode: 404 });
       await expect(service.reply(actor, gone.id, { body: 'Ok' })).rejects.toMatchObject({ statusCode: 400 });
       // Xoá xong, đọc luồng qua service không còn thấy tin.
