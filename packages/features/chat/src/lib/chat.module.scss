@@ -1433,7 +1433,8 @@ $danger: #dc2626;
 
 .inputRow {
   display: flex;
-  align-items: flex-end;
+  /* Nút ảnh, đính kèm và gửi căn GIỮA theo chiều cao ô nhập (ô nhập cao 2 dòng trở lên không để nút nằm sát đáy). */
+  align-items: center;
   gap: 6px;
 }
 
