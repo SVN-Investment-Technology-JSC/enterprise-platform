@@ -7174,8 +7174,8 @@ async function writeMentionNotice(
   const muted = await mutedChatUsers(client, message.channelId, candidates);
   const mentions = candidates.filter((userId) => !muted.has(userId));
   if (mentions.length === 0) return;
-  const channel = await client.query<{ entity_type: string }>(`SELECT entity_type FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
-  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }, wantsAll, str(channel.rows[0]?.entity_type)));
+  const channel = await client.query<{ entity_type: string; entity_id: string }>(`SELECT entity_type, entity_id FROM workspace_schema.chat_channels WHERE id = $1`, [message.channelId]);
+  await writeOutbox(client, tenantId, mentionEvent({ ...message, mentions }, wantsAll, str(channel.rows[0]?.entity_type), str(channel.rows[0]?.entity_id)));
 }
 
 export function mentionEvent(
@@ -7185,6 +7185,7 @@ export function mentionEvent(
   >,
   mentionAll = false,
   entityType = '',
+  entityId = '',
 ): OutboxInput {
   return {
     type: 'workspace.mention.created',
@@ -7198,7 +7199,8 @@ export function mentionEvent(
       mentionedUserIds: [...new Set(message.mentions)].filter((userId) => userId !== CHAT_MENTION_ALL_ID),
       actorUserId: message.createdBy,
       excerpt: message.body.trim().slice(0, 160),
-      deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
+      // Mở thẳng cuộc trò chuyện trong khung chat; thiếu id (sự kiện cũ) thì về trang Workspace.
+      deepLink: entityId ? `/dashboard#chat/work/${entityId}` : '/workspace',
       sourceType: 'workspace_chat_message',
       // Loại kênh ('project' = trao đổi chung của dự án): catalog chỉ báo chuông cho kênh dự án, chat công việc đã có số chưa đọc ở biểu tượng chat.
       ...(entityType ? { entityType } : {}),
@@ -7271,7 +7273,8 @@ export function chatMessageNoticeEvent(
       recipientUserIds,
       actorUserId: message.createdBy,
       excerpt: message.body.trim().slice(0, 160) || (hasAttachment ? 'Đã gửi tệp đính kèm.' : ''),
-      deepLink: `/workspace/chat/${message.channelId}?message=${message.id}`,
+      // Mở thẳng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc"); id là công việc, hoặc dự án với trao đổi chung của dự án.
+      deepLink: `/dashboard#chat/work/${context.entityId}`,
       sourceType: 'workspace_chat_message',
     },
   };

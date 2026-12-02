@@ -77,7 +77,7 @@ describe('chatMessageNoticeEvent', () => {
         recipientUserIds: ['user-2'],
         actorUserId: 'user-1',
         excerpt: 'Anh xem giúp phần thanh toán nhé',
-        deepLink: '/workspace/chat/channel-1?message=message-1',
+        deepLink: '/dashboard#chat/work/item-1',
         sourceType: 'workspace_chat_message',
       },
     });
@@ -120,7 +120,7 @@ describe('mentionEvent', () => {
         mentionedUserIds: ['user-2'],
         actorUserId: 'user-1',
         excerpt: 'Trao đổi với @An',
-        deepLink: '/workspace/chat/channel-1?message=message-1',
+        deepLink: '/workspace',
         sourceType: 'workspace_chat_message',
       },
     });
