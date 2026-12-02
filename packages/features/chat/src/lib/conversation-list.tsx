@@ -1,6 +1,6 @@
 'use client';
 
-import { CHAT_COMPANY_TITLE, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
+import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { AtSign, BellOff, Pin, Search, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState } from 'react';
@@ -43,6 +43,7 @@ export function ConversationList({
   const [addingToGroup, setAddingToGroup] = useState<ChatConversationView | null>(null);
   const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
   const [renaming, setRenaming] = useState<{ userId: string; realName: string } | null>(null);
+  const [renamingGroup, setRenamingGroup] = useState<ChatConversationView | null>(null);
   const { byId: aliases } = useContactAliases();
   const myId = me.userId.toLowerCase();
 
@@ -93,6 +94,7 @@ export function ConversationList({
         conversation.kind === 'direct' && conversation.peerUserId
           ? () => setRenaming({ userId: conversation.peerUserId as string, realName: nameOf(conversation.peerUserId as string) })
           : undefined,
+      onRenameGroup: conversation.kind === 'group' ? () => setRenamingGroup(conversation) : undefined,
       canDelete: conversation.kind !== 'company',
       onPin: (pinned) => void setConversationPrefs(conversation.id, { pinned }),
       onMarkUnread: (unread) =>
@@ -232,6 +234,24 @@ export function ConversationList({
           description="Chỉ mình bạn thấy tên này, trong danh sách trò chuyện 1-1. Tên thật và tên trong nhóm không thay đổi."
           onSave={(alias) => saveAlias(renaming.userId, alias)}
           onClose={() => setRenaming(null)}
+        />
+      ) : null}
+      {renamingGroup ? (
+        <AliasDialog
+          realName={renamingGroup.title ?? ''}
+          initial={renamingGroup.title ?? ''}
+          title="Đổi tên nhóm"
+          description="Mọi thành viên trong nhóm đều thấy tên mới."
+          fieldLabel="Tên nhóm"
+          clearLabel={null}
+          showRealName={false}
+          maxLength={CHAT_MAX_TITLE_LENGTH}
+          onSave={async (name) => {
+            const title = name?.trim();
+            if (!title) throw new Error('Tên nhóm không được để trống.');
+            upsert(await chatApi.update(renamingGroup.id, { title }));
+          }}
+          onClose={() => setRenamingGroup(null)}
         />
       ) : null}
       {deleting ? (

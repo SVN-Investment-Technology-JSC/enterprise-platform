@@ -186,9 +186,9 @@ $danger: #dc2626;
   bottom: 88px;
   display: flex;
   flex-direction: column;
-  /* Khoảng 70% màn hình thực tế; đã có nút thu nhỏ/phóng to nên không cần giữ nhỏ. */
+  /* Rộng ~70%, cao ~82% màn hình thực tế; đã có nút thu nhỏ/phóng to nên không cần giữ nhỏ. */
   width: min(max(70vw, 720px), calc(100vw - 32px));
-  height: min(max(70vh, 520px), calc(100vh - 96px));
+  height: min(max(82vh, 560px), calc(100vh - 96px));
   overflow: hidden;
   border: 1px solid $border;
   border-radius: 16px;
