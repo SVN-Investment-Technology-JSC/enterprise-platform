@@ -257,6 +257,14 @@ describe('POST /timesheet-months/:month/close-requests', () => {
     expect(data.month.requestsClosedAt).not.toBeNull();
   });
 
+  it('chốt đơn từ tính công của tháng luôn (không cần bấm Tính công riêng), sau khi đã chốt đơn từ', async () => {
+    const { controller, audits } = setup(['hrm.timesheet.calculate']);
+    await controller.closeRequests(req, PAST);
+    expect(calculateTimesheet).toHaveBeenCalledTimes(1);
+    expect(audits).toEqual(expect.arrayContaining(['TIMESHEET_REQUESTS_CLOSED', 'TIMESHEET_CALCULATED']));
+    expect(audits.indexOf('TIMESHEET_REQUESTS_CLOSED')).toBeLessThan(audits.indexOf('TIMESHEET_CALCULATED'));
+  });
+
   it('phản hồi sau chốt đơn từ không nạp bảng công để tính điều kiện chốt công (tốn nhiều nhất)', async () => {
     const { controller, calls } = setup(['hrm.timesheet.calculate']);
     const { data } = await controller.closeRequests(req, PAST);

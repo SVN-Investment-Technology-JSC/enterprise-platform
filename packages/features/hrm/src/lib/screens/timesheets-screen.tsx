@@ -48,14 +48,14 @@ const CLOSE_TEXT: Record<
     confirm: 'Xác nhận chốt đơn từ',
     path: 'close-requests',
     description:
-      'Từ lúc chốt, không tạo, sửa hay duyệt đơn nào có ngày thuộc tháng này.',
+      'Từ lúc chốt, không tạo, sửa hay duyệt đơn nào có ngày thuộc tháng này. Hệ thống tính công của tháng luôn, không cần bấm Tính công riêng.',
   },
   lock: {
     title: 'Chốt công',
     confirm: 'Xác nhận chốt công',
     path: 'close',
     description:
-      'Tính lại và khóa bảng công của tháng để phục vụ tính lương. Sau khi chốt không thể chỉnh sửa.',
+      'Khóa bảng công và chốt quỹ nghỉ bù của nhân viên theo số liệu làm thêm của tháng, để phục vụ tính lương. Sau khi chốt không thể chỉnh sửa.',
   },
   reopen: {
     title: 'Mở lại tháng công',
