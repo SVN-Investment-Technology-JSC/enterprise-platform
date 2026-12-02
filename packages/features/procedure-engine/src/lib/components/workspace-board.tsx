@@ -278,6 +278,7 @@ export function WorkspaceBoard({
   loadHistory,
   loadInstance,
   loadAttachments,
+  attachmentsVersion = 0,
 }: {
   /**
    * Hồ sơ lịch sử 1Office theo trang (`GET /v1/history`): hiện dưới danh sách ở các tab Hoàn thành / Đã huỷ / Tất cả.
@@ -287,10 +288,12 @@ export function WorkspaceBoard({
   /** Nạp một hồ sơ theo id: mở thẳng hồ sơ lịch sử qua đường dẫn (`#workspace/<id>`), vì nó không có trong `instances`. */
   loadInstance?: (instanceId: string) => Promise<ProcedureInstance>;
   /**
-   * Tệp của một hồ sơ theo id (`GET /v1/instances/:id/attachments`). Dùng cho hồ sơ lịch sử 1Office đang mở: tệp của nó
-   * không có trong `attachments` (màn cha chỉ nạp tệp của hồ sơ trong `instances`). Vắng thì hồ sơ lịch sử không có tệp.
+   * Tệp của một hồ sơ theo id (`GET /v1/instances/:id/attachments`). Bảng nạp tệp của hồ sơ ĐANG MỞ khi mở nó (kể cả
+   * hồ sơ lịch sử 1Office), không nạp trước cho cả danh sách. Vắng thì chỉ dùng `attachments` truyền vào.
    */
   loadAttachments?: (instanceId: string) => Promise<ProcedureAttachment[]>;
+  /** Tăng mỗi khi màn cha nạp lại sau một thao tác: bảng nạp lại tệp của hồ sơ đang mở. */
+  attachmentsVersion?: number;
   /**
    * Giao diện mới: nạp lại danh sách sau khi duyệt / không duyệt hàng loạt trên bảng (vắng thì nạp lại từng hồ sơ đã chọn
    * bằng `onRefreshInstance`).
@@ -591,34 +594,41 @@ export function WorkspaceBoard({
     : undefined;
   // Vào phòng thời gian thực của hồ sơ đang mở; màn cha nghe `procedure.instance.changed` và nạp lại.
   useEffect(() => (selected?.id ? retainProcedureRoom(selected.id) : undefined), [selected?.id]);
-  // Hồ sơ lịch sử 1Office đang mở: tệp của nó nạp riêng theo id rồi ghép vào danh sách tệp (đếm ở tab, liệt kê ở
-  // "Tệp & tài liệu"). Đổi sang hồ sơ khác trước khi nạp xong thì bỏ kết quả cũ.
-  const historySelectedId = selected && isProcedureHistoryInstance(selected) ? selected.id : undefined;
-  const [historyFiles, setHistoryFiles] = useState<{
+  // Tệp của hồ sơ đang mở (cả hồ sơ lịch sử 1Office) nạp riêng theo id khi mở hồ sơ, rồi ghép vào danh sách tệp
+  // (đếm ở tab, liệt kê ở "Tệp & tài liệu"). Không nạp trước cho cả danh sách: người có quyền xem hàng nghìn hồ sơ
+  // sẽ bắn hàng nghìn request mỗi lần tải. Đổi sang hồ sơ khác trước khi nạp xong thì bỏ kết quả cũ; `attachmentsVersion`
+  // đổi (màn cha vừa nạp lại sau thao tác) thì nạp lại tệp của hồ sơ đang mở.
+  const attachmentsSelectedId = selected?.id;
+  const [fetchedFiles, setFetchedFiles] = useState<{
     readonly instanceId: string;
     readonly files: readonly ProcedureAttachment[];
   }>();
   useEffect(() => {
-    if (!historySelectedId || !loadAttachments) return;
+    if (!attachmentsSelectedId || !loadAttachments) return;
     let live = true;
-    loadAttachments(historySelectedId)
+    loadAttachments(attachmentsSelectedId)
       .then((files) => {
-        if (live) setHistoryFiles({ instanceId: historySelectedId, files });
+        if (live) setFetchedFiles({ instanceId: attachmentsSelectedId, files });
       })
       .catch(() => {
-        if (live) setHistoryFiles({ instanceId: historySelectedId, files: [] });
+        // Lỗi tạm thời: giữ tệp đã nạp của chính hồ sơ này (nếu có), lần nạp sau sẽ kéo về.
+        if (live) {
+          setFetchedFiles((current) =>
+            current?.instanceId === attachmentsSelectedId
+              ? current
+              : { instanceId: attachmentsSelectedId, files: [] },
+          );
+        }
       });
     return () => {
       live = false;
     };
-  }, [historySelectedId, loadAttachments]);
-  const attachments = useMemo(
-    () =>
-      historyFiles && historyFiles.instanceId === historySelectedId
-        ? [...engineAttachments, ...historyFiles.files]
-        : engineAttachments,
-    [engineAttachments, historyFiles, historySelectedId],
-  );
+  }, [attachmentsSelectedId, loadAttachments, attachmentsVersion]);
+  const attachments = useMemo(() => {
+    if (!fetchedFiles || fetchedFiles.instanceId !== attachmentsSelectedId) return engineAttachments;
+    const known = new Set(fetchedFiles.files.map((file) => file.id));
+    return [...engineAttachments.filter((file) => !known.has(file.id)), ...fetchedFiles.files];
+  }, [engineAttachments, fetchedFiles, attachmentsSelectedId]);
   // Tên người tải tệp: theo sơ đồ tổ chức, thiếu thì theo nhật ký của hồ sơ (người đã nghỉ, dữ liệu 1Office).
   const memberNames = useMemo(
     () => new Map((organization?.members ?? []).map((member) => [member.userId, member.displayName])),

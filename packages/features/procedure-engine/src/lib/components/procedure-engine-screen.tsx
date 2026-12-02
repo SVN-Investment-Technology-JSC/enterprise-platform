@@ -1,7 +1,6 @@
 'use client';
 
 import type {
-  ProcedureAttachment,
   ProcedureAttributeValue,
   ProcedureDefinition,
   ProcedureInstance,
@@ -67,6 +66,7 @@ import {
   startProcedureInstance,
 } from '../procedure-api';
 import { loadOrganization } from '../organization-api';
+import { usePendingLinkRefresh } from '../use-pending-link-refresh';
 import { mergeInstances, useProcedureLive } from '../use-procedure-live';
 import { loadWorkItemProjectId, type ProjectWorkItemInput } from '../workspace-api';
 import { ApprovalExceptionEditor } from './approval-exception-editor';
@@ -134,7 +134,8 @@ export function ProcedureEngineScreen() {
   /** Thông báo việc đã xong, ví dụ mã hồ sơ vừa mở. Lỗi vẫn đi đường `error`. */
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState<string>();
-  const [attachments, setAttachments] = useState<ProcedureAttachment[]>([]);
+  /** Tăng mỗi lần nạp lại đầy đủ: bảng nạp lại tệp của hồ sơ đang mở (tệp không còn nạp trước cho cả danh sách). */
+  const [attachmentsVersion, setAttachmentsVersion] = useState(0);
   const [homePath, setHomePath] = useState('/');
   const [settings, setSettings] = useState<ProcedureSettingsSnapshot>();
   const [savingCards, setSavingCards] = useState(false);
@@ -206,13 +207,9 @@ export function ProcedureEngineScreen() {
       setOrganization(organizationData);
       setMaterialCatalog(materials);
       setAssetCatalog(assets);
-
-      // Tải đính kèm cho MỌI hồ sơ nhìn thấy được, không chỉ hồ sơ đang chạy:
-      // AC-ATT-05 yêu cầu tra cứu lại tài liệu sau khi hồ sơ đã kết thúc.
-      const files = await Promise.all(
-        procedureData.instances.map((item) => loadProcedureAttachments(item.id).catch(() => [])),
-      );
-      setAttachments(files.flat());
+      // Tệp đính kèm KHÔNG nạp trước cho cả danh sách (người xem hàng nghìn hồ sơ sẽ bắn hàng nghìn request): bảng nạp
+      // tệp của hồ sơ khi mở nó, kể cả hồ sơ đã kết thúc (AC-ATT-05), và nạp lại khi `attachmentsVersion` đổi.
+      setAttachmentsVersion((current) => current + 1);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -279,8 +276,8 @@ export function ProcedureEngineScreen() {
       operation: () => Promise<unknown>,
       /**
        * Nạp lại nền, không bắt người dùng chờ: form tạo đơn đóng ngay khi hồ
-       * sơ đã mở, danh sách tự cập nhật sau. Nạp lại cả workspace (kèm đính
-       * kèm của mọi hồ sơ) có lúc mất nhiều giây.
+       * sơ đã mở, danh sách tự cập nhật sau. Nạp lại cả workspace (kèm sơ đồ
+       * tổ chức và danh mục) có lúc mất nhiều giây.
        */
       options?: { readonly reloadInBackground?: boolean },
     ) => {
@@ -409,16 +406,12 @@ export function ProcedureEngineScreen() {
     await reload();
   };
 
-  // Hồ sơ gắn dự án chờ Workspace tạo công việc qua sự kiện (vài giây): nạp lại
-  // định kỳ tới khi có kết quả, để tên hồ sơ có mã công việc mà không cần F5.
+  // Hồ sơ gắn dự án chờ Workspace tạo công việc qua sự kiện (vài giây): làm mới nhẹ (chỉ `/workspace`), giãn dần rồi
+  // dừng, để tên hồ sơ có mã công việc mà không cần F5. Hồ sơ không gắn công việc thì không có gì để chờ.
   const hasPendingWorkspaceLink = Boolean(
     workspace?.instances.some((instance) => instance.workspaceLink?.status === 'pending'),
   );
-  useEffect(() => {
-    if (!hasPendingWorkspaceLink) return;
-    const timer = setTimeout(() => void reload(), 3000);
-    return () => clearTimeout(timer);
-  }, [hasPendingWorkspaceLink, workspace, reload]);
+  usePendingLinkRefresh({ pending: hasPendingWorkspaceLink, refresh: refreshList });
 
   const start = (
     definition: ProcedureDefinition,
@@ -714,7 +707,7 @@ export function ProcedureEngineScreen() {
           actorName={workspace.actor.name}
           actorId={workspace.actor.id}
           organization={organization}
-          attachments={attachments}
+          attachmentsVersion={attachmentsVersion}
           definitions={workspace.definitions}
           instances={workspace.instances}
           // Lịch sử 1Office: server cắt trang, không đi kèm `/workspace` (Dashboard và các module khác không nạp nó).
