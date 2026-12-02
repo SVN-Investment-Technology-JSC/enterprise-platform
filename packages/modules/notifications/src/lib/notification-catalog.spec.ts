@@ -171,16 +171,12 @@ describe('workspace project and document notifications', () => {
     expect(resolved?.template.body).toBe('Dự án "Dự án A" đã chuyển sang trạng thái Tạm dừng.');
   });
 
-  it('gives each document version its own source so a second version can notify again', async () => {
-    const first = await registry.resolve(
+  it('does not notify anyone about published documents: they are only stored in the project archive', async () => {
+    const published = await registry.resolve(
       event('workspace.document.published', { documentId: 'doc-1', versionId: 'v1', name: 'Bản vẽ', recipientUserIds: ['user-b'] }),
       directory(),
     );
-    const second = await registry.resolve(
-      event('workspace.document.published', { documentId: 'doc-1', versionId: 'v2', name: 'Bản vẽ', recipientUserIds: ['user-b'] }),
-      directory(),
-    );
-    expect(first?.template.sourceId).not.toBe(second?.template.sourceId);
+    expect(published).toBeFalsy();
   });
 });
 
