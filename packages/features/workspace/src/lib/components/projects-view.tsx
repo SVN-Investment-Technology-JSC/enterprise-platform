@@ -73,6 +73,7 @@ import { useRelatedObjectKinds } from './use-related-object-kinds';
 import { finishProjectCreate } from '../related-objects-link';
 import { TabOverview } from './tab-overview';
 import { TabWork } from './tab-work';
+import type { PatchItem, QuickItemAccess } from './project-quick-work-item';
 import { useProgressReport } from './use-progress-report';
 import { useProjectChatWrite, useProjectUnread } from './use-project-chat';
 import { useWorkItemStatusActions, workItemQuickAction } from './use-work-item-status-actions';
@@ -1010,6 +1011,24 @@ export function ProjectsView({
   });
   const { changeStatusWithToast, promptBlockedReason, changeStatus: changeItemStatus } = statusActions;
 
+  /** Quyền của người xem, cho các chip sửa nhanh (trạng thái, ưu tiên) ngay trên bảng công việc. */
+  const itemAccess = useMemo<QuickItemAccess>(
+    () => ({ me, canWrite, canManage, canCancel: canCancelItem, archived }),
+    [me, canWrite, canManage, canCancelItem, archived],
+  );
+  /** Sửa nhanh một trường của công việc (vd. mức ưu tiên) rồi tải lại chi tiết dự án; lỗi báo bằng thông báo. */
+  const patchWorkItem = useCallback<PatchItem>(
+    async (item, body, fallback) => {
+      try {
+        await api.updateWorkItem(item.id, body);
+        if (openId) await refreshDetail(openId);
+      } catch (cause) {
+        toast.error((cause as { message?: string })?.message ?? fallback);
+      }
+    },
+    [openId, refreshDetail],
+  );
+
   /**
    * Nút nhanh trên đầu trang công việc cho người thực hiện (phụ trách hoặc cùng làm): bắt đầu khi chưa
    * làm, hoàn thành khi đang làm / chờ duyệt. Việc đã huỷ hiệu lực hay không phải của mình thì không hiện.
@@ -1323,6 +1342,8 @@ export function ProjectsView({
                   onAddRoot={openItemForm}
                   onMenu={openItemMenu}
                   onChangeStatus={changeItemStatus}
+                  access={itemAccess}
+                  onPatchItem={patchWorkItem}
                   onSetProgress={setItemProgress}
                   onReportQuantity={reportQuantity}
                 />

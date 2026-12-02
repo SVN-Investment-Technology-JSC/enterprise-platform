@@ -37,6 +37,12 @@ import { initials } from './project-header';
 import { TabKanban } from './tab-kanban';
 import { useDirectory } from './use-directory';
 import { ProgressCell } from './inline-cells';
+import {
+  QuickPriorityCell,
+  QuickStatusCell,
+  type PatchItem,
+  type QuickItemAccess,
+} from './project-quick-work-item';
 import { progressCellMode } from '../progress-cell-rules';
 import { Tooltip } from './tooltip';
 import { useFillViewportHeight } from './use-fill-viewport';
@@ -203,11 +209,20 @@ export interface TabWorkProps {
   /** Chuột phải trên một dòng: cùng menu lệnh với cây công việc trước đây. */
   readonly onMenu: (item: WorkItem, at: { x: number; y: number }) => void;
   readonly onChangeStatus: (item: WorkItem, next: WorkItemStatus) => Promise<void>;
+  /**
+   * Quyền của người xem với dự án và hàm sửa nhanh một trường: có cả hai thì chip Trạng thái và Ưu tiên đổi được ngay trên
+   * dòng (như ở trang Công việc của tôi); vắng thì hai cột chỉ hiện nhãn.
+   */
+  readonly access?: QuickItemAccess;
+  readonly onPatchItem?: PatchItem;
   /** Đặt tiến độ nhập tay cho một việc (`null`: về tự động). Vắng thì cột tiến độ chỉ xem. */
   readonly onSetProgress?: (item: WorkItem, next: number | null) => Promise<void>;
   /** Báo khối lượng đã làm cho việc tính tiến độ theo khối lượng (mở hộp báo cáo). */
   readonly onReportQuantity?: (item: WorkItem) => void;
 }
+
+/** Bấm vào chip trong dòng không được mở chi tiết công việc của dòng đó. */
+const stopRowOpen = (event: MouseEvent) => event.stopPropagation();
 
 /**
  * Tab Công việc của dự án: thanh công cụ (kiểu xem, bộ lọc, nút thêm) và bảng
@@ -229,9 +244,13 @@ function TabWorkImpl({
   onAddRoot,
   onMenu,
   onChangeStatus,
+  access,
+  onPatchItem,
   onSetProgress,
   onReportQuantity,
 }: TabWorkProps) {
+  /** Giữ tham chiếu ổn định cho các chip trong bảng. */
+  const statusActions = useMemo(() => ({ changeStatus: onChangeStatus }), [onChangeStatus]);
   const directory = useDirectory();
   const tags = useTags();
   // Trạng thái xem nằm trong Redux theo dự án (xem work-table-store): quay lại tab vẫn đúng trang, bộ lọc, nhánh thu gọn.
@@ -832,29 +851,40 @@ function TabWorkImpl({
                             );
                           case 'priority':
                             return (
-<td key="priority" className={styles.wbsColPriority}>
-                        {row.hasChildren ? null : (
-                          <span
-                            className={styles.pill}
-                            style={{
-                              background: PRIORITY_TONE[item.priority].bg,
-                              color: PRIORITY_TONE[item.priority].fg,
-                            }}
-                          >
-                            {PRIORITY_LABELS[item.priority]}
-                          </span>
-                        )}
+<td key="priority" className={styles.wbsColPriority} onClick={access && onPatchItem ? stopRowOpen : undefined}>
+                        {row.hasChildren ? null : (() => {
+                          const label = (
+                            <span
+                              className={styles.pill}
+                              style={{
+                                background: PRIORITY_TONE[item.priority].bg,
+                                color: PRIORITY_TONE[item.priority].fg,
+                              }}
+                            >
+                              {PRIORITY_LABELS[item.priority]}
+                            </span>
+                          );
+                          return access && onPatchItem ? (
+                            <QuickPriorityCell item={item} access={access} onPatch={onPatchItem} fallback={label} />
+                          ) : (
+                            label
+                          );
+                        })()}
                       </td>
                             );
                           case 'status':
                             return (
-<td key="status" className={styles.wbsColStatus}>
-                        <span
-                          className={styles.pill}
-                          style={{ background: tone.bg, color: tone.fg }}
-                        >
-                          {workItemStatusLabel(item)}
-                        </span>
+<td key="status" className={styles.wbsColStatus} onClick={access ? stopRowOpen : undefined}>
+                        {access ? (
+                          <QuickStatusCell item={item} access={access} statusActions={statusActions} />
+                        ) : (
+                          <span
+                            className={styles.pill}
+                            style={{ background: tone.bg, color: tone.fg }}
+                          >
+                            {workItemStatusLabel(item)}
+                          </span>
+                        )}
                         {item.status === 'blocked' && !item.reversal ? (
                           <BlockedReasonMark reason={item.blockedReason} />
                         ) : null}
