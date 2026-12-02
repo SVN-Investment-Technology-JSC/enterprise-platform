@@ -17,6 +17,7 @@ import {
   calendarWeeks,
   textOnlyClass,
   isFutureDay,
+  hasPendingRequest,
   isHolidayDay,
   isLateOrEarly,
   monthCellNumber,
@@ -101,6 +102,13 @@ export function MyTimesheetCalendar({
                           : ''
                       }`}
                     >
+                      {hasPendingRequest(day) && (
+                        <span
+                          data-testid="cell-pending"
+                          aria-hidden
+                          className="absolute bottom-1 right-1 size-1.5 rounded-full bg-amber-500"
+                        />
+                      )}
                       {date === today && (
                         <span className="absolute right-0.5 top-0.5 rounded bg-blue-600 px-1 py-px text-[9px] font-bold leading-none text-white">
                           Hôm nay
@@ -145,9 +153,10 @@ export function MonthNumberLegend() {
     { text: '1CT', tone: 'text-emerald-700', label: 'Công tác' },
     { text: '0', tone: 'text-emerald-700', label: 'Nghỉ không lương' },
     { text: '0', tone: 'text-red-600', label: 'Thiếu dữ liệu chấm công' },
-    { text: '1', tone: 'text-red-600', label: 'Đi trễ, về sớm hoặc thiếu công (xem cột Công thiếu)' },
+    { text: '0.49', tone: 'text-red-600', label: 'Đi trễ, về sớm hoặc thiếu công (số công thực tế theo giờ chấm)' },
     { text: 'ON', tone: 'text-sky-700', label: 'Làm việc từ xa cả ngày (đơn đã duyệt, không tính cơm ca)' },
     { text: 'ON/2', tone: 'text-sky-700', label: 'Nửa ngày làm việc từ xa (nửa còn lại làm tại văn phòng)' },
+    { text: '●', tone: 'text-amber-500', label: 'Có đơn chờ duyệt (số công tính lại khi đơn được duyệt)' },
   ];
   return (
     <ul aria-label="Chú thích số công" className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-600">

@@ -64,6 +64,11 @@ export function isFutureDay(day: HrmBoardDay, today: string): boolean {
   return day.status === 'FUTURE' || day.date > today;
 }
 
+/** Ngày có đơn chờ duyệt: số công chưa tính theo đơn đó, sẽ tính lại khi đơn được duyệt. */
+export function hasPendingRequest(day: Pick<HrmBoardDay, 'requests'> | undefined): boolean {
+  return Boolean(day?.requests?.some((r) => r.status === 'PENDING'));
+}
+
 /** Ngày lễ của công ty (kể cả đã đặt trước hoặc lặp hằng năm): trạng thái hoặc loại ngày là lễ. */
 export function isHolidayDay(day: Pick<HrmBoardDay, 'kind' | 'status'>): boolean {
   return day.kind === 'HOLIDAY' || day.status === 'HOLIDAY';

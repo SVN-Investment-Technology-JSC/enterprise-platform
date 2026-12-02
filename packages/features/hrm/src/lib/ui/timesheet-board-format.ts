@@ -258,6 +258,8 @@ export function boardDayTooltip(day: HrmBoardDay | undefined): string {
   if (day.earlyLeaveMinutes > 0) lines.push(`Về sớm: ${day.earlyLeaveMinutes} phút`);
   if (day.otMinutes > 0) lines.push(`OT: ${formatMinutes(day.otMinutes)}`);
   if (day.anomalies.length > 0) lines.push(day.anomalies.map(anomalyLabel).join('; '));
+  if (day.requests?.some((r) => r.status === 'PENDING'))
+    lines.push('Có đơn chờ duyệt: số công chưa tính theo đơn, sẽ tính lại khi đơn được duyệt');
   const remote = remoteOnSymbol(day);
   if (remote === REMOTE_ON_HALF_SYMBOL)
     lines.push(`${remote}: nửa ngày ${REMOTE_ON_LABEL.toLowerCase()} (đơn đã duyệt), nửa ngày còn lại làm tại văn phòng`);

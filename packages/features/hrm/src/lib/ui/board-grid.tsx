@@ -12,6 +12,7 @@ import {
   compactTotals,
   gridCellView,
   isFutureDay,
+  hasPendingRequest,
   isHolidayDay,
   isLateOrEarly,
 } from './my-timesheet-format';
@@ -259,6 +260,13 @@ export function BoardGrid({
                         onClick={() => onSelectDay(emp.employeeId, c.date)}
                         className="relative flex h-10 w-full cursor-pointer items-center justify-center text-[11px] leading-none hover:bg-blue-100/60"
                       >
+                        {hasPendingRequest(day) && (
+                          <span
+                            data-testid="cell-pending"
+                            aria-hidden
+                            className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-amber-500"
+                          />
+                        )}
                         {view.type === 'units' && (
                           <span
                             data-testid="cell-units"
