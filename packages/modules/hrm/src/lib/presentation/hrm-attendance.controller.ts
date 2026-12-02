@@ -43,6 +43,7 @@ import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { throwWhyNotRejectable } from '../infrastructure/hrm-request-reject.js';
 import { rejectionNote, requireDate, requireUuid } from '../infrastructure/hrm-validation.js';
 import { ingestEvent } from '../infrastructure/hrm-attendance-ingest.js';
+import { adjustAttendanceByHr } from '../infrastructure/hrm-attendance-adjust.js';
 import { effectiveLocationRule, loadAttendanceLocationSettings } from '../infrastructure/hrm-attendance-location.js';
 import {
   lockEmployee,
@@ -361,8 +362,15 @@ export class HrmAttendanceController {
     const where = `a.tenant_id=$1 AND ($2::uuid IS NULL OR a.employee_id=$2) AND a.work_date BETWEEN $3::date AND $4::date`;
     const [events, count] = await Promise.all([
       pool.query(
-        `SELECT a.id,a.employee_id,e.employee_code,e.full_name,to_char(a.work_date,'YYYY-MM-DD') AS work_date,a.occurred_at,a.event_kind,a.source,a.evidence,a.voided_by_correction_id
+        `SELECT a.id,a.employee_id,e.employee_code,e.full_name,to_char(a.work_date,'YYYY-MM-DD') AS work_date,a.occurred_at,a.event_kind,a.source,a.evidence,a.voided_by_correction_id,
+                vc.reason AS voided_reason, vc.reason_name AS voided_reason_name, vc.approved_at AS voided_at, vu.full_name AS voided_by_name,
+                ac.reason AS added_reason, au.full_name AS added_by_name
         FROM hrm_schema.attendance_events a LEFT JOIN hrm_schema.employee_directory e ON e.tenant_id=a.tenant_id AND e.employee_id=a.employee_id
+        -- Lịch sử điều chỉnh: lượt bị huỷ trỏ tới bản ghi điều chỉnh (lý do, người làm); lượt do điều chỉnh tạo ra trỏ về cùng bản ghi.
+        LEFT JOIN hrm_schema.attendance_corrections vc ON vc.tenant_id=a.tenant_id AND vc.id=a.voided_by_correction_id
+        LEFT JOIN core_schema.users vu ON vu.id=vc.approved_by
+        LEFT JOIN hrm_schema.attendance_corrections ac ON ac.tenant_id=a.tenant_id AND a.evidence->>'adjustedByHr'='true' AND ac.id::text=a.evidence->>'correctionId'
+        LEFT JOIN core_schema.users au ON au.id=ac.approved_by
         WHERE ${where} ORDER BY a.occurred_at DESC,a.id DESC LIMIT $5 OFFSET $6`,
         [...params, size, (page - 1) * size],
       ),
@@ -375,6 +383,47 @@ export class HrmAttendanceController {
       data: events.rows,
       meta: { total: count.rows[0].total, page, pageSize: size },
     };
+  }
+
+  /**
+   * HR điều chỉnh dữ liệu chấm công của một ngày (huỷ lượt chấm thừa, thêm giờ còn thiếu) kèm lý do bắt buộc và lịch sử, không cần sửa
+   * cơ sở dữ liệu. Cần quyền `hrm.attendance.adjust`; ngày thuộc tháng đã chốt đơn từ hoặc đã khoá thì bị chặn (xem `adjustAttendanceByHr`).
+   */
+  @Post('attendance-events/adjust')
+  async adjustEvents(
+    @Req() req: Request,
+    @Body()
+    body: {
+      employeeId?: string;
+      workDate?: string;
+      reason?: string;
+      voidEventIds?: unknown;
+      addPunches?: unknown;
+    },
+  ) {
+    const { pool, tenantId, principal } = await this.ctx.getContext(req, 'hrm.attendance.adjust');
+    const employeeId = requireUuid(body?.employeeId, 'employeeId');
+    const workDate = requireDate(body?.workDate, 'workDate');
+    const voidEventIds = Array.isArray(body?.voidEventIds) ? body.voidEventIds.map((id) => requireUuid(id, 'voidEventIds')) : [];
+    const rawPunches = Array.isArray(body?.addPunches) ? body.addPunches : [];
+    const addPunches = rawPunches.map((item) => {
+      const kind = (item as { kind?: unknown })?.kind;
+      const at = (item as { at?: unknown })?.at;
+      const ms = typeof at === 'string' ? Date.parse(at) : Number.NaN;
+      if ((kind !== 'IN' && kind !== 'OUT') || !Number.isFinite(ms) || ms > Date.now())
+        throw new BadRequestException('Giờ chấm thêm phải là giờ vào hoặc giờ ra hợp lệ và không ở tương lai');
+      return { kind: kind as 'IN' | 'OUT', at: new Date(ms).toISOString() };
+    });
+    const result = await hrmTransaction(pool, (db) =>
+      adjustAttendanceByHr(db, tenantId, principal.userId, {
+        employeeId,
+        workDate,
+        reason: typeof body?.reason === 'string' ? body.reason : '',
+        voidEventIds,
+        addPunches,
+      }),
+    );
+    return { data: result };
   }
 
   @Get('attendance/:attendanceId')

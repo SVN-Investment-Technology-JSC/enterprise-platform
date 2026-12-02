@@ -161,6 +161,11 @@ export const HRM_PERMISSION_ACTIONS = [
     label: 'Nhập sự kiện từ máy chấm công',
   },
   {
+    key: 'hrm.attendance.adjust',
+    group: 'Nhân sự & Công · Ca và công',
+    label: 'Điều chỉnh dữ liệu chấm công (huỷ lượt chấm thừa, thêm giờ chấm, có lịch sử)',
+  },
+  {
     key: 'hrm.time.configure',
     group: 'Nhân sự & Công · Ca và công',
     label: 'Cấu hình công, IP, GPS, lịch nghỉ',
@@ -986,6 +991,7 @@ export function expandTenantActions(actions: readonly string[]): string[] {
       'hrm.attendance.read': ['hrm.attendance.read.unit'],
       'hrm.attendance.export': ['hrm.attendance.read.unit'],
       'hrm.attendance.import': ['hrm.attendance.read'],
+      'hrm.attendance.adjust': ['hrm.attendance.read'],
       'hrm.timesheet.read': ['hrm.timesheet.read.unit'],
       'hrm.leave.manage': ['hrm.leave.read'],
       'hrm.comp_off.convert': ['hrm.comp_off.view'],

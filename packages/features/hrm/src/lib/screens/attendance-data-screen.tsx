@@ -2,6 +2,9 @@
 
 import { PageTitle } from '../ui/page-title';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { useHrmPermissions } from '../hrm-permissions';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Download, Loader2, Search } from 'lucide-react';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../hrm-api';
@@ -17,6 +20,7 @@ import {
   buildAttendanceQuery,
   eventKindLabel,
   extractEventEvidence,
+  punchIsoOf,
   validateAttendanceRange,
   type AttendanceDataRow,
   type AttendanceFilters,
@@ -63,11 +67,109 @@ function defaultFilters(): AttendanceFilters {
   return { from, to, q: '', status: '' };
 }
 
-/** Lượt quẹt gốc của một ngày công; chỉ gọi API khi được mở. */
+/** Gửi điều chỉnh của HR (huỷ lượt chấm thừa, thêm giờ chấm) cho một ngày công, kèm lý do bắt buộc. */
+async function postAdjust(body: {
+  employeeId: string;
+  workDate: string;
+  reason: string;
+  voidEventIds?: string[];
+  addPunches?: { kind: 'IN' | 'OUT'; at: string }[];
+}) {
+  await hrmFetch('/attendance-events/adjust', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** Hộp thêm giờ chấm còn thiếu (ví dụ quên chấm ra) cho một ngày công, có lý do bắt buộc; lưu vào lịch sử điều chỉnh. */
+function AddPunchDialog({
+  employeeId,
+  workDate,
+  open,
+  onClose,
+  onDone,
+}: {
+  employeeId: string;
+  workDate: string;
+  open: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [kind, setKind] = useState<'IN' | 'OUT'>('OUT');
+  const [time, setTime] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const at = punchIsoOf(workDate, time);
+  const submit = async () => {
+    if (!at) return setError('Nhập giờ chấm theo dạng giờ:phút (ví dụ 17:05).');
+    if (reason.trim().length < 3) return setError('Nhập lý do điều chỉnh (ít nhất 3 ký tự).');
+    setBusy(true);
+    setError('');
+    try {
+      await postAdjust({ employeeId, workDate, reason: reason.trim(), addPunches: [{ kind, at }] });
+      toast.success({ title: 'Đã thêm giờ chấm và lưu lịch sử điều chỉnh' });
+      setTime('');
+      setReason('');
+      onDone();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Không điều chỉnh được.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Thêm giờ chấm ngày {formatDateVn(workDate)}</DialogTitle>
+          <DialogDescription>Giờ chấm thêm được lưu kèm lý do và người điều chỉnh; chấm công của ngày được tính lại.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div className="flex gap-2" role="group" aria-label="Loại giờ chấm">
+            {(['IN', 'OUT'] as const).map((value) => (
+              <Button key={value} type="button" size="sm" variant={kind === value ? 'default' : 'outline'} onClick={() => setKind(value)}>
+                {eventKindLabel(value)}
+              </Button>
+            ))}
+          </div>
+          <label className="block space-y-1">
+            <span className="text-slate-600">Giờ chấm (giờ Việt Nam)</span>
+            <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Giờ chấm" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-slate-600">Lý do điều chỉnh</span>
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ví dụ: quên chấm ra, có xác nhận của quản lý" aria-label="Lý do điều chỉnh" />
+          </label>
+          {error ? <p role="alert" className="text-red-700">{error}</p> : null}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Quay lại</Button>
+            <Button type="button" onClick={() => void submit()} disabled={busy}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              <span>Lưu điều chỉnh</span>
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Lượt quẹt gốc của một ngày công; chỉ gọi API khi được mở. Người có quyền điều chỉnh huỷ được lượt thừa và thêm giờ còn thiếu. */
 function DayEvents({ employeeId, workDate }: { employeeId: string; workDate: string }) {
+  const { can } = useHrmPermissions();
+  const canAdjust = can('hrm.attendance.adjust');
   const [events, setEvents] = useState<AttendanceRawEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const voidEvent = async (id: string, reason: string) => {
+    try {
+      await postAdjust({ employeeId, workDate, reason, voidEventIds: [id] });
+      toast.success({ title: 'Đã huỷ lượt chấm và lưu lịch sử điều chỉnh' });
+      setReload((n) => n + 1);
+    } catch (e: unknown) {
+      toast.error({ title: 'Không huỷ được lượt chấm', description: e instanceof Error ? e.message : undefined });
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -91,7 +193,7 @@ function DayEvents({ employeeId, workDate }: { employeeId: string; workDate: str
     return () => {
       live = false;
     };
-  }, [employeeId, workDate]);
+  }, [employeeId, workDate, reload]);
 
   if (loading)
     return (
@@ -106,9 +208,33 @@ function DayEvents({ employeeId, workDate }: { employeeId: string; workDate: str
         {error}
       </p>
     );
-  if (events.length === 0) return <p className="text-slate-500">Không có lượt quẹt nào trong ngày này.</p>;
+  const addButton = canAdjust ? (
+    <div>
+      <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
+        Thêm giờ chấm
+      </Button>
+      <AddPunchDialog
+        employeeId={employeeId}
+        workDate={workDate}
+        open={adding}
+        onClose={() => setAdding(false)}
+        onDone={() => {
+          setAdding(false);
+          setReload((n) => n + 1);
+        }}
+      />
+    </div>
+  ) : null;
+  if (events.length === 0)
+    return (
+      <div className="space-y-2">
+        <p className="text-slate-500">Không có lượt quẹt nào trong ngày này.</p>
+        {addButton}
+      </div>
+    );
   return (
     <div className="space-y-2">
+      {addButton}
       {events.map((event) => {
         const evidence = extractEventEvidence(event);
         const voided = !!event.voided_by_correction_id;
@@ -125,8 +251,40 @@ function DayEvents({ employeeId, workDate }: { employeeId: string; workDate: str
                   {eventKindLabel(event.event_kind)}
                 </span>
               </div>
-              {voided && <span className="text-[11px] font-semibold text-slate-600">đã hủy bởi giải trình</span>}
+              {voided && (
+                <span className="text-[11px] font-semibold text-slate-600">
+                  {event.voided_reason_name === 'Điều chỉnh của HR' ? 'đã huỷ bởi điều chỉnh của HR' : 'đã hủy bởi giải trình'}
+                </span>
+              )}
+              {!voided && canAdjust && (
+                <Popconfirm
+                  title="Huỷ lượt chấm này?"
+                  description="Lượt chấm không bị xoá: được đánh dấu đã huỷ kèm lý do và người điều chỉnh, chấm công của ngày được tính lại."
+                  reasonRequired
+                  reasonLabel="Lý do huỷ lượt chấm"
+                  reasonPlaceholder="Ví dụ: chấm hai lần, lượt thứ hai thừa"
+                  okText="Huỷ lượt chấm"
+                  onConfirm={(reason) => void voidEvent(event.id, reason ?? '')}
+                >
+                  <Button type="button" size="sm" variant="outline" className="text-red-700">
+                    Huỷ lượt này
+                  </Button>
+                </Popconfirm>
+              )}
             </div>
+            {voided && event.voided_reason ? (
+              <p className="mt-1 text-[12px] text-slate-600" data-testid="event-void-history">
+                Lý do: {event.voided_reason}
+                {event.voided_by_name ? ` · ${event.voided_by_name}` : ''}
+                {event.voided_at ? ` · ${formatTimeVn(event.voided_at)} ${formatDateVn(event.voided_at.slice(0, 10))}` : ''}
+              </p>
+            ) : null}
+            {event.added_reason ? (
+              <p className="mt-1 text-[12px] text-indigo-700" data-testid="event-add-history">
+                HR thêm giờ chấm. Lý do: {event.added_reason}
+                {event.added_by_name ? ` · ${event.added_by_name}` : ''}
+              </p>
+            ) : null}
             <dl className="mt-2 grid grid-cols-[110px_1fr] gap-x-3 gap-y-1">
               <dt className="text-slate-500">Nguồn</dt>
               <dd className="flex items-center gap-1.5">
