@@ -95,6 +95,34 @@ integration('Ảnh đại diện và danh bạ (PostgreSQL)', () => {
     }
   }, 60_000);
 
+  it('sơ đồ tổ chức: đơn vị còn hoạt động, đơn vị và chức danh của từng người đang hoạt động', async () => {
+    const tree = randomUUID();
+    const root = randomUUID();
+    const unit = randomUUID();
+    const deleted = randomUUID();
+    const position = randomUUID();
+    await pool.query(`INSERT INTO core_schema.organization_trees (id, code, name) VALUES ($1, 'T', 'Sơ đồ')`, [tree]);
+    await pool.query(
+      `INSERT INTO core_schema.organization_nodes (id, tree_id, parent_id, category, code, name, sort_order, deleted_at) VALUES
+         ($1, $5, NULL, 'unit', 'CTY', 'Công ty', 1, NULL),
+         ($2, $5, $1, 'unit', 'KT', 'Phòng Kế toán', 2, NULL),
+         ($3, $5, $1, 'unit', 'CU', 'Phòng đã xoá', 3, now()),
+         ($4, $5, $2, 'position', 'KTT', 'Kế toán trưởng', 1, NULL)`,
+      [root, unit, deleted, position, tree],
+    );
+    await pool.query(
+      `INSERT INTO core_schema.organization_node_assignments (id, node_id, user_id, is_primary) VALUES ($1, $2, $3, true), ($4, $2, $5, true)`,
+      [randomUUID(), position, me, randomUUID(), gone],
+    );
+    const result = await profiles.organization(principal);
+    expect(result.units.map((u) => u.name)).toEqual(['Công ty', 'Phòng Kế toán']);
+    const mine = result.placements.find((p) => p.userId === me);
+    expect(mine).toEqual({ userId: me, unitId: unit, positionName: 'Kế toán trưởng' });
+    expect(result.placements.find((p) => p.userId === other)).toEqual({ userId: other, unitId: null, positionName: null });
+    // Người đã khoá/nghỉ không có trong sơ đồ dù còn phân công.
+    expect(result.placements.some((p) => p.userId === gone)).toBe(false);
+  });
+
   it('danh bạ chỉ có người đang hoạt động, chưa có ảnh thì avatarVersion là null', async () => {
     const { people } = await profiles.people(principal);
     expect(people.map((p) => p.id).sort()).toEqual([me, other].sort());

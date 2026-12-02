@@ -1,6 +1,7 @@
 import {
   CHAT_API_ROOT,
   PEOPLE_API_ROOT,
+  PEOPLE_ORGANIZATION_API_PATH,
   PROFILE_API_ROOT,
   type ChatAttachmentUrl,
   type ChatAttachmentView,
@@ -18,6 +19,7 @@ import {
   type InitiateChatAttachmentResponse,
   type MyProfile,
   type PeopleDirectory,
+  type PeopleOrganization,
   type SendChatMessageRequest,
   type SetChatGroupAvatarRequest,
   type SendChatMessageResponse,
@@ -120,6 +122,8 @@ export const chatApi = {
   },
 
   people: () => request<PeopleDirectory>(PEOPLE_API_ROOT),
+  /** Đơn vị và chức danh của từng người, cho bộ chọn thành viên theo phòng ban (tải khi mở tab đó). */
+  organization: () => request<PeopleOrganization>(PEOPLE_ORGANIZATION_API_PATH),
   profile: () => request<MyProfile>(PROFILE_API_ROOT),
   async setAvatar(image: Blob): Promise<MyProfile> {
     const form = new FormData();

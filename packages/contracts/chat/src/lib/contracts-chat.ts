@@ -106,6 +106,30 @@ export interface PeopleDirectory {
   readonly people: readonly ChatPerson[];
 }
 
+/** Đường dẫn lấy sơ đồ tổ chức để chọn thành viên theo phòng ban (tải một lần khi mở bộ chọn). */
+export const PEOPLE_ORGANIZATION_API_PATH = '/api/platform/v1/people/organization';
+
+/** Một đơn vị (phòng ban) của sơ đồ tổ chức. */
+export interface ChatOrgUnit {
+  readonly id: string;
+  readonly name: string;
+  readonly parentId: string | null;
+  readonly sortOrder: number;
+}
+
+/** Một người đứng ở đâu trong sơ đồ: đơn vị gần nhất đi lên từ vị trí được bổ nhiệm, và tên vị trí (chức danh). */
+export interface ChatPersonPlacement {
+  readonly userId: string;
+  readonly unitId: string | null;
+  readonly positionName: string | null;
+}
+
+/** Sơ đồ tổ chức cho bộ chọn thành viên: danh bạ (`PeopleDirectory`) cho tên và ảnh, đây cho đơn vị và chức danh. */
+export interface PeopleOrganization {
+  readonly units: readonly ChatOrgUnit[];
+  readonly placements: readonly ChatPersonPlacement[];
+}
+
 export interface MyProfile {
   readonly userId: string;
   readonly fullName: string;

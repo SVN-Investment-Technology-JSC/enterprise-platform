@@ -1,4 +1,3 @@
-import { PEOPLE_TREE } from '../test-support/fixtures';
 import {
   allUnitIds,
   buildPeopleIndex,
@@ -9,7 +8,24 @@ import {
   togglePerson,
   unitCheckState,
   unitUserIds,
-} from './people-tree-model';
+  type OrgPeopleTreeInput,
+  pruneUnitsToIds,
+} from './org-people-tree-model';
+
+const PEOPLE_TREE: OrgPeopleTreeInput = {
+  units: [
+    { id: 'unit-root', name: 'Công ty', parentId: null, sortOrder: 1 },
+    { id: 'unit-a', name: 'Phòng A', parentId: 'unit-root', sortOrder: 1 },
+    { id: 'unit-a1', name: 'Tổ A1', parentId: 'unit-a', sortOrder: 1 },
+    { id: 'unit-b', name: 'Phòng B', parentId: 'unit-root', sortOrder: 2 },
+  ],
+  people: [
+    { userId: 'u-me', name: 'Hồ Thọ', positionName: 'Trưởng phòng', unitId: 'unit-a' },
+    { userId: 'u-an', name: 'Nguyễn Văn An', positionName: 'Nhân viên', unitId: 'unit-a1' },
+    { userId: 'u-binh', name: 'Trần Thị Bình', positionName: 'Kế toán', unitId: 'unit-b' },
+    { userId: 'u-cuong', name: 'Lê Cường', positionName: null, unitId: null },
+  ],
+};
 
 const index = buildPeopleIndex(PEOPLE_TREE);
 const unit = (id: string) => index.unitById.get(id) as NonNullable<ReturnType<typeof index.unitById.get>>;
@@ -83,5 +99,16 @@ describe('cây đơn vị và người', () => {
     expect(filterPeople(index.unassigned, 'cuong')).toHaveLength(1);
     expect(filterPeople(index.unassigned, 'zzz')).toHaveLength(0);
     expect([...expandedForSelection(index, new Set(['u-an']))].sort()).toEqual(['unit-a', 'unit-a1', 'unit-root']);
+  });
+
+  it('pruneUnitsToIds: chỉ giữ người trong tập và các đơn vị tổ tiên, tính lại tổng', () => {
+    const kept = pruneUnitsToIds(index.roots, new Set(['u-an', 'u-binh']));
+    expect(kept.map((unit) => unit.id)).toEqual(['unit-root']);
+    const root = kept[0];
+    expect(root.total).toBe(2);
+    expect(root.children.map((child) => child.id)).toEqual(['unit-a', 'unit-b']);
+    expect(root.children[0].people).toHaveLength(0);
+    expect(root.children[0].children[0].people.map((person) => person.userId)).toEqual(['u-an']);
+    expect(pruneUnitsToIds(index.roots, new Set(['u-cuong']))).toEqual([]);
   });
 });

@@ -1,72 +1,15 @@
 'use client';
 
-import { CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
+import { CHAT_MAX_GROUP_MEMBERS, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
-import { Check, Search, UserMinus, X } from 'lucide-react';
+import { UserMinus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
-import { matchesPerson } from './chat-model';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
-import { UserAvatar } from './user-avatar';
-
-function PeoplePicker({
-  people,
-  selected,
-  onToggle,
-  exclude,
-}: {
-  people: readonly ChatPerson[];
-  selected: ReadonlySet<string>;
-  onToggle: (person: ChatPerson) => void;
-  exclude: ReadonlySet<string>;
-}) {
-  const [query, setQuery] = useState('');
-  const visible = people.filter((person) => !exclude.has(person.id.toLowerCase()) && matchesPerson(person, query));
-  return (
-    <div className={styles.pickerSection}>
-      <div className={styles.pickerSearch}>
-        <Search aria-hidden="true" />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Tìm người theo tên hoặc email..."
-          aria-label="Tìm người"
-        />
-        {query ? (
-          <button
-            type="button"
-            className={styles.pickerSearchClear}
-            onClick={() => setQuery('')}
-            aria-label="Xoá tìm kiếm"
-            title="Xoá tìm kiếm"
-          >
-            <X aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
-      <div className={styles.pickList} role="listbox" aria-multiselectable="true" aria-label="Chọn người">
-        {visible.length === 0 ? <p className={styles.emptyList}>Không có người phù hợp.</p> : null}
-        {visible.map((person) => {
-          const on = selected.has(person.id.toLowerCase());
-          return (
-            <button key={person.id} type="button" role="option" aria-selected={on} className={styles.pickRow} onClick={() => onToggle(person)}>
-              <span className={on ? `${styles.check} ${styles.checkOn}` : styles.check} aria-hidden="true">
-                {on ? <Check /> : null}
-              </span>
-              <UserAvatar userId={person.id} name={person.fullName} size={30} />
-              <div className={styles.pickInfo}>
-                <span className={styles.pickName}>{person.fullName}</span>
-                {person.email ? <small className={styles.pickEmail}>{person.email}</small> : null}
-              </div>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+import { GroupMembers } from './group-members';
+import { MemberPicker } from './member-picker';
 
 export function useEscape(onClose: () => void) {
   useEffect(() => {
@@ -88,7 +31,6 @@ export function CreateGroupDialog({
   onClose,
   onCreated,
   initialMembers = [],
-  floating = false,
 }: {
   me: string;
   people: readonly ChatPerson[];
@@ -96,39 +38,29 @@ export function CreateGroupDialog({
   onCreated: (conversation: ChatConversationView) => void;
   /** Người đã chọn sẵn khi mở hộp (ví dụ "Tạo nhóm mới với người này" từ menu cuộc trò chuyện). */
   initialMembers?: readonly ChatPerson[];
-  /** Hiện phủ cả màn hình (portal ra body) thay vì phủ trong khung chat: dùng khi mở từ menu ở danh sách. */
+  /** Giữ để tương thích: hộp chọn thành viên luôn nổi (portal ra body) vì cần chỗ rộng, phủ trong khung chat sẽ bị chật. */
   floating?: boolean;
 }) {
   const [title, setTitle] = useState('');
-  const [selected, setSelected] = useState<ReadonlyMap<string, ChatPerson>>(
-    () => new Map(initialMembers.map((person) => [person.id.toLowerCase(), person])),
-  );
+  const [selected, setSelected] = useState<readonly string[]>(() => initialMembers.map((person) => person.id.toLowerCase()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEscape(onClose);
-  const exclude = useMemo(() => new Set([me.toLowerCase()]), [me]);
-  const toggle = (person: ChatPerson) =>
-    setSelected((current) => {
-      const next = new Map(current);
-      if (next.has(person.id.toLowerCase())) next.delete(person.id.toLowerCase());
-      else next.set(person.id.toLowerCase(), person);
-      return next;
-    });
-  const canSubmit = title.trim().length > 0 && selected.size > 0 && !busy;
+  const canSubmit = title.trim().length > 0 && selected.length > 0 && !busy;
   const submit = async () => {
     if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
-      onCreated(await chatApi.group(title.trim(), [...selected.values()].map((person) => person.id)));
+      onCreated(await chatApi.group(title.trim(), selected));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không tạo được nhóm.');
       setBusy(false);
     }
   };
   const view = (
-    <div className={floating ? `${styles.overlay} ${styles.overlayFloating}` : styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="chat-create-group">
+    <div className={`${styles.overlay} ${styles.overlayFloating}`} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className={`${styles.dialog} ${styles.dialogWide}`} role="dialog" aria-modal="true" aria-labelledby="chat-create-group">
         <div className={styles.dialogHead}>
           <div className={styles.dialogHeadInfo}>
             <h3 id="chat-create-group">Tạo nhóm chat</h3>
@@ -137,7 +69,7 @@ export function CreateGroupDialog({
             <X aria-hidden="true" />
           </button>
         </div>
-        <div className={styles.dialogBody}>
+        <div className={`${styles.dialogBody} ${styles.dialogBodyFill}`}>
           <div className={styles.field}>
             <div className={styles.fieldHeader}>
               <label htmlFor="chat-group-title">
@@ -158,29 +90,14 @@ export function CreateGroupDialog({
             />
           </div>
 
-          <div className={styles.field}>
+          <div className={`${styles.field} ${styles.fieldFill}`}>
             <div className={styles.fieldHeader}>
               <span className={styles.fieldLabel}>
                 Thành viên tham gia <span className={styles.requiredStar}>*</span>
               </span>
-              <span className={selected.size > 0 ? styles.fieldBadge : styles.fieldHint}>
-                {selected.size > 0 ? `Đã chọn ${selected.size} người` : 'Chọn ít nhất 1 người'}
-              </span>
+              <span className={styles.fieldHint}>Chọn ít nhất 1 người</span>
             </div>
-            {selected.size > 0 ? (
-              <div className={styles.chips} aria-label="Người đã chọn">
-                {[...selected.values()].map((person) => (
-                  <span key={person.id} className={styles.chip}>
-                    <UserAvatar userId={person.id} name={person.fullName} size={18} />
-                    <span className={styles.chipLabel}>{person.fullName}</span>
-                    <button type="button" aria-label={`Bỏ ${person.fullName}`} onClick={() => toggle(person)}>
-                      <X aria-hidden="true" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            <PeoplePicker people={people} selected={new Set(selected.keys())} onToggle={toggle} exclude={exclude} />
+            <MemberPicker people={people} me={me} selected={selected} onChange={setSelected} maxSelected={CHAT_MAX_GROUP_MEMBERS - 1} />
           </div>
 
           {error ? (
@@ -190,18 +107,19 @@ export function CreateGroupDialog({
           ) : null}
         </div>
         <div className={styles.dialogFoot}>
+          <span className={styles.footInfo}>{selected.length > 0 ? `Đã chọn ${selected.length} người` : 'Chưa chọn ai'}</span>
           <button type="button" className={styles.ghost} onClick={onClose} disabled={busy}>
             Huỷ
           </button>
           <button type="button" className={styles.primary} disabled={!canSubmit} onClick={() => void submit()}>
-            {busy ? 'Đang tạo…' : `Tạo nhóm${selected.size > 0 ? ` (${selected.size + 1} người)` : ''}`}
+            {busy ? 'Đang tạo…' : `Tạo nhóm${selected.length > 0 ? ` (${selected.length + 1} người)` : ''}`}
           </button>
         </div>
       </div>
     </div>
   );
 
-  return floating && typeof document !== 'undefined' ? createPortal(view, document.body) : view;
+  return typeof document !== 'undefined' ? createPortal(view, document.body) : view;
 }
 
 /** Thông tin nhóm: đổi tên, xem và thêm thành viên, mời ra (trưởng nhóm), rời nhóm. */
@@ -224,7 +142,7 @@ export function GroupInfoDialog({
 }) {
   const [title, setTitle] = useState(conversation.title ?? '');
   const [adding, setAdding] = useState(false);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEscape(onClose);
@@ -243,9 +161,9 @@ export function GroupInfoDialog({
     }
   };
 
-  return (
-    <div className={styles.overlay} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="chat-group-info">
+  const view = (
+    <div className={`${styles.overlay} ${styles.overlayFloating}`} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className={`${styles.dialog} ${styles.dialogWide}`} role="dialog" aria-modal="true" aria-labelledby="chat-group-info">
         <div className={styles.dialogHead}>
           <ConversationAvatar conversation={conversation} size={40} />
           <div className={styles.dialogHeadInfo}>
@@ -256,7 +174,7 @@ export function GroupInfoDialog({
             <X aria-hidden="true" />
           </button>
         </div>
-        <div className={styles.dialogBody}>
+        <div className={`${styles.dialogBody} ${styles.dialogBodyFill}`}>
           <div className={styles.field}>
             <label htmlFor="chat-group-rename">Tên nhóm</label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -273,78 +191,49 @@ export function GroupInfoDialog({
           </div>
 
           {adding ? (
-            <>
-              <PeoplePicker
-                people={people}
-                selected={selected}
-                exclude={members}
-                onToggle={(person) =>
-                  setSelected((current) => {
-                    const next = new Set(current);
-                    const key = person.id.toLowerCase();
-                    if (next.has(key)) next.delete(key);
-                    else next.add(key);
-                    return next;
-                  })
-                }
-              />
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
-                <button type="button" className={styles.ghost} onClick={() => setAdding(false)}>
-                  Quay lại
-                </button>
-                <button
-                  type="button"
-                  className={styles.primary}
-                  disabled={busy || selected.size === 0}
-                  onClick={() =>
-                    void run(async () => {
-                      onChanged(await chatApi.addMembers(conversation.id, [...selected]));
-                      setSelected(new Set());
-                      setAdding(false);
-                    })
-                  }
-                >
-                  Thêm {selected.size > 0 ? `${selected.size} người` : ''}
-                </button>
+            <div className={`${styles.field} ${styles.fieldFill}`}>
+              <div className={styles.fieldHeader}>
+                <span className={styles.fieldLabel}>Thêm thành viên</span>
+                <span className={styles.fieldHint}>Còn chỗ cho {Math.max(0, CHAT_MAX_GROUP_MEMBERS - conversation.memberCount)} người</span>
               </div>
-            </>
+              <MemberPicker
+                people={people}
+                me={me}
+                locked={members}
+                selected={selected}
+                onChange={setSelected}
+                maxSelected={Math.max(0, CHAT_MAX_GROUP_MEMBERS - conversation.memberCount)}
+              />
+            </div>
           ) : (
-            <>
+            <div className={`${styles.field} ${styles.fieldFill}`}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <strong style={{ fontSize: 13 }}>Thành viên</strong>
                 <button type="button" className={styles.linkButton} onClick={() => setAdding(true)}>
                   Thêm người
                 </button>
               </div>
-              <div>
-                {conversation.memberIds.map((userId) => {
-                  const isMe = userId.toLowerCase() === me.toLowerCase();
-                  return (
-                    <div key={userId} className={styles.memberRow}>
-                      <UserAvatar userId={userId} size={30} />
-                      <span className={styles.memberName}>
-                        {nameOf(userId)}
-                        {isMe ? ' (bạn)' : ''}
-                      </span>
-                      {owner && !isMe ? (
-                        <Popconfirm
-                          title="Mời ra khỏi nhóm?"
-                          description={`${nameOf(userId)} sẽ không còn xem và gửi tin trong nhóm này.`}
-                          okText="Mời ra"
-                          okType="danger"
-                          placement="left"
-                          onConfirm={() => run(async () => onChanged(await chatApi.removeMember(conversation.id, userId)))}
-                        >
-                          <button type="button" className={`${styles.iconButton} ${styles.danger}`} aria-label={`Mời ${nameOf(userId)} ra khỏi nhóm`}>
-                            <UserMinus aria-hidden="true" />
-                          </button>
-                        </Popconfirm>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </>
+              <GroupMembers
+                memberIds={conversation.memberIds}
+                me={me}
+                nameOf={nameOf}
+                canRemove={owner}
+                renderRemove={(userId) => (
+                  <Popconfirm
+                    title="Mời ra khỏi nhóm?"
+                    description={`${nameOf(userId)} sẽ không còn xem và gửi tin trong nhóm này.`}
+                    okText="Mời ra"
+                    okType="danger"
+                    placement="left"
+                    onConfirm={() => run(async () => onChanged(await chatApi.removeMember(conversation.id, userId)))}
+                  >
+                    <button type="button" className={`${styles.iconButton} ${styles.danger}`} aria-label={`Mời ${nameOf(userId)} ra khỏi nhóm`}>
+                      <UserMinus aria-hidden="true" />
+                    </button>
+                  </Popconfirm>
+                )}
+              />
+            </div>
           )}
           {error ? (
             <p className={styles.formError} role="alert">
@@ -352,6 +241,36 @@ export function GroupInfoDialog({
             </p>
           ) : null}
         </div>
+        {adding ? (
+          <div className={styles.dialogFoot}>
+            <span className={styles.footInfo}>{selected.length > 0 ? `Đã chọn ${selected.length} người` : 'Chưa chọn ai'}</span>
+            <button
+              type="button"
+              className={styles.ghost}
+              disabled={busy}
+              onClick={() => {
+                setSelected([]);
+                setAdding(false);
+              }}
+            >
+              Huỷ
+            </button>
+            <button
+              type="button"
+              className={styles.primary}
+              disabled={busy || selected.length === 0}
+              onClick={() =>
+                void run(async () => {
+                  onChanged(await chatApi.addMembers(conversation.id, [...selected]));
+                  setSelected([]);
+                  setAdding(false);
+                })
+              }
+            >
+              {busy ? 'Đang thêm…' : `Thêm${selected.length > 0 ? ` ${selected.length} người` : ''}`}
+            </button>
+          </div>
+        ) : (
         <div className={styles.dialogFoot}>
           <Popconfirm
             title="Rời nhóm?"
@@ -374,7 +293,10 @@ export function GroupInfoDialog({
             Xong
           </button>
         </div>
+        )}
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(view, document.body) : view;
 }

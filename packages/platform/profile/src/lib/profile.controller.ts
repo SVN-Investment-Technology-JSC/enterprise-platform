@@ -57,6 +57,12 @@ export class ProfileController {
     return this.profiles.people(await this.access.principal(request));
   }
 
+  /** Đơn vị và chức danh của từng người (bộ chọn thành viên theo phòng ban). Khai báo trước `users/:userId/...` không liên quan. */
+  @Get('people/organization')
+  async organization(@Req() request: Request) {
+    return this.profiles.organization(await this.access.principal(request));
+  }
+
   /**
    * Ảnh đại diện của một người cùng công ty. Ảnh là byte đã kiểm chữ ký (PNG/JPG/WebP) lúc tải lên, trả kèm
    * `nosniff` và CSP chặn mọi thứ để trình duyệt chỉ coi đây là ảnh. `v` khớp phiên bản hiện tại thì cache lâu dài.
