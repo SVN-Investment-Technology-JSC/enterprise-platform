@@ -472,6 +472,14 @@ export interface ProcedureActivity {
    * bị xoá thì client tự xử lý bằng cách hiện "trao đổi đã bị gỡ".
    */
   replyToId?: string;
+  /** Lần sửa gần nhất của trao đổi (chỉ người viết, trong `PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES` phút); giao diện hiện "đã sửa". */
+  editedAt?: string;
+  /**
+   * Chỉ trong phản hồi API, tính theo người xem (không lưu): người xem sửa / xoá được trao đổi này không. Chỉ có ở trao đổi do
+   * người dùng gửi (`isProcedureUserComment`).
+   */
+  canEdit?: boolean;
+  canDelete?: boolean;
   /** Step the action was taken on; absent for instance-level events. */
   stepInstanceId?: string;
   /**
@@ -572,6 +580,53 @@ export interface ProcedureRuntimeAuthorization {
   canSupplement?: boolean;
 }
 
+/** Số phút sau khi gửi mà người viết còn sửa được trao đổi của mình (xoá thì không giới hạn). */
+export const PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES = 15;
+
+/** Tóm tắt của dòng nhật ký do người dùng gửi trao đổi (đường `comments` và đường `actions` cũ). */
+export const PROCEDURE_COMMENT_SUMMARIES: readonly string[] = ['Đã gửi trao đổi.', 'Đã thêm trao đổi vào hồ sơ.'];
+
+/**
+ * Dòng nhật ký có action `comment` còn dùng để ghi các thông tin hệ thống (rẽ nhánh, uỷ quyền, cảnh báo...). Chỉ dòng do người dùng
+ * gửi trao đổi mới sửa / xoá được: không phải người hệ thống, có nội dung và tóm tắt đúng của lúc gửi.
+ */
+export function isProcedureUserComment(entry: Pick<ProcedureActivity, 'action' | 'actorId' | 'summary' | 'comment'>): boolean {
+  return (
+    entry.action === 'comment' &&
+    entry.actorId !== PROCEDURE_SYSTEM_ACTOR_ID &&
+    Boolean(entry.comment) &&
+    PROCEDURE_COMMENT_SUMMARIES.includes(entry.summary)
+  );
+}
+
+/** Sửa nội dung một trao đổi của chính mình trong cửa sổ `PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES` phút. */
+export interface EditProcedureCommentRequest {
+  readonly body: string;
+  /** Id người được nhắc tên theo nội dung mới; chỉ người MỚI được nhắc nhận thông báo. */
+  readonly mentions?: readonly string[];
+}
+
+/** Xoá một trao đổi: người viết (bất cứ lúc nào) hoặc quản trị quy trình. Trao đổi biến mất khỏi mọi phản hồi API. */
+export interface DeleteProcedureCommentRequest {
+  /** Lý do (tuỳ chọn, tối đa 500 ký tự) lưu ở dấu vết kiểm toán, không hiện ra giao diện. */
+  readonly reason?: string;
+}
+
+/**
+ * Dấu vết kiểm toán của trao đổi đã xoá, lưu trong state của hồ sơ. KHÔNG mang nội dung và không bao giờ có trong phản hồi API
+ * (`withAuthorization` bỏ trường `deletedComments`).
+ */
+export interface ProcedureDeletedComment {
+  id: string;
+  actorId: string;
+  actorName: string;
+  createdAt: string;
+  deletedAt: string;
+  deletedBy: string;
+  deletedByName: string;
+  reason?: string;
+}
+
 export interface PostProcedureCommentRequest {
   readonly body: string;
   readonly idempotencyKey: string;
@@ -635,6 +690,8 @@ export interface ProcedureInstance {
   adjustmentOf?: { instanceId: string; instanceCode: string };
   steps: ProcedureInstanceStep[];
   activity: ProcedureActivity[];
+  /** Dấu vết các trao đổi đã xoá (chỉ trong state, không có trong phản hồi API). */
+  deletedComments?: ProcedureDeletedComment[];
   delegations?: ProcedureDelegation[];
   /** Role E decomposition of the current step's work. */
   subtasks?: ProcedureSubtask[];

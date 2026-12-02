@@ -62,4 +62,25 @@ describe('procedureCommentSignals', () => {
       ['i2', 'c3'],
     ]);
   });
+
+  it('phát tín hiệu khi một trao đổi được SỬA (editedAt đổi) hoặc bị XOÁ (biến mất khỏi nhật ký), không mang nội dung', () => {
+    const before = [instance('i1', [entry('c1', 'comment', { comment: 'cũ' }), entry('c2', 'comment', { comment: 'sẽ xoá' })])];
+    const edited = [
+      instance('i1', [
+        entry('c1', 'comment', { comment: 'mới', editedAt: '2026-10-01T08:05:00.000Z' }),
+        entry('c2', 'comment', { comment: 'sẽ xoá' }),
+      ]),
+    ];
+    expect(procedureCommentSignals(before, edited).map((event) => event.payload.activityId)).toEqual(['c1']);
+    const deleted = [instance('i1', [entry('c1', 'comment', { comment: 'cũ' })])];
+    const events = procedureCommentSignals(before, deleted);
+    expect(events.map((event) => event.payload.activityId)).toEqual(['c2']);
+    expect(JSON.stringify(events)).not.toContain('sẽ xoá');
+  });
+
+  it('xoá dòng nhật ký không phải trao đổi (hoặc hồ sơ không còn) không phát tín hiệu trao đổi', () => {
+    const before = [instance('i1', [entry('a1', 'approve'), entry('c1', 'comment')])];
+    expect(procedureCommentSignals(before, [instance('i1', [entry('c1', 'comment')])])).toEqual([]);
+    expect(procedureCommentSignals(before, [])).toEqual([]);
+  });
 });

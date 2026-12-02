@@ -10,6 +10,8 @@ import type {
   CalendarEvent,
   ChatChannel,
   ChatEntityType,
+  ChatInboxItem,
+  ChatInboxUnread,
   ProjectChatFeedPage,
   ProjectChatTimeline,
   ProjectChatFeedQuery,
@@ -157,6 +159,8 @@ import type {
   StandaloneTaskCreateModel,
   StandaloneTaskProcedureOutcome,
   StandaloneTaskWriteModel,
+  ChatInboxQuery,
+  ChatInboxStorePage,
   UnreadRow,
   WorkItemDeletionLog,
   ProjectTimelineQuery,
@@ -698,6 +702,30 @@ function mapChannel(row: Row): ChatChannel {
     lastMessageAt: row.last_message_at == null ? undefined : iso(row.last_message_at),
   };
 }
+
+/** Độ dài tối đa của tin cuối trong hộp thư trao đổi công việc. */
+const INBOX_PREVIEW_LENGTH = 300;
+
+/**
+ * Kênh thuộc hộp thư trao đổi công việc của người dùng `$1` (`$2`: thấy mọi dự án): kênh công việc đã có tin, công việc còn tồn tại, người
+ * đó là người phụ trách, người cùng làm (đúng nhóm nhận thông báo tin nhắn công việc) hoặc được nhắc tên trong một tin chưa xoá của kênh;
+ * và là thành viên dự án (trừ khi thấy mọi dự án). Không gồm kênh chung của dự án.
+ */
+const INBOX_FROM_SQL = `
+  FROM workspace_schema.chat_channels c
+  JOIN workspace_schema.work_items w ON w.id = c.entity_id
+  JOIN workspace_schema.projects p ON p.id = c.project_id`;
+const INBOX_WHERE_SQL = `
+ WHERE c.entity_type = 'work_item'
+   AND c.last_message_at IS NOT NULL
+   AND ($2::boolean OR EXISTS (
+         SELECT 1 FROM workspace_schema.project_members pm
+          WHERE pm.project_id = c.project_id AND pm.user_id = $1))
+   AND (w.assignee_user_id = $1
+        OR EXISTS (SELECT 1 FROM workspace_schema.work_item_participants wp
+                    WHERE wp.work_item_id = w.id AND wp.user_id = $1)
+        OR EXISTS (SELECT 1 FROM workspace_schema.chat_messages mm
+                    WHERE mm.channel_id = c.id AND mm.is_deleted = false AND mm.mentions @> ARRAY[$1]::uuid[]))`;
 
 const MESSAGE_COLUMNS = `id, channel_id, parent_id, body, mentions, attachment_document_id, attachment_document_ids,
        is_edited, is_deleted, created_by, created_at, updated_at`;
@@ -3466,10 +3494,13 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       // lại: Drawer đọc từ trên xuống theo thời gian, nhưng phần cần cắt bỏ là
       // phần cũ nhất. Mốc là id tin chứ không phải thời điểm, vì JS chỉ giữ mili
       // giây còn cột có micro giây; so cặp (created_at, id) để không lặp hay sót
-      // tin trùng thời điểm. Lấy dư một dòng để biết còn trang cũ hơn hay không.
+      // tin trùng thời điểm. Lấy dư một dòng để biết còn trang cũ hơn hay không. Tin đã xoá không bao giờ được trả ra:
+      // cũng không tính vào số tin của trang nên `hasMore` đúng trên các tin còn lại. Dòng xoá mềm vẫn ở trong bảng
+      // (để các trả lời không mất theo), mốc `before` vẫn có thể trỏ vào nó.
       const result = await pool.query<Row>(
         `SELECT ${MESSAGE_COLUMNS} FROM workspace_schema.chat_messages
           WHERE channel_id = $1
+            AND is_deleted = false
             AND ($3::uuid IS NULL OR (created_at, id) < (
                   SELECT created_at, id FROM workspace_schema.chat_messages
                    WHERE id = $3 AND channel_id = $1))
@@ -3495,6 +3526,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const result = await pool.query<Row>(
         `SELECT ${MESSAGE_COLUMNS} FROM workspace_schema.chat_messages
           WHERE channel_id = $1
+            AND is_deleted = false
             AND (created_at, id) >= (
                   SELECT created_at, id FROM workspace_schema.chat_messages
                    WHERE id = $3 AND channel_id = $1)
@@ -3507,6 +3539,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const context = await pool.query<Row>(
         `SELECT ${MESSAGE_COLUMNS} FROM workspace_schema.chat_messages
           WHERE channel_id = $1
+            AND is_deleted = false
             AND (created_at, id) < (
                   SELECT created_at, id FROM workspace_schema.chat_messages
                    WHERE id = $3 AND channel_id = $1)
@@ -3641,13 +3674,14 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           message: mapMessage(row),
           entityType: str(row.entity_type) as ChatEntityType,
           entityId: str(row.entity_id),
-          parent: row.parent_id == null
+          // Tin cha đã xoá thì bỏ dòng trích: tin trả lời vẫn hiện bình thường.
+          parent: row.parent_id == null || row.parent_deleted
             ? undefined
             : {
                 id: str(row.parent_id),
                 createdBy: str(row.parent_by),
-                body: row.parent_deleted ? '' : str(row.parent_body).slice(0, 160),
-                isDeleted: Boolean(row.parent_deleted),
+                body: str(row.parent_body).slice(0, 160),
+                isDeleted: false,
               },
         }))
         .reverse();
@@ -3794,6 +3828,129 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       }));
     },
 
+    listInbox: async (tenantId: string, userId: string, query: ChatInboxQuery): Promise<ChatInboxStorePage> => {
+      const pool = await this.poolFor(tenantId);
+      const params: unknown[] = [userId, query.allProjects];
+      // Mốc phân trang: `thời điểm` hoặc `thời điểm|id kênh` (so cặp (thời điểm tin cuối, id kênh) để kênh trùng giờ không lặp/sót).
+      let cursor = '';
+      if (query.before) {
+        const [at, channelId] = query.before.split('|');
+        params.push(at);
+        if (channelId) {
+          params.push(channelId);
+          cursor = 'AND (lm.created_at, c.id) < ($3::timestamptz, $4::uuid)';
+        } else cursor = 'AND lm.created_at < $3::timestamptz';
+      }
+      params.push(query.limit + 1);
+      let result;
+      try {
+        // Trang kênh có liên quan chọn trước (CTE) theo tin CÒN HIỆN mới nhất của kênh (tin đã xoá không tính; kênh mà mọi tin đã xoá
+        // thì không vào hộp thư), rồi mới đếm chưa đọc cho đúng các kênh của trang: không N+1.
+        result = await pool.query<Row>(
+          `WITH page AS (
+             SELECT c.id AS channel_id, c.entity_id AS work_item_id, c.project_id,
+                    w.code AS work_item_code, w.title AS work_item_title, p.code AS project_code, p.name AS project_name,
+                    lm.id AS last_id, lm.created_by AS last_by, lm.body AS last_body, lm.created_at AS last_created,
+                    (lm.attachment_document_id IS NOT NULL OR COALESCE(cardinality(lm.attachment_document_ids), 0) > 0) AS last_attachment
+               ${INBOX_FROM_SQL}
+               JOIN LATERAL (
+                      SELECT m.id, m.created_by, m.body, m.created_at, m.attachment_document_id, m.attachment_document_ids
+                        FROM workspace_schema.chat_messages m
+                       WHERE m.channel_id = c.id AND m.is_deleted = false
+                       ORDER BY m.created_at DESC, m.id DESC
+                       LIMIT 1) lm ON true
+               ${INBOX_WHERE_SQL}
+               ${cursor}
+              ORDER BY lm.created_at DESC, c.id DESC
+              LIMIT $${params.length}
+           )
+           SELECT pg.*,
+                  to_char(pg.last_created AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at,
+                  u.unread, u.mentions
+             FROM page pg
+             LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = pg.channel_id AND r.user_id = $1
+             CROSS JOIN LATERAL (
+                    SELECT COUNT(*)::int AS unread,
+                           COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[])::int AS mentions
+                      FROM workspace_schema.chat_messages m
+                     WHERE m.channel_id = pg.channel_id
+                       AND m.is_deleted = false
+                       AND m.created_by <> $1
+                       AND m.created_at > COALESCE(r.last_read_at, '-infinity'::timestamptz)) u
+            ORDER BY pg.last_created DESC, pg.channel_id DESC`,
+          params,
+        );
+      } catch (error) {
+        // Tenant chưa chạy migration chat: hộp thư rỗng, không phải lỗi 500.
+        if ((error as { code?: string } | null)?.code === '42P01') return { items: [], hasMore: false, nextBefore: null };
+        throw error;
+      }
+      const hasMore = result.rows.length > query.limit;
+      const rows = result.rows.slice(0, query.limit);
+      const items: ChatInboxItem[] = rows.map((row) => ({
+        channelId: str(row.channel_id),
+        workItemId: str(row.work_item_id),
+        workItemCode: str(row.work_item_code),
+        workItemTitle: str(row.work_item_title),
+        projectId: str(row.project_id),
+        projectCode: str(row.project_code),
+        projectName: str(row.project_name),
+        lastMessage: {
+          id: str(row.last_id),
+          senderId: str(row.last_by),
+          body: str(row.last_body).slice(0, INBOX_PREVIEW_LENGTH),
+          isDeleted: false,
+          hasAttachment: Boolean(row.last_attachment),
+          createdAt: iso(row.last_created),
+        },
+        lastMessageAt: iso(row.last_created),
+        unread: num(row.unread),
+        unreadMentions: num(row.mentions),
+      }));
+      const last = rows[rows.length - 1];
+      return {
+        items,
+        hasMore,
+        nextBefore: hasMore && last ? `${str(last.cursor_at)}|${str(last.channel_id)}` : null,
+      };
+    },
+
+    inboxUnread: async (
+      tenantId: string,
+      userId: string,
+      options: { readonly allProjects: boolean },
+    ): Promise<ChatInboxUnread> => {
+      const pool = await this.poolFor(tenantId);
+      try {
+        const result = await pool.query<Row>(
+          `WITH related AS (
+             SELECT c.id AS channel_id
+               ${INBOX_FROM_SQL}
+               ${INBOX_WHERE_SQL}
+           )
+           SELECT COALESCE(SUM(u.unread), 0)::int AS total,
+                  COALESCE(SUM(u.mentions), 0)::int AS mentions,
+                  COUNT(*) FILTER (WHERE u.unread > 0)::int AS channels
+             FROM related rl
+             LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = rl.channel_id AND r.user_id = $1
+             CROSS JOIN LATERAL (
+                    SELECT COUNT(*)::int AS unread,
+                           COUNT(*) FILTER (WHERE m.mentions @> ARRAY[$1]::uuid[])::int AS mentions
+                      FROM workspace_schema.chat_messages m
+                     WHERE m.channel_id = rl.channel_id
+                       AND m.is_deleted = false
+                       AND m.created_by <> $1
+                       AND m.created_at > COALESCE(r.last_read_at, '-infinity'::timestamptz)) u`,
+          [userId, options.allProjects],
+        );
+        const row = result.rows[0];
+        return { total: num(row?.total), mentions: num(row?.mentions), channels: num(row?.channels) };
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return { total: 0, mentions: 0, channels: 0 };
+        throw error;
+      }
+    },
+
     markRead: async (
       tenantId: string,
       channelId: string,
@@ -3837,7 +3994,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT r.user_id,
                 (SELECT m.id
                    FROM workspace_schema.chat_messages m
-                  WHERE m.channel_id = r.channel_id AND m.created_at <= r.last_read_at
+                  WHERE m.channel_id = r.channel_id AND m.created_at <= r.last_read_at AND m.is_deleted = false
                   ORDER BY m.created_at DESC, m.id DESC
                   LIMIT 1) AS message_id
            FROM workspace_schema.chat_reads r

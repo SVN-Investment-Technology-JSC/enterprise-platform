@@ -4,6 +4,7 @@ import {
   CHIP_HUES,
   chipHueMap,
   dayKeyOf,
+  dropDeletedEntries,
   flattenTimelinePages,
   EMPTY_FILTER_DRAFT,
   isTimelineFilterActive,
@@ -89,6 +90,39 @@ describe('flattenTimelinePages', () => {
     const newest = { items: [msg('m3', 'A', at(2, 15)), msg('m4', 'A', at(2, 16))] };
     const older = { items: [msg('m1', 'A', at(2, 13)), msg('m2', 'A', at(2, 14)), msg('m3', 'A', at(2, 15))] };
     expect(flattenTimelinePages([newest, older]).map((entry) => entry.message.id)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+});
+
+describe('tin đã xoá không hiện trên dòng thời gian', () => {
+  const deleted = (entry: ProjectChatTimelineItem): ProjectChatTimelineItem => ({
+    ...entry,
+    message: { ...entry.message, isDeleted: true, body: '' },
+  });
+  const reply = (id: string, parent: { id: string; isDeleted: boolean; body?: string }): ProjectChatTimelineItem => ({
+    ...msg(id, 'A', at(2, 17)),
+    parent: { id: parent.id, createdBy: 'u2', body: parent.body ?? 'gốc', isDeleted: parent.isDeleted },
+  });
+
+  it('flattenTimelinePages bỏ tin đã xoá mà server cũ hay trang nạp từ trước vẫn mang về', () => {
+    const page = { items: [msg('m1', 'A', at(2, 13)), deleted(msg('m2', 'A', at(2, 14))), msg('m3', 'A', at(2, 15))] };
+    expect(flattenTimelinePages([page]).map((entry) => entry.message.id)).toEqual(['m1', 'm3']);
+  });
+
+  it('dropDeletedEntries bỏ tin có id trong danh sách vừa xoá tại chỗ', () => {
+    const entries = [msg('m1', 'A', at(2, 13)), msg('m2', 'A', at(2, 14))];
+    expect(dropDeletedEntries(entries, new Set(['m2'])).map((entry) => entry.message.id)).toEqual(['m1']);
+    expect(dropDeletedEntries(entries).map((entry) => entry.message.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('câu trả lời của tin gốc đã xoá vẫn hiện nhưng không còn dòng trích', () => {
+    const entries = [reply('r1', { id: 'p1', isDeleted: true, body: '' }), reply('r2', { id: 'p2', isDeleted: false })];
+    const result = dropDeletedEntries(entries);
+    expect(result.map((entry) => entry.message.id)).toEqual(['r1', 'r2']);
+    expect(result[0]!.parent).toBeUndefined();
+    expect(result[1]!.parent).toMatchObject({ id: 'p2' });
+    // Tin gốc vừa xoá tại chỗ (server chưa kịp báo isDeleted) cũng không còn dòng trích.
+    const local = dropDeletedEntries([reply('r3', { id: 'p3', isDeleted: false })], new Set(['p3']));
+    expect(local[0]!.parent).toBeUndefined();
   });
 });
 

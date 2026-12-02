@@ -12,6 +12,7 @@ import {
   type ProcedureHistoryPage,
   type ProcedureHistoryQuery,
   PROCEDURE_INVENTORY_SOURCE_TYPE,
+  PROCEDURE_COMMENT_SUMMARIES,
   PROCEDURE_SYSTEM_ACTOR_ID,
   type ProcedureInventoryStockIssuedPayload,
   type ProcedureIssueMaterialOrder,
@@ -37,6 +38,8 @@ import {
   type ProcedureWorkspace,
   type ExportProcedureInstancesRequest,
   type ProcedureInstanceExportRow,
+  type DeleteProcedureCommentRequest,
+  type EditProcedureCommentRequest,
   type PostProcedureCommentRequest,
   type ProcedureInstanceSourceType,
   type ReverseProcedureInstanceRequest,
@@ -113,6 +116,11 @@ import {
 } from '../domain/procedure-attributes.js';
 import { resolveGatewayStepReferences } from '../domain/procedure-flow.policy.js';
 import { sanitizeMentions } from '../domain/procedure-mentions.js';
+import {
+  evaluateProcedureCommentDelete,
+  evaluateProcedureCommentEdit,
+  withCommentPermissions,
+} from '../domain/procedure-comment.js';
 import {
   buildInstanceProgress,
   buildInstanceStatusEntry,
@@ -400,6 +408,18 @@ function pickWarehouses(
 }
 
 /** Quy trình chạy hồ sơ RCSI: định nghĩa, khởi tạo, xử lý từng bước, uỷ quyền, đầu việc, vật tư. */
+/** Nội dung trao đổi: bắt buộc, tối đa 4000 ký tự; trả về bản đã cắt khoảng trắng hai đầu. */
+function requireCommentBody(value: string | undefined): string {
+  const body = value?.trim();
+  if (!body) {
+    throw new ProcedureEngineError('validation', 'Nội dung trao đổi không được để trống.');
+  }
+  if (body.length > 4000) {
+    throw new ProcedureEngineError('validation', 'Nội dung trao đổi tối đa 4000 ký tự.');
+  }
+  return body;
+}
+
 export class ProcedureEngineApplication {
   private readonly logger = new Logger(ProcedureEngineApplication.name);
 
@@ -4009,13 +4029,7 @@ export class ProcedureEngineApplication {
     if (!input.idempotencyKey?.trim()) {
       throw new ProcedureEngineError('validation', 'Cần idempotency key khi gửi trao đổi.');
     }
-    const body = input.body?.trim();
-    if (!body) {
-      throw new ProcedureEngineError('validation', 'Nội dung trao đổi không được để trống.');
-    }
-    if (body.length > 4000) {
-      throw new ProcedureEngineError('validation', 'Nội dung trao đổi tối đa 4000 ký tự.');
-    }
+    const body = requireCommentBody(input.body);
 
     const result = await this.store.transaction(actor.tenantId, (state) => {
       const instance = state.instances.find((candidate) => candidate.id === instanceId);
@@ -4044,7 +4058,7 @@ export class ProcedureEngineApplication {
         action: 'comment',
         actorId: actor.userId,
         actorName: actor.displayName,
-        summary: 'Đã gửi trao đổi.',
+        summary: PROCEDURE_COMMENT_SUMMARIES[0] as string,
         comment: body,
         mentions: sanitizeMentions(input.mentions),
         // Chỉ nhận id trỏ tới một trao đổi CÓ THẬT trong chính hồ sơ này. Id lạ
@@ -4063,6 +4077,99 @@ export class ProcedureEngineApplication {
       return instance;
     });
     return this.withAuthorization(result, actor);
+  }
+
+  /**
+   * Sửa một trao đổi của chính mình trong `PROCEDURE_COMMENT_EDIT_WINDOW_MINUTES` phút (xem `evaluateProcedureCommentEdit`). Đổi nội dung
+   * và người được nhắc, đánh dấu `editedAt`, giữ nguyên chỗ trong nhật ký và không tạo dòng mới. Nội dung không đổi thì không làm gì.
+   * Thông báo nhắc tên chỉ đến người MỚI được nhắc (xem `procedureMentionEvents`).
+   */
+  async editComment(
+    actor: ProcedureActor,
+    instanceId: string,
+    commentId: string,
+    input: EditProcedureCommentRequest,
+  ): Promise<ProcedureInstance> {
+    const body = requireCommentBody(input?.body);
+    const result = await this.store.transaction(actor.tenantId, (state) => {
+      const { instance, entry } = this.findCommentFor(state.instances, actor, instanceId, commentId);
+      const now = this.clock.now();
+      const verdict = evaluateProcedureCommentEdit(instance, actor, entry, now.getTime());
+      if (!verdict.allowed) throw new ProcedureEngineError(verdict.code, verdict.message);
+      const mentions = sanitizeMentions(input.mentions);
+      if (entry.comment === body && JSON.stringify(entry.mentions ?? []) === JSON.stringify(mentions ?? [])) return instance;
+      entry.comment = body;
+      entry.mentions = mentions;
+      entry.editedAt = now.toISOString();
+      return instance;
+    });
+    return this.withAuthorization(result, actor);
+  }
+
+  /**
+   * Xoá một trao đổi: người viết (bất cứ lúc nào) hoặc quản trị quy trình. Dòng bị GỠ HẲN khỏi `activity` nên biến mất khỏi mọi nơi
+   * hiển thị và mọi phản hồi API (tab Trao đổi, nhật ký, đếm, xuất tệp, tóm tắt, thông báo); chỉ còn dấu vết kiểm toán không mang nội dung
+   * (`deletedComments`: ai viết, ai xoá, khi nào, lý do) trong state của hồ sơ. Trả lời của trao đổi này thành trao đổi gốc. Gọi lại khi đã
+   * xoá thì không làm gì thêm.
+   */
+  async deleteComment(
+    actor: ProcedureActor,
+    instanceId: string,
+    commentId: string,
+    input: DeleteProcedureCommentRequest | undefined,
+  ): Promise<ProcedureInstance> {
+    const reason = input?.reason?.trim() || undefined;
+    if (reason && reason.length > 500) {
+      throw new ProcedureEngineError('validation', 'Lý do xoá tối đa 500 ký tự.');
+    }
+    const result = await this.store.transaction(actor.tenantId, (state) => {
+      const instance = state.instances.find((candidate) => candidate.id === instanceId);
+      if (!instance) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+      // Xoá lần hai (gửi lại do mạng): đã xoá thì coi như xong, nhưng vẫn chỉ cho người có quyền biết hồ sơ.
+      if (instance.deletedComments?.some((trace) => trace.id === commentId)) {
+        if (!isProcedureParticipant(instance, actor)) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+        return instance;
+      }
+      const { entry } = this.findCommentFor(state.instances, actor, instanceId, commentId);
+      const verdict = evaluateProcedureCommentDelete(instance, actor, entry);
+      if (!verdict.allowed) throw new ProcedureEngineError(verdict.code, verdict.message);
+      instance.activity = instance.activity.filter((candidate) => candidate.id !== commentId);
+      instance.deletedComments = [
+        {
+          id: entry.id,
+          actorId: entry.actorId,
+          actorName: entry.actorName,
+          createdAt: entry.createdAt,
+          deletedAt: this.clock.now().toISOString(),
+          deletedBy: actor.userId,
+          deletedByName: actor.displayName,
+          ...(reason ? { reason } : {}),
+        },
+        ...(instance.deletedComments ?? []),
+      ];
+      return instance;
+    });
+    return this.withAuthorization(result, actor);
+  }
+
+  /**
+   * Tìm trao đổi cần sửa / xoá. Người không viết nó và không có mặt trong hồ sơ nhận 404 như thể hồ sơ không tồn tại; id không phải dòng
+   * nhật ký trao đổi cũng là 404 (không lộ dòng nhật ký khác).
+   */
+  private findCommentFor(
+    instances: readonly ProcedureInstance[],
+    actor: ProcedureActor,
+    instanceId: string,
+    commentId: string,
+  ) {
+    const instance = instances.find((candidate) => candidate.id === instanceId);
+    if (!instance) throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+    const entry = instance.activity.find((candidate) => candidate.id === commentId && candidate.action === 'comment');
+    if (!entry) throw new ProcedureEngineError('not_found', 'Không tìm thấy trao đổi.');
+    if (entry.actorId !== actor.userId && !isProcedureParticipant(instance, actor)) {
+      throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+    }
+    return { instance, entry };
   }
 
   /**
@@ -4689,8 +4796,11 @@ export class ProcedureEngineApplication {
     instance: ProcedureInstance,
     actor: ProcedureActor,
   ): ProcedureInstance {
+    // Dấu vết trao đổi đã xoá chỉ nằm trong state; cờ sửa/xoá của từng trao đổi tính theo người xem trên bản sao.
+    const { deletedComments: _auditTrail, ...visible } = instance;
     return {
-      ...instance,
+      ...visible,
+      activity: withCommentPermissions(instance, actor, this.clock.now().getTime()),
       sourceSummary: instance.sourceSummary ?? null,
       authorization: deriveProcedureAuthorization(
         instance,

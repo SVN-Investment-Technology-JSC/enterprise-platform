@@ -24,6 +24,8 @@ import {
   loadProcedureAttachments,
   loadProcedureInstance,
   loadProcedureWorkspace,
+  deleteProcedureComment,
+  editProcedureComment,
   postProcedureComment,
   recheckStepMaterials,
   relinkProcedureWorkspace,
@@ -379,6 +381,14 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
               }}
               onSendComment={(id, body, mentions, replyToId) =>
                 void perform('comment', () => postProcedureComment(id, body, mentions, replyToId))
+              }
+              onEditComment={async (id, commentId, body, mentions) => {
+                // Lỗi ném thẳng ra hộp sửa của trao đổi, không hiện ở dải lỗi của cả khung.
+                await editProcedureComment(id, commentId, body, mentions);
+                await refreshAfterWrite();
+              }}
+              onDeleteComment={(id, commentId) =>
+                void perform('comment-delete', () => deleteProcedureComment(id, commentId))
               }
             />
           ) : (

@@ -101,9 +101,10 @@ function submitters(instance: ProcedureInstance) {
 }
 
 /**
- * Thông báo "bạn được nhắc" cho từng trao đổi MỚI có nhắc tên người.
+ * Thông báo "bạn được nhắc" cho từng trao đổi MỚI có nhắc tên người, và cho người MỚI được nhắc khi một trao đổi được sửa.
  *
- * Chỉ nhìn các mục `comment` chưa có ở bản trước, nên sửa/ghi lại hồ sơ không báo lại những lần nhắc cũ.
+ * Chỉ nhìn các mục `comment` chưa có ở bản trước hoặc vừa đổi `editedAt`, nên ghi lại hồ sơ không báo lại những lần nhắc cũ và sửa
+ * trao đổi không báo lại người đã được nhắc.
  * Không báo cho chính người gửi. `mentions` là id người dùng (giao diện đã mở rộng chức danh/đơn vị
  * thành từng người), nên không cần giải sơ đồ tổ chức ở đây.
  */
@@ -111,12 +112,16 @@ export function procedureMentionEvents(
   prior: ProcedureInstance | undefined,
   instance: ProcedureInstance,
 ): readonly ProcedureNotificationEvent[] {
-  const known = new Set((prior?.activity ?? []).map((entry) => entry.id));
+  const before = new Map((prior?.activity ?? []).map((entry) => [entry.id, entry]));
   const events: ProcedureNotificationEvent[] = [];
   for (const entry of instance.activity) {
-    if (known.has(entry.id) || entry.action !== 'comment' || !entry.mentions?.length) continue;
+    if (entry.action !== 'comment' || !entry.mentions?.length) continue;
+    const old = before.get(entry.id);
+    // Trao đổi đã có: chỉ khi vừa được sửa, và chỉ người MỚI được nhắc (người đã được báo ở lần gửi hoặc lần sửa trước thì không báo lại).
+    if (old && old.editedAt === entry.editedAt) continue;
+    const alreadyNotified = new Set(old?.mentions ?? []);
     const recipients = [...new Set(entry.mentions)]
-      .filter((userId) => userId && userId !== entry.actorId)
+      .filter((userId) => userId && userId !== entry.actorId && !alreadyNotified.has(userId))
       .slice(0, MAX_MENTION_RECIPIENTS);
     if (recipients.length === 0) continue;
     const body = (entry.comment ?? '').replace(/\s+/g, ' ').trim();

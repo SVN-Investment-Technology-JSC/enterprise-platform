@@ -8,6 +8,7 @@ import {
   CHAT_FEED_PAGE_SIZES,
   CHAT_FEED_SEARCH_MAX_LENGTH,
   CHAT_FEED_THREAD_LIMIT,
+  CHAT_INBOX_PAGE_SIZE,
   CHAT_JUMP_CONTEXT_MESSAGES,
   CHAT_JUMP_MAX_MESSAGES,
   CHAT_PAGE_SIZE,
@@ -46,6 +47,8 @@ function makeStore(options: {
   const edits: { mentions: readonly string[]; newlyMentioned: readonly string[] }[] = [];
   const listed: { limit: number; before?: string }[] = [];
   const recalled: { actor: string; id: string }[] = [];
+  const inboxCalls: { userId: string; query: unknown }[] = [];
+  const inboxUnreadCalls: { userId: string; options: unknown }[] = [];
   const marked: { channelId: string; upTo: string; announce?: boolean }[] = [];
   const store = {
     project: {
@@ -106,6 +109,14 @@ function makeStore(options: {
       ) => {
         marked.push({ channelId, upTo, announce: options?.announce });
       },
+      listInbox: async (_tenant: string, userId: string, query: unknown) => {
+        inboxCalls.push({ userId, query });
+        return { items: [], hasMore: false, nextBefore: null };
+      },
+      inboxUnread: async (_tenant: string, userId: string, opts: unknown) => {
+        inboxUnreadCalls.push({ userId, options: opts });
+        return { total: 3, mentions: 1, channels: 2 };
+      },
       listReaders: async () => options.readers ?? [{ userId: 'mate', messageId: 'm1' }],
       findChannel: async () => ({ id: 'c1', projectId: 'p1' }),
       findChannelById: async () => ({ id: 'c1', projectId: 'p1', entityType: 'project', entityId: 'p1' }),
@@ -139,7 +150,7 @@ function makeStore(options: {
       },
     },
   };
-  return { store: store as unknown as WorkspaceStore, jumped, sent, edits, listed, marked, recalled, timelineCalls, timelineFilters };
+  return { store: store as unknown as WorkspaceStore, jumped, sent, edits, listed, marked, recalled, timelineCalls, timelineFilters, inboxCalls, inboxUnreadCalls };
 }
 
 const actorOf = (userId: string): WorkspaceActor => ({
@@ -355,12 +366,12 @@ describe('ChatService — người gửi và "đang nhập"', () => {
   });
 });
 
-describe('ChatService — thu hồi tin', () => {
+describe('ChatService — xoá tin', () => {
   const mine = (userId = 'me') => [
     { id: 'm1', channelId: 'c1', createdBy: userId, isDeleted: false, createdAt: new Date().toISOString(), mentions: [] },
   ];
 
-  it('người gửi thu hồi được tin của chính mình', async () => {
+  it('người gửi xoá được tin của chính mình', async () => {
     const { store, recalled } = makeStore({ roles: { me: 'member' }, messages: mine('me') });
     await serviceFor(store).remove(actorOf('me'), 'm1');
     expect(recalled).toEqual([{ actor: 'me', id: 'm1' }]);
@@ -370,25 +381,25 @@ describe('ChatService — thu hồi tin', () => {
     ['thành viên', 'member'],
     ['quản lý dự án', 'manager'],
     ['chủ dự án', 'owner'],
-  ] as const)('%s KHÔNG thu hồi được tin của người khác', async (_label, role) => {
+  ] as const)('%s KHÔNG xoá được tin của người khác', async (_label, role) => {
     const { store, recalled } = makeStore({
       roles: { author: 'member', other: role },
       messages: mine('author'),
     });
     await expect(serviceFor(store).remove(actorOf('other'), 'm1')).rejects.toMatchObject({
-      message: 'Chỉ người gửi mới thu hồi được tin nhắn của mình.',
+      message: 'Chỉ người gửi mới xoá được tin nhắn của mình.',
     });
     expect(recalled).toEqual([]);
   });
 
-  it('quản trị viên tenant cũng không thu hồi hộ được', async () => {
+  it('quản trị viên tenant cũng không xoá hộ được', async () => {
     const { store, recalled } = makeStore({
       roles: { author: 'member', admin: 'owner' },
       messages: mine('author'),
     });
     const admin = { ...actorOf('admin'), isTenantAdmin: true, canManage: true };
     await expect(serviceFor(store).remove(admin, 'm1')).rejects.toMatchObject({
-      message: 'Chỉ người gửi mới thu hồi được tin nhắn của mình.',
+      message: 'Chỉ người gửi mới xoá được tin nhắn của mình.',
     });
     expect(recalled).toEqual([]);
   });
@@ -760,7 +771,7 @@ describe('ChatService — trả lời trên dòng thời gian', () => {
     expect(sent[0]).toMatchObject({ channelId: 'channel-of-A', parentId: 'root' });
   });
 
-  it('tin đã thu hồi không trả lời được', async () => {
+  it('tin đã xoá không trả lời được', async () => {
     const { store, sent } = makeStore({
       roles: { me: 'member' },
       messages: [{ id: 'gone', channelId: 'c1', isDeleted: true }],
@@ -798,5 +809,84 @@ describe('ChatService — trả lời trên dòng thời gian', () => {
     });
     expect(result.droppedMentions).toEqual(['outsider']);
     expect(sent[0]?.mentions).toEqual(['mate']);
+  });
+});
+
+describe('ChatService — tin đã xoá không còn hiện ra', () => {
+  it('link tới tin đã xoá nhận 404 như tin không tồn tại (locate)', async () => {
+    const { store } = makeStore({ roles: { me: 'member' }, messages: [{ id: 'gone', channelId: 'c1', isDeleted: true }] });
+    await expect(serviceFor(store).locate(actorOf('me'), '11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    // Tin còn nguyên thì vẫn định vị được.
+    const live = makeStore({ roles: { me: 'member' }, messages: [{ id: '22222222-2222-4222-8222-222222222222', channelId: 'c1', isDeleted: false }] });
+    await expect(serviceFor(live.store).locate(actorOf('me'), '22222222-2222-4222-8222-222222222222')).resolves.toMatchObject({
+      channelId: 'c1',
+    });
+  });
+
+  it('không sửa được tin đã xoá, không gửi tin trả lời vào tin cha đã xoá', async () => {
+    const { store, sent, edits } = makeStore({
+      roles: { me: 'member' },
+      messages: [{ id: 'gone', channelId: 'c1', createdBy: 'me', isDeleted: true, createdAt: new Date().toISOString(), mentions: [] }],
+    });
+    await expect(serviceFor(store).edit(actorOf('me'), 'gone', { body: 'sửa' })).rejects.toMatchObject({
+      message: 'Tin nhắn đã bị xoá, không sửa lại được.',
+    });
+    await expect(serviceFor(store).send(actorOf('me'), { ...toProject, parentId: 'gone' })).rejects.toMatchObject({
+      message: 'Tin nhắn đã bị xoá, không trả lời được.',
+    });
+    expect(sent).toEqual([]);
+    expect(edits).toEqual([]);
+  });
+});
+
+describe('ChatService — hộp thư trao đổi công việc', () => {
+  it('mặc định CHAT_INBOX_PAGE_SIZE, tối đa 50, truyền đúng người và cờ thấy mọi dự án', async () => {
+    const { store, inboxCalls } = makeStore({ roles: {} });
+    const service = serviceFor(store);
+    await service.inbox(actorOf('me'));
+    await service.inbox(actorOf('me'), { limit: 500 });
+    await service.inbox(actorOf('me'), { limit: 5 });
+    expect(inboxCalls.map((call) => (call.query as { limit: number }).limit)).toEqual([CHAT_INBOX_PAGE_SIZE, 50, 5]);
+    expect(inboxCalls.every((call) => call.userId === 'me')).toBe(true);
+    expect(inboxCalls.map((call) => (call.query as { allProjects: boolean }).allProjects)).toEqual([false, false, false]);
+  });
+
+  it('quản trị tenant hoặc người xem toàn bộ dự án thấy kênh dự án mình chưa là thành viên (allProjects)', async () => {
+    const { store, inboxCalls, inboxUnreadCalls } = makeStore({ roles: {} });
+    const service = serviceFor(store);
+    await service.inbox({ ...actorOf('admin'), isTenantAdmin: true });
+    await service.inbox({ ...actorOf('pm'), canAdminProjects: true });
+    await service.inboxUnread({ ...actorOf('admin'), isTenantAdmin: true });
+    await service.inboxUnread(actorOf('me'));
+    expect(inboxCalls.map((call) => (call.query as { allProjects: boolean }).allProjects)).toEqual([true, true]);
+    expect(inboxUnreadCalls.map((call) => (call.options as { allProjects: boolean }).allProjects)).toEqual([true, false]);
+  });
+
+  it('limit không hợp lệ bị từ chối; before phải là mốc thời gian (có thể kèm id kênh)', async () => {
+    const { store, inboxCalls } = makeStore({ roles: {} });
+    const service = serviceFor(store);
+    for (const limit of [0, -3, 1.5, Number.NaN]) {
+      await expect(service.inbox(actorOf('me'), { limit })).rejects.toMatchObject({ statusCode: 400 });
+    }
+    for (const before of ['hôm qua', '2026-13-45T99:00:00Z', '2026-12-02', '2026-12-02T05:01:48.741123Z|không-phải-uuid']) {
+      await expect(service.inbox(actorOf('me'), { before })).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(inboxCalls).toEqual([]);
+    const channel = '33333333-3333-4333-8333-333333333333';
+    await service.inbox(actorOf('me'), { before: '2026-12-02T05:01:48.741Z' });
+    await service.inbox(actorOf('me'), { before: `2026-12-02T05:01:48.741123Z|${channel}` });
+    await service.inbox(actorOf('me'), { before: '' });
+    expect(inboxCalls.map((call) => (call.query as { before?: string }).before)).toEqual([
+      '2026-12-02T05:01:48.741Z',
+      `2026-12-02T05:01:48.741123Z|${channel}`,
+      undefined,
+    ]);
+  });
+
+  it('inboxUnread trả nguyên tổng của store', async () => {
+    const { store } = makeStore({ roles: {} });
+    await expect(serviceFor(store).inboxUnread(actorOf('me'))).resolves.toEqual({ total: 3, mentions: 1, channels: 2 });
   });
 });

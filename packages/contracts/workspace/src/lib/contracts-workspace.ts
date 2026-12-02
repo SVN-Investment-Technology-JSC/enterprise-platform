@@ -1706,6 +1706,57 @@ export interface SendChatMessageResponse {
  * con bên dưới. Cây tô chấm đỏ bằng `rolledUp` để một tin nhắn ở node sâu vẫn
  * nhìn thấy được khi nhánh đang thu gọn.
  */
+/* ----------------------------- Hộp thư trao đổi công việc ----------------------------- */
+
+/** Số kênh trả về mỗi trang của hộp thư trao đổi công việc (tab "Công việc" trong khung chat nội bộ). */
+export const CHAT_INBOX_PAGE_SIZE = 30;
+
+/**
+ * Một trao đổi công việc có liên quan tới người xem, kèm đủ thông tin dự án và công việc để nhắn nhanh mà không phải vào trang
+ * dự án. "Có liên quan" = người phụ trách, người cùng làm (đúng nhóm nhận thông báo tin nhắn công việc) hoặc được nhắc tên trong kênh.
+ * Chỉ kênh công việc, không gồm kênh chung của dự án.
+ */
+export interface ChatInboxItem {
+  readonly channelId: string;
+  readonly workItemId: string;
+  readonly workItemCode: string;
+  readonly workItemTitle: string;
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  /** Tin mới nhất của kênh (nội dung cắt tối đa 300 ký tự; rỗng khi đã thu hồi). */
+  readonly lastMessage: {
+    readonly id: string;
+    readonly senderId: string;
+    readonly body: string;
+    readonly isDeleted: boolean;
+    readonly hasAttachment: boolean;
+    readonly createdAt: string;
+  } | null;
+  /** Thời điểm tin mới nhất; khoá sắp xếp (mới nhất trước) và phân trang. */
+  readonly lastMessageAt: string;
+  /** Số tin chưa đọc của người xem (không tính tin của chính mình, tin đã thu hồi). */
+  readonly unread: number;
+  /** Trong số chưa đọc, số tin nhắc tên người xem. */
+  readonly unreadMentions: number;
+}
+
+export interface ChatInboxPage {
+  readonly items: readonly ChatInboxItem[];
+  readonly hasMore: boolean;
+  /** `lastMessageAt` của dòng cuối trang, truyền vào `before` để lấy trang kế; null khi hết. */
+  readonly nextBefore: string | null;
+}
+
+/** Tổng chưa đọc của hộp thư: gộp vào chấm đỏ của biểu tượng chat nội bộ. */
+export interface ChatInboxUnread {
+  /** Tổng số tin chưa đọc ở mọi kênh công việc có liên quan. */
+  readonly total: number;
+  readonly mentions: number;
+  /** Số kênh có tin chưa đọc. */
+  readonly channels: number;
+}
+
 export interface UnreadSummary {
   readonly byNode: Readonly<Record<string, number>>;
   readonly rolledUp: Readonly<Record<string, number>>;

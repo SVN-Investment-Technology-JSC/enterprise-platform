@@ -52,6 +52,8 @@ import {
   loadTenantHomePath,
   publishProcedureDefinition,
   reviseProcedureDefinition,
+  deleteProcedureComment,
+  editProcedureComment,
   postProcedureComment,
   saveProcedureSetting,
   setProcedureSubtasks,
@@ -773,6 +775,14 @@ export function ProcedureEngineScreen() {
             perform('comment', () =>
               postProcedureComment(instanceId, body, mentions, replyToId),
             )
+          }
+          onEditComment={async (instanceId, commentId, body, mentions) => {
+            // Lỗi ném thẳng ra hộp sửa của trao đổi (hiện tại chỗ), không đẩy lên dải lỗi của cả màn.
+            await editProcedureComment(instanceId, commentId, body, mentions);
+            await refreshInstance(instanceId);
+          }}
+          onDeleteComment={(instanceId, commentId) =>
+            perform('comment-delete', () => deleteProcedureComment(instanceId, commentId))
           }
         />
       ) : view === 'raci' ? (

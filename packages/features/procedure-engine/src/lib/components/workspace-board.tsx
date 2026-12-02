@@ -263,6 +263,8 @@ export function WorkspaceBoard({
   onUploadEvidence,
   onUploadFile,
   onSendComment,
+  onEditComment,
+  onDeleteComment,
   onRefreshInstance,
   handoffTitle,
   handoff,
@@ -351,6 +353,10 @@ export function WorkspaceBoard({
   /** Trả Promise (và từ chối khi lỗi) để hành động kèm tệp chỉ chạy khi tệp đã lên. */
   onUploadFile?: (instanceId: string, file: File) => void | Promise<void>;
   onSendComment?: (instanceId: string, body: string, mentions: string[], replyToId?: string) => void;
+  /** Sửa trao đổi của mình (15 phút đầu); từ chối khi lỗi để hộp sửa hiện lỗi tại chỗ. */
+  onEditComment?: (instanceId: string, commentId: string, body: string, mentions: string[]) => void | Promise<void>;
+  /** Xoá trao đổi (người viết hoặc quản trị): biến mất khỏi hồ sơ. */
+  onDeleteComment?: (instanceId: string, commentId: string) => void | Promise<void>;
   /** Tải lại đúng một hồ sơ khi người khác có trao đổi mới (thời gian thực). */
   onRefreshInstance?: (instanceId: string) => void | Promise<void>;
   handoffTitle?: string;
@@ -1538,6 +1544,12 @@ export function WorkspaceBoard({
           onSend={(body, mentions, replyToId) =>
             onSendComment?.(selected.id, body, mentions, replyToId)
           }
+          onEdit={
+            onEditComment
+              ? (commentId, body, mentions) => onEditComment(selected.id, commentId, body, mentions)
+              : undefined
+          }
+          onDelete={onDeleteComment ? (commentId) => onDeleteComment(selected.id, commentId) : undefined}
         />
       ) : detailTab === 'files' ? (
         <AttachmentPanel
@@ -1832,6 +1844,12 @@ export function WorkspaceBoard({
                     onSend={(body, mentions, replyToId) =>
                       onSendComment?.(selected.id, body, mentions, replyToId)
                     }
+                    onEdit={
+                      onEditComment
+                        ? (commentId, body, mentions) => onEditComment(selected.id, commentId, body, mentions)
+                        : undefined
+                    }
+                    onDelete={onDeleteComment ? (commentId) => onDeleteComment(selected.id, commentId) : undefined}
                   />
                 </div>
               ) : (

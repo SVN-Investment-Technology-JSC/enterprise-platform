@@ -4,7 +4,7 @@ import type { ChatMessage, ChatReader, UnreadSummary } from '@enterprise-platfor
  * Gộp tin mới tải về vào danh sách đang có, theo id.
  *
  * Tải lại trang mới nhất khi có tín hiệu không được làm mất những trang cũ mà
- * người dùng đã cuộn lên xem; tin trùng id lấy bản mới (đã sửa hoặc thu hồi).
+ * người dùng đã cuộn lên xem; tin trùng id lấy bản mới (đã sửa hoặc xoá).
  * Sắp cũ → mới; cùng thời điểm thì theo id để thứ tự ổn định giữa các lần tải.
  */
 export function mergeMessages(
@@ -45,6 +45,8 @@ const before = (a: ChatMessage, b: ChatMessage): number =>
  * mất mạng) thì trang mới nhất không chạm tới tin nào đang có, và gộp thẳng sẽ thiếu các tin
  * ở giữa mà người dùng không hề biết. Khi đó bỏ danh sách cũ, chỉ giữ trang mới; tin cũ hơn
  * vẫn tải được bằng cách cuộn lên (`reset = true` để nơi gọi đặt lại `hasMore`).
+ *
+ * Tin đang có mà nằm trong khoảng trang phủ (từ tin cũ nhất của trang trở đi) nhưng trang không trả về là tin đã bị xoá: bỏ đi.
  */
 export function mergeLatestPage(
   current: readonly ChatMessage[],
@@ -57,7 +59,13 @@ export function mergeLatestPage(
     const known = new Set(current.map((message) => message.id));
     if (!page.some((message) => known.has(message.id))) return { messages: page, reset: true };
   }
-  return { messages: mergeMessages(current, page), reset: false };
+  // Trang mới nhất là toàn bộ tin từ tin cũ nhất của nó trở đi: tin đang có nằm trong khoảng đó mà trang không còn trả về
+  // thì đã bị xoá (server không trả tin đã xoá nữa), nên bỏ đi — nếu không tin xoá bởi người khác nằm lì trên màn hình tới khi mở lại.
+  const inPage = new Set(page.map((message) => message.id));
+  const kept = oldestOfPage
+    ? current.filter((message) => inPage.has(message.id) || before(message, oldestOfPage) < 0)
+    : current;
+  return { messages: mergeMessages(kept, page), reset: false };
 }
 
 /**
