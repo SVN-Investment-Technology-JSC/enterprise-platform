@@ -146,6 +146,7 @@ export function updateProcedureDefinition(
   definitionId: string,
   steps: CreateProcedureStepInput[],
   flow?: Pick<UpdateProcedureDefinitionRequest, 'attributes' | 'gateways'>,
+  meta?: Pick<UpdateProcedureDefinitionRequest, 'name'>,
 ): Promise<ProcedureDefinition> {
   // `attributes`/`gateways` bỏ trống thì server giữ nguyên — mọi lần sửa một ô
   // RCSI chỉ gửi `steps` mà không làm mất cấu hình rẽ nhánh.
@@ -153,6 +154,7 @@ export function updateProcedureDefinition(
     method: 'PATCH',
     body: JSON.stringify({
       steps,
+      ...(meta?.name !== undefined ? { name: meta.name } : {}),
       ...(flow?.attributes !== undefined ? { attributes: flow.attributes } : {}),
       ...(flow?.gateways !== undefined ? { gateways: flow.gateways } : {}),
     } satisfies UpdateProcedureDefinitionRequest),

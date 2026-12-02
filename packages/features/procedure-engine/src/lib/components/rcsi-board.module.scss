@@ -3724,3 +3724,67 @@
   border-color: #cbd5e1;
   color: #334155;
 }
+
+/* ---- Dòng quy trình: tên sửa ngay trên dòng, thanh công cụ không còn bị cắt (mở rộng) ---- */
+
+/* Bản nháp: nút mở rộng tách khỏi ô tên để gõ được vào tên mà không bấm nhầm nút mở rộng. */
+.definitionNameEdit {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.definitionNameInput {
+  flex: 1;
+  min-width: 0;
+  height: 1.75rem;
+  padding: 0 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #0f172a;
+  background: transparent;
+  text-align: left;
+  text-overflow: ellipsis;
+  transition: all 0.15s ease;
+}
+
+.definitionNameInput:hover:not(:disabled) {
+  border-color: #cbd5e1;
+  background: #fff;
+}
+
+.definitionNameInput:focus {
+  border-color: var(--blue);
+  background: #fff;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(21, 86, 212, 0.15);
+}
+
+/*
+ * Ô tên quy trình rộng 24rem và cắt phần tràn (`overflow: hidden`). Khi mở rộng, hàng 2 phải chứa
+ * "Thuộc tính QT", "Hàng loạt", ô chọn nhóm, "Công bố"/"Sửa" và nút lưu trữ: một hàng không đủ chỗ nên nút bên
+ * phải (Công bố, Sửa) bị cắt và không bấm được. Cho hàng 2 và cụm nút xuống dòng thay vì tràn.
+ */
+.definitionRowBottom {
+  flex-wrap: wrap;
+  row-gap: 0.3rem;
+}
+
+.definitionRowBottom .rowTools {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  row-gap: 0.3rem;
+}
+
+.rowTools .groupPicker {
+  min-width: 0;
+  max-width: 8.5rem;
+  text-overflow: ellipsis;
+}

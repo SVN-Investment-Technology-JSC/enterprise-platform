@@ -240,6 +240,8 @@ export function RcsiBoard({
     definitionId: string,
     steps: CreateProcedureStepInput[],
     flow?: Pick<UpdateProcedureDefinitionRequest, 'attributes' | 'gateways'>,
+    /** Đổi tên quy trình (bản nháp). */
+    meta?: Pick<UpdateProcedureDefinitionRequest, 'name'>,
   ) => void;
   /** Kiểm tra trước khi công bố: trả hết lỗi và cảnh báo. */
   onValidateDefinition?: (definitionId: string) => Promise<ProcedureValidationReport>;
@@ -590,6 +592,12 @@ export function RcsiBoard({
         step.id === stepId ? { ...toStepInput(step), name: newName.trim() } : toStepInput(step),
       ),
     );
+  };
+
+  const renameDefinition = (definition: ProcedureDefinition, newName: string) => {
+    const name = newName.trim();
+    if (!onUpdateDefinition || !name || name === definition.name) return;
+    onUpdateDefinition(definition.id, definition.steps.map(toStepInput), undefined, { name });
   };
 
   const removeStep = (definition: ProcedureDefinition, stepId: string) => {
@@ -1136,6 +1144,7 @@ export function RcsiBoard({
                   onToggle={() => toggleRow(definition.id)}
                   onAddStep={(name) => addStep(definition, name)}
                   onRenameStep={(stepId, name) => renameStep(definition, stepId, name)}
+                  onRenameDefinition={(name) => renameDefinition(definition, name)}
                   onRemoveStep={(stepId) => removeStep(definition, stepId)}
                   onPublish={
                     onPublishDefinition ? () => void publishWithCheck(definition) : undefined
@@ -2087,6 +2096,7 @@ function DefinitionRows({
   onToggle,
   onAddStep,
   onRenameStep,
+  onRenameDefinition,
   onRemoveStep,
   onPublish,
   onRevise,
@@ -2124,6 +2134,8 @@ function DefinitionRows({
   onToggle: () => void;
   onAddStep: (name?: string) => void;
   onRenameStep?: (stepId: string, name: string) => void;
+  /** Đổi tên quy trình ngay trên dòng; chỉ truyền khi quy trình là bản nháp và người dùng được sửa. */
+  onRenameDefinition?: (name: string) => void;
   onRemoveStep: (stepId: string) => void;
   onPublish?: () => void;
   onRevise?: () => void;
@@ -2218,20 +2230,58 @@ function DefinitionRows({
           <div className={styles.definitionCell}>
             {/* HÀNG 1: Expander + Mã + Tên quy trình [trái] ------- Trạng thái [phải] */}
             <div className={styles.definitionRowTop}>
-              <button
-                type="button"
-                className={styles.rowToggle}
-                onClick={onToggle}
-                aria-expanded={open}
-              >
-                <span className={styles.expander} aria-hidden="true">
-                  {open ? '−' : '+'}
-                </span>
-                {/* <span className={styles.codeChip}>{definition.code}</span> */}
-                <span className={styles.definitionName} title={definition.name}>
-                  {definition.name}
-                </span>
-              </button>
+              {editable && onRenameDefinition ? (
+                // Bản nháp: tên sửa ngay trên dòng như tên bước (Enter hoặc rời ô để lưu, Esc để huỷ).
+                <div className={styles.definitionNameEdit}>
+                  <button
+                    type="button"
+                    className={styles.rowToggle}
+                    onClick={onToggle}
+                    aria-expanded={open}
+                    aria-label={`${open ? 'Thu gọn' : 'Mở rộng'} quy trình ${definition.name}`}
+                  >
+                    <span className={styles.expander} aria-hidden="true">
+                      {open ? '−' : '+'}
+                    </span>
+                  </button>
+                  <input
+                    key={definition.name}
+                    className={styles.definitionNameInput}
+                    defaultValue={definition.name}
+                    placeholder="Tên quy trình…"
+                    title="Sửa tên quy trình"
+                    aria-label="Tên quy trình"
+                    disabled={busy}
+                    onBlur={(event) => {
+                      const value = event.target.value.trim();
+                      if (!value) event.target.value = definition.name;
+                      else if (value !== definition.name) onRenameDefinition(value);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur();
+                      if (event.key === 'Escape') {
+                        event.currentTarget.value = definition.name;
+                        event.currentTarget.blur();
+                      }
+                    }}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.rowToggle}
+                  onClick={onToggle}
+                  aria-expanded={open}
+                >
+                  <span className={styles.expander} aria-hidden="true">
+                    {open ? '−' : '+'}
+                  </span>
+                  {/* <span className={styles.codeChip}>{definition.code}</span> */}
+                  <span className={styles.definitionName} title={definition.name}>
+                    {definition.name}
+                  </span>
+                </button>
+              )}
 
               <span className={`${styles.status} ${styles[definition.status]}`}>
                 {definition.status === 'draft'
