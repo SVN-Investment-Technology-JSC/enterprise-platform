@@ -110,6 +110,8 @@ export function OrganizationWorkspace({
   };
 
   const [tab, setTab] = useState<'tree' | 'assignment' | 'position'>('tree');
+  // Số trên tab Bổ nhiệm theo bộ lọc của bảng; chưa mở bảng thì tính theo bộ lọc mặc định (đang hoạt động).
+  const [assignmentTabCount, setAssignmentTabCount] = useState<number | null>(null);
   const [treeViewMode, setTreeViewMode] = useState<'table' | 'workspace'>('table');
   const [treeId, setTreeId] = useState(
     () =>
@@ -453,7 +455,7 @@ export function OrganizationWorkspace({
             />
             <Tab
               active={tab === 'assignment'}
-              count={snapshot.assignments.length}
+              count={assignmentTabCount ?? snapshot.assignments.filter((a) => a.status === 'active').length}
               label="Bổ nhiệm"
               onClick={() => setTab('assignment')}
             />
@@ -672,6 +674,7 @@ export function OrganizationWorkspace({
             assignments={snapshot.assignments}
             nodes={snapshot.nodes}
             users={snapshot.users}
+            onFilteredCountChange={setAssignmentTabCount}
             onOpenCreate={() => open('assignments')}
             onEdit={(a) => open('assignments', a)}
             onDelete={(a) => remove('assignments', a)}
