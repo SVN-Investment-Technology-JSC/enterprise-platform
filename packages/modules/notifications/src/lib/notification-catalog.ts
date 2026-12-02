@@ -1027,30 +1027,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: `${id(payload, 'eventId')}:${id(payload, 'startAt')}`,
     }),
   }),
-  ...(['workspace.document.published', 'workspace.project.completed'] as const).map(
-    (eventType) =>
-      directPolicy({
-        eventType,
-        module: 'workspace',
-        category: eventType.endsWith('published') ? 'document' : 'project',
-        priority: 'informational',
-        recipients: { kind: 'payload', fields: ['recipientUserIds'] },
-        actorField: 'actorUserId',
-        template: ({ payload, event }) => ({
-          title: eventType.endsWith('published') ? 'Tài liệu đã được phát hành' : 'Dự án đã hoàn thành',
-          body: text(payload, 'name', 'Có cập nhật mới trong Workspace.'),
-          deepLink: eventType.endsWith('published')
-            ? `/workspace/documents/${id(payload, 'documentId')}`
-            : `/workspace/projects/${id(payload, 'projectId')}`,
-          sourceType: eventType.endsWith('published') ? 'workspace_document' : 'workspace_project',
-          // Mỗi phiên bản tài liệu / mỗi lần hoàn thành là một nguồn riêng: khoá chỉ theo
-          // documentId/projectId sẽ đụng ràng buộc duy nhất ở lần thứ hai.
-          sourceId: eventType.endsWith('published')
-            ? `${id(payload, 'documentId')}:${id(payload, 'versionId')}`
-            : `${id(payload, 'projectId')}:${event.id}`,
-        }),
-      }),
-  ),
+  // Tài liệu phát hành (tạo tài liệu, thêm phiên bản, tệp của hồ sơ Quy trình đưa vào dự án) chỉ ghi vào kho lưu trữ của dự án,
+  // không có thông báo: Workspace không còn phát `workspace.document.published`.
+  directPolicy({
+    eventType: 'workspace.project.completed',
+    module: 'workspace',
+    category: 'project',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Dự án đã hoàn thành',
+      body: text(payload, 'name', 'Có cập nhật mới trong Workspace.'),
+      deepLink: `/workspace/projects/${id(payload, 'projectId')}`,
+      sourceType: 'workspace_project',
+      // Mỗi lần hoàn thành là một nguồn riêng: khoá chỉ theo projectId sẽ đụng ràng buộc duy nhất ở lần thứ hai.
+      sourceId: `${id(payload, 'projectId')}:${event.id}`,
+    }),
+  }),
   directPolicy({
     eventType: 'workspace.project.status-changed',
     module: 'workspace',

@@ -3133,11 +3133,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           [document.id, first.id],
         );
 
-        await writeOutbox(
-          client,
-          tenantId,
-          publishedEvent(document, first, await projectMemberIds(client, document.projectId)),
-        );
+        // Tài liệu phát hành chỉ ghi vào kho lưu trữ của dự án: không phát sự kiện, không có thông báo cho ai.
         return { document: { ...document, currentVersionId: first.id }, version: first };
       });
     },
@@ -3175,23 +3171,13 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           ],
         );
         const version = mapVersion(created.rows[0] as Row);
-        const updated = await client.query<Row>(
+        await client.query(
           `UPDATE workspace_schema.documents
               SET current_version_id = $2, updated_at = now()
-            WHERE id = $1
-            RETURNING ${DOCUMENT_COLUMNS}`,
+            WHERE id = $1`,
           [input.documentId, version.id],
         );
-        const publishedDocument = mapDocument(updated.rows[0] as Row);
-        await writeOutbox(
-          client,
-          tenantId,
-          publishedEvent(
-            publishedDocument,
-            version,
-            await projectMemberIds(client, publishedDocument.projectId),
-          ),
-        );
+        // Phiên bản mới cũng chỉ ghi vào kho lưu trữ của dự án, không phát thông báo.
         return version;
       });
     },
@@ -6515,36 +6501,6 @@ async function writeChatMessageNotice(
     memberUserIds,
   });
   if (event) await writeOutbox(client, tenantId, event);
-}
-
-/**
- * Tạo tài liệu và thêm phiên bản đều là "phát hành".
- *
- * `storage_key` KHÔNG nằm trong payload: sự kiện đi ra khỏi module, còn khoá
- * object thì không bao giờ được rời server dưới dạng thô.
- */
-function publishedEvent(
-  document: WorkspaceDocument,
-  version: DocumentVersion,
-  recipientUserIds: readonly string[] = [],
-): OutboxInput {
-  return {
-    type: 'workspace.document.published',
-    aggregateType: 'workspace-document',
-    aggregateId: document.id,
-    payload: {
-      documentId: document.id,
-      projectId: document.projectId ?? null,
-      name: document.name,
-      versionId: version.id,
-      versionNo: version.versionNo,
-      fileName: version.fileName,
-      uploadedBy: version.uploadedBy,
-      // Tài liệu thuộc dự án thì báo cho mọi thành viên dự án, trừ người tải lên.
-      recipientUserIds,
-      actorUserId: version.uploadedBy ?? null,
-    },
-  };
 }
 
 /** Mọi thành viên của dự án; tài liệu không thuộc dự án nào thì không có người nhận. */
