@@ -14,12 +14,15 @@ import type {
   UpdateTenantRequest,
 } from '@enterprise-platform/contracts-tenancy';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   ForbiddenException,
   Get,
+  HttpCode,
   NotFoundException,
+  Optional,
   Param,
   Patch,
   Post,
@@ -30,10 +33,14 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { PlatformIdentityService } from './platform-identity.service.js';
+import { AuthRateLimiter, defaultAuthRateLimiter, type AuthLockStatus } from './auth-rate-limiter.js';
 
 @Controller('platform')
 export class PlatformAccessController {
-  constructor(private readonly identity: PlatformIdentityService) {}
+  constructor(
+    private readonly identity: PlatformIdentityService,
+    @Optional() private readonly limiter: AuthRateLimiter = defaultAuthRateLimiter,
+  ) {}
 
   @Post('internal/v1/access-decisions')
   decide(@Req() request: Request, @Body() input: AccessDecisionRequest) {
@@ -345,6 +352,77 @@ export class PlatformAccessController {
       principal.userId,
     );
     return { status: 'deleted' };
+  }
+
+  /**
+   * Trạng thái chặn đăng nhập (giới hạn đăng nhập sai) của một người dùng trong tenant. Email lấy từ người dùng của CHÍNH
+   * tenant người gọi, nên không thể dò email của tenant khác. Chỉ cho người có quyền sửa người dùng.
+   */
+  @Get('v1/tenant-users/:userId/login-lock')
+  async userLoginLock(@Req() request: Request, @Param('userId') userId: string) {
+    const principal = await this.tenantAction(request, 'core.users.update');
+    const email = await this.tenantUserEmail(principal.tenantId, userId);
+    return this.lockView(this.limiter.lockStatus({ email }));
+  }
+
+  /** Mở khoá đăng nhập cho một người dùng trong tenant (xoá bộ đếm lần sai theo email). */
+  @Post('v1/tenant-users/:userId/login-lock/unlock')
+  @HttpCode(200)
+  async unlockUserLogin(@Req() request: Request, @Param('userId') userId: string) {
+    const principal = await this.tenantAction(request, 'core.users.update');
+    this.requireCsrf(request);
+    const email = await this.tenantUserEmail(principal.tenantId, userId);
+    const clearedKeys = this.limiter.unlock({ email });
+    await this.identity.recordLoginUnlock(principal.userId, principal.tenantId, { email, clearedKeys });
+    return { unlocked: true, clearedKeys };
+  }
+
+  /** Quản trị nền tảng: xem trạng thái chặn của một email và/hoặc IP (kể cả tài khoản quản trị nền tảng). */
+  @Get('v1/login-locks')
+  async loginLocks(@Req() request: Request, @Query('email') email?: string, @Query('ip') ip?: string) {
+    await this.platformAdmin(request);
+    const target = this.lockTarget(email, ip);
+    return this.lockView(this.limiter.lockStatus(target), Boolean(target.ip));
+  }
+
+  /** Quản trị nền tảng: mở khoá một email và/hoặc một IP. */
+  @Post('v1/login-locks/unlock')
+  @HttpCode(200)
+  async unlockLogins(@Req() request: Request, @Body() input: { email?: string; ip?: string }) {
+    const principal = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    const target = this.lockTarget(input?.email, input?.ip);
+    const clearedKeys = this.limiter.unlock(target);
+    await this.identity.recordLoginUnlock(principal.userId, null, { email: target.email, ip: target.ip, clearedKeys });
+    return { unlocked: true, clearedKeys };
+  }
+
+  private async tenantUserEmail(tenantId: string, userId: string): Promise<string> {
+    const user = (await this.identity.coreUser(tenantId, userId)) as { email?: unknown };
+    const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+    if (!email) throw new NotFoundException('Không tìm thấy người dùng.');
+    return email;
+  }
+
+  private lockTarget(email?: string, ip?: string): { email?: string; ip?: string } {
+    const mail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const address = typeof ip === 'string' ? ip.trim() : '';
+    if (!mail && !address) throw new BadRequestException('Nhập email hoặc địa chỉ IP cần mở khoá.');
+    return { ...(mail ? { email: mail } : {}), ...(address ? { ip: address } : {}) };
+  }
+
+  private lockView(status: AuthLockStatus, withIp = false) {
+    return {
+      enabled: status.enabled,
+      blocked: status.email.blocked || Boolean(status.ip?.blocked),
+      emailBlocked: status.email.blocked,
+      failures: status.email.failures,
+      maxFailures: status.email.max,
+      retryAfterSeconds: Math.max(status.email.retryAfterSeconds, status.ip?.retryAfterSeconds ?? 0),
+      lastFailureAt: status.email.lastFailureAt === null ? null : new Date(status.email.lastFailureAt).toISOString(),
+      lockedUntil: status.email.lockedUntil === null ? null : new Date(status.email.lockedUntil).toISOString(),
+      ...(withIp && status.ip ? { ipBlocked: status.ip.blocked, ipFailures: status.ip.failures, ipMaxFailures: status.ip.max } : {}),
+    };
   }
 
   @Put('v1/members/:membershipId/roles/:roleKey')

@@ -743,6 +743,23 @@ export class PlatformIdentityService implements OnModuleDestroy {
     );
   }
 
+  /** Nhật ký "mở khoá đăng nhập bị giới hạn" (hạ tầng audit_schema.audit_logs có sẵn). Lỗi ghi nhật ký không chặn thao tác. */
+  async recordLoginUnlock(
+    actorId: string,
+    tenantId: string | null,
+    metadata: { email?: string; ip?: string; clearedKeys: number },
+  ): Promise<void> {
+    try {
+      await this.pool.query(
+        `INSERT INTO audit_schema.audit_logs (id, actor_id, tenant_id, action, metadata)
+         VALUES ($1, $2, $3, 'identity.login.unlocked', $4::jsonb)`,
+        [randomUUID(), actorId, tenantId, JSON.stringify(metadata)],
+      );
+    } catch {
+      // Nhật ký là phụ: mở khoá vẫn thành công.
+    }
+  }
+
   async coreUser(tenantId: string, userId: string): Promise<unknown> {
     uuid(userId);
     return this.withTenantCoreDatabase(tenantId, async (pool) => {

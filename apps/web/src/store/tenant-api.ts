@@ -21,6 +21,17 @@ export interface ApiError {
   message: string;
 }
 
+/** Trạng thái chặn đăng nhập của một người dùng (từ `GET tenant-users/:id/login-lock`). */
+export interface UserLoginLock {
+  readonly enabled: boolean;
+  readonly blocked: boolean;
+  readonly failures: number;
+  readonly maxFailures: number;
+  readonly retryAfterSeconds: number;
+  readonly lastFailureAt: string | null;
+  readonly lockedUntil: string | null;
+}
+
 /** Gọi API Platform bằng `authorizationRequest` (cookie + CSRF); lỗi trả `{ message }` tiếng Việt từ máy chủ. */
 const baseQuery: BaseQueryFn<RequestArgs, unknown, ApiError> = async ({
   path,
@@ -48,7 +59,7 @@ export const tenantApi = createApi({
   reducerPath: 'tenantApi',
   baseQuery,
   keepUnusedDataFor: 300,
-  tagTypes: ['UserList', 'User', 'Roles', 'Permissions', 'Grants', 'History'],
+  tagTypes: ['UserList', 'User', 'Roles', 'Permissions', 'Grants', 'History', 'LoginLock'],
   endpoints: (build) => ({
     getUsers: build.query<TenantCoreUser[], void>({
       query: () => ({ path: 'tenant-users' }),
@@ -118,6 +129,15 @@ export const tenantApi = createApi({
         { type: 'User', id },
       ],
     }),
+    /** Trạng thái chặn đăng nhập do nhập sai nhiều lần (chỉ cho người có quyền sửa người dùng). */
+    getUserLoginLock: build.query<UserLoginLock, string>({
+      query: (id) => ({ path: `tenant-users/${id}/login-lock` }),
+      providesTags: (_r, _e, id) => [{ type: 'LoginLock', id }],
+    }),
+    unlockUserLogin: build.mutation<{ unlocked: boolean; clearedKeys: number }, string>({
+      query: (id) => ({ path: `tenant-users/${id}/login-lock/unlock`, method: 'POST' }),
+      invalidatesTags: (_r, _e, id) => [{ type: 'LoginLock', id }],
+    }),
     getRoles: build.query<TenantRole[], void>({
       query: () => ({ path: 'tenant-roles' }),
       transformResponse: (r: { roles: TenantRole[] }) => r.roles,
@@ -186,4 +206,6 @@ export const {
   useGetUserGrantsQuery,
   useSetUserGrantsMutation,
   useGetUserHistoryQuery,
+  useGetUserLoginLockQuery,
+  useUnlockUserLoginMutation,
 } = tenantApi;
