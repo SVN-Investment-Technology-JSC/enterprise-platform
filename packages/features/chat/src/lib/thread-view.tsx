@@ -20,6 +20,8 @@ import { deliveryStatus, mergeMessages, systemText, threadItems, type DeliverySt
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
 import { directDisplayName, useContactAlias } from './contact-aliases';
+import { ChatReminders, type ReminderDraft } from './chat-reminders';
+import { coreReminderAdapter } from './chat-reminders-api';
 import { ConversationAvatar } from './conversation-avatar';
 import { ConversationInfoPanel } from './conversation-info';
 import { ForwardDialog } from './forward-dialog';
@@ -28,6 +30,7 @@ import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
+import { reminderTitleFromMessage } from './reminder-format';
 import { lastSeenLabel, usePresence } from './presence';
 import { ThreadSearch, type SearchPage } from './thread-search';
 
@@ -106,6 +109,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [pins, setPins] = useState<readonly ChatPinnedMessageView[]>([]);
   const [searching, setSearching] = useState(false);
   const [forwarding, setForwarding] = useState<ChatMessageView | null>(null);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [infoOpen, setInfoOpen] = useState(readInfoOpen);
   /** Tăng khi có tin mới/sửa/thu hồi để panel thông tin tải lại ảnh, tệp, liên kết. */
@@ -502,6 +507,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     return deliveryStatus(message, members, myId);
   };
 
+  const reminderAdapter = useMemo(() => coreReminderAdapter(conversation.id, conversation.kind), [conversation.id, conversation.kind]);
+
   const peer = conversation.peerUserId;
   const peerOnline = peer ? presence.online.has(peer.toLowerCase()) : false;
   // Chat 1-1 hiện tên gợi nhớ của mình nếu có (tên người gửi trong nhóm vẫn là tên thật).
@@ -535,6 +542,14 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               {subtitle}
             </span>
           </div>
+          <ChatReminders
+            adapter={reminderAdapter}
+            open={remindersOpen}
+            onOpenChange={setRemindersOpen}
+            draft={reminderDraft}
+            onDraftHandled={() => setReminderDraft(null)}
+            onJumpToMessage={(messageId) => void jumpTo(messageId).catch(() => undefined)}
+          />
           <button
             type="button"
             className={searching ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
@@ -634,6 +649,17 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
+                extraMenuItems={(target) =>
+                  target.kind === 'text' && !target.isDeleted
+                    ? [
+                        {
+                          id: 'remind',
+                          label: 'Nhắc về tin này',
+                          onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(target.body), messageId: target.id }),
+                        },
+                      ]
+                    : []
+                }
               />
             );
           })}
@@ -697,6 +723,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             onCleared={onCleared}
             onLeft={() => remove(id)}
             onSetGroupAvatar={isGroup ? setGroupAvatar : undefined}
+            onOpenReminders={() => setRemindersOpen(true)}
           />
         </>
       ) : null}

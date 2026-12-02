@@ -10,7 +10,7 @@ import {
   type ChatSharedKind,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
-import { Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
+import { AlarmClock, Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefCallback } from 'react';
 import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, type SetGroupAvatar } from './attachments';
 import { prepareAvatarImage } from './avatar-image';
@@ -554,6 +554,8 @@ export interface ConversationInfoPanelProps {
   readonly onLeft: () => void;
   /** Chỉ có ở nhóm. */
   readonly onSetGroupAvatar?: SetGroupAvatar;
+  /** Có thì hiện dòng "Nhắc hẹn" mở danh sách nhắc hẹn của hội thoại. */
+  readonly onOpenReminders?: () => void;
 }
 
 /**
@@ -572,6 +574,7 @@ export function ConversationInfoPanel({
   onCleared,
   onLeft,
   onSetGroupAvatar,
+  onOpenReminders,
 }: ConversationInfoPanelProps) {
   const [sections, setSections] = useState<SectionState>(readSections);
   const [library, setLibrary] = useState<ChatSharedKind | null>(null);
@@ -735,6 +738,20 @@ export function ConversationInfoPanel({
                 </span>
               </button>
             </Section>
+          ) : null}
+
+          {onOpenReminders ? (
+            <div>
+              <button type="button" className={styles.sharedRow} onClick={onOpenReminders}>
+                <span className={styles.sharedRowIcon} aria-hidden="true">
+                  <AlarmClock />
+                </span>
+                <span className={styles.sharedRowText}>
+                  <span className={styles.sharedRowTitle}>Nhắc hẹn</span>
+                  <span className={styles.sharedRowMeta}>Xem, tạo và sửa nhắc hẹn của cuộc trò chuyện này</span>
+                </span>
+              </button>
+            </div>
           ) : null}
 
           <SharedSection

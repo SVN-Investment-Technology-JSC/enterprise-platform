@@ -12,6 +12,8 @@ import { authFetch } from '@enterprise-platform/shared-ui';
  * giao diện (nút, danh sách, hộp tạo/sửa), nên giao diện chỉ biết bộ điều hợp này.
  */
 export interface ReminderAdapter {
+  /** Định danh hội thoại/kênh: đổi thì danh sách nhắc hẹn được tải lại. */
+  readonly id: string;
   list(): Promise<readonly ChatReminder[]>;
   create(input: CreateChatReminderRequest): Promise<ChatReminder>;
   update(id: string, patch: UpdateChatReminderRequest): Promise<ChatReminder>;
@@ -45,6 +47,7 @@ export function coreReminderAdapter(conversationId: string, kind: 'direct' | 'gr
   const base = `${ROOT}/conversations/${encodeURIComponent(conversationId)}`;
   const one = (id: string) => `${ROOT}/${encodeURIComponent(id)}`;
   return {
+    id: `core:${conversationId}`,
     allowAll: kind !== 'company',
     allLabel: kind === 'group' ? 'Mọi người trong nhóm' : 'Cả hai người',
     list: async () => (await request<ChatReminderList>(base)).reminders,
