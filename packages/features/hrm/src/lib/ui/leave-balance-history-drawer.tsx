@@ -10,6 +10,7 @@ import type {
 import { hrmFetch } from '../hrm-api';
 import { useHrmPermissions } from '../hrm-permissions';
 import { Badge } from './badge';
+import { newUuid } from '../hrm-uuid';
 import { Button } from './button';
 import { Input } from './input';
 import {
@@ -58,7 +59,7 @@ export function LeaveBalanceHistoryDrawer({
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustBusy, setAdjustBusy] = useState(false);
   const [adjustError, setAdjustError] = useState('');
-  const [operationId, setOperationId] = useState(() => crypto.randomUUID());
+  const [operationId, setOperationId] = useState(() => newUuid());
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -134,7 +135,7 @@ export function LeaveBalanceHistoryDrawer({
           operationId,
         }),
       });
-      setOperationId(crypto.randomUUID());
+      setOperationId(newUuid());
       closeAdjust();
       await Promise.all([load(), onChanged()]);
     } catch (e) {

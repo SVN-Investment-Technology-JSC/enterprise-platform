@@ -9,7 +9,7 @@ import { hrmFetch } from '../hrm-api';
 import { downloadXlsx } from '../hrm-xlsx';
 import { toast } from '../ui/toast';
 import { HrmAssistantFormPage } from './assistant-form-screen';
-import RequestsPage from './requests-screen';
+import RequestsPage, { requestApproverFallback } from './requests-screen';
 
 const mockActions = new Set<string>(['hrm.self.request']);
 jest.mock('../hrm-permissions', () => ({
@@ -1067,14 +1067,26 @@ describe('Đơn từ của tôi: tháng, thẻ tổng quan và lọc theo trạn
     id,
     status,
     createdAt,
-    fromDate: '2026-10-01',
-    toDate: '2026-10-01',
+    fromDate: createdAt.slice(0, 10),
+    toDate: createdAt.slice(0, 10),
     duration: 1,
     reason,
     reasonName: reason,
     description: null,
   });
   const rowOf = (id: string) => screen.queryByTestId(`request-row-${id}`);
+
+  it('lọc tháng theo thời gian của đơn: đơn tạo hôm nay nhưng nghỉ ở tháng trước không hiện ở tháng hiện tại', async () => {
+    const forLastMonth = 'aaaaaaaa-1111-0000-0000-000000000003';
+    leaveRows = [
+      { ...leave(forLastMonth, 'PENDING', new Date().toISOString(), 'Bổ sung tháng cũ'), fromDate: daysAgo(75).slice(0, 10), toDate: daysAgo(75).slice(0, 10) },
+    ];
+    render(<RequestsPage />);
+    await screen.findByText(/Danh sách đơn trong tháng/);
+    expect(rowOf(forLastMonth)).toBeNull();
+    await showAllMonths();
+    expect(await screen.findByTestId(`request-row-${forLastMonth}`)).toBeTruthy();
+  });
 
   it('mặc định xem tháng hiện tại; đơn tháng khác chỉ hiện khi chọn Tất cả tháng', async () => {
     const thisMonth = 'aaaaaaaa-1111-0000-0000-000000000001';
@@ -1862,5 +1874,34 @@ describe('Trợ lý Savina: form tạo đơn trong card của khung chat (trang 
 
       expect(await screen.findByTestId(`request-row-${created}`)).toBeTruthy();
     });
+  });
+});
+
+describe('Cột Người duyệt: đơn đã duyệt mọi trạng thái hậu duyệt', () => {
+  const base = { approver: 'Hà Nguyên Hoàng', workflowStatus: 'APPROVED', rawDetails: {} } as never;
+
+  it.each(['APPROVED', 'APPLIED', 'DISBURSED', 'REPAID'])('đơn %s hiện người đã duyệt', (requestStatus) => {
+    expect(requestApproverFallback({ ...(base as object), requestStatus } as never)).toEqual({
+      name: 'Hà Nguyên Hoàng',
+      status: 'approved',
+    });
+  });
+
+  it('đơn bị từ chối hiện người từ chối kèm giờ quyết định', () => {
+    expect(
+      requestApproverFallback({
+        approver: 'Lê Minh Trí',
+        workflowStatus: 'REJECTED',
+        requestStatus: 'REJECTED',
+        rawDetails: { approvedAt: '2026-12-02T02:58:00.000Z' },
+      } as never),
+    ).toEqual({ name: 'Lê Minh Trí', status: 'rejected', at: '2026-12-02T02:58:00.000Z' });
+  });
+
+  it('đơn bị hủy hoặc chưa biết tên người duyệt thì không hiện', () => {
+    expect(requestApproverFallback({ ...(base as object), requestStatus: 'CANCELLED' } as never)).toBeNull();
+    expect(
+      requestApproverFallback({ ...(base as object), requestStatus: 'APPLIED', approver: 'Đã có người xử lý' } as never),
+    ).toBeNull();
   });
 });

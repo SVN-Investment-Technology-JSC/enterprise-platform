@@ -38,6 +38,7 @@ import {
   pickSelectedId,
   QUICK_CREATE_KINDS,
   requestMonthOf,
+  requestPeriodMonth,
   type RequestStatusFilter,
 } from '../my-requests-model';
 import { currentMonthVn } from '../hrm-timesheet-format';
@@ -167,7 +168,7 @@ function customRequestItem(
  * Người duyệt của đơn không có tóm tắt từ quy trình (duyệt trực tiếp): giữ như cũ, một người — người đã quyết định,
  * hoặc người đang được chờ khi đơn còn chờ duyệt (nếu biết).
  */
-function requestApproverFallback(item: RequestItem): { name: string; status: ApproverStatus } | null {
+export function requestApproverFallback(item: RequestItem): { name: string; status: ApproverStatus; at?: string } | null {
   if (item.requestStatus === 'CANCELLED') return null;
   if (item.workflowStatus === 'PENDING_APPROVAL' || item.workflowStatus === 'PENDING_PEER' || item.workflowStatus === 'SUBMITTED') {
     const name = procedureFieldsOf(item.rawDetails).currentAssigneeName;
@@ -175,8 +176,14 @@ function requestApproverFallback(item: RequestItem): { name: string; status: App
   }
   const name = item.approver?.trim();
   if (!name || name === '----' || name === 'Theo luồng phê duyệt' || name === 'Đã có người xử lý') return null;
-  if (item.requestStatus === 'REJECTED') return { name, status: 'rejected' };
-  if (item.requestStatus === 'APPROVED') return { name, status: 'approved' };
+  const raw = item.rawDetails;
+  const decided = [raw['approvedAt'], raw['approved_at'], raw['reviewedAt'], raw['reviewed_at'], raw['updatedAt'], raw['updated_at']].find(
+    (v): v is string => typeof v === 'string' && v.length > 0,
+  );
+  const at = decided ? { at: decided } : {};
+  if (item.requestStatus === 'REJECTED') return { name, status: 'rejected', ...at };
+  // Đơn đã duyệt có thể mang trạng thái APPLIED (nghỉ phép đã áp vào công), DISBURSED, REPAID: tất cả đều đã được duyệt.
+  if (item.workflowStatus === 'APPROVED') return { name, status: 'approved', ...at };
   return null;
 }
 
@@ -188,6 +195,8 @@ interface RequestItem {
   category: string;
   createdAt: string;
   rawCreatedAt?: string;
+  /** Tháng (YYYY-MM) của thời gian đơn, dùng cho bộ lọc tháng. */
+  periodMonth?: string;
   createdTimeMs: number;
   effectiveDate: string;
   duration: string;
@@ -359,7 +368,7 @@ export default function RequestsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<RequestStatusFilter>('PENDING');
-  /** Tháng đang xem (theo ngày tạo đơn); null là mọi tháng. */
+  /** Tháng đang xem (theo thời gian của đơn); null là mọi tháng. */
   const [listMonth, setListMonth] = useState<string | null>(() => currentMonthVn());
 
   // Profile data from API
@@ -1043,6 +1052,7 @@ export default function RequestsPage() {
       }
       // Sort newest first
       for (const item of mergedList) {
+        item.periodMonth = requestPeriodMonth(item.rawDetails) || undefined;
         if (item.rawDetails.status === 'CANCELLED') {
           item.requestStatus = 'CANCELLED';
           item.workflowStatus = 'CANCELLED';
@@ -1087,7 +1097,7 @@ export default function RequestsPage() {
   useAssistantSaved(HRM_ACTION_KEYS, () => void loadData({ listsOnly: true }));
 
   // Tổng số lượng đơn đang chờ duyệt thực tế (dùng cho badge hiển thị trên Tab)
-  // Bộ lọc danh sách: tháng (theo ngày tạo), từ khóa, loại đơn và bước quy trình; trạng thái lọc thêm ở bên dưới.
+  // Bộ lọc danh sách: tháng (theo thời gian của đơn), từ khóa, loại đơn và bước quy trình; trạng thái lọc thêm ở bên dưới.
   const baseFiltered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return requestsList.filter((item) => {
@@ -1153,7 +1163,7 @@ export default function RequestsPage() {
       ? {
           approvedCount: fallback.status === 'approved' ? 1 : 0,
           requiredCount: 1,
-          approvers: [{ stepId: 'direct', stepName: 'Duyệt', label: fallback.name, status: fallback.status }],
+          approvers: [{ stepId: 'direct', stepName: 'Duyệt', label: fallback.name, status: fallback.status, ...(fallback.at ? { at: fallback.at } : {}) }],
         }
       : null;
   };

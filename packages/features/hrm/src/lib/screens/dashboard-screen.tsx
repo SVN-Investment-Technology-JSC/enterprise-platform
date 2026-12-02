@@ -11,6 +11,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { HrmApiError, hrmFetch } from '../hrm-api';
+import { newUuid } from '../hrm-uuid';
 import {
   approvalHref,
   approvalListPath,
@@ -159,7 +160,7 @@ export default function HrmDashboardPage() {
         position = { latitude: gps.latitude, longitude: gps.longitude, accuracy: gps.accuracy };
         setPunchMessage('');
       }
-      eventKey.current ||= crypto.randomUUID();
+      eventKey.current ||= newUuid();
       await hrmFetch(`/attendance/${kind}`, {
         method: 'POST',
         body: JSON.stringify({

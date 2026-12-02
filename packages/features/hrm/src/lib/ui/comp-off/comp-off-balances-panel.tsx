@@ -51,6 +51,12 @@ export function CompOffBalancesPanel() {
     return (rows ?? []).filter((r) => !q || normalizeSearchText(`${r.employeeCode ?? ''} ${r.employeeName ?? ''}`).includes(q));
   }, [rows, query]);
 
+  // Cả quỹ dùng chung một ngày hạn: hiện một lần trên đầu bảng thay vì lặp ở từng dòng. Nhiều ngày khác nhau thì không hiện.
+  const sharedExpiry = useMemo(() => {
+    const dates = new Set((rows ?? []).flatMap((r) => (r.nextExpiry ? [r.nextExpiry.on] : [])));
+    return dates.size === 1 ? [...dates][0] : null;
+  }, [rows]);
+
   async function expire() {
     setExpiring(true);
     try {
@@ -69,16 +75,15 @@ export function CompOffBalancesPanel() {
     downloadXlsx(
       'Quy_Nghi_Bu.xlsx',
       [
-        ['Mã nhân viên', 'Họ tên', 'Đã nhận', 'Điều chỉnh', 'Đã dùng', 'Giữ chỗ', 'Còn lại', 'Sắp hết hạn'],
+        ['Mã nhân viên', 'Họ tên', 'Còn tồn', 'Đã nhận', 'Đã dùng', 'Đã điều chỉnh', 'Giữ chỗ'],
         ...shown.map((r) => [
           r.employeeCode ?? '',
           r.employeeName ?? r.employeeId,
-          r.accrued,
-          r.adjusted,
-          r.used,
-          r.reserved,
           r.available,
-          r.nextExpiry ? `${formatCompNumber(r.nextExpiry.days)} ngày (${formatCompDate(r.nextExpiry.on)})` : '',
+          r.accrued,
+          r.used,
+          r.adjusted,
+          r.reserved,
         ]),
       ],
       'QuyNghiBu',
@@ -113,21 +118,25 @@ export function CompOffBalancesPanel() {
         </div>
       </div>
       {error ? <Notice tone="error">{error}</Notice> : null}
+      {sharedExpiry ? (
+        <p className="text-sm text-slate-600">
+          Hạn dùng chung của quỹ nghỉ bù: <b className="text-slate-900">{formatCompDate(sharedExpiry)}</b>
+        </p>
+      ) : null}
       <TableShell label="Số dư quỹ nghỉ bù">
         <thead className="bg-slate-50">
           <tr>
             <th className={th}>Nhân viên</th>
+            <th className={thRight}>Còn tồn</th>
             <th className={thRight}>Đã nhận</th>
-            <th className={thRight}>Điều chỉnh</th>
             <th className={thRight}>Đã dùng</th>
+            <th className={thRight}>Đã điều chỉnh</th>
             <th className={thRight}>Giữ chỗ</th>
-            <th className={thRight}>Còn lại</th>
-            <th className={th}>Sắp hết hạn</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rows === null && !error ? <EmptyRow colSpan={7}>Đang tải…</EmptyRow> : null}
-          {rows !== null && shown.length === 0 ? <EmptyRow colSpan={7}>Chưa có nhân viên nào phát sinh quỹ nghỉ bù.</EmptyRow> : null}
+          {rows === null && !error ? <EmptyRow colSpan={6}>Đang tải…</EmptyRow> : null}
+          {rows !== null && shown.length === 0 ? <EmptyRow colSpan={6}>Chưa có nhân viên nào phát sinh quỹ nghỉ bù.</EmptyRow> : null}
           {shown.map((r) => {
             const label = `${r.employeeCode ?? ''} ${r.employeeName ?? ''}`.trim() || r.employeeId;
             return (
@@ -148,14 +157,11 @@ export function CompOffBalancesPanel() {
                 <td className={td}>
                   <div className="font-semibold text-slate-900">{r.employeeName ?? r.employeeId}</div>
                 </td>
-                <td className={tdRight}>{formatCompNumber(r.accrued)}</td>
-                <td className={tdRight}>{formatCompNumber(r.adjusted)}</td>
-                <td className={tdRight}>{formatCompNumber(r.used)}</td>
-                <td className={tdRight}>{formatCompNumber(r.reserved)}</td>
                 <td className={`${tdRight} font-bold text-[#021E73]`}>{formatCompNumber(r.available)}</td>
-                <td className={`${td} text-slate-600`}>
-                  {r.nextExpiry ? `${formatCompNumber(r.nextExpiry.days)} ngày, hạn ${formatCompDate(r.nextExpiry.on)}` : '—'}
-                </td>
+                <td className={tdRight}>{formatCompNumber(r.accrued)}</td>
+                <td className={tdRight}>{formatCompNumber(r.used)}</td>
+                <td className={tdRight}>{formatCompNumber(r.adjusted)}</td>
+                <td className={tdRight}>{formatCompNumber(r.reserved)}</td>
               </tr>
             );
           })}
