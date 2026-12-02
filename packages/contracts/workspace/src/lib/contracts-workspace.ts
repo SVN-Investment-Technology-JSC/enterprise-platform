@@ -1793,6 +1793,9 @@ export const CHAT_INBOX_PAGE_SIZE = 30;
  */
 export interface ChatInboxItem {
   readonly channelId: string;
+  /** `project`: trao đổi CHUNG của dự án (không gắn việc nào). Thiếu = `work_item` (bản cũ). */
+  readonly kind?: 'work_item' | 'project';
+  /** Kênh công việc: id công việc. Kênh dự án (`kind: 'project'`): id DỰ ÁN (dùng cho các route `chat-inbox/:id/...`). */
   readonly workItemId: string;
   readonly workItemCode: string;
   readonly workItemTitle: string;

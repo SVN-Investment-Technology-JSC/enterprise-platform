@@ -29,22 +29,22 @@ export const workChatApi = {
     request<WorkInboxPage>(`${ROOT}/chat-inbox${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   unread: () => request<WorkInboxUnread>(`${ROOT}/chat-inbox/unread`),
   /** Luồng tin của một công việc; mở trang mới nhất là đã đọc (máy chủ ghi mốc đọc). `before` = id tin đầu danh sách. */
-  thread: (workItemId: string, before?: string | null, until?: string | null) => {
+  thread: (workItemId: string, before?: string | null, until?: string | null, entityType: 'work_item' | 'project' = 'work_item') => {
     const params = new URLSearchParams();
     if (before) params.set('before', before);
     else if (until) params.set('until', until);
     const query = params.toString();
-    return request<WorkChatThread>(`${ROOT}/chat/work_item/${encodeURIComponent(workItemId)}${query ? `?${query}` : ''}`);
+    return request<WorkChatThread>(`${ROOT}/chat/${entityType}/${encodeURIComponent(workItemId)}${query ? `?${query}` : ''}`);
   },
   /**
    * `attachmentDocumentIds`: tài liệu đã tải lên kho dự án (xem `uploadWorkFile`); tin chỉ có tệp thì `body` rỗng.
    * `replyToId`: trả lời (trích dẫn) đúng tin đó.
    */
-  send: (workItemId: string, body: string, mentions: readonly string[], attachmentDocumentIds?: readonly string[], replyToId?: string | null) =>
+  send: (workItemId: string, body: string, mentions: readonly string[], attachmentDocumentIds?: readonly string[], replyToId?: string | null, entityType: 'work_item' | 'project' = 'work_item') =>
     request<{ message: WorkChatMessage; droppedMentions: readonly string[] }>(
       `${ROOT}/chat/messages`,
       json('POST', {
-        entityType: 'work_item',
+        entityType,
         entityId: workItemId,
         body,
         mentions,
@@ -59,10 +59,10 @@ export const workChatApi = {
   react: (messageId: string, reaction: ChatReaction | null) =>
     request<WorkChatMessage>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}/reaction`, json('PUT', { reaction })),
   /** Tìm tin trong luồng của công việc (mới → cũ); trang kế bằng `before` = id tin cuối danh sách. */
-  search: (workItemId: string, query: string, before?: string | null) => {
+  search: (workItemId: string, query: string, before?: string | null, entityType: 'work_item' | 'project' = 'work_item') => {
     const params = new URLSearchParams({ q: query });
     if (before) params.set('before', before);
-    return request<WorkChatSearchPage>(`${ROOT}/chat/work_item/${encodeURIComponent(workItemId)}/search?${params.toString()}`);
+    return request<WorkChatSearchPage>(`${ROOT}/chat/${entityType}/${encodeURIComponent(workItemId)}/search?${params.toString()}`);
   },
   /** Ghim / bỏ ghim một tin ở đầu luồng (mọi người trong luồng đều thấy); trả danh sách tin ghim. */
   pin: (messageId: string) => request<{ pins: readonly WorkChatPin[] }>(`${ROOT}/chat/messages/${encodeURIComponent(messageId)}/pin`, { method: 'PUT' }),

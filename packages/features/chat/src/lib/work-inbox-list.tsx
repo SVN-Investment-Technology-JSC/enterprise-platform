@@ -1,6 +1,6 @@
 'use client';
 
-import { AtSign, BellOff, Briefcase, Pin, Search } from 'lucide-react';
+import { AtSign, BellOff, Briefcase, FolderOpen, Pin, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { fold, shortTime } from './chat-model';
 import { useChat } from './chat-context';
@@ -10,7 +10,7 @@ import { DeleteConversationDialog } from './conversation-dialogs';
 import { comparePinned, conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
-import type { WorkInboxItem } from './work-chat-types';
+import { workItemLabel, type WorkInboxItem } from './work-chat-types';
 
 function badge(count: number): string {
   return count > 99 ? '99+' : String(count);
@@ -42,7 +42,7 @@ export function WorkInboxList() {
     const pinnedFirst = [...work.items].sort(comparePinned);
     if (!needle) return pinnedFirst;
     return pinnedFirst.filter((item) =>
-      fold(`${item.alias ?? ''} ${item.workItemCode} ${item.workItemTitle} ${item.projectCode} ${item.projectName}`).includes(needle),
+      fold(`${item.alias ?? ''} ${workItemLabel(item)} ${item.projectCode} ${item.projectName}`).includes(needle),
     );
   }, [query, work.items]);
 
@@ -75,7 +75,7 @@ export function WorkInboxList() {
       <div className={styles.list} role="list">
         {!work.loaded ? <p className={styles.emptyList}>Đang tải…</p> : null}
         {work.loaded && work.items.length === 0 ? (
-          <p className={styles.emptyList}>Chưa có trao đổi nào ở các công việc trong dự án bạn tham gia.</p>
+          <p className={styles.emptyList}>Chưa có trao đổi nào ở các dự án và công việc bạn tham gia.</p>
         ) : null}
         {visible.map((item) => {
           const active = item.workItemId === activeWorkId;
@@ -84,29 +84,29 @@ export function WorkInboxList() {
           return (
             <ConversationRow
               key={item.channelId}
-              label={`${item.workItemCode} ${item.workItemTitle}`}
+              label={item.kind === 'project' ? workItemLabel(item) : `${item.workItemCode} ${item.workItemTitle}`}
               active={active}
               className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
               onOpen={() => setActiveWorkId(item.workItemId)}
               buildMenu={() => buildMenu(item)}
             >
               <span className={styles.workAvatar} aria-hidden="true">
-                <Briefcase />
+                {item.kind === 'project' ? <FolderOpen /> : <Briefcase />}
               </span>
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
                   <span
                     className={styles.itemName}
-                    title={item.alias ? `${item.alias}\n${item.workItemCode} · ${item.workItemTitle}\n${item.projectName}` : `${item.workItemCode} · ${item.workItemTitle}\n${item.projectName}`}
+                    title={item.alias ? `${item.alias}\n${workItemLabel(item)}\n${item.projectName}` : `${workItemLabel(item)}\n${item.projectName}`}
                   >
-                    {item.alias || `${item.workItemCode} · ${item.workItemTitle}`}
+                    {item.alias || workItemLabel(item)}
                   </span>
                   <span className={styles.itemTime}>{shortTime(item.lastMessageAt)}</span>
                 </span>
                 <span className={styles.itemTop}>
                   {/* Có tên gợi nhớ thì tên công việc thật xuống dòng phụ, kèm dự án. */}
-                  <span className={styles.itemSub} title={item.alias ? `${item.workItemCode} · ${item.workItemTitle} · ${item.projectName}` : item.projectName}>
-                    {item.alias ? `${item.workItemCode} · ${item.workItemTitle} · ${item.projectName}` : item.projectName}
+                  <span className={styles.itemSub} title={item.alias ? `${workItemLabel(item)} · ${item.projectName}` : item.projectName}>
+                    {item.alias ? `${workItemLabel(item)} · ${item.projectName}` : item.projectName}
                   </span>
                 </span>
                 <span className={styles.itemTop}>
@@ -149,7 +149,7 @@ export function WorkInboxList() {
       </div>
       {renaming ? (
         <AliasDialog
-          realName={`${renaming.workItemCode} · ${renaming.workItemTitle}`}
+          realName={workItemLabel(renaming)}
           initial={renaming.alias ?? ''}
           maxLength={100}
           description="Chỉ mình bạn thấy tên này trong hộp thư công việc. Tên và mã công việc thật không thay đổi."
@@ -159,7 +159,7 @@ export function WorkInboxList() {
       ) : null}
       {deleting ? (
         <DeleteConversationDialog
-          name={`${deleting.workItemCode} · ${deleting.workItemTitle}`}
+          name={workItemLabel(deleting)}
           description="Toàn bộ tin nhắn của công việc này sẽ bị xoá khỏi hộp thư của bạn và công việc biến khỏi danh sách. Những người khác vẫn thấy đủ trao đổi; công việc và dự án không bị ảnh hưởng. Hành động này không hoàn tác được."
           onConfirm={() => work.deleteConversation(deleting.workItemId)}
           onClose={() => setDeleting(null)}

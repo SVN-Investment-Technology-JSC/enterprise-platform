@@ -733,13 +733,14 @@ const PREFS_MUTED_ACTIVE_SQL = `(COALESCE(pr.muted, false) AND (pr.muted_until I
 
 const INBOX_FROM_SQL = (prefsSource: string): string => `
   FROM workspace_schema.chat_channels c
-  JOIN workspace_schema.work_items w ON w.id = c.entity_id
+  LEFT JOIN workspace_schema.work_items w ON w.id = c.entity_id AND c.entity_type = 'work_item'
   JOIN workspace_schema.projects p ON p.id = c.project_id
   LEFT JOIN ${prefsSource} pr ON pr.channel_id = c.id AND pr.user_id = $1`;
 // Phạm vi "liên quan": ĐÃ LÀ THÀNH VIÊN DỰ ÁN thì thấy chat của MỌI công việc trong dự án đó (không chỉ việc mình phụ trách, cùng
 // thực hiện hay được nhắc tên); người có quyền xem mọi dự án (`$2`) thấy mọi dự án. Người ngoài dự án không thấy gì.
 const INBOX_WHERE_SQL = `
- WHERE c.entity_type = 'work_item'
+ WHERE c.entity_type IN ('work_item', 'project')
+   AND (c.entity_type = 'project' OR w.id IS NOT NULL)
    AND c.last_message_at IS NOT NULL
    AND ($2::boolean OR EXISTS (
          SELECT 1 FROM workspace_schema.project_members pm
@@ -829,7 +830,8 @@ async function queryInboxItems(
     pool.query<Row>(
       `WITH page AS (
          SELECT c.id AS channel_id, c.entity_id AS work_item_id, c.project_id,
-                w.code AS work_item_code, w.title AS work_item_title, p.code AS project_code, p.name AS project_name,
+                c.entity_type AS kind, COALESCE(w.code, '') AS work_item_code, COALESCE(w.title, '') AS work_item_title,
+                p.code AS project_code, p.name AS project_name,
                 lm.id AS last_id, lm.created_by AS last_by, lm.body AS last_body, lm.created_at AS last_created,
                 (lm.attachment_document_id IS NOT NULL OR COALESCE(cardinality(lm.attachment_document_ids), 0) > 0) AS last_attachment,
                 pr.pinned_at, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread,
@@ -873,9 +875,11 @@ async function queryInboxItems(
     cursorAt: str(row.cursor_at),
     item: {
       channelId: str(row.channel_id),
+      // Kênh trao đổi CHUNG của dự án (`kind: 'project'`): `workItemId` là id dự án (cùng tham số cho các route :workItemId).
+      kind: row.kind === 'project' ? 'project' : 'work_item',
       workItemId: str(row.work_item_id),
       workItemCode: str(row.work_item_code),
-      workItemTitle: str(row.work_item_title),
+      workItemTitle: row.kind === 'project' ? 'Trao đổi chung' : str(row.work_item_title),
       projectId: str(row.project_id),
       projectCode: str(row.project_code),
       projectName: str(row.project_name),

@@ -131,12 +131,13 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
     expect(signal?.recipientUserIds).not.toContain(owner);
   });
 
-  it('không gồm kênh chung của dự án; đủ thông tin dự án, công việc và tin cuối', async () => {
+  it('gồm cả kênh chung của dự án; đủ thông tin dự án, công việc và tin cuối', async () => {
     const project = await newProject('QA-IB2', 'Dự án thông tin');
     const task = await work(project, 'Việc để nhắn');
     await say('project', project, project, owner, 'Thông báo chung cho cả nhóm');
-    expect((await titles(assignee)).includes('Dự án thông tin')).toBe(false);
-    expect((await inbox(assignee, { limit: 100 })).items.some((entry) => entry.projectId === project)).toBe(false);
+    // Trao đổi CHUNG của dự án cũng nằm trong hộp thư (kind 'project', workItemId là id dự án).
+    const general = (await inbox(assignee, { limit: 100 })).items.find((entry) => entry.kind === 'project' && entry.projectId === project);
+    expect(general).toMatchObject({ workItemId: project, workItemTitle: 'Trao đổi chung', workItemCode: '', projectName: 'Dự án thông tin', unread: 1 });
 
     const first = await say('work_item', task.id, project, owner, 'Dòng đầu');
     const last = await say('work_item', task.id, project, coWorker, 'x'.repeat(400));
@@ -154,6 +155,38 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
     expect(entry?.lastMessage?.body.length).toBe(300);
     expect(entry?.lastMessageAt).toBe(entry?.lastMessage?.createdAt);
     expect(first.id).not.toBe(last.id);
+  });
+
+  it('trao đổi CHUNG của dự án: thành viên thấy và tính chưa đọc/@, người ngoài dự án không; ghim, tắt, đánh dấu chưa đọc, ẩn, đọc nhẹ chạy với id dự án', async () => {
+    const project = await newProject('QA-IBP', 'Kênh chung');
+    const task = await work(project, 'Việc cùng dự án');
+    await say('work_item', task.id, project, owner, 'tin ở việc');
+    const hello = await say('project', project, project, owner, 'Họp chung 9h');
+    // Tín hiệu realtime của kênh dự án cũng tới mọi thành viên dự án (chấm đỏ và thông báo Windows), trừ người gửi.
+    const signal = (
+      await pool.query(
+        `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'workspace.chat.changed' AND aggregate_id = $1 AND payload->'payload'->>'change' = 'created'`,
+        [hello.id],
+      )
+    ).rows[0]?.payload?.payload as { recipientUserIds?: string[] } | undefined;
+    expect([...(signal?.recipientUserIds ?? [])].sort()).toEqual([assignee, coWorker, bystander, mentioned].sort());
+    await say('project', project, project, owner, 'Nhắc cả nhóm', [CHAT_MENTION_ALL_ID]);
+    const svc = new ChatService(store, new ProjectService(store));
+    const as = (userId: string): WorkspaceActor => ({ ...actor, userId });
+    const general = async (userId: string) => (await inbox(userId, { limit: 100 })).items.find((entry) => entry.kind === 'project' && entry.projectId === project);
+    for (const member of [assignee, coWorker, bystander, mentioned]) expect(await general(member)).toMatchObject({ unread: 2, unreadMentions: 1 });
+    expect(await general(outsider)).toBeUndefined();
+    expect((await store.chat.inboxUnread(tenantId, assignee, { allProjects: false })).total).toBeGreaterThanOrEqual(3);
+
+    expect(await svc.updateInboxPrefs(as(assignee), project, { pinned: true })).toMatchObject({ kind: 'project', pinnedAt: expect.any(String) });
+    expect((await inbox(assignee, { limit: 100 })).items[0]).toMatchObject({ kind: 'project', projectId: project });
+    expect(await svc.updateInboxPrefs(as(assignee), project, { muted: true })).toMatchObject({ muted: true });
+    await expect(svc.updateInboxPrefs(as(outsider), project, { pinned: true })).rejects.toMatchObject({ statusCode: 404 });
+    await svc.markInboxRead(as(assignee), project);
+    expect(await general(assignee)).toMatchObject({ unread: 0, unreadMentions: 0 });
+    await svc.deleteInboxConversation(as(assignee), project);
+    expect(await general(assignee)).toBeUndefined();
+    expect(await general(coWorker)).toMatchObject({ unread: 2 });
   });
 
   it('công việc đã xoá và dự án người xem không còn là thành viên thì biến khỏi hộp thư; người thấy mọi dự án vẫn thấy', async () => {

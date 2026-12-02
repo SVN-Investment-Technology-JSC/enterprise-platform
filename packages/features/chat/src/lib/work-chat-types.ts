@@ -7,6 +7,9 @@ import type { ChatReaction } from '@enterprise-platform/contracts-chat';
  */
 export interface WorkInboxItem {
   readonly channelId: string;
+  /** `project`: trao đổi CHUNG của dự án (không gắn việc nào); thiếu = `work_item`. */
+  readonly kind?: 'work_item' | 'project';
+  /** Kênh công việc: id công việc. Kênh dự án: id DỰ ÁN. */
   readonly workItemId: string;
   readonly workItemCode: string;
   readonly workItemTitle: string;
@@ -132,7 +135,18 @@ export interface WorkChatSignal {
   readonly actorUserId: string;
 }
 
-/** Địa chỉ trang công việc trong Workspace (mở đúng công việc của dự án). */
-export function workItemUrl(item: Pick<WorkInboxItem, 'projectId' | 'workItemId'>): string {
+/** Loại đối tượng của kênh (`work_item` hoặc `project`) để gọi API luồng tin. */
+export function workEntityType(item: Pick<WorkInboxItem, 'kind'> | undefined): 'work_item' | 'project' {
+  return item?.kind === 'project' ? 'project' : 'work_item';
+}
+
+/** Tên hiển thị của kênh: `CV045 · Tên việc`, hoặc `Trao đổi chung · Tên dự án` cho kênh chung của dự án. */
+export function workItemLabel(item: Pick<WorkInboxItem, 'kind' | 'workItemCode' | 'workItemTitle' | 'projectName'>): string {
+  return item.kind === 'project' ? `Trao đổi chung · ${item.projectName}` : `${item.workItemCode} · ${item.workItemTitle}`;
+}
+
+/** Địa chỉ trang công việc (hoặc dự án, với kênh chung) trong Workspace. */
+export function workItemUrl(item: Pick<WorkInboxItem, 'projectId' | 'workItemId'> & { readonly kind?: 'work_item' | 'project' }): string {
+  if (item.kind === 'project') return `/modules/workspace?project=${encodeURIComponent(item.projectId)}`;
   return `/modules/workspace?project=${encodeURIComponent(item.projectId)}#projects/work-item/${encodeURIComponent(item.workItemId)}`;
 }

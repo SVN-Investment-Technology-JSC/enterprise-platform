@@ -82,6 +82,19 @@ describe('WorkInboxList: trao đổi của các công việc có liên quan', ()
     expect(screen.getByText('CV292 · Tạm ứng dầu')).toBeTruthy();
   });
 
+  it('kênh trao đổi CHUNG của dự án: tên "Trao đổi chung · dự án", mở luồng bằng id dự án, tìm được theo tên dự án', () => {
+    mockItems = [
+      make({ channelId: 'cp', kind: 'project', workItemId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung', projectId: 'p9', projectName: 'Tư vấn PPA', unread: 2 }),
+    ];
+    render(<WorkInboxList />);
+    const row = screen.getByText('Trao đổi chung · Tư vấn PPA').closest('button') as HTMLElement;
+    expect(within(row).getByLabelText('2 tin chưa đọc')).toBeTruthy();
+    fireEvent.click(row);
+    expect(mockSetActive).toHaveBeenCalledWith('p9');
+    fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'ppa' } });
+    expect(screen.getByText('Trao đổi chung · Tư vấn PPA')).toBeTruthy();
+  });
+
   it('chưa có trao đổi nào: nói rõ lý do', () => {
     mockItems = [];
     render(<WorkInboxList />);

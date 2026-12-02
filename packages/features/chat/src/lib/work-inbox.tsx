@@ -9,7 +9,7 @@ import type { NameOf } from './chat-model';
 import { applyPrefs, isMutedNow, type PrefsPatch } from './conversation-prefs';
 import { workChatApi } from './work-chat-api';
 import { workChatPrefsApi } from './work-chat-prefs-api';
-import type { WorkChatSignal, WorkInboxItem, WorkInboxUnread } from './work-chat-types';
+import { workItemLabel, type WorkChatSignal, type WorkInboxItem, type WorkInboxUnread } from './work-chat-types';
 
 const REFRESH_DEBOUNCE_MS = 400;
 const FALLBACK_POLL_MS = 45_000;
@@ -95,7 +95,7 @@ export function useWorkInbox(options: {
         pendingNotices.current.delete(messageId);
         if (item.unread === 0 || isMutedNow(item) || item.lastMessage.senderId.toLowerCase() === latest.current.meId.toLowerCase()) continue;
         if (latest.current.isWatching(item.workItemId) && isLookingAtPage()) continue;
-        const heading = `${item.workItemCode} · ${item.workItemTitle}`;
+        const heading = workItemLabel(item);
         const body = noticeBody(item, latest.current.nameOf);
         const open = () => latest.current.onOpenWork(item.workItemId);
         void notifyChat({
@@ -139,7 +139,8 @@ export function useWorkInbox(options: {
     'workspace.chat.changed',
     (event) => {
       const signal = event.data as Partial<WorkChatSignal> | undefined;
-      if (!signal || signal.entityType !== 'work_item') return;
+      // Cả kênh công việc lẫn kênh trao đổi chung của dự án (cùng nằm trong hộp thư).
+      if (!signal || (signal.entityType !== 'work_item' && signal.entityType !== 'project')) return;
       // Tuỳ chọn riêng đổi từ tab/thiết bị khác của chính mình: tải lại hộp thư (bỏ qua tiếng vọng của thao tác vừa làm ở đây).
       if (signal.change === 'prefs') {
         if (Date.now() - lastSelfPrefsAt.current >= SELF_PREFS_ECHO_MS) schedule();

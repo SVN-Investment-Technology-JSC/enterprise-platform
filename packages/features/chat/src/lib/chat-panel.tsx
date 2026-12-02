@@ -211,7 +211,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
             onClick={() => setTab('work')}
           >
             <Briefcase size={15} aria-hidden="true" />
-            Công việc
+            Dự án & Công việc
             {work.unread.total > 0 ? <span className={styles.tabBadge}>{work.unread.total > 99 ? '99+' : work.unread.total}</span> : null}
           </button>
         </div>

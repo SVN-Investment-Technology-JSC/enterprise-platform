@@ -23,6 +23,8 @@ import { workChatApi } from './work-chat-api';
 import { WORK_CHAT_MAX_ATTACHMENTS, discardWorkUploads, problemOfWorkFile, uploadWorkFile } from './work-chat-attachments';
 import {
   WORK_CHAT_EDIT_WINDOW_MINUTES,
+  workEntityType,
+  workItemLabel,
   workItemUrl,
   type WorkChatMessage,
   type WorkChatPin,
@@ -57,6 +59,8 @@ function newClientId(): string {
  */
 export function WorkThreadView({ workItemId, item, onBack }: { workItemId: string; item: WorkInboxItem | undefined; onBack: () => void }) {
   const { me, work, openDirect } = useChat();
+  // Kênh trao đổi chung của dự án dùng cùng khung này (entityType 'project', id là id dự án).
+  const entityType = workEntityType(item);
   const { people, byId } = usePeople();
   const myId = me.userId.toLowerCase();
   const [messages, setMessages] = useState<readonly WorkChatMessage[]>([]);
@@ -94,7 +98,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const loadLatest = useCallback(async () => {
     lastLoadAt.current = Date.now();
     try {
-      const thread = await workChatApi.thread(workItemId);
+      const thread = await workChatApi.thread(workItemId, null, null, entityType);
       const first = live.current.messages.length === 0;
       setMessages((current) => mergeWork(current, thread.messages));
       // Lần tải đầu quyết định còn tin cũ hơn không; các lần làm mới sau chỉ thêm tin mới nên giữ nguyên cờ đó.
@@ -109,7 +113,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     } finally {
       setLoading(false);
     }
-  }, [markRead, workItemId]);
+  }, [entityType, markRead, workItemId]);
 
   // Đổi công việc: bắt đầu lại.
   useEffect(() => {
@@ -135,7 +139,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     'workspace.chat.changed',
     (event) => {
       const signal = event.data as Partial<WorkChatSignal> | undefined;
-      if (!signal || signal.entityType !== 'work_item' || signal.entityId !== workItemId) return;
+      if (!signal || signal.entityType !== entityType || signal.entityId !== workItemId) return;
       if (signal.actorUserId) {
         // Người vừa gửi/sửa tin thì chắc chắn không còn đang gõ nữa.
         const actor = signal.actorUserId.toLowerCase();
@@ -172,7 +176,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   // Người khác đang gõ ở công việc này.
   useRealtimeEvent('workspace.chat.typing', (event) => {
     const typing = event.data as { entityType?: string; entityId?: string; userId?: string; typing?: boolean } | undefined;
-    if (!typing || typing.entityType !== 'work_item' || typing.entityId !== workItemId || !typing.userId || typing.userId.toLowerCase() === myId) return;
+    if (!typing || typing.entityType !== entityType || typing.entityId !== workItemId || !typing.userId || typing.userId.toLowerCase() === myId) return;
     const who = typing.userId.toLowerCase();
     setTypers((current) => {
       const next = new Map(current);
@@ -225,7 +229,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     const element = scroller.current;
     setLoadingOlder(true);
     try {
-      const thread = await workChatApi.thread(workItemId, first.id);
+      const thread = await workChatApi.thread(workItemId, first.id, null, entityType);
       if (element) prepend.current = { height: element.scrollHeight, top: element.scrollTop };
       setMessages((current) => mergeWork(current, thread.messages));
       setHasMore(Boolean(thread.hasMore));
@@ -234,7 +238,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     } finally {
       setLoadingOlder(false);
     }
-  }, [loadingOlder, workItemId]);
+  }, [entityType, loadingOlder, workItemId]);
 
   const onScroll = () => {
     const element = scroller.current;
@@ -259,7 +263,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const jumpTo = useCallback(
     async (messageId: string) => {
       if (flashMessage(scroller.current, messageId)) return;
-      const thread = await workChatApi.thread(workItemId, null, messageId);
+      const thread = await workChatApi.thread(workItemId, null, messageId, entityType);
       if (!thread.focusFound) throw new Error('Không mở được tin nhắn này (tin đã xoá, quá cũ hoặc trước lúc bạn xoá hội thoại).');
       atBottom.current = false;
       setMessages((current) => mergeWork(current, thread.messages));
@@ -268,12 +272,12 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!flashMessage(scroller.current, messageId)) throw new Error('Không mở được tin nhắn này.');
     },
-    [workItemId],
+    [entityType, workItemId],
   );
 
   const searchMessages = useCallback(
     async (query: string, before: string | null): Promise<SearchPage> => {
-      const page = await workChatApi.search(workItemId, query, before);
+      const page = await workChatApi.search(workItemId, query, before, entityType);
       return {
         hasMore: page.hasMore,
         hits: page.messages.map((message) => ({
@@ -285,7 +289,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
         })),
       };
     },
-    [workItemId],
+    [entityType, workItemId],
   );
 
   const send = useCallback(
@@ -314,7 +318,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       setReplyTo(null);
       try {
         const attachmentIds = request.attachments.map((attachment) => attachment.id);
-        const result = await workChatApi.send(workItemId, request.body, request.mentions, attachmentIds.length > 0 ? attachmentIds : undefined, request.replyTo?.id ?? null);
+        const result = await workChatApi.send(workItemId, request.body, request.mentions, attachmentIds.length > 0 ? attachmentIds : undefined, request.replyTo?.id ?? null, entityType);
         setMessages((current) => mergeWork(current, [result.message]));
         setPending((current) => current.filter((entry) => entry.clientId !== clientId));
         if (result.droppedMentions.length > 0) {
@@ -326,7 +330,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
         setError(cause instanceof ChatApiError ? cause.message : 'Không gửi được tin nhắn.');
       }
     },
-    [item?.channelId, markRead, me.userId, workItemId],
+    [entityType, item?.channelId, markRead, me.userId, workItemId],
   );
 
   const saveEdit = async (message: ChatMessageView, body: string, mentions: string[]) => {
@@ -372,22 +376,22 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const uploadFile = useCallback(
     async (file: File): Promise<ChatAttachmentView> => {
       if (!item) throw new ChatApiError(NO_PROJECT_REASON, 400);
-      const info = await uploadWorkFile({ projectId: item.projectId, workItemId }, file);
+      const info = await uploadWorkFile({ projectId: item.projectId, ...(entityType === 'work_item' ? { workItemId } : {}) }, file);
       return { id: info.id, fileName: info.fileName, contentType: info.contentType, sizeBytes: info.sizeBytes ?? file.size, isImage: info.isImage };
     },
-    [item, workItemId],
+    [entityType, item, workItemId],
   );
 
   const onTyping = useCallback(
     (typing: boolean) => {
-      sendRealtime('chat.typing', { entityType: 'work_item', entityId: workItemId, typing });
+      sendRealtime('chat.typing', { entityType, entityId: workItemId, typing });
     },
-    [workItemId],
+    [entityType, workItemId],
   );
 
   /** Chuyển tiếp sang chat nội bộ: chỉ phần chữ (tệp là tài liệu của dự án, không chuyển được sang chat nội bộ). */
   const forwardToChat = async (message: ChatMessageView, conversationIds: string[]) => {
-    const source = item ? `${item.workItemCode} · ${item.workItemTitle}` : 'trao đổi công việc';
+    const source = item ? workItemLabel(item) : 'trao đổi công việc';
     const text = message.body.trim() || `(Tin có tệp đính kèm trong ${source})`;
     for (const conversationId of conversationIds) await chatApi.send(conversationId, { body: text });
   };
@@ -405,10 +409,10 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
 
   const typingNames = [...typers.keys()].map(nameOf);
   // Tên gợi nhớ của mình (nếu có) là tiêu đề; tên công việc thật xuống dòng phụ.
-  const title = item ? item.alias || `${item.workItemCode} · ${item.workItemTitle}` : 'Trao đổi công việc';
+  const title = item ? item.alias || workItemLabel(item) : 'Trao đổi công việc';
   const subtitle = item
     ? item.alias
-      ? `${item.workItemCode} · ${item.workItemTitle} · ${item.projectCode} · ${item.projectName}`
+      ? `${workItemLabel(item)} · ${item.projectCode} · ${item.projectName}`
       : `${item.projectCode} · ${item.projectName}`
     : '';
   void tick;

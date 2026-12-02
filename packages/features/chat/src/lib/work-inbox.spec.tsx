@@ -118,12 +118,14 @@ describe('useWorkInbox', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('kênh dự án (không phải công việc) không vào hộp thư và không báo', async () => {
+  it('kênh trao đổi chung của dự án cũng báo Windows như kênh công việc; loại lạ thì bỏ qua', async () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.loaded).toBe(true));
-    act(() => realtime?.({ data: { entityType: 'project', change: 'created', messageId: 'm9', actorUserId: AN } }));
+    act(() => realtime?.({ data: { entityType: 'khac', change: 'created', messageId: 'm9', actorUserId: AN } }));
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(notify).not.toHaveBeenCalled();
+    act(() => realtime?.({ data: { entityType: 'project', change: 'created', messageId: 'm9', actorUserId: AN } }));
+    await waitFor(() => expect(notify).toHaveBeenCalled());
   });
 
   it('tuỳ chọn riêng đổi ở thiết bị khác (tín hiệu prefs): tải lại hộp thư, không báo Windows', async () => {
