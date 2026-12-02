@@ -13,16 +13,19 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../contracts/chat/tsconfig.lib.json"
+    },
+    {
       "path": "../../contracts/workspace/tsconfig.lib.json"
     },
     {
-      "path": "../../adapters/database/tsconfig.lib.json"
+      "path": "../../contracts/integration/tsconfig.lib.json"
     },
     {
       "path": "../../adapters/storage/tsconfig.lib.json"
     },
     {
-      "path": "../../contracts/integration/tsconfig.lib.json"
+      "path": "../../adapters/database/tsconfig.lib.json"
     }
   ],
   "exclude": [
