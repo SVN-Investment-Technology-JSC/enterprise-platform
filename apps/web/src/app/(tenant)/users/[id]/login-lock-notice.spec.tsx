@@ -23,8 +23,19 @@ describe('LoginLockNotice', () => {
     lockData = undefined;
   });
 
-  it('không hiện gì khi người dùng không bị chặn đăng nhập', () => {
+  it('không bị chặn: vẫn hiện mục Đăng nhập kèm nút mở khoá dù không thấy bị chặn; mở khoá được', async () => {
     lockData = { enabled: true, blocked: false, failures: 1, maxFailures: 5, retryAfterSeconds: 0, lastFailureAt: null, lockedUntil: null };
+    unlockMock.mockResolvedValue({ unlocked: false, clearedKeys: 0 });
+    render(<LoginLockNotice userId="u1" userName="Quỳnh" />);
+    expect(screen.getByTestId('login-lock-clear').textContent).toContain('không bị chặn');
+    expect(screen.queryByTestId('login-lock-notice')).toBeNull();
+    fireEvent.click(screen.getByTestId('open-unlock-login-anyway'));
+    fireEvent.click(await screen.findByTestId('confirm-unlock-login'));
+    await waitFor(() => expect(unlockMock).toHaveBeenCalledWith('u1'));
+  });
+
+  it('chưa tải được trạng thái thì không hiện gì', () => {
+    lockData = undefined;
     const { container } = render(<LoginLockNotice userId="u1" userName="Quỳnh" />);
     expect(container.textContent).toBe('');
   });

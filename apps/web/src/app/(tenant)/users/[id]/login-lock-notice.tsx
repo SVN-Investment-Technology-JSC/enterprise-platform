@@ -32,13 +32,16 @@ function formatTime(iso: string | null): string {
 
 /**
  * Báo "đang bị chặn đăng nhập" khi người dùng nhập sai mật khẩu quá nhiều lần, kèm nút "Mở khoá đăng nhập" cho người có quyền
- * sửa người dùng. Chỉ tải trạng thái của MỘT người đang xem (không gọi cho cả danh sách) và không hiện gì khi không bị chặn.
+ * sửa người dùng. Chỉ tải trạng thái của MỘT người đang xem (không gọi cho cả danh sách). Luôn hiện mục "Đăng nhập": không bị chặn thì
+ * nút mở khoá mờ kèm gợi ý, và vẫn có nút "Mở khoá dù không thấy bị chặn" (bộ đếm nằm trong bộ nhớ từng bản api nên trạng thái có thể
+ * không khớp khi chạy nhiều bản).
  */
 export function LoginLockNotice({ userId, userName }: { userId: string; userName: string }) {
   const { data } = useGetUserLoginLockQuery(userId, { refetchOnMountOrArgChange: true });
   const [unlock, { isLoading }] = useUnlockUserLoginMutation();
   const [confirming, setConfirming] = useState(false);
-  if (!data?.blocked) return null;
+  if (!data) return null;
+  const blocked = Boolean(data.blocked);
 
   async function submit() {
     if (isLoading) return;
@@ -49,6 +52,53 @@ export function LoginLockNotice({ userId, userName }: { userId: string; userName
     } catch (cause) {
       toast.error(errorMessage(cause, 'Không thể mở khoá đăng nhập.'));
     }
+  }
+
+  const dialog = (
+    <Dialog open={confirming} onOpenChange={(next) => !isLoading && setConfirming(next)}>
+        <DialogContent data-testid="unlock-login-dialog" className="max-w-md rounded-[10px] p-6">
+          <DialogHeader>
+            <DialogTitle>Mở khoá đăng nhập?</DialogTitle>
+            <DialogDescription>
+              Xoá số lần nhập sai của <b className="text-[#18181b]">{userName}</b> để người này đăng nhập lại ngay. Thao tác được ghi vào nhật ký.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            <button type="button" className={`${BTN} border border-[#e5e7eb] bg-white text-slate-700 hover:bg-[#f4f6f9]`} disabled={isLoading} onClick={() => setConfirming(false)}>
+              Hủy
+            </button>
+            <button type="button" data-testid="confirm-unlock-login" className={`${BTN} bg-[#ffc90a] font-bold text-[#18181b] hover:bg-[#ffd84d]`} disabled={isLoading} onClick={() => void submit()}>
+              {isLoading ? 'Đang mở khoá…' : 'Mở khoá'}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+  );
+
+  if (!blocked) {
+    return (
+      <>
+        <div
+          role="status"
+          data-testid="login-lock-clear"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-[#e5e7eb] bg-slate-50 px-3 py-2 text-[13px] text-slate-700"
+        >
+          <LockOpen className="size-4 shrink-0 text-slate-500" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <b>Đăng nhập:</b> không bị chặn. Nếu người dùng báo không đăng nhập được, kiểm tra mật khẩu hoặc trạng thái tài khoản.
+          </span>
+          <button
+            type="button"
+            data-testid="open-unlock-login-anyway"
+            className={`${BTN} border border-[#e5e7eb] bg-white text-slate-700 hover:bg-[#f4f6f9]`}
+            onClick={() => setConfirming(true)}
+          >
+            Mở khoá dù không thấy bị chặn
+          </button>
+        </div>
+        {dialog}
+      </>
+    );
   }
 
   return (
@@ -73,24 +123,7 @@ export function LoginLockNotice({ userId, userName }: { userId: string; userName
           Mở khoá đăng nhập
         </button>
       </div>
-      <Dialog open={confirming} onOpenChange={(next) => !isLoading && setConfirming(next)}>
-        <DialogContent data-testid="unlock-login-dialog" className="max-w-md rounded-[10px] p-6">
-          <DialogHeader>
-            <DialogTitle>Mở khoá đăng nhập?</DialogTitle>
-            <DialogDescription>
-              Xoá số lần nhập sai của <b className="text-[#18181b]">{userName}</b> để người này đăng nhập lại ngay. Thao tác được ghi vào nhật ký.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-2 flex flex-wrap justify-end gap-2">
-            <button type="button" className={`${BTN} border border-[#e5e7eb] bg-white text-slate-700 hover:bg-[#f4f6f9]`} disabled={isLoading} onClick={() => setConfirming(false)}>
-              Hủy
-            </button>
-            <button type="button" data-testid="confirm-unlock-login" className={`${BTN} bg-[#ffc90a] font-bold text-[#18181b] hover:bg-[#ffd84d]`} disabled={isLoading} onClick={() => void submit()}>
-              {isLoading ? 'Đang mở khoá…' : 'Mở khoá'}
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {dialog}
     </>
   );
 }
