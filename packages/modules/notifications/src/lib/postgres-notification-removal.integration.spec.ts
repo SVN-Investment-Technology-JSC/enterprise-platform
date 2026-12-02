@@ -20,11 +20,7 @@ integration('Xoá thông báo khi tin nguồn bị xoá/thu hồi (PostgreSQL)',
   const databaseName = `notification_test_${randomUUID().replace(/-/g, '')}`;
   const tenantId = randomUUID();
   const users = { an: randomUUID(), binh: randomUUID(), chi: randomUUID(), dung: randomUUID(), em: randomUUID() };
-  const policies = new NotificationPolicyRegistry([
-    // Chính sách chat cũ (fixture) thay thế bản có điều kiện của danh mục cho các loại sự kiện trùng.
-    ...DEFAULT_NOTIFICATION_POLICIES.filter((policy) => !LEGACY_CHAT_NOTIFICATION_POLICIES.some((legacy) => legacy.eventType === policy.eventType)),
-    ...LEGACY_CHAT_NOTIFICATION_POLICIES,
-  ]);
+  const policies = new NotificationPolicyRegistry([...DEFAULT_NOTIFICATION_POLICIES, ...LEGACY_CHAT_NOTIFICATION_POLICIES]);
   const withdrawals = new NotificationWithdrawalRegistry(DEFAULT_NOTIFICATION_WITHDRAWALS);
   let admin: Pool;
   let pool: Pool;

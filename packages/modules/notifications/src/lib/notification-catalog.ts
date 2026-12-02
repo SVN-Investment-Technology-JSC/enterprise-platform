@@ -472,64 +472,6 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: `${id(payload, 'workItemId')}:${event.id}`,
     }),
   }),
-  directPolicy({
-    eventType: 'workspace.mention.created',
-    module: 'workspace',
-    category: 'mention',
-    priority: 'actionable',
-    // Chỉ trao đổi CHUNG CỦA DỰ ÁN (không có số chưa đọc dưới biểu tượng chat). Chat của công việc đã có số chưa đọc ở biểu tượng chat nên không báo chuông.
-    recipients: {
-      kind: 'conditional',
-      select: (payload) => (payload.entityType === 'project' ? { kind: 'payload', fields: ['mentionedUserIds'] } : undefined),
-    },
-    actorField: 'actorUserId',
-    template: ({ payload }) => ({
-      // Thẻ @all (nhắc những người liên quan tới việc): "Mọi người được nhắc đến".
-      title: payload.mentionAll === true ? 'Tất cả mọi người được nhắc đến' : 'Bạn được nhắc đến',
-      body: text(payload, 'excerpt', 'Bạn được nhắc đến trong một trao đổi.'),
-      deepLink: text(payload, 'deepLink', '/workspace'),
-      sourceType: text(payload, 'sourceType', 'workspace_mention'),
-      sourceId: id(payload, 'mentionId'),
-      data: threadMessageRefs(payload),
-    }),
-    aggregation: {
-      windowMinutes: 15,
-      key: ({ payload }) => `workspace:mention:${id(payload, 'threadId')}`,
-    },
-  }),
-  directPolicy({
-    // Tin mới trong trao đổi của một công việc (báo người phụ trách và người cùng thực hiện) hoặc trong trao đổi
-    // chung của dự án (báo mọi thành viên dự án). Người nhận do Workspace tính sẵn trong `recipientUserIds`, đã loại
-    // người gửi và người được nhắc tên (họ có thông báo nhắc tên riêng). Nhiều tin liên tiếp trong cùng luồng
-    // gộp thành một thông báo trong 15 phút để chuông không bị ngập.
-    eventType: 'workspace.chat.message.created',
-    module: 'workspace',
-    category: 'comment',
-    priority: 'informational',
-    recipients: {
-      kind: 'conditional',
-      select: (payload) => (payload.entityType === 'project' ? { kind: 'payload', fields: ['recipientUserIds'] } : undefined),
-    },
-    actorField: 'actorUserId',
-    template: ({ payload }) => {
-      const label = text(payload, 'entityLabel', '');
-      return {
-        title:
-          payload.entityType === 'project'
-            ? `Trao đổi chung${label ? ` của dự án ${label}` : ' của dự án'}`
-            : `Trao đổi mới${label ? ` ở ${label}` : ' trong một công việc'}`,
-        body: text(payload, 'excerpt', 'Có tin nhắn mới trong một trao đổi.'),
-        deepLink: text(payload, 'deepLink', '/workspace'),
-        sourceType: text(payload, 'sourceType', 'workspace_chat_message'),
-        sourceId: id(payload, 'messageId'),
-        data: threadMessageRefs(payload),
-      };
-    },
-    aggregation: {
-      windowMinutes: 15,
-      key: ({ payload }) => `workspace:chat-message:${id(payload, 'threadId')}`,
-    },
-  }),
   // Tin nhắn chat KHÔNG tạo thông báo chuông: tin mới, nhắc tên (@) và @all ở chat công việc/trao đổi dự án của Workspace
   // (`workspace.chat.message.created`, `workspace.mention.created`) và chat nội bộ lõi (`core.chat.mention`) đã có số tin
   // chưa đọc và chấm @ dưới biểu tượng chat; thêm chuông chỉ gây trùng lặp. Thông báo đẩy/toast của chat vẫn do hạ tầng
