@@ -135,6 +135,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Chat nội bộ: cuộc chung toàn công ty có ảnh đại diện (nới ràng buộc avatar).
   { version: '0027-chat-company-avatar', path: 'tenant/core/0027-chat-company-avatar.sql' },
   { version: '0028-acting-managers', path: 'tenant/core/0028-acting-managers.sql' },
+  // Tối ưu lưu trữ chat nội bộ: khoá chống gửi trùng tạm, cột has_link, fillfactor, chỉ mục trigram tìm tin (0029); gỡ hai chỉ mục cũ (0030).
+  { version: '0029-chat-storage-optimizations', path: 'tenant/core/0029-chat-storage-optimizations.sql' },
+  { version: '0030-chat-drop-legacy-indexes', path: 'tenant/core/0030-chat-drop-legacy-indexes.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -954,6 +957,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     // Tên gợi nhớ riêng của từng người cho cuộc trao đổi công việc.
     { version: '0046-chat-channel-alias', path: 'tenant/workspace/0046-chat-channel-alias.sql' },
     { version: '0047-chat-reminders', path: 'tenant/workspace/0047-chat-reminders.sql' },
+    // Tối ưu lưu trữ chat công việc: chỉ mục parent_id một phần, fillfactor, chỉ mục trigram tìm tin.
+    { version: '0048-chat-storage-optimizations', path: 'tenant/workspace/0048-chat-storage-optimizations.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

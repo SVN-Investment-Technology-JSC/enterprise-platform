@@ -211,6 +211,10 @@ export class ChatService {
   private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
+  /** Tính năng lưu trữ của migration 0029 mà từng tenant đã có (khoá chống gửi trùng tạm, cột has_link); xem `storageFeatures`. */
+  private readonly storageCache = new Map<string, { features: store.StorageFeatures; checkedAt: number }>();
+  /** Lần dọn khoá chống gửi trùng gần nhất của từng tenant (dọn theo lô, tối đa vài phút một lần). */
+  private readonly keysPrunedAt = new Map<string, number>();
   /** Số tin mỗi người gửi trong cửa sổ hiện tại (chặn vòng lặp lỗi/kịch bản gửi dồn dập làm nghẽn cả cuộc trò chuyện). */
   private readonly sendWindows = new Map<string, { start: number; count: number }>();
   /** Lần "Đánh dấu đã đọc tất cả" gần nhất của từng người (chống bấm đúp: lần thứ hai trong vài giây không làm gì). */
@@ -699,7 +703,7 @@ export class ChatService {
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
-    if (kind === 'link') return this.sharedLinks(pool, id, clearedAt, before, limit);
+    if (kind === 'link') return this.sharedLinks(pool, principal.tenantId, id, clearedAt, before, limit);
     const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, limit });
     return { items: page.items, hasMore: page.hasMore, nextBefore: page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null };
   }
@@ -774,9 +778,18 @@ export class ChatService {
 
     const outcome = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
+      const features = await this.storageFeatures(db, principal.tenantId);
+      // Chống gửi trùng: doanh nghiệp đã chạy migration 0029 dùng bảng khoá tạm (tin mới ghi client_id = NULL); chưa chạy thì dùng cột
+      // `client_id` + chỉ mục duy nhất như cũ. Tin cũ gửi bằng cột `client_id` vẫn được nhận ra trong cửa sổ 2 ngày.
+      let newMessageId: string | undefined;
       if (clientId) {
-        const existing = await store.findByClientId(db, id, principal.userId, clientId);
-        if (existing) return { messageId: existing, droppedMentions: [] as string[] };
+        const legacy = await store.findByClientId(db, id, principal.userId, clientId, features.clientKeys);
+        if (legacy) return { messageId: legacy, droppedMentions: [] as string[] };
+        if (features.clientKeys) {
+          newMessageId = this.newId();
+          const duplicate = await store.reserveClientKey(db, { conversationId: id, senderId: principal.userId, clientId, messageId: newMessageId });
+          if (duplicate) return { messageId: duplicate, droppedMentions: [] as string[] };
+        }
       }
       if (replyToId) {
         const parent = await store.findMessage(db, replyToId);
@@ -793,8 +806,10 @@ export class ChatService {
         body,
         mentions: all ? [...kept, CHAT_MENTION_ALL_ID] : kept,
         replyToId,
-        clientId,
+        clientId: features.clientKeys ? null : clientId,
         systemEvent: null,
+        ...(newMessageId ? { id: newMessageId } : {}),
+        ...(features.hasLink ? { hasLink: store.bodyHasLink(body) } : {}),
       });
       const attached = await store.attachToMessage(db, { messageId: created.id, conversationId: id, uploadedBy: principal.userId, attachmentIds });
       if (attached !== attachmentIds.length) throw new BadRequestException('Có tệp đính kèm chưa tải lên xong hoặc không thuộc cuộc trò chuyện này.');
@@ -846,6 +861,7 @@ export class ChatService {
       }
       return { messageId: created.id, droppedMentions: dropped };
     });
+    void this.pruneClientKeys(principal.tenantId);
     const message = await this.loadMessage(principal, outcome.messageId);
     return { message, droppedMentions: outcome.droppedMentions };
   }
@@ -862,7 +878,8 @@ export class ChatService {
       const attachments = await db.query<{ n: string }>(`SELECT count(*) AS n FROM chat_schema.attachments WHERE message_id = $1`, [id]);
       if (!body && Number(attachments.rows[0]?.n ?? 0) === 0) throw new BadRequestException('Nhập nội dung tin nhắn.');
       const { kept, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
-      await store.updateMessageBody(db, id, body, all ? [...kept, CHAT_MENTION_ALL_ID] : kept);
+      const features = await this.storageFeatures(db, principal.tenantId);
+      await store.updateMessageBody(db, id, body, all ? [...kept, CHAT_MENTION_ALL_ID] : kept, features.hasLink ? store.bodyHasLink(body) : undefined);
       await this.signalMembers(db, principal, access.conversation, id, 'message.edited');
       const before = message.mentions.map((m) => m.toLowerCase());
       const newlyNamed = kept.filter((userId) => !before.includes(userId));
@@ -902,7 +919,7 @@ export class ChatService {
       const access = await this.requireAccess(db, principal, message.conversationId, true);
       // Tính trước khi thu hồi (thu hồi xoá danh sách người được nhắc).
       const pushed = await store.pushRecipientsAt(db, access.conversation, principal.userId, message.mentions, message.createdAt);
-      const removed = await store.recallMessage(db, id);
+      const removed = await store.recallMessage(db, id, (await this.storageFeatures(db, principal.tenantId)).hasLink);
       await this.signalMembers(db, principal, access.conversation, id, 'message.deleted');
       await writeMessageRecalledEvent(
         db,
@@ -1029,12 +1046,13 @@ export class ChatService {
   }
 
   /**
-   * Liên kết không có bảng riêng: đọc lần lượt từng lô tin có "http(s)://" (chỉ mục riêng của migration 0018) rồi tách
+   * Liên kết không có bảng riêng: đọc lần lượt từng lô tin có "http(s)://" (chỉ mục riêng: `idx_chat_messages_has_link` của migration 0029, hoặc chỉ mục điều kiện cũ khi chưa áp) rồi tách
    * trong mã, tới khi đủ một trang và biết còn nữa hay không. Đọc quá `LINK_SCAN_MAX_MESSAGES` tin mà chưa đủ trang thì
    * trả trang dở, mốc là tin cuối đã đọc với chỉ số vượt mọi liên kết của tin đó.
    */
   private async sharedLinks(
     db: ChatDb,
+    tenantId: string,
     conversationId: string,
     clearedAt: string | null,
     before: SharedCursor | null,
@@ -1045,7 +1063,14 @@ export class ChatService {
     let inclusive = before !== null;
     let scanned = 0;
     for (;;) {
-      const batch = await store.listLinkMessages(db, { conversationId, clearedAt, before: cursor, inclusive, limit: LINK_SCAN_BATCH });
+      const batch = await store.listLinkMessages(db, {
+        conversationId,
+        clearedAt,
+        before: cursor,
+        inclusive,
+        limit: LINK_SCAN_BATCH,
+        hasLink: (await this.storageFeatures(db, tenantId)).hasLink,
+      });
       for (const message of batch) {
         extractLinks(message.body).forEach((url, index) => {
           if (before && message.id === before.messageId && index <= before.index) return;
@@ -1178,6 +1203,38 @@ export class ChatService {
     return ready;
   }
 
+  /**
+   * Tính năng lưu trữ của migration 0029 mà tenant đã có. Đã có thì nhớ mãi (migration không bị gỡ); chưa có thì hỏi lại sau mỗi phút để
+   * tự nhận ra khi migration vừa được áp, không cần khởi động lại.
+   */
+  private async storageFeatures(db: ChatDb, tenantId: string): Promise<store.StorageFeatures> {
+    const known = this.storageCache.get(tenantId);
+    const complete = known?.features.clientKeys && known.features.hasLink;
+    if (known && (complete || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.features;
+    const features = await store.storageFeatures(db);
+    this.storageCache.set(tenantId, { features, checkedAt: this.now().getTime() });
+    return features;
+  }
+
+  /**
+   * Dọn khoá chống gửi trùng quá hạn (2 ngày) theo lô nhỏ, tối đa 10 phút một lần cho mỗi tenant, sau khi gửi tin; lỗi bỏ qua (khoá thừa
+   * không làm sai gì, lần sau dọn tiếp). Không cần tác vụ nền riêng.
+   */
+  private async pruneClientKeys(tenantId: string): Promise<void> {
+    const now = this.now().getTime();
+    if (now - (this.keysPrunedAt.get(tenantId) ?? 0) < KEYS_PRUNE_INTERVAL_MS) return;
+    this.keysPrunedAt.set(tenantId, now);
+    try {
+      if (!this.storageCache.get(tenantId)?.features.clientKeys) return;
+      const pool = await this.databases.pool(tenantId);
+      for (let round = 0; round < 5; round += 1) {
+        if ((await store.pruneClientKeys(pool, 1000)) < 1000) break;
+      }
+    } catch {
+      // Khoá thừa vô hại; lần sau dọn tiếp.
+    }
+  }
+
   /** Báo cho các thiết bị khác của chính người này (tuỳ chọn cuộc trò chuyện chỉ của riêng họ, người khác không biết). */
   private signalSelf(db: ChatDb, principal: TenantUserPrincipal, conversationId: string): Promise<void> {
     return this.signal(db, principal, conversationId, null, 'prefs.changed', 'members', [principal.userId]);
@@ -1233,6 +1290,8 @@ function unreadTotal(items: readonly ChatConversationView[]): number {
 }
 
 const PREFS_RECHECK_MS = 60_000;
+/** Khoảng cách tối thiểu giữa hai lần dọn khoá chống gửi trùng của một tenant. */
+const KEYS_PRUNE_INTERVAL_MS = 10 * 60_000;
 const SEND_WINDOW_MS = 10_000;
 /** "Đánh dấu đã đọc tất cả": khoảng cách tối thiểu giữa hai lần của cùng một người. */
 const READ_ALL_MIN_INTERVAL_MS = 2_000;

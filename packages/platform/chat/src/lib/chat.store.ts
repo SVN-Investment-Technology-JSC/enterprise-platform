@@ -1015,12 +1015,83 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
   }));
 }
 
-export async function findByClientId(db: ChatDb, conversationId: string, senderId: string, clientId: string): Promise<string | null> {
+/**
+ * Tin cũ đã gửi bằng mã trình duyệt `clientId` (cột `client_id`; tin mới của doanh nghiệp đã chạy migration 0029 không ghi cột này mà ghi
+ * `message_client_keys`). `recentOnly` chỉ tìm trong cửa sổ khoá (2 ngày gần nhất) để dùng được chỉ mục theo cuộc + thời gian khi chỉ mục
+ * duy nhất của `client_id` đã được gỡ (migration 0030).
+ */
+export async function findByClientId(
+  db: ChatDb,
+  conversationId: string,
+  senderId: string,
+  clientId: string,
+  recentOnly = false,
+): Promise<string | null> {
   const result = await db.query<{ id: string }>(
-    `SELECT id FROM chat_schema.messages WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`,
+    `SELECT id FROM chat_schema.messages
+      WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3
+        ${recentOnly ? `AND created_at > now() - interval '${CLIENT_KEY_WINDOW_DAYS} days'` : ''}`,
     [conversationId, senderId, clientId],
   );
   return result.rows[0]?.id ?? null;
+}
+
+/** Số ngày giữ khoá chống gửi trùng (trình duyệt chỉ gửi lại trong vài phút; hai ngày là rất rộng). */
+export const CLIENT_KEY_WINDOW_DAYS = 2;
+
+/** Tính năng lưu trữ của migration 0029 mà doanh nghiệp này đã có (kiểm bằng catalog nên không làm hỏng giao dịch đang chạy). */
+export interface StorageFeatures {
+  /** Bảng `message_client_keys` (khoá chống gửi trùng tạm). */
+  readonly clientKeys: boolean;
+  /** Cột `messages.has_link` (thay chỉ mục điều kiện theo `body`). */
+  readonly hasLink: boolean;
+}
+
+export async function storageFeatures(db: ChatDb): Promise<StorageFeatures> {
+  const result = await db.query<{ keys: boolean; has_link: boolean }>(
+    `SELECT to_regclass('chat_schema.message_client_keys') IS NOT NULL AS keys,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'has_link') AS has_link`,
+  );
+  return { clientKeys: Boolean(result.rows[0]?.keys), hasLink: Boolean(result.rows[0]?.has_link) };
+}
+
+/**
+ * Giữ chỗ khoá chống gửi trùng cho tin sắp tạo (`messageId` do ứng dụng sinh sẵn). Trả `null` nếu giữ chỗ được (tin này là tin mới), hoặc
+ * id tin ĐÃ gửi trước đó bằng cùng mã (gửi lại khi mạng chập chờn). Hai yêu cầu cùng mã chạy đồng thời: yêu cầu sau chờ giao dịch trước
+ * rồi nhận id của tin trước.
+ */
+export async function reserveClientKey(
+  db: ChatDb,
+  input: { readonly conversationId: string; readonly senderId: string; readonly clientId: string; readonly messageId: string },
+): Promise<string | null> {
+  const inserted = await db.query(
+    `INSERT INTO chat_schema.message_client_keys (conversation_id, sender_id, client_id, message_id)
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+    [input.conversationId, input.senderId, input.clientId, input.messageId],
+  );
+  if ((inserted.rowCount ?? 0) > 0) return null;
+  const existing = await db.query<{ message_id: string }>(
+    `SELECT message_id FROM chat_schema.message_client_keys WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`,
+    [input.conversationId, input.senderId, input.clientId],
+  );
+  return existing.rows[0]?.message_id ?? null;
+}
+
+/** Dọn khoá quá hạn theo lô nhỏ (không khoá lâu, không cần tác vụ nền riêng). Trả số dòng đã xoá. */
+export async function pruneClientKeys(db: ChatDb, limit = 1000): Promise<number> {
+  const result = await db.query(
+    `DELETE FROM chat_schema.message_client_keys
+      WHERE ctid IN (SELECT ctid FROM chat_schema.message_client_keys
+                      WHERE created_at < now() - interval '${CLIENT_KEY_WINDOW_DAYS} days' LIMIT $1)`,
+    [limit],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Tin có chứa http(s):// (cùng điều kiện với cột `has_link`). */
+export function bodyHasLink(body: string): boolean {
+  return /https?:\/\//i.test(body);
 }
 
 export async function insertMessage(
@@ -1034,22 +1105,37 @@ export async function insertMessage(
     readonly replyToId: string | null;
     readonly clientId: string | null;
     readonly systemEvent: ChatSystemEvent | null;
+    /** Id tin sinh sẵn (khoá chống gửi trùng đã trỏ tới nó); bỏ trống thì CSDL tự sinh. */
+    readonly id?: string;
+    /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029). */
+    readonly hasLink?: boolean;
   },
 ): Promise<{ id: string; createdAt: string }> {
+  const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
+  const values: unknown[] = [
+    input.conversationId,
+    input.senderId,
+    input.kind,
+    input.body,
+    input.mentions,
+    input.replyToId,
+    input.clientId,
+    input.systemEvent ? JSON.stringify(input.systemEvent) : null,
+  ];
+  const placeholders = ['$1', '$2', '$3', '$4', '$5::uuid[]', '$6', '$7', '$8::jsonb'];
+  if (input.id) {
+    values.push(input.id);
+    columns.push('id');
+    placeholders.push(`$${values.length}::uuid`);
+  }
+  if (input.hasLink !== undefined) {
+    values.push(input.hasLink);
+    columns.push('has_link');
+    placeholders.push(`$${values.length}::boolean`);
+  }
   const result = await db.query<{ id: string; created_at: Date }>(
-    `INSERT INTO chat_schema.messages (conversation_id, sender_id, kind, body, mentions, reply_to_id, client_id, system_event)
-     VALUES ($1, $2, $3, $4, $5::uuid[], $6, $7, $8::jsonb)
-     RETURNING id, created_at`,
-    [
-      input.conversationId,
-      input.senderId,
-      input.kind,
-      input.body,
-      input.mentions,
-      input.replyToId,
-      input.clientId,
-      input.systemEvent ? JSON.stringify(input.systemEvent) : null,
-    ],
+    `INSERT INTO chat_schema.messages (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id, created_at`,
+    values,
   );
   const row = result.rows[0];
   await db.query(
@@ -1070,20 +1156,38 @@ export async function markOwnMessage(db: ChatDb, conversationId: string, userId:
   );
 }
 
-export async function updateMessageBody(db: ChatDb, id: string, body: string, mentions: readonly string[]): Promise<void> {
+export async function updateMessageBody(
+  db: ChatDb,
+  id: string,
+  body: string,
+  mentions: readonly string[],
+  /** Chỉ truyền khi doanh nghiệp đã có cột `has_link` (migration 0029): tính lại theo nội dung mới. */
+  hasLink?: boolean,
+): Promise<void> {
+  if (hasLink === undefined) {
+    await db.query(
+      `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now() WHERE id = $1`,
+      [id, body, mentions],
+    );
+    return;
+  }
   await db.query(
-    `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now() WHERE id = $1`,
-    [id, body, mentions],
+    `UPDATE chat_schema.messages SET body = $2, mentions = $3::uuid[], is_edited = true, has_link = $4, updated_at = now() WHERE id = $1`,
+    [id, body, mentions, hasLink],
   );
 }
 
-/** Thu hồi: xoá hẳn nội dung, nhắc tên, cảm xúc và tệp đính kèm; trả khoá tệp để xoá khỏi kho sau giao dịch. */
-export async function recallMessage(db: ChatDb, id: string): Promise<string[]> {
+/**
+ * Thu hồi: xoá hẳn nội dung, nhắc tên, cảm xúc, ghim và tệp đính kèm (chỉ còn cái vỏ để giữ thứ tự và trích dẫn); trả khoá tệp để xoá
+ * khỏi kho sau giao dịch. `withHasLink`: doanh nghiệp đã có cột `has_link` (migration 0029).
+ */
+export async function recallMessage(db: ChatDb, id: string, withHasLink = false): Promise<string[]> {
   await db.query(
-    `UPDATE chat_schema.messages SET body = '', mentions = '{}', is_deleted = true, updated_at = now() WHERE id = $1`,
+    `UPDATE chat_schema.messages SET body = '', mentions = '{}', is_deleted = true${withHasLink ? ', has_link = false' : ''}, updated_at = now() WHERE id = $1`,
     [id],
   );
   await db.query(`DELETE FROM chat_schema.reactions WHERE message_id = $1`, [id]);
+  if (await hasPinsTable(db)) await db.query(`DELETE FROM chat_schema.pinned_messages WHERE message_id = $1`, [id]);
   const removed = await db.query<{ storage_key: string }>(
     `DELETE FROM chat_schema.attachments WHERE message_id = $1 RETURNING storage_key`,
     [id],
@@ -1328,6 +1432,8 @@ export async function listSharedAttachments(
  * (migration core 0018) thì planner mới dùng chỉ mục đó.
  */
 const LINK_MESSAGE_FILTER = `x.kind = 'text' AND NOT x.is_deleted AND x.body ~* 'https?://'`;
+/** Doanh nghiệp đã có cột `has_link` (migration 0029): cùng điều kiện của chỉ mục `idx_chat_messages_has_link`. */
+const LINK_MESSAGE_FILTER_HAS_LINK = `x.has_link`;
 
 export interface LinkMessageRecord {
   readonly id: string;
@@ -1348,12 +1454,14 @@ export async function listLinkMessages(
     readonly before: string | null;
     readonly inclusive: boolean;
     readonly limit: number;
+    /** Doanh nghiệp đã có cột `has_link` (migration 0029): lọc bằng cột này thay vì regex trên `body`. */
+    readonly hasLink?: boolean;
   },
 ): Promise<LinkMessageRecord[]> {
   const result = await db.query<{ id: string; sender_id: string; body: string; created_at: Date }>(
     `SELECT x.id, x.sender_id, x.body, x.created_at
        FROM chat_schema.messages x
-      WHERE x.conversation_id = $1 AND ${LINK_MESSAGE_FILTER}
+      WHERE x.conversation_id = $1 AND ${input.hasLink ? LINK_MESSAGE_FILTER_HAS_LINK : LINK_MESSAGE_FILTER}
         AND ($2::timestamptz IS NULL OR x.created_at > $2::timestamptz)
         AND ($3::uuid IS NULL OR (x.created_at, x.id) ${input.inclusive ? '<=' : '<'} (
               SELECT b.created_at, b.id FROM chat_schema.messages b WHERE b.id = $3::uuid AND b.conversation_id = $1))
