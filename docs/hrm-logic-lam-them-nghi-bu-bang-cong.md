@@ -22,6 +22,9 @@ lấy từ các nguồn dưới đây; không có nguồn nào khác.
 | Qua đêm, sáng hôm sau **nghỉ cả ngày** | phần vượt 8 giờ | tối đa 8 giờ |
 | Qua đêm, sáng hôm sau **nghỉ nửa ngày** | phần vượt 4 giờ | tối đa 4 giờ |
 
+**Tuỳ chọn "Thứ Bảy và Chủ nhật là ngày nghỉ (xét ca đêm)"** (Cấu hình → Làm thêm và nghỉ bù, mặc định tắt, lưu trong chính sách OT theo ngày hiệu lực):
+khi bật, khoảng qua đêm mà **ngày hôm sau là thứ Bảy hoặc Chủ nhật** (bắt đầu thứ Sáu hoặc thứ Bảy) tính như sáng hôm sau **nghỉ cả ngày**, dù đơn khai "đi làm": tối đa 8 giờ là giờ ca đêm, phần vượt 8 giờ là giờ làm thêm. Thứ Bảy và Chủ nhật đối xử như nhau, và quy tắc "bắt đầu thứ Bảy toàn bộ là làm thêm" không còn áp khi bật. Ví dụ thứ Sáu 17:00 đến 04:00 thứ Bảy (11 giờ): 8 giờ ca đêm, 3 giờ làm thêm. Khoảng bắt đầu từ Chủ nhật hay các ngày thứ Hai đến thứ Năm không đổi. Chỉ áp cho đơn duyệt (hoặc đồng bộ lại ca phân loại) sau khi bật; ca đã sửa tay giữ nguyên.
+
 Có ca đêm thì hệ thống ghi thêm **ngày nghỉ sau ca đêm** (ngày làm việc kế tiếp, 0,5 hoặc 1 ngày).
 Hệ số lương theo khung giờ 22:00 đến 06:00 là một khái niệm "đêm" khác, chỉ dùng để tính hệ số tiền OT của đơn.
 

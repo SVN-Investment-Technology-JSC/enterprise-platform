@@ -230,6 +230,18 @@ export default function OvertimeCompSettingsScreen() {
               </p>
             </div>
             {text('normalHoursPerDay', 'Số giờ chuẩn một ngày làm việc')}
+            <div className="space-y-1 sm:col-span-2 lg:col-span-3">
+              <Check
+                label="Thứ Bảy và Chủ nhật là ngày nghỉ (xét ca đêm)"
+                checked={form.weekendDayOff}
+                disabled={!canManage}
+                onChange={(v) => set('weekendDayOff', v)}
+              />
+              <p className="pl-6 text-[12px] text-slate-500">
+                Đơn làm thêm qua đêm mà ngày hôm sau là thứ Bảy hoặc Chủ nhật (bắt đầu thứ Sáu hoặc thứ Bảy) tính như sáng hôm sau nghỉ
+                cả ngày, dù đơn chọn "đi làm": tối đa số giờ chuẩn một ngày là giờ ca đêm, phần vượt là giờ làm thêm.
+              </p>
+            </div>
           </Section>
           <Section title="Công thức: trần làm thêm và trả lương">
             {text('monthlyCapHours', 'Trần làm thêm theo tháng (giờ)')}

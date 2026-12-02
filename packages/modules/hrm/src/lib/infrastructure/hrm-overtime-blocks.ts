@@ -10,6 +10,7 @@ import type { PoolClient } from 'pg';
 import {
   blockHours,
   classifyBlock,
+  nextDayIsWeekend,
   crossesMidnight,
   formatLocalMinutes,
   localMinutes,
@@ -156,10 +157,14 @@ export async function classifyRequestParts(
     return loaded;
   };
   const first = await load(split[0]!.periodMonth);
+  // Thứ Bảy và Chủ nhật là ngày nghỉ (cấu hình của tháng bắt đầu khoảng): ngày hôm sau là cuối tuần thì như sáng hôm sau nghỉ cả ngày.
+  const weekendOff = first.policy.weekendDayOff && crossesMidnight(block) && nextDayIsWeekend(block);
+  const effectiveRest: HrmNextDayRest = weekendOff ? 'FULL' : nextDayRest;
   const whole = classifyBlock(block, {
-    nextMorningWorked: morningWorked(nextDayRest),
-    nextMorningHalf: nextDayRest === 'HALF',
+    nextMorningWorked: morningWorked(effectiveRest),
+    nextMorningHalf: effectiveRest === 'HALF',
     nightMaxHours: first.policy.normalHoursPerDay,
+    weekendDayOff: first.policy.weekendDayOff,
   });
   let nightLeft = whole.nightHours;
   const out: ClassifiedPart[] = [];
@@ -173,7 +178,7 @@ export async function classifyRequestParts(
       block: part.block,
       hours,
       crossesMidnight: crossesMidnight(part.block),
-      restFraction: night > 0 ? (nextDayRest === 'HALF' ? 0.5 : 1) : 0,
+      restFraction: night > 0 ? (effectiveRest === 'HALF' ? 0.5 : 1) : 0,
       otHours: Math.round((hours - night) * 100) / 100,
       nightHours: night,
       warnings: [],
