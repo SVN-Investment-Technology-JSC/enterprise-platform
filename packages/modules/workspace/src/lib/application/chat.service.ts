@@ -27,6 +27,7 @@ import {
   type ChatInboxFilter,
   type ChatInboxPage,
   type ChatInboxProject,
+  type ChatInboxReadAll,
   type ChatInboxUnread,
   type ChatMessage,
   type ChatMessageLocation,
@@ -110,7 +111,14 @@ function parseInboxPrefs(input: UpdateChatInboxPrefsRequest, now: number = Date.
   return patch;
 }
 
+/** Khoảng cách tối thiểu giữa hai lần "Đánh dấu đã đọc tất cả" của cùng một người, và số người nhớ tối đa trong bộ nhớ. */
+const READ_ALL_MIN_INTERVAL_MS = 2_000;
+const READ_ALL_MAX_ENTRIES = 5_000;
+
 export class ChatService {
+  /** Lần "Đánh dấu đã đọc tất cả" gần nhất của từng người trong tiến trình này. */
+  private readonly readAllAt = new Map<string, number>();
+
   constructor(
     private readonly store: WorkspaceStore,
     private readonly projects: ProjectService,
@@ -416,6 +424,23 @@ export class ChatService {
   /** Tổng chưa đọc của hộp thư trao đổi công việc (cùng tập kênh với `inbox`): gộp vào chấm đỏ của biểu tượng chat. */
   async inboxUnread(actor: WorkspaceActor): Promise<ChatInboxUnread> {
     return this.store.chat.inboxUnread(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+  }
+
+  /**
+   * "Đánh dấu đã đọc tất cả" của hộp thư: MỌI kênh công việc và kênh chung của dự án trong phạm vi người gọi (không phụ thuộc trang hay bộ lọc
+   * đang xem). Chỉ ghi phía mình, userId lấy từ phiên. Bấm lại trong vài giây thì trả 0 (chống bấm đúp, không tốn truy vấn).
+   */
+  async markAllInboxRead(actor: WorkspaceActor): Promise<ChatInboxReadAll> {
+    const key = `${actor.tenantId}:${actor.userId.toLowerCase()}`;
+    const nowMs = Date.now();
+    const last = this.readAllAt.get(key);
+    if (last !== undefined && nowMs - last < READ_ALL_MIN_INTERVAL_MS) return { count: 0 };
+    if (this.readAllAt.size >= READ_ALL_MAX_ENTRIES) {
+      for (const [entryKey, at] of this.readAllAt) if (nowMs - at >= READ_ALL_MIN_INTERVAL_MS) this.readAllAt.delete(entryKey);
+    }
+    this.readAllAt.set(key, nowMs);
+    const count = await this.store.chat.markAllRead(actor.tenantId, actor.userId, { allProjects: seesAllProjects(actor) });
+    return { count };
   }
 
   /**

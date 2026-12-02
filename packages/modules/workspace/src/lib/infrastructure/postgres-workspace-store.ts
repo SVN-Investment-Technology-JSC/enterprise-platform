@@ -4638,6 +4638,93 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       }
     },
 
+    markAllRead: async (tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<number> => {
+      const pool = await this.poolFor(tenantId);
+      try {
+        // MỘT câu lệnh theo lô cho mọi kênh trong hộp thư (cùng phạm vi với `inboxUnread`, kể cả kênh ẩn/xoá phía mình): tìm kênh còn tin chưa
+        // đọc hoặc đang "đánh dấu chưa đọc", rồi dời mốc đọc tới tin mới nhất còn hiện của từng kênh NGAY TRONG SQL (giữ nguyên micro giây:
+        // mốc qua JS Date bị làm tròn mili giây sẽ để sót tin). Mốc chỉ tiến. Kênh đang tắt thông báo cũng được đánh dấu đọc.
+        const result = await withChatPrefs((prefsSource) =>
+          pool.query<Row>(
+            `WITH related AS (
+               SELECT c.id AS channel_id, pr.cleared_at, COALESCE(pr.marked_unread, false) AS marked_unread,
+                      EXISTS (SELECT 1 FROM workspace_schema.chat_messages hm
+                               WHERE hm.channel_id = c.id AND hm.is_deleted = false
+                                 AND hm.created_at > COALESCE(pr.hidden_at, '-infinity'::timestamptz)
+                                 AND hm.created_at > COALESCE(pr.cleared_at, '-infinity'::timestamptz)) AS visible
+                 ${INBOX_FROM_SQL(prefsSource)}
+                 ${INBOX_WHERE_SQL}
+             ),
+             todo AS (
+               SELECT rl.channel_id, rl.marked_unread, rl.visible, nm.created_at AS newest_at,
+                      EXISTS (SELECT 1 FROM workspace_schema.chat_messages m
+                               WHERE m.channel_id = rl.channel_id AND m.is_deleted = false AND m.created_by <> $1
+                                 AND m.created_at > COALESCE(rl.cleared_at, '-infinity'::timestamptz)
+                                 AND m.created_at > COALESCE(r.last_read_at, '-infinity'::timestamptz)) AS has_unread
+                 FROM related rl
+                 LEFT JOIN workspace_schema.chat_reads r ON r.channel_id = rl.channel_id AND r.user_id = $1
+                 LEFT JOIN LATERAL (
+                        SELECT m.created_at FROM workspace_schema.chat_messages m
+                         WHERE m.channel_id = rl.channel_id AND m.is_deleted = false
+                           AND m.created_at > COALESCE(rl.cleared_at, '-infinity'::timestamptz)
+                         ORDER BY m.created_at DESC, m.id DESC LIMIT 1) nm ON true
+             ),
+             marked AS (
+               INSERT INTO workspace_schema.chat_reads (channel_id, user_id, last_read_at)
+               SELECT t.channel_id, $1, t.newest_at FROM todo t WHERE t.has_unread AND t.newest_at IS NOT NULL
+               ON CONFLICT (channel_id, user_id)
+               DO UPDATE SET last_read_at = EXCLUDED.last_read_at, updated_at = now()
+                WHERE workspace_schema.chat_reads.last_read_at < EXCLUDED.last_read_at
+               RETURNING channel_id
+             )
+             SELECT t.channel_id, t.marked_unread, t.visible FROM todo t WHERE t.has_unread OR t.marked_unread`,
+            [userId, options.allProjects],
+          ),
+        );
+        // Kênh ẩn/xoá phía mình cũng được đánh dấu đọc (hiện lại vì có tin mới thì không dính tin cũ) nhưng không tính vào số đếm.
+        const channelIds = result.rows.map((row) => str(row.channel_id));
+        if (channelIds.length === 0) return 0;
+        const visibleCount = result.rows.filter((row) => row.visible === true).length;
+        const markedUnreadIds = result.rows.filter((row) => row.marked_unread === true).map((row) => str(row.channel_id));
+        // Gỡ dấu "chưa đọc" đánh tay ở câu riêng: bảng tuỳ chọn có thể chưa có (42P01), khi đó không có dấu nào để gỡ.
+        if (markedUnreadIds.length > 0) {
+          try {
+            await pool.query(
+              `UPDATE ${CHAT_PREFS_TABLE} SET marked_unread = false, updated_at = now()
+                WHERE user_id = $1 AND channel_id = ANY($2::uuid[]) AND marked_unread`,
+              [userId, markedUnreadIds],
+            );
+          } catch (error) {
+            if ((error as { code?: string } | null)?.code !== '42P01') throw error;
+          }
+        }
+        // Một tín hiệu `prefs` cho các thiết bị khác của chính người này (họ tải lại hộp thư); không báo "đã xem" từng kênh cho người khác
+        // (kênh dự án có thể hàng trăm người), "đã xem" tự cập nhật khi họ mở lại luồng.
+        const firstChannel = channelIds[0] as string;
+        await inTransaction(pool, async (client) => {
+          const channel = await client.query<Row>(
+            `SELECT entity_type, entity_id, project_id FROM workspace_schema.chat_channels WHERE id = $1`,
+            [firstChannel],
+          );
+          const row = channel.rows[0];
+          if (!row) return;
+          await writeOutbox(
+            client,
+            tenantId,
+            chatPrefsSignalEvent(
+              firstChannel,
+              { entityType: str(row.entity_type) as ChatEntityType, entityId: str(row.entity_id), projectId: str(row.project_id) },
+              userId,
+            ),
+          );
+        });
+        return visibleCount;
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return 0;
+        throw error;
+      }
+    },
+
     markRead: async (
       tenantId: string,
       channelId: string,

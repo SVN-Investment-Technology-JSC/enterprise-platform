@@ -1092,6 +1092,16 @@ export class WorkspaceController {
     return this.execute(async () => ({ projects: await this.chat.inboxProjects(this.actor(request)) }));
   }
 
+  /**
+   * "Đánh dấu đã đọc tất cả" mọi kênh trong hộp thư của người gọi (công việc và trao đổi chung của dự án; không phụ thuộc trang hay bộ lọc).
+   * Route tĩnh, đặt trước các route `chat-inbox/:workItemId/...`.
+   */
+  @Post('chat-inbox/read-all')
+  @HttpCode(200)
+  chatInboxReadAll(@Req() request: WorkspaceRequest) {
+    return this.execute(() => this.chat.markAllInboxRead(this.actor(request)));
+  }
+
   /** Tổng chưa đọc của hộp thư trao đổi công việc, nhẹ: khung chat gọi mỗi khi có tín hiệu realtime. */
   @Get('chat-inbox/unread')
   chatInboxUnread(@Req() request: WorkspaceRequest) {

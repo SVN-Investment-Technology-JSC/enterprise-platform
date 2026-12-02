@@ -1217,6 +1217,12 @@ export interface WorkspaceStore {
      */
     inboxUnread(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<ChatInboxUnread>;
     /**
+     * "Đánh dấu đã đọc tất cả" của hộp thư: đọc tới tin mới nhất còn hiện (sau mốc xoá phía mình) ở MỌI kênh của người dùng (kênh công việc và
+     * kênh chung của dự án, không phụ thuộc trang hay bộ lọc), kể cả kênh đang tắt thông báo, và gỡ dấu "chưa đọc" đánh tay, bằng các
+     * câu lệnh theo lô trong một giao dịch. Chỉ một tín hiệu `prefs` cho chính người đó. Trả số kênh vừa chuyển sang đã đọc.
+     */
+    markAllRead(tenantId: string, userId: string, options: { readonly allProjects: boolean }): Promise<number>;
+    /**
      * Đánh dấu đã đọc TỚI đúng tin `upToMessageId`, không phải tới "bây giờ".
      *
      * Đánh dấu theo giờ máy chủ sẽ nuốt mất tin đến giữa lúc tải luồng và lúc

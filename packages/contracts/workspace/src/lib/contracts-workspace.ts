@@ -1891,6 +1891,14 @@ export interface ChatInboxUnread {
   readonly channels: number;
 }
 
+/**
+ * Kết quả "Đánh dấu đã đọc tất cả" của hộp thư: số kênh (công việc và trao đổi chung của dự án) vừa chuyển từ chưa đọc, hoặc đang bị
+ * "đánh dấu chưa đọc" đánh tay, sang đã đọc. 0 khi không còn gì để đánh dấu.
+ */
+export interface ChatInboxReadAll {
+  readonly count: number;
+}
+
 export interface UnreadSummary {
   readonly byNode: Readonly<Record<string, number>>;
   readonly rolledUp: Readonly<Record<string, number>>;
