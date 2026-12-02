@@ -115,11 +115,11 @@ async function startLeave(role: ProcedureRaciRole = 'A', autoCompleteInitiatorSt
 }
 
 describe('getActionableInstanceIdsForService - hồ sơ người này đang xử lý được', () => {
-  it('quản lý trực tiếp và người dự phòng đều xử lý được; người ngoài và người nộp thì không', async () => {
+  it('có quản lý: chỉ quản lý xử lý được; người dự phòng, người ngoài và người nộp thì không', async () => {
     const { application, instanceId } = await startLeave();
     const ids = [instanceId];
     expect(await application.getActionableInstanceIdsForService(TENANT, manager.userId, ids)).toEqual([instanceId]);
-    expect(await application.getActionableInstanceIdsForService(TENANT, backup.userId, ids)).toEqual([instanceId]);
+    expect(await application.getActionableInstanceIdsForService(TENANT, backup.userId, ids)).toEqual([]);
     expect(await application.getActionableInstanceIdsForService(TENANT, outsider.userId, ids)).toEqual([]);
     expect(await application.getActionableInstanceIdsForService(TENANT, requester.userId, ids)).toEqual([]);
   });
@@ -127,11 +127,11 @@ describe('getActionableInstanceIdsForService - hồ sơ người này đang xử
   it('chỉ trả những mã được hỏi, bỏ mã lạ và người dùng không xác định được trong sơ đồ tổ chức', async () => {
     const { application, instanceId } = await startLeave();
     expect(
-      await application.getActionableInstanceIdsForService(TENANT, backup.userId, ['khong-co', instanceId, instanceId]),
+      await application.getActionableInstanceIdsForService(TENANT, manager.userId, ['khong-co', instanceId, instanceId]),
     ).toEqual([instanceId]);
     expect(await application.getActionableInstanceIdsForService(TENANT, 'khong-ai-biet', [instanceId])).toEqual([]);
     expect(await application.getActionableInstanceIdsForService(TENANT, '', [instanceId])).toEqual([]);
-    expect(await application.getActionableInstanceIdsForService(TENANT, backup.userId, [])).toEqual([]);
+    expect(await application.getActionableInstanceIdsForService(TENANT, manager.userId, [])).toEqual([]);
   });
 
   it('quá 100 mã thì báo lỗi', async () => {
@@ -149,7 +149,7 @@ describe('getActionableInstanceIdsForService - hồ sơ người này đang xử
     expect(await application.getActionableInstanceIdsForService(TENANT, outsider.userId, ids)).toEqual([]);
   });
 
-  it('vai R: người dự phòng không được giao khi đã có quản lý nên không xử lý được', async () => {
+  it('vai R: người dự phòng không được giao khi đã có quản lý nên không xử lý được (mọi vai đều vậy)', async () => {
     const { application, instanceId } = await startLeave('R');
     expect(await application.getActionableInstanceIdsForService(TENANT, manager.userId, [instanceId])).toEqual([instanceId]);
     expect(await application.getActionableInstanceIdsForService(TENANT, backup.userId, [instanceId])).toEqual([]);

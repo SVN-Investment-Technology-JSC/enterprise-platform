@@ -3,7 +3,7 @@ import type {
   ProcedureDefinition,
   ProcedureStepDefinition,
 } from '@enterprise-platform/contracts-procedure-engine';
-import { addStepToBranch, branchLetters, flowRowInfo } from './flow-edit';
+import { addStepToBranch, branchLetters, flowRowInfo, insertTrunkStep, moveTrunkStep } from './flow-edit';
 
 const step = (id: string, order: number): ProcedureStepDefinition => ({
   id,
@@ -106,5 +106,74 @@ describe('addStepToBranch', () => {
     } as ProcedureDefinition;
     const change = addStepToBranch(empty, { gatewayId: 'g1', branchId: 'n3' }, 'Bước C1', toInput);
     expect(change.gateways[0].branches[2].stepIds).toHaveLength(1);
+  });
+});
+
+/** Quy trình tuyến tính 5 bước, không rẽ nhánh: để thử chèn "giữa bước 3 và 4". */
+function linear(): ProcedureDefinition {
+  return {
+    id: 'def',
+    code: 'TT',
+    name: 'Tuyến tính',
+    kind: 'process',
+    status: 'draft',
+    steps: ['b1', 'b2', 'b3', 'b4', 'b5'].map((id, index) => step(id, index + 1)),
+    gateways: [],
+  } as unknown as ProcedureDefinition;
+}
+
+const keysInOrder = (steps: readonly CreateProcedureStepInput[]) =>
+  [...steps].sort((left, right) => left.order - right.order).map((item) => item.key);
+
+describe('insertTrunkStep — kéo "Thêm bước" thả vào giữa', () => {
+  it('chèn giữa bước 3 và 4: bước mới đứng thứ 4, order đánh lại liền mạch', () => {
+    const change = insertTrunkStep(linear(), 'b4', 'Bước mới', toInput);
+    expect(keysInOrder(change?.steps ?? [])).toEqual(['B1', 'B2', 'B3', 'B6', 'B4', 'B5']);
+    expect(change?.steps.map((item) => item.order).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(change?.steps.find((item) => item.key === 'B6')?.name).toBe('Bước mới');
+  });
+
+  it('chèn trước bước đầu và xuống cuối (null)', () => {
+    expect(keysInOrder(insertTrunkStep(linear(), 'b1', 'Đầu', toInput)?.steps ?? [])).toEqual(['B6', 'B1', 'B2', 'B3', 'B4', 'B5']);
+    expect(keysInOrder(insertTrunkStep(linear(), null, 'Cuối', toInput)?.steps ?? [])).toEqual(['B1', 'B2', 'B3', 'B4', 'B5', 'B6']);
+  });
+
+  it('có điểm rẽ nhánh: chèn trước bước hợp thì nằm sau toàn bộ các nhánh, nhánh giữ nguyên', () => {
+    const change = insertTrunkStep(definition(), 'ky', 'Duyệt thêm', toInput);
+    expect(keysInOrder(change?.steps ?? [])).toEqual(['LAP', 'A1', 'A2', 'A3', 'B1', 'B2', 'C1', 'B9', 'KY']);
+    expect(change?.gateways[0]?.branches.map((branch) => branch.stepIds)).toEqual([
+      ['a1', 'a2', 'a3'],
+      ['b1', 'b2'],
+      ['c1'],
+    ]);
+  });
+
+  it('đích là bước trong nhánh hoặc bước không có: không chèn', () => {
+    expect(insertTrunkStep(definition(), 'a2', 'x', toInput)).toBeUndefined();
+    expect(insertTrunkStep(linear(), 'khong-co', 'x', toInput)).toBeUndefined();
+  });
+});
+
+describe('moveTrunkStep — kéo đổi chỗ bước', () => {
+  it('kéo bước 5 lên trước bước 3', () => {
+    const change = moveTrunkStep(linear(), 'b5', 'b3', toInput);
+    expect(keysInOrder(change?.steps ?? [])).toEqual(['B1', 'B2', 'B5', 'B3', 'B4']);
+  });
+
+  it('kéo bước 2 xuống cuối (null)', () => {
+    expect(keysInOrder(moveTrunkStep(linear(), 'b2', null, toInput)?.steps ?? [])).toEqual(['B1', 'B3', 'B4', 'B5', 'B2']);
+  });
+
+  it('không đổi gì: thả lên chính nó, thả ngay trước bước liền sau, bước cuối thả xuống cuối', () => {
+    expect(moveTrunkStep(linear(), 'b3', 'b3', toInput)).toBeUndefined();
+    expect(moveTrunkStep(linear(), 'b3', 'b4', toInput)).toBeUndefined();
+    expect(moveTrunkStep(linear(), 'b5', null, toInput)).toBeUndefined();
+  });
+
+  it('bước đặt gateway đi cùng các nhánh khi kéo; không kéo bước nhánh, không thả vào nhánh', () => {
+    const change = moveTrunkStep(definition(), 'lap', null, toInput);
+    expect(keysInOrder(change?.steps ?? [])).toEqual(['KY', 'LAP', 'A1', 'A2', 'A3', 'B1', 'B2', 'C1']);
+    expect(moveTrunkStep(definition(), 'a1', 'ky', toInput)).toBeUndefined();
+    expect(moveTrunkStep(definition(), 'ky', 'a2', toInput)).toBeUndefined();
   });
 });

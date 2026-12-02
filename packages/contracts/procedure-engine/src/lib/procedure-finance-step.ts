@@ -88,6 +88,13 @@ export const FINANCE_VOUCHER_SOURCE_FIELD_TYPES: Readonly<Record<FinanceVoucherS
 };
 
 /**
+ * Trường phiếu được phép tính bằng công thức (cùng cú pháp công thức của điều kiện rẽ nhánh). Chỉ trường số: công thức
+ * luôn cho ra một số.
+ */
+export const FINANCE_VOUCHER_FORMULA_FIELDS = ['amount'] as const;
+export type FinanceVoucherFormulaField = (typeof FINANCE_VOUCHER_FORMULA_FIELDS)[number];
+
+/**
  * Cấu hình tích hợp của một bước định nghĩa. Vắng mặt = bước thường.
  *
  * Tổng quát theo `module`/`action` để sau này module khác dùng lại cùng cơ chế;
@@ -102,6 +109,12 @@ export interface ProcedureStepIntegration {
    * Trường không khai thì tự khớp theo `FINANCE_VOUCHER_SOURCE_ATTRIBUTE_CODES`.
    */
   readonly mapping?: Partial<Record<FinanceVoucherSourceField, string>>;
+  /**
+   * Trường phiếu ← công thức tính từ thuộc tính số của hồ sơ, ví dụ `[so_tien] * 1.1 + [phi]`. Biến viết `[ma]` (cấp
+   * quy trình) hoặc `[ma_buoc.ma]` (cấp bước). Trường có công thức thì dùng công thức, bỏ qua `mapping` của trường đó;
+   * tính không ra (biến trống, chia 0...) thì giá trị gửi sang Tài chính là `null`.
+   */
+  readonly formulas?: Partial<Record<FinanceVoucherFormulaField, string>>;
   /**
    * Bước (id bước định nghĩa) nhận hồ sơ khi kế toán trả về. Lúc lưu nháp được phép
    * ghi mã bước; server đổi sang id. Bỏ trống = bước liền trước trên đường đã đi.

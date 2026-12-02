@@ -1,6 +1,7 @@
 import type {
   FinanceVoucherSourceField,
   ProcedureAttributeDefinition,
+  ProcedureAttributeRef,
   ProcedureDefinition,
   ProcedureStepFinanceVoucher,
   ProcedureStepIntegration,
@@ -11,6 +12,7 @@ import {
   FINANCE_VOUCHER_SOURCE_ATTRIBUTE_CODES,
   FINANCE_VOUCHER_SOURCE_FIELD_TYPES,
 } from '@enterprise-platform/contracts-procedure-engine';
+import { formulaVariableChoices, type FormulaVariableChoice } from './formula-rule-model';
 
 /**
  * Thuộc tính mà bước Tài chính đọc được: của quy trình, hoặc của bước chắc chắn
@@ -70,6 +72,29 @@ export function candidatesForField(
   return candidates.filter((candidate) => FINANCE_VOUCHER_SOURCE_FIELD_TYPES[field].includes(candidate.attribute.type));
 }
 
+/** Biến chọn được trong công thức của trường phiếu: thuộc tính số (Số, Số tiền, Phần trăm) bước Tài chính đọc được. */
+export function financeFormulaChoices(
+  definition: ProcedureDefinition,
+  candidates: readonly FinanceAttributeCandidate[],
+): FormulaVariableChoice[] {
+  const stepKeyOf = (stepId: string) => definition.steps.find((step) => step.id === stepId)?.key;
+  return formulaVariableChoices(
+    candidates.map((candidate) => {
+      const parts = candidate.key.split(':');
+      const ref: ProcedureAttributeRef =
+        parts[0] === 'step' ? { scope: 'step', stepId: parts[1] ?? '', code: candidate.attribute.code } : { scope: 'process', code: candidate.attribute.code };
+      return {
+        value: candidate.key,
+        ref,
+        definition: candidate.attribute,
+        label: candidate.attribute.name,
+        description: `${candidate.attribute.code} · ${candidate.scopeLabel}`,
+      };
+    }),
+    stepKeyOf,
+  );
+}
+
 /** Bước có thể nhận hồ sơ khi kế toán trả về: các bước chắc chắn đã đi qua trước bước Tài chính. */
 export function financeReturnTargets(definition: ProcedureDefinition, stepId: string) {
   const before = stepsBefore(definition, stepId);
@@ -83,11 +108,15 @@ export function cleanIntegration(integration: ProcedureStepIntegration): Procedu
   const mapping = Object.fromEntries(
     Object.entries(integration.mapping ?? {}).filter(([, value]) => typeof value === 'string' && value.trim()),
   ) as Partial<Record<FinanceVoucherSourceField, string>>;
+  const formulas = Object.fromEntries(
+    Object.entries(integration.formulas ?? {}).filter(([, value]) => typeof value === 'string' && value.trim()),
+  ) as ProcedureStepIntegration['formulas'];
   return {
     module: 'finance',
     action: 'voucher',
     voucherKind: integration.voucherKind,
     ...(Object.keys(mapping).length ? { mapping } : {}),
+    ...(formulas && Object.keys(formulas).length ? { formulas } : {}),
     ...(integration.returnToStepId ? { returnToStepId: integration.returnToStepId } : {}),
   };
 }

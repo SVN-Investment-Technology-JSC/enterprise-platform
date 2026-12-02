@@ -7,17 +7,25 @@
  * Quyền "ai được ghi sổ" nằm ở `procedure-authorization.ts` (can-act).
  */
 import {
+  FINANCE_VOUCHER_FORMULA_FIELDS,
   FINANCE_VOUCHER_SOURCE_ATTRIBUTE_CODES,
   FINANCE_VOUCHER_SOURCE_FIELDS,
   FINANCE_VOUCHER_SOURCE_FIELD_LABELS,
   FINANCE_VOUCHER_SOURCE_FIELD_TYPES,
+  PROCEDURE_ATTRIBUTE_TYPE_LABELS,
   PROCEDURE_FINANCE_VOUCHER_KINDS,
   PROCEDURE_FINANCE_VOUCHER_KIND_LABELS,
+  PROCEDURE_FORMULA_MAX_LENGTH,
   PROCEDURE_STEP_FINANCE_VOUCHER_REQUESTED,
   buildFlowIndex,
   dominatorStepIds,
+  evaluateFormula,
+  formatFormulaVariable,
+  isNumericAttributeType,
+  parseFormula,
   possibleNextStepIds,
   type CreateProcedureStepInput,
+  type FinanceVoucherFormulaField,
   type FinanceVoucherSourceField,
   type ProcedureAttributeDefinition,
   type ProcedureAttributeValue,
@@ -25,6 +33,7 @@ import {
   type ProcedureFinanceStepAssigneeSubject,
   type ProcedureFinanceVoucherRequestedPayload,
   type ProcedureFinanceVoucherRequestedValues,
+  type ProcedureFormulaVariable,
   type ProcedureInstance,
   type ProcedureInstanceStep,
   type ProcedureStepDefinition,
@@ -115,6 +124,23 @@ export function validateStepIntegrationDraft(step: CreateProcedureStepInput): vo
       }
     }
   }
+  if (value.formulas !== undefined) {
+    if (!value.formulas || typeof value.formulas !== 'object' || Array.isArray(value.formulas)) {
+      throw new ProcedureEngineError('validation', `${where}: bảng công thức không hợp lệ.`);
+    }
+    for (const [field, source] of Object.entries(value.formulas)) {
+      if (!FINANCE_VOUCHER_FORMULA_FIELDS.includes(field as FinanceVoucherFormulaField)) {
+        throw new ProcedureEngineError('validation', `${where}: trường phiếu “${field}” không tính được bằng công thức.`);
+      }
+      if (source === undefined) continue;
+      if (typeof source !== 'string' || source.length > PROCEDURE_FORMULA_MAX_LENGTH) {
+        throw new ProcedureEngineError(
+          'validation',
+          `${where}: công thức “${FINANCE_VOUCHER_SOURCE_FIELD_LABELS[field as FinanceVoucherSourceField]}” phải là chuỗi tối đa ${PROCEDURE_FORMULA_MAX_LENGTH} ký tự.`,
+        );
+      }
+    }
+  }
   if (value.returnToStepId !== undefined && typeof value.returnToStepId !== 'string') {
     throw new ProcedureEngineError('validation', `${where}: bước nhận hồ sơ khi trả về không hợp lệ.`);
   }
@@ -141,12 +167,19 @@ export function normalizeStepIntegrations(steps: ProcedureStepDefinition[]): voi
       const parsed = parseAttributeKey(key);
       mapping[field] = parsed?.scope === 'step' ? `step:${resolve(parsed.stepRef)}:${parsed.code}` : key;
     }
+    const formulas: Partial<Record<FinanceVoucherFormulaField, string>> = {};
+    for (const field of FINANCE_VOUCHER_FORMULA_FIELDS) {
+      const source = integration.formulas?.[field];
+      // Giữ cả công thức đang soạn dở (khác rỗng) để lưu nháp được; kiểm cú pháp ở lúc công bố.
+      if (typeof source === 'string' && source.trim()) formulas[field] = source.trim();
+    }
     const returnTo = integration.returnToStepId?.trim();
     step.integration = {
       module: 'finance',
       action: 'voucher',
       voucherKind: integration.voucherKind,
       ...(Object.keys(mapping).length ? { mapping } : {}),
+      ...(Object.keys(formulas).length ? { formulas } : {}),
       ...(returnTo ? { returnToStepId: resolve(returnTo) } : {}),
     };
   }
@@ -201,6 +234,53 @@ function stepsAfter(definition: ProcedureDefinition, stepId: string): Set<string
   }
   seen.delete(stepId);
   return seen;
+}
+
+/** Khoá thuộc tính hồ sơ của một biến công thức (`process:<code>` hoặc `step:<id bước>:<code>`); undefined nếu bước lạ. */
+function formulaVariableKey(variable: ProcedureFormulaVariable, stepIdOfKey: (stepKey: string) => string | undefined): string | undefined {
+  if (!variable.stepKey) return `process:${variable.code}`;
+  const stepId = stepIdOfKey(variable.stepKey);
+  return stepId ? `step:${stepId}:${variable.code}` : undefined;
+}
+
+/** Lỗi của một công thức trường phiếu: cú pháp, biến không tồn tại, sai kiểu, hoặc chưa chắc đã nhập trước bước. */
+function formulaIssues(
+  source: string,
+  definition: ProcedureDefinition,
+  candidates: readonly AttributeCandidate[],
+  before: ReadonlySet<string>,
+): string[] {
+  const parsed = parseFormula(source);
+  if (!parsed.ok) return [`sai cú pháp. ${parsed.error.message}`];
+  const stepByKey = new Map(definition.steps.map((step) => [step.key.trim().toUpperCase(), step]));
+  const issues: string[] = [];
+  const seen = new Set<string>();
+  for (const variable of parsed.variables) {
+    const shown = formatFormulaVariable(variable);
+    if (seen.has(shown)) continue;
+    seen.add(shown);
+    const owning = variable.stepKey ? stepByKey.get(variable.stepKey.trim().toUpperCase()) : undefined;
+    if (variable.stepKey && !owning) {
+      issues.push(`biến ${shown} trỏ tới bước “${variable.stepKey}” không tồn tại.`);
+      continue;
+    }
+    if (owning && !before.has(owning.id)) {
+      issues.push(`biến ${shown} thuộc bước “${owning.name}” không chắc chắn đã đi qua trước bước Tài chính.`);
+      continue;
+    }
+    const key = formulaVariableKey(variable, () => owning?.id);
+    const target = candidates.find((candidate) => candidate.key === key);
+    if (!target) {
+      issues.push(`biến ${shown} không tồn tại hoặc không chắc chắn đã nhập trước bước này.`);
+      continue;
+    }
+    if (!isNumericAttributeType(target.attribute.type)) {
+      issues.push(
+        `biến ${shown} (“${target.attribute.name}”) kiểu ${PROCEDURE_ATTRIBUTE_TYPE_LABELS[target.attribute.type]} không dùng được; chỉ nhận Số, Số tiền, Phần trăm.`,
+      );
+    }
+  }
+  return issues;
 }
 
 /**
@@ -260,6 +340,16 @@ export function collectFinanceStepIssues(definition: ProcedureDefinition): Proce
     for (const field of FINANCE_VOUCHER_SOURCE_FIELDS) {
       const mapped = integration.mapping?.[field];
       const label = FINANCE_VOUCHER_SOURCE_FIELD_LABELS[field];
+      const formula = FINANCE_VOUCHER_FORMULA_FIELDS.includes(field as FinanceVoucherFormulaField)
+        ? integration.formulas?.[field as FinanceVoucherFormulaField]
+        : undefined;
+      if (formula) {
+        // Công thức thay cho ánh xạ: kiểm cú pháp và mọi biến phải là thuộc tính số chắc chắn đã nhập trước bước này.
+        for (const message of formulaIssues(formula, definition, candidates, before)) {
+          errors.push({ level: 'error', message: `${prefix}: công thức “${label}”: ${message}`, ...at });
+        }
+        continue;
+      }
       if (mapped) {
         const parsed = parseAttributeKey(mapped);
         const target = candidates.find((candidate) => candidate.key === mapped);
@@ -366,6 +456,28 @@ function instanceSlotsBefore(instance: ProcedureInstance, step: ProcedureInstanc
   return slots;
 }
 
+/** Tính công thức của trường phiếu trên giá trị thuộc tính của hồ sơ; null khi không tính ra (biến trống, chia 0...). */
+function evaluateVoucherFormula(source: string, instance: ProcedureInstance, slots: readonly InstanceSlot[]): number | null {
+  const resolve = (variable: ProcedureFormulaVariable): number | undefined => {
+    let key: string;
+    if (variable.stepKey) {
+      const owning = instance.steps.find((candidate) => candidate.key.trim().toUpperCase() === variable.stepKey?.trim().toUpperCase());
+      if (!owning) return undefined;
+      key = `step:${owning.definitionStepId}:${variable.code}`;
+    } else {
+      key = `process:${variable.code}`;
+    }
+    // Chỉ đọc thuộc tính bước tới được: của quy trình hoặc của bước đã đi qua.
+    if (!slots.some((slot) => slot.key === key)) return undefined;
+    const value = instance.attributeValues?.[key]?.value;
+    if (!value) return undefined;
+    return (value.type === 'number' || value.type === 'money' || value.type === 'percent') && Number.isFinite(value.value)
+      ? value.value
+      : undefined;
+  };
+  return evaluateFormula(source, resolve) ?? null;
+}
+
 /** Giá trị gửi sang Tài chính: theo ánh xạ của bước, thiếu thì tự khớp theo mã chuẩn. */
 export function resolveFinanceVoucherValues(
   instance: ProcedureInstance,
@@ -393,8 +505,9 @@ export function resolveFinanceVoucherValues(
     return textOf(value, attribute);
   };
   const date = pick('voucherDate').value;
+  const formulaAmount = step.integration?.formulas?.amount;
   return {
-    amount: amountOf(pick('amount').value),
+    amount: formulaAmount ? evaluateVoucherFormula(formulaAmount, instance, slots) : amountOf(pick('amount').value),
     content: text('content'),
     counterpartyName: text('counterpartyName'),
     counterpartyAccountNo: text('counterpartyAccountNo'),
