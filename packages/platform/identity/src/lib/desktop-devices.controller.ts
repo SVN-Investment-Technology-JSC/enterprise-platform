@@ -156,7 +156,9 @@ export class DesktopDevicesController {
   @Get('installer')
   async download(@Query('code') code: string | undefined, @Req() request: Request, @Res() response: Response): Promise<void> {
     this.throttle(this.installerLimiter, request);
-    if (!(await this.devices.isInstallCodeLive(code))) throw new NotFoundException('Mã cài đặt không đúng hoặc đã hết hạn. Hãy bấm "Cài trợ lý" lại trên web.');
+    // Không kèm mã (trang đăng nhập, chưa biết là ai): phát bộ cài chung. App sẽ tự mở trang liên kết bằng mã ngắn sau khi cài.
+    const anonymous = code === undefined || code === '';
+    if (!anonymous && !(await this.devices.isInstallCodeLive(code))) throw new NotFoundException('Mã cài đặt không đúng hoặc đã hết hạn. Hãy bấm "Cài trợ lý" lại trên web.');
     let bytes: Buffer;
     try {
       bytes = await this.installer.get();
@@ -168,7 +170,7 @@ export class DesktopDevicesController {
       .status(200)
       .setHeader('Content-Type', 'application/vnd.microsoft.portable-executable')
       .setHeader('Content-Length', String(bytes.length))
-      .setHeader('Content-Disposition', `attachment; filename="${installerFileName(code as string)}"`)
+      .setHeader('Content-Disposition', `attachment; filename="${anonymous ? 'SVN-ERP-Assistant.exe' : installerFileName(code as string)}"`)
       .setHeader('Cache-Control', 'no-store')
       .setHeader('X-Content-Type-Options', 'nosniff')
       .end(bytes);

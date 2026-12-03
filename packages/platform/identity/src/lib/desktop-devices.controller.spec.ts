@@ -113,9 +113,15 @@ describe('DesktopDevicesController', () => {
     expect(headers['Cache-Control']).toBe('no-store');
     expect(sent[0].toString()).toBe('MZ-binary');
 
+    // Không kèm mã: bộ cài chung, không kiểm mã.
+    devices.isInstallCodeLive.mockClear();
+    await controller.download(undefined, request(), asResponse);
+    expect(headers['Content-Disposition']).toBe('attachment; filename="SVN-ERP-Assistant.exe"');
+    expect(devices.isInstallCodeLive).not.toHaveBeenCalled();
+
     devices.isInstallCodeLive.mockResolvedValueOnce(false);
     await expect(controller.download('sai', request(), asResponse)).rejects.toBeInstanceOf(NotFoundException);
-    expect(installer.get).toHaveBeenCalledTimes(1);
+    expect(installer.get).toHaveBeenCalledTimes(2);
 
     installer.get.mockRejectedValueOnce(new InstallerUnavailableError('chưa phát hành'));
     await expect(controller.download(code, request(), asResponse)).rejects.toMatchObject({ status: 503 });

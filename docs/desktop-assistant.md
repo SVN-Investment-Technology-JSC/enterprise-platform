@@ -142,6 +142,10 @@ Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa t�
 3. Lần chạy đầu, app đọc tên file của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows), tự cài
    vào `%LOCALAPPDATA%\SVN ERP Assistant\`, chạy bản đã cài với mã đó và đổi lấy khoá thiết bị như mục 1 (không cần xác nhận thêm).
 4. Web hỏi `GET …/devices` tới khi thấy máy mới online thì báo "Đã liên kết".
+4b. Trang đăng nhập (chưa biết người dùng là ai): web phát cùng thẻ mời, nhưng tải `GET /api/auth/v1/desktop/installer` KHÔNG kèm mã, trả
+   bộ cài chung `SVN-ERP-Assistant.exe`. App cài xong, không có mã trong tên file nên tự xin mã ngắn (mục 1) và mở trang
+   `/account/desktop-assistant?code=XXXX-XXXX` trong trình duyệt; chưa đăng nhập thì `/login?next=<đường dẫn đó>` và đăng nhập xong web quay lại
+   đúng trang để người dùng bấm Đồng ý. Chỉ nhận `next` là đường dẫn `/account/desktop-assistant…` cùng nguồn.
 5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
 
 Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.

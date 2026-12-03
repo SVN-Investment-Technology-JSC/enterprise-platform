@@ -55,6 +55,14 @@ const TESTIMONIALS = [
   },
 ];
 
+/** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
+export function safeNextPath(value: string | null): string | undefined {
+  if (!value || !value.startsWith('/account/desktop-assistant')) return undefined;
+  if (value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
+  const rest = value.slice('/account/desktop-assistant'.length);
+  return rest === '' || rest.startsWith('?') ? value : undefined;
+}
+
 export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState('');
@@ -114,7 +122,8 @@ export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
       if (!payload?.redirectTo) {
         throw new Error('Phản hồi đăng nhập không hợp lệ. Vui lòng thử lại sau.');
       }
-      router.replace(payload.redirectTo);
+      const next = portal === 'tenant' ? safeNextPath(new URLSearchParams(window.location.search).get('next')) : undefined;
+      router.replace(next ?? payload.redirectTo);
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Đăng nhập không thành công.');

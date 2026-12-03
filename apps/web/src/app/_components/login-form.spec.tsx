@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { LoginForm } from './login-form';
+import { LoginForm, safeNextPath } from './login-form';
 
 const replace = jest.fn();
 const refresh = jest.fn();
@@ -132,5 +132,30 @@ describe('LoginForm', () => {
 
     expect(passwordInput.type).toBe('text');
     expect(screen.getByRole('button', { name: 'Ẩn mật khẩu' })).toBeDefined();
+  });
+
+  it('đăng nhập xong quay lại trang liên kết trợ lý (kèm mã) nếu có ?next=', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: jest.fn().mockResolvedValue(JSON.stringify({ redirectTo: '/dashboard' })),
+    });
+    window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant%3Fcode%3DABCD-2345');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@savina.com' } });
+      fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+      await waitFor(() => expect(replace).toHaveBeenCalledWith('/account/desktop-assistant?code=ABCD-2345'));
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('safeNextPath chỉ nhận đúng trang trợ lý, từ chối địa chỉ ngoài và trang khác', () => {
+    expect(safeNextPath('/account/desktop-assistant')).toBe('/account/desktop-assistant');
+    expect(safeNextPath('/account/desktop-assistant?code=ABCD-2345')).toBe('/account/desktop-assistant?code=ABCD-2345');
+    for (const bad of [null, '', 'https://evil.test/account/desktop-assistant', '//evil.test', '/account', '/account/desktop-assistantx', '/account/desktop-assistant//evil', '/dashboard', '/account/desktop-assistant?x=' + 'a'.repeat(300)]) {
+      expect(safeNextPath(bad)).toBeUndefined();
+    }
   });
 });
