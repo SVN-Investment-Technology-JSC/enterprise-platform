@@ -21,16 +21,15 @@ Nội dung dựng ở `apps/web/src/lib/app-links.ts` (Team ID `W689RPSPTX`, bun
 `/modules/*`, `/chat/*`, `/calendar*`, `/dashboard*` (sửa ở `APP_LINK_PATHS`; khai báo cả dạng cũ `paths` lẫn dạng mới
 `components` cho iOS).
 
-## Vân tay Android (bắt buộc cho App Links)
+## Vân tay Android
 
-`assetlinks.json` cần vân tay SHA-256 của chứng chỉ ký app. Chưa đặt thì endpoint trả **404** (cố ý: không phát tệp giả).
+`assetlinks.json` phát sẵn 4 vân tay SHA-256 do đội mobile cung cấp (Google Play App Signing: khoá ký cổ điển, khoá hậu
+lượng tử, khoá cũ và khoá upload), nằm ở `ANDROID_APP_SHA256_FINGERPRINTS` trong `apps/web/src/lib/app-links.ts`. Vân tay là
+dữ liệu công khai nên để thẳng trong mã, deploy xong là chạy, không phải đặt biến môi trường.
 
-1. Google Play Console > app > **Test and release > App integrity > App signing** > chép **SHA-256 certificate
-   fingerprint** của *App signing key* (dạng `AA:BB:...:99`, 32 cặp). Nếu cài thử bản ký bằng upload key ngoài Play, thêm
-   cả vân tay của upload key.
-2. Người phụ trách deploy đặt biến môi trường cho service `web` trên Coolify:
-   `ANDROID_APP_SHA256_FINGERPRINTS=AA:BB:...:99` (nhiều vân tay thì cách nhau bằng dấu phẩy).
-3. Khởi động lại / deploy `web`. Biến được đọc lúc có request, không cần build lại.
+Khi đổi khoá ký: sửa danh sách đó rồi deploy. Hoặc đặt biến môi trường `ANDROID_APP_SHA256_FINGERPRINTS` cho service `web`
+trên Coolify (nhiều vân tay cách nhau bằng dấu phẩy); biến hợp lệ **thay toàn bộ** danh sách trong mã, đọc lúc có request
+nên chỉ cần khởi động lại `web`.
 
 ## Kiểm tra sau khi deploy
 

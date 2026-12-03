@@ -14,17 +14,28 @@ describe('Universal Links / App Links', () => {
     expect(detail.components).toEqual([{ '/': '/modules/*' }, { '/': '/chat/*' }, { '/': '/calendar*' }, { '/': '/dashboard*' }]);
   });
 
-  it('Android: chưa cấu hình hoặc sai định dạng thì không phát tệp (null), có vân tay thì đúng khuôn', () => {
-    expect(androidAssetLinks(undefined)).toBeNull();
-    expect(androidAssetLinks('')).toBeNull();
-    expect(androidAssetLinks('<SHA256>')).toBeNull();
-    expect(androidAssetLinks('AA:BB')).toBeNull();
-    expect(androidAssetLinks(FP_A)).toEqual([
+  it('Android: mặc định phát đúng 4 vân tay do đội mobile cung cấp (khớp tài liệu), đúng khuôn của Google', () => {
+    const expected = [
+      '62:E9:87:12:F5:A8:56:12:2A:9A:40:82:C4:AC:A3:34:DB:32:96:5E:23:5A:3A:2F:3C:C2:8B:FA:0D:28:72:12',
+      '0B:B5:A0:A4:68:72:A2:89:D0:12:62:3D:7C:96:E6:6C:BF:99:C2:3A:89:BD:5D:F2:A8:35:41:1E:C1:F5:A7:22',
+      'DD:F7:F2:F9:87:FB:05:87:07:88:35:1F:E2:C7:C3:B3:D6:25:28:7D:12:C1:6C:B0:F2:27:61:36:40:0D:D5:55',
+      'CC:B1:67:F2:2D:B0:95:85:4D:D0:E5:48:00:F9:C0:FD:16:16:6D:92:96:23:4A:91:DA:AA:86:B4:4B:6E:7D:25',
+    ];
+    const shape = [
       {
         relation: ['delegate_permission/common.handle_all_urls'],
-        target: { namespace: 'android_app', package_name: 'com.savina.enterprise.platform', sha256_cert_fingerprints: [FP_A] },
+        target: { namespace: 'android_app', package_name: 'com.savina.enterprise.platform', sha256_cert_fingerprints: expected },
       },
-    ]);
+    ];
+    expect(androidAssetLinks(undefined)).toEqual(shape);
+    expect(androidAssetLinks('')).toEqual(shape);
+    // Biến môi trường sai định dạng thì bị bỏ, vẫn dùng danh sách trong mã.
+    expect(androidAssetLinks('<SHA256>')).toEqual(shape);
+    expect(androidAssetLinks('AA:BB')).toEqual(shape);
+  });
+
+  it('Android: biến môi trường hợp lệ thay toàn bộ danh sách trong mã', () => {
+    expect(androidAssetLinks(FP_A)?.[0]?.target.sha256_cert_fingerprints).toEqual([FP_A]);
   });
 
   it('Android: nhiều vân tay (phẩy hoặc xuống dòng), viết thường vẫn nhận, mục hỏng bị bỏ', () => {
