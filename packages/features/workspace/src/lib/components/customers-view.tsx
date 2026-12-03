@@ -359,10 +359,10 @@ export function CustomersView({
                   className={active ? styles.taskRowActive : styles.taskRow}
                   onClick={() => void openCustomer(customer.id)}
                 >
-                  <span className={styles.taskRowTitle}>
-                    <span className={styles.treeCode}>{customer.code}</span>
-                    {customer.name}
-                  </span>
+                  <span className={styles.treeCode}>{customer.code}</span>
+                  <Tooltip content={customer.name} side="top" align="start">
+                    <span className={styles.taskRowTitle}>{customer.name}</span>
+                  </Tooltip>
                   <span className={styles.taskRowMeta}>
                     <span className={styles.muted}>{customer.contractCount} hợp đồng</span>
                     <span className={styles.muted}>·</span>
