@@ -27,7 +27,7 @@ const MAX_DEVICES = 5;
 
 const CATEGORIES = [
   { name: 'Thông báo', text: 'Giao việc, quy trình, chờ duyệt, lịch, điều xe và mọi thông báo trên chuông.' },
-  { name: 'Chat nội bộ', text: 'Tin nhắn chat công ty, chat 1-1 và chat nhóm.' },
+  { name: 'Chat nội bộ', text: 'Chat công ty, chat 1-1 và chat nhóm, nhắn ngay trong trợ lý.' },
   { name: 'Chat công việc', text: 'Tin nhắn trong công việc, dự án và khi có người nhắc tên bạn.' },
 ] as const;
 
@@ -44,9 +44,10 @@ export function DesktopAssistantWorkspace({ initialCode }: { initialCode?: strin
           <ArrowLeft className="size-3.5" aria-hidden />
           Tài khoản của tôi
         </Link>
-        <h1 className="m-0 text-[22px] font-bold tracking-[-0.3px]">Trợ lý thông báo cho Windows</h1>
+        <h1 className="m-0 text-[22px] font-bold tracking-[-0.3px]">Trợ lý SVN ERP cho Windows: chat và thông báo</h1>
         <p className="m-0 mt-1 text-slate-600">
-          Nhận thông báo công việc, quy trình và chat ngay cả khi bạn không mở ERP. Bấm vào thông báo là mở đúng nội dung.
+          Trợ lý là một biểu tượng nổi trên màn hình Windows: bấm vào để chat nội bộ và chat công việc (đầy đủ như web: tệp, ảnh,
+          đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt.
         </p>
       </div>
 
@@ -351,7 +352,7 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
 
 function HowItWorksCard() {
   return (
-    <Card title="Trợ lý báo những gì">
+    <Card title="Trợ lý làm được gì">
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {CATEGORIES.map((category) => (
           <li key={category.name} className="flex flex-col gap-0.5 rounded-lg bg-slate-50 px-3 py-2">
@@ -365,8 +366,9 @@ function HowItWorksCard() {
         ghi thông báo vào danh sách riêng của nó để bạn xem lại. Mỗi mục có thể bật hoặc tắt riêng trong cài đặt của trợ lý.
       </p>
       <p className="m-0 text-slate-600">
-        Trợ lý <strong>chỉ báo</strong>, không trả lời tại chỗ: bấm vào một thông báo là mở đúng hồ sơ, công việc, lịch hoặc cuộc
-        trò chuyện trên web, và bạn xử lý hay trả lời ở đó.
+        <strong>Chat ngay trong trợ lý</strong>: bấm biểu tượng nổi để mở khung có ba tab Thông báo, Chat nội bộ, Chat công việc; gửi tin,
+        ảnh, tệp, kéo thả, dán ảnh, nhắc tên, trả lời, ghim như trên web. Bấm vào thông báo chat là mở đúng cuộc trò chuyện ngay trong
+        trợ lý; thông báo khác (hồ sơ, công việc, lịch) mở đúng trang trên web.
       </p>
     </Card>
   );

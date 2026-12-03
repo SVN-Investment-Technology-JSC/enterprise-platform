@@ -72,14 +72,25 @@ describe('DesktopAssistantInvite', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('"Để sau" ẩn lời mời 3 ngày; lần sau không hiện và không hỏi máy chủ', async () => {
+  it('chỉ có hai nút: Đồng ý cài trợ lý và Để sau; mô tả nói về chat và thông báo', async () => {
+    mount();
+    const card = await screen.findByRole('complementary');
+    expect(screen.queryByRole('button', { name: 'Không cần' })).toBeNull();
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Đồng ý cài trợ lý', 'Để sau']);
+    expect(card.textContent).toMatch(/biểu tượng nổi trên màn hình Windows/);
+    expect(card.textContent).toMatch(/chat nội bộ và chat công việc \(đầy đủ như web: tệp, ảnh,\s+đính kèm\)/);
+    expect(card.textContent).toMatch(/xem thông báo hệ thống, không cần mở trình duyệt/);
+  });
+
+  it('"Để sau" ẩn 2 ngày, hiện dòng nhắc chỗ cài ngay; lần sau không hiện và không hỏi máy chủ; qua 2 ngày thì hỏi lại', async () => {
     const { unmount } = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
     expect(screen.queryByRole('complementary')).toBeNull();
-    expect(screen.getByRole('status').textContent).toMatch(/hỏi lại sau 3 ngày/);
+    expect(screen.getByRole('status').textContent).toMatch(/^Sẽ hỏi lại sau 2 ngày\. Muốn cài ngay: Tài khoản → Trợ lý SVN ERP\.$/);
+    expect(screen.getByRole('link', { name: 'Tài khoản → Trợ lý SVN ERP' }).getAttribute('href')).toBe('/account/desktop-assistant');
     const state = readInviteState('u1');
-    expect(inviteSuppressed(state, Date.now())).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + 4 * 24 * 60 * 60 * 1000)).toBe(false);
+    expect(inviteSuppressed(state, Date.now() + 47 * 60 * 60 * 1000)).toBe(true);
+    expect(inviteSuppressed(state, Date.now() + 49 * 60 * 60 * 1000)).toBe(false);
     unmount();
     fetchMock.mockClear();
     mount();
@@ -88,48 +99,28 @@ describe('DesktopAssistantInvite', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('bỏ qua thẻ (không bấm gì) thì tải lại trang trong 24 giờ không hiện lại; qua 24 giờ thì hiện lại', async () => {
+  it('bỏ qua thẻ (không bấm gì): trong 2 ngày không hiện lại, qua 2 ngày thì hỏi lại', async () => {
     const { unmount } = mount();
     expect(await screen.findByRole('complementary')).toBeTruthy();
     unmount();
     window.sessionStorage.clear(); // trang mới (phân hệ khác là một ứng dụng web riêng, phiên tab mới)
     fetchMock.mockClear();
-    mount();
-    await act(async () => undefined);
-    expect(screen.queryByRole('complementary')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    const dayLater = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 25 * 60 * 60 * 1000);
+    try {
+      const again = mount();
+      await act(async () => undefined);
+      expect(screen.queryByRole('complementary')).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+      again.unmount();
+    } finally {
+      dayLater.mockRestore();
+    }
 
-    const later = Date.now() + 25 * 60 * 60 * 1000;
+    const later = Date.now() + 49 * 60 * 60 * 1000;
     const spy = jest.spyOn(Date, 'now').mockReturnValue(later);
     try {
       mount();
       expect(await screen.findByRole('complementary')).toBeTruthy();
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it('"Không cần" ẩn 7 ngày rồi mời lại nếu vẫn chưa cài, và chỉ cho người dùng này', async () => {
-    const { unmount } = mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Không cần' }));
-    expect(screen.queryByRole('complementary')).toBeNull();
-    // Nói rõ cài lại ở đâu khi cần.
-    expect(screen.getByRole('status').textContent).toMatch(/hỏi lại sau 7 ngày.*Tài khoản → Trợ lý thông báo cho Windows/);
-    expect(screen.getByRole('link', { name: /Trợ lý thông báo cho Windows/ }).getAttribute('href')).toBe('/account/desktop-assistant');
-    unmount();
-    mount();
-    await act(async () => undefined);
-    expect(screen.queryByRole('complementary')).toBeNull();
-    window.sessionStorage.clear();
-    mount({ userId: 'u2' });
-    expect(await screen.findByRole('complementary')).toBeTruthy();
-
-    // Qua 7 ngày mà vẫn chưa cài thì mời lại.
-    const spy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 24 * 60 * 60 * 1000 + 60_000);
-    try {
-      window.sessionStorage.clear();
-      mount();
-      expect(await screen.findAllByRole('complementary')).not.toHaveLength(0);
     } finally {
       spy.mockRestore();
     }

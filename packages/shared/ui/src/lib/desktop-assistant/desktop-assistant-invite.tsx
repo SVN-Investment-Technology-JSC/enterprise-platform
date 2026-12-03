@@ -10,8 +10,6 @@ import {
   isWindowsDesktop,
   markBrowserLinked,
   markInviteShown,
-  declineInvite,
-  INVITE_DECLINE_DAYS,
   INVITE_SNOOZE_DAYS,
   readInviteState,
   readSessionDevices,
@@ -25,18 +23,20 @@ import styles from './desktop-assistant-invite.module.css';
 const CHECK_DELAY_MS = 2_500;
 /** Báo "Đã liên kết" xong thì tự đóng thẻ sau chừng này. */
 const LINKED_CLOSE_MS = 7_000;
-/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" / "Không cần" tự tắt sau chừng này. */
+/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" tự tắt sau chừng này. */
 const NOTE_CLOSE_MS = 10_000;
 
 /**
- * Lời mời cài trợ lý thông báo cho Windows. Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
+ * Lời mời cài Trợ lý SVN ERP cho Windows (chat và thông báo). Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
  * liên kết máy nào. Gắn một lần ở khung dùng chung của các phân hệ.
  *
  * Bấm "Đồng ý cài trợ lý" là lần đồng ý duy nhất: xin mã một lần, bắt đầu tải bộ cài, rồi thẻ chuyển sang các bước có trạng thái
  * (cài một chạm, xem `useDesktopInstall`).
  *
- * Không hiện (và không báo lỗi) khi: không phải Windows, đang trong khung nhúng, đang ở trang cài trợ lý, đã chọn "Để sau"
- * (3 ngày) hay "Không cần" (7 ngày; hết hạn mà vẫn chưa cài thì mời lại), đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ).
+ * Thẻ chỉ hỏi "cài không": "Đồng ý cài trợ lý" hoặc "Để sau". "Để sau" hay bỏ qua không bấm thì hỏi lại sau 2 ngày.
+ *
+ * Không hiện (và không báo lỗi) khi: không phải Windows, đang trong khung nhúng, đang ở trang cài trợ lý, còn trong 2 ngày chờ,
+ * đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ).
  */
 export function DesktopAssistantInvite({
   userId,
@@ -53,7 +53,7 @@ export function DesktopAssistantInvite({
   readonly install?: DesktopInstallOptions;
 }) {
   const [visible, setVisible] = useState(false);
-  const [dismissed, setDismissed] = useState<'later' | 'declined'>();
+  const [dismissed, setDismissed] = useState<'later'>();
   const { state, start, reset } = useDesktopInstall(installOptions);
 
   useEffect(() => {
@@ -100,7 +100,7 @@ export function DesktopAssistantInvite({
     return () => window.clearTimeout(timer);
   }, [state.phase, userId]);
 
-  // Sau khi từ chối: một dòng ngắn nói rõ cài lại ở đâu khi cần (không hỏi lại thì đây là lần cuối người dùng thấy trợ lý).
+  // Sau "Để sau": một dòng ngắn nói rõ khi nào hỏi lại và cài ngay ở đâu.
   useEffect(() => {
     if (!dismissed) return undefined;
     const timer = window.setTimeout(() => setDismissed(undefined), NOTE_CLOSE_MS);
@@ -117,9 +117,9 @@ export function DesktopAssistantInvite({
           </span>
           <div className={styles.headText}>
             <p className={styles.text}>
-              Nếu chưa cài, sẽ hỏi lại sau {dismissed === 'declined' ? INVITE_DECLINE_DAYS : INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay, vào{' '}
+              Sẽ hỏi lại sau {INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay:{' '}
               <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
-                Tài khoản → Trợ lý thông báo cho Windows
+                Tài khoản → Trợ lý SVN ERP
               </a>
               .
             </p>
@@ -147,12 +147,12 @@ export function DesktopAssistantInvite({
         </span>
         <div className={styles.headText}>
           <p className={styles.title}>
-            {state.phase === 'linked' ? 'Đã liên kết trợ lý' : installing ? 'Cài trợ lý thông báo' : 'Cài trợ lý thông báo cho Windows'}
+            {state.phase === 'linked' ? 'Đã liên kết trợ lý' : installing ? 'Cài Trợ lý SVN ERP' : 'Cài Trợ lý SVN ERP cho Windows'}
           </p>
           {!installing ? (
             <p className={styles.text}>
-              Khi bạn không mở trình duyệt hay ERP, trợ lý vẫn báo ngay trên màn hình Windows: việc được giao, hồ sơ chờ duyệt, tin nhắn
-              chat và chat công việc. Bấm vào thông báo là mở đúng nội dung.{' '}
+              Trợ lý là một biểu tượng nổi trên màn hình Windows: bấm vào để chat nội bộ và chat công việc (đầy đủ như web: tệp, ảnh,
+              đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt.{' '}
               <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
                 Tìm hiểu thêm
               </a>
@@ -181,17 +181,6 @@ export function DesktopAssistantInvite({
             }}
           >
             Để sau
-          </button>
-          <button
-            type="button"
-            className={styles.secondary}
-            onClick={() => {
-              declineInvite(userId, Date.now());
-              setVisible(false);
-              setDismissed('declined');
-            }}
-          >
-            Không cần
           </button>
         </div>
       ) : state.phase === 'starting' ? (

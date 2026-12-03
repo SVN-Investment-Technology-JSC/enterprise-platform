@@ -6,9 +6,7 @@ import { checkInstallerAvailable, DesktopAssistantApiError } from './desktop-ass
 import { DESKTOP_INSTALLER_PATH } from './desktop-assistant-contract';
 import { DesktopInstallSteps } from './desktop-install-steps';
 import {
-  declineInvite,
   GUEST_INVITE_ID,
-  INVITE_DECLINE_DAYS,
   INVITE_SNOOZE_DAYS,
   inviteSuppressed,
   isBrowserLinked,
@@ -22,7 +20,7 @@ import styles from './desktop-assistant-invite.module.css';
 
 /** Chờ chút rồi mới hiện, để thẻ không giành chú ý với form lúc trang vừa tải. */
 const SHOW_DELAY_MS = 800;
-/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" / "Không cần" tự tắt sau chừng này. */
+/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" tự tắt sau chừng này. */
 const NOTE_CLOSE_MS = 10_000;
 
 type Phase = 'idle' | 'starting' | 'waiting' | 'error';
@@ -35,8 +33,8 @@ type Phase = 'idle' | 'starting' | 'waiting' | 'error';
  * Chạy tệp xong, trợ lý tự mở trang xác nhận trong trình duyệt; người dùng đăng nhập (nếu được hỏi) và bấm "Đồng ý" ở đó. Chưa đăng
  * nhập nên KHÔNG có bước dò thiết bị.
  *
- * Lựa chọn nhớ theo trình duyệt (id 'guest'): "Để sau" ẩn 3 ngày, "Không cần" ẩn 7 ngày, không bấm gì thì 24 giờ sau mới hiện lại, đã
- * bấm "Đồng ý cài" thì ẩn 7 ngày. Không hiện nếu trình duyệt này đã có người liên kết trợ lý (cờ xấp xỉ, xem `markBrowserLinked`).
+ * Lựa chọn nhớ theo trình duyệt (id 'guest'): "Để sau", bỏ qua không bấm, hay đã bấm "Đồng ý cài" đều hỏi lại sau 2 ngày. Không
+ * hiện nếu trình duyệt này đã có người liên kết trợ lý (cờ xấp xỉ, xem `markBrowserLinked`).
  */
 export function DesktopAssistantLoginInvite({
   userAgent,
@@ -52,7 +50,7 @@ export function DesktopAssistantLoginInvite({
   const [visible, setVisible] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
-  const [dismissed, setDismissed] = useState<'later' | 'declined'>();
+  const [dismissed, setDismissed] = useState<'later'>();
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -84,8 +82,8 @@ export function DesktopAssistantLoginInvite({
       return;
     }
     (startDownload ?? ((url: string) => downloadFromUrl(url)))(DESKTOP_INSTALLER_PATH);
-    // Đã đồng ý cài: không nhắc lại ngay ở các lần tải trang sau.
-    declineInvite(GUEST_INVITE_ID, Date.now());
+    // Đã đồng ý cài: không nhắc lại ngay ở các lần tải trang sau (cùng mốc 2 ngày).
+    snoozeInvite(GUEST_INVITE_ID, Date.now());
     setPhase('waiting');
   }
 
@@ -98,8 +96,7 @@ export function DesktopAssistantLoginInvite({
           </span>
           <div className={styles.headText}>
             <p className={styles.text}>
-              Nếu chưa cài, sẽ hỏi lại sau {dismissed === 'declined' ? INVITE_DECLINE_DAYS : INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay: đăng
-              nhập rồi vào Tài khoản → Trợ lý thông báo cho Windows.
+              Sẽ hỏi lại sau {INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay: đăng nhập rồi vào Tài khoản → Trợ lý SVN ERP.
             </p>
           </div>
           <button type="button" className={styles.close} aria-label="Đóng" onClick={() => setDismissed(undefined)}>
@@ -123,11 +120,11 @@ export function DesktopAssistantLoginInvite({
           <BellRing size={18} />
         </span>
         <div className={styles.headText}>
-          <p className={styles.title}>{phase === 'idle' ? 'Cài trợ lý thông báo cho Windows' : 'Cài trợ lý thông báo'}</p>
+          <p className={styles.title}>{phase === 'idle' ? 'Cài Trợ lý SVN ERP cho Windows' : 'Cài Trợ lý SVN ERP'}</p>
           {phase === 'idle' ? (
             <p className={styles.text}>
-              Khi bạn không mở trình duyệt hay ERP, trợ lý vẫn báo ngay trên màn hình Windows: việc được giao, hồ sơ chờ duyệt, tin nhắn
-              chat và chat công việc. Bấm vào thông báo là mở đúng nội dung.
+              Trợ lý là một biểu tượng nổi trên màn hình Windows: bấm vào để chat nội bộ và chat công việc (đầy đủ như web: tệp, ảnh,
+              đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt.
             </p>
           ) : null}
         </div>
@@ -153,17 +150,6 @@ export function DesktopAssistantLoginInvite({
             }}
           >
             Để sau
-          </button>
-          <button
-            type="button"
-            className={styles.secondary}
-            onClick={() => {
-              declineInvite(GUEST_INVITE_ID, Date.now());
-              setVisible(false);
-              setDismissed('declined');
-            }}
-          >
-            Không cần
           </button>
         </div>
       ) : phase === 'starting' ? (
