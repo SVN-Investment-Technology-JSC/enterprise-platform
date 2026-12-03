@@ -1,11 +1,12 @@
 import {
   INVITE_COOLDOWN_MS,
+  INVITE_DECLINE_DAYS,
   INVITE_SNOOZE_DAYS,
   NO_DEVICE_CACHE_MS,
   inviteSuppressed,
   isWindowsDesktop,
   markInviteShown,
-  neverInvite,
+  declineInvite,
   readInviteState,
   readSessionDevices,
   snoozeInvite,
@@ -32,7 +33,8 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     window.sessionStorage.clear();
   });
 
-  it('"Để sau" ẩn đúng 14 ngày rồi hiện lại', () => {
+  it('"Để sau" ẩn đúng 3 ngày rồi hiện lại', () => {
+    expect(INVITE_SNOOZE_DAYS).toBe(3);
     const now = Date.UTC(2026, 11, 3);
     snoozeInvite('u1', now);
     const state = readInviteState('u1');
@@ -52,22 +54,26 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     // Đồng hồ máy chỉnh lùi: không bị ẩn vô hạn.
     expect(inviteSuppressed(state, now - 3_600_000)).toBe(false);
     // Không đè lựa chọn khác và không dính sang người dùng khác.
-    neverInvite('u1');
+    declineInvite('u1', now);
     markInviteShown('u1', now + INVITE_COOLDOWN_MS * 3);
-    expect(readInviteState('u1')).toMatchObject({ never: true });
+    expect(readInviteState('u1')).toMatchObject({ snoozedUntil: now + INVITE_DECLINE_DAYS * 24 * 60 * 60 * 1000 });
     expect(inviteSuppressed(readInviteState('u2'), now + 60_000)).toBe(false);
   });
 
-  it('"Không hỏi lại" ẩn mãi, và không dính sang người dùng khác trên cùng máy', () => {
-    neverInvite('u1');
-    expect(inviteSuppressed(readInviteState('u1'), Date.now() + 10 ** 12)).toBe(true);
-    expect(inviteSuppressed(readInviteState('u2'), Date.now())).toBe(false);
+  it('"Không cần" ẩn đúng 7 ngày (không vĩnh viễn: chưa cài thì mời lại), và không dính sang người dùng khác', () => {
+    expect(INVITE_DECLINE_DAYS).toBe(7);
+    const now = Date.UTC(2026, 11, 3);
+    declineInvite('u1', now);
+    const day = 24 * 60 * 60 * 1000;
+    expect(inviteSuppressed(readInviteState('u1'), now + 7 * day - 1)).toBe(true);
+    expect(inviteSuppressed(readInviteState('u1'), now + 7 * day)).toBe(false);
+    expect(inviteSuppressed(readInviteState('u2'), now)).toBe(false);
   });
 
   it('dữ liệu lưu hỏng thì coi như chưa chọn gì, không ném lỗi', () => {
     window.localStorage.setItem('ep-desktop-assistant-invite:u1', '{không phải json');
     expect(readInviteState('u1')).toEqual({});
-    window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: 'x', never: 'có' }));
+    window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: 'x', lastShownAt: 'y' }));
     expect(readInviteState('u1')).toEqual({});
   });
 
