@@ -262,7 +262,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     // Người tạo phiếu từ quy trình là người khởi tạo hồ sơ; phiếu nháp báo trước phần kế toán còn thiếu.
     const seen = await app.voucher(cashierA, id);
     expect(seen).toMatchObject({ createdBy: requester.userId, createdByName: requester.displayName });
-    expect(seen.missingFields).toEqual(['reason', 'account', 'counterpartyGroup']);
+    expect(seen.missingFields).toEqual(['reason', 'account']);
     // Duyệt hàng loạt đi đường ghi sổ của phiếu có nguồn: phiếu còn thiếu thông tin bị bỏ qua kèm danh sách trường thiếu.
     const bulk = await app.bulkApprove(cashierA, { ids: [id] });
     expect(bulk).toEqual({ approved: [], failed: [{ id, code: seen.code, reason: 'INCOMPLETE', message: expect.stringMatching(/Còn thiếu/) }] });
@@ -273,9 +273,9 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     await receiveFinanceProcedureEvent(pool, tenantId, event(payload));
     const id = await voucherIdOf(payload.instanceId);
 
-    // Chưa đủ điều kiện (thiếu tài khoản, lý do, đối tượng): người được giao bước thấy trước danh sách còn thiếu.
+    // Chưa đủ điều kiện (thiếu tài khoản, lý do): người được giao bước thấy trước danh sách còn thiếu.
     await rejects(app.postSourced(cashierA, id, {}), 'FINANCE_POST_INVALID');
-    expect((await app.voucher(cashierA, id)).permissions.approveBlockedReason).toMatch(/^Chưa đủ thông tin để ghi sổ\. Còn thiếu: Lý do chi, Tài khoản chi, Đối tượng chi\./);
+    expect((await app.voucher(cashierA, id)).permissions.approveBlockedReason).toMatch(/^Chưa đủ thông tin để ghi sổ\. Còn thiếu: Lý do chi, Tài khoản chi\./);
 
     const saved = await app.updateVoucher(
       cashierA,

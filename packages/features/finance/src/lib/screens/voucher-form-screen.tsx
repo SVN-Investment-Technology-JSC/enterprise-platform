@@ -549,7 +549,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
                   <Field label={config.accountLabel} required missing={missingError('account')}>
                     {(fieldId) => <SearchableSelect name={fieldId} options={accountOptions} value={form.accountId} onChange={(v) => set('accountId', v)} placeholder={`Chọn ${config.accountLabel.toLowerCase()}`} clearable height={32} />}
                   </Field>
-                  <Field label={config.counterpartyLabel} required missing={missingError('counterpartyGroup')}>
+                  <Field label={config.counterpartyLabel}>
                     {(fieldId) => <SearchableSelect name={fieldId} options={groupOptions} value={form.counterpartyGroupId} onChange={(v) => set('counterpartyGroupId', v)} placeholder={`Chọn ${config.counterpartyLabel.toLowerCase()}`} clearable height={32} />}
                   </Field>
                   <Field label={config.personLabel} locked={fromSource('counterpartyName')}>

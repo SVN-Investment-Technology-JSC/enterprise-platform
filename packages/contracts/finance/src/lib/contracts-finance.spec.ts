@@ -85,8 +85,13 @@ describe('trường bắt buộc trước khi duyệt ghi sổ', () => {
     const missing = financeMissingFields({ ...complete, reasonId: null, accountId: '', counterpartyName: '  ', totalAmount: 0 });
     expect(missing).toEqual(['reason', 'account', 'amount']);
     expect(financeMissingFieldsMessage('PAYMENT', missing)).toBe('Còn thiếu: Lý do chi, Tài khoản chi, Số tiền (lớn hơn 0).');
-    expect(financeMissingFieldsMessage('RECEIPT', ['counterpartyGroup', 'counterpartyName'])).toBe('Còn thiếu: Đối tượng thu, Người nộp tiền.');
+    expect(financeMissingFieldsMessage('RECEIPT', ['account', 'counterpartyName'])).toBe('Còn thiếu: Tài khoản thu, Người nộp tiền.');
     expect(financeMissingFieldsMessage('RECEIPT', [])).toBe('');
+  });
+
+  it('đối tượng thu/chi không bắt buộc: bỏ trống vẫn đủ điều kiện duyệt ghi sổ', () => {
+    expect(financeMissingFields({ ...complete, counterpartyGroupId: null })).toEqual([]);
+    expect(financeMissingFields({ ...complete, counterpartyGroupId: '' })).toEqual([]);
   });
 
   it('người nộp/nhận tiền, số tài khoản, ngân hàng có thể có hoặc không, kể cả phiếu chi từ tài khoản ngân hàng', () => {
