@@ -26,12 +26,13 @@ describe('DesktopAssistantInvite', () => {
   const mount = (props: Partial<React.ComponentProps<typeof DesktopAssistantInvite>> = {}) =>
     render(<DesktopAssistantInvite userId="u1" userAgent={WINDOWS} delayMs={0} {...props} />);
 
-  it('hiện lời mời khi là Windows và chưa liên kết máy nào, có nút Đồng ý cài trợ lý và liên kết tìm hiểu thêm', async () => {
+  it('hiện lời mời khi là Windows và chưa liên kết máy nào: tiêu đề, một dòng, Cài trợ lý, Để sau, liên kết chuyển tài khoản', async () => {
     mount();
-    expect(await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Đồng ý cài trợ lý' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Tìm hiểu thêm' }).getAttribute('href')).toBe('/account/desktop-assistant');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' });
+    expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Để sau' })).toBeTruthy();
+    expect(card.textContent).toContain('Trợ lý SVN ERP cho Windows');
+    expect(card.textContent).toContain('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.');
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/auth/v1/desktop/devices');
   });
 
@@ -72,22 +73,11 @@ describe('DesktopAssistantInvite', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('chỉ có hai nút: Đồng ý cài trợ lý và Để sau; mô tả nói về chat và thông báo', async () => {
-    mount();
-    const card = await screen.findByRole('complementary');
-    expect(screen.queryByRole('button', { name: 'Không cần' })).toBeNull();
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Đồng ý cài trợ lý', 'Để sau', 'Chuyển trợ lý sang tài khoản này']);
-    expect(card.textContent).toMatch(/biểu tượng nổi trên màn hình Windows/);
-    expect(card.textContent).toMatch(/chat nội bộ và chat công việc \(đầy đủ như web: tệp, ảnh,\s+đính kèm\)/);
-    expect(card.textContent).toMatch(/xem thông báo hệ thống, không cần mở trình duyệt/);
-  });
-
-  it('"Để sau" ẩn 2 ngày, hiện dòng nhắc chỗ cài ngay; lần sau không hiện và không hỏi máy chủ; qua 2 ngày thì hỏi lại', async () => {
+  it('"Để sau" ẩn 2 ngày, chỉ hiện "Sẽ hỏi lại sau 2 ngày."; lần sau không hiện và không hỏi máy chủ', async () => {
     const { unmount } = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
     expect(screen.queryByRole('complementary')).toBeNull();
-    expect(screen.getByRole('status').textContent).toMatch(/^Sẽ hỏi lại sau 2 ngày\. Muốn cài ngay: Tài khoản → Trợ lý SVN ERP\.$/);
-    expect(screen.getByRole('link', { name: 'Tài khoản → Trợ lý SVN ERP' }).getAttribute('href')).toBe('/account/desktop-assistant');
+    expect(screen.getByRole('status').textContent).toBe('Sẽ hỏi lại sau 2 ngày.');
     const state = readInviteState('u1');
     expect(inviteSuppressed(state, Date.now() + 47 * 60 * 60 * 1000)).toBe(true);
     expect(inviteSuppressed(state, Date.now() + 49 * 60 * 60 * 1000)).toBe(false);
@@ -143,13 +133,18 @@ describe('DesktopAssistantInvite', () => {
     });
     const startDownload = jest.fn();
     mount({ install: { startDownload, pollMs: 50 } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    const installButton = await screen.findByRole('button', { name: 'Cài trợ lý' });
+    // Mã chuyển tài khoản được xin sẵn khi thẻ hiện; đếm riêng lượt xin mã do bấm Cài.
+    await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' });
+    const postsBefore = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes')).length;
+    fireEvent.click(installButton);
     const steps = await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes')).length).toBe(postsBefore + 1);
     expect(startDownload).toHaveBeenCalledTimes(1);
     expect(startDownload).toHaveBeenCalledWith('/api/auth/v1/desktop/installer?code=dc-1');
     expect(steps.querySelectorAll('li')).toHaveLength(3);
-    expect(screen.getByText(/Windows đã bảo vệ PC của bạn/)).toBeTruthy();
-    expect(screen.getByText(/bấm "Giữ"/)).toBeTruthy();
+    expect(screen.getByText(/Thông tin thêm → Vẫn chạy/)).toBeTruthy();
+    expect(screen.getByText(/bấm Giữ/)).toBeTruthy();
     // Phương án dự phòng chỉ là liên kết để người dùng tự bấm, không nằm trong luồng chính.
     expect(steps.textContent).not.toMatch(/Mở trợ lý để hoàn tất/);
     const trouble = screen.getByText('Gặp sự cố?').closest('details') as HTMLElement;
@@ -158,8 +153,6 @@ describe('DesktopAssistantInvite', () => {
     expect(trouble.querySelector('a[href="/account/desktop-assistant"]')).toBeTruthy();
     const head = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'HEAD');
     expect(head).toHaveLength(1);
-    const postCalls = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
-    expect(postCalls).toHaveLength(1);
   });
 
   it.each([
@@ -173,7 +166,7 @@ describe('DesktopAssistantInvite', () => {
     });
     const startDownload = jest.fn();
     mount({ install: { startDownload, pollMs: 20 } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(message);
     expect(startDownload).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
@@ -190,7 +183,7 @@ describe('DesktopAssistantInvite', () => {
     });
     const startDownload = jest.fn();
     mount({ install: { startDownload, pollMs: 50 } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/Kiểm tra mạng/);
     expect(startDownload).not.toHaveBeenCalled();
   });
@@ -203,7 +196,7 @@ describe('DesktopAssistantInvite', () => {
       return reply(200, linked ? [{ id: 'moi', deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
     });
     mount({ install: { startDownload: jest.fn(), pollMs: 20 } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     linked = true;
     expect(await screen.findByText('Đã liên kết máy DESKTOP-AB12')).toBeTruthy();
@@ -217,7 +210,7 @@ describe('DesktopAssistantInvite', () => {
     });
     const startDownload = jest.fn();
     mount({ install: { startDownload, pollMs: 50 } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/quá nhiều lần/);
     expect(startDownload).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
@@ -237,85 +230,69 @@ describe('DesktopAssistantInvite', () => {
     markBrowserLinked(false);
   });
 
-  describe('chuyển trợ lý sang tài khoản này', () => {
-    const linkCodes = (postCalls: unknown[]) => async (url: string, init?: RequestInit) => {
+  describe('chuyển trợ lý sang tài khoản này (một cú bấm)', () => {
+    const codes = (posts: string[]) => async (url: string) => {
       if (url.endsWith('/link-codes')) {
-        postCalls.push(init);
-        return reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-sw' });
+        const code = `dc-${posts.length + 1}`;
+        posts.push(code);
+        return reply(201, { deviceCode: code, expiresIn: 900, downloadUrl: `/api/auth/v1/desktop/installer?code=${code}` });
       }
+      if (url.includes('/desktop/installer')) return reply(200);
       return reply(200, []);
     };
 
-    it('thẻ có dòng phụ "Máy này đã có trợ lý?" kèm giải thích một tài khoản mỗi máy', async () => {
-      mount();
-      const card = await screen.findByRole('complementary');
-      expect(card.textContent).toMatch(/Máy này đã có trợ lý\? Chuyển trợ lý sang tài khoản này/);
-      expect(card.textContent).toMatch(/chỉ nhận thông báo và chat của MỘT tài khoản trên mỗi máy/);
-      expect(card.textContent).toMatch(/tài khoản cũ ngừng nhận trên máy này/);
-    });
-
-    it('bấm chuyển: xin mã, KHÔNG tải bộ cài, hiện nút mở trợ lý trỏ svnerp-assistant://link?code= (người dùng tự bấm)', async () => {
-      const posts: unknown[] = [];
-      fetchMock.mockImplementation(linkCodes(posts));
+    it('mã xin sẵn khi thẻ hiện; liên kết là thẻ <a> thật trỏ svnerp-assistant://link?code= (bấm là mở app, không chờ gì)', async () => {
+      const posts: string[] = [];
+      fetchMock.mockImplementation(codes(posts));
       const startDownload = jest.fn();
-      mount({ install: { startDownload, pollMs: 50 } });
-      fireEvent.click(await screen.findByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' }));
-      const open = await screen.findByRole('link', { name: 'Mở trợ lý để chuyển' });
-      expect(open.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-sw');
-      expect(screen.getByText(/Đang chờ trợ lý xác nhận/)).toBeTruthy();
+      mount({ install: { startDownload } });
+      const link = await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' });
+      expect(link.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-1');
+      expect(link.getAttribute('title')).toMatch(/Tài khoản cũ sẽ ngừng nhận trên máy này/);
+      expect(posts).toEqual(['dc-1']);
       expect(startDownload).not.toHaveBeenCalled();
-      expect(posts).toHaveLength(1);
-      // Không có lần HEAD nào tới đường tải.
-      expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'HEAD')).toBe(false);
+      // Bấm không chặn mở liên kết (không preventDefault).
+      expect(fireEvent.click(link)).toBe(true);
+      expect(screen.getByText('Đang chờ trợ lý…')).toBeTruthy();
+      expect(startDownload).not.toHaveBeenCalled();
     });
 
-    it('thấy máy mới thì báo "Trợ lý đã chuyển sang tài khoản này" và nhớ đã liên kết', async () => {
+    it('chưa có mã thì ở trạng thái đang chuẩn bị; xin lỗi thì có Thử lại', async () => {
+      let fail = true;
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/link-codes')) return fail ? reply(429) : reply(201, { deviceCode: 'dc-ok', expiresIn: 900, downloadUrl: '/x' });
+        return reply(200, []);
+      });
+      mount();
+      const retry = await screen.findByRole('button', { name: 'Thử lại' });
+      fail = false;
+      fireEvent.click(retry);
+      expect((await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' })).getAttribute('href')).toBe('svnerp-assistant://link?code=dc-ok');
+    });
+
+    it('thấy máy mới thì báo đã chuyển, nhớ đã liên kết và tự đóng thẻ sau 3 giây', async () => {
       let linked = false;
-      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      fetchMock.mockImplementation(async (url: string) => {
         if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/x' });
         return reply(200, linked ? [{ id: 'moi', deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
       });
-      mount({ install: { pollMs: 20 } });
-      fireEvent.click(await screen.findByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' }));
-      await screen.findByRole('link', { name: 'Mở trợ lý để chuyển' });
+      mount({ switchOptions: { pollFastMs: 20 } });
+      fireEvent.click(await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' }));
       linked = true;
-      expect(await screen.findByText('Trợ lý đã chuyển sang tài khoản này.')).toBeTruthy();
-      expect(screen.getByText('Đã chuyển trợ lý')).toBeTruthy();
+      expect(await screen.findByText('Đã chuyển sang tài khoản này.')).toBeTruthy();
       expect(isBrowserLinked()).toBe(true);
+      await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull(), { timeout: 4000 });
     });
 
-    it('quá 20 giây chưa thấy gì: gợi ý "Chưa thấy trợ lý trên máy này, bấm Cài trợ lý"; bấm thì tải bộ cài có mã', async () => {
-      fetchMock.mockImplementation(linkCodes([]));
+    it('quá 15 giây chưa thấy: một dòng "Chưa thấy trợ lý? Cài trợ lý"; bấm thì tải bộ cài có mã', async () => {
+      fetchMock.mockImplementation(codes([]));
       const startDownload = jest.fn();
-      mount({ install: { startDownload, pollMs: 20, staleMs: 60 } });
-      fireEvent.click(await screen.findByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' }));
-      expect(await screen.findByText(/Chưa thấy trợ lý trên máy này/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Bấm Cài trợ lý' }));
+      mount({ install: { startDownload, pollMs: 50 }, switchOptions: { pollFastMs: 20, staleMs: 40 } });
+      fireEvent.click(await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' }));
+      expect(await screen.findByText(/Chưa thấy trợ lý\?/)).toBeTruthy();
+      const install = screen.getAllByRole('button', { name: 'Cài trợ lý' }).at(-1) as HTMLElement;
+      fireEvent.click(install);
       await waitFor(() => expect(startDownload).toHaveBeenCalledTimes(1));
-      expect(await screen.findByRole('list', { name: 'Các bước cài trợ lý' })).toBeTruthy();
-    });
-
-    it('xin mã lỗi: báo lỗi và thử lại bằng đúng chế độ chuyển', async () => {
-      let fail = true;
-      fetchMock.mockImplementation(async (url: string) => {
-        if (url.endsWith('/link-codes')) return fail ? reply(429) : reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/x' });
-        return reply(200, []);
-      });
-      mount({ install: { pollMs: 50 } });
-      fireEvent.click(await screen.findByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' }));
-      expect((await screen.findByRole('alert')).textContent).toMatch(/quá nhiều lần/);
-      fail = false;
-      fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-      expect(await screen.findByRole('link', { name: 'Mở trợ lý để chuyển' })).toBeTruthy();
-    });
-
-    it('không tự hiện hộp chuyển khi đăng nhập: chưa bấm thì không gọi link-codes', async () => {
-      const posts: unknown[] = [];
-      fetchMock.mockImplementation(linkCodes(posts));
-      mount();
-      await screen.findByRole('complementary');
-      expect(posts).toHaveLength(0);
-      expect(screen.queryByRole('link', { name: 'Mở trợ lý để chuyển' })).toBeNull();
     });
   });
 });

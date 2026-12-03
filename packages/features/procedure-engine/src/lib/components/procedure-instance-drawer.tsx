@@ -82,12 +82,12 @@ export function caseTurnNotice(instance: ProcedureInstance): string | null {
           : instance.status === 'cancelled'
             ? 'đã bị huỷ'
             : 'đã kết thúc';
-    return `Hồ sơ ${ended}, không còn bước nào chờ bạn xử lý. Bạn vẫn xem được nội dung hồ sơ.`;
+    return `Hồ sơ ${ended}.`;
   }
   if ((auth?.availableActions?.length ?? 0) > 0 || auth?.canWithdraw) return null;
-  if (auth?.currentStepPart === 'done') return 'Bạn đã xử lý xong phần của mình ở bước này; hồ sơ đang chờ người khác.';
-  if (auth?.currentStepPart === 'upcoming') return 'Chưa tới lượt bạn ở bước này; bạn sẽ được báo khi tới lượt.';
-  return 'Hồ sơ này không còn chờ bạn xử lý (có thể người khác đã xử lý hoặc hồ sơ đã chuyển bước). Bạn vẫn xem được nội dung và trao đổi.';
+  if (auth?.currentStepPart === 'done') return 'Bạn đã xử lý xong bước này.';
+  if (auth?.currentStepPart === 'upcoming') return 'Chưa tới lượt bạn.';
+  return 'Hồ sơ không còn chờ bạn xử lý.';
 }
 
 /** Những thao tác xử lý xong một lượt: hồ sơ chuyển đi nên drawer đóng, khác với trao đổi vẫn ở lại. */
@@ -419,12 +419,6 @@ export function ProcedureInstanceDrawer({
           ) : (
             <p className={styles.state}>
               {loadFailed ? 'Không mở được hồ sơ này.' : 'Đang tải hồ sơ…'}
-              {page && loadFailed ? (
-                <>
-                  <br />
-                  Có thể hồ sơ đã bị xoá hoặc bạn không còn quyền xem.
-                </>
-              ) : null}
             </p>
           )}
       </>

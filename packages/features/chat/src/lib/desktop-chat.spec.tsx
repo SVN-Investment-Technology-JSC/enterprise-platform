@@ -233,7 +233,7 @@ describe('trang /desktop/chat', () => {
     const host = installHost();
     render(<DesktopChat search="?expired=1&embed=1" />);
     expect((await screen.findByRole('alert')).textContent).toMatch(/Phiên đăng nhập đã hết hạn/);
-    expect(screen.getByRole('alert').textContent).toMatch(/Trợ lý đang đăng nhập lại/);
+    expect(screen.getByRole('alert').textContent).toMatch(/Đang đăng nhập lại…/);
     expect(host.ofType('session-expired')).toHaveLength(1);
     expect(mockApi.profile).not.toHaveBeenCalled();
   });

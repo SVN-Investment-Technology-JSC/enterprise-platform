@@ -171,9 +171,9 @@ describe('LoginForm', () => {
 
     it('trang đăng nhập doanh nghiệp (assistantInvite) hiện thẻ mời trên Windows, nằm cùng cột với form', async () => {
       render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
-      const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' }, { timeout: 3000 });
+      const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' }, { timeout: 3000 });
       expect(card.closest('section')?.contains(screen.getByLabelText('Email'))).toBe(true);
-      expect(screen.getByRole('button', { name: 'Đồng ý cài trợ lý' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
     });
 
     it('trang quản trị nền tảng và trang không bật assistantInvite thì không có thẻ mời', async () => {

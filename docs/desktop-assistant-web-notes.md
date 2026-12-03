@@ -161,21 +161,28 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 
 | Việc | Nơi |
 |---|---|
-| Chế độ `switch` của hook cài: `startSwitch()`, cờ `stale` sau 20 giây (`staleMs`) | `packages/shared/ui/src/lib/desktop-assistant/use-desktop-install.ts` |
-| Dòng phụ `DesktopSwitchEntry` và tiến trình `DesktopSwitchProgress` (dùng chung hai nơi) | `desktop-switch-account.tsx` |
-| Gắn vào thẻ mời sau đăng nhập | `desktop-assistant-invite.tsx` |
-| Gắn vào trang `/account/desktop-assistant` (thẻ "Cài trợ lý thông báo") | `apps/web/src/app/(tenant)/account/desktop-assistant/desktop-assistant-workspace.tsx` |
+| Hook một cú bấm: xin sẵn mã, xin lại khi còn < 2 phút hoặc tab quay lại, hỏi 1,5 giây/2 phút rồi 5 giây, `stale` sau 15 giây | `packages/shared/ui/src/lib/desktop-assistant/use-desktop-switch.ts` |
+| Liên kết nhỏ "Đã có trợ lý? Chuyển sang tài khoản này" + trạng thái một dòng | `desktop-switch-account.tsx` (`DesktopSwitchLink`) |
+| Thẻ mời sau đăng nhập (tự đóng 3 giây sau khi chuyển xong) | `desktop-assistant-invite.tsx` |
+| Trang `/account/desktop-assistant` (chỉ hiện liên kết trên Windows) | `desktop-assistant-workspace.tsx` |
 
-- Xin mã bằng `link-codes` (không `HEAD`/tải bộ cài), nút "Mở trợ lý để chuyển" là `<a href="svnerp-assistant://link?code=…">` để người dùng
-  tự bấm. Báo "Trợ lý đã chuyển sang tài khoản này" khi danh sách máy của tài khoản có MÁY MỚI (id chưa có lúc bấm; cùng cách nhận biết với
-  luồng cài). Quá 20 giây: gợi ý Cài trợ lý (gọi luồng cài, tải bộ cài có mã mới) và vẫn chờ tiếp.
-- Nội dung nói rõ: một tài khoản mỗi máy, chuyển thì tài khoản cũ ngừng nhận trên máy này, đăng xuất web không tắt trợ lý.
-- Không tự hỏi lúc đăng nhập (web không biết máy này đã có trợ lý). Thẻ mời chỉ hiện cho người chưa có máy nào nên dòng phụ ở thẻ là đủ; người
-  ĐÃ có máy ở tài khoản mình (không thấy thẻ) dùng trang `/account/desktop-assistant`.
-- **Cần app**: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` phải đổi sang tài khoản trong mã (không từ chối), xoá dữ liệu cục bộ
-  của tài khoản cũ và nạp lại cửa sổ chat. **Cần máy chủ**: đổi mã `link-codes` của tài khoản mới cho một máy đã có khoá cũ phải tạo máy mới
-  cho tài khoản mới (web nhận biết bằng id máy mới) và vô hiệu khoá/phiên web cũ của máy đó.
-- Chưa kiểm được: luồng thật với app (nút giao thức mở app đang chạy, app đổi khoá), hộp thoại của trình duyệt khi mở `svnerp-assistant://`.
+- Liên kết là thẻ `<a href="svnerp-assistant://…">` thật với mã xin sẵn; `onClick` không chặn mở, chỉ bắt đầu chờ. Chưa có mã: "Đang chuẩn
+  bị…"; xin lỗi: "Thử lại" (không tự xin lại liên tục).
+- Danh sách máy gốc lấy CÙNG LÚC xin mã, nên trợ lý nhận mã nhanh tới đâu cũng nhận ra máy mới.
+- Hook cài (`useDesktopInstall`) quay về như trước, không còn chế độ chuyển.
+
+## Chữ trên giao diện (đã cắt theo phản hồi của người dùng)
+
+| Chỗ | Trước | Sau |
+|---|---|---|
+| Thẻ mời (sau đăng nhập, trang đăng nhập) | "Cài Trợ lý SVN ERP cho Windows" + đoạn 2 dòng về biểu tượng nổi, chat, tệp, ảnh… + "Đồng ý cài trợ lý" | "Trợ lý SVN ERP cho Windows" + "Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt." + "Cài trợ lý" / "Để sau" |
+| Chuyển tài khoản | "Máy này đã có trợ lý? Chuyển trợ lý sang tài khoản này" + đoạn giải thích; "Mở trợ lý để chuyển"; "Chưa thấy trợ lý trên máy này…" | "Đã có trợ lý? Chuyển sang tài khoản này" (giải thích ở chú thích); "Đang chờ trợ lý…"; "Chưa thấy trợ lý? Cài trợ lý"; "Đã chuyển sang tài khoản này." |
+| Sau "Để sau" | "Sẽ hỏi lại sau 2 ngày. Muốn cài ngay: Tài khoản → Trợ lý SVN ERP." | "Sẽ hỏi lại sau 2 ngày." |
+| Các bước cài | 3 bước kèm 3 đoạn hướng dẫn (Chrome Giữ, SmartScreen, tự liên kết) | "Đang tải bộ cài…", "Mở tệp vừa tải" (+ "Bị chặn?" thu gọn: "Chrome: bấm Giữ. Windows: Thông tin thêm → Vẫn chạy."), "Chờ liên kết…"/"Đã liên kết máy X" |
+| "Gặp sự cố?" | 3 câu hỏi kèm liên kết | Thu gọn, chỉ liên kết: "Tải lại bộ cài", "Mở trợ lý", "Nhập mã" |
+| Trang `/account/desktop-assistant` | Tiêu đề dài, đoạn mô tả 2 dòng, mô tả thẻ cài, "macOS: sắp có", mô tả danh sách máy, mục "Trợ lý làm được gì" 3 mục + 3 đoạn | "Trợ lý SVN ERP cho Windows", 1 dòng, "Cài trợ lý", liên kết chuyển, "Máy đã liên kết" (rỗng: "Chưa có máy nào."), "Gặp sự cố? Liên kết bằng mã" thu gọn |
+| Mục trong Tài khoản | "…: chat và thông báo" + câu dài | "Trợ lý SVN ERP cho Windows" + "Chat và nhận thông báo ngay trên màn hình." |
+| `/desktop/chat`, xử lý hồ sơ | "Trợ lý đang đăng nhập lại, vui lòng đợi…", "Tài khoản của bạn chưa dùng phân hệ…", "Trợ lý sẽ quay về danh sách…", câu báo lượt dài | "Đang đăng nhập lại…", "Chưa có chat công việc", bỏ, "Hồ sơ không còn chờ bạn xử lý." / "Chưa tới lượt bạn." / "Bạn đã xử lý xong bước này." / "Hồ sơ đã hoàn thành." |
 
 ## Cần máy chủ / quy trình chú ý
 

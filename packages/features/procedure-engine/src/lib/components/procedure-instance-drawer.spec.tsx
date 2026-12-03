@@ -263,12 +263,12 @@ describe('ProcedureInstanceDrawer dạng trang (/modules/procedure/desktop/xu-ly
     expect(screen.getByRole('status').textContent).toMatch(/không còn chờ bạn xử lý/);
   });
 
-  it('không mở được: báo rõ, gợi ý lý do, gọi onLoaded với lỗi', async () => {
+  it('không mở được: một câu ngắn, gọi onLoaded với lỗi', async () => {
     mocked.loadProcedureInstance.mockRejectedValue(new Error('Không tìm thấy hồ sơ.'));
     const onLoaded = jest.fn();
     render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} onLoaded={onLoaded} />);
     expect((await screen.findByRole('alert')).textContent).toBe('Không tìm thấy hồ sơ.');
-    expect(screen.getByText(/bạn không còn quyền xem/)).toBeTruthy();
+    expect(screen.getByText('Không mở được hồ sơ này.')).toBeTruthy();
     expect(onLoaded).toHaveBeenCalledWith({ error: 'Không tìm thấy hồ sơ.' });
   });
 });
@@ -280,9 +280,9 @@ describe('caseTurnNotice', () => {
     expect(caseTurnNotice(base({ authorization: { availableActions: [], canWithdraw: true } }))).toBeNull();
   });
   it('đã xong phần mình / chưa tới lượt / người khác đã xử lý', () => {
-    expect(caseTurnNotice(base({ authorization: { availableActions: [], currentStepPart: 'done' } }))).toMatch(/xử lý xong phần của mình/);
-    expect(caseTurnNotice(base({ authorization: { availableActions: [], currentStepPart: 'upcoming' } }))).toMatch(/Chưa tới lượt/);
-    expect(caseTurnNotice(base({ authorization: { availableActions: [] } }))).toMatch(/không còn chờ bạn xử lý/);
+    expect(caseTurnNotice(base({ authorization: { availableActions: [], currentStepPart: 'done' } }))).toBe('Bạn đã xử lý xong bước này.');
+    expect(caseTurnNotice(base({ authorization: { availableActions: [], currentStepPart: 'upcoming' } }))).toBe('Chưa tới lượt bạn.');
+    expect(caseTurnNotice(base({ authorization: { availableActions: [] } }))).toBe('Hồ sơ không còn chờ bạn xử lý.');
   });
   it.each([
     ['completed', 'đã hoàn thành'],

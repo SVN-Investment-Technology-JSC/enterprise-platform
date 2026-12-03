@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { listDesktopDevices } from './desktop-assistant-api';
 import { DESKTOP_ASSISTANT_PAGE } from './desktop-assistant-contract';
 import { DesktopInstallSteps } from './desktop-install-steps';
-import { DesktopSwitchEntry, DesktopSwitchProgress } from './desktop-switch-account';
+import { DesktopSwitchLink } from './desktop-switch-account';
+import { useDesktopSwitch, type DesktopSwitchOptions } from './use-desktop-switch';
 import {
   inviteSuppressed,
   isWindowsDesktop,
@@ -24,6 +25,8 @@ import styles from './desktop-assistant-invite.module.css';
 const CHECK_DELAY_MS = 2_500;
 /** Báo "Đã liên kết" xong thì tự đóng thẻ sau chừng này. */
 const LINKED_CLOSE_MS = 7_000;
+/** Chuyển tài khoản xong thì tự đóng thẻ sau chừng này. */
+const SWITCH_CLOSE_MS = 3_000;
 /** Dòng "đã ghi nhớ" sau khi chọn "Để sau" tự tắt sau chừng này. */
 const NOTE_CLOSE_MS = 10_000;
 
@@ -31,10 +34,9 @@ const NOTE_CLOSE_MS = 10_000;
  * Lời mời cài Trợ lý SVN ERP cho Windows (chat và thông báo). Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
  * liên kết máy nào. Gắn một lần ở khung dùng chung của các phân hệ.
  *
- * Bấm "Đồng ý cài trợ lý" là lần đồng ý duy nhất: xin mã một lần, bắt đầu tải bộ cài, rồi thẻ chuyển sang các bước có trạng thái
- * (cài một chạm, xem `useDesktopInstall`).
- *
- * Thẻ chỉ hỏi "cài không": "Đồng ý cài trợ lý" hoặc "Để sau". "Để sau" hay bỏ qua không bấm thì hỏi lại sau 2 ngày.
+ * Bấm "Cài trợ lý" là lần đồng ý duy nhất: xin mã một lần, bắt đầu tải bộ cài, rồi thẻ chuyển sang các bước có trạng thái (xem
+ * `useDesktopInstall`). Liên kết nhỏ "Đã có trợ lý? Chuyển sang tài khoản này" mở thẳng app bằng mã xin sẵn (xem `useDesktopSwitch`).
+ * "Để sau" hay bỏ qua không bấm thì hỏi lại sau 2 ngày. Chữ tối thiểu: tiêu đề, một dòng, hai nút, một liên kết.
  *
  * Không hiện (và không báo lỗi) khi: không phải Windows, đang trong khung nhúng, đang ở trang cài trợ lý, còn trong 2 ngày chờ,
  * đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ).
@@ -44,6 +46,7 @@ export function DesktopAssistantInvite({
   userAgent,
   delayMs = CHECK_DELAY_MS,
   install: installOptions,
+  switchOptions,
 }: {
   /** Id người dùng đang đăng nhập; vắng thì không hiện (chưa biết là ai, hoặc không phải người dùng công ty). */
   readonly userId?: string;
@@ -52,10 +55,14 @@ export function DesktopAssistantInvite({
   readonly delayMs?: number;
   /** Chỉ để kiểm thử luồng cài (chu kỳ hỏi, cách tải). */
   readonly install?: DesktopInstallOptions;
+  /** Chỉ để kiểm thử luồng chuyển (chu kỳ hỏi). */
+  readonly switchOptions?: Omit<DesktopSwitchOptions, 'enabled'>;
 }) {
   const [visible, setVisible] = useState(false);
   const [dismissed, setDismissed] = useState<'later'>();
-  const { state, start, startSwitch, reset } = useDesktopInstall(installOptions);
+  const { state, start, reset } = useDesktopInstall(installOptions);
+  // Mã chuyển tài khoản xin sẵn khi thẻ đang hiện và chưa bắt đầu cài, để bấm là mở app ngay.
+  const sw = useDesktopSwitch({ ...switchOptions, enabled: visible && state.phase === 'idle' });
 
   useEffect(() => {
     setVisible(false);
@@ -92,16 +99,16 @@ export function DesktopAssistantInvite({
     };
   }, [userId, userAgent, delayMs]);
 
-  // Đã liên kết xong: nhớ để không mời lại, rồi tự đóng thẻ.
+  // Đã liên kết (cài hoặc chuyển) xong: nhớ để không mời lại, rồi tự đóng thẻ (chuyển: 3 giây).
+  const linkedBy = state.phase === 'linked' ? 'install' : sw.phase === 'linked' ? 'switch' : undefined;
   useEffect(() => {
-    if (state.phase !== 'linked' || !userId) return undefined;
+    if (!linkedBy || !userId) return undefined;
     writeSessionDevices(userId, true);
     markBrowserLinked(true);
-    const timer = window.setTimeout(() => setVisible(false), LINKED_CLOSE_MS);
+    const timer = window.setTimeout(() => setVisible(false), linkedBy === 'switch' ? SWITCH_CLOSE_MS : LINKED_CLOSE_MS);
     return () => window.clearTimeout(timer);
-  }, [state.phase, userId]);
+  }, [linkedBy, userId]);
 
-  // Sau "Để sau": một dòng ngắn nói rõ khi nào hỏi lại và cài ngay ở đâu.
   useEffect(() => {
     if (!dismissed) return undefined;
     const timer = window.setTimeout(() => setDismissed(undefined), NOTE_CLOSE_MS);
@@ -113,18 +120,7 @@ export function DesktopAssistantInvite({
     return (
       <div className={styles.card} role="status">
         <div className={styles.head}>
-          <span className={styles.icon} aria-hidden>
-            <BellRing size={18} />
-          </span>
-          <div className={styles.headText}>
-            <p className={styles.text}>
-              Sẽ hỏi lại sau {INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay:{' '}
-              <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
-                Tài khoản → Trợ lý SVN ERP
-              </a>
-              .
-            </p>
-          </div>
+          <p className={`${styles.text} ${styles.headText}`}>Sẽ hỏi lại sau {INVITE_SNOOZE_DAYS} ngày.</p>
           <button type="button" className={styles.close} aria-label="Đóng" onClick={() => setDismissed(undefined)}>
             <X size={16} aria-hidden />
           </button>
@@ -137,93 +133,63 @@ export function DesktopAssistantInvite({
   const installing = state.phase !== 'idle';
   const close = () => {
     reset();
+    sw.reset();
     setVisible(false);
   };
 
   return (
-    <aside className={styles.card} aria-label="Lời mời cài trợ lý thông báo">
+    <aside className={styles.card} aria-label="Lời mời cài trợ lý">
       <div className={styles.head}>
         <span className={styles.icon} aria-hidden>
           <BellRing size={18} />
         </span>
         <div className={styles.headText}>
-          <p className={styles.title}>
-            {state.mode === 'switch'
-              ? state.phase === 'linked'
-                ? 'Đã chuyển trợ lý'
-                : 'Chuyển Trợ lý SVN ERP sang tài khoản này'
-              : state.phase === 'linked'
-                ? 'Đã liên kết trợ lý'
-                : installing
-                  ? 'Cài Trợ lý SVN ERP'
-                  : 'Cài Trợ lý SVN ERP cho Windows'}
-          </p>
-          {!installing ? (
-            <p className={styles.text}>
-              Trợ lý là một biểu tượng nổi trên màn hình Windows: bấm vào để chat nội bộ và chat công việc (đầy đủ như web: tệp, ảnh,
-              đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt.{' '}
-              <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
-                Tìm hiểu thêm
-              </a>
-            </p>
-          ) : null}
+          <p className={styles.title}>Trợ lý SVN ERP cho Windows</p>
+          {!installing ? <p className={styles.text}>Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.</p> : null}
         </div>
-        {installing ? (
-          <button type="button" className={styles.close} aria-label="Đóng" onClick={close}>
-            <X size={16} aria-hidden />
-          </button>
-        ) : null}
+        <button type="button" className={styles.close} aria-label="Đóng" onClick={close}>
+          <X size={16} aria-hidden />
+        </button>
       </div>
 
       {!installing ? (
         <>
-        <div className={styles.actions}>
-          <button type="button" className={styles.primary} onClick={() => void start()}>
-            Đồng ý cài trợ lý
-          </button>
-          <button
-            type="button"
-            className={styles.secondary}
-            onClick={() => {
-              snoozeInvite(userId, Date.now());
-              setVisible(false);
-              setDismissed('later');
-            }}
-          >
-            Để sau
-          </button>
-        </div>
-        <DesktopSwitchEntry onSwitch={() => void startSwitch()} />
+          <div className={styles.actions}>
+            <button type="button" className={styles.primary} onClick={() => void start()}>
+              Cài trợ lý
+            </button>
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={() => {
+                snoozeInvite(userId, Date.now());
+                sw.reset();
+                setVisible(false);
+                setDismissed('later');
+              }}
+            >
+              Để sau
+            </button>
+          </div>
+          <DesktopSwitchLink sw={sw} onInstall={() => void start()} />
         </>
       ) : state.phase === 'starting' ? (
         <p className={styles.status} role="status">
-          {state.mode === 'switch' ? 'Đang chuẩn bị chuyển trợ lý...' : 'Đang chuẩn bị bộ cài...'}
+          Đang chuẩn bị…
         </p>
       ) : state.phase === 'error' || state.phase === 'expired' ? (
         <>
           <p className={styles.error} role="alert">
-            {state.phase === 'expired'
-              ? 'Đã quá 15 phút mà trợ lý chưa liên kết. Bấm "Thử lại" để lấy mã mới.'
-              : (state.error ?? 'Không bắt đầu được việc cài đặt.')}
+            {state.phase === 'expired' ? 'Mã đã hết hạn.' : (state.error ?? 'Không cài được.')}
           </p>
           <div className={styles.actions}>
-            <button type="button" className={styles.primary} onClick={() => void (state.mode === 'switch' ? startSwitch() : start())}>
+            <button type="button" className={styles.primary} onClick={() => void start()}>
               Thử lại
-            </button>
-            <button type="button" className={styles.secondary} onClick={close}>
-              Đóng
             </button>
           </div>
         </>
-      ) : state.mode === 'switch' ? (
-        <DesktopSwitchProgress state={state} onInstall={() => void start()} />
       ) : (
-        <>
-          <DesktopInstallSteps state={state} troubleHref={DESKTOP_ASSISTANT_PAGE} />
-          <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
-            Xem hướng dẫn đầy đủ
-          </a>
-        </>
+        <DesktopInstallSteps state={state} troubleHref={DESKTOP_ASSISTANT_PAGE} />
       )}
     </aside>
   );
