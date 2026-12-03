@@ -111,11 +111,13 @@ pub struct Panel {
     pub settings_open: bool,
     /// Hồ sơ quy trình đang mở trong tab Thông báo (giai đoạn 2).
     pub case: Option<String>,
+    /// Đang có hộp xác nhận (chuyển tài khoản) trên trang nội bộ: các trang từ xa (chat, hồ sơ) phải nhường chỗ để hộp hiện được.
+    pub modal: bool,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None }
+        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, modal: false }
     }
 }
 
@@ -207,12 +209,12 @@ impl Panel {
 
     /// Trang chat có đang chiếm phần thân khung không (tab chat, không mở cài đặt, chat đã sẵn sàng).
     pub fn chat_shown(&self, chat: &ChatView) -> bool {
-        self.tab.chat().is_some() && !self.settings_open && *chat == ChatView::Ready
+        self.tab.chat().is_some() && !self.settings_open && !self.modal && *chat == ChatView::Ready
     }
 
     /// Trang xử lý hồ sơ có đang chiếm phần thân khung không (tab Thông báo, đang mở hồ sơ, trang đã sẵn sàng).
     pub fn case_shown(&self, case_ready: bool) -> bool {
-        self.tab == Tab::Notification && self.case.is_some() && !self.settings_open && case_ready
+        self.tab == Tab::Notification && self.case.is_some() && !self.settings_open && !self.modal && case_ready
     }
 }
 
@@ -339,6 +341,19 @@ mod tests {
         assert_eq!(panel.handle(PanelEvent::CloseCase), PanelEffect::default());
         let v = ui_payload(serde_json::json!({}), &{ let mut p = Panel::default(); p.case = Some("PI-3".into()); p }, false, &ChatView::Loading, false, "1");
         assert_eq!(v["panel"]["case"], serde_json::json!({"instanceId": "PI-3", "shown": false}));
+    }
+
+    #[test]
+    fn hop_xac_nhan_che_trang_tu_xa() {
+        let mut panel = Panel::default();
+        panel.handle(PanelEvent::SelectTab(Tab::Internal));
+        assert!(panel.chat_shown(&ChatView::Ready));
+        panel.modal = true;
+        assert!(!panel.chat_shown(&ChatView::Ready), "hộp xác nhận hiện được: trang chat nhường chỗ");
+        panel.handle(PanelEvent::OpenCase("PI-1".into()));
+        assert!(!panel.case_shown(true));
+        panel.modal = false;
+        assert!(panel.case_shown(true));
     }
 
     #[test]

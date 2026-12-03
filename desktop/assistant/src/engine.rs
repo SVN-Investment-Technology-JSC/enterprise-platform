@@ -11,6 +11,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
 
+use crate::account::{self, CodeOwner, CurrentAccount, SwitchDecision, SwitchRequest};
 use crate::api::{self, Api, ApiError, NoticePage, PollResult};
 use crate::chat::{self, BridgeMessage, ChatTab, ChatTarget};
 use crate::clock;
@@ -83,6 +84,8 @@ pub trait Platform: Send + Sync {
     fn chat_reset(&self) {}
     /// Không xin được phiên chat (mạng/server lỗi; app tự thử lại): để khung hiện thẻ "không tải được".
     fn chat_error(&self, _message: &str) {}
+    /// Sổ khung ra (tab Thông báo) để người dùng thấy hộp xác nhận chuyển tài khoản.
+    fn request_panel(&self) {}
     /// Sổ khung ra ở trang xử lý hồ sơ quy trình `instance_id` (bấm dòng chuông/toast của hồ sơ).
     fn open_case(&self, _instance_id: &str) {}
     /// Địa chỉ đổi phiên cho WebView xử lý hồ sơ (chứa mã dùng một lần: KHÔNG ghi nhật ký).
@@ -140,7 +143,11 @@ pub enum Command {
     Realtime(Event),
     Connection(bool),
     Revoked(String),
-    Linked { token: Secret, user_name: String, quiet: bool },
+    Linked { token: Secret, user_name: String, user_id: Option<String>, quiet: bool },
+    /// Mã đã mô tả xong (nội bộ): hỏi người dùng hay đổi ngay.
+    CodeDescribed { code: Secret, quiet: bool, owner: Option<CodeOwner> },
+    /// Người dùng trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
+    ConfirmSwitch(bool),
     Missed(Vec<Notice>),
     CatchUpDone { ok: bool },
     /// Cuộn gần cuối danh sách của một mục: nới cửa sổ thêm `PAGE` mục, và lấy trang cũ hơn từ server nếu máy hết mục.
@@ -246,6 +253,8 @@ pub struct Snapshot {
     pub chat_unread: ChatUnreadView,
     /// Huy hiệu của biểu tượng nổi: Thông báo + Chat nội bộ + Chat công việc.
     pub badge_total: usize,
+    /// Đang chờ người dùng xác nhận chuyển sang tài khoản khác (mã liên kết từ web khi máy đã gắn tài khoản khác).
+    pub switch_request: Option<SwitchRequest>,
     /// Phiên bản đang chạy, bản mới nhất, trạng thái tự cập nhật.
     pub update: UpdateStatus,
     /// Vừa tự cập nhật lên bản này (hiện một dòng trong tab Thông báo tới khi người dùng đóng).
@@ -288,6 +297,8 @@ struct State {
     session_failures: [u32; 2],
     update: UpdateView,
     updated_to: Option<String>,
+    /// Mã liên kết chờ người dùng xác nhận chuyển tài khoản (bí mật; ghi đè bằng 0 khi bỏ) và câu hỏi hiện trên giao diện.
+    pending_switch: Option<(Secret, bool, SwitchRequest)>,
 }
 
 impl State {
@@ -312,6 +323,7 @@ impl State {
             session_failures: [0; 2],
             update: UpdateView { state: "idle", latest: None, message: None },
             updated_to: None,
+            pending_switch: None,
         }
     }
 
@@ -536,6 +548,7 @@ fn snapshot(state: &State) -> Snapshot {
             let chat = state.chat_unread_view();
             state.store.unread(Category::Notification) + chat.internal + chat.work
         },
+        switch_request: state.pending_switch.as_ref().map(|(_, _, request)| request.clone()),
         update: UpdateStatus { current: APP_VERSION, view: state.update.clone() },
         updated_to: state.updated_to.clone(),
     }
@@ -567,21 +580,42 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         link_task = Some(tokio::spawn(link_flow(inner.clone(), None, false)));
                     }
                     Command::LinkWithCode { code, quiet } => {
-                        // Mã duyệt sẵn từ web là một thao tác chủ động: thay liên kết cũ (nếu có) và bỏ lượt liên kết đang chờ.
-                        if let Some(task) = link_task.take() {
-                            task.abort();
+                        // Máy chưa liên kết, hoặc IT cài ngầm (`quiet`): đổi mã ngay. Đã liên kết: hỏi server mã này thuộc tài khoản nào
+                        // (không tiêu thụ mã) rồi mới quyết định hỏi người dùng hay liên kết lại im lặng (cùng tài khoản).
+                        let linked = inner.lock().linked;
+                        if !linked || quiet {
+                            begin_link(&inner, &mut session, &mut link_task, code, quiet);
+                        } else {
+                            let (api, secret) = (inner.api.clone(), code.clone());
+                            let tx = inner.tx.clone();
+                            tokio::spawn(async move {
+                                let owner = tokio::task::spawn_blocking(move || api.describe_code(secret.expose())).await.ok().flatten();
+                                let _ = tx.send(Command::CodeDescribed { code, quiet, owner });
+                            });
                         }
-                        if inner.lock().linked {
-                            if let Some(handle) = session.take() {
-                                handle.stop();
+                    }
+                    Command::CodeDescribed { code, quiet, owner } => {
+                        let (linked, current) = {
+                            let state = inner.lock();
+                            (state.linked, current_account(&state))
+                        };
+                        match account::decide(linked, quiet, &current, owner.as_ref()) {
+                            SwitchDecision::Proceed => begin_link(&inner, &mut session, &mut link_task, code, quiet),
+                            SwitchDecision::Ask { to } => {
+                                // Không đổi gì cho tới khi người dùng chọn: giữ khoá, danh sách, phiên chat. Mã mới thay mã chờ cũ (nếu có).
+                                inner.lock().pending_switch = Some((code, quiet, account::switch_request(&current, to.as_deref())));
+                                inner.deps.platform.request_panel();
+                                inner.changed();
                             }
-                            // Có thể là tài khoản khác: gỡ máy này khỏi tài khoản cũ bằng khoá cũ trước khi thay (nền, không chặn).
-                            if let Some(old) = inner.deps.tokens.load() {
-                                revoke_in_background(&inner, old);
-                            }
-                            forget_account(&inner, None);
                         }
-                        link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code), quiet)));
+                    }
+                    Command::ConfirmSwitch(accept) => {
+                        let pending = inner.lock().pending_switch.take();
+                        inner.changed();
+                        if let (true, Some((code, quiet, _))) = (accept, pending) {
+                            begin_link(&inner, &mut session, &mut link_task, code, quiet);
+                        }
+                        // "Giữ như cũ": bỏ mã (`Secret` tự ghi đè bằng 0), không đổi gì.
                     }
                     Command::CancelLink => {
                         if let Some(task) = link_task.take() {
@@ -594,7 +628,7 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         drop(state);
                         inner.changed();
                     }
-                    Command::Linked { token, user_name, quiet } => {
+                    Command::Linked { token, user_name, user_id, quiet } => {
                         link_task = None;
                         if let Some(handle) = session.take() {
                             handle.stop();
@@ -604,6 +638,8 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                             state.linked = true;
                             state.link = LinkState::Idle;
                             state.settings.account_name = (!user_name.is_empty()).then_some(user_name);
+                            state.settings.account_id = user_id;
+                            state.pending_switch = None;
                             inner.persist(&state);
                         }
                         session = Some(start_session(&inner, token.expose().to_owned()));
@@ -676,6 +712,28 @@ fn revoke_in_background(inner: &Arc<Inner>, token: String) {
     });
 }
 
+fn current_account(state: &State) -> CurrentAccount {
+    CurrentAccount { user_id: state.settings.account_id.clone(), user_name: state.settings.account_name.clone() }
+}
+
+/// Bắt đầu đổi mã lấy khoá: bỏ lượt liên kết đang chờ; nếu đang liên kết thì dừng phiên realtime, gỡ máy khỏi tài khoản cũ bằng khoá cũ
+/// (nền, không chặn), xoá khoá/danh sách/phiên web của tài khoản cũ (đĩa + bộ nhớ + cookie WebView), rồi đổi mã.
+fn begin_link(inner: &Arc<Inner>, session: &mut Option<SessionHandle>, link_task: &mut Option<JoinHandle<()>>, code: Secret, quiet: bool) {
+    if let Some(task) = link_task.take() {
+        task.abort();
+    }
+    if inner.lock().linked {
+        if let Some(handle) = session.take() {
+            handle.stop();
+        }
+        if let Some(old) = inner.deps.tokens.load() {
+            revoke_in_background(inner, old);
+        }
+        forget_account(inner, None);
+    }
+    *link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code), quiet)));
+}
+
 /// Quên tài khoản: xoá khoá, danh sách và tên tài khoản. `message` là lý do hiện cho người dùng (nếu có).
 fn forget_account(inner: &Inner, message: Option<&str>) {
     inner.deps.tokens.clear();
@@ -689,6 +747,8 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     state.loading_more.clear();
     state.store.clear();
     state.settings.account_name = None;
+    state.settings.account_id = None;
+    state.pending_switch = None;
     state.chat_unread = None;
     state.chat_active = None;
     state.chat_page_visible = false;
@@ -1283,7 +1343,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
         let (code, name) = (device_code.clone(), inner.cfg.device_name.clone());
         match tokio::task::spawn_blocking(move || api.poll_link(code.expose(), &name)).await {
             Ok(Ok(PollResult::Pending)) => {}
-            Ok(Ok(PollResult::Approved { device_token, user_name })) => {
+            Ok(Ok(PollResult::Approved { device_token, user_name, user_id })) => {
                 // Liên kết lại khi còn khoá cũ (luồng xin mã): gỡ máy khỏi tài khoản cũ sau khi đã lưu khoá mới.
                 let previous = inner.deps.tokens.load().filter(|old| *old != device_token);
                 if let Err(error) = inner.deps.tokens.save(&device_token) {
@@ -1294,7 +1354,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
                 if let Some(old) = previous {
                     revoke_in_background(&inner, old);
                 }
-                inner.send(Command::Linked { token: Secret::new(device_token), user_name, quiet });
+                inner.send(Command::Linked { token: Secret::new(device_token), user_name, user_id, quiet });
                 return;
             }
             Ok(Ok(PollResult::Denied)) => {

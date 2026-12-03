@@ -82,6 +82,20 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
   `build.rs`. Chỉ dùng API có từ Windows 8.1 (vd `GetDpiForMonitor`, không dùng `GetDpiForWindow` của 1607) để chạy được Win10 1507.
 - **Giao diện nội bộ**: sáng/tối theo hệ thống, tắt hiệu ứng khi "Giảm chuyển động", font Be Vietnam Pro nhúng (dự phòng Segoe UI).
 
+### Chuyển tài khoản có xác nhận (trợ lý gắn cố định với tài khoản)
+
+- Logic quyết định thuần ở `account.rs` (có test): chưa liên kết → đổi ngay; `quiet` (`--silent`, IT) → đổi ngay; **cùng tài khoản** (cả hai bên có
+  `userId` và bằng nhau; chỉ trùng tên không tính) → liên kết lại im lặng như trước; khác hoặc không rõ → hỏi.
+- Hỏi: `Command::LinkWithCode` (đang liên kết, không quiet) gọi `describe_code` rồi giữ mã (kiểu `Secret`, ghi đè bằng 0 khi bỏ) ở trạng thái chờ;
+  snapshot có `switchRequest {from,to}`; `Platform::request_panel` sổ khung ra (tab Thông báo); các WebView từ xa (chat/hồ sơ) nhường chỗ
+  (`Panel.modal`) để hộp hiện được. Không đổi gì (khoá, danh sách, phiên chat, kết nối realtime) cho tới khi chọn. Gặp mã mới khi đang chờ
+  thì thay mã chờ (mã mới nhất thắng). "Giữ như cũ" bỏ mã. `ConfirmSwitch(true)` mà không có câu hỏi nào đang chờ thì không làm gì.
+- Chọn "Chuyển": gỡ máy khỏi tài khoản cũ bằng khoá cũ (nền), `forget_account` (xoá khoá, danh sách bộ nhớ + đĩa, số chưa đọc chat, cookie
+  WebView qua `chat_reset`, tên/mã tài khoản), đổi mã, lưu `accountId` mới; khung chat đăng nhập lại bằng phiên mới khi liên kết xong.
+- Chưa có WebView2 (không hiện được hộp trong khung): hỏi bằng hộp thoại của Windows.
+- **Cần server**: `POST /api/auth/v1/desktop/link-codes/describe {deviceCode}` → `{userId, userName}` (không tiêu thụ mã), và `userId` trong
+  phản hồi `approved`. Thiếu thì app vẫn đúng nhưng hỏi cả khi cùng tài khoản và ghi "tài khoản mới".
+
 ### Cờ và mã thoát mới
 
 `--update` (cùng `--install --silent`): bộ cài tự cập nhật. Mã thoát thêm: **8** cài ngầm xong nhưng máy chưa có WebView2 và không cài
@@ -118,8 +132,9 @@ không thấy tệp đó; thời gian chờ mặc định 900 giây.
 7. **WebView2**: Win10 cũ không có runtime → tự cài (có/không quyền admin), offline → menu rút gọn; script với `-WebView2Installer`.
 8. **Shortcut Desktop**: tạo khi cài (cả Desktop chuyển hướng OneDrive), không tạo lại sau khi xoá + tự cập nhật, "Tạo lại", chạy khi
    đang chạy → sổ khung, gỡ cài đặt xoá.
-9. **Manifest/DPI**: `/MANIFEST:EMBED` qua `build.rs` chỉ kiểm được khi CI Windows link thật (`cargo check` không link).
-10. **Đo RAM/CPU** theo bảng trên.
+9. **Chuyển tài khoản**: mở link `svnerp-assistant://link?code=…` khi đang liên kết tài khoản khác → hộp hiện đúng trong khung (cả khi khung đang thu, và khi chat đang mở), Chuyển/Giữ như cũ, chat đăng nhập lại đúng tài khoản mới, không còn cookie cũ.
+10. **Manifest/DPI**: `/MANIFEST:EMBED` qua `build.rs` chỉ kiểm được khi CI Windows link thật (`cargo check` không link).
+11. **Đo RAM/CPU** theo bảng trên.
 
 ## Cài tự động bằng tệp tải từ web (mã nằm trong tên tệp)
 
