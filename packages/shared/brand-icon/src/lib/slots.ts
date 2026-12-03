@@ -760,6 +760,15 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'sidebar.shared.nas',
+    group: 'sidebar',
+    label: 'Kho NAS (menu Tài liệu)',
+    description:
+      'Mục menu sidebar trái \'Kho NAS\' của phân hệ Kho tài liệu (nhóm Tài liệu, ngay dưới Tài liệu công ty), mở các thư mục chia sẻ của NAS công ty; cũng hiển thị ở rail thu gọn.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'sidebar.shared.storage',
     group: 'sidebar',
     label: 'Dung lượng (menu Tài liệu)',
