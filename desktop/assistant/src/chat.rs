@@ -252,11 +252,34 @@ pub fn origin_of(url: &str) -> Option<String> {
     (!authority.is_empty() && !authority.contains('@')).then(|| format!("{scheme}://{authority}"))
 }
 
+/// Trang xử lý bước quy trình nhúng trong khung (giai đoạn 2): `/modules/procedure/desktop/xu-ly/<instanceId>?embed=1`.
+pub const CASE_PREFIX: &str = "/modules/procedure/desktop/xu-ly/";
+
+/// Đường dẫn của trợ lý được phép làm `next` của web-session và được ở lại trong khung.
+pub fn is_assistant_page(path: &str) -> bool {
+    let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+    bare == "/desktop/chat" || bare.starts_with("/desktop/chat/") || bare.starts_with(CASE_PREFIX)
+}
+
+/// Tệp/xem trước cùng gốc ERP (vé tải, `/files`, xem trước): mở trong app, không ra trình duyệt.
+fn is_file_path(bare: &str) -> bool {
+    bare.starts_with("/api/") || bare.starts_with("/files/") || bare == "/files" || bare.contains("/preview") || bare.contains("/download")
+}
+
+/// Có vẻ là tải tệp (đường `/download`, `?download=1`, `attachment`).
+fn looks_like_download(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let (bare, query) = lower.split_once('?').unwrap_or((&lower, ""));
+    bare.contains("/download") || query.split('&').any(|p| p == "download=1" || p == "download=true" || p.starts_with("disposition=attachment") || p == "attachment")
+}
+
 /// Việc khung chat làm với một lần điều hướng (khung chính).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Navigation {
-    /// Cho trang chat tự điều hướng (trang chat, đổi mã phiên).
+    /// Cho trang tự điều hướng (trang chat/xử lý, đổi mã phiên, tải tệp cùng gốc: tệp tải về không thay trang).
     Allow,
+    /// Xem tệp cùng gốc ERP (ảnh, PDF, xem trước): mở cửa sổ xem trong app thay vì thay trang chat.
+    Popup(String),
     /// Không điều hướng trong khung; mở bằng trình duyệt.
     External(String),
     /// Trang đăng nhập của web: phiên hết hạn → app xin phiên mới (5b) thay vì để người dùng gõ mật khẩu trong khung.
@@ -273,7 +296,8 @@ fn path_of(url: &str) -> &str {
     }
 }
 
-/// Luật điều hướng của khung chat. Chỉ ở lại trong khung: `/desktop/chat…` và `/api/auth/v1/desktop/web-session/redeem…` của ERP.
+/// Luật điều hướng của khung chat/xử lý. Ở lại trong khung: trang của trợ lý (`/desktop/chat…`, `/modules/procedure/desktop/xu-ly/…`),
+/// đổi mã phiên, tải tệp cùng gốc. Xem tệp cùng gốc → cửa sổ xem trong app. Trang ERP khác, địa chỉ ngoài → trình duyệt.
 pub fn navigation(base: &str, url: &str) -> Navigation {
     if url == "about:blank" {
         return Navigation::Allow;
@@ -285,16 +309,53 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
     if same_origin {
         let path = path_of(url);
         let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
-        if bare == "/desktop/chat" || bare.starts_with("/desktop/chat/") || bare == "/api/auth/v1/desktop/web-session/redeem" {
+        if is_assistant_page(path) || bare == "/api/auth/v1/desktop/web-session/redeem" {
             return Navigation::Allow;
         }
         if bare == "/login" || bare.starts_with("/login/") || bare.starts_with("/auth/") || bare == "/sign-in" {
             return Navigation::SessionExpired;
         }
+        if is_file_path(&bare) {
+            return if looks_like_download(path) { Navigation::Allow } else { Navigation::Popup(url.to_owned()) };
+        }
     }
     match external_url(base, url) {
         Some(url) => Navigation::External(url),
         None => Navigation::Block,
+    }
+}
+
+/// Trang xin mở cửa sổ mới (`target=_blank`, `window.open`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewWindow {
+    /// Cửa sổ xem trong app (WebView2 tự mở, cùng phiên đăng nhập): ảnh, PDF, xem trước, `blob:` của trang.
+    Popup,
+    /// Tải tệp cùng gốc ngay trong trang (hộp Lưu của Windows).
+    Download(String),
+    /// Mở bằng trình duyệt mặc định.
+    External(String),
+    Deny,
+}
+
+pub fn new_window(base: &str, url: &str) -> NewWindow {
+    let lower = url.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("blob:") {
+        // `blob:` chỉ của chính ERP (trang tự tạo để xem tệp).
+        return if origin_of(rest).is_some() && origin_of(rest) == origin_of(base) { NewWindow::Popup } else { NewWindow::Deny };
+    }
+    let Some(origin) = origin_of(url) else {
+        return NewWindow::Deny;
+    };
+    if origin_of(base).is_some_and(|b| b == origin) {
+        let path = path_of(url);
+        let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+        if is_file_path(&bare) {
+            return if looks_like_download(path) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
+        }
+    }
+    match external_url(base, url) {
+        Some(url) => NewWindow::External(url),
+        None => NewWindow::Deny,
     }
 }
 
@@ -437,6 +498,33 @@ mod tests {
         for bad in ["file:///C:/Users/a/Desktop/x.pdf", "javascript:alert(1)", "data:text/html,x", "blob:https://erp.svndts.com/1"] {
             assert_eq!(navigation(BASE, bad), Navigation::Block, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn xem_truoc_va_tai_tep_trong_app_trang_khac_ra_trinh_duyet() {
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/modules/procedure/desktop/xu-ly/PI-1?embed=1"), Navigation::Allow);
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/api/files/v1/tickets/abc/download"), Navigation::Allow, "tải: ở lại trang");
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/api/files/v1/f-1?download=1"), Navigation::Allow);
+        assert_eq!(
+            navigation(BASE, "https://erp.svndts.com/api/files/v1/f-1/preview"),
+            Navigation::Popup("https://erp.svndts.com/api/files/v1/f-1/preview".into()),
+            "xem PDF/ảnh: cửa sổ xem trong app, không thay trang chat"
+        );
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/modules/procedure#workspace/PR-1"), Navigation::External("https://erp.svndts.com/modules/procedure#workspace/PR-1".into()));
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/api/files/v1/f-1/preview"), NewWindow::Popup);
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/files/abc.pdf"), NewWindow::Popup);
+        assert_eq!(new_window(BASE, "blob:https://erp.svndts.com/8c1d-uuid"), NewWindow::Popup);
+        assert_eq!(new_window(BASE, "blob:https://evil.test/8c1d"), NewWindow::Deny);
+        assert_eq!(
+            new_window(BASE, "https://erp.svndts.com/api/files/v1/f-1/download"),
+            NewWindow::Download("https://erp.svndts.com/api/files/v1/f-1/download".into())
+        );
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/dashboard"), NewWindow::External("https://erp.svndts.com/dashboard".into()));
+        assert_eq!(new_window(BASE, "https://example.com/a.pdf"), NewWindow::External("https://example.com/a.pdf".into()), "tệp ngoài ERP: trình duyệt");
+        assert_eq!(new_window(BASE, "javascript:alert(1)"), NewWindow::Deny);
+        assert_eq!(new_window(BASE, "file:///C:/x.pdf"), NewWindow::Deny);
+        assert!(is_assistant_page("/desktop/chat?embed=1") && is_assistant_page("/modules/procedure/desktop/xu-ly/PI-1?embed=1"));
+        assert!(!is_assistant_page("/modules/procedure") && !is_assistant_page("/desktop/chatx"));
     }
 
     #[test]

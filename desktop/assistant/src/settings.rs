@@ -40,6 +40,10 @@ pub struct Settings {
     pub bubble: Option<BubblePlace>,
     /// Cỡ khung đã nhớ theo màn hình + DPI (`geometry::panel_key`).
     pub panel_sizes: BTreeMap<String, PanelSize>,
+    /// Phiên bản của lần chạy trước (để hiện "Đã cập nhật trợ lý lên bản X" một lần sau khi tự cập nhật).
+    pub last_run_version: Option<String>,
+    /// Bản mới nhất đã thử cài (chống vòng lặp: bộ cài tải về không cài được/không mới hơn thì không thử lại bản đó tự động).
+    pub update_attempted: Option<String>,
 }
 
 /// Số cỡ khung nhớ tối đa (đổi màn hình nhiều lần không làm tệp phình mãi).
@@ -55,6 +59,8 @@ impl Default for Settings {
             pinned: false,
             bubble: None,
             panel_sizes: BTreeMap::new(),
+            last_run_version: None,
+            update_attempted: None,
         }
     }
 }

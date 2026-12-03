@@ -216,7 +216,20 @@
   .note { font-size: 12.5px; color: var(--text-muted); margin: 6px 0 2px; }
   .danger { color: var(--danger-text); border: 1px solid var(--danger-line); background: var(--surface); border-radius: 9px; padding: 7px 14px; font-weight: 500; margin: 8px 0 2px; display: inline-flex; align-items: center; gap: 8px; }
   .danger:hover { background: var(--danger-soft); }
-  .version { text-align: center; font-size: 12px; color: var(--text-muted); padding: 4px 0 2px; }
+  .version { font-size: 13px; color: var(--text-sub); padding: 6px 0 2px; overflow-wrap: anywhere; }
+  .update-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 6px 0 4px; }
+  .update-status { flex: 1 1 160px; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-sub); overflow-wrap: anywhere; }
+  .update-status.bad { color: var(--danger-text); }
+  .update-status.good { color: var(--ok); }
+  .update-row .ghost { margin: 0; padding: 6px 12px; font-size: 13px; white-space: nowrap; }
+  .update-row .ghost[disabled] { color: var(--text-off); border-color: var(--line-strong); }
+  .update-msg { font-size: 12px; color: var(--text-muted); margin: 0 0 4px; overflow-wrap: anywhere; }
+  .sep { border-top: 1px solid var(--line); margin: 8px 0 2px; }
+  .updated { margin: 10px var(--gutter) 0; padding: 6px 6px 6px 12px; border-radius: var(--radius); background: var(--brand-soft); color: var(--brand); font-size: 13px; font-weight: 500; display: flex; gap: 8px; align-items: center; }
+  .updated span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .updated button { border: 0; background: transparent; color: inherit; width: 26px; height: 26px; padding: 0; border-radius: 6px; display: grid; place-items: center; flex: none; }
+  .updated button:hover { background: var(--brand-ring); }
+  .updated svg.i { width: 15px; height: 15px; }
 
   footer { flex: none; padding: 7px var(--gutter); background: var(--surface); border-top: 1px solid var(--line); color: var(--text-muted); font-size: 12px; display: flex; gap: 7px; align-items: center; min-width: 0; }
   footer #statusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -244,6 +257,7 @@
 </header>
 <div class="content" id="content">
   <div class="view" id="notif" role="tabpanel">
+    <div id="updated" class="updated" role="status" hidden></div>
     <div id="banner" class="banner" hidden></div>
     <div class="toolbar" id="toolbar"><span class="title" id="listTitle">Thông báo</span><span class="spacer"></span><button class="link-btn" id="markAll">Đánh dấu đã đọc tất cả</button></div>
     <main class="list" id="list"></main>
@@ -275,6 +289,7 @@
   var tabLocalAt = 0;
   var settingsLocalAt = 0;
   var listScroll = 0;
+  var dismissedUpdated = null; // bản đã bấm × (ẩn ngay, không chờ app)
 
   // ---- gửi lệnh sang Rust (hoặc giả lập khi chạy trong trình duyệt) ----
   function post(command) {
@@ -309,6 +324,8 @@
     alert: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>',
     download: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
     shortcut: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M10 8h4v4M14 8l-5 5"/></svg>',
+    check: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+    close: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
     power: '<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>'
   };
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -466,12 +483,28 @@
     var selected = tabButtons[tab] ? tabButtons[tab].button.id : '';
     $('notif').setAttribute('aria-labelledby', selected);
     $('chat').setAttribute('aria-labelledby', selected);
-    if (listView) { renderBanner(); renderList(view === 'legacy' ? tabDef(tab).category : 'notification'); }
+    if (listView) { renderUpdated(); renderBanner(); renderList(view === 'legacy' ? tabDef(tab).category : 'notification'); }
     else if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
     if (view === 'chat') renderChat();
     if (view === 'settings') renderSettings();
     renderStatus();
     if (focusedId && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
+  }
+
+  // Một dòng nhỏ đầu danh sách sau khi trợ lý vừa tự cập nhật; bấm × thì ẩn ngay và báo app.
+  function renderUpdated() {
+    var box = $('updated');
+    var version = typeof state.updatedTo === 'string' && state.updatedTo ? state.updatedTo : null;
+    box.textContent = '';
+    box.hidden = !version || version === dismissedUpdated;
+    if (box.hidden) return;
+    box.appendChild(el('span', { html: ICONS.check, style: 'display:contents', 'aria-hidden': 'true' }));
+    box.appendChild(el('span', { text: 'Đã cập nhật trợ lý lên bản ' + version }));
+    box.appendChild(el('button', { id: 'dismissUpdatedBtn', title: 'Ẩn', 'aria-label': 'Ẩn thông báo đã cập nhật', html: ICONS.close, onclick: function () {
+      dismissedUpdated = version;
+      post({ cmd: 'dismissUpdated' });
+      render();
+    } }));
   }
 
   function renderBanner() {
@@ -675,12 +708,41 @@
       box.appendChild(account);
     }
     var app = el('div', { class: 'group' }, [el('h2', { text: 'Trợ lý' })]);
+    renderUpdate(app);
+    app.appendChild(el('div', { class: 'sep' }));
     app.appendChild(el('p', { class: 'note', text: 'Thoát hẳn trợ lý trên máy này: biểu tượng nổi biến mất và bạn không nhận thông báo cho tới khi mở lại.' }));
     app.appendChild(el('button', { class: 'danger', id: 'quitBtn', onclick: function () { post({ cmd: 'quit' }); } }, [el('span', { html: ICONS.power, style: 'display:contents' }), el('span', { text: 'Thoát trợ lý' })]));
     box.appendChild(app);
-    var p = panelOf();
-    if (p && p.version) box.appendChild(el('div', { class: 'version', text: 'Trợ lý SVN ERP · phiên bản ' + p.version }));
     box.scrollTop = scrollTop;
+  }
+
+  // Phiên bản + tự cập nhật. Bản app cũ không có `update`: chỉ hiện phiên bản từ panel.version, không có nút kiểm tra.
+  var UPDATE_BUSY = { checking: true, downloading: true, installing: true };
+  function renderUpdate(group) {
+    var update = state.update && typeof state.update === 'object' ? state.update : null;
+    var p = panelOf();
+    var current = (update && update.current) || (p && p.version) || '';
+    if (!update) {
+      if (current) group.appendChild(el('div', { class: 'version', text: 'Phiên bản đang chạy: ' + current }));
+      return;
+    }
+    var latest = update.latest || '';
+    group.appendChild(el('div', { class: 'version', text: 'Phiên bản đang chạy: ' + (current || '—') + ' · Bản mới nhất: ' + (latest || '—') }));
+    var st = update.state;
+    var message = update.message || '';
+    var shown = latest || 'mới';
+    var text = { checking: 'Đang kiểm tra…', downloading: 'Đang tải bản ' + shown + '…', waiting: 'Đã tải bản ' + shown + ', sẽ cài khi bạn rảnh tay', installing: 'Đang cài bản ' + shown + ', trợ lý sẽ tự mở lại', upToDate: 'Đang dùng bản mới nhất' }[st] || '';
+    if (st === 'failed') text = message || 'Chưa cập nhật được';
+    var busy = UPDATE_BUSY[st] === true;
+    var status = el('span', { class: 'update-status' + (st === 'failed' ? ' bad' : st === 'upToDate' ? ' good' : ''), role: 'status' }, [
+      busy ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : null,
+      text ? el('span', { text: text }) : null
+    ]);
+    group.appendChild(el('div', { class: 'update-row' }, [
+      status,
+      el('button', { class: 'ghost', id: 'checkUpdateBtn', text: 'Kiểm tra bản mới', disabled: busy, onclick: function () { post({ cmd: 'checkUpdate' }); } })
+    ]));
+    if (message && st !== 'failed') group.appendChild(el('p', { class: 'update-msg', text: message }));
   }
 
   function renderStatus() {
@@ -749,6 +811,11 @@
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
+    if (command.cmd === 'dismissUpdated') m.updatedTo = null;
+    if (command.cmd === 'checkUpdate' && m.update) {
+      m.update = { current: m.update.current, latest: m.update.latest, state: 'checking', message: null };
+      setTimeout(function () { m.update = { current: m.update.current, latest: m.update.current, state: 'upToDate', message: null }; mockPush(); }, 1200);
+    }
     if (p) {
       if (command.cmd === 'tab') p.tab = command.tab;
       if (command.cmd === 'pin') p.pinned = command.pinned;
@@ -790,6 +857,7 @@
       linked: true, connected: true, accountName: 'Nguyễn Văn An', link: { state: 'idle' }, unreadTotal: 0,
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 128 }, badgeTotal: 0,
+      updatedTo: null, update: { current: '0.4.0', latest: '0.4.0', state: 'idle', message: null },
       panel: { tab: 'notification', pinned: false, large: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, version: '0.4.0' },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, items: [
@@ -824,6 +892,16 @@
     if (scenario === 'failed') { m.linked = false; m.link = { state: 'failed', message: 'Mã liên kết đã hết hạn. Hãy thử lại.' }; }
     if (scenario === 'offline') m.connected = false;
     if (scenario === 'paused') { m.paused = true; m.pausedUntil = m.nowSecs + 3600; }
+    var updates = {
+      'update-checking': { latest: null, state: 'checking', message: null },
+      'update-downloading': { latest: '0.5.0', state: 'downloading', message: null },
+      'update-waiting': { latest: '0.5.0', state: 'waiting', message: null },
+      'update-installing': { latest: '0.5.0', state: 'installing', message: null },
+      'update-uptodate': { latest: null, state: 'upToDate', message: 'Máy chủ chưa có bản phát hành.' },
+      'update-failed': { latest: '0.5.0', state: 'failed', message: 'Không tải được bản 0.5.0: chữ ký tệp không khớp. Sẽ thử lại sau.' }
+    };
+    if (scenario === 'updated') m.updatedTo = '0.4.0';
+    if (updates[scenario]) { updates[scenario].current = '0.4.0'; m.update = updates[scenario]; m.panel.settingsOpen = true; }
     if (scenario === 'empty') { m.categories.forEach(function (c) { c.items = []; c.unread = 0; }); m.chatUnread = { internal: 0, work: 0 }; }
     if (chatStates[scenario]) { m.panel.chat = chatStates[scenario]; m.panel.tab = 'internal'; }
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
@@ -831,7 +909,7 @@
     if (params.get('large') === '1') m.panel.large = true;
     if (params.get('tab')) m.panel.tab = params.get('tab');
     // legacy=1: giả bản app cũ (không có panel/chatUnread) để thử trang chịu được thiếu trường.
-    if (params.get('legacy') === '1') { delete m.panel; delete m.chatUnread; delete m.badgeTotal; if (params.get('tab')) tab = params.get('tab'); if (params.get('settings') === '1') showSettings = true; }
+    if (params.get('legacy') === '1') { delete m.panel; delete m.chatUnread; delete m.badgeTotal; delete m.update; delete m.updatedTo; if (params.get('tab')) tab = params.get('tab'); if (params.get('settings') === '1') showSettings = true; }
     mockPush();
   } else {
     post({ cmd: 'ready' });

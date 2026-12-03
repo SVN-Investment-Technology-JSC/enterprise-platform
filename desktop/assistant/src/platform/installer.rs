@@ -8,13 +8,16 @@ use std::process::Command;
 use std::time::Duration;
 
 use erp_assistant::engine::TokenStore;
-use erp_assistant::install::{self, InstallError, PROTOCOL_KEY};
+use erp_assistant::install::{self, ico_from_png, InstallError, ICON_FILE, PROTOCOL_KEY};
+use erp_assistant::system::{desktop_shortcut_plan, ShortcutPlan, DESKTOP_SHORTCUT, DESKTOP_SHORTCUT_FLAG};
 use erp_assistant::log;
 use erp_assistant::model::APP_VERSION;
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
-use super::{autostart, credential::CredentialStore, instance, shortcut, APP_ID};
+use super::{autostart, credential::CredentialStore, instance, shortcut, winsys, APP_ID};
+
+const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -45,10 +48,39 @@ fn register_protocol(exe: &str) -> std::io::Result<()> {
     command.set_value("", &install::protocol_command(exe))
 }
 
-/// Chép chính nó vào `%LOCALAPPDATA%\SVN ERP Assistant\` và đăng ký (giao thức, tự chạy, lối tắt, đánh dấu phiên bản).
-/// Bản đang chạy (nếu có) được yêu cầu thoát trước; chép qua tệp tạm rồi đổi tên nên cài đặt cũ không bao giờ bị hỏng giữa chừng,
-/// còn tệp dữ liệu (`notices.json`, `settings.json`...) không bị đụng tới.
-pub fn install_files() -> Result<(), InstallError> {
+/// Ghi `icon.ico` (logo) cạnh bản đã cài cho các lối tắt.
+fn write_icon(dir: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(dir).join(ICON_FILE);
+    erp_assistant::fsutil::write_atomic(&path, &ico_from_png(ICON_PNG, 192, 192)).ok().map(|_| path)
+}
+
+fn desktop_shortcut_path() -> Option<PathBuf> {
+    winsys::desktop_dir().map(|dir| dir.join(DESKTOP_SHORTCUT))
+}
+
+/// Shortcut "SVN ERP" ngoài Desktop (thư mục Desktop thật, kể cả khi OneDrive chuyển hướng). `force`: người dùng bấm "Tạo lại"
+/// (ghi đè). Không `force`: theo luật `desktop_shortcut_plan` (không ghi đè; tự cập nhật không tạo lại khi người dùng đã xoá).
+pub fn desktop_shortcut(update: bool, force: bool) -> Result<Option<PathBuf>, String> {
+    let local = local_app_data().ok_or("không có thư mục dữ liệu người dùng")?;
+    let dir = install::install_dir(&local);
+    let flag = PathBuf::from(&dir).join(DESKTOP_SHORTCUT_FLAG);
+    let lnk = desktop_shortcut_path().ok_or("không tìm được thư mục Desktop")?;
+    if !force && desktop_shortcut_plan(update, flag.is_file(), lnk.exists()) == ShortcutPlan::Skip {
+        if lnk.exists() {
+            let _ = std::fs::write(&flag, b"1");
+        }
+        return Ok(None);
+    }
+    let icon = write_icon(&dir);
+    shortcut::create(&lnk, &PathBuf::from(install::installed_exe(&local)), APP_ID, "Trợ lý SVN ERP", icon.as_deref()).map_err(|e| e.to_string())?;
+    let _ = std::fs::write(&flag, b"1");
+    Ok(Some(lnk))
+}
+
+/// Chép chính nó vào `%LOCALAPPDATA%\SVN ERP Assistant\` và đăng ký (giao thức, tự chạy, lối tắt Start Menu + Desktop, đánh dấu phiên
+/// bản). Bản đang chạy (nếu có) được yêu cầu thoát trước; chép qua tệp tạm rồi đổi tên nên cài đặt cũ không bao giờ bị hỏng giữa chừng,
+/// còn tệp dữ liệu (`notices.json`, `settings.json`...) không bị đụng tới. `update`: chạy từ tự cập nhật (`--update`).
+pub fn install_files(update: bool) -> Result<(), InstallError> {
     let local = local_app_data().ok_or(InstallError::NoProfile)?;
     let source = std::env::current_exe().map_err(|e| InstallError::CopyFailed(e.to_string()))?;
     let destination = PathBuf::from(install::installed_exe(&local));
@@ -77,12 +109,16 @@ pub fn install_files() -> Result<(), InstallError> {
     let exe = destination.display().to_string();
     register_protocol(&exe).map_err(|e| InstallError::RegisterFailed(format!("đường dẫn svnerp-assistant://: {e}")))?;
     autostart::set_for(&exe, true).map_err(|e| InstallError::RegisterFailed(format!("tự chạy: {e}")))?;
+    let icon = write_icon(&install::install_dir(&local));
     if let Some(app_data) = app_data() {
         let lnk = PathBuf::from(install::shortcut_path(&app_data));
-        if let Err(error) = shortcut::create(&lnk, &destination, APP_ID, "Trợ lý thông báo SVN ERP") {
+        if let Err(error) = shortcut::create(&lnk, &destination, APP_ID, "Trợ lý SVN ERP", icon.as_deref()) {
             // Thiếu lối tắt chỉ làm thông báo kém đẹp; không chặn cài đặt.
             log::warn(&format!("không tạo được lối tắt Start Menu: {error}"));
         }
+    }
+    if let Err(error) = desktop_shortcut(update, false) {
+        log::warn(&format!("không tạo được shortcut ngoài Desktop: {error}"));
     }
     Ok(())
 }
@@ -105,6 +141,12 @@ pub fn uninstall() -> Result<(), String> {
     CredentialStore.clear();
     if let Some(app_data) = app_data() {
         let _ = std::fs::remove_file(install::shortcut_path(&app_data));
+    }
+    // Shortcut Desktop: chỉ xoá khi chính app đã tạo (có cờ), không xoá nhầm lối tắt cùng tên của người dùng.
+    if let (Some(local), Some(lnk)) = (local_app_data(), desktop_shortcut_path()) {
+        if PathBuf::from(install::install_dir(&local)).join(DESKTOP_SHORTCUT_FLAG).is_file() {
+            let _ = std::fs::remove_file(lnk);
+        }
     }
     if let Some(local) = local_app_data() {
         let dir = install::install_dir(&local);

@@ -47,6 +47,10 @@ pub enum UiCommand {
     CreateShortcut,
     /// Thoát trợ lý (app hỏi xác nhận).
     Quit,
+    /// Nút "Kiểm tra bản mới" trong Cài đặt.
+    CheckUpdate,
+    /// Đóng dòng "Đã cập nhật trợ lý lên bản X".
+    DismissUpdated,
 }
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
@@ -83,6 +87,8 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "openInBrowser" => UiCommand::OpenInBrowser,
         "createShortcut" => UiCommand::CreateShortcut,
         "quit" => UiCommand::Quit,
+        "checkUpdate" => UiCommand::CheckUpdate,
+        "dismissUpdated" => UiCommand::DismissUpdated,
         _ => return None,
     })
 }
@@ -108,6 +114,7 @@ mod tests {
             ("toggleLarge", UiCommand::ToggleLarge), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
             ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
             ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
+            ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated),
         ] {
             assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"{text}"}}"#)), Some(command));
         }

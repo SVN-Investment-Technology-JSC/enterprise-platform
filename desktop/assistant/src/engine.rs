@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
 
 use crate::api::{self, Api, ApiError, NoticePage, PollResult};
@@ -79,6 +79,8 @@ pub trait Platform: Send + Sync {
     fn chat_load(&self, _url: &str) {}
     /// Tài khoản bị gỡ/đổi: xoá cookie phiên web của WebView chat, về trang trống.
     fn chat_reset(&self) {}
+    /// Không xin được phiên chat (mạng/server lỗi; app tự thử lại): để khung hiện thẻ "không tải được".
+    fn chat_error(&self, _message: &str) {}
     /// Số giây người dùng không đụng bàn phím/chuột (để chỉ tự cập nhật khi rảnh).
     fn idle_secs(&self) -> u64 {
         u64::MAX
@@ -150,6 +152,12 @@ pub enum Command {
     SetPinned(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
+    /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
+    CheckUpdate,
+    /// Đóng dòng "Đã cập nhật trợ lý lên bản X".
+    DismissUpdated,
+    /// Trạng thái tự cập nhật (nội bộ).
+    UpdateProgress(UpdateView),
     Shutdown,
 }
 
@@ -188,6 +196,24 @@ pub struct CategoryView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateView {
+    /// `idle` | `checking` | `downloading` | `waiting` (chờ người dùng rảnh) | `installing` | `upToDate` | `failed`.
+    pub state: &'static str,
+    /// Bản mới nhất server báo (nếu đã hỏi được).
+    pub latest: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatus {
+    pub current: &'static str,
+    #[serde(flatten)]
+    pub view: UpdateView,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatUnreadView {
     pub internal: usize,
     pub work: usize,
@@ -210,6 +236,10 @@ pub struct Snapshot {
     pub chat_unread: ChatUnreadView,
     /// Huy hiệu của biểu tượng nổi: Thông báo + Chat nội bộ + Chat công việc.
     pub badge_total: usize,
+    /// Phiên bản đang chạy, bản mới nhất, trạng thái tự cập nhật.
+    pub update: UpdateStatus,
+    /// Vừa tự cập nhật lên bản này (hiện một dòng trong tab Thông báo tới khi người dùng đóng).
+    pub updated_to: Option<String>,
 }
 
 enum LinkState {
@@ -245,6 +275,8 @@ struct State {
     chat_session_busy: bool,
     /// Số lần xin phiên liên tiếp chưa thấy trang chat chạy được (chặn vòng lặp hết hạn → xin lại).
     chat_session_failures: u32,
+    update: UpdateView,
+    updated_to: Option<String>,
 }
 
 impl State {
@@ -267,6 +299,8 @@ impl State {
             chat_focused: false,
             chat_session_busy: false,
             chat_session_failures: 0,
+            update: UpdateView { state: "idle", latest: None, message: None },
+            updated_to: None,
         }
     }
 
@@ -319,6 +353,8 @@ struct Inner {
     api: Api,
     state: Mutex<State>,
     tx: mpsc::UnboundedSender<Command>,
+    /// Đánh thức bộ tự cập nhật (nút "Kiểm tra bản mới").
+    update_now: Notify,
 }
 
 impl Inner {
@@ -377,12 +413,24 @@ impl Core {
         let settings = Settings::load(&cfg.dir.join("settings.json"));
         let store = NoticeStore::load(&cfg.dir.join("notices.json"));
         let linked = deps.tokens.load().is_some();
+        let mut state = State::new(store, settings, linked);
+        // Vừa tự cập nhật (bản chạy lần trước cũ hơn bản này): hiện "Đã cập nhật trợ lý lên bản X" một lần.
+        if state.settings.last_run_version.as_deref().is_some_and(|previous| crate::install::is_newer(APP_VERSION, previous)) {
+            state.updated_to = Some(APP_VERSION.to_owned());
+        }
+        state.settings.last_run_version = Some(APP_VERSION.to_owned());
+        // Đã chạy được bản bằng/mới hơn bản từng thử cài: thôi nhớ.
+        if state.settings.update_attempted.as_deref().is_some_and(|attempted| !crate::install::is_newer(attempted, APP_VERSION)) {
+            state.settings.update_attempted = None;
+        }
+        let _ = state.settings.save(&cfg.dir.join("settings.json"));
         let inner = Arc::new(Inner {
             api: Api::new(&cfg.base_url).with_os(&cfg.os),
-            state: Mutex::new(State::new(store, settings, linked)),
+            state: Mutex::new(state),
             cfg,
             deps,
             tx,
+            update_now: Notify::new(),
         });
         let runner = inner.clone();
         let thread = std::thread::Builder::new()
@@ -477,6 +525,8 @@ fn snapshot(state: &State) -> Snapshot {
             let chat = state.chat_unread_view();
             state.store.unread(Category::Notification) + chat.internal + chat.work
         },
+        update: UpdateStatus { current: APP_VERSION, view: state.update.clone() },
+        updated_to: state.updated_to.clone(),
     }
 }
 
@@ -555,8 +605,6 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         }
                         log::info("đã liên kết tài khoản");
                         inner.changed();
-                        // Khung chat đăng nhập theo tài khoản mới (mục 5b).
-                        inner.send(Command::ChatSession { next: chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) });
                     }
                     Command::Unlink => {
                         if let Some(task) = link_task.take() {
@@ -672,7 +720,7 @@ fn request_chat_session(inner: &Arc<Inner>, next: String) {
         (token, chat_session_delay(state.chat_session_failures))
     };
     // `next` từ ngoài: chỉ nhận trang của trợ lý (`/desktop/...`), còn lại về trang chat mặc định.
-    let next = if next.starts_with("/desktop/") && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
+    let next = if chat::is_assistant_page(&next) && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
     let api = inner.api.clone();
     let tx = inner.tx.clone();
     tokio::spawn(async move {
@@ -686,47 +734,87 @@ fn request_chat_session(inner: &Arc<Inner>, next: String) {
     });
 }
 
-/// Tự cập nhật (mục 5e): kiểm sau `first_delay` rồi mỗi `interval`; có bản mới thì tải, kiểm SHA-256, chờ người dùng rảnh rồi cài.
+fn update_progress(inner: &Inner, state: &'static str, latest: Option<&str>, message: Option<String>) {
+    inner.send(Command::UpdateProgress(UpdateView { state, latest: latest.map(str::to_owned), message }));
+}
+
+/// Tự cập nhật (mục 5e): kiểm sau `first_delay` rồi mỗi `interval` (hoặc ngay khi bấm "Kiểm tra bản mới"); có bản mới thì tải, kiểm
+/// SHA-256, chờ người dùng rảnh rồi cài. Không cập nhật nếu bản mới không lớn hơn bản đang chạy; bản đã thử cài mà vẫn chạy bản cũ thì
+/// không tự thử lại bản đó (chống vòng lặp tải → cài → chạy lại → tải), chỉ thử khi người dùng bấm kiểm tra.
 async fn updater(inner: Arc<Inner>) {
     let timing = inner.cfg.update;
-    tokio::time::sleep(timing.first_delay).await;
+    let mut manual = tokio::select! {
+        _ = tokio::time::sleep(timing.first_delay) => false,
+        _ = inner.update_now.notified() => true,
+    };
     loop {
-        match check_update(&inner).await {
-            Ok(Some(installer)) => {
-                while inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
-                    tokio::time::sleep(timing.idle_poll).await;
+        match check_update(&inner, manual).await {
+            Ok(Some((installer, version))) => {
+                update_progress(&inner, "waiting", Some(&version), None);
+                while !manual && inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
+                    tokio::select! {
+                        _ = tokio::time::sleep(timing.idle_poll) => {}
+                        // Bấm "Kiểm tra bản mới" khi đang chờ rảnh: cài ngay.
+                        _ = inner.update_now.notified() => manual = true,
+                    }
                 }
-                log::info("cài bản cập nhật mới");
+                update_progress(&inner, "installing", Some(&version), None);
+                {
+                    let mut state = inner.lock();
+                    state.settings.update_attempted = Some(version.clone());
+                    inner.persist(&state);
+                }
+                log::info(&format!("cài bản cập nhật {version}"));
                 inner.deps.platform.apply_update(&installer);
                 return;
             }
             Ok(None) => {}
-            Err(error) => log::warn(&format!("chưa cập nhật được: {error}")),
+            Err(error) => {
+                log::warn(&format!("chưa cập nhật được: {error}"));
+                let latest = inner.lock().update.latest.clone();
+                update_progress(&inner, "failed", latest.as_deref(), Some(error));
+            }
         }
-        tokio::time::sleep(timing.interval).await;
+        manual = tokio::select! {
+            _ = tokio::time::sleep(timing.interval) => false,
+            _ = inner.update_now.notified() => true,
+        };
     }
 }
 
-async fn check_update(inner: &Arc<Inner>) -> Result<Option<PathBuf>, String> {
+/// Kiểm và tải bản mới (nếu có). `Ok(Some((tệp, phiên bản)))`: bộ cài đã kiểm, sẵn sàng cài.
+async fn check_update(inner: &Arc<Inner>, manual: bool) -> Result<Option<(PathBuf, String)>, String> {
     let path = inner.cfg.dir.join(update::UPDATE_FILE);
     // Tệp của lần trước (đã cài xong hoặc bị bỏ): dọn.
     let _ = std::fs::remove_file(&path);
+    update_progress(inner, "checking", inner.lock().update.latest.as_deref(), None);
     let api = inner.api.clone();
     let latest = match tokio::task::spawn_blocking(move || api.latest()).await.map_err(|e| e.to_string())? {
         Ok(latest) => latest,
         // Server chưa có bản phát hành.
-        Err(ApiError::Server(503)) => return Ok(None),
+        Err(ApiError::Server(503)) => {
+            update_progress(inner, "upToDate", None, Some("Máy chủ chưa có bản phát hành.".into()));
+            return Ok(None);
+        }
         Err(error) => return Err(error.to_string()),
     };
     if !update::should_update(APP_VERSION, &latest) {
+        update_progress(inner, "upToDate", Some(&latest.version), None);
+        return Ok(None);
+    }
+    let attempted = inner.lock().settings.update_attempted.clone();
+    if !manual && attempted.as_deref() == Some(latest.version.as_str()) {
+        log::warn(&format!("đã thử cài bản {} nhưng vẫn chạy {APP_VERSION}: không tự thử lại", latest.version));
+        update_progress(inner, "failed", Some(&latest.version), Some(format!("Chưa cài được bản {}. Bấm \"Kiểm tra bản mới\" để thử lại.", latest.version)));
         return Ok(None);
     }
     log::info(&format!("có bản mới {} (đang chạy {APP_VERSION}), đang tải", latest.version));
+    update_progress(inner, "downloading", Some(&latest.version), None);
     let api = inner.api.clone();
     let bytes = tokio::task::spawn_blocking(move || api.installer(update::MAX_INSTALLER)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     update::verify(&bytes, &latest).map_err(|e| format!("bỏ bản tải về: {e}"))?;
     crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("không ghi được bộ cài: {e}"))?;
-    Ok(Some(path))
+    Ok(Some((path, latest.version)))
 }
 
 /// Các lệnh đổi trạng thái đơn giản (không cần giữ tác vụ nền).
@@ -736,6 +824,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut open: Option<String> = None;
     let mut open_chat: Option<ChatTarget> = None;
     let mut chat_load: Option<Secret> = None;
+    let mut chat_error: Option<String> = None;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
     {
@@ -897,10 +986,17 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     Err(ApiError::Unauthorized) => revoke = true,
                     Err(error) => {
                         log::warn(&format!("không xin được phiên chat: {error}"));
+                        chat_error = Some(match error {
+                            ApiError::Network(_) => "Không kết nối được máy chủ. Trợ lý sẽ tự thử lại.".to_owned(),
+                            _ => "Máy chủ chưa mở được chat. Trợ lý sẽ tự thử lại.".to_owned(),
+                        });
                         state.chat_session_failures = state.chat_session_failures.saturating_add(1);
                         if state.linked {
                             // Mạng/server lỗi: tự thử lại theo thời gian chờ tăng dần.
                             drop(state);
+                            if let Some(message) = chat_error.take() {
+                                inner.deps.platform.chat_error(&message);
+                            }
                             request_chat_session(inner, next);
                             inner.changed();
                             return;
@@ -911,6 +1007,15 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::SetPinned(pinned) => state.settings.pinned = pinned,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
+            Command::CheckUpdate => {
+                if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
+                    state.update.state = "checking";
+                    state.update.message = None;
+                    inner.update_now.notify_one();
+                }
+            }
+            Command::DismissUpdated => state.updated_to = None,
+            Command::UpdateProgress(view) => state.update = view,
             _ => {}
         }
         inner.persist(&state);
@@ -929,6 +1034,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if let Some(url) = chat_load {
         inner.deps.platform.chat_load(url.expose());
+    }
+    if let Some(message) = chat_error {
+        inner.deps.platform.chat_error(&message);
     }
     for toast in toasts {
         inner.deps.platform.toast(toast);

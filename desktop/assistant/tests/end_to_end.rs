@@ -1163,11 +1163,10 @@ fn trang_chat_xin_mo_ngoai_chi_nhan_dia_chi_hop_le() {
 }
 
 #[test]
-fn go_lien_ket_xoa_phien_web_cua_khung_chat_va_lien_ket_xong_thi_xin_phien() {
+fn go_lien_ket_xoa_phien_web_cua_khung_chat() {
     let server = Server::start(|_| {});
     let harness = Harness::new(&server, "chat-link");
     link_and_connect(&harness);
-    wait_until("liên kết xong tự xin phiên chat", 5, || server.state.lock().unwrap().web_sessions.len() == 1);
     assert_eq!(server.state.lock().unwrap().poll_bodies[0]["os"], "windows 11 (23H2, build 22631.4460)");
     harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 3, work: 1 }));
     harness.core().send(Command::Unlink);
@@ -1237,4 +1236,63 @@ fn sai_sha_hoac_khong_moi_hon_thi_khong_cai() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(server.state.lock().unwrap().installer_queries.is_empty(), "cùng phiên bản: không tải");
     assert!(harness.rec.updates.lock().unwrap().is_empty());
+}
+
+#[test]
+fn vua_cap_nhat_thi_hien_dong_da_cap_nhat_mot_lan() {
+    let server = Server::start(|_| {});
+    let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-updated-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), br#"{"lastRunVersion": "0.0.1"}"#).unwrap();
+    let mut harness = Harness::start(&server, dir, None);
+    let snapshot = harness.core().snapshot();
+    assert_eq!(snapshot.updated_to.as_deref(), Some(erp_assistant::model::APP_VERSION));
+    assert_eq!(snapshot.update.current, erp_assistant::model::APP_VERSION);
+    harness.core().send(Command::DismissUpdated);
+    wait_until("đóng dòng đã cập nhật", 3, || harness.core().snapshot().updated_to.is_none());
+    // Mở lại app (cùng bản): không hiện nữa.
+    harness.restart(&server);
+    assert_eq!(harness.core().snapshot().updated_to, None);
+}
+
+#[test]
+fn da_thu_cai_ban_do_ma_van_chay_ban_cu_thi_khong_tu_thu_lai_chi_khi_bam_kiem_tra() {
+    let server = Server::start(|srv| {
+        srv.installer = INSTALLER.to_vec();
+        srv.latest = Some(json!({"version": "999.0.0", "sha256": erp_assistant::update::sha256_hex(INSTALLER)}));
+    });
+    let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-loop-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Lần trước đã tải bản 999.0.0 và chạy bộ cài, nhưng bộ cài không đè được (vd tệp thực ra không mới hơn).
+    std::fs::write(dir.join("settings.json"), br#"{"updateAttempted": "999.0.0"}"#).unwrap();
+    let harness = Harness::start(&server, dir, None);
+    harness.rec.idle.store(9999, Ordering::SeqCst);
+    wait_until("đã hỏi bản mới nhất", 5, || server.state.lock().unwrap().latest_hits == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(server.state.lock().unwrap().installer_queries.is_empty(), "không tự tải lại bản đã thử");
+    let status = harness.core().snapshot().update;
+    assert_eq!((status.view.state, status.view.latest.as_deref()), ("failed", Some("999.0.0")));
+    // Người dùng bấm "Kiểm tra bản mới": thử lại ngay, cài ngay (không chờ rảnh).
+    harness.rec.idle.store(0, Ordering::SeqCst);
+    harness.core().send(Command::CheckUpdate);
+    wait_until("cài khi bấm kiểm tra", 5, || harness.rec.updates.lock().unwrap().len() == 1);
+    assert_eq!(harness.core().settings().update_attempted.as_deref(), Some("999.0.0"));
+}
+
+#[test]
+fn bam_kiem_tra_ban_moi_khi_da_moi_nhat() {
+    let server = Server::start(|srv| {
+        srv.latest = Some(json!({"version": erp_assistant::model::APP_VERSION, "sha256": erp_assistant::update::sha256_hex(INSTALLER)}));
+    });
+    let harness = Harness::new(&server, "update-check-now");
+    wait_until("lần kiểm tự động", 5, || server.state.lock().unwrap().latest_hits == 1);
+    wait_until("đã mới nhất", 3, || harness.core().snapshot().update.view.state == "upToDate");
+    harness.core().send(Command::CheckUpdate);
+    wait_until("kiểm ngay", 3, || server.state.lock().unwrap().latest_hits == 2);
+    wait_until("vẫn mới nhất", 3, || harness.core().snapshot().update.view.state == "upToDate");
+    assert!(server.state.lock().unwrap().installer_queries.is_empty());
+    let json = serde_json::to_value(harness.core().snapshot()).unwrap();
+    assert_eq!(json["update"]["current"], erp_assistant::model::APP_VERSION);
+    assert_eq!(json["update"]["latest"], erp_assistant::model::APP_VERSION);
+    assert_eq!(json["update"]["state"], "upToDate");
 }
