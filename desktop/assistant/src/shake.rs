@@ -49,6 +49,8 @@ pub struct Context {
     pub viewing: Option<Tab>,
     /// Số chưa đọc chat là số "sống" của trang chat (không phải đếm tạm trên máy).
     pub chat_live: bool,
+    /// Số vừa đổi vì phần bù lặng lẽ (lần đồng bộ đầu, mục cũ/đã đọc): chỉ ghi mốc, không rung.
+    pub quiet: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -65,6 +67,10 @@ impl ShakeGate {
             self.last_live = ctx.chat_live;
             return false;
         };
+        if ctx.quiet {
+            self.last_live = ctx.chat_live;
+            return false;
+        }
         let mut increased = now.increased(&before);
         // Số chat vừa chuyển từ đếm tạm sang số của trang chat: không phải tin mới, chỉ đổi nguồn.
         if ctx.chat_live != self.last_live {
@@ -116,7 +122,7 @@ mod tests {
     }
 
     fn ctx() -> Context {
-        Context { enabled: true, animations: true, viewing: None, chat_live: true }
+        Context { enabled: true, animations: true, viewing: None, chat_live: true, quiet: false }
     }
 
     #[test]
@@ -153,6 +159,14 @@ mod tests {
         assert!(!gate.observe(counts(2, 1, 1), Context { enabled: false, ..ctx() }, 40_000), "tắt cài đặt");
         assert!(!gate.observe(counts(3, 1, 1), Context { animations: false, ..ctx() }, 50_000), "Windows tắt hiệu ứng");
         assert!(gate.observe(counts(4, 1, 1), ctx(), 60_000), "bật lại thì rung");
+    }
+
+    #[test]
+    fn phan_bu_lang_le_khong_rung() {
+        let mut gate = ShakeGate::default();
+        gate.observe(counts(0, 0, 0), ctx(), 0);
+        assert!(!gate.observe(counts(20, 0, 0), Context { quiet: true, ..ctx() }, 10_000), "bù lần đầu 20 mục: không rung");
+        assert!(gate.observe(counts(21, 0, 0), ctx(), 20_000), "tin mới thật sau đó vẫn rung");
     }
 
     #[test]
