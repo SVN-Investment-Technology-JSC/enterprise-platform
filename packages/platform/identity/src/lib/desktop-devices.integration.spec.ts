@@ -81,9 +81,21 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     const devices = await service.listDevices(tenantId, userId);
     const mine = devices.find((device) => device.id === first.deviceId);
     expect(mine).toMatchObject({ deviceName: 'MAY-1 (tên thật)', appVersion: '0.3.0', os: 'windows' });
+    expect(first.userId).toBe(userId);
     // Chỉ lưu băm của khoá.
     const row = await pool.query(`SELECT token_hash FROM identity_schema.desktop_devices WHERE id = $1`, [first.deviceId]);
     expect(row.rows[0].token_hash).toBe(hashSecret(first.deviceToken));
+  });
+
+  it('mô tả mã dựng sẵn: trả người sở hữu mà không tiêu thụ mã; đã đổi hoặc hết hạn thì không còn', async () => {
+    const link = await service.createPreapprovedLink(tenantId, otherUserId);
+    expect(await service.describeInstallCode(link.deviceCode)).toEqual({ tenantId, userId: otherUserId });
+    expect(await service.describeInstallCode(link.deviceCode)).toEqual({ tenantId, userId: otherUserId });
+    expect(await service.describeInstallCode('x'.repeat(43))).toBeNull();
+    expect(await service.describeInstallCode('ngắn')).toBeNull();
+    const exchanged = await service.exchange(link.deviceCode, { deviceName: 'MAY-MO-TA' });
+    expect(exchanged.status === 'approved' && exchanged.userId).toBe(otherUserId);
+    expect(await service.describeInstallCode(link.deviceCode)).toBeNull();
   });
 
   it('từ chối, hết hạn, mã sai đều không cấp khoá', async () => {

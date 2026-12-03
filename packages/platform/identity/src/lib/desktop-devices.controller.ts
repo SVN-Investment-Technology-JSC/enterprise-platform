@@ -179,6 +179,20 @@ export class DesktopDevicesController {
       .end(bytes);
   }
 
+  /**
+   * App hỏi mã dựng sẵn này thuộc tài khoản nào (không tiêu thụ mã) để hỏi người dùng trước khi chuyển tài khoản của trợ lý.
+   * Mã là bằng chứng quyền: mã sai/hết hạn → 404.
+   */
+  @Post('link-codes/describe')
+  @HttpCode(200)
+  async describeLinkCode(@Body() body: { deviceCode?: unknown } | undefined, @Req() request: Request) {
+    this.throttle(this.tokenLimiter, request);
+    const owner = await this.devices.describeInstallCode(body?.deviceCode);
+    if (!owner) throw new NotFoundException('Mã liên kết không đúng hoặc đã hết hạn.');
+    const userName = await this.identity.tenantUserDisplayName(owner.tenantId, owner.userId).catch(() => undefined);
+    return { userId: owner.userId, ...(userName ? { userName } : {}) };
+  }
+
   @Get('devices')
   async list(@Req() request: Request) {
     const principal = await this.principal(request);

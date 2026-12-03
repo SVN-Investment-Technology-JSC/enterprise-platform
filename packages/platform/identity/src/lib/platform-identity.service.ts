@@ -270,6 +270,26 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
   }
 
+  /** Tên hiển thị của một người dùng công ty (cho hộp xác nhận chuyển tài khoản của trợ lý). Không tìm được thì `undefined`. */
+  async tenantUserDisplayName(tenantId: string, coreUserId: string): Promise<string | undefined> {
+    const tenant = await this.pool.query<{ secret_ref: string; database_name: string }>(
+      `SELECT db.secret_ref, db.database_name FROM tenancy_schema.tenants t
+         JOIN tenancy_schema.tenant_db_configs db ON db.tenant_id = t.id AND db.status = 'active'
+        WHERE t.id = $1 AND t.status = 'active'`,
+      [tenantId],
+    );
+    const target = tenant.rows[0];
+    const connectionString = target && this.tenantConnectionString(target.secret_ref, target.database_name);
+    if (!target || !connectionString) return undefined;
+    const tenantPool = createPostgresPool(connectionString, { max: 1, application_name: 'enterprise-platform:desktop-describe' });
+    try {
+      const user = await tenantPool.query<{ full_name: string }>(`SELECT full_name FROM core_schema.users WHERE id = $1`, [coreUserId]);
+      return user.rows[0]?.full_name;
+    } finally {
+      await tenantPool.end();
+    }
+  }
+
   /**
    * Phiên web cho cửa sổ chat của trợ lý máy tính (docs/desktop-assistant.md mục 5b): người đã liên kết máy, không cần mật khẩu
    * (khoá thiết bị đã được kiểm trước khi tới đây). Phiên gắn `desktop_device_id`: gỡ máy là phiên bị thu hồi (trigger 0016).

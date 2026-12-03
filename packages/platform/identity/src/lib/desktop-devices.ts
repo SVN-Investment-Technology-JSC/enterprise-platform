@@ -69,7 +69,7 @@ export type LinkTokenResult =
   | { readonly status: 'pending' }
   | { readonly status: 'denied' }
   | { readonly status: 'expired' }
-  | { readonly status: 'approved'; readonly deviceToken: string; readonly deviceId: string };
+  | { readonly status: 'approved'; readonly deviceToken: string; readonly deviceId: string; readonly userId: string };
 
 export interface DesktopDevice {
   readonly id: string;
@@ -235,6 +235,19 @@ export class DesktopDevicesService {
     return (found.rowCount ?? 0) > 0;
   }
 
+  /** Mã cài đã duyệt sẵn thuộc ai (tenant, người dùng), KHÔNG tiêu thụ mã. App dùng để hỏi trước khi chuyển tài khoản. */
+  async describeInstallCode(deviceCode: unknown): Promise<{ tenantId: string; userId: string } | null> {
+    if (typeof deviceCode !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(deviceCode)) return null;
+    const found = await this.db.query<{ tenant_id: string; core_user_id: string }>(
+      `SELECT tenant_id, core_user_id FROM identity_schema.desktop_link_requests
+        WHERE device_code_hash = $1 AND status = 'approved' AND expires_at > $2::timestamptz
+          AND tenant_id IS NOT NULL AND core_user_id IS NOT NULL`,
+      [hashSecret(deviceCode), this.now().toISOString()],
+    );
+    const row = found.rows[0];
+    return row ? { tenantId: row.tenant_id, userId: row.core_user_id } : null;
+  }
+
   /**
    * App hỏi kết quả bằng mã bí mật. Đã duyệt thì tạo máy và trả khoá MỘT lần (yêu cầu chuyển sang `consumed`; hỏi lại sau đó
    * coi như hết hạn). Dùng khoá hàng để hai lần hỏi cùng lúc không tạo hai máy.
@@ -302,7 +315,7 @@ export class DesktopDevicesService {
            ORDER BY created_at DESC OFFSET $3)`,
       [request.tenant_id, request.core_user_id, MAX_DEVICES_PER_USER, now],
     );
-    return { status: 'approved', deviceToken, deviceId: created.rows[0].id };
+    return { status: 'approved', deviceToken, deviceId: created.rows[0].id, userId: request.core_user_id };
   }
 
   /**

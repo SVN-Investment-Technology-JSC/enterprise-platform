@@ -23,6 +23,7 @@ function build() {
     createPreapprovedLink: jest.fn().mockResolvedValue({ deviceCode: 'pre', expiresIn: 900 }),
     isInstallCodeLive: jest.fn().mockResolvedValue(true),
     revokeSelf: jest.fn().mockResolvedValue(true),
+    describeInstallCode: jest.fn().mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1' }),
     createWebHandoff: jest.fn().mockResolvedValue({ code: 'C'.repeat(43), next: '/desktop/chat' }),
     redeemWebHandoff: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1', next: '/desktop/chat?tab=work' }),
     listDevices: jest.fn().mockResolvedValue([]),
@@ -31,6 +32,7 @@ function build() {
   };
   const identity = {
     verifyTenantSession: jest.fn().mockResolvedValue(principal),
+    tenantUserDisplayName: jest.fn().mockResolvedValue('Nguyễn Văn An'),
     createDesktopWebSession: jest.fn().mockResolvedValue({ principal, accessToken: 'at', refreshToken: 'rt', csrfToken: 'ct' }),
   };
   const controller = new DesktopDevicesController(devices as unknown as DesktopDevicesService, identity as unknown as PlatformIdentityService);
@@ -173,6 +175,16 @@ describe('DesktopDevicesController', () => {
     identity.createDesktopWebSession.mockRejectedValueOnce(new UnauthorizedException());
     await controller.redeemWebSession('C'.repeat(43), request(), response);
     expect(redirects.at(-1)).toEqual([303, '/desktop/chat?expired=1']);
+  });
+
+  it('mô tả mã dựng sẵn: trả người sở hữu (không tiêu thụ mã), mã sai thì 404, lỗi tra tên thì vẫn trả userId', async () => {
+    const { controller, devices, identity } = build();
+    await expect(controller.describeLinkCode({ deviceCode: 'D'.repeat(43) }, request())).resolves.toEqual({ userId: 'user-1', userName: 'Nguyễn Văn An' });
+    identity.tenantUserDisplayName.mockRejectedValueOnce(new Error('db'));
+    await expect(controller.describeLinkCode({ deviceCode: 'D'.repeat(43) }, request())).resolves.toEqual({ userId: 'user-1' });
+    devices.describeInstallCode.mockResolvedValue(null);
+    await expect(controller.describeLinkCode({ deviceCode: 'sai' }, request())).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.describeLinkCode(undefined, request())).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {
