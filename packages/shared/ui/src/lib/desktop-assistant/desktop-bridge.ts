@@ -1,6 +1,12 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import { SESSION_EXPIRED_EVENT } from '../auth-fetch';
+
 /**
- * Cầu nối giữa trang `/desktop/chat` và app trợ lý máy tính (WebView2), hợp đồng `docs/desktop-assistant.md` mục 5a. Phần này là
- * logic thuần (không React): nhận diện app, đọc/ghi tham số trang, kiểm tin từ app, phân loại liên kết người dùng bấm.
+ * Cầu nối giữa các trang của trợ lý máy tính (`/desktop/chat`, `/desktop/xu-ly/<id>`) và app (WebView2), hợp đồng
+ * `docs/desktop-assistant.md` mục 5a, 5f: nhận diện app, đọc/ghi tham số trang, kiểm tin từ app, phân loại liên kết người dùng bấm,
+ * và hai hook dùng chung (chặn liên kết ra ngoài, báo phiên hết hạn).
  */
 
 /** Hai tab của cửa sổ chat theo hợp đồng (khác tên nội bộ `messages`/`work` của khung chat web). */
@@ -26,7 +32,11 @@ export type DesktopBridgeOutbound =
       readonly visible: boolean;
     }
   | { readonly type: 'open-external'; readonly url: string }
-  | { readonly type: 'session-expired' };
+  | { readonly type: 'session-expired' }
+  /** Trang xử lý hồ sơ (5f): người dùng vừa duyệt/từ chối/trả về… xong; app quay về danh sách và đánh dấu thông báo đã xử lý. */
+  | { readonly type: 'case-done'; readonly instanceId: string; readonly action: string }
+  /** Trang xử lý hồ sơ (5f): người dùng bấm nút quay lại. */
+  | { readonly type: 'back' };
 
 /** App → trang. */
 export type DesktopBridgeInbound =
@@ -60,8 +70,15 @@ export function getDesktopHost(win: Window | undefined = typeof window === 'unde
  * Cú bấm thật của người dùng, không phải code tự tạo thẻ `<a>` rồi gọi `click()` để tải tệp (đường tải tệp của chat làm vậy, và
  * phải để WebView tự tải). Tách thành hàm riêng để kiểm thử thay được (môi trường thử không tạo được sự kiện "thật").
  */
+let userGesture: (event: Event) => boolean = (event) => event.isTrusted;
+
 export function isUserGesture(event: Event): boolean {
-  return event.isTrusted;
+  return userGesture(event);
+}
+
+/** Chỉ dùng trong kiểm thử: thay phép kiểm cú bấm thật (vắng = trả về mặc định). */
+export function setUserGestureCheckForTest(check?: (event: Event) => boolean): void {
+  userGesture = check ?? ((event) => event.isTrusted);
 }
 
 /** Gửi cho app; không có app (trình duyệt) hay app lỗi thì bỏ qua, không bao giờ làm hỏng trang. */
@@ -199,4 +216,78 @@ export function classifyWindowOpen(href: string, origin: string): LinkAction {
     return { kind: 'ignore' };
   }
   return { kind: 'ignore' };
+}
+
+/**
+ * Trong trợ lý: cú bấm liên kết thật của người dùng (và `window.open`) không được kéo cửa sổ của app sang trang khác. Liên kết tới đoạn
+ * chat gọi `onChatTarget` nếu trang có chat (cửa sổ chat), không thì đưa nguyên liên kết cho app (app mở đúng cửa sổ chat). Tải tệp do
+ * code tạo thẻ `<a>` rồi bấm thì để WebView tự tải. Thả tệp ra ngoài vùng nhận thả bị chặn để WebView không mở tệp thay trang.
+ * `host` vắng (trình duyệt thường) thì không làm gì.
+ */
+export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChatTarget?: (target: DesktopChatTarget) => void): void {
+  const chatTarget = useRef(onChatTarget);
+  chatTarget.current = onChatTarget;
+  useEffect(() => {
+    if (!host) return undefined;
+    const origin = window.location.origin;
+    const handle = (action: LinkAction): boolean => {
+      if (action.kind === 'ignore') return false;
+      if (action.kind === 'chat' && chatTarget.current) chatTarget.current(action.target);
+      else postToHost(host, { type: 'open-external', url: action.kind === 'external' ? action.url : chatLink(action.target) });
+      return true;
+    };
+    const onClick = (event: MouseEvent) => {
+      if (!isUserGesture(event) || event.defaultPrevented) return;
+      const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor || anchor.hasAttribute('download')) return;
+      const href = anchor.getAttribute('href') ?? '';
+      if (handle(classifyLink(href, origin))) event.preventDefault();
+    };
+    const originalOpen = window.open;
+    window.open = ((url?: string | URL) => {
+      if (url) handle(classifyWindowOpen(String(url), origin));
+      return null;
+    }) as typeof window.open;
+    const onDragOver = (event: DragEvent) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    };
+    const onDrop = (event: DragEvent) => {
+      if (!event.defaultPrevented) event.preventDefault();
+    };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('auxclick', onClick, true);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('auxclick', onClick, true);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+      window.open = originalOpen;
+    };
+  }, [host]);
+}
+
+/** Liên kết chuẩn tới một đoạn chat (dạng của thông báo chat): app nhận ra và mở đúng đoạn trong cửa sổ chat (mục 5d). */
+export function chatLink(target: DesktopChatTarget): string {
+  if (target.tab === 'work' && target.work) return `/dashboard#chat/work/${target.work}`;
+  if (target.tab === 'internal' && target.conversation) return `/dashboard#chat/${target.conversation}`;
+  return `${DESKTOP_CHAT_PATH}${chatSearch(target, false)}`;
+}
+
+/**
+ * Gọi `onExpired` khi phiên chắc chắn đã hết: `authFetch` gặp 401 mà máy chủ từ chối làm mới (sự kiện `SESSION_EXPIRED_EVENT`).
+ * Chỉ khi có app; trang tự lo phần hiển thị.
+ */
+export function useDesktopSessionExpired(host: DesktopHost | null | undefined, onExpired: () => void): void {
+  const callback = useRef(onExpired);
+  callback.current = onExpired;
+  useEffect(() => {
+    if (!host) return undefined;
+    const listener = () => callback.current();
+    window.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, listener);
+  }, [host]);
 }

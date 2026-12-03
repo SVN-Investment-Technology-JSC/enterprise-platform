@@ -2,6 +2,7 @@
 import type { ChatConversationView, MyProfile } from '@enterprise-platform/contracts-chat';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { setUserGestureCheckForTest } from '@enterprise-platform/shared-ui';
 import { DesktopChat } from './desktop-chat';
 
 const mockProviderProps: { last?: { toasts?: boolean; realtimeClient?: string; onSessionRevoked?: unknown } } = {};
@@ -65,7 +66,7 @@ jest.mock('./push-client', () => ({
 }));
 // Cú bấm trong jsdom luôn "không thật"; thay phép kiểm để giả lập người dùng bấm.
 const mockGesture = { trusted: true };
-jest.mock('./desktop-bridge', () => ({ ...jest.requireActual('./desktop-bridge'), isUserGesture: () => mockGesture.trusted }));
+setUserGestureCheckForTest(() => mockGesture.trusted);
 
 // Khung chat thật đã có test riêng; ở đây chỉ cần soi trạng thái và có vài liên kết để bấm.
 jest.mock('./chat-panel', () => ({

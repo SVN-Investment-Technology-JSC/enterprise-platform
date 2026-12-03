@@ -34,3 +34,4 @@ export * from './lib/desktop-assistant/use-desktop-install';
 export * from './lib/desktop-assistant/desktop-install-steps';
 export * from './lib/desktop-assistant/desktop-assistant-invite';
 export * from './lib/desktop-assistant/desktop-assistant-login-invite';
+export * from './lib/desktop-assistant/desktop-bridge';

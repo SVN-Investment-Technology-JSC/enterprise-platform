@@ -1,27 +1,27 @@
 'use client';
 
 import type { MyProfile } from '@enterprise-platform/contracts-chat';
-import { NotificationProvider, SESSION_EXPIRED_EVENT, SessionKeepAlive } from '@enterprise-platform/shared-ui';
+import {
+  DESKTOP_CHAT_PATH,
+  NotificationProvider,
+  SessionKeepAlive,
+  chatSearch,
+  getDesktopHost,
+  parseChatLocation,
+  parseHostMessage,
+  postToHost,
+  useDesktopLinkGuard,
+  useDesktopSessionExpired,
+  type DesktopChatLocation,
+  type DesktopChatTab,
+  type DesktopChatTarget,
+  type DesktopHost,
+} from '@enterprise-platform/shared-ui';
 import { Loader2, MessageCircle, RefreshCw } from 'lucide-react';
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChatApiError, chatApi } from './chat-api';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
 import { ChatPanel } from './chat-panel';
-import {
-  DESKTOP_CHAT_PATH,
-  chatSearch,
-  classifyLink,
-  classifyWindowOpen,
-  getDesktopHost,
-  isUserGesture,
-  parseChatLocation,
-  parseHostMessage,
-  postToHost,
-  type DesktopChatLocation,
-  type DesktopChatTab,
-  type DesktopChatTarget,
-  type DesktopHost,
-} from './desktop-bridge';
 import styles from './desktop-chat.module.scss';
 
 const toChatTab = (tab: DesktopChatTab): ChatTab => (tab === 'work' ? 'work' : 'messages');
@@ -84,12 +84,7 @@ export function DesktopChat({ search }: { readonly search: string }) {
   }, [expire, loadProfile, location.expired]);
 
   // API trả 401 mà làm mới phiên bị máy chủ từ chối: báo app xin phiên mới (app tải lại trang).
-  useEffect(() => {
-    if (host === undefined) return undefined;
-    const onExpired = () => expire(host);
-    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
-    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
-  }, [expire, host]);
+  useDesktopSessionExpired(host, () => expire(host));
 
   if (host === undefined || phase.kind === 'loading') {
     return (
@@ -270,49 +265,9 @@ function DesktopChatSync({
     postToHost(host, message);
   }, [conversation, desktopTab, host, loaded, visible, work]);
 
-  // Trong trợ lý: liên kết người dùng bấm (hoặc `window.open`) không được kéo cửa sổ chat sang trang khác.
-  useEffect(() => {
-    if (!host) return undefined;
-    const origin = window.location.origin;
-    const onClick = (event: MouseEvent) => {
-      // Tải tệp do code tạo thẻ `<a>` rồi bấm (không phải người dùng bấm): để WebView tải về như web.
-      if (!isUserGesture(event) || event.defaultPrevented) return;
-      const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!anchor || anchor.hasAttribute('download')) return;
-      const action = classifyLink(anchor.getAttribute('href') ?? '', origin);
-      if (action.kind === 'ignore') return;
-      event.preventDefault();
-      if (action.kind === 'chat') openTarget(action.target);
-      else postToHost(host, { type: 'open-external', url: action.url });
-    };
-    const originalOpen = window.open;
-    window.open = ((url?: string | URL) => {
-      const action = url ? classifyWindowOpen(String(url), origin) : ({ kind: 'ignore' } as const);
-      if (action.kind === 'chat') openTarget(action.target);
-      else if (action.kind === 'external') postToHost(host, { type: 'open-external', url: action.url });
-      return null;
-    }) as typeof window.open;
-    // Thả tệp ra ngoài ô soạn: WebView sẽ mở tệp thay cho trang chat; chặn lại (ô soạn tự xử lý phần thả vào nó).
-    const onDragOver = (event: DragEvent) => {
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
-    };
-    const onDrop = (event: DragEvent) => {
-      if (!event.defaultPrevented) event.preventDefault();
-    };
-    document.addEventListener('click', onClick, true);
-    document.addEventListener('auxclick', onClick, true);
-    window.addEventListener('dragover', onDragOver);
-    window.addEventListener('drop', onDrop);
-    return () => {
-      document.removeEventListener('click', onClick, true);
-      document.removeEventListener('auxclick', onClick, true);
-      window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('drop', onDrop);
-      window.open = originalOpen;
-    };
-  }, [host, openTarget]);
+  // Trong trợ lý: liên kết người dùng bấm (hoặc `window.open`) không được kéo cửa sổ chat sang trang khác; liên kết tới đoạn chat
+  // mở ngay tại chỗ.
+  useDesktopLinkGuard(host, openTarget);
 
   return null;
 }
