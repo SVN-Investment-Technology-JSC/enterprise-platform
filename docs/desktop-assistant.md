@@ -217,6 +217,15 @@ Chưa có `after` thì lấy 100 mục mới nhất.
 → `{ "items": [Notice...] (cũ → mới), "hasMore": true|false }`, trong đó `hasMore` = còn mục cũ hơn nữa. Không có `before` mà có `category` thì
 trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã dọn) hoặc không phải của người này thì trả rỗng, `hasMore: false`. Có mục bỏ lỡ thì app hiện **một** thông báo tóm tắt "Bạn có N thông báo mới", không báo từng mục.
 
+### 3b. Thông báo CŨ và trạng thái đã đọc (core 0035)
+
+- Hộp trợ lý bù thông báo chuông CŨ từ chuông của web (`notification_schema.notifications`, 14 ngày gần nhất, tối đa 200 mục, bỏ mục đã hết
+  hạn): khi app đồng bộ lần đầu (không có `after`) hoặc khi hộp của người đó chưa có mục chuông nào gắn nguồn. Mã mục =
+  `stableUuid('n:' + id chuông)`, giống hệt khi giao trực tiếp, nên không trùng.
+- Mỗi mục trả thêm `read: true` khi đã đọc (đọc trên web từ trước, hoặc đọc trên web sau đó: server đọc trạng thái hiện tại của chuông gốc).
+  Vắng `read` = chưa đọc. App: mục mới về mà `read: true` thì ghi là đã đọc, KHÔNG tính vào chưa đọc, KHÔNG bắn toast.
+- Mục bù về qua `GET notices` (không qua socket) nên không bao giờ có `alert`.
+
 ## 4. Cửa sổ danh sách (app)
 
 - **Tải dần khi cuộn** (dữ liệu nhiều vẫn mượt): mỗi tab chỉ vẽ một "cửa sổ" 30 mục mới nhất. Kéo gần cuối thì giao diện gửi `{cmd:"more",category}`;
@@ -374,6 +383,22 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   mã) thì báo "Đã chuyển sang tài khoản này"; thẻ mời tự đóng sau 3 giây. Sau 15 giây chưa thấy: một dòng "Chưa thấy trợ lý? Cài trợ lý".
 - Yêu cầu phía app: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` thì đổi sang tài khoản trong mã (sau xác nhận), xoá dữ liệu cục bộ
   và phiên web của tài khoản cũ rồi nạp lại khung. Máy chủ phải tạo máy MỚI cho tài khoản mới (web nhận biết bằng id máy mới).
+
+### 5j. Nhắc cài / chuyển theo từng MÁY (web)
+
+- Trình duyệt nhớ **dấu máy** `ep-desktop-assistant-device` = `{ deviceId, at }` (localStorage, toàn trình duyệt, không theo người dùng):
+  ghi khi trình duyệt này thấy một máy MỚI xuất hiện sau luồng cài, chuyển tài khoản, hoặc liên kết bằng mã mở từ chính trợ lý
+  (`/account/desktop-assistant?code=…`). Gỡ đúng máy đó ở trang trợ lý thì xoá dấu. Cờ cũ `ep-desktop-assistant-linked` bị xoá.
+- Thẻ sau đăng nhập (Windows, không khung nhúng), kiểm mỗi lần tải trang (kết quả nhớ 5 phút theo người dùng + id máy):
+  - không có dấu → nhắc cài ngay ("Cài trợ lý cho máy này"), kể cả khi tài khoản có máy ở nơi khác;
+  - có dấu → `GET /api/auth/v1/desktop/devices/:id/status`: `mine` không nhắc; `other` nhắc chuyển ngay ("Trợ lý trên máy này đang dùng
+    tài khoản khác." + "Chuyển sang tài khoản này" + "Để sau"); `gone` xoá dấu, nhắc cài; hỏi lỗi thì không nhắc.
+  - "Để sau" ẩn 2 ngày THEO NGƯỜI DÙNG; bỏ qua không bấm thì lần tải sau vẫn hỏi; đóng bằng X thì thôi trong phiên tab; đang cài/chuyển
+    (30 phút) thì không nhắc chồng.
+- Thẻ ở trang đăng nhập: chỉ hiện khi KHÔNG có dấu máy.
+- **Tránh báo trùng**: khi trạng thái là `mine`, trình duyệt thôi Web Push chat cho người đó (ghi cờ `ep-desktop-assistant-push-off:<userId>`,
+  xoá đăng ký phía máy chủ `DELETE /api/platform/v1/push/subscription` rồi huỷ ở trình duyệt; `syncPushSubscription` không đăng ký lại).
+  Trạng thái `other`/`gone` hoặc không có dấu thì bỏ cờ, lần mở trang sau Web Push đăng ký lại như cũ. Không đụng app mobile (FCM).
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 

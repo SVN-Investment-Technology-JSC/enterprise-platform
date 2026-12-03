@@ -33,9 +33,34 @@ export interface AssistantNotice {
   readonly link: string;
   readonly occurredAt: string;
   readonly alert: boolean;
+  /** Đã đọc (trên chuông của web, hoặc đã đọc lúc bù thông báo cũ). Vắng = chưa biết, coi như chưa đọc. */
+  readonly read?: boolean;
 }
 
-export type DraftNotice = Omit<AssistantNotice, 'alert'>;
+export type DraftNotice = Omit<AssistantNotice, 'alert' | 'read'> & {
+  /** Mã thông báo chuông gốc (`notification_schema.notifications.id`), chỉ có ở mục loại `notification`. */
+  readonly sourceId?: string;
+};
+
+/** Bù thông báo chuông CŨ vào hộp trợ lý: trong chừng này ngày gần đây, tối đa chừng này mục. */
+export const BACKFILL_DAYS = 14;
+export const BACKFILL_LIMIT = 200;
+
+/** Bản ghi chuông (dạng của module Thông báo) → thông báo trợ lý; dùng chung cho thông báo mới và bù thông báo cũ. */
+export function bellNotice(record: Partial<NotificationRecord>, occurredAt: string): DraftNotice | undefined {
+  if (typeof record.id !== 'string' || !record.id) return undefined;
+  const title = clip(record.title, TITLE_MAX);
+  if (!title) return undefined;
+  return {
+    id: `n:${record.id}`,
+    sourceId: UUID.test(record.id) ? record.id : undefined,
+    category: 'notification',
+    title,
+    body: clip(record.body, BODY_MAX),
+    link: safeLink(notificationDeepLink(typeof record.deepLink === 'string' ? record.deepLink : undefined)) ?? FALLBACK_LINK,
+    occurredAt,
+  };
+}
 
 export const ASSISTANT_NOTICE_EVENT = 'assistant.notice';
 export const ASSISTANT_REVOKED_EVENT = 'assistant.revoked';
@@ -81,23 +106,12 @@ export interface DraftFor {
 export function draftsFromBell(event: IntegrationEventEnvelope): DraftFor[] {
   const envelope = event.payload as { event?: unknown; userId?: unknown; occurredAt?: unknown; data?: unknown } | null;
   if (!envelope || envelope.event !== 'notification.created' || typeof envelope.userId !== 'string' || !envelope.userId) return [];
-  const record = envelope.data as Partial<NotificationRecord> | null;
-  if (!record || typeof record.id !== 'string' || !record.id) return [];
-  const title = clip(record.title, TITLE_MAX);
-  if (!title) return [];
-  return [
-    {
-      userId: envelope.userId.toLowerCase(),
-      notice: {
-        id: `n:${record.id}`,
-        category: 'notification',
-        title,
-        body: clip(record.body, BODY_MAX),
-        link: safeLink(notificationDeepLink(typeof record.deepLink === 'string' ? record.deepLink : undefined)) ?? FALLBACK_LINK,
-        occurredAt: typeof envelope.occurredAt === 'string' ? envelope.occurredAt : event.occurredAt,
-      },
-    },
-  ];
+  // Bản ghi chuông nằm trong `data.notification` (notification_events.payload của module Thông báo); chấp nhận cả dạng phẳng cũ.
+  const data = envelope.data as { notification?: Partial<NotificationRecord> } & Partial<NotificationRecord> | null;
+  const record = (data && typeof data.notification === 'object' && data.notification ? data.notification : data) as Partial<NotificationRecord> | null;
+  if (!record) return [];
+  const notice = bellNotice(record, typeof envelope.occurredAt === 'string' ? envelope.occurredAt : event.occurredAt);
+  return notice ? [{ userId: envelope.userId.toLowerCase(), notice }] : [];
 }
 
 /** Tin chat nội bộ (`core.chat.message`) → một thông báo cho mỗi người nhận (trừ người gửi). */
@@ -153,6 +167,9 @@ export interface AssistantInbox {
   /** Ghi một thông báo; `false` khi đã có (người, id) này rồi, hoặc khi chưa có bảng (công ty chưa được nâng cấp). */
   add(tenantId: string, userId: string, notice: DraftNotice): Promise<boolean>;
 }
+
+/** Ngày giờ ISO an toàn từ giá trị của PostgreSQL. */
+const iso = (value: Date | string | null | undefined): string | undefined => (value ? new Date(value).toISOString() : undefined);
 
 export interface AssistantDeliveryDeps {
   /** Những người trong công ty đang có ít nhất một máy liên kết. */
@@ -229,6 +246,29 @@ export class RealtimeAssistantDelivery {
 export class PostgresAssistantInbox implements AssistantInbox {
   /** Dọn (quá 14 ngày hoặc quá 500 mục mỗi người) mỗi chừng này lần ghi, không phải mỗi lần. */
   private writes = 0;
+  /** Công ty chưa chạy migration core 0035 (chưa có cột source_id/read_at) hay chưa có bảng chuông: đọc như cũ, không có `read`. */
+  private readonly legacy = new Set<string>();
+
+  private columns(tenantId: string): string {
+    return this.legacy.has(tenantId) ? 'd.id, d.category, d.title, d.body, d.link, d.occurred_at, d.seq' : NOTICE_COLUMNS;
+  }
+
+  private from(tenantId: string): string {
+    return this.legacy.has(tenantId) ? 'core_schema.desktop_notices d' : NOTICE_FROM;
+  }
+
+  /** Lỗi do thiếu cột/bảng của phần "đã đọc" thì chuyển sang đọc như cũ và chạy lại MỘT lần. */
+  private async withReadFallback<T>(tenantId: string, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      const failure = error as { code?: string; message?: string } | null;
+      const readStateMissing = failure?.code === '42703' || (failure?.code === '42P01' && /notification_schema/.test(failure.message ?? ''));
+      if (this.legacy.has(tenantId) || !readStateMissing) throw error;
+      this.legacy.add(tenantId);
+      return run();
+    }
+  }
 
   constructor(
     private readonly pool: (tenantId: string) => Promise<Pick<Pool, 'query'>>,
@@ -238,12 +278,24 @@ export class PostgresAssistantInbox implements AssistantInbox {
   async add(tenantId: string, userId: string, notice: DraftNotice): Promise<boolean> {
     const pool = await this.pool(tenantId);
     try {
-      const result = await pool.query(
-        `INSERT INTO core_schema.desktop_notices (id, user_id, category, title, body, link, occurred_at)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::timestamptz)
-         ON CONFLICT (user_id, id) DO NOTHING`,
-        [notice.id, userId, notice.category, notice.title, notice.body, notice.link, notice.occurredAt],
-      );
+      const values = [notice.id, userId, notice.category, notice.title, notice.body, notice.link, notice.occurredAt];
+      const result = await pool
+        .query(
+          `INSERT INTO core_schema.desktop_notices (id, user_id, category, title, body, link, occurred_at, source_id)
+           VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::timestamptz, $8::uuid)
+           ON CONFLICT (user_id, id) DO NOTHING`,
+          [...values, notice.sourceId ?? null],
+        )
+        .catch((error: unknown) => {
+          // 42703: công ty chưa chạy migration core 0035 (chưa có cột source_id): ghi như cũ.
+          if ((error as { code?: string } | null)?.code !== '42703') throw error;
+          return pool.query(
+            `INSERT INTO core_schema.desktop_notices (id, user_id, category, title, body, link, occurred_at)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::timestamptz)
+             ON CONFLICT (user_id, id) DO NOTHING`,
+            values,
+          );
+        });
       this.writes += 1;
       if (this.writes % this.sweepEvery === 0) void this.sweep(pool, userId).catch(() => undefined);
       return (result.rowCount ?? 0) > 0;
@@ -254,9 +306,66 @@ export class PostgresAssistantInbox implements AssistantInbox {
     }
   }
 
+  /**
+   * Thông báo chuông CŨ (trước khi liên kết máy, hoặc trước khi trợ lý nhận được chuông) cũng phải có trong trợ lý: bù từ chuông của web
+   * (14 ngày gần nhất, tối đa 200 mục, mang trạng thái đã đọc). Chạy khi app đồng bộ lần đầu (không có mốc) hoặc khi hộp của người đó
+   * chưa có mục chuông nào gắn nguồn. Mã mục giống hệt mã khi giao trực tiếp nên không trùng. Không bao giờ làm hỏng việc liệt kê.
+   */
+  async backfillBell(tenantId: string, userId: string, force: boolean): Promise<number> {
+    const pool = await this.pool(tenantId);
+    try {
+      if (!force) {
+        const has = await pool.query(`SELECT 1 FROM core_schema.desktop_notices WHERE user_id = $1::uuid AND source_id IS NOT NULL LIMIT 1`, [userId]);
+        if (has.rowCount) return 0;
+      }
+      const bells = await pool.query<{ id: string; title: string; body: string | null; deep_link: string | null; created_at: Date | string; read_at: Date | string | null }>(
+        `SELECT id::text, title, body, deep_link, created_at, read_at FROM notification_schema.notifications
+          WHERE user_id = $1::uuid AND created_at > now() - make_interval(days => $2::int)
+            AND (expires_at IS NULL OR expires_at > now())
+          ORDER BY created_at DESC LIMIT $3`,
+        [userId, BACKFILL_DAYS, BACKFILL_LIMIT],
+      );
+      // Cũ trước, mới sau: số thứ tự trong hộp tăng theo thời gian.
+      const rows = bells.rows
+        .reverse()
+        .map((row) => ({ row, notice: bellNotice({ id: row.id, title: row.title, body: row.body ?? '', deepLink: row.deep_link ?? undefined }, iso(row.created_at) ?? new Date().toISOString()) }))
+        .filter((entry): entry is { row: (typeof bells.rows)[number]; notice: DraftNotice } => Boolean(entry.notice));
+      if (rows.length === 0) return 0;
+      const result = await pool.query(
+        `INSERT INTO core_schema.desktop_notices (id, user_id, category, title, body, link, occurred_at, source_id, read_at)
+         SELECT x.id, $1::uuid, 'notification', x.title, x.body, x.link, x.occurred_at, x.source_id, x.read_at
+           FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::uuid[], $8::timestamptz[])
+                  WITH ORDINALITY AS x(id, title, body, link, occurred_at, source_id, read_at, ord)
+          ORDER BY x.ord
+         ON CONFLICT (user_id, id) DO NOTHING`,
+        [
+          userId,
+          rows.map((entry) => stableUuid(entry.notice.id)),
+          rows.map((entry) => entry.notice.title),
+          rows.map((entry) => entry.notice.body),
+          rows.map((entry) => entry.notice.link),
+          rows.map((entry) => entry.notice.occurredAt),
+          rows.map((entry) => entry.notice.sourceId ?? null),
+          rows.map((entry) => iso(entry.row.read_at) ?? null),
+        ],
+      );
+      return result.rowCount ?? 0;
+    } catch (error) {
+      // Chưa có bảng/cột (công ty chưa chạy migration) hay không đọc được chuông: bỏ qua phần bù, danh sách vẫn trả bình thường.
+      const code = (error as { code?: string } | null)?.code;
+      if (code === '42P01' || code === '42703' || code === '3F000' || code === '42501') return 0;
+      throw error;
+    }
+  }
+
   async list(tenantId: string, userId: string, afterId: string | undefined, limit: number): Promise<{ items: AssistantNotice[]; hasMore: boolean }> {
     const pool = await this.pool(tenantId);
     const size = Math.min(Math.max(Math.trunc(limit) || 100, 1), 200);
+    await this.backfillBell(tenantId, userId, !afterId).catch(() => 0);
+    return this.withReadFallback(tenantId, () => this.listPage(tenantId, pool, userId, afterId, size));
+  }
+
+  private async listPage(tenantId: string, pool: Pick<Pool, 'query'>, userId: string, afterId: string | undefined, size: number): Promise<{ items: AssistantNotice[]; hasMore: boolean }> {
     try {
       const after =
         afterId && UUID.test(afterId)
@@ -264,13 +373,13 @@ export class PostgresAssistantInbox implements AssistantInbox {
           : undefined;
       const rows = after
         ? await pool.query<Row>(
-            `SELECT id, category, title, body, link, occurred_at, seq FROM core_schema.desktop_notices
-              WHERE user_id = $1::uuid AND seq > $2::bigint ORDER BY seq ASC LIMIT $3`,
+            `SELECT ${this.columns(tenantId)} FROM ${this.from(tenantId)}
+              WHERE d.user_id = $1::uuid AND d.seq > $2::bigint ORDER BY d.seq ASC LIMIT $3`,
             [userId, after.seq, size + 1],
           )
         : await pool.query<Row>(
-            `SELECT * FROM (SELECT id, category, title, body, link, occurred_at, seq FROM core_schema.desktop_notices
-                             WHERE user_id = $1::uuid ORDER BY seq DESC LIMIT $2) latest ORDER BY seq ASC`,
+            `SELECT * FROM (SELECT ${this.columns(tenantId)} FROM ${this.from(tenantId)}
+                             WHERE d.user_id = $1::uuid ORDER BY d.seq DESC LIMIT $2) latest ORDER BY seq ASC`,
             [userId, size + 1],
           );
       // Chưa có mốc: lấy mới nhất, bỏ phần dư ở ĐẦU (cũ nhất); có mốc: bỏ phần dư ở CUỐI (còn mục mới hơn nữa).
@@ -278,7 +387,9 @@ export class PostgresAssistantInbox implements AssistantInbox {
       const page = hasMore ? (after ? rows.rows.slice(0, size) : rows.rows.slice(1)) : rows.rows;
       return { items: page.map(toNotice), hasMore: Boolean(after) && hasMore };
     } catch (error) {
-      if ((error as { code?: string } | null)?.code === '42P01') return { items: [], hasMore: false };
+      const failure = error as { code?: string; message?: string } | null;
+      // Chưa có bảng hộp (công ty chưa chạy core 0034): rỗng. Thiếu bảng chuông thì để `withReadFallback` đọc như cũ.
+      if (failure?.code === '42P01' && !/notification_schema/.test(failure.message ?? '')) return { items: [], hasMore: false };
       throw error;
     }
   }
@@ -296,6 +407,17 @@ export class PostgresAssistantInbox implements AssistantInbox {
   ): Promise<{ items: AssistantNotice[]; hasMore: boolean }> {
     const pool = await this.pool(tenantId);
     const size = Math.min(Math.max(Math.trunc(limit) || 30, 1), 100);
+    return this.withReadFallback(tenantId, () => this.olderPage(tenantId, pool, userId, before, category, size));
+  }
+
+  private async olderPage(
+    tenantId: string,
+    pool: Pick<Pool, 'query'>,
+    userId: string,
+    before: string | undefined,
+    category: AssistantCategory | undefined,
+    size: number,
+  ): Promise<{ items: AssistantNotice[]; hasMore: boolean }> {
     try {
       let pivot: string | null = null;
       if (before) {
@@ -306,15 +428,17 @@ export class PostgresAssistantInbox implements AssistantInbox {
         pivot = found.seq;
       }
       const rows = await pool.query<Row>(
-        `SELECT id, category, title, body, link, occurred_at, seq FROM core_schema.desktop_notices
-          WHERE user_id = $1::uuid AND ($2::bigint IS NULL OR seq < $2::bigint) AND ($3::text IS NULL OR category = $3)
-          ORDER BY seq DESC LIMIT $4`,
+        `SELECT ${this.columns(tenantId)} FROM ${this.from(tenantId)}
+          WHERE d.user_id = $1::uuid AND ($2::bigint IS NULL OR d.seq < $2::bigint) AND ($3::text IS NULL OR d.category = $3)
+          ORDER BY d.seq DESC LIMIT $4`,
         [userId, pivot, category ?? null, size + 1],
       );
       const hasMore = rows.rows.length > size;
       return { items: rows.rows.slice(0, size).reverse().map(toNotice), hasMore };
     } catch (error) {
-      if ((error as { code?: string } | null)?.code === '42P01') return { items: [], hasMore: false };
+      const failure = error as { code?: string; message?: string } | null;
+      // Chưa có bảng hộp (công ty chưa chạy core 0034): rỗng. Thiếu bảng chuông thì để `withReadFallback` đọc như cũ.
+      if (failure?.code === '42P01' && !/notification_schema/.test(failure.message ?? '')) return { items: [], hasMore: false };
       throw error;
     }
   }
@@ -330,7 +454,17 @@ export class PostgresAssistantInbox implements AssistantInbox {
   }
 }
 
+/**
+ * Cột trả cho app. `read`: đã đọc lúc bù, hoặc thông báo chuông gốc nay đã đọc trên web (đọc ở web thì trợ lý thấy đã đọc).
+ * Cần migration core 0035; chưa có thì `withoutReadState` thay bằng truy vấn cũ.
+ */
+const NOTICE_COLUMNS = `d.id, d.category, d.title, d.body, d.link, d.occurred_at, d.seq,
+  (d.read_at IS NOT NULL OR n.read_at IS NOT NULL) AS read`;
+const NOTICE_FROM = `core_schema.desktop_notices d
+  LEFT JOIN notification_schema.notifications n ON n.id = d.source_id AND n.user_id = d.user_id`;
+
 interface Row {
+  read?: boolean | null;
   id: string;
   category: AssistantCategory;
   title: string;
@@ -358,5 +492,6 @@ function toNotice(row: Row): AssistantNotice {
     link: row.link,
     occurredAt: new Date(row.occurred_at).toISOString(),
     alert: false,
+    ...(row.read ? { read: true } : {}),
   };
 }

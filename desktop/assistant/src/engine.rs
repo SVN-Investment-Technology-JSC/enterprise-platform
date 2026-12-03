@@ -263,6 +263,9 @@ pub struct Snapshot {
     pub chat_unread: ChatUnreadView,
     /// Huy hiệu của biểu tượng nổi: Thông báo + Chat nội bộ + Chat công việc.
     pub badge_total: usize,
+    /// Đổi mỗi khi số chưa đọc thay đổi vì phần bù lặng lẽ (lần đầu, mục cũ/đã đọc): biểu tượng không rung cho thay đổi đó.
+    #[serde(skip)]
+    pub quiet_seq: u64,
     /// Đang chuyển tài khoản (từ lúc bấm "Chuyển" tới khi nối được realtime bằng khoá mới).
     pub switching: bool,
     /// `connected` | `connecting` (vừa liên kết/mở app/nối lại, chưa nối được lần nào) | `offline` (đã nối rồi mất) | `idle` (chưa liên kết).
@@ -291,6 +294,10 @@ struct State {
     /// Số thông báo bỏ lỡ (mới, mục đang bật) gom trong lúc bù, để báo một lần khi xong.
     missed_new: usize,
     catching_up: bool,
+    /// Lượt bù hiện tại là lần đồng bộ ĐẦU (máy chưa có con trỏ: vừa liên kết/chuyển tài khoản): chỉ cập nhật số, không toast tóm tắt.
+    first_sync: bool,
+    /// Tăng mỗi khi số chưa đọc đổi vì phần bù "lặng lẽ" (lần đầu, mục cũ, mục đã đọc): giao diện không rung cho thay đổi đó.
+    quiet_seq: u64,
     /// Cửa sổ hiển thị của từng mục (mặc định `PAGE`).
     windows: HashMap<Category, usize>,
     /// Server đã báo còn mục cũ hơn hay không, ở lần hỏi gần nhất (chưa hỏi lần nào thì không có).
@@ -342,6 +349,8 @@ impl State {
             link: LinkState::Idle,
             missed_new: 0,
             catching_up: false,
+            first_sync: false,
+            quiet_seq: 0,
             windows: HashMap::new(),
             server_more: HashMap::new(),
             loading_more: HashSet::new(),
@@ -593,6 +602,7 @@ fn snapshot(state: &State) -> Snapshot {
         } else {
             "connecting"
         },
+        quiet_seq: state.quiet_seq,
         update: UpdateStatus { current: APP_VERSION, view: state.update.clone() },
         updated_to: state.updated_to.clone(),
     }
@@ -877,6 +887,9 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     inner.changed();
 }
 
+/// Tóm tắt "Bạn có N thông báo mới" sau khi bù chỉ đếm mục chưa đọc phát sinh trong chừng này (giây).
+pub const MISSED_SUMMARY_WINDOW_SECS: u64 = 24 * 3600;
+
 /// Chờ mô tả mã tối đa chừng này (không chặn người dùng: hộp hỏi đã hiện sau `SWITCH_PROMPT_DELAY`).
 pub const SWITCH_DESCRIBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Chưa có mô tả mã sau chừng này thì hiện hộp hỏi ngay với "tài khoản mới".
@@ -1085,9 +1098,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 match result {
                     Ok(page) => {
                         for notice in page.items {
-                            // Mục cũ chỉ vào kho (không đổi con trỏ bù, không đổi cửa sổ, không báo).
+                            // Mục cũ chỉ vào kho (không đổi con trỏ bù, không đổi cửa sổ, không báo); `read` của server được áp dụng.
                             state.store.insert(notice, now);
                         }
+                        state.quiet_seq += 1;
                         state.server_more.insert(category, page.has_more);
                         state.clamp_window(category);
                     }
@@ -1105,6 +1119,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 if !state.catching_up {
                     state.catching_up = true;
                     let after = state.store.cursor().map(str::to_owned);
+                    state.first_sync = after.is_none();
                     drop(state);
                     spawn_catch_up(inner.clone(), after);
                     inner.changed();
@@ -1132,21 +1147,31 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             }
             Command::Missed(items) => {
+                // Bù thông báo (kể cả chuông CŨ trước khi liên kết, hợp đồng 3b): mục `read` vào kho là đã đọc; mục đã có mà server
+                // báo đã đọc thì đánh dấu đã đọc. Tóm tắt "N thông báo mới" chỉ đếm mục chưa đọc trong 24 giờ, và không đếm ở lần
+                // đồng bộ đầu (vừa liên kết/chuyển tài khoản).
+                let mut notable = false;
                 for notice in items {
                     let enabled = state.settings.alert_enabled(notice.category);
                     let last_id = notice.id.clone();
                     let category = notice.category;
+                    let worth_summary = !notice.read && now.saturating_sub(notice.occurred_secs()) <= MISSED_SUMMARY_WINDOW_SECS;
                     if state.store.insert(notice, now) {
                         state.grow_window(category, 1);
-                        if enabled {
+                        if enabled && worth_summary && !state.first_sync {
                             state.missed_new += 1;
+                            notable = true;
                         }
                     }
                     state.store.set_cursor(&last_id);
                 }
+                if !notable {
+                    state.quiet_seq += 1;
+                }
             }
             Command::CatchUpDone { ok: _ } => {
                 state.catching_up = false;
+                state.first_sync = false;
                 let count = std::mem::take(&mut state.missed_new);
                 if count > 0 && !state.settings.is_paused(now) {
                     toasts.push(ToastSpec {
@@ -1561,6 +1586,7 @@ mod tests {
                     link: "/x".into(),
                     occurred_at: clock::iso_from_secs(1_790_000_000 + i),
                     alert: false,
+                    read: false,
                 };
                 store.insert(notice, 1);
             }

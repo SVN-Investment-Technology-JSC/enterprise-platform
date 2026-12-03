@@ -78,6 +78,31 @@ export async function listDesktopDevices(): Promise<DesktopDevice[]> {
   return parseDevices(await response.json());
 }
 
+/** Máy trợ lý mà trình duyệt nhớ (dấu máy) giờ thuộc ai so với người đang đăng nhập. */
+export type DesktopDeviceStatus = 'mine' | 'other' | 'gone';
+
+/**
+ * Hỏi máy chủ máy `id` (dấu máy của trình duyệt này) giờ thuộc ai: `mine` của người đang đăng nhập, `other` của người khác cùng công ty,
+ * `gone` đã gỡ hoặc không có. Ném `DesktopAssistantApiError` khi không hỏi được (để nơi gọi quyết định, không đoán).
+ */
+export async function getDesktopDeviceStatus(id: string): Promise<DesktopDeviceStatus> {
+  let response: Response;
+  try {
+    response = await authFetch(`${DESKTOP_API_ROOT}/devices/${encodeURIComponent(id)}/status`, { cache: 'no-store' });
+  } catch {
+    throw new DesktopAssistantApiError('Không kết nối được máy chủ. Vui lòng thử lại.', 0);
+  }
+  if (!response.ok) throw await errorOf(response, 'Không kiểm tra được trợ lý trên máy này.');
+  let state: unknown;
+  try {
+    state = ((await response.json()) as { state?: unknown }).state;
+  } catch {
+    state = undefined;
+  }
+  if (state === 'mine' || state === 'other' || state === 'gone') return state;
+  throw new DesktopAssistantApiError('Máy chủ trả trạng thái không hợp lệ.', response.status);
+}
+
 /** Gỡ một máy: máy chủ vô hiệu khoá ngay và ngắt kết nối đang mở. */
 export async function revokeDesktopDevice(id: string): Promise<void> {
   let response: Response;

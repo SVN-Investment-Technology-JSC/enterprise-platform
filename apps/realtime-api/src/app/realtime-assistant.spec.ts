@@ -61,6 +61,40 @@ const chatPayload = {
 };
 
 describe('dựng thông báo cho trợ lý', () => {
+  it('chuông: đọc đúng dạng THẬT của production (bản ghi nằm trong data.notification)', () => {
+    // Lấy nguyên dạng notification_events.payload của module Thông báo trên production (2026-12-03).
+    const real = event('notification.delivery.v1', {
+      id: 'env-real',
+      event: 'notification.created',
+      version: 1,
+      tenantId: TENANT,
+      userId: U1,
+      sequence: 9,
+      occurredAt: '2026-12-03T16:38:03.035Z',
+      data: {
+        notification: {
+          id: '99ba8193-eb1a-4854-9b9d-306ef6e41e0a',
+          body: '2026-PTPM-0001-CV007-demo: admin đã xong “Chuẩn bị hồ sơ thanh toán”, chuyển sang “Kế toán kiểm tra”.',
+          title: 'Hồ sơ đã qua bước',
+          module: 'procedure',
+          category: 'result',
+          deepLink: '/modules/procedure#workspace/6bd33bc2-7076-47d5-8f02-e39d91c9561b',
+        },
+      },
+    });
+    const [draft] = draftsFromBell(real);
+    expect(draft).toMatchObject({
+      userId: U1,
+      notice: {
+        id: 'n:99ba8193-eb1a-4854-9b9d-306ef6e41e0a',
+        category: 'notification',
+        title: 'Hồ sơ đã qua bước',
+        link: '/modules/procedure#workspace/6bd33bc2-7076-47d5-8f02-e39d91c9561b',
+      },
+    });
+    expect(draft.notice.body).toContain('Kế toán kiểm tra');
+  });
+
   it('chuông: chỉ thông báo MỚI; đường dẫn đi qua danh sách cho phép của web', () => {
     const [draft] = draftsFromBell(bell());
     expect(draft).toMatchObject({

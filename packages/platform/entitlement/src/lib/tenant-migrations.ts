@@ -146,6 +146,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0033-calendar-fleet-projects', path: 'tenant/core/0033-calendar-fleet-projects.sql' },
   // Hộp thông báo của trợ lý máy tính (bù thông báo bỏ lỡ khi máy tắt).
   { version: '0034-desktop-notices', path: 'tenant/core/0034-desktop-notices.sql' },
+  { version: '0035-desktop-notices-read', path: 'tenant/core/0035-desktop-notices-read.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

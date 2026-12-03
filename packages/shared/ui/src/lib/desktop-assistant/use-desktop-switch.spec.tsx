@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import * as api from './desktop-assistant-api';
 import type { DesktopDevice } from './desktop-assistant-contract';
-import { useDesktopSwitch } from './use-desktop-switch';
+import { useDesktopLinkCode } from './use-desktop-link-code';
+import { useDesktopSwitch, type DesktopSwitchOptions } from './use-desktop-switch';
 
 jest.mock('./desktop-assistant-api', () => {
   const actual = jest.requireActual('./desktop-assistant-api');
@@ -39,7 +40,13 @@ describe('useDesktopSwitch (chuyển trợ lý một cú bấm)', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  const mount = (enabled = true) => renderHook((props: { enabled: boolean }) => useDesktopSwitch({ enabled: props.enabled, now: () => clock }), { initialProps: { enabled } });
+  /** Thẻ/trang thật: một nguồn mã chung + hook chuyển dùng nguồn đó. */
+  const useHarness = (enabled: boolean, options: DesktopSwitchOptions = {}) => {
+    const source = useDesktopLinkCode({ prefetch: enabled, now: () => clock });
+    return useDesktopSwitch(source, { now: () => clock, ...options });
+  };
+  const mount = (enabled = true) =>
+    renderHook((props: { enabled: boolean }) => useHarness(props.enabled), { initialProps: { enabled } });
 
   it('chưa bật thì không xin mã; bật thì xin sẵn một mã và có liên kết mở app', async () => {
     const { result, rerender } = mount(false);
@@ -97,7 +104,7 @@ describe('useDesktopSwitch (chuyển trợ lý một cú bấm)', () => {
 
   it('thấy máy mới (so với lúc xin mã) thì xong ngay, báo onLinked, xin mã mới cho lần sau', async () => {
     const onLinked = jest.fn();
-    const { result } = renderHook(() => useDesktopSwitch({ enabled: true, now: () => clock, onLinked }));
+    const { result } = renderHook(() => useHarness(true, { onLinked }));
     await flush();
     act(() => result.current.onOpen());
     listDesktopDevices.mockResolvedValue([device('cu'), device('moi')]);

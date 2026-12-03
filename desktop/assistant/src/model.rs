@@ -75,6 +75,9 @@ pub struct Notice {
     /// `true`: người dùng không mở web lúc phát sinh, nên hiện thông báo Windows. `false`: chỉ ghi vào danh sách.
     #[serde(default)]
     pub alert: bool,
+    /// Server báo mục này đã đọc (đọc trên web từ trước hoặc sau đó; hợp đồng mục 3b). Vắng = chưa đọc.
+    #[serde(default)]
+    pub read: bool,
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -119,6 +122,7 @@ impl Notice {
             link: link.to_owned(),
             occurred_at,
             alert: object.get("alert").and_then(Value::as_bool).unwrap_or(false),
+            read: object.get("read").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 

@@ -1,25 +1,35 @@
 /**
- * Logic thuần của lời mời cài trợ lý (không React, không mạng): máy nào được mời và trạng thái "để sau / không cần"
- * lưu theo từng người dùng để đổi tài khoản trên cùng máy không dính nhau.
+ * Logic thuần của lời mời cài trợ lý (không React, không mạng).
+ *
+ * Nhắc theo MÁY, không theo tài khoản: trình duyệt nhớ "dấu máy" (id máy trợ lý đã liên kết trên chính máy này, toàn trình duyệt).
+ * Không có dấu → máy này chưa có trợ lý → nhắc cài ngay (kể cả khi tài khoản đã có máy ở nơi khác). Có dấu → hỏi máy chủ máy đó giờ
+ * thuộc ai: của mình thì thôi, của người khác thì nhắc chuyển tài khoản, đã gỡ thì xoá dấu và nhắc cài.
+ *
+ * "Để sau" ẩn 2 ngày THEO NGƯỜI DÙNG (người khác đăng nhập cùng trình duyệt vẫn được hỏi ngay). Bỏ qua không bấm gì thì lần tải trang
+ * sau vẫn hỏi; đóng bằng X thì thôi trong phiên tab đó.
  */
 
-/**
- * Thẻ mời chỉ hỏi "cài không": "Để sau" hoặc bỏ qua không bấm gì đều hỏi lại sau chừng này ngày (một mốc duy nhất). Mỗi phân hệ là
- * một ứng dụng web riêng nên chuyển phân hệ là tải lại trang; mốc này cũng chặn thẻ hiện lại ở mọi lần chuyển.
- */
+/** "Để sau" ẩn chừng này ngày, theo từng người dùng. */
 export const INVITE_SNOOZE_DAYS = 2;
-/** Thẻ đã hiện mà người dùng không bấm gì: hỏi lại sau đúng mốc của "Để sau". */
-export const INVITE_COOLDOWN_MS = INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000;
+/** Bấm "Cài trợ lý" hoặc "Chuyển sang tài khoản này" rồi thì không nhắc chồng trong chừng này (đang cài/chuyển). */
+export const INVITE_INSTALL_PENDING_MS = 30 * 60 * 1000;
+/** Kết quả hỏi máy chủ về dấu máy nhớ chừng này trong phiên (mỗi phân hệ là một ứng dụng web riêng, chuyển phân hệ là tải lại trang). */
+export const DEVICE_CHECK_CACHE_MS = 5 * 60_000;
 
 const STORAGE_PREFIX = 'ep-desktop-assistant-invite:';
-const SESSION_PREFIX = 'ep-desktop-assistant-devices:';
+const CHECK_PREFIX = 'ep-desktop-assistant-check:';
+const CLOSED_PREFIX = 'ep-desktop-assistant-closed:';
+const DEVICE_MARK_KEY = 'ep-desktop-assistant-device';
+/** Cờ cũ (xấp xỉ, theo tài khoản): chỉ đọc để xoá. */
+const LEGACY_LINKED_KEY = 'ep-desktop-assistant-linked';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface InviteState {
-  /** Ẩn tới mốc này (epoch ms). */
+  /** "Để sau": ẩn tới mốc này (epoch ms). */
   readonly snoozedUntil?: number;
-  /** Lần gần nhất thẻ được hiện ra (epoch ms), dù người dùng có bấm gì hay không. */
-  readonly lastShownAt?: number;
+  /** Lúc bấm cài/chuyển (epoch ms): không nhắc chồng trong `INVITE_INSTALL_PENDING_MS`. */
+  readonly installStartedAt?: number;
 }
 
 /** Máy tính Windows (không phải điện thoại hay máy tính bảng): trợ lý chỉ có bản Windows. */
@@ -30,7 +40,11 @@ export function isWindowsDesktop(userAgent: string): boolean {
 
 export function inviteSuppressed(state: InviteState, now: number): boolean {
   if (typeof state.snoozedUntil === 'number' && state.snoozedUntil > now) return true;
-  return typeof state.lastShownAt === 'number' && now >= state.lastShownAt && now - state.lastShownAt < INVITE_COOLDOWN_MS;
+  return (
+    typeof state.installStartedAt === 'number' &&
+    now >= state.installStartedAt &&
+    now - state.installStartedAt < INVITE_INSTALL_PENDING_MS
+  );
 }
 
 function storage(kind: 'local' | 'session'): Storage | undefined {
@@ -41,86 +55,125 @@ function storage(kind: 'local' | 'session'): Storage | undefined {
   }
 }
 
-export function readInviteState(userId: string): InviteState {
+function readJson(kind: 'local' | 'session', key: string): Record<string, unknown> | undefined {
   try {
-    const raw = storage('local')?.getItem(STORAGE_PREFIX + userId);
-    if (!raw) return {};
-    const value = JSON.parse(raw) as Record<string, unknown>;
-    return {
-      ...(typeof value['snoozedUntil'] === 'number' ? { snoozedUntil: value['snoozedUntil'] } : {}),
-      ...(typeof value['lastShownAt'] === 'number' ? { lastShownAt: value['lastShownAt'] } : {}),
-    };
+    const raw = storage(kind)?.getItem(key);
+    if (!raw) return undefined;
+    const value = JSON.parse(raw) as unknown;
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
   } catch {
-    return {};
+    return undefined;
   }
+}
+
+function write(kind: 'local' | 'session', key: string, value: string | undefined): void {
+  try {
+    if (value === undefined) storage(kind)?.removeItem(key);
+    else storage(kind)?.setItem(key, value);
+  } catch {
+    // Trình duyệt chặn bộ nhớ: chỉ ảnh hưởng việc nhớ lựa chọn, không làm hỏng trang.
+  }
+}
+
+export function readInviteState(userId: string): InviteState {
+  const value = readJson('local', STORAGE_PREFIX + userId);
+  if (!value) return {};
+  return {
+    ...(typeof value['snoozedUntil'] === 'number' ? { snoozedUntil: value['snoozedUntil'] } : {}),
+    ...(typeof value['installStartedAt'] === 'number' ? { installStartedAt: value['installStartedAt'] } : {}),
+  };
 }
 
 function writeInviteState(userId: string, state: InviteState): void {
-  try {
-    storage('local')?.setItem(STORAGE_PREFIX + userId, JSON.stringify(state));
-  } catch {
-    // Trình duyệt chặn bộ nhớ cục bộ: lời mời chỉ ẩn trong lần xem này.
-  }
+  write('local', STORAGE_PREFIX + userId, JSON.stringify(state));
 }
 
-/** Ghi nhận thẻ vừa hiện ra: trong 24 giờ tới không hiện lại ở các lần tải trang khác (trừ khi người dùng bấm lựa chọn riêng). */
-export function markInviteShown(userId: string, now: number): void {
-  writeInviteState(userId, { ...readInviteState(userId), lastShownAt: now });
-}
-
+/** "Để sau": ẩn 2 ngày cho riêng người dùng này. */
 export function snoozeInvite(userId: string, now: number): void {
   writeInviteState(userId, { ...readInviteState(userId), snoozedUntil: now + INVITE_SNOOZE_DAYS * DAY_MS });
 }
 
-
-/** Kết quả hỏi danh sách máy trong phiên này: `true` đã có máy, `false` chưa có, `'unavailable'` hỏi không được. */
-export type SessionDevices = boolean | 'unavailable';
-
-/** "Chưa có máy" chỉ nhớ vài phút: người vừa cài xong ở trang khác không bị mời lại, còn người chưa cài không bị hỏi máy chủ mỗi lần đổi trang. */
-export const NO_DEVICE_CACHE_MS = 5 * 60_000;
-
-export function readSessionDevices(userId: string, now: number = Date.now()): SessionDevices | undefined {
-  const raw = storage('session')?.getItem(SESSION_PREFIX + userId);
-  if (raw === 'yes') return true;
-  if (raw === 'unavailable') return 'unavailable';
-  if (raw?.startsWith('no:')) {
-    const at = Number(raw.slice(3));
-    return Number.isFinite(at) && now - at < NO_DEVICE_CACHE_MS ? false : undefined;
-  }
-  return undefined;
+/** Bấm cài hoặc chuyển: không nhắc chồng trong lúc đang làm (không tính là "Để sau"). */
+export function markInstallStarted(userId: string, now: number): void {
+  writeInviteState(userId, { ...readInviteState(userId), installStartedAt: now });
 }
 
-export function writeSessionDevices(userId: string, value: SessionDevices, now: number = Date.now()): void {
+/** Đóng thẻ bằng X: thôi trong phiên tab này (tải trang khác của cùng tab không hiện lại). */
+export function markInviteClosed(userId: string): void {
+  write('session', CLOSED_PREFIX + userId, '1');
+}
+
+export function inviteClosedThisSession(userId: string): boolean {
   try {
-    storage('session')?.setItem(SESSION_PREFIX + userId, value === 'unavailable' ? 'unavailable' : value ? 'yes' : `no:${now}`);
+    return storage('session')?.getItem(CLOSED_PREFIX + userId) === '1';
   } catch {
-    // Không nhớ được trong phiên: lần mở trang sau hỏi lại, không hại gì.
+    return false;
+  }
+}
+
+/** Dấu máy: máy trợ lý đã liên kết TRÊN chính máy này (toàn trình duyệt, không theo người dùng). */
+export interface DeviceMark {
+  readonly deviceId: string;
+  /** Lúc ghi (epoch ms). */
+  readonly at: number;
+}
+
+export function readDeviceMark(): DeviceMark | undefined {
+  const value = readJson('local', DEVICE_MARK_KEY);
+  const deviceId = value?.['deviceId'];
+  const at = value?.['at'];
+  if (typeof deviceId !== 'string' || !UUID.test(deviceId)) return undefined;
+  return { deviceId: deviceId.toLowerCase(), at: typeof at === 'number' ? at : 0 };
+}
+
+/**
+ * Ghi dấu máy khi trình duyệt này thấy một máy MỚI xuất hiện sau luồng cài / chuyển tài khoản / liên kết bằng mã mở từ chính trợ lý
+ * (id mới so với danh sách trước khi bắt đầu). Xoá kết quả kiểm cũ để lần tải trang sau hỏi lại theo dấu mới.
+ */
+export function writeDeviceMark(deviceId: string, now: number = Date.now()): void {
+  if (!UUID.test(deviceId)) return;
+  write('local', DEVICE_MARK_KEY, JSON.stringify({ deviceId: deviceId.toLowerCase(), at: now }));
+  clearDeviceChecks();
+}
+
+export function clearDeviceMark(): void {
+  write('local', DEVICE_MARK_KEY, undefined);
+  clearDeviceChecks();
+}
+
+/** Cờ cũ `ep-desktop-assistant-linked` (xấp xỉ theo tài khoản, không có id máy nên không chuyển thành dấu được): xoá một lần. */
+export function dropLegacyLinkedFlag(): void {
+  write('local', LEGACY_LINKED_KEY, undefined);
+}
+
+/** Kết quả hỏi máy chủ về dấu máy (`mine`/`other`) hoặc `unavailable` khi hỏi lỗi; nhớ 5 phút theo người dùng và đúng id máy. */
+export type DeviceCheck = 'mine' | 'other' | 'unavailable';
+
+export function readDeviceCheck(userId: string, deviceId: string, now: number = Date.now()): DeviceCheck | undefined {
+  const value = readJson('session', CHECK_PREFIX + userId);
+  if (!value || value['deviceId'] !== deviceId) return undefined;
+  const at = value['at'];
+  const state = value['state'];
+  if (typeof at !== 'number' || now - at >= DEVICE_CHECK_CACHE_MS || now < at) return undefined;
+  return state === 'mine' || state === 'other' || state === 'unavailable' ? state : undefined;
+}
+
+export function writeDeviceCheck(userId: string, deviceId: string, state: DeviceCheck, now: number = Date.now()): void {
+  write('session', CHECK_PREFIX + userId, JSON.stringify({ deviceId, state, at: now }));
+}
+
+function clearDeviceChecks(): void {
+  try {
+    const session = storage('session');
+    if (!session) return;
+    for (let index = session.length - 1; index >= 0; index -= 1) {
+      const key = session.key(index);
+      if (key?.startsWith(CHECK_PREFIX)) session.removeItem(key);
+    }
+  } catch {
+    // Không xoá được: kết quả cũ hết hạn sau 5 phút.
   }
 }
 
 /** Mã dùng cho khách chưa đăng nhập (trang đăng nhập): lựa chọn nhớ theo trình duyệt, không theo người dùng. */
 export const GUEST_INVITE_ID = 'guest';
-
-const LINKED_FLAG_KEY = 'ep-desktop-assistant-linked';
-
-/**
- * Cờ toàn trình duyệt "đã có người liên kết trợ lý ở trình duyệt này": thẻ ở trang đăng nhập (chưa biết là ai) dựa vào đó để
- * không mời nữa. CHỈ XẤP XỈ: cờ ghi khi một người đã đăng nhập thấy mình có máy liên kết, không chắc máy đang dùng chính là máy
- * đã liên kết (có thể họ liên kết ở máy khác, hoặc người khác đăng nhập sau). Sai theo hướng ít làm phiền, chấp nhận được.
- */
-export function markBrowserLinked(linked: boolean): void {
-  try {
-    if (linked) storage('local')?.setItem(LINKED_FLAG_KEY, '1');
-    else storage('local')?.removeItem(LINKED_FLAG_KEY);
-  } catch {
-    // Không ghi được: thẻ ở trang đăng nhập có thể mời lại, không hại gì.
-  }
-}
-
-export function isBrowserLinked(): boolean {
-  try {
-    return storage('local')?.getItem(LINKED_FLAG_KEY) === '1';
-  } catch {
-    return false;
-  }
-}

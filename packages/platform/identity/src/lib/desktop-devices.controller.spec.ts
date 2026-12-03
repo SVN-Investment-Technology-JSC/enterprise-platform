@@ -23,6 +23,7 @@ function build() {
     createPreapprovedLink: jest.fn().mockResolvedValue({ deviceCode: 'pre', expiresIn: 900 }),
     isInstallCodeLive: jest.fn().mockResolvedValue(true),
     revokeSelf: jest.fn().mockResolvedValue(true),
+    deviceStatus: jest.fn().mockResolvedValue('other'),
     describeInstallCode: jest.fn().mockResolvedValue({ tenantId: 'tenant-1', userId: 'user-1' }),
     createWebHandoff: jest.fn().mockResolvedValue({ code: 'C'.repeat(43), next: '/desktop/chat' }),
     redeemWebHandoff: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1', next: '/desktop/chat?tab=work' }),
@@ -211,6 +212,13 @@ describe('DesktopDevicesController', () => {
     const greedy = { authorization: `Bearer khoa-tham-${'z'.repeat(30)}` };
     for (let index = 0; index < 30; index += 1) await controller.webSession({}, request({ ip: office, headers: greedy }));
     await expect(controller.webSession({}, request({ ip: office, headers: greedy }))).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('trạng thái máy trình duyệt nhớ: cần đăng nhập, hỏi đúng người và công ty đang đăng nhập', async () => {
+    const { controller, devices } = build();
+    await expect(controller.deviceStatus('d9', request())).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(controller.deviceStatus('d9', request(signedIn))).resolves.toEqual({ state: 'other' });
+    expect(devices.deviceStatus).toHaveBeenCalledWith('tenant-1', 'user-1', 'd9');
   });
 
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {

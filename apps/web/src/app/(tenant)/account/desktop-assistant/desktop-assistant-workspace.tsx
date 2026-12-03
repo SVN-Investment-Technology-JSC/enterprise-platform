@@ -10,18 +10,21 @@ import {
   formatDateTime,
   isUserCode,
   listDesktopDevices,
-  markBrowserLinked,
+  clearDeviceMark,
+  readDeviceMark,
+  writeDeviceMark,
   normalizeUserCode,
   isWindowsDesktop,
   revokeDesktopDevice,
   useDesktopInstall,
+  useDesktopLinkCode,
   useDesktopSwitch,
   type DesktopDevice,
   type LinkRequestInfo,
 } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, BellRing, Download, Loader2, Monitor, RefreshCw, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/sonner';
 
@@ -71,6 +74,54 @@ function Card({ title, description, children, highlight }: { title: string; desc
   );
 }
 
+/** Chờ máy mới (sau khi đồng ý liên kết) tối đa chừng này, hỏi mỗi `NEW_DEVICE_POLL_MS`. */
+const NEW_DEVICE_WAIT_MS = 2 * 60_000;
+const NEW_DEVICE_POLL_MS = 1_500;
+
+/**
+ * Trang mở từ CHÍNH trợ lý (`?code=`, app mở bằng trình duyệt mặc định của máy đó): sau khi đồng ý, chờ máy MỚI xuất hiện (trợ lý đổi mã
+ * lấy khoá) rồi ghi dấu máy cho trình duyệt này. Danh sách gốc lấy lúc mở trang, trước khi đồng ý.
+ */
+function useMarkNewDeviceAfterApprove(enabled: boolean, onFound: () => void) {
+  const baseline = useRef<Promise<ReadonlySet<string> | undefined> | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onFoundRef = useRef(onFound);
+  onFoundRef.current = onFound;
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    baseline.current = listDesktopDevices().then(
+      (devices) => new Set(devices.map((device) => device.id)),
+      () => undefined,
+    );
+    return () => {
+      if (timer.current !== undefined) clearTimeout(timer.current);
+    };
+  }, [enabled]);
+
+  return useCallback(async () => {
+    if (!enabled) return;
+    const known = await baseline.current;
+    const approvedAt = Date.now();
+    const tick = async () => {
+      try {
+        const fresh = (await listDesktopDevices()).find((device) =>
+          known ? !known.has(device.id) : Date.parse(device.createdAt) >= approvedAt - 2 * 60_000,
+        );
+        if (fresh) {
+          writeDeviceMark(fresh.id);
+          onFoundRef.current();
+          return;
+        }
+      } catch {
+        // Lỗi tạm thời: hỏi tiếp.
+      }
+      if (Date.now() - approvedAt < NEW_DEVICE_WAIT_MS) timer.current = setTimeout(() => void tick(), NEW_DEVICE_POLL_MS);
+    };
+    timer.current = setTimeout(() => void tick(), NEW_DEVICE_POLL_MS);
+  }, [enabled]);
+}
+
 /** Đồng ý hoặc từ chối yêu cầu liên kết của một máy bằng mã trên trợ lý. */
 function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: () => void }) {
   const [code, setCode] = useState(() => (initialCode ? normalizeUserCode(initialCode) : ''));
@@ -80,6 +131,7 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
   const [done, setDone] = useState<{ approved: boolean; deviceName: string | null }>();
   const valid = isUserCode(code);
   const fromLink = Boolean(initialCode);
+  const watchNewDevice = useMarkNewDeviceAfterApprove(fromLink, onLinked);
 
   // Có tên máy thì hiện để đối chiếu; server chưa hỗ trợ thì thôi, vẫn đồng ý được bằng mã.
   useEffect(() => {
@@ -102,6 +154,7 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
       if (approve) {
         toast.success('Đã liên kết trợ lý với tài khoản của bạn.');
         onLinked();
+        void watchNewDevice();
       }
     } catch (cause) {
       setError(cause instanceof DesktopAssistantApiError ? cause.message : 'Không xử lý được yêu cầu liên kết. Vui lòng thử lại.');
@@ -181,13 +234,15 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
 }
 
 function InstallCard({ onLinked }: { onLinked: () => void }) {
-  const { state, start, reset } = useDesktopInstall({ onLinked });
-  const idle = state.phase === 'idle';
-  const busy = state.phase === 'starting';
-  // Liên kết chuyển tài khoản chỉ có ý nghĩa trên Windows (có thể đã có trợ lý); mã xin sẵn để bấm là mở app ngay.
+  // Liên kết chuyển tài khoản chỉ có ý nghĩa trên Windows (có thể đã có trợ lý). MỘT mã cho cả trang: xin sẵn trên Windows, nút Cài và
+  // liên kết chuyển dùng chung mã này (không xin mã thứ hai khi bấm cài).
   const [windows, setWindows] = useState(false);
   useEffect(() => setWindows(isWindowsDesktop(window.navigator.userAgent)), []);
-  const sw = useDesktopSwitch({ enabled: windows && idle, onLinked });
+  const linkCode = useDesktopLinkCode({ prefetch: windows });
+  const { state, start, reset } = useDesktopInstall({ onLinked, linkCode });
+  const idle = state.phase === 'idle';
+  const busy = state.phase === 'starting';
+  const sw = useDesktopSwitch(linkCode, { onLinked });
   return (
     <Card title="Cài trợ lý" highlight={state.phase !== 'linked'}>
       {idle || busy ? (
@@ -217,6 +272,19 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
       ) : (
         <div className="flex flex-col gap-3">
           <DesktopInstallSteps state={state} />
+          {state.phase === 'waiting' && state.downloadUrl ? (
+            <div>
+              {/* Luôn có cách tải lại bộ cài (cùng mã) ngay trên trang, không giấu trong "Gặp sự cố?". */}
+              <a
+                href={state.downloadUrl}
+                download
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-800 no-underline hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+              >
+                <Download className="size-4" aria-hidden />
+                Tải lại bộ cài
+              </a>
+            </div>
+          ) : null}
           {state.phase === 'linked' ? (
             <div>
               <Button variant="outline" onClick={reset}>
@@ -238,10 +306,7 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
   const load = useCallback(async () => {
     setError(undefined);
     try {
-      const list = await listDesktopDevices();
-      // Cờ xấp xỉ cho thẻ mời ở trang đăng nhập (xem `markBrowserLinked`).
-      markBrowserLinked(list.length > 0);
-      setDevices(list);
+      setDevices(await listDesktopDevices());
     } catch (cause) {
       setDevices(undefined);
       setError(cause instanceof DesktopAssistantApiError ? cause.message : 'Không tải được danh sách máy đã liên kết.');
@@ -256,6 +321,8 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
     setRemoving(device.id);
     try {
       await revokeDesktopDevice(device.id);
+      // Gỡ đúng trợ lý của máy này: trình duyệt quên dấu máy để lời mời coi như máy chưa cài.
+      if (readDeviceMark()?.deviceId === device.id.toLowerCase()) clearDeviceMark();
       setDevices((current) => current?.filter((item) => item.id !== device.id));
       toast.success(`Đã gỡ máy ${device.deviceName}.`);
     } catch (cause) {

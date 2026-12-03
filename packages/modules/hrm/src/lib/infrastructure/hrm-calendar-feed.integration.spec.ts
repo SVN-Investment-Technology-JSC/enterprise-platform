@@ -334,7 +334,9 @@ integration('Nguồn Lịch biểu của HRM (PostgreSQL)', () => {
     expect((await feed('2028-02-20', '2028-03-05', ...ids)).birthdays).toEqual([
       { userId: leapDay.userId, date: '2028-02-29' },
     ]);
-    expect(JSON.stringify(december)).not.toMatch(/1990|1985|1992/);
+    // Không lộ năm sinh: bỏ mã người dùng (uuid ngẫu nhiên, có thể tình cờ chứa "1985") trước khi dò năm.
+    const withoutIds = JSON.stringify(december, (key, value) => (key === 'userId' ? undefined : value));
+    expect(withoutIds).not.toMatch(/1990|1985|1992/);
   });
 
   it('ngày lễ: theo khoảng, không phụ thuộc userIds; user không có hồ sơ nhân viên bị bỏ qua', async () => {

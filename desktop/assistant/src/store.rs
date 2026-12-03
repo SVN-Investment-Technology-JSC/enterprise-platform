@@ -64,12 +64,18 @@ impl NoticeStore {
     }
 
     /// Thêm thông báo. `false` nếu đã có `id` đó (khử trùng).
+    /// Mục server báo đã đọc (`notice.read`) vào kho ở trạng thái đã đọc. Đã có `id` đó thì không thêm, nhưng nếu server báo đã đọc
+    /// thì đánh dấu đã đọc (một chiều: không bao giờ biến đã đọc thành chưa đọc).
     pub fn insert(&mut self, notice: Notice, received_secs: u64) -> bool {
-        if self.items.iter().any(|item| item.notice.id == notice.id) {
+        if let Some(existing) = self.items.iter_mut().find(|item| item.notice.id == notice.id) {
+            if notice.read {
+                existing.read = true;
+            }
             return false;
         }
         let category = notice.category;
-        self.items.push(StoredNotice { notice, read: false, received_secs });
+        let read = notice.read;
+        self.items.push(StoredNotice { notice, read, received_secs });
         self.trim(category);
         true
     }
@@ -178,6 +184,7 @@ mod tests {
             link: "/dashboard".into(),
             occurred_at: crate::clock::iso_from_secs(occurred_secs),
             alert: false,
+            read: false,
         }
     }
 
@@ -304,5 +311,29 @@ mod tests {
         store.clear();
         assert_eq!(store.unread_total(), 0);
         assert_eq!(store.cursor(), None);
+    }
+
+    #[test]
+    fn muc_da_doc_tren_web_vao_kho_la_da_doc_va_dong_bo_mot_chieu() {
+        let mut store = NoticeStore::new();
+        let mut old = notice("old", Category::Notification, 1_700_000_000);
+        old.read = true;
+        assert!(store.insert(old, 1));
+        assert_eq!(store.unread(Category::Notification), 0, "đọc trên web từ trước: không tính chưa đọc");
+        assert!(store.insert(notice("a", Category::Notification, 1_700_000_100), 1));
+        assert_eq!(store.unread(Category::Notification), 1);
+        // Server báo "a" đã đọc (đọc trên web sau đó): máy đánh dấu đã đọc, không thêm bản trùng.
+        let mut again = notice("a", Category::Notification, 1_700_000_100);
+        again.read = true;
+        assert!(!store.insert(again, 2));
+        assert_eq!(store.unread(Category::Notification), 0);
+        assert_eq!(store.count(Category::Notification), 2);
+        // Một chiều: đã đọc trên máy mà server gửi lại chưa đọc thì vẫn đã đọc.
+        store.mark_read("old");
+        assert!(!store.insert(notice("old", Category::Notification, 1_700_000_000), 3));
+        assert_eq!(store.unread(Category::Notification), 0);
+        // Sắp theo thời gian phát sinh: mục cũ về sau vẫn nằm dưới.
+        let list: Vec<&str> = store.list(Category::Notification).iter().map(|i| i.notice.id.as_str()).collect();
+        assert_eq!(list, vec!["a", "old"]);
     }
 }

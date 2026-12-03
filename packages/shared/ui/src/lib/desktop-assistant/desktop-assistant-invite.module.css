@@ -153,3 +153,24 @@
   box-shadow: none;
   box-sizing: border-box;
 }
+
+.primary:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.inlineLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ept-info-700, #1d4ed8);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.inlineLink:focus-visible {
+  outline: 3px solid var(--ept-info-300, #86aef7);
+  outline-offset: 2px;
+}

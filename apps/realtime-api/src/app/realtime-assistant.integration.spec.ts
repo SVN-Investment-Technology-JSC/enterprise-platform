@@ -136,3 +136,88 @@ integration('Hộp thông báo của trợ lý máy tính (core 0034) trên Post
     expect(await bare.list('t', user, undefined, 10)).toEqual({ items: [], hasMore: false });
   });
 });
+
+integration('Trợ lý: thông báo chuông CŨ và trạng thái đã đọc (core 0008 + 0034 + 0035)', () => {
+  const databaseName = 'assistant_test_' + randomUUID().replace(/-/g, '');
+  const user = randomUUID();
+  const neighbour = randomUUID();
+  let admin: Pool;
+  let pool: Pool;
+  let inbox: PostgresAssistantInbox;
+  let sequence = 0;
+
+  async function bell(userId: string, title: string, options: { minutesAgo?: number; daysAgo?: number; read?: boolean; expired?: boolean } = {}) {
+    const id = randomUUID();
+    sequence += 1;
+    const ago = `${options.daysAgo ?? 0} days ${options.minutesAgo ?? 0} minutes`;
+    await pool.query(
+      `INSERT INTO notification_schema.notifications
+         (id, user_id, module, category, priority, title, body, deep_link, source_type, source_id, sequence, created_at, read_at, expires_at)
+       VALUES ($1, $2, 'procedure', 'result', 'informational', $3, 'Nội dung', '/modules/procedure#workspace/abc', 'test', $8, $4,
+               now() - $5::interval, CASE WHEN $6 THEN now() ELSE NULL END,
+               CASE WHEN $7 THEN now() - interval '1 minute' ELSE now() + interval '90 days' END)`,
+      [id, userId, title, sequence, ago, options.read === true, options.expired === true, id],
+    );
+    return id;
+  }
+
+  beforeAll(async () => {
+    const url = new URL(process.env.ASSISTANT_TEST_ADMIN_URL as string);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Test tích hợp chỉ chạy trên PostgreSQL cục bộ dùng một lần.');
+    admin = new Pool({ connectionString: url.toString() });
+    await admin.query(`CREATE DATABASE ${databaseName}`);
+    url.pathname = `/${databaseName}`;
+    pool = new Pool({ connectionString: url.toString() });
+    await pool.query('CREATE SCHEMA core_schema; CREATE TABLE core_schema.users (id uuid PRIMARY KEY)');
+    for (const file of ['0008-notifications.sql', '0034-desktop-notices.sql', '0035-desktop-notices-read.sql']) {
+      const migration = await readFile(resolve(process.cwd(), `../../migrations/tenant/core/${file}`), 'utf8');
+      await pool.query(`BEGIN; ${migration}; COMMIT;`);
+    }
+    await pool.query('INSERT INTO core_schema.users (id) VALUES ($1), ($2)', [user, neighbour]);
+    inbox = new PostgresAssistantInbox(async () => pool, 1000);
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+    await admin?.query(`DROP DATABASE IF EXISTS ${databaseName}`);
+    await admin?.end();
+  });
+
+  it('đồng bộ lần đầu: có cả thông báo cũ (14 ngày), đúng trạng thái đã đọc, không lấy của người khác, quá hạn hay quá cũ', async () => {
+    const readOne = await bell(user, 'Đã đọc trên web', { minutesAgo: 30, read: true });
+    const unread = await bell(user, 'Chưa đọc', { minutesAgo: 10 });
+    await bell(user, 'Quá 14 ngày', { daysAgo: 20 });
+    await bell(user, 'Hết hạn', { minutesAgo: 5, expired: true });
+    await bell(neighbour, 'Của người khác', { minutesAgo: 5 });
+
+    const first = await inbox.list('t', user, undefined, 100);
+    expect(first.items.map((item) => item.title)).toEqual(['Đã đọc trên web', 'Chưa đọc']);
+    expect(first.items.map((item) => Boolean(item.read))).toEqual([true, false]);
+    expect(first.items.every((item) => item.category === 'notification' && item.alert === false)).toBe(true);
+    expect(first.items[1].id).toBe(stableUuid(`n:${unread}`));
+    expect(first.items[0].link).toBe('/modules/procedure#workspace/abc');
+
+    // Gọi lại không nhân đôi; thông báo mới giao trực tiếp cùng nguồn cũng không nhân đôi.
+    await inbox.list('t', user, undefined, 100);
+    expect(await inbox.add('t', user, { id: stableUuid(`n:${unread}`), sourceId: unread, category: 'notification', title: 'Chưa đọc', body: 'Nội dung', link: '/x', occurredAt: new Date().toISOString() })).toBe(false);
+    expect((await inbox.list('t', user, undefined, 100)).items).toHaveLength(2);
+
+    // Đọc trên web sau đó: trợ lý thấy đã đọc khi tải lại.
+    await pool.query('UPDATE notification_schema.notifications SET read_at = now() WHERE id = $1', [unread]);
+    const older = await inbox.listOlder('t', user, undefined, 'notification', 30);
+    expect(older.items.every((item) => item.read === true)).toBe(true);
+    expect(readOne).toBeTruthy();
+  });
+
+  it('hộp đã có tin chat (đồng bộ bằng mốc) mà chưa có chuông gắn nguồn: vẫn bù thông báo cũ', async () => {
+    const who = randomUUID();
+    await pool.query('INSERT INTO core_schema.users (id) VALUES ($1)', [who]);
+    await inbox.add('t', who, { id: stableUuid('c:old-chat'), category: 'chat', title: 'Tin chat', body: '', link: '/dashboard#chat/x', occurredAt: new Date().toISOString() });
+    const chatId = stableUuid('c:old-chat');
+    await bell(who, 'Hồ sơ đã qua bước', { minutesAgo: 3 });
+    const page = await inbox.list('t', who, chatId, 100);
+    expect(page.items.map((item) => item.title)).toEqual(['Hồ sơ đã qua bước']);
+    // Lần sau theo mốc mới không bù lại.
+    expect((await inbox.list('t', who, page.items[0].id, 100)).items).toEqual([]);
+  });
+});

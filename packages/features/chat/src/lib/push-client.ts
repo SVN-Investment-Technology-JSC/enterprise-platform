@@ -1,5 +1,5 @@
 import { CHAT_SERVICE_WORKER_PATH, PUSH_API_ROOT, type PushConfig } from '@enterprise-platform/contracts-chat';
-import { authFetch } from '@enterprise-platform/shared-ui';
+import { authFetch, isWebPushHandledByAssistant } from '@enterprise-platform/shared-ui';
 
 /**
  * Đăng ký nhận thông báo đẩy (Web Push) cho trình duyệt này: báo tin chat cả khi người dùng đã đóng hết tab ERP.
@@ -63,6 +63,8 @@ async function loadConfig(): Promise<PushConfig> {
 /** Đảm bảo trình duyệt đang nhận push cho `owner` (id người dùng). Gọi lại nhiều lần không sao (cập nhật đăng ký). */
 export async function syncPushSubscription(owner: string): Promise<PushState> {
   if (!pushSupported()) return 'unsupported';
+  // Máy này có Trợ lý desktop ERP của chính người này: trợ lý đã báo tin chat, Web Push sẽ báo trùng nên không đăng ký.
+  if (isWebPushHandledByAssistant(owner)) return 'off';
   if (window.Notification.permission !== 'granted') return 'no-permission';
   try {
     const config = await loadConfig();

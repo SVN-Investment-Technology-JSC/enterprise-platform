@@ -1,17 +1,18 @@
 'use client';
 
 import { BellRing, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkInstallerAvailable, DesktopAssistantApiError } from './desktop-assistant-api';
-import { DESKTOP_INSTALLER_PATH } from './desktop-assistant-contract';
+import { DESKTOP_ASSISTANT_PAGE, DESKTOP_INSTALLER_PATH } from './desktop-assistant-contract';
 import { DesktopInstallSteps } from './desktop-install-steps';
 import {
   GUEST_INVITE_ID,
   INVITE_SNOOZE_DAYS,
   inviteSuppressed,
-  isBrowserLinked,
+  dropLegacyLinkedFlag,
+  readDeviceMark,
   isWindowsDesktop,
-  markInviteShown,
+  markInstallStarted,
   readInviteState,
   snoozeInvite,
 } from './assistant-invite-model';
@@ -33,8 +34,8 @@ type Phase = 'idle' | 'starting' | 'waiting' | 'error';
  * Chạy tệp xong, trợ lý tự mở trang xác nhận trong trình duyệt; người dùng đăng nhập (nếu được hỏi) và bấm "Đồng ý" ở đó. Chưa đăng
  * nhập nên KHÔNG có bước dò thiết bị.
  *
- * Lựa chọn nhớ theo trình duyệt (id 'guest'): "Để sau", bỏ qua không bấm, hay đã bấm "Đồng ý cài" đều hỏi lại sau 2 ngày. Không
- * hiện nếu trình duyệt này đã có người liên kết trợ lý (cờ xấp xỉ, xem `markBrowserLinked`).
+ * Chỉ hiện khi trình duyệt KHÔNG có dấu máy (máy này chưa có trợ lý). "Để sau" ẩn 2 ngày (theo trình duyệt, id 'guest'); bỏ qua không
+ * bấm thì lần sau vẫn hiện; đã bấm cài thì không nhắc chồng 30 phút.
  */
 export function DesktopAssistantLoginInvite({
   userAgent,
@@ -56,12 +57,13 @@ export function DesktopAssistantLoginInvite({
     if (typeof window === 'undefined') return undefined;
     if (window.self !== window.top) return undefined;
     if (!isWindowsDesktop(userAgent ?? window.navigator.userAgent)) return undefined;
-    if (isBrowserLinked()) return undefined;
+    dropLegacyLinkedFlag();
+    // Máy này đã có trợ lý (dấu máy): không mời cài; sau khi đăng nhập, thẻ của người đã đăng nhập lo việc chuyển tài khoản nếu cần.
+    if (readDeviceMark()) return undefined;
+    // Đang trong luồng liên kết (trợ lý vừa cài mở trang xác nhận, cần đăng nhập trước): đừng mời cài lại.
+    if (new URLSearchParams(window.location.search).get('next')?.startsWith(DESKTOP_ASSISTANT_PAGE)) return undefined;
     if (inviteSuppressed(readInviteState(GUEST_INVITE_ID), Date.now())) return undefined;
-    const timer = window.setTimeout(() => {
-      markInviteShown(GUEST_INVITE_ID, Date.now());
-      setVisible(true);
-    }, delayMs);
+    const timer = window.setTimeout(() => setVisible(true), delayMs);
     return () => window.clearTimeout(timer);
   }, [userAgent, delayMs]);
 
@@ -71,19 +73,28 @@ export function DesktopAssistantLoginInvite({
     return () => window.clearTimeout(timer);
   }, [dismissed]);
 
+  const preparing = useRef(false);
   async function install() {
+    // Bấm lần nữa trong lúc đang chuẩn bị: bỏ qua, không gửi thêm lượt kiểm tra hay tải.
+    if (preparing.current) return;
+    preparing.current = true;
     setPhase('starting');
     setError(undefined);
     try {
       await checkInstallerAvailable(DESKTOP_INSTALLER_PATH, { anonymous: true });
     } catch (cause) {
-      setPhase('error');
-      setError(cause instanceof DesktopAssistantApiError ? cause.message : 'Không bắt đầu được việc tải bộ cài. Vui lòng thử lại.');
-      return;
+      // Bước kiểm trước chỉ để báo lỗi thân thiện: bị huỷ hay mất mạng (status 0) thì vẫn cho tải thẳng.
+      if (!(cause instanceof DesktopAssistantApiError) || cause.status !== 0) {
+        preparing.current = false;
+        setPhase('error');
+        setError(cause instanceof DesktopAssistantApiError ? cause.message : 'Không bắt đầu được việc tải bộ cài. Vui lòng thử lại.');
+        return;
+      }
     }
+    preparing.current = false;
     (startDownload ?? ((url: string) => downloadFromUrl(url)))(DESKTOP_INSTALLER_PATH);
-    // Đã đồng ý cài: không nhắc lại ngay ở các lần tải trang sau (cùng mốc 2 ngày).
-    snoozeInvite(GUEST_INVITE_ID, Date.now());
+    // Không tính là ẩn 2 ngày: chỉ ẩn ngắn trong lúc cài; trình duyệt vẫn chưa có trợ lý liên kết thì sau đó mời lại.
+    markInstallStarted(GUEST_INVITE_ID, Date.now());
     setPhase('waiting');
   }
 

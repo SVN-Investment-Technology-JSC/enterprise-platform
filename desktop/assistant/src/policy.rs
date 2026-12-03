@@ -11,7 +11,8 @@ pub const WINDOW_MS: u64 = 10_000;
 
 /// Có đủ điều kiện để báo không: server cho báo (`alert`), thông báo mới (chưa thấy), mục đang bật, không đang tạm dừng.
 pub fn should_alert(notice: &Notice, is_new: bool, settings: &Settings, now_secs: u64) -> bool {
-    notice.alert && is_new && settings.alert_enabled(notice.category) && !settings.is_paused(now_secs)
+    // Mục server báo đã đọc (đọc trên web) không bao giờ bắn toast.
+    notice.alert && !notice.read && is_new && settings.alert_enabled(notice.category) && !settings.is_paused(now_secs)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +69,7 @@ mod tests {
     use crate::model::Category;
 
     fn notice(alert: bool, category: Category) -> Notice {
-        Notice { id: "n".into(), category, title: "T".into(), body: String::new(), link: "/x".into(), occurred_at: String::new(), alert }
+        Notice { id: "n".into(), category, title: "T".into(), body: String::new(), link: "/x".into(), occurred_at: String::new(), alert, read: false }
     }
 
     #[test]

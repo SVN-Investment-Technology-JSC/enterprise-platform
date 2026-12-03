@@ -123,7 +123,7 @@ fn notice_seq(i: u64, category: &str) -> Value {
 fn notice_json(id: &str, category: &str, alert: bool) -> Value {
     json!({
         "id": id, "category": category, "title": format!("Tiêu đề {id}"), "body": "Nội dung",
-        "link": format!("/dashboard#x/{id}"), "occurredAt": "2026-12-03T10:42:00.000Z", "alert": alert
+        "link": format!("/dashboard#x/{id}"), "occurredAt": erp_assistant::clock::iso_from_secs(erp_assistant::clock::now_secs()), "alert": alert
     })
 }
 
@@ -612,8 +612,9 @@ fn bu_thong_bao_bo_lo_chi_bao_mot_lan_va_khong_bao_lai_khi_noi_lai() {
         srv.missed = missed;
         srv.page_size = 2;
     });
-    let harness = Harness::with_token(&server, "missed", Some(TOKEN));
-
+    // Máy đã từng đồng bộ (có con trỏ): đây là bù bình thường, không phải lần đồng bộ đầu.
+    let mut harness = Harness::with_store(&server, "missed", 0..1, "c0");
+    harness.core().send(Command::MarkAll(Category::Chat));
     wait_until("bù đủ 5 mục", 10, || harness.core().unread_total() == 5);
     wait_until("thông báo tóm tắt", 10, || harness.toasts().iter().any(|t| t.body == "Bạn có 5 thông báo mới"));
     let toasts = harness.toasts();
@@ -621,7 +622,7 @@ fn bu_thong_bao_bo_lo_chi_bao_mot_lan_va_khong_bao_lai_khi_noi_lai() {
     assert_eq!(toasts[0].target, ToastTarget::List);
     {
         let srv = server.state.lock().unwrap();
-        assert_eq!(srv.notices_afters, vec![None, Some("m1".into()), Some("m3".into())], "phân trang theo id cuối trang");
+        assert_eq!(srv.notices_afters, vec![Some("c0".into()), Some("m1".into()), Some("m3".into())], "phân trang theo id cuối trang");
     }
 
     // Nối lại: hỏi tiếp từ id cuối (m4), không có mục mới, không báo thêm.
@@ -632,6 +633,7 @@ fn bu_thong_bao_bo_lo_chi_bao_mot_lan_va_khong_bao_lai_khi_noi_lai() {
     assert_eq!(server.state.lock().unwrap().notices_afters[3], Some("m4".into()));
     assert_eq!(harness.toasts().len(), 1);
     assert_eq!(harness.core().unread_total(), 5);
+    let _ = &mut harness;
 }
 
 #[test]
@@ -1693,4 +1695,73 @@ fn trang_thai_ket_noi_dang_ket_noi_roi_da_ket_noi_va_noi_lai_ngay_khi_thuc_day()
     let before = server.state.lock().unwrap().ws_connects;
     harness.core().send(Command::Reconnect { force: false });
     wait_until("nối lại ngay khi có mạng", 2, || server.state.lock().unwrap().ws_connects > before);
+}
+
+// ---------------------------------------------------------------- thông báo CŨ (trước khi liên kết) và trạng thái đã đọc (hợp đồng 3b)
+
+fn old_notice(i: u64, secs_ago: u64, read: bool) -> Value {
+    let mut value = json!({
+        "id": format!("old-{i}"), "category": "notification", "title": format!("Thông báo cũ {i}"), "body": "",
+        "link": format!("/dashboard#x/old-{i}"), "occurredAt": erp_assistant::clock::iso_from_secs(erp_assistant::clock::now_secs() - secs_ago),
+    });
+    if read {
+        value["read"] = json!(true);
+    }
+    value
+}
+
+#[test]
+fn lan_dau_lien_ket_nhan_50_muc_cu_30_da_doc_khong_toast_khong_tom_tat() {
+    // 50 chuông cũ (cũ → mới), 30 mục đầu đã đọc trên web; một nửa trong 24 giờ.
+    let missed: Vec<Value> = (0..50).map(|i| old_notice(i, (50 - i) * 3600, i < 30)).collect();
+    let server = Server::start(|srv| {
+        srv.missed = missed;
+        srv.page_size = 20;
+    });
+    let harness = Harness::new(&server, "old-first-sync");
+    link_and_connect(&harness);
+    wait_until("bù đủ 50 mục", 10, || harness.core().snapshot().categories[0].unread == 20);
+    std::thread::sleep(Duration::from_millis(500));
+    let snapshot = harness.core().snapshot();
+    assert_eq!(snapshot.categories[0].unread, 20, "chỉ 20 mục chưa đọc");
+    assert_eq!(snapshot.badge_total, 20);
+    assert!(snapshot.quiet_seq > 0, "thay đổi số là phần bù lặng lẽ (không rung)");
+    let toasts = harness.toasts();
+    assert!(toasts.iter().all(|t| !t.body.starts_with("Bạn có") && !t.title.starts_with("Thông báo cũ")), "không toast từng mục, không tóm tắt: {toasts:?}");
+    // Sắp theo thời gian phát sinh: mới nhất ở đầu.
+    assert_eq!(snapshot.categories[0].items[0].id, "old-49");
+    assert!(snapshot.categories[0].items.iter().take(20).all(|i| !i.read));
+
+    // Tin mới thật qua socket sau đó: vẫn toast như cũ.
+    let quiet = snapshot.quiet_seq;
+    server.notice("live-1", "notification", true);
+    wait_until("toast tin mới", 5, || harness.toasts().iter().any(|t| t.title == "Tiêu đề live-1"));
+    assert_eq!(harness.core().snapshot().categories[0].unread, 21);
+    assert_eq!(harness.core().snapshot().quiet_seq, quiet, "tin mới thật không phải phần bù lặng lẽ (được rung)");
+}
+
+#[test]
+fn muc_da_co_tren_may_thanh_da_doc_khi_server_bao_va_tom_tat_chi_dem_moi_chua_doc() {
+    let server = Server::start(|_| {});
+    // Máy đã có c0..c4 (chưa đọc), con trỏ ở c2: lần bù trả lại c3, c4 với read = true (đọc trên web sau đó),
+    // kèm 2 mục mới chưa đọc trong 24 giờ, 1 mục mới đã đọc, 1 mục chưa đọc nhưng cũ 3 ngày.
+    {
+        let mut srv = server.state.lock().unwrap();
+        let mut c3 = notice_seq(3, "chat");
+        c3["read"] = json!(true);
+        let mut c4 = notice_seq(4, "chat");
+        c4["read"] = json!(true);
+        srv.missed = vec![notice_seq(2, "chat"), c3, c4, old_notice(1, 600, false), old_notice(2, 300, false), old_notice(3, 200, true), old_notice(4, 3 * 86_400, false)];
+    }
+    let harness = Harness::with_store(&server, "read-sync", 0..5, "c2");
+    wait_until("bù xong", 10, || harness.core().snapshot().categories[0].unread == 3);
+    let chat = harness.core().snapshot().categories.iter().find(|c| c.id == "chat").unwrap().clone();
+    assert_eq!(chat.unread, 3, "c3, c4 chuyển sang đã đọc, c0..c2 giữ chưa đọc");
+    wait_until("tóm tắt", 5, || harness.toasts().iter().any(|t| t.body.starts_with("Bạn có")));
+    let summary: Vec<String> = harness.toasts().iter().filter(|t| t.body.starts_with("Bạn có")).map(|t| t.body.clone()).collect();
+    assert_eq!(summary, vec!["Bạn có 2 thông báo mới".to_owned()], "chỉ đếm mục chưa đọc trong 24 giờ");
+    // Một chiều: server gửi lại c3 chưa đọc cũng không biến thành chưa đọc.
+    harness.core().send(Command::Realtime(erp_assistant::realtime::Event::Notice(serde_json::from_value(notice_seq(3, "chat")).unwrap())));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(harness.core().snapshot().categories.iter().find(|c| c.id == "chat").unwrap().unread, 3);
 }
