@@ -3,6 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use erp_assistant::badge::with_unread_dot;
 use erp_assistant::deeplink::{self, StartupAction};
+use erp_assistant::install::{self, InstallError};
+use erp_assistant::model::APP_VERSION;
+use erp_assistant::secret::Secret;
+use zeroize::Zeroize;
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView};
 use erp_assistant::ipc::UiCommand;
 use erp_assistant::log;
@@ -100,27 +104,65 @@ fn open_window(window: &mut Option<ListWindow>, target: &EventLoopWindowTarget<U
     }
 }
 
+/// Thoát với mã `code`; nếu không phải chế độ im lặng thì báo lỗi bằng hộp thoại (người dùng bình thường không xem nhật ký).
+fn fail(error: &InstallError, silent: bool) -> ! {
+    // Thông báo lỗi do code soạn, không chứa mã liên kết hay khoá.
+    log::warn(&format!("cài đặt thất bại: {error}"));
+    if !silent {
+        message_box(&format!("Không cài đặt được trợ lý SVN ERP.\n\n{error}"), false);
+    }
+    std::process::exit(error.exit_code());
+}
+
+/// Mã liên kết trong tên tệp đang chạy (tệp tải từ web: `SVN-ERP-Assistant-<mã>.exe`).
+fn code_in_own_file_name() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    deeplink::code_from_exe_name(&exe.file_name()?.to_string_lossy())
+}
+
 pub fn run() {
-    let args: Vec<String> = std::env::args().collect();
-    let action = deeplink::parse_args(&args);
-    let first_run = deeplink::is_first_run(&args);
+    let mut args: Vec<String> = std::env::args().collect();
+    let mut startup = deeplink::parse_startup(&args);
     let dir = toast::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     log::init(dir.join("assistant.log"));
 
-    if action == StartupAction::Rejected {
-        log::warn("bỏ qua đường dẫn svnerp-assistant:// không hợp lệ");
-        return;
-    }
-
-    // Tệp đang chạy chưa nằm ở thư mục cài đặt: tự cài rồi chạy bản đã cài.
-    if installer::needs_install() {
-        let link_arg: Vec<String> = args.iter().skip(1).filter(|a| a.to_ascii_lowercase().trim_matches('"').starts_with("svnerp-assistant:")).cloned().collect();
-        if let Err(error) = installer::install_and_relaunch(&link_arg) {
-            log::warn(&format!("cài đặt thất bại: {error}"));
-            message_box(&format!("Không cài đặt được trợ lý SVN ERP.\n\n{error}"), false);
+    if startup.action == StartupAction::Rejected {
+        log::warn("bỏ qua tham số liên kết không hợp lệ");
+        args.zeroize();
+        if startup.install || startup.silent {
+            std::process::exit(InstallError::BadArguments.exit_code());
         }
         return;
+    }
+    let (silent, first_run, background) = (startup.silent, startup.first_run, startup.background);
+
+    // Tệp đang chạy chưa nằm ở thư mục cài đặt: tự cài (hoặc cập nhật nếu mới hơn), rồi chạy bản đã cài kèm mã liên kết (nếu có).
+    let local = installer::local_app_data();
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let decision = match &local {
+        Some(local) => install::decide(&exe, local, installer::installed_present(local), installer::installed_version(local).as_deref(), APP_VERSION),
+        None => install::Decision::RunHere,
+    };
+    if local.is_none() && startup.install {
+        fail(&InstallError::NoProfile, silent);
+    }
+    if decision != install::Decision::RunHere {
+        // Mã: tham số dòng lệnh hoặc đường dẫn `svnerp-assistant://` trước, rồi mới tới mã trong tên tệp.
+        let code = startup.take_link_code().or_else(|| code_in_own_file_name().map(Secret::new));
+        let result = (|| {
+            let installed_now = decision == install::Decision::Install;
+            if installed_now {
+                installer::install_files()?;
+            }
+            installer::launch_installed(&install::launch_args(installed_now, code.as_ref().map(Secret::expose), silent))
+        })();
+        drop(code);
+        args.zeroize();
+        match result {
+            Ok(()) => return,
+            Err(error) => fail(&error, silent),
+        }
     }
 
     // Một bản duy nhất: bản chạy sau chuyển việc rồi thoát.
@@ -128,13 +170,18 @@ pub fn run() {
         Role::Primary(primary) => primary,
         Role::Secondary => {
             // Tự chạy nền khi đăng nhập mà đã có bản đang chạy: không làm gì (đừng bật cửa sổ). Còn lại chuyển việc cho bản đang chạy.
-            let background = args.iter().skip(1).any(|a| a.eq_ignore_ascii_case("--background"));
-            if !(background && action == StartupAction::Normal) {
-                instance::forward(&action, &dir);
+            if !(background && startup.action == StartupAction::Normal) {
+                instance::forward(&startup.action, &dir);
             }
+            args.zeroize();
             return;
         }
     };
+    // Từ đây mã chỉ còn nằm trong `pending_link` (bí mật, ghi đè khi dùng xong); xoá khỏi mọi nơi khác.
+    let mut pending_link: Option<Secret> = startup.take_link_code();
+    let has_link_code = pending_link.is_some();
+    args.zeroize();
+    let action = startup.action.clone();
 
     let base_url = std::env::var("ERP_ASSISTANT_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned());
     let icon_path = toast::register();
@@ -229,13 +276,14 @@ pub fn run() {
                         .build()
                         .expect("không dựng được biểu tượng khay"),
                 );
-                match &action {
-                    StartupAction::Link { code } => app.send(Command::LinkWithCode(code.clone())),
-                    StartupAction::ShowWindow => open_window(&mut window, target, &proxy, &base_url),
-                    _ => {}
+                if let Some(code) = pending_link.take() {
+                    app.send(Command::LinkWithCode { code, quiet: silent });
                 }
-                // Chạy lần đầu (vừa tự cài) mà chưa liên kết: tự bắt đầu liên kết bằng luồng xin mã.
-                if first_run && action == StartupAction::Normal && !app.is_linked() {
+                if action == StartupAction::ShowWindow && !silent {
+                    open_window(&mut window, target, &proxy, &base_url);
+                }
+                // Chạy lần đầu (vừa tự cài) mà chưa liên kết và không có mã: tự bắt đầu liên kết bằng luồng xin mã.
+                if first_run && !silent && !has_link_code && action == StartupAction::Normal && !app.is_linked() {
                     app.send(Command::Link);
                     open_window(&mut window, target, &proxy, &base_url);
                 }
@@ -256,7 +304,7 @@ pub fn run() {
                 refresh(app, &tray, &menus, &window, &mut dot);
             }
             Event::UserEvent(UserEvent::Forwarded(forwarded)) => match forwarded {
-                StartupAction::Link { code } => app.send(Command::LinkWithCode(code)),
+                StartupAction::Link { code } => app.send(Command::LinkWithCode { code: Secret::new(code), quiet: false }),
                 _ => {
                     open_window(&mut window, target, &proxy, &base_url);
                     refresh(app, &tray, &menus, &window, &mut dot);

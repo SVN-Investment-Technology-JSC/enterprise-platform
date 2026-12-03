@@ -30,3 +30,8 @@ cd ui && python3 -m http.server 18431 --bind 127.0.0.1
 
 `ERP_ASSISTANT_BASE_URL=http://127.0.0.1:8090 erp-assistant.exe` (chỉ chấp nhận `https://...`, `http://localhost`, `http://127.0.0.1`).
 Tệp dữ liệu: `%LOCALAPPDATA%\SVN ERP Assistant\` (`notices.json`, `settings.json`, `assistant.log`). Khoá thiết bị ở Credential Manager.
+
+## Cờ dòng lệnh
+
+`--link-code <mã>` | `--link-code=<mã>` · `--install` · `--silent` · `--first-run` · `--background` · `--show` · `svnerp-assistant://link?code=<mã>`.
+Triển khai hàng loạt: `deploy/Install-SvnErpAssistant.ps1`. Chi tiết và mã thoát: `docs/desktop-assistant-app-notes.md`.

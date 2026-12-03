@@ -15,6 +15,39 @@ Hợp đồng gốc: `docs/desktop-assistant.md`. File này liệt kê chỗ app
 5. `deviceToken` trả **một lần**; app lưu vào Credential Manager và không bao giờ ghi vào tệp, nhật ký hay thông báo lỗi.
 6. Hạn mức: app tối đa **1 kết nối websocket** mỗi máy; nối lại 1s…60s có độ lệch ngẫu nhiên.
 
+## Cài tự động bằng tệp tải từ web (mã nằm trong tên tệp)
+
+**Cờ dòng lệnh** (không phân biệt hoa/thường): `--link-code <mã>` hoặc `--link-code=<mã>` (hoặc `svnerp-assistant://link?code=<mã>`), `--install`,
+`--silent`, `--first-run`, `--background`, `--show`. Mã: 16–512 ký tự `A-Z a-z 0-9 _ -`; sai dạng thì bỏ (chạy thường: không làm gì; có `--install`
+hoặc `--silent`: thoát mã 2).
+
+**Người dùng chạy `SVN-ERP-Assistant-<mã>.exe` vừa tải (không phải bấm thêm):**
+1. App đọc tên tệp của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`; chịu được ` (1)`, `(2)`, `.EXE`, đường dẫn đầy đủ; quá dài/quá ngắn/ký tự lạ dính liền thì
+   bỏ, không cắt bớt). Mã trên dòng lệnh được ưu tiên hơn mã trong tên tệp.
+2. Quyết định: chưa cài → **cài**; đã cài và tệp này **mới hơn** (so `major.minor.patch` với tệp `version.txt` cạnh bản đã cài; chưa có đánh dấu thì coi là cũ) → **cập nhật**
+   (ghi đè qua tệp tạm + đổi tên, giữ nguyên dữ liệu, bản đang chạy được yêu cầu thoát trước); đã cài và không cũ hơn → **không ghi đè**, chỉ chạy bản đã cài.
+3. Chạy bản đã cài với `[--first-run] [--silent --background] --link-code <mã>` (không mã và không im lặng thì `--first-run` khi vừa cài, `--show` khi chỉ chạy lại).
+   Bản cài đổi mã lấy khoá thiết bị ngay (yêu cầu đã duyệt sẵn), không cần xác nhận thêm, rồi hiện đúng **một** thông báo "Trợ lý SVN ERP đã sẵn sàng".
+4. Đã cài và đã liên kết mà chạy lại tệp mới tải **có mã**: app thay khoá cũ bằng khoá của tài khoản trong mã và **xoá danh sách của tài khoản cũ**.
+5. Không có mã trong tên: tự cài rồi mở luồng liên kết bằng mã (mục 1a của hợp đồng), như trước.
+
+**Triển khai hàng loạt:** `erp-assistant.exe --install --silent [--link-code <mã>]`: không cửa sổ, không toast (kể cả "đã sẵn sàng"), không hộp thoại. Mã thoát:
+`0` xong · `2` tham số sai · `3` không có thư mục dữ liệu người dùng · `4` không chép được tệp · `5` không ghi đè được bản cũ (bản cũ giữ nguyên) · `6` không đăng ký được ·
+`7` không chạy được bản đã cài. `0` nghĩa là **đã cài và đã chạy app**; việc đổi mã lấy khoá diễn ra ngay sau đó trong app và không báo ngược về tiến trình cài.
+Script: `desktop/assistant/deploy/Install-SvnErpAssistant.ps1 -ExePath <đường dẫn> [-LinkCode <mã>] [-LogPath <tệp>]` (mã thoát riêng 10–13 cho lỗi của script). Cài theo
+người dùng, không cần quyền admin; phải chạy trong phiên của chính người dùng (GPO logon script, Intune "logged on credentials").
+
+**Mã không bao giờ vào nhật ký, màn hình hay tệp dữ liệu:** mã nằm trong `Secret` (ghi đè bằng 0 khi giải phóng, `Debug` in `Secret(***)`); mảng tham số của tiến trình được ghi
+đè sau khi dùng; tệp chuyển tiếp giữa hai bản chạy được ghi đè rồi mới xoá. Có test kiểm nhật ký và tệp dữ liệu không chứa mã/khoá. Giới hạn: dòng lệnh của tiến trình cài
+đặt (và của bản đã cài lúc khởi động) tồn tại ngắn trong hệ điều hành; mã sống 15 phút và dùng một lần.
+
+**Server cần làm để "không tạo máy trùng":** `POST /link-requests/token` hiện luôn tạo bản ghi máy MỚI. Chạy lại tệp có mã trên cùng máy sẽ để lại bản ghi cũ (đến khi vượt 5 máy thì
+bị gỡ). Đề xuất: khi đổi mã, gỡ (revoke) các máy chưa gỡ của cùng người dùng có cùng `deviceName` (tên máy = `COMPUTERNAME`) trước khi tạo máy mới; hoặc thêm
+`DELETE /api/auth/v1/desktop/devices/self` (Bearer) để app tự gỡ khoá cũ trước khi thay. App hiện chỉ thay khoá cục bộ.
+
+**Giới hạn đã biết:** khi triển khai im lặng mà đã có một bản app đang chạy (cùng phiên đăng nhập), mã được chuyển cho bản đang chạy qua tệp chuyển tiếp và có thể hiện
+thông báo "đã sẵn sàng" một lần (cờ im lặng không đi theo bản chuyển tiếp). Chạy tại lúc đăng nhập (chưa có bản nào chạy) thì im lặng đúng như mong đợi.
+
 ## Tải dần khi cuộn (mục 3 và 4 của hợp đồng)
 
 - Mỗi mục có "cửa sổ" hiển thị, mặc định 30 mục mới nhất; `{"cmd":"more","category":...}` nới thêm 30. Máy hết mục mà server có thể còn thì app gọi
@@ -41,10 +74,18 @@ Hợp đồng gốc: `docs/desktop-assistant.md`. File này liệt kê chỗ app
 ## Chưa kiểm được vì thiếu Windows thật (người dùng thử giúp)
 
 1. **Bấm thông báo từ Trung tâm thông báo** (sau khi banner trôi đi): Windows có thể gọi app lên như bản chạy mới (app chuyển cho bản đang chạy và mở cửa sổ danh sách) thay vì chạy trình xử lý của thông báo. Bấm khi còn banner thì mở đúng link.
-2. **Tự cài**: chạy `erp-assistant.exe` tải về → có tự chép vào `%LOCALAPPDATA%\SVN ERP Assistant\`, tạo lối tắt "SVN ERP Assistant" trong Start Menu, và chạy bản đã cài.
+2. **Tự cài**: chạy `erp-assistant.exe` tải về → có tự chép vào `%LOCALAPPDATA%\SVN ERP Assistant\`, tạo lối tắt "SVN ERP Assistant" trong Start Menu, và chạy bản đã cài. **Tệp `SVN-ERP-Assistant-<mã>.exe` (cả bản có ` (1)` trong tên): app tự liên kết, không hỏi gì thêm, hiện đúng một thông báo "đã sẵn sàng".**
 3. **`svnerp-assistant://link?code=...`** bấm từ trình duyệt (Chrome/Edge hỏi "Mở SVN ERP Assistant?"): có chạy bản đã cài và liên kết không.
 4. **Cửa sổ danh sách (WebView2)**: mở từ khay (bấm trái), chữ tiếng Việt, bấm mục thì mở đúng trang. Máy thiếu WebView2 thì app mở `/dashboard` trên web.
 5. **Credential Manager**: sau khi liên kết, mục "SVN ERP Assistant" xuất hiện trong *Credential Manager → Windows Credentials*; sau "Gỡ liên kết"/"Gỡ cài đặt" thì mất.
 6. **Một bản duy nhất**: chạy `erp-assistant.exe` lần hai (hoặc bấm đường dẫn `svnerp-assistant://`) → bản đầu đưa cửa sổ danh sách lên, bản hai thoát, không có cửa sổ console chớp.
 7. **Gỡ cài đặt…** (menu khay): xoá lối tắt, tự chạy, khoá đăng ký, thư mục dữ liệu và mục Credential Manager.
 8. Kích thước thật của `.exe` (phần lõi mạng + TLS đo được ≈ 1,7 MB trên Linux; ước tính tổng 3,5–4,5 MB).
+
+## Chưa kiểm được trên Windows thật (cài tự động)
+
+1. Tên tệp thật do Chrome/Edge lưu (có ` (1)` khi trùng) → app có tách đúng mã và liên kết ngay không.
+2. Chạy lại tệp mới tải khi bản cũ **đang chạy**: có thoát bản cũ, ghi đè, giữ nguyên danh sách và cài đặt; chạy tệp **cũ hơn/bằng** phiên bản: không ghi đè, chỉ đưa cửa sổ lên.
+3. `erp-assistant.exe --install --silent` (và có `--link-code <mã>`): không chớp cửa sổ/toast, mã thoát 0; thử một lỗi (vd thư mục cài chỉ đọc) để xem mã thoát khác 0.
+4. Script `Install-SvnErpAssistant.ps1` (chưa chạy được ở đây: máy dựng không có PowerShell) từ GPO/Intune trong phiên người dùng.
+5. Mã liên kết không xuất hiện trong `assistant.log` (kiểm bằng mắt sau một lần cài thật) và không còn tệp `forward.txt`.

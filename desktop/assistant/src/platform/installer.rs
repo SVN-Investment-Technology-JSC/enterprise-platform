@@ -8,8 +8,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use erp_assistant::engine::TokenStore;
-use erp_assistant::install::{self, PROTOCOL_KEY};
+use erp_assistant::install::{self, InstallError, PROTOCOL_KEY};
 use erp_assistant::log;
+use erp_assistant::model::APP_VERSION;
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
@@ -25,10 +26,14 @@ fn app_data() -> Option<String> {
     std::env::var("APPDATA").ok().filter(|v| !v.trim().is_empty())
 }
 
-/// Tệp đang chạy có cần tự cài không.
-pub fn needs_install() -> bool {
-    let (Some(local), Ok(exe)) = (local_app_data(), std::env::current_exe()) else { return false };
-    install::needs_install(&exe.display().to_string(), &local)
+/// Đã có tệp chạy ở thư mục cài đặt chưa.
+pub fn installed_present(local: &str) -> bool {
+    PathBuf::from(install::installed_exe(local)).is_file()
+}
+
+/// Phiên bản ghi trong tệp đánh dấu cạnh bản đã cài (chưa có thì `None`: bản thử cũ hoặc cài dở).
+pub fn installed_version(local: &str) -> Option<String> {
+    std::fs::read_to_string(PathBuf::from(install::install_dir(local)).join(install::VERSION_FILE)).ok().map(|text| text.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
 fn register_protocol(exe: &str) -> std::io::Result<()> {
@@ -40,19 +45,20 @@ fn register_protocol(exe: &str) -> std::io::Result<()> {
     command.set_value("", &install::protocol_command(exe))
 }
 
-/// Chép chính nó vào `%LOCALAPPDATA%\SVN ERP Assistant\`, đăng ký, rồi chạy bản đã cài với `args` và trả `Ok`.
-/// Bản đang chạy (nếu có) được yêu cầu thoát trước; chép qua tệp tạm rồi đổi tên nên cài đặt cũ không bao giờ bị hỏng giữa chừng.
-pub fn install_and_relaunch(extra_args: &[String]) -> Result<(), String> {
-    let local = local_app_data().ok_or("không tìm thấy thư mục dữ liệu của người dùng")?;
-    let source = std::env::current_exe().map_err(|e| e.to_string())?;
+/// Chép chính nó vào `%LOCALAPPDATA%\SVN ERP Assistant\` và đăng ký (giao thức, tự chạy, lối tắt, đánh dấu phiên bản).
+/// Bản đang chạy (nếu có) được yêu cầu thoát trước; chép qua tệp tạm rồi đổi tên nên cài đặt cũ không bao giờ bị hỏng giữa chừng,
+/// còn tệp dữ liệu (`notices.json`, `settings.json`...) không bị đụng tới.
+pub fn install_files() -> Result<(), InstallError> {
+    let local = local_app_data().ok_or(InstallError::NoProfile)?;
+    let source = std::env::current_exe().map_err(|e| InstallError::CopyFailed(e.to_string()))?;
     let destination = PathBuf::from(install::installed_exe(&local));
     let temporary = PathBuf::from(install::temp_exe(&local));
-    std::fs::create_dir_all(install::install_dir(&local)).map_err(|e| format!("không tạo được thư mục cài đặt: {e}"))?;
+    std::fs::create_dir_all(install::install_dir(&local)).map_err(|e| InstallError::CopyFailed(format!("không tạo được thư mục cài đặt: {e}")))?;
 
     if instance::request_exit() {
         instance::wait_until_free(Duration::from_secs(8));
     }
-    std::fs::copy(&source, &temporary).map_err(|e| format!("không chép được tệp cài đặt: {e}"))?;
+    std::fs::copy(&source, &temporary).map_err(|e| InstallError::CopyFailed(e.to_string()))?;
     // Đổi tên đè bản cũ; nếu bản cũ chưa kịp nhả tệp thì thử lại vài lần.
     let mut renamed = Err(std::io::Error::other("chưa thử"));
     for _ in 0..20 {
@@ -64,12 +70,13 @@ pub fn install_and_relaunch(extra_args: &[String]) -> Result<(), String> {
     }
     if let Err(error) = renamed {
         let _ = std::fs::remove_file(&temporary);
-        return Err(format!("không ghi đè được bản cũ ({error}); bản cũ vẫn được giữ nguyên"));
+        return Err(InstallError::ReplaceFailed(error.to_string()));
     }
+    let _ = erp_assistant::fsutil::write_atomic(&PathBuf::from(install::install_dir(&local)).join(install::VERSION_FILE), APP_VERSION.as_bytes());
 
     let exe = destination.display().to_string();
-    register_protocol(&exe).map_err(|e| format!("không đăng ký được đường dẫn svnerp-assistant://: {e}"))?;
-    autostart::set_for(&exe, true).map_err(|e| format!("không bật được tự chạy: {e}"))?;
+    register_protocol(&exe).map_err(|e| InstallError::RegisterFailed(format!("đường dẫn svnerp-assistant://: {e}")))?;
+    autostart::set_for(&exe, true).map_err(|e| InstallError::RegisterFailed(format!("tự chạy: {e}")))?;
     if let Some(app_data) = app_data() {
         let lnk = PathBuf::from(install::shortcut_path(&app_data));
         if let Err(error) = shortcut::create(&lnk, &destination, APP_ID, "Trợ lý thông báo SVN ERP") {
@@ -77,10 +84,15 @@ pub fn install_and_relaunch(extra_args: &[String]) -> Result<(), String> {
             log::warn(&format!("không tạo được lối tắt Start Menu: {error}"));
         }
     }
-    let mut command = Command::new(&destination);
-    command.arg("--first-run").args(extra_args).current_dir(install::install_dir(&local));
-    command.spawn().map_err(|e| format!("không chạy được bản đã cài: {e}"))?;
     Ok(())
+}
+
+/// Chạy bản đã cài với `args` (có thể chứa `--link-code <mã>`: KHÔNG ghi `args` ra nhật ký).
+pub fn launch_installed(args: &[String]) -> Result<(), InstallError> {
+    let local = local_app_data().ok_or(InstallError::NoProfile)?;
+    let mut command = Command::new(install::installed_exe(&local));
+    command.args(args).current_dir(install::install_dir(&local));
+    command.spawn().map(|_| ()).map_err(|e| InstallError::LaunchFailed(e.to_string()))
 }
 
 /// Gỡ cài đặt: xoá lối tắt, khoá đăng ký, tự chạy, khoá trong Credential Manager và thư mục dữ liệu. Thư mục chỉ bị xoá khi

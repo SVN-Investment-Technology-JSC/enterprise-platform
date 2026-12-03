@@ -114,6 +114,8 @@ impl Primary {
                     if result == WAIT_OBJECT_0 {
                         let path = dir.join(FORWARD_FILE);
                         let text = std::fs::read_to_string(&path).unwrap_or_default();
+                        // Tệp có thể chứa mã liên kết: ghi đè rồi mới xoá.
+                        let _ = std::fs::write(&path, " ".repeat(text.len()));
                         let _ = std::fs::remove_file(&path);
                         match parse_forward(&text) {
                             StartupAction::Rejected | StartupAction::Normal => {}
