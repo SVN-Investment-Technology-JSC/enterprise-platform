@@ -52,10 +52,10 @@ describe('SlidingWindowLimiter', () => {
 describe('DesktopDevicesController', () => {
   it('đường cho app không cần đăng nhập và bị giới hạn tần suất theo IP', async () => {
     const { controller, devices } = build();
-    for (let index = 0; index < 12; index += 1) await controller.create({ deviceName: 'M' }, request());
+    for (let index = 0; index < 300; index += 1) await controller.create({ deviceName: 'M' }, request());
     await expect(controller.create({ deviceName: 'M' }, request())).rejects.toMatchObject({ status: 429 });
     await expect(controller.create({ deviceName: 'M' }, request({ ip: '10.0.0.2' }))).resolves.toBeDefined();
-    expect(devices.createLinkRequest).toHaveBeenCalledTimes(13);
+    expect(devices.createLinkRequest).toHaveBeenCalledTimes(301);
   });
 
   it('lỗi nghiệp vụ đổi thành mã HTTP đúng', async () => {
@@ -133,7 +133,7 @@ describe('DesktopDevicesController', () => {
     installer.get.mockRejectedValueOnce(new InstallerUnavailableError('chưa phát hành'));
     await expect(controller.download(code, request(), asResponse)).rejects.toMatchObject({ status: 503 });
 
-    for (let index = 0; index < 60; index += 1) await controller.download(code, request({ ip: '10.9.9.9' }), asResponse).catch(() => undefined);
+    for (let index = 0; index < 1000; index += 1) await controller.download(code, request({ ip: '10.9.9.9' }), asResponse).catch(() => undefined);
     await expect(controller.download(code, request({ ip: '10.9.9.9' }), asResponse)).rejects.toMatchObject({ status: 429 });
   });
 
@@ -195,6 +195,22 @@ describe('DesktopDevicesController', () => {
     // Người khác cùng IP văn phòng vẫn xin được.
     identity.verifyTenantSession.mockResolvedValue({ ...principal, userId: 'user-2' });
     await expect(controller.linkCode(request(office))).resolves.toMatchObject({ deviceCode: 'pre' });
+  });
+
+  it('cả công ty chung một IP tĩnh: 50 máy cùng xin phiên chat, cùng hỏi mã, 50 người cùng duyệt đều không bị chặn', async () => {
+    const { controller, identity } = build();
+    const office = '203.0.113.7';
+    for (let machine = 0; machine < 50; machine += 1) {
+      const auth = { authorization: `Bearer khoa-may-${machine}-${'x'.repeat(30)}` };
+      await controller.webSession({}, request({ ip: office, headers: auth }));
+      await controller.token({ deviceCode: `ma-may-${machine}-${'y'.repeat(30)}` }, request({ ip: office }));
+      identity.verifyTenantSession.mockResolvedValueOnce({ ...principal, userId: `user-${machine}` });
+      await controller.approve({ userCode: 'ABCD-2345' }, request({ ...signedIn, ip: office }));
+    }
+    // Một máy hỏi dồn quá mức thì vẫn bị chặn riêng máy đó.
+    const greedy = { authorization: `Bearer khoa-tham-${'z'.repeat(30)}` };
+    for (let index = 0; index < 30; index += 1) await controller.webSession({}, request({ ip: office, headers: greedy }));
+    await expect(controller.webSession({}, request({ ip: office, headers: greedy }))).rejects.toMatchObject({ status: 429 });
   });
 
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {

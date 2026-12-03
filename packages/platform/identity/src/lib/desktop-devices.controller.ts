@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { Request, Response } from 'express';
-import { DESKTOP_CHAT_PATH, DesktopDevicesService, DesktopLinkError, type LinkRequestInput } from './desktop-devices.js';
+import { DESKTOP_CHAT_PATH, DesktopDevicesService, DesktopLinkError, hashSecret, type LinkRequestInput } from './desktop-devices.js';
 import { DesktopInstallerSource, DesktopLatestSource, InstallerUnavailableError, installerFileName } from './desktop-installer.js';
 import { writeSessionCookies } from './session-cookies.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
@@ -54,6 +54,11 @@ export class SlidingWindowLimiter {
   }
 }
 
+/** Khoá đếm theo mã/khoá bí mật: chỉ dùng băm (không giữ bí mật thô trong bộ nhớ của bộ đếm). */
+function secretKey(value: unknown): string {
+  return typeof value === 'string' && value.length <= 300 ? hashSecret(value) : 'invalid';
+}
+
 function httpError(error: unknown): never {
   if (error instanceof DesktopLinkError) {
     const status =
@@ -77,15 +82,20 @@ function httpError(error: unknown): never {
  */
 @Controller('auth/v1/desktop')
 export class DesktopDevicesController {
-  private readonly createLimiter = new SlidingWindowLimiter(12, 10 * 60_000);
-  private readonly tokenLimiter = new SlidingWindowLimiter(400, 10 * 60_000);
+  // Cả công ty thường ra mạng qua MỘT IP tĩnh (50 máy cài và chạy cùng lúc), nên giới hạn theo IP chỉ là trần chống bơm rác, đặt
+  // rộng; giới hạn chặt đặt theo người dùng, theo máy hoặc theo mã (bên dưới).
+  private readonly createLimiter = new SlidingWindowLimiter(300, 10 * 60_000);
+  private readonly tokenLimiter = new SlidingWindowLimiter(20_000, 10 * 60_000);
+  /** Mỗi mã liên kết: app hỏi mỗi ~3 giây trong tối đa 15 phút. */
+  private readonly perCodeLimiter = new SlidingWindowLimiter(400, 10 * 60_000);
   private readonly verifyLimiter = new SlidingWindowLimiter(1_200, 60_000);
   private readonly decideLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
   private readonly linkCodeLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
-  private readonly installerLimiter = new SlidingWindowLimiter(60, 10 * 60_000);
+  private readonly installerLimiter = new SlidingWindowLimiter(1_000, 10 * 60_000);
+  private readonly perDeviceWebSessionLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
   private readonly installer = new DesktopInstallerSource();
   private readonly latestSource = new DesktopLatestSource();
-  private readonly webSessionLimiter = new SlidingWindowLimiter(60, 10 * 60_000);
+  private readonly webSessionLimiter = new SlidingWindowLimiter(3_000, 10 * 60_000);
 
   constructor(
     private readonly devices: DesktopDevicesService,
@@ -108,6 +118,7 @@ export class DesktopDevicesController {
   @HttpCode(200)
   async token(@Body() body: { deviceCode?: unknown } & LinkRequestInput, @Req() request: Request) {
     this.throttle(this.tokenLimiter, request);
+    this.throttleKey(this.perCodeLimiter, `code:${secretKey(body?.deviceCode)}`);
     try {
       return await this.devices.exchange(body?.deviceCode, body ?? {});
     } catch (error) {
@@ -131,7 +142,7 @@ export class DesktopDevicesController {
   @HttpCode(204)
   async approve(@Body() body: { userCode?: unknown; approve?: unknown }, @Req() request: Request): Promise<void> {
     const principal = await this.principal(request, true);
-    this.throttle(this.decideLimiter, request);
+    this.throttleKey(this.decideLimiter, `${principal.tenantId}:${principal.userId}`);
     try {
       await this.devices.decide(principal.tenantId, principal.userId, body?.userCode, body?.approve !== false);
     } catch (error) {
@@ -144,9 +155,7 @@ export class DesktopDevicesController {
   async linkCode(@Req() request: Request) {
     const principal = await this.principal(request, true);
     // Theo NGƯỜI dùng, không theo IP: cả công ty thường ra mạng qua một IP, mà web xin mã sẵn mỗi khi thẻ mời/trang trợ lý hiện.
-    if (!this.linkCodeLimiter.allow(`${principal.tenantId}:${principal.userId}`)) {
-      throw new HttpException({ statusCode: 429, code: 'RATE_LIMITED', message: 'Thao tác quá nhanh, thử lại sau ít phút.' }, HttpStatus.TOO_MANY_REQUESTS);
-    }
+    this.throttleKey(this.linkCodeLimiter, `${principal.tenantId}:${principal.userId}`);
     try {
       const link = await this.devices.createPreapprovedLink(principal.tenantId, principal.userId);
       // Đường tải file cài đặt mang sẵn mã trong tên file: chạy file là tự cài và tự liên kết (hợp đồng, mục 1d).
@@ -191,6 +200,7 @@ export class DesktopDevicesController {
   @HttpCode(200)
   async describeLinkCode(@Body() body: { deviceCode?: unknown } | undefined, @Req() request: Request) {
     this.throttle(this.tokenLimiter, request);
+    this.throttleKey(this.perCodeLimiter, `describe:${secretKey(body?.deviceCode)}`);
     const owner = await this.devices.describeInstallCode(body?.deviceCode);
     if (!owner) throw new NotFoundException('Mã liên kết không đúng hoặc đã hết hạn.');
     const userName = await this.identity.tenantUserDisplayName(owner.tenantId, owner.userId).catch(() => undefined);
@@ -224,6 +234,7 @@ export class DesktopDevicesController {
     this.throttle(this.webSessionLimiter, request);
     const header = request.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
+    this.throttleKey(this.perDeviceWebSessionLimiter, `device:${secretKey(token)}`);
     const handoff = await this.devices.createWebHandoff(token, body?.next);
     if (!handoff) throw new UnauthorizedException('Khoá thiết bị không còn hiệu lực.');
     return { url: `/api/auth/v1/desktop/web-session/redeem?code=${encodeURIComponent(handoff.code)}`, next: handoff.next };
@@ -279,7 +290,10 @@ export class DesktopDevicesController {
   }
 
   private throttle(limiter: SlidingWindowLimiter, request: Request): void {
-    const key = request.ip ?? request.socket?.remoteAddress ?? 'unknown';
+    this.throttleKey(limiter, request.ip ?? request.socket?.remoteAddress ?? 'unknown');
+  }
+
+  private throttleKey(limiter: SlidingWindowLimiter, key: string): void {
     if (!limiter.allow(key)) {
       throw new HttpException({ statusCode: 429, code: 'RATE_LIMITED', message: 'Thao tác quá nhanh, thử lại sau ít phút.' }, HttpStatus.TOO_MANY_REQUESTS);
     }
