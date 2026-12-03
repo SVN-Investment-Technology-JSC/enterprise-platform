@@ -210,6 +210,71 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
 - Giao diện là trang HTML nhúng trong app, mở bằng WebView2 **khi cần** và đóng hẳn khi tắt cửa sổ (không tốn RAM lúc chạy nền).
   Máy chưa có WebView2 thì mở danh sách trên web thay thế.
 
+## 5. Chat ngay trong trợ lý (thay Zalo)
+
+Mục tiêu: không mở trình duyệt vẫn chat nội bộ và chat công việc đầy đủ như web (gửi tin, ảnh, tệp, kéo thả tệp, dán ảnh, nhắc tên,
+trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuông) giữ như cũ: xem trong trợ lý, bấm thì mở web đúng việc.
+
+### 5a. Không viết lại chat: nhúng trang chat của web
+
+- Web có trang riêng **`/desktop/chat`** (app `web`), chỉ có chat, không khung phân hệ, dùng lại đúng component chat của web
+  (chat nội bộ của `feature-chat`, chat công việc như `/dashboard#chat/work/...`). Tham số: `?tab=internal|work`,
+  `&conversation=<id>` (chat nội bộ) hoặc `&work=<entityId>` (chat công việc). Trang đổi được tab/đoạn chat mà không tải lại.
+- Trang biết mình chạy trong trợ lý khi có `window.chrome.webview` (WebView2). Khi đó: KHÔNG xin quyền Notification, KHÔNG đăng ký
+  service worker / Web Push, KHÔNG hiện thẻ mời cài trợ lý; liên kết ra ngoài chat (mở hồ sơ, công việc, trang ERP khác, URL ngoài)
+  gửi cho app mở bằng trình duyệt mặc định thay vì điều hướng trong cửa sổ.
+- Cầu nối trang → app: `window.chrome.webview.postMessage(obj)`:
+  - `{type:'unread', internal:number, work:number}`: gửi khi số chưa đọc đổi (cùng nguồn số với web), và một lần khi trang sẵn sàng;
+  - `{type:'active', tab:'internal'|'work', conversation?:string, work?:string, visible:boolean}`: đoạn chat đang mở và cửa sổ có
+    đang hiện hay không (app dùng để không bắn toast trùng cho đúng đoạn đang đọc);
+  - `{type:'open-external', url:string}`: url tuyệt đối http(s) hoặc đường dẫn tương đối của ERP; app mở bằng trình duyệt;
+  - `{type:'session-expired'}`: phiên web hết hạn/không hợp lệ → app xin phiên mới (mục 5b) rồi tải lại trang;
+  - `{type:'ready'}`.
+- Cầu nối app → trang: `window.chrome.webview.addEventListener('message', e => e.data)` với `{type:'open', tab, conversation?, work?}`
+  và `{type:'visibility', visible:boolean}`.
+
+### 5b. Tự đăng nhập bằng khoá thiết bị (không nhập lại mật khẩu)
+
+1. App: `POST /api/auth/v1/desktop/web-session` (Authorization: Bearer khoá thiết bị, body `{ next?: string }`) → `{ url }`, trong đó
+   `url = /api/auth/v1/desktop/web-session/redeem?code=<mã dùng một lần>` (mã sống 60 giây, chỉ lưu băm). `next` chỉ nhận đường dẫn
+   bắt đầu bằng `/desktop/chat` (mặc định `/desktop/chat`).
+2. App cho WebView mở `url` (cùng origin ERP). Server đổi mã → tạo phiên web của đúng người sở hữu máy, đặt cookie như đăng nhập
+   thường (ep_access, ep_refresh, ep_csrf…), rồi chuyển hướng 303 tới `next`. Mã sai/hết hạn/đã dùng → 303 tới
+   `/desktop/chat?expired=1` (trang báo app qua `session-expired`).
+3. Phiên này gắn với máy (`identity_schema.tenant_auth_sessions.desktop_device_id`): gỡ máy (web hoặc `devices/self`) thì mọi phiên
+   web của máy đó bị thu hồi ngay. Phiên vẫn 30 ngày và tự làm mới như web.
+4. Giới hạn: 30 lần/10 phút/khoá. Cookie nằm trong thư mục dữ liệu WebView2 riêng của app (`%LOCALAPPDATA%\SVN ERP Assistant\webview`).
+
+### 5c. Realtime: cửa sổ chat của trợ lý không tính là "đang mở web"
+
+Socket của trang `/desktop/chat` mang phiên có `desktop_device_id`. Realtime KHÔNG tính các kết nối này khi quyết định "người dùng
+đang mở web" (mục 2: `alert`), để chat vẫn bắn toast khi người dùng không nhìn vào cửa sổ chat. Việc khử toast trùng cho đoạn chat
+đang đọc do app làm theo tin `active` (5a).
+
+### 5d. App: bong bóng chat và cửa sổ chat
+
+- **Bong bóng**: cửa sổ nhỏ tròn (~56px), không viền, nền trong suốt, luôn nằm trên, không có ô ở thanh tác vụ, kéo thả tự do trên
+  màn hình, thả gần mép thì hít vào mép, nhớ vị trí (theo màn hình; màn hình đổi/độ phân giải đổi thì kéo về vùng nhìn thấy).
+  Hiện logo SVN ERP và huy hiệu số tin chưa đọc (nội bộ + công việc, quá 99 thì `99+`; 0 thì ẩn huy hiệu). Bấm (không kéo) → mở/ẩn
+  cửa sổ chat ngay cạnh bong bóng. Chuột phải → menu: Mở chat, Mở SVN ERP trên trình duyệt, Ẩn bong bóng, Cài đặt. Có cài đặt
+  "Hiện bong bóng chat" (mặc định bật) trong cửa sổ trợ lý và menu khay.
+- **Cửa sổ chat**: WebView2 tải `/desktop/chat` qua mục 5b, tạo NGAY khi app khởi động và ẩn (để số chưa đọc chạy realtime và
+  mở tức thì); đóng = ẩn, không huỷ. Có nút "Mở SVN ERP trên trình duyệt". Hỗ trợ: kéo thả tệp từ Windows vào, dán ảnh, tải tệp
+  về (hộp Lưu của Windows, mặc định thư mục Downloads), mở ảnh/tệp, mở liên kết ngoài bằng trình duyệt mặc định.
+  Tắt menu chuột phải "Inspect", tắt phím F12 trong bản phát hành.
+- **Toast chat**: bấm toast của tin chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → mở cửa sổ chat
+  đúng đoạn đó (`{type:'open'}`), KHÔNG mở trình duyệt. Thông báo chuông giữ hành vi cũ (mở web).
+- **Không bắn toast** cho tin thuộc đoạn chat đang mở trong cửa sổ chat khi cửa sổ đang hiện và đang được chọn (focus).
+- Cửa sổ danh sách 3 mục: tab "Chat nội bộ" và "Chat công việc" có nút "Mở chat"; bấm một dòng chat → mở cửa sổ chat đúng đoạn.
+
+### 5e. Tự cập nhật
+
+- Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`.
+- `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
+- App kiểm lúc khởi động (sau 1 phút) và mỗi 6 giờ; bản mới hơn (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm
+  `sha256`, ghi tệp tạm cạnh bản cài, chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt, danh sách,
+  vị trí bong bóng. Sai `sha256` → bỏ, thử lại lần sau. Không tự cập nhật khi người dùng đang gõ trong chat (chờ tới khi rảnh 2 phút).
+
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 
 - Mã thiết bị chỉ cho phép nhận thông báo của chính người dùng, không gọi được API nghiệp vụ nào khác.
