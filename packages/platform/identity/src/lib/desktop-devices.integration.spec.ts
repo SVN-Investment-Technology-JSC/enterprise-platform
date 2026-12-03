@@ -117,11 +117,17 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     expect(normalizeUserCode('ABCD-EF0H')).toBeNull();
   });
 
-  it('cài một chạm từ web: mã tạo sẵn đã duyệt, đổi được ngay, hết hạn sau 15 phút, tạo lại thì mã cũ mất', async () => {
+  it('cài một chạm từ web: mã tạo sẵn đã duyệt, đổi được ngay, hết hạn sau 15 phút; mã xin sau KHÔNG làm mất mã trước (tối đa 5)', async () => {
     const first = await service.createPreapprovedLink(tenantId, userId);
     expect(first.expiresIn).toBe(900);
     const second = await service.createPreapprovedLink(tenantId, userId);
-    expect(await service.exchange(first.deviceCode)).toEqual({ status: 'expired' });
+    // Mã của bộ cài vừa tải vẫn dùng được dù trang đã xin thêm mã cho nút chuyển tài khoản.
+    expect(await service.isInstallCodeLive(first.deviceCode)).toBe(true);
+    // Xin quá 5 mã thì mã cũ nhất mới bị bỏ.
+    const extra = [];
+    for (let index = 0; index < 4; index += 1) extra.push(await service.createPreapprovedLink(tenantId, userId));
+    expect(await service.isInstallCodeLive(first.deviceCode)).toBe(false);
+    expect(await service.isInstallCodeLive(extra[3].deviceCode)).toBe(true);
     const result = await service.exchange(second.deviceCode, { deviceName: 'MAY-WEB', appVersion: '0.3.0', os: 'windows' });
     expect(result.status).toBe('approved');
     expect((await service.listDevices(tenantId, userId)).some((device) => device.deviceName === 'MAY-WEB')).toBe(true);

@@ -17,6 +17,8 @@ export const LINK_POLL_INTERVAL_SECONDS = 3;
 export const MAX_DEVICES_PER_USER = 5;
 /** Mã cài một chạm từ web sống lâu hơn mã thường vì còn phải tải và chạy bộ cài. */
 export const PREAPPROVED_TTL_SECONDS = 900;
+/** Số mã cài dựng sẵn còn hiệu lực tối đa mỗi người (cài, chuyển tài khoản, tải lại bộ cài trong 15 phút). */
+export const MAX_PREPARED_CODES = 5;
 /** Mã đổi lấy phiên web cho cửa sổ chat của trợ lý (mục 5b): chỉ đủ để WebView mở một đường dẫn. */
 export const WEB_HANDOFF_TTL_SECONDS = 60;
 export const DESKTOP_CHAT_PATH = '/desktop/chat';
@@ -171,11 +173,16 @@ export class DesktopDevicesService {
     const now = this.now();
     const deviceCode = newSecret();
     const expiresAt = new Date(now.getTime() + PREAPPROVED_TTL_SECONDS * 1000);
-    // Mỗi người chỉ giữ vài mã chờ cùng lúc: bấm nhiều lần không được tích rác.
+    // Mỗi người giữ tối đa vài mã chờ cùng lúc (bấm nhiều lần không tích rác), nhưng KHÔNG xoá mã vừa cấp cho việc khác: trang web
+    // có thể vừa xin mã để tải bộ cài vừa xin mã cho nút "Chuyển sang tài khoản này"; xoá mã cũ ngay thì bộ cài vừa tải thành vô dụng.
     await this.db.query(
       `DELETE FROM identity_schema.desktop_link_requests
-        WHERE tenant_id = $1 AND core_user_id = $2 AND status = 'approved' AND device_name = $3`,
-      [tenantId, userId, PREPARED_DEVICE_NAME],
+        WHERE tenant_id = $1 AND core_user_id = $2 AND status = 'approved' AND device_name = $3
+          AND (expires_at <= $4::timestamptz OR id IN (
+            SELECT id FROM identity_schema.desktop_link_requests
+             WHERE tenant_id = $1 AND core_user_id = $2 AND status = 'approved' AND device_name = $3
+             ORDER BY created_at DESC OFFSET $5))`,
+      [tenantId, userId, PREPARED_DEVICE_NAME, now.toISOString(), MAX_PREPARED_CODES - 1],
     );
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
