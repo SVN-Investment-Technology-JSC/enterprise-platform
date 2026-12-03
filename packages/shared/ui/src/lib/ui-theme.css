@@ -261,6 +261,37 @@ html[data-ep-role-breadcrumb-weight] [data-ep-role="breadcrumb"] {
   font-weight: var(--ept-role-breadcrumb-weight) !important;
 }
 
+html[data-ep-role-nav-user-size] [data-ep-role="nav-user"] {
+  font-size: var(--ept-role-nav-user-size) !important;
+}
+html[data-ep-role-nav-user-weight] [data-ep-role="nav-user"] {
+  font-weight: var(--ept-role-nav-user-weight) !important;
+}
+html[data-ep-role-nav-user-sub-size] [data-ep-role="nav-user-sub"] {
+  font-size: var(--ept-role-nav-user-sub-size) !important;
+}
+html[data-ep-role-nav-user-sub-weight] [data-ep-role="nav-user-sub"] {
+  font-weight: var(--ept-role-nav-user-sub-weight) !important;
+}
+html[data-ep-role-nav-search-size] [data-ep-role="nav-search"] {
+  font-size: var(--ept-role-nav-search-size) !important;
+}
+html[data-ep-role-nav-search-weight] [data-ep-role="nav-search"] {
+  font-weight: var(--ept-role-nav-search-weight) !important;
+}
+html[data-ep-role-nav-count-size] [data-ep-role="nav-count"] {
+  font-size: var(--ept-role-nav-count-size) !important;
+}
+html[data-ep-role-nav-count-weight] [data-ep-role="nav-count"] {
+  font-weight: var(--ept-role-nav-count-weight) !important;
+}
+html[data-ep-role-nav-tile-size] [data-ep-role="nav-tile"] {
+  font-size: var(--ept-role-nav-tile-size) !important;
+}
+html[data-ep-role-nav-tile-weight] [data-ep-role="nav-tile"] {
+  font-weight: var(--ept-role-nav-tile-weight) !important;
+}
+
 /*
  * CỠ ICON (năm mức). Icon của lucide-react vẽ kích thước bằng thuộc tính width/height của <svg>; luật dưới đây gom các cỡ gần nhau về
  * một mức (11-13 rất nhỏ, 14-15 nhỏ, 16-17 vừa, 18-20 lớn, 22+ rất lớn), kèm các lớp size-N của Tailwind trên <svg>. Chỉ bật khi công ty

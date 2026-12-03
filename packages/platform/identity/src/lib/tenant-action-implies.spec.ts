@@ -178,3 +178,13 @@ describe('quyền Lịch biểu', () => {
     expect(tenantModulesForActions(CALENDAR)).toEqual([]);
   });
 });
+
+describe('quyền Giao diện hệ thống', () => {
+  it('có đúng một action core.appearance.manage, nhóm riêng, nhãn tiếng Việt; chỉ quản trị mới có sẵn', () => {
+    const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.appearance.'));
+    expect(entries.map((a) => a.key)).toEqual(['core.appearance.manage']);
+    expect(entries[0]?.group).toBe('Giao diện hệ thống');
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.appearance.manage')).toBe(false);
+    expect(tenantActionHeld(['core.appearance.manage'], 'core.appearance.manage')).toBe(true);
+  });
+});

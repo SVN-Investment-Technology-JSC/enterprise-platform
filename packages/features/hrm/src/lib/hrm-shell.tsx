@@ -4,7 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ConfigProvider } from 'antd';
 import viVN from 'antd/locale/vi_VN';
 import { ModuleShell, type ModuleNavItem } from '@enterprise-platform/feature-module-shell';
-import { AppIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
+import { AppIcon, tenantAntdToken, useTenantThemeVars, type AppIconProps } from '@enterprise-platform/shared-ui';
 import {
   filterHrmNavigation,
   getActiveHrmNavId,
@@ -42,6 +42,7 @@ const COLLAPSED_KEY = 'hrm_sidebar_collapsed';
 const ASSISTANT_FORM_PATH = '/assistant/form';
 
 export function HrmShell({ children }: { children: ReactNode }) {
+  const themeVars = useTenantThemeVars();
   // Trang form nhúng chỉ có form: không thanh bên, breadcrumb hay Trợ lý lồng trong card; vẫn có quyền HRM và giao diện antd.
   const embedded = normalizeHrmPath(usePathname()) === ASSISTANT_FORM_PATH;
   return (
@@ -50,7 +51,7 @@ export function HrmShell({ children }: { children: ReactNode }) {
         locale={viVN}
         componentSize="small"
         theme={{
-          token: { colorPrimary: '#d9ab00', colorLink: '#1d4ed8', fontSize: 13, borderRadius: 8 },
+          token: tenantAntdToken({ colorPrimary: '#d9ab00', colorLink: '#1d4ed8', fontSize: 13, borderRadius: 8 }, themeVars, { fontScale: '--fs-small' }),
           components: {
             Table: { cellPaddingBlockSM: 6, cellPaddingInlineSM: 8 },
             Button: { controlHeightSM: 28, primaryColor: '#1a1a1a' },

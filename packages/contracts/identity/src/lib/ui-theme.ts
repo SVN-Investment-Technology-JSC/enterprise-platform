@@ -10,7 +10,7 @@
 import { COLOR_FAMILIES, COLOR_STEPS, FAMILY_DEFAULT_BASE, NEUTRAL_TONES, NEUTRAL_TONE_IDS, TAILWIND_PALETTES, colorRamp, contrastOn, type ColorFamily } from './ui-theme-color.js';
 
 export type UiThemeTokenKind = 'color' | 'px' | 'weight' | 'font' | 'transform' | 'tone';
-export type UiThemeGroup = 'font' | 'scale' | 'role' | 'icon' | 'brand' | 'color' | 'table';
+export type UiThemeGroup = 'font' | 'scale' | 'role' | 'menu' | 'icon' | 'brand' | 'color' | 'table';
 
 export interface UiThemeToken {
   readonly key: string;
@@ -83,25 +83,40 @@ export const UI_THEME_GROUP_LABELS: Readonly<Record<UiThemeGroup, string>> = {
   font: 'Font chữ',
   scale: 'Thang cỡ chữ',
   role: 'Chữ theo vai trò',
+  menu: 'Thanh menu trái',
   icon: 'Cỡ icon',
   brand: 'Màu thương hiệu và trạng thái',
   color: 'Màu nền, chữ và đường kẻ',
   table: 'Bảng dữ liệu',
 };
 
-/** Giải thích mỗi nhóm (hiện dưới tiêu đề nhóm ở trang cấu hình). */
+/** Một câu ngắn mô tả mỗi nhóm. */
 export const UI_THEME_GROUP_HINTS: Readonly<Record<UiThemeGroup, string>> = {
-  font: 'Font cho toàn bộ chữ của mọi phân hệ. Font tự lưu trong hệ thống, không tải từ bên ngoài.',
-  scale:
-    'Năm mốc cỡ chữ gốc. Mọi cỡ chữ trong hệ thống đều tính từ năm mốc này (cỡ lệch mốc giữ khoảng chênh, ví dụ 13,5px = Chữ nhỏ + 0,5px). Đổi một mốc là mọi chữ cùng mốc đổi theo.',
-  role:
-    'Chỉnh riêng từng loại chữ. Mục nào để trống thì theo thang cỡ chữ ở trên; mục nào đã chỉnh thì thắng thang cỡ chữ ở đúng những chỗ ghi ở "Áp dụng cho".',
-  icon: 'Cỡ icon chia năm mức, áp cho mọi icon của hệ thống (icon cỡ 14 và 15px cùng thuộc mức nhỏ...).',
-  brand:
-    'Mỗi họ màu chỉ cần chọn MỘT màu gốc, hệ thống tự sinh 11 sắc độ từ đậm tới nhạt (nền mờ, viền, chữ, hover...) nên đổi là cả họ đổi theo, không còn lệch màu.',
+  font: 'Font cho toàn bộ chữ.',
+  scale: 'Năm mốc cỡ chữ gốc; mọi cỡ chữ khác tính từ đây.',
+  role: 'Chỉnh riêng từng loại chữ; để trống thì theo thang cỡ chữ.',
+  menu: 'Từng loại chữ trên thanh menu bên trái; xem tên gọi ngay trong khung demo.',
+  icon: 'Cỡ icon theo năm mức.',
+  brand: 'Chọn một màu gốc, hệ thống tự sinh các sắc độ.',
   color: 'Màu nền, chữ và đường kẻ chung.',
   table: 'Tiêu đề cột và ô dữ liệu của mọi bảng.',
 };
+
+/** Các tab của trang cấu hình giao diện: mỗi tab gom một vài nhóm token theo chức năng. */
+export interface UiThemeTab {
+  readonly id: 'colors' | 'text' | 'roles' | 'menu' | 'icons' | 'tables';
+  readonly label: string;
+  readonly groups: readonly UiThemeGroup[];
+}
+
+export const UI_THEME_TABS: readonly UiThemeTab[] = [
+  { id: 'colors', label: 'Màu sắc', groups: ['brand', 'color'] },
+  { id: 'text', label: 'Chữ', groups: ['font', 'scale'] },
+  { id: 'roles', label: 'Vai trò chữ', groups: ['role'] },
+  { id: 'menu', label: 'Thanh menu', groups: ['menu'] },
+  { id: 'icons', label: 'Icon', groups: ['icon'] },
+  { id: 'tables', label: 'Bảng', groups: ['table'] },
+];
 
 interface RoleDef {
   readonly id: string;
@@ -110,52 +125,59 @@ interface RoleDef {
   readonly size: string;
   readonly weight: string;
   readonly noWeight?: boolean;
+  /** Vai trò của thanh menu trái (hiện ở tab "Thanh menu" thay vì "Vai trò chữ"). */
+  readonly area?: 'menu';
 }
 
 /** Các vai trò chữ. `id` cũng là giá trị của thuộc tính `data-ep-role` gắn trên các phần tử (xem `ui-theme.css`). */
 export const UI_THEME_ROLES: readonly RoleDef[] = [
-  { id: 'page-title', label: 'Tiêu đề trang', usedFor: 'Thẻ h1 và chữ gắn data-ep-role="page-title": tiêu đề đầu mỗi màn hình', size: '20', weight: '700' },
-  { id: 'section-title', label: 'Tiêu đề khối', usedFor: 'Thẻ h2, h3 và chữ gắn data-ep-role="section-title": tiêu đề thẻ, hộp thoại, ngăn chi tiết', size: '16', weight: '600' },
-  { id: 'nav-group', label: 'Tiêu đề nhóm menu', usedFor: 'Dòng nhóm trên thanh menu trái, ví dụ "TỔNG QUAN & ỨNG DỤNG", "QUẢN LÝ"', size: '12', weight: '700' },
-  { id: 'nav-item', label: 'Mục menu', usedFor: 'Từng mục trên thanh menu trái, ví dụ "Bảng điều khiển", "Sơ đồ tổ chức"', size: '14', weight: '500' },
-  { id: 'badge', label: 'Huy hiệu và nhãn trạng thái', usedFor: 'Chữ trong huy hiệu, chip, số đếm, ví dụ "MT", "Đang xử lý", số 26 trên chuông', size: '12', weight: '600' },
-  { id: 'button', label: 'Chữ nút bấm', usedFor: 'Mọi thẻ button (nút thường, nút chính, nút của Ant Design)', size: '13', weight: '600' },
-  { id: 'label', label: 'Nhãn ô nhập', usedFor: 'Thẻ label đứng trên hoặc cạnh ô nhập của mọi form', size: '13', weight: '600' },
-  { id: 'input', label: 'Chữ trong ô nhập', usedFor: 'input, textarea trong mọi form (chữ người dùng gõ)', size: '14', weight: '400' },
-  { id: 'tab', label: 'Tab', usedFor: 'Mọi phần tử role="tab": "Đang xử lý", "Duyệt gấp / SLA"...', size: '13', weight: '600' },
-  { id: 'breadcrumb', label: 'Đường dẫn (breadcrumb)', usedFor: 'Dòng "Trang chủ > Quy trình" ở đầu mỗi màn hình', size: '14', weight: '500' },
+  { id: 'page-title', label: 'Tiêu đề trang', usedFor: 'Tiêu đề đầu mỗi màn hình (thẻ h1)', size: '20', weight: '700' },
+  { id: 'section-title', label: 'Tiêu đề khối', usedFor: 'Tiêu đề thẻ, hộp thoại (thẻ h2, h3)', size: '16', weight: '600' },
+  { id: 'nav-group', label: 'Tiêu đề nhóm menu', usedFor: 'Nhóm trên menu trái, như "QUẢN LÝ"', size: '12', weight: '700', area: 'menu' },
+  { id: 'nav-item', label: 'Mục menu', usedFor: 'Từng mục trên menu trái', size: '14', weight: '500', area: 'menu' },
+  { id: 'nav-user', label: 'Tên người dùng', usedFor: 'Tên ở đầu menu, như "admin"', size: '14', weight: '600', area: 'menu' },
+  { id: 'nav-user-sub', label: 'Chức vụ người dùng', usedFor: 'Dòng nhỏ dưới tên, như "Quản trị viên · …"', size: '12', weight: '400', area: 'menu' },
+  { id: 'nav-search', label: 'Ô tìm nhanh', usedFor: 'Chữ "Tìm nhanh" và phím tắt Ctrl K', size: '14', weight: '400', area: 'menu' },
+  { id: 'nav-count', label: 'Số đếm của nhóm', usedFor: 'Số cạnh tiêu đề nhóm, như "11" ở "Ứng dụng đang dùng"', size: '11', weight: '600', area: 'menu' },
+  { id: 'nav-tile', label: 'Ô viết tắt phân hệ', usedFor: 'Ô MT, WS, DC, IV… cạnh tên ứng dụng', size: '12', weight: '800', area: 'menu' },
+  { id: 'badge', label: 'Huy hiệu và nhãn trạng thái', usedFor: 'Huy hiệu, chip, số đếm', size: '12', weight: '600' },
+  { id: 'button', label: 'Chữ nút bấm', usedFor: 'Chữ trên mọi nút bấm', size: '13', weight: '600' },
+  { id: 'label', label: 'Nhãn ô nhập', usedFor: 'Nhãn đứng trên ô nhập', size: '13', weight: '600' },
+  { id: 'input', label: 'Chữ trong ô nhập', usedFor: 'Chữ gõ trong ô nhập', size: '14', weight: '400' },
+  { id: 'tab', label: 'Tab', usedFor: 'Các tab chuyển mục', size: '13', weight: '600' },
+  { id: 'breadcrumb', label: 'Đường dẫn (breadcrumb)', usedFor: 'Dòng "Trang chủ > ..." đầu màn hình', size: '14', weight: '500' },
 ];
 
 const roleTokens = (): UiThemeToken[] =>
   UI_THEME_ROLES.flatMap((role) => [
-    { key: `role_${role.id}_size`, cssVar: `--ept-role-${role.id}-size`, group: 'role' as const, label: `${role.label}: cỡ chữ`, usedFor: role.usedFor, kind: 'px' as const, default: role.size, min: 10, max: 32, flag: `role-${role.id}-size` },
-    { key: `role_${role.id}_weight`, cssVar: `--ept-role-${role.id}-weight`, group: 'role' as const, label: `${role.label}: độ đậm`, usedFor: role.usedFor, kind: 'weight' as const, default: role.weight, flag: `role-${role.id}-weight` },
+    { key: `role_${role.id}_size`, cssVar: `--ept-role-${role.id}-size`, group: (role.area === 'menu' ? 'menu' : 'role') as UiThemeGroup, label: `${role.label}: cỡ chữ`, usedFor: role.usedFor, kind: 'px' as const, default: role.size, min: 10, max: 32, flag: `role-${role.id}-size` },
+    { key: `role_${role.id}_weight`, cssVar: `--ept-role-${role.id}-weight`, group: (role.area === 'menu' ? 'menu' : 'role') as UiThemeGroup, label: `${role.label}: độ đậm`, usedFor: role.usedFor, kind: 'weight' as const, default: role.weight, flag: `role-${role.id}-weight` },
   ]);
 
 export const UI_THEME_TOKENS: readonly UiThemeToken[] = [
-  { key: 'fontFamily', cssVar: '--font-sans', group: 'font', label: 'Font chữ', usedFor: 'Toàn bộ chữ của mọi phân hệ (nút, ô nhập, bảng, menu)', kind: 'font', default: 'default', flag: 'font' },
+  { key: 'fontFamily', cssVar: '--font-sans', group: 'font', label: 'Font chữ', usedFor: 'Mọi chữ trong hệ thống', kind: 'font', default: 'default', flag: 'font' },
 
-  { key: 'fsCaption', cssVar: '--fs-caption', group: 'scale', label: 'Chữ chú thích (mốc 12)', usedFor: 'Chữ 12px: tiêu đề nhóm menu, tiêu đề cột bảng, ghi chú, huy hiệu, nhãn phụ', kind: 'px', default: '12', min: 10, max: 16, flag: 'fs' },
-  { key: 'fsSmall', cssVar: '--fs-small', group: 'scale', label: 'Chữ nhỏ (mốc 13)', usedFor: 'Chữ 13px: ô dữ liệu bảng, mô tả, nút nhỏ, chip, dòng phụ', kind: 'px', default: '13', min: 11, max: 18, flag: 'fs' },
-  { key: 'fsBody', cssVar: '--fs-body', group: 'scale', label: 'Chữ nội dung (mốc 14)', usedFor: 'Chữ 14px: nội dung chính, mục menu, ô nhập, nút, tab', kind: 'px', default: '14', min: 12, max: 20, flag: 'fs' },
-  { key: 'fsTitle', cssVar: '--fs-title', group: 'scale', label: 'Chữ tiêu đề nhỏ (mốc 16)', usedFor: 'Chữ 16px: tiêu đề thẻ, hộp thoại, mục nổi bật', kind: 'px', default: '16', min: 13, max: 24, flag: 'fs' },
-  { key: 'fsHeading', cssVar: '--fs-heading', group: 'scale', label: 'Chữ tiêu đề trang (mốc 20)', usedFor: 'Chữ 20px: tiêu đề trang, số liệu lớn', kind: 'px', default: '20', min: 16, max: 32, flag: 'fs' },
+  { key: 'fsCaption', cssVar: '--fs-caption', group: 'scale', label: 'Chữ chú thích (mốc 12)', usedFor: 'Ghi chú, huy hiệu, tiêu đề cột', kind: 'px', default: '12', min: 10, max: 16, flag: 'fs' },
+  { key: 'fsSmall', cssVar: '--fs-small', group: 'scale', label: 'Chữ nhỏ (mốc 13)', usedFor: 'Ô bảng, mô tả, nút nhỏ', kind: 'px', default: '13', min: 11, max: 18, flag: 'fs' },
+  { key: 'fsBody', cssVar: '--fs-body', group: 'scale', label: 'Chữ nội dung (mốc 14)', usedFor: 'Nội dung chính, mục menu, ô nhập', kind: 'px', default: '14', min: 12, max: 20, flag: 'fs' },
+  { key: 'fsTitle', cssVar: '--fs-title', group: 'scale', label: 'Chữ tiêu đề nhỏ (mốc 16)', usedFor: 'Tiêu đề thẻ, hộp thoại', kind: 'px', default: '16', min: 13, max: 24, flag: 'fs' },
+  { key: 'fsHeading', cssVar: '--fs-heading', group: 'scale', label: 'Chữ tiêu đề trang (mốc 20)', usedFor: 'Tiêu đề trang, số liệu lớn', kind: 'px', default: '20', min: 16, max: 32, flag: 'fs' },
 
   ...roleTokens(),
 
-  { key: 'iconXs', cssVar: '--ept-icon-xs', group: 'icon', label: 'Icon rất nhỏ', usedFor: 'Icon cỡ 11 đến 13px: mũi tên nhỏ, dấu tích trong chip, icon trong ô nhập', kind: 'px', default: '12', min: 10, max: 20, flag: 'icons' },
-  { key: 'iconSm', cssVar: '--ept-icon-sm', group: 'icon', label: 'Icon nhỏ', usedFor: 'Icon cỡ 14 đến 15px: icon trong nút nhỏ, trong bảng, trong danh sách', kind: 'px', default: '14', min: 12, max: 24, flag: 'icons' },
-  { key: 'iconMd', cssVar: '--ept-icon-md', group: 'icon', label: 'Icon vừa', usedFor: 'Icon cỡ 16 đến 17px: icon trong nút, trong thanh công cụ', kind: 'px', default: '16', min: 12, max: 28, flag: 'icons' },
-  { key: 'iconLg', cssVar: '--ept-icon-lg', group: 'icon', label: 'Icon lớn', usedFor: 'Icon cỡ 18 đến 20px: icon menu, tiêu đề khối', kind: 'px', default: '20', min: 14, max: 32, flag: 'icons' },
-  { key: 'iconXl', cssVar: '--ept-icon-xl', group: 'icon', label: 'Icon rất lớn', usedFor: 'Icon cỡ 22px trở lên: icon trang trống, thẻ số liệu', kind: 'px', default: '24', min: 16, max: 40, flag: 'icons' },
+  { key: 'iconXs', cssVar: '--ept-icon-xs', group: 'icon', label: 'Icon rất nhỏ', usedFor: 'Icon 11 đến 13px', kind: 'px', default: '12', min: 10, max: 20, flag: 'icons' },
+  { key: 'iconSm', cssVar: '--ept-icon-sm', group: 'icon', label: 'Icon nhỏ', usedFor: 'Icon 14 đến 15px', kind: 'px', default: '14', min: 12, max: 24, flag: 'icons' },
+  { key: 'iconMd', cssVar: '--ept-icon-md', group: 'icon', label: 'Icon vừa', usedFor: 'Icon 16 đến 17px, trong nút', kind: 'px', default: '16', min: 12, max: 28, flag: 'icons' },
+  { key: 'iconLg', cssVar: '--ept-icon-lg', group: 'icon', label: 'Icon lớn', usedFor: 'Icon 18 đến 20px, trong menu', kind: 'px', default: '20', min: 14, max: 32, flag: 'icons' },
+  { key: 'iconXl', cssVar: '--ept-icon-xl', group: 'icon', label: 'Icon rất lớn', usedFor: 'Icon từ 22px trở lên', kind: 'px', default: '24', min: 16, max: 40, flag: 'icons' },
 
-  { key: 'accent', cssVar: '--ept-primary-500', group: 'brand', label: 'Màu chủ đạo (thương hiệu)', usedFor: 'Nút chính, mục đang chọn, viền khi chọn, huy hiệu nổi bật, vùng nhấn nền vàng (họ amber, yellow của Tailwind)', kind: 'color', default: FAMILY_DEFAULT_BASE.primary },
-  { key: 'info', cssVar: '--ept-info-500', group: 'brand', label: 'Màu thông tin và liên kết', usedFor: 'Liên kết, nút phụ, chip thông tin, mục đang chọn xanh (họ blue, sky, indigo, cyan của Tailwind)', kind: 'color', default: FAMILY_DEFAULT_BASE.info },
-  { key: 'success', cssVar: '--ept-success-500', group: 'brand', label: 'Màu thành công', usedFor: 'Hoàn thành, đã duyệt, tăng, đúng hạn (họ green, emerald, teal, lime của Tailwind)', kind: 'color', default: FAMILY_DEFAULT_BASE.success },
-  { key: 'warning', cssVar: '--ept-warning-500', group: 'brand', label: 'Màu cảnh báo', usedFor: 'Sắp hết hạn, chờ xử lý, cần chú ý (họ orange của Tailwind)', kind: 'color', default: FAMILY_DEFAULT_BASE.warning },
-  { key: 'danger', cssVar: '--ept-danger-500', group: 'brand', label: 'Màu lỗi và nguy hiểm', usedFor: 'Lỗi, từ chối, quá hạn, nút xoá, thông báo chưa đọc (họ red, rose của Tailwind)', kind: 'color', default: FAMILY_DEFAULT_BASE.danger },
+  { key: 'accent', cssVar: '--ept-primary-500', group: 'brand', label: 'Màu chủ đạo (thương hiệu)', usedFor: 'Nút chính, mục đang chọn, vùng nhấn', kind: 'color', default: FAMILY_DEFAULT_BASE.primary },
+  { key: 'info', cssVar: '--ept-info-500', group: 'brand', label: 'Màu thông tin và liên kết', usedFor: 'Liên kết, nút phụ, chip thông tin', kind: 'color', default: FAMILY_DEFAULT_BASE.info },
+  { key: 'success', cssVar: '--ept-success-500', group: 'brand', label: 'Màu thành công', usedFor: 'Hoàn thành, đã duyệt, đúng hạn', kind: 'color', default: FAMILY_DEFAULT_BASE.success },
+  { key: 'warning', cssVar: '--ept-warning-500', group: 'brand', label: 'Màu cảnh báo', usedFor: 'Sắp hết hạn, cần chú ý', kind: 'color', default: FAMILY_DEFAULT_BASE.warning },
+  { key: 'danger', cssVar: '--ept-danger-500', group: 'brand', label: 'Màu lỗi và nguy hiểm', usedFor: 'Lỗi, từ chối, quá hạn, nút xoá', kind: 'color', default: FAMILY_DEFAULT_BASE.danger },
 
-  { key: 'neutralTone', cssVar: '--ept-neutral-tone', group: 'color', label: 'Tông màu xám', usedFor: 'Toàn bộ chữ phụ, viền, nền nhạt dùng bảng xám (slate của Tailwind và các mã xám tương ứng)', kind: 'tone', default: 'slate' },
+  { key: 'neutralTone', cssVar: '--ept-neutral-tone', group: 'color', label: 'Tông màu xám', usedFor: 'Chữ phụ, viền, nền nhạt', kind: 'tone', default: 'slate' },
   { key: 'text', cssVar: '--ept-text', group: 'color', label: 'Màu chữ chính', kind: 'color', default: '#18181b' },
   { key: 'textSub', cssVar: '--ept-text-sub', group: 'color', label: 'Màu chữ phụ', kind: 'color', default: '#4b5563' },
   { key: 'textMuted', cssVar: '--ept-text-muted', group: 'color', label: 'Màu chữ mờ', kind: 'color', default: '#6b7280' },
@@ -169,11 +191,11 @@ export const UI_THEME_TOKENS: readonly UiThemeToken[] = [
   { key: 'thSize', cssVar: '--ep-th-size', group: 'table', label: 'Cỡ chữ tiêu đề cột', kind: 'px', default: '12', min: 10, max: 16 },
   { key: 'thWeight', cssVar: '--ep-th-weight', group: 'table', label: 'Độ đậm tiêu đề cột', kind: 'weight', default: '700' },
   { key: 'thTransform', cssVar: '--ep-th-transform', group: 'table', label: 'Kiểu chữ tiêu đề cột', hint: 'IN HOA hoặc giữ nguyên', kind: 'transform', default: 'uppercase' },
-  { key: 'thHeight', cssVar: '--ep-th-height', group: 'table', label: 'Chiều cao tiêu đề cột', hint: 'Để trống: mỗi bảng giữ chiều cao riêng', kind: 'px', default: '40', min: 28, max: 64, flag: 'th-height' },
+  { key: 'thHeight', cssVar: '--ep-th-height', group: 'table', label: 'Chiều cao tiêu đề cột', hint: 'Để trống: bảng giữ cỡ riêng', kind: 'px', default: '40', min: 28, max: 64, flag: 'th-height' },
   { key: 'tdSize', cssVar: '--ep-td-size', group: 'table', label: 'Cỡ chữ ô dữ liệu', kind: 'px', default: '13', min: 11, max: 18 },
   { key: 'tdColor', cssVar: '--ep-td-color', group: 'table', label: 'Màu chữ ô dữ liệu', kind: 'color', default: '#18181b' },
-  { key: 'rowHeight', cssVar: '--ep-row-height', group: 'table', label: 'Chiều cao dòng', hint: 'Để trống: mỗi bảng giữ chiều cao riêng', kind: 'px', default: '44', min: 28, max: 80, flag: 'row-height' },
-  { key: 'rowHover', cssVar: '--ep-row-hover', group: 'table', label: 'Màu dòng khi rê chuột', hint: 'Để trống: mỗi bảng giữ màu riêng', kind: 'color', default: '#f4f6f9', flag: 'row-hover' },
+  { key: 'rowHeight', cssVar: '--ep-row-height', group: 'table', label: 'Chiều cao dòng', hint: 'Để trống: bảng giữ cỡ riêng', kind: 'px', default: '44', min: 28, max: 80, flag: 'row-height' },
+  { key: 'rowHover', cssVar: '--ep-row-hover', group: 'table', label: 'Màu dòng khi rê chuột', hint: 'Để trống: bảng giữ màu riêng', kind: 'color', default: '#f4f6f9', flag: 'row-hover' },
   { key: 'tableBorder', cssVar: '--ep-table-border', group: 'table', label: 'Màu đường kẻ bảng', kind: 'color', default: '#eef0f3' },
 ];
 

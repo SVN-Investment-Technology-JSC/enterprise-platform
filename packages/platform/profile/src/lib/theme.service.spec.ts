@@ -45,6 +45,12 @@ describe('ThemeService', () => {
     await expect(service.save(principal([], ['tenant.manage']), { overrides: {} })).resolves.toBeDefined();
   });
 
+  it('người được cấp core.appearance.manage đổi được; quyền khác thì không', async () => {
+    const { service } = setup();
+    await expect(service.save(principal(['employee'], ['core.appearance.manage']), { overrides: {} })).resolves.toBeDefined();
+    await expect(service.save(principal(['employee'], ['core.calendar.settings']), { overrides: {} })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('giá trị sai thì từ chối cả lượt và không ghi', async () => {
     const { service, query } = setup();
     await expect(service.save(principal(['tenant-admin']), { overrides: { thSize: '999', accent: 'red' } })).rejects.toBeInstanceOf(BadRequestException);

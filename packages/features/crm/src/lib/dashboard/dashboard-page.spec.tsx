@@ -10,7 +10,13 @@ jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
   loadDashboard: (...args: unknown[]) => mockLoad(...args),
 }));
-jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, Popconfirm: () => null, toast: { success: jest.fn(), error: jest.fn() } }));
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  SearchableSelect: () => null,
+  Popconfirm: () => null,
+  toast: { success: jest.fn(), error: jest.fn() },
+  useTenantThemeVars: () => ({}),
+  tenantAntdToken: (base: unknown) => base,
+}));
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
   DatePickerInput: ({ value, 'aria-label': label }: { value?: string; 'aria-label'?: string }) => <input aria-label={label} value={value ?? ''} readOnly />,
 }));

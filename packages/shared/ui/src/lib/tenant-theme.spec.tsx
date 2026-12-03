@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
-import { render, waitFor } from '@testing-library/react';
-import { applyTenantTheme, TENANT_THEME_CACHE_KEY, TenantTheme } from './tenant-theme';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { applyTenantTheme, TENANT_THEME_CACHE_KEY, TenantTheme, tenantAntdToken, useTenantThemeVars } from './tenant-theme';
 
 afterEach(() => {
   applyTenantTheme(null);
@@ -76,5 +76,29 @@ describe('TenantTheme', () => {
     render(<TenantTheme />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
     expect(document.documentElement.style.getPropertyValue('--ep-th-size')).toBe('11px');
+  });
+});
+
+describe('token Ant Design theo cấu hình công ty', () => {
+  const base = { colorPrimary: '#d9ab00', colorLink: '#1d4ed8', fontSize: 13, borderRadius: 8 };
+
+  it('chưa đổi gì thì giữ đúng token gốc', () => {
+    expect(tenantAntdToken(base, {})).toEqual(base);
+  });
+
+  it('đổi màu chủ đạo, màu liên kết và cỡ chữ thì token đi theo', () => {
+    const vars = { '--ept-primary-600': '#b91c1c', '--ept-info-700': '#0f766e', '--fs-small': '14px', '--fs-body': '15px' };
+    expect(tenantAntdToken(base, vars)).toEqual({ colorPrimary: '#b91c1c', colorLink: '#0f766e', fontSize: 14, borderRadius: 8 });
+    expect(tenantAntdToken(base, vars, { fontScale: '--fs-body' }).fontSize).toBe(15);
+    expect(tenantAntdToken(base, { '--ept-info-500': '#0ea5e9' }, { family: 'info', step: 500 }).colorPrimary).toBe('#0ea5e9');
+  });
+
+  it('applyTenantTheme báo cho hook useTenantThemeVars vẽ lại', () => {
+    const { result } = renderHook(() => useTenantThemeVars());
+    expect(result.current).toEqual({});
+    act(() => applyTenantTheme({ vars: { '--ept-primary-600': '#112233' }, flags: [] }));
+    expect(result.current['--ept-primary-600']).toBe('#112233');
+    act(() => applyTenantTheme(null));
+    expect(result.current).toEqual({});
   });
 });

@@ -1267,15 +1267,9 @@
 }
 
 /* ---- Cách xếp thanh công cụ theo bề rộng khung ---- */
-// Hàng 1: tab trạng thái + các nút; hàng 2: ô tìm và bộ lọc.
-.toolbar_split {
-  .toolbarFilters {
-    flex-basis: 100%;
-    order: 3;
-  }
-}
-
-// Hàng 1: tab trạng thái; hàng 2: ô tìm, bộ lọc, rồi các nút (hết chỗ thì xuống hàng, canh phải).
+// Hàng 1: tab trạng thái; hàng 2: ô tìm, bộ lọc rồi các nút (Dự án, Cột, Xuất Excel, Tạo đơn) cùng hàng với bộ lọc, canh phải
+// (hết chỗ thì các nút xuống hàng riêng, vẫn canh phải).
+.toolbar_split,
 .toolbar_stack {
   .segment {
     flex: 1 1 100%;

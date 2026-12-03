@@ -119,7 +119,8 @@ export function TenantShell({
   const pages = useMemo(
     () =>
       PAGES.filter((page) => {
-        if (page.id === 'authorization' || page.id === 'appearance') return canManage;
+        if (page.id === 'authorization') return canManage;
+        if (page.id === 'appearance') return canManage || permissions.includes('core.appearance.manage');
         if (page.id === 'users') return canManage || permissions.includes('core.users.read');
         if (page.id === 'organization') {
           return canManage || permissions.includes('core.organization.read');
@@ -226,7 +227,7 @@ function ModuleBadge({ module }: { module: CatalogModule }) {
     () => (
       <span
         aria-hidden
-        data-ep-role="badge"
+        data-ep-role="nav-tile"
         className={`grid h-6 min-w-[34px] place-items-center rounded-md px-1 text-[12px] font-extrabold ${tint}`}
       >
         {abbr}

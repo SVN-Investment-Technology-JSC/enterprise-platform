@@ -1,4 +1,4 @@
-import { isTenantAdmin, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
+import { hasTenantAction, isTenantAdmin, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { AppearanceEditor } from './appearance-editor';
@@ -10,16 +10,14 @@ export default async function AppearancePage() {
   if (!me.ok) redirect('/');
   const principal = (await me.json()) as AuthenticatedPrincipal;
   if (principal.kind === 'platform-admin') redirect('/platform');
-  // Cùng điều kiện với mục "Vai trò & phân quyền": quản trị tenant.
-  const canManage = isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage');
-  if (!canManage) return <p role="alert" className="p-6">Chỉ quản trị viên được đổi giao diện của công ty.</p>;
+  // Quản trị tenant, hoặc người được cấp quyền "core.appearance.manage" trong Vai trò & phân quyền.
+  const canManage = isTenantAdmin(principal.roles) || hasTenantAction(principal.permissions, 'core.appearance.manage');
+  if (!canManage) return <p role="alert" className="p-6">Bạn không có quyền xem giao diện hệ thống.</p>;
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6">
-      <div className="flex flex-col gap-1">
+    <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-6">
+      <div className="flex flex-col gap-0.5">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Giao diện hệ thống</h1>
-        <p className="text-sm text-slate-600">
-          Font chữ, cỡ chữ, màu sắc và bảng dữ liệu dùng chung cho mọi phân hệ của công ty. Chỉ mục nào bạn đổi mới thay mặc định.
-        </p>
+        <p className="text-sm text-slate-600">Áp dụng cho mọi phân hệ của công ty. Mục nào để trống thì dùng mặc định.</p>
       </div>
       <AppearanceEditor />
     </div>

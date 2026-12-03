@@ -571,6 +571,12 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Tổ chức',
     label: 'Xóa dữ liệu tổ chức',
   },
+  // Giao diện hệ thống (font, màu, cỡ chữ, bảng… dùng chung cho cả công ty). Quản trị tenant luôn có; vai trò khác được cấp đích danh.
+  {
+    key: 'core.appearance.manage',
+    group: 'Giao diện hệ thống',
+    label: 'Xem và đổi giao diện hệ thống: font, màu, cỡ chữ, bảng, biểu tượng',
+  },
   // Lịch biểu là chức năng chung của core (không phải phân hệ): các action core.calendar.* không ánh xạ vào phân hệ nào.
   // Mặc định vai trò "Nhân viên mặc định" có read, create, room.book, view_team (migration core 0021); các quyền còn lại do quản trị cấp.
   {

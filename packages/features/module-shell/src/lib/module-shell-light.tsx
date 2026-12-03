@@ -200,8 +200,8 @@ export function ModuleShellLight<TViewId extends string = string>(
               )}
               {collapsed ? null : (
                 <span className={styles.userText}>
-                  <span className={styles.userName}>{displayName}</span>
-                  <span className={styles.userRole}>
+                  <span className={styles.userName} data-ep-role="nav-user">{displayName}</span>
+                  <span className={styles.userRole} data-ep-role="nav-user-sub">
                     {isTenantAdmin ? 'Quản trị viên' : 'Thành viên'} · {tenantSlug.toUpperCase()}
                   </span>
                 </span>
@@ -223,8 +223,8 @@ export function ModuleShellLight<TViewId extends string = string>(
                 <AppIcon slot="header.search" fallback={SearchFallback} className={styles.icon} />
                 {collapsed ? null : (
                   <>
-                    <span className={styles.searchLabel}>Tìm nhanh</span>
-                    <kbd className={styles.kbd}>Ctrl K</kbd>
+                    <span className={styles.searchLabel} data-ep-role="nav-search">Tìm nhanh</span>
+                    <kbd className={styles.kbd} data-ep-role="nav-search">Ctrl K</kbd>
                   </>
                 )}
               </button>
@@ -489,14 +489,14 @@ function SidebarSection(props: { section: ModuleSidebarSection; collapsed: boole
             >
               {section.title}
               {section.count !== undefined ? (
-                <span className={styles.sectionCount} data-ep-role="badge">{section.count}</span>
+                <span className={styles.sectionCount} data-ep-role="nav-count">{section.count}</span>
               ) : null}
             </button>
           ) : (
             <span className={styles.sectionTitle} data-ep-role="nav-group">
               {section.title}
               {section.count !== undefined ? (
-                <span className={styles.sectionCount} data-ep-role="badge">{section.count}</span>
+                <span className={styles.sectionCount} data-ep-role="nav-count">{section.count}</span>
               ) : null}
             </span>
           )}

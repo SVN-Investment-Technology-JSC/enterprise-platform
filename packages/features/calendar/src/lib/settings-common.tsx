@@ -1,6 +1,7 @@
 'use client';
 
 import type { CalendarSettings } from '@enterprise-platform/contracts-calendar';
+import { ColorPicker } from '@enterprise-platform/shared-ui';
 import { Loader2 } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
 import type { CalendarApi } from './calendar-api';
@@ -43,8 +44,7 @@ export function useSettingsAction(reload: () => Promise<void>) {
 export function ColorInput({ value, onChange, label }: { readonly value: string; readonly onChange: (next: string) => void; readonly label: string }) {
   return (
     <span className={styles.colorBox}>
-      <input type="color" aria-label={label} value={safeColor(value)} onChange={(event) => onChange(event.target.value)} />
-      <span className={styles.colorHex}>{safeColor(value)}</span>
+      <ColorPicker aria-label={label} value={safeColor(value)} onChange={onChange} />
     </span>
   );
 }
