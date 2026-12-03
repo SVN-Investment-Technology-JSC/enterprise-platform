@@ -1,4 +1,4 @@
-import { DesktopInstallerSource, InstallerUnavailableError, INSTALLER_CACHE_MS, installerFileName } from './desktop-installer.js';
+import { DesktopInstallerSource, DesktopLatestSource, InstallerUnavailableError, INSTALLER_CACHE_MS, installerFileName } from './desktop-installer.js';
 
 const exe = (size = 4096) => {
   const bytes = Buffer.alloc(size);
@@ -44,5 +44,22 @@ describe('DesktopInstallerSource', () => {
     const html = Buffer.from('<html>'.repeat(500));
     await expect(new DesktopInstallerSource(() => 'https://example.test/a.exe', jest.fn().mockResolvedValue(okResponse(html))).get()).rejects.toBeInstanceOf(InstallerUnavailableError);
     await expect(new DesktopInstallerSource(() => 'https://example.test/a.exe', jest.fn().mockResolvedValue(okResponse(exe(10)))).get()).rejects.toBeInstanceOf(InstallerUnavailableError);
+  });
+});
+
+describe('DesktopLatestSource', () => {
+  const sha = 'a'.repeat(64);
+  it('đọc latest.json đúng dạng, giữ 10 phút, nơi phát hành lỗi thì dùng bản cũ; dạng sai thì từ chối', async () => {
+    let now = 0;
+    const fetcher = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ version: '0.4.0', sha256: sha.toUpperCase(), size: 4_000_000 }) });
+    const source = new DesktopLatestSource(() => 'https://example.test/latest.json', fetcher, () => now);
+    expect(await source.get()).toEqual({ version: '0.4.0', sha256: sha, size: 4_000_000 });
+    await source.get();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    now = INSTALLER_CACHE_MS + 1;
+    fetcher.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) });
+    expect((await source.get()).version).toBe('0.4.0');
+    const bad = new DesktopLatestSource(() => 'https://example.test/latest.json', jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ version: 'v1', sha256: 'x' }) }));
+    await expect(bad.get()).rejects.toBeInstanceOf(InstallerUnavailableError);
   });
 });

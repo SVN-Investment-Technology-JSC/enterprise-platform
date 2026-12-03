@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
-import { DesktopDevicesService, DesktopLinkError, MAX_DEVICES_PER_USER, hashSecret, normalizeUserCode } from './desktop-devices.js';
+import { DesktopDevicesService, DesktopLinkError, MAX_DEVICES_PER_USER, WEB_HANDOFF_TTL_SECONDS, hashSecret, normalizeUserCode } from './desktop-devices.js';
 
 // Opt-in: tạo và xoá CHỈ database ngẫu nhiên tên desktop_test_*, trên máy chủ PostgreSQL cục bộ.
 const integration = process.env.DESKTOP_TEST_ADMIN_URL ? describe : describe.skip;
@@ -190,6 +190,48 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     expect(have).not.toContain(lonely);
     expect(await service.usersWithDevices(tenantId, [])).toEqual([]);
     expect(await service.usersWithDevices(otherTenantId, [userId])).toEqual([]);
+  });
+
+  it('phiên web cho cửa sổ chat (5b): mã dùng một lần, hết hạn sau 60 giây, khoá sai thì không cấp; gỡ máy thu hồi phiên web của máy', async () => {
+    const owner = randomUUID();
+    const linked = await linkDevice(owner, 'MAY-CHAT');
+    expect(await service.createWebHandoff('khoa-sai-' + 'x'.repeat(30), '/desktop/chat')).toBeNull();
+    const handoff = await service.createWebHandoff(linked.deviceToken, '/desktop/chat?tab=work&work=abc');
+    expect(handoff?.next).toBe('/desktop/chat?tab=work&work=abc');
+    const handoffCode = handoff?.code ?? '';
+    // Chỉ lưu băm.
+    const stored = await pool.query(`SELECT code_hash FROM identity_schema.desktop_web_handoffs WHERE device_id = $1`, [linked.deviceId]);
+    expect(stored.rows[0].code_hash).toBe(hashSecret(handoffCode));
+    expect(await service.redeemWebHandoff(handoffCode)).toEqual({ deviceId: linked.deviceId, tenantId, userId: owner, next: '/desktop/chat?tab=work&work=abc' });
+    expect(await service.redeemWebHandoff(handoffCode)).toBeNull();
+
+    // `next` lạ → về trang chat mặc định.
+    expect((await service.createWebHandoff(linked.deviceToken, 'https://evil.test'))?.next).toBe('/desktop/chat');
+
+    const late = await service.createWebHandoff(linked.deviceToken, undefined);
+    const lateCode = late?.code ?? '';
+    advance(WEB_HANDOFF_TTL_SECONDS + 1);
+    expect(await service.redeemWebHandoff(lateCode)).toBeNull();
+
+    // Phiên web gắn máy: gỡ máy thì phiên bị thu hồi (trigger), phiên đăng nhập thường không bị đụng.
+    const desktopSession = randomUUID();
+    const normalSession = randomUUID();
+    for (const [id, device] of [[desktopSession, linked.deviceId], [normalSession, null]] as const) {
+      await pool.query(
+        `INSERT INTO identity_schema.tenant_auth_sessions (id, tenant_id, core_user_id, refresh_token_hash, csrf_token_hash, expires_at, desktop_device_id)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '30 days', $6)`,
+        [id, tenantId, owner, hashSecret(id + 'r'), hashSecret(id + 'c'), device],
+      );
+    }
+    const pending = await service.createWebHandoff(linked.deviceToken, '/desktop/chat');
+    const pendingCode = pending?.code ?? '';
+    expect(await service.revoke(tenantId, owner, linked.deviceId)).toBe(true);
+    const sessions = await pool.query(`SELECT id, revoked_at FROM identity_schema.tenant_auth_sessions WHERE id = ANY($1::uuid[])`, [[desktopSession, normalSession]]);
+    const byId = new Map(sessions.rows.map((row) => [row.id, row.revoked_at]));
+    expect(byId.get(desktopSession)).not.toBeNull();
+    expect(byId.get(normalSession)).toBeNull();
+    // Mã đã xin trước khi gỡ máy cũng không còn dùng được.
+    expect(await service.redeemWebHandoff(pendingCode)).toBeNull();
   });
 
   it('tenant đang xoá thì không liên kết được máy mới', async () => {

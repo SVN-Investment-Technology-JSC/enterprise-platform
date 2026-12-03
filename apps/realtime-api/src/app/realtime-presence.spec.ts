@@ -30,6 +30,9 @@ class MemoryPresenceStore implements PresenceStore {
   async liveSockets(tenantId: string, userId: string, now: number) {
     return this.live(tenantId, userId, now).size;
   }
+  async liveWebSockets(tenantId: string, userId: string, now: number) {
+    return [...this.live(tenantId, userId, now).keys()].filter((socket) => !socket.startsWith('desktop-chat:')).length;
+  }
   async refresh(entries: readonly PresenceEntry[], expiresAt: number) {
     for (const entry of entries) {
       this.sockets.get(this.key(entry.tenantId, entry.userId))?.set(entry.socketId, expiresAt);
@@ -118,6 +121,22 @@ describe('RealtimePresence', () => {
     await advance(10_000);
     expect(emitted.map((e) => (e.event.data as { online: boolean }).online)).toEqual([true, true]);
     expect((await presence.snapshot('tenant-a')).online).toEqual(['user-a']);
+  });
+
+  it('cửa sổ chat của trợ lý máy tính: vẫn trực tuyến với đồng nghiệp, nhưng không tính là "đang mở web"', async () => {
+    const { presence, emitted, advance } = setup();
+    await presence.connected(user('user-a'), 'socket-desk', { desktopChat: true });
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].event.data).toMatchObject({ userId: 'user-a', online: true });
+    expect(await presence.isOnline('tenant-a', 'user-a')).toBe(false);
+    await presence.connected(user('user-a'), 'socket-web');
+    expect(await presence.isOnline('tenant-a', 'user-a')).toBe(true);
+    await presence.disconnected('socket-web');
+    expect(await presence.isOnline('tenant-a', 'user-a')).toBe(false);
+    // Đóng cửa sổ chat cuối cùng: báo ngoại tuyến như thường.
+    await presence.disconnected('socket-desk');
+    await advance(10_000);
+    expect(emitted.at(-1)?.event.data).toMatchObject({ userId: 'user-a', online: false });
   });
 
   it('ảnh chụp trạng thái chỉ thuộc đúng công ty', async () => {

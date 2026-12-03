@@ -62,3 +62,48 @@ export class DesktopInstallerSource {
     return bytes;
   }
 }
+
+export const DEFAULT_LATEST_URL = 'https://github.com/SVN-Investment-Technology-JSC/enterprise-platform/releases/download/desktop-assistant-latest/latest.json';
+
+export interface LatestRelease {
+  readonly version: string;
+  readonly sha256: string;
+  readonly size?: number;
+  readonly publishedAt?: string;
+}
+
+/** `latest.json` của bản phát hành (mục 5e), giữ trong bộ nhớ 10 phút; chỉ nhận đúng dạng mong đợi. */
+export class DesktopLatestSource {
+  private cached: { at: number; value: LatestRelease } | null = null;
+
+  constructor(
+    private readonly url: () => string = () => process.env.DESKTOP_ASSISTANT_LATEST_URL || DEFAULT_LATEST_URL,
+    private readonly fetcher: (url: string, init?: { redirect?: 'follow'; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> = (url, init) => fetch(url, init),
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async get(): Promise<LatestRelease> {
+    if (this.cached && this.now() - this.cached.at < INSTALLER_CACHE_MS) return this.cached.value;
+    try {
+      const target = this.url();
+      if (!target.startsWith('https://')) throw new InstallerUnavailableError('Địa chỉ bản phát hành phải là https.');
+      const response = await this.fetcher(target, { redirect: 'follow', signal: AbortSignal.timeout(20_000) });
+      if (!response.ok) throw new InstallerUnavailableError(`Nơi phát hành trả về ${response.status}.`);
+      const body = (await response.json()) as Record<string, unknown>;
+      const version = typeof body['version'] === 'string' ? body['version'].trim() : '';
+      const sha256 = typeof body['sha256'] === 'string' ? body['sha256'].trim().toLowerCase() : '';
+      if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9a-f]{64}$/.test(sha256)) throw new InstallerUnavailableError('latest.json không đúng dạng.');
+      const value: LatestRelease = {
+        version,
+        sha256,
+        ...(typeof body['size'] === 'number' ? { size: body['size'] } : {}),
+        ...(typeof body['publishedAt'] === 'string' ? { publishedAt: body['publishedAt'] } : {}),
+      };
+      this.cached = { at: this.now(), value };
+      return value;
+    } catch (error) {
+      if (this.cached) return this.cached.value;
+      throw error instanceof InstallerUnavailableError ? error : new InstallerUnavailableError('Không đọc được thông tin bản mới.');
+    }
+  }
+}

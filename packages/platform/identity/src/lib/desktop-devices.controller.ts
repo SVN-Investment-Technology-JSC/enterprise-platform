@@ -17,8 +17,9 @@ import {
 } from '@nestjs/common';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { Request, Response } from 'express';
-import { DesktopDevicesService, DesktopLinkError, type LinkRequestInput } from './desktop-devices.js';
-import { DesktopInstallerSource, InstallerUnavailableError, installerFileName } from './desktop-installer.js';
+import { DESKTOP_CHAT_PATH, DesktopDevicesService, DesktopLinkError, type LinkRequestInput } from './desktop-devices.js';
+import { DesktopInstallerSource, DesktopLatestSource, InstallerUnavailableError, installerFileName } from './desktop-installer.js';
+import { writeSessionCookies } from './session-cookies.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
 
 const ACCESS_COOKIE = 'ep_access';
@@ -82,6 +83,8 @@ export class DesktopDevicesController {
   private readonly decideLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
   private readonly installerLimiter = new SlidingWindowLimiter(60, 10 * 60_000);
   private readonly installer = new DesktopInstallerSource();
+  private readonly latestSource = new DesktopLatestSource();
+  private readonly webSessionLimiter = new SlidingWindowLimiter(60, 10 * 60_000);
 
   constructor(
     private readonly devices: DesktopDevicesService,
@@ -180,6 +183,53 @@ export class DesktopDevicesController {
   async list(@Req() request: Request) {
     const principal = await this.principal(request);
     return this.devices.listDevices(principal.tenantId, principal.userId);
+  }
+
+  /** Mục 5e: bản trợ lý mới nhất (phiên bản, sha256) để app tự cập nhật. Không cần đăng nhập. */
+  @Get('latest')
+  async latest(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    this.throttle(this.verifyLimiter, request);
+    try {
+      const value = await this.latestSource.get();
+      response.setHeader('Cache-Control', 'no-store');
+      return value;
+    } catch (error) {
+      if (error instanceof InstallerUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw error;
+    }
+  }
+
+  /** Mục 5b: app (Bearer khoá thiết bị) xin mã dùng một lần để cửa sổ chat của nó có phiên web, không cần nhập mật khẩu. */
+  @Post('web-session')
+  @HttpCode(200)
+  async webSession(@Body() body: { next?: unknown } | undefined, @Req() request: Request) {
+    this.throttle(this.webSessionLimiter, request);
+    const header = request.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
+    const handoff = await this.devices.createWebHandoff(token, body?.next);
+    if (!handoff) throw new UnauthorizedException('Khoá thiết bị không còn hiệu lực.');
+    return { url: `/api/auth/v1/desktop/web-session/redeem?code=${encodeURIComponent(handoff.code)}`, next: handoff.next };
+  }
+
+  /** WebView của app mở đường này: đổi mã → cookie phiên web của đúng chủ máy → chuyển tới trang chat. Lỗi thì về trang chat báo hết hạn. */
+  @Get('web-session/redeem')
+  async redeemWebSession(@Query('code') code: string | undefined, @Req() request: Request, @Res() response: Response): Promise<void> {
+    this.throttle(this.webSessionLimiter, request);
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    const redeemed = await this.devices.redeemWebHandoff(code);
+    if (!redeemed) {
+      response.redirect(303, `${DESKTOP_CHAT_PATH}?expired=1`);
+      return;
+    }
+    try {
+      const session = await this.identity.createDesktopWebSession(redeemed.tenantId, redeemed.userId, redeemed.deviceId);
+      writeSessionCookies(response, session);
+      response.redirect(303, redeemed.next);
+    } catch (error) {
+      if (!(error instanceof UnauthorizedException)) throw error;
+      response.redirect(303, `${DESKTOP_CHAT_PATH}?expired=1`);
+    }
   }
 
   /** App tự gỡ liên kết của chính nó (Authorization: Bearer khoá thiết bị). Đặt trước `devices/:id` để `self` không bị coi là mã máy. */

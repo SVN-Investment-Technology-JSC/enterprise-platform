@@ -194,7 +194,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       });
       this.revalidator.watch(client, cookieHeader, principal);
       // Trạng thái trực tuyến là phụ: Valkey chậm hay lỗi không được làm hỏng kết nối.
-      void this.presence?.connected(principal, client.id).catch(() => undefined);
+      // Cửa sổ chat của trợ lý máy tính tự báo (auth.client); chỉ đổi việc có tính là "đang mở web" không (mục 5c), không đổi quyền.
+      const desktopChat = (client.handshake.auth as { client?: unknown } | undefined)?.client === 'desktop-chat';
+      void this.presence?.connected(principal, client.id, { desktopChat }).catch(() => undefined);
     } catch {
       this.metrics.authFailed('session');
       client.disconnect(true);

@@ -14,6 +14,11 @@ export interface PresenceStore {
   removeSocket(tenantId: string, userId: string, socketId: string, now: number): Promise<number>;
   /** Số socket còn hạn của một người. */
   liveSockets(tenantId: string, userId: string, now: number): Promise<number>;
+  /**
+   * Như `liveSockets` nhưng KHÔNG tính socket của cửa sổ chat trong trợ lý máy tính (mục 5c): dùng để biết người dùng có đang mở web
+   * không. Kho không có hàm này thì dùng `liveSockets`.
+   */
+  liveWebSockets?(tenantId: string, userId: string, now: number): Promise<number>;
   /** Gia hạn các socket đang mở trên replica này. */
   refresh(entries: readonly PresenceEntry[], expiresAt: number): Promise<void>;
   /** Người dùng không còn socket nào: bỏ khỏi danh sách trực tuyến, ghi lần cuối còn kết nối. */
@@ -28,6 +33,9 @@ export interface PresenceEntry {
 }
 
 type RedisClient = ReturnType<typeof createClient>;
+
+/** Socket của cửa sổ chat trong trợ lý máy tính được ghi với tiền tố này: vẫn tính là trực tuyến, nhưng không tính là "đang mở web". */
+export const DESKTOP_CHAT_SOCKET_PREFIX = 'desktop-chat:';
 
 const keys = {
   online: (tenantId: string) => `enterprise:presence:${tenantId}:online`,
@@ -69,6 +77,11 @@ export class RedisPresenceStore implements PresenceStore {
 
   async liveSockets(tenantId: string, userId: string, now: number): Promise<number> {
     return Number(await this.redis.zCount(keys.sockets(tenantId, userId), now, '+inf'));
+  }
+
+  async liveWebSockets(tenantId: string, userId: string, now: number): Promise<number> {
+    const members = await this.redis.zRangeByScore(keys.sockets(tenantId, userId), now, '+inf');
+    return members.filter((member) => !member.startsWith(DESKTOP_CHAT_SOCKET_PREFIX)).length;
   }
 
   async refresh(entries: readonly PresenceEntry[], expiresAt: number): Promise<void> {
@@ -151,12 +164,14 @@ export class RealtimePresence {
     this.heartbeat = undefined;
   }
 
-  async connected(principal: TenantUserPrincipal, socketId: string): Promise<void> {
+  /** `desktopChat`: socket của cửa sổ chat trong trợ lý máy tính (vẫn là trực tuyến với đồng nghiệp, nhưng không tính "đang mở web"). */
+  async connected(principal: TenantUserPrincipal, socketId: string, options: { readonly desktopChat?: boolean } = {}): Promise<void> {
     if (!this.enabled) return;
-    const entry: PresenceEntry = { tenantId: principal.tenantId, userId: principal.userId, socketId };
+    const member = options.desktopChat ? `${DESKTOP_CHAT_SOCKET_PREFIX}${socketId}` : socketId;
+    const entry: PresenceEntry = { tenantId: principal.tenantId, userId: principal.userId, socketId: member };
     this.local.set(socketId, entry);
     const now = this.now();
-    const live = await this.store.addSocket(entry.tenantId, entry.userId, socketId, now + this.ttlMs, now);
+    const live = await this.store.addSocket(entry.tenantId, entry.userId, member, now + this.ttlMs, now);
     if (live === 1) await this.announce(entry.tenantId, { userId: entry.userId, online: true, lastSeenAt: null });
   }
 
@@ -165,7 +180,7 @@ export class RealtimePresence {
     const entry = this.local.get(socketId);
     if (!entry) return;
     this.local.delete(socketId);
-    const live = await this.store.removeSocket(entry.tenantId, entry.userId, socketId, this.now());
+    const live = await this.store.removeSocket(entry.tenantId, entry.userId, entry.socketId, this.now());
     if (live > 0) return;
     const timer = this.schedule(() => {
       void this.settleOffline(entry).catch(() => undefined);
@@ -175,7 +190,11 @@ export class RealtimePresence {
 
   /** Người dùng đang mở web (còn ít nhất một socket web còn hạn ở bất kỳ replica nào). Socket của trợ lý không tính. */
   async isOnline(tenantId: string, userId: string): Promise<boolean> {
-    return (await this.store.liveSockets(tenantId, userId, this.now())) > 0;
+    const now = this.now();
+    const live = this.store.liveWebSockets
+      ? await this.store.liveWebSockets(tenantId, userId, now)
+      : await this.store.liveSockets(tenantId, userId, now);
+    return live > 0;
   }
 
   snapshot(tenantId: string): Promise<PresenceSnapshot> {

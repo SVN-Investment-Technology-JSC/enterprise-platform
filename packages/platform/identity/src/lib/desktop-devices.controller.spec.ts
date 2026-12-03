@@ -23,11 +23,16 @@ function build() {
     createPreapprovedLink: jest.fn().mockResolvedValue({ deviceCode: 'pre', expiresIn: 900 }),
     isInstallCodeLive: jest.fn().mockResolvedValue(true),
     revokeSelf: jest.fn().mockResolvedValue(true),
+    createWebHandoff: jest.fn().mockResolvedValue({ code: 'C'.repeat(43), next: '/desktop/chat' }),
+    redeemWebHandoff: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1', next: '/desktop/chat?tab=work' }),
     listDevices: jest.fn().mockResolvedValue([]),
     revoke: jest.fn().mockResolvedValue(true),
     verifyDevice: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1' }),
   };
-  const identity = { verifyTenantSession: jest.fn().mockResolvedValue(principal) };
+  const identity = {
+    verifyTenantSession: jest.fn().mockResolvedValue(principal),
+    createDesktopWebSession: jest.fn().mockResolvedValue({ principal, accessToken: 'at', refreshToken: 'rt', csrfToken: 'ct' }),
+  };
   const controller = new DesktopDevicesController(devices as unknown as DesktopDevicesService, identity as unknown as PlatformIdentityService);
   return { controller, devices, identity };
 }
@@ -138,6 +143,36 @@ describe('DesktopDevicesController', () => {
     await expect(controller.revokeSelf(request({ headers: { authorization: 'Bearer sai' } }))).rejects.toBeInstanceOf(UnauthorizedException);
     await expect(controller.revokeSelf(request())).resolves.toBeUndefined();
     expect(devices.revokeSelf).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('phiên web cho cửa sổ chat: xin mã bằng Bearer; đổi mã thì đặt cookie phiên rồi chuyển 303 tới trang chat; mã hỏng thì về trang báo hết hạn', async () => {
+    const { controller, devices, identity } = build();
+    await expect(controller.webSession({ next: '/desktop/chat' }, request({ headers: { authorization: 'Bearer khoa' } }))).resolves.toEqual({
+      url: `/api/auth/v1/desktop/web-session/redeem?code=${'C'.repeat(43)}`,
+      next: '/desktop/chat',
+    });
+    expect(devices.createWebHandoff).toHaveBeenCalledWith('khoa', '/desktop/chat');
+    devices.createWebHandoff.mockResolvedValueOnce(null);
+    await expect(controller.webSession({}, request())).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const cookies: Record<string, string> = {};
+    const redirects: [number, string][] = [];
+    const response = {
+      setHeader: jest.fn(),
+      cookie: jest.fn().mockImplementation((name: string, value: string) => (cookies[name] = value)),
+      redirect: jest.fn().mockImplementation((status: number, url: string) => redirects.push([status, url])),
+    } as unknown as import('express').Response;
+    await controller.redeemWebSession('C'.repeat(43), request(), response);
+    expect(identity.createDesktopWebSession).toHaveBeenCalledWith('tenant-1', 'user-1', 'd1');
+    expect(cookies).toMatchObject({ ep_access: 'at', ep_refresh: 'rt', ep_csrf: 'ct' });
+    expect(redirects.at(-1)).toEqual([303, '/desktop/chat?tab=work']);
+
+    devices.redeemWebHandoff.mockResolvedValueOnce(null);
+    await controller.redeemWebSession('sai', request(), response);
+    expect(redirects.at(-1)).toEqual([303, '/desktop/chat?expired=1']);
+    identity.createDesktopWebSession.mockRejectedValueOnce(new UnauthorizedException());
+    await controller.redeemWebSession('C'.repeat(43), request(), response);
+    expect(redirects.at(-1)).toEqual([303, '/desktop/chat?expired=1']);
   });
 
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {

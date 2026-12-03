@@ -17,6 +17,19 @@ export const LINK_POLL_INTERVAL_SECONDS = 3;
 export const MAX_DEVICES_PER_USER = 5;
 /** Mã cài một chạm từ web sống lâu hơn mã thường vì còn phải tải và chạy bộ cài. */
 export const PREAPPROVED_TTL_SECONDS = 900;
+/** Mã đổi lấy phiên web cho cửa sổ chat của trợ lý (mục 5b): chỉ đủ để WebView mở một đường dẫn. */
+export const WEB_HANDOFF_TTL_SECONDS = 60;
+export const DESKTOP_CHAT_PATH = '/desktop/chat';
+
+/** Chỉ cho về trang chat của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat, không `//`, không ký tự điều khiển. */
+export function safeDesktopNext(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 300) return DESKTOP_CHAT_PATH;
+  if (!value.startsWith(DESKTOP_CHAT_PATH) || value.includes('//') || value.includes('\\') || [...value].some((char) => char.charCodeAt(0) < 32)) {
+    return DESKTOP_CHAT_PATH;
+  }
+  const rest = value.slice(DESKTOP_CHAT_PATH.length);
+  return rest === '' || rest.startsWith('?') || rest.startsWith('#') ? value : DESKTOP_CHAT_PATH;
+}
 /** Tên tạm của yêu cầu tạo sẵn; app điền tên máy thật khi đổi. */
 const PREPARED_DEVICE_NAME = 'Máy chưa đặt tên';
 /** Yêu cầu còn chờ tối đa toàn hệ thống: chặn bơm rác vào bảng bằng điểm cuối không đăng nhập. */
@@ -288,6 +301,41 @@ export class DesktopDevicesService {
       [request.tenant_id, request.core_user_id, MAX_DEVICES_PER_USER, now],
     );
     return { status: 'approved', deviceToken, deviceId: created.rows[0].id };
+  }
+
+  /**
+   * Mục 5b: app (khoá thiết bị) xin mã dùng một lần để WebView của nó đổi lấy cookie phiên web. `null` khi khoá không còn hiệu lực.
+   */
+  async createWebHandoff(token: unknown, next: unknown): Promise<{ code: string; next: string } | null> {
+    const device = await this.verifyDevice(typeof token === 'string' ? token : undefined);
+    if (!device) return null;
+    const code = newSecret();
+    const path = safeDesktopNext(next);
+    const now = this.now();
+    await this.db.query(`DELETE FROM identity_schema.desktop_web_handoffs WHERE expires_at < $1::timestamptz`, [now.toISOString()]);
+    await this.db.query(
+      `INSERT INTO identity_schema.desktop_web_handoffs (code_hash, device_id, next_path, expires_at) VALUES ($1, $2, $3, $4::timestamptz)`,
+      [hashSecret(code), device.deviceId, path, new Date(now.getTime() + WEB_HANDOFF_TTL_SECONDS * 1000).toISOString()],
+    );
+    return { code, next: path };
+  }
+
+  /** Đổi mã dùng một lần (chỉ MỘT lần, còn hạn, máy còn liên kết, công ty còn hoạt động) → người và máy để tạo phiên web. */
+  async redeemWebHandoff(code: unknown): Promise<{ deviceId: string; tenantId: string; userId: string; next: string } | null> {
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(code)) return null;
+    const result = await this.db.query<{ device_id: string; tenant_id: string; core_user_id: string; next_path: string }>(
+      `WITH used AS (
+         UPDATE identity_schema.desktop_web_handoffs SET used_at = $2::timestamptz
+          WHERE code_hash = $1 AND used_at IS NULL AND expires_at > $2::timestamptz
+          RETURNING device_id, next_path)
+       SELECT used.device_id, used.next_path, d.tenant_id, d.core_user_id
+         FROM used
+         JOIN identity_schema.desktop_devices d ON d.id = used.device_id AND d.revoked_at IS NULL
+         JOIN tenancy_schema.tenants t ON t.id = d.tenant_id AND t.status = 'active'`,
+      [hashSecret(code), this.now().toISOString()],
+    );
+    const row = result.rows[0];
+    return row ? { deviceId: row.device_id, tenantId: row.tenant_id, userId: row.core_user_id, next: safeDesktopNext(row.next_path) } : null;
   }
 
   /** Máy tự gỡ liên kết của chính nó (app gọi bằng khoá thiết bị). `false` nếu khoá không còn hiệu lực. */

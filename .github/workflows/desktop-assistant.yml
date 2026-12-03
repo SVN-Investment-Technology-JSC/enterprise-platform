@@ -54,8 +54,19 @@ jobs:
       - name: Kiểm thử
         run: cargo test --locked
 
+      - name: Số phiên bản
+        shell: bash
+        run: |
+          # major.minor lấy từ Cargo.toml, số cuối là số lần chạy CI: mỗi bản dựng một số lớn hơn, app tự cập nhật so được (mục 5e).
+          base=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\.[0-9]*"/\1/p' Cargo.toml | head -1)
+          echo "ASSISTANT_VERSION=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
       - name: Dựng bản phát hành
         run: cargo build --release --locked
+
+      - name: Ghi số phiên bản cạnh tệp chạy
+        shell: bash
+        run: echo "$ASSISTANT_VERSION" > target/release/target-version.txt
 
       - name: Mã SHA-256
         shell: pwsh
@@ -69,7 +80,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: erp-assistant-windows
-          path: desktop/assistant/target/release/erp-assistant.exe
+          path: |
+            desktop/assistant/target/release/erp-assistant.exe
+            desktop/assistant/target/release/target-version.txt
           retention-days: 14
           if-no-files-found: error
 
@@ -100,4 +113,10 @@ jobs:
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Trợ lý máy tính SVN ERP (bản mới nhất)" --notes "$notes" --latest=false --target "$GITHUB_SHA"
           fi
-          gh release upload "$TAG" dist/erp-assistant.exe --repo "$GITHUB_REPOSITORY" --clobber
+          # Thông tin bản mới cho app tự cập nhật (docs/desktop-assistant.md mục 5e). Phiên bản = số mà job build đã nhúng vào exe.
+          version=$(cat dist/target-version.txt)
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          size=$(stat -c %s dist/erp-assistant.exe)
+          printf '{"version":"%s","sha256":"%s","size":%s,"publishedAt":"%s"}\n' "$version" "$sha" "$size" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/latest.json
+          cat dist/latest.json
+          gh release upload "$TAG" dist/erp-assistant.exe dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
