@@ -559,7 +559,6 @@ $fs-meta: 12px;
 // Chip dùng làm tab / bộ lọc chuyển chế độ xem: chữ 14px, 500 → 600 khi chọn, cao tối thiểu 32px
 // (chip chèn mã số, nút thu phóng sổ giữ nguyên cỡ nhỏ).
 .tabs > .chip,
-.sheetTabs > .chip,
 .stageChips > .chip,
 .toolbar > .chip {
   min-height: 32px;
@@ -568,7 +567,6 @@ $fs-meta: 12px;
 }
 
 .tabs > .chipOn,
-.sheetTabs > .chipOn,
 .stageChips > .chipOn,
 .toolbar > .chipOn {
   font-weight: 600;
@@ -2208,66 +2206,6 @@ $fs-meta: 12px;
 .previewDocx {
   width: 100%;
   min-height: 100%;
-}
-
-.sheetWrap {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  padding: 12px;
-}
-
-.sheetTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.sheetScroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--ept-neutral-300, #d1d5db);
-  background: #fff;
-}
-
-.sheetTable {
-  border-collapse: collapse;
-  font-size: $fs-small;
-
-  th,
-  td {
-    min-width: 72px;
-    max-width: 320px;
-    padding: 4px 8px;
-    border: 1px solid var(--ept-neutral-200, #e5e7eb);
-    text-align: left;
-    vertical-align: top;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--ept-neutral-100, #f3f4f6);
-    color: var(--ept-neutral-500, #6b7280);
-    font-weight: 600;
-    text-align: center;
-  }
-
-  tbody th {
-    position: sticky;
-    left: 0;
-    min-width: 44px;
-    background: var(--ept-neutral-100, #f3f4f6);
-    color: var(--ept-neutral-500, #6b7280);
-    font-weight: 500;
-    text-align: right;
-  }
 }
 
 .deck {

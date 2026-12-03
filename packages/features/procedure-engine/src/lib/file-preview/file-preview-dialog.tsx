@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { parseCsvGrid, readWorkbookPreview, SheetPreview, type SheetSource } from '@enterprise-platform/shared-ui';
 import { getProcedureAttachmentPreviewTicket } from '../procedure-api';
 import styles from './file-preview.module.scss';
 import {
@@ -23,8 +24,6 @@ import {
   tooLargeMessage,
   UNSUPPORTED_MESSAGE,
 } from './preview-kind';
-import { SheetPreview } from './sheet-preview';
-import { parseCsvGrid, readWorkbookPreview, type SheetSource } from './spreadsheet-preview';
 
 /** Phần của tệp đính kèm mà khung xem trước cần. */
 export type PreviewFile = Pick<

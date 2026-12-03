@@ -165,17 +165,7 @@
   min-height: 100%;
 }
 
-// Bảng tính (Excel, CSV): lưới cuộn hai chiều, tiêu đề cột/dòng dính mép như Excel, tab sheet ở dưới. Chữ trong ô
-// xuống dòng, không cắt.
-.sheetPreview {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  width: 100%;
-  min-height: 0;
-  background: var(--ep-surface, #ffffff);
-}
-
+// Dòng lưu ý phía trên khung xem (văn bản bị cắt bớt...).
 .sheetPreviewNote {
   margin: 0;
   padding: 8px 14px;
@@ -183,102 +173,6 @@
   background: var(--ept-primary-50, #fffbeb);
   color: var(--ept-warning-800, #92400e);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
-}
-
-.sheetPreviewScroll {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.sheetTable {
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-  align-self: flex-start;
-  color: var(--ep-text, #18181b);
-  font-size: calc(var(--fs-caption, 12px) + 0.5px);
-  line-height: 1.4;
-
-  td {
-    padding: 2px 6px;
-    border-right: 1px solid var(--ep-line, #eceef1);
-    border-bottom: 1px solid var(--ep-line, #eceef1);
-    vertical-align: bottom;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-}
-
-.sheetColumnHead,
-.sheetRowHead,
-.sheetCorner {
-  position: sticky;
-  border-right: 1px solid var(--ep-border-strong, var(--ept-neutral-300, #d4d4d8));
-  border-bottom: 1px solid var(--ep-border-strong, var(--ept-neutral-300, #d4d4d8));
-  background: var(--ep-surface-soft, var(--ept-neutral-100, #f6f7f9));
-  color: var(--ep-text-sub, var(--ept-neutral-500, #64748b));
-  font-size: calc(var(--fs-caption, 12px) - 0.5px);
-  font-weight: 500;
-}
-
-.sheetColumnHead {
-  top: 0;
-  z-index: 2;
-  padding: 3px 4px;
-  text-align: center;
-}
-
-.sheetRowHead {
-  left: 0;
-  z-index: 1;
-  padding: 2px 6px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.sheetCorner {
-  top: 0;
-  left: 0;
-  z-index: 3;
-}
-
-.sheetTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 4px 8px;
-  border-top: 1px solid var(--ep-border, var(--ept-neutral-200, #e5e7eb));
-  background: var(--ep-surface-soft, var(--ept-neutral-100, #f6f7f9));
-}
-
-.sheetTab,
-.sheetTabActive {
-  padding: 4px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--ep-radius-sm, 6px);
-  background: transparent;
-  color: var(--ep-text-sub, var(--ept-neutral-500, #64748b));
-  font: inherit;
-  font-size: calc(var(--fs-caption, 12px) + 0.5px);
-  cursor: pointer;
-
-  &:hover {
-    background: var(--ep-hover, var(--ept-neutral-100, #f1f5f9));
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--ep-link, var(--ept-info-600, #1d4ed8));
-    outline-offset: -2px;
-  }
-}
-
-.sheetTabActive {
-  border-color: var(--ep-border, var(--ept-neutral-200, #e5e7eb));
-  background: var(--ep-surface, #ffffff);
-  color: var(--ep-accent-strong, var(--ept-info-600, #1d4ed8));
-  font-weight: 600;
 }
 
 // Văn bản thuần: chữ mono, giữ nguyên khoảng trắng, dòng dài thì xuống dòng.
