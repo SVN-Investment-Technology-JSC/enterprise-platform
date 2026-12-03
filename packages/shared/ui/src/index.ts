@@ -27,3 +27,7 @@ export * from './lib/color-picker';
 export * from './lib/download-file';
 export * from './lib/file-preview/file-preview-dialog';
 export * from './lib/file-preview/preview-kind';
+export * from './lib/desktop-assistant/desktop-assistant-contract';
+export * from './lib/desktop-assistant/desktop-assistant-api';
+export * from './lib/desktop-assistant/assistant-invite-model';
+export * from './lib/desktop-assistant/desktop-assistant-invite';
