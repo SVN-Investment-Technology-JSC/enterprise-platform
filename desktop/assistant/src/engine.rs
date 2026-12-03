@@ -145,7 +145,7 @@ pub enum Command {
     Revoked(String),
     Linked { token: Secret, user_name: String, user_id: Option<String>, quiet: bool },
     /// Mã đã mô tả xong (nội bộ): hỏi người dùng hay đổi ngay.
-    CodeDescribed { code: Secret, quiet: bool, owner: Option<CodeOwner> },
+    CodeDescribed { code: Secret, quiet: bool, owner: Option<CodeOwner>, seq: u64 },
     /// Người dùng trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
     Missed(Vec<Notice>),
@@ -299,6 +299,8 @@ struct State {
     updated_to: Option<String>,
     /// Mã liên kết chờ người dùng xác nhận chuyển tài khoản (bí mật; ghi đè bằng 0 khi bỏ) và câu hỏi hiện trên giao diện.
     pending_switch: Option<(Secret, bool, SwitchRequest)>,
+    /// Số thứ tự lần nhận mã liên kết gần nhất: kết quả mô tả của mã cũ đến muộn thì bỏ (mã mới nhất thắng).
+    switch_seq: u64,
 }
 
 impl State {
@@ -324,6 +326,7 @@ impl State {
             update: UpdateView { state: "idle", latest: None, message: None },
             updated_to: None,
             pending_switch: None,
+            switch_seq: 0,
         }
     }
 
@@ -582,7 +585,11 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                     Command::LinkWithCode { code, quiet } => {
                         // Máy chưa liên kết, hoặc IT cài ngầm (`quiet`): đổi mã ngay. Đã liên kết: hỏi server mã này thuộc tài khoản nào
                         // (không tiêu thụ mã) rồi mới quyết định hỏi người dùng hay liên kết lại im lặng (cùng tài khoản).
-                        let linked = inner.lock().linked;
+                        let (linked, seq) = {
+                            let mut state = inner.lock();
+                            state.switch_seq += 1;
+                            (state.linked, state.switch_seq)
+                        };
                         if !linked || quiet {
                             begin_link(&inner, &mut session, &mut link_task, code, quiet);
                         } else {
@@ -590,15 +597,19 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                             let tx = inner.tx.clone();
                             tokio::spawn(async move {
                                 let owner = tokio::task::spawn_blocking(move || api.describe_code(secret.expose())).await.ok().flatten();
-                                let _ = tx.send(Command::CodeDescribed { code, quiet, owner });
+                                let _ = tx.send(Command::CodeDescribed { code, quiet, owner, seq });
                             });
                         }
                     }
-                    Command::CodeDescribed { code, quiet, owner } => {
-                        let (linked, current) = {
+                    Command::CodeDescribed { code, quiet, owner, seq } => {
+                        let (linked, current, latest) = {
                             let state = inner.lock();
-                            (state.linked, current_account(&state))
+                            (state.linked, current_account(&state), state.switch_seq == seq)
                         };
+                        if !latest {
+                            // Đã có mã mới hơn: bỏ mã này (`Secret` tự ghi đè bằng 0).
+                            continue;
+                        }
                         match account::decide(linked, quiet, &current, owner.as_ref()) {
                             SwitchDecision::Proceed => begin_link(&inner, &mut session, &mut link_task, code, quiet),
                             SwitchDecision::Ask { to } => {
