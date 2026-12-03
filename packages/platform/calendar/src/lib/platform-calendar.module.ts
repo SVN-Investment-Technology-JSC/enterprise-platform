@@ -1,6 +1,7 @@
 import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
 import { CalendarController } from './calendar.controller.js';
+import { CalendarFleetService } from './calendar-fleet.service.js';
 import { CalendarService } from './calendar.service.js';
 import { HttpHrmCalendarFeedClient } from './hrm-calendar-feed.js';
 
@@ -17,7 +18,12 @@ import { HttpHrmCalendarFeedClient } from './hrm-calendar-feed.js';
       inject: [TenantCoreAccess],
       useFactory: (access: TenantCoreAccess) => new CalendarService(access, new HttpHrmCalendarFeedClient()),
     },
+    {
+      provide: CalendarFleetService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new CalendarFleetService(access),
+    },
   ],
-  exports: [CalendarService],
+  exports: [CalendarService, CalendarFleetService],
 })
 export class PlatformCalendarModule {}

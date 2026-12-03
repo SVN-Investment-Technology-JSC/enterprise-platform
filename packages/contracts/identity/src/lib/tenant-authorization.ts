@@ -589,6 +589,11 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Đặt phòng họp (khi cấu hình không mở đặt phòng cho mọi người)',
   },
   {
+    key: 'core.calendar.fleet.dispatch',
+    group: 'Lịch biểu',
+    label: 'Điều xe: xếp, sửa, huỷ lịch điều xe (xem lịch điều xe chỉ cần quyền xem Lịch biểu)',
+  },
+  {
     key: 'core.calendar.view_team',
     group: 'Lịch biểu',
     label: 'Xem lịch cấp dưới và thành viên các đơn vị mình làm trưởng',
@@ -795,6 +800,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.view_team': ['core.calendar.read'],
   'core.calendar.create': ['core.calendar.read'],
   'core.calendar.room.book': ['core.calendar.read'],
+  'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],
   'core.calendar.settings': ['core.calendar.read'],
   'inventory.document.reverse': ['inventory.read'],

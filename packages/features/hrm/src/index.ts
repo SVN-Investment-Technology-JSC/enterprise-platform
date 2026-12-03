@@ -67,6 +67,5 @@ export {
   LeaveHub,
   TimekeepingHub,
   ReportsHub,
-  FleetHub,
   SettingsHub,
 } from './lib/screens/hrm-hubs';

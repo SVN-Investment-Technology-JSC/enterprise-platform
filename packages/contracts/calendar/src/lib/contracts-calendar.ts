@@ -141,6 +141,8 @@ export interface CalendarScope {
   readonly canViewAll: boolean;
   readonly canManage: boolean;
   readonly canBookRooms: boolean;
+  /** Điều xe được (`core.calendar.fleet.dispatch` hoặc quyền cấu hình). Bản cũ không có trường này. */
+  readonly canDispatch?: boolean;
   readonly people: readonly CalendarPerson[];
 }
 
@@ -404,7 +406,8 @@ export function calendarEventLink(eventId: string, occurrenceStart?: string | nu
  * - view_team: xem lịch cấp dưới (chuỗi báo cáo) và thành viên các đơn vị mình làm trưởng.
  * - view_all: xem lịch của mọi người. Bao hàm view_team và read.
  * - event.manage: sửa, xoá lịch do người khác tạo (không xem được lịch riêng tư của người khác).
- * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`).
+ * - settings: cấu hình Lịch biểu (`CalendarScope.canManage`), gồm khai báo xe và tài xế.
+ * - fleet.dispatch: điều xe (tạo, sửa, huỷ lịch điều xe). Ai có `read` cũng xem được lịch điều xe.
  * Bao hàm: view_all ⊃ view_team ⊃ read; create, room.book, event.manage, settings ⊃ read.
  */
 export const CALENDAR_PERMISSION_ACTIONS = [
@@ -415,4 +418,113 @@ export const CALENDAR_PERMISSION_ACTIONS = [
   'core.calendar.view_all',
   'core.calendar.event.manage',
   'core.calendar.settings',
+  'core.calendar.fleet.dispatch',
 ] as const;
+
+// ---------------------------------------------------------------- điều xe
+
+/**
+ * Điều xe: chức năng độc lập của Lịch biểu (không gắn với đơn công tác hay công việc). Xe và tài xế khai báo trong cấu hình
+ * Lịch biểu; người có quyền `core.calendar.fleet.dispatch` xếp xe (kèm tài xế, nếu có) theo khoảng giờ. Một xe hoặc một tài xế
+ * không được xếp trùng giờ (HTTP 409, mã `FLEET_CONFLICT`).
+ */
+export interface CalendarVehicle {
+  readonly id: string;
+  /** Biển số (không trùng, không phân biệt hoa thường). */
+  readonly plateNo: string;
+  readonly name: string;
+  readonly seats: number;
+  readonly color: string;
+  readonly active: boolean;
+  readonly sortOrder: number;
+  readonly note: string | null;
+}
+
+/** Tài xế: nhân viên trong hệ thống (`userId`) hoặc người ngoài chỉ có tên. */
+export interface CalendarDriver {
+  readonly id: string;
+  readonly userId: string | null;
+  readonly name: string;
+  readonly phone: string | null;
+  readonly licenseNo: string | null;
+  readonly active: boolean;
+  readonly sortOrder: number;
+  readonly note: string | null;
+}
+
+export interface CalendarFleet {
+  readonly vehicles: readonly CalendarVehicle[];
+  readonly drivers: readonly CalendarDriver[];
+}
+
+export type CalendarDispatchStatus = 'ACTIVE' | 'CANCELLED';
+
+export interface CalendarDispatch {
+  readonly id: string;
+  readonly vehicleId: string;
+  readonly plateNo: string;
+  readonly vehicleName: string;
+  readonly vehicleColor: string;
+  readonly driverId: string | null;
+  readonly driverName: string | null;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly destination: string | null;
+  readonly purpose: string | null;
+  readonly passengers: number | null;
+  /** Người dùng xe (có thể khác người xếp lịch). */
+  readonly requesterUserId: string | null;
+  readonly requesterName: string | null;
+  readonly note: string | null;
+  readonly status: CalendarDispatchStatus;
+  readonly createdBy: string;
+  readonly createdByName: string;
+}
+
+export interface CalendarDispatchesResponse {
+  readonly dispatches: readonly CalendarDispatch[];
+}
+
+export interface SaveCalendarVehicleRequest {
+  readonly id?: string;
+  readonly plateNo: string;
+  readonly name: string;
+  readonly seats?: number;
+  readonly color?: string;
+  readonly active?: boolean;
+  readonly sortOrder?: number;
+  readonly note?: string | null;
+}
+
+export interface SaveCalendarDriverRequest {
+  readonly id?: string;
+  /** Có thì lấy tên theo nhân viên; vắng thì phải có `name`. */
+  readonly userId?: string | null;
+  readonly name?: string;
+  readonly phone?: string | null;
+  readonly licenseNo?: string | null;
+  readonly active?: boolean;
+  readonly sortOrder?: number;
+  readonly note?: string | null;
+}
+
+export interface SaveCalendarDispatchRequest {
+  readonly vehicleId: string;
+  /** Vắng hoặc null: không có tài xế (người đi tự lái). */
+  readonly driverId?: string | null;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly destination?: string | null;
+  readonly purpose?: string | null;
+  readonly passengers?: number | null;
+  readonly requesterUserId?: string | null;
+  readonly note?: string | null;
+}
+
+/** Lỗi khi xe hoặc tài xế đã có lịch điều trùng giờ (HTTP 409, mã `FLEET_CONFLICT`). */
+export interface CalendarFleetConflict {
+  readonly code: 'FLEET_CONFLICT';
+  readonly resource: 'vehicle' | 'driver';
+  readonly message: string;
+  readonly conflicts: readonly { readonly dispatchId: string; readonly startAt: string; readonly endAt: string; readonly destination: string | null }[];
+}

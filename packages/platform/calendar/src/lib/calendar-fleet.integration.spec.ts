@@ -1,0 +1,231 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import type { CalendarFleetConflict } from '@enterprise-platform/contracts-calendar';
+import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
+import { Pool, type PoolClient } from 'pg';
+import { CalendarFleetService } from './calendar-fleet.service.js';
+import type { CalendarDatabases } from './calendar.service.js';
+
+const integration = process.env.CORE_CALENDAR_TEST_ADMIN_URL ? describe : describe.skip;
+const TENANT = '22222222-2222-4222-8222-222222222222';
+
+class TestDatabases {
+  constructor(private readonly testPool: Pool) {}
+  async pool() {
+    return this.testPool;
+  }
+  async transaction<T>(_tenantId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.testPool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await work(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+/** Giờ địa phương (UTC+7) -> ISO UTC. */
+function local(date: string, time = '09:00'): string {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const [hh, mm] = time.split(':').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - 1, d, hh - 7, mm)).toISOString();
+}
+
+integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
+  const databaseName = `core_fleet_test_${randomUUID().replace(/-/g, '')}`;
+  let admin: Pool;
+  let pool: Pool;
+  let fleet: CalendarFleetService;
+  const ids = { staff: randomUUID(), dispatcher: randomUUID(), manager: randomUUID(), driverUser: randomUUID() };
+
+  const principal = (key: keyof typeof ids, permissions: string[]): TenantUserPrincipal => ({
+    kind: 'tenant-user',
+    userId: ids[key],
+    sessionId: randomUUID(),
+    email: `${key}@test.local`,
+    displayName: key,
+    roles: [],
+    permissions,
+    tenantId: TENANT,
+    tenantSlug: 'test',
+    membershipId: ids[key],
+  });
+  const staff = principal('staff', ['core.calendar.read']);
+  const dispatcher = principal('dispatcher', ['core.calendar.fleet.dispatch']);
+  const manager = principal('manager', ['core.calendar.settings']);
+
+  const rejects = async (promise: Promise<unknown>, status: number, message?: RegExp) => {
+    const error = await promise.then(
+      () => null,
+      (e: { getStatus?: () => number; message?: string }) => e,
+    );
+    expect(error).not.toBeNull();
+    expect(error?.getStatus?.()).toBe(status);
+    if (message) expect(error?.message).toMatch(message);
+    return error as unknown as { getResponse(): Record<string, unknown> };
+  };
+
+  beforeAll(async () => {
+    const url = new URL(process.env.CORE_CALENDAR_TEST_ADMIN_URL as string);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Only local disposable PostgreSQL is allowed');
+    admin = new Pool({ connectionString: url.toString(), max: 1 });
+    await admin.query(`CREATE DATABASE "${databaseName}"`);
+    url.pathname = `/${databaseName}`;
+    pool = new Pool({ connectionString: url.toString(), max: 6 });
+    const root = resolve(process.cwd(), '../../../migrations');
+    await pool.query(await readFile(resolve(root, 'tenant/0001-integration.sql'), 'utf8'));
+    for (const migration of TENANT_CORE_MIGRATIONS) await pool.query(await readFile(resolve(root, migration.path), 'utf8'));
+    // Chạy lại một migration không được lỗi.
+    await pool.query(await readFile(resolve(root, 'tenant/core/0032-calendar-fleet.sql'), 'utf8'));
+    for (const [key, id] of Object.entries(ids)) {
+      await pool.query(
+        `INSERT INTO core_schema.users (id, username, full_name, email, password_hash, status, is_active) VALUES ($1, $2, $3, $2, 'x', 'active', true)`,
+        [id, `${key}@test.local`, key === 'driverUser' ? 'Nguyễn Văn Tài' : key],
+      );
+    }
+    fleet = new CalendarFleetService(new TestDatabases(pool) as unknown as CalendarDatabases);
+  }, 120_000);
+
+  afterAll(async () => {
+    await pool?.end();
+    if (admin) {
+      await admin.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+
+  beforeEach(async () => {
+    await pool.query('DELETE FROM core_schema.calendar_dispatches');
+    await pool.query('DELETE FROM core_schema.calendar_drivers');
+    await pool.query('DELETE FROM core_schema.calendar_vehicles');
+  });
+
+  const addVehicle = (plateNo = '51A-123.45', seats = 7) => fleet.saveVehicle(manager, { plateNo, name: `Xe ${plateNo}`, seats });
+  const addDriver = () => fleet.saveDriver(manager, { userId: ids.driverUser });
+  const range = (day: string, from: string, to: string) => ({ startAt: local(day, from), endAt: local(day, to) });
+
+  describe('danh mục xe và tài xế', () => {
+    it('chỉ người có quyền cấu hình mới khai báo; người chỉ xem thì xem được danh mục', async () => {
+      await rejects(fleet.saveVehicle(staff, { plateNo: '1', name: 'x' }), 403);
+      await rejects(fleet.saveVehicle(dispatcher, { plateNo: '1', name: 'x' }), 403);
+      const vehicle = await addVehicle();
+      expect(vehicle).toMatchObject({ plateNo: '51A-123.45', seats: 7, active: true });
+      expect((await fleet.fleet(staff)).vehicles).toHaveLength(1);
+      await rejects(fleet.fleet(principal('staff', [])), 403);
+    });
+
+    it('biển số không trùng (không phân biệt hoa thường); sửa chính xe đó thì được', async () => {
+      const vehicle = await addVehicle('51a-999.99');
+      await rejects(addVehicle('51A-999.99'), 400, /đã có/);
+      const edited = await fleet.saveVehicle(manager, { plateNo: '51A-999.99', name: 'Đổi tên', seats: 5 }, vehicle.id);
+      expect(edited).toMatchObject({ name: 'Đổi tên', seats: 5 });
+    });
+
+    it('tài xế là nhân viên thì tên theo hồ sơ nhân viên; một nhân viên chỉ làm tài xế một lần; tài xế ngoài cần tên', async () => {
+      const driver = await addDriver();
+      expect(driver).toMatchObject({ userId: ids.driverUser, name: 'Nguyễn Văn Tài' });
+      await rejects(addDriver(), 400, /đã là tài xế/);
+      await rejects(fleet.saveDriver(manager, {}), 400, /Chọn nhân viên hoặc nhập tên/);
+      expect(await fleet.saveDriver(manager, { name: 'Anh Ba (thuê ngoài)', phone: '0901' })).toMatchObject({ userId: null, name: 'Anh Ba (thuê ngoài)' });
+      await rejects(fleet.saveDriver(manager, { userId: randomUUID() }), 400, /không tồn tại/);
+    });
+
+    it('xoá xe chưa dùng thì xoá hẳn; xe đã có lịch điều thì chỉ ngừng dùng', async () => {
+      const unused = await addVehicle('A-1');
+      await fleet.deleteVehicle(manager, unused.id);
+      expect((await fleet.fleet(staff)).vehicles).toHaveLength(0);
+      const used = await addVehicle('A-2');
+      await fleet.createDispatch(dispatcher, { vehicleId: used.id, ...range('2026-12-07', '08:00', '10:00') });
+      await fleet.deleteVehicle(manager, used.id);
+      const left = (await fleet.fleet(staff)).vehicles;
+      expect(left).toHaveLength(1);
+      expect(left[0]?.active).toBe(false);
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: used.id, ...range('2026-12-08', '08:00', '10:00') }), 400, /ngừng sử dụng/);
+    });
+  });
+
+  describe('điều xe', () => {
+    it('chỉ người có quyền điều xe (hoặc cấu hình) mới xếp lịch; người chỉ xem thì không', async () => {
+      const vehicle = await addVehicle();
+      await rejects(fleet.createDispatch(staff, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') }), 403, /điều xe/);
+      const made = await fleet.createDispatch(manager, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') });
+      expect(made).toMatchObject({ plateNo: '51A-123.45', status: 'ACTIVE', driverId: null, createdBy: ids.manager });
+    });
+
+    it('xếp kèm tài xế, nơi đến, số người; người xem thấy trong khoảng ngày', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const made = await fleet.createDispatch(dispatcher, {
+        vehicleId: vehicle.id,
+        driverId: driver.id,
+        ...range('2026-12-07', '08:00', '17:00'),
+        destination: 'Nhà máy Tây Ninh',
+        purpose: 'Kiểm định định kỳ',
+        passengers: 4,
+        requesterUserId: ids.staff,
+      });
+      expect(made).toMatchObject({ driverName: 'Nguyễn Văn Tài', destination: 'Nhà máy Tây Ninh', passengers: 4, requesterName: 'staff' });
+      const list = await fleet.dispatches(staff, { from: local('2026-12-01', '00:00'), to: local('2026-12-31', '00:00') });
+      expect(list.dispatches.map((item) => item.id)).toEqual([made.id]);
+      const other = await fleet.dispatches(staff, { from: local('2026-12-08', '00:00'), to: local('2026-12-09', '00:00') });
+      expect(other.dispatches).toEqual([]);
+    });
+
+    it('xe trùng giờ bị từ chối (409) kèm lịch đang trùng; liền kề giờ thì được', async () => {
+      const vehicle = await addVehicle();
+      const first = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') });
+      const error = await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '09:00', '11:00') }), 409, /đã có lịch điều trùng giờ/);
+      const body = error.getResponse() as unknown as CalendarFleetConflict;
+      expect(body).toMatchObject({ code: 'FLEET_CONFLICT', resource: 'vehicle' });
+      expect(body.conflicts[0]?.dispatchId).toBe(first.id);
+      await expect(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '10:00', '12:00') })).resolves.toBeDefined();
+    });
+
+    it('tài xế trùng giờ ở xe khác bị từ chối; sửa chính lịch của mình không tự trùng', async () => {
+      const car1 = await addVehicle('A-1');
+      const car2 = await addVehicle('A-2');
+      const driver = await addDriver();
+      const first = await fleet.createDispatch(dispatcher, { vehicleId: car1.id, driverId: driver.id, ...range('2026-12-07', '08:00', '10:00') });
+      const error = await rejects(fleet.createDispatch(dispatcher, { vehicleId: car2.id, driverId: driver.id, ...range('2026-12-07', '09:00', '11:00') }), 409, /Tài xế/);
+      expect((error.getResponse() as unknown as CalendarFleetConflict).resource).toBe('driver');
+      const moved = await fleet.updateDispatch(dispatcher, first.id, { vehicleId: car1.id, driverId: driver.id, ...range('2026-12-07', '08:30', '10:30'), destination: 'Dời giờ' });
+      expect(moved.destination).toBe('Dời giờ');
+    });
+
+    it('huỷ lịch thì xe và tài xế được giải phóng; lịch đã huỷ không sửa được', async () => {
+      const vehicle = await addVehicle();
+      const first = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') });
+      await fleet.cancelDispatch(dispatcher, first.id);
+      await expect(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') })).resolves.toBeDefined();
+      await rejects(fleet.updateDispatch(dispatcher, first.id, { vehicleId: vehicle.id, ...range('2026-12-07', '12:00', '13:00') }), 404);
+      await rejects(fleet.cancelDispatch(dispatcher, first.id), 404);
+    });
+
+    it('kiểm đầu vào: giờ về sau giờ đi, quá 31 ngày, quá số chỗ, tài xế ngừng làm việc', async () => {
+      const vehicle = await addVehicle('A-1', 4);
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '10:00', '09:00') }), 400, /sau giờ đi/);
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, startAt: local('2026-12-01'), endAt: local('2027-02-01') }), 400, /tối đa 31 ngày/);
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00'), passengers: 9 }), 400, /chỉ có 4 chỗ/);
+      const driver = await addDriver();
+      await fleet.saveDriver(manager, { userId: ids.driverUser, active: false }, driver.id);
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, ...range('2026-12-07', '08:00', '10:00') }), 400, /ngừng làm việc/);
+    });
+
+    it('hai người điều cùng lúc vào một xe, một giờ: chỉ một lịch được ghi', async () => {
+      const vehicle = await addVehicle();
+      const results = await Promise.allSettled(
+        [dispatcher, manager, dispatcher, manager].map((who) => fleet.createDispatch(who, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') })),
+      );
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect((await fleet.dispatches(staff, { from: local('2026-12-07', '00:00'), to: local('2026-12-08', '00:00') })).dispatches).toHaveLength(1);
+    });
+  });
+});

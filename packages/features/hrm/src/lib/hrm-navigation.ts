@@ -3,7 +3,6 @@ import {
   ArrowRightLeft,
   CalendarClock,
   CalendarDays,
-  Car,
   ClipboardCheck,
   Clock,
   FileBarChart,
@@ -58,7 +57,6 @@ export const hrmNavigationSections: NavSection[] = [
       { id: 'timekeeping', label: 'Bảng công', icon: CalendarClock, href: '/timekeeping' },
       { id: 'leave', label: 'Phép năm', icon: CalendarDays, href: '/leave' },
       { id: 'reports', label: 'Báo cáo', icon: FileBarChart, href: '/reports' },
-      { id: 'fleet', label: 'Lịch xe', icon: Car, href: '/fleet' },
     ],
   },
   {

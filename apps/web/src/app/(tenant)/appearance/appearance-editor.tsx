@@ -11,7 +11,7 @@ import {
   type UiThemeOverrides,
   type UiThemeToken,
 } from '@enterprise-platform/contracts-identity';
-import { applyTenantTheme, authFetch, notifyTenantThemeChanged, TENANT_THEME_ENDPOINT, type TenantThemeCss } from '@enterprise-platform/shared-ui';
+import { applyTenantTheme, authFetch, SearchableSelect, notifyTenantThemeChanged, TENANT_THEME_ENDPOINT, type TenantThemeCss } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 
 const GROUPS: readonly UiThemeGroup[] = ['font', 'color', 'table'];
@@ -56,13 +56,9 @@ function TokenControl({ token, value, onChange }: { token: UiThemeToken; value: 
         ? UI_THEME_WEIGHTS.map((weight) => ({ value: weight, label: weight }))
         : UI_THEME_TRANSFORMS.map((transform) => ({ value: transform, label: TRANSFORM_LABELS[transform] ?? transform }));
   return (
-    <select aria-label={token.label} value={value} onChange={(event) => onChange(event.target.value)} className={`${base} min-w-44`}>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+    <div className="min-w-52" aria-label={token.label}>
+      <SearchableSelect options={options} value={value} clearable={false} hideDropdownSearch searchInDropdown height={36} onChange={onChange} />
+    </div>
   );
 }
 

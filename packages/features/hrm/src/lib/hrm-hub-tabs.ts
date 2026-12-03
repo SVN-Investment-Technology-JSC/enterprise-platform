@@ -43,11 +43,6 @@ export const HRM_HUBS = {
     { id: 'timesheet', label: 'Bảng chấm công', permissions: ['hrm.report.view'] },
   ],
 
-  '/fleet': [
-    { id: 'schedule', label: 'Lịch xe', permissions: ['hrm.fleet.read'] },
-    { id: 'vehicles', label: 'Danh mục xe', permissions: ['hrm.fleet.manage'] },
-    { id: 'drivers', label: 'Tài xế', permissions: ['hrm.fleet.manage'] },
-  ],
   '/settings': [
     { id: 'leave', label: 'Chính sách phép năm', permissions: ['hrm.leave.manage'] },
     { id: 'overtime-comp', label: 'Làm thêm và nghỉ bù', permissions: ['hrm.policy.view', 'hrm.policy.manage'] },

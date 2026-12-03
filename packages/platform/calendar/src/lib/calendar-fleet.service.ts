@@ -1,0 +1,263 @@
+import {
+  isTenantAdmin,
+  tenantActionHeld,
+  type TenantUserPrincipal,
+} from '@enterprise-platform/contracts-identity';
+import type {
+  CalendarDispatch,
+  CalendarDispatchesResponse,
+  CalendarDriver,
+  CalendarFleet,
+  CalendarFleetConflict,
+  CalendarVehicle,
+  SaveCalendarDispatchRequest,
+  SaveCalendarDriverRequest,
+  SaveCalendarVehicleRequest,
+} from '@enterprise-platform/contracts-calendar';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import type { CalendarDatabases } from './calendar.service.js';
+import * as store from './calendar-fleet.store.js';
+import { bool, color, csv, fail, instant, integer, optionalInteger, range, text, uuid, uuidList } from './calendar-input.js';
+
+/** Một lịch điều xe dài tối đa 31 ngày (chuyến dài hơn thì tách lịch). */
+const MAX_DISPATCH_DAYS = 31;
+const MAX_QUERY_DAYS = 93;
+
+function held(principal: TenantUserPrincipal, action: string): boolean {
+  return isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage') || tenantActionHeld(principal.permissions, action);
+}
+
+function notFound(message: string): never {
+  throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND', message });
+}
+
+function forbidden(message: string): never {
+  throw new ForbiddenException({ statusCode: 403, code: 'FORBIDDEN', message });
+}
+
+/** Người dùng có điều xe được không: quyền điều xe, hoặc quyền cấu hình Lịch biểu. */
+export function canDispatch(principal: TenantUserPrincipal): boolean {
+  return held(principal, 'core.calendar.fleet.dispatch') || held(principal, 'core.calendar.settings');
+}
+
+/**
+ * Điều xe của Lịch biểu: xe, tài xế và lịch điều xe. Chức năng độc lập, chỉ dùng DB core (`core_schema.calendar_*`, migration
+ * core 0032). Xem cần `core.calendar.read`; khai báo xe/tài xế cần `core.calendar.settings`; xếp lịch cần
+ * `core.calendar.fleet.dispatch` (hoặc quyền cấu hình). Xe và tài xế không bị xếp trùng giờ.
+ */
+export class CalendarFleetService {
+  constructor(private readonly databases: CalendarDatabases) {}
+
+  private reader(principal: TenantUserPrincipal): void {
+    if (!held(principal, 'core.calendar.read')) forbidden('Bạn không có quyền xem Lịch biểu.');
+  }
+
+  private settings(principal: TenantUserPrincipal): void {
+    if (!held(principal, 'core.calendar.settings')) forbidden('Bạn không có quyền cấu hình xe và tài xế.');
+  }
+
+  private dispatcher(principal: TenantUserPrincipal): void {
+    if (!canDispatch(principal)) forbidden('Bạn không có quyền điều xe.');
+  }
+
+  /* ----------------------------- danh mục ----------------------------- */
+
+  async fleet(principal: TenantUserPrincipal): Promise<CalendarFleet> {
+    this.reader(principal);
+    const db = await this.databases.pool(principal.tenantId);
+    const [vehicles, drivers] = await Promise.all([store.listVehicles(db), store.listDrivers(db)]);
+    return { vehicles, drivers };
+  }
+
+  async saveVehicle(principal: TenantUserPrincipal, request: SaveCalendarVehicleRequest, id?: string): Promise<CalendarVehicle> {
+    this.settings(principal);
+    const body = (request ?? {}) as unknown as Record<string, unknown>;
+    const targetId = id ? uuid(id, 'Xe') : null;
+    const plateNo = (text(body['plateNo'], 'Biển số', { max: 30, required: true }) as string).replace(/\s+/g, ' ');
+    const input: store.VehicleInput = {
+      plateNo,
+      name: text(body['name'], 'Tên xe', { max: 120, required: true }) as string,
+      seats: body['seats'] === undefined ? 4 : integer(body['seats'], 'Số chỗ', 1, 100),
+      color: color(body['color'], '#0ea5e9'),
+      active: bool(body['active'], true),
+      sortOrder: optionalInteger(body['sortOrder'], 'Thứ tự', -100000, 100000) ?? 0,
+      note: text(body['note'], 'Ghi chú', { max: 2000 }),
+    };
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      if (await store.plateTaken(db, plateNo, targetId)) fail('Biển số này đã có.', 'DUPLICATE_PLATE');
+      if (!targetId) return store.insertVehicle(db, input);
+      const existing = await store.getVehicle(db, targetId);
+      if (!existing) notFound('Không tìm thấy xe.');
+      const merged = {
+        ...input,
+        sortOrder: body['sortOrder'] === undefined ? (existing as CalendarVehicle).sortOrder : input.sortOrder,
+        active: body['active'] === undefined ? (existing as CalendarVehicle).active : input.active,
+      };
+      return (await store.updateVehicle(db, targetId, merged)) as CalendarVehicle;
+    });
+  }
+
+  async deleteVehicle(principal: TenantUserPrincipal, id: string): Promise<void> {
+    this.settings(principal);
+    const vehicleId = uuid(id, 'Xe');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      if (!(await store.getVehicle(db, vehicleId))) notFound('Không tìm thấy xe.');
+      // Xe đã có lịch điều thì chỉ ngừng dùng, để lịch cũ còn biển số.
+      if ((await store.vehicleUsage(db, vehicleId)) > 0) await store.deactivateVehicle(db, vehicleId);
+      else await store.deleteVehicle(db, vehicleId);
+    });
+  }
+
+  async saveDriver(principal: TenantUserPrincipal, request: SaveCalendarDriverRequest, id?: string): Promise<CalendarDriver> {
+    this.settings(principal);
+    const body = (request ?? {}) as unknown as Record<string, unknown>;
+    const targetId = id ? uuid(id, 'Tài xế') : null;
+    const userId = body['userId'] === undefined || body['userId'] === null || body['userId'] === '' ? null : uuid(body['userId'], 'Nhân viên');
+    const typedName = text(body['name'], 'Tên tài xế', { max: 120 });
+    if (!userId && !typedName) fail('Chọn nhân viên hoặc nhập tên tài xế.');
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      let name = typedName;
+      if (userId) {
+        const userName = await store.activeUserName(db, userId);
+        if (!userName) fail('Nhân viên không tồn tại hoặc đã nghỉ.');
+        if (await store.driverUserTaken(db, userId, targetId)) fail('Nhân viên này đã là tài xế.', 'DUPLICATE_DRIVER');
+        // Tài xế là nhân viên thì tên luôn theo hồ sơ nhân viên.
+        name = userName;
+      }
+      const input: store.DriverInput = {
+        userId,
+        name: name as string,
+        phone: text(body['phone'], 'Số điện thoại', { max: 30 }),
+        licenseNo: text(body['licenseNo'], 'Số bằng lái', { max: 50 }),
+        active: bool(body['active'], true),
+        sortOrder: optionalInteger(body['sortOrder'], 'Thứ tự', -100000, 100000) ?? 0,
+        note: text(body['note'], 'Ghi chú', { max: 2000 }),
+      };
+      if (!targetId) return store.insertDriver(db, input);
+      const existing = await store.getDriver(db, targetId);
+      if (!existing) notFound('Không tìm thấy tài xế.');
+      const merged = {
+        ...input,
+        sortOrder: body['sortOrder'] === undefined ? (existing as CalendarDriver).sortOrder : input.sortOrder,
+        active: body['active'] === undefined ? (existing as CalendarDriver).active : input.active,
+      };
+      return (await store.updateDriver(db, targetId, merged)) as CalendarDriver;
+    });
+  }
+
+  async deleteDriver(principal: TenantUserPrincipal, id: string): Promise<void> {
+    this.settings(principal);
+    const driverId = uuid(id, 'Tài xế');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      if (!(await store.getDriver(db, driverId))) notFound('Không tìm thấy tài xế.');
+      if ((await store.driverUsage(db, driverId)) > 0) await store.deactivateDriver(db, driverId);
+      else await store.deleteDriver(db, driverId);
+    });
+  }
+
+  /* ---------------------------- lịch điều xe ---------------------------- */
+
+  async dispatches(principal: TenantUserPrincipal, query: { from?: unknown; to?: unknown; vehicleIds?: unknown }): Promise<CalendarDispatchesResponse> {
+    this.reader(principal);
+    const window = range(query.from, query.to, MAX_QUERY_DAYS);
+    const vehicleIds = uuidList(csv(query.vehicleIds), 'Xe', 200);
+    const db = await this.databases.pool(principal.tenantId);
+    return { dispatches: await store.listDispatches(db, window.from, window.to, vehicleIds.length > 0 ? vehicleIds : null) };
+  }
+
+  async createDispatch(principal: TenantUserPrincipal, request: SaveCalendarDispatchRequest): Promise<CalendarDispatch> {
+    this.dispatcher(principal);
+    const input = this.parseDispatch(request);
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      await this.check(db, input, null);
+      const id = await store.insertDispatch(db, input, principal.userId);
+      return (await store.getDispatch(db, id)) as CalendarDispatch;
+    });
+  }
+
+  async updateDispatch(principal: TenantUserPrincipal, id: string, request: SaveCalendarDispatchRequest): Promise<CalendarDispatch> {
+    this.dispatcher(principal);
+    const dispatchId = uuid(id, 'Lịch điều xe');
+    const input = this.parseDispatch(request);
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      const existing = await store.getDispatch(db, dispatchId);
+      if (!existing || existing.status !== 'ACTIVE') notFound('Không tìm thấy lịch điều xe.');
+      await this.check(db, input, dispatchId);
+      await store.updateDispatch(db, dispatchId, input);
+      return (await store.getDispatch(db, dispatchId)) as CalendarDispatch;
+    });
+  }
+
+  /** Huỷ lịch điều xe (giữ lại để tra cứu, không còn chiếm xe và tài xế). */
+  async cancelDispatch(principal: TenantUserPrincipal, id: string): Promise<void> {
+    this.dispatcher(principal);
+    const dispatchId = uuid(id, 'Lịch điều xe');
+    await this.databases.transaction(principal.tenantId, async (db) => {
+      const existing = await store.getDispatch(db, dispatchId);
+      if (!existing || existing.status !== 'ACTIVE') notFound('Không tìm thấy lịch điều xe.');
+      await store.cancelDispatch(db, dispatchId);
+    });
+  }
+
+  private parseDispatch(request: SaveCalendarDispatchRequest): store.DispatchInput {
+    const body = (request ?? {}) as unknown as Record<string, unknown>;
+    const startAt = instant(body['startAt'], 'Giờ đi');
+    const endAt = instant(body['endAt'], 'Giờ về');
+    if (endAt.getTime() <= startAt.getTime()) fail('Giờ về phải sau giờ đi.');
+    if (endAt.getTime() - startAt.getTime() > MAX_DISPATCH_DAYS * 24 * 60 * 60 * 1000) fail(`Một lịch điều xe dài tối đa ${MAX_DISPATCH_DAYS} ngày.`);
+    const driverId = body['driverId'] === undefined || body['driverId'] === null || body['driverId'] === '' ? null : uuid(body['driverId'], 'Tài xế');
+    const requesterUserId = body['requesterUserId'] === undefined || body['requesterUserId'] === null || body['requesterUserId'] === '' ? null : uuid(body['requesterUserId'], 'Người dùng xe');
+    return {
+      vehicleId: uuid(body['vehicleId'], 'Xe'),
+      driverId,
+      startAt,
+      endAt,
+      destination: text(body['destination'], 'Nơi đến', { max: 255 }),
+      purpose: text(body['purpose'], 'Mục đích', { max: 2000 }),
+      passengers: optionalInteger(body['passengers'], 'Số người đi', 0, 200),
+      requesterUserId,
+      note: text(body['note'], 'Ghi chú', { max: 2000 }),
+    };
+  }
+
+  /** Xe và tài xế phải còn dùng, đủ chỗ, và không trùng giờ. Khoá dòng trước khi dò để hai người điều cùng lúc không xếp trùng. */
+  private async check(db: store.FleetDb, input: store.DispatchInput, exclude: string | null): Promise<void> {
+    const vehicle = await store.getVehicle(db, input.vehicleId);
+    if (!vehicle || !vehicle.active) fail('Xe không tồn tại hoặc đã ngừng sử dụng.');
+    if (input.passengers !== null && input.passengers > (vehicle as CalendarVehicle).seats) {
+      fail(`Xe ${(vehicle as CalendarVehicle).plateNo} chỉ có ${(vehicle as CalendarVehicle).seats} chỗ.`);
+    }
+    if (input.driverId) {
+      const driver = await store.getDriver(db, input.driverId);
+      if (!driver || !driver.active) fail('Tài xế không tồn tại hoặc đã ngừng làm việc.');
+    }
+    // Khoá theo thứ tự cố định (xe trước, tài xế sau) để tránh khoá chéo.
+    await store.lockVehicle(db, input.vehicleId);
+    if (input.driverId) await store.lockDriver(db, input.driverId);
+    const vehicleBusy = await store.overlapping(db, { vehicleId: input.vehicleId }, input.startAt, input.endAt, exclude);
+    if (vehicleBusy.length > 0) {
+      const body: CalendarFleetConflict & { statusCode: 409 } = {
+        statusCode: 409,
+        code: 'FLEET_CONFLICT',
+        resource: 'vehicle',
+        message: `Xe ${(vehicle as CalendarVehicle).plateNo} đã có lịch điều trùng giờ.`,
+        conflicts: vehicleBusy,
+      };
+      throw new ConflictException(body);
+    }
+    if (input.driverId) {
+      const driverBusy = await store.overlapping(db, { driverId: input.driverId }, input.startAt, input.endAt, exclude);
+      if (driverBusy.length > 0) {
+        const driver = (await store.getDriver(db, input.driverId)) as CalendarDriver;
+        const body: CalendarFleetConflict & { statusCode: 409 } = {
+          statusCode: 409,
+          code: 'FLEET_CONFLICT',
+          resource: 'driver',
+          message: `Tài xế ${driver.name} đã có lịch điều trùng giờ.`,
+          conflicts: driverBusy,
+        };
+        throw new ConflictException(body);
+      }
+    }
+  }
+}

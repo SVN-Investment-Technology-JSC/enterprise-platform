@@ -140,6 +140,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0030-chat-drop-legacy-indexes', path: 'tenant/core/0030-chat-drop-legacy-indexes.sql' },
   // Giao diện (font, cỡ chữ, màu, bảng) cấu hình theo công ty.
   { version: '0031-ui-theme', path: 'tenant/core/0031-ui-theme.sql' },
+  // Điều xe trong Lịch biểu: xe, tài xế, lịch điều xe (độc lập với các phân hệ khác).
+  { version: '0032-calendar-fleet', path: 'tenant/core/0032-calendar-fleet.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
