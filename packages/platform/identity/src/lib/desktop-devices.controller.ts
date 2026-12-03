@@ -81,6 +81,7 @@ export class DesktopDevicesController {
   private readonly tokenLimiter = new SlidingWindowLimiter(400, 10 * 60_000);
   private readonly verifyLimiter = new SlidingWindowLimiter(1_200, 60_000);
   private readonly decideLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
+  private readonly linkCodeLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
   private readonly installerLimiter = new SlidingWindowLimiter(60, 10 * 60_000);
   private readonly installer = new DesktopInstallerSource();
   private readonly latestSource = new DesktopLatestSource();
@@ -142,7 +143,10 @@ export class DesktopDevicesController {
   @Post('link-codes')
   async linkCode(@Req() request: Request) {
     const principal = await this.principal(request, true);
-    this.throttle(this.decideLimiter, request);
+    // Theo NGƯỜI dùng, không theo IP: cả công ty thường ra mạng qua một IP, mà web xin mã sẵn mỗi khi thẻ mời/trang trợ lý hiện.
+    if (!this.linkCodeLimiter.allow(`${principal.tenantId}:${principal.userId}`)) {
+      throw new HttpException({ statusCode: 429, code: 'RATE_LIMITED', message: 'Thao tác quá nhanh, thử lại sau ít phút.' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
     try {
       const link = await this.devices.createPreapprovedLink(principal.tenantId, principal.userId);
       // Đường tải file cài đặt mang sẵn mã trong tên file: chạy file là tự cài và tự liên kết (hợp đồng, mục 1d).

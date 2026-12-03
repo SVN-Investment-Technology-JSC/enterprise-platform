@@ -187,6 +187,16 @@ describe('DesktopDevicesController', () => {
     await expect(controller.describeLinkCode(undefined, request())).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('xin mã cài dựng sẵn bị giới hạn theo NGƯỜI dùng, không theo IP (cả công ty chung một IP)', async () => {
+    const { controller, identity } = build();
+    const office = { ...signedIn, ip: '203.0.113.7' };
+    for (let index = 0; index < 30; index += 1) await controller.linkCode(request(office));
+    await expect(controller.linkCode(request(office))).rejects.toMatchObject({ status: 429 });
+    // Người khác cùng IP văn phòng vẫn xin được.
+    identity.verifyTenantSession.mockResolvedValue({ ...principal, userId: 'user-2' });
+    await expect(controller.linkCode(request(office))).resolves.toMatchObject({ deviceCode: 'pre' });
+  });
+
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {
     const { controller, devices } = build();
     await expect(controller.me(request({ headers: { authorization: 'Bearer khoa-thiet-bi' } }))).resolves.toEqual({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1' });
