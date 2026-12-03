@@ -1,0 +1,67 @@
+/* Trạng thái tải / hết phiên / lỗi của trang chat riêng: giữa cửa sổ, cùng màu chữ của khung chat. */
+.state {
+  display: flex;
+  height: 100dvh;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  background: var(--ep-surface, #ffffff);
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-body, 14px);
+  text-align: center;
+
+  > svg {
+    width: 28px;
+    height: 28px;
+    color: var(--ept-neutral-400, #94a3b8);
+  }
+
+  strong {
+    color: var(--ept-neutral-800, #1f2937);
+    font-size: calc(var(--fs-body, 14px) + 1px);
+  }
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.action {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 0 14px;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
+  border-radius: 8px;
+  background: var(--ep-surface, #ffffff);
+  color: var(--ept-neutral-800, #1f2937);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-info-300, #86aef7);
+    outline-offset: 2px;
+  }
+
+  svg {
+    width: 15px;
+    height: 15px;
+  }
+}

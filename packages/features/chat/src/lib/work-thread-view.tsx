@@ -62,7 +62,14 @@ function newClientId(): string {
  * trang công việc. Mở luồng là đã đọc.
  */
 export function WorkThreadView({ workItemId, item, onBack }: { workItemId: string; item: WorkInboxItem | undefined; onBack: () => void }) {
-  const { me, work, openDirect } = useChat();
+  const { me, work, openDirect, open } = useChat();
+  /**
+   * Khung đang ẩn (cửa sổ chat của trợ lý máy tính chạy nền): tải luồng là máy chủ ghi "đã đọc", nên có tin mới thì CHỈ ghi nhớ, đợi
+   * hiện lại mới tải. Khung nổi trên web luôn bị gỡ khỏi màn hình khi đóng nên không vướng chuyện này.
+   */
+  const openRef = useRef(open);
+  openRef.current = open;
+  const staleWhileHidden = useRef(false);
   // Kênh trao đổi chung của dự án dùng cùng khung này (entityType 'project', id là id dự án).
   const entityType = workEntityType(item);
   const { people, byId } = usePeople();
@@ -168,10 +175,18 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
         const removed = signal.messageId;
         setMessages((current) => current.filter((message) => message.id !== removed));
       }
+      if (!openRef.current) {
+        staleWhileHidden.current = true;
+        return;
+      }
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void loadLatest(), RELOAD_DEBOUNCE_MS);
     },
     (connected) => {
+      if (connected && !openRef.current) {
+        staleWhileHidden.current = true;
+        return;
+      }
       // Có lại kết nối: bù tín hiệu đã lỡ, rải đều thời điểm để hàng trăm máy không cùng gọi một lúc.
       if (connected && Date.now() - lastLoadAt.current > 5_000) {
         clearTimeout(timer.current);
@@ -179,6 +194,14 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       }
     },
   );
+
+  // Hiện lại sau khi ẩn mà trong lúc đó có tin mới: tải bù (lúc này người dùng đang nhìn nên tính là đã đọc là đúng).
+  useEffect(() => {
+    if (!open || !staleWhileHidden.current) return;
+    staleWhileHidden.current = false;
+    clearTimeout(timer.current);
+    void loadLatest();
+  }, [loadLatest, open]);
 
   // Người khác đang gõ ở công việc này.
   useRealtimeEvent('workspace.chat.typing', (event) => {

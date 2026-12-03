@@ -59,15 +59,37 @@ const TESTIMONIALS = [
 ];
 
 /** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
+/**
+ * Trang được phép quay lại sau khi đăng nhập (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác): trang liên kết trợ lý,
+ * trang chat của trợ lý (`/desktop/chat`) và trang xử lý một hồ sơ của trợ lý (`/desktop/xu-ly/<id hồ sơ>`).
+ */
+const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i];
+
 export function safeNextPath(value: string | null): string | undefined {
-  if (!value || !value.startsWith('/account/desktop-assistant')) return undefined;
-  if (value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
-  const rest = value.slice('/account/desktop-assistant'.length);
-  return rest === '' || rest.startsWith('?') ? value : undefined;
+  if (!value || value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
+  return NEXT_PAGES.some((pattern) => pattern.test(value)) ? value : undefined;
+}
+
+/**
+ * Trang đăng nhập hiện ra BÊN TRONG cửa sổ của trợ lý máy tính (phiên của app hết hạn): báo app xin phiên mới bằng khoá máy (hợp
+ * đồng 5b) thay vì bắt người dùng gõ mật khẩu trong cửa sổ nhỏ. Ngoài trợ lý thì không làm gì.
+ */
+function useAssistantSessionExpired(): void {
+  useEffect(() => {
+    const webview = (window as Window & { chrome?: { webview?: { postMessage?: (message: unknown) => void } } }).chrome?.webview;
+    const next = new URLSearchParams(window.location.search).get('next');
+    if (!webview?.postMessage || !next?.startsWith('/desktop/')) return;
+    try {
+      webview.postMessage({ type: 'session-expired' });
+    } catch {
+      // App đóng cầu nối: người dùng vẫn đăng nhập tay được.
+    }
+  }, []);
 }
 
 export function LoginForm({ portal, eyebrow, title, assistantInvite = false }: LoginFormProps) {
   const router = useRouter();
+  useAssistantSessionExpired();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);

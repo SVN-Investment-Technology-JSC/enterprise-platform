@@ -7,6 +7,23 @@
  */
 
 let inFlightRefresh: Promise<boolean> | undefined;
+/** Lần làm mới gần nhất bị máy chủ TỪ CHỐI (có trả lời nhưng không hợp lệ, hoặc không có CSRF) chứ không phải lỗi mạng. */
+let lastRefreshRejected = false;
+
+/**
+ * Sự kiện phát trên `window` khi phiên chắc chắn đã hết: API trả 401 và làm mới phiên bị máy chủ từ chối (không phát khi chỉ mất
+ * mạng). Trang chat của trợ lý máy tính nghe để báo app xin phiên mới; các trang khác không cần nghe.
+ */
+export const SESSION_EXPIRED_EVENT = 'ep-auth:session-expired';
+
+function announceSessionExpired(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  } catch {
+    // Môi trường không hỗ trợ sự kiện: bỏ qua, các trang vẫn xử lý 401 như cũ.
+  }
+}
 
 /** Cookie (không httpOnly) do máy chủ ghi cùng access token: thời điểm hết hạn, tính bằng epoch ms. */
 const ACCESS_EXPIRY_COOKIE = 'ep_access_exp';
@@ -56,7 +73,10 @@ export function refreshSession(): Promise<boolean> {
       if (expiry && expiry - Date.now() > FRESH_REMAINING_MS) return true;
 
       const csrfToken = getCsrfToken();
-      if (!csrfToken) return false;
+      if (!csrfToken) {
+        lastRefreshRejected = true;
+        return false;
+      }
 
       const response = await fetch('/api/auth/v1/refresh', {
         method: 'POST',
@@ -66,8 +86,10 @@ export function refreshSession(): Promise<boolean> {
         },
       });
 
+      lastRefreshRejected = !response.ok;
       return response.ok;
     } catch {
+      lastRefreshRejected = false;
       return false;
     } finally {
       inFlightRefresh = undefined;
@@ -131,12 +153,15 @@ export async function authFetch(
         const newCsrf = getCsrfToken();
         if (newCsrf) retryHeaders.set('x-csrf-token', newCsrf);
       }
-      return fetch(input, {
+      const retried = await fetch(input, {
         ...init,
         credentials: init.credentials ?? 'include',
         headers: retryHeaders,
       });
+      if (retried.status === 401) announceSessionExpired();
+      return retried;
     }
+    if (lastRefreshRejected) announceSessionExpired();
   }
 
   return response;

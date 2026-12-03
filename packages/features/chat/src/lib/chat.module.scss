@@ -3339,3 +3339,42 @@ div.sharedRow {
     text-decoration: underline;
   }
 }
+
+/* ------------------------- Trang chat riêng (/desktop/chat) ------------------------- */
+
+/*
+ * Cửa sổ chat của trợ lý máy tính (và trang /desktop/chat mở bằng trình duyệt): khung chiếm trọn cửa sổ, không nổi, không bóng,
+ * không bo góc. Hẹp hơn 720px thì dùng chung quy tắc một cột của khung nổi ở trên (danh sách → bấm vào đoạn → nút quay lại).
+ */
+.panelPage {
+  position: relative;
+  z-index: auto;
+  inset: auto;
+  width: 100%;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+/* Không có thanh tab (app vẽ tab của nó): nội dung sát mép trên. */
+.panelEmbed .body {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.bodySingle {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 720px) {
+  .panelPage {
+    width: 100%;
+    height: 100dvh;
+  }
+
+  .bodySingle .thread {
+    display: flex;
+  }
+}

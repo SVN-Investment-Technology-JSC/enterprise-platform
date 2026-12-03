@@ -106,9 +106,18 @@ function SettingsPopover({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Khung chat nổi: tiêu đề, thanh thông báo Windows, cột danh sách và cuộc đang mở. */
-export function ChatPanel({ hidden }: { hidden: boolean }) {
-  const { me, conversations, activeId, setActiveId, setOpen, upsert, tab, setTab, work, activeWorkId, setActiveWorkId, unreadTotal } = useChat();
+/**
+ * Khung chat: tiêu đề, thanh thông báo Windows, cột danh sách và cuộc đang mở.
+ *
+ * `variant="page"` là trang chat riêng (`/desktop/chat`, cửa sổ chat của trợ lý máy tính): chiếm trọn cửa sổ, không có tiêu đề nổi,
+ * nút đóng/phóng to, phím Esc hay thanh xin quyền thông báo; hai tab mang tên "Chat nội bộ" / "Chat công việc". `tabs={false}` ẩn
+ * luôn thanh tab (app vẽ tab của nó và đổi tab qua cầu nối), chỉ còn nội dung của tab đang chọn.
+ */
+export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs = true }: { hidden?: boolean; variant?: 'floating' | 'page'; tabs?: boolean }) {
+  const { me, conversations, activeId, setActiveId, setOpen, open, upsert, tab, setTab, work, activeWorkId, setActiveWorkId, unreadMessages, unreadWork } = useChat();
+  const page = variant === 'page';
+  // Trang riêng: "đang hiện" theo cửa sổ (do ChatProvider quyết), không theo thuộc tính `hidden` của khung nổi.
+  const shown = page ? open : !hidden;
   const { people, byId } = usePeople();
   const connected = useRealtimeStatus();
   const chatBrand = useBrandSlot('module.chat');
@@ -118,9 +127,12 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
   const workTab = work.available && tab === 'work';
+  // Trang riêng mà app chọn tab "Chat công việc" khi tài khoản không có chat công việc: báo rõ thay vì lặng lẽ hiện chat nội bộ.
+  const workUnavailable = page && tab === 'work' && !work.available;
   const activeWork = activeWorkId ? work.items.find((item) => item.workItemId === activeWorkId) : undefined;
-  // Số chưa đọc riêng của từng tab (huy hiệu trên tab); chấm đỏ của biểu tượng chat là tổng của cả hai.
-  const messagesUnread = Math.max(0, unreadTotal - (work.available ? work.unread.total : 0));
+  // Số chưa đọc riêng của từng tab (huy hiệu trên tab); chấm đỏ của biểu tượng chat là tổng của cả hai (cùng một nguồn, xem ChatProvider).
+  const messagesUnread = unreadMessages;
+  const workUnread = unreadWork;
   const myId = me.userId.toLowerCase();
 
   const nameOf = useCallback(
@@ -130,28 +142,56 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
 
   // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
   useEffect(() => {
-    if (hidden || activeId || conversations.length === 0 || workTab) return;
+    if (!shown || activeId || conversations.length === 0 || workTab || workUnavailable) return;
     if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeId, conversations, hidden, setActiveId, workTab]);
+  }, [activeId, conversations, shown, setActiveId, workTab, workUnavailable]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || page) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) setOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hidden, setOpen]);
+  }, [hidden, page, setOpen]);
+
+  const tabBar = work.available || page ? (
+    <div className={styles.tabs} role="tablist" aria-label="Loại trò chuyện">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!workTab && !workUnavailable}
+        className={!workTab && !workUnavailable ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+        onClick={() => setTab('messages')}
+      >
+        <MessageCircle size={15} aria-hidden="true" />
+        {page ? 'Chat nội bộ' : 'Tin nhắn'}
+        {messagesUnread > 0 ? <span className={styles.tabBadge}>{messagesUnread > 99 ? '99+' : messagesUnread}</span> : null}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={workTab || workUnavailable}
+        className={workTab || workUnavailable ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+        onClick={() => setTab('work')}
+      >
+        <Briefcase size={15} aria-hidden="true" />
+        {page ? 'Chat công việc' : 'Dự án & Công việc'}
+        {workUnread > 0 ? <span className={styles.tabBadge}>{workUnread > 99 ? '99+' : workUnread}</span> : null}
+      </button>
+    </div>
+  ) : null;
 
   return (
     <div
-      className={expanded ? `${styles.panel} ${styles.panelExpanded}` : styles.panel}
-      hidden={hidden}
-      role="dialog"
-      aria-label="Cổng chat nội bộ"
+      className={[styles.panel, expanded && !page ? styles.panelExpanded : '', page ? styles.panelPage : '', page && !showTabs ? styles.panelEmbed : ''].filter(Boolean).join(' ')}
+      hidden={page ? undefined : hidden}
+      role={page ? 'main' : 'dialog'}
+      aria-label={page ? (tab === 'work' ? 'Chat công việc' : 'Chat nội bộ') : 'Cổng chat nội bộ'}
     >
+      {page ? null : (
       <header className={styles.header}>
         <span className={chatBrand.hasCustom ? `${styles.headerIcon} ${styles.headerIconFilled}` : styles.headerIcon} aria-hidden="true">
           <AppIcon slot="module.chat" fallback={MessageCircle} />
@@ -189,33 +229,20 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
         </div>
         {settingsOpen ? <SettingsPopover onClose={() => setSettingsOpen(false)} /> : null}
       </header>
-      <NotificationBar />
-      {work.available ? (
-        <div className={styles.tabs} role="tablist" aria-label="Loại trò chuyện">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!workTab}
-            className={!workTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-            onClick={() => setTab('messages')}
-          >
-            <MessageCircle size={15} aria-hidden="true" />
-            Tin nhắn
-            {messagesUnread > 0 ? <span className={styles.tabBadge}>{messagesUnread > 99 ? '99+' : messagesUnread}</span> : null}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={workTab}
-            className={workTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-            onClick={() => setTab('work')}
-          >
-            <Briefcase size={15} aria-hidden="true" />
-            Dự án & Công việc
-            {work.unread.total > 0 ? <span className={styles.tabBadge}>{work.unread.total > 99 ? '99+' : work.unread.total}</span> : null}
-          </button>
+      )}
+      {page ? null : <NotificationBar />}
+      {page && !showTabs ? null : tabBar}
+      {workUnavailable ? (
+        <div className={`${styles.body} ${styles.bodySingle}`}>
+          <section className={styles.thread}>
+            <div className={styles.empty} role="status">
+              <Briefcase aria-hidden="true" />
+              <strong>{work.loaded ? 'Chưa có chat công việc' : 'Đang tải chat công việc...'}</strong>
+              {work.loaded ? 'Tài khoản của bạn chưa dùng phân hệ Dự án & Công việc nên chưa có trao đổi công việc nào.' : null}
+            </div>
+          </section>
         </div>
-      ) : null}
+      ) : (
       <div className={(workTab ? activeWorkId : active) ? `${styles.body} ${styles.bodyThreadOpen}` : styles.body}>
         {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />}
         {workTab ? (
@@ -242,6 +269,7 @@ export function ChatPanel({ hidden }: { hidden: boolean }) {
           </section>
         )}
       </div>
+      )}
       {creating ? (
         <CreateGroupDialog
           me={me.userId}
