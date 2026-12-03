@@ -50,6 +50,11 @@ struct Srv {
     web_sessions: Vec<(String, Value)>,
     /// Trả về cho web-session (0 = 200).
     web_session_status: u16,
+    /// Mã người dùng server trả khi đổi mã lấy khoá (mặc định `u-a`).
+    token_user_id: Option<String>,
+    /// `POST …/link-codes/describe`: Some = trả tài khoản của mã; None = 404 (server chưa có endpoint).
+    describe: Option<Value>,
+    describes: usize,
     /// `GET …/latest` (None = 503 chưa có bản).
     latest: Option<Value>,
     latest_hits: usize,
@@ -234,6 +239,14 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
                 (200, json!({"url": format!("/api/auth/v1/desktop/web-session/redeem?code=ws-one-time-{n}"), "next": next}))
             }
         }
+        ("POST", "/api/auth/v1/desktop/link-codes/describe") => {
+            let mut srv = state.lock().unwrap();
+            srv.describes += 1;
+            match srv.describe.clone() {
+                Some(owner) => (200, owner),
+                None => (404, json!({"message": "không có"})),
+            }
+        }
         ("GET", "/api/auth/v1/desktop/latest") => {
             let mut srv = state.lock().unwrap();
             srv.latest_hits += 1;
@@ -262,7 +275,8 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
             } else if srv.polls < srv.approve_after_polls {
                 (200, json!({"status": "pending"}))
             } else {
-                (200, json!({"status": "approved", "deviceToken": TOKEN, "deviceId": "dev-1", "userName": "Nguyễn Văn A"}))
+                let user_id = srv.token_user_id.clone().unwrap_or_else(|| "u-a".into());
+                (200, json!({"status": "approved", "deviceToken": TOKEN, "deviceId": "dev-1", "userName": "Nguyễn Văn A", "userId": user_id}))
             }
         }
         ("GET", "/api/realtime/v1/desktop/notices") => {
@@ -338,6 +352,7 @@ struct Recorder {
     idle: AtomicU64,
     updates: Mutex<Vec<(std::path::PathBuf, Vec<u8>)>>,
     cases: Mutex<Vec<String>>,
+    panel_requests: AtomicUsize,
     case_loads: Mutex<Vec<String>>,
     case_errors: Mutex<Vec<String>>,
 }
@@ -363,6 +378,9 @@ impl Platform for Recorder {
     }
     fn idle_secs(&self) -> u64 {
         self.idle.load(Ordering::SeqCst)
+    }
+    fn request_panel(&self) {
+        self.panel_requests.fetch_add(1, Ordering::SeqCst);
     }
     fn open_case(&self, instance_id: &str) {
         self.cases.lock().unwrap().push(instance_id.to_owned());
@@ -1359,4 +1377,204 @@ fn trang_ho_so_xin_phien_loi_thi_mo_trinh_duyet_khong_thu_lai() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(server.state.lock().unwrap().web_sessions.len(), 1, "không tự thử lại");
     assert!(harness.core().is_linked());
+}
+
+// ---------------------------------------------------------------- chuyển tài khoản: hỏi xác nhận, không đổi lặng lẽ
+
+/// Máy đang liên kết với tài khoản `u-old` (khoá cũ còn hiệu lực), có thông báo của tài khoản cũ trên máy.
+fn linked_as_old(server: &Server, name: &str) -> (Harness, String) {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-{name}-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"accountName": "Tài khoản cũ", "accountId": "u-old"}"#.as_bytes()).unwrap();
+    let harness = Harness::start(server, dir, Some(&old));
+    wait_until("nối bằng khoá cũ", 10, || harness.core().snapshot().connected);
+    server.notice("old-1", "chat", false);
+    wait_until("có thông báo của tài khoản cũ", 5, || harness.core().unread_total() == 1);
+    (harness, old)
+}
+
+fn owner(id: &str, name: &str) -> Value {
+    json!({"userId": id, "userName": name})
+}
+
+#[test]
+fn tai_khoan_khac_thi_hoi_khong_doi_gi_cho_toi_khi_chon() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+    });
+    let (harness, old) = linked_as_old(&server, "switch-ask");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hiện câu hỏi", 5, || harness.core().snapshot().switch_request.is_some());
+    let request = harness.core().snapshot().switch_request.unwrap();
+    assert_eq!((request.from.as_str(), request.to.as_str()), ("Tài khoản cũ", "Trần Thị B"));
+    assert!(harness.rec.panel_requests.load(Ordering::SeqCst) >= 1, "sổ khung ra để người dùng thấy câu hỏi");
+    std::thread::sleep(Duration::from_millis(600));
+    // Chưa đổi gì: không đổi mã, giữ khoá/danh sách/tên, không gỡ máy, không xoá phiên chat.
+    {
+        let srv = server.state.lock().unwrap();
+        assert_eq!((srv.polls, srv.revokes.len(), srv.describes), (0, 0, 1));
+    }
+    assert_eq!(harness.tokens.load().as_deref(), Some(old.as_str()));
+    assert_eq!(harness.core().unread_total(), 1);
+    assert!(harness.core().is_linked());
+    assert_eq!(harness.rec.chat_resets.load(Ordering::SeqCst), 0);
+    let json = serde_json::to_value(harness.core().snapshot()).unwrap();
+    assert_eq!(json["switchRequest"], json!({"from": "Tài khoản cũ", "to": "Trần Thị B"}));
+}
+
+#[test]
+fn chon_chuyen_thi_doi_ma_go_may_cu_xoa_phien_va_danh_sach_cu() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+        srv.token_user_id = Some("u-new".into());
+    });
+    let (harness, old) = linked_as_old(&server, "switch-accept");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hiện câu hỏi", 5, || harness.core().snapshot().switch_request.is_some());
+    harness.core().send(Command::ConfirmSwitch(true));
+    wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    wait_until("nối bằng khoá mới", 10, || harness.core().snapshot().connected && harness.core().snapshot().switch_request.is_none());
+    assert_eq!(server.state.lock().unwrap().polls, 1, "đúng một lần đổi mã");
+    wait_until("gỡ máy khỏi tài khoản cũ bằng khoá cũ", 5, || !server.state.lock().unwrap().revokes.is_empty());
+    assert_eq!(server.state.lock().unwrap().revokes, vec![old]);
+    assert_eq!(harness.core().unread_total(), 0, "danh sách của tài khoản cũ đã xoá khỏi bộ nhớ");
+    assert!(harness.rec.chat_resets.load(Ordering::SeqCst) >= 1, "xoá phiên web/cookie của khung chat cũ");
+    // ...và trên đĩa.
+    let on_disk = std::fs::read_to_string(harness.dir.join("notices.json")).unwrap_or_default();
+    assert!(!on_disk.contains("old-1"), "danh sách cũ không còn trên đĩa: {on_disk}");
+    assert_eq!(harness.core().settings().account_id.as_deref(), Some("u-new"));
+    assert_eq!(harness.core().snapshot().account_name.as_deref(), Some("Nguyễn Văn A"));
+}
+
+#[test]
+fn chon_giu_nhu_cu_thi_khong_doi_gi_va_bo_ma() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+    });
+    let (harness, old) = linked_as_old(&server, "switch-decline");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hiện câu hỏi", 5, || harness.core().snapshot().switch_request.is_some());
+    harness.core().send(Command::ConfirmSwitch(false));
+    wait_until("đóng câu hỏi", 5, || harness.core().snapshot().switch_request.is_none());
+    std::thread::sleep(Duration::from_millis(600));
+    {
+        let srv = server.state.lock().unwrap();
+        assert_eq!((srv.polls, srv.revokes.len()), (0, 0));
+    }
+    assert_eq!(harness.tokens.load().as_deref(), Some(old.as_str()));
+    assert_eq!(harness.core().unread_total(), 1);
+    assert_eq!(harness.rec.chat_resets.load(Ordering::SeqCst), 0);
+    // Trả lời "Chuyển" khi không còn câu hỏi: không làm gì (không đổi nhầm).
+    harness.core().send(Command::ConfirmSwitch(true));
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(server.state.lock().unwrap().polls, 0);
+}
+
+#[test]
+fn cung_tai_khoan_thi_lien_ket_lai_im_lang() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-old", "Tài khoản cũ"));
+        srv.token_user_id = Some("u-old".into());
+    });
+    let (harness, _) = linked_as_old(&server, "switch-same");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    assert!(harness.core().snapshot().switch_request.is_none(), "không hỏi");
+    assert_eq!(harness.rec.panel_requests.load(Ordering::SeqCst), 0);
+    assert_eq!(server.state.lock().unwrap().polls, 1);
+}
+
+#[test]
+fn im_lang_it_hoac_chua_lien_ket_thi_khong_hoi_du_tai_khoan_khac() {
+    // IT: `--install --silent --link-code` (quiet) đè thẳng.
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+    });
+    let (harness, _) = linked_as_old(&server, "switch-silent");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: true });
+    wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    assert!(harness.core().snapshot().switch_request.is_none());
+    assert_eq!(server.state.lock().unwrap().describes, 0, "không cần hỏi server mã của ai");
+    // Máy chưa liên kết (tệp có mã trong tên): liên kết luôn.
+    let server = Server::start(|srv| srv.describe = Some(owner("u-new", "Trần Thị B")));
+    let harness = Harness::new(&server, "switch-fresh");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("đã liên kết", 10, || harness.core().is_linked());
+    assert!(harness.core().snapshot().switch_request.is_none());
+    assert_eq!(harness.rec.panel_requests.load(Ordering::SeqCst), 0);
+    assert_eq!(server.state.lock().unwrap().describes, 0);
+}
+
+#[test]
+fn server_chua_mo_ta_duoc_ma_thi_van_hoi_ghi_tai_khoan_moi() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| srv.extra_tokens.push(old.clone()));
+    let (harness, _) = linked_as_old(&server, "switch-unknown");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hiện câu hỏi", 5, || harness.core().snapshot().switch_request.is_some());
+    assert_eq!(harness.core().snapshot().switch_request.unwrap().to, "tài khoản mới");
+    assert_eq!(server.state.lock().unwrap().polls, 0);
+}
+
+#[test]
+fn gap_ma_moi_khi_dang_cho_thi_thay_ma_cho_va_khong_lo_ma_ra_nhat_ky() {
+    let log = log_path();
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+    });
+    let (harness, _) = linked_as_old(&server, "switch-twice");
+    harness.core().send(Command::LinkWithCode { code: Secret::new("ma-lien-ket-thu-nhat-0001"), quiet: false });
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hiện câu hỏi", 5, || harness.core().snapshot().switch_request.is_some());
+    wait_until("hai lần mô tả", 5, || server.state.lock().unwrap().describes == 2);
+    harness.core().send(Command::ConfirmSwitch(true));
+    wait_until("đổi mã", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    let srv = server.state.lock().unwrap();
+    assert_eq!(srv.polls, 1, "chỉ đổi MỘT mã (mã mới nhất)");
+    assert_eq!(srv.poll_bodies[0]["deviceCode"], DEVICE_CODE);
+    drop(srv);
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    for secret in [DEVICE_CODE, "ma-lien-ket-thu-nhat-0001", TOKEN] {
+        assert!(!text.contains(secret), "nhật ký chứa bí mật");
+    }
+}
+
+#[test]
+fn mo_ta_ma_chi_co_user_id_thi_hoi_ghi_tai_khoan_moi_va_cung_id_thi_im_lang() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    // userName vắng (server tra tên lỗi): khác userId → hỏi, ghi "tài khoản mới".
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(json!({"userId": "u-new"}));
+    });
+    let (harness, _) = linked_as_old(&server, "switch-id-only");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hiện câu hỏi", 5, || harness.core().snapshot().switch_request.is_some());
+    let request = harness.core().snapshot().switch_request.unwrap();
+    assert_eq!((request.from.as_str(), request.to.as_str()), ("Tài khoản cũ", "tài khoản mới"));
+    // Cùng userId (dù thiếu userName): liên kết lại im lặng.
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(json!({"userId": "u-old"}));
+        srv.token_user_id = Some("u-old".into());
+    });
+    let (harness, _) = linked_as_old(&server, "switch-id-same");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    assert!(harness.core().snapshot().switch_request.is_none());
+    // Mã sai/hết hạn (404): không tiêu thụ gì, vẫn hỏi.
+    assert_eq!(server.state.lock().unwrap().describes, 1);
 }

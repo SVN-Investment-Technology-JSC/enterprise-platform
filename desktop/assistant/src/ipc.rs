@@ -53,6 +53,8 @@ pub enum UiCommand {
     DismissUpdated,
     /// Nút "Quay lại" khi đang xem trang xử lý hồ sơ: về danh sách thông báo.
     CloseCase,
+    /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
+    ConfirmSwitch(bool),
 }
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
@@ -92,6 +94,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "checkUpdate" => UiCommand::CheckUpdate,
         "dismissUpdated" => UiCommand::DismissUpdated,
         "closeCase" => UiCommand::CloseCase,
+        "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
         _ => return None,
     })
 }
@@ -112,6 +115,8 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"close"}"#), Some(UiCommand::Collapse));
         assert_eq!(parse_ui_command(r#"{"cmd":"tab","tab":"work"}"#), Some(UiCommand::Tab(Tab::Work)));
         assert_eq!(parse_ui_command(r#"{"cmd":"pin","pinned":true}"#), Some(UiCommand::Pin(true)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch","accept":false}"#), Some(UiCommand::ConfirmSwitch(false)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch"}"#), None, "thiếu accept: không mặc định là Chuyển");
         assert_eq!(parse_ui_command(r#"{"cmd":"settings","open":false}"#), Some(UiCommand::Settings(false)));
         for (text, command) in [
             ("toggleLarge", UiCommand::ToggleLarge), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),

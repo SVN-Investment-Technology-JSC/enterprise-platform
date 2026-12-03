@@ -201,6 +201,8 @@ impl App {
         self.tray_menus.pause.set_enabled(snapshot.linked);
         self.tray_menus.pause.set_text(if snapshot.paused { "Báo lại thông báo" } else { "Tạm dừng báo 1 giờ" });
         self.tray_menus.autostart.set_checked(snapshot.autostart);
+        // Hộp xác nhận chuyển tài khoản: các trang từ xa nhường chỗ; app KHÔNG tự đổi gì cho tới khi người dùng chọn.
+        self.panel.modal = snapshot.switch_request.is_some();
         let view = self.chat_view(&snapshot);
         if let Some(window) = &self.panel_window {
             window.relayout(&self.panel, &view);
@@ -358,7 +360,15 @@ impl App {
     fn panel_event(&mut self, target: &EventLoopWindowTarget<UserEvent>, event: PanelEvent) {
         let opening = matches!(event, PanelEvent::Show(_) | PanelEvent::OpenChat(_) | PanelEvent::BubbleClick);
         if opening && !self.ensure_panel(target) {
-            // Chưa có WebView2: menu rút gọn ở biểu tượng (vẫn xem được thông báo mới, mở web).
+            // Chưa có WebView2: hỏi chuyển tài khoản bằng hộp thoại của Windows (nếu đang chờ), còn lại menu rút gọn ở biểu tượng.
+            if let Some(request) = self.snapshot().switch_request {
+                let text = format!(
+                    "Chuyển trợ lý từ {} sang {}?\n\nThông báo và chat của tài khoản cũ sẽ ngừng trên máy này.",
+                    request.from, request.to
+                );
+                self.core.send(Command::ConfirmSwitch(dialogs::confirm(None, &text)));
+                return;
+            }
             self.show_fallback_menu();
             return;
         }
@@ -598,6 +608,7 @@ impl App {
             UiCommand::CheckUpdate => self.core.send(Command::CheckUpdate),
             UiCommand::DismissUpdated => self.core.send(Command::DismissUpdated),
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
+            UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
         }
     }
 

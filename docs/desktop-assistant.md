@@ -158,6 +158,26 @@ Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá f
 - Khi đổi mã lấy khoá (`link-requests/token`), server gỡ các máy còn hiệu lực của chính người đó có cùng `deviceName`, nên cài lại
   hay liên kết lại trên cùng một máy không để lại máy trùng trong danh sách. Không đụng máy của người khác trùng tên.
 
+**Trợ lý gắn cố định với tài khoản đã liên kết** (không đi theo phiên đăng nhập web). Muốn chuyển, người dùng bấm "Chuyển trợ lý sang tài
+khoản này" ở web → web mở `svnerp-assistant://link?code=<mã dựng sẵn>`. Khi app nhận mã (đường dẫn, `--link-code`, hoặc chạy lại tệp tải
+về có mã) mà máy **đang liên kết với tài khoản khác**, app KHÔNG thay lặng lẽ: sổ khung ra và hiện hộp "Chuyển trợ lý từ <tài khoản hiện
+tại> sang <tài khoản mới>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này" với hai nút **Chuyển** / **Giữ như cũ**. Chỉ khi chọn
+Chuyển app mới đổi mã lấy khoá, gọi `DELETE devices/self` bằng khoá cũ, xoá phiên web/cookie của khung chat cũ, xoá danh sách thông báo của
+tài khoản cũ (bộ nhớ và đĩa) rồi tải lại chat bằng phiên mới. Cùng tài khoản thì liên kết lại im lặng; máy chưa liên kết (tệp có mã trong tên)
+và `--install --silent --link-code` (IT chủ động) không hỏi.
+
+Để biết mã thuộc tài khoản nào mà **không tiêu thụ mã**, app gọi (tuỳ chọn; thiếu thì hỏi với chữ "tài khoản mới"):
+
+```
+POST B/api/auth/v1/desktop/link-codes/describe   { "deviceCode": "<mã>" }   → 200 { "userId": "<mã người dùng>", "userName"?: "<tên>" }
+```
+
+Không tiêu thụ mã; mã sai/đã đổi/hết hạn → 404 (app coi như không mô tả được: vẫn hỏi, ghi "tài khoản mới"); giới hạn 400 lượt/10 phút/IP.
+`userName` có thể vắng (tra tên lỗi): app vẫn so theo `userId` và ghi "tài khoản mới" thay tên.
+
+`userId` cũng cần có trong phản hồi `approved` của `link-requests/token` (cạnh `userName`) để lần sau app biết "cùng tài khoản". Thiếu
+`userId` ở một trong hai bên thì app coi là khác tài khoản và hỏi (an toàn: không bao giờ tự đổi nhầm).
+
 ## 2. Nhận thông báo theo thời gian thực
 
 Socket.IO v4, **chỉ websocket**, cùng máy chủ realtime của web:

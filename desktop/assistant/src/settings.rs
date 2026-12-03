@@ -34,6 +34,8 @@ pub struct Settings {
     pub autostart: bool,
     /// Tên tài khoản đã liên kết (chỉ để hiển thị; khoá nằm ở Credential Manager, không nằm ở đây).
     pub account_name: Option<String>,
+    /// Mã người dùng của tài khoản đã liên kết (để biết mã liên kết mới có cùng tài khoản không; không phải bí mật).
+    pub account_id: Option<String>,
     /// Khung đang ghim (bấm ra ngoài không thu).
     pub pinned: bool,
     /// Vị trí biểu tượng nổi (theo màn hình). Không có: mép phải, giữa chiều cao màn hình chính.
@@ -56,6 +58,7 @@ impl Default for Settings {
             paused_until: None,
             autostart: true,
             account_name: None,
+            account_id: None,
             pinned: false,
             bubble: None,
             panel_sizes: BTreeMap::new(),

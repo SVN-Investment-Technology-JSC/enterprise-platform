@@ -22,7 +22,7 @@ pub struct LinkRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PollResult {
     Pending,
-    Approved { device_token: String, user_name: String },
+    Approved { device_token: String, user_name: String, user_id: Option<String> },
     Denied,
     Expired,
 }
@@ -169,7 +169,8 @@ impl Api {
                 if token.is_empty() || token.len() > 4096 || token.chars().any(char::is_whitespace) {
                     return Err(ApiError::Invalid("thiếu khoá thiết bị".into()));
                 }
-                Ok(PollResult::Approved { device_token: token.to_owned(), user_name: short_text(value.get("userName"), 120) })
+                let user_id = Some(short_text(value.get("userId"), 100)).filter(|id| !id.is_empty() && !id.chars().any(char::is_whitespace));
+                Ok(PollResult::Approved { device_token: token.to_owned(), user_name: short_text(value.get("userName"), 120), user_id })
             }
             _ => Err(ApiError::Invalid("trạng thái liên kết lạ".into())),
         }
@@ -194,6 +195,20 @@ impl Api {
             None => Ok(()),
             Some(error) => Err(error),
         }
+    }
+
+    /// `POST /api/auth/v1/desktop/link-codes/describe` `{deviceCode}` → tài khoản mà mã sẽ gắn máy vào, KHÔNG tiêu thụ mã. Server chưa có
+    /// endpoint (404...) hoặc lỗi → `None` (app hỏi xác nhận với "tài khoản mới").
+    pub fn describe_code(&self, device_code: &str) -> Option<crate::account::CodeOwner> {
+        let url = format!("{}/api/auth/v1/desktop/link-codes/describe", self.base);
+        let response = self.agent.post(&url).send_json(&json!({ "deviceCode": device_code })).ok()?;
+        let (status, value) = Self::read(response).ok()?;
+        if !(200..300).contains(&status) {
+            return None;
+        }
+        let text = |key: &str, max: usize| Some(short_text(value.get(key), max)).filter(|t| !t.is_empty());
+        let owner = crate::account::CodeOwner { user_id: text("userId", 100).filter(|id| !id.chars().any(char::is_whitespace)), user_name: text("userName", 120) };
+        (owner.user_id.is_some() || owner.user_name.is_some()).then_some(owner)
     }
 
     /// `POST /api/auth/v1/desktop/web-session` (Bearer khoá thiết bị, `{next}`) → địa chỉ TUYỆT ĐỐI để WebView chat mở (đổi mã dùng một

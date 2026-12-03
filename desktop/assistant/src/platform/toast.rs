@@ -150,6 +150,10 @@ impl Platform for WinPlatform {
         self.send(UserEvent::ChatError(message.to_owned()));
     }
 
+    fn request_panel(&self) {
+        self.send(UserEvent::ShowPanel(Some(Tab::Notification)));
+    }
+
     fn open_case(&self, instance_id: &str) {
         self.send(UserEvent::OpenCase(instance_id.to_owned()));
     }

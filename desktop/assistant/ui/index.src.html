@@ -256,6 +256,21 @@
   footer.retry .led { background: var(--warn); }
   footer.retry { color: var(--warn-text); }
 
+  /* ---- hộp xác nhận chuyển tài khoản: phủ phần thân dưới thanh tab; thanh tab vẫn thấy nhưng không bấm được ---- */
+  .modal { position: fixed; left: 0; right: 0; top: 44px; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px 14px; background: rgb(15 23 42 / 38%); overflow-y: auto; animation: fade .15s ease-out; }
+  .modal .dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 32px rgb(16 24 40 / 22%); width: 100%; max-width: 420px; padding: 20px 18px 16px; margin: auto; }
+  .modal .ring { width: 48px; height: 48px; border-radius: 50%; background: var(--warn-soft); color: var(--warn-text); display: grid; place-items: center; margin: 0 0 12px; }
+  .modal .ring svg { width: 24px; height: 24px; }
+  .modal h2 { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
+  .modal p { margin: 0; color: var(--text-sub); font-size: 13.5px; overflow-wrap: anywhere; }
+  .modal p strong { color: var(--text); font-weight: 600; }
+  .modal .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .modal .buttons button { margin: 0; flex: 0 1 auto; }
+  .modal .buttons button[disabled] { opacity: .6; cursor: default; filter: none; }
+  body.modal-open .bar { opacity: .55; }
+  @media (prefers-color-scheme: dark) { .modal { background: rgb(0 0 0 / 55%); } }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
   }
@@ -274,6 +289,17 @@
     <button class="icon-btn close" id="collapseBtn" title="Thu khung" aria-label="Thu khung"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
 </header>
+<div class="modal" id="switchModal" role="dialog" aria-modal="true" aria-labelledby="switchTitle" aria-describedby="switchText" hidden>
+  <div class="dialog">
+    <div class="ring" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg></div>
+    <h2 id="switchTitle">Chuyển trợ lý sang tài khoản mới?</h2>
+    <p id="switchText"></p>
+    <div class="buttons">
+      <button class="ghost" id="switchKeep">Giữ như cũ</button>
+      <button class="primary" id="switchAccept">Chuyển</button>
+    </div>
+  </div>
+</div>
 <div class="content" id="content">
   <div class="view" id="notif" role="tabpanel">
     <div id="updated" class="updated" role="status" hidden></div>
@@ -309,6 +335,11 @@
   var settingsLocalAt = 0;
   var listScroll = 0;
   var dismissedUpdated = null; // bản đã bấm × (ẩn ngay, không chờ app)
+  // Hộp xác nhận chuyển tài khoản: chỉ ẩn khi ảnh chụp không còn switchRequest; sau khi bấm thì khoá hai nút ~3 giây.
+  var switchKey = null;
+  var switchSentAt = 0;
+  var switchTimer = null;
+  var SWITCH_LOCK = 3000;
 
   // ---- gửi lệnh sang Rust (hoặc giả lập khi chạy trong trình duyệt) ----
   function post(command) {
@@ -523,6 +554,7 @@
     if (view === 'case') renderCase();
     if (view === 'settings') renderSettings();
     renderStatus();
+    renderSwitch();
     if (focusedId && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
   }
 
@@ -820,8 +852,71 @@
     event.preventDefault();
     post({ cmd: 'dragStart' });
   });
+  function switchRequest() {
+    var r = state && state.switchRequest;
+    return r && typeof r === 'object' ? r : null;
+  }
+
+  function renderSwitch() {
+    var request = switchRequest();
+    var modal = $('switchModal');
+    var open = !!request;
+    var wasOpen = !modal.hidden;
+    modal.hidden = !open;
+    document.body.classList.toggle('modal-open', open);
+    // Thanh tab và phần thân "trơ" khi hộp hiện: không bấm, không focus được, bấm vào cũng không bỏ hộp.
+    $('bar').inert = open;
+    $('content').inert = open;
+    if (!open) { switchKey = null; switchSentAt = 0; return; }
+    var from = String(request.from || 'tài khoản hiện tại');
+    var to = String(request.to || 'tài khoản mới');
+    var key = from + '\n' + to;
+    if (key !== switchKey) { switchKey = key; switchSentAt = 0; }
+    var text = $('switchText');
+    text.textContent = '';
+    text.appendChild(document.createTextNode('Chuyển trợ lý từ '));
+    text.appendChild(el('strong', { text: from }));
+    text.appendChild(document.createTextNode(' sang '));
+    text.appendChild(el('strong', { text: to }));
+    text.appendChild(document.createTextNode('? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này.'));
+    var locked = switchSentAt > 0 && Date.now() - switchSentAt < SWITCH_LOCK;
+    $('switchAccept').disabled = locked;
+    $('switchKeep').disabled = locked;
+    // Focus mặc định vào "Giữ như cũ" để Enter không đổi nhầm tài khoản.
+    if (!wasOpen && !locked) $('switchKeep').focus();
+  }
+
+  function answerSwitch(accept) {
+    if (!switchRequest()) return;
+    switchSentAt = Date.now();
+    post({ cmd: 'confirmSwitch', accept: accept });
+    renderSwitch();
+    if (switchTimer) clearTimeout(switchTimer);
+    // App chưa trả lời (ảnh chụp vẫn còn yêu cầu) sau ~3 giây: mở lại hai nút để bấm lại được.
+    switchTimer = setTimeout(function () {
+      switchTimer = null;
+      if (!state) return;
+      renderSwitch();
+      if (switchRequest() && !$('switchKeep').disabled) $('switchKeep').focus();
+    }, SWITCH_LOCK + 50);
+  }
+
+  // Dự phòng khi WebView không hỗ trợ `inert`: chặn mọi cú bấm/giữ chuột ngoài hộp khi hộp đang hiện.
+  ['click', 'mousedown', 'dblclick'].forEach(function (type) {
+    document.addEventListener(type, function (event) {
+      if (!switchRequest()) return;
+      if (event.target && event.target.closest && event.target.closest('#switchModal')) return;
+      event.stopPropagation();
+      event.preventDefault();
+    }, true);
+  });
+  $('switchAccept').addEventListener('click', function () { answerSwitch(true); });
+  $('switchKeep').addEventListener('click', function () { answerSwitch(false); });
+
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
+    // Hộp xác nhận đang hiện: Esc không đóng hộp và không thu khung.
+    if (switchRequest()) { event.preventDefault(); return; }
     if (showSettings) setSettings(false);
     else post({ cmd: 'collapse' });
   });
@@ -863,6 +958,16 @@
     if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
     if (command.cmd === 'dismissUpdated') m.updatedTo = null;
+    if (command.cmd === 'confirmSwitch' && m.switchRequest) {
+      // Giả app trả lời chậm một chút để thấy hai nút bị khoá; slow=1 thì không trả lời (thử mở khoá sau 3 giây).
+      if (params.get('slow') === '1') return;
+      setTimeout(function () {
+        if (command.accept) m.accountName = m.switchRequest.to;
+        m.switchRequest = null;
+        mockPush();
+      }, 600);
+      return;
+    }
     if (command.cmd === 'checkUpdate' && m.update) {
       m.update = { current: m.update.current, latest: m.update.latest, state: 'checking', message: null };
       setTimeout(function () { m.update = { current: m.update.current, latest: m.update.current, state: 'upToDate', message: null }; mockPush(); }, 1200);
@@ -910,7 +1015,7 @@
       linked: true, connected: true, accountName: 'Nguyễn Văn An', link: { state: 'idle' }, unreadTotal: 0,
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 128 }, badgeTotal: 0,
-      updatedTo: null, update: { current: '0.4.0', latest: '0.4.0', state: 'idle', message: null },
+      switchRequest: null, updatedTo: null, update: { current: '0.4.0', latest: '0.4.0', state: 'idle', message: null },
       panel: { tab: 'notification', pinned: false, large: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.4.0' },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, items: [
@@ -954,6 +1059,8 @@
       'update-failed': { latest: '0.5.0', state: 'failed', message: 'Không tải được bản 0.5.0: chữ ký tệp không khớp. Sẽ thử lại sau.' }
     };
     if (scenario === 'updated') m.updatedTo = '0.4.0';
+    if (scenario === 'switch') m.switchRequest = { from: 'Nguyễn Văn A', to: 'Trần Thị B' };
+    if (scenario === 'switch-unknown') m.switchRequest = { from: 'Nguyễn Văn A', to: 'tài khoản mới' };
     if (updates[scenario]) { updates[scenario].current = '0.4.0'; m.update = updates[scenario]; m.panel.settingsOpen = true; }
     if (scenario === 'empty') { m.categories.forEach(function (c) { c.items = []; c.unread = 0; }); m.chatUnread = { internal: 0, work: 0 }; }
     if (scenario === 'case-loading' || scenario === 'case-shown') { m.panel.tab = 'notification'; m.panel['case'] = { instanceId: 'WF-20261203-0042', shown: scenario === 'case-shown' }; }
