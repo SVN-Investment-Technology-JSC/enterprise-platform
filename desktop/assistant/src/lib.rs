@@ -2,7 +2,11 @@
 
 pub mod api;
 pub mod clock;
+pub mod deeplink;
 pub mod fsutil;
+pub mod install;
+pub mod ipc;
+pub mod log;
 pub mod model;
 pub mod policy;
 pub mod protocol;

@@ -11,7 +11,8 @@ use crate::model::{Category, Notice, APP_VERSION};
 pub struct LinkRequest {
     pub device_code: String,
     pub user_code: String,
-    pub verify_url: String,
+    /// `verifyPath` của server (đường dẫn tương đối); chấp nhận `verifyUrl` cũ nếu không có.
+    pub verify: String,
     pub expires_in: u64,
     pub interval: u64,
 }
@@ -52,6 +53,7 @@ pub struct NoticePage {
     pub has_more: bool,
 }
 
+#[derive(Clone)]
 pub struct Api {
     base: String,
     agent: ureq::Agent,
@@ -120,16 +122,25 @@ impl Api {
         Ok(LinkRequest {
             device_code,
             user_code,
-            verify_url: short_text(value.get("verifyUrl"), 300),
+            verify: {
+                let path = short_text(value.get("verifyPath"), 300);
+                if path.is_empty() { short_text(value.get("verifyUrl"), 300) } else { path }
+            },
             expires_in: clamp(value.get("expiresIn").and_then(Value::as_u64), 600, 60, 1800),
             interval: clamp(value.get("interval").and_then(Value::as_u64), 3, 1, 15),
         })
     }
 
     /// `POST /api/auth/v1/desktop/link-requests/token`
-    pub fn poll_link(&self, device_code: &str) -> Result<PollResult, ApiError> {
+    pub fn poll_link(&self, device_code: &str, device_name: &str) -> Result<PollResult, ApiError> {
         let url = format!("{}/api/auth/v1/desktop/link-requests/token", self.base);
-        let response = self.agent.post(&url).send_json(&json!({ "deviceCode": device_code })).map_err(|e| ApiError::Network(e.to_string()))?;
+        let body = json!({
+            "deviceCode": device_code,
+            "deviceName": device_name.chars().take(100).collect::<String>(),
+            "appVersion": APP_VERSION,
+            "os": "windows",
+        });
+        let response = self.agent.post(&url).send_json(&body).map_err(|e| ApiError::Network(e.to_string()))?;
         let (status, value) = Self::read(response)?;
         if status == 410 {
             return Ok(PollResult::Expired);

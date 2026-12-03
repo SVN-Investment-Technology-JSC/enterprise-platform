@@ -146,17 +146,21 @@ pub fn link_url(base: &str, link: &str) -> Option<String> {
     Some(format!("{base}{link}"))
 }
 
-/// Địa chỉ xác nhận liên kết do server trả về chỉ được mở nếu cùng địa chỉ ERP; không thì dựng lại từ mã người dùng.
-pub fn verify_url(base: &str, from_server: &str, user_code: &str) -> Option<String> {
+/// Địa chỉ trang xác nhận liên kết. Server trả `verifyPath` (đường dẫn tương đối của ERP, mục 1a của hợp đồng); chấp nhận thêm địa chỉ
+/// tuyệt đối cũ nếu cùng địa chỉ ERP. Giá trị lạ thì dựng lại từ mã người dùng. Mã người dùng sai dạng thì không mở gì.
+pub fn verify_target(base: &str, from_server: &str, user_code: &str) -> Option<String> {
     let base = base.trim_end_matches('/');
-    let fixed = format!("{base}/account/desktop-assistant?code={user_code}");
-    if user_code.is_empty() || !user_code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if user_code.is_empty() || user_code.len() > 32 || !user_code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return None;
     }
-    if from_server.starts_with(&format!("{base}/")) && !from_server.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if from_server.starts_with('/') {
+        if let Some(url) = link_url(base, from_server) {
+            return Some(url);
+        }
+    } else if from_server.starts_with(&format!("{base}/")) && !from_server.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Some(from_server.to_owned());
     }
-    link_url(base, "/").map(|_| fixed)
+    link_url(base, &format!("/account/desktop-assistant?code={user_code}"))
 }
 
 #[cfg(test)]
@@ -248,12 +252,16 @@ mod tests {
     }
 
     #[test]
-    fn dia_chi_xac_nhan_chi_mo_khi_cung_erp() {
+    fn dia_chi_xac_nhan_ghep_verify_path_va_chi_mo_khi_cung_erp() {
         let base = "https://erp.svndts.com";
         let same = "https://erp.svndts.com/account/desktop-assistant?code=WXYZ-2345";
-        assert_eq!(verify_url(base, same, "WXYZ-2345"), Some(same.into()));
-        assert_eq!(verify_url(base, "https://evil.test/x", "WXYZ-2345"), Some(same.into()));
-        assert_eq!(verify_url(base, same, "bad code!"), None);
+        assert_eq!(verify_target(base, "/account/desktop-assistant?code=WXYZ-2345", "WXYZ-2345"), Some(same.into()));
+        assert_eq!(verify_target(base, same, "WXYZ-2345"), Some(same.into()), "địa chỉ tuyệt đối cũ cùng ERP vẫn nhận");
+        assert_eq!(verify_target(base, "https://evil.test/x", "WXYZ-2345"), Some(same.into()));
+        assert_eq!(verify_target(base, "//evil.test/x", "WXYZ-2345"), Some(same.into()));
+        assert_eq!(verify_target(base, "", "WXYZ-2345"), Some(same.into()));
+        assert_eq!(verify_target(base, same, "bad code!"), None);
+        assert_eq!(verify_target(base, same, ""), None);
     }
 
     #[test]
