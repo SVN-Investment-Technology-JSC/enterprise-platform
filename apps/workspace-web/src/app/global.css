@@ -1,3 +1,4 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 /*
  * Tailwind v4 cho các thành phần shadcn/ui của Workspace. Cố ý KHÔNG nạp `preflight.css` (lớp reset của Tailwind): phần
  * lớn giao diện Workspace là SCSS module và đã có reset riêng bên dưới; nạp preflight sẽ đổi hình dạng các màn cũ.

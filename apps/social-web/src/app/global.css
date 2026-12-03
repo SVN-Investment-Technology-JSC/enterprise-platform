@@ -1,3 +1,4 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 /*
  * Tailwind chỉ nạp theme và utilities (không preflight) để các component shadcn dùng được
  * mà không làm đổi style SCSS sẵn có của Mạng nội bộ.

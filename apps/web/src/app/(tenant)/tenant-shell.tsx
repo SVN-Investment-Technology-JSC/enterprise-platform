@@ -14,6 +14,7 @@ import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
 import {
   GitBranch,
   LayoutDashboard,
+  Palette,
   PackageCheck,
   ShieldCheck,
   UserRound,
@@ -31,6 +32,7 @@ type TenantView =
   | 'organization'
   | 'users'
   | 'authorization'
+  | 'appearance'
   | 'account';
 
 interface TenantPage {
@@ -47,6 +49,7 @@ const PAGES: readonly TenantPage[] = [
   { id: 'organization', label: 'Sơ đồ tổ chức', href: '/organization', group: 'Tổ chức & Bộ máy', icon: GitBranch },
   { id: 'users', label: 'Tài khoản người dùng', href: '/users', group: 'Quản trị danh tính & Truy cập', icon: Users },
   { id: 'authorization', label: 'Vai trò & phân quyền', href: '/authorization', group: 'Quản trị danh tính & Truy cập', icon: ShieldCheck },
+  { id: 'appearance', label: 'Giao diện hệ thống', href: '/appearance', group: 'Quản trị danh tính & Truy cập', icon: Palette },
   { id: 'account', label: 'Tài khoản của tôi', href: '/account', group: 'Cá nhân', icon: UserRound },
 ];
 
@@ -116,7 +119,7 @@ export function TenantShell({
   const pages = useMemo(
     () =>
       PAGES.filter((page) => {
-        if (page.id === 'authorization') return canManage;
+        if (page.id === 'authorization' || page.id === 'appearance') return canManage;
         if (page.id === 'users') return canManage || permissions.includes('core.users.read');
         if (page.id === 'organization') {
           return canManage || permissions.includes('core.organization.read');

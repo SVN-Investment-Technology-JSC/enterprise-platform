@@ -1,0 +1,60 @@
+/** @jest-environment jsdom */
+import { render, waitFor } from '@testing-library/react';
+import { applyTenantTheme, TENANT_THEME_CACHE_KEY, TenantTheme } from './tenant-theme';
+
+afterEach(() => {
+  applyTenantTheme(null);
+  window.localStorage.clear();
+  jest.restoreAllMocks();
+});
+
+describe('applyTenantTheme', () => {
+  it('đặt biến CSS ở :root và cờ data-ep-*; áp lượt sau thay hẳn lượt trước', () => {
+    applyTenantTheme({ vars: { '--ep-th-size': '13px', '--ept-accent': '#112233' }, flags: ['row-height'] });
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue('--ep-th-size')).toBe('13px');
+    expect(root.hasAttribute('data-ep-row-height')).toBe(true);
+    applyTenantTheme({ vars: { '--ep-th-size': '14px' }, flags: [] });
+    expect(root.style.getPropertyValue('--ep-th-size')).toBe('14px');
+    expect(root.style.getPropertyValue('--ept-accent')).toBe('');
+    expect(root.hasAttribute('data-ep-row-height')).toBe(false);
+  });
+
+  it('bỏ biến hoặc giá trị có ký tự nguy hiểm', () => {
+    applyTenantTheme({ vars: { 'color: red': 'x', '--ok': 'red;} body{display:none', '--fine': '12px' }, flags: ['bad flag', 'font'] });
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue('--fine')).toBe('12px');
+    expect(root.style.getPropertyValue('--ok')).toBe('');
+    expect(root.hasAttribute('data-ep-font')).toBe(true);
+    expect(root.getAttributeNames().filter((name) => name.startsWith('data-ep-'))).toEqual(['data-ep-font']);
+  });
+
+  it('null là bỏ hết', () => {
+    applyTenantTheme({ vars: { '--ep-th-size': '13px' }, flags: [] });
+    applyTenantTheme(null);
+    expect(document.documentElement.style.getPropertyValue('--ep-th-size')).toBe('');
+  });
+});
+
+describe('TenantTheme', () => {
+  it('dùng bản lưu ngay, rồi lấy bản mới của máy chủ và lưu lại', async () => {
+    window.localStorage.setItem(TENANT_THEME_CACHE_KEY, JSON.stringify({ vars: { '--ep-th-size': '11px' }, flags: [] }));
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ css: { vars: { '--ep-th-size': '15px' }, flags: [] } }) })) as unknown as typeof fetch;
+    render(<TenantTheme />);
+    expect(document.documentElement.style.getPropertyValue('--ep-th-size')).toBe('11px');
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--ep-th-size')).toBe('15px'));
+    expect(JSON.parse(window.localStorage.getItem(TENANT_THEME_CACHE_KEY) ?? '{}').vars['--ep-th-size']).toBe('15px');
+  });
+
+  it('chưa đăng nhập (401) hoặc mất mạng thì giữ nguyên giao diện đang có', async () => {
+    window.localStorage.setItem(TENANT_THEME_CACHE_KEY, JSON.stringify({ vars: { '--ep-th-size': '11px' }, flags: [] }));
+    global.fetch = jest.fn(async () => ({ ok: false, json: async () => ({}) })) as unknown as typeof fetch;
+    render(<TenantTheme />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(document.documentElement.style.getPropertyValue('--ep-th-size')).toBe('11px');
+    global.fetch = jest.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
+    render(<TenantTheme />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(document.documentElement.style.getPropertyValue('--ep-th-size')).toBe('11px');
+  });
+});

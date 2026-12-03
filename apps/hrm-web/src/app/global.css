@@ -1,3 +1,4 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 @import 'tailwindcss';
 @import '@enterprise-platform/shared-ui/type-scale.css';
 @source '../../../../packages/features/hrm';

@@ -19,7 +19,12 @@
       "import": "./src/lib/type-scale.css",
       "default": "./src/lib/type-scale.css"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./ui-theme.css": {
+      "style": "./src/lib/ui-theme.css",
+      "import": "./src/lib/ui-theme.css",
+      "default": "./src/lib/ui-theme.css"
+    }
   },
   "nx": {
     "name": "shared-ui",

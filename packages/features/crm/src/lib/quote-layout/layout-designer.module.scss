@@ -5,16 +5,16 @@
 
 // Cùng bộ màu với bộ thành phần `ui/` của CRM (kit.module.scss) để trình thiết kế trông như các màn CRM khác.
 @mixin ep-tokens {
-  --ep-bg: #f6f7f9;
-  --ep-surface: #ffffff;
+  --ep-bg: var(--ept-bg, #f6f7f9);
+  --ep-surface: var(--ept-surface, #ffffff);
   --ep-surface-soft: #f8fafc;
   --ep-hover: #f4f6f9;
-  --ep-border: #e6e9ee;
-  --ep-border-strong: #d5dbe3;
-  --ep-text: #18181b;
-  --ep-text-sub: #475569;
-  --ep-text-muted: #64748b;
-  --ep-link: #1d4ed8;
+  --ep-border: var(--ept-border, #e6e9ee);
+  --ep-border-strong: var(--ept-border-strong, #d5dbe3);
+  --ep-text: var(--ept-text, #18181b);
+  --ep-text-sub: var(--ept-text-sub, #475569);
+  --ep-text-muted: var(--ept-text-muted, #64748b);
+  --ep-link: var(--ept-link, #1d4ed8);
   --ep-primary: #2563eb;
   --ep-danger: #b91c1c;
   --ep-radius-sm: 6px;

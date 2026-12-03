@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/sonner';
 import { StoreProvider } from '@/store/store-provider';
-import { BrandSlotProvider, TitleTooltips } from '@enterprise-platform/shared-ui';
+import { BrandSlotProvider, TenantTheme, TitleTooltips } from '@enterprise-platform/shared-ui';
 
 /**
  * Font chung của hệ thống: Be Vietnam Pro (thiết kế riêng cho tiếng Việt, dấu thoáng và rõ ở cỡ nhỏ), cùng font với mọi
@@ -35,6 +35,7 @@ export default function RootLayout({
     <html lang="vi" className={cn('font-sans', fontSans.variable)}>
       <body className={fontSans.className}>
         <BrandSlotProvider>
+          <TenantTheme />
           <StoreProvider>
             <TooltipProvider>{children}</TooltipProvider>
             <Toaster duration={5000} />

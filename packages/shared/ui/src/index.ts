@@ -19,3 +19,4 @@ export * from './lib/brand-slots';
 export * from './lib/title-tooltips';
 export * from './lib/org-people-tree-model';
 export * from './lib/org-people-tree';
+export * from './lib/tenant-theme';

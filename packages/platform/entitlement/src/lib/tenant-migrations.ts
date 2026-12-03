@@ -138,6 +138,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Tối ưu lưu trữ chat nội bộ: khoá chống gửi trùng tạm, cột has_link, fillfactor, chỉ mục trigram tìm tin (0029); gỡ hai chỉ mục cũ (0030).
   { version: '0029-chat-storage-optimizations', path: 'tenant/core/0029-chat-storage-optimizations.sql' },
   { version: '0030-chat-drop-legacy-indexes', path: 'tenant/core/0030-chat-drop-legacy-indexes.sql' },
+  // Giao diện (font, cỡ chữ, màu, bảng) cấu hình theo công ty.
+  { version: '0031-ui-theme', path: 'tenant/core/0031-ui-theme.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

@@ -1045,15 +1045,15 @@ article.postCompact {
 
 /* Dựng qua portal vào `document.body`, ngoài vỏ trang nên không thừa hưởng biến `--ep-*`: khai lại các biến dùng bên trong. */
 .mentionPopover {
-  --ep-surface: #fff;
+  --ep-surface: var(--ept-surface, #fff);
   --ep-hover: #f4f6f9;
-  --ep-border-strong: #e5e7eb;
-  --ep-text: #18181b;
-  --ep-text-sub: #4b5563;
-  --ep-text-muted: #6b7280;
+  --ep-border-strong: var(--ept-border-strong, #e5e7eb);
+  --ep-text: var(--ept-text, #18181b);
+  --ep-text-sub: var(--ept-text-sub, #4b5563);
+  --ep-text-muted: var(--ept-text-muted, #6b7280);
   --ep-text-faint: #9ca3af;
-  --ep-accent: #ffc90a;
-  --ep-accent-strong: #d9ab00;
+  --ep-accent: var(--ept-accent, #ffc90a);
+  --ep-accent-strong: var(--ept-accent-strong, #d9ab00);
   --ep-radius-sm: 6px;
   --ep-radius-md: 8px;
   width: max-content;

@@ -1,0 +1,61 @@
+/*
+ * Giao diện chung của mọi ứng dụng: bảng và font. Nạp ở `global.css` của MỌI ứng dụng web (xem `UI_THEME_TOKENS` ở
+ * contracts-identity: mỗi biến dưới đây là một mục cấu hình của công ty, và `TenantTheme` ghi đè chúng ở `:root`).
+ *
+ * Mặc định ở đây là mức thống nhất chung: tiêu đề cột bảng IN HOA 12px đậm, ô dữ liệu 13px. Công ty đổi mục nào thì mục đó
+ * đổi cho MỌI bảng ở MỌI phân hệ, thay vì mỗi phân hệ một cỡ.
+ */
+:root {
+  --ep-th-bg: #f8fafc;
+  --ep-th-color: #475569;
+  --ep-th-size: 12px;
+  --ep-th-weight: 700;
+  --ep-th-transform: uppercase;
+  --ep-th-height: 40px;
+  --ep-td-size: 13px;
+  --ep-td-color: #18181b;
+  --ep-row-height: 44px;
+  --ep-row-hover: #f4f6f9;
+  --ep-table-border: #eef0f3;
+}
+
+/*
+ * Tiêu đề cột (`thead th`) của mọi bảng. Dùng !important vì mỗi phân hệ có SCSS riêng với độ ưu tiên khác nhau; hàng tiêu đề
+ * nhóm (`tbody th`) không bị ảnh hưởng.
+ */
+table thead th {
+  background-color: var(--ep-th-bg) !important;
+  color: var(--ep-th-color) !important;
+  font-size: var(--ep-th-size) !important;
+  font-weight: var(--ep-th-weight) !important;
+  text-transform: var(--ep-th-transform) !important;
+}
+
+/* Ô dữ liệu: đặt thấp (độ ưu tiên bằng 0) để ô nào cần cỡ riêng vẫn tự đặt được. */
+:where(table tbody td) {
+  color: var(--ep-td-color);
+  font-size: var(--ep-td-size);
+}
+
+/* Chỉ bật khi công ty đã đặt giá trị tương ứng (cờ `data-ep-*` do `TenantTheme` gắn trên <html>). */
+html[data-ep-th-height] table thead th {
+  height: var(--ep-th-height) !important;
+}
+
+html[data-ep-row-height] table tbody td {
+  height: var(--ep-row-height) !important;
+}
+
+html[data-ep-row-hover] table tbody tr:hover > td {
+  background-color: var(--ep-row-hover) !important;
+}
+
+/* Font do công ty chọn: một số ứng dụng gắn font thẳng vào <body>, nên ép lại bằng biến `--font-sans` đã đổi. */
+html[data-ep-font],
+html[data-ep-font] body,
+html[data-ep-font] button,
+html[data-ep-font] input,
+html[data-ep-font] select,
+html[data-ep-font] textarea {
+  font-family: var(--font-sans), sans-serif !important;
+}

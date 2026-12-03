@@ -6,15 +6,15 @@
 // nhập theo skill `ui-design` (mục 4.3, 5.3, 5.5).
 
 @mixin ep-tokens {
-  --ep-surface: #ffffff;
+  --ep-surface: var(--ept-surface, #ffffff);
   --ep-surface-soft: #fafbfc;
   --ep-hover: #f4f6f9;
-  --ep-border: #eef0f3;
-  --ep-border-strong: #e5e7eb;
-  --ep-text: #18181b;
-  --ep-text-sub: #4b5563;
-  --ep-text-muted: #6b7280;
-  --ep-link: #1d4ed8;
+  --ep-border: var(--ept-border, #eef0f3);
+  --ep-border-strong: var(--ept-border-strong, #e5e7eb);
+  --ep-text: var(--ept-text, #18181b);
+  --ep-text-sub: var(--ept-text-sub, #4b5563);
+  --ep-text-muted: var(--ept-text-muted, #6b7280);
+  --ep-link: var(--ept-link, #1d4ed8);
   --ep-danger: #b91c1c;
   --ep-radius-sm: 6px;
   --ep-radius: 8px;
