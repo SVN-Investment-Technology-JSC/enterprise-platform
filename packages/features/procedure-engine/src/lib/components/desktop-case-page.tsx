@@ -23,7 +23,7 @@ const DONE_LABEL: Readonly<Record<ProcedureApplyAction | 'delete', string>> = {
   approve: 'Đã duyệt hồ sơ',
   reject: 'Đã từ chối hồ sơ',
   return: 'Đã trả về hồ sơ',
-  complete: 'Đã hoàn thành bước của hồ sơ',
+  complete: 'Đã hoàn tất bước của hồ sơ',
   cancel: 'Đã huỷ hồ sơ',
   delete: 'Đã xoá hồ sơ',
   comment: 'Đã gửi trao đổi',

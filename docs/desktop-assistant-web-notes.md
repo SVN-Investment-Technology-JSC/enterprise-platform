@@ -124,6 +124,33 @@ sách 300px; từ 1100px dải tin và ô soạn giới hạn ~880px, căn giữ
 giao diện thật trong Chrome headless (Playwright, API giả, `chrome.webview` giả): ready/unread/active, không đánh dấu đã xem khi ẩn, URL đổi
 không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, liên kết ngoài thành `open-external` bằng cú bấm thật, `?expired=1`.
 
+## Trang xử lý hồ sơ của trợ lý `/desktop/xu-ly/<instanceId>` (hợp đồng mục 5f)
+
+| Việc | Nơi |
+|---|---|
+| Trang (server, kiểm id là uuid, không thì 404) | `apps/web/src/app/desktop/xu-ly/[instanceId]/page.tsx` |
+| Trang client: nạp người đang đăng nhập (`/api/auth/v1/me`), thanh quay lại, cầu nối, trạng thái xong/lỗi/hết phiên | `packages/features/procedure-engine/src/lib/components/desktop-case-page.tsx` |
+| Khung xử lý dùng lại: `ProcedureInstanceDrawer` thêm `variant="page"`, `onDone`, `onLoaded`; `caseTurnNotice` | `procedure-instance-drawer.tsx` |
+| Cầu nối và hai hook chung (`useDesktopLinkGuard`, `useDesktopSessionExpired`), chuyển từ feature-chat sang shared-ui | `packages/shared/ui/src/lib/desktop-assistant/desktop-bridge.ts` |
+
+- Dùng lại nguyên khung xử lý hồ sơ của Dashboard (`WorkspaceBoard` embedded + case-layout-a): mọi luật hiển thị theo `authorization`
+  của hồ sơ giữ nguyên, không có bản sao. Biến thể trang: không nền mờ/hộp thoại/tiêu đề riêng; xử lý xong một lượt (duyệt, từ chối, trả
+  về, hoàn tất, huỷ, xoá) KHÔNG tự đóng mà gọi `onDone` → trang gửi `case-done {instanceId, action}` và hiện "Đã duyệt hồ sơ PR-1." kèm
+  nút "Quay lại danh sách" (gửi `back`). Khung drawer cũ giữ nguyên hành vi (đóng sau khi xong).
+- `caseTurnNotice`: hồ sơ không còn bước nào chờ người dùng (`availableActions` rỗng và không được hoàn duyệt) thì báo theo
+  `currentStepPart` (đã xong phần mình / chưa tới lượt / người khác đã xử lý) hoặc theo trạng thái (đã hoàn thành, bị từ chối, bị huỷ,
+  đã kết thúc). Nội dung vẫn xem và trao đổi được nếu quyền cho phép.
+- `ready` gửi một lần khi hồ sơ mở xong HOẶC khi báo lỗi (để app bỏ màn chờ). Realtime cũng mang nhãn `desktop-chat` (cùng lý do 5c).
+- **Đã biết**: API quy trình (`procedure-api.ts`) khi gặp 401 tự điều hướng về `/` (hành vi cũ, không đổi). Trong trợ lý, sự kiện phiên
+  hết hạn đã được phát trước đó nên app vẫn biết để xin phiên mới; cửa sổ có thể thoáng hiện trang gốc trước khi app tải lại.
+- **Cần máy chủ**: `POST /api/auth/v1/desktop/web-session` phải nhận `next` bắt đầu bằng `/desktop/xu-ly/` (hợp đồng 5b hiện chỉ ghi
+  `/desktop/chat`). Phía web đã thêm `/desktop/xu-ly/<uuid>` vào `safeNextPath` và proxy.
+- Đã chạy giao diện thật trong Chrome headless với API quy trình giả (fixture của case-layout-a): 420px và 1100px hiển thị đúng; bấm
+  "Hoàn tất" gửi đúng `POST …/actions` rồi `case-done {action:'complete'}` và hiện màn đã xong; hồ sơ không còn ở bước của mình hiện câu
+  báo; 404 hiện "Không mở được hồ sơ này."
+- Chưa kiểm được: dữ liệu và quyền thật (máy chủ local chạy nhánh khác, không đăng nhập được), xem trước/tải tệp đính kèm trong WebView2,
+  các bước có thuộc tính/tài chính/vật tư phức tạp trong khung hẹp.
+
 ## Cần máy chủ / quy trình chú ý
 
 1. **Nút cài chỉ chạy khi nơi phát hành có bản**: máy chủ lấy tệp từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Releases
