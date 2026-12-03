@@ -127,7 +127,11 @@ pub fn run() {
     let primary = match instance::acquire() {
         Role::Primary(primary) => primary,
         Role::Secondary => {
-            instance::forward(&action, &dir);
+            // Tự chạy nền khi đăng nhập mà đã có bản đang chạy: không làm gì (đừng bật cửa sổ). Còn lại chuyển việc cho bản đang chạy.
+            let background = args.iter().skip(1).any(|a| a.eq_ignore_ascii_case("--background"));
+            if !(background && action == StartupAction::Normal) {
+                instance::forward(&action, &dir);
+            }
             return;
         }
     };
