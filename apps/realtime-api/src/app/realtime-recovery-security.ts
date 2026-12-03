@@ -12,6 +12,15 @@ export function verifiedSocketPrincipal(request: IncomingMessage): TenantUserPri
   return verifiedRequests.get(request);
 }
 
+/** Khoá thiết bị trong tiêu đề `Authorization: Bearer ...` của lượt nâng cấp websocket (chỉ trợ lý máy tính dùng). */
+export function deviceBearer(request: Pick<IncomingMessage, 'headers'>): string | undefined {
+  const header = request.headers.authorization;
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value?.startsWith('Bearer ')) return undefined;
+  const token = value.slice(7).trim();
+  return token.length >= 20 && token.length <= 200 ? token : undefined;
+}
+
 export function secureRealtimeRecovery(
   server: Server,
   auth: RealtimeAuthClient,
@@ -20,6 +29,16 @@ export function secureRealtimeRecovery(
 ): void {
   const context = new AsyncLocalStorage<TenantUserPrincipal>();
   server.engine.opts.allowRequest = (request, done) => {
+    // Trợ lý máy tính (docs/desktop-assistant.md mục 2): không phải trình duyệt nên không có Origin lẫn cookie phiên, chỉ có khoá thiết
+    // bị trong `Authorization: Bearer` của lượt nâng cấp websocket. Chỉ nhận khi khoá đó còn hiệu lực; còn lại giữ nguyên luật cũ.
+    const bearer = deviceBearer(request);
+    if (bearer && !request.headers.cookie && auth.authenticateDevice) {
+      void auth.authenticateDevice(bearer).then(() => done(null, true), () => {
+        metrics.authFailed('session');
+        done('Device is not active.', false);
+      });
+      return;
+    }
     if (!origins.allows(request.headers.origin)) {
       metrics.authFailed('origin');
       done('Origin is not allowed.', false);

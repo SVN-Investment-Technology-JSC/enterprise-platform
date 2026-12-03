@@ -54,6 +54,12 @@ pub async fn run_session(conn: &Connection, on_event: &mut (dyn FnMut(Event) + S
     if let Ok(agent) = format!("SVN-ERP-Assistant/{}", conn.app_version).parse() {
         request.headers_mut().insert("User-Agent", agent);
     }
+    // Máy chủ realtime kiểm lượt nâng cấp websocket TRƯỚC khi nhận gói `connect`: trình duyệt có Origin + cookie, trợ lý không có
+    // hai thứ đó nên mang khoá thiết bị ở đây (docs/desktop-assistant.md mục 2). Khoá cũng vẫn gửi trong gói `connect`.
+    if let Ok(mut bearer) = format!("Bearer {}", conn.token).parse::<tokio_tungstenite::tungstenite::http::HeaderValue>() {
+        bearer.set_sensitive(true);
+        request.headers_mut().insert("Authorization", bearer);
+    }
     let mut ws = match timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request)).await {
         Ok(Ok((ws, _))) => ws,
         Ok(Err(error)) => return SessionEnd::Closed { ready: false, why: format!("không mở được kết nối: {error}") },

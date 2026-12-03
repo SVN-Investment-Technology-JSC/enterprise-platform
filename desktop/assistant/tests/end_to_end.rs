@@ -34,6 +34,10 @@ struct Srv {
     ws_connects: usize,
     ws_uris: Vec<String>,
     ws_auths: Vec<Value>,
+    /// Tiêu đề `Authorization` của từng lượt nâng cấp websocket (máy chủ thật kiểm nó TRƯỚC gói `connect`).
+    ws_bearers: Vec<Option<String>>,
+    /// Số lượt nâng cấp bị từ chối vì thiếu/sai khoá ở tiêu đề (giống allowRequest của realtime-api).
+    ws_upgrade_rejects: usize,
     /// Trang cũ hơn: (before, category, limit) của từng lần gọi.
     older_calls: Vec<(Option<String>, Option<String>, String)>,
     older_delay_ms: u64,
@@ -143,11 +147,33 @@ async fn connection(stream: TcpStream, state: Arc<Mutex<Srv>>, push: broadcast::
 
 async fn websocket(stream: TcpStream, state: Arc<Mutex<Srv>>, push: broadcast::Sender<String>) {
     let mut uri = String::new();
+    let mut bearer: Option<String> = None;
+    let valid: Vec<String> = {
+        let srv = state.lock().unwrap();
+        std::iter::once(TOKEN.to_string()).chain(srv.extra_tokens.iter().cloned()).collect()
+    };
+    let reject_all = state.lock().unwrap().reject_token;
+    let mut upgrade_rejected = false;
     let callback = |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
         uri = request.uri().to_string();
-        Ok(response)
+        bearer = request.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        // Như allowRequest của realtime-api: không có Origin/cookie thì chỉ nhận khoá thiết bị còn hiệu lực trong Authorization.
+        let ok = reject_all || bearer.as_deref().and_then(|v| v.strip_prefix("Bearer ")).is_some_and(|t| valid.iter().any(|x| x == t));
+        if ok {
+            Ok(response)
+        } else {
+            upgrade_rejected = true;
+            let mut denied = tokio_tungstenite::tungstenite::handshake::server::ErrorResponse::new(Some("Bad request".to_string()));
+            *denied.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::BAD_REQUEST;
+            Err(denied)
+        }
     };
-    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, callback).await else { return };
+    let accepted = tokio_tungstenite::accept_hdr_async(stream, callback).await;
+    if upgrade_rejected {
+        state.lock().unwrap().ws_upgrade_rejects += 1;
+    }
+    let Ok(mut ws) = accepted else { return };
+    state.lock().unwrap().ws_bearers.push(bearer);
     let mut rx = push.subscribe();
     {
         let mut srv = state.lock().unwrap();
@@ -524,6 +550,9 @@ fn lien_ket_xong_thi_bao_san_sang_roi_nhan_thong_bao_dung_luat() {
         assert_eq!(srv.ws_auths[0]["deviceToken"], TOKEN);
         assert_eq!(srv.ws_auths[0]["kind"], "assistant");
         assert_eq!(srv.ws_uris[0], "/realtime/socket.io/?EIO=4&transport=websocket");
+        // Khoá thiết bị còn nằm ở tiêu đề của lượt nâng cấp (máy chủ thật đòi nó trước gói connect), và không bị từ chối.
+        assert_eq!(srv.ws_bearers[0].as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
+        assert_eq!(srv.ws_upgrade_rejects, 0);
     }
 
     let before = harness.toasts().len();
