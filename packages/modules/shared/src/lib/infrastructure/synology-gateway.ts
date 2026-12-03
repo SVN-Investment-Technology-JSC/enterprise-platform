@@ -22,6 +22,8 @@ const SESSION_ERRORS = new Set([106, 107, 119]);
 const SESSION_NAME = 'FileStation';
 const CALL_TIMEOUT_MS = 30_000;
 const DELETE_WAIT_MS = 60_000;
+const SEARCH_WAIT_MS = 20_000;
+const SEARCH_POLL_MS = 400;
 
 const AUTH_MESSAGES: Readonly<Record<number, string>> = {
   400: 'Sai tài khoản hoặc mật khẩu NAS.',
@@ -205,6 +207,68 @@ export class SynologyGateway implements NasGateway {
       modifiedAt: file.additional?.time?.mtime ? new Date(file.additional.time.mtime * 1000).toISOString() : undefined,
     }));
     return { entries, total: data.total };
+  }
+
+  /**
+   * Tìm bằng File Station Search: `start` mở một tác vụ chạy nền trên NAS, `list` lấy kết quả đã có (và cờ `finished`),
+   * xong thì `stop` và `clean` để NAS không giữ tác vụ. Mẫu không chứa ký tự đại diện thì DSM tự thêm `*` hai đầu.
+   */
+  async search(credentials: NasCredentials, folderFullPath: string, pattern: string, options: { limit: number; timeoutMs?: number }) {
+    const started = await this.call<{ taskid: string }>(
+      credentials,
+      {
+        api: 'SYNO.FileStation.Search',
+        version: '2',
+        method: 'start',
+        folder_path: JSON.stringify([folderFullPath]),
+        recursive: 'true',
+        pattern,
+      },
+      'tìm kiếm',
+    );
+    const deadline = Date.now() + (options.timeoutMs ?? SEARCH_WAIT_MS);
+    const taskid = JSON.stringify(started.taskid);
+    try {
+      for (;;) {
+        const data = await this.call<{
+          total: number;
+          finished: boolean;
+          files: { name: string; path: string; isdir: boolean; additional?: { size?: number; time?: { mtime?: number } } }[];
+        }>(
+          credentials,
+          {
+            api: 'SYNO.FileStation.Search',
+            version: '2',
+            method: 'list',
+            taskid,
+            offset: '0',
+            limit: String(options.limit),
+            sort_by: 'name',
+            sort_direction: 'asc',
+            additional: JSON.stringify(['size', 'time']),
+          },
+          'tìm kiếm',
+        );
+        const full = data.files.length >= options.limit || data.total > options.limit;
+        if (data.finished || full || Date.now() >= deadline) {
+          return {
+            entries: data.files.slice(0, options.limit).map<NasListedEntry>((file) => ({
+              name: file.name,
+              path: file.path,
+              isDir: file.isdir,
+              sizeBytes: file.isdir ? undefined : file.additional?.size,
+              modifiedAt: file.additional?.time?.mtime ? new Date(file.additional.time.mtime * 1000).toISOString() : undefined,
+            })),
+            complete: data.finished && !full,
+          };
+        }
+        await new Promise((resolve) => setTimeout(resolve, SEARCH_POLL_MS));
+      }
+    } finally {
+      // Dọn tác vụ: lỗi khi dọn không được che lỗi chính.
+      await this.call(credentials, { api: 'SYNO.FileStation.Search', version: '2', method: 'stop', taskid }, 'dọn tìm kiếm').catch(() => undefined);
+      await this.call(credentials, { api: 'SYNO.FileStation.Search', version: '2', method: 'clean', taskid }, 'dọn tìm kiếm').catch(() => undefined);
+    }
   }
 
   async createFolder(credentials: NasCredentials, parentFullPath: string, name: string) {

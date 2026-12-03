@@ -35,7 +35,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
   const manager = actor('Quản trị tài chính', ['finance.manage']);
 
   // ---- Procedure / Workspace giả lập ----
-  const pe = { available: true, allowed: new Set<string>(), calls: 0, unpost: { allowed: true, reason: undefined as string | undefined }, unpostCalls: 0 };
+  const pe = { available: true, allowed: new Set<string>(), stale: false, calls: 0, unpost: { allowed: true, reason: undefined as string | undefined }, unpostCalls: 0 };
   const ws = { available: true };
   const PROJECT = { id: randomUUID(), code: 'DA001', name: 'Dự án A', status: 'active' };
   const WORK_ITEM = { id: randomUUID(), code: 'CV-7', title: 'Mua vật tư', status: 'in_progress', project: { id: PROJECT.id } };
@@ -49,7 +49,8 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
       if (canAct && init?.method === 'POST') {
         pe.calls += 1;
         const body = JSON.parse(String(init.body)) as { userId: string };
-        return json(pe.allowed.has(body.userId) ? { allowed: true } : { allowed: false, reason: 'Bạn không giữ vai R của bước này.' });
+        if (pe.stale) return json({ allowed: false, reason: 'Bước Tài chính không còn ở lượt xử lý.' });
+        return json(pe.allowed.has(body.userId) ? { allowed: true } : { allowed: false, notAssigned: true, reason: 'Bạn không giữ vai R của bước này.' });
       }
       if (/^\/v1\/internal\/instances\/[^/]+\/steps\/[^/]+\/unpost-check\?activation=\d+$/.test(url.slice(PE.length)) && (!init?.method || init.method === 'GET')) {
         pe.unpostCalls += 1;
@@ -262,7 +263,7 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     // Người tạo phiếu từ quy trình là người khởi tạo hồ sơ; phiếu nháp báo trước phần kế toán còn thiếu.
     const seen = await app.voucher(cashierA, id);
     expect(seen).toMatchObject({ createdBy: requester.userId, createdByName: requester.displayName });
-    expect(seen.missingFields).toEqual(['reason', 'account', 'counterpartyGroup']);
+    expect(seen.missingFields).toEqual(['reason', 'account']);
     // Duyệt hàng loạt đi đường ghi sổ của phiếu có nguồn: phiếu còn thiếu thông tin bị bỏ qua kèm danh sách trường thiếu.
     const bulk = await app.bulkApprove(cashierA, { ids: [id] });
     expect(bulk).toEqual({ approved: [], failed: [{ id, code: seen.code, reason: 'INCOMPLETE', message: expect.stringMatching(/Còn thiếu/) }] });
@@ -273,9 +274,9 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     await receiveFinanceProcedureEvent(pool, tenantId, event(payload));
     const id = await voucherIdOf(payload.instanceId);
 
-    // Chưa đủ điều kiện (thiếu tài khoản, lý do, đối tượng): người được giao bước thấy trước danh sách còn thiếu.
+    // Chưa đủ điều kiện (thiếu tài khoản, lý do): người được giao bước thấy trước danh sách còn thiếu.
     await rejects(app.postSourced(cashierA, id, {}), 'FINANCE_POST_INVALID');
-    expect((await app.voucher(cashierA, id)).permissions.approveBlockedReason).toMatch(/^Chưa đủ thông tin để ghi sổ\. Còn thiếu: Lý do chi, Tài khoản chi, Đối tượng chi\./);
+    expect((await app.voucher(cashierA, id)).permissions.approveBlockedReason).toMatch(/^Chưa đủ thông tin để ghi sổ\. Còn thiếu: Lý do chi, Tài khoản chi\./);
 
     const saved = await app.updateVoucher(
       cashierA,
@@ -456,6 +457,31 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     const offline = await app.voucher(cashierA, id);
     expect(offline.source).toMatchObject({ canAct: null, canActReason: expect.stringContaining('Không xác minh được') });
     await rejects(app.postSourced(cashierA, id, {}), 'FINANCE_STEP_UNVERIFIED');
+  });
+
+  it('quyền xử lý thay (override): không được giao bước vẫn lưu và ghi sổ được; bước không còn chờ thì vẫn chặn', async () => {
+    const payload = requested({ assigneeIds: [], assigneeSubjects: [{ subjectType: 'position', subjectId: randomUUID(), subjectLabel: 'Kế toán' }] });
+    await receiveFinanceProcedureEvent(pool, tenantId, event(payload));
+    const id = await voucherIdOf(payload.instanceId);
+    const chief = actor('Kế toán trưởng', ['finance.payment.approve', 'finance.voucher.source.process', 'finance.voucher.source.override']);
+    const overrideOnly = actor('Chỉ có quyền thay', ['finance.voucher.source.override', 'finance.voucher.source.process']);
+
+    // Thiếu quyền duyệt loại phiếu thì quyền thay cũng không đủ.
+    await rejects(app.postSourced(overrideOnly, id, {}), 'FINANCE_FORBIDDEN');
+    // Hồ sơ chặn vì lý do khác (bước không còn chờ): không vượt được.
+    pe.stale = true;
+    expect((await app.voucher(chief, id)).source?.canAct).toBe(false);
+    await rejects(app.postSourced(chief, id, {}), 'FINANCE_FORBIDDEN');
+    pe.stale = false;
+
+    const seen = await app.voucher(chief, id);
+    expect(seen.source?.canAct).toBe(true);
+    const saved = await app.updateVoucher(chief, id, accountantInput({ revision: seen.revision }));
+    expect(saved.source).toMatchObject({ handlingBy: chief.userId });
+    const posted = await app.postSourced(chief, id, {});
+    expect(posted.status).toBe('APPROVED');
+    // Người không có quyền thay vẫn bị chặn như cũ.
+    await rejects(app.postSourced(outsider, id, {}), 'FINANCE_FORBIDDEN');
   });
 
   it('trả hồ sơ: bắt buộc lý do, báo returned, phiếu chỉ xem; hồ sơ quay lại thì cập nhật đúng phiếu đó, giữ phần kế toán đã nhập', async () => {

@@ -689,6 +689,8 @@ export interface FinanceStepActorCheck {
   readonly reason?: string;
   readonly viaDelegation?: boolean;
   readonly viaEscalation?: boolean;
+  /** Chặn chỉ vì không được giao bước (xem `ProcedureFinanceStepCanActResponse.notAssigned`). */
+  readonly notAssigned?: boolean;
 }
 
 /**
@@ -728,5 +730,5 @@ export function evaluateFinanceStepActor(
       delegation.roles.includes('R'),
   );
   if (delegated) return { allowed: true, viaDelegation: true };
-  return { allowed: false, reason: 'Người này không phụ trách bước Tài chính của hồ sơ.' };
+  return { allowed: false, notAssigned: true, reason: 'Người này không phụ trách bước Tài chính của hồ sơ.' };
 }

@@ -104,6 +104,54 @@ describe('SynologyGateway', () => {
     ]);
   });
 
+  it('tìm kiếm: mở tác vụ, chờ tới khi xong, rồi dừng và dọn tác vụ trên NAS', async () => {
+    let polls = 0;
+    const dsm = fakeDsm({
+      'SYNO.FileStation.Search.start': () => ({ success: true, data: { taskid: 'task-1' } }),
+      'SYNO.FileStation.Search.list': () => {
+        polls += 1;
+        return {
+          success: true,
+          data: {
+            total: 1,
+            finished: polls >= 2,
+            files: [{ name: 'HĐ 01.pdf', path: '/SAVINA/2025/HĐ 01.pdf', isdir: false, additional: { size: 12, time: { mtime: 1_800_000_000 } } }],
+          },
+        };
+      },
+      'SYNO.FileStation.Search.stop': () => ({ success: true }),
+      'SYNO.FileStation.Search.clean': () => ({ success: true }),
+    });
+    const result = await new SynologyGateway(dsm.fetcher).search(credentials, '/SAVINA', 'hđ', { limit: 200 });
+    expect(result.complete).toBe(true);
+    expect(result.entries).toEqual([
+      { name: 'HĐ 01.pdf', path: '/SAVINA/2025/HĐ 01.pdf', isDir: false, sizeBytes: 12, modifiedAt: new Date(1_800_000_000_000).toISOString() },
+    ]);
+    const start = dsm.calls.find((call) => call.get('method') === 'start' && call.get('api') === 'SYNO.FileStation.Search');
+    expect(start?.get('folder_path')).toBe('["/SAVINA"]');
+    expect(start?.get('recursive')).toBe('true');
+    expect(start?.get('pattern')).toBe('hđ');
+    const methods = dsm.calls.filter((call) => call.get('api') === 'SYNO.FileStation.Search').map((call) => call.get('method'));
+    expect(methods).toEqual(['start', 'list', 'list', 'stop', 'clean']);
+  });
+
+  it('tìm kiếm: hết thời gian chờ hoặc quá số kết quả thì trả phần đã có và báo chưa đủ, vẫn dọn tác vụ', async () => {
+    const files = Array.from({ length: 3 }, (_, index) => ({ name: `f${index}`, path: `/SAVINA/f${index}`, isdir: false }));
+    const dsm = fakeDsm({
+      'SYNO.FileStation.Search.start': () => ({ success: true, data: { taskid: 't' } }),
+      'SYNO.FileStation.Search.list': () => ({ success: true, data: { total: 3, finished: false, files } }),
+      'SYNO.FileStation.Search.stop': () => ({ success: false, error: { code: 599 } }),
+      'SYNO.FileStation.Search.clean': () => ({ success: true }),
+    });
+    const timedOut = await new SynologyGateway(dsm.fetcher).search(credentials, '/SAVINA', 'f', { limit: 200, timeoutMs: 0 });
+    expect(timedOut).toMatchObject({ complete: false });
+    expect(timedOut.entries).toHaveLength(3);
+    const capped = await new SynologyGateway(dsm.fetcher).search(credentials, '/SAVINA', 'f', { limit: 2, timeoutMs: 0 });
+    expect(capped.entries).toHaveLength(2);
+    expect(capped.complete).toBe(false);
+    expect(dsm.calls.some((call) => call.get('api') === 'SYNO.FileStation.Search' && call.get('method') === 'clean')).toBe(true);
+  });
+
   it('liệt kê thư mục; mã lỗi DSM thành lỗi rõ nghĩa', async () => {
     const dsm = fakeDsm({
       'SYNO.FileStation.List.list': (params) =>

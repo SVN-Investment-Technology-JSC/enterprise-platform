@@ -1,0 +1,1185 @@
+//! Vòng lặp chính trên Windows: khởi động (tự cài/cập nhật, một bản duy nhất), biểu tượng nổi (kênh chính, luôn hiện), khung trợ
+//! lý, khay hệ thống (đường dự phòng), thông báo, tự cập nhật, WebView2 Runtime (tự cài, hạ cấp mềm khi thiếu).
+
+use std::io::Cursor;
+use std::os::windows::process::CommandExt;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use erp_assistant::badge::with_unread_dot;
+use erp_assistant::chat::{case_path, case_web_link, chat_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget};
+use erp_assistant::deeplink::{self, StartupAction};
+use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
+use erp_assistant::geometry::{
+    ensure_visible, keep_panel_visible, panel_at_corner, panel_beside, panel_key, panel_size, place_of, resized, restore, toggle_large, Monitor, Rect,
+};
+use erp_assistant::install::{self, InstallError};
+use erp_assistant::ipc::UiCommand;
+use erp_assistant::log;
+use erp_assistant::model::{link_url, APP_VERSION, DEFAULT_BASE_URL};
+use erp_assistant::panel::{ui_payload, ChatView, Panel, PanelEffect, PanelEvent, Tab};
+use erp_assistant::secret::Secret;
+use erp_assistant::system::{RuntimeState, EXIT_UNSUPPORTED_WINDOWS, EXIT_WEBVIEW2_MISSING};
+use erp_assistant::update::{installer_args, UpdateTiming};
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
+use tray_icon::menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS};
+use zeroize::Zeroize;
+
+use super::bubble::{Bubble, BubbleEvent};
+use super::credential::CredentialStore;
+use super::instance::{self, Role};
+use super::panel::PanelWindow;
+use super::toast::{self, WinPlatform, WinUi};
+use super::{autostart, dialogs, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent};
+
+const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn decode_icon() -> (Vec<u8>, u32, u32) {
+    let mut reader = png::Decoder::new(Cursor::new(ICON_PNG)).read_info().expect("biểu tượng hỏng");
+    let mut buffer = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut buffer).expect("biểu tượng hỏng");
+    buffer.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => buffer,
+        png::ColorType::Rgb => buffer.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        other => panic!("biểu tượng phải là RGB hoặc RGBA, không phải {other:?}"),
+    };
+    (rgba, info.width, info.height)
+}
+
+fn tray_icon_image(unread: bool) -> Icon {
+    let (rgba, w, h) = decode_icon();
+    let rgba = if unread { with_unread_dot(&rgba, w, h) } else { rgba };
+    Icon::from_rgba(rgba, w, h).expect("biểu tượng hỏng")
+}
+
+fn device_name() -> String {
+    std::env::var("COMPUTERNAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "Máy Windows".to_owned())
+}
+
+/// Thoát với mã `code`; nếu không phải chế độ im lặng thì báo lỗi bằng hộp thoại (người dùng bình thường không xem nhật ký).
+fn fail(error: &InstallError, silent: bool) -> ! {
+    // Thông báo lỗi do code soạn, không chứa mã liên kết hay khoá.
+    log::warn(&format!("cài đặt thất bại: {error}"));
+    if !silent {
+        dialogs::error(None, &format!("Không cài đặt được trợ lý SVN ERP.\n\n{error}"));
+    }
+    std::process::exit(error.exit_code());
+}
+
+/// Mã liên kết trong tên tệp đang chạy (tệp tải từ web: `SVN-ERP-Assistant-<mã>.exe`).
+fn code_in_own_file_name() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    deeplink::code_from_exe_name(&exe.file_name()?.to_string_lossy())
+}
+
+// ---------------------------------------------------------------- cửa sổ được chọn đổi (bấm ra ngoài khung)
+
+static FOREGROUND_PROXY: OnceLock<Mutex<EventLoopProxy<UserEvent>>> = OnceLock::new();
+
+unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if let Some(proxy) = FOREGROUND_PROXY.get().and_then(|p| p.lock().ok()) {
+        let _ = proxy.send_event(UserEvent::Foreground);
+    }
+}
+
+// ---------------------------------------------------------------- menu
+
+struct TrayMenus {
+    show: MenuItem,
+    pause: MenuItem,
+    autostart: CheckMenuItem,
+    shortcut: MenuItem,
+    uninstall: MenuItem,
+    quit: MenuItem,
+}
+
+struct BubbleMenus {
+    menu: Menu,
+    open: MenuItem,
+    open_web: MenuItem,
+    settings: MenuItem,
+    quit: MenuItem,
+}
+
+/// Việc của menu rút gọn (máy chưa có WebView2: bấm biểu tượng hiện menu này thay cho khung).
+enum FallbackAction {
+    Notice(String),
+    OpenChatInBrowser,
+    OpenWeb,
+    Link,
+    InstallWebView,
+    Quit,
+}
+
+struct App {
+    core: Core,
+    base_url: String,
+    proxy: EventLoopProxy<UserEvent>,
+    icon_path: Option<std::path::PathBuf>,
+    tray: Option<TrayIcon>,
+    tray_menu: Menu,
+    tray_menus: TrayMenus,
+    bubble_menus: BubbleMenus,
+    fallback: Vec<(MenuId, FallbackAction)>,
+    bubble: Option<Bubble>,
+    panel_window: Option<PanelWindow>,
+    panel: Panel,
+    runtime: RuntimeState,
+    dot: bool,
+    was_linked: bool,
+    chat_focused: bool,
+    /// Đã có trang chat chạy được thì giữ thẻ "ready"; lỗi gần nhất khi xin phiên.
+    chat_error: Option<String>,
+    /// Hẹn giờ: lưu cỡ khung sau khi kéo đổi cỡ; kiểm khung nằm trong màn hình sau khi kéo đi.
+    save_size_at: Option<Instant>,
+    keep_visible_at: Option<Instant>,
+    /// Đang tự đặt chỗ/cỡ khung (bỏ qua sự kiện Resized/Moved do chính app gây ra).
+    placing: bool,
+    hook: HWINEVENTHOOK,
+}
+
+impl App {
+    fn snapshot(&self) -> Snapshot {
+        self.core.snapshot()
+    }
+
+    fn chat_view(&self, snapshot: &Snapshot) -> ChatView {
+        match &self.runtime {
+            RuntimeState::Installing => {
+                return ChatView::Unavailable { installing: true, message: "Đang cài thành phần WebView2 của Microsoft…".into() }
+            }
+            RuntimeState::Missing(_) => {
+                return ChatView::Unavailable { installing: false, message: "Máy này chưa có thành phần WebView2 để mở chat ngay trong trợ lý.".into() }
+            }
+            RuntimeState::Ready(_) => {}
+        }
+        if !snapshot.linked {
+            return ChatView::Unlinked;
+        }
+        match &self.panel_window {
+            Some(window) if window.has_chat() && window.chat_ready() => ChatView::Ready,
+            _ => match &self.chat_error {
+                Some(message) => ChatView::Failed { message: message.clone() },
+                None => ChatView::Loading,
+            },
+        }
+    }
+
+    fn monitors(&self) -> Vec<Monitor> {
+        winsys::monitors()
+    }
+
+    /// Cập nhật biểu tượng nổi (huy hiệu), khay, menu và trang nội bộ theo trạng thái mới.
+    fn refresh(&mut self) {
+        let snapshot = self.snapshot();
+        // Vừa liên kết xong mà WebView chat đã có: đăng nhập khung chat theo tài khoản mới (mục 5b).
+        if snapshot.linked && !self.was_linked {
+            if self.panel_window.as_ref().is_some_and(|w| w.has_chat()) {
+                let next = chat_path(&ChatTarget::tab(self.panel.tab.chat().unwrap_or(ChatTab::Internal)));
+                self.core.send(Command::ChatSession { next });
+            }
+        }
+        self.was_linked = snapshot.linked;
+        let total = snapshot.badge_total;
+        if let Some(bubble) = &self.bubble {
+            bubble.set_unread(total as u64);
+        }
+        if let Some(tray) = &self.tray {
+            let _ = tray.set_tooltip(Some(if total > 0 { format!("SVN ERP · {total} chưa đọc") } else { "SVN ERP · trợ lý".to_owned() }));
+            if self.dot != (total > 0) {
+                self.dot = total > 0;
+                let _ = tray.set_icon(Some(tray_icon_image(self.dot)));
+            }
+        }
+        self.tray_menus.pause.set_enabled(snapshot.linked);
+        self.tray_menus.pause.set_text(if snapshot.paused { "Báo lại thông báo" } else { "Tạm dừng báo 1 giờ" });
+        self.tray_menus.autostart.set_checked(snapshot.autostart);
+        // Hộp xác nhận chuyển tài khoản: các trang từ xa nhường chỗ; app KHÔNG tự đổi gì cho tới khi người dùng chọn.
+        self.panel.modal = snapshot.switch_request.is_some();
+        let view = self.chat_view(&snapshot);
+        if let Some(window) = &self.panel_window {
+            window.relayout(&self.panel, &view);
+            if let Ok(value) = serde_json::to_value(&snapshot) {
+                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), APP_VERSION);
+                window.push(&payload.to_string());
+            }
+        }
+        self.update_chat_focus();
+    }
+
+    /// Khung đang hiện, được chọn và đang hiện trang chat → báo bộ điều phối (để không toast trùng đoạn đang đọc).
+    fn update_chat_focus(&mut self) {
+        let snapshot = self.snapshot();
+        let view = self.chat_view(&snapshot);
+        let focused = match &self.panel_window {
+            Some(window) => window.is_visible() && self.panel.chat_shown(&view) && winsys::foreground_root() == window.hwnd(),
+            None => false,
+        };
+        if focused != self.chat_focused {
+            self.chat_focused = focused;
+            self.core.send(Command::ChatFocus(focused));
+        }
+    }
+
+    fn is_large(&self) -> bool {
+        let Some(window) = &self.panel_window else { return false };
+        let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return false };
+        self.core.settings().panel_sizes.get(&panel_key(&monitor)).is_some_and(|s| s.maximized)
+    }
+
+    // ------------------------------------------------------------ biểu tượng nổi
+
+    fn create_bubble(&mut self) {
+        let monitors = self.monitors();
+        let settings = self.core.settings();
+        let rect = restore(settings.bubble.as_ref(), &monitors).unwrap_or(Rect::new(100, 100, 56, 56));
+        let scale = erp_assistant::geometry::monitor_at(&monitors, rect.center().0, rect.center().1).map(|m| m.scale).unwrap_or(1.0);
+        match Bubble::create(self.proxy.clone(), rect, scale) {
+            Ok(bubble) => self.bubble = Some(bubble),
+            Err(error) => log::warn(&format!("không tạo được biểu tượng nổi (dùng khay): {error}")),
+        }
+    }
+
+    /// Màn hình/DPI đổi hoặc người dùng chạy lại shortcut: đưa biểu tượng về chỗ nhìn thấy (mất màn hình → mép phải giữa màn hình chính).
+    fn keep_bubble_visible(&mut self, reset: bool) {
+        let monitors = self.monitors();
+        let Some(bubble) = &self.bubble else { return };
+        let target = if reset { restore(None, &monitors) } else { ensure_visible(bubble.rect(), &monitors) };
+        if let Some(rect) = target {
+            let scale = erp_assistant::geometry::monitor_at(&monitors, rect.center().0, rect.center().1).map(|m| m.scale).unwrap_or(1.0);
+            bubble.place(rect, scale);
+            if let Some(place) = place_of(rect, &monitors) {
+                self.core.send(Command::SaveBubble(place));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ khung
+
+    fn ensure_panel(&mut self, target: &EventLoopWindowTarget<UserEvent>) -> bool {
+        if self.panel_window.is_some() {
+            return true;
+        }
+        if !matches!(self.runtime, RuntimeState::Ready(_)) {
+            return false;
+        }
+        match PanelWindow::create(target, self.proxy.clone(), &self.base_url, &toast::data_dir()) {
+            Ok(window) => {
+                self.panel_window = Some(window);
+                true
+            }
+            Err(error) => {
+                log::warn(&format!("không tạo được khung trợ lý: {error}"));
+                self.runtime = RuntimeState::Missing(error);
+                false
+            }
+        }
+    }
+
+    /// Chỗ và cỡ khung khi sổ ra: cạnh biểu tượng (lật bên khi sát mép), cỡ đã nhớ theo màn hình + DPI.
+    fn panel_rect(&self) -> Option<Rect> {
+        let saved = self.core.settings();
+        let (anchor, monitor) = match &self.bubble {
+            Some(bubble) => (Some(bubble.rect()), winsys::monitor_of_window(bubble.hwnd())?),
+            None => (None, winsys::monitor_at_cursor()?),
+        };
+        let size = panel_size(saved.panel_sizes.get(&panel_key(&monitor)), &monitor);
+        Some(match anchor {
+            Some(bubble) => panel_beside(bubble, size, &monitor),
+            None => panel_at_corner(size, &monitor),
+        })
+    }
+
+    fn apply(&mut self, effect: PanelEffect) {
+        let snapshot = self.snapshot();
+        if effect.need_chat {
+            if let Some(window) = &mut self.panel_window {
+                if window.ensure_chat() && snapshot.linked {
+                    let target = effect.open_chat.clone().unwrap_or_else(|| ChatTarget::tab(self.panel.tab.chat().unwrap_or(ChatTab::Internal)));
+                    self.chat_error = None;
+                    self.core.send(Command::ChatSession { next: chat_path(&target) });
+                }
+            }
+        }
+        if let (Some(target), Some(window)) = (effect.open_chat.clone(), self.panel_window.as_mut()) {
+            window.open_chat(target);
+        }
+        if effect.close_case {
+            if let Some(window) = &mut self.panel_window {
+                window.close_case();
+            }
+        }
+        if let Some(instance_id) = effect.open_case.clone() {
+            let created = self.panel_window.as_mut().is_some_and(|w| w.ensure_case());
+            if created && snapshot.linked {
+                if let Some(window) = &mut self.panel_window {
+                    window.close_case();
+                }
+                self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+            } else {
+                // Chưa liên kết hoặc không tạo được WebView: mở hồ sơ trên web như cũ, khung về danh sách.
+                self.case_in_browser(&instance_id);
+                self.panel.handle(PanelEvent::CloseCase);
+            }
+        }
+        if effect.show {
+            let rect = self.panel_rect();
+            if let Some(window) = &self.panel_window {
+                if !window.is_visible() {
+                    if let Some(rect) = rect {
+                        self.placing = true;
+                        window.place(rect);
+                        self.placing = false;
+                    }
+                }
+                window.show(self.panel.pinned);
+            }
+        }
+        if effect.hide {
+            if let Some(window) = &self.panel_window {
+                window.hide();
+            }
+            self.flush_size();
+        }
+        self.refresh();
+        if effect.show || effect.relayout {
+            let view = self.chat_view(&self.snapshot());
+            if let Some(window) = &self.panel_window {
+                window.focus_content(&self.panel, &view);
+            }
+        }
+    }
+
+    fn panel_event(&mut self, target: &EventLoopWindowTarget<UserEvent>, event: PanelEvent) {
+        let opening = matches!(event, PanelEvent::Show(_) | PanelEvent::OpenChat(_) | PanelEvent::BubbleClick);
+        if opening && !self.ensure_panel(target) {
+            // Chưa có WebView2: hỏi chuyển tài khoản bằng hộp thoại của Windows (nếu đang chờ), còn lại menu rút gọn ở biểu tượng.
+            if let Some(request) = self.snapshot().switch_request {
+                let text = format!(
+                    "Chuyển trợ lý từ {} sang {}?\n\nThông báo và chat của tài khoản cũ sẽ ngừng trên máy này.",
+                    request.from, request.to
+                );
+                self.core.send(Command::ConfirmSwitch(dialogs::confirm(None, &text)));
+                return;
+            }
+            self.show_fallback_menu();
+            return;
+        }
+        let effect = self.panel.handle(event);
+        self.apply(effect);
+    }
+
+    /// Ghi cỡ khung (logic) cho màn hình/DPI hiện tại.
+    fn flush_size(&mut self) {
+        if self.save_size_at.take().is_none() {
+            return;
+        }
+        let Some(window) = &self.panel_window else { return };
+        let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
+        let size = resized(window.size(), &monitor);
+        self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size });
+    }
+
+    fn toggle_large(&mut self) {
+        let Some(window) = &self.panel_window else { return };
+        let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
+        let saved = self.core.settings().panel_sizes.get(&panel_key(&monitor)).copied();
+        let (state, size) = toggle_large(saved.as_ref(), window.size(), &monitor);
+        self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size: state });
+        // Cỡ lớn: neo về phía có chỗ cạnh biểu tượng, không tràn ra ngoài màn hình.
+        let rect = match &self.bubble {
+            Some(bubble) => panel_beside(bubble.rect(), size, &monitor),
+            None => monitor.work.clamp(Rect::new(window.rect().x, window.rect().y, size.0, size.1)),
+        };
+        self.placing = true;
+        window.place(rect);
+        self.placing = false;
+        self.save_size_at = None;
+    }
+
+    // ------------------------------------------------------------ menu
+
+    fn show_bubble_menu(&self) {
+        if let Some(bubble) = &self.bubble {
+            unsafe {
+                self.bubble_menus.menu.show_context_menu_for_hwnd(bubble.hwnd().0 as isize, None);
+            }
+        }
+    }
+
+    fn show_fallback_menu(&mut self) {
+        let menu = Menu::new();
+        self.fallback.clear();
+        let reason = match &self.runtime {
+            RuntimeState::Installing => "Đang cài thành phần WebView2… (tạm dùng menu rút gọn)",
+            _ => "Chưa có WebView2: đang dùng menu rút gọn",
+        };
+        let _ = menu.append(&MenuItem::new(reason, false, None));
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let snapshot = self.snapshot();
+        if !snapshot.linked {
+            let item = MenuItem::new("Liên kết tài khoản…", true, None);
+            self.fallback.push((item.id().clone(), FallbackAction::Link));
+            let _ = menu.append(&item);
+        }
+        for category in &snapshot.categories {
+            for notice in category.items.iter().take(if category.id == "notification" { 6 } else { 3 }) {
+                let mut title: String = notice.title.chars().take(60).collect();
+                if !notice.read {
+                    title = format!("● {title}");
+                }
+                let item = MenuItem::new(title, true, None);
+                self.fallback.push((item.id().clone(), FallbackAction::Notice(notice.id.clone())));
+                let _ = menu.append(&item);
+            }
+        }
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        for (text, action) in [
+            ("Mở chat bằng trình duyệt", FallbackAction::OpenChatInBrowser),
+            ("Mở SVN ERP trên trình duyệt", FallbackAction::OpenWeb),
+            ("Thử cài lại WebView2", FallbackAction::InstallWebView),
+            ("Thoát trợ lý", FallbackAction::Quit),
+        ] {
+            let enabled = !matches!(action, FallbackAction::InstallWebView) || !matches!(self.runtime, RuntimeState::Installing);
+            let item = MenuItem::new(text, enabled, None);
+            self.fallback.push((item.id().clone(), action));
+            let _ = menu.append(&item);
+        }
+        match self.bubble.as_ref().map(|b| b.hwnd().0 as isize) {
+            Some(hwnd) => unsafe {
+                menu.show_context_menu_for_hwnd(hwnd, None);
+            },
+            // Không có biểu tượng nổi (hiếm): mở trang thông báo trên web thay vì thay menu của khay.
+            None => {
+                self.fallback.clear();
+                if let Some(url) = self.web("/dashboard") {
+                    toast::open_url(&url);
+                }
+            }
+        }
+    }
+
+    fn start_runtime_install(&mut self, offline: Option<std::path::PathBuf>) {
+        if matches!(self.runtime, RuntimeState::Installing) {
+            return;
+        }
+        self.runtime = RuntimeState::Installing;
+        let proxy = self.proxy.clone();
+        let dir = toast::data_dir();
+        std::thread::Builder::new()
+            .name("assistant-webview2".into())
+            .spawn(move || {
+                let result = runtime::install(&dir, offline.as_deref());
+                let _ = proxy.send_event(UserEvent::RuntimeInstalled(result));
+            })
+            .ok();
+        self.refresh();
+    }
+
+    /// Trang hồ sơ trong khung không dùng được: mở hồ sơ trên trình duyệt (hành vi cũ).
+    fn case_in_browser(&self, instance_id: &str) {
+        if let Some(url) = self.web(&case_web_link(instance_id)) {
+            toast::open_url(&url);
+        }
+    }
+
+    /// Đóng trang hồ sơ và mở nó trên trình duyệt (trang lỗi/quá giờ).
+    fn case_failed(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
+        if let Some(instance_id) = self.panel.case.clone() {
+            log::warn("trang xử lý hồ sơ không mở được, chuyển sang trình duyệt");
+            self.case_in_browser(&instance_id);
+        }
+        self.panel_event(target, PanelEvent::CloseCase);
+    }
+
+    fn web(&self, path: &str) -> Option<String> {
+        link_url(&self.base_url, path)
+    }
+
+    /// Mở tab đang chọn bằng trình duyệt (đúng đoạn chat nếu biết).
+    fn open_tab_in_browser(&self) {
+        if let (Tab::Notification, Some(instance_id)) = (self.panel.tab, &self.panel.case) {
+            self.case_in_browser(instance_id);
+            return;
+        }
+        let path = match self.panel.tab {
+            Tab::Notification => "/dashboard".to_owned(),
+            Tab::Internal => "/dashboard#chat".to_owned(),
+            Tab::Work => "/dashboard#chat/work".to_owned(),
+        };
+        if let Some(url) = self.web(&path) {
+            toast::open_url(&url);
+        }
+    }
+
+    fn quit_confirmed(&self) -> bool {
+        let owner = self.panel_window.as_ref().filter(|w| w.is_visible()).map(|w| w.hwnd());
+        dialogs::confirm(owner, "Thoát trợ lý?\n\nBạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại (trợ lý tự chạy khi bật máy).")
+    }
+
+    fn create_shortcut(&self) {
+        let owner = self.panel_window.as_ref().filter(|w| w.is_visible()).map(|w| w.hwnd());
+        match installer::desktop_shortcut(false, true) {
+            Ok(_) => dialogs::info(owner, "Đã tạo shortcut \"SVN ERP\" ngoài Desktop."),
+            Err(error) => {
+                log::warn(&format!("không tạo được shortcut Desktop: {error}"));
+                dialogs::error(owner, "Không tạo được shortcut ngoài Desktop. Bạn có thể mở trợ lý từ Start Menu (SVN ERP Assistant).");
+            }
+        }
+    }
+
+    fn apply_update(&self, installer: &std::path::Path) -> bool {
+        match std::process::Command::new(installer).args(installer_args()).creation_flags(CREATE_NO_WINDOW).spawn() {
+            Ok(_) => true,
+            Err(error) => {
+                log::warn(&format!("không chạy được bộ cài bản mới: {error}"));
+                false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ sự kiện
+
+    fn on_ui(&mut self, target: &EventLoopWindowTarget<UserEvent>, command: UiCommand, control_flow: &mut ControlFlow) {
+        let app = &self.core;
+        match command {
+            UiCommand::Ready => self.refresh(),
+            UiCommand::Open(id) => app.send(Command::OpenNotice(id)),
+            UiCommand::MarkRead(id) => app.send(Command::MarkRead(id)),
+            UiCommand::MarkAll(category) => app.send(Command::MarkAll(category)),
+            UiCommand::More(category) => app.send(Command::More(category)),
+            UiCommand::SetAlert(category, enabled) => app.send(Command::SetAlert(category, enabled)),
+            UiCommand::PauseMinutes(minutes) => app.send(Command::PauseSecs(minutes * 60)),
+            UiCommand::PauseUntil(ts) => app.send(Command::PauseUntil(ts)),
+            UiCommand::Resume => app.send(Command::Resume),
+            UiCommand::SetAutostart(enabled) => app.send(Command::SetAutostart(enabled)),
+            UiCommand::Link => match app.snapshot().link {
+                // Đang chờ: mở lại trang xác nhận thay vì xin mã mới.
+                LinkView::Waiting { verify_url, .. } => toast::open_url(&verify_url),
+                _ => app.send(Command::Link),
+            },
+            UiCommand::CancelLink => app.send(Command::CancelLink),
+            UiCommand::Unlink => app.send(Command::Unlink),
+            UiCommand::OpenWeb => {
+                if let Some(url) = self.web("/dashboard") {
+                    toast::open_url(&url);
+                }
+            }
+            UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
+            UiCommand::Tab(tab) => self.panel_event(target, PanelEvent::SelectTab(tab)),
+            UiCommand::Pin(pinned) => {
+                self.panel_event(target, PanelEvent::Pin(pinned));
+                if let Some(window) = &self.panel_window {
+                    window.set_pinned(pinned);
+                }
+                self.core.send(Command::SetPinned(pinned));
+            }
+            UiCommand::ToggleLarge => {
+                self.toggle_large();
+                self.refresh();
+            }
+            UiCommand::DragStart => {
+                if let Some(window) = &self.panel_window {
+                    window.drag();
+                }
+            }
+            UiCommand::Settings(open) => self.panel_event(target, PanelEvent::Settings(open)),
+            UiCommand::ChatRetry => {
+                self.chat_error = None;
+                let next = chat_path(&ChatTarget::tab(self.panel.tab.chat().unwrap_or(ChatTab::Internal)));
+                self.core.send(Command::ChatSession { next });
+                self.refresh();
+            }
+            UiCommand::InstallWebView => self.start_runtime_install(None),
+            UiCommand::OpenInBrowser => self.open_tab_in_browser(),
+            UiCommand::CreateShortcut => self.create_shortcut(),
+            UiCommand::Quit => {
+                if self.quit_confirmed() {
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            UiCommand::CheckUpdate => self.core.send(Command::CheckUpdate),
+            UiCommand::DismissUpdated => self.core.send(Command::DismissUpdated),
+            UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
+            UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
+        }
+    }
+
+    /// Tin/việc của trang xử lý hồ sơ (giai đoạn 2).
+    fn on_case(&mut self, target: &EventLoopWindowTarget<UserEvent>, request: RemoteRequest) {
+        match request {
+            RemoteRequest::Message(json) => match parse_bridge(&json) {
+                Some(BridgeMessage::Ready) => {
+                    if let Some(window) = &mut self.panel_window {
+                        window.mark_case_ready();
+                    }
+                    self.core.send(Command::CaseReady);
+                    self.refresh();
+                    let view = self.chat_view(&self.snapshot());
+                    if let Some(window) = &self.panel_window {
+                        window.focus_content(&self.panel, &view);
+                    }
+                }
+                Some(message @ BridgeMessage::CaseDone { .. }) => {
+                    self.core.send(Command::Bridge(message));
+                    self.panel_event(target, PanelEvent::CloseCase);
+                }
+                Some(BridgeMessage::Back) => self.panel_event(target, PanelEvent::CloseCase),
+                Some(BridgeMessage::SessionExpired) => {
+                    if let Some(instance_id) = self.panel.case.clone() {
+                        self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                    }
+                }
+                Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // `unread`/`active` chỉ có nghĩa với trang chat.
+                _ => {}
+            },
+            RemoteRequest::Popup(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.case_webview()) {
+                    webview::popup_in_page(view, &url);
+                }
+            }
+            RemoteRequest::Download(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.case_webview()) {
+                    webview::download_in_page(view, &url);
+                }
+            }
+            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::SessionExpired => {
+                if let Some(instance_id) = self.panel.case.clone() {
+                    self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                }
+            }
+        }
+    }
+
+    fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
+        if kind == Remote::Case {
+            self.on_case(target, request);
+            return;
+        }
+        match request {
+            RemoteRequest::Message(json) => {
+                let Some(message) = parse_bridge(&json) else { return };
+                match &message {
+                    BridgeMessage::Ready | BridgeMessage::Unread { .. } => {
+                        self.chat_error = None;
+                        if let Some(window) = &mut self.panel_window {
+                            if !window.chat_ready() {
+                                window.mark_chat_ready();
+                            }
+                        }
+                    }
+                    BridgeMessage::SessionExpired => {
+                        if let Some(window) = &mut self.panel_window {
+                            window.mark_chat_loading();
+                        }
+                    }
+                    _ => {}
+                }
+                self.core.send(Command::Bridge(message));
+                self.refresh();
+            }
+            RemoteRequest::Popup(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.chat_webview()) {
+                    webview::popup_in_page(view, &url);
+                }
+            }
+            RemoteRequest::Download(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.chat_webview()) {
+                    webview::download_in_page(view, &url);
+                }
+            }
+            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::SessionExpired => {
+                if let Some(window) = &mut self.panel_window {
+                    window.mark_chat_loading();
+                }
+                self.core.send(Command::Bridge(BridgeMessage::SessionExpired));
+                self.refresh();
+            }
+        }
+    }
+
+    fn on_menu(&mut self, target: &EventLoopWindowTarget<UserEvent>, id: MenuId, control_flow: &mut ControlFlow) {
+        if let Some(index) = self.fallback.iter().position(|(item, _)| *item == id) {
+            let (_, action) = self.fallback.swap_remove(index);
+            match action {
+                FallbackAction::Notice(notice) => self.core.send(Command::OpenNotice(notice)),
+                FallbackAction::OpenChatInBrowser => {
+                    if let Some(url) = self.web("/dashboard#chat") {
+                        toast::open_url(&url);
+                    }
+                }
+                FallbackAction::OpenWeb => {
+                    if let Some(url) = self.web("/dashboard") {
+                        toast::open_url(&url);
+                    }
+                }
+                FallbackAction::Link => self.core.send(Command::Link),
+                FallbackAction::InstallWebView => self.start_runtime_install(None),
+                FallbackAction::Quit => {
+                    if self.quit_confirmed() {
+                        *control_flow = ControlFlow::Exit;
+                    }
+                }
+            }
+            return;
+        }
+        let (t, b) = (&self.tray_menus, &self.bubble_menus);
+        if id == *t.quit.id() || id == *b.quit.id() {
+            if self.quit_confirmed() {
+                *control_flow = ControlFlow::Exit;
+            }
+        } else if id == *t.show.id() {
+            // "Hiện trợ lý": đưa biểu tượng về mép phải giữa màn hình chính và sổ khung.
+            self.keep_bubble_visible(true);
+            self.panel_event(target, PanelEvent::Show(None));
+        } else if id == *b.open.id() {
+            self.panel_event(target, PanelEvent::Show(None));
+        } else if id == *b.open_web.id() {
+            if let Some(url) = self.web("/dashboard") {
+                toast::open_url(&url);
+            }
+        } else if id == *b.settings.id() {
+            self.panel_event(target, PanelEvent::Show(None));
+            self.panel_event(target, PanelEvent::Settings(true));
+        } else if id == *t.pause.id() {
+            self.core.send(if self.snapshot().paused { Command::Resume } else { Command::PauseSecs(3600) });
+        } else if id == *t.autostart.id() {
+            self.core.send(Command::SetAutostart(t.autostart.is_checked()));
+        } else if id == *t.shortcut.id() {
+            self.create_shortcut();
+        } else if id == *t.uninstall.id() {
+            if dialogs::confirm(None, "Gỡ cài đặt trợ lý SVN ERP khỏi máy này? Shortcut, tự chạy, khoá liên kết và danh sách thông báo trên máy sẽ bị xoá.") {
+                let _ = installer::uninstall();
+                *control_flow = ControlFlow::Exit;
+            }
+        }
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
+        let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
+        [self.save_size_at, self.keep_visible_at, chat, case].into_iter().flatten().min()
+    }
+
+    fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
+        let now = Instant::now();
+        if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
+            self.case_failed(target);
+        }
+        let now = Instant::now();
+        if self.save_size_at.is_some_and(|at| at <= now) {
+            self.flush_size();
+        }
+        if self.keep_visible_at.is_some_and(|at| at <= now) {
+            self.keep_visible_at = None;
+            if let Some(window) = &self.panel_window {
+                let rect = window.rect();
+                if let Some(target) = keep_panel_visible(rect, &self.monitors()) {
+                    if target != rect {
+                        self.placing = true;
+                        window.place(target);
+                        self.placing = false;
+                    }
+                }
+            }
+        }
+        let expired = self.panel_window.as_ref().and_then(|w| w.chat_deadline).is_some_and(|at| at <= now);
+        if expired {
+            if let Some(window) = &mut self.panel_window {
+                window.chat_deadline = None;
+            }
+            log::warn("trang chat không phản hồi sau khi mở");
+            self.chat_error = Some("Không tải được trang chat. Kiểm tra mạng rồi bấm Thử lại.".into());
+            self.refresh();
+        }
+    }
+}
+
+pub fn run() {
+    let mut args: Vec<String> = std::env::args().collect();
+    let mut startup = deeplink::parse_startup(&args);
+    let dir = toast::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    log::init(dir.join("assistant.log"));
+    let version = winsys::windows_version();
+    log::info(&format!("khởi động {APP_VERSION} trên {}", version.label()));
+
+    // Windows 7/8/8.1: báo rõ và thoát với mã riêng (không treo/không crash).
+    if !version.supported() {
+        log::warn("Windows này không được hỗ trợ");
+        if !startup.silent {
+            dialogs::error(None, "Trợ lý SVN ERP không hỗ trợ phiên bản Windows này.\n\nCần Windows 10 hoặc Windows 11.");
+        }
+        args.zeroize();
+        std::process::exit(EXIT_UNSUPPORTED_WINDOWS);
+    }
+
+    if startup.action == StartupAction::Rejected {
+        log::warn("bỏ qua tham số liên kết không hợp lệ");
+        args.zeroize();
+        if startup.install || startup.silent {
+            std::process::exit(InstallError::BadArguments.exit_code());
+        }
+        return;
+    }
+    let (silent, first_run, background, update) = (startup.silent, startup.first_run, startup.background, startup.update);
+
+    // Tệp đang chạy chưa nằm ở thư mục cài đặt: tự cài (hoặc cập nhật nếu mới hơn), rồi chạy bản đã cài kèm mã liên kết (nếu có).
+    let local = installer::local_app_data();
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let decision = match &local {
+        Some(local) => install::decide(&exe, local, installer::installed_present(local), installer::installed_version(local).as_deref(), APP_VERSION),
+        None => install::Decision::RunHere,
+    };
+    if local.is_none() && startup.install {
+        fail(&InstallError::NoProfile, silent);
+    }
+    if decision != install::Decision::RunHere {
+        // Mã: tham số dòng lệnh hoặc đường dẫn `svnerp-assistant://` trước, rồi mới tới mã trong tên tệp.
+        let code = startup.take_link_code().or_else(|| code_in_own_file_name().map(Secret::new));
+        let result = (|| {
+            let installed_now = decision == install::Decision::Install;
+            if installed_now {
+                installer::install_files(update)?;
+            }
+            installer::launch_installed(&install::launch_args(installed_now, code.as_ref().map(Secret::expose), silent))
+        })();
+        drop(code);
+        args.zeroize();
+        if let Err(error) = result {
+            fail(&error, silent);
+        }
+        // Cài ngầm cho IT: báo riêng khi máy chưa có WebView2 và không tự cài được (app vẫn chạy ở chế độ rút gọn).
+        if startup.install && !update && runtime::detect().is_none() {
+            log::warn("máy chưa có WebView2 Runtime, đang thử cài");
+            if let Err(reason) = runtime::install(&dir, None) {
+                log::warn(&format!("không cài được WebView2 Runtime: {reason}"));
+                std::process::exit(EXIT_WEBVIEW2_MISSING);
+            }
+        }
+        return;
+    }
+
+    // Một bản duy nhất: bản chạy sau chuyển việc rồi thoát.
+    let primary = match instance::acquire() {
+        Role::Primary(primary) => primary,
+        Role::Secondary => {
+            // Tự chạy nền khi đăng nhập mà đã có bản đang chạy: không làm gì. Còn lại (shortcut, chạy lại) chuyển cho bản đang chạy.
+            if !(background && startup.action == StartupAction::Normal) {
+                instance::forward(&startup.action, &dir);
+            }
+            args.zeroize();
+            return;
+        }
+    };
+    // Từ đây mã chỉ còn nằm trong `pending_link` (bí mật, ghi đè khi dùng xong); xoá khỏi mọi nơi khác.
+    let mut pending_link: Option<Secret> = startup.take_link_code();
+    let has_link_code = pending_link.is_some();
+    args.zeroize();
+    let action = startup.action.clone();
+
+    let base_url = std::env::var("ERP_ASSISTANT_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned());
+    let icon_path = toast::register();
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let menu_proxy = Mutex::new(proxy.clone());
+    let menu_handler: Arc<dyn Fn(MenuEvent) + Send + Sync> = Arc::new(move |event| {
+        if let Ok(p) = menu_proxy.lock() {
+            let _ = p.send_event(UserEvent::Menu(event));
+        }
+    });
+    MenuEvent::set_event_handler(Some(menu_handler));
+    let tray_proxy = Mutex::new(proxy.clone());
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if let Ok(p) = tray_proxy.lock() {
+            let _ = p.send_event(UserEvent::Tray(event));
+        }
+    }));
+    {
+        let (forward, exit) = (Mutex::new(proxy.clone()), Mutex::new(proxy.clone()));
+        primary.listen(
+            dir.clone(),
+            move |action| {
+                if let Ok(p) = forward.lock() {
+                    let _ = p.send_event(UserEvent::Forwarded(action));
+                }
+            },
+            move || {
+                if let Ok(p) = exit.lock() {
+                    let _ = p.send_event(UserEvent::Exit);
+                }
+            },
+        );
+    }
+    let _ = FOREGROUND_PROXY.set(Mutex::new(proxy.clone()));
+
+    let platform = Arc::new(WinPlatform { base_url: base_url.clone(), icon: icon_path.clone(), proxy: Mutex::new(proxy.clone()) });
+    let ui = Arc::new(WinUi { proxy: Mutex::new(proxy.clone()) });
+    let core = Core::start(
+        CoreConfig { base_url: base_url.clone(), dir: dir.clone(), device_name: device_name(), os: version.label(), update: UpdateTiming::default() },
+        CoreDeps { tokens: Arc::new(CredentialStore), platform, ui },
+    );
+    // Giữ khoá tự chạy khớp với cài đặt của người dùng.
+    let _ = autostart::set(core.snapshot().autostart);
+    let pinned = core.settings().pinned;
+
+    let tray_menu = Menu::new();
+    let tray_menus = TrayMenus {
+        show: MenuItem::new("Hiện trợ lý", true, None),
+        pause: MenuItem::new("Tạm dừng báo 1 giờ", false, None),
+        autostart: CheckMenuItem::new("Tự chạy khi bật máy", true, true, None),
+        shortcut: MenuItem::new("Tạo lại shortcut ngoài Desktop", true, None),
+        uninstall: MenuItem::new("Gỡ cài đặt…", true, None),
+        quit: MenuItem::new("Thoát trợ lý", true, None),
+    };
+    tray_menu
+        .append_items(&[
+            &tray_menus.show,
+            &PredefinedMenuItem::separator(),
+            &tray_menus.pause,
+            &tray_menus.autostart,
+            &tray_menus.shortcut,
+            &PredefinedMenuItem::separator(),
+            &tray_menus.uninstall,
+            &tray_menus.quit,
+        ])
+        .expect("không dựng được menu");
+    let bubble_menu = Menu::new();
+    let bubble_menus = BubbleMenus {
+        open: MenuItem::new("Mở trợ lý", true, None),
+        open_web: MenuItem::new("Mở SVN ERP trên trình duyệt", true, None),
+        settings: MenuItem::new("Cài đặt", true, None),
+        quit: MenuItem::new("Thoát trợ lý", true, None),
+        menu: bubble_menu,
+    };
+    bubble_menus
+        .menu
+        .append_items(&[&bubble_menus.open, &bubble_menus.open_web, &bubble_menus.settings, &PredefinedMenuItem::separator(), &bubble_menus.quit])
+        .expect("không dựng được menu");
+
+    let runtime_state = match runtime::detect() {
+        Some(version) => {
+            log::info(&format!("WebView2 Runtime {version}"));
+            RuntimeState::Ready(version)
+        }
+        None => RuntimeState::Missing("chưa cài".into()),
+    };
+    let mut panel = Panel::default();
+    panel.pinned = pinned;
+    let app = App {
+        core,
+        base_url,
+        proxy: proxy.clone(),
+        icon_path,
+        tray: None,
+        tray_menu,
+        tray_menus,
+        bubble_menus,
+        fallback: Vec::new(),
+        bubble: None,
+        panel_window: None,
+        panel,
+        runtime: runtime_state,
+        dot: false,
+        was_linked: true,
+        chat_focused: false,
+        chat_error: None,
+        save_size_at: None,
+        keep_visible_at: None,
+        placing: false,
+        hook: HWINEVENTHOOK::default(),
+    };
+    let _primary = primary; // giữ mutex tới khi thoát
+    let mut app = Some(app);
+
+    event_loop.run(move |event, target, control_flow| {
+        let Some(state) = app.as_mut() else {
+            *control_flow = ControlFlow::Exit;
+            return;
+        };
+        *control_flow = match state.next_deadline() {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        };
+        match event {
+            Event::NewEvents(StartCause::Init) => {
+                state.tray = Some(
+                    TrayIconBuilder::new()
+                        .with_menu(Box::new(state.tray_menu.clone()))
+                        .with_menu_on_left_click(false)
+                        .with_tooltip("SVN ERP · trợ lý")
+                        .with_icon(tray_icon_image(false))
+                        .build()
+                        .expect("không dựng được biểu tượng khay"),
+                );
+                state.create_bubble();
+                state.hook = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
+                if matches!(state.runtime, RuntimeState::Missing(_)) {
+                    // Thiếu WebView2 (Windows 10 cũ): tự cài nền; trong lúc đó biểu tượng + menu rút gọn vẫn chạy.
+                    state.start_runtime_install(None);
+                }
+                if let Some(code) = pending_link.take() {
+                    state.core.send(Command::LinkWithCode { code, quiet: silent });
+                }
+                if action == StartupAction::ShowWindow && !silent {
+                    state.panel_event(target, PanelEvent::Show(None));
+                }
+                // Chạy lần đầu (vừa tự cài) mà chưa liên kết và không có mã: tự bắt đầu liên kết bằng luồng xin mã.
+                if first_run && !silent && !has_link_code && action == StartupAction::Normal && !state.core.is_linked() {
+                    state.core.send(Command::Link);
+                    state.panel_event(target, PanelEvent::Show(Some(Tab::Notification)));
+                }
+                state.refresh();
+            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(target),
+            Event::WindowEvent { window_id, event, .. } => {
+                let is_panel = state.panel_window.as_ref().is_some_and(|w| w.id() == window_id);
+                if !is_panel {
+                    return;
+                }
+                match event {
+                    // Alt+F4: thu khung (đóng và thu là một).
+                    WindowEvent::CloseRequested => state.panel_event(target, PanelEvent::Collapse),
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        state.refresh();
+                        if !state.placing {
+                            state.save_size_at = Some(Instant::now() + Duration::from_millis(600));
+                        }
+                    }
+                    WindowEvent::Moved(_) => {
+                        if !state.placing {
+                            state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
+                        }
+                    }
+                    WindowEvent::Focused(_) => state.update_chat_focus(),
+                    _ => {}
+                }
+            }
+            Event::UserEvent(user) => match user {
+                UserEvent::Changed => state.refresh(),
+                UserEvent::ShowPanel(tab) => state.panel_event(target, PanelEvent::Show(tab)),
+                UserEvent::OpenChat(chat_target) => state.panel_event(target, PanelEvent::OpenChat(chat_target)),
+                UserEvent::Forwarded(forwarded) => match forwarded {
+                    StartupAction::Link { code } => state.core.send(Command::LinkWithCode { code: Secret::new(code), quiet: false }),
+                    // Chạy lại shortcut/tệp khi đang chạy: đưa biểu tượng về chỗ nhìn thấy và sổ khung.
+                    _ => {
+                        state.keep_bubble_visible(false);
+                        state.panel_event(target, PanelEvent::Show(None));
+                    }
+                },
+                UserEvent::Ui(command) => state.on_ui(target, command, control_flow),
+                UserEvent::Bubble(BubbleEvent::Click) => state.panel_event(target, PanelEvent::BubbleClick),
+                UserEvent::Bubble(BubbleEvent::Menu) => state.show_bubble_menu(),
+                UserEvent::Bubble(BubbleEvent::Dropped) => {
+                    if let Some(bubble) = &state.bubble {
+                        if let Some(place) = place_of(bubble.rect(), &winsys::monitors()) {
+                            state.core.send(Command::SaveBubble(place));
+                        }
+                    }
+                }
+                UserEvent::Bubble(BubbleEvent::DisplayChanged) => {
+                    state.keep_bubble_visible(false);
+                    state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
+                }
+                UserEvent::Foreground => {
+                    if let Some(bubble) = &state.bubble {
+                        bubble.raise();
+                    }
+                    let outside = state.panel_window.as_ref().is_some_and(|w| w.is_visible()) && !winsys::foreground_is_ours();
+                    if outside {
+                        state.panel_event(target, PanelEvent::ClickOutside);
+                    }
+                    state.update_chat_focus();
+                }
+                UserEvent::Remote(kind, request) => state.on_remote(target, kind, request),
+                UserEvent::OpenCase(instance_id) => state.panel_event(target, PanelEvent::OpenCase(instance_id)),
+                UserEvent::CaseLoad(url) => {
+                    if let Some(window) = &mut state.panel_window {
+                        window.case_load(url.expose());
+                    }
+                    drop(url);
+                }
+                UserEvent::CaseError(next) => {
+                    log::warn(&format!("không xin được phiên cho {next}"));
+                    state.case_failed(target);
+                }
+                UserEvent::ChatLoad(url) => {
+                    if let Some(window) = &mut state.panel_window {
+                        if window.has_chat() {
+                            window.chat_load(url.expose());
+                        }
+                    }
+                    drop(url);
+                    state.refresh();
+                }
+                UserEvent::ChatReset => {
+                    if let Some(window) = &mut state.panel_window {
+                        window.chat_reset();
+                    }
+                    state.chat_error = None;
+                    state.refresh();
+                }
+                UserEvent::ChatError(message) => {
+                    let ready = state.panel_window.as_ref().is_some_and(|w| w.chat_ready());
+                    if !ready {
+                        state.chat_error = Some(message);
+                        state.refresh();
+                    }
+                }
+                UserEvent::Downloaded(path, ok) => match (path, ok) {
+                    (Some(path), true) => toast::downloaded(state.icon_path.as_deref(), &path),
+                    (_, false) => log::warn("tải tệp từ khung chat không thành công"),
+                    _ => {}
+                },
+                UserEvent::RuntimeInstalled(result) => {
+                    state.runtime = match result {
+                        Ok(version) => RuntimeState::Ready(version),
+                        Err(reason) => {
+                            log::warn(&format!("không cài được WebView2 Runtime: {reason}"));
+                            RuntimeState::Missing(reason)
+                        }
+                    };
+                    state.refresh();
+                }
+                UserEvent::ApplyUpdate(installer) => {
+                    if state.apply_update(&installer) {
+                        *control_flow = ControlFlow::Exit;
+                    }
+                }
+                UserEvent::Tray(TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) => {
+                    state.panel_event(target, PanelEvent::Show(None));
+                }
+                UserEvent::Tray(_) => {}
+                UserEvent::Menu(menu_event) => state.on_menu(target, menu_event.id, control_flow),
+                UserEvent::Exit => *control_flow = ControlFlow::Exit,
+            },
+            _ => {}
+        }
+        if *control_flow == ControlFlow::Exit {
+            if let Some(mut state) = app.take() {
+                state.flush_size();
+                if !state.hook.is_invalid() {
+                    unsafe {
+                        let _ = UnhookWinEvent(state.hook);
+                    }
+                }
+                state.panel_window = None;
+                state.bubble = None;
+                state.tray.take();
+                state.core.shutdown();
+            }
+        }
+    });
+}
+

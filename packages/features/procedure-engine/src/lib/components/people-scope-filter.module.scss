@@ -41,10 +41,10 @@
   left: 0;
   display: flex;
   flex-direction: column;
-  width: 340px;
+  width: 480px;
   max-width: 92vw;
-  height: 420px;
-  max-height: 70vh;
+  height: 560px;
+  max-height: min(72vh, 640px);
   border: 1px solid #d6dbe2;
   border-radius: 10px;
   background: #fff;
@@ -56,9 +56,9 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
-  font-size: var(--fs-small, 13px);
+  font-size: var(--fs-body, 14px);
 }
 
 .clear {
@@ -80,4 +80,5 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  padding: 12px 14px 14px;
 }

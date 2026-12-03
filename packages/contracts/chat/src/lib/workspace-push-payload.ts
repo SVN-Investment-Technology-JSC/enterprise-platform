@@ -1,0 +1,123 @@
+import { chatNoticeTag, type ChatPushMessage, type ChatPushRecalledMessage } from './contracts-chat.js';
+
+/**
+ * Thông báo đẩy (Web Push) cho chat của Workspace: chat từng công việc và trao đổi chung của dự án. Phần này chỉ đọc payload
+ * của sự kiện Workspace (không import module Workspace); người nhận do Workspace tính sẵn phía máy chủ.
+ */
+export const WORKSPACE_CHAT_MESSAGE_CREATED = 'workspace.chat.message.created';
+export const WORKSPACE_MENTION_CREATED = 'workspace.mention.created';
+export const WORKSPACE_CHAT_MESSAGE_DELETED = 'workspace.chat-message.deleted';
+export const WORKSPACE_PUSH_EVENTS = [WORKSPACE_CHAT_MESSAGE_CREATED, WORKSPACE_MENTION_CREATED, WORKSPACE_CHAT_MESSAGE_DELETED] as const;
+
+const EXCERPT_LENGTH = 100;
+const ICON = '/brand-icon-192.png';
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function ids(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0).map((id) => id.toLowerCase()))]
+    : [];
+}
+
+export interface WorkspacePushPayload {
+  readonly messageId: string;
+  /** Id kênh chat (chat_channels.id): dùng làm `conversationId` của thông báo và topic Web Push. */
+  readonly threadId: string;
+  /** Id công việc (hoặc dự án với trao đổi chung): `#chat/work/<id>` mở đúng luồng trong tab "Dự án & Công việc". */
+  readonly entityId: string;
+  readonly entityType: 'work_item' | 'project' | '';
+  readonly entityLabel: string;
+  readonly actorUserId: string;
+  readonly excerpt: string;
+  readonly hasAttachment: boolean;
+  /** Người nhận thông báo (đã loại người gửi và người tắt kênh; người được nhắc tên luôn có mặt). */
+  readonly recipientUserIds: string[];
+  /** Sự kiện nhắc tên: người nhận thấy "nhắc đến bạn". */
+  readonly mention: boolean;
+}
+
+/** Đọc payload `workspace.chat.message.created` hoặc `workspace.mention.created`; thiếu thông tin tối thiểu thì null. */
+export function parseWorkspacePushPayload(type: string, value: unknown): WorkspacePushPayload | null {
+  if (type !== WORKSPACE_CHAT_MESSAGE_CREATED && type !== WORKSPACE_MENTION_CREATED) return null;
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const mention = type === WORKSPACE_MENTION_CREATED;
+  const entityId = text(record.entityId);
+  if (!text(record.messageId) || !text(record.threadId) || !text(record.actorUserId) || !entityId) return null;
+  const entityType = record.entityType === 'project' ? 'project' : record.entityType === 'work_item' ? 'work_item' : '';
+  const excerpt = text(record.excerpt).trim();
+  return {
+    messageId: text(record.messageId),
+    threadId: text(record.threadId),
+    entityId,
+    entityType,
+    entityLabel: text(record.entityLabel).trim(),
+    actorUserId: text(record.actorUserId),
+    excerpt,
+    hasAttachment: !excerpt,
+    recipientUserIds: ids(mention ? record.mentionedUserIds : record.recipientUserIds),
+    mention,
+  };
+}
+
+/** Nội dung thông báo cho một người nhận: "Người gửi · nơi gửi" và đoạn trích 100 ký tự. */
+export function workspacePushMessageFor(payload: WorkspacePushPayload, actorName: string): ChatPushMessage {
+  const where =
+    payload.entityType === 'project'
+      ? payload.entityLabel
+        ? `Trao đổi chung · ${payload.entityLabel}`
+        : 'Trao đổi chung của dự án'
+      : payload.entityLabel || 'Trao đổi công việc';
+  const body = payload.excerpt
+    ? payload.excerpt.length > EXCERPT_LENGTH
+      ? `${payload.excerpt.slice(0, EXCERPT_LENGTH - 1).trimEnd()}…`
+      : payload.excerpt
+    : 'Đã gửi tệp đính kèm';
+  return {
+    type: 'chat.message',
+    tag: chatNoticeTag(payload.messageId),
+    title: `${actorName || 'Đồng nghiệp'} · ${where}${payload.mention ? ' nhắc đến bạn' : ''}`,
+    body,
+    conversationId: payload.threadId,
+    workId: payload.entityId,
+    url: `/dashboard#chat/work/${payload.entityId}`,
+    icon: ICON,
+  };
+}
+
+export interface WorkspaceDeletedPushPayload {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly entityId: string;
+  readonly actorUserId: string;
+  readonly recipientUserIds: string[];
+}
+
+export function parseWorkspaceDeletedPayload(value: unknown): WorkspaceDeletedPushPayload | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (!text(record.messageId) || !text(record.threadId) || !text(record.actorUserId)) return null;
+  return {
+    messageId: text(record.messageId),
+    threadId: text(record.threadId),
+    entityId: text(record.entityId),
+    actorUserId: text(record.actorUserId),
+    recipientUserIds: ids(record.recipientUserIds),
+  };
+}
+
+/** Thông báo thay thế khi tin bị xoá: cùng thẻ với thông báo của tin gốc, không mang tên người gửi hay nội dung. */
+export function workspaceDeletedPushMessageFor(payload: WorkspaceDeletedPushPayload): ChatPushRecalledMessage {
+  return {
+    type: 'chat.recalled',
+    tag: chatNoticeTag(payload.messageId),
+    title: 'Tin nhắn đã được xoá',
+    body: '',
+    conversationId: payload.threadId,
+    url: payload.entityId ? `/dashboard#chat/work/${payload.entityId}` : '/dashboard',
+    icon: ICON,
+  };
+}

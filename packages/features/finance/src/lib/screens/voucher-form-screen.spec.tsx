@@ -176,8 +176,8 @@ describe('Form tạo phiếu thu', () => {
     postMock
       .mockResolvedValueOnce({ id: 'v1', code: 'NHAP_PT_2610_0005', revision: 1, status: 'DRAFT' } as never)
       .mockRejectedValueOnce(
-        new FinanceApiError('Còn thiếu: Lý do thu, Tài khoản thu, Đối tượng thu.', 422, 'FINANCE_SUBMIT_INVALID', [
-          'Còn thiếu: Lý do thu, Tài khoản thu, Đối tượng thu.',
+        new FinanceApiError('Còn thiếu: Lý do thu, Tài khoản thu.', 422, 'FINANCE_SUBMIT_INVALID', [
+          'Còn thiếu: Lý do thu, Tài khoản thu.',
         ]),
       );
     render(<VoucherFormScreen kind="RECEIPT" />);
@@ -190,9 +190,9 @@ describe('Form tạo phiếu thu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }));
     const warning = await screen.findByRole('alert', { name: 'Phiếu còn thiếu thông tin' });
     expect(warning.textContent).toContain('Đã lưu nháp NHAP_PT_2610_0005 nhưng chưa gửi duyệt được.');
-    expect(warning.textContent).toContain('Còn thiếu: Lý do thu, Tài khoản thu, Đối tượng thu.');
-    // Ba ô còn trống được đánh dấu: lý do, tài khoản, đối tượng. Người nộp tiền không bắt buộc.
-    expect(screen.getAllByText('Chưa nhập: bắt buộc để duyệt ghi sổ')).toHaveLength(3);
+    expect(warning.textContent).toContain('Còn thiếu: Lý do thu, Tài khoản thu.');
+    // Hai ô còn trống được đánh dấu: lý do, tài khoản. Đối tượng thu và người nộp tiền không bắt buộc.
+    expect(screen.getAllByText('Chưa nhập: bắt buộc để duyệt ghi sổ')).toHaveLength(2);
     expect(postMock.mock.calls.map(([path]) => path)).toEqual(['/vouchers', '/vouchers/v1/submit']);
     expect(mockPush).not.toHaveBeenCalled();
   });
@@ -205,8 +205,8 @@ describe('Form tạo phiếu thu', () => {
     fireEvent.click(await screen.findByRole('option', { name: /Vietcombank/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
-    // Chỉ lý do, đối tượng, nội dung bị đánh dấu; người nhận, số tài khoản, ngân hàng để trống vẫn được.
-    expect(screen.getAllByText('Chưa nhập: bắt buộc để duyệt ghi sổ').length).toBe(3);
+    // Chỉ lý do, nội dung bị đánh dấu; đối tượng chi, người nhận, số tài khoản, ngân hàng để trống vẫn được.
+    expect(screen.getAllByText('Chưa nhập: bắt buộc để duyệt ghi sổ').length).toBe(2);
     expect(screen.getByText('Số tiền phải lớn hơn 0 để duyệt ghi sổ')).toBeTruthy();
   });
 

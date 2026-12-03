@@ -8,6 +8,8 @@ import { PlatformIdentityService } from './platform-identity.service.js';
 import { TenantLimitsController } from './tenant-limits.controller.js';
 import { TenantLimitsService } from './tenant-limits.js';
 import { TenantCoreAccess } from './tenant-core-access.js';
+import { DesktopDevicesController } from './desktop-devices.controller.js';
+import { DesktopDevicesService } from './desktop-devices.js';
 
 @Module({
   controllers: [
@@ -15,8 +17,15 @@ import { TenantCoreAccess } from './tenant-core-access.js';
     PlatformAccessController,
     TenantDeletionController,
     TenantLimitsController,
+    DesktopDevicesController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
+    // Trợ lý máy tính: thiết bị đã liên kết (bảng riêng, không đụng phiên của web/mobile).
+    provide: DesktopDevicesService,
+    useFactory: () => new DesktopDevicesService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
+      max: 3, application_name: 'enterprise-platform:desktop-devices-api',
+    })),
+  }, {
     provide: TenantDeletionService,
     useFactory: () => new TenantDeletionService(createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
       max: 4, application_name: 'enterprise-platform:tenant-deletion-api',
@@ -27,6 +36,6 @@ import { TenantCoreAccess } from './tenant-core-access.js';
       max: 2, application_name: 'enterprise-platform:tenant-limits-api',
     })),
   }],
-  exports: [PlatformIdentityService, TenantCoreAccess],
+  exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService],
 })
 export class PlatformIdentityModule {}

@@ -26,7 +26,6 @@ import {
   evaluateStepSla,
   isProcedureHistoryInstance,
   isProcedureHistoryOpen,
-  PROCEDURE_HISTORY_SOURCE_TYPE,
   undecomposedTemplateCount,
   undecomposedTemplateMessage,
   type ProcedureHistoryCounts,
@@ -84,6 +83,7 @@ import { stepCommentPrompt } from './comment-prompt';
 import { SubtaskPanel } from './subtask-panel';
 import type { TimelineEntry } from './instance-flow-view';
 import { instanceStatusLabel, ROLE_HUMAN_LABEL, STATUS_LABEL, STEP_STATUS_LABEL } from './workspace-board-options';
+import { ALL_STEPS, matchStepFilter, stepFilterOptions } from './step-filter';
 import { CaseLayoutA, CASE_LAYOUT_A_DOCK, type CaseOpenMode } from './case-layout-a/case-layout-a';
 import { StepPeopleProgress } from './case-layout-a/case-flow';
 import caseStyles from './case-layout-a/case-layout-a.module.scss';
@@ -382,11 +382,10 @@ export function WorkspaceBoard({
   const [filter, setFilter] = useState<Filter>(embedded ? 'all' : 'running');
   const [query, setQuery] = useState('');
   const [slaFilter, setSlaFilter] = useState<'all' | ProcedureSlaView['state']>('all');
-  const [source, setSource] = useState<
-    'all' | 'manual' | 'maintenance_occurrence' | 'auto_from_parent' | typeof PROCEDURE_HISTORY_SOURCE_TYPE
-  >('all');
   /** Lọc theo người tạo: id các nhân viên (tích phòng ban là chọn mọi người trong phòng); rỗng là không lọc. */
   const [peopleScope, setPeopleScope] = useState<string[]>([]);
+  /** Lọc theo bước hồ sơ đang đứng (tên bước, gom mọi quy trình); `all` là không lọc. */
+  const [stepName, setStepName] = useState<string>(ALL_STEPS);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
@@ -404,8 +403,8 @@ export function WorkspaceBoard({
     setFilter((current) =>
       current === 'all' || current === target.status ? current : (target.status as Filter),
     );
-    setSource('all');
     setSlaFilter('all');
+    setStepName(ALL_STEPS);
     setFrom('');
     setTo('');
     setQuery('');
@@ -442,7 +441,8 @@ export function WorkspaceBoard({
   const published = definitions.filter((item) => item.status === 'published');
   const roleLabels = useMemo(() => subjectRoleLabels(organization), [organization]);
 
-  const visible = useMemo(() => {
+  /** Hồ sơ khớp mọi bộ lọc TRỪ ô "Bước": để ô "Bước" đếm số hồ sơ của từng bước trong đúng phần đang xem. */
+  const beforeStep = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const fromTime = from ? new Date(`${from}T00:00:00`).getTime() : undefined;
     const toTime = to ? new Date(`${to}T23:59:59.999`).getTime() : undefined;
@@ -465,7 +465,6 @@ export function WorkspaceBoard({
         return false;
       }
 
-      if (source !== 'all' && (instance.sourceType ?? 'manual') !== source) return false;
       if (slaFilter !== 'all' && evaluateInstanceSla(instance).state !== slaFilter) return false;
 
       const started = Date.parse(instance.startedAt);
@@ -482,7 +481,12 @@ export function WorkspaceBoard({
 
     // Mới mở đơn trước (thứ tự mặc định của bảng hồ sơ).
     return [...matched].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
-  }, [filter, layoutA, instances, actorId, query, source, slaFilter, peopleScope, from, to]);
+  }, [filter, layoutA, instances, actorId, query, slaFilter, peopleScope, from, to]);
+  const stepOptions = useMemo(() => stepFilterOptions(beforeStep, definitions), [beforeStep, definitions]);
+  const visible = useMemo(
+    () => (stepName === ALL_STEPS ? beforeStep : beforeStep.filter((instance) => matchStepFilter(instance, stepName))),
+    [beforeStep, stepName],
+  );
 
   // Lịch sử 1Office: không nằm trong `instances` (máy chạy quy trình không nạp chúng); server lọc theo người xem và cắt
   // trang. Chỉ có ở các tab hồ sơ đã đóng, và khi bộ lọc phụ không loại chúng (lịch sử không có SLA, nguồn riêng).
@@ -498,10 +502,11 @@ export function WorkspaceBoard({
     Boolean(loadHistory) &&
     !embedded &&
     (filter === 'completed' || filter === 'cancelled' || filter === 'all') &&
-    (source === 'all' || source === PROCEDURE_HISTORY_SOURCE_TYPE) &&
     (slaFilter === 'all' || slaFilter === 'none') &&
     // Lịch sử 1Office không có người tạo theo sơ đồ tổ chức của hệ thống: đang lọc theo người thì không trộn vào.
-    peopleScope.length === 0;
+    peopleScope.length === 0 &&
+    // Lịch sử 1Office không có bước theo quy trình của hệ thống.
+    stepName === ALL_STEPS;
   useEffect(() => {
     if (!loadHistory || embedded) return;
     let live = true;
@@ -515,7 +520,7 @@ export function WorkspaceBoard({
   }, [loadHistory, embedded]);
   useEffect(() => {
     setHistoryOffset(0);
-  }, [filter, query, from, to, source, slaFilter, peopleScope]);
+  }, [filter, query, from, to, slaFilter, peopleScope, stepName]);
   useEffect(() => {
     if (!loadHistory || !showHistory) return;
     let live = true;
@@ -561,8 +566,8 @@ export function WorkspaceBoard({
         setHistoryOpened(found);
         // Hồ sơ còn đang xử lý ở 1Office không thuộc tab "Đang xử lý" (việc tới lượt mình trên ERP): mở ở "Tất cả".
         setFilter(isProcedureHistoryOpen(found) ? 'all' : (found.status as Filter));
-        setSource('all');
         setSlaFilter('all');
+        setStepName(ALL_STEPS);
         setFrom('');
         setTo('');
         setQuery('');
@@ -601,7 +606,11 @@ export function WorkspaceBoard({
   const paged = visible.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const filtersActive =
-    source !== 'all' || slaFilter !== 'all' || peopleScope.length > 0 || Boolean(from) || Boolean(to);
+    slaFilter !== 'all' ||
+    stepName !== ALL_STEPS ||
+    peopleScope.length > 0 ||
+    Boolean(from) ||
+    Boolean(to);
 
   // Hồ sơ đang mở tìm trong TOÀN BỘ danh sách, không chỉ phần khớp bộ lọc: nạp lại ngầm (thời gian thực / định kỳ) mà
   // hồ sơ rời bộ lọc (vd vừa hoàn tất khi đang ở "Đang xử lý") thì vẫn giữ nguyên hồ sơ đó cùng ý kiến đang gõ, không
@@ -934,8 +943,8 @@ export function WorkspaceBoard({
     setSlaFilter((value || 'all') as typeof slaFilter);
     setPage(1);
   };
-  const changeSource = (value: string) => {
-    setSource((value || 'all') as typeof source);
+  const changeStepName = (value: string) => {
+    setStepName(value || ALL_STEPS);
     setPage(1);
   };
   const changePeopleScope = (next: string[]) => {
@@ -950,7 +959,7 @@ export function WorkspaceBoard({
   const resetFilters = () => {
     setFilter('all');
     setSlaFilter('all');
-    setSource('all');
+    setStepName(ALL_STEPS);
     setPeopleScope([]);
     setFrom('');
     setTo('');
@@ -1905,8 +1914,7 @@ export function WorkspaceBoard({
           onQuery: changeQuery,
           slaFilter,
           onSlaFilter: changeSlaFilter,
-          source,
-          onSource: changeSource,
+          step: { value: stepName, options: stepOptions, onChange: changeStepName },
           people: <PeopleScopeFilter organization={organization} selected={peopleScope} onChange={changePeopleScope} />,
           canReset,
           onReset: resetFilters,

@@ -41,6 +41,7 @@ import {
 import { AppIcon, useBrandSlot, type AppIconProps } from './brand-slots';
 import {
   BrowserNotificationClient,
+  type RealtimeClientKind,
   normalizeNotificationPreference,
   type NotificationClient,
   type NotificationGroup,
@@ -116,12 +117,20 @@ const NotificationContext = createContext<RealtimeNotificationsValue | null>(nul
 export interface NotificationProviderProps {
   readonly children: ReactNode;
   readonly client?: NotificationClient;
+  /** Bật toast cho thông báo mới (mặc định có). Cửa sổ chat của trợ lý máy tính tắt: app tự báo bằng thông báo Windows. */
+  readonly toasts?: boolean;
+  /** Nhãn loại máy khách gửi trong handshake realtime (xem `RealtimeClientKind`); vắng thì như web thường. */
+  readonly realtimeClient?: RealtimeClientKind;
+  /** Gọi khi máy chủ thu hồi phiên qua socket (ngoài việc người dùng tự đăng xuất). */
+  readonly onSessionRevoked?: (reason?: string) => void;
 }
 
-export function NotificationProvider({ children, client: suppliedClient }: NotificationProviderProps) {
+export function NotificationProvider({ children, client: suppliedClient, toasts = true, onSessionRevoked, realtimeClient }: NotificationProviderProps) {
+  const options = useRef({ toasts, onSessionRevoked });
+  options.current = { toasts, onSessionRevoked };
   const client = useMemo(
-    () => suppliedClient ?? new BrowserNotificationClient(),
-    [suppliedClient],
+    () => suppliedClient ?? new BrowserNotificationClient(undefined, realtimeClient),
+    [realtimeClient, suppliedClient],
   );
   const [state, setReactState] = useState<NotificationState>(initialState);
   const stateRef = useRef<NotificationState>(initialState);
@@ -228,6 +237,7 @@ export function NotificationProvider({ children, client: suppliedClient }: Notif
       // cho chúng, kể cả khi thông báo đang chưa đọc (đó không phải thông báo mới).
       if (
         notification &&
+        options.current.toasts &&
         eventData(event).toastEnabled !== false &&
         !notification.readAt &&
         shouldToast(notification, stateRef.current.preferences)
@@ -301,7 +311,10 @@ export function NotificationProvider({ children, client: suppliedClient }: Notif
             registerRealtimeSender(undefined);
             commit((current) => ({ ...current, connected: false }));
             // Người dùng tự đăng xuất thì không cần giải thích; chỉ báo khi phiên bị thu hồi từ phía quản trị.
-            if (reason !== 'logout') toast.error('Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.');
+            if (reason !== 'logout') {
+              if (options.current.onSessionRevoked) options.current.onSessionRevoked(reason);
+              else toast.error('Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.');
+            }
           },
         });
         // Cho các màn hình khác gửi tín hiệu tạm (ví dụ "đang nhập") qua socket này.

@@ -38,7 +38,7 @@
   flex: none;
   place-items: center;
   width: 30px;
-  height: 36px;
+  height: 34px;
   border: 0;
   background: transparent;
   color: var(--ept-neutral-500, #64748b);
@@ -52,7 +52,8 @@
   gap: 8px;
   min-width: 0;
   padding: 8px 8px 8px 0;
-  font-size: calc(var(--fs-body, 14px) + 1.5px);
+  font-size: var(--fs-body, 14px);
+  line-height: 1.4;
   cursor: pointer;
 }
 
@@ -67,7 +68,8 @@
   gap: 8px;
   padding: 8px 10px 8px 14px;
   border-radius: 6px;
-  font-size: calc(var(--fs-body, 14px) + 1px);
+  font-size: var(--fs-body, 14px);
+  line-height: 1.4;
   cursor: pointer;
 }
 
@@ -81,8 +83,10 @@
 }
 
 .treeWrap input[type='checkbox'] {
-  width: 19px;
-  height: 19px;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
   accent-color: var(--ept-info-500, #2563eb);
 }
 
@@ -93,6 +97,7 @@
 }
 
 .personMeta {
+  flex: none;
   max-width: 45%;
   color: var(--ept-neutral-500, #64748b);
   font-size: var(--fs-small, 13px);
@@ -100,10 +105,14 @@
 }
 
 .count {
+  flex: none;
+  min-width: 2.5em;
   margin-left: auto;
   color: var(--ept-neutral-500, #64748b);
-  font-size: calc(var(--fs-small, 13px) + 0.5px);
+  font-size: var(--fs-small, 13px);
   font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .looseBlock {
@@ -163,10 +172,10 @@
 .searchBox input {
   flex: 1;
   min-width: 0;
-  height: 42px;
+  height: 38px;
   border: 0;
   outline: none;
-  font-size: calc(var(--fs-body, 14px) + 1px);
+  font-size: var(--fs-body, 14px);
   background: transparent;
 }
 

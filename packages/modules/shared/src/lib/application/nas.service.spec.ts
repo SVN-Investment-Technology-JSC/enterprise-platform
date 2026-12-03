@@ -140,6 +140,17 @@ function setup(options: { connection?: Partial<NasConnectionRow> | null } = {}) 
         ],
       };
     },
+    search: async (_credentials, folder, pattern, options) => {
+      calls.push(`search ${folder} ${pattern} ${options.limit}`);
+      return {
+        complete: pattern !== 'dài',
+        entries: [
+          { name: 'HĐ 01.pdf', path: `${folder}/2025/HĐ 01.pdf`, isDir: false, sizeBytes: 10 },
+          { name: 'HĐ mẫu', path: `${folder}/HĐ mẫu`, isDir: true },
+          { name: 'HĐ cũ.pdf', path: `${folder}/@eaDir/HĐ cũ.pdf`, isDir: false },
+        ],
+      };
+    },
     createFolder: async (_c, parent, name) => void calls.push(`mkdir ${parent} ${name}`),
     rename: async (_c, path, name) => void calls.push(`rename ${path} ${name}`),
     remove: async (_c, path) => void calls.push(`remove ${path}`),
@@ -247,6 +258,20 @@ describe('NasService – duyệt và thao tác tệp', () => {
     const off = setup({ connection: { enabled: false } });
     await expect(off.service.overview(actor())).resolves.toEqual({ enabled: false, label: '', shares: [] });
     await expect(off.service.list(actor(), 'SAVINA', '')).rejects.toBeInstanceOf(SharedNasNotFoundError);
+  });
+
+  it('tìm kiếm: đường dẫn tương đối từ thư mục chia sẻ, bỏ mục hệ thống, kiểm tra từ khoá, đúng quyền, báo kết quả chưa đủ', async () => {
+    const { service, calls } = await synced();
+    const found = await service.search(actor(), 'SAVINA', 'HỢP ĐỒNG 2025/', '  hđ   01 ');
+    expect(calls).toContain('search /SAVINA/HỢP ĐỒNG 2025 hđ 01 200');
+    expect(found).toMatchObject({ share: 'SAVINA', path: 'HỢP ĐỒNG 2025', query: 'hđ 01', truncated: false });
+    expect(found.entries.map((entry) => entry.path)).toEqual(['HỢP ĐỒNG 2025/2025/HĐ 01.pdf', 'HỢP ĐỒNG 2025/HĐ mẫu']);
+    expect((await service.search(actor(), 'SAVINA', '', 'dài')).truncated).toBe(true);
+    await expect(service.search(actor(), 'SAVINA', '', ' a ')).rejects.toBeInstanceOf(SharedValidationError);
+    await expect(service.search(actor(), 'SAVINA', '', 'x'.repeat(101))).rejects.toBeInstanceOf(SharedValidationError);
+    await expect(service.search(actor(), 'SAVINA', '../KINH DOANH', 'abc')).rejects.toBeInstanceOf(SharedValidationError);
+    await expect(service.search(actor(), 'KINH DOANH', '', 'abc')).rejects.toThrow(/không có quyền vào/);
+    await expect(service.search(actor(), 'docker', '', 'abc')).rejects.toBeInstanceOf(SharedNasNotFoundError);
   });
 
   it('liệt kê: đường dẫn tương đối, ẩn thư mục hệ thống; chặn thư mục không ánh xạ, không quyền, đường dẫn thoát ra ngoài', async () => {

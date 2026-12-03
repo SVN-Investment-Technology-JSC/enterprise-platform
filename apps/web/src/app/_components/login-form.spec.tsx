@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { LoginForm } from './login-form';
+import { LoginForm, loginDestination, safeNextPath } from './login-form';
 
 const replace = jest.fn();
 const refresh = jest.fn();
@@ -133,4 +133,107 @@ describe('LoginForm', () => {
     expect(passwordInput.type).toBe('text');
     expect(screen.getByRole('button', { name: 'Ẩn mật khẩu' })).toBeDefined();
   });
+
+  it('đăng nhập xong quay lại trang liên kết trợ lý (kèm mã) nếu có ?next=', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      text: jest.fn().mockResolvedValue(JSON.stringify({ redirectTo: '/dashboard' })),
+    });
+    window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant%3Fcode%3DABCD-2345');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@savina.com' } });
+      fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+      await waitFor(() => expect(replace).toHaveBeenCalledWith('/account/desktop-assistant?code=ABCD-2345'));
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('safeNextPath chỉ nhận đúng trang trợ lý, từ chối địa chỉ ngoài và trang khác', () => {
+    expect(safeNextPath('/account/desktop-assistant')).toBe('/account/desktop-assistant');
+    expect(safeNextPath('/account/desktop-assistant?code=ABCD-2345')).toBe('/account/desktop-assistant?code=ABCD-2345');
+    for (const bad of [null, '', 'https://evil.test/account/desktop-assistant', '//evil.test', '/account', '/account/desktop-assistantx', '/account/desktop-assistant//evil', '/dashboard', '/account/desktop-assistant?x=' + 'a'.repeat(300)]) {
+      expect(safeNextPath(bad)).toBeUndefined();
+    }
+  });
+
+  describe('lời mời cài trợ lý ở trang đăng nhập', () => {
+    const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+
+    beforeEach(() => {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(WINDOWS);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('trang đăng nhập doanh nghiệp (assistantInvite) hiện thẻ mời trên Windows, nằm cùng cột với form', async () => {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
+      const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' }, { timeout: 3000 });
+      expect(card.closest('section')?.contains(screen.getByLabelText('Email'))).toBe(true);
+      expect(screen.getByRole('button', { name: 'Đồng ý cài trợ lý' })).toBeTruthy();
+    });
+
+    it('trang quản trị nền tảng và trang không bật assistantInvite thì không có thẻ mời', async () => {
+      const { unmount } = render(<LoginForm portal="platform" eyebrow="Platform Admin" title="Quản trị nền tảng" />);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(screen.queryByRole('complementary')).toBeNull();
+      unmount();
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
+
+    it('không hiện trên máy không phải Windows', async () => {
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15');
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
+  });
+
+  it('safeNextPath nhận trang chat và trang xử lý hồ sơ của trợ lý, từ chối biến thể lạ', () => {
+    expect(safeNextPath('/desktop/chat')).toBe('/desktop/chat');
+    expect(safeNextPath('/desktop/chat?tab=work&embed=1')).toBe('/desktop/chat?tab=work&embed=1');
+    expect(safeNextPath('/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1')).toBe('/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
+    for (const bad of ['/desktop', '/desktop/chatx', '/desktop/chat/../dashboard', '/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001', '/modules/procedure/desktop/xu-ly/abc', '/modules/procedure/desktop/xu-ly/', '/modules/procedure/other', 'https://evil.test/desktop/chat', '/desktop/chat?x=//evil']) {
+      expect(safeNextPath(bad)).toBeUndefined();
+    }
+  });
+
+  it('đích sau đăng nhập: trang của app module Quy trình thì điều hướng hẳn qua cổng, còn lại chuyển trang mềm', () => {
+    const path = '/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1';
+    expect(loginDestination(path, '/dashboard')).toEqual({ path, hard: true });
+    expect(loginDestination('/desktop/chat?embed=1', '/dashboard')).toEqual({ path: '/desktop/chat?embed=1', hard: false });
+    expect(loginDestination(undefined, '/dashboard')).toEqual({ path: '/dashboard', hard: false });
+  });
+
+  it('trang đăng nhập hiện trong cửa sổ của trợ lý (next=/desktop/...): báo app session-expired để app tự đăng nhập lại', () => {
+    const postMessage = jest.fn();
+    (window as unknown as { chrome?: unknown }).chrome = { webview: { postMessage } };
+    window.history.pushState({}, '', '/login?next=%2Fdesktop%2Fchat%3Fembed%3D1');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      expect(postMessage).toHaveBeenCalledWith({ type: 'session-expired' });
+    } finally {
+      delete (window as unknown as { chrome?: unknown }).chrome;
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('trang đăng nhập thường (không có app, hoặc next khác): không gửi gì', () => {
+    const postMessage = jest.fn();
+    (window as unknown as { chrome?: unknown }).chrome = { webview: { postMessage } };
+    window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as { chrome?: unknown }).chrome;
+      window.history.pushState({}, '', '/');
+    }
+  });
 });
+

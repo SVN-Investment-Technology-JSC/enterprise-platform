@@ -1,0 +1,1504 @@
+//! Bộ điều phối của trợ lý: liên kết tài khoản → kết nối realtime → nhận thông báo → ghi vào danh sách → báo (nếu cần) → bù
+//! thông báo bỏ lỡ. Không phụ thuộc hệ điều hành: phần của Windows (thông báo, mở trình duyệt, kho khoá, tự chạy) đi qua các giao
+//! diện `Platform`, `TokenStore`, `UiSink`, nên chạy và kiểm thử được trên mọi máy.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::sync::{mpsc, watch, Notify};
+use tokio::task::JoinHandle;
+
+use crate::account::{self, CodeOwner, CurrentAccount, SwitchDecision, SwitchRequest};
+use crate::api::{self, Api, ApiError, NoticePage, PollResult};
+use crate::chat::{self, BridgeMessage, ChatTab, ChatTarget};
+use crate::clock;
+use crate::geometry::{BubblePlace, PanelSize};
+use crate::log;
+use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
+use crate::policy::{self, Plan, ToastPlanner};
+use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
+use crate::secret::Secret;
+use crate::settings::Settings;
+use crate::store::{NoticeStore, MAX_IN_MEMORY, MAX_PER_CATEGORY};
+use crate::update::{self, UpdateTiming};
+
+/// Một "cửa sổ" hiển thị mặc định 30 mục mới nhất; cuộn xuống nới thêm mỗi lần bấy nhiêu mục.
+pub const PAGE: usize = 30;
+
+/// Kho khoá thiết bị (Windows: Credential Manager). Khoá không bao giờ ghi vào tệp thường.
+pub trait TokenStore: Send + Sync {
+    fn load(&self) -> Option<String>;
+    fn save(&self, token: &str) -> Result<(), String>;
+    fn clear(&self);
+}
+
+#[derive(Default)]
+pub struct MemoryTokenStore(Mutex<Option<String>>);
+
+impl TokenStore for MemoryTokenStore {
+    fn load(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn save(&self, token: &str) -> Result<(), String> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.to_owned());
+        Ok(())
+    }
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// Bấm vào thông báo Windows thì làm gì.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastTarget {
+    /// Mở đường dẫn tương đối của ERP.
+    Link(String),
+    /// Sổ khung trợ lý ra (tab Thông báo).
+    List,
+    /// Sổ khung ra ở tab chat, đúng đoạn chat (không mở trình duyệt).
+    Chat(ChatTarget),
+    /// Sổ khung ra ở trang xử lý hồ sơ quy trình (giai đoạn 2).
+    Case(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastSpec {
+    pub title: String,
+    pub body: String,
+    pub target: ToastTarget,
+}
+
+/// Việc của hệ điều hành.
+pub trait Platform: Send + Sync {
+    fn toast(&self, spec: ToastSpec);
+    fn open_url(&self, url: &str);
+    fn set_autostart(&self, enabled: bool);
+    /// Sổ khung ra ở tab chat, đúng đoạn (bấm dòng chat trong danh sách).
+    fn open_chat(&self, _target: ChatTarget) {}
+    /// Cho WebView chat mở địa chỉ đổi phiên (mục 5b). Địa chỉ chứa mã dùng một lần: KHÔNG ghi nhật ký.
+    fn chat_load(&self, _url: &str) {}
+    /// Tài khoản bị gỡ/đổi: xoá cookie phiên web của WebView chat, về trang trống.
+    fn chat_reset(&self) {}
+    /// Không xin được phiên chat (mạng/server lỗi; app tự thử lại): để khung hiện thẻ "không tải được".
+    fn chat_error(&self, _message: &str) {}
+    /// Sổ khung ra (tab Thông báo) để người dùng thấy hộp xác nhận chuyển tài khoản.
+    fn request_panel(&self) {}
+    /// Sổ khung ra ở trang xử lý hồ sơ quy trình `instance_id` (bấm dòng chuông/toast của hồ sơ).
+    fn open_case(&self, _instance_id: &str) {}
+    /// Địa chỉ đổi phiên cho WebView xử lý hồ sơ (chứa mã dùng một lần: KHÔNG ghi nhật ký).
+    fn case_load(&self, _url: &str) {}
+    /// Không mở được trang xử lý hồ sơ (`next` là trang đã xin): app mở hồ sơ bằng trình duyệt như cũ.
+    fn case_error(&self, _next: &str) {}
+    /// Số giây người dùng không đụng bàn phím/chuột (để chỉ tự cập nhật khi rảnh).
+    fn idle_secs(&self) -> u64 {
+        u64::MAX
+    }
+    /// Chạy bộ cài mới đã kiểm (`--install --silent --update`) rồi thoát app.
+    fn apply_update(&self, _installer: &Path) {}
+}
+
+/// Báo cho giao diện biết trạng thái đã đổi (giao diện tự lấy `Core::snapshot`).
+pub trait UiSink: Send + Sync {
+    fn changed(&self);
+}
+
+pub struct CoreConfig {
+    pub base_url: String,
+    /// Thư mục dữ liệu (`notices.json`, `settings.json`).
+    pub dir: PathBuf,
+    pub device_name: String,
+    /// Hệ điều hành gửi server khi liên kết (vd `windows 11 (23H2, build 22631)`).
+    pub os: String,
+    /// Lịch tự cập nhật (mục 5e).
+    pub update: UpdateTiming,
+}
+
+pub struct CoreDeps {
+    pub tokens: Arc<dyn TokenStore>,
+    pub platform: Arc<dyn Platform>,
+    pub ui: Arc<dyn UiSink>,
+}
+
+/// Lệnh gửi cho bộ điều phối.
+#[derive(Debug)]
+pub enum Command {
+    /// Liên kết bằng cách xin mã rồi chờ người dùng đồng ý trên web (mục 1a).
+    Link,
+    /// Liên kết bằng mã đã duyệt sẵn từ web (mục 1b). `quiet`: không hiện thông báo "đã sẵn sàng" (triển khai hàng loạt).
+    LinkWithCode { code: Secret, quiet: bool },
+    CancelLink,
+    Unlink,
+    OpenNotice(String),
+    MarkRead(String),
+    MarkAll(Category),
+    SetAlert(Category, bool),
+    PauseSecs(u64),
+    PauseUntil(u64),
+    Resume,
+    SetAutostart(bool),
+    /// Từ các tác vụ nền (nội bộ).
+    Realtime(Event),
+    Connection(bool),
+    Revoked(String),
+    Linked { token: Secret, user_name: String, user_id: Option<String>, quiet: bool },
+    /// Mã đã mô tả xong (nội bộ): hỏi người dùng hay đổi ngay.
+    CodeDescribed { code: Secret, quiet: bool, owner: Option<CodeOwner>, seq: u64 },
+    /// Người dùng trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
+    ConfirmSwitch(bool),
+    Missed(Vec<Notice>),
+    CatchUpDone { ok: bool },
+    /// Cuộn gần cuối danh sách của một mục: nới cửa sổ thêm `PAGE` mục, và lấy trang cũ hơn từ server nếu máy hết mục.
+    More(Category),
+    /// Đóng cửa sổ danh sách: lần mở sau về 30 mục.
+    ResetWindows,
+    /// Kết quả lấy trang cũ hơn (nội bộ).
+    Older { category: Category, result: Result<NoticePage, ApiError> },
+    /// Tin từ trang chat (cầu nối 5a, đã kiểm dạng).
+    Bridge(BridgeMessage),
+    /// Khung đang hiện, đang được chọn và đang hiện trang chat (để không bắn toast cho đoạn người dùng đang đọc).
+    ChatFocus(bool),
+    /// Xin phiên web mới cho WebView chat rồi mở `next` (đường dẫn `/desktop/...`).
+    ChatSession { next: String },
+    /// Kết quả xin phiên (nội bộ).
+    ChatSessionDone { next: String, result: Result<Secret, ApiError> },
+    /// Trang xử lý hồ sơ đã chạy được (thôi đếm lần xin phiên thất bại của trang hồ sơ).
+    CaseReady,
+    SetPinned(bool),
+    SaveBubble(BubblePlace),
+    SavePanelSize { key: String, size: PanelSize },
+    /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
+    CheckUpdate,
+    /// Đóng dòng "Đã cập nhật trợ lý lên bản X".
+    DismissUpdated,
+    /// Trạng thái tự cập nhật (nội bộ).
+    UpdateProgress(UpdateView),
+    Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "state")]
+pub enum LinkView {
+    Idle,
+    Waiting { user_code: String, verify_url: String },
+    Failed { message: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub occurred_at: String,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryView {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub unread: usize,
+    pub alert: bool,
+    /// Chỉ phần "cửa sổ" (mới → cũ), mặc định 30 mục; `unread` ở trên vẫn tính trên TOÀN BỘ kho.
+    pub items: Vec<ItemView>,
+    /// Còn mục chưa hiện: trên máy hoặc có thể còn trên server.
+    pub has_more: bool,
+    /// Đang lấy trang cũ hơn từ server.
+    pub loading_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateView {
+    /// `idle` | `checking` | `downloading` | `waiting` (chờ người dùng rảnh) | `installing` | `upToDate` | `failed`.
+    pub state: &'static str,
+    /// Bản mới nhất server báo (nếu đã hỏi được).
+    pub latest: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatus {
+    pub current: &'static str,
+    #[serde(flatten)]
+    pub view: UpdateView,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUnreadView {
+    pub internal: usize,
+    pub work: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub linked: bool,
+    pub connected: bool,
+    pub account_name: Option<String>,
+    pub link: LinkView,
+    pub unread_total: usize,
+    pub categories: Vec<CategoryView>,
+    pub paused_until: Option<u64>,
+    pub paused: bool,
+    pub autostart: bool,
+    pub now_secs: u64,
+    /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
+    pub chat_unread: ChatUnreadView,
+    /// Huy hiệu của biểu tượng nổi: Thông báo + Chat nội bộ + Chat công việc.
+    pub badge_total: usize,
+    /// Đang chờ người dùng xác nhận chuyển sang tài khoản khác (mã liên kết từ web khi máy đã gắn tài khoản khác).
+    pub switch_request: Option<SwitchRequest>,
+    /// Phiên bản đang chạy, bản mới nhất, trạng thái tự cập nhật.
+    pub update: UpdateStatus,
+    /// Vừa tự cập nhật lên bản này (hiện một dòng trong tab Thông báo tới khi người dùng đóng).
+    pub updated_to: Option<String>,
+}
+
+enum LinkState {
+    Idle,
+    Waiting { user_code: String, verify_url: String },
+    Failed(String),
+}
+
+struct State {
+    store: NoticeStore,
+    settings: Settings,
+    planner: ToastPlanner,
+    linked: bool,
+    connected: bool,
+    link: LinkState,
+    /// Số thông báo bỏ lỡ (mới, mục đang bật) gom trong lúc bù, để báo một lần khi xong.
+    missed_new: usize,
+    catching_up: bool,
+    /// Cửa sổ hiển thị của từng mục (mặc định `PAGE`).
+    windows: HashMap<Category, usize>,
+    /// Server đã báo còn mục cũ hơn hay không, ở lần hỏi gần nhất (chưa hỏi lần nào thì không có).
+    server_more: HashMap<Category, bool>,
+    /// Các mục đang lấy trang cũ hơn (chống gọi trùng).
+    loading_more: HashSet<Category>,
+    /// Số chưa đọc trang chat báo (nội bộ, công việc); `None` khi trang chưa báo.
+    chat_unread: Option<(u32, u32)>,
+    /// Đoạn chat đang mở trong trang chat và trang có đang hiện không (tin `active`).
+    chat_active: Option<ChatTarget>,
+    chat_page_visible: bool,
+    /// Khung đang hiện + được chọn + đang hiện trang chat.
+    chat_focused: bool,
+    /// Đang xin phiên web.
+    /// Đang xin phiên: [khung chat, trang hồ sơ].
+    session_busy: [bool; 2],
+    /// Số lần xin phiên liên tiếp chưa thấy trang chat chạy được (chặn vòng lặp hết hạn → xin lại).
+    session_failures: [u32; 2],
+    update: UpdateView,
+    updated_to: Option<String>,
+    /// Mã liên kết chờ người dùng xác nhận chuyển tài khoản (bí mật; ghi đè bằng 0 khi bỏ) và câu hỏi hiện trên giao diện.
+    pending_switch: Option<(Secret, bool, SwitchRequest)>,
+    /// Số thứ tự lần nhận mã liên kết gần nhất: kết quả mô tả của mã cũ đến muộn thì bỏ (mã mới nhất thắng).
+    switch_seq: u64,
+}
+
+impl State {
+    fn new(store: NoticeStore, settings: Settings, linked: bool) -> State {
+        State {
+            store,
+            settings,
+            planner: ToastPlanner::default(),
+            linked,
+            connected: false,
+            link: LinkState::Idle,
+            missed_new: 0,
+            catching_up: false,
+            windows: HashMap::new(),
+            server_more: HashMap::new(),
+            loading_more: HashSet::new(),
+            chat_unread: None,
+            chat_active: None,
+            chat_page_visible: false,
+            chat_focused: false,
+            session_busy: [false; 2],
+            session_failures: [0; 2],
+            update: UpdateView { state: "idle", latest: None, message: None },
+            updated_to: None,
+            pending_switch: None,
+            switch_seq: 0,
+        }
+    }
+
+    fn chat_unread_view(&self) -> ChatUnreadView {
+        match self.chat_unread {
+            Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize },
+            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat) },
+        }
+    }
+
+    fn window(&self, category: Category) -> usize {
+        self.windows.get(&category).copied().unwrap_or(PAGE)
+    }
+
+    /// Chặn cửa sổ phình vô hạn khi cuộn mãi mà không còn dữ liệu: tối đa số mục đang có cộng một trang.
+    fn clamp_window(&mut self, category: Category) {
+        let cap = self.store.count(category) + PAGE;
+        let window = self.window(category).min(cap);
+        self.windows.insert(category, window);
+    }
+
+    /// Server có thể còn mục cũ hơn không. Chưa hỏi lần nào thì coi là CÓ THỂ còn nếu kho máy đã đạt trần ghi đĩa (200); hết chỗ
+    /// trong bộ nhớ thì thôi (không lấy thêm vì mục cũ nhất sẽ bị bỏ ngay).
+    fn server_may_have_more(&self, category: Category) -> bool {
+        if self.store.count(category) >= MAX_IN_MEMORY {
+            return false;
+        }
+        match self.server_more.get(&category) {
+            Some(known) => *known,
+            None => self.store.count(category) >= MAX_PER_CATEGORY,
+        }
+    }
+
+    /// Còn mục chưa hiện: trên máy hoặc có thể còn trên server.
+    fn has_more(&self, category: Category) -> bool {
+        self.window(category) < self.store.count(category) || self.server_may_have_more(category)
+    }
+
+    /// Có mục mới chen vào đầu: tăng cửa sổ 1 để giao diện không mất mục đang xem ở cuối.
+    fn grow_window(&mut self, category: Category, by: usize) {
+        let window = self.window(category) + by;
+        self.windows.insert(category, window);
+        self.clamp_window(category);
+    }
+}
+
+struct Inner {
+    cfg: CoreConfig,
+    deps: CoreDeps,
+    api: Api,
+    state: Mutex<State>,
+    tx: mpsc::UnboundedSender<Command>,
+    /// Đánh thức bộ tự cập nhật (nút "Kiểm tra bản mới").
+    update_now: Notify,
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn notices_path(&self) -> PathBuf {
+        self.cfg.dir.join("notices.json")
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.cfg.dir.join("settings.json")
+    }
+
+    fn persist(&self, state: &State) {
+        if let Err(error) = state.store.save(&self.notices_path()) {
+            log::warn(&format!("không lưu được danh sách thông báo: {error}"));
+        }
+        if let Err(error) = state.settings.save(&self.settings_path()) {
+            log::warn(&format!("không lưu được cài đặt: {error}"));
+        }
+    }
+
+    fn send(&self, command: Command) {
+        let _ = self.tx.send(command);
+    }
+
+    fn changed(&self) {
+        self.deps.ui.changed();
+    }
+}
+
+/// Tay cầm điều khiển bộ điều phối từ luồng giao diện.
+pub struct Core {
+    inner: Arc<Inner>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+struct SessionHandle {
+    stop: watch::Sender<bool>,
+    join: JoinHandle<()>,
+}
+
+impl SessionHandle {
+    fn stop(self) {
+        let _ = self.stop.send(true);
+        // Phiên tự thoát khi nhận tín hiệu dừng; huỷ thêm để chắc chắn không treo.
+        self.join.abort();
+    }
+}
+
+impl Core {
+    pub fn start(cfg: CoreConfig, deps: CoreDeps) -> Core {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let settings = Settings::load(&cfg.dir.join("settings.json"));
+        let store = NoticeStore::load(&cfg.dir.join("notices.json"));
+        let linked = deps.tokens.load().is_some();
+        let mut state = State::new(store, settings, linked);
+        // Vừa tự cập nhật (bản chạy lần trước cũ hơn bản này): hiện "Đã cập nhật trợ lý lên bản X" một lần.
+        if state.settings.last_run_version.as_deref().is_some_and(|previous| crate::install::is_newer(APP_VERSION, previous)) {
+            state.updated_to = Some(APP_VERSION.to_owned());
+        }
+        state.settings.last_run_version = Some(APP_VERSION.to_owned());
+        // Đã chạy được bản bằng/mới hơn bản từng thử cài: thôi nhớ.
+        if state.settings.update_attempted.as_deref().is_some_and(|attempted| !crate::install::is_newer(attempted, APP_VERSION)) {
+            state.settings.update_attempted = None;
+        }
+        let _ = state.settings.save(&cfg.dir.join("settings.json"));
+        let inner = Arc::new(Inner {
+            api: Api::new(&cfg.base_url).with_os(&cfg.os),
+            state: Mutex::new(state),
+            cfg,
+            deps,
+            tx,
+            update_now: Notify::new(),
+        });
+        let runner = inner.clone();
+        let thread = std::thread::Builder::new()
+            .name("assistant-core".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("không dựng được bộ chạy nền");
+                runtime.block_on(run(runner, rx));
+            })
+            .expect("không tạo được luồng nền");
+        Core { inner, thread: Some(thread) }
+    }
+
+    pub fn send(&self, command: Command) {
+        self.inner.send(command);
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        snapshot(&self.inner.lock())
+    }
+
+    pub fn unread_total(&self) -> usize {
+        self.inner.lock().store.unread_total()
+    }
+
+    pub fn is_linked(&self) -> bool {
+        self.inner.lock().linked
+    }
+
+    /// Cài đặt hiện tại (vị trí biểu tượng, cỡ khung, ghim...).
+    pub fn settings(&self) -> Settings {
+        self.inner.lock().settings.clone()
+    }
+
+    /// Đường dẫn ERP tuyệt đối của một thông báo (để giao diện mở).
+    pub fn url_of(&self, id: &str) -> Option<String> {
+        let state = self.inner.lock();
+        let item = state.store.get(id)?;
+        link_url(&self.inner.cfg.base_url, &item.notice.link)
+    }
+
+    /// Dừng và chờ luồng nền kết thúc.
+    pub fn shutdown(mut self) {
+        self.inner.send(Command::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn snapshot(state: &State) -> Snapshot {
+    let now = clock::now_secs();
+    let categories = Category::ALL
+        .iter()
+        .map(|category| CategoryView {
+            id: category.as_str(),
+            label: category.label(),
+            unread: state.store.unread(*category),
+            alert: state.settings.alert_enabled(*category),
+            has_more: state.has_more(*category),
+            loading_more: state.loading_more.contains(category),
+            items: state
+                .store
+                .list_window(*category, state.window(*category))
+                .into_iter()
+                .map(|item| ItemView {
+                    id: item.notice.id.clone(),
+                    title: item.notice.title.clone(),
+                    body: item.notice.body.clone(),
+                    occurred_at: item.notice.occurred_at.clone(),
+                    read: item.read,
+                })
+                .collect(),
+        })
+        .collect();
+    Snapshot {
+        linked: state.linked,
+        connected: state.connected,
+        account_name: state.settings.account_name.clone(),
+        link: match &state.link {
+            LinkState::Idle => LinkView::Idle,
+            LinkState::Waiting { user_code, verify_url } => LinkView::Waiting { user_code: user_code.clone(), verify_url: verify_url.clone() },
+            LinkState::Failed(message) => LinkView::Failed { message: message.clone() },
+        },
+        unread_total: state.store.unread_total(),
+        categories,
+        paused_until: state.settings.paused_until,
+        paused: state.settings.is_paused(now),
+        autostart: state.settings.autostart,
+        now_secs: now,
+        chat_unread: state.chat_unread_view(),
+        badge_total: {
+            let chat = state.chat_unread_view();
+            state.store.unread(Category::Notification) + chat.internal + chat.work
+        },
+        switch_request: state.pending_switch.as_ref().map(|(_, _, request)| request.clone()),
+        update: UpdateStatus { current: APP_VERSION, view: state.update.clone() },
+        updated_to: state.updated_to.clone(),
+    }
+}
+
+async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
+    let mut session: Option<SessionHandle> = None;
+    let mut link_task: Option<JoinHandle<()>> = None;
+
+    if let Some(token) = inner.deps.tokens.load() {
+        session = Some(start_session(&inner, token));
+    }
+    if inner.cfg.update.enabled {
+        tokio::spawn(updater(inner.clone()));
+    }
+    inner.changed();
+
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            command = rx.recv() => {
+                let Some(command) = command else { break };
+                match command {
+                    Command::Shutdown => break,
+                    Command::Link => {
+                        if inner.lock().linked || link_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                            continue;
+                        }
+                        link_task = Some(tokio::spawn(link_flow(inner.clone(), None, false)));
+                    }
+                    Command::LinkWithCode { code, quiet } => {
+                        // Máy chưa liên kết, hoặc IT cài ngầm (`quiet`): đổi mã ngay. Đã liên kết: hỏi server mã này thuộc tài khoản nào
+                        // (không tiêu thụ mã) rồi mới quyết định hỏi người dùng hay liên kết lại im lặng (cùng tài khoản).
+                        let (linked, seq) = {
+                            let mut state = inner.lock();
+                            state.switch_seq += 1;
+                            (state.linked, state.switch_seq)
+                        };
+                        if !linked || quiet {
+                            begin_link(&inner, &mut session, &mut link_task, code, quiet);
+                        } else {
+                            let (api, secret) = (inner.api.clone(), code.clone());
+                            let tx = inner.tx.clone();
+                            tokio::spawn(async move {
+                                let owner = tokio::task::spawn_blocking(move || api.describe_code(secret.expose())).await.ok().flatten();
+                                let _ = tx.send(Command::CodeDescribed { code, quiet, owner, seq });
+                            });
+                        }
+                    }
+                    Command::CodeDescribed { code, quiet, owner, seq } => {
+                        let (linked, current, latest) = {
+                            let state = inner.lock();
+                            (state.linked, current_account(&state), state.switch_seq == seq)
+                        };
+                        if !latest {
+                            // Đã có mã mới hơn: bỏ mã này (`Secret` tự ghi đè bằng 0).
+                            continue;
+                        }
+                        match account::decide(linked, quiet, &current, owner.as_ref()) {
+                            SwitchDecision::Proceed => begin_link(&inner, &mut session, &mut link_task, code, quiet),
+                            SwitchDecision::Ask { to } => {
+                                // Không đổi gì cho tới khi người dùng chọn: giữ khoá, danh sách, phiên chat. Mã mới thay mã chờ cũ (nếu có).
+                                inner.lock().pending_switch = Some((code, quiet, account::switch_request(&current, to.as_deref())));
+                                inner.deps.platform.request_panel();
+                                inner.changed();
+                            }
+                        }
+                    }
+                    Command::ConfirmSwitch(accept) => {
+                        let pending = inner.lock().pending_switch.take();
+                        inner.changed();
+                        if let (true, Some((code, quiet, _))) = (accept, pending) {
+                            begin_link(&inner, &mut session, &mut link_task, code, quiet);
+                        }
+                        // "Giữ như cũ": bỏ mã (`Secret` tự ghi đè bằng 0), không đổi gì.
+                    }
+                    Command::CancelLink => {
+                        if let Some(task) = link_task.take() {
+                            task.abort();
+                        }
+                        let mut state = inner.lock();
+                        if matches!(state.link, LinkState::Waiting { .. }) {
+                            state.link = LinkState::Idle;
+                        }
+                        drop(state);
+                        inner.changed();
+                    }
+                    Command::Linked { token, user_name, user_id, quiet } => {
+                        link_task = None;
+                        if let Some(handle) = session.take() {
+                            handle.stop();
+                        }
+                        {
+                            let mut state = inner.lock();
+                            state.linked = true;
+                            state.link = LinkState::Idle;
+                            state.settings.account_name = (!user_name.is_empty()).then_some(user_name);
+                            state.settings.account_id = user_id;
+                            state.pending_switch = None;
+                            inner.persist(&state);
+                        }
+                        session = Some(start_session(&inner, token.expose().to_owned()));
+                        if !quiet {
+                            inner.deps.platform.toast(ToastSpec {
+                                title: "Trợ lý SVN ERP đã sẵn sàng".into(),
+                                body: "Thông báo mới sẽ hiện ở đây khi bạn không mở web.".into(),
+                                target: ToastTarget::List,
+                            });
+                        }
+                        log::info("đã liên kết tài khoản");
+                        inner.changed();
+                    }
+                    Command::Unlink => {
+                        if let Some(task) = link_task.take() {
+                            task.abort();
+                        }
+                        if let Some(handle) = session.take() {
+                            handle.stop();
+                        }
+                        // "Gỡ liên kết máy này": báo server gỡ máy (nền, tối đa ~5 giây, lỗi gì cũng vẫn xoá cục bộ ngay).
+                        if let Some(old) = inner.deps.tokens.load() {
+                            revoke_in_background(&inner, old);
+                        }
+                        forget_account(&inner, None);
+                    }
+                    Command::Revoked(reason) => {
+                        if let Some(handle) = session.take() {
+                            handle.stop();
+                        }
+                        log::warn(&format!("máy bị gỡ liên kết: {reason}"));
+                        forget_account(&inner, Some("Máy này đã được gỡ liên kết khỏi tài khoản. Hãy liên kết lại nếu muốn tiếp tục nhận thông báo."));
+                        inner.deps.platform.toast(ToastSpec {
+                            title: "SVN ERP · Đã gỡ liên kết".into(),
+                            body: "Máy này không còn nhận thông báo. Bấm để xem.".into(),
+                            target: ToastTarget::List,
+                        });
+                    }
+                    other => handle(&inner, other),
+                }
+            }
+            _ = tick.tick() => {
+                let summary = inner.lock().planner.take_summary(clock::now_millis());
+                if let Some(count) = summary {
+                    inner.deps.platform.toast(ToastSpec { title: "SVN ERP".into(), body: policy::summary_text(count), target: ToastTarget::List });
+                }
+            }
+        }
+    }
+    if let Some(handle) = session.take() {
+        handle.stop();
+    }
+    if let Some(task) = link_task.take() {
+        task.abort();
+    }
+}
+
+/// Báo server gỡ máy bằng khoá cũ (`DELETE …/devices/self`). Chạy nền, không chặn bộ điều phối hay giao diện;
+/// quá 5 giây, lỗi mạng hay 401 (khoá đã bị gỡ) đều bỏ qua. Khoá không bao giờ vào nhật ký.
+fn revoke_in_background(inner: &Arc<Inner>, token: String) {
+    let api = inner.api.clone();
+    tokio::spawn(async move {
+        let call = tokio::task::spawn_blocking(move || api.revoke_self(&token));
+        match tokio::time::timeout(Duration::from_secs(6), call).await {
+            Ok(Ok(Ok(()))) => log::info("đã báo server gỡ máy khỏi tài khoản cũ"),
+            Ok(Ok(Err(ApiError::Unauthorized))) => log::info("khoá cũ đã bị server gỡ từ trước"),
+            Ok(Ok(Err(error))) => log::warn(&format!("không báo được server gỡ máy (đã xoá cục bộ): {error}")),
+            _ => log::warn("báo server gỡ máy quá thời gian (đã xoá cục bộ)"),
+        }
+    });
+}
+
+fn current_account(state: &State) -> CurrentAccount {
+    CurrentAccount { user_id: state.settings.account_id.clone(), user_name: state.settings.account_name.clone() }
+}
+
+/// Bắt đầu đổi mã lấy khoá: bỏ lượt liên kết đang chờ; nếu đang liên kết thì dừng phiên realtime, gỡ máy khỏi tài khoản cũ bằng khoá cũ
+/// (nền, không chặn), xoá khoá/danh sách/phiên web của tài khoản cũ (đĩa + bộ nhớ + cookie WebView), rồi đổi mã.
+fn begin_link(inner: &Arc<Inner>, session: &mut Option<SessionHandle>, link_task: &mut Option<JoinHandle<()>>, code: Secret, quiet: bool) {
+    if let Some(task) = link_task.take() {
+        task.abort();
+    }
+    if inner.lock().linked {
+        if let Some(handle) = session.take() {
+            handle.stop();
+        }
+        if let Some(old) = inner.deps.tokens.load() {
+            revoke_in_background(inner, old);
+        }
+        forget_account(inner, None);
+    }
+    *link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code), quiet)));
+}
+
+/// Quên tài khoản: xoá khoá, danh sách và tên tài khoản. `message` là lý do hiện cho người dùng (nếu có).
+fn forget_account(inner: &Inner, message: Option<&str>) {
+    inner.deps.tokens.clear();
+    let mut state = inner.lock();
+    state.linked = false;
+    state.connected = false;
+    state.catching_up = false;
+    state.missed_new = 0;
+    state.windows.clear();
+    state.server_more.clear();
+    state.loading_more.clear();
+    state.store.clear();
+    state.settings.account_name = None;
+    state.settings.account_id = None;
+    state.pending_switch = None;
+    state.chat_unread = None;
+    state.chat_active = None;
+    state.chat_page_visible = false;
+    state.session_failures = [0; 2];
+    state.link = match message {
+        Some(text) => LinkState::Failed(text.to_owned()),
+        None => LinkState::Idle,
+    };
+    inner.persist(&state);
+    drop(state);
+    // Cookie phiên web trong WebView chat thuộc tài khoản cũ: xoá ngay.
+    inner.deps.platform.chat_reset();
+    inner.changed();
+}
+
+/// Chờ trước lần xin phiên chat thứ `failures` (0: ngay). Giới hạn của server: 30 lần/10 phút/khoá.
+pub fn chat_session_delay(failures: u32) -> Duration {
+    match failures {
+        0 => Duration::ZERO,
+        1 => Duration::from_secs(3),
+        2 => Duration::from_secs(15),
+        3 => Duration::from_secs(60),
+        _ => Duration::from_secs(300),
+    }
+}
+
+/// Phiên cho trang hồ sơ (ô 1) hay khung chat (ô 0).
+fn session_slot(next: &str) -> usize {
+    usize::from(next.starts_with(chat::CASE_PREFIX))
+}
+
+/// Xin phiên web cho khung chat/trang hồ sơ (mục 5b), mỗi loại một lượt tại một thời điểm, chờ tăng dần khi thất bại liên tiếp.
+fn request_chat_session(inner: &Arc<Inner>, next: String) {
+    let slot = session_slot(&next);
+    let (token, delay) = {
+        let mut state = inner.lock();
+        if state.session_busy[slot] {
+            return;
+        }
+        let Some(token) = inner.deps.tokens.load().filter(|_| state.linked) else {
+            drop(state);
+            inner.deps.platform.chat_reset();
+            return;
+        };
+        state.session_busy[slot] = true;
+        (token, chat_session_delay(state.session_failures[slot]))
+    };
+    // `next` từ ngoài: chỉ nhận trang của trợ lý (`/desktop/...`), còn lại về trang chat mặc định.
+    let next = if chat::is_assistant_page(&next) && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
+    let api = inner.api.clone();
+    let tx = inner.tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        let query = next.clone();
+        let result = match tokio::task::spawn_blocking(move || api.web_session(&token, &query)).await {
+            Ok(result) => result,
+            Err(error) => Err(ApiError::Network(error.to_string())),
+        };
+        let _ = tx.send(Command::ChatSessionDone { next, result });
+    });
+}
+
+fn update_progress(inner: &Inner, state: &'static str, latest: Option<&str>, message: Option<String>) {
+    inner.send(Command::UpdateProgress(UpdateView { state, latest: latest.map(str::to_owned), message }));
+}
+
+/// Tự cập nhật (mục 5e): kiểm sau `first_delay` rồi mỗi `interval` (hoặc ngay khi bấm "Kiểm tra bản mới"); có bản mới thì tải, kiểm
+/// SHA-256, chờ người dùng rảnh rồi cài. Không cập nhật nếu bản mới không lớn hơn bản đang chạy; bản đã thử cài mà vẫn chạy bản cũ thì
+/// không tự thử lại bản đó (chống vòng lặp tải → cài → chạy lại → tải), chỉ thử khi người dùng bấm kiểm tra.
+async fn updater(inner: Arc<Inner>) {
+    let timing = inner.cfg.update;
+    let mut manual = tokio::select! {
+        _ = tokio::time::sleep(timing.first_delay) => false,
+        _ = inner.update_now.notified() => true,
+    };
+    loop {
+        match check_update(&inner, manual).await {
+            Ok(Some((installer, version))) => {
+                update_progress(&inner, "waiting", Some(&version), None);
+                while !manual && inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
+                    tokio::select! {
+                        _ = tokio::time::sleep(timing.idle_poll) => {}
+                        // Bấm "Kiểm tra bản mới" khi đang chờ rảnh: cài ngay.
+                        _ = inner.update_now.notified() => manual = true,
+                    }
+                }
+                update_progress(&inner, "installing", Some(&version), None);
+                {
+                    let mut state = inner.lock();
+                    state.settings.update_attempted = Some(version.clone());
+                    inner.persist(&state);
+                }
+                log::info(&format!("cài bản cập nhật {version}"));
+                inner.deps.platform.apply_update(&installer);
+                return;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::warn(&format!("chưa cập nhật được: {error}"));
+                let latest = inner.lock().update.latest.clone();
+                update_progress(&inner, "failed", latest.as_deref(), Some(error));
+            }
+        }
+        manual = tokio::select! {
+            _ = tokio::time::sleep(timing.interval) => false,
+            _ = inner.update_now.notified() => true,
+        };
+    }
+}
+
+/// Kiểm và tải bản mới (nếu có). `Ok(Some((tệp, phiên bản)))`: bộ cài đã kiểm, sẵn sàng cài.
+async fn check_update(inner: &Arc<Inner>, manual: bool) -> Result<Option<(PathBuf, String)>, String> {
+    let path = inner.cfg.dir.join(update::UPDATE_FILE);
+    // Tệp của lần trước (đã cài xong hoặc bị bỏ): dọn.
+    let _ = std::fs::remove_file(&path);
+    update_progress(inner, "checking", inner.lock().update.latest.as_deref(), None);
+    let api = inner.api.clone();
+    let latest = match tokio::task::spawn_blocking(move || api.latest()).await.map_err(|e| e.to_string())? {
+        Ok(latest) => latest,
+        // Server chưa có bản phát hành.
+        Err(ApiError::Server(503)) => {
+            update_progress(inner, "upToDate", None, Some("Máy chủ chưa có bản phát hành.".into()));
+            return Ok(None);
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    if !update::should_update(APP_VERSION, &latest) {
+        update_progress(inner, "upToDate", Some(&latest.version), None);
+        return Ok(None);
+    }
+    let attempted = inner.lock().settings.update_attempted.clone();
+    if !manual && attempted.as_deref() == Some(latest.version.as_str()) {
+        log::warn(&format!("đã thử cài bản {} nhưng vẫn chạy {APP_VERSION}: không tự thử lại", latest.version));
+        update_progress(inner, "failed", Some(&latest.version), Some(format!("Chưa cài được bản {}. Bấm \"Kiểm tra bản mới\" để thử lại.", latest.version)));
+        return Ok(None);
+    }
+    log::info(&format!("có bản mới {} (đang chạy {APP_VERSION}), đang tải", latest.version));
+    update_progress(inner, "downloading", Some(&latest.version), None);
+    let api = inner.api.clone();
+    let bytes = tokio::task::spawn_blocking(move || api.installer(update::MAX_INSTALLER)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    update::verify(&bytes, &latest).map_err(|e| format!("bỏ bản tải về: {e}"))?;
+    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("không ghi được bộ cài: {e}"))?;
+    Ok(Some((path, latest.version)))
+}
+
+/// Các lệnh đổi trạng thái đơn giản (không cần giữ tác vụ nền).
+fn handle(inner: &Arc<Inner>, command: Command) {
+    let now = clock::now_secs();
+    let mut toasts: Vec<ToastSpec> = Vec::new();
+    let mut open: Option<String> = None;
+    let mut open_chat: Option<ChatTarget> = None;
+    let mut chat_load: Option<Secret> = None;
+    let mut chat_error: Option<String> = None;
+    let mut case_load: Option<Secret> = None;
+    let mut case_error: Option<String> = None;
+    let mut open_case: Option<String> = None;
+    let mut autostart: Option<bool> = None;
+    let mut revoke = false;
+    {
+        let mut state = inner.lock();
+        match command {
+            Command::OpenNotice(id) => {
+                if let Some(item) = state.store.get(&id) {
+                    // Tin chat: sổ khung ra đúng đoạn chat thay vì mở trình duyệt (mục 5d).
+                    let case = (item.notice.category == Category::Notification).then(|| chat::case_from_link(&item.notice.link)).flatten();
+                    match ChatTab::of_category(item.notice.category).and_then(|_| chat::target_from_link(&item.notice.link)) {
+                        Some(target) => open_chat = Some(target),
+                        // Hồ sơ quy trình: xử lý ngay trong khung (giai đoạn 2).
+                        None if case.is_some() => open_case = case,
+                        None => open = link_url(&inner.cfg.base_url, &item.notice.link),
+                    }
+                }
+                state.store.mark_read(&id);
+            }
+            Command::MarkRead(id) => {
+                state.store.mark_read(&id);
+            }
+            Command::MarkAll(category) => {
+                state.store.mark_all_read(category);
+            }
+            Command::SetAlert(category, enabled) => state.settings.set_alert(category, enabled),
+            Command::PauseSecs(secs) => state.settings.pause_for(now, secs.min(14 * 86_400)),
+            Command::PauseUntil(ts) => {
+                if ts > now && ts <= now + 14 * 86_400 {
+                    state.settings.paused_until = Some(ts);
+                }
+            }
+            Command::Resume => state.settings.paused_until = None,
+            Command::SetAutostart(enabled) => {
+                state.settings.autostart = enabled;
+                autostart = Some(enabled);
+            }
+            Command::Connection(connected) => state.connected = connected,
+            Command::ResetWindows => state.windows.clear(),
+            Command::More(category) => {
+                let count = state.store.count(category);
+                let widened = (state.window(category) + PAGE).min(count + PAGE);
+                state.windows.insert(category, widened);
+                // Máy không đủ mục để lấp cửa sổ mới mà server có thể còn: lấy trang cũ hơn (một lượt tại một thời điểm).
+                if widened > count && count > 0 && state.server_may_have_more(category) && !state.loading_more.contains(&category) {
+                    state.loading_more.insert(category);
+                    let before = state.store.oldest_id(category).map(str::to_owned);
+                    drop(state);
+                    spawn_older(inner.clone(), category, before);
+                    inner.changed();
+                    return;
+                }
+            }
+            Command::Older { category, result } => {
+                state.loading_more.remove(&category);
+                match result {
+                    Ok(page) => {
+                        for notice in page.items {
+                            // Mục cũ chỉ vào kho (không đổi con trỏ bù, không đổi cửa sổ, không báo).
+                            state.store.insert(notice, now);
+                        }
+                        state.server_more.insert(category, page.has_more);
+                        state.clamp_window(category);
+                    }
+                    Err(ApiError::Unauthorized) => revoke = true,
+                    // Lỗi mạng: không đổi dữ liệu, cho phép thử lại ở lần cuộn sau.
+                    Err(error) => log::warn(&format!("không lấy được trang cũ hơn: {error}")),
+                }
+            }
+            Command::Realtime(Event::Ready) => {
+                state.connected = true;
+                if !state.catching_up {
+                    state.catching_up = true;
+                    let after = state.store.cursor().map(str::to_owned);
+                    drop(state);
+                    spawn_catch_up(inner.clone(), after);
+                    inner.changed();
+                    return;
+                }
+            }
+            Command::Realtime(Event::Notice(notice)) => {
+                let is_new = state.store.insert(notice.clone(), now);
+                if is_new {
+                    state.store.set_cursor(&notice.id);
+                    state.grow_window(notice.category, 1);
+                }
+                let chat_target = ChatTab::of_category(notice.category).and_then(|_| chat::target_from_link(&notice.link));
+                // Người dùng đang đọc đúng đoạn chat này trong khung (khung hiện + được chọn): không báo trùng.
+                let reading = chat_target.is_some()
+                    && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
+                if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
+                    let case = (notice.category == Category::Notification).then(|| chat::case_from_link(&notice.link)).flatten();
+                    let target = match (chat_target, case) {
+                        (Some(target), _) => ToastTarget::Chat(target),
+                        (None, Some(instance_id)) => ToastTarget::Case(instance_id),
+                        (None, None) => ToastTarget::Link(notice.link.clone()),
+                    };
+                    toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target });
+                }
+            }
+            Command::Missed(items) => {
+                for notice in items {
+                    let enabled = state.settings.alert_enabled(notice.category);
+                    let last_id = notice.id.clone();
+                    let category = notice.category;
+                    if state.store.insert(notice, now) {
+                        state.grow_window(category, 1);
+                        if enabled {
+                            state.missed_new += 1;
+                        }
+                    }
+                    state.store.set_cursor(&last_id);
+                }
+            }
+            Command::CatchUpDone { ok: _ } => {
+                state.catching_up = false;
+                let count = std::mem::take(&mut state.missed_new);
+                if count > 0 && !state.settings.is_paused(now) {
+                    toasts.push(ToastSpec {
+                        title: "SVN ERP".into(),
+                        body: format!("Bạn có {count} thông báo mới"),
+                        target: ToastTarget::List,
+                    });
+                }
+            }
+            Command::Bridge(message) => match message {
+                BridgeMessage::Unread { internal, work } => {
+                    state.chat_unread = Some((internal, work));
+                    // Trang chat đã đăng nhập và chạy được: thôi đếm lần xin phiên thất bại.
+                    state.session_failures[0] = 0;
+                }
+                BridgeMessage::Active { target, visible } => {
+                    state.chat_active = Some(target);
+                    state.chat_page_visible = visible;
+                }
+                BridgeMessage::OpenExternal(url) => match chat::external_url(&inner.cfg.base_url, &url) {
+                    Some(url) => open = Some(url),
+                    None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
+                },
+                BridgeMessage::SessionExpired => {
+                    let target = state.chat_active.clone().unwrap_or_else(|| ChatTarget::tab(ChatTab::Internal));
+                    drop(state);
+                    request_chat_session(inner, chat::chat_path(&target));
+                    inner.changed();
+                    return;
+                }
+                BridgeMessage::Ready | BridgeMessage::Back => {}
+                // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
+                BridgeMessage::CaseDone { instance_id, action } => {
+                    let ids: Vec<String> = state
+                        .store
+                        .list_window(Category::Notification, usize::MAX)
+                        .into_iter()
+                        .filter(|item| chat::case_from_link(&item.notice.link).as_deref() == Some(instance_id.as_str()))
+                        .map(|item| item.notice.id.clone())
+                        .collect();
+                    for id in ids {
+                        state.store.mark_read(&id);
+                    }
+                    log::info(&format!("đã xử lý hồ sơ trong khung ({})", action.unwrap_or_default()));
+                }
+            },
+            Command::ChatFocus(focused) => state.chat_focused = focused,
+            Command::ChatSession { next } => {
+                drop(state);
+                request_chat_session(inner, next);
+                inner.changed();
+                return;
+            }
+            Command::CaseReady => state.session_failures[1] = 0,
+            Command::ChatSessionDone { next, result } if session_slot(&next) == 1 => {
+                state.session_busy[1] = false;
+                match result {
+                    Ok(url) if state.linked => {
+                        state.session_failures[1] = state.session_failures[1].saturating_add(1);
+                        case_load = Some(url);
+                    }
+                    Ok(_) => {}
+                    Err(ApiError::Unauthorized) => revoke = true,
+                    Err(error) => {
+                        // Trang hồ sơ không mở được: không tự thử lại, mở hồ sơ trên trình duyệt như cũ.
+                        log::warn(&format!("không xin được phiên cho trang hồ sơ: {error}"));
+                        case_error = Some(next);
+                    }
+                }
+            }
+            Command::ChatSessionDone { next, result } => {
+                state.session_busy[0] = false;
+                match result {
+                    Ok(url) if state.linked => {
+                        // Đếm tới khi trang chat báo `unread` (đã đăng nhập được), để phiên hỏng liên tục không bị xin dồn dập.
+                        state.session_failures[0] = state.session_failures[0].saturating_add(1);
+                        chat_load = Some(url);
+                    }
+                    Ok(_) => {}
+                    Err(ApiError::Unauthorized) => revoke = true,
+                    Err(error) => {
+                        log::warn(&format!("không xin được phiên chat: {error}"));
+                        chat_error = Some(match error {
+                            ApiError::Network(_) => "Không kết nối được máy chủ. Trợ lý sẽ tự thử lại.".to_owned(),
+                            _ => "Máy chủ chưa mở được chat. Trợ lý sẽ tự thử lại.".to_owned(),
+                        });
+                        state.session_failures[0] = state.session_failures[0].saturating_add(1);
+                        if state.linked {
+                            // Mạng/server lỗi: tự thử lại theo thời gian chờ tăng dần.
+                            drop(state);
+                            if let Some(message) = chat_error.take() {
+                                inner.deps.platform.chat_error(&message);
+                            }
+                            request_chat_session(inner, next);
+                            inner.changed();
+                            return;
+                        }
+                    }
+                }
+            }
+            Command::SetPinned(pinned) => state.settings.pinned = pinned,
+            Command::SaveBubble(place) => state.settings.bubble = Some(place),
+            Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
+            Command::CheckUpdate => {
+                if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
+                    state.update.state = "checking";
+                    state.update.message = None;
+                    inner.update_now.notify_one();
+                }
+            }
+            Command::DismissUpdated => state.updated_to = None,
+            Command::UpdateProgress(view) => state.update = view,
+            _ => {}
+        }
+        inner.persist(&state);
+    }
+    if revoke {
+        inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+    }
+    if let Some(enabled) = autostart {
+        inner.deps.platform.set_autostart(enabled);
+    }
+    if let Some(url) = open {
+        inner.deps.platform.open_url(&url);
+    }
+    if let Some(target) = open_chat {
+        inner.deps.platform.open_chat(target);
+    }
+    if let Some(url) = chat_load {
+        inner.deps.platform.chat_load(url.expose());
+    }
+    if let Some(message) = chat_error {
+        inner.deps.platform.chat_error(&message);
+    }
+    if let Some(url) = case_load {
+        inner.deps.platform.case_load(url.expose());
+    }
+    if let Some(next) = case_error {
+        inner.deps.platform.case_error(&next);
+    }
+    if let Some(instance_id) = open_case {
+        inner.deps.platform.open_case(&instance_id);
+    }
+    for toast in toasts {
+        inner.deps.platform.toast(toast);
+    }
+    inner.changed();
+}
+
+fn start_session(inner: &Arc<Inner>, token: String) -> SessionHandle {
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let join = tokio::spawn(supervise(inner.clone(), token, stop_rx));
+    SessionHandle { stop: stop_tx, join }
+}
+
+/// Giữ kết nối realtime: nối lại khi đứt, dừng khi máy bị gỡ.
+async fn supervise(inner: Arc<Inner>, token: String, mut stop: watch::Receiver<bool>) {
+    let mut backoff = Backoff::default();
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        let conn = Connection { base_url: inner.cfg.base_url.clone(), token: token.clone(), app_version: APP_VERSION.to_owned() };
+        let tx = inner.tx.clone();
+        let mut on_event = move |event: Event| {
+            let _ = tx.send(Command::Realtime(event));
+        };
+        let end = realtime::run_session(&conn, &mut on_event, &mut stop).await;
+        inner.send(Command::Connection(false));
+        match end {
+            SessionEnd::Stopped => return,
+            SessionEnd::Revoked(reason) => {
+                inner.send(Command::Revoked(reason));
+                return;
+            }
+            SessionEnd::Rejected(reason) => {
+                inner.send(Command::Revoked(reason));
+                return;
+            }
+            SessionEnd::Closed { ready, why } => {
+                log::info(&format!("mất kết nối: {why}"));
+                if ready {
+                    backoff.reset();
+                } else {
+                    // Chưa xác thực xong: có thể token đã bị thu hồi mà server chỉ đóng kết nối. Hỏi nhanh bằng HTTP.
+                    let api = inner.api.clone();
+                    let probe_token = token.clone();
+                    let result = tokio::task::spawn_blocking(move || api.notices(&probe_token, None, 1)).await;
+                    if matches!(result, Ok(Err(ApiError::Unauthorized))) {
+                        inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+                        return;
+                    }
+                }
+                let delay = backoff.next_delay_ms(fastrand::f64());
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
+                    _ = stop.changed() => {}
+                }
+            }
+        }
+    }
+}
+
+/// Lấy thông báo bỏ lỡ từ server (tối đa 10 trang x 100 mục), gửi từng trang về bộ điều phối.
+fn spawn_catch_up(inner: Arc<Inner>, mut after: Option<String>) {
+    tokio::spawn(async move {
+        let Some(token) = inner.deps.tokens.load() else {
+            inner.send(Command::CatchUpDone { ok: false });
+            return;
+        };
+        let mut ok = true;
+        for _ in 0..10 {
+            let api = inner.api.clone();
+            let (page_token, page_after) = (token.clone(), after.clone());
+            let result = tokio::task::spawn_blocking(move || api.notices(&page_token, page_after.as_deref(), 100)).await;
+            match result {
+                Ok(Ok(page)) => {
+                    let last = page.items.last().map(|n| n.id.clone());
+                    let empty = page.items.is_empty();
+                    inner.send(Command::Missed(page.items));
+                    if empty || !page.has_more {
+                        break;
+                    }
+                    match last {
+                        Some(id) => after = Some(id),
+                        None => break,
+                    }
+                }
+                Ok(Err(ApiError::Unauthorized)) => {
+                    inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+                    ok = false;
+                    break;
+                }
+                Ok(Err(error)) => {
+                    log::warn(&format!("không bù được thông báo bỏ lỡ: {error}"));
+                    ok = false;
+                    break;
+                }
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        inner.send(Command::CatchUpDone { ok });
+    });
+}
+
+/// Lấy một trang mục cũ hơn từ server rồi gửi kết quả về bộ điều phối (kể cả khi lỗi, để gỡ cờ "đang tải").
+fn spawn_older(inner: Arc<Inner>, category: Category, before: Option<String>) {
+    tokio::spawn(async move {
+        let result = match inner.deps.tokens.load() {
+            None => Err(ApiError::Network("máy chưa liên kết".into())),
+            Some(token) => {
+                let api = inner.api.clone();
+                match tokio::task::spawn_blocking(move || api.notices_older(&token, before.as_deref(), category, PAGE as u32)).await {
+                    Ok(result) => result,
+                    Err(error) => Err(ApiError::Network(error.to_string())),
+                }
+            }
+        };
+        inner.send(Command::Older { category, result });
+    });
+}
+
+/// Luồng liên kết: (xin mã nếu chưa có) → mở trang xác nhận → hỏi kết quả tới khi xong.
+async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) {
+    let fail = |message: &str| {
+        let mut state = inner.lock();
+        state.link = LinkState::Failed(message.to_owned());
+        drop(state);
+        inner.changed();
+    };
+
+    // Mã thiết bị là bí mật dùng một lần: giữ trong `Secret` (ghi đè bằng 0 khi `link_flow` kết thúc, dù thành công hay lỗi).
+    let (device_code, interval, expires_in) = match preapproved {
+        Some(code) => (code, 2, 900),
+        None => {
+            let api = inner.api.clone();
+            let name = inner.cfg.device_name.clone();
+            match tokio::task::spawn_blocking(move || api.request_link(&name)).await {
+                Ok(Ok(request)) => {
+                    let Some(url) = verify_target(&inner.cfg.base_url, &request.verify, &request.user_code) else {
+                        fail("Máy chủ trả mã liên kết không hợp lệ.");
+                        return;
+                    };
+                    {
+                        let mut state = inner.lock();
+                        state.link = LinkState::Waiting { user_code: request.user_code.clone(), verify_url: url.clone() };
+                    }
+                    inner.changed();
+                    inner.deps.platform.open_url(&url);
+                    inner.deps.platform.toast(ToastSpec {
+                        title: "Liên kết SVN ERP".into(),
+                        body: format!("Mã xác nhận của bạn: {}. Kiểm tra mã trên trang web rồi bấm Đồng ý.", request.user_code),
+                        target: ToastTarget::List,
+                    });
+                    (Secret::new(request.device_code), request.interval, request.expires_in)
+                }
+                Ok(Err(error)) => {
+                    log::warn(&format!("không xin được mã liên kết: {error}"));
+                    fail("Không kết nối được máy chủ để liên kết. Kiểm tra mạng rồi thử lại.");
+                    return;
+                }
+                Err(_) => {
+                    fail("Không liên kết được. Hãy thử lại.");
+                    return;
+                }
+            }
+        }
+    };
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(expires_in);
+    loop {
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        if tokio::time::Instant::now() >= deadline {
+            fail("Mã liên kết đã hết hạn. Hãy thử lại.");
+            return;
+        }
+        let api = inner.api.clone();
+        let (code, name) = (device_code.clone(), inner.cfg.device_name.clone());
+        match tokio::task::spawn_blocking(move || api.poll_link(code.expose(), &name)).await {
+            Ok(Ok(PollResult::Pending)) => {}
+            Ok(Ok(PollResult::Approved { device_token, user_name, user_id })) => {
+                // Liên kết lại khi còn khoá cũ (luồng xin mã): gỡ máy khỏi tài khoản cũ sau khi đã lưu khoá mới.
+                let previous = inner.deps.tokens.load().filter(|old| *old != device_token);
+                if let Err(error) = inner.deps.tokens.save(&device_token) {
+                    log::warn(&format!("không lưu được khoá liên kết: {error}"));
+                    fail("Không lưu được khoá liên kết vào Windows. Hãy thử lại.");
+                    return;
+                }
+                if let Some(old) = previous {
+                    revoke_in_background(&inner, old);
+                }
+                inner.send(Command::Linked { token: Secret::new(device_token), user_name, user_id, quiet });
+                return;
+            }
+            Ok(Ok(PollResult::Denied)) => {
+                fail("Yêu cầu liên kết đã bị từ chối.");
+                return;
+            }
+            Ok(Ok(PollResult::Expired)) => {
+                fail("Mã liên kết đã hết hạn. Hãy thử lại.");
+                return;
+            }
+            Ok(Err(ApiError::Unauthorized)) => {
+                fail("Mã liên kết không còn hiệu lực. Hãy thử lại từ trang web.");
+                return;
+            }
+            // Mạng chập chờn: thử tiếp tới khi hết hạn.
+            Ok(Err(error)) => log::warn(&format!("chưa hỏi được kết quả liên kết: {error}")),
+            Err(_) => {}
+        }
+    }
+}
+
+/// Đếm mục bỏ lỡ có mục đang bật (dùng cho kiểm thử/tóm tắt).
+pub fn missed_count(items: &[Notice], settings: &Settings) -> usize {
+    api::count_enabled(items, |category| settings.alert_enabled(category))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tên trường JSON phải khớp với `ui/index.html` (trang đọc `userCode`, `unreadTotal`, `occurredAt`...).
+    #[test]
+    fn snapshot_co_dung_ten_truong_cho_giao_dien() {
+        let waiting = serde_json::to_value(LinkView::Waiting { user_code: "WXYZ-2345".into(), verify_url: "u".into() }).unwrap();
+        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["userCode"], "WXYZ-2345");
+        assert_eq!(waiting["verifyUrl"], "u");
+        assert_eq!(serde_json::to_value(LinkView::Idle).unwrap()["state"], "idle");
+        assert_eq!(serde_json::to_value(LinkView::Failed { message: "m".into() }).unwrap()["message"], "m");
+
+        let state = State::new(NoticeStore::new(), Settings::default(), true);
+        let value = serde_json::to_value(snapshot(&state)).unwrap();
+        for key in ["linked", "connected", "accountName", "link", "unreadTotal", "categories", "pausedUntil", "paused", "autostart", "nowSecs"] {
+            assert!(value.get(key).is_some(), "thiếu {key}");
+        }
+        let category = &value["categories"][2];
+        assert_eq!((category["id"].as_str(), category["label"].as_str()), (Some("work_chat"), Some("Chat công việc")));
+        for key in ["unread", "alert", "items"] {
+            assert!(category.get(key).is_some(), "thiếu {key}");
+        }
+    }
+
+    fn seeded(counts: &[(Category, u64)]) -> State {
+        let mut store = NoticeStore::new();
+        for (category, count) in counts {
+            for i in 0..*count {
+                let notice = Notice {
+                    id: format!("{}-{i}", category.as_str()),
+                    category: *category,
+                    title: "T".into(),
+                    body: String::new(),
+                    link: "/x".into(),
+                    occurred_at: clock::iso_from_secs(1_790_000_000 + i),
+                    alert: false,
+                };
+                store.insert(notice, 1);
+            }
+        }
+        State::new(store, Settings::default(), true)
+    }
+
+    #[test]
+    fn has_more_theo_cua_so_va_server() {
+        // Máy ít mục, chưa hỏi server: hết (không đạt trần 200).
+        let mut state = seeded(&[(Category::Chat, 10)]);
+        assert!(!state.has_more(Category::Chat), "10 mục trong cửa sổ 30");
+        // Đạt trần 200, chưa hỏi server: có thể còn.
+        let mut full = seeded(&[(Category::Chat, 200)]);
+        assert!(full.has_more(Category::Chat));
+        // Server báo hết và cửa sổ đã phủ hết kho máy: hết.
+        full.server_more.insert(Category::Chat, false);
+        assert!(full.has_more(Category::Chat), "cửa sổ 30 < 200: còn mục chưa hiện trên máy");
+        full.windows.insert(Category::Chat, 200);
+        assert!(!full.has_more(Category::Chat));
+        // Server báo còn: còn dù cửa sổ phủ hết.
+        full.server_more.insert(Category::Chat, true);
+        assert!(full.has_more(Category::Chat));
+        // Mục khác không bị ảnh hưởng.
+        assert!(!full.has_more(Category::Notification));
+        state.windows.insert(Category::Chat, 5);
+        assert!(state.has_more(Category::Chat), "cửa sổ 5 < 10 mục: còn mục chưa hiện");
+    }
+
+    #[test]
+    fn het_cho_trong_bo_nho_thi_khong_lay_them() {
+        let mut state = seeded(&[(Category::Chat, MAX_IN_MEMORY as u64)]);
+        state.windows.insert(Category::Chat, MAX_IN_MEMORY);
+        state.server_more.insert(Category::Chat, true);
+        assert!(!state.server_may_have_more(Category::Chat), "đã đầy bộ nhớ: lấy thêm cũng bị bỏ ngay");
+        assert!(!state.has_more(Category::Chat));
+    }
+
+    #[test]
+    fn cua_so_khong_phinh_vo_han_va_tang_1_khi_co_muc_moi() {
+        let mut state = seeded(&[(Category::Chat, 5)]);
+        for _ in 0..50 {
+            let widened = state.window(Category::Chat) + PAGE;
+            state.windows.insert(Category::Chat, widened);
+            state.clamp_window(Category::Chat);
+        }
+        assert_eq!(state.window(Category::Chat), 5 + PAGE, "tối đa số mục đang có + một trang");
+        let mut fresh = seeded(&[(Category::Chat, 100)]);
+        fresh.grow_window(Category::Chat, 1);
+        assert_eq!(fresh.window(Category::Chat), PAGE + 1);
+    }
+
+    #[test]
+    fn snapshot_chi_gom_cua_so_con_unread_tinh_toan_kho() {
+        let mut state = seeded(&[(Category::Chat, 100)]);
+        let snap = snapshot(&state);
+        let chat = &snap.categories[1];
+        assert_eq!(chat.items.len(), PAGE);
+        assert_eq!(chat.items[0].id, "chat-99", "mới nhất ở đầu");
+        assert_eq!(chat.unread, 100, "chưa đọc tính trên toàn kho");
+        assert!(chat.has_more && !chat.loading_more);
+        state.windows.insert(Category::Chat, 100);
+        state.loading_more.insert(Category::Chat);
+        let snap = snapshot(&state);
+        assert_eq!(snap.categories[1].items.len(), 100);
+        assert!(snap.categories[1].loading_more);
+        let json = serde_json::to_value(&snap).unwrap();
+        for key in ["hasMore", "loadingMore", "items", "unread"] {
+            assert!(json["categories"][1].get(key).is_some(), "thiếu {key}");
+        }
+    }
+}

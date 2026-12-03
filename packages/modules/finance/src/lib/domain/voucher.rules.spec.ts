@@ -201,12 +201,16 @@ describe('validateForSubmit', () => {
     expect(validateForSubmit(normalizeVoucherInput(receipt()), refs())).toEqual([]);
   });
 
-  it('thiếu lý do, đối tượng, tài khoản, số tiền thì gom vào một câu "Còn thiếu" (người nộp tiền không bắt buộc)', () => {
+  it('thiếu lý do, tài khoản, số tiền thì gom vào một câu "Còn thiếu" (người nộp tiền không bắt buộc)', () => {
     const errors = validateForSubmit(
       normalizeVoucherInput(receipt({ reasonId: null, counterpartyGroupId: null, accountId: null, counterpartyName: null, lines: [] })),
       refs({ account: null, reason: null, counterpartyGroup: null }),
     );
-    expect(errors).toEqual(['Còn thiếu: Lý do thu, Tài khoản thu, Đối tượng thu, Số tiền (lớn hơn 0).']);
+    expect(errors).toEqual(['Còn thiếu: Lý do thu, Tài khoản thu, Số tiền (lớn hơn 0).']);
+  });
+
+  it('đối tượng thu/chi không bắt buộc: phiếu không chọn đối tượng vẫn qua kiểm tra gửi duyệt', () => {
+    expect(validateForSubmit(normalizeVoucherInput(receipt({ counterpartyGroupId: null })), refs({ counterpartyGroup: null }))).toEqual([]);
   });
 
   it('người nhận tiền, số tài khoản, ngân hàng nhận không bắt buộc, kể cả chi từ tài khoản ngân hàng', () => {

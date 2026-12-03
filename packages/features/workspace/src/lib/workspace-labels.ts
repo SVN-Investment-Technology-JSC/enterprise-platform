@@ -233,6 +233,11 @@ export function formatDate(value?: string | null): string {
   return formatSharedDate(value.slice(0, 10));
 }
 
+/** Mốc thời gian ISO (có giờ) → `21/09/2026` theo giờ địa phương (không cắt chuỗi UTC, tránh lệch ngày sau 17 giờ). */
+export function formatTimestampDate(value?: string | null): string {
+  return value ? formatSharedDate(value) : '';
+}
+
 /** "2026-07-01" → "01/07": cho bảng chật, nơi năm đã rõ từ ngữ cảnh. */
 export function formatShortDate(value?: string | null): string {
   if (!value) return '—';

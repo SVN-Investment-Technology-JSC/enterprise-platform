@@ -270,6 +270,80 @@ export class PlatformIdentityService implements OnModuleDestroy {
     }
   }
 
+  /** Tên hiển thị của một người dùng công ty (cho hộp xác nhận chuyển tài khoản của trợ lý). Không tìm được thì `undefined`. */
+  async tenantUserDisplayName(tenantId: string, coreUserId: string): Promise<string | undefined> {
+    const tenant = await this.pool.query<{ secret_ref: string; database_name: string }>(
+      `SELECT db.secret_ref, db.database_name FROM tenancy_schema.tenants t
+         JOIN tenancy_schema.tenant_db_configs db ON db.tenant_id = t.id AND db.status = 'active'
+        WHERE t.id = $1 AND t.status = 'active'`,
+      [tenantId],
+    );
+    const target = tenant.rows[0];
+    const connectionString = target && this.tenantConnectionString(target.secret_ref, target.database_name);
+    if (!target || !connectionString) return undefined;
+    const tenantPool = createPostgresPool(connectionString, { max: 1, application_name: 'enterprise-platform:desktop-describe' });
+    try {
+      const user = await tenantPool.query<{ full_name: string }>(`SELECT full_name FROM core_schema.users WHERE id = $1`, [coreUserId]);
+      return user.rows[0]?.full_name;
+    } finally {
+      await tenantPool.end();
+    }
+  }
+
+  /**
+   * Phiên web cho cửa sổ chat của trợ lý máy tính (docs/desktop-assistant.md mục 5b): người đã liên kết máy, không cần mật khẩu
+   * (khoá thiết bị đã được kiểm trước khi tới đây). Phiên gắn `desktop_device_id`: gỡ máy là phiên bị thu hồi (trigger 0016).
+   */
+  async createDesktopWebSession(
+    tenantId: string,
+    coreUserId: string,
+    deviceId: string,
+  ): Promise<{ principal: AuthenticatedPrincipal; accessToken: string; refreshToken: string; csrfToken: string }> {
+    const tenant = await this.pool.query<{ tenant_slug: string; secret_ref: string; database_name: string }>(
+      `SELECT t.slug AS tenant_slug, db.secret_ref, db.database_name
+         FROM tenancy_schema.tenants t
+         JOIN tenancy_schema.tenant_db_configs db ON db.tenant_id = t.id AND db.status = 'active'
+        WHERE t.id = $1 AND t.status = 'active'`,
+      [tenantId],
+    );
+    const target = tenant.rows[0];
+    const connectionString = target && this.tenantConnectionString(target.secret_ref, target.database_name);
+    if (!target || !connectionString) throw new UnauthorizedException('Công ty không còn hoạt động.');
+    const tenantPool = createPostgresPool(connectionString, { max: 1, application_name: 'enterprise-platform:desktop-web-session' });
+    let coreUser: { id: string; email: string; full_name: string } | undefined;
+    try {
+      const user = await tenantPool.query<{ id: string; email: string; full_name: string }>(
+        `SELECT id, email, full_name FROM core_schema.users WHERE id = $1 AND status = 'active' AND is_active = true`,
+        [coreUserId],
+      );
+      coreUser = user.rows[0];
+    } finally {
+      await tenantPool.end();
+    }
+    if (!coreUser) throw new UnauthorizedException('Tài khoản không còn hoạt động.');
+    const sessionId = randomUUID();
+    const refreshToken = randomBytes(48).toString('base64url');
+    const csrfToken = randomBytes(24).toString('base64url');
+    await this.pool.query(
+      `INSERT INTO identity_schema.tenant_auth_sessions
+         (id, tenant_id, core_user_id, refresh_token_hash, csrf_token_hash, expires_at, desktop_device_id)
+       VALUES ($1, $2, $3, $4, $5, now() + interval '30 days', $6)`,
+      [sessionId, tenantId, coreUser.id, this.hash(refreshToken), this.hash(csrfToken), deviceId],
+    );
+    const principal: TenantUserPrincipal = {
+      kind: 'tenant-user',
+      userId: coreUser.id,
+      sessionId,
+      email: coreUser.email,
+      displayName: coreUser.full_name,
+      tenantId,
+      tenantSlug: target.tenant_slug,
+      membershipId: coreUser.id,
+      ...await this.authorization.resolve(tenantId, coreUser.id),
+    };
+    return { principal, accessToken: await this.sign(principal), refreshToken, csrfToken };
+  }
+
   async refresh(
     refreshToken: string,
     csrfToken: string,

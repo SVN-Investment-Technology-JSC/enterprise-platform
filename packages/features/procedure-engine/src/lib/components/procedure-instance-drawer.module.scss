@@ -100,3 +100,24 @@
   font-size: var(--fs-body, 14px);
   color: var(--ept-neutral-500, #6b7280);
 }
+
+/* Biến thể trang (`variant="page"`, trang /desktop/xu-ly của trợ lý máy tính): chiếm trọn phần còn lại của cửa sổ, không nổi. */
+.page {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--ept-neutral-50, #f7f8fa);
+}
+
+.info {
+  background: var(--ept-info-50, #eff6ff);
+  color: var(--ept-info-700, #1d4ed8);
+  border-bottom: 1px solid var(--ept-info-100, #dbeafe);
+}
+
+@media (max-width: 560px) {
+  .page .body {
+    padding: 8px;
+  }
+}

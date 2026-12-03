@@ -1,0 +1,154 @@
+# Trợ lý máy tính của SVN ERP (Windows): dựng tệp chạy trên máy chủ Windows của GitHub rồi đưa lên mục Artifacts của lần chạy.
+# Khi gộp vào dev/release, bản vừa dựng còn được đưa lên GitHub Release cố định `desktop-assistant-latest` (tệp erp-assistant.exe):
+# máy chủ ERP lấy file cài ở địa chỉ cố định này để phát cho người dùng bấm "Cài trợ lý" trên web.
+# Tách khỏi `ci-cd.yml`: chỉ chạy khi thư mục `desktop/assistant` đổi, không nằm trong check bắt buộc của PR và không đụng tới
+# việc đóng image / deploy.
+name: Desktop assistant (Windows)
+
+on:
+  push:
+    branches: [feat/desktop-assistant, dev/release]
+    paths:
+      - 'desktop/assistant/**'
+      - '.github/workflows/desktop-assistant.yml'
+  pull_request:
+    paths:
+      - 'desktop/assistant/**'
+      - '.github/workflows/desktop-assistant.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-assistant-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop/assistant
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (bản ổn định)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - name: Bộ nhớ đệm cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/assistant/target
+          key: assistant-${{ runner.os }}-${{ hashFiles('desktop/assistant/Cargo.lock') }}
+          restore-keys: assistant-${{ runner.os }}-
+
+      - name: Kiểm thử
+        run: cargo test --locked
+
+      - name: Số phiên bản
+        shell: bash
+        run: |
+          # major.minor lấy từ Cargo.toml, số cuối là số lần chạy CI: mỗi bản dựng một số lớn hơn, app tự cập nhật so được (mục 5e).
+          base=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\.[0-9]*"/\1/p' Cargo.toml | head -1)
+          echo "ASSISTANT_VERSION=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Dựng bản phát hành
+        run: cargo build --release --locked
+
+      - name: Ghi số phiên bản cạnh tệp chạy
+        shell: bash
+        run: echo "$ASSISTANT_VERSION" > target/release/target-version.txt
+
+      - name: Mã SHA-256
+        shell: pwsh
+        run: |
+          $exe = 'target/release/erp-assistant.exe'
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $size = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          "SHA-256 ``$hash`` · $size MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Đưa tệp chạy lên Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: erp-assistant-windows
+          path: |
+            desktop/assistant/target/release/erp-assistant.exe
+            desktop/assistant/target/release/target-version.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  # Chỉ bản trên dev/release mới thành bản phát hành; nhánh tính năng và PR chỉ dựng để kiểm tra.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/dev/release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: desktop-assistant-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: erp-assistant-windows
+          path: dist
+
+      - name: Cập nhật bản phát hành cố định
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum dist/erp-assistant.exe | cut -d' ' -f1)
+          notes="Bản trợ lý máy tính dựng từ ${GITHUB_SHA::8}. SHA-256: ${sha}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes" --latest=false
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Trợ lý máy tính SVN ERP (bản mới nhất)" --notes "$notes" --latest=false --target "$GITHUB_SHA"
+          fi
+          # Thông tin bản mới cho app tự cập nhật (docs/desktop-assistant.md mục 5e). Phiên bản = số mà job build đã nhúng vào exe.
+          version=$(cat dist/target-version.txt)
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          size=$(stat -c %s dist/erp-assistant.exe)
+          printf '{"version":"%s","sha256":"%s","size":%s,"publishedAt":"%s"}\n' "$version" "$sha" "$size" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/latest.json
+          cat dist/latest.json
+          gh release upload "$TAG" dist/erp-assistant.exe dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Bản dùng thử từ nhánh tính năng: đưa lên một bản phát hành THỬ (prerelease) cố định để tải thẳng bằng đường dẫn công khai
+  # (Artifacts của lần chạy cần đăng nhập GitHub mới tải được). Không phải bản người dùng nhận: bản chính chỉ ra từ dev/release.
+  preview:
+    needs: build
+    if: github.ref == 'refs/heads/feat/desktop-assistant' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: desktop-assistant-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: erp-assistant-windows
+          path: dist
+
+      - name: Cập nhật bản thử
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum dist/erp-assistant.exe | cut -d' ' -f1)
+          version=$(cat dist/target-version.txt)
+          cp dist/erp-assistant.exe "dist/SVN-ERP-Assistant.exe"
+          notes="Bản THỬ từ nhánh feat/desktop-assistant (${GITHUB_SHA::8}), phiên bản ${version}. SHA-256: ${sha}. Không phải bản phát cho nhân viên."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Trợ lý máy tính SVN ERP (bản thử)" --notes "$notes" --prerelease --latest=false --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" dist/SVN-ERP-Assistant.exe --repo "$GITHUB_REPOSITORY" --clobber

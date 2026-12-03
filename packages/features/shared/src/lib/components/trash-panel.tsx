@@ -223,6 +223,7 @@ export function TrashPanel({ folders, capabilities, restorable, query, onChanged
                   role="row"
                   aria-current={selected === keyOf(item) ? 'true' : 'false'}
                   className={`${styles.tableRow} ${styles.trashGrid}`}
+                  data-ep-grid-row=""
                   onClick={() => setSelected(keyOf(item))}
                   onDoubleClick={() => void restore(item)}
                   onContextMenu={(event) => {

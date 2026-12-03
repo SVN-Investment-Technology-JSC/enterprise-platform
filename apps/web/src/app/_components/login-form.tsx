@@ -1,6 +1,7 @@
 'use client';
 
 import type { LoginPortal, LoginResponse } from '@enterprise-platform/contracts-identity';
+import { DesktopAssistantLoginInvite } from '@enterprise-platform/shared-ui';
 import {
   AlertCircle,
   ArrowRight,
@@ -26,6 +27,8 @@ interface LoginFormProps {
   title: string;
   /** Không còn hiển thị; giữ để nơi gọi cũ vẫn biên dịch. */
   description?: string;
+  /** Hiện lời mời cài trợ lý thông báo (Windows) dưới form. Chỉ trang đăng nhập doanh nghiệp bật. */
+  assistantInvite?: boolean;
 }
 
 const TESTIMONIALS = [
@@ -55,8 +58,48 @@ const TESTIMONIALS = [
   },
 ];
 
-export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
+/** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
+/**
+ * Trang được phép quay lại sau khi đăng nhập (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác): trang liên kết trợ lý,
+ * trang chat của trợ lý (`/desktop/chat`) và trang xử lý một hồ sơ của trợ lý, nằm ở app của module Quy trình
+ * (`/modules/procedure/desktop/xu-ly/<id hồ sơ>`).
+ */
+const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i];
+
+export function safeNextPath(value: string | null): string | undefined {
+  if (!value || value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
+  return NEXT_PAGES.some((pattern) => pattern.test(value)) ? value : undefined;
+}
+
+/**
+ * Đích sau khi đăng nhập. Trang của app module khác (đường `/modules/...`) không thuộc app này nên phải điều hướng HẲN qua cổng
+ * (`hard`), không chuyển trang mềm bằng router của app này.
+ */
+export function loginDestination(next: string | undefined, fallback: string): { readonly path: string; readonly hard: boolean } {
+  if (next) return { path: next, hard: next.startsWith('/modules/') };
+  return { path: fallback, hard: false };
+}
+
+/**
+ * Trang đăng nhập hiện ra BÊN TRONG cửa sổ của trợ lý máy tính (phiên của app hết hạn): báo app xin phiên mới bằng khoá máy (hợp
+ * đồng 5b) thay vì bắt người dùng gõ mật khẩu trong cửa sổ nhỏ. Ngoài trợ lý thì không làm gì.
+ */
+function useAssistantSessionExpired(): void {
+  useEffect(() => {
+    const webview = (window as Window & { chrome?: { webview?: { postMessage?: (message: unknown) => void } } }).chrome?.webview;
+    const next = new URLSearchParams(window.location.search).get('next');
+    if (!webview?.postMessage || !(next?.startsWith('/desktop/') || next?.startsWith('/modules/procedure/desktop/'))) return;
+    try {
+      webview.postMessage({ type: 'session-expired' });
+    } catch {
+      // App đóng cầu nối: người dùng vẫn đăng nhập tay được.
+    }
+  }, []);
+}
+
+export function LoginForm({ portal, eyebrow, title, assistantInvite = false }: LoginFormProps) {
   const router = useRouter();
+  useAssistantSessionExpired();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -114,7 +157,10 @@ export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
       if (!payload?.redirectTo) {
         throw new Error('Phản hồi đăng nhập không hợp lệ. Vui lòng thử lại sau.');
       }
-      router.replace(payload.redirectTo);
+      const next = portal === 'tenant' ? safeNextPath(new URLSearchParams(window.location.search).get('next')) : undefined;
+      const destination = loginDestination(next, payload.redirectTo);
+      if (destination.hard) window.location.assign(destination.path);
+      else router.replace(destination.path);
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Đăng nhập không thành công.');
@@ -432,6 +478,8 @@ export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
             </button>
           </form>
         </div>
+
+        {assistantInvite ? <DesktopAssistantLoginInvite /> : null}
 
         {isPlatform ? null : (
           <footer className="pt-4 border-t border-slate-100 text-center">

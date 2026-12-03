@@ -55,6 +55,39 @@ export interface ProcedureInstanceDrawerProps {
   readonly onClose: () => void;
   /** Gọi sau mỗi thao tác làm đổi hồ sơ (duyệt, hoàn thành, trả lại, từ chối, xoá...) để màn gọi tải lại danh sách. */
   readonly onChanged?: () => void;
+  /**
+   * `drawer` (mặc định): khung trượt phủ trên trang. `page`: cả trang chỉ để xử lý một hồ sơ (trang `/modules/procedure/desktop/xu-ly/<id>` của trợ lý
+   * máy tính): không nền mờ, không hộp thoại, không tiêu đề riêng (trang tự có thanh quay lại); xử lý xong một lượt thì KHÔNG tự đóng
+   * mà gọi `onDone` để trang báo kết quả.
+   */
+  readonly variant?: 'drawer' | 'page';
+  /** Đã xử lý xong một lượt (duyệt, từ chối, trả về, hoàn thành, huỷ) hoặc đã xoá hồ sơ. */
+  readonly onDone?: (action: ProcedureApplyAction | 'delete') => void;
+  /** Lần nạp đầu xong: có hồ sơ, hoặc lỗi (thông báo đã ở dạng hiện cho người dùng). */
+  readonly onLoaded?: (result: { readonly instance?: ProcedureInstance; readonly error?: string }) => void;
+}
+
+/**
+ * Hồ sơ đang mở mà người này không còn gì để làm ở bước hiện tại (đã xử lý xong, người khác đã xử lý, chưa tới lượt, hồ sơ đã kết
+ * thúc): câu báo thân thiện để hiện trên đầu, nội dung hồ sơ vẫn xem được. `null` khi người này đang có việc ở hồ sơ.
+ */
+export function caseTurnNotice(instance: ProcedureInstance): string | null {
+  const auth = instance.authorization;
+  if (instance.status !== 'running') {
+    const ended =
+      instance.status === 'completed'
+        ? 'đã hoàn thành'
+        : instance.status === 'rejected'
+          ? 'đã bị từ chối'
+          : instance.status === 'cancelled'
+            ? 'đã bị huỷ'
+            : 'đã kết thúc';
+    return `Hồ sơ ${ended}, không còn bước nào chờ bạn xử lý. Bạn vẫn xem được nội dung hồ sơ.`;
+  }
+  if ((auth?.availableActions?.length ?? 0) > 0 || auth?.canWithdraw) return null;
+  if (auth?.currentStepPart === 'done') return 'Bạn đã xử lý xong phần của mình ở bước này; hồ sơ đang chờ người khác.';
+  if (auth?.currentStepPart === 'upcoming') return 'Chưa tới lượt bạn ở bước này; bạn sẽ được báo khi tới lượt.';
+  return 'Hồ sơ này không còn chờ bạn xử lý (có thể người khác đã xử lý hoặc hồ sơ đã chuyển bước). Bạn vẫn xem được nội dung và trao đổi.';
 }
 
 /** Những thao tác xử lý xong một lượt: hồ sơ chuyển đi nên drawer đóng, khác với trao đổi vẫn ở lại. */
@@ -100,7 +133,18 @@ const MATERIAL_STAGES: ReadonlySet<string> = new Set(['R', 'E']);
  * và tải tài liệu, trao đổi, tiến trình từng bước, bước con, vật tư, bước Tài chính, trả lại, huỷ, xoá. Dùng lại chính
  * `WorkspaceBoard` ở chế độ `embedded` nên mọi luật hiển thị theo `authorization` của hồ sơ giữ nguyên, không có bản sao.
  */
-export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged }: ProcedureInstanceDrawerProps) {
+export function ProcedureInstanceDrawer({
+  instanceId,
+  actor,
+  onClose,
+  onChanged,
+  variant = 'drawer',
+  onDone,
+  onLoaded,
+}: ProcedureInstanceDrawerProps) {
+  const page = variant === 'page';
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const [instance, setInstance] = useState<ProcedureInstance>();
   const [attachments, setAttachments] = useState<ProcedureAttachment[]>([]);
   const [organization, setOrganization] = useState<TenantOrganizationContext>();
@@ -141,11 +185,18 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
     setNotice(undefined);
     setLoadFailed(false);
     let alive = true;
-    void refresh().catch((cause: unknown) => {
-      if (!alive) return;
-      setLoadFailed(true);
-      setError(cause instanceof Error ? cause.message : 'Không tải được hồ sơ.');
-    });
+    void refresh().then(
+      (fresh) => {
+        if (alive && fresh) onLoadedRef.current?.({ instance: fresh });
+      },
+      (cause: unknown) => {
+        if (!alive) return;
+        const message = cause instanceof Error ? cause.message : 'Không tải được hồ sơ.';
+        setLoadFailed(true);
+        setError(message);
+        onLoadedRef.current?.({ error: message });
+      },
+    );
     // Danh mục phụ chỉ phục vụ vài bước (vật tư, tài sản) và sơ đồ tổ chức để gắn tên người: thiếu quyền hay lỗi thì
     // bỏ qua, các phần còn lại vẫn dùng được.
     void Promise.all([
@@ -164,8 +215,8 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
   }, [refresh]);
 
   useEffect(() => {
-    panelRef.current?.focus();
-  }, []);
+    if (!page) panelRef.current?.focus();
+  }, [page]);
 
   const needsDefinitions =
     instance?.authorization?.isOverride === true ||
@@ -230,13 +281,16 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
     );
     if (!done) return;
     if (action !== 'comment') onChanged?.();
-    if (CLOSING_ACTIONS.has(action)) onClose();
+    if (!CLOSING_ACTIONS.has(action)) return;
+    onDone?.(action);
+    if (!page) onClose();
   };
 
   const onDeleteInstance = async (id: string, reason: string) => {
     await deleteProcedureInstance(id, reason);
     onChanged?.();
-    onClose();
+    onDone?.('delete');
+    if (!page) onClose();
   };
 
   const onRelinkWorkspace = async (id: string, input: RelinkProcedureWorkspaceRequest) => {
@@ -282,38 +336,9 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
     paused: busy !== undefined || !instance,
   });
 
-  return (
-    <>
-      {/* Không đóng khi bấm nền: bản nháp thuộc tính, ý kiến và tệp đang điền sẽ mất. Đóng bằng nút X. */}
-      <div className={styles.backdrop} aria-hidden />
-      <aside
-        ref={panelRef}
-        className={styles.panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={instance ? `Xử lý hồ sơ ${instance.code}` : 'Xử lý hồ sơ'}
-        tabIndex={-1}
-      >
-        <header className={styles.head}>
-          <div className={styles.headText}>
-            <h2 className={styles.title}>Xử lý hồ sơ</h2>
-            <p className={styles.subtitle}>{instance ? `${instance.code} · ${instance.title}` : 'Đang tải…'}</p>
-          </div>
-          <button type="button" className={styles.close} aria-label="Đóng" disabled={busy !== undefined} onClick={onClose}>
-            <X size={16} aria-hidden />
-          </button>
-        </header>
-        {error ? (
-          <p role="alert" className={`${styles.banner} ${styles.error}`}>
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p role="status" className={`${styles.banner} ${styles.notice}`}>
-            {notice}
-          </p>
-        ) : null}
-        <div className={styles.body}>
+  function board() {
+    return (
+      <>
           {instance ? (
             <WorkspaceBoard
               embedded
@@ -392,9 +417,73 @@ export function ProcedureInstanceDrawer({ instanceId, actor, onClose, onChanged 
               }
             />
           ) : (
-            <p className={styles.state}>{loadFailed ? 'Không mở được hồ sơ này.' : 'Đang tải hồ sơ…'}</p>
+            <p className={styles.state}>
+              {loadFailed ? 'Không mở được hồ sơ này.' : 'Đang tải hồ sơ…'}
+              {page && loadFailed ? (
+                <>
+                  <br />
+                  Có thể hồ sơ đã bị xoá hoặc bạn không còn quyền xem.
+                </>
+              ) : null}
+            </p>
           )}
-        </div>
+      </>
+    );
+  }
+
+  const turnNotice = page && instance ? caseTurnNotice(instance) : null;
+  const banners = (
+    <>
+      {error ? (
+        <p role="alert" className={`${styles.banner} ${styles.error}`}>
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className={`${styles.banner} ${styles.notice}`}>
+          {notice}
+        </p>
+      ) : null}
+      {turnNotice ? (
+        <p role="status" className={`${styles.banner} ${styles.info}`}>
+          {turnNotice}
+        </p>
+      ) : null}
+    </>
+  );
+
+  if (page) {
+    return (
+      <section className={styles.page} aria-label={instance ? `Xử lý hồ sơ ${instance.code}` : 'Xử lý hồ sơ'} aria-busy={busy !== undefined}>
+        {banners}
+        <div className={styles.body}>{board()}</div>
+      </section>
+    );
+  }
+
+  return (
+    <>
+      {/* Không đóng khi bấm nền: bản nháp thuộc tính, ý kiến và tệp đang điền sẽ mất. Đóng bằng nút X. */}
+      <div className={styles.backdrop} aria-hidden />
+      <aside
+        ref={panelRef}
+        className={styles.panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={instance ? `Xử lý hồ sơ ${instance.code}` : 'Xử lý hồ sơ'}
+        tabIndex={-1}
+      >
+        <header className={styles.head}>
+          <div className={styles.headText}>
+            <h2 className={styles.title}>Xử lý hồ sơ</h2>
+            <p className={styles.subtitle}>{instance ? `${instance.code} · ${instance.title}` : 'Đang tải…'}</p>
+          </div>
+          <button type="button" className={styles.close} aria-label="Đóng" disabled={busy !== undefined} onClick={onClose}>
+            <X size={16} aria-hidden />
+          </button>
+        </header>
+        {banners}
+        <div className={styles.body}>{board()}</div>
       </aside>
     </>
   );

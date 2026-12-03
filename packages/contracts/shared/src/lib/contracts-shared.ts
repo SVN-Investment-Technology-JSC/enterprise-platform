@@ -842,6 +842,17 @@ export interface SharedNasListing {
   readonly offset: number;
 }
 
+/** Kết quả tìm tệp, thư mục theo tên trong một thư mục (kể cả thư mục con) của Kho NAS. */
+export interface SharedNasSearchResult {
+  readonly share: string;
+  /** Thư mục bắt đầu tìm ("" là cả thư mục chia sẻ). */
+  readonly path: string;
+  readonly query: string;
+  readonly entries: readonly SharedNasEntry[];
+  /** NAS chưa tìm hết trong thời gian cho phép, hoặc còn nhiều kết quả hơn số trả về: nên thu hẹp từ khoá hay thư mục. */
+  readonly truncated: boolean;
+}
+
 /** Một dòng quyền của thư mục chia sẻ, để quản trị thấy ai được gì. */
 export interface SharedNasPermission {
   readonly principalType: 'user' | 'group';

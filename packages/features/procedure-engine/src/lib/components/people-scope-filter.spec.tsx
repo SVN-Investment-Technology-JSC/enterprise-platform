@@ -34,6 +34,41 @@ describe('buildScopeIndex', () => {
   });
 });
 
+describe('buildScopeIndex với dữ liệu thật: người được bổ nhiệm vào node chức danh', () => {
+  const real = {
+    tenantId: 't',
+    generatedAt: '',
+    unitTypes: [],
+    units: [
+      unit('khoi', 'Khối Kế toán'),
+      unit('phong', 'Phòng Tài chính', 'khoi'),
+      unit('cd1', 'Kế toán trưởng', 'phong', 'position'),
+      unit('cd2', 'Nhân viên Kế toán', 'phong', 'position'),
+      unit('cd3', 'Chuyên viên', 'cd1', 'position'),
+      unit('mo-coi', 'Chức danh mồ côi', undefined, 'position'),
+    ],
+    positions: [],
+    members: [
+      { ...member('uyen', 'Uyên', 'cd1'), positionName: 'Kế toán trưởng' },
+      { ...member('nga', 'Nga', 'cd2'), positionName: 'Nhân viên Kế toán' },
+      { ...member('sau', 'Sâu', 'cd3'), positionName: 'Chuyên viên' },
+      { ...member('moi', 'Mồ côi', 'mo-coi'), positionName: 'Chức danh mồ côi' },
+      // Hai phân công: chức danh mồ côi trước, chức danh trong phòng sau, thì xếp vào phòng.
+      { ...member('hai', 'Hai', 'mo-coi'), positionName: 'Chức danh mồ côi' },
+      { ...member('hai', 'Hai', 'cd2'), positionName: 'Nhân viên Kế toán' },
+    ],
+    membershipSubjects: {},
+  } as unknown as TenantOrganizationSnapshot;
+
+  it('xếp người vào phòng chứa chức danh của họ (kể cả chức danh lồng nhau), đếm đúng, giữ tên chức danh', () => {
+    const index = buildScopeIndex(real);
+    expect(index?.unitById.get('phong')?.total).toBe(4);
+    expect(index?.unitById.get('khoi')?.total).toBe(4);
+    expect(index?.byId.get('uyen')?.positionName).toBe('Kế toán trưởng');
+    expect(index?.unassigned.map((person) => person.name)).toEqual(['Mồ côi']);
+  });
+});
+
 describe('scopeLabel', () => {
   const index = buildScopeIndex(organization);
   it('nhãn theo số người đã chọn', () => {

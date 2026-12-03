@@ -1,0 +1,383 @@
+# Trợ lý máy tính SVN ERP (Windows)
+
+Chương trình nhỏ chạy ở khay hệ thống, liên kết với tài khoản ERP của người dùng. **Khi người dùng không mở web ERP**, nó
+báo thông báo bằng thông báo Windows; bấm vào thì mở đúng sự kiện. Nó có **cửa sổ danh sách thông báo riêng** (không dùng
+danh sách của Windows), tách rõ ba mục. Khi người dùng đang mở web thì trợ lý im (web đã tự báo), nhưng vẫn ghi vào danh sách.
+
+Mã nguồn app: `desktop/assistant` (Rust). Server: `packages/platform/identity` (thiết bị), `apps/realtime-api` (giao thông báo).
+
+**Chỉ báo, không trả lời tại chỗ.** Trợ lý không có ô nhập hay nút gửi: mỗi thông báo có một đường dẫn, bấm vào là mở đúng sự kiện
+trên web (đúng hồ sơ, công việc, lịch hay cuộc trò chuyện), việc trả lời làm trên web.
+
+## Ba mục thông báo
+
+| `category` | Hiển thị | Nguồn |
+|---|---|---|
+| `notification` | Thông báo | Chuông thông báo: giao việc, quy trình, duyệt, lịch, điều xe... (`notification.delivery.v1`) |
+| `chat` | Chat nội bộ | Chat công ty, 1-1, nhóm (`core.chat.message`) |
+| `work_chat` | Chat công việc | Chat trong công việc / dự án và nhắc tên (`workspace.chat.message.created`, `workspace.mention.created`) |
+
+## Mô hình `Notice`
+
+```json
+{
+  "id": "uuid",
+  "category": "notification | chat | work_chat",
+  "title": "Nguyễn Văn A · Nhóm kế toán",
+  "body": "Anh xem giúp hồ sơ này",
+  "link": "/dashboard#chat/<conversationId>",
+  "occurredAt": "2026-12-03T10:42:00.000Z",
+  "alert": true
+}
+```
+
+- `link` luôn là **đường dẫn tương đối** của ERP, bắt đầu bằng `/`. App chỉ ghép với địa chỉ ERP rồi mở; từ chối mọi giá trị khác
+  (`//`, `\`, `file:`, `javascript:`...). Đã có `model::link_url` kiểm.
+- `alert`: server tính. `true` = người dùng **không mở web** lúc thông báo phát sinh, app nên hiện thông báo Windows. `false` =
+  người dùng đang mở web, app **chỉ ghi vào danh sách**, không báo.
+- `id` duy nhất; app khử trùng theo `id` (server có thể gửi lại sau khi nối lại).
+
+## 1. Liên kết máy với tài khoản (device authorization grant)
+
+Người dùng không nhập mật khẩu vào app. App xin mã, mở trình duyệt, người dùng đã đăng nhập ERP bấm "Đồng ý".
+Địa chỉ gốc `B` mặc định `https://erp.svndts.com`. Tất cả JSON, `content-type: application/json`.
+
+**a. Xin mã** (không đăng nhập, giới hạn tần suất theo IP)
+
+```
+POST B/api/auth/v1/desktop/link-requests
+{ "deviceName": "DESKTOP-AB12", "appVersion": "0.2.0", "os": "windows" }
+→ 201 {
+  "deviceCode": "<chuỗi bí mật dài, chỉ app giữ>",
+  "userCode": "WXYZ-2345",
+  "verifyPath": "/account/desktop-assistant?code=WXYZ-2345",
+  "expiresIn": 600,
+  "interval": 3
+}
+```
+
+App ghép `verifyPath` với địa chỉ ERP của nó (`B`) rồi mở bằng trình duyệt mặc định, và hiện `userCode` cho người dùng đối chiếu. (Server không trả địa chỉ tuyệt đối vì không biết tên miền công khai.)
+
+**b. Hỏi kết quả** (app gọi mỗi `interval` giây tới khi xong hoặc hết hạn)
+
+```
+POST B/api/auth/v1/desktop/link-requests/token
+{ "deviceCode": "...", "deviceName": "DESKTOP-AB12", "appVersion": "0.2.0", "os": "windows" }   // 3 trường sau tuỳ chọn
+→ 200 { "status": "pending" }
+→ 200 { "status": "approved", "deviceToken": "<bí mật dài>", "deviceId": "uuid" }
+→ 200 { "status": "denied" }  |  { "status": "expired" }
+```
+
+`deviceToken` chỉ trả **một lần** (server lưu băm). App lưu vào kho thông tin xác thực của Windows (Credential Manager),
+không ghi tệp thường.
+
+**c. Người dùng đồng ý** (đăng nhập bằng cookie như trang web; do web gọi)
+
+```
+POST B/api/auth/v1/desktop/link-requests/approve   { "userCode": "WXYZ-2345", "approve": true }
+```
+
+**d. Quản lý máy** (đăng nhập bằng cookie)
+
+```
+GET    B/api/auth/v1/desktop/devices                → [{ id, deviceName, appVersion, os, createdAt, lastSeenAt, online }]
+DELETE B/api/auth/v1/desktop/devices/:id            → 204 (gỡ máy: server ngắt kết nối và vô hiệu khoá ngay)
+```
+
+**e. Máy tự gỡ chính nó** (không cookie; xác thực bằng khoá thiết bị)
+
+```
+DELETE B/api/auth/v1/desktop/devices/self           Authorization: Bearer <khoá thiết bị>   → 204 (khoá sai/đã gỡ → 401)
+```
+
+App gọi khi người dùng bấm "Gỡ liên kết máy này" và khi liên kết lại (gỡ bằng khoá cũ sau khi đã có khoá mới). Best-effort: chờ tối đa ~5 giây,
+lỗi mạng/401/5xx vẫn xoá khoá cục bộ. Khi đổi mã, server cũng tự gỡ khoá cũ của chính người đó có cùng `deviceName`.
+
+Mỗi người tối đa **5 máy**; vượt thì máy cũ nhất bị gỡ khi liên kết máy mới.
+
+### 1b. Cài đặt một chạm từ web (đường chính)
+
+Người dùng đang đăng nhập web bấm **"Đồng ý cài trợ lý"**. Đây là lần đồng ý duy nhất; không còn bước duyệt thứ hai.
+
+1. Web gọi (cookie + CSRF như các lệnh ghi khác):
+   ```
+   POST B/api/auth/v1/desktop/link-codes
+   → 201 { "deviceCode": "<bí mật dài, dùng một lần>", "expiresIn": 900 }
+   ```
+   Server tạo sẵn một yêu cầu **đã duyệt** cho đúng người đang đăng nhập, hết hạn sau 15 phút. Cùng lúc web bắt đầu tải bộ cài.
+2. Người dùng chạy tệp tải về. Tệp này **vừa là bộ cài vừa là app** (xem "Tự cài đặt" dưới).
+3. Web hiện nút **"Mở trợ lý để hoàn tất"** trỏ tới đường dẫn riêng của app:
+   ```
+   svnerp-assistant://link?code=<deviceCode>
+   ```
+   App nhận `code`, gọi `POST …/link-requests/token` (kèm tên máy, phiên bản) và nhận khoá thiết bị ngay vì yêu cầu đã duyệt sẵn. Trang web thăm dò `GET …/devices` mỗi 3 giây để chuyển sang "Đã liên kết" khi máy xuất hiện.
+4. Nếu người dùng chạy tệp mà chưa qua web (hoặc quên bước 3), app dùng luồng 1a (xin mã, mở trình duyệt, người dùng bấm "Đồng ý").
+
+`deviceCode` trong đường dẫn chỉ sống 15 phút và dùng một lần; đổi xong là vô hiệu.
+
+### 1c. Tự cài đặt (app là chính bộ cài)
+
+Một tệp `erp-assistant.exe`, **không cần quyền quản trị**, Windows 10 và 11 (bản 64-bit). Lần đầu chạy từ nơi khác `%LOCALAPPDATA%\SVN ERP Assistant\`:
+
+- chép chính nó vào thư mục đó (`erp-assistant.exe`), chạy bản đã cài rồi thoát bản vừa tải;
+- đăng ký đường dẫn `svnerp-assistant://` cho người dùng hiện tại (`HKCU\Software\Classes\svnerp-assistant`);
+- bật tự chạy khi đăng nhập Windows (`HKCU\...\Run`);
+- tạo lối tắt Start Menu có AppUserModelID `vn.svndts.erp.assistant` (để thông báo Windows hiện đúng tên và bấm vào luôn hoạt động);
+- chạy ngầm ở khay hệ thống, không mở cửa sổ nào; chỉ hiện một thông báo "Trợ lý SVN ERP đã sẵn sàng" sau khi liên kết xong.
+
+Cài lại / nâng cấp: chạy tệp mới thì ghi đè bản cũ (đóng bản đang chạy trước). Mục menu khay "Gỡ cài đặt" xoá lối tắt, khoá đăng ký, tự chạy và thư mục dữ liệu (hỏi xác nhận, không xoá âm thầm). macOS để sau.
+
+Đường dẫn `svnerp-assistant://` chỉ cần `link`; từ chối mọi lệnh khác. Bản đang chạy nhận đường dẫn qua cơ chế một bản duy nhất.
+
+### 1d. Cài tự động: file tải về mang sẵn mã liên kết
+
+Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa tải; không gõ mã, không bấm "Mở trợ lý".
+
+1. Web gọi `POST /api/auth/v1/desktop/link-codes` (cookie + CSRF). Trả `{ deviceCode, expiresIn: 900, downloadUrl }`, với
+   `downloadUrl = /api/auth/v1/desktop/installer?code=<deviceCode>`.
+2. Trình duyệt mở `downloadUrl` (không cần cookie, mã là bằng chứng). Server kiểm mã còn dùng được (đã duyệt sẵn, chưa đổi,
+   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant-<deviceCode>.exe"`.
+   File lấy từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Release cố định `desktop-assistant-latest`, tệp `erp-assistant.exe`),
+   giữ trong bộ nhớ 10 phút; nơi phát hành chưa có bản thì `503`. Giới hạn 60 lượt/10 phút/IP.
+3. Lần chạy đầu, app đọc tên file của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows), tự cài
+   vào `%LOCALAPPDATA%\SVN ERP Assistant\`, chạy bản đã cài với mã đó và đổi lấy khoá thiết bị như mục 1 (không cần xác nhận thêm).
+4. Web hỏi `GET …/devices` tới khi thấy máy mới online thì báo "Đã liên kết".
+4b. Trang đăng nhập (chưa biết người dùng là ai): web phát cùng thẻ mời, nhưng tải `GET /api/auth/v1/desktop/installer` KHÔNG kèm mã, trả
+   bộ cài chung `SVN-ERP-Assistant.exe`. App cài xong, không có mã trong tên file nên tự xin mã ngắn (mục 1) và mở trang
+   `/account/desktop-assistant?code=XXXX-XXXX` trong trình duyệt; chưa đăng nhập thì `/login?next=<đường dẫn đó>` và đăng nhập xong web quay lại
+   đúng trang để người dùng bấm Đồng ý. Chỉ nhận `next` là đường dẫn `/account/desktop-assistant…` cùng nguồn.
+5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
+
+Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.
+
+### 1e. Gỡ liên kết và liên kết lại
+
+- `DELETE /api/auth/v1/desktop/devices/self` (Authorization: Bearer khoá thiết bị, không cần cookie) → `204`; khoá sai hoặc đã gỡ → `401`.
+  App gọi khi người dùng chọn "Gỡ liên kết máy này" hoặc khi liên kết lại sang tài khoản khác (bằng khoá cũ), nền, chờ tối đa 5 giây,
+  lỗi chỉ ghi nhật ký; khoá cục bộ luôn bị xoá ngay.
+- Khi đổi mã lấy khoá (`link-requests/token`), server gỡ các máy còn hiệu lực của chính người đó có cùng `deviceName`, nên cài lại
+  hay liên kết lại trên cùng một máy không để lại máy trùng trong danh sách. Không đụng máy của người khác trùng tên.
+
+**Trợ lý gắn cố định với tài khoản đã liên kết** (không đi theo phiên đăng nhập web). Muốn chuyển, người dùng bấm "Chuyển trợ lý sang tài
+khoản này" ở web → web mở `svnerp-assistant://link?code=<mã dựng sẵn>`. Khi app nhận mã (đường dẫn, `--link-code`, hoặc chạy lại tệp tải
+về có mã) mà máy **đang liên kết với tài khoản khác**, app KHÔNG thay lặng lẽ: sổ khung ra và hiện hộp "Chuyển trợ lý từ <tài khoản hiện
+tại> sang <tài khoản mới>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này" với hai nút **Chuyển** / **Giữ như cũ**. Chỉ khi chọn
+Chuyển app mới đổi mã lấy khoá, gọi `DELETE devices/self` bằng khoá cũ, xoá phiên web/cookie của khung chat cũ, xoá danh sách thông báo của
+tài khoản cũ (bộ nhớ và đĩa) rồi tải lại chat bằng phiên mới. Cùng tài khoản thì liên kết lại im lặng; máy chưa liên kết (tệp có mã trong tên)
+và `--install --silent --link-code` (IT chủ động) không hỏi.
+
+Để biết mã thuộc tài khoản nào mà **không tiêu thụ mã**, app gọi (tuỳ chọn; thiếu thì hỏi với chữ "tài khoản mới"):
+
+```
+POST B/api/auth/v1/desktop/link-codes/describe   { "deviceCode": "<mã>" }   → 200 { "userId": "<mã người dùng>", "userName"?: "<tên>" }
+```
+
+Không tiêu thụ mã; mã sai/đã đổi/hết hạn → 404 (app coi như không mô tả được: vẫn hỏi, ghi "tài khoản mới"); giới hạn 400 lượt/10 phút/IP.
+`userName` có thể vắng (tra tên lỗi): app vẫn so theo `userId` và ghi "tài khoản mới" thay tên.
+
+`userId` cũng cần có trong phản hồi `approved` của `link-requests/token` (cạnh `userName`) để lần sau app biết "cùng tài khoản". Thiếu
+`userId` ở một trong hai bên thì app coi là khác tài khoản và hỏi (an toàn: không bao giờ tự đổi nhầm).
+
+## 2. Nhận thông báo theo thời gian thực
+
+Socket.IO v4, **chỉ websocket**, cùng máy chủ realtime của web:
+
+```
+wss://<host>/realtime/socket.io/?EIO=4&transport=websocket
+CONNECT kèm auth: { "deviceToken": "<token>", "kind": "assistant", "appVersion": "0.2.0" }
+```
+
+Server → app:
+
+| Sự kiện | Dữ liệu | Ý nghĩa |
+|---|---|---|
+| `session.ready` | `{ sessionId, tenantId, userId }` | Đã xác thực |
+| `assistant.notice` | `Notice` | Một thông báo mới |
+| `assistant.revoked` | `{ reason }` | Máy bị gỡ; app xoá token, dừng nối lại, báo "đã gỡ liên kết" |
+
+App → server: không có sự kiện nào. Mất kết nối thì nối lại với thời gian chờ tăng dần (1s, 2s, 4s... tối đa 60s, có độ lệch ngẫu nhiên
+để 50 máy không nối cùng lúc). Token sai/hết hiệu lực: server đóng kết nối với lỗi xác thực → app coi như bị gỡ, không thử lại.
+
+Kết nối của trợ lý **không tính là "đang online"** (không ảnh hưởng chấm xanh, không làm trợ lý tự im).
+
+## 3. Bổ sung thông báo bỏ lỡ (máy tắt hoặc mất mạng)
+
+Server lưu hộp thông báo của trợ lý (giữ 14 ngày, tối đa 500 mục mỗi người). Sau mỗi lần nối được (và lúc mở app), app lấy phần chưa có:
+
+```
+GET B/api/realtime/v1/desktop/notices?after=<id mới nhất app đang có>&limit=100
+Authorization: Bearer <deviceToken>
+→ 200 { "items": [Notice...], "hasMore": false }   // cũ → mới, `alert` luôn false với mục bỏ lỡ
+```
+
+Chưa có `after` thì lấy 100 mục mới nhất.
+
+**Cuộn xuống tải thêm** (mục cũ hơn): `GET …/notices?before=<id mục cũ nhất app đang có>&category=<notification|chat|work_chat>&limit=30`
+→ `{ "items": [Notice...] (cũ → mới), "hasMore": true|false }`, trong đó `hasMore` = còn mục cũ hơn nữa. Không có `before` mà có `category` thì
+trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã dọn) hoặc không phải của người này thì trả rỗng, `hasMore: false`. Có mục bỏ lỡ thì app hiện **một** thông báo tóm tắt "Bạn có N thông báo mới", không báo từng mục.
+
+## 4. Cửa sổ danh sách (app)
+
+- **Tải dần khi cuộn** (dữ liệu nhiều vẫn mượt): mỗi tab chỉ vẽ một "cửa sổ" 30 mục mới nhất. Kéo gần cuối thì giao diện gửi `{cmd:"more",category}`;
+  app nới cửa sổ thêm 30 mục. Hết mục trên máy mà server còn thì app lấy trang cũ hơn (`before`), hợp vào kho (phần vượt 200 mục chỉ giữ
+  trong bộ nhớ, không ghi đĩa), rồi gửi lại trạng thái. Ảnh chụp trạng thái cho mỗi mục gồm `items` (chỉ phần cửa sổ, mới → cũ),
+  `hasMore` (còn mục chưa hiện, trên máy hoặc trên server), `loadingMore` (đang lấy từ server). Số chưa đọc luôn tính trên TOÀN BỘ kho.
+- Là tab **Thông báo** của khung trợ lý (mục 5d): mở bằng bấm biểu tượng nổi, menu "Mở trợ lý", hoặc khay (dự phòng).
+- Ba tab: **Thông báo**, **Chat nội bộ**, **Chat công việc**, mỗi tab có số chưa đọc. Mới nhất ở trên, nhóm theo ngày.
+- Bấm một mục: mở `link` trong trình duyệt, đánh dấu đã đọc. Có "Đánh dấu đã đọc tất cả" theo tab.
+- Lưu cục bộ (tối đa 200 mục mỗi tab, tệp JSON ở `%LOCALAPPDATA%\SVN ERP Assistant`), còn sau khi tắt máy.
+- Cài đặt: bật/tắt **hiện thông báo Windows** theo từng mục; tạm dừng báo 1 giờ / tới ngày mai; tự chạy khi bật máy; gỡ liên kết.
+- Giao diện là trang HTML nhúng trong app (WebView2), tạo khi sổ khung lần đầu; khung thu lại thì giảm bộ nhớ của WebView.
+  Máy chưa có WebView2 thì menu rút gọn ở biểu tượng nổi (mục 5g).
+
+## 5. Chat ngay trong trợ lý (thay Zalo)
+
+Mục tiêu: không mở trình duyệt vẫn chat nội bộ và chat công việc đầy đủ như web (gửi tin, ảnh, tệp, kéo thả tệp, dán ảnh, nhắc tên,
+trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuông) giữ như cũ: xem trong trợ lý, bấm thì mở web đúng việc.
+
+### 5a. Không viết lại chat: nhúng trang chat của web
+
+- Web có trang riêng **`/desktop/chat`** (app `web`; trợ lý luôn mở với `&embed=1` để trang ẩn thanh tab riêng), chỉ có chat, không khung phân hệ, dùng lại đúng component chat của web
+  (chat nội bộ của `feature-chat`, chat công việc như `/dashboard#chat/work/...`). Tham số: `?tab=internal|work`,
+  `&conversation=<id>` (chat nội bộ) hoặc `&work=<entityId>` (chat công việc). Trang đổi được tab/đoạn chat mà không tải lại.
+- Trang biết mình chạy trong trợ lý khi có `window.chrome.webview` (WebView2). Khi đó: KHÔNG xin quyền Notification, KHÔNG đăng ký
+  service worker / Web Push, KHÔNG hiện thẻ mời cài trợ lý; liên kết ra ngoài chat (mở hồ sơ, công việc, trang ERP khác, URL ngoài)
+  gửi cho app mở bằng trình duyệt mặc định thay vì điều hướng trong cửa sổ.
+- Cầu nối trang → app: `window.chrome.webview.postMessage(obj)`:
+  - `{type:'unread', internal:number, work:number}`: gửi khi số chưa đọc đổi (cùng nguồn số với web), và một lần khi trang sẵn sàng;
+  - `{type:'active', tab:'internal'|'work', conversation?:string, work?:string, visible:boolean}`: đoạn chat đang mở và cửa sổ có
+    đang hiện hay không (app dùng để không bắn toast trùng cho đúng đoạn đang đọc);
+  - `{type:'open-external', url:string}`: url tuyệt đối http(s) hoặc đường dẫn tương đối của ERP; app mở bằng trình duyệt;
+  - `{type:'session-expired'}`: phiên web hết hạn/không hợp lệ → app xin phiên mới (mục 5b) rồi tải lại trang;
+  - `{type:'ready'}`.
+- Cầu nối app → trang: `window.chrome.webview.addEventListener('message', e => e.data)` với `{type:'open', tab, conversation?, work?}`
+  và `{type:'visibility', visible:boolean}`.
+
+### 5b. Tự đăng nhập bằng khoá thiết bị (không nhập lại mật khẩu)
+
+1. App: `POST /api/auth/v1/desktop/web-session` (Authorization: Bearer khoá thiết bị, body `{ next?: string }`) → `{ url }`, trong đó
+   `url = /api/auth/v1/desktop/web-session/redeem?code=<mã dùng một lần>` (mã sống 60 giây, chỉ lưu băm). `next` chỉ nhận đường dẫn
+   bắt đầu bằng `/desktop/chat` hoặc `/modules/procedure/desktop/xu-ly/` (mặc định `/desktop/chat`).
+2. App cho WebView mở `url` (cùng origin ERP). Server đổi mã → tạo phiên web của đúng người sở hữu máy, đặt cookie như đăng nhập
+   thường (ep_access, ep_refresh, ep_csrf…), rồi chuyển hướng 303 tới `next`. Mã sai/hết hạn/đã dùng → 303 tới
+   `/desktop/chat?expired=1` (trang báo app qua `session-expired`).
+3. Phiên này gắn với máy (`identity_schema.tenant_auth_sessions.desktop_device_id`): gỡ máy (web hoặc `devices/self`) thì mọi phiên
+   web của máy đó bị thu hồi ngay. Phiên vẫn 30 ngày và tự làm mới như web.
+4. Giới hạn: 30 lần/10 phút/khoá. Cookie nằm trong thư mục dữ liệu WebView2 riêng của app (`%LOCALAPPDATA%\SVN ERP Assistant\webview`).
+
+### 5c. Realtime: cửa sổ chat của trợ lý không tính là "đang mở web"
+
+Socket của trang `/desktop/chat` mang phiên có `desktop_device_id`. Realtime KHÔNG tính các kết nối này khi quyết định "người dùng
+đang mở web" (mục 2: `alert`), để chat vẫn bắn toast khi người dùng không nhìn vào cửa sổ chat. Việc khử toast trùng cho đoạn chat
+đang đọc do app làm theo tin `active` (5a).
+
+Cách làm (không đụng token/phiên): ở chế độ trợ lý, trang `/desktop/chat` (và `/modules/procedure/desktop/xu-ly/<id>`, mục 5f) nối socket.io realtime
+kèm `auth: { client: 'desktop-chat' }` trong handshake (tuỳ chọn `realtimeClient` của `NotificationProvider`, `RealtimeClientKind` ở
+shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ dùng nhãn này để không tính kết nối là "đang mở web".
+
+### 5d. App: MỘT biểu tượng nổi + MỘT khung (thiết kế đã chốt)
+
+"Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Đóng khung và thu
+khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biến mất xuống khay/thanh tác vụ.
+
+- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn ~56px (theo DPI), không viền, nền trong suốt, luôn trên
+  cùng, không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
+  Chat công việc** (`99+`; 0 thì ẩn). Kéo thả tự do (phân biệt kéo với bấm), thả gần mép thì hít mép, nhớ vị trí theo màn hình.
+  Mặc định lần đầu: mép phải, giữa chiều cao màn hình chính. Màn hình/DPI/đa màn hình đổi hoặc rút màn hình phụ: tâm còn trong vùng
+  nhìn thấy thì giữ chỗ, không thì về mép phải giữa màn hình chính. Bấm → sổ/thu khung. Chuột phải → menu: Mở trợ lý, Mở SVN ERP trên
+  trình duyệt, Cài đặt, Thoát trợ lý (hỏi xác nhận "Thoát trợ lý? Bạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại").
+  Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại.
+- **Khung** (một cửa sổ, sổ ra cạnh biểu tượng, lật bên khi sát mép, cỡ lớn thì neo về phía có chỗ, không tràn màn hình): thanh tab
+  trên cùng do app vẽ (trang nội bộ, cao 44px): **Thông báo | Chat nội bộ | Chat công việc**, mỗi tab có số chưa đọc; nút Mở SVN ERP
+  trên trình duyệt, Ghim, Phóng to/Thu nhỏ, Cài đặt, Thu (X).
+  - Tab Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở web đúng việc như cũ (hồ sơ quy trình: mục 5f).
+  - Hai tab chat = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
+    `{type:'open', tab, ...}`. WebView chat tạo khi cần (mở tab chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
+  - Thu khung: nút X, Esc, bấm lại biểu tượng, và bấm ra ngoài (trừ khi đang **ghim**). Ghim: khung ở lại khi bấm ra ngoài.
+  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc); "Phóng to" ≈ 70% vùng làm việc (ít nhất 960×720 nếu vừa),
+    bấm lại về cỡ trước. Nhớ cỡ và trạng thái phóng to theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
+    trong trang chat do web quyết định theo độ rộng.
+  - Trang chat: kéo thả tệp từ Windows tới được trang, dán ảnh, tải tệp (hộp Lưu của Windows, mặc định Downloads; xong có toast bấm
+    để mở tệp), xem trước ảnh/PDF/tệp cùng gốc ERP ngay trong app (cửa sổ xem của WebView2, có trình xem PDF), liên kết ngoài và trang
+    ERP khác (`/modules/...`, `/dashboard`) mở bằng trình duyệt mặc định. Tắt "Inspect"/F12 trong bản phát hành.
+- **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
+  Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
+- **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không
+  mở trình duyệt; toast hồ sơ quy trình → mục 5f; chuông khác → mở web như cũ. Không bắn toast cho tin thuộc đoạn chat đang mở khi
+  khung đang hiện và đang được chọn (tin `active`). Toast không hiện được (Focus Assist...) thì số trên biểu tượng vẫn tăng.
+- **Shortcut "SVN ERP" ngoài Desktop** (thư mục Desktop thật, kể cả khi OneDrive chuyển hướng), cùng Start Menu: tạo khi cài lần đầu
+  và khi cài ngầm; tự cập nhật không tạo lại nếu người dùng đã xoá; chạy shortcut khi trợ lý đang chạy → bản đang chạy đưa biểu tượng
+  về chỗ nhìn thấy và sổ khung. Gỡ cài đặt xoá cả shortcut Desktop.
+
+### 5e. Tự cập nhật
+
+- Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
+  CI đặt khi dựng (`<major.minor của Cargo.toml>.<số lần chạy CI>`), app dùng đúng số này cho so sánh, `appVersion` và Cài đặt.
+- `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
+- App kiểm lúc khởi động (sau 1 phút), mỗi 6 giờ, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
+  đang chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài,
+  chờ người dùng rảnh tay 2 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
+  danh sách, vị trí biểu tượng, cỡ khung. Sai `sha256` → bỏ tệp, thử lại lần sau. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại
+  bản đó (chống vòng lặp), chỉ thử khi người dùng bấm "Kiểm tra bản mới". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài.
+- Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
+  đang chạy: X · Bản mới nhất: Y" và trạng thái ngắn (đang kiểm tra / đang tải / chờ rảnh tay / đang cài / mới nhất / lỗi).
+
+### 5f. Xử lý hồ sơ quy trình ngay trong khung (giai đoạn 2)
+
+- Thông báo chuông của hồ sơ quy trình: link `/procedures/instances/<instanceId>` hoặc `/modules/procedure#workspace/<instanceId>`
+  (loại khác vẫn mở trình duyệt). Bấm toast hoặc bấm dòng ở tab Thông báo → sổ khung, WebView thứ ba tải
+  `/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` qua web-session (`next` bắt đầu bằng `/modules/procedure/desktop/xu-ly/`).
+  Thanh tab giữ nguyên, có nút "Quay lại" (bấm lại tab Thông báo cũng là quay lại).
+- Cầu nối như 5a, thêm `{type:'case-done', instanceId, action}` (xử lý xong → quay về danh sách, đánh dấu mọi thông báo của hồ sơ đó
+  đã đọc) và `{type:'back'}`. Kéo thả, tải tệp, xem trước tệp, `open-external`, `session-expired` dùng chung với khung chat.
+- Trang không mở được (xin phiên lỗi, quá 25 giây chưa `ready`, chưa có WebView2, chưa liên kết) → mở hồ sơ trên trình duyệt như cũ.
+
+### 5g. Tương thích Windows và hạ cấp mềm
+
+- Mọi bản Windows 10 (kể cả 1507–1803) và Windows 11, Home/Pro, tài khoản thường (không admin). Windows 7/8/8.1: bộ cài báo "Không hỗ
+  trợ Windows này" và thoát mã 9. App gửi `os` dạng `windows 11 (23H2, build 22631.4460)` / `windows 10 (1809, build 17763)`.
+- Thiếu WebView2 Runtime (Win10 cũ): dò bằng API + registry EdgeUpdate `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}` (per-machine, per-user),
+  tự cài Evergreen Bootstrapper chính thức (`/silent /install`, per-user được, kiểm chữ ký Authenticode); không cài được (offline/chặn)
+  → biểu tượng nổi + huy hiệu + toast vẫn chạy, bấm biểu tượng hiện menu rút gọn (thông báo mới nhất, mở chat/ERP bằng trình duyệt,
+  thử cài lại). Cài ngầm cho IT: thiếu WebView2 mà không cài được → thoát mã 8 (app vẫn được cài và chạy). Script IT nhận
+  `-WebView2Installer <đường dẫn bản Standalone>` để cài offline.
+- API chỉ có ở bản mới (bo góc DWM của Win11...) gọi động, lỗi thì bỏ qua. Cửa sổ trong suốt không dùng được (RDP/VM/driver cũ) →
+  biểu tượng nền đặc cắt tròn, vẫn kéo thả và luôn trên. DPI PerMonitorV2 qua manifest nhúng.
+
+### 5h. Trang xử lý hồ sơ quy trình (phía web)
+
+- Web có trang **`/modules/procedure/desktop/xu-ly/<instanceId>`** (thuộc app `procedure-web` của module Quy trình, basePath `/modules/procedure`; app Portal `web` không được phụ thuộc package module): chỉ xử lý MỘT hồ sơ, dùng lại đúng khung xử lý hồ sơ của web
+  (`ProcedureInstanceDrawer` → `WorkspaceBoard` + case-layout-a, biến thể trang): duyệt, từ chối, trả về, hoàn tất, trao đổi, xem và
+  tải tệp đính kèm, xem trước như web. Quyền theo phiên web hiện có (máy chủ kiểm), không đổi logic xác thực.
+- `?embed=1` (app luôn dùng): chỉ còn thanh "Quay lại" gọn và mã hồ sơ, không tiêu đề thừa. Co giãn theo bề ngang thật của cửa sổ.
+- Hồ sơ không còn ở bước của người dùng (đã xử lý xong phần mình, người khác đã xử lý, chưa tới lượt, hồ sơ đã kết thúc): hiện câu báo
+  thân thiện trên đầu, vẫn xem được nội dung. Không mở được (404/403): "Không mở được hồ sơ này…", không trắng trang.
+- Cầu nối trang → app (cùng cách 5a): `{type:'ready'}` khi hồ sơ đã mở hoặc đã báo lỗi (một lần);
+  `{type:'case-done', instanceId, action}` sau khi người dùng xử lý xong một lượt (`approve`, `reject`, `return`, `complete`, `cancel`,
+  hoặc `delete` khi xoá hồ sơ): app quay về danh sách và đánh dấu thông báo đã xử lý; `{type:'back'}` khi bấm "Quay lại";
+  `{type:'open-external', url}` cho mọi liên kết ra ngoài (liên kết chat được đưa dạng `/dashboard#chat/<id>` hoặc
+  `/dashboard#chat/work/<id>` để app mở cửa sổ chat); `{type:'session-expired'}` như 5a (kể cả `?expired=1`).
+- App xin phiên web cho trang này qua 5b với `next=/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` (máy chủ phải nhận tiền tố này cho `next`).
+- Mở bằng trình duyệt thường vẫn dùng được để thử: "Quay lại" là quay lại trang trước (không có thì về `/dashboard`).
+
+### 5i. Chuyển trợ lý sang tài khoản khác (cùng máy)
+
+- Trợ lý gắn cố định với tài khoản đã liên kết; **đăng xuất web không tắt trợ lý**. Mỗi máy chỉ nhận thông báo và chat của MỘT tài khoản.
+- Người khác đăng nhập web bằng tài khoản KHÁC trên máy đã có trợ lý và muốn nhận của mình: ở thẻ mời (sau đăng nhập) và trang
+  `/account/desktop-assistant` có dòng phụ **"Máy này đã có trợ lý? Chuyển trợ lý sang tài khoản này"** (kèm giải thích: tài khoản cũ ngừng
+  nhận trên máy này). Web KHÔNG biết máy này đã có trợ lý nên không tự hỏi lúc đăng nhập.
+- Luồng: web gọi `POST /api/auth/v1/desktop/link-codes` như cài (mã đã duyệt sẵn, sống 15 phút) nhưng KHÔNG tải bộ cài; hiện nút
+  **"Mở trợ lý để chuyển"** = `svnerp-assistant://link?code=<deviceCode>` (người dùng tự bấm, web không tự mở). App đang chạy nhận lệnh
+  `link`, đổi mã lấy khoá thiết bị của tài khoản mới (mục 1b) và thay khoá cũ (tài khoản cũ ngừng nhận trên máy này, danh sách máy của tài
+  khoản cũ không còn máy đó). Web thăm dò `GET …/devices` mỗi 3 giây; thấy MÁY MỚI trong danh sách của tài khoản này thì báo "Trợ lý đã
+  chuyển sang tài khoản này".
+- Sau 20 giây chưa thấy gì: gợi ý "Chưa thấy trợ lý trên máy này, bấm Cài trợ lý" (tải bộ cài có mã như mục 1d); vẫn tiếp tục chờ tới 15 phút.
+- Yêu cầu phía app: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` thì đổi sang tài khoản trong mã (không từ chối vì "đã liên kết"),
+  xoá dữ liệu cục bộ của tài khoản cũ (danh sách thông báo, phiên web trong WebView) rồi nạp lại cửa sổ chat.
+
+## Bảo mật và không ảnh hưởng hệ thống hiện có
+
+- Mã thiết bị chỉ cho phép nhận thông báo của chính người dùng, không gọi được API nghiệp vụ nào khác.
+- Token lưu băm SHA-256 ở server; gỡ máy là vô hiệu ngay và ngắt socket đang mở.
+- Không sửa hành vi của web, mobile, Web Push, FCM đang chạy: mọi thứ của trợ lý là phòng, bảng, route riêng.
+- Kết nối kiểu trợ lý không đi qua kiểm tra Origin của trình duyệt (không có Origin); xác thực chỉ bằng `deviceToken`.

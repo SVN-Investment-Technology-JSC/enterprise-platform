@@ -10,6 +10,7 @@ import {
   type SharedNasAccount,
   type SharedNasConnectionSettings,
   type SharedNasListing,
+  type SharedNasSearchResult,
   type SharedNasOverview,
   type SharedNasPermission,
   type SharedNasProvider,
@@ -68,6 +69,9 @@ const PREVIEW_TYPES: Readonly<Record<string, string>> = {
   webp: 'image/webp',
 };
 const LIST_LIMIT_MAX = 1000;
+const SEARCH_LIMIT = 200;
+const SEARCH_MIN_LENGTH = 2;
+const SEARCH_MAX_LENGTH = 100;
 
 /**
  * Kho NAS: ánh xạ thư mục chia sẻ của NAS công ty vào Tài liệu chung, không sao chép.
@@ -298,6 +302,28 @@ export class NasService {
       total: result.total,
       offset,
     };
+  }
+
+  /** Tìm tệp, thư mục theo tên trong `path` và mọi thư mục con (như ô tìm kiếm của Windows). */
+  async search(actor: SharedActor, share: string, pathValue: unknown, queryValue: unknown): Promise<SharedNasSearchResult> {
+    const context = await this.resolve(actor, share, 'read');
+    const path = normalizeNasPath(pathValue);
+    const query = typeof queryValue === 'string' ? queryValue.trim().replace(/\s+/g, ' ') : '';
+    if (query.length < SEARCH_MIN_LENGTH) throw new SharedValidationError(`Gõ ít nhất ${SEARCH_MIN_LENGTH} ký tự để tìm.`);
+    if (query.length > SEARCH_MAX_LENGTH) throw new SharedValidationError(`Từ khoá tìm kiếm tối đa ${SEARCH_MAX_LENGTH} ký tự.`);
+    const prefix = `${nasFullPath(share, '')}/`;
+    const result = await this.gateway.search(context.credentials, nasFullPath(share, path), query, { limit: SEARCH_LIMIT });
+    const entries = result.entries
+      .map((entry) => ({
+        name: entry.name,
+        path: entry.path.startsWith(prefix) ? entry.path.slice(prefix.length) : entry.path.replace(/^\/+/, ''),
+        isDir: entry.isDir,
+        sizeBytes: entry.sizeBytes,
+        modifiedAt: entry.modifiedAt,
+      }))
+      // Mục hệ thống (thư mục chỉ mục, ảnh chụp nhanh) nằm ở bất kỳ cấp nào cũng không hiện.
+      .filter((entry) => !entry.path.split('/').some(hiddenNasEntry));
+    return { share, path, query, entries, truncated: !result.complete };
   }
 
   async download(actor: SharedActor, share: string, pathValue: unknown, mode: SharedDownloadMode = 'download'): Promise<SharedDownloadTicket> {

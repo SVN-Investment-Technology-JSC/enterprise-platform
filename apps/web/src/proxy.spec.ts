@@ -20,6 +20,26 @@ describe('proxy route guard', () => {
     expect(run(path).headers.get('location')).toBe('http://localhost/login');
   });
 
+  it('trang liên kết trợ lý máy tính: chưa đăng nhập thì nhớ đường dẫn (kèm mã) để quay lại sau khi đăng nhập', () => {
+    const location = run('/account/desktop-assistant?code=ABCD-2345').headers.get('location');
+    expect(new URL(location as string).pathname).toBe('/login');
+    expect(new URL(location as string).searchParams.get('next')).toBe('/account/desktop-assistant?code=ABCD-2345');
+    // Các trang khác không nhớ đường dẫn.
+    expect(run('/account').headers.get('location')).toBe('http://localhost/login');
+  });
+
+  it('trang chat của trợ lý máy tính (/desktop/chat): chưa đăng nhập thì về /login nhớ đúng đường dẫn', () => {
+    const chat = new URL(run('/desktop/chat?tab=work&embed=1').headers.get('location') as string);
+    expect(chat.pathname).toBe('/login');
+    expect(chat.searchParams.get('next')).toBe('/desktop/chat?tab=work&embed=1');
+  });
+
+  it('trang của trợ lý: access token hết nhưng còn refresh token thì cho vào để trang tự làm mới phiên', () => {
+    expect(run('/desktop/chat?embed=1', 'ep_refresh=r').headers.get('location')).toBeNull();
+    // Các trang khác giữ nguyên hành vi cũ.
+    expect(run('/dashboard', 'ep_refresh=r').headers.get('location')).toBe('http://localhost/login');
+  });
+
   it('cho qua khi có cookie phiên', () => {
     expect(run('/platform/brand-studio', 'ep_access=token').headers.get('location')).toBeNull();
   });

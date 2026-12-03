@@ -1,0 +1,188 @@
+//! Lời gọi Windows nhỏ dùng chung: màn hình (vùng làm việc, DPI), phiên bản Windows, thời gian rảnh, cửa sổ đang được chọn, thư mục
+//! Desktop, bo góc DWM. Chỉ dùng API có từ Windows 8.1 trở về trước (chạy được cả Windows 10 1507); API mới hơn gọi động hoặc bỏ qua lỗi.
+
+use std::path::PathBuf;
+
+use erp_assistant::geometry::{Monitor, Rect};
+use erp_assistant::system::WindowsVersion;
+use windows::core::{BOOL, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, GA_ROOT};
+use winreg::enums::HKEY_LOCAL_MACHINE;
+use winreg::RegKey;
+
+const MONITORINFOF_PRIMARY: u32 = 1;
+
+fn rect(r: RECT) -> Rect {
+    Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
+fn monitor_scale(monitor: HMONITOR) -> f64 {
+    let (mut x, mut y) = (96u32, 96u32);
+    match unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) } {
+        Ok(()) if x > 0 => x as f64 / 96.0,
+        _ => 1.0,
+    }
+}
+
+fn describe(monitor: HMONITOR) -> Option<Monitor> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if !unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo as *mut MONITORINFO) }.as_bool() {
+        return None;
+    }
+    let name_len = info.szDevice.iter().position(|c| *c == 0).unwrap_or(info.szDevice.len());
+    let key = String::from_utf16_lossy(&info.szDevice[..name_len]);
+    Some(Monitor {
+        key: if key.is_empty() { format!("monitor-{}", monitor.0 as usize) } else { key },
+        bounds: rect(info.monitorInfo.rcMonitor),
+        work: rect(info.monitorInfo.rcWork),
+        scale: monitor_scale(monitor),
+        primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+    })
+}
+
+unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+    let list = &mut *(data.0 as *mut Vec<Monitor>);
+    if let Some(m) = describe(monitor) {
+        list.push(m);
+    }
+    BOOL(1)
+}
+
+/// Mọi màn hình đang gắn (vùng làm việc trừ thanh tác vụ, DPI hiệu dụng).
+pub fn monitors() -> Vec<Monitor> {
+    let mut list: Vec<Monitor> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut list as *mut Vec<Monitor> as isize));
+    }
+    list
+}
+
+pub fn monitor_of_window(hwnd: HWND) -> Option<Monitor> {
+    describe(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+}
+
+pub fn monitor_at_cursor() -> Option<Monitor> {
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+        describe(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST))
+    }
+}
+
+pub fn cursor() -> (i32, i32) {
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    (point.x, point.y)
+}
+
+/// Số giây kể từ lần cuối người dùng đụng bàn phím/chuột (toàn hệ thống).
+pub fn idle_secs() -> u64 {
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+        return 0;
+    }
+    let now = unsafe { GetTickCount() };
+    (now.wrapping_sub(info.dwTime) / 1000) as u64
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; 512];
+        let mut size = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut size).is_ok();
+        let _ = CloseHandle(process);
+        ok.then(|| String::from_utf16_lossy(&buffer[..size as usize]))
+    }
+}
+
+/// Cửa sổ đang được chọn có thuộc app không: tiến trình này (khung, hộp Lưu, hộp thoại...) hoặc cửa sổ xem tệp của WebView2
+/// (`msedgewebview2.exe`, mở từ khung chat). Bấm sang ứng dụng khác thì `false` → thu khung.
+pub fn foreground_is_ours() -> bool {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.0.is_null() {
+            return false;
+        }
+        let root = GetAncestor(window, GA_ROOT);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(if root.0.is_null() { window } else { root }, Some(&mut pid));
+        if pid == std::process::id() {
+            return true;
+        }
+        process_name(pid).is_some_and(|name| name.to_ascii_lowercase().ends_with("\\msedgewebview2.exe"))
+    }
+}
+
+pub fn foreground_root() -> HWND {
+    unsafe {
+        let window = GetForegroundWindow();
+        let root = GetAncestor(window, GA_ROOT);
+        if root.0.is_null() {
+            window
+        } else {
+            root
+        }
+    }
+}
+
+/// Thư mục Desktop thật của người dùng (đúng cả khi OneDrive chuyển hướng Desktop).
+pub fn desktop_dir() -> Option<PathBuf> {
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).ok()?;
+        let text = path.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(path.0 as *const _));
+        text.filter(|t| !t.is_empty()).map(PathBuf::from)
+    }
+}
+
+/// Bo góc tròn của Windows 11 cho cửa sổ không viền. Windows 10 không có thuộc tính này: lỗi thì bỏ qua (góc vuông, vẫn có bóng).
+pub fn round_corners(hwnd: HWND) {
+    const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE),
+            &DWMWCP_ROUND as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+/// Phiên bản Windows đọc từ registry (không bị "nói dối" như `GetVersionEx` khi thiếu manifest).
+pub fn windows_version() -> WindowsVersion {
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").ok();
+    let read_u32 = |name: &str| key.as_ref().and_then(|k| k.get_value::<u32, _>(name).ok());
+    let read_str = |name: &str| key.as_ref().and_then(|k| k.get_value::<String, _>(name).ok());
+    let (major, minor) = match (read_u32("CurrentMajorVersionNumber"), read_u32("CurrentMinorVersionNumber")) {
+        (Some(major), Some(minor)) => (major, minor),
+        // Windows 7/8/8.1 không có hai giá trị trên: đọc "6.1", "6.3"...
+        _ => {
+            let text = read_str("CurrentVersion").unwrap_or_default();
+            let mut parts = text.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+            (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+        }
+    };
+    WindowsVersion {
+        major,
+        minor,
+        build: read_str("CurrentBuildNumber").and_then(|b| b.trim().parse().ok()).unwrap_or(0),
+        ubr: read_u32("UBR").unwrap_or(0),
+        display: read_str("DisplayVersion").or_else(|| read_str("ReleaseId")).unwrap_or_default(),
+        server: read_str("InstallationType").is_some_and(|t| t.eq_ignore_ascii_case("server")),
+    }
+}

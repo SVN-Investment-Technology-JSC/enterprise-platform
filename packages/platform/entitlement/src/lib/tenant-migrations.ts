@@ -144,6 +144,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0032-calendar-fleet', path: 'tenant/core/0032-calendar-fleet.sql' },
   // Lịch điều xe gán nhiều dự án; nguồn "Điều xe" trên tab Lịch.
   { version: '0033-calendar-fleet-projects', path: 'tenant/core/0033-calendar-fleet-projects.sql' },
+  // Hộp thông báo của trợ lý máy tính (bù thông báo bỏ lỡ khi máy tắt).
+  { version: '0034-desktop-notices', path: 'tenant/core/0034-desktop-notices.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

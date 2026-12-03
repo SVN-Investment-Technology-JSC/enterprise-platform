@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
 import * as api from '../procedure-api';
-import { ProcedureInstanceDrawer } from './procedure-instance-drawer';
+import { ProcedureInstanceDrawer, caseTurnNotice } from './procedure-instance-drawer';
 
 jest.mock('../organization-api', () => ({ loadOrganization: jest.fn(async () => undefined) }));
 jest.mock('../procedure-api', () => ({
@@ -207,3 +207,90 @@ describe('ProcedureInstanceDrawer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ProcedureInstanceDrawer dạng trang (/modules/procedure/desktop/xu-ly của trợ lý)', () => {
+  it('không nền mờ, không hộp thoại, không tiêu đề riêng; báo onLoaded khi mở xong', async () => {
+    const onLoaded = jest.fn();
+    render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} onLoaded={onLoaded} />);
+    await screen.findByTestId('board');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Xử lý hồ sơ' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Xử lý hồ sơ PROC-1' })).toBeTruthy();
+    expect(onLoaded).toHaveBeenCalledWith({ instance: expect.objectContaining({ code: 'PROC-1' }) });
+  });
+
+  it.each(['approve', 'reject', 'return', 'complete', 'cancel'] as const)('xử lý "%s" xong: gọi onDone, KHÔNG tự đóng', async (action) => {
+    const onClose = jest.fn();
+    const onDone = jest.fn();
+    render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={onClose} onDone={onDone} />);
+    await screen.findByTestId('board');
+    await act(async () => {
+      await boardProps.current?.onAction('i1', action, 'ok');
+    });
+    expect(onDone).toHaveBeenCalledWith(action);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('trao đổi không phải "xong"; thao tác lỗi không gọi onDone', async () => {
+    const onDone = jest.fn();
+    render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} onDone={onDone} />);
+    await screen.findByTestId('board');
+    await act(async () => {
+      await boardProps.current?.onAction('i1', 'comment', 'Đã xem');
+    });
+    mocked.applyProcedureAction.mockRejectedValueOnce(new Error('Hồ sơ đã được người khác xử lý.'));
+    await act(async () => {
+      await boardProps.current?.onAction('i1', 'approve', 'ok');
+    });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/người khác xử lý/);
+  });
+
+  it('xoá hồ sơ: onDone("delete")', async () => {
+    const onDone = jest.fn();
+    render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} onDone={onDone} />);
+    await screen.findByTestId('board');
+    await act(async () => {
+      await boardProps.current?.onDeleteInstance('i1', 'nhầm');
+    });
+    expect(onDone).toHaveBeenCalledWith('delete');
+  });
+
+  it('hồ sơ không còn ở bước của người dùng: báo thân thiện, vẫn xem được nội dung', async () => {
+    mocked.loadProcedureInstance.mockResolvedValue(instance({ authorization: { availableActions: [], myRoles: [] } } as never));
+    render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} />);
+    await screen.findByTestId('board');
+    expect(screen.getByRole('status').textContent).toMatch(/không còn chờ bạn xử lý/);
+  });
+
+  it('không mở được: báo rõ, gợi ý lý do, gọi onLoaded với lỗi', async () => {
+    mocked.loadProcedureInstance.mockRejectedValue(new Error('Không tìm thấy hồ sơ.'));
+    const onLoaded = jest.fn();
+    render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} onLoaded={onLoaded} />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Không tìm thấy hồ sơ.');
+    expect(screen.getByText(/bạn không còn quyền xem/)).toBeTruthy();
+    expect(onLoaded).toHaveBeenCalledWith({ error: 'Không tìm thấy hồ sơ.' });
+  });
+});
+
+describe('caseTurnNotice', () => {
+  const base = (extra: Record<string, unknown>) => instance(extra as never);
+  it('đang có việc (có hành động hoặc được hoàn duyệt): không báo', () => {
+    expect(caseTurnNotice(base({ authorization: { availableActions: ['approve'] } }))).toBeNull();
+    expect(caseTurnNotice(base({ authorization: { availableActions: [], canWithdraw: true } }))).toBeNull();
+  });
+  it('đã xong phần mình / chưa tới lượt / người khác đã xử lý', () => {
+    expect(caseTurnNotice(base({ authorization: { availableActions: [], currentStepPart: 'done' } }))).toMatch(/xử lý xong phần của mình/);
+    expect(caseTurnNotice(base({ authorization: { availableActions: [], currentStepPart: 'upcoming' } }))).toMatch(/Chưa tới lượt/);
+    expect(caseTurnNotice(base({ authorization: { availableActions: [] } }))).toMatch(/không còn chờ bạn xử lý/);
+  });
+  it.each([
+    ['completed', 'đã hoàn thành'],
+    ['rejected', 'đã bị từ chối'],
+    ['cancelled', 'đã bị huỷ'],
+    ['reversed', 'đã kết thúc'],
+  ])('hồ sơ %s: báo "%s"', (status, text) => {
+    expect(caseTurnNotice(base({ status, authorization: { availableActions: [] } }))).toContain(text);
+  });
+});
+

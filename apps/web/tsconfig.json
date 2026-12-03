@@ -60,10 +60,10 @@
       "path": "../../packages/features/module-shell"
     },
     {
-      "path": "../../packages/features/calendar"
+      "path": "../../packages/features/chat"
     },
     {
-      "path": "../../packages/features/chat"
+      "path": "../../packages/features/calendar"
     },
     {
       "path": "../../packages/contracts/chat"

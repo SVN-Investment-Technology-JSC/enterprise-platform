@@ -1,0 +1,92 @@
+//! Phần chỉ có trên Windows: biểu tượng nổi, khung trợ lý (WebView2), khay hệ thống, thông báo, kho khoá, một bản duy nhất, tự cài
+//! đặt và tự cập nhật. Mỏng: mọi quyết định nằm ở các module thuần của thư viện (`engine`, `chat`, `panel`, `geometry`, `install`...).
+
+mod autostart;
+mod bubble;
+mod credential;
+mod dialogs;
+mod installer;
+mod instance;
+mod panel;
+mod runtime;
+mod shortcut;
+mod toast;
+mod tray;
+mod webview;
+mod winsys;
+
+use std::path::PathBuf;
+
+use erp_assistant::chat::ChatTarget;
+use erp_assistant::deeplink::StartupAction;
+use erp_assistant::ipc::UiCommand;
+use erp_assistant::panel::Tab;
+use erp_assistant::secret::Secret;
+use tray_icon::menu::MenuEvent;
+use tray_icon::TrayIconEvent;
+
+pub use tray::run;
+
+/// Mã định danh ứng dụng (AppUserModelID) để Windows gắn thông báo với "SVN ERP" thay vì PowerShell.
+pub const APP_ID: &str = "vn.svndts.erp.assistant";
+pub const APP_NAME: &str = "SVN ERP";
+
+/// Trang từ xa nào gửi việc (khung chat; giai đoạn 2: trang xử lý hồ sơ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remote {
+    Chat,
+    Case,
+}
+
+/// Việc trang từ xa xin mà app phải làm (đã qua luật trong `erp_assistant::chat`).
+#[derive(Debug, Clone)]
+pub enum RemoteRequest {
+    /// Xem tệp cùng gốc ERP trong cửa sổ xem của app.
+    Popup(String),
+    /// Tải tệp cùng gốc ngay trong trang.
+    Download(String),
+    /// Mở bằng trình duyệt mặc định.
+    External(String),
+    /// Trang đăng nhập/hết phiên: xin phiên mới.
+    SessionExpired,
+    /// Tin cầu nối (JSON thô, chưa kiểm dạng).
+    Message(String),
+}
+
+/// Sự kiện chuyển vào vòng lặp của cửa sổ/khay từ các luồng khác.
+#[derive(Debug)]
+pub enum UserEvent {
+    Menu(MenuEvent),
+    Tray(TrayIconEvent),
+    /// Trạng thái của bộ điều phối đã đổi.
+    Changed,
+    /// Sổ khung ra (ở tab, hoặc giữ tab đang chọn).
+    ShowPanel(Option<Tab>),
+    /// Sổ khung ra ở tab chat, đúng đoạn (toast chat, dòng chat).
+    OpenChat(ChatTarget),
+    /// Sổ khung ra ở trang xử lý hồ sơ quy trình (toast/dòng chuông của hồ sơ).
+    OpenCase(String),
+    /// Địa chỉ đổi phiên cho trang hồ sơ (chứa mã dùng một lần).
+    CaseLoad(Secret),
+    /// Không xin được phiên cho trang hồ sơ: mở hồ sơ bằng trình duyệt.
+    CaseError(String),
+    /// Bản chạy sau chuyển việc sang bản đang chạy.
+    Forwarded(StartupAction),
+    /// Lệnh từ trang nội bộ (thanh tab + Thông báo).
+    Ui(UiCommand),
+    Bubble(bubble::BubbleEvent),
+    /// Cửa sổ được chọn của Windows đổi (bấm ra ngoài khung?).
+    Foreground,
+    Remote(Remote, RemoteRequest),
+    /// Địa chỉ đổi phiên web cho WebView chat (chứa mã dùng một lần: `Secret`).
+    ChatLoad(Secret),
+    ChatReset,
+    ChatError(String),
+    /// Tải tệp xong (đường dẫn, thành công).
+    Downloaded(Option<PathBuf>, bool),
+    /// Cài WebView2 Runtime xong (phiên bản) hoặc lỗi (lý do).
+    RuntimeInstalled(Result<String, String>),
+    /// Bộ cài bản mới đã kiểm: chạy rồi thoát.
+    ApplyUpdate(PathBuf),
+    Exit,
+}

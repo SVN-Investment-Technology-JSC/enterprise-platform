@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ChatLauncher, UserAvatar } from '@enterprise-platform/feature-chat';
-import { AppIcon, NotificationBell, NotificationProvider, SessionKeepAlive } from '@enterprise-platform/shared-ui';
+import {
+  AppIcon,
+  DesktopAssistantInvite,
+  NotificationBell,
+  NotificationProvider,
+  SessionKeepAlive,
+} from '@enterprise-platform/shared-ui';
 import { AssistantLauncher } from './assistant-launcher';
 import { BrandLogo } from './brand-logo';
 import { ModuleShellLight } from './module-shell-light';
@@ -357,6 +363,8 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
       </div>
       {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
       <ChatLauncher />
+      {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
+      <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
     </NotificationProvider>
   );
 }

@@ -3339,3 +3339,86 @@ div.sharedRow {
     text-decoration: underline;
   }
 }
+
+/* ------------------------- Trang chat riêng (/desktop/chat) ------------------------- */
+
+/*
+ * Cửa sổ chat của trợ lý máy tính (và trang /desktop/chat mở bằng trình duyệt): khung chiếm trọn cửa sổ, không nổi, không bóng,
+ * không bo góc. Hẹp hơn 720px thì dùng chung quy tắc một cột của khung nổi ở trên (danh sách → bấm vào đoạn → nút quay lại).
+ */
+.panelPage {
+  position: relative;
+  z-index: auto;
+  inset: auto;
+  width: 100%;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+/* Không có thanh tab (app vẽ tab của nó): nội dung sát mép trên. */
+.panelEmbed .body {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.bodySingle {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/*
+ * Khung của trợ lý được kéo to/nhỏ tuỳ ý (~360px tới gần cả màn hình). Bố cục đổi theo bề ngang THẬT của cửa sổ (media query của
+ * WebView), chỉ bằng CSS nên không gỡ thành phần nào: đoạn đang mở, vị trí cuộn và bản nháp đang gõ giữ nguyên khi đổi cỡ.
+ * - dưới 560px: một cột (quy tắc màn hẹp của khung nổi ở trên): danh sách → bấm vào đoạn → nút quay lại;
+ * - 560–720px: hai cột, danh sách hẹp 240px;
+ * - từ 721px: hai cột, danh sách 300px;
+ * - từ 1100px: khung chat rộng ra nhưng dải tin và ô soạn giữ bề rộng đọc thoải mái (tối đa ~880px, căn giữa).
+ */
+@media (max-width: 720px) {
+  .panelPage {
+    width: 100%;
+    height: 100dvh;
+  }
+
+  .bodySingle .thread {
+    display: flex;
+  }
+}
+
+@media (min-width: 560px) and (max-width: 720px) {
+  .panelPage .body {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .panelPage .bodyThreadOpen .sidebar {
+    display: flex;
+  }
+
+  .panelPage .body:not(.bodyThreadOpen) .thread {
+    display: flex;
+  }
+
+  .panelPage .backButton {
+    display: none;
+  }
+}
+
+@media (min-width: 721px) {
+  .panelPage .body {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+}
+
+.panelPage .bodySingle {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1100px) {
+  .panelPage .messages,
+  .panelPage .composer {
+    padding-right: max(14px, calc((100% - 880px) / 2));
+    padding-left: max(14px, calc((100% - 880px) / 2));
+  }
+}

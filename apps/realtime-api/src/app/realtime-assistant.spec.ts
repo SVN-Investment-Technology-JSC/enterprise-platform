@@ -1,0 +1,316 @@
+import { UnauthorizedException } from '@nestjs/common';
+import type { Socket } from 'socket.io';
+import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
+import {
+  ASSISTANT_SOURCE_EVENTS,
+  RealtimeAssistantDelivery,
+  assistantDeviceRoom,
+  assistantRoom,
+  draftsFromBell,
+  draftsFromChat,
+  draftsFromWorkChat,
+  safeLink,
+  stableUuid,
+  type AssistantNotice,
+  type DraftNotice,
+} from './realtime-assistant';
+import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
+
+const TENANT = 'tenant-a';
+const U1 = '11111111-1111-4111-8111-111111111111';
+const U2 = '22222222-2222-4222-8222-222222222222';
+const ACTOR = '99999999-9999-4999-8999-999999999999';
+
+function event(type: string, payload: unknown): IntegrationEventEnvelope {
+  return {
+    id: 'e1',
+    type,
+    version: 1,
+    tenantId: TENANT,
+    source: 'test',
+    occurredAt: '2026-12-03T10:00:00.000Z',
+    payload,
+  } as unknown as IntegrationEventEnvelope;
+}
+
+const bell = (over: Record<string, unknown> = {}, record: Record<string, unknown> = {}) =>
+  event('notification.delivery.v1', {
+    id: 'env',
+    event: 'notification.created',
+    version: 1,
+    tenantId: TENANT,
+    userId: U1,
+    sequence: 5,
+    occurredAt: '2026-12-03T10:00:01.000Z',
+    data: { id: 'rec-1', module: 'procedure', title: 'Hồ sơ chờ bạn duyệt', body: 'PR-1 · Kế toán trưởng duyệt', deepLink: '/procedures/instances/abc', ...record },
+    ...over,
+  });
+
+const chatPayload = {
+  conversationId: 'conv-1',
+  conversationKind: 'group',
+  conversationTitle: 'Nhóm kế toán',
+  messageId: 'msg-1',
+  actorUserId: ACTOR,
+  actorName: 'Nguyễn Văn A',
+  excerpt: 'Anh xem giúp hồ sơ này',
+  attachmentCount: 0,
+  hasImage: false,
+  mentionedUserIds: [U2],
+  recipientUserIds: [U1, U2, ACTOR],
+};
+
+describe('dựng thông báo cho trợ lý', () => {
+  it('chuông: chỉ thông báo MỚI; đường dẫn đi qua danh sách cho phép của web', () => {
+    const [draft] = draftsFromBell(bell());
+    expect(draft).toMatchObject({
+      userId: U1,
+      notice: { id: 'n:rec-1', category: 'notification', title: 'Hồ sơ chờ bạn duyệt', link: '/modules/procedure#workspace/abc' },
+    });
+    expect(draftsFromBell(bell({ event: 'notification.updated' }))).toEqual([]);
+    expect(draftsFromBell(bell({ event: 'notification.read' }))).toEqual([]);
+    expect(draftsFromBell(bell({}, { title: '   ' }))).toEqual([]);
+    // Đường dẫn lạ không được vượt qua: rơi về trang chủ thay vì mở nơi khác.
+    expect(draftsFromBell(bell({}, { deepLink: 'https://evil.test/x' }))[0].notice.link).toBe('/dashboard');
+    expect(draftsFromBell(bell({}, { deepLink: '//evil.test' }))[0].notice.link).toBe('/dashboard');
+  });
+
+  it('chat nội bộ: mỗi người nhận một thông báo (trừ người gửi), người được nhắc tên thấy "nhắc đến bạn"', () => {
+    const drafts = draftsFromChat(event('core.chat.message', chatPayload));
+    expect(drafts.map((d) => d.userId).sort()).toEqual([U1, U2].sort());
+    const plain = drafts.find((d) => d.userId === U1)!.notice;
+    const mentioned = drafts.find((d) => d.userId === U2)!.notice;
+    expect(plain).toMatchObject({ id: 'c:msg-1', category: 'chat', title: 'Nguyễn Văn A · Nhóm kế toán', body: 'Anh xem giúp hồ sơ này', link: '/dashboard#chat/conv-1' });
+    expect(mentioned.title).toContain('nhắc đến bạn');
+    expect(draftsFromChat(event('core.chat.message', { ...chatPayload, conversationId: '' }))).toEqual([]);
+  });
+
+  it('chat công việc: tên người gửi tra lúc giao, link mở đúng luồng', async () => {
+    const payload = {
+      messageId: 'wm-1',
+      threadId: 'thread-1',
+      entityId: 'item-9',
+      entityType: 'work_item',
+      entityLabel: 'CV-9 Kiểm tra',
+      actorUserId: ACTOR,
+      excerpt: 'Đã cập nhật số liệu',
+      hasAttachment: false,
+      recipientUserIds: [U1, ACTOR],
+      mention: false,
+    };
+    const drafts = await draftsFromWorkChat(event('workspace.chat.message.created', payload), async () => 'Trần B');
+    expect(drafts.map((d) => d.userId)).toEqual([U1]);
+    expect(drafts[0].notice).toMatchObject({ id: 'w:wm-1', category: 'work_chat' });
+    expect(drafts[0].notice.title).toContain('Trần B');
+    expect(drafts[0].notice.link.startsWith('/')).toBe(true);
+    expect(await draftsFromWorkChat(event('workspace.chat.message.created', { ...payload, recipientUserIds: [ACTOR] }), async () => 'x')).toEqual([]);
+  });
+
+  it('safeLink và stableUuid', () => {
+    expect(safeLink('/dashboard#chat/x')).toBe('/dashboard#chat/x');
+    for (const bad of ['//x', '/\\x', 'https://x', 'javascript:1', '', '/a\nb', undefined, 5]) expect(safeLink(bad)).toBeUndefined();
+    expect(stableUuid('c:msg-1')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(stableUuid('c:msg-1')).toBe(stableUuid('c:msg-1'));
+    expect(stableUuid('c:msg-1')).not.toBe(stableUuid('c:msg-2'));
+  });
+});
+
+describe('RealtimeAssistantDelivery', () => {
+  function build(options: { devices?: string[]; online?: string[]; stored?: Set<string> } = {}) {
+    const stored = options.stored ?? new Set<string>();
+    const emitted: Array<{ userId: string; notice: AssistantNotice }> = [];
+    const deviceUsers = jest.fn().mockResolvedValue(new Set(options.devices ?? [U1]));
+    let clock = 1_000;
+    const delivery = new RealtimeAssistantDelivery(
+      {
+        deviceUsers,
+        inbox: {
+          add: async (_tenant: string, userId: string, notice: DraftNotice) => {
+            const key = `${userId}:${notice.id}`;
+            if (stored.has(key)) return false;
+            stored.add(key);
+            return true;
+          },
+        },
+        webOnline: async (_tenant, userId) => (options.online ?? []).includes(userId),
+        emit: async (_tenant, userId, notice) => void emitted.push({ userId, notice }),
+        actorName: async () => 'Người gửi',
+        log: jest.fn(),
+      },
+      () => clock,
+    );
+    return { delivery, emitted, deviceUsers, stored, tick: (ms: number) => (clock += ms) };
+  }
+
+  it('chỉ giao cho người có máy liên kết', async () => {
+    const { delivery, emitted } = build({ devices: [U1] });
+    await delivery.handle(event('core.chat.message', chatPayload));
+    expect(emitted.map((e) => e.userId)).toEqual([U1]);
+  });
+
+  it('alert = người đó không mở web; mở web thì vẫn ghi danh sách nhưng không báo', async () => {
+    const closed = build({ devices: [U1], online: [] });
+    await closed.delivery.handle(event('core.chat.message', chatPayload));
+    expect(closed.emitted[0].notice.alert).toBe(true);
+    const open = build({ devices: [U1], online: [U1] });
+    await open.delivery.handle(event('core.chat.message', chatPayload));
+    expect(open.emitted[0].notice).toMatchObject({ alert: false, category: 'chat' });
+    expect(open.stored.size).toBe(1);
+  });
+
+  it('sự kiện giao lại không báo lần hai (hộp khử trùng theo người và mã)', async () => {
+    const { delivery, emitted } = build();
+    await delivery.handle(event('core.chat.message', chatPayload));
+    await delivery.handle(event('core.chat.message', chatPayload));
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('thông báo chuông cũng tới trợ lý; id phát ra là uuid ổn định', async () => {
+    const { delivery, emitted } = build();
+    await delivery.handle(bell());
+    expect(emitted[0].notice).toMatchObject({ category: 'notification', id: stableUuid('n:rec-1'), alert: true });
+  });
+
+  it('danh sách máy được đệm 30 giây rồi hỏi lại', async () => {
+    const { delivery, deviceUsers, tick } = build();
+    await delivery.handle(bell());
+    await delivery.handle(bell({}, { id: 'rec-2' }));
+    expect(deviceUsers).toHaveBeenCalledTimes(1);
+    tick(31_000);
+    await delivery.handle(bell({}, { id: 'rec-3' }));
+    expect(deviceUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it('lỗi ở bất kỳ khâu nào cũng bị nuốt (không làm hỏng việc giao cho web) và không chặn người khác', async () => {
+    const failing = new RealtimeAssistantDelivery({
+      deviceUsers: async () => {
+        throw new Error('DB sập');
+      },
+      inbox: { add: async () => true },
+      webOnline: async () => false,
+      emit: async () => undefined,
+      actorName: async () => 'x',
+      log: jest.fn(),
+    });
+    await expect(failing.handle(bell())).resolves.toBeUndefined();
+
+    const emitted: string[] = [];
+    let first = true;
+    const partial = new RealtimeAssistantDelivery({
+      deviceUsers: async () => new Set([U1, U2]),
+      inbox: { add: async () => true },
+      webOnline: async () => false,
+      emit: async (_t, userId) => {
+        if (first) {
+          first = false;
+          throw new Error('Redis chậm');
+        }
+        emitted.push(userId);
+      },
+      actorName: async () => 'x',
+      log: jest.fn(),
+    });
+    await partial.handle(event('core.chat.message', chatPayload));
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('tắt bằng cờ thì bỏ qua êm, và nhận biết đúng loại sự kiện', async () => {
+    const off = new RealtimeAssistantDelivery({ deviceUsers: jest.fn(), inbox: { add: jest.fn() }, webOnline: jest.fn(), emit: jest.fn(), actorName: jest.fn() } as never, Date.now, false);
+    await expect(off.handle(bell())).resolves.toBeUndefined();
+    for (const type of ASSISTANT_SOURCE_EVENTS) expect(RealtimeAssistantDelivery.handles(type)).toBe(true);
+    expect(RealtimeAssistantDelivery.handles('core.chat.changed')).toBe(false);
+  });
+});
+
+describe('RealtimeGateway: máy của trợ lý', () => {
+  const TOKEN = 't'.repeat(43);
+  const identity = { deviceId: 'dev-1', tenantId: TENANT, userId: U1 };
+
+  function deviceSocket(auth: Record<string, unknown> = { kind: 'assistant', deviceToken: TOKEN }) {
+    return {
+      id: 'socket-d',
+      connected: true,
+      handshake: { headers: {}, auth },
+      data: {},
+      join: jest.fn().mockResolvedValue(undefined),
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+    } as unknown as Socket & { join: jest.Mock; emit: jest.Mock; disconnect: jest.Mock };
+  }
+
+  function build(authenticateDevice: jest.Mock) {
+    const auth = { authenticate: jest.fn().mockRejectedValue(new Error('không dùng cookie')), authenticateDevice };
+    const presence = { connected: jest.fn().mockResolvedValue(undefined), disconnected: jest.fn().mockResolvedValue(undefined), attach: jest.fn() };
+    const revalidator = { watch: jest.fn(), unwatch: jest.fn() };
+    const gateway = new RealtimeGateway(
+      auth,
+      new RealtimeOriginPolicy(['https://erp.example.test']),
+      revalidator as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      presence as never,
+    );
+    const local = { emit: jest.fn() };
+    gateway.server = { local: { to: jest.fn().mockReturnValue(local) } } as never;
+    return { gateway, auth, presence, revalidator, local };
+  }
+
+  it('xác thực bằng khoá thiết bị, KHÔNG cần Origin, chỉ vào hai phòng của trợ lý, không tính trực tuyến', async () => {
+    const authenticateDevice = jest.fn().mockResolvedValue(identity);
+    const { gateway, auth, presence, revalidator, local } = build(authenticateDevice);
+    const client = deviceSocket();
+    await gateway.handleConnection(client);
+    expect(authenticateDevice).toHaveBeenCalledWith(TOKEN);
+    expect(auth.authenticate).not.toHaveBeenCalled();
+    const rooms = client.join.mock.calls.map(([room]) => room);
+    expect(rooms).toEqual([assistantRoom(TENANT, U1), assistantDeviceRoom(TENANT, 'dev-1')]);
+    for (const web of [userRoom(TENANT, U1), tenantRoom(TENANT), sessionRoom('device:dev-1')]) expect(rooms).not.toContain(web);
+    expect(presence.connected).not.toHaveBeenCalled();
+    expect(revalidator.watch).not.toHaveBeenCalled();
+    expect(client.data).not.toHaveProperty('principal');
+    expect(local.emit).toHaveBeenCalledWith('session.ready', { sessionId: 'device:dev-1', tenantId: TENANT, userId: U1 });
+    gateway.handleDisconnect(client);
+  });
+
+  it('khoá bị từ chối: báo assistant.revoked rồi ngắt; lỗi tạm của dịch vụ xác thực: chỉ ngắt', async () => {
+    const rejected = build(jest.fn().mockRejectedValue(new UnauthorizedException()));
+    const client = deviceSocket();
+    await rejected.gateway.handleConnection(client);
+    expect(client.emit).toHaveBeenCalledWith('assistant.revoked', { reason: 'invalid' });
+    expect(client.disconnect).toHaveBeenCalledWith(true);
+    expect(client.join).not.toHaveBeenCalled();
+
+    const flaky = build(jest.fn().mockRejectedValue(new Error('503')));
+    const other = deviceSocket();
+    await flaky.gateway.handleConnection(other);
+    expect(other.emit).not.toHaveBeenCalledWith('assistant.revoked', expect.anything());
+    expect(other.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('kết nối web (không có auth.kind=assistant) vẫn đi đường cũ; khoá ngắn/kiểu lạ không được coi là trợ lý', async () => {
+    const authenticateDevice = jest.fn();
+    const { gateway, auth } = build(authenticateDevice);
+    for (const auth2 of [{}, { deviceToken: TOKEN }, { kind: 'assistant', deviceToken: 'ngan' }, { kind: 'web', deviceToken: TOKEN }]) {
+      const client = deviceSocket(auth2);
+      (client.handshake.headers as Record<string, string>).origin = 'https://evil.test';
+      await gateway.handleConnection(client);
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    }
+    expect(authenticateDevice).not.toHaveBeenCalled();
+    expect(auth.authenticate).not.toHaveBeenCalled();
+  });
+
+  it('giao thông báo vào đúng phòng trợ lý của người dùng', async () => {
+    const { gateway } = build(jest.fn());
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    gateway.server = { local: { to }, of: () => ({ name: '/', adapter: { uid: 'u', doPublish: jest.fn().mockResolvedValue('offset-1') } }) } as never;
+    const notice: AssistantNotice = { id: stableUuid('x'), category: 'chat', title: 't', body: '', link: '/dashboard', occurredAt: '2026-12-03T10:00:00.000Z', alert: true };
+    await gateway.emitAssistantNotice(TENANT, U1, notice);
+    expect(to).toHaveBeenCalledWith(assistantRoom(TENANT, U1));
+    expect(emit).toHaveBeenCalledWith('assistant.notice', notice, 'offset-1');
+  });
+});

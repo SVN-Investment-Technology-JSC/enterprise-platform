@@ -1,0 +1,155 @@
+/* Thẻ nổi ở góc phải dưới, trên nút chat: không chiếm chỗ trong bố cục nên không đẩy hay chắn nội dung của trang. */
+.card {
+  position: fixed;
+  right: 20px;
+  bottom: 88px;
+  z-index: 40;
+  display: grid;
+  width: min(380px, calc(100vw - 32px));
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  background: var(--ep-surface, #fff);
+  color: var(--ept-neutral-800, #1f2937);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+  font-size: var(--fs-small, 13px);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--ept-info-100, #dbeafe);
+  color: var(--ept-info-700, #1d4ed8);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--fs-body, 14px);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.text {
+  margin: 2px 0 0;
+  color: var(--ept-neutral-600, #475569);
+  line-height: 1.5;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  border: 1px solid var(--ept-info-600, #2563eb);
+  background: var(--ept-info-600, #2563eb);
+  color: var(--ept-info-contrast, #fff);
+}
+
+.primary:hover {
+  background: var(--ept-info-700, #1d4ed8);
+}
+
+.secondary {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ept-neutral-600, #475569);
+}
+
+.secondary:hover {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+.primary:focus-visible,
+.secondary:focus-visible {
+  outline: 3px solid var(--ept-info-300, #86aef7);
+  outline-offset: 2px;
+}
+
+.headText {
+  min-width: 0;
+  flex: 1;
+}
+
+.link {
+  color: var(--ept-info-700, #1d4ed8);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ept-neutral-500, #64748b);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+.close:focus-visible {
+  outline: 3px solid var(--ept-info-300, #86aef7);
+  outline-offset: 2px;
+}
+
+.status {
+  margin: 0;
+  color: var(--ept-neutral-600, #475569);
+}
+
+.error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ept-danger-50, #fef2f2);
+  color: var(--ept-danger-700, #b91c1c);
+  line-height: 1.5;
+}
+
+/* Biến thể ở trang đăng nhập: nằm trong luồng trang, dưới form, nên không bao giờ che form ở bất kỳ độ rộng nào. */
+.inline {
+  position: static;
+  z-index: auto;
+  width: 100%;
+  max-width: 384px;
+  margin: 0 auto 16px;
+  box-shadow: none;
+  box-sizing: border-box;
+}

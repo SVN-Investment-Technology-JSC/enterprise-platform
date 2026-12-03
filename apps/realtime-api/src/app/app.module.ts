@@ -11,6 +11,8 @@ import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
 import { HttpProcedureAccessClient, RealtimeProcedureRooms } from './realtime-procedure-rooms';
 import { HttpSocialGroupAccessClient, RealtimeSocialRooms } from './realtime-social-rooms';
+import { PostgresAssistantInbox, RealtimeAssistantDelivery } from './realtime-assistant';
+import { RealtimeAssistantController } from './realtime-assistant.controller';
 import { RealtimeDeliveryConsumer, RealtimeDeliveryHandler } from './realtime-delivery';
 import { RealtimeGateway, RealtimeOriginPolicy, RealtimeSessionRevalidator } from './realtime.gateway';
 import { RealtimeHealthController } from './realtime-health.controller';
@@ -46,7 +48,7 @@ function allowedOrigins(): readonly string[] {
 
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController],
+  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -171,15 +173,73 @@ function allowedOrigins(): readonly string[] {
       ) => new RealtimeHealthService(platform, redis, delivery),
     },
     {
+      // Hộp thông báo của trợ lý máy tính (DB công ty); chỉ đọc/ghi bảng `core_schema.desktop_notices` của riêng nó.
+      provide: PostgresAssistantInbox,
+      inject: [REALTIME_STORE_REGISTRY],
+      useFactory: (stores: PostgresRealtimeStoreRegistry) => new PostgresAssistantInbox((tenantId) => stores.poolFor(tenantId)),
+    },
+    {
+      // Giao thông báo cho trợ lý máy tính. Tắt bằng REALTIME_ASSISTANT_ENABLED=false (vẫn nhận và bỏ qua sự kiện, không lỗi).
+      provide: RealtimeAssistantDelivery,
+      inject: [REALTIME_PLATFORM_POOL, REALTIME_STORE_REGISTRY, RealtimePresence, RealtimeGateway, PostgresAssistantInbox],
+      useFactory: (
+        platform: ReturnType<typeof createPostgresPool>,
+        stores: PostgresRealtimeStoreRegistry,
+        presence: RealtimePresence,
+        gateway: RealtimeGateway,
+        inbox: PostgresAssistantInbox,
+      ) =>
+        new RealtimeAssistantDelivery(
+          {
+            deviceUsers: async (tenantId) => {
+              try {
+                const result = await platform.query<{ user_id: string }>(
+                  `SELECT DISTINCT core_user_id::text AS user_id FROM identity_schema.desktop_devices WHERE tenant_id = $1 AND revoked_at IS NULL`,
+                  [tenantId],
+                );
+                return new Set(result.rows.map((row) => row.user_id.toLowerCase()));
+              } catch (error) {
+                // 42P01: nền tảng chưa chạy migration 0015: chưa ai liên kết máy.
+                if ((error as { code?: string } | null)?.code === '42P01') return new Set<string>();
+                throw error;
+              }
+            },
+            inbox,
+            webOnline: (tenantId, userId) => presence.isOnline(tenantId, userId),
+            emit: (tenantId, userId, notice) => gateway.emitAssistantNotice(tenantId, userId, notice),
+            actorName: async (tenantId, userId) => {
+              try {
+                const pool = await stores.poolFor(tenantId);
+                const result = await pool.query<{ full_name: string | null }>(`SELECT full_name FROM core_schema.users WHERE id = $1::uuid`, [userId]);
+                return result.rows[0]?.full_name?.trim() || 'Đồng nghiệp';
+              } catch {
+                return 'Đồng nghiệp';
+              }
+            },
+            log: (message, error) => console.warn(`[assistant] ${message}: ${error instanceof Error ? error.message : String(error)}`),
+          },
+          Date.now,
+          featureFlag(process.env.REALTIME_ASSISTANT_ENABLED, true),
+        ),
+    },
+    {
       provide: RealtimeDeliveryHandler,
-      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL],
-      useFactory: (gateway: RealtimeGateway, platform: ReturnType<typeof createPostgresPool>) =>
-        new RealtimeDeliveryHandler(gateway, async (tenantId, operation) => {
-          const outcome = await withActiveTenant(platform, tenantId, operation, { mode: 'shared' });
-          if (!outcome.executed && outcome.reason === 'busy') {
-            throw new Error('Tenant lifecycle is busy; delivery must retry.');
-          }
-        }),
+      inject: [RealtimeGateway, REALTIME_PLATFORM_POOL, RealtimeAssistantDelivery],
+      useFactory: (
+        gateway: RealtimeGateway,
+        platform: ReturnType<typeof createPostgresPool>,
+        assistant: RealtimeAssistantDelivery,
+      ) =>
+        new RealtimeDeliveryHandler(
+          gateway,
+          async (tenantId, operation) => {
+            const outcome = await withActiveTenant(platform, tenantId, operation, { mode: 'shared' });
+            if (!outcome.executed && outcome.reason === 'busy') {
+              throw new Error('Tenant lifecycle is busy; delivery must retry.');
+            }
+          },
+          assistant,
+        ),
     },
     {
       provide: RealtimeDeliveryConsumer,

@@ -11,9 +11,11 @@ import {
 } from '@enterprise-platform/feature-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
 import {
+  BellRing,
   Building2,
   Camera,
   CheckCircle2,
+  ChevronRight,
   Circle,
   Eye,
   EyeOff,
@@ -26,6 +28,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageBreadcrumb } from '@/components/ui/page-breadcrumb';
 import { toast } from '@/components/ui/sonner';
@@ -117,6 +120,24 @@ export function AccountWorkspace({ principal }: { principal: AuthenticatedPrinci
           <ChangePasswordForm />
         </section>
       </div>
+
+      {principal.kind === 'tenant-user' ? (
+        <Link
+          href="/account/desktop-assistant"
+          className="flex items-center gap-3 rounded-[14px] border border-[#eef0f3] bg-white px-5 py-4 text-slate-900 no-underline hover:border-blue-200 hover:bg-blue-50/40"
+        >
+          <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-[10px] bg-blue-50 text-blue-600">
+            <BellRing className="size-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[16px] font-bold">Trợ lý SVN ERP cho Windows: chat và thông báo</span>
+            <span className="block text-[13px] text-slate-500">
+              Biểu tượng nổi trên màn hình: chat nội bộ, chat công việc và xem thông báo mà không cần mở trình duyệt.
+            </span>
+          </span>
+          <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-slate-400" />
+        </Link>
+      ) : null}
     </div>
   );
 }

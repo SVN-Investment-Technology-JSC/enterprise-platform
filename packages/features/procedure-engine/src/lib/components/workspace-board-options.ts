@@ -56,13 +56,4 @@ export const SLA_FILTER_OPTIONS = [
   { value: 'none', label: 'Không cài' },
 ];
 
-export const SOURCE_FILTER_OPTIONS = [
-  { value: 'all', label: 'Nguồn: Tất cả' },
-  { value: 'manual', label: 'Thủ công' },
-  { value: 'maintenance_occurrence', label: 'Bảo trì' },
-  { value: 'auto_from_parent', label: 'Tự động' },
-  // Hồ sơ lịch sử chuyển từ 1Office (`PROCEDURE_HISTORY_SOURCE_TYPE`), chỉ có ở các tab hồ sơ đã đóng.
-  { value: 'oneoffice_history', label: '1Office (lịch sử)' },
-];
-
 export const PAGE_SIZE_OPTIONS = [15, 30, 45, 60].map((size) => ({ value: String(size), label: `${size} / trang` }));

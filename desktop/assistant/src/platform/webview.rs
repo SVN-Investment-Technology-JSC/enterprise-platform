@@ -1,0 +1,160 @@
+//! Dựng WebView2 con trong khung: trang nội bộ (thanh tab + Thông báo, HTML nhúng) và trang từ xa (chat `/desktop/chat`, trang xử lý
+//! hồ sơ). Trang từ xa KHÔNG tin cậy: điều hướng, cửa sổ mới, tải tệp, tin cầu nối đều đi qua luật thuần của `erp_assistant::chat`.
+//!
+//! - Cầu nối 5a: trang gửi `window.chrome.webview.postMessage(obj)` → đọc bằng `WebMessageAsJson` (wry chỉ đọc chuỗi nên tự gắn),
+//!   chỉ nhận tin từ đúng gốc ERP. App → trang: `PostWebMessageAsJson` (trang nhận `e.data` là đối tượng).
+//! - Kéo thả tệp: KHÔNG gắn drag-drop handler của wry (nó thay IDropTarget của WebView2 và chặn kéo thả HTML), để tệp tới được trang.
+//! - Tải tệp: hộp "Lưu thành" của Windows (mặc định Downloads), xong thì toast "Mở".
+//! - Bản phát hành: tắt DevTools (F12, menu "Inspect").
+
+use std::path::PathBuf;
+
+use erp_assistant::chat::{navigation, new_window, origin_of, Navigation, NewWindow};
+use erp_assistant::geometry::Rect;
+use erp_assistant::ipc::parse_ui_command;
+use erp_assistant::log;
+use tao::event_loop::EventLoopProxy;
+use tao::window::Window;
+use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2WebMessageReceivedEventArgs};
+use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
+use windows::core::{HSTRING, PWSTR};
+use windows::Win32::Foundation::HWND;
+use wry::dpi::{PhysicalPosition, PhysicalSize};
+use wry::{MemoryUsageLevel, NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
+
+use super::{dialogs, Remote, RemoteRequest, UserEvent};
+
+const HTML: &str = include_str!("../../ui/index.html");
+
+pub fn bounds(rect: Rect) -> wry::Rect {
+    wry::Rect { position: PhysicalPosition::new(rect.x, rect.y).into(), size: PhysicalSize::new(rect.w.max(1) as u32, rect.h.max(1) as u32).into() }
+}
+
+/// Trang nội bộ: HTML nhúng, chỉ nói lệnh `{cmd:...}`; không bao giờ điều hướng ra ngoài.
+pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: EventLoopProxy<UserEvent>) -> Result<WebView, String> {
+    WebViewBuilder::new_with_web_context(context)
+        .with_html(HTML)
+        .with_bounds(bounds(rect))
+        .with_devtools(cfg!(debug_assertions))
+        .with_navigation_handler(|url| !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:")))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_ipc_handler(move |request| {
+            if let Some(command) = parse_ui_command(request.body()) {
+                let _ = proxy.send_event(UserEvent::Ui(command));
+            }
+        })
+        .build_as_child(window)
+        .map_err(|error| format!("không tạo được WebView nội bộ: {error}"))
+}
+
+/// Trang từ xa (chat hoặc xử lý hồ sơ), ẩn lúc tạo, mở `about:blank` (app giao địa chỉ đổi phiên sau).
+pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect, base: &str, kind: Remote, proxy: EventLoopProxy<UserEvent>) -> Result<WebView, String> {
+    let (nav_base, nav_proxy) = (base.to_owned(), proxy.clone());
+    let (win_base, win_proxy) = (base.to_owned(), proxy.clone());
+    let done_proxy = proxy.clone();
+    let owner_raw = owner.0 as isize;
+    let webview = WebViewBuilder::new_with_web_context(context)
+        .with_url("about:blank")
+        .with_bounds(bounds(rect))
+        .with_visible(false)
+        .with_devtools(cfg!(debug_assertions))
+        .with_clipboard(true)
+        .with_navigation_handler(move |url| {
+            let request = match navigation(&nav_base, &url) {
+                Navigation::Allow => return true,
+                Navigation::Popup(url) => RemoteRequest::Popup(url),
+                Navigation::External(url) => RemoteRequest::External(url),
+                Navigation::SessionExpired => RemoteRequest::SessionExpired,
+                Navigation::Block => return false,
+            };
+            let _ = nav_proxy.send_event(UserEvent::Remote(kind, request));
+            false
+        })
+        .with_new_window_req_handler(move |url, _features| match new_window(&win_base, &url) {
+            // Cửa sổ xem của WebView2 (cùng phiên đăng nhập, có trình xem PDF, xem được `blob:` của trang).
+            NewWindow::Popup => NewWindowResponse::Allow,
+            NewWindow::Download(url) => {
+                let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::Download(url)));
+                NewWindowResponse::Deny
+            }
+            NewWindow::External(url) => {
+                let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::External(url)));
+                NewWindowResponse::Deny
+            }
+            NewWindow::Deny => NewWindowResponse::Deny,
+        })
+        .with_download_started_handler(move |_url, path: &mut PathBuf| {
+            let owner = HWND(owner_raw as *mut _);
+            match dialogs::save_as(Some(owner), path) {
+                Some(chosen) => {
+                    *path = chosen;
+                    true
+                }
+                None => false,
+            }
+        })
+        .with_download_completed_handler(move |_url, path, ok| {
+            let _ = done_proxy.send_event(UserEvent::Downloaded(path, ok));
+        })
+        .build_as_child(window)
+        .map_err(|error| format!("không tạo được WebView của trang từ xa: {error}"))?;
+    attach_bridge(&webview, base, kind, proxy);
+    Ok(webview)
+}
+
+/// Cầu nối trang → app (`chrome.webview.postMessage(obj)`), chỉ nhận tin từ gốc ERP.
+fn attach_bridge(webview: &WebView, base: &str, kind: Remote, proxy: EventLoopProxy<UserEvent>) {
+    let core: ICoreWebView2 = webview.webview();
+    let origin = origin_of(base);
+    let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args: Option<ICoreWebView2WebMessageReceivedEventArgs>| {
+        let Some(args) = args else { return Ok(()) };
+        let mut source = PWSTR::null();
+        unsafe { args.Source(&mut source)? };
+        let source = take_pwstr(source);
+        if origin.is_none() || origin_of(&source) != origin {
+            log::warn("bỏ tin cầu nối không đến từ ERP");
+            return Ok(());
+        }
+        let mut json = PWSTR::null();
+        unsafe { args.WebMessageAsJson(&mut json)? };
+        let json = take_pwstr(json);
+        let _ = proxy.send_event(UserEvent::Remote(kind, RemoteRequest::Message(json)));
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(error) = unsafe { core.add_WebMessageReceived(&handler, &mut token) } {
+        log::warn(&format!("không gắn được cầu nối của trang: {error}"));
+    }
+}
+
+/// App → trang: `e.data` là đối tượng JSON.
+pub fn post_json(webview: &WebView, json: &str) {
+    let core: ICoreWebView2 = webview.webview();
+    if let Err(error) = unsafe { core.PostWebMessageAsJson(&HSTRING::from(json)) } {
+        log::warn(&format!("không gửi được tin cho trang: {error}"));
+    }
+}
+
+/// Tải tệp cùng gốc ngay trong trang (liên kết `download`), để hộp "Lưu thành" hiện ra như bấm liên kết tải.
+pub fn download_in_page(webview: &WebView, url: &str) {
+    let Ok(quoted) = serde_json::to_string(url) else { return };
+    let script = format!("(function(){{var a=document.createElement('a');a.href={quoted};a.download='';a.rel='noopener';a.style.display='none';document.body.appendChild(a);a.click();setTimeout(function(){{a.remove();}},0);}})();");
+    let _ = webview.evaluate_script(&script);
+}
+
+/// Xem tệp cùng gốc: mở cửa sổ xem của WebView2 (đi qua luật cửa sổ mới → `Popup`).
+pub fn popup_in_page(webview: &WebView, url: &str) {
+    let Ok(quoted) = serde_json::to_string(url) else { return };
+    let _ = webview.evaluate_script(&format!("window.open({quoted}, '_blank');"));
+}
+
+/// Khung ẩn: giảm bộ nhớ của WebView; hiện lại thì về bình thường.
+pub fn set_hidden(webview: &WebView, hidden: bool) {
+    let level = if hidden { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
+    let _ = webview.set_memory_usage_level(level);
+}
+
+/// Đẩy trạng thái (JSON) cho trang nội bộ.
+pub fn push_state(webview: &WebView, json: &str) {
+    let _ = webview.evaluate_script(&format!("window.assistant && window.assistant.update({json});"));
+}
