@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thông báo SVN ERP</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2433; --muted: #6b7385; --line: #e4e7ee;
+    --accent: #1d5fd1; --accent-soft: #e8f0fd; --unread: #e5484d; --ok: #17803d; --warn: #b45309; --warn-soft: #fef3c7;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171d; --card: #1c2029; --text: #e8eaf0; --muted: #98a0b3; --line: #2b3040; --accent: #6ea2ff; --accent-soft: #1d2b47; --warn: #f2b45b; --warn-soft: #3a2f17; --ok: #5bd48a; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 0; }
+  header h1 { font-size: 16px; margin: 0; flex: 1; font-weight: 600; }
+  .icon-btn { border: 0; background: transparent; border-radius: 8px; width: 34px; height: 34px; display: grid; place-items: center; color: var(--muted); }
+  .icon-btn:hover { background: var(--accent-soft); color: var(--accent); }
+  .icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .banner { margin: 10px 14px 0; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .banner button { margin-left: auto; border: 1px solid currentColor; background: transparent; border-radius: 6px; padding: 2px 10px; white-space: nowrap; }
+
+  nav { display: flex; gap: 4px; padding: 10px 14px 0; border-bottom: 1px solid var(--line); }
+  nav button { flex: 1; border: 0; background: transparent; padding: 8px 6px 10px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-width: 0; }
+  nav button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  nav .count { background: var(--unread); color: #fff; border-radius: 999px; font-size: 11px; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-weight: 600; }
+
+  .toolbar { display: flex; align-items: center; padding: 8px 14px 0; min-height: 36px; }
+  .toolbar .spacer { flex: 1; }
+  .link-btn { border: 0; background: transparent; color: var(--accent); padding: 4px 6px; border-radius: 6px; font-size: 13px; }
+  .link-btn:hover { background: var(--accent-soft); }
+  .link-btn[disabled] { color: var(--muted); cursor: default; background: transparent; }
+
+  main { flex: 1; overflow-y: auto; padding: 4px 14px 14px; }
+  .day { font-size: 12px; text-transform: none; color: var(--muted); font-weight: 600; padding: 12px 2px 6px; }
+  .item { display: flex; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 6px; }
+  .item:hover { border-color: var(--accent); }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; background: transparent; }
+  .item.unread .dot { background: var(--unread); }
+  .item .text { flex: 1; min-width: 0; }
+  .item .title { font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .item.unread .title { font-weight: 700; }
+  .item .body { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .item .time { flex: none; color: var(--muted); font-size: 12px; margin-top: 2px; white-space: nowrap; }
+
+  .empty { text-align: center; color: var(--muted); padding: 56px 20px; }
+  .empty strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin: 14px 0; }
+  .panel h2 { font-size: 15px; margin: 0 0 6px; }
+  .panel p { margin: 6px 0; color: var(--muted); }
+  .primary { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; font-weight: 600; margin-top: 8px; }
+  .primary:hover { filter: brightness(1.08); }
+  .ghost { background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; margin: 8px 0 0 6px; }
+  .code { font: 700 26px/1.2 "Cascadia Mono", Consolas, monospace; letter-spacing: 3px; background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 10px 14px; display: inline-block; margin: 8px 0; }
+  .error { color: var(--unread); }
+
+  .settings { flex: 1; min-height: 0; border-top: 1px solid var(--line); background: var(--card); padding: 12px 14px 14px; overflow-y: auto; margin-top: 10px; }
+  .settings .back { border: 0; background: transparent; color: var(--accent); padding: 2px 4px; margin: 0 0 8px -4px; border-radius: 6px; font-size: 13px; }
+  .settings .back:hover { background: var(--accent-soft); }
+  .settings h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+  .row label { flex: 1; }
+  .row input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+  .group { margin-bottom: 10px; }
+  .pause-note { color: var(--warn); font-size: 13px; margin: 2px 0 6px; }
+  .pause-row button { border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 5px 10px; margin: 0 6px 6px 0; font-size: 13px; }
+  .pause-row button:hover { border-color: var(--accent); color: var(--accent); }
+  .account { color: var(--muted); font-size: 13px; }
+  .danger { color: var(--unread); border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 6px 12px; margin-top: 6px; }
+
+  footer { padding: 6px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  footer .led { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  footer.online .led { background: var(--ok); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Thông báo SVN ERP</h1>
+  <button class="icon-btn" id="openWeb" title="Mở SVN ERP trên web" aria-label="Mở SVN ERP trên web"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+  <button class="icon-btn" id="settingsBtn" title="Cài đặt" aria-label="Cài đặt" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<div id="banner" class="banner" hidden></div>
+<nav role="tablist" id="tabs"></nav>
+<div class="toolbar"><span class="spacer"></span><button class="link-btn" id="markAll">Đánh dấu đã đọc tất cả</button></div>
+<main id="list" role="tabpanel"></main>
+<section class="settings" id="settings" hidden aria-label="Cài đặt"></section>
+<footer id="status"><span class="led"></span><span id="statusText">Đang tải…</span></footer>
+
+<script>
+(function () {
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var isMock = params.get('mock') === '1' || !(window.ipc && window.ipc.postMessage);
+  var state = null;
+  var tab = 'notification';
+  var showSettings = false;
+  var linkRequested = false;
+
+  // ---- gửi lệnh sang Rust (hoặc giả lập khi chạy trong trình duyệt) ----
+  function post(command) {
+    if (isMock) { mockHandle(command); return; }
+    window.ipc.postMessage(JSON.stringify(command));
+  }
+
+  // ---- tiện ích ----
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (key) {
+      if (key === 'class') node.className = attrs[key];
+      else if (key === 'text') node.textContent = attrs[key];
+      else if (key.indexOf('on') === 0) node.addEventListener(key.slice(2), attrs[key]);
+      else node.setAttribute(key, attrs[key]);
+    });
+    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
+    return node;
+  }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function dayKey(date) { return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()); }
+  function dayLabel(date, now) {
+    var today = dayKey(now);
+    var yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    var key = dayKey(date);
+    if (key === today) return 'Hôm nay';
+    if (key === yesterday) return 'Hôm qua';
+    return pad(date.getDate()) + '/' + pad(date.getMonth() + 1) + '/' + date.getFullYear();
+  }
+  function timeLabel(date) { return pad(date.getHours()) + ':' + pad(date.getMinutes()); }
+
+  // ---- vẽ ----
+  function render() {
+    if (!state) return;
+    renderBanner();
+    var linked = state.linked;
+    document.getElementById('tabs').hidden = !linked || showSettings;
+    document.querySelector('.toolbar').hidden = !linked || showSettings;
+    document.getElementById('list').hidden = showSettings;
+    renderTabs();
+    renderList();
+    renderSettings();
+    renderStatus();
+  }
+
+  function renderBanner() {
+    var banner = document.getElementById('banner');
+    banner.textContent = '';
+    if (state.linked && state.paused) {
+      banner.hidden = false;
+      var until = new Date(state.pausedUntil * 1000);
+      banner.appendChild(el('span', { text: 'Đang tạm dừng báo tới ' + timeLabel(until) + ' ' + pad(until.getDate()) + '/' + pad(until.getMonth() + 1) + '. Thông báo vẫn được ghi vào danh sách.' }));
+      banner.appendChild(el('button', { text: 'Báo lại', onclick: function () { post({ cmd: 'resume' }); } }));
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  function renderTabs() {
+    var tabs = document.getElementById('tabs');
+    tabs.textContent = '';
+    state.categories.forEach(function (category) {
+      var button = el('button', { role: 'tab', 'aria-selected': String(category.id === tab), onclick: function () { tab = category.id; render(); } }, [
+        el('span', { text: category.label }),
+        category.unread > 0 ? el('span', { class: 'count', text: category.unread > 99 ? '99+' : String(category.unread), 'aria-label': category.unread + ' chưa đọc' }) : null
+      ]);
+      tabs.appendChild(button);
+    });
+  }
+
+  function currentCategory() {
+    return state.categories.filter(function (c) { return c.id === tab; })[0] || state.categories[0];
+  }
+
+  function renderList() {
+    var list = document.getElementById('list');
+    list.textContent = '';
+    var markAll = document.getElementById('markAll');
+    if (!state.linked) { renderLinkPanel(list); markAll.disabled = true; return; }
+    var category = currentCategory();
+    markAll.disabled = category.unread === 0;
+    if (category.items.length === 0) {
+      var hint = { notification: 'Giao việc, duyệt hồ sơ, lịch điều xe… sẽ hiện ở đây.', chat: 'Tin nhắn chat công ty, 1-1 và nhóm sẽ hiện ở đây.', work_chat: 'Tin nhắn trong công việc, dự án và khi bạn được nhắc tên sẽ hiện ở đây.' }[category.id] || '';
+      list.appendChild(el('div', { class: 'empty' }, [el('strong', { text: 'Chưa có thông báo nào' }), el('span', { text: hint })]));
+      return;
+    }
+    var now = new Date(state.nowSecs * 1000);
+    var lastDay = '';
+    category.items.forEach(function (item) {
+      var date = new Date(item.occurredAt);
+      if (isNaN(date.getTime())) date = now;
+      var key = dayKey(date);
+      if (key !== lastDay) { lastDay = key; list.appendChild(el('div', { class: 'day', text: dayLabel(date, now) })); }
+      var title = el('div', { class: 'title', text: item.title });
+      var children = [title];
+      if (item.body) children.push(el('div', { class: 'body', text: item.body }));
+      list.appendChild(el('button', { class: 'item' + (item.read ? '' : ' unread'), title: item.title, onclick: function () { post({ cmd: 'open', id: item.id }); } }, [
+        el('span', { class: 'dot', 'aria-hidden': 'true' }),
+        el('span', { class: 'text' }, children),
+        el('span', { class: 'time', text: timeLabel(date) })
+      ]));
+    });
+  }
+
+  function renderLinkPanel(list) {
+    var link = state.link || { state: 'idle' };
+    var panel = el('div', { class: 'panel' });
+    if (link.state === 'waiting') {
+      panel.appendChild(el('h2', { text: 'Đang chờ bạn đồng ý trên web' }));
+      panel.appendChild(el('p', { text: 'Trình duyệt đã mở trang xác nhận. Kiểm tra mã dưới đây khớp với mã trên trang rồi bấm “Đồng ý”.' }));
+      panel.appendChild(el('div', { class: 'code', text: link.userCode }));
+      panel.appendChild(el('div', {}, [
+        el('button', { class: 'ghost', style: 'margin-left:0', text: 'Mở lại trang xác nhận', onclick: function () { post({ cmd: 'link' }); } }),
+        el('button', { class: 'ghost', text: 'Huỷ', onclick: function () { post({ cmd: 'cancelLink' }); } })
+      ]));
+    } else {
+      panel.appendChild(el('h2', { text: 'Liên kết tài khoản SVN ERP' }));
+      panel.appendChild(el('p', { text: 'Trợ lý sẽ báo thông báo, chat nội bộ và chat công việc của bạn ngay khi bạn không mở web. Bấm vào thông báo để mở đúng sự kiện.' }));
+      if (link.state === 'failed') panel.appendChild(el('p', { class: 'error', text: link.message }));
+      panel.appendChild(el('button', { class: 'primary', text: link.state === 'failed' ? 'Thử lại' : 'Liên kết tài khoản', onclick: function () { post({ cmd: 'link' }); } }));
+    }
+    list.appendChild(panel);
+  }
+
+  function checkbox(id, label, checked, onChange) {
+    var input = el('input', { type: 'checkbox', id: id });
+    input.checked = checked;
+    input.addEventListener('change', function () { onChange(input.checked); });
+    return el('div', { class: 'row' }, [input, el('label', { for: id, text: label })]);
+  }
+
+  function renderSettings() {
+    var box = document.getElementById('settings');
+    box.hidden = !showSettings;
+    document.getElementById('settingsBtn').setAttribute('aria-expanded', String(showSettings));
+    if (!showSettings) return;
+    box.textContent = '';
+    box.appendChild(el('button', { class: 'back', text: '← Quay lại danh sách', onclick: function () { showSettings = false; render(); } }));
+    if (state.linked) {
+      var alerts = el('div', { class: 'group' }, [el('h2', { text: 'Hiện thông báo Windows cho' })]);
+      state.categories.forEach(function (category) {
+        alerts.appendChild(checkbox('alert-' + category.id, category.label, category.alert, function (value) { post({ cmd: 'setAlert', category: category.id, enabled: value }); }));
+      });
+      box.appendChild(alerts);
+
+      var pause = el('div', { class: 'group pause-row' }, [el('h2', { text: 'Tạm dừng báo' })]);
+      if (state.paused) pause.appendChild(el('div', { class: 'pause-note', text: 'Đang tạm dừng. Thông báo vẫn vào danh sách.' }));
+      pause.appendChild(el('button', { text: '1 giờ', onclick: function () { post({ cmd: 'pauseMinutes', minutes: 60 }); } }));
+      pause.appendChild(el('button', { text: 'Tới sáng mai', onclick: function () {
+        var now = new Date(); var morning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8, 0, 0);
+        post({ cmd: 'pauseUntil', ts: Math.floor(morning.getTime() / 1000) });
+      } }));
+      if (state.paused) pause.appendChild(el('button', { text: 'Báo lại ngay', onclick: function () { post({ cmd: 'resume' }); } }));
+      box.appendChild(pause);
+    }
+    var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
+    general.appendChild(checkbox('autostart', 'Tự chạy khi bật máy', state.autostart, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
+    box.appendChild(general);
+    if (state.linked) {
+      box.appendChild(el('div', { class: 'account', text: state.accountName ? 'Tài khoản: ' + state.accountName : 'Đã liên kết tài khoản' }));
+      box.appendChild(el('button', { class: 'danger', text: 'Gỡ liên kết máy này', onclick: function () {
+        if (!isMock && !window.confirm('Gỡ liên kết máy này? Danh sách thông báo trên máy sẽ bị xoá và bạn không còn nhận thông báo ở đây.')) return;
+        post({ cmd: 'unlink' });
+      } }));
+    }
+  }
+
+  function renderStatus() {
+    var footer = document.getElementById('status');
+    var text = document.getElementById('statusText');
+    var online = state.linked && state.connected;
+    footer.className = online ? 'online' : '';
+    text.textContent = !state.linked ? 'Chưa liên kết tài khoản' : online ? 'Đã kết nối' + (state.accountName ? ' · ' + state.accountName : '') : 'Đang kết nối lại…';
+  }
+
+  document.getElementById('settingsBtn').addEventListener('click', function () { showSettings = !showSettings; render(); });
+  document.getElementById('openWeb').addEventListener('click', function () { post({ cmd: 'openWeb' }); });
+  document.getElementById('markAll').addEventListener('click', function () { post({ cmd: 'markAll', category: tab }); });
+  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') { if (showSettings) { showSettings = false; render(); } else { post({ cmd: 'close' }); } } });
+
+  // Rust gọi hàm này mỗi khi trạng thái đổi.
+  window.assistant = { update: function (snapshot) { state = snapshot; render(); } };
+
+  // ---- dữ liệu giả để xem giao diện trong trình duyệt (?mock=1) ----
+  function mockHandle(command) {
+    var m = window.__mock;
+    if (command.cmd === 'markAll') { m.categories.forEach(function (c) { if (c.id === command.category) c.items.forEach(function (i) { i.read = true; }); }); }
+    if (command.cmd === 'open') { m.categories.forEach(function (c) { c.items.forEach(function (i) { if (i.id === command.id) i.read = true; }); }); }
+    if (command.cmd === 'setAlert') { m.categories.forEach(function (c) { if (c.id === command.category) c.alert = command.enabled; }); }
+    if (command.cmd === 'pauseMinutes') { m.paused = true; m.pausedUntil = m.nowSecs + command.minutes * 60; }
+    if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }
+    if (command.cmd === 'resume') { m.paused = false; m.pausedUntil = null; }
+    if (command.cmd === 'setAutostart') m.autostart = command.enabled;
+    if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
+    if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
+    if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
+    m.categories.forEach(function (c) { c.unread = c.items.filter(function (i) { return !i.read; }).length; });
+    m.unreadTotal = m.categories.reduce(function (sum, c) { return sum + c.unread; }, 0);
+    window.assistant.update(JSON.parse(JSON.stringify(m)));
+  }
+
+  function mockData() {
+    var now = Math.floor(Date.now() / 1000);
+    function iso(offsetSecs) { return new Date((now - offsetSecs) * 1000).toISOString(); }
+    var long = 'Đề nghị thanh toán số 2026-PTPM-0001-CV006 “Thanh toán 50% chi phí thiết kế PCB hoàn thiện thiết bị Gateway ESP triển khai dự án Giám Sát Nguyên Anh Group” đang chờ Kế toán trưởng duyệt, quá hạn SLA 3 giờ ';
+    var data = {
+      linked: true, connected: true, accountName: 'Nguyễn Văn An', link: { state: 'idle' }, unreadTotal: 0,
+      paused: false, pausedUntil: null, autostart: true, nowSecs: now,
+      categories: [
+        { id: 'notification', label: 'Thông báo', unread: 0, alert: true, items: [
+          { id: 'n1', title: 'Hồ sơ chờ bạn duyệt: PR-20261203-A099E3', body: 'Bước “Kế toán trưởng duyệt” đang chờ bạn xử lý.', occurredAt: iso(120), read: false },
+          { id: 'n2', title: long, body: long + long, occurredAt: iso(3600), read: false },
+          { id: 'n3', title: 'Lịch điều xe mới: 43A-123.45', body: 'Xe 43A-123.45 · 14:00 hôm nay · Đà Nẵng → Hội An', occurredAt: iso(5 * 3600), read: true },
+          { id: 'n4', title: 'Bạn được giao một công việc', body: 'Kiểm tra hồ sơ thanh toán tháng 12', occurredAt: iso(26 * 3600), read: true },
+          { id: 'n5', title: 'Hợp đồng sắp hết hạn', body: '', occurredAt: iso(9 * 86400), read: true }
+        ] },
+        { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [
+          { id: 'c1', title: 'Trần Thùy Uyên · Nhóm kế toán', body: 'Chị xem giúp em phiếu chi này nhé', occurredAt: iso(300), read: false },
+          { id: 'c2', title: 'Lê Thị Tố Nga', body: 'Đã gửi một ảnh', occurredAt: iso(7200), read: false }
+        ] },
+        { id: 'work_chat', label: 'Chat công việc', unread: 0, alert: false, items: [] }
+      ]
+    };
+    data.categories.forEach(function (c) { c.unread = c.items.filter(function (i) { return !i.read; }).length; });
+    data.unreadTotal = data.categories.reduce(function (sum, c) { return sum + c.unread; }, 0);
+    return data;
+  }
+
+  if (isMock) {
+    window.__mock = mockData();
+    var scenario = params.get('scenario');
+    if (scenario === 'unlinked') window.__mock.linked = false;
+    if (scenario === 'waiting') { window.__mock.linked = false; window.__mock.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
+    if (scenario === 'failed') { window.__mock.linked = false; window.__mock.link = { state: 'failed', message: 'Mã liên kết đã hết hạn. Hãy thử lại.' }; }
+    if (scenario === 'offline') window.__mock.connected = false;
+    if (scenario === 'paused') { window.__mock.paused = true; window.__mock.pausedUntil = window.__mock.nowSecs + 3600; }
+    if (scenario === 'empty') window.__mock.categories.forEach(function (c) { c.items = []; c.unread = 0; });
+    if (params.get('settings') === '1') showSettings = true;
+    if (params.get('tab')) tab = params.get('tab');
+    window.assistant.update(JSON.parse(JSON.stringify(window.__mock)));
+  } else {
+    post({ cmd: 'ready' });
+  }
+})();
+</script>
+</body>
+</html>

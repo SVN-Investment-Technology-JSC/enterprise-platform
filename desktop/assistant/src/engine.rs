@@ -111,7 +111,7 @@ pub enum Command {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", tag = "state")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "state")]
 pub enum LinkView {
     Idle,
     Waiting { user_code: String, verify_url: String },
@@ -739,4 +739,40 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
 /// Đếm mục bỏ lỡ có mục đang bật (dùng cho kiểm thử/tóm tắt).
 pub fn missed_count(items: &[Notice], settings: &Settings) -> usize {
     api::count_enabled(items, |category| settings.alert_enabled(category))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tên trường JSON phải khớp với `ui/index.html` (trang đọc `userCode`, `unreadTotal`, `occurredAt`...).
+    #[test]
+    fn snapshot_co_dung_ten_truong_cho_giao_dien() {
+        let waiting = serde_json::to_value(LinkView::Waiting { user_code: "WXYZ-2345".into(), verify_url: "u".into() }).unwrap();
+        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["userCode"], "WXYZ-2345");
+        assert_eq!(waiting["verifyUrl"], "u");
+        assert_eq!(serde_json::to_value(LinkView::Idle).unwrap()["state"], "idle");
+        assert_eq!(serde_json::to_value(LinkView::Failed { message: "m".into() }).unwrap()["message"], "m");
+
+        let state = State {
+            store: NoticeStore::new(),
+            settings: Settings::default(),
+            planner: ToastPlanner::default(),
+            linked: true,
+            connected: false,
+            link: LinkState::Idle,
+            missed_new: 0,
+            catching_up: false,
+        };
+        let value = serde_json::to_value(snapshot(&state)).unwrap();
+        for key in ["linked", "connected", "accountName", "link", "unreadTotal", "categories", "pausedUntil", "paused", "autostart", "nowSecs"] {
+            assert!(value.get(key).is_some(), "thiếu {key}");
+        }
+        let category = &value["categories"][2];
+        assert_eq!((category["id"].as_str(), category["label"].as_str()), (Some("work_chat"), Some("Chat công việc")));
+        for key in ["unread", "alert", "items"] {
+            assert!(category.get(key).is_some(), "thiếu {key}");
+        }
+    }
 }
