@@ -2,6 +2,7 @@
 //! thông báo bỏ lỡ. Không phụ thuộc hệ điều hành: phần của Windows (thông báo, mở trình duyệt, kho khoá, tự chạy) đi qua các giao
 //! diện `Platform`, `TokenStore`, `UiSink`, nên chạy và kiểm thử được trên mọi máy.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -10,14 +11,17 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::api::{self, Api, ApiError, PollResult};
+use crate::api::{self, Api, ApiError, NoticePage, PollResult};
 use crate::clock;
 use crate::log;
 use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
 use crate::policy::{self, Plan, ToastPlanner};
 use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
 use crate::settings::Settings;
-use crate::store::NoticeStore;
+use crate::store::{NoticeStore, MAX_IN_MEMORY, MAX_PER_CATEGORY};
+
+/// Một "cửa sổ" hiển thị mặc định 30 mục mới nhất; cuộn xuống nới thêm mỗi lần bấy nhiêu mục.
+pub const PAGE: usize = 30;
 
 /// Kho khoá thiết bị (Windows: Credential Manager). Khoá không bao giờ ghi vào tệp thường.
 pub trait TokenStore: Send + Sync {
@@ -107,6 +111,12 @@ pub enum Command {
     Linked { token: String, user_name: String },
     Missed(Vec<Notice>),
     CatchUpDone { ok: bool },
+    /// Cuộn gần cuối danh sách của một mục: nới cửa sổ thêm `PAGE` mục, và lấy trang cũ hơn từ server nếu máy hết mục.
+    More(Category),
+    /// Đóng cửa sổ danh sách: lần mở sau về 30 mục.
+    ResetWindows,
+    /// Kết quả lấy trang cũ hơn (nội bộ).
+    Older { category: Category, result: Result<NoticePage, ApiError> },
     Shutdown,
 }
 
@@ -135,7 +145,12 @@ pub struct CategoryView {
     pub label: &'static str,
     pub unread: usize,
     pub alert: bool,
+    /// Chỉ phần "cửa sổ" (mới → cũ), mặc định 30 mục; `unread` ở trên vẫn tính trên TOÀN BỘ kho.
     pub items: Vec<ItemView>,
+    /// Còn mục chưa hiện: trên máy hoặc có thể còn trên server.
+    pub has_more: bool,
+    /// Đang lấy trang cũ hơn từ server.
+    pub loading_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,6 +184,65 @@ struct State {
     /// Số thông báo bỏ lỡ (mới, mục đang bật) gom trong lúc bù, để báo một lần khi xong.
     missed_new: usize,
     catching_up: bool,
+    /// Cửa sổ hiển thị của từng mục (mặc định `PAGE`).
+    windows: HashMap<Category, usize>,
+    /// Server đã báo còn mục cũ hơn hay không, ở lần hỏi gần nhất (chưa hỏi lần nào thì không có).
+    server_more: HashMap<Category, bool>,
+    /// Các mục đang lấy trang cũ hơn (chống gọi trùng).
+    loading_more: HashSet<Category>,
+}
+
+impl State {
+    fn new(store: NoticeStore, settings: Settings, linked: bool) -> State {
+        State {
+            store,
+            settings,
+            planner: ToastPlanner::default(),
+            linked,
+            connected: false,
+            link: LinkState::Idle,
+            missed_new: 0,
+            catching_up: false,
+            windows: HashMap::new(),
+            server_more: HashMap::new(),
+            loading_more: HashSet::new(),
+        }
+    }
+
+    fn window(&self, category: Category) -> usize {
+        self.windows.get(&category).copied().unwrap_or(PAGE)
+    }
+
+    /// Chặn cửa sổ phình vô hạn khi cuộn mãi mà không còn dữ liệu: tối đa số mục đang có cộng một trang.
+    fn clamp_window(&mut self, category: Category) {
+        let cap = self.store.count(category) + PAGE;
+        let window = self.window(category).min(cap);
+        self.windows.insert(category, window);
+    }
+
+    /// Server có thể còn mục cũ hơn không. Chưa hỏi lần nào thì coi là CÓ THỂ còn nếu kho máy đã đạt trần ghi đĩa (200); hết chỗ
+    /// trong bộ nhớ thì thôi (không lấy thêm vì mục cũ nhất sẽ bị bỏ ngay).
+    fn server_may_have_more(&self, category: Category) -> bool {
+        if self.store.count(category) >= MAX_IN_MEMORY {
+            return false;
+        }
+        match self.server_more.get(&category) {
+            Some(known) => *known,
+            None => self.store.count(category) >= MAX_PER_CATEGORY,
+        }
+    }
+
+    /// Còn mục chưa hiện: trên máy hoặc có thể còn trên server.
+    fn has_more(&self, category: Category) -> bool {
+        self.window(category) < self.store.count(category) || self.server_may_have_more(category)
+    }
+
+    /// Có mục mới chen vào đầu: tăng cửa sổ 1 để giao diện không mất mục đang xem ở cuối.
+    fn grow_window(&mut self, category: Category, by: usize) {
+        let window = self.window(category) + by;
+        self.windows.insert(category, window);
+        self.clamp_window(category);
+    }
 }
 
 struct Inner {
@@ -237,16 +311,7 @@ impl Core {
         let linked = deps.tokens.load().is_some();
         let inner = Arc::new(Inner {
             api: Api::new(&cfg.base_url),
-            state: Mutex::new(State {
-                store,
-                settings,
-                planner: ToastPlanner::default(),
-                linked,
-                connected: false,
-                link: LinkState::Idle,
-                missed_new: 0,
-                catching_up: false,
-            }),
+            state: Mutex::new(State::new(store, settings, linked)),
             cfg,
             deps,
             tx,
@@ -303,9 +368,11 @@ fn snapshot(state: &State) -> Snapshot {
             label: category.label(),
             unread: state.store.unread(*category),
             alert: state.settings.alert_enabled(*category),
+            has_more: state.has_more(*category),
+            loading_more: state.loading_more.contains(category),
             items: state
                 .store
-                .list(*category)
+                .list_window(*category, state.window(*category))
                 .into_iter()
                 .map(|item| ItemView {
                     id: item.notice.id.clone(),
@@ -450,6 +517,9 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     state.connected = false;
     state.catching_up = false;
     state.missed_new = 0;
+    state.windows.clear();
+    state.server_more.clear();
+    state.loading_more.clear();
     state.store.clear();
     state.settings.account_name = None;
     state.link = match message {
@@ -467,6 +537,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut toasts: Vec<ToastSpec> = Vec::new();
     let mut open: Option<String> = None;
     let mut autostart: Option<bool> = None;
+    let mut revoke = false;
     {
         let mut state = inner.lock();
         match command {
@@ -495,6 +566,37 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 autostart = Some(enabled);
             }
             Command::Connection(connected) => state.connected = connected,
+            Command::ResetWindows => state.windows.clear(),
+            Command::More(category) => {
+                let count = state.store.count(category);
+                let widened = (state.window(category) + PAGE).min(count + PAGE);
+                state.windows.insert(category, widened);
+                // Máy không đủ mục để lấp cửa sổ mới mà server có thể còn: lấy trang cũ hơn (một lượt tại một thời điểm).
+                if widened > count && count > 0 && state.server_may_have_more(category) && !state.loading_more.contains(&category) {
+                    state.loading_more.insert(category);
+                    let before = state.store.oldest_id(category).map(str::to_owned);
+                    drop(state);
+                    spawn_older(inner.clone(), category, before);
+                    inner.changed();
+                    return;
+                }
+            }
+            Command::Older { category, result } => {
+                state.loading_more.remove(&category);
+                match result {
+                    Ok(page) => {
+                        for notice in page.items {
+                            // Mục cũ chỉ vào kho (không đổi con trỏ bù, không đổi cửa sổ, không báo).
+                            state.store.insert(notice, now);
+                        }
+                        state.server_more.insert(category, page.has_more);
+                        state.clamp_window(category);
+                    }
+                    Err(ApiError::Unauthorized) => revoke = true,
+                    // Lỗi mạng: không đổi dữ liệu, cho phép thử lại ở lần cuộn sau.
+                    Err(error) => log::warn(&format!("không lấy được trang cũ hơn: {error}")),
+                }
+            }
             Command::Realtime(Event::Ready) => {
                 state.connected = true;
                 if !state.catching_up {
@@ -510,6 +612,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 let is_new = state.store.insert(notice.clone(), now);
                 if is_new {
                     state.store.set_cursor(&notice.id);
+                    state.grow_window(notice.category, 1);
                 }
                 if policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
                     toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target: ToastTarget::Link(notice.link.clone()) });
@@ -519,8 +622,12 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 for notice in items {
                     let enabled = state.settings.alert_enabled(notice.category);
                     let last_id = notice.id.clone();
-                    if state.store.insert(notice, now) && enabled {
-                        state.missed_new += 1;
+                    let category = notice.category;
+                    if state.store.insert(notice, now) {
+                        state.grow_window(category, 1);
+                        if enabled {
+                            state.missed_new += 1;
+                        }
                     }
                     state.store.set_cursor(&last_id);
                 }
@@ -539,6 +646,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             _ => {}
         }
         inner.persist(&state);
+    }
+    if revoke {
+        inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
     }
     if let Some(enabled) = autostart {
         inner.deps.platform.set_autostart(enabled);
@@ -651,6 +761,23 @@ fn spawn_catch_up(inner: Arc<Inner>, mut after: Option<String>) {
     });
 }
 
+/// Lấy một trang mục cũ hơn từ server rồi gửi kết quả về bộ điều phối (kể cả khi lỗi, để gỡ cờ "đang tải").
+fn spawn_older(inner: Arc<Inner>, category: Category, before: Option<String>) {
+    tokio::spawn(async move {
+        let result = match inner.deps.tokens.load() {
+            None => Err(ApiError::Network("máy chưa liên kết".into())),
+            Some(token) => {
+                let api = inner.api.clone();
+                match tokio::task::spawn_blocking(move || api.notices_older(&token, before.as_deref(), category, PAGE as u32)).await {
+                    Ok(result) => result,
+                    Err(error) => Err(ApiError::Network(error.to_string())),
+                }
+            }
+        };
+        inner.send(Command::Older { category, result });
+    });
+}
+
 /// Luồng liên kết: (xin mã nếu chưa có) → mở trang xác nhận → hỏi kết quả tới khi xong.
 async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
     let fail = |message: &str| {
@@ -755,16 +882,7 @@ mod tests {
         assert_eq!(serde_json::to_value(LinkView::Idle).unwrap()["state"], "idle");
         assert_eq!(serde_json::to_value(LinkView::Failed { message: "m".into() }).unwrap()["message"], "m");
 
-        let state = State {
-            store: NoticeStore::new(),
-            settings: Settings::default(),
-            planner: ToastPlanner::default(),
-            linked: true,
-            connected: false,
-            link: LinkState::Idle,
-            missed_new: 0,
-            catching_up: false,
-        };
+        let state = State::new(NoticeStore::new(), Settings::default(), true);
         let value = serde_json::to_value(snapshot(&state)).unwrap();
         for key in ["linked", "connected", "accountName", "link", "unreadTotal", "categories", "pausedUntil", "paused", "autostart", "nowSecs"] {
             assert!(value.get(key).is_some(), "thiếu {key}");
@@ -773,6 +891,90 @@ mod tests {
         assert_eq!((category["id"].as_str(), category["label"].as_str()), (Some("work_chat"), Some("Chat công việc")));
         for key in ["unread", "alert", "items"] {
             assert!(category.get(key).is_some(), "thiếu {key}");
+        }
+    }
+
+    fn seeded(counts: &[(Category, u64)]) -> State {
+        let mut store = NoticeStore::new();
+        for (category, count) in counts {
+            for i in 0..*count {
+                let notice = Notice {
+                    id: format!("{}-{i}", category.as_str()),
+                    category: *category,
+                    title: "T".into(),
+                    body: String::new(),
+                    link: "/x".into(),
+                    occurred_at: clock::iso_from_secs(1_790_000_000 + i),
+                    alert: false,
+                };
+                store.insert(notice, 1);
+            }
+        }
+        State::new(store, Settings::default(), true)
+    }
+
+    #[test]
+    fn has_more_theo_cua_so_va_server() {
+        // Máy ít mục, chưa hỏi server: hết (không đạt trần 200).
+        let mut state = seeded(&[(Category::Chat, 10)]);
+        assert!(!state.has_more(Category::Chat), "10 mục trong cửa sổ 30");
+        // Đạt trần 200, chưa hỏi server: có thể còn.
+        let mut full = seeded(&[(Category::Chat, 200)]);
+        assert!(full.has_more(Category::Chat));
+        // Server báo hết và cửa sổ đã phủ hết kho máy: hết.
+        full.server_more.insert(Category::Chat, false);
+        assert!(full.has_more(Category::Chat), "cửa sổ 30 < 200: còn mục chưa hiện trên máy");
+        full.windows.insert(Category::Chat, 200);
+        assert!(!full.has_more(Category::Chat));
+        // Server báo còn: còn dù cửa sổ phủ hết.
+        full.server_more.insert(Category::Chat, true);
+        assert!(full.has_more(Category::Chat));
+        // Mục khác không bị ảnh hưởng.
+        assert!(!full.has_more(Category::Notification));
+        state.windows.insert(Category::Chat, 5);
+        assert!(state.has_more(Category::Chat), "cửa sổ 5 < 10 mục: còn mục chưa hiện");
+    }
+
+    #[test]
+    fn het_cho_trong_bo_nho_thi_khong_lay_them() {
+        let mut state = seeded(&[(Category::Chat, MAX_IN_MEMORY as u64)]);
+        state.windows.insert(Category::Chat, MAX_IN_MEMORY);
+        state.server_more.insert(Category::Chat, true);
+        assert!(!state.server_may_have_more(Category::Chat), "đã đầy bộ nhớ: lấy thêm cũng bị bỏ ngay");
+        assert!(!state.has_more(Category::Chat));
+    }
+
+    #[test]
+    fn cua_so_khong_phinh_vo_han_va_tang_1_khi_co_muc_moi() {
+        let mut state = seeded(&[(Category::Chat, 5)]);
+        for _ in 0..50 {
+            let widened = state.window(Category::Chat) + PAGE;
+            state.windows.insert(Category::Chat, widened);
+            state.clamp_window(Category::Chat);
+        }
+        assert_eq!(state.window(Category::Chat), 5 + PAGE, "tối đa số mục đang có + một trang");
+        let mut fresh = seeded(&[(Category::Chat, 100)]);
+        fresh.grow_window(Category::Chat, 1);
+        assert_eq!(fresh.window(Category::Chat), PAGE + 1);
+    }
+
+    #[test]
+    fn snapshot_chi_gom_cua_so_con_unread_tinh_toan_kho() {
+        let mut state = seeded(&[(Category::Chat, 100)]);
+        let snap = snapshot(&state);
+        let chat = &snap.categories[1];
+        assert_eq!(chat.items.len(), PAGE);
+        assert_eq!(chat.items[0].id, "chat-99", "mới nhất ở đầu");
+        assert_eq!(chat.unread, 100, "chưa đọc tính trên toàn kho");
+        assert!(chat.has_more && !chat.loading_more);
+        state.windows.insert(Category::Chat, 100);
+        state.loading_more.insert(Category::Chat);
+        let snap = snapshot(&state);
+        assert_eq!(snap.categories[1].items.len(), 100);
+        assert!(snap.categories[1].loading_more);
+        let json = serde_json::to_value(&snap).unwrap();
+        for key in ["hasMore", "loadingMore", "items", "unread"] {
+            assert!(json["categories"][1].get(key).is_some(), "thiếu {key}");
         }
     }
 }

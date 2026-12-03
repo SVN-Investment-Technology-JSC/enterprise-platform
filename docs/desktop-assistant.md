@@ -64,7 +64,7 @@ App ghép `verifyPath` với địa chỉ ERP của nó (`B`) rồi mở bằng 
 POST B/api/auth/v1/desktop/link-requests/token
 { "deviceCode": "...", "deviceName": "DESKTOP-AB12", "appVersion": "0.2.0", "os": "windows" }   // 3 trường sau tuỳ chọn
 → 200 { "status": "pending" }
-→ 200 { "status": "approved", "deviceToken": "<bí mật dài>", "deviceId": "uuid", "userName": "Nguyễn Văn A" }
+→ 200 { "status": "approved", "deviceToken": "<bí mật dài>", "deviceId": "uuid" }
 → 200 { "status": "denied" }  |  { "status": "expired" }
 ```
 
@@ -152,10 +152,18 @@ Authorization: Bearer <deviceToken>
 → 200 { "items": [Notice...], "hasMore": false }   // cũ → mới, `alert` luôn false với mục bỏ lỡ
 ```
 
-Chưa có `after` thì lấy 100 mục mới nhất. Có mục bỏ lỡ thì app hiện **một** thông báo tóm tắt "Bạn có N thông báo mới", không báo từng mục.
+Chưa có `after` thì lấy 100 mục mới nhất.
+
+**Cuộn xuống tải thêm** (mục cũ hơn): `GET …/notices?before=<id mục cũ nhất app đang có>&category=<notification|chat|work_chat>&limit=30`
+→ `{ "items": [Notice...] (cũ → mới), "hasMore": true|false }`, trong đó `hasMore` = còn mục cũ hơn nữa. Không có `before` mà có `category` thì
+trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã dọn) hoặc không phải của người này thì trả rỗng, `hasMore: false`. Có mục bỏ lỡ thì app hiện **một** thông báo tóm tắt "Bạn có N thông báo mới", không báo từng mục.
 
 ## 4. Cửa sổ danh sách (app)
 
+- **Tải dần khi cuộn** (dữ liệu nhiều vẫn mượt): mỗi tab chỉ vẽ một "cửa sổ" 30 mục mới nhất. Kéo gần cuối thì giao diện gửi `{cmd:"more",category}`;
+  app nới cửa sổ thêm 30 mục. Hết mục trên máy mà server còn thì app lấy trang cũ hơn (`before`), hợp vào kho (phần vượt 200 mục chỉ giữ
+  trong bộ nhớ, không ghi đĩa), rồi gửi lại trạng thái. Ảnh chụp trạng thái cho mỗi mục gồm `items` (chỉ phần cửa sổ, mới → cũ),
+  `hasMore` (còn mục chưa hiện, trên máy hoặc trên server), `loadingMore` (đang lấy từ server). Số chưa đọc luôn tính trên TOÀN BỘ kho.
 - Mở từ biểu tượng khay (bấm trái hoặc mục "Mở danh sách thông báo").
 - Ba tab: **Thông báo**, **Chat nội bộ**, **Chat công việc**, mỗi tab có số chưa đọc. Mới nhất ở trên, nhóm theo ngày.
 - Bấm một mục: mở `link` trong trình duyệt, đánh dấu đã đọc. Có "Đánh dấu đã đọc tất cả" theo tab.

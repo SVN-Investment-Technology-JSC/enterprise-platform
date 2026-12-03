@@ -244,6 +244,10 @@ pub fn run() {
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if window.as_ref().is_some_and(|w| w.id() == window_id) {
                     window = None;
+                    // Đóng cửa sổ: lần mở sau danh sách về 30 mục mới nhất.
+                    if let Some(app) = core.as_ref() {
+                        app.send(Command::ResetWindows);
+                    }
                 }
             }
             Event::UserEvent(UserEvent::Changed) => refresh(app, &tray, &menus, &window, &mut dot),
@@ -267,6 +271,7 @@ pub fn run() {
                 UiCommand::Open(id) => app.send(Command::OpenNotice(id)),
                 UiCommand::MarkRead(id) => app.send(Command::MarkRead(id)),
                 UiCommand::MarkAll(category) => app.send(Command::MarkAll(category)),
+                UiCommand::More(category) => app.send(Command::More(category)),
                 UiCommand::SetAlert(category, enabled) => app.send(Command::SetAlert(category, enabled)),
                 UiCommand::PauseMinutes(minutes) => app.send(Command::PauseSecs(minutes * 60)),
                 UiCommand::PauseUntil(ts) => app.send(Command::PauseUntil(ts)),
@@ -280,7 +285,10 @@ pub fn run() {
                 UiCommand::CancelLink => app.send(Command::CancelLink),
                 UiCommand::Unlink => app.send(Command::Unlink),
                 UiCommand::OpenWeb => toast::open_url(&format!("{}/dashboard", base_url.trim_end_matches('/'))),
-                UiCommand::Close => window = None,
+                UiCommand::Close => {
+                    window = None;
+                    app.send(Command::ResetWindows);
+                }
             },
             Event::UserEvent(UserEvent::Menu(menu_event)) => {
                 let id = menu_event.id;

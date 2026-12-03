@@ -31,6 +31,11 @@ struct Srv {
     ws_connects: usize,
     ws_uris: Vec<String>,
     ws_auths: Vec<Value>,
+    /// Trang cũ hơn: (before, category, limit) của từng lần gọi.
+    older_calls: Vec<(Option<String>, Option<String>, String)>,
+    older_delay_ms: u64,
+    older_fail_next: usize,
+    older_unauthorized: bool,
 }
 
 struct Server {
@@ -74,6 +79,15 @@ impl Server {
     fn drop_connections(&self) {
         let _ = self.push.send("CLOSE".into());
     }
+}
+
+/// Thông báo thứ `i` (giờ tăng dần theo `i`, nên `c<i>` càng lớn càng mới).
+fn notice_seq(i: u64, category: &str) -> Value {
+    let prefix = if category == "work_chat" { "w" } else { "c" };
+    json!({
+        "id": format!("{prefix}{i}"), "category": category, "title": format!("Tin {i}"), "body": "",
+        "link": format!("/dashboard#x/{i}"), "occurredAt": erp_assistant::clock::iso_from_secs(1_790_000_000 + i), "alert": false
+    })
 }
 
 fn notice_json(id: &str, category: &str, alert: bool) -> Value {
@@ -182,6 +196,7 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
+    let mut delay_ms = 0u64;
     let (status, response) = match (method, path) {
         ("POST", "/api/auth/v1/desktop/link-requests") => {
             state.lock().unwrap().link_requests += 1;
@@ -202,10 +217,30 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
         }
         ("GET", "/api/realtime/v1/desktop/notices") => {
             let mut srv = state.lock().unwrap();
-            if headers.get("authorization").map(String::as_str) != Some(&format!("Bearer {TOKEN}")) || srv.reject_token {
+            let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(&format!("{name}="))).map(str::to_owned);
+            let older = param("before").is_some() || param("category").is_some();
+            if headers.get("authorization").map(String::as_str) != Some(&format!("Bearer {TOKEN}")) || srv.reject_token || (older && srv.older_unauthorized) {
                 (401, json!({"message": "unauthorized"}))
+            } else if older {
+                let (before, category) = (param("before"), param("category"));
+                let limit: usize = param("limit").and_then(|v| v.parse().ok()).unwrap_or(30);
+                srv.older_calls.push((before.clone(), category.clone(), limit.to_string()));
+                delay_ms = srv.older_delay_ms;
+                if srv.older_fail_next > 0 {
+                    srv.older_fail_next -= 1;
+                    (500, json!({"message": "lỗi"}))
+                } else {
+                    let of_category: Vec<Value> = srv.missed.iter().filter(|n| category.as_deref().is_none_or(|c| n["category"] == c)).cloned().collect();
+                    // Mốc không còn trong hộp: trả rỗng, hasMore=false (hợp đồng).
+                    let end = match &before {
+                        Some(id) => of_category.iter().position(|n| n["id"] == id.as_str()).unwrap_or(0),
+                        None => of_category.len(),
+                    };
+                    let start = end.saturating_sub(limit);
+                    (200, json!({"items": of_category[start..end].to_vec(), "hasMore": start > 0}))
+                }
             } else {
-                let after = query.split('&').find_map(|p| p.strip_prefix("after=")).map(str::to_owned);
+                let after = param("after");
                 srv.notices_afters.push(after.clone());
                 let start = after.and_then(|id| srv.missed.iter().position(|n| n["id"] == id.as_str()).map(|i| i + 1)).unwrap_or(0);
                 let end = (start + srv.page_size).min(srv.missed.len());
@@ -214,6 +249,9 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
         }
         _ => (404, json!({"message": "không có"})),
     };
+    if delay_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    }
     let text = response.to_string();
     let reply = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
     let _ = stream.write_all(reply.as_bytes()).await;
@@ -258,9 +296,26 @@ impl Harness {
         Harness::with_token(server, name, None)
     }
 
+    /// Chuẩn bị kho trên máy (đúng như app đã lưu lần trước) rồi mới khởi động app.
+    fn with_store(server: &Server, name: &str, range: std::ops::Range<u64>, cursor: &str) -> Harness {
+        let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-{name}-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = erp_assistant::store::NoticeStore::new();
+        for i in range {
+            store.insert(serde_json::from_value(notice_seq(i, "chat")).unwrap(), 1);
+        }
+        store.set_cursor(cursor);
+        store.save(&dir.join("notices.json")).unwrap();
+        Harness::start(server, dir, Some(TOKEN))
+    }
+
     fn with_token(server: &Server, name: &str, token: Option<&str>) -> Harness {
         let dir = std::env::temp_dir().join(format!("erp-assistant-e2e-{name}-{}-{}", std::process::id(), erp_assistant::clock::now_millis()));
         std::fs::create_dir_all(&dir).unwrap();
+        Harness::start(server, dir, token)
+    }
+
+    fn start(server: &Server, dir: std::path::PathBuf, token: Option<&str>) -> Harness {
         let rec = Arc::new(Recorder::default());
         let tokens = Arc::new(MemoryTokenStore::default());
         if let Some(token) = token {
@@ -533,4 +588,185 @@ fn tep_du_lieu_khong_chua_khoa_thiet_bi() {
         assert!(!text.contains(TOKEN), "{path:?} chứa khoá thiết bị");
         assert!(!text.contains(DEVICE_CODE), "{path:?} chứa mã thiết bị");
     }
+}
+
+// ---------------------------------------------------------------- tải dần khi cuộn
+
+fn chat(harness: &Harness) -> erp_assistant::engine::CategoryView {
+    harness.core().snapshot().categories.into_iter().find(|c| c.id == "chat").unwrap()
+}
+
+/// Server có 350 tin chat (c0..c349); máy đã lưu 200 tin mới nhất (c150..c349) và con trỏ ở c349.
+fn big_inbox(srv: &mut Srv) {
+    srv.missed = (0..350).map(|i| notice_seq(i, "chat")).collect();
+}
+
+fn more_chat(harness: &Harness, times: usize) {
+    for _ in 0..times {
+        harness.core().send(Command::More(Category::Chat));
+    }
+}
+
+#[test]
+fn cua_so_30_muc_nhan_them_khi_cuon_va_chua_doc_tinh_tren_toan_kho() {
+    let server = Server::start(big_inbox);
+    let harness = Harness::with_store(&server, "window", 150..350, "c349");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+
+    let view = chat(&harness);
+    assert_eq!(view.items.len(), 30, "mặc định 30 mục mới nhất");
+    assert_eq!((view.items[0].id.as_str(), view.items[29].id.as_str()), ("c349", "c320"), "mới → cũ");
+    assert!(view.has_more && !view.loading_more);
+    assert_eq!(view.unread, 200, "chưa đọc tính trên TOÀN BỘ kho, không theo cửa sổ");
+    let snapshot = harness.core().snapshot();
+    assert_eq!(snapshot.unread_total, 200);
+    assert!(snapshot.categories[0].items.is_empty() && !snapshot.categories[0].has_more, "mục khác không có gì");
+
+    more_chat(&harness, 2);
+    wait_until("nới 90", 5, || chat(&harness).items.len() == 90);
+    assert!(server.state.lock().unwrap().older_calls.is_empty(), "còn mục trên máy thì không hỏi server");
+    assert_eq!(chat(&harness).unread, 200);
+}
+
+#[test]
+fn het_kho_may_thi_goi_before_hop_vao_kho_va_tran_200_khong_ghi_dia() {
+    let server = Server::start(big_inbox);
+    let harness = Harness::with_store(&server, "older", 150..350, "c349");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+
+    more_chat(&harness, 5);
+    wait_until("nới 180", 5, || chat(&harness).items.len() == 180);
+    assert!(server.state.lock().unwrap().older_calls.is_empty());
+
+    more_chat(&harness, 1); // 210 > 200 mục trên máy → lấy trang cũ hơn
+    wait_until("đã lấy trang cũ hơn", 10, || chat(&harness).items.len() == 210);
+    {
+        let srv = server.state.lock().unwrap();
+        assert_eq!(srv.older_calls, vec![(Some("c150".into()), Some("chat".into()), "30".into())], "before = mục cũ nhất trên máy");
+    }
+    let view = chat(&harness);
+    assert!(!view.loading_more);
+    assert!(view.has_more, "server báo còn mục cũ hơn (c0..c119)");
+    assert_eq!(view.items[209].id, "c140", "cửa sổ 210 đã phủ 10 mục vừa tải (c149..c140); c139..c120 đã vào kho, chờ lần cuộn sau");
+    assert_eq!(view.unread, 230, "chưa đọc gồm cả mục vừa tải");
+
+    // Trần 200: phần vượt chỉ nằm trong bộ nhớ, tệp trên đĩa vẫn 200.
+    let saved = erp_assistant::store::NoticeStore::load(&harness.dir.join("notices.json"));
+    assert_eq!(saved.count(Category::Chat), 200, "không ghi phần vượt trần xuống đĩa");
+    assert!(saved.contains("c349") && saved.contains("c150") && !saved.contains("c149"));
+
+    // Cuộn tiếp: lấy trang cũ hơn nữa, mốc `before` dời sang mục cũ nhất mới.
+    more_chat(&harness, 1);
+    wait_until("trang thứ hai", 10, || server.state.lock().unwrap().older_calls.len() == 2);
+    assert_eq!(server.state.lock().unwrap().older_calls[1].0.as_deref(), Some("c120"));
+    wait_until("đủ 240 mục", 10, || chat(&harness).items.len() == 240);
+}
+
+#[test]
+fn server_het_muc_cu_thi_has_more_false_va_khong_hoi_nua() {
+    let server = Server::start(|srv| srv.missed = (0..200).map(|i| notice_seq(i, "chat")).collect());
+    let harness = Harness::with_store(&server, "end", 0..200, "c199");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    assert!(chat(&harness).has_more, "đạt trần 200 mà chưa hỏi server thì có thể còn");
+
+    more_chat(&harness, 6);
+    wait_until("server trả rỗng", 10, || !server.state.lock().unwrap().older_calls.is_empty());
+    wait_until("hết mục", 10, || !chat(&harness).has_more && !chat(&harness).loading_more);
+    assert_eq!(server.state.lock().unwrap().older_calls[0].0.as_deref(), Some("c0"));
+    assert_eq!(chat(&harness).items.len(), 200, "cửa sổ phủ hết kho");
+
+    more_chat(&harness, 3);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(server.state.lock().unwrap().older_calls.len(), 1, "server đã báo hết thì không hỏi lại");
+    assert!(!chat(&harness).has_more);
+}
+
+#[test]
+fn kho_may_chua_toi_tran_va_chua_hoi_server_thi_has_more_false() {
+    let server = Server::start(|srv| srv.missed = (0..40).map(|i| notice_seq(i, "chat")).collect());
+    let harness = Harness::with_store(&server, "small", 0..40, "c39");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    assert!(chat(&harness).has_more, "cửa sổ 30 < 40 mục: còn mục chưa hiện");
+    more_chat(&harness, 1);
+    wait_until("hiện hết", 5, || chat(&harness).items.len() == 40);
+    assert!(!chat(&harness).has_more, "kho 40 < 200 và chưa hỏi server: coi như hết");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(server.state.lock().unwrap().older_calls.is_empty());
+}
+
+#[test]
+fn dang_tai_thi_khong_goi_trung() {
+    let server = Server::start(|srv| {
+        big_inbox(srv);
+        srv.older_delay_ms = 600;
+    });
+    let harness = Harness::with_store(&server, "dedupe", 150..350, "c349");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    more_chat(&harness, 6);
+    wait_until("đang tải", 5, || chat(&harness).loading_more);
+    more_chat(&harness, 5); // cuộn tiếp trong lúc đang tải
+    wait_until("tải xong", 10, || !chat(&harness).loading_more && chat(&harness).items.len() > 200);
+    assert_eq!(server.state.lock().unwrap().older_calls.len(), 1, "chỉ MỘT lần gọi dù cuộn nhiều lần khi đang tải");
+}
+
+#[test]
+fn server_tu_choi_khoa_khi_lay_trang_cu_thi_nhu_bi_go() {
+    let server = Server::start(|srv| {
+        big_inbox(srv);
+        srv.older_unauthorized = true;
+    });
+    let harness = Harness::with_store(&server, "old401", 150..350, "c349");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    more_chat(&harness, 6);
+    wait_until("bị gỡ", 10, || !harness.core().is_linked());
+    assert_eq!(harness.tokens.load(), None, "xoá khoá");
+    assert_eq!(harness.core().unread_total(), 0, "xoá danh sách");
+    assert!(harness.toasts().iter().any(|t| t.title == "SVN ERP · Đã gỡ liên kết"));
+}
+
+#[test]
+fn loi_mang_khi_lay_trang_cu_thi_khong_doi_du_lieu_va_thu_lai_duoc() {
+    let server = Server::start(|srv| {
+        big_inbox(srv);
+        srv.older_fail_next = 1;
+    });
+    let harness = Harness::with_store(&server, "oldfail", 150..350, "c349");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    more_chat(&harness, 6);
+    wait_until("lần đầu lỗi", 10, || server.state.lock().unwrap().older_calls.len() == 1);
+    wait_until("không còn treo", 10, || !chat(&harness).loading_more);
+    let view = chat(&harness);
+    assert_eq!(view.items.len(), 200, "không đổi dữ liệu: vẫn chỉ 200 mục trên máy");
+    assert!(view.has_more, "vẫn cho thử lại");
+    assert!(harness.core().is_linked(), "lỗi mạng không làm mất liên kết");
+
+    more_chat(&harness, 1); // lần cuộn sau thử lại
+    wait_until("lần hai thành công", 10, || chat(&harness).items.len() > 200);
+    assert_eq!(server.state.lock().unwrap().older_calls.len(), 2);
+}
+
+#[test]
+fn muc_moi_chen_vao_dau_cua_so_tang_1_va_dong_cua_so_ve_30() {
+    let server = Server::start(big_inbox);
+    let harness = Harness::with_store(&server, "live", 150..350, "c349");
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    assert_eq!(chat(&harness).items.last().unwrap().id, "c320");
+
+    server.send_event("assistant.notice", notice_seq(500, "chat"));
+    wait_until("mục mới vào đầu", 5, || chat(&harness).items.first().is_some_and(|i| i.id == "c500"));
+    let view = chat(&harness);
+    assert_eq!(view.items.len(), 31, "cửa sổ tăng 1");
+    assert_eq!(view.items.last().unwrap().id, "c320", "mục đang xem ở cuối không bị đẩy ra ngoài");
+    assert_eq!(view.unread, 201);
+
+    // Đánh dấu đã đọc một mục trong cửa sổ: chỉ đổi mục đó.
+    harness.core().send(Command::MarkRead("c500".into()));
+    wait_until("đã đọc", 5, || chat(&harness).unread == 200);
+    assert!(chat(&harness).items[0].read);
+
+    // Đóng cửa sổ: lần mở sau về 30.
+    more_chat(&harness, 2);
+    wait_until("nới", 5, || chat(&harness).items.len() == 91);
+    harness.core().send(Command::ResetWindows);
+    wait_until("về 30", 5, || chat(&harness).items.len() == 30);
 }

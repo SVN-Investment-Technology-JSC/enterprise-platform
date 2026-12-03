@@ -15,6 +15,17 @@ Hợp đồng gốc: `docs/desktop-assistant.md`. File này liệt kê chỗ app
 5. `deviceToken` trả **một lần**; app lưu vào Credential Manager và không bao giờ ghi vào tệp, nhật ký hay thông báo lỗi.
 6. Hạn mức: app tối đa **1 kết nối websocket** mỗi máy; nối lại 1s…60s có độ lệch ngẫu nhiên.
 
+## Tải dần khi cuộn (mục 3 và 4 của hợp đồng)
+
+- Mỗi mục có "cửa sổ" hiển thị, mặc định 30 mục mới nhất; `{"cmd":"more","category":...}` nới thêm 30. Máy hết mục mà server có thể còn thì app gọi
+  `GET …/notices?before=<id mục cũ nhất của mục đó trên máy>&category=<mục>&limit=30` (Bearer) và hợp kết quả vào kho (khử trùng theo `id`).
+- Server **phải** trả `{ items (cũ → mới), hasMore }` cho đúng `category`; mốc `before` không còn thì rỗng + `hasMore:false`. 401/403 → app coi như bị gỡ; lỗi
+  khác → app giữ nguyên dữ liệu và thử lại ở lần cuộn sau.
+- "Server có thể còn": lần hỏi gần nhất báo `hasMore`; chưa hỏi lần nào thì coi là CÓ THỂ còn chỉ khi kho máy đã đạt trần ghi đĩa (200 mục của mục đó). Kho máy < 200
+  mục mà chưa hỏi server thì coi như hết (app không hỏi). Bộ nhớ giữ tối đa 1000 mục mỗi mục thông báo, tệp trên đĩa luôn cắt còn 200 mục mới nhất.
+- Ảnh chụp trạng thái cho giao diện: `categories[i] = { id, label, unread, alert, items, hasMore, loadingMore }`; `items` chỉ gồm cửa sổ (mới → cũ); `unread` tính trên toàn kho.
+- Mục mới (live hoặc bù) chen vào đầu và cửa sổ tăng 1. Đóng cửa sổ danh sách thì mọi cửa sổ về 30.
+
 ## Hợp đồng còn thiếu (đề xuất)
 
 - **Máy tự gỡ liên kết** (menu khay/ cửa sổ danh sách "Gỡ liên kết"): hợp đồng chỉ có `DELETE /devices/:id` bằng cookie của người dùng. App hiện **chỉ xoá khoá và dữ liệu cục bộ**; máy vẫn nằm trong danh sách "máy đã liên kết" trên web tới khi người dùng gỡ ở đó, và khoá còn hiệu lực phía server. Đề xuất: `DELETE /api/auth/v1/desktop/devices/self` với `Authorization: Bearer <deviceToken>` (204). Khi có endpoint này app gọi nó (cố gắng tốt nhất, lỗi mạng không chặn việc gỡ).

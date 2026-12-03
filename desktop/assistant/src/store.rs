@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::fsutil;
 use crate::model::{Category, Notice};
 
+/// Ghi đĩa tối đa bấy nhiêu mục mỗi mục thông báo (các mục mới nhất).
 pub const MAX_PER_CATEGORY: usize = 200;
+/// Trong bộ nhớ giữ được nhiều hơn (mục cũ tải dần khi cuộn), nhưng có trần cứng để chạy lâu ngày không phình mãi.
+pub const MAX_IN_MEMORY: usize = 1000;
 const FILE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,8 +53,13 @@ impl NoticeStore {
         }).unwrap_or_else(NoticeStore::new)
     }
 
+    /// Ghi đĩa: chỉ giữ 200 mục mới nhất mỗi mục thông báo (phần cũ hơn tải từ server chỉ nằm trong bộ nhớ).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        let mut kept = NoticeStore { version: FILE_VERSION, items: Vec::new(), cursor: self.cursor.clone() };
+        for category in Category::ALL {
+            kept.items.extend(self.list(category).into_iter().take(MAX_PER_CATEGORY).cloned());
+        }
+        let bytes = serde_json::to_vec(&kept).map_err(std::io::Error::other)?;
         fsutil::write_atomic(path, &bytes)
     }
 
@@ -66,15 +74,15 @@ impl NoticeStore {
         true
     }
 
-    /// Giữ 200 mục mới nhất của mục `category`; bỏ các mục cũ nhất.
+    /// Giữ tối đa `MAX_IN_MEMORY` mục mới nhất của mục `category`; bỏ các mục cũ nhất.
     fn trim(&mut self, category: Category) {
         let mut mine: Vec<(usize, (u64, u64))> =
             self.items.iter().enumerate().filter(|(_, item)| item.notice.category == category).map(|(i, item)| (i, item.sort_key())).collect();
-        if mine.len() <= MAX_PER_CATEGORY {
+        if mine.len() <= MAX_IN_MEMORY {
             return;
         }
         mine.sort_by_key(|(_, key)| *key);
-        let drop: Vec<usize> = mine.iter().take(mine.len() - MAX_PER_CATEGORY).map(|(i, _)| *i).collect();
+        let drop: Vec<usize> = mine.iter().take(mine.len() - MAX_IN_MEMORY).map(|(i, _)| *i).collect();
         let mut index = 0;
         self.items.retain(|_| {
             let keep = !drop.contains(&index);
@@ -104,6 +112,21 @@ impl NoticeStore {
         let mut mine: Vec<&StoredNotice> = self.items.iter().filter(|item| item.notice.category == category).collect();
         mine.sort_by(|a, b| b.sort_key().cmp(&a.sort_key()));
         mine
+    }
+
+    /// `limit` mục mới nhất (mới → cũ): một "cửa sổ" của danh sách tải dần.
+    pub fn list_window(&self, category: Category, limit: usize) -> Vec<&StoredNotice> {
+        self.list(category).into_iter().take(limit).collect()
+    }
+
+    /// Số mục của một mục thông báo đang có trên máy (cả phần chỉ nằm trong bộ nhớ).
+    pub fn count(&self, category: Category) -> usize {
+        self.items.iter().filter(|item| item.notice.category == category).count()
+    }
+
+    /// Id của mục cũ nhất của `category` trên máy: mốc `before` khi hỏi server trang cũ hơn.
+    pub fn oldest_id(&self, category: Category) -> Option<&str> {
+        self.items.iter().filter(|item| item.notice.category == category).min_by_key(|item| item.sort_key()).map(|item| item.notice.id.as_str())
     }
 
     pub fn unread(&self, category: Category) -> usize {
@@ -195,18 +218,54 @@ mod tests {
     }
 
     #[test]
-    fn giu_toi_da_200_moi_muc_bo_muc_cu_nhat_khong_dung_muc_khac() {
+    fn trong_bo_nho_giu_nhieu_hon_200_nhung_co_tran_cung() {
         let mut store = NoticeStore::new();
         store.insert(notice("thong-bao", Category::Notification, 1_600_000_000), 1);
-        for i in 0..250u64 {
+        for i in 0..(MAX_IN_MEMORY as u64 + 50) {
             store.insert(notice(&format!("c{i}"), Category::Chat, 1_700_000_000 + i), 1);
         }
-        assert_eq!(store.list(Category::Chat).len(), MAX_PER_CATEGORY);
-        assert!(!store.contains("c0"));
+        assert_eq!(store.count(Category::Chat), MAX_IN_MEMORY);
+        assert!(!store.contains("c0"), "mục cũ nhất bị bỏ khi vượt trần bộ nhớ");
         assert!(!store.contains("c49"));
         assert!(store.contains("c50"));
-        assert!(store.contains("c249"));
-        assert_eq!(store.list(Category::Notification).len(), 1);
+        assert_eq!(store.count(Category::Notification), 1, "mục khác không ảnh hưởng");
+    }
+
+    #[test]
+    fn ghi_dia_chi_giu_200_muc_moi_nhat_moi_muc_phan_vuot_tran_chi_o_bo_nho() {
+        let dir = fsutil::temp_dir("tran200");
+        let path = dir.join("notices.json");
+        let mut store = NoticeStore::new();
+        for i in 0..230u64 {
+            store.insert(notice(&format!("c{i}"), Category::Chat, 1_700_000_000 + i), 1);
+        }
+        store.insert(notice("w0", Category::WorkChat, 1_700_000_005), 1);
+        store.set_cursor("c229");
+        assert_eq!(store.count(Category::Chat), 230, "trong bộ nhớ còn đủ");
+        store.save(&path).unwrap();
+        let loaded = NoticeStore::load(&path);
+        assert_eq!(loaded.count(Category::Chat), MAX_PER_CATEGORY, "trên đĩa chỉ 200");
+        assert!(loaded.contains("c229") && loaded.contains("c30") && !loaded.contains("c29"), "giữ các mục MỚI nhất");
+        assert_eq!(loaded.count(Category::WorkChat), 1);
+        assert_eq!(loaded.cursor(), Some("c229"));
+        assert_eq!(store.count(Category::Chat), 230, "ghi đĩa không làm mất bản trong bộ nhớ");
+    }
+
+    #[test]
+    fn cua_so_dem_va_moc_cu_nhat() {
+        let mut store = NoticeStore::new();
+        for i in 0..10u64 {
+            store.insert(notice(&format!("c{i}"), Category::Chat, 1_700_000_000 + i), 1);
+        }
+        store.insert(notice("n0", Category::Notification, 1_600_000_000), 1);
+        let window: Vec<&str> = store.list_window(Category::Chat, 3).iter().map(|i| i.notice.id.as_str()).collect();
+        assert_eq!(window, ["c9", "c8", "c7"], "mới → cũ");
+        assert_eq!(store.list_window(Category::Chat, 100).len(), 10);
+        assert_eq!(store.count(Category::Chat), 10);
+        assert_eq!(store.oldest_id(Category::Chat), Some("c0"));
+        assert_eq!(store.oldest_id(Category::Notification), Some("n0"));
+        assert_eq!(store.oldest_id(Category::WorkChat), None);
+        assert_eq!(store.unread(Category::Chat), 10, "chưa đọc tính trên toàn kho, không theo cửa sổ");
     }
 
     #[test]

@@ -163,16 +163,10 @@ impl Api {
         }
     }
 
-    /// `GET /api/realtime/v1/desktop/notices?after=<id>&limit=<n>`
-    pub fn notices(&self, device_token: &str, after: Option<&str>, limit: u32) -> Result<NoticePage, ApiError> {
-        let mut url = format!("{}/api/realtime/v1/desktop/notices?limit={}", self.base, limit.clamp(1, 100));
-        if let Some(after) = after {
-            url.push_str("&after=");
-            url.push_str(&percent_encode(after));
-        }
+    fn get_notices(&self, device_token: &str, url: &str) -> Result<NoticePage, ApiError> {
         let response = self
             .agent
-            .get(&url)
+            .get(url)
             .header("Authorization", format!("Bearer {device_token}"))
             .call()
             .map_err(|e| ApiError::Network(e.to_string()))?;
@@ -185,13 +179,33 @@ impl Api {
             .iter()
             .filter_map(Notice::from_value)
             .map(|mut notice| {
-                // Hợp đồng: mục bỏ lỡ không bao giờ báo từng cái.
+                // Hợp đồng: mục bỏ lỡ và mục cũ tải thêm không bao giờ báo từng cái.
                 notice.alert = false;
                 notice
             })
             .take(100)
             .collect();
         Ok(NoticePage { items, has_more: value.get("hasMore").and_then(Value::as_bool).unwrap_or(false) })
+    }
+
+    /// `GET /api/realtime/v1/desktop/notices?after=<id>&limit=<n>` (bù thông báo bỏ lỡ, cũ → mới)
+    pub fn notices(&self, device_token: &str, after: Option<&str>, limit: u32) -> Result<NoticePage, ApiError> {
+        let mut url = format!("{}/api/realtime/v1/desktop/notices?limit={}", self.base, limit.clamp(1, 100));
+        if let Some(after) = after {
+            url.push_str("&after=");
+            url.push_str(&percent_encode(after));
+        }
+        self.get_notices(device_token, &url)
+    }
+
+    /// `GET …/notices?before=<id>&category=<mục>&limit=<n>`: trang CŨ HƠN của một mục (cũ → mới); `has_more` = còn cũ hơn nữa.
+    pub fn notices_older(&self, device_token: &str, before: Option<&str>, category: Category, limit: u32) -> Result<NoticePage, ApiError> {
+        let mut url = format!("{}/api/realtime/v1/desktop/notices?category={}&limit={}", self.base, category.as_str(), limit.clamp(1, 100));
+        if let Some(before) = before {
+            url.push_str("&before=");
+            url.push_str(&percent_encode(before));
+        }
+        self.get_notices(device_token, &url)
     }
 }
 
