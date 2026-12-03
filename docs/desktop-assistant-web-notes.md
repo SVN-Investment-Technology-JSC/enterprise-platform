@@ -11,7 +11,7 @@ trang này, quyền do chính phiên đăng nhập bảo đảm ở server (API 
 | API client (`createLinkCode`, `listDesktopDevices`, `revokeDesktopDevice`, `approveLinkRequest`, `describeLinkRequest`) | `desktop-assistant-api.ts` |
 | Hook cài tự động (xin mã, thăm dò đường tải, tải bộ cài, hỏi máy mới mỗi 3 giây, hết hạn 15 phút) | `use-desktop-install.ts` |
 | Ba bước có trạng thái và mục "Gặp sự cố?" (dự phòng) | `desktop-install-steps.tsx` |
-| Lời mời (thẻ nổi, Để sau 14 ngày, Không hỏi lại, theo người dùng) | `desktop-assistant-invite.tsx`, `assistant-invite-model.ts` |
+| Lời mời (thẻ nổi, Để sau ẩn 3 ngày, Không cần ẩn 7 ngày rồi mời lại nếu chưa cài, theo người dùng) | `desktop-assistant-invite.tsx`, `assistant-invite-model.ts` |
 | Chỗ gắn lời mời | `ModuleShellLight` và `ClassicShell` (`packages/features/module-shell`), cạnh `ChatLauncher`; `apps/web` chạy trong khung này nên cũng có |
 | Trang `/account/desktop-assistant` | `apps/web/src/app/(tenant)/account/desktop-assistant/` |
 | Lối vào từ "Tài khoản của tôi" | `account-workspace.tsx` (thẻ thêm cuối trang, chỉ người dùng công ty) |
@@ -21,7 +21,7 @@ trang này, quyền do chính phiên đăng nhập bảo đảm ở server (API 
 - Lời mời chỉ hiện trên máy tính Windows (user agent), ngoài khung nhúng (iframe), ngoài trang `/account/desktop-assistant`, khi người
   dùng chưa có máy nào liên kết. `GET /api/auth/v1/desktop/devices` lỗi hoặc 404 (máy chủ chưa hỗ trợ) thì **không hiện và không báo
   lỗi**; kết quả nhớ trong phiên. "Chưa có máy" chỉ nhớ 5 phút để người vừa cài xong ở trang khác không bị mời lại.
-- "Để sau" và "Không hỏi lại" lưu `localStorage` theo `ep-desktop-assistant-invite:<userId>`.
+- "Để sau" và "Không cần" lưu `localStorage` theo `ep-desktop-assistant-invite:<userId>`.
 - **Luồng chính là cài tự động** (hợp đồng 1b/1d): bấm "Đồng ý cài trợ lý" thì web gọi `POST …/link-codes`, nhận `downloadUrl`
   (`/api/auth/v1/desktop/installer?code=<deviceCode>`, cùng origin, không cần cookie), rồi tải bằng một thẻ `<a download>` ẩn. Tên tệp
   do máy chủ đặt (`SVN-ERP-Assistant-<mã>.exe`) nên mở tệp là app tự cài và tự liên kết; người dùng không bấm gì thêm. Không còn URL

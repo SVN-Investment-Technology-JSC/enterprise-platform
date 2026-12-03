@@ -9,7 +9,9 @@ import {
   inviteSuppressed,
   isWindowsDesktop,
   markInviteShown,
-  neverInvite,
+  declineInvite,
+  INVITE_DECLINE_DAYS,
+  INVITE_SNOOZE_DAYS,
   readInviteState,
   readSessionDevices,
   snoozeInvite,
@@ -22,7 +24,7 @@ import styles from './desktop-assistant-invite.module.css';
 const CHECK_DELAY_MS = 2_500;
 /** Báo "Đã liên kết" xong thì tự đóng thẻ sau chừng này. */
 const LINKED_CLOSE_MS = 7_000;
-/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" / "Không hỏi lại" tự tắt sau chừng này. */
+/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" / "Không cần" tự tắt sau chừng này. */
 const NOTE_CLOSE_MS = 10_000;
 
 /**
@@ -33,7 +35,7 @@ const NOTE_CLOSE_MS = 10_000;
  * (cài một chạm, xem `useDesktopInstall`).
  *
  * Không hiện (và không báo lỗi) khi: không phải Windows, đang trong khung nhúng, đang ở trang cài trợ lý, đã chọn "Để sau"
- * (14 ngày) hay "Không hỏi lại", đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ).
+ * (3 ngày) hay "Không cần" (7 ngày; hết hạn mà vẫn chưa cài thì mời lại), đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ).
  */
 export function DesktopAssistantInvite({
   userId,
@@ -50,7 +52,7 @@ export function DesktopAssistantInvite({
   readonly install?: DesktopInstallOptions;
 }) {
   const [visible, setVisible] = useState(false);
-  const [dismissed, setDismissed] = useState<'later' | 'never'>();
+  const [dismissed, setDismissed] = useState<'later' | 'declined'>();
   const { state, start, reset } = useDesktopInstall(installOptions);
 
   useEffect(() => {
@@ -111,7 +113,7 @@ export function DesktopAssistantInvite({
           </span>
           <div className={styles.headText}>
             <p className={styles.text}>
-              {dismissed === 'never' ? 'Đã ghi nhớ, sẽ không hỏi lại.' : 'Sẽ nhắc lại sau 14 ngày.'} Khi cần, cài trợ lý ở{' '}
+              Nếu chưa cài, sẽ hỏi lại sau {dismissed === 'declined' ? INVITE_DECLINE_DAYS : INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay, vào{' '}
               <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
                 Tài khoản → Trợ lý thông báo cho Windows
               </a>
@@ -180,12 +182,12 @@ export function DesktopAssistantInvite({
             type="button"
             className={styles.secondary}
             onClick={() => {
-              neverInvite(userId);
+              declineInvite(userId, Date.now());
               setVisible(false);
-              setDismissed('never');
+              setDismissed('declined');
             }}
           >
-            Không hỏi lại
+            Không cần
           </button>
         </div>
       ) : state.phase === 'starting' ? (

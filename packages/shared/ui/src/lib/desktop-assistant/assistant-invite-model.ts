@@ -1,10 +1,12 @@
 /**
- * Logic thuần của lời mời cài trợ lý (không React, không mạng): máy nào được mời và trạng thái "để sau / không hỏi lại"
+ * Logic thuần của lời mời cài trợ lý (không React, không mạng): máy nào được mời và trạng thái "để sau / không cần"
  * lưu theo từng người dùng để đổi tài khoản trên cùng máy không dính nhau.
  */
 
 /** Số ngày ẩn sau khi bấm "Để sau". */
-export const INVITE_SNOOZE_DAYS = 14;
+export const INVITE_SNOOZE_DAYS = 3;
+/** Số ngày ẩn sau khi bấm "Không cần". Hết hạn mà vẫn chưa cài thì mời lại một lần nữa. */
+export const INVITE_DECLINE_DAYS = 7;
 /**
  * Thẻ đã hiện mà người dùng KHÔNG bấm gì (bỏ qua) thì chỉ nhắc lại sau chừng này. Mỗi phân hệ là một ứng dụng web riêng nên chuyển
  * phân hệ là tải lại trang; không có mốc này thẻ sẽ hiện lại ở mọi lần chuyển.
@@ -18,8 +20,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export interface InviteState {
   /** Ẩn tới mốc này (epoch ms). */
   readonly snoozedUntil?: number;
-  /** Người dùng đã chọn không hỏi lại. */
-  readonly never?: boolean;
   /** Lần gần nhất thẻ được hiện ra (epoch ms), dù người dùng có bấm gì hay không. */
   readonly lastShownAt?: number;
 }
@@ -31,7 +31,6 @@ export function isWindowsDesktop(userAgent: string): boolean {
 }
 
 export function inviteSuppressed(state: InviteState, now: number): boolean {
-  if (state.never === true) return true;
   if (typeof state.snoozedUntil === 'number' && state.snoozedUntil > now) return true;
   return typeof state.lastShownAt === 'number' && now >= state.lastShownAt && now - state.lastShownAt < INVITE_COOLDOWN_MS;
 }
@@ -51,7 +50,6 @@ export function readInviteState(userId: string): InviteState {
     const value = JSON.parse(raw) as Record<string, unknown>;
     return {
       ...(typeof value['snoozedUntil'] === 'number' ? { snoozedUntil: value['snoozedUntil'] } : {}),
-      ...(value['never'] === true ? { never: true } : {}),
       ...(typeof value['lastShownAt'] === 'number' ? { lastShownAt: value['lastShownAt'] } : {}),
     };
   } catch {
@@ -76,8 +74,9 @@ export function snoozeInvite(userId: string, now: number): void {
   writeInviteState(userId, { ...readInviteState(userId), snoozedUntil: now + INVITE_SNOOZE_DAYS * DAY_MS });
 }
 
-export function neverInvite(userId: string): void {
-  writeInviteState(userId, { ...readInviteState(userId), never: true });
+/** "Không cần": ẩn lâu hơn "Để sau", nhưng không vĩnh viễn: người dùng vẫn chưa cài thì sau chừng này sẽ được mời lại. */
+export function declineInvite(userId: string, now: number): void {
+  writeInviteState(userId, { ...readInviteState(userId), snoozedUntil: now + INVITE_DECLINE_DAYS * DAY_MS });
 }
 
 /** Kết quả hỏi danh sách máy trong phiên này: `true` đã có máy, `false` chưa có, `'unavailable'` hỏi không được. */
