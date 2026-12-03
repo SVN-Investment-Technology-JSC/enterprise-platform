@@ -6,20 +6,36 @@ import { ChevronDown, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import styles from './people-scope-filter.module.scss';
 
-/** Chỉ mục cây phòng ban và người từ sơ đồ tổ chức: mỗi người một lần (lấy đơn vị đầu tiên), bỏ node chức danh. */
+/**
+ * Chỉ mục cây phòng ban và người từ sơ đồ tổ chức: mỗi người một lần, bỏ node chức danh khỏi cây.
+ *
+ * Người được bổ nhiệm vào node CHỨC DANH (`member.unitId` là id node chức danh), nên phải đi ngược lên node cha gần nhất
+ * không phải chức danh để biết người thuộc phòng nào; nếu không, không ai khớp với đơn vị nào trong cây và mọi phòng đều
+ * hiện 0 người. Người có nhiều phân công lấy phân công đầu tiên xếp được vào một phòng.
+ */
 export function buildScopeIndex(organization: TenantOrganizationSnapshot | undefined): PeopleIndex | null {
   if (!organization?.units || !organization.members) return null;
+  const nodes = new Map(organization.units.map((unit) => [unit.id, unit]));
   const units = organization.units.filter((unit) => unit.typeCategory !== 'position');
-  const seen = new Set<string>();
-  const people = [];
+  const unitOf = (nodeId: string | undefined): string | null => {
+    const visited = new Set<string>();
+    let node = nodeId ? nodes.get(nodeId) : undefined;
+    while (node && node.typeCategory === 'position' && node.parentId && !visited.has(node.id)) {
+      visited.add(node.id);
+      node = nodes.get(node.parentId);
+    }
+    return node && node.typeCategory !== 'position' ? node.id : null;
+  };
+  const byUser = new Map<string, { userId: string; name: string; positionName: string | null; unitId: string | null }>();
   for (const member of organization.members) {
-    if (seen.has(member.userId)) continue;
-    seen.add(member.userId);
-    people.push({ userId: member.userId, name: member.displayName, positionName: member.positionName ?? null, unitId: member.unitId ?? null });
+    const unitId = unitOf(member.unitId);
+    const known = byUser.get(member.userId);
+    if (known && (known.unitId !== null || unitId === null)) continue;
+    byUser.set(member.userId, { userId: member.userId, name: member.displayName, positionName: member.positionName ?? null, unitId });
   }
   return buildPeopleIndex({
     units: units.map((unit) => ({ id: unit.id, name: unit.name, parentId: unit.parentId ?? null, sortOrder: unit.sortOrder ?? 0 })),
-    people,
+    people: [...byUser.values()],
   });
 }
 
