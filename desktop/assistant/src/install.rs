@@ -120,6 +120,25 @@ pub fn launch_args(installed_now: bool, link_code: Option<&str>, silent: bool) -
     args
 }
 
+/// Tệp biểu tượng của lối tắt (Start Menu, Desktop), nằm cạnh bản đã cài.
+pub const ICON_FILE: &str = "icon.ico";
+
+/// Gói ảnh PNG thành tệp `.ico` (một ảnh PNG nhúng: Windows Vista trở lên đọc được), để lối tắt có logo dù tệp chạy không nhúng biểu tượng.
+pub fn ico_from_png(png: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let dimension = |v: u32| if v >= 256 { 0u8 } else { v as u8 };
+    let mut out = Vec::with_capacity(22 + png.len());
+    out.extend_from_slice(&[0, 0, 1, 0, 1, 0]);
+    out.push(dimension(width));
+    out.push(dimension(height));
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&(png.len() as u32).to_le_bytes());
+    out.extend_from_slice(&22u32.to_le_bytes());
+    out.extend_from_slice(png);
+    out
+}
+
 /// Lỗi của bước cài đặt; mỗi loại một mã thoát khác 0 để IT biết nguyên nhân khi triển khai hàng loạt (`--install --silent`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallError {
@@ -262,5 +281,16 @@ mod tests {
         codes.dedup();
         assert_eq!(codes.len(), errors.len());
         assert!(InstallError::ReplaceFailed("khoá".into()).to_string().contains("giữ nguyên"));
+    }
+
+    #[test]
+    fn goi_png_thanh_ico() {
+        let ico = ico_from_png(b"PNGDATA", 192, 192);
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!((ico[6], ico[7]), (192, 192));
+        assert_eq!(u32::from_le_bytes(ico[14..18].try_into().unwrap()), 7);
+        assert_eq!(u32::from_le_bytes(ico[18..22].try_into().unwrap()), 22);
+        assert_eq!(&ico[22..], b"PNGDATA");
+        assert_eq!(ico_from_png(b"x", 256, 300)[6..8], [0, 0]);
     }
 }

@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::model::Category;
+use crate::panel::Tab;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiCommand {
@@ -24,7 +25,34 @@ pub enum UiCommand {
     CancelLink,
     Unlink,
     OpenWeb,
-    Close,
+    /// Nút X / Esc: thu khung về biểu tượng nổi (đóng và thu là một).
+    Collapse,
+    /// Chọn tab trên thanh tab: Thông báo / Chat nội bộ / Chat công việc.
+    Tab(Tab),
+    /// Ghim khung (bấm ra ngoài không thu).
+    Pin(bool),
+    /// Phóng to / thu nhỏ khung.
+    ToggleLarge,
+    /// Giữ chuột trên chỗ trống của thanh tab: kéo khung đi.
+    DragStart,
+    /// Mở/đóng phần cài đặt (trang nội bộ chiếm cả khung khi mở).
+    Settings(bool),
+    /// Thẻ "không tải được chat": thử lại.
+    ChatRetry,
+    /// Thẻ "chưa có WebView2": thử cài lại.
+    InstallWebView,
+    /// Mở tab đang chọn bằng trình duyệt (Thông báo → /dashboard, chat → /dashboard#chat...).
+    OpenInBrowser,
+    /// Tạo lại shortcut "SVN ERP" ngoài Desktop.
+    CreateShortcut,
+    /// Thoát trợ lý (app hỏi xác nhận).
+    Quit,
+    /// Nút "Kiểm tra bản mới" trong Cài đặt.
+    CheckUpdate,
+    /// Đóng dòng "Đã cập nhật trợ lý lên bản X".
+    DismissUpdated,
+    /// Nút "Quay lại" khi đang xem trang xử lý hồ sơ: về danh sách thông báo.
+    CloseCase,
 }
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
@@ -50,7 +78,20 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "cancelLink" => UiCommand::CancelLink,
         "unlink" => UiCommand::Unlink,
         "openWeb" => UiCommand::OpenWeb,
-        "close" => UiCommand::Close,
+        "close" | "collapse" => UiCommand::Collapse,
+        "tab" => UiCommand::Tab(Tab::parse(value.get("tab")?.as_str()?)?),
+        "pin" => UiCommand::Pin(value.get("pinned")?.as_bool()?),
+        "toggleLarge" => UiCommand::ToggleLarge,
+        "dragStart" => UiCommand::DragStart,
+        "settings" => UiCommand::Settings(value.get("open")?.as_bool()?),
+        "chatRetry" => UiCommand::ChatRetry,
+        "installWebView" => UiCommand::InstallWebView,
+        "openInBrowser" => UiCommand::OpenInBrowser,
+        "createShortcut" => UiCommand::CreateShortcut,
+        "quit" => UiCommand::Quit,
+        "checkUpdate" => UiCommand::CheckUpdate,
+        "dismissUpdated" => UiCommand::DismissUpdated,
+        "closeCase" => UiCommand::CloseCase,
         _ => return None,
     })
 }
@@ -68,6 +109,18 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"setAlert","category":"chat","enabled":false}"#), Some(UiCommand::SetAlert(Category::Chat, false)));
         assert_eq!(parse_ui_command(r#"{"cmd":"pauseMinutes","minutes":60}"#), Some(UiCommand::PauseMinutes(60)));
         assert_eq!(parse_ui_command(r#"{"cmd":"unlink"}"#), Some(UiCommand::Unlink));
+        assert_eq!(parse_ui_command(r#"{"cmd":"close"}"#), Some(UiCommand::Collapse));
+        assert_eq!(parse_ui_command(r#"{"cmd":"tab","tab":"work"}"#), Some(UiCommand::Tab(Tab::Work)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"pin","pinned":true}"#), Some(UiCommand::Pin(true)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"settings","open":false}"#), Some(UiCommand::Settings(false)));
+        for (text, command) in [
+            ("toggleLarge", UiCommand::ToggleLarge), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
+            ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
+            ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
+            ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase),
+        ] {
+            assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"{text}"}}"#)), Some(command));
+        }
     }
 
     #[test]
@@ -76,6 +129,7 @@ mod tests {
             "", "x", "[]", r#"{"cmd":5}"#, r#"{"cmd":"khong-co"}"#, r#"{"cmd":"open"}"#, r#"{"cmd":"open","id":""}"#,
             r#"{"cmd":"markAll","category":"khac"}"#, r#"{"cmd":"more"}"#, r#"{"cmd":"more","category":"x"}"#, r#"{"cmd":"setAlert","category":"chat"}"#,
             r#"{"cmd":"pauseMinutes","minutes":0}"#, r#"{"cmd":"pauseMinutes","minutes":999999}"#,
+            r#"{"cmd":"tab","tab":"chat"}"#, r#"{"cmd":"tab"}"#, r#"{"cmd":"pin"}"#, r#"{"cmd":"settings","open":"x"}"#,
         ] {
             assert_eq!(parse_ui_command(bad), None, "{bad:?}");
         }

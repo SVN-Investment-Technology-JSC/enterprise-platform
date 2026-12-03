@@ -82,6 +82,8 @@ pub struct Startup {
     pub install: bool,
     /// `--background`: tự chạy lúc đăng nhập.
     pub background: bool,
+    /// `--update`: bộ cài tự cập nhật (cùng `--install --silent`): đè bản cũ, KHÔNG tạo lại shortcut Desktop người dùng đã xoá.
+    pub update: bool,
 }
 
 impl Startup {
@@ -100,7 +102,7 @@ impl Startup {
 /// Phân tích tham số dòng lệnh (`args[0]` là đường dẫn tệp chạy). Tham số lạ bị bỏ qua.
 /// Mã liên kết có thể đến từ `svnerp-assistant://link?code=…`, `--link-code <mã>` hoặc `--link-code=<mã>`; sai dạng thì `Rejected`.
 pub fn parse_startup(args: &[String]) -> Startup {
-    let mut startup = Startup { action: StartupAction::Normal, first_run: false, silent: false, install: false, background: false };
+    let mut startup = Startup { action: StartupAction::Normal, first_run: false, silent: false, install: false, background: false, update: false };
     let mut iter = args.iter().skip(1).peekable();
     while let Some(arg) = iter.next() {
         let lowered = arg.trim_matches('"').to_ascii_lowercase();
@@ -128,6 +130,7 @@ pub fn parse_startup(args: &[String]) -> Startup {
             "--silent" => startup.silent = true,
             "--install" => startup.install = true,
             "--background" => startup.background = true,
+            "--update" => startup.update = true,
             _ => {}
         }
     }
@@ -211,11 +214,14 @@ mod tests {
     fn co_dong_lenh_trien_khai_hang_loat() {
         let exe = "x.exe".to_string();
         let s = parse_startup(&[exe.clone(), "--install".into(), "--silent".into(), "--link-code".into(), CODE.into()]);
-        assert_eq!(s, Startup { action: StartupAction::Link { code: CODE.into() }, first_run: false, silent: true, install: true, background: false });
+        assert_eq!(s, Startup { action: StartupAction::Link { code: CODE.into() }, first_run: false, silent: true, install: true, background: false, update: false });
         let s = parse_startup(&[exe.clone(), "--INSTALL".into(), "--Silent".into(), format!("--link-code={CODE}")]);
         assert!(s.install && s.silent);
         assert_eq!(s.action, StartupAction::Link { code: CODE.into() });
+        let s = parse_startup(&[exe.clone(), "--install".into(), "--silent".into(), "--update".into()]);
+        assert!(s.install && s.silent && s.update);
         let s = parse_startup(&[exe.clone(), "--install".into(), "--silent".into()]);
+        assert!(!s.update);
         assert_eq!(s.action, StartupAction::Normal, "không mã thì chỉ cài");
         let s = parse_startup(&[exe.clone(), "--first-run".into(), "--background".into()]);
         assert!(s.first_run && s.background && !s.silent && !s.install);

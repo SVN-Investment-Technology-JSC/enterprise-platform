@@ -25,8 +25,8 @@ unsafe fn string_variant(text: &str) -> windows::core::Result<PROPVARIANT> {
     Ok(value)
 }
 
-/// Tạo (hoặc ghi đè) lối tắt `lnk` trỏ tới `target`, gắn AppUserModelID `aumid`.
-pub fn create(lnk: &Path, target: &Path, aumid: &str, description: &str) -> windows::core::Result<()> {
+/// Tạo (hoặc ghi đè) lối tắt `lnk` trỏ tới `target`, gắn AppUserModelID `aumid`, biểu tượng `icon` (tệp .ico; không có thì lấy của `target`).
+pub fn create(lnk: &Path, target: &Path, aumid: &str, description: &str, icon: Option<&Path>) -> windows::core::Result<()> {
     if let Some(dir) = lnk.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -39,7 +39,7 @@ pub fn create(lnk: &Path, target: &Path, aumid: &str, description: &str) -> wind
                 link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
             }
             link.SetDescription(&HSTRING::from(description))?;
-            link.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
+            link.SetIconLocation(&HSTRING::from(icon.filter(|p| p.is_file()).unwrap_or(target).as_os_str()), 0)?;
             let store: IPropertyStore = link.cast()?;
             let mut value = string_variant(aumid)?;
             let set = store.SetValue(&PKEY_AppUserModel_ID, &value);

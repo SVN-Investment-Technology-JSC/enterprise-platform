@@ -1,0 +1,608 @@
+//! Chat trong trợ lý (hợp đồng mục 5): nhận diện đoạn chat từ đường dẫn của thông báo, cầu nối hai chiều với trang `/desktop/chat`,
+//! và luật điều hướng của khung chat. Thuần (không phụ thuộc hệ điều hành) để kiểm thử được.
+//!
+//! Trang chat là dữ liệu từ xa (KHÔNG tin cậy): mọi tin nhận từ trang đều được kiểm dạng, giới hạn độ dài; trang không thể bắt app
+//! mở lệnh, tệp hay địa chỉ không phải http(s).
+
+use serde_json::{json, Value};
+
+use crate::model::{link_url, Category};
+
+/// Hai tab chat của trang `/desktop/chat` (`?tab=internal|work`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChatTab {
+    Internal,
+    Work,
+}
+
+impl ChatTab {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChatTab::Internal => "internal",
+            ChatTab::Work => "work",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<ChatTab> {
+        match text {
+            "internal" => Some(ChatTab::Internal),
+            "work" => Some(ChatTab::Work),
+            _ => None,
+        }
+    }
+
+    /// Mục thông báo tương ứng (để đếm chưa đọc dự phòng khi trang chat chưa báo).
+    pub fn category(self) -> Category {
+        match self {
+            ChatTab::Internal => Category::Chat,
+            ChatTab::Work => Category::WorkChat,
+        }
+    }
+
+    pub fn of_category(category: Category) -> Option<ChatTab> {
+        match category {
+            Category::Chat => Some(ChatTab::Internal),
+            Category::WorkChat => Some(ChatTab::Work),
+            Category::Notification => None,
+        }
+    }
+}
+
+/// Một chỗ trong chat: tab, và (tuỳ chọn) đoạn chat nội bộ hoặc công việc cụ thể.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChatTarget {
+    pub tab: ChatTab,
+    /// Id đoạn chat nội bộ (`conversation`).
+    pub conversation: Option<String>,
+    /// Id công việc/dự án của chat công việc (`work`).
+    pub work: Option<String>,
+}
+
+impl ChatTarget {
+    pub fn tab(tab: ChatTab) -> ChatTarget {
+        ChatTarget { tab, conversation: None, work: None }
+    }
+
+    /// Id của đoạn chat (nội bộ hoặc công việc), nếu có.
+    pub fn thread(&self) -> Option<&str> {
+        match self.tab {
+            ChatTab::Internal => self.conversation.as_deref(),
+            ChatTab::Work => self.work.as_deref(),
+        }
+    }
+}
+
+pub const MAX_THREAD_ID: usize = 128;
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = text.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Id đoạn chat hợp lệ: 1..=128 ký tự `A-Z a-z 0-9 - _ . : ~ @` (sau khi giải mã `%xx`).
+pub fn valid_thread_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_THREAD_ID && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:~@".contains(c))
+}
+
+fn thread_id(raw: &str) -> Option<String> {
+    let decoded = percent_decode(raw)?;
+    valid_thread_id(&decoded).then_some(decoded)
+}
+
+/// Đoạn chat mà đường dẫn của thông báo chỉ tới: `/dashboard#chat/<id>` (nội bộ), `/dashboard#chat/work/<entityId>` (công việc),
+/// `/dashboard#chat` hoặc `/dashboard#chat/work` (chỉ tab). Đường dẫn khác (chuông, trang phân hệ) thì `None`: mở web như cũ.
+pub fn target_from_link(link: &str) -> Option<ChatTarget> {
+    let (path, fragment) = link.split_once('#')?;
+    let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
+    if path != "/dashboard" {
+        return None;
+    }
+    let rest = fragment.strip_prefix("chat")?;
+    let rest = rest.split(['?', '&']).next().unwrap_or("");
+    let rest = rest.trim_end_matches('/');
+    if rest.is_empty() {
+        return Some(ChatTarget::tab(ChatTab::Internal));
+    }
+    let rest = rest.strip_prefix('/')?;
+    if rest == "work" {
+        return Some(ChatTarget::tab(ChatTab::Work));
+    }
+    if let Some(id) = rest.strip_prefix("work/") {
+        return Some(ChatTarget { tab: ChatTab::Work, conversation: None, work: Some(thread_id(id)?) });
+    }
+    Some(ChatTarget { tab: ChatTab::Internal, conversation: Some(thread_id(rest)?), work: None })
+}
+
+fn encode_query(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Đường dẫn trang chat nhúng trong khung của trợ lý (`next` của web-session, mục 5b): luôn `embed=1` (trang ẩn thanh tab riêng).
+pub fn chat_path(target: &ChatTarget) -> String {
+    let mut path = format!("/desktop/chat?embed=1&tab={}", target.tab.as_str());
+    if let Some(id) = &target.conversation {
+        path.push_str("&conversation=");
+        path.push_str(&encode_query(id));
+    }
+    if let Some(id) = &target.work {
+        path.push_str("&work=");
+        path.push_str(&encode_query(id));
+    }
+    path
+}
+
+/// App → trang: mở tab/đoạn chat (không tải lại trang).
+pub fn open_message(target: &ChatTarget) -> String {
+    let mut message = json!({ "type": "open", "tab": target.tab.as_str() });
+    if let Some(id) = &target.conversation {
+        message["conversation"] = json!(id);
+    }
+    if let Some(id) = &target.work {
+        message["work"] = json!(id);
+    }
+    message.to_string()
+}
+
+/// App → trang: khung chat đang hiện hay không.
+pub fn visibility_message(visible: bool) -> String {
+    json!({ "type": "visibility", "visible": visible }).to_string()
+}
+
+/// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeMessage {
+    Unread { internal: u32, work: u32 },
+    Active { target: ChatTarget, visible: bool },
+    OpenExternal(String),
+    SessionExpired,
+    Ready,
+    /// Trang xử lý hồ sơ: đã xử lý xong bước (`action`: duyệt/từ chối/...).
+    CaseDone { instance_id: String, action: Option<String> },
+    /// Trang xử lý hồ sơ: người dùng bấm quay lại.
+    Back,
+}
+
+/// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
+const MAX_UNREAD: u64 = 1_000_000;
+
+/// Đọc tin của trang (chuỗi JSON). Sai dạng, quá dài, loại lạ thì `None` (bỏ qua, không panic).
+pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
+    if json_text.len() > 8192 {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(json_text).ok()?;
+    // `postMessage("chuỗi JSON")` cũng được chấp nhận (trang cũ hoặc qua `window.ipc`).
+    if let Value::String(inner) = &value {
+        if inner.len() > 8192 {
+            return None;
+        }
+        value = serde_json::from_str(inner).ok()?;
+    }
+    let object = value.as_object()?;
+    let count = |key: &str| object.get(key).and_then(Value::as_u64).filter(|n| *n <= MAX_UNREAD).map(|n| n as u32);
+    let id = |key: &str| match object.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(text)) if text.is_empty() => Some(None),
+        Some(Value::String(text)) if valid_thread_id(text) => Some(Some(text.clone())),
+        _ => None,
+    };
+    Some(match object.get("type")?.as_str()? {
+        "unread" => BridgeMessage::Unread { internal: count("internal")?, work: count("work")? },
+        "active" => {
+            let tab = ChatTab::parse(object.get("tab")?.as_str()?)?;
+            let (conversation, work) = (id("conversation")?, id("work")?);
+            let target = match tab {
+                ChatTab::Internal => ChatTarget { tab, conversation, work: None },
+                ChatTab::Work => ChatTarget { tab, conversation: None, work },
+            };
+            BridgeMessage::Active { target, visible: object.get("visible").and_then(Value::as_bool).unwrap_or(false) }
+        }
+        "open-external" => {
+            let url = object.get("url")?.as_str()?;
+            (url.len() <= 2048).then_some(())?;
+            BridgeMessage::OpenExternal(url.to_owned())
+        }
+        "session-expired" => BridgeMessage::SessionExpired,
+        "ready" => BridgeMessage::Ready,
+        "case-done" => BridgeMessage::CaseDone {
+            instance_id: object.get("instanceId")?.as_str().filter(|id| valid_thread_id(id))?.to_owned(),
+            action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
+        },
+        "back" => BridgeMessage::Back,
+        _ => return None,
+    })
+}
+
+/// Địa chỉ mở bằng trình duyệt mặc định cho `open-external`/cửa sổ mới/liên kết ra ngoài: url tuyệt đối http(s) (không có
+/// thông tin đăng nhập, khoảng trắng, ký tự điều khiển) hoặc đường dẫn tương đối của ERP. Còn lại (`file:`, `javascript:`, `blob:`...)
+/// thì `None`.
+pub fn external_url(base: &str, url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.starts_with('/') {
+        return link_url(base, url);
+    }
+    let lower = url.to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || url.len() > 2048 || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
+        return None;
+    }
+    Some(url.to_owned())
+}
+
+/// Gốc (scheme + host + cổng) của một địa chỉ http(s), chữ thường.
+pub fn origin_of(url: &str) -> Option<String> {
+    let lower = url.trim().to_ascii_lowercase();
+    let (scheme, rest) = lower.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    (!authority.is_empty() && !authority.contains('@')).then(|| format!("{scheme}://{authority}"))
+}
+
+/// Trang xử lý bước quy trình nhúng trong khung (giai đoạn 2): `/modules/procedure/desktop/xu-ly/<instanceId>?embed=1`.
+pub const CASE_PREFIX: &str = "/modules/procedure/desktop/xu-ly/";
+
+/// Hồ sơ quy trình mà đường dẫn của thông báo (chuông) chỉ tới: `/procedures/instances/<id>` hoặc `/modules/procedure#workspace/<id>`.
+/// Loại khác (giao việc, lịch, điều xe...) thì `None`: giữ mở trình duyệt.
+pub fn case_from_link(link: &str) -> Option<String> {
+    let raw = if let Some(rest) = link.strip_prefix("/procedures/instances/") {
+        rest.split(['/', '?', '#']).next()?
+    } else {
+        let (path, fragment) = link.split_once('#')?;
+        if path.split('?').next()?.trim_end_matches('/') != "/modules/procedure" {
+            return None;
+        }
+        let rest = fragment.strip_prefix("workspace/")?;
+        rest.split(['/', '?', '&']).next()?
+    };
+    thread_id(raw)
+}
+
+/// Trang xử lý hồ sơ nhúng trong khung (`next` của web-session).
+pub fn case_path(instance_id: &str) -> String {
+    format!("{CASE_PREFIX}{}?embed=1", encode_query(instance_id))
+}
+
+/// Trang của hồ sơ trên web (mở bằng trình duyệt khi trang xử lý trong khung lỗi).
+pub fn case_web_link(instance_id: &str) -> String {
+    format!("/modules/procedure#workspace/{}", encode_query(instance_id))
+}
+
+/// Đường dẫn của trợ lý được phép làm `next` của web-session và được ở lại trong khung.
+pub fn is_assistant_page(path: &str) -> bool {
+    let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+    bare == "/desktop/chat" || bare.starts_with("/desktop/chat/") || bare.starts_with(CASE_PREFIX)
+}
+
+/// Tệp/xem trước cùng gốc ERP (vé tải, `/files`, xem trước): mở trong app, không ra trình duyệt.
+fn is_file_path(bare: &str) -> bool {
+    bare.starts_with("/api/") || bare.starts_with("/files/") || bare == "/files" || bare.contains("/preview") || bare.contains("/download")
+}
+
+/// Có vẻ là tải tệp (đường `/download`, `?download=1`, `attachment`).
+fn looks_like_download(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let (bare, query) = lower.split_once('?').unwrap_or((&lower, ""));
+    bare.contains("/download") || query.split('&').any(|p| p == "download=1" || p == "download=true" || p.starts_with("disposition=attachment") || p == "attachment")
+}
+
+/// Việc khung chat làm với một lần điều hướng (khung chính).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Navigation {
+    /// Cho trang tự điều hướng (trang chat/xử lý, đổi mã phiên, tải tệp cùng gốc: tệp tải về không thay trang).
+    Allow,
+    /// Xem tệp cùng gốc ERP (ảnh, PDF, xem trước): mở cửa sổ xem trong app thay vì thay trang chat.
+    Popup(String),
+    /// Không điều hướng trong khung; mở bằng trình duyệt.
+    External(String),
+    /// Trang đăng nhập của web: phiên hết hạn → app xin phiên mới (5b) thay vì để người dùng gõ mật khẩu trong khung.
+    SessionExpired,
+    /// Chặn (tệp kéo thả không ai bắt, `javascript:`, `data:`...).
+    Block,
+}
+
+fn path_of(url: &str) -> &str {
+    let after_scheme = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    match after_scheme.find('/') {
+        Some(index) => &after_scheme[index..],
+        None => "/",
+    }
+}
+
+/// Luật điều hướng của khung chat/xử lý. Ở lại trong khung: trang của trợ lý (`/desktop/chat…`, `/modules/procedure/desktop/xu-ly/…`),
+/// đổi mã phiên, tải tệp cùng gốc. Xem tệp cùng gốc → cửa sổ xem trong app. Trang ERP khác, địa chỉ ngoài → trình duyệt.
+pub fn navigation(base: &str, url: &str) -> Navigation {
+    if url == "about:blank" {
+        return Navigation::Allow;
+    }
+    let Some(origin) = origin_of(url) else {
+        return Navigation::Block;
+    };
+    let same_origin = origin_of(base).is_some_and(|base| base == origin);
+    if same_origin {
+        let path = path_of(url);
+        let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+        if is_assistant_page(path) || bare == "/api/auth/v1/desktop/web-session/redeem" {
+            return Navigation::Allow;
+        }
+        if bare == "/login" || bare.starts_with("/login/") || bare.starts_with("/auth/") || bare == "/sign-in" {
+            return Navigation::SessionExpired;
+        }
+        if is_file_path(&bare) {
+            return if looks_like_download(path) { Navigation::Allow } else { Navigation::Popup(url.to_owned()) };
+        }
+    }
+    match external_url(base, url) {
+        Some(url) => Navigation::External(url),
+        None => Navigation::Block,
+    }
+}
+
+/// Trang xin mở cửa sổ mới (`target=_blank`, `window.open`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewWindow {
+    /// Cửa sổ xem trong app (WebView2 tự mở, cùng phiên đăng nhập): ảnh, PDF, xem trước, `blob:` của trang.
+    Popup,
+    /// Tải tệp cùng gốc ngay trong trang (hộp Lưu của Windows).
+    Download(String),
+    /// Mở bằng trình duyệt mặc định.
+    External(String),
+    Deny,
+}
+
+pub fn new_window(base: &str, url: &str) -> NewWindow {
+    let lower = url.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("blob:") {
+        // `blob:` chỉ của chính ERP (trang tự tạo để xem tệp).
+        return if origin_of(rest).is_some() && origin_of(rest) == origin_of(base) { NewWindow::Popup } else { NewWindow::Deny };
+    }
+    let Some(origin) = origin_of(url) else {
+        return NewWindow::Deny;
+    };
+    if origin_of(base).is_some_and(|b| b == origin) {
+        let path = path_of(url);
+        let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+        if is_file_path(&bare) {
+            return if looks_like_download(path) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
+        }
+    }
+    match external_url(base, url) {
+        Some(url) => NewWindow::External(url),
+        None => NewWindow::Deny,
+    }
+}
+
+/// Có bỏ toast của tin chat này không: người dùng đang đọc đúng đoạn đó (khung chat đang hiện VÀ được chọn, trang báo `active`
+/// trùng đoạn). Tin không chỉ tới đoạn cụ thể thì vẫn báo.
+pub fn reading_now(active: Option<&ChatTarget>, page_visible: bool, panel_focused: bool, link: &str) -> bool {
+    if !(page_visible && panel_focused) {
+        return false;
+    }
+    let (Some(active), Some(target)) = (active, target_from_link(link)) else {
+        return false;
+    };
+    target.thread().is_some() && active.tab == target.tab && active.thread() == target.thread()
+}
+
+/// Chữ của huy hiệu: 0 → không hiện, quá 99 → `99+`.
+pub fn badge_text(count: u64) -> Option<String> {
+    match count {
+        0 => None,
+        1..=99 => Some(count.to_string()),
+        _ => Some("99+".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = "https://erp.svndts.com";
+
+    fn internal(id: &str) -> ChatTarget {
+        ChatTarget { tab: ChatTab::Internal, conversation: Some(id.into()), work: None }
+    }
+
+    fn work(id: &str) -> ChatTarget {
+        ChatTarget { tab: ChatTab::Work, conversation: None, work: Some(id.into()) }
+    }
+
+    #[test]
+    fn nhan_dien_doan_chat_tu_duong_dan_thong_bao() {
+        assert_eq!(target_from_link("/dashboard#chat/c-123"), Some(internal("c-123")));
+        assert_eq!(target_from_link("/dashboard#chat/work/item-1"), Some(work("item-1")));
+        assert_eq!(target_from_link("/dashboard#chat/work/PR%3A2024-001"), Some(work("PR:2024-001")));
+        assert_eq!(target_from_link("/dashboard#chat"), Some(ChatTarget::tab(ChatTab::Internal)));
+        assert_eq!(target_from_link("/dashboard#chat/work"), Some(ChatTarget::tab(ChatTab::Work)));
+        assert_eq!(target_from_link("/dashboard/#chat/abc/"), Some(internal("abc")));
+    }
+
+    #[test]
+    fn duong_dan_khong_phai_chat_hoac_sai_dang_thi_none() {
+        for link in [
+            "/modules/procedure#workspace/PR-1",
+            "/dashboard",
+            "/dashboard#notifications",
+            "/dashboard#chatx/1",
+            "/other#chat/1",
+            "/dashboard#chat/a b",
+            "/dashboard#chat/%zz",
+            "/dashboard#chat/<script>",
+            "/dashboard#chat/work/a%2Fb",
+        ] {
+            assert_eq!(target_from_link(link), None, "{link:?}");
+        }
+        assert_eq!(target_from_link("/dashboard#chat/work/"), Some(ChatTarget::tab(ChatTab::Work)));
+        assert_eq!(target_from_link(&format!("/dashboard#chat/{}", "a".repeat(200))), None);
+    }
+
+    #[test]
+    fn duong_dan_trang_chat_nhung_va_tin_open() {
+        assert_eq!(chat_path(&ChatTarget::tab(ChatTab::Internal)), "/desktop/chat?embed=1&tab=internal");
+        assert_eq!(chat_path(&work("PR:1")), "/desktop/chat?embed=1&tab=work&work=PR%3A1");
+        assert_eq!(chat_path(&internal("c-1")), "/desktop/chat?embed=1&tab=internal&conversation=c-1");
+        let message: Value = serde_json::from_str(&open_message(&work("w1"))).unwrap();
+        assert_eq!(message, json!({"type":"open","tab":"work","work":"w1"}));
+        let message: Value = serde_json::from_str(&open_message(&ChatTarget::tab(ChatTab::Internal))).unwrap();
+        assert_eq!(message, json!({"type":"open","tab":"internal"}));
+        assert_eq!(visibility_message(true), r#"{"type":"visibility","visible":true}"#);
+    }
+
+    #[test]
+    fn doc_tin_cau_noi_hop_le() {
+        assert_eq!(parse_bridge(r#"{"type":"unread","internal":3,"work":0}"#), Some(BridgeMessage::Unread { internal: 3, work: 0 }));
+        assert_eq!(
+            parse_bridge(r#"{"type":"active","tab":"internal","conversation":"c-1","visible":true}"#),
+            Some(BridgeMessage::Active { target: internal("c-1"), visible: true })
+        );
+        assert_eq!(
+            parse_bridge(r#"{"type":"active","tab":"work","work":"w-9","conversation":"bo-qua","visible":false}"#),
+            Some(BridgeMessage::Active { target: work("w-9"), visible: false })
+        );
+        assert_eq!(
+            parse_bridge(r#"{"type":"active","tab":"work","visible":true}"#),
+            Some(BridgeMessage::Active { target: ChatTarget::tab(ChatTab::Work), visible: true })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"open-external","url":"/workspace#x"}"#), Some(BridgeMessage::OpenExternal("/workspace#x".into())));
+        assert_eq!(parse_bridge(r#"{"type":"session-expired"}"#), Some(BridgeMessage::SessionExpired));
+        assert_eq!(parse_bridge(r#"{"type":"ready"}"#), Some(BridgeMessage::Ready));
+        // Gửi dạng chuỗi JSON cũng được.
+        assert_eq!(parse_bridge(r#""{\"type\":\"ready\"}""#), Some(BridgeMessage::Ready));
+    }
+
+    #[test]
+    fn tin_cau_noi_sai_dang_bi_bo_qua() {
+        for bad in [
+            "", "null", "[]", "5", r#"{"type":"khac"}"#, r#"{"type":"unread","internal":-1,"work":0}"#,
+            r#"{"type":"unread","internal":1.5,"work":0}"#, r#"{"type":"unread","internal":1}"#,
+            r#"{"type":"unread","internal":99999999,"work":0}"#, r#"{"type":"active","tab":"x"}"#,
+            r#"{"type":"active","tab":"internal","conversation":"a b"}"#, r#"{"type":"active","tab":"internal","conversation":5}"#,
+            r#"{"type":"open-external"}"#, r#"{"type":5}"#,
+        ] {
+            assert_eq!(parse_bridge(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_bridge(&format!(r#"{{"type":"open-external","url":"/{}"}}"#, "a".repeat(9000))), None);
+    }
+
+    #[test]
+    fn nhan_dien_ho_so_quy_trinh_tu_thong_bao() {
+        assert_eq!(case_from_link("/procedures/instances/PI-2026-001").as_deref(), Some("PI-2026-001"));
+        assert_eq!(case_from_link("/procedures/instances/abc/steps/2?x=1").as_deref(), Some("abc"));
+        assert_eq!(case_from_link("/modules/procedure#workspace/PR-20261203-A099E3").as_deref(), Some("PR-20261203-A099E3"));
+        assert_eq!(case_from_link("/modules/procedure#workspace/PR%3A1").as_deref(), Some("PR:1"));
+        for other in [
+            "/modules/procedure#workspace", "/modules/procedure", "/modules/procedure#reports/1", "/procedures/instances/",
+            "/dashboard#chat/1", "/workspace#task/1", "/modules/fleet#trip/1", "/procedures/instances/a b", "/modules/procedurex#workspace/1",
+        ] {
+            assert_eq!(case_from_link(other), None, "{other:?}");
+        }
+        assert_eq!(case_path("PR:1"), "/modules/procedure/desktop/xu-ly/PR%3A1?embed=1");
+        assert_eq!(case_web_link("PI-1"), "/modules/procedure#workspace/PI-1");
+        assert!(is_assistant_page(&case_path("PI-1")));
+        assert_eq!(
+            parse_bridge(r#"{"type":"case-done","instanceId":"PI-1","action":"approve"}"#),
+            Some(BridgeMessage::CaseDone { instance_id: "PI-1".into(), action: Some("approve".into()) })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"case-done","instanceId":"a b"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"back"}"#), Some(BridgeMessage::Back));
+    }
+
+    #[test]
+    fn mo_ngoai_chi_http_https_hoac_duong_dan_erp() {
+        assert_eq!(external_url(BASE, "/workspace#PR-1"), Some(format!("{BASE}/workspace#PR-1")));
+        assert_eq!(external_url(BASE, "https://example.com/a?b=1"), Some("https://example.com/a?b=1".into()));
+        assert_eq!(external_url(BASE, "http://example.com"), Some("http://example.com".into()));
+        for bad in [
+            "javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "blob:https://erp.svndts.com/x", "data:text/html,x",
+            "//evil.test", "https://", "https://user:pass@evil.test/", "https://a b", "ms-settings:", "\\\\server\\share", "relative/x",
+        ] {
+            assert_eq!(external_url(BASE, bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn luat_dieu_huong_khung_chat() {
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/desktop/chat?embed=1&tab=internal"), Navigation::Allow);
+        assert_eq!(navigation(BASE, "https://ERP.svndts.com/api/auth/v1/desktop/web-session/redeem?code=x"), Navigation::Allow);
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/desktop/chat?expired=1"), Navigation::Allow);
+        assert_eq!(navigation(BASE, "about:blank"), Navigation::Allow);
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/login?next=%2Fdesktop%2Fchat"), Navigation::SessionExpired);
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/workspace#PR-1"), Navigation::External("https://erp.svndts.com/workspace#PR-1".into()));
+        assert_eq!(navigation(BASE, "https://example.com/x"), Navigation::External("https://example.com/x".into()));
+        // Trang khác gốc giả dạng đường dẫn chat: vẫn ra trình duyệt.
+        assert_eq!(navigation(BASE, "https://evil.test/desktop/chat"), Navigation::External("https://evil.test/desktop/chat".into()));
+        for bad in ["file:///C:/Users/a/Desktop/x.pdf", "javascript:alert(1)", "data:text/html,x", "blob:https://erp.svndts.com/1"] {
+            assert_eq!(navigation(BASE, bad), Navigation::Block, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn xem_truoc_va_tai_tep_trong_app_trang_khac_ra_trinh_duyet() {
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/modules/procedure/desktop/xu-ly/PI-1?embed=1"), Navigation::Allow);
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/api/files/v1/tickets/abc/download"), Navigation::Allow, "tải: ở lại trang");
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/api/files/v1/f-1?download=1"), Navigation::Allow);
+        assert_eq!(
+            navigation(BASE, "https://erp.svndts.com/api/files/v1/f-1/preview"),
+            Navigation::Popup("https://erp.svndts.com/api/files/v1/f-1/preview".into()),
+            "xem PDF/ảnh: cửa sổ xem trong app, không thay trang chat"
+        );
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/modules/procedure#workspace/PR-1"), Navigation::External("https://erp.svndts.com/modules/procedure#workspace/PR-1".into()));
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/api/files/v1/f-1/preview"), NewWindow::Popup);
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/files/abc.pdf"), NewWindow::Popup);
+        assert_eq!(new_window(BASE, "blob:https://erp.svndts.com/8c1d-uuid"), NewWindow::Popup);
+        assert_eq!(new_window(BASE, "blob:https://evil.test/8c1d"), NewWindow::Deny);
+        assert_eq!(
+            new_window(BASE, "https://erp.svndts.com/api/files/v1/f-1/download"),
+            NewWindow::Download("https://erp.svndts.com/api/files/v1/f-1/download".into())
+        );
+        assert_eq!(new_window(BASE, "https://erp.svndts.com/dashboard"), NewWindow::External("https://erp.svndts.com/dashboard".into()));
+        assert_eq!(new_window(BASE, "https://example.com/a.pdf"), NewWindow::External("https://example.com/a.pdf".into()), "tệp ngoài ERP: trình duyệt");
+        assert_eq!(new_window(BASE, "javascript:alert(1)"), NewWindow::Deny);
+        assert_eq!(new_window(BASE, "file:///C:/x.pdf"), NewWindow::Deny);
+        assert!(is_assistant_page("/desktop/chat?embed=1") && is_assistant_page("/modules/procedure/desktop/xu-ly/PI-1?embed=1"));
+        assert!(!is_assistant_page("/modules/procedure") && !is_assistant_page("/desktop/chatx"));
+    }
+
+    #[test]
+    fn chi_bo_toast_khi_dang_doc_dung_doan_va_khung_dang_chon() {
+        let active = internal("c-1");
+        assert!(reading_now(Some(&active), true, true, "/dashboard#chat/c-1"));
+        assert!(!reading_now(Some(&active), true, false, "/dashboard#chat/c-1"), "khung không được chọn");
+        assert!(!reading_now(Some(&active), false, true, "/dashboard#chat/c-1"), "trang báo đang ẩn");
+        assert!(!reading_now(Some(&active), true, true, "/dashboard#chat/c-2"), "đoạn khác");
+        assert!(!reading_now(Some(&active), true, true, "/dashboard#chat/work/c-1"), "tab khác");
+        assert!(!reading_now(None, true, true, "/dashboard#chat/c-1"));
+        assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Internal)), true, true, "/dashboard#chat"), "không có đoạn cụ thể");
+        assert!(reading_now(Some(&work("w")), true, true, "/dashboard#chat/work/w"));
+    }
+
+    #[test]
+    fn chu_huy_hieu() {
+        assert_eq!(badge_text(0), None);
+        assert_eq!(badge_text(7).as_deref(), Some("7"));
+        assert_eq!(badge_text(99).as_deref(), Some("99"));
+        assert_eq!(badge_text(100).as_deref(), Some("99+"));
+    }
+}

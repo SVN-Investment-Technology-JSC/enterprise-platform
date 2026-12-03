@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use erp_assistant::chat::ChatTarget;
 use erp_assistant::engine::{Platform, ToastSpec, ToastTarget};
+use erp_assistant::panel::Tab;
+use erp_assistant::secret::Secret;
 use erp_assistant::log;
 use erp_assistant::model::link_url;
 use tao::event_loop::EventLoopProxy;
@@ -9,7 +12,7 @@ use tauri_winrt_notification::{Duration, IconCrop, Toast};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
-use super::{autostart, UserEvent, APP_ID, APP_NAME};
+use super::{autostart, winsys, UserEvent, APP_ID, APP_NAME};
 
 /// Thư mục dữ liệu của trợ lý: `%LOCALAPPDATA%\SVN ERP Assistant`.
 pub fn data_dir() -> PathBuf {
@@ -49,6 +52,32 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// Mở địa chỉ ngoài đã qua `erp_assistant::chat::external_url` (http/https, không thông tin đăng nhập, không ký tự lạ).
+pub fn open_external(url: &str) {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        let _ = open::that(url);
+    }
+}
+
+/// Toast "Đã tải xong" sau khi lưu tệp từ khung chat; bấm vào thì mở tệp bằng ứng dụng mặc định của Windows.
+pub fn downloaded(icon: Option<&Path>, path: &Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let target = path.to_owned();
+    let mut toast = Toast::new(APP_ID).title("Đã tải xong").text1(&name).text2("Bấm để mở tệp").duration(Duration::Short);
+    if let Some(icon) = icon {
+        toast = toast.icon(icon, IconCrop::Square, APP_NAME);
+    }
+    let shown = toast
+        .on_activated(move |_| {
+            let _ = open::that(&target);
+            Ok(())
+        })
+        .show();
+    if let Err(error) = shown {
+        log::warn(&format!("không hiện được thông báo Windows: {error}"));
+    }
+}
+
 impl Platform for WinPlatform {
     fn toast(&self, spec: ToastSpec) {
         let base = self.base_url.clone();
@@ -71,7 +100,19 @@ impl Platform for WinPlatform {
                     }
                     ToastTarget::List => {
                         if let Some(proxy) = &proxy {
-                            let _ = proxy.send_event(UserEvent::ShowWindow);
+                            let _ = proxy.send_event(UserEvent::ShowPanel(Some(Tab::Notification)));
+                        }
+                    }
+                    // Tin chat: sổ khung ra ở tab chat, đúng đoạn; không mở trình duyệt.
+                    ToastTarget::Chat(chat) => {
+                        if let Some(proxy) = &proxy {
+                            let _ = proxy.send_event(UserEvent::OpenChat(chat.clone()));
+                        }
+                    }
+                    // Hồ sơ quy trình: sổ khung ra ở trang xử lý (giai đoạn 2).
+                    ToastTarget::Case(instance_id) => {
+                        if let Some(proxy) = &proxy {
+                            let _ = proxy.send_event(UserEvent::OpenCase(instance_id.clone()));
                         }
                     }
                 }
@@ -90,6 +131,50 @@ impl Platform for WinPlatform {
     fn set_autostart(&self, enabled: bool) {
         if let Err(error) = autostart::set(enabled) {
             log::warn(&format!("không đổi được tự chạy: {error}"));
+        }
+    }
+
+    fn open_chat(&self, target: ChatTarget) {
+        self.send(UserEvent::OpenChat(target));
+    }
+
+    fn chat_load(&self, url: &str) {
+        self.send(UserEvent::ChatLoad(Secret::new(url)));
+    }
+
+    fn chat_reset(&self) {
+        self.send(UserEvent::ChatReset);
+    }
+
+    fn chat_error(&self, message: &str) {
+        self.send(UserEvent::ChatError(message.to_owned()));
+    }
+
+    fn open_case(&self, instance_id: &str) {
+        self.send(UserEvent::OpenCase(instance_id.to_owned()));
+    }
+
+    fn case_load(&self, url: &str) {
+        self.send(UserEvent::CaseLoad(Secret::new(url)));
+    }
+
+    fn case_error(&self, next: &str) {
+        self.send(UserEvent::CaseError(next.to_owned()));
+    }
+
+    fn idle_secs(&self) -> u64 {
+        winsys::idle_secs()
+    }
+
+    fn apply_update(&self, installer: &Path) {
+        self.send(UserEvent::ApplyUpdate(installer.to_owned()));
+    }
+}
+
+impl WinPlatform {
+    fn send(&self, event: UserEvent) {
+        if let Ok(proxy) = self.proxy.lock() {
+            let _ = proxy.send_event(event);
         }
     }
 }
