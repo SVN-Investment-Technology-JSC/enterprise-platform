@@ -75,6 +75,14 @@
   .item.unread .time { color: var(--brand); font-weight: 600; }
   .item .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); }
 
+  .more { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 8px 4px; color: var(--text-muted); font-size: 12.5px; }
+  .more .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--brand-soft); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+  .more button { border: 0; background: transparent; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
+  .more button:hover { background: var(--brand-soft); }
+  .more.end { padding-top: 18px; font-size: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .more .spin { animation: none; } }
+
   .empty { text-align: center; color: var(--text-muted); padding: 52px 24px; }
   .empty .ring { width: 56px; height: 56px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; margin: 0 auto 14px; }
   .empty .ring svg { width: 26px; height: 26px; }
@@ -230,7 +238,7 @@
     var tabs = document.getElementById('tabs');
     tabs.textContent = '';
     state.categories.forEach(function (category) {
-      var button = el('button', { role: 'tab', 'aria-selected': String(category.id === tab), onclick: function () { tab = category.id; render(); } }, [
+      var button = el('button', { role: 'tab', 'aria-selected': String(category.id === tab), onclick: function () { tab = category.id; document.getElementById('list').scrollTop = 0; render(); } }, [
         el('span', { text: category.label }),
         category.unread > 0 ? el('span', { class: 'count', text: category.unread > 99 ? '99+' : String(category.unread), 'aria-label': category.unread + ' chưa đọc' }) : null
       ]);
@@ -242,9 +250,46 @@
     return state.categories.filter(function (c) { return c.id === tab; })[0] || state.categories[0];
   }
 
+  // Danh sách chỉ có một cửa sổ 30 mục; kéo gần cuối thì xin thêm. `requested` chặn xin lặp khi chưa có mục mới về
+  // (lỗi mạng, hết dữ liệu); bấm "Thử tải thêm" là xoá chặn để xin lại.
+  var requested = {};
+  var moreObserver = null;
+  function askMore(category) {
+    requested[category.id] = category.items.length;
+    post({ cmd: 'more', category: category.id });
+  }
+
+  function renderMoreRow(list, category) {
+    if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
+    if (category.loadingMore) {
+      list.appendChild(el('div', { class: 'more', role: 'status' }, [el('span', { class: 'spin', 'aria-hidden': 'true' }), el('span', { text: 'Đang tải thêm…' })]));
+      return;
+    }
+    if (!category.hasMore) {
+      if (category.items.length > 30) list.appendChild(el('div', { class: 'more end', text: 'Đã hiện hết thông báo' }));
+      return;
+    }
+    var stalled = requested[category.id] === category.items.length;
+    var row = el('div', { class: 'more' }, stalled ? [el('button', { text: 'Thử tải thêm', onclick: function () { askMore(category); } })] : []);
+    list.appendChild(row);
+    if (stalled || typeof IntersectionObserver === 'undefined') {
+      if (!stalled) row.appendChild(el('button', { text: 'Xem thêm', onclick: function () { askMore(category); } }));
+      return;
+    }
+    moreObserver = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) {
+        moreObserver.disconnect(); moreObserver = null;
+        askMore(category);
+      }
+    }, { root: list, rootMargin: '0px 0px 160px 0px' });
+    moreObserver.observe(row);
+  }
+
   function renderList() {
     var list = document.getElementById('list');
+    var scrollTop = list.scrollTop;
     list.textContent = '';
+    if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
     var markAll = document.getElementById('markAll');
     if (!state.linked) { renderLinkPanel(list); markAll.disabled = true; return; }
     var category = currentCategory();
@@ -272,6 +317,9 @@
         ])
       ]));
     });
+    renderMoreRow(list, category);
+    // Dựng lại danh sách làm chiều cao tụt về 0 trong chốc lát: trả lại vị trí cuộn để đang đọc không bị nhảy lên đầu.
+    list.scrollTop = scrollTop;
   }
 
   function renderLinkPanel(list) {
@@ -373,6 +421,21 @@
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
+    if (command.cmd === 'more') {
+      var target = m.categories.filter(function (c) { return c.id === command.category; })[0];
+      if (target && target.full && !target.loadingMore) {
+        target.loadingMore = true;
+        window.assistant.update(JSON.parse(JSON.stringify(m)));
+        setTimeout(function () {
+          if (params.get('fail') === '1' && !m.failedOnce) { m.failedOnce = true; target.loadingMore = false; }
+          else { target.window += 30; target.loadingMore = false; }
+          target.items = target.full.slice(0, target.window);
+          target.hasMore = target.window < target.full.length;
+          window.assistant.update(JSON.parse(JSON.stringify(m)));
+        }, 700);
+        return;
+      }
+    }
     m.categories.forEach(function (c) { c.unread = c.items.filter(function (i) { return !i.read; }).length; });
     m.unreadTotal = m.categories.reduce(function (sum, c) { return sum + c.unread; }, 0);
     window.assistant.update(JSON.parse(JSON.stringify(m)));
@@ -400,6 +463,12 @@
         { id: 'work_chat', label: 'Chat công việc', unread: 0, alert: false, items: [] }
       ]
     };
+    if (params.get('many') === '1') {
+      var first = data.categories[0];
+      first.full = first.items.slice();
+      for (var k = 0; k < 95; k += 1) first.full.push({ id: 'old' + k, title: 'Thông báo cũ số ' + (k + 1), body: 'Nội dung thông báo cũ để thử cuộn tải dần.', occurredAt: iso(10 * 86400 + k * 7200), read: true });
+      first.window = 30; first.items = first.full.slice(0, 30); first.hasMore = true; first.loadingMore = false;
+    }
     data.categories.forEach(function (c) { c.unread = c.items.filter(function (i) { return !i.read; }).length; });
     data.unreadTotal = data.categories.reduce(function (sum, c) { return sum + c.unread; }, 0);
     return data;
