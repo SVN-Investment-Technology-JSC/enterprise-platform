@@ -820,6 +820,11 @@
     background: var(--ep-hover);
   }
 
+  /* Hàng nhóm có ô tên là <th scope="row">: hover phải đổi màu cả ô đó, nếu không cả hàng xanh trừ ô tên nhóm. */
+  tbody tr.groupRow:hover th {
+    background: var(--ep-hover);
+  }
+
   tbody tr:first-child th,
   tbody tr:first-child td {
     border-top: 0;
