@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::model::{Category, Notice, APP_VERSION};
+use crate::model::{valid_link, Category, Notice, APP_VERSION};
+use crate::secret::Secret;
+use crate::update::{parse_latest, Latest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRequest {
@@ -57,6 +59,8 @@ pub struct NoticePage {
 pub struct Api {
     base: String,
     agent: ureq::Agent,
+    /// Hệ điều hành gửi kèm khi liên kết (`os`), vd `windows 11 (23H2, build 22631)`.
+    os: String,
 }
 
 fn clamp(value: Option<u64>, default: u64, min: u64, max: u64) -> u64 {
@@ -88,7 +92,15 @@ impl Api {
             .user_agent(format!("SVN-ERP-Assistant/{APP_VERSION}"))
             .build()
             .into();
-        Api { base: base.trim_end_matches('/').to_owned(), agent }
+        Api { base: base.trim_end_matches('/').to_owned(), agent, os: "windows".to_owned() }
+    }
+
+    pub fn with_os(mut self, os: &str) -> Api {
+        let os: String = os.chars().filter(|c| !c.is_control()).take(80).collect();
+        if !os.trim().is_empty() {
+            self.os = os.trim().to_owned();
+        }
+        self
     }
 
     fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<(u16, Value), ApiError> {
@@ -108,7 +120,7 @@ impl Api {
     /// `POST /api/auth/v1/desktop/link-requests`
     pub fn request_link(&self, device_name: &str) -> Result<LinkRequest, ApiError> {
         let url = format!("{}/api/auth/v1/desktop/link-requests", self.base);
-        let body = json!({ "deviceName": device_name.chars().take(100).collect::<String>(), "appVersion": APP_VERSION, "os": "windows" });
+        let body = json!({ "deviceName": device_name.chars().take(100).collect::<String>(), "appVersion": APP_VERSION, "os": self.os });
         let response = self.agent.post(&url).send_json(&body).map_err(|e| ApiError::Network(e.to_string()))?;
         let (status, value) = Self::read(response)?;
         if let Some(error) = Self::map_status(status) {
@@ -138,7 +150,7 @@ impl Api {
             "deviceCode": device_code,
             "deviceName": device_name.chars().take(100).collect::<String>(),
             "appVersion": APP_VERSION,
-            "os": "windows",
+            "os": self.os,
         });
         let response = self.agent.post(&url).send_json(&body).map_err(|e| ApiError::Network(e.to_string()))?;
         let (status, value) = Self::read(response)?;
@@ -182,6 +194,54 @@ impl Api {
             None => Ok(()),
             Some(error) => Err(error),
         }
+    }
+
+    /// `POST /api/auth/v1/desktop/web-session` (Bearer khoá thiết bị, `{next}`) → địa chỉ TUYỆT ĐỐI để WebView chat mở (đổi mã dùng một
+    /// lần lấy cookie phiên web). Server chỉ được trả đường dẫn đổi mã của chính ERP; địa chỉ chứa mã nên nằm trong `Secret`.
+    pub fn web_session(&self, device_token: &str, next: &str) -> Result<Secret, ApiError> {
+        let url = format!("{}/api/auth/v1/desktop/web-session", self.base);
+        let response = self
+            .agent
+            .post(&url)
+            .header("Authorization", format!("Bearer {device_token}"))
+            .send_json(&json!({ "next": next }))
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        let (status, value) = Self::read(response)?;
+        if let Some(error) = Self::map_status(status) {
+            return Err(error);
+        }
+        let path = value.get("url").and_then(Value::as_str).unwrap_or("");
+        if !path.starts_with("/api/auth/v1/desktop/web-session/redeem?") || !valid_link(path) || path.chars().any(char::is_whitespace) {
+            return Err(ApiError::Invalid("địa chỉ phiên web không đúng hợp đồng".into()));
+        }
+        Ok(Secret::new(format!("{}{path}", self.base)))
+    }
+
+    /// `GET /api/auth/v1/desktop/latest` → bản phát hành mới nhất (503: chưa có).
+    pub fn latest(&self) -> Result<Latest, ApiError> {
+        let url = format!("{}/api/auth/v1/desktop/latest", self.base);
+        let response = self.agent.get(&url).call().map_err(|e| ApiError::Network(e.to_string()))?;
+        let (status, value) = Self::read(response)?;
+        if let Some(error) = Self::map_status(status) {
+            return Err(error);
+        }
+        parse_latest(&value).ok_or_else(|| ApiError::Invalid("latest.json sai dạng".into()))
+    }
+
+    /// `GET /api/auth/v1/desktop/installer` (không mã): bộ cài chung, tối đa `max` byte.
+    pub fn installer(&self, max: u64) -> Result<Vec<u8>, ApiError> {
+        let url = format!("{}/api/auth/v1/desktop/installer", self.base);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
+            .user_agent(format!("SVN-ERP-Assistant/{APP_VERSION}"))
+            .build()
+            .into();
+        let mut response = agent.get(&url).call().map_err(|e| ApiError::Network(e.to_string()))?;
+        if let Some(error) = Self::map_status(response.status().as_u16()) {
+            return Err(error);
+        }
+        response.body_mut().with_config().limit(max).read_to_vec().map_err(|e| ApiError::Network(e.to_string()))
     }
 
     fn get_notices(&self, device_token: &str, url: &str) -> Result<NoticePage, ApiError> {

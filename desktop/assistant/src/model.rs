@@ -8,8 +8,12 @@ use crate::clock;
 /// Địa chỉ ERP mặc định; đổi bằng biến môi trường `ERP_ASSISTANT_BASE_URL` (dùng khi thử ở máy chủ khác).
 pub const DEFAULT_BASE_URL: &str = "https://erp.svndts.com";
 
-/// Phiên bản app gửi lên server khi liên kết và kết nối.
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Phiên bản app: CI đặt `ASSISTANT_VERSION` = `<major.minor của Cargo.toml>.<số lần chạy CI>` khi dựng (trùng số trong `latest.json`);
+/// dựng tay thì là phiên bản của Cargo.toml. Dùng để so khi tự cập nhật, gửi server (`appVersion`) và hiện trong Cài đặt.
+pub const APP_VERSION: &str = match option_env!("ASSISTANT_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 
 pub const MAX_ID: usize = 100;
 pub const MAX_TITLE: usize = 200;

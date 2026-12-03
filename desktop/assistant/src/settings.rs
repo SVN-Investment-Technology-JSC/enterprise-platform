@@ -1,10 +1,12 @@
 //! Cài đặt của người dùng trên máy này.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil;
+use crate::geometry::{BubblePlace, PanelSize};
 use crate::model::Category;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +23,7 @@ impl Default for Alerts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// Hiện thông báo Windows theo từng mục.
@@ -32,11 +34,28 @@ pub struct Settings {
     pub autostart: bool,
     /// Tên tài khoản đã liên kết (chỉ để hiển thị; khoá nằm ở Credential Manager, không nằm ở đây).
     pub account_name: Option<String>,
+    /// Khung đang ghim (bấm ra ngoài không thu).
+    pub pinned: bool,
+    /// Vị trí biểu tượng nổi (theo màn hình). Không có: mép phải, giữa chiều cao màn hình chính.
+    pub bubble: Option<BubblePlace>,
+    /// Cỡ khung đã nhớ theo màn hình + DPI (`geometry::panel_key`).
+    pub panel_sizes: BTreeMap<String, PanelSize>,
 }
+
+/// Số cỡ khung nhớ tối đa (đổi màn hình nhiều lần không làm tệp phình mãi).
+pub const MAX_PANEL_SIZES: usize = 16;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { alerts: Alerts::default(), paused_until: None, autostart: true, account_name: None }
+        Settings {
+            alerts: Alerts::default(),
+            paused_until: None,
+            autostart: true,
+            account_name: None,
+            pinned: false,
+            bubble: None,
+            panel_sizes: BTreeMap::new(),
+        }
     }
 }
 
@@ -68,6 +87,18 @@ impl Settings {
 
     pub fn is_paused(&self, now_secs: u64) -> bool {
         self.paused_until.is_some_and(|until| until > now_secs)
+    }
+
+    /// Nhớ cỡ khung cho một màn hình/DPI; quá `MAX_PANEL_SIZES` mục thì bỏ bớt mục khác (giữ mục vừa ghi).
+    pub fn remember_panel_size(&mut self, key: &str, size: PanelSize) {
+        if key.is_empty() || key.len() > 200 {
+            return;
+        }
+        self.panel_sizes.insert(key.to_owned(), size);
+        while self.panel_sizes.len() > MAX_PANEL_SIZES {
+            let Some(victim) = self.panel_sizes.keys().find(|k| k.as_str() != key).cloned() else { break };
+            self.panel_sizes.remove(&victim);
+        }
     }
 
     /// Tạm dừng thêm `secs` giây kể từ `now`.
@@ -108,6 +139,27 @@ mod tests {
         assert_eq!(loaded, settings);
         assert!(!loaded.alert_enabled(Category::Chat));
         assert!(loaded.alert_enabled(Category::WorkChat));
+    }
+
+    #[test]
+    fn nho_vi_tri_bieu_tuong_va_co_khung() {
+        let dir = fsutil::temp_dir("settings-khung");
+        let path = dir.join("settings.json");
+        let mut settings = Settings::default();
+        settings.pinned = true;
+        settings.bubble = Some(BubblePlace { monitor: r"\\.\DISPLAY2".into(), fx: 1.0, fy: 0.25 });
+        settings.remember_panel_size("A@150", PanelSize { w: 800.0, h: 640.0, maximized: false, normal_w: 800.0, normal_h: 640.0 });
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+        for i in 0..40 {
+            settings.remember_panel_size(&format!("M{i}@100"), PanelSize { w: 500.0, h: 600.0, maximized: false, normal_w: 0.0, normal_h: 0.0 });
+        }
+        assert_eq!(settings.panel_sizes.len(), MAX_PANEL_SIZES);
+        assert!(settings.panel_sizes.contains_key("M39@100"));
+        // Tệp cũ (chưa có các trường mới) vẫn đọc được.
+        std::fs::write(&path, br#"{"autostart": true, "alerts": {"notification": true, "chat": false, "work_chat": true}}"#).unwrap();
+        let old = Settings::load(&path);
+        assert!(!old.pinned && old.bubble.is_none() && old.panel_sizes.is_empty() && !old.alert_enabled(Category::Chat));
     }
 
     #[test]

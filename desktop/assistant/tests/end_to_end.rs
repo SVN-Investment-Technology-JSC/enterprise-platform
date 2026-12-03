@@ -2,11 +2,13 @@
 //! các phần của Windows được thay bằng bản ghi lại.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use erp_assistant::chat::{BridgeMessage, ChatTab, ChatTarget};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, MemoryTokenStore, Platform, ToastSpec, ToastTarget, TokenStore, UiSink};
+use erp_assistant::update::UpdateTiming;
 use erp_assistant::model::Category;
 use erp_assistant::secret::Secret;
 use futures_util::{SinkExt, StreamExt};
@@ -44,6 +46,16 @@ struct Srv {
     /// Trả về cho DELETE devices/self (mặc định 204).
     revoke_status: u16,
     revoke_delay_ms: u64,
+    /// `POST …/web-session`: (Bearer, thân yêu cầu) của từng lần gọi.
+    web_sessions: Vec<(String, Value)>,
+    /// Trả về cho web-session (0 = 200).
+    web_session_status: u16,
+    /// `GET …/latest` (None = 503 chưa có bản).
+    latest: Option<Value>,
+    latest_hits: usize,
+    /// Bộ cài phát ở `GET …/installer` (không mã).
+    installer: Vec<u8>,
+    installer_queries: Vec<String>,
 }
 
 struct Server {
@@ -205,7 +217,37 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
     let mut delay_ms = 0u64;
+    let mut binary: Option<Vec<u8>> = None;
     let (status, response) = match (method, path) {
+        ("POST", "/api/auth/v1/desktop/web-session") => {
+            let mut srv = state.lock().unwrap();
+            let bearer = headers.get("authorization").map(String::as_str).unwrap_or("").trim_start_matches("Bearer ").to_owned();
+            srv.web_sessions.push((bearer.clone(), body.clone()));
+            let n = srv.web_sessions.len();
+            let known = bearer == TOKEN || srv.extra_tokens.contains(&bearer);
+            if !known {
+                (401, json!({"message": "unauthorized"}))
+            } else if srv.web_session_status != 0 {
+                (srv.web_session_status, json!({"message": "lỗi"}))
+            } else {
+                let next = body["next"].as_str().unwrap_or("/desktop/chat").to_owned();
+                (200, json!({"url": format!("/api/auth/v1/desktop/web-session/redeem?code=ws-one-time-{n}"), "next": next}))
+            }
+        }
+        ("GET", "/api/auth/v1/desktop/latest") => {
+            let mut srv = state.lock().unwrap();
+            srv.latest_hits += 1;
+            match srv.latest.clone() {
+                Some(latest) => (200, latest),
+                None => (503, json!({"message": "chưa có bản phát hành"})),
+            }
+        }
+        ("GET", "/api/auth/v1/desktop/installer") => {
+            let mut srv = state.lock().unwrap();
+            srv.installer_queries.push(query.to_owned());
+            binary = Some(srv.installer.clone());
+            (200, Value::Null)
+        }
         ("POST", "/api/auth/v1/desktop/link-requests") => {
             state.lock().unwrap().link_requests += 1;
             (201, json!({"deviceCode": DEVICE_CODE, "userCode": "WXYZ-2345", "verifyPath": "/account/desktop-assistant?code=WXYZ-2345", "expiresIn": 600, "interval": 1}))
@@ -270,6 +312,13 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
     if delay_ms > 0 {
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
     }
+    if let Some(bytes) = binary {
+        let head = format!("HTTP/1.1 {status} X\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", bytes.len());
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.write_all(&bytes).await;
+        let _ = stream.shutdown().await;
+        return;
+    }
     let text = response.to_string();
     let reply = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
     let _ = stream.write_all(reply.as_bytes()).await;
@@ -282,6 +331,12 @@ struct Recorder {
     opened: Mutex<Vec<String>>,
     autostart: Mutex<Vec<bool>>,
     changes: AtomicUsize,
+    chats: Mutex<Vec<ChatTarget>>,
+    chat_loads: Mutex<Vec<String>>,
+    chat_resets: AtomicUsize,
+    /// Giây rảnh giả (mặc định 0: người dùng đang dùng máy).
+    idle: AtomicU64,
+    updates: Mutex<Vec<(std::path::PathBuf, Vec<u8>)>>,
 }
 
 impl Platform for Recorder {
@@ -294,11 +349,44 @@ impl Platform for Recorder {
     fn set_autostart(&self, enabled: bool) {
         self.autostart.lock().unwrap().push(enabled);
     }
+    fn open_chat(&self, target: ChatTarget) {
+        self.chats.lock().unwrap().push(target);
+    }
+    fn chat_load(&self, url: &str) {
+        self.chat_loads.lock().unwrap().push(url.to_owned());
+    }
+    fn chat_reset(&self) {
+        self.chat_resets.fetch_add(1, Ordering::SeqCst);
+    }
+    fn idle_secs(&self) -> u64 {
+        self.idle.load(Ordering::SeqCst)
+    }
+    fn apply_update(&self, installer: &std::path::Path) {
+        let bytes = std::fs::read(installer).unwrap_or_default();
+        self.updates.lock().unwrap().push((installer.to_owned(), bytes));
+    }
 }
 
 impl UiSink for Recorder {
     fn changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn config(server: &Server, dir: &std::path::Path) -> CoreConfig {
+    let update = server.state.lock().unwrap().latest.as_ref().map(|_| UpdateTiming {
+        enabled: true,
+        first_delay: Duration::from_millis(50),
+        interval: Duration::from_secs(3600),
+        idle_poll: Duration::from_millis(50),
+        idle_needed: Duration::from_secs(120),
+    });
+    CoreConfig {
+        base_url: server.base(),
+        dir: dir.to_owned(),
+        device_name: "TEST-PC".into(),
+        os: "windows 11 (23H2, build 22631.4460)".into(),
+        update: update.unwrap_or_else(UpdateTiming::disabled),
     }
 }
 
@@ -340,7 +428,7 @@ impl Harness {
             tokens.save(token).unwrap();
         }
         let core = Core::start(
-            CoreConfig { base_url: server.base(), dir: dir.clone(), device_name: "TEST-PC".into() },
+            config(server, &dir),
             CoreDeps { tokens: tokens.clone(), platform: rec.clone(), ui: rec.clone() },
         );
         Harness { core: Some(core), rec, tokens, dir }
@@ -357,7 +445,7 @@ impl Harness {
     fn restart(&mut self, server: &Server) {
         self.core.take().unwrap().shutdown();
         let core = Core::start(
-            CoreConfig { base_url: server.base(), dir: self.dir.clone(), device_name: "TEST-PC".into() },
+            config(server, &self.dir),
             CoreDeps { tokens: self.tokens.clone(), platform: self.rec.clone(), ui: self.rec.clone() },
         );
         self.core = Some(core);
@@ -396,7 +484,7 @@ fn lien_ket_xong_thi_bao_san_sang_roi_nhan_thong_bao_dung_luat() {
     wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
     assert_eq!(harness.toasts().iter().filter(|t| t.title == "Trợ lý SVN ERP đã sẵn sàng").count(), 1, "đúng MỘT thông báo sẵn sàng");
     assert_eq!(server.state.lock().unwrap().poll_bodies[0]["deviceName"], "TEST-PC");
-    assert_eq!(server.state.lock().unwrap().poll_bodies[0]["os"], "windows");
+    assert_eq!(server.state.lock().unwrap().poll_bodies[0]["os"], "windows 11 (23H2, build 22631.4460)");
     assert_eq!(harness.core().snapshot().account_name.as_deref(), Some("Nguyễn Văn A"));
 
     // Xác thực kèm đúng khoá, loại "assistant", địa chỉ websocket đúng.
@@ -739,7 +827,7 @@ fn server_tu_choi_khoa_khi_lay_trang_cu_thi_nhu_bi_go() {
     wait_until("bị gỡ", 10, || !harness.core().is_linked());
     assert_eq!(harness.tokens.load(), None, "xoá khoá");
     assert_eq!(harness.core().unread_total(), 0, "xoá danh sách");
-    assert!(harness.toasts().iter().any(|t| t.title == "SVN ERP · Đã gỡ liên kết"));
+    wait_until("báo đã gỡ liên kết", 3, || harness.toasts().iter().any(|t| t.title == "SVN ERP · Đã gỡ liên kết"));
 }
 
 #[test]
@@ -930,4 +1018,223 @@ fn ma_het_han_hoac_da_dung_thi_bao_loi_va_khong_giu_khoa() {
     wait_until("báo lỗi", 10, || matches!(harness.core().snapshot().link, erp_assistant::engine::LinkView::Failed { .. }));
     assert!(!harness.core().is_linked());
     assert_eq!(harness.tokens.load(), None);
+}
+
+// ---------------------------------------------------------------- chat trong trợ lý (mục 5) và tự cập nhật (5e)
+
+fn chat_notice(server: &Server, id: &str, category: &str, link: &str) {
+    server.send_event(
+        "assistant.notice",
+        json!({"id": id, "category": category, "title": format!("Tin {id}"), "body": "Xin chào", "link": link, "occurredAt": "2026-12-03T10:42:00.000Z", "alert": true}),
+    );
+}
+
+fn internal(id: &str) -> ChatTarget {
+    ChatTarget { tab: ChatTab::Internal, conversation: Some(id.into()), work: None }
+}
+
+#[test]
+fn khung_chat_xin_phien_web_bang_khoa_roi_mo_dia_chi_doi_ma() {
+    let log = log_path();
+    let server = Server::start(|_| {});
+    let harness = Harness::with_token(&server, "chat-session", Some(TOKEN));
+    harness.core().send(Command::ChatSession { next: "/desktop/chat?embed=1&tab=work&work=w-1".into() });
+    wait_until("WebView chat được giao địa chỉ đổi mã", 5, || harness.rec.chat_loads.lock().unwrap().len() == 1);
+    assert_eq!(harness.rec.chat_loads.lock().unwrap()[0], format!("{}/api/auth/v1/desktop/web-session/redeem?code=ws-one-time-1", server.base()));
+    {
+        let srv = server.state.lock().unwrap();
+        assert_eq!(srv.web_sessions[0].0, TOKEN, "Bearer khoá thiết bị");
+        assert_eq!(srv.web_sessions[0].1, json!({"next": "/desktop/chat?embed=1&tab=work&work=w-1"}));
+    }
+    // `next` lạ (không phải trang của trợ lý) → về trang chat mặc định.
+    harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 0, work: 0 }));
+    harness.core().send(Command::ChatSession { next: "/modules/finance".into() });
+    wait_until("lần xin thứ hai", 5, || server.state.lock().unwrap().web_sessions.len() == 2);
+    assert_eq!(server.state.lock().unwrap().web_sessions[1].1["next"], "/desktop/chat?embed=1&tab=internal");
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!text.contains("ws-one-time"), "mã đổi phiên không vào nhật ký");
+}
+
+#[test]
+fn xin_phien_web_bi_401_thi_xu_ly_nhu_may_bi_go() {
+    let server = Server::start(|srv| srv.web_session_status = 401);
+    let harness = Harness::with_token(&server, "chat-401", Some(TOKEN));
+    wait_until("đã nối", 10, || harness.core().snapshot().connected);
+    harness.core().send(Command::ChatSession { next: "/desktop/chat".into() });
+    wait_until("bị gỡ", 5, || !harness.core().is_linked());
+    assert!(harness.tokens.load().is_none());
+    assert!(harness.rec.chat_resets.load(Ordering::SeqCst) >= 1, "xoá phiên web của khung chat");
+    assert!(harness.rec.chat_loads.lock().unwrap().is_empty());
+}
+
+#[test]
+fn phien_het_han_lien_tiep_thi_xin_lai_cham_dan_va_het_khi_trang_chay_duoc() {
+    let server = Server::start(|_| {});
+    let harness = Harness::with_token(&server, "chat-expired", Some(TOKEN));
+    harness.core().send(Command::Bridge(BridgeMessage::SessionExpired));
+    wait_until("lần xin đầu: ngay", 3, || harness.rec.chat_loads.lock().unwrap().len() == 1);
+    // Trang vẫn báo hết hạn (mã hỏng): lần sau phải chờ, không xin dồn dập.
+    harness.core().send(Command::Bridge(BridgeMessage::SessionExpired));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(server.state.lock().unwrap().web_sessions.len(), 1, "chưa tới 3 giây thì chưa xin lại");
+    wait_until("lần xin thứ hai sau ~3 giây", 6, || harness.rec.chat_loads.lock().unwrap().len() == 2);
+    // Trang chat chạy được (báo số chưa đọc): hết đếm, lần hết hạn sau xin lại ngay.
+    harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 1, work: 0 }));
+    harness.core().send(Command::Bridge(BridgeMessage::SessionExpired));
+    wait_until("xin lại ngay", 2, || harness.rec.chat_loads.lock().unwrap().len() == 3);
+}
+
+#[test]
+fn so_chua_doc_chat_lay_tu_trang_huy_hieu_cong_ca_ba() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "chat-unread");
+    link_and_connect(&harness);
+    server.notice("n-1", "notification", false);
+    chat_notice(&server, "c-1", "chat", "/dashboard#chat/c-9");
+    wait_until("có hai mục", 5, || harness.core().unread_total() == 2);
+    // Trang chat chưa báo: đếm theo thông báo chat trên máy.
+    let snapshot = harness.core().snapshot();
+    assert_eq!((snapshot.chat_unread.internal, snapshot.chat_unread.work, snapshot.badge_total), (1, 0, 2));
+    harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 4, work: 2 }));
+    wait_until("số của trang chat", 3, || harness.core().snapshot().badge_total == 7);
+    let json = serde_json::to_value(harness.core().snapshot()).unwrap();
+    assert_eq!(json["chatUnread"], json!({"internal": 4, "work": 2}));
+    assert_eq!(json["badgeTotal"], 7);
+}
+
+#[test]
+fn toast_chat_mo_khung_dung_doan_va_khong_bao_doan_dang_doc() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "chat-toast");
+    link_and_connect(&harness);
+    harness.core().send(Command::Bridge(BridgeMessage::Active { target: internal("c-1"), visible: true }));
+    harness.core().send(Command::ChatFocus(true));
+    std::thread::sleep(Duration::from_millis(100));
+    chat_notice(&server, "m-1", "chat", "/dashboard#chat/c-1");
+    chat_notice(&server, "m-2", "chat", "/dashboard#chat/c-2");
+    chat_notice(&server, "m-3", "work_chat", "/dashboard#chat/work/PR%3A7");
+    wait_until("ba tin vào danh sách", 5, || harness.core().unread_total() == 3);
+    std::thread::sleep(Duration::from_millis(200));
+    let chat_toasts = || harness.toasts().into_iter().filter(|t| t.title.starts_with("Tin ") || t.title == "Duyệt").collect::<Vec<_>>();
+    let toasts = chat_toasts();
+    assert_eq!(toasts.len(), 2, "không báo tin của đoạn đang đọc: {toasts:?}");
+    assert_eq!(toasts[0].target, ToastTarget::Chat(internal("c-2")));
+    assert_eq!(toasts[1].target, ToastTarget::Chat(ChatTarget { tab: ChatTab::Work, conversation: None, work: Some("PR:7".into()) }));
+    // Khung mất chọn (người dùng sang ứng dụng khác): đoạn đang mở vẫn được báo.
+    harness.core().send(Command::ChatFocus(false));
+    std::thread::sleep(Duration::from_millis(100));
+    chat_notice(&server, "m-4", "chat", "/dashboard#chat/c-1");
+    wait_until("toast thứ ba", 5, || chat_toasts().len() == 3);
+    // (Toast chuông giữ đích `Link` như cũ: xem `lien_ket_xong_thi_bao_san_sang_roi_nhan_thong_bao_dung_luat`.)
+}
+
+#[test]
+fn bam_dong_chat_mo_khung_bam_dong_chuong_mo_trinh_duyet() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "chat-open");
+    link_and_connect(&harness);
+    chat_notice(&server, "c-1", "work_chat", "/dashboard#chat/work/item-1");
+    server.notice("n-1", "notification", false);
+    wait_until("hai mục", 5, || harness.core().unread_total() == 2);
+    // Bỏ địa chỉ trang xác nhận đã mở lúc liên kết.
+    harness.rec.opened.lock().unwrap().clear();
+    harness.core().send(Command::OpenNotice("c-1".into()));
+    wait_until("mở khung chat", 3, || harness.rec.chats.lock().unwrap().len() == 1);
+    assert_eq!(harness.rec.chats.lock().unwrap()[0], ChatTarget { tab: ChatTab::Work, conversation: None, work: Some("item-1".into()) });
+    assert!(harness.rec.opened.lock().unwrap().is_empty(), "không mở trình duyệt");
+    harness.core().send(Command::OpenNotice("n-1".into()));
+    wait_until("mở web", 3, || harness.rec.opened.lock().unwrap().len() == 1);
+    assert_eq!(harness.rec.opened.lock().unwrap()[0], format!("{}/dashboard#x/n-1", server.base()));
+    assert_eq!(harness.core().unread_total(), 0);
+}
+
+#[test]
+fn trang_chat_xin_mo_ngoai_chi_nhan_dia_chi_hop_le() {
+    let server = Server::start(|_| {});
+    let harness = Harness::with_token(&server, "chat-external", Some(TOKEN));
+    for url in ["javascript:alert(1)", "file:///C:/Windows/win.ini", "//evil.test/x"] {
+        harness.core().send(Command::Bridge(BridgeMessage::OpenExternal(url.into())));
+    }
+    harness.core().send(Command::Bridge(BridgeMessage::OpenExternal("/workspace#PR-1".into())));
+    harness.core().send(Command::Bridge(BridgeMessage::OpenExternal("https://example.com/a".into())));
+    wait_until("hai địa chỉ hợp lệ", 3, || harness.rec.opened.lock().unwrap().len() == 2);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*harness.rec.opened.lock().unwrap(), vec![format!("{}/workspace#PR-1", server.base()), "https://example.com/a".to_owned()]);
+}
+
+#[test]
+fn go_lien_ket_xoa_phien_web_cua_khung_chat_va_lien_ket_xong_thi_xin_phien() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "chat-link");
+    link_and_connect(&harness);
+    wait_until("liên kết xong tự xin phiên chat", 5, || server.state.lock().unwrap().web_sessions.len() == 1);
+    assert_eq!(server.state.lock().unwrap().poll_bodies[0]["os"], "windows 11 (23H2, build 22631.4460)");
+    harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 3, work: 1 }));
+    harness.core().send(Command::Unlink);
+    wait_until("đã gỡ", 5, || !harness.core().is_linked());
+    assert!(harness.rec.chat_resets.load(Ordering::SeqCst) >= 1);
+    let snapshot = harness.core().snapshot();
+    assert_eq!((snapshot.chat_unread.internal, snapshot.chat_unread.work), (0, 0), "số của tài khoản cũ bị bỏ");
+}
+
+#[test]
+fn ghim_vi_tri_bieu_tuong_co_khung_duoc_luu() {
+    let server = Server::start(|_| {});
+    let mut harness = Harness::new(&server, "panel-settings");
+    let place = erp_assistant::geometry::BubblePlace { monitor: "DISPLAY1".into(), fx: 1.0, fy: 0.3 };
+    let size = erp_assistant::geometry::PanelSize { w: 900.0, h: 700.0, maximized: true, normal_w: 420.0, normal_h: 640.0 };
+    harness.core().send(Command::SetPinned(true));
+    harness.core().send(Command::SaveBubble(place.clone()));
+    harness.core().send(Command::SavePanelSize { key: "DISPLAY1@150".into(), size });
+    wait_until("đã ghi", 3, || harness.core().settings().panel_sizes.len() == 1);
+    harness.restart(&server);
+    let settings = harness.core().settings();
+    assert!(settings.pinned);
+    assert_eq!(settings.bubble, Some(place));
+    assert_eq!(settings.panel_sizes.get("DISPLAY1@150"), Some(&size));
+}
+
+const INSTALLER: &[u8] = b"MZ\x90\x00 bo cai gia cua tro ly";
+
+#[test]
+fn tu_cap_nhat_tai_kiem_sha_roi_cho_ranh_moi_cai() {
+    let server = Server::start(|srv| {
+        srv.installer = INSTALLER.to_vec();
+        srv.latest = Some(json!({"version": "999.0.0", "sha256": erp_assistant::update::sha256_hex(INSTALLER), "size": INSTALLER.len()}));
+    });
+    let harness = Harness::new(&server, "update");
+    wait_until("đã tải bộ cài", 5, || server.state.lock().unwrap().installer_queries.len() == 1);
+    assert_eq!(server.state.lock().unwrap().installer_queries[0], "", "bộ cài chung, không kèm mã");
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(harness.rec.updates.lock().unwrap().is_empty(), "người dùng đang dùng máy: chưa cài");
+    harness.rec.idle.store(130, Ordering::SeqCst);
+    wait_until("cài khi rảnh", 3, || harness.rec.updates.lock().unwrap().len() == 1);
+    let (path, bytes) = harness.rec.updates.lock().unwrap()[0].clone();
+    assert_eq!(bytes, INSTALLER);
+    assert_eq!(path, harness.dir.join("erp-assistant.update.exe"));
+}
+
+#[test]
+fn sai_sha_hoac_khong_moi_hon_thi_khong_cai() {
+    let server = Server::start(|srv| {
+        srv.installer = INSTALLER.to_vec();
+        srv.latest = Some(json!({"version": "999.0.0", "sha256": "0".repeat(64)}));
+    });
+    let harness = Harness::new(&server, "update-bad-sha");
+    harness.rec.idle.store(9999, Ordering::SeqCst);
+    wait_until("đã tải", 5, || server.state.lock().unwrap().installer_queries.len() == 1);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(harness.rec.updates.lock().unwrap().is_empty());
+    assert!(!harness.dir.join("erp-assistant.update.exe").exists(), "không giữ tệp sai mã băm");
+
+    let server = Server::start(|srv| {
+        srv.installer = INSTALLER.to_vec();
+        srv.latest = Some(json!({"version": erp_assistant::model::APP_VERSION, "sha256": erp_assistant::update::sha256_hex(INSTALLER)}));
+    });
+    let harness = Harness::new(&server, "update-same");
+    harness.rec.idle.store(9999, Ordering::SeqCst);
+    wait_until("đã hỏi bản mới nhất", 5, || server.state.lock().unwrap().latest_hits == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(server.state.lock().unwrap().installer_queries.is_empty(), "cùng phiên bản: không tải");
+    assert!(harness.rec.updates.lock().unwrap().is_empty());
 }

@@ -3,7 +3,7 @@
 //! diện `Platform`, `TokenStore`, `UiSink`, nên chạy và kiểm thử được trên mọi máy.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -12,7 +12,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::api::{self, Api, ApiError, NoticePage, PollResult};
+use crate::chat::{self, BridgeMessage, ChatTab, ChatTarget};
 use crate::clock;
+use crate::geometry::{BubblePlace, PanelSize};
 use crate::log;
 use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
 use crate::policy::{self, Plan, ToastPlanner};
@@ -20,6 +22,7 @@ use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
 use crate::secret::Secret;
 use crate::settings::Settings;
 use crate::store::{NoticeStore, MAX_IN_MEMORY, MAX_PER_CATEGORY};
+use crate::update::{self, UpdateTiming};
 
 /// Một "cửa sổ" hiển thị mặc định 30 mục mới nhất; cuộn xuống nới thêm mỗi lần bấy nhiêu mục.
 pub const PAGE: usize = 30;
@@ -52,8 +55,10 @@ impl TokenStore for MemoryTokenStore {
 pub enum ToastTarget {
     /// Mở đường dẫn tương đối của ERP.
     Link(String),
-    /// Mở cửa sổ danh sách của trợ lý.
+    /// Sổ khung trợ lý ra (tab Thông báo).
     List,
+    /// Sổ khung ra ở tab chat, đúng đoạn chat (không mở trình duyệt).
+    Chat(ChatTarget),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +73,18 @@ pub trait Platform: Send + Sync {
     fn toast(&self, spec: ToastSpec);
     fn open_url(&self, url: &str);
     fn set_autostart(&self, enabled: bool);
+    /// Sổ khung ra ở tab chat, đúng đoạn (bấm dòng chat trong danh sách).
+    fn open_chat(&self, _target: ChatTarget) {}
+    /// Cho WebView chat mở địa chỉ đổi phiên (mục 5b). Địa chỉ chứa mã dùng một lần: KHÔNG ghi nhật ký.
+    fn chat_load(&self, _url: &str) {}
+    /// Tài khoản bị gỡ/đổi: xoá cookie phiên web của WebView chat, về trang trống.
+    fn chat_reset(&self) {}
+    /// Số giây người dùng không đụng bàn phím/chuột (để chỉ tự cập nhật khi rảnh).
+    fn idle_secs(&self) -> u64 {
+        u64::MAX
+    }
+    /// Chạy bộ cài mới đã kiểm (`--install --silent --update`) rồi thoát app.
+    fn apply_update(&self, _installer: &Path) {}
 }
 
 /// Báo cho giao diện biết trạng thái đã đổi (giao diện tự lấy `Core::snapshot`).
@@ -80,6 +97,10 @@ pub struct CoreConfig {
     /// Thư mục dữ liệu (`notices.json`, `settings.json`).
     pub dir: PathBuf,
     pub device_name: String,
+    /// Hệ điều hành gửi server khi liên kết (vd `windows 11 (23H2, build 22631)`).
+    pub os: String,
+    /// Lịch tự cập nhật (mục 5e).
+    pub update: UpdateTiming,
 }
 
 pub struct CoreDeps {
@@ -118,6 +139,17 @@ pub enum Command {
     ResetWindows,
     /// Kết quả lấy trang cũ hơn (nội bộ).
     Older { category: Category, result: Result<NoticePage, ApiError> },
+    /// Tin từ trang chat (cầu nối 5a, đã kiểm dạng).
+    Bridge(BridgeMessage),
+    /// Khung đang hiện, đang được chọn và đang hiện trang chat (để không bắn toast cho đoạn người dùng đang đọc).
+    ChatFocus(bool),
+    /// Xin phiên web mới cho WebView chat rồi mở `next` (đường dẫn `/desktop/...`).
+    ChatSession { next: String },
+    /// Kết quả xin phiên (nội bộ).
+    ChatSessionDone { next: String, result: Result<Secret, ApiError> },
+    SetPinned(bool),
+    SaveBubble(BubblePlace),
+    SavePanelSize { key: String, size: PanelSize },
     Shutdown,
 }
 
@@ -156,6 +188,13 @@ pub struct CategoryView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ChatUnreadView {
+    pub internal: usize,
+    pub work: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub linked: bool,
     pub connected: bool,
@@ -167,6 +206,10 @@ pub struct Snapshot {
     pub paused: bool,
     pub autostart: bool,
     pub now_secs: u64,
+    /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
+    pub chat_unread: ChatUnreadView,
+    /// Huy hiệu của biểu tượng nổi: Thông báo + Chat nội bộ + Chat công việc.
+    pub badge_total: usize,
 }
 
 enum LinkState {
@@ -191,6 +234,17 @@ struct State {
     server_more: HashMap<Category, bool>,
     /// Các mục đang lấy trang cũ hơn (chống gọi trùng).
     loading_more: HashSet<Category>,
+    /// Số chưa đọc trang chat báo (nội bộ, công việc); `None` khi trang chưa báo.
+    chat_unread: Option<(u32, u32)>,
+    /// Đoạn chat đang mở trong trang chat và trang có đang hiện không (tin `active`).
+    chat_active: Option<ChatTarget>,
+    chat_page_visible: bool,
+    /// Khung đang hiện + được chọn + đang hiện trang chat.
+    chat_focused: bool,
+    /// Đang xin phiên web.
+    chat_session_busy: bool,
+    /// Số lần xin phiên liên tiếp chưa thấy trang chat chạy được (chặn vòng lặp hết hạn → xin lại).
+    chat_session_failures: u32,
 }
 
 impl State {
@@ -207,6 +261,19 @@ impl State {
             windows: HashMap::new(),
             server_more: HashMap::new(),
             loading_more: HashSet::new(),
+            chat_unread: None,
+            chat_active: None,
+            chat_page_visible: false,
+            chat_focused: false,
+            chat_session_busy: false,
+            chat_session_failures: 0,
+        }
+    }
+
+    fn chat_unread_view(&self) -> ChatUnreadView {
+        match self.chat_unread {
+            Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize },
+            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat) },
         }
     }
 
@@ -311,7 +378,7 @@ impl Core {
         let store = NoticeStore::load(&cfg.dir.join("notices.json"));
         let linked = deps.tokens.load().is_some();
         let inner = Arc::new(Inner {
-            api: Api::new(&cfg.base_url),
+            api: Api::new(&cfg.base_url).with_os(&cfg.os),
             state: Mutex::new(State::new(store, settings, linked)),
             cfg,
             deps,
@@ -342,6 +409,11 @@ impl Core {
 
     pub fn is_linked(&self) -> bool {
         self.inner.lock().linked
+    }
+
+    /// Cài đặt hiện tại (vị trí biểu tượng, cỡ khung, ghim...).
+    pub fn settings(&self) -> Settings {
+        self.inner.lock().settings.clone()
     }
 
     /// Đường dẫn ERP tuyệt đối của một thông báo (để giao diện mở).
@@ -400,6 +472,11 @@ fn snapshot(state: &State) -> Snapshot {
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
         now_secs: now,
+        chat_unread: state.chat_unread_view(),
+        badge_total: {
+            let chat = state.chat_unread_view();
+            state.store.unread(Category::Notification) + chat.internal + chat.work
+        },
     }
 }
 
@@ -409,6 +486,9 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
 
     if let Some(token) = inner.deps.tokens.load() {
         session = Some(start_session(&inner, token));
+    }
+    if inner.cfg.update.enabled {
+        tokio::spawn(updater(inner.clone()));
     }
     inner.changed();
 
@@ -475,6 +555,8 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         }
                         log::info("đã liên kết tài khoản");
                         inner.changed();
+                        // Khung chat đăng nhập theo tài khoản mới (mục 5b).
+                        inner.send(Command::ChatSession { next: chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) });
                     }
                     Command::Unlink => {
                         if let Some(task) = link_task.take() {
@@ -548,13 +630,103 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     state.loading_more.clear();
     state.store.clear();
     state.settings.account_name = None;
+    state.chat_unread = None;
+    state.chat_active = None;
+    state.chat_page_visible = false;
+    state.chat_session_failures = 0;
     state.link = match message {
         Some(text) => LinkState::Failed(text.to_owned()),
         None => LinkState::Idle,
     };
     inner.persist(&state);
     drop(state);
+    // Cookie phiên web trong WebView chat thuộc tài khoản cũ: xoá ngay.
+    inner.deps.platform.chat_reset();
     inner.changed();
+}
+
+/// Chờ trước lần xin phiên chat thứ `failures` (0: ngay). Giới hạn của server: 30 lần/10 phút/khoá.
+pub fn chat_session_delay(failures: u32) -> Duration {
+    match failures {
+        0 => Duration::ZERO,
+        1 => Duration::from_secs(3),
+        2 => Duration::from_secs(15),
+        3 => Duration::from_secs(60),
+        _ => Duration::from_secs(300),
+    }
+}
+
+/// Xin phiên web cho khung chat (mục 5b), một lượt tại một thời điểm, chờ tăng dần khi thất bại liên tiếp.
+fn request_chat_session(inner: &Arc<Inner>, next: String) {
+    let (token, delay) = {
+        let mut state = inner.lock();
+        if state.chat_session_busy {
+            return;
+        }
+        let Some(token) = inner.deps.tokens.load().filter(|_| state.linked) else {
+            drop(state);
+            inner.deps.platform.chat_reset();
+            return;
+        };
+        state.chat_session_busy = true;
+        (token, chat_session_delay(state.chat_session_failures))
+    };
+    // `next` từ ngoài: chỉ nhận trang của trợ lý (`/desktop/...`), còn lại về trang chat mặc định.
+    let next = if next.starts_with("/desktop/") && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
+    let api = inner.api.clone();
+    let tx = inner.tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        let query = next.clone();
+        let result = match tokio::task::spawn_blocking(move || api.web_session(&token, &query)).await {
+            Ok(result) => result,
+            Err(error) => Err(ApiError::Network(error.to_string())),
+        };
+        let _ = tx.send(Command::ChatSessionDone { next, result });
+    });
+}
+
+/// Tự cập nhật (mục 5e): kiểm sau `first_delay` rồi mỗi `interval`; có bản mới thì tải, kiểm SHA-256, chờ người dùng rảnh rồi cài.
+async fn updater(inner: Arc<Inner>) {
+    let timing = inner.cfg.update;
+    tokio::time::sleep(timing.first_delay).await;
+    loop {
+        match check_update(&inner).await {
+            Ok(Some(installer)) => {
+                while inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
+                    tokio::time::sleep(timing.idle_poll).await;
+                }
+                log::info("cài bản cập nhật mới");
+                inner.deps.platform.apply_update(&installer);
+                return;
+            }
+            Ok(None) => {}
+            Err(error) => log::warn(&format!("chưa cập nhật được: {error}")),
+        }
+        tokio::time::sleep(timing.interval).await;
+    }
+}
+
+async fn check_update(inner: &Arc<Inner>) -> Result<Option<PathBuf>, String> {
+    let path = inner.cfg.dir.join(update::UPDATE_FILE);
+    // Tệp của lần trước (đã cài xong hoặc bị bỏ): dọn.
+    let _ = std::fs::remove_file(&path);
+    let api = inner.api.clone();
+    let latest = match tokio::task::spawn_blocking(move || api.latest()).await.map_err(|e| e.to_string())? {
+        Ok(latest) => latest,
+        // Server chưa có bản phát hành.
+        Err(ApiError::Server(503)) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !update::should_update(APP_VERSION, &latest) {
+        return Ok(None);
+    }
+    log::info(&format!("có bản mới {} (đang chạy {APP_VERSION}), đang tải", latest.version));
+    let api = inner.api.clone();
+    let bytes = tokio::task::spawn_blocking(move || api.installer(update::MAX_INSTALLER)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    update::verify(&bytes, &latest).map_err(|e| format!("bỏ bản tải về: {e}"))?;
+    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("không ghi được bộ cài: {e}"))?;
+    Ok(Some(path))
 }
 
 /// Các lệnh đổi trạng thái đơn giản (không cần giữ tác vụ nền).
@@ -562,6 +734,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let now = clock::now_secs();
     let mut toasts: Vec<ToastSpec> = Vec::new();
     let mut open: Option<String> = None;
+    let mut open_chat: Option<ChatTarget> = None;
+    let mut chat_load: Option<Secret> = None;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
     {
@@ -569,7 +743,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
         match command {
             Command::OpenNotice(id) => {
                 if let Some(item) = state.store.get(&id) {
-                    open = link_url(&inner.cfg.base_url, &item.notice.link);
+                    // Tin chat: sổ khung ra đúng đoạn chat thay vì mở trình duyệt (mục 5d).
+                    match ChatTab::of_category(item.notice.category).and_then(|_| chat::target_from_link(&item.notice.link)) {
+                        Some(target) => open_chat = Some(target),
+                        None => open = link_url(&inner.cfg.base_url, &item.notice.link),
+                    }
                 }
                 state.store.mark_read(&id);
             }
@@ -640,8 +818,16 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     state.store.set_cursor(&notice.id);
                     state.grow_window(notice.category, 1);
                 }
-                if policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
-                    toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target: ToastTarget::Link(notice.link.clone()) });
+                let chat_target = ChatTab::of_category(notice.category).and_then(|_| chat::target_from_link(&notice.link));
+                // Người dùng đang đọc đúng đoạn chat này trong khung (khung hiện + được chọn): không báo trùng.
+                let reading = chat_target.is_some()
+                    && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
+                if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
+                    let target = match chat_target {
+                        Some(target) => ToastTarget::Chat(target),
+                        None => ToastTarget::Link(notice.link.clone()),
+                    };
+                    toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target });
                 }
             }
             Command::Missed(items) => {
@@ -669,6 +855,62 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     });
                 }
             }
+            Command::Bridge(message) => match message {
+                BridgeMessage::Unread { internal, work } => {
+                    state.chat_unread = Some((internal, work));
+                    // Trang chat đã đăng nhập và chạy được: thôi đếm lần xin phiên thất bại.
+                    state.chat_session_failures = 0;
+                }
+                BridgeMessage::Active { target, visible } => {
+                    state.chat_active = Some(target);
+                    state.chat_page_visible = visible;
+                }
+                BridgeMessage::OpenExternal(url) => match chat::external_url(&inner.cfg.base_url, &url) {
+                    Some(url) => open = Some(url),
+                    None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
+                },
+                BridgeMessage::SessionExpired => {
+                    let target = state.chat_active.clone().unwrap_or_else(|| ChatTarget::tab(ChatTab::Internal));
+                    drop(state);
+                    request_chat_session(inner, chat::chat_path(&target));
+                    inner.changed();
+                    return;
+                }
+                BridgeMessage::Ready => {}
+            },
+            Command::ChatFocus(focused) => state.chat_focused = focused,
+            Command::ChatSession { next } => {
+                drop(state);
+                request_chat_session(inner, next);
+                inner.changed();
+                return;
+            }
+            Command::ChatSessionDone { next, result } => {
+                state.chat_session_busy = false;
+                match result {
+                    Ok(url) if state.linked => {
+                        // Đếm tới khi trang chat báo `unread` (đã đăng nhập được), để phiên hỏng liên tục không bị xin dồn dập.
+                        state.chat_session_failures = state.chat_session_failures.saturating_add(1);
+                        chat_load = Some(url);
+                    }
+                    Ok(_) => {}
+                    Err(ApiError::Unauthorized) => revoke = true,
+                    Err(error) => {
+                        log::warn(&format!("không xin được phiên chat: {error}"));
+                        state.chat_session_failures = state.chat_session_failures.saturating_add(1);
+                        if state.linked {
+                            // Mạng/server lỗi: tự thử lại theo thời gian chờ tăng dần.
+                            drop(state);
+                            request_chat_session(inner, next);
+                            inner.changed();
+                            return;
+                        }
+                    }
+                }
+            }
+            Command::SetPinned(pinned) => state.settings.pinned = pinned,
+            Command::SaveBubble(place) => state.settings.bubble = Some(place),
+            Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
             _ => {}
         }
         inner.persist(&state);
@@ -681,6 +923,12 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if let Some(url) = open {
         inner.deps.platform.open_url(&url);
+    }
+    if let Some(target) = open_chat {
+        inner.deps.platform.open_chat(target);
+    }
+    if let Some(url) = chat_load {
+        inner.deps.platform.chat_load(url.expose());
     }
     for toast in toasts {
         inner.deps.platform.toast(toast);
