@@ -163,8 +163,12 @@ pub fn render(scale: f64, unread: u64, hover: bool) -> Image {
 pub fn render_frame(scale: f64, unread: u64, hover: bool, frame: Frame) -> Image {
     let size = bubble_size(scale).max(16) as u32;
     let mut pixmap = Pixmap::new(size, size).expect("cỡ biểu tượng hợp lệ");
-    // Bố cục vẽ theo khung 56 đơn vị rồi phóng theo cỡ thật (64 logic × DPI): mọi phần to theo tỉ lệ.
+    // Bố cục vẽ theo khung 56 đơn vị rồi phóng theo cỡ thật (`geometry::BUBBLE_LOGICAL` × DPI): mọi phần to theo tỉ lệ.
     let k = size as f32 / 56.0;
+    // Vùng bấm rộng hơn hình: vòng tròn gần như trong suốt (alpha 1/255) phủ cả khung, để bấm/kéo sát mép hình (phần bóng mờ) vẫn
+    // trúng; bốn góc ngoài vòng vẫn trong suốt hẳn (bấm lọt xuống cửa sổ bên dưới).
+    let half = size as f32 / 2.0;
+    fill_circle(&mut pixmap, half, half, half, Color::from_rgba8(0, 0, 0, 1));
     let sway = frame.angle_deg / crate::shake::MAX_ANGLE_DEG * 0.8 * k;
     let (cx, cy) = (CIRCLE_CENTER.0 * k + sway, CIRCLE_CENTER.1 * k);
     let r = CIRCLE_RADIUS * k;
@@ -302,5 +306,26 @@ mod tests {
         assert_eq!(shaking.pixel(0, shaking.h - 1)[3], 0);
         let red = |img: &Image| img.rgba.chunks_exact(4).filter(|p| p[3] == 255 && p[0] > 200 && p[1] < 60 && p[2] < 60).count();
         assert!(red(&shaking) > red(&rest), "huy hiệu to hơn khi nảy");
+    }
+
+    #[test]
+    fn huy_hieu_doc_duoc_99_khong_tran_vung_bam_rong_hon_hinh() {
+        let image = render(1.0, 250, false);
+        let red_rows: Vec<u32> = (0..image.h)
+            .filter(|y| (0..image.w).any(|x| {
+                let p = image.pixel(x, *y);
+                p[3] == 255 && p[0] > 200 && p[1] < 60 && p[2] < 60
+            }))
+            .collect();
+        let height = red_rows.last().unwrap() - red_rows.first().unwrap() + 1;
+        assert!(height >= 14, "huy hiệu cao {height}px ở 100%");
+        // "99+" nằm trọn trong ảnh: cột ngoài cùng không có màu đỏ bị cắt.
+        assert!((0..image.h).all(|y| {
+            let p = image.pixel(image.w - 1, y);
+            !(p[3] == 255 && p[0] > 200 && p[1] < 60)
+        }));
+        // Vùng bấm thừa: sát mép giữa cạnh trái (ngoài hình) vẫn có alpha > 0 (Windows nhận bấm) nhưng gần như vô hình.
+        let edge = image.pixel(1, image.h / 2);
+        assert!(edge[3] >= 1 && edge[3] < 24, "{edge:?}");
     }
 }

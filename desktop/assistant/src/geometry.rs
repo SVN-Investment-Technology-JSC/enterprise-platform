@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Cỡ biểu tượng nổi ở 100% (điểm ảnh logic).
+/// Cỡ khung biểu tượng nổi ở 100% (điểm ảnh logic). Đổi cỡ biểu tượng: chỉ sửa hằng số này (hình, bóng, huy hiệu, vùng bấm, hiệu
+/// ứng rung đều theo tỉ lệ).
 pub const BUBBLE_LOGICAL: f64 = 64.0;
 /// Thả cách mép trong khoảng này (logic) thì hít vào mép.
 pub const SNAP_LOGICAL: f64 = 28.0;

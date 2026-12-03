@@ -89,7 +89,7 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 - Hỏi: `Command::LinkWithCode` (đang liên kết, không quiet) gọi `describe_code` rồi giữ mã (kiểu `Secret`, ghi đè bằng 0 khi bỏ) ở trạng thái chờ;
   snapshot có `switchRequest {from,to}`; `Platform::request_panel` sổ khung ra (tab Thông báo); các WebView từ xa (chat/hồ sơ) nhường chỗ
   (`Panel.modal`) để hộp hiện được. Không đổi gì (khoá, danh sách, phiên chat, kết nối realtime) cho tới khi chọn. Gặp mã mới khi đang chờ
-  thì thay mã chờ (mã mới nhất thắng). "Huỷ" bỏ mã. `ConfirmSwitch(true)` mà không có câu hỏi nào đang chờ thì không làm gì.
+  thì thay mã chờ (mã mới nhất thắng). "Giữ như cũ" bỏ mã. `ConfirmSwitch(true)` mà không có câu hỏi nào đang chờ thì không làm gì.
 - Chọn "Chuyển": gỡ máy khỏi tài khoản cũ bằng khoá cũ (nền), `forget_account` (xoá khoá, danh sách bộ nhớ + đĩa, số chưa đọc chat, cookie
   WebView qua `chat_reset`, tên/mã tài khoản), đổi mã, lưu `accountId` mới; khung chat đăng nhập lại bằng phiên mới khi liên kết xong.
 - Chưa có WebView2 (không hiện được hộp trong khung): hỏi bằng hộp thoại của Windows.
@@ -113,7 +113,7 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 
 ### Biểu tượng 64px và rung khi có tin mới
 
-- Biểu tượng nổi 64px logic (trước 56), theo DPI: 80/96/112/128px ở 125/150/175/200%; logo, huy hiệu, vùng bấm to theo tỉ lệ. Vị trí lưu
+- Biểu tượng nổi 64px logic (một hằng số `geometry::BUBBLE_LOGICAL`; trước 56), theo DPI: 80/96/112/128px ở 125/150/175/200%; logo, huy hiệu (cao ~23px ở 100%), vùng bấm to theo tỉ lệ; vùng bấm phủ cả khung tròn (vòng alpha 1/255 vô hình) nên rộng hơn hình vài px. Vị trí lưu
   theo tâm + màn hình nên bản cũ mở lên vẫn đúng chỗ, hít mép và không lọt ra ngoài (có test ở mọi DPI).
 - Rung (`shake.rs`, có test): khi số chưa đọc của Thông báo / Chat nội bộ / Chat công việc TĂNG; không rung khi giảm, khi mở app (chỉ ghi
   mốc), khi số chat vừa chuyển từ đếm tạm sang số của trang chat, khi khung đang hiện + được chọn ở đúng tab có tin; tối đa 1 lần/3 giây;
@@ -157,7 +157,7 @@ không thấy tệp đó; thời gian chờ mặc định 900 giây.
 7. **WebView2**: Win10 cũ không có runtime → tự cài (có/không quyền admin), offline → menu rút gọn; script với `-WebView2Installer`.
 8. **Shortcut Desktop**: tạo khi cài (cả Desktop chuyển hướng OneDrive), không tạo lại sau khi xoá + tự cập nhật, "Tạo lại", chạy khi
    đang chạy → sổ khung, gỡ cài đặt xoá.
-9. **Chuyển tài khoản**: mở link `svnerp-assistant://link?code=…` khi đang liên kết tài khoản khác → hộp hiện đúng trong khung (cả khi khung đang thu, và khi chat đang mở), Chuyển/Huỷ, chat đăng nhập lại đúng tài khoản mới, không còn cookie cũ.
+9. **Chuyển tài khoản**: mở link `svnerp-assistant://link?code=…` khi đang liên kết tài khoản khác → hộp hiện đúng trong khung (cả khi khung đang thu, và khi chat đang mở), Chuyển/Giữ như cũ, chat đăng nhập lại đúng tài khoản mới, không còn cookie cũ.
 10. **Manifest/DPI**: `/MANIFEST:EMBED` qua `build.rs` chỉ kiểm được khi CI Windows link thật (`cargo check` không link).
 11. **Đo RAM/CPU** theo bảng trên.
 

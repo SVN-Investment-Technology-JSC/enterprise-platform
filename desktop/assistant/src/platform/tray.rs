@@ -156,10 +156,10 @@ impl App {
     fn chat_view(&self, snapshot: &Snapshot) -> ChatView {
         match &self.runtime {
             RuntimeState::Installing => {
-                return ChatView::Unavailable { installing: true, message: "Đang cài WebView2…".into() }
+                return ChatView::Unavailable { installing: true, message: "Đang cài thành phần WebView2 của Microsoft…".into() }
             }
             RuntimeState::Missing(_) => {
-                return ChatView::Unavailable { installing: false, message: "Thiếu WebView2.".into() }
+                return ChatView::Unavailable { installing: false, message: "Máy này chưa có thành phần WebView2 để mở chat ngay trong trợ lý.".into() }
             }
             RuntimeState::Ready(_) => {}
         }
@@ -219,7 +219,7 @@ impl App {
             }
         }
         self.tray_menus.pause.set_enabled(snapshot.linked);
-        self.tray_menus.pause.set_text(if snapshot.paused { "Báo lại" } else { "Tạm dừng 1 giờ" });
+        self.tray_menus.pause.set_text(if snapshot.paused { "Báo lại thông báo" } else { "Tạm dừng báo 1 giờ" });
         self.tray_menus.autostart.set_checked(snapshot.autostart);
         // Hộp xác nhận chuyển tài khoản: các trang từ xa nhường chỗ; app KHÔNG tự đổi gì cho tới khi người dùng chọn.
         self.panel.modal = snapshot.switch_request.is_some();
@@ -382,7 +382,10 @@ impl App {
         if opening && !self.ensure_panel(target) {
             // Chưa có WebView2: hỏi chuyển tài khoản bằng hộp thoại của Windows (nếu đang chờ), còn lại menu rút gọn ở biểu tượng.
             if let Some(request) = self.snapshot().switch_request {
-                let text = format!("Chuyển trợ lý sang {}?\nTài khoản {} sẽ ngừng nhận trên máy này.", request.to, request.from);
+                let text = format!(
+                    "Chuyển trợ lý từ {} sang {}?\n\nThông báo và chat của tài khoản cũ sẽ ngừng trên máy này.",
+                    request.from, request.to
+                );
                 self.core.send(Command::ConfirmSwitch(dialogs::confirm(None, &text)));
                 return;
             }
@@ -435,14 +438,14 @@ impl App {
         let menu = Menu::new();
         self.fallback.clear();
         let reason = match &self.runtime {
-            RuntimeState::Installing => "Đang cài WebView2…",
-            _ => "Thiếu WebView2",
+            RuntimeState::Installing => "Đang cài thành phần WebView2… (tạm dùng menu rút gọn)",
+            _ => "Chưa có WebView2: đang dùng menu rút gọn",
         };
         let _ = menu.append(&MenuItem::new(reason, false, None));
         let _ = menu.append(&PredefinedMenuItem::separator());
         let snapshot = self.snapshot();
         if !snapshot.linked {
-            let item = MenuItem::new("Liên kết", true, None);
+            let item = MenuItem::new("Liên kết tài khoản…", true, None);
             self.fallback.push((item.id().clone(), FallbackAction::Link));
             let _ = menu.append(&item);
         }
@@ -459,10 +462,10 @@ impl App {
         }
         let _ = menu.append(&PredefinedMenuItem::separator());
         for (text, action) in [
-            ("Mở chat", FallbackAction::OpenChatInBrowser),
-            ("Mở ERP", FallbackAction::OpenWeb),
-            ("Cài WebView2", FallbackAction::InstallWebView),
-            ("Thoát", FallbackAction::Quit),
+            ("Mở chat bằng trình duyệt", FallbackAction::OpenChatInBrowser),
+            ("Mở SVN ERP trên trình duyệt", FallbackAction::OpenWeb),
+            ("Thử cài lại WebView2", FallbackAction::InstallWebView),
+            ("Thoát trợ lý", FallbackAction::Quit),
         ] {
             let enabled = !matches!(action, FallbackAction::InstallWebView) || !matches!(self.runtime, RuntimeState::Installing);
             let item = MenuItem::new(text, enabled, None);
@@ -538,16 +541,16 @@ impl App {
 
     fn quit_confirmed(&self) -> bool {
         let owner = self.panel_window.as_ref().filter(|w| w.is_visible()).map(|w| w.hwnd());
-        dialogs::confirm(owner, "Thoát trợ lý? Bạn sẽ không nhận thông báo tới khi mở lại.")
+        dialogs::confirm(owner, "Thoát trợ lý?\n\nBạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại (trợ lý tự chạy khi bật máy).")
     }
 
     fn create_shortcut(&self) {
         let owner = self.panel_window.as_ref().filter(|w| w.is_visible()).map(|w| w.hwnd());
         match installer::desktop_shortcut(false, true) {
-            Ok(_) => dialogs::info(owner, "Đã tạo shortcut ngoài Desktop."),
+            Ok(_) => dialogs::info(owner, "Đã tạo shortcut \"SVN ERP\" ngoài Desktop."),
             Err(error) => {
                 log::warn(&format!("không tạo được shortcut Desktop: {error}"));
-                dialogs::error(owner, "Không tạo được shortcut.");
+                dialogs::error(owner, "Không tạo được shortcut ngoài Desktop. Bạn có thể mở trợ lý từ Start Menu (SVN ERP Assistant).");
             }
         }
     }
@@ -776,7 +779,7 @@ impl App {
         } else if id == *t.shortcut.id() {
             self.create_shortcut();
         } else if id == *t.uninstall.id() {
-            if dialogs::confirm(None, "Gỡ cài đặt trợ lý khỏi máy này?") {
+            if dialogs::confirm(None, "Gỡ cài đặt trợ lý SVN ERP khỏi máy này? Shortcut, tự chạy, khoá liên kết và danh sách thông báo trên máy sẽ bị xoá.") {
                 let _ = installer::uninstall();
                 *control_flow = ControlFlow::Exit;
             }
@@ -817,7 +820,7 @@ impl App {
                 window.chat_deadline = None;
             }
             log::warn("trang chat không phản hồi sau khi mở");
-            self.chat_error = Some("Không tải được chat.".into());
+            self.chat_error = Some("Không tải được trang chat. Kiểm tra mạng rồi bấm Thử lại.".into());
             self.refresh();
         }
     }
@@ -836,7 +839,7 @@ pub fn run() {
     if !version.supported() {
         log::warn("Windows này không được hỗ trợ");
         if !startup.silent {
-            dialogs::error(None, "Cần Windows 10 hoặc 11.");
+            dialogs::error(None, "Trợ lý SVN ERP không hỗ trợ phiên bản Windows này.\n\nCần Windows 10 hoặc Windows 11.");
         }
         args.zeroize();
         std::process::exit(EXIT_UNSUPPORTED_WINDOWS);
@@ -956,11 +959,11 @@ pub fn run() {
     let tray_menu = Menu::new();
     let tray_menus = TrayMenus {
         show: MenuItem::new("Hiện trợ lý", true, None),
-        pause: MenuItem::new("Tạm dừng 1 giờ", false, None),
+        pause: MenuItem::new("Tạm dừng báo 1 giờ", false, None),
         autostart: CheckMenuItem::new("Tự chạy khi bật máy", true, true, None),
-        shortcut: MenuItem::new("Tạo shortcut Desktop", true, None),
+        shortcut: MenuItem::new("Tạo lại shortcut ngoài Desktop", true, None),
         uninstall: MenuItem::new("Gỡ cài đặt…", true, None),
-        quit: MenuItem::new("Thoát", true, None),
+        quit: MenuItem::new("Thoát trợ lý", true, None),
     };
     tray_menu
         .append_items(&[
@@ -977,9 +980,9 @@ pub fn run() {
     let bubble_menu = Menu::new();
     let bubble_menus = BubbleMenus {
         open: MenuItem::new("Mở trợ lý", true, None),
-        open_web: MenuItem::new("Mở ERP", true, None),
+        open_web: MenuItem::new("Mở SVN ERP trên trình duyệt", true, None),
         settings: MenuItem::new("Cài đặt", true, None),
-        quit: MenuItem::new("Thoát", true, None),
+        quit: MenuItem::new("Thoát trợ lý", true, None),
         menu: bubble_menu,
     };
     bubble_menus

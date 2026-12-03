@@ -150,7 +150,7 @@ pub enum Command {
     ShowSwitch { seq: u64 },
     /// Nối lại realtime ngay (máy thức dậy, có mạng lại). `force`: bỏ cả kết nối đang có (sau khi ngủ, socket thường đã chết).
     Reconnect { force: bool },
-    /// Người dùng trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Huỷ.
+    /// Người dùng trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
     Missed(Vec<Notice>),
     CatchUpDone { ok: bool },
@@ -750,7 +750,7 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         if !quiet {
                             inner.deps.platform.toast(ToastSpec {
                                 title: "Trợ lý SVN ERP đã sẵn sàng".into(),
-                                body: String::new(),
+                                body: "Thông báo mới sẽ hiện ở đây khi bạn không mở web.".into(),
                                 target: ToastTarget::List,
                             });
                         }
@@ -778,10 +778,10 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                             handle.stop();
                         }
                         log::warn(&format!("máy bị gỡ liên kết: {reason}"));
-                        forget_account(&inner, Some("Máy này đã bị gỡ liên kết."));
+                        forget_account(&inner, Some("Máy này đã được gỡ liên kết khỏi tài khoản. Hãy liên kết lại nếu muốn tiếp tục nhận thông báo."));
                         inner.deps.platform.toast(ToastSpec {
                             title: "SVN ERP · Đã gỡ liên kết".into(),
-                            body: "Máy này không còn nhận thông báo.".into(),
+                            body: "Máy này không còn nhận thông báo. Bấm để xem.".into(),
                             target: ToastTarget::List,
                         });
                     }
@@ -1005,7 +1005,7 @@ async fn check_update(inner: &Arc<Inner>, manual: bool) -> Result<Option<(PathBu
     let attempted = inner.lock().settings.update_attempted.clone();
     if !manual && attempted.as_deref() == Some(latest.version.as_str()) {
         log::warn(&format!("đã thử cài bản {} nhưng vẫn chạy {APP_VERSION}: không tự thử lại", latest.version));
-        update_progress(inner, "failed", Some(&latest.version), Some(format!("Chưa cài được bản {}.", latest.version)));
+        update_progress(inner, "failed", Some(&latest.version), Some(format!("Chưa cài được bản {}. Bấm \"Kiểm tra bản mới\" để thử lại.", latest.version)));
         return Ok(None);
     }
     log::info(&format!("có bản mới {} (đang chạy {APP_VERSION}), đang tải", latest.version));
@@ -1231,8 +1231,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     Err(error) => {
                         log::warn(&format!("không xin được phiên chat: {error}"));
                         chat_error = Some(match error {
-                            ApiError::Network(_) => "Mất kết nối máy chủ.".to_owned(),
-                            _ => "Chưa mở được chat.".to_owned(),
+                            ApiError::Network(_) => "Không kết nối được máy chủ. Trợ lý sẽ tự thử lại.".to_owned(),
+                            _ => "Máy chủ chưa mở được chat. Trợ lý sẽ tự thử lại.".to_owned(),
                         });
                         state.session_failures[0] = state.session_failures[0].saturating_add(1);
                         if state.linked {
@@ -1451,18 +1451,18 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
                     inner.deps.platform.open_url(&url);
                     inner.deps.platform.toast(ToastSpec {
                         title: "Liên kết SVN ERP".into(),
-                        body: format!("Mã xác nhận: {}", request.user_code),
+                        body: format!("Mã xác nhận của bạn: {}. Kiểm tra mã trên trang web rồi bấm Đồng ý.", request.user_code),
                         target: ToastTarget::List,
                     });
                     (Secret::new(request.device_code), request.interval, request.expires_in)
                 }
                 Ok(Err(error)) => {
                     log::warn(&format!("không xin được mã liên kết: {error}"));
-                    fail("Không kết nối được máy chủ.");
+                    fail("Không kết nối được máy chủ để liên kết. Kiểm tra mạng rồi thử lại.");
                     return;
                 }
                 Err(_) => {
-                    fail("Không liên kết được.");
+                    fail("Không liên kết được. Hãy thử lại.");
                     return;
                 }
             }
@@ -1478,7 +1478,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
         }
         wait = true;
         if tokio::time::Instant::now() >= deadline {
-            fail("Mã liên kết đã hết hạn.");
+            fail("Mã liên kết đã hết hạn. Hãy thử lại.");
             return;
         }
         let api = inner.api.clone();
@@ -1490,7 +1490,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
                 let previous = inner.deps.tokens.load().filter(|old| *old != device_token);
                 if let Err(error) = inner.deps.tokens.save(&device_token) {
                     log::warn(&format!("không lưu được khoá liên kết: {error}"));
-                    fail("Không lưu được khoá liên kết.");
+                    fail("Không lưu được khoá liên kết vào Windows. Hãy thử lại.");
                     return;
                 }
                 if let Some(old) = previous {
@@ -1504,11 +1504,11 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
                 return;
             }
             Ok(Ok(PollResult::Expired)) => {
-                fail("Mã liên kết đã hết hạn.");
+                fail("Mã liên kết đã hết hạn. Hãy thử lại.");
                 return;
             }
             Ok(Err(ApiError::Unauthorized)) => {
-                fail("Mã liên kết không còn hiệu lực.");
+                fail("Mã liên kết không còn hiệu lực. Hãy thử lại từ trang web.");
                 return;
             }
             // Mạng chập chờn: thử tiếp tới khi hết hạn.

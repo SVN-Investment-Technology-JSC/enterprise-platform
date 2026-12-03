@@ -55,7 +55,7 @@ pub enum UiCommand {
     CloseCase,
     /// Cài đặt "Rung khi có tin mới".
     SetShake(bool),
-    /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Huỷ.
+    /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
 }
 
