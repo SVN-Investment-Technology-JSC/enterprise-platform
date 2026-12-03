@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe('Tài liệu của Công việc khác', () => {
-  it('liệt kê tệp đã gắn việc kèm dung lượng và người tải; tải xuống mở URL ký sẵn', async () => {
+  it('liệt kê tệp đã gắn việc kèm dung lượng và người tải; tải xuống lưu thẳng về máy', async () => {
     mocked.listStandaloneTaskDocuments.mockResolvedValue({
       items: [document('d1', 'Bien ban nghiem thu.pdf'), document('d2', 'Du toan.xlsx', { contentType: 'application/zip' })],
     });
@@ -56,7 +56,10 @@ describe('Tài liệu của Công việc khác', () => {
       fileName: 'Du toan.xlsx',
       contentType: 'application/zip',
     });
-    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const saved: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(`${this.href}|${this.download}`);
+    });
 
     render(<StandaloneTaskDocuments taskId="t-1" directory={directory} />);
     const section = await screen.findByLabelText('Tài liệu của công việc');
@@ -71,8 +74,9 @@ describe('Tài liệu của Công việc khác', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Tải xuống Du toan.xlsx' }));
     });
     expect(mocked.getDownloadTicket).toHaveBeenCalledWith('d2', undefined);
-    expect(open).toHaveBeenCalledWith('https://s3.test/signed', '_blank', 'noopener');
-    open.mockRestore();
+    // Bấm tải: lưu thẳng về máy, không mở tab mới.
+    expect(saved).toEqual(['https://s3.test/signed|Du toan.xlsx']);
+    click.mockRestore();
   });
 
   it('việc chưa có tài liệu nào thì không vẽ khối', async () => {
