@@ -176,6 +176,10 @@ pub enum BridgeMessage {
     OpenExternal(String),
     SessionExpired,
     Ready,
+    /// Trang xử lý hồ sơ: đã xử lý xong bước (`action`: duyệt/từ chối/...).
+    CaseDone { instance_id: String, action: Option<String> },
+    /// Trang xử lý hồ sơ: người dùng bấm quay lại.
+    Back,
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -220,6 +224,11 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         }
         "session-expired" => BridgeMessage::SessionExpired,
         "ready" => BridgeMessage::Ready,
+        "case-done" => BridgeMessage::CaseDone {
+            instance_id: object.get("instanceId")?.as_str().filter(|id| valid_thread_id(id))?.to_owned(),
+            action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
+        },
+        "back" => BridgeMessage::Back,
         _ => return None,
     })
 }
@@ -254,6 +263,32 @@ pub fn origin_of(url: &str) -> Option<String> {
 
 /// Trang xử lý bước quy trình nhúng trong khung (giai đoạn 2): `/modules/procedure/desktop/xu-ly/<instanceId>?embed=1`.
 pub const CASE_PREFIX: &str = "/modules/procedure/desktop/xu-ly/";
+
+/// Hồ sơ quy trình mà đường dẫn của thông báo (chuông) chỉ tới: `/procedures/instances/<id>` hoặc `/modules/procedure#workspace/<id>`.
+/// Loại khác (giao việc, lịch, điều xe...) thì `None`: giữ mở trình duyệt.
+pub fn case_from_link(link: &str) -> Option<String> {
+    let raw = if let Some(rest) = link.strip_prefix("/procedures/instances/") {
+        rest.split(['/', '?', '#']).next()?
+    } else {
+        let (path, fragment) = link.split_once('#')?;
+        if path.split('?').next()?.trim_end_matches('/') != "/modules/procedure" {
+            return None;
+        }
+        let rest = fragment.strip_prefix("workspace/")?;
+        rest.split(['/', '?', '&']).next()?
+    };
+    thread_id(raw)
+}
+
+/// Trang xử lý hồ sơ nhúng trong khung (`next` của web-session).
+pub fn case_path(instance_id: &str) -> String {
+    format!("{CASE_PREFIX}{}?embed=1", encode_query(instance_id))
+}
+
+/// Trang của hồ sơ trên web (mở bằng trình duyệt khi trang xử lý trong khung lỗi).
+pub fn case_web_link(instance_id: &str) -> String {
+    format!("/modules/procedure#workspace/{}", encode_query(instance_id))
+}
 
 /// Đường dẫn của trợ lý được phép làm `next` của web-session và được ở lại trong khung.
 pub fn is_assistant_page(path: &str) -> bool {
@@ -469,6 +504,29 @@ mod tests {
             assert_eq!(parse_bridge(bad), None, "{bad:?}");
         }
         assert_eq!(parse_bridge(&format!(r#"{{"type":"open-external","url":"/{}"}}"#, "a".repeat(9000))), None);
+    }
+
+    #[test]
+    fn nhan_dien_ho_so_quy_trinh_tu_thong_bao() {
+        assert_eq!(case_from_link("/procedures/instances/PI-2026-001").as_deref(), Some("PI-2026-001"));
+        assert_eq!(case_from_link("/procedures/instances/abc/steps/2?x=1").as_deref(), Some("abc"));
+        assert_eq!(case_from_link("/modules/procedure#workspace/PR-20261203-A099E3").as_deref(), Some("PR-20261203-A099E3"));
+        assert_eq!(case_from_link("/modules/procedure#workspace/PR%3A1").as_deref(), Some("PR:1"));
+        for other in [
+            "/modules/procedure#workspace", "/modules/procedure", "/modules/procedure#reports/1", "/procedures/instances/",
+            "/dashboard#chat/1", "/workspace#task/1", "/modules/fleet#trip/1", "/procedures/instances/a b", "/modules/procedurex#workspace/1",
+        ] {
+            assert_eq!(case_from_link(other), None, "{other:?}");
+        }
+        assert_eq!(case_path("PR:1"), "/modules/procedure/desktop/xu-ly/PR%3A1?embed=1");
+        assert_eq!(case_web_link("PI-1"), "/modules/procedure#workspace/PI-1");
+        assert!(is_assistant_page(&case_path("PI-1")));
+        assert_eq!(
+            parse_bridge(r#"{"type":"case-done","instanceId":"PI-1","action":"approve"}"#),
+            Some(BridgeMessage::CaseDone { instance_id: "PI-1".into(), action: Some("approve".into()) })
+        );
+        assert_eq!(parse_bridge(r#"{"type":"case-done","instanceId":"a b"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"back"}"#), Some(BridgeMessage::Back));
     }
 
     #[test]

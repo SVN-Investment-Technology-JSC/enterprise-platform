@@ -25,6 +25,10 @@ pub struct PanelWindow {
     window: Window,
     internal: WebView,
     chat: Option<WebView>,
+    /// Trang xử lý hồ sơ (giai đoạn 2), tạo khi mở hồ sơ lần đầu.
+    case: Option<WebView>,
+    case_ready: bool,
+    pub case_deadline: Option<Instant>,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
     /// Đoạn cần mở khi trang chat sẵn sàng.
@@ -54,7 +58,7 @@ impl PanelWindow {
         let size = window.inner_size();
         let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false).internal;
         let internal = webview::internal(&window, &mut context, rect, proxy.clone())?;
-        Ok(PanelWindow { window, internal, chat: None, chat_ready: false, pending_open: None, chat_deadline: None, base: base.to_owned(), proxy, context })
+        Ok(PanelWindow { window, internal, chat: None, case: None, case_ready: false, case_deadline: None, chat_ready: false, pending_open: None, chat_deadline: None, base: base.to_owned(), proxy, context })
     }
 
     pub fn id(&self) -> WindowId {
@@ -102,6 +106,9 @@ impl PanelWindow {
         self.window.set_minimized(false);
         self.window.set_focus();
         webview::set_hidden(&self.internal, false);
+        if let Some(case) = &self.case {
+            webview::set_hidden(case, false);
+        }
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
             webview::post_json(chat, &visibility_message(true));
@@ -111,34 +118,100 @@ impl PanelWindow {
     pub fn hide(&self) {
         self.window.set_visible(false);
         webview::set_hidden(&self.internal, true);
+        if let Some(case) = &self.case {
+            webview::set_hidden(case, true);
+        }
         if let Some(chat) = &self.chat {
             webview::post_json(chat, &visibility_message(false));
             webview::set_hidden(chat, true);
         }
     }
 
-    /// Đặt lại vùng của hai WebView theo cỡ khung và việc trang chat có đang chiếm phần thân không.
+    /// Đặt lại vùng của các WebView theo cỡ khung và việc trang từ xa nào (chat / hồ sơ) đang chiếm phần thân.
     pub fn relayout(&self, panel: &Panel, chat: &ChatView) {
-        let shown = panel.chat_shown(chat) && self.chat.is_some();
+        let chat_shown = panel.chat_shown(chat) && self.chat.is_some();
+        let case_shown = panel.case_shown(self.case_ready) && self.case.is_some();
         let scale = self.window.scale_factor();
-        let l = layout(self.size(), scale, top_inset(scale), shown);
+        let l = layout(self.size(), scale, top_inset(scale), chat_shown || case_shown);
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
-        if let Some(chat_view) = &self.chat {
-            match l.chat {
+        for (view, shown) in [(&self.chat, chat_shown), (&self.case, case_shown)] {
+            let Some(view) = view else { continue };
+            match l.chat.filter(|_| shown) {
                 Some(rect) => {
-                    let _ = chat_view.set_bounds(webview::bounds(rect));
-                    let _ = chat_view.set_visible(true);
+                    let _ = view.set_bounds(webview::bounds(rect));
+                    let _ = view.set_visible(true);
                 }
                 None => {
-                    let _ = chat_view.set_visible(false);
+                    let _ = view.set_visible(false);
                 }
             }
         }
     }
 
+    /// Tạo WebView trang xử lý hồ sơ (lần đầu). `false` nếu không tạo được.
+    pub fn ensure_case(&mut self) -> bool {
+        if self.case.is_some() {
+            return true;
+        }
+        let size = self.size();
+        let scale = self.window.scale_factor();
+        let rect = layout(size, scale, top_inset(scale), true).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let owner = self.hwnd();
+        match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Case, self.proxy.clone()) {
+            Ok(view) => {
+                self.case = Some(view);
+                true
+            }
+            Err(error) => {
+                log::warn(&format!("không tạo được WebView trang hồ sơ: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Giao địa chỉ đổi phiên cho trang hồ sơ (chứa mã dùng một lần: không ghi nhật ký).
+    pub fn case_load(&mut self, url: &str) {
+        if let Some(view) = &self.case {
+            self.case_ready = false;
+            self.case_deadline = Some(Instant::now() + CHAT_LOAD_TIMEOUT);
+            if let Err(error) = view.load_url(url) {
+                log::warn(&format!("không mở được trang hồ sơ: {error}"));
+            }
+        }
+    }
+
+    pub fn mark_case_ready(&mut self) {
+        self.case_ready = true;
+        self.case_deadline = None;
+    }
+
+    pub fn case_ready(&self) -> bool {
+        self.case_ready
+    }
+
+    /// Đóng trang hồ sơ: về trang trống (giải phóng bộ nhớ của trang), ẩn.
+    pub fn close_case(&mut self) {
+        self.case_ready = false;
+        self.case_deadline = None;
+        if let Some(view) = &self.case {
+            let _ = view.set_visible(false);
+            let _ = view.load_url("about:blank");
+        }
+    }
+
+    pub fn case_webview(&self) -> Option<&WebView> {
+        self.case.as_ref()
+    }
+
     /// Đưa focus bàn phím vào trang đang hiện (sau khi sổ khung/đổi tab).
     pub fn focus_content(&self, panel: &Panel, chat: &ChatView) {
-        let target = if panel.chat_shown(chat) { self.chat.as_ref() } else { Some(&self.internal) };
+        let target = if panel.chat_shown(chat) {
+            self.chat.as_ref()
+        } else if panel.case_shown(self.case_ready) {
+            self.case.as_ref()
+        } else {
+            Some(&self.internal)
+        };
         if let Some(view) = target {
             let _ = view.focus();
         }
@@ -188,6 +261,7 @@ impl PanelWindow {
             let _ = chat.clear_all_browsing_data();
             let _ = chat.load_url("about:blank");
         }
+        self.close_case();
     }
 
     /// Trang chat báo sẵn sàng/đã đăng nhập: gửi đoạn đang chờ mở.

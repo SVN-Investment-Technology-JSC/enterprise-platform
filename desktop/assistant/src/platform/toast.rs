@@ -109,6 +109,12 @@ impl Platform for WinPlatform {
                             let _ = proxy.send_event(UserEvent::OpenChat(chat.clone()));
                         }
                     }
+                    // Hồ sơ quy trình: sổ khung ra ở trang xử lý (giai đoạn 2).
+                    ToastTarget::Case(instance_id) => {
+                        if let Some(proxy) = &proxy {
+                            let _ = proxy.send_event(UserEvent::OpenCase(instance_id.clone()));
+                        }
+                    }
                 }
                 Ok(())
             })
@@ -142,6 +148,18 @@ impl Platform for WinPlatform {
 
     fn chat_error(&self, message: &str) {
         self.send(UserEvent::ChatError(message.to_owned()));
+    }
+
+    fn open_case(&self, instance_id: &str) {
+        self.send(UserEvent::OpenCase(instance_id.to_owned()));
+    }
+
+    fn case_load(&self, url: &str) {
+        self.send(UserEvent::CaseLoad(Secret::new(url)));
+    }
+
+    fn case_error(&self, next: &str) {
+        self.send(UserEvent::CaseError(next.to_owned()));
     }
 
     fn idle_secs(&self) -> u64 {

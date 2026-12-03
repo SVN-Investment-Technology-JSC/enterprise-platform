@@ -78,6 +78,10 @@ pub enum PanelEvent {
     SelectTab(Tab),
     Pin(bool),
     Settings(bool),
+    /// Bấm toast/dòng chuông của hồ sơ quy trình: mở trang xử lý hồ sơ trong tab Thông báo (giai đoạn 2).
+    OpenCase(String),
+    /// Nút "Quay lại", tin `back`/`case-done` của trang hồ sơ, hoặc trang hồ sơ lỗi: về danh sách thông báo.
+    CloseCase,
 }
 
 /// Việc app cần làm sau một sự kiện.
@@ -93,6 +97,10 @@ pub struct PanelEffect {
     pub need_chat: bool,
     /// Bố cục đổi (tab/cài đặt) → đặt lại vùng của hai WebView.
     pub relayout: bool,
+    /// Cần mở trang xử lý hồ sơ này (tạo WebView hồ sơ nếu chưa có, xin phiên).
+    pub open_case: Option<String>,
+    /// Đóng trang hồ sơ (về danh sách).
+    pub close_case: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,11 +109,13 @@ pub struct Panel {
     pub pinned: bool,
     pub tab: Tab,
     pub settings_open: bool,
+    /// Hồ sơ quy trình đang mở trong tab Thông báo (giai đoạn 2).
+    pub case: Option<String>,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false }
+        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None }
     }
 }
 
@@ -159,7 +169,11 @@ impl Panel {
                 effect.open_chat = Some(target);
             }
             PanelEvent::SelectTab(tab) => {
-                effect.relayout = self.tab != tab || self.settings_open;
+                // Bấm lại tab Thông báo khi đang xem hồ sơ: về danh sách.
+                if tab == Tab::Notification && self.tab == Tab::Notification && self.case.take().is_some() {
+                    effect.close_case = true;
+                }
+                effect.relayout = self.tab != tab || self.settings_open || effect.close_case;
                 self.tab = tab;
                 self.settings_open = false;
                 if let Some(chat) = tab.chat() {
@@ -172,6 +186,21 @@ impl Panel {
                 effect.relayout = self.settings_open != open;
                 self.settings_open = open;
             }
+            PanelEvent::OpenCase(instance_id) => {
+                self.tab = Tab::Notification;
+                self.settings_open = false;
+                self.case = Some(instance_id.clone());
+                self.visible = true;
+                effect.show = true;
+                effect.relayout = true;
+                effect.open_case = Some(instance_id);
+            }
+            PanelEvent::CloseCase => {
+                if self.case.take().is_some() {
+                    effect.close_case = true;
+                    effect.relayout = true;
+                }
+            }
         }
         effect
     }
@@ -179,6 +208,11 @@ impl Panel {
     /// Trang chat có đang chiếm phần thân khung không (tab chat, không mở cài đặt, chat đã sẵn sàng).
     pub fn chat_shown(&self, chat: &ChatView) -> bool {
         self.tab.chat().is_some() && !self.settings_open && *chat == ChatView::Ready
+    }
+
+    /// Trang xử lý hồ sơ có đang chiếm phần thân khung không (tab Thông báo, đang mở hồ sơ, trang đã sẵn sàng).
+    pub fn case_shown(&self, case_ready: bool) -> bool {
+        self.tab == Tab::Notification && self.case.is_some() && !self.settings_open && case_ready
     }
 }
 
@@ -202,7 +236,7 @@ pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, chat_shown: bool) 
 }
 
 /// Phần thêm vào ảnh chụp trạng thái gửi trang nội bộ: `panel = {tab, pinned, large, settingsOpen, chatShown, chat, version}`.
-pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, chat: &ChatView, version: &str) -> serde_json::Value {
+pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, chat: &ChatView, case_ready: bool, version: &str) -> serde_json::Value {
     if let Some(object) = snapshot.as_object_mut() {
         object.insert(
             "panel".into(),
@@ -213,6 +247,8 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, c
                 "settingsOpen": panel.settings_open,
                 "chatShown": panel.chat_shown(chat),
                 "chat": chat,
+                // Hồ sơ đang mở trong khung: trang nội bộ hiện nút "Quay lại" trên thanh tab và thẻ "Đang mở hồ sơ…" khi chưa sẵn sàng.
+                "case": panel.case.as_ref().map(|id| serde_json::json!({"instanceId": id, "shown": panel.case_shown(case_ready)})),
                 "version": version,
             }),
         );
@@ -281,6 +317,31 @@ mod tests {
     }
 
     #[test]
+    fn mo_ho_so_trong_tab_thong_bao_va_quay_lai() {
+        let mut panel = Panel::default();
+        panel.handle(PanelEvent::SelectTab(Tab::Work));
+        let e = panel.handle(PanelEvent::OpenCase("PI-1".into()));
+        assert!(e.show && e.relayout && e.open_case.as_deref() == Some("PI-1"));
+        assert_eq!(panel.tab, Tab::Notification, "hồ sơ mở ở tab Thông báo");
+        assert!(panel.case_shown(true) && !panel.case_shown(false));
+        assert!(!panel.chat_shown(&ChatView::Ready));
+        // Sang tab chat rồi quay lại: hồ sơ vẫn mở.
+        panel.handle(PanelEvent::SelectTab(Tab::Internal));
+        assert!(!panel.case_shown(true));
+        let e = panel.handle(PanelEvent::SelectTab(Tab::Notification));
+        assert!(!e.close_case && panel.case_shown(true));
+        // Bấm lại tab Thông báo: về danh sách.
+        let e = panel.handle(PanelEvent::SelectTab(Tab::Notification));
+        assert!(e.close_case && panel.case.is_none());
+        panel.handle(PanelEvent::OpenCase("PI-2".into()));
+        let e = panel.handle(PanelEvent::CloseCase);
+        assert!(e.close_case && e.relayout && panel.case.is_none());
+        assert_eq!(panel.handle(PanelEvent::CloseCase), PanelEffect::default());
+        let v = ui_payload(serde_json::json!({}), &{ let mut p = Panel::default(); p.case = Some("PI-3".into()); p }, false, &ChatView::Loading, false, "1");
+        assert_eq!(v["panel"]["case"], serde_json::json!({"instanceId": "PI-3", "shown": false}));
+    }
+
+    #[test]
     fn bo_cuc_hai_webview() {
         let l = layout((630, 960), 1.5, 6, true);
         assert_eq!(l.internal, Rect::new(0, 6, 630, 66));
@@ -297,7 +358,8 @@ mod tests {
     fn them_trang_thai_khung_vao_anh_chup() {
         let mut panel = Panel::default();
         panel.handle(PanelEvent::SelectTab(Tab::Internal));
-        let v = ui_payload(serde_json::json!({"linked": true}), &panel, true, &ChatView::Ready, "0.3.7");
+        let v = ui_payload(serde_json::json!({"linked": true}), &panel, true, &ChatView::Ready, false, "0.3.7");
+        assert!(v["panel"]["case"].is_null());
         assert_eq!(v["linked"], true);
         assert_eq!(v["panel"]["tab"], "internal");
         assert_eq!(v["panel"]["chatShown"], true);

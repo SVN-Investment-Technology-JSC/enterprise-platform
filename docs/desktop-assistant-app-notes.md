@@ -15,6 +15,112 @@ Hợp đồng gốc: `docs/desktop-assistant.md`. File này liệt kê chỗ app
 5. `deviceToken` trả **một lần**; app lưu vào Credential Manager và không bao giờ ghi vào tệp, nhật ký hay thông báo lỗi.
 6. Hạn mức: app tối đa **1 kết nối websocket** mỗi máy; nối lại 1s…60s có độ lệch ngẫu nhiên.
 
+## Chat trong trợ lý, biểu tượng nổi, khung gộp, tự cập nhật, xử lý hồ sơ (mục 5 của hợp đồng)
+
+Nhánh `feat/desktop-chat-app`. Thiết kế đã chốt: **một** biểu tượng nổi (luôn hiện) + **một** khung (thanh tab Thông báo | Chat nội bộ |
+Chat công việc). Phần thuần có test: `chat.rs` (nhận diện đoạn chat/hồ sơ từ link, cầu nối, luật điều hướng/cửa sổ mới/tải tệp),
+`panel.rs` (thu/mở, tab, ghim, hồ sơ, bố cục WebView), `geometry.rs` (hít mép, nhớ vị trí theo màn hình, kéo về vùng nhìn thấy, khung
+cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubble.rs` (vẽ biểu tượng đúng DPI bằng tiny-skia), `update.rs`, `system.rs`
+(nhãn Windows, dò WebView2, luật shortcut Desktop), `engine.rs` (phiên web 5b, số chưa đọc chat, khử toast, tự cập nhật). Phần Windows:
+`src/platform/` (`bubble.rs` cửa sổ layered, `panel.rs` khung, `webview.rs` WebView con + cầu nối, `runtime.rs` WebView2, `tray.rs` vòng lặp).
+
+### Server cần đúng như hợp đồng (app dựa vào)
+
+1. `POST /api/auth/v1/desktop/web-session` trả `url` là **đường dẫn tương đối** bắt đầu bằng `/api/auth/v1/desktop/web-session/redeem?`
+   (app từ chối mọi dạng khác). 401 = khoá bị gỡ (app xử lý như `assistant.revoked`). `next` app gửi: `/desktop/chat?embed=1&tab=…[&conversation=|&work=]`
+   hoặc `/modules/procedure/desktop/xu-ly/<id>?embed=1`.
+2. Trang `/desktop/chat` gửi `unread` **chỉ khi đã đăng nhập** (app dùng `unread` để biết phiên chạy được và thôi đếm lần xin phiên lỗi;
+   hết hạn liên tiếp mà không có `unread` thì app xin lại chậm dần 3s/15s/60s/5 phút, tránh chạm giới hạn 30 lần/10 phút).
+3. Trang chat/hồ sơ gửi tin bằng `chrome.webview.postMessage(obj)` từ **đúng gốc ERP** (app bỏ tin từ gốc khác, kể cả iframe lạ).
+   App → trang: `PostWebMessageAsJson` (`e.data` là đối tượng): `{type:'open',tab,conversation?,work?}`, `{type:'visibility',visible}`.
+4. Đăng nhập hỏng trong khung: nếu web chuyển hướng tới `/login…`, `/auth/…`, `/sign-in` thì app chặn và tự xin phiên mới (không để
+   người dùng gõ mật khẩu trong khung).
+5. Xem trước/tải tệp: đường cùng gốc `/api/…`, `/files/…`, `…/preview`, `…/download` mở trong app (tải: đường có `/download` hoặc
+   `?download=1`; còn lại: cửa sổ xem của WebView2, có trình xem PDF; `blob:` của ERP cũng mở cửa sổ xem). Trang ERP khác (`/modules/…`,
+   `/dashboard`) và trang ngoài mở trình duyệt mặc định. Tệp `Content-Disposition: attachment` → hộp Lưu của Windows (mặc định
+   Downloads), xong có toast "Đã tải xong · Bấm để mở tệp". Tải từ **cửa sổ xem** của WebView2 dùng giao diện tải mặc định của WebView2.
+6. `GET /api/auth/v1/desktop/latest` `{version, sha256, size?}`: `version` là `major.minor.patch` (CI đặt `ASSISTANT_VERSION`), `sha256`
+   64 hex. `GET /api/auth/v1/desktop/installer` (không mã) trả đúng tệp có mã băm đó.
+
+### Hành vi đã làm
+
+- **Biểu tượng nổi**: cửa sổ Win32 layered (alpha từng điểm ảnh, bấm vào góc trong suốt lọt xuống dưới), `WS_EX_TOPMOST|TOOLWINDOW|NOACTIVATE`
+  (không ô thanh tác vụ, không lấy focus), vẽ lại ở đúng cỡ vật lý khi đổi DPI; kéo > 4px logic là kéo, nhỏ hơn là bấm; thả gần mép
+  (28px) hít vào mép (chừa 6px); nhớ `{monitor, fx, fy}` trong `settings.json`; đổi màn hình → giữ chỗ nếu còn nhìn thấy, không thì mép
+  phải giữa màn hình chính. Rê chuột: viền xanh. Chuột phải: Mở trợ lý / Mở SVN ERP trên trình duyệt / Cài đặt / Thoát trợ lý (hỏi).
+  Không dùng được cửa sổ trong suốt → nền trắng cắt tròn (vẫn kéo thả, luôn trên).
+- **Khung**: tao không viền + bóng DWM (`with_undecorated_shadow`), bo góc Win11 gọi động (Win10 góc vuông, vẫn có bóng), không ô thanh
+  tác vụ; chưa ghim thì nổi trên cùng như khung bật ra, ghim thì là cửa sổ thường. Đổi cỡ từ mọi cạnh (dải 5px trên cùng chừa cho viền
+  trên), nhớ cỡ theo `màn hình@DPI` (tối đa 16 mục), phóng to ≈70% vùng làm việc (≥960×720 nếu vừa). Thu: X, Esc, Alt+F4, bấm lại biểu
+  tượng, bấm ra ngoài (hook `EVENT_SYSTEM_FOREGROUND`; hộp Lưu, hộp thoại của app và cửa sổ xem tệp `msedgewebview2.exe` không tính là "ra
+  ngoài"). Kéo khung: giữ chuột ở chỗ trống thanh tab. Khung chưa từng mở thì chưa có WebView nào (RAM thấp); thu lại thì đặt
+  `MemoryUsageLevel::Low` cho các WebView.
+- **Chat**: WebView chat tạo khi mở tab chat lần đầu; số chưa đọc chat lấy từ tin `unread` (trước đó đếm theo thông báo chat trên máy);
+  huy hiệu = Thông báo + nội bộ + công việc. Toast chat → sổ khung đúng đoạn; không toast cho đoạn đang đọc khi khung hiện **và** được
+  chọn **và** trang báo `active` trùng đoạn **và** `visible`. Trang chưa sẵn sàng sau 25 giây → thẻ "Không tải được trang chat · Thử lại ·
+  Mở bằng trình duyệt". Gỡ liên kết/liên kết tài khoản khác → xoá cookie WebView (`clear_all_browsing_data`).
+- **Xử lý hồ sơ (5f)**: link `/procedures/instances/<id>` hoặc `/modules/procedure#workspace/<id>` → toast/dòng mở WebView thứ ba ở tab
+  Thông báo; `case-done` → về danh sách, mọi thông báo của hồ sơ đó thành đã đọc; `back`/nút Quay lại → về danh sách; lỗi/quá 25 giây →
+  mở hồ sơ trên trình duyệt (`/modules/procedure#workspace/<id>`).
+- **Tự cập nhật**: như hợp đồng 5e. Chống vòng lặp: chỉ khi `latest > đang chạy`; nhớ `updateAttempted` (bản đã thử cài) — vẫn chạy bản cũ
+  thì không tự thử lại bản đó; bấm "Kiểm tra bản mới" thì thử ngay (bỏ chờ rảnh tay). Bộ cài `--install --silent --update` chỉ đè khi
+  chính nó mới hơn (so `version.txt`), rồi chạy lại bản đã cài với `--first-run --silent --background`. Dòng "Đã cập nhật trợ lý lên bản X"
+  dựa vào `lastRunVersion` trong `settings.json`.
+- **Shortcut Desktop**: `SHGetKnownFolderPath(FOLDERID_Desktop)`, tên `SVN ERP.lnk`, trỏ bản đã cài, biểu tượng `icon.ico` (PNG gói trong ICO,
+  ghi cạnh bản cài). Cờ `desktop-shortcut.created` trong thư mục app. Luật (`system::desktop_shortcut_plan`, có test): có sẵn → không ghi đè;
+  `--update` và đã từng tạo → không tạo lại; còn lại → tạo. "Tạo lại shortcut ngoài Desktop" (khay, Cài đặt) thì ghi đè. Gỡ cài đặt chỉ xoá
+  shortcut Desktop khi có cờ (không xoá nhầm lối tắt cùng tên của người dùng). Chạy shortcut khi đang chạy → bản đang chạy đưa biểu tượng về
+  chỗ nhìn thấy và sổ khung.
+- **WebView2 Runtime**: dò `wry::webview_version()` + registry (HKLM, HKLM WOW6432Node, HKCU). Thiếu → tải Evergreen Bootstrapper
+  (`go.microsoft.com/fwlink/p/?LinkId=2124703`), kiểm Authenticode (`WinVerifyTrust`), chạy `/silent /install`, dò lại. Trong lúc cài/khi
+  không cài được: biểu tượng + huy hiệu + toast chạy bình thường; bấm biểu tượng hiện **menu rút gọn** (thông báo mới nhất, liên kết, mở chat/
+  ERP bằng trình duyệt, thử cài lại, thoát). Lưu ý: tab Thông báo cũng là trang HTML trong WebView2 nên khi thiếu runtime **không** hiện
+  được khung; menu rút gọn thay thế.
+- **Windows**: nhãn `os` gửi server + ghi nhật ký lúc khởi động (`windows 11 (23H2, build 22631.4460)`); Windows 7/8/8.1 → hộp báo + thoát mã 9
+  (nếu tệp chạy còn khởi động được: Rust hiện tại cần Windows 10 nên trên Windows 7 có thể không chạy nổi tới bước báo — script IT kiểm
+  trước). Manifest nhúng (PerMonitorV2→PerMonitor, supportedOS Win10, Common Controls 6) bằng `/MANIFEST:EMBED /MANIFESTINPUT` trong
+  `build.rs`. Chỉ dùng API có từ Windows 8.1 (vd `GetDpiForMonitor`, không dùng `GetDpiForWindow` của 1607) để chạy được Win10 1507.
+- **Giao diện nội bộ**: sáng/tối theo hệ thống, tắt hiệu ứng khi "Giảm chuyển động", font Be Vietnam Pro nhúng (dự phòng Segoe UI).
+
+### Cờ và mã thoát mới
+
+`--update` (cùng `--install --silent`): bộ cài tự cập nhật. Mã thoát thêm: **8** cài ngầm xong nhưng máy chưa có WebView2 và không cài
+được (app vẫn cài và chạy chế độ rút gọn); **9** Windows không hỗ trợ. Script: `-WebView2Installer <bản Standalone>` (cài offline), **14**
+không thấy tệp đó; thời gian chờ mặc định 900 giây.
+
+### Bộ nhớ/CPU (ƯỚC LƯỢNG, chưa đo trên Windows thật)
+
+| Trạng thái | RAM (tổng các tiến trình) | CPU |
+|---|---|---|
+| Chạy nền, chưa mở khung lần nào (chỉ biểu tượng + khay + realtime) | ~10–20 MB (chỉ `erp-assistant.exe`) | ~0% (chờ sự kiện; ping Engine.IO ~25s) |
+| Đã mở khung, tab Thông báo (WebView2: trình duyệt + GPU + mạng + 1 renderer) | +~70–110 MB | ~0% khi khung thu |
+| Đã mở chat (thêm renderer của trang `/desktop/chat`, socket realtime của web) | +~60–150 MB nữa (tuỳ web) | thấp; renderer chat giữ websocket |
+| Khung thu lại | các renderer được báo `MemoryUsageLevel::Low` (Windows có thể đẩy bớt ra trang đĩa) | — |
+
+Để đo trên máy thật: Task Manager → Chi tiết, cộng `erp-assistant.exe` và các `msedgewebview2.exe` có dòng lệnh chứa
+`SVN ERP Assistant\webview` (thư mục dữ liệu của app), đo ở 3 trạng thái trên sau 5 phút.
+
+### Chưa kiểm được trên Windows thật (cần thử trên Win10 cũ, Win10 22H2, Win11; Home/Pro; tài khoản thường)
+
+1. **Biểu tượng**: hiện đúng, nét ở 100/125/150/175%, kéo qua hai màn hình khác DPI vẫn nét và đúng chỗ; hít mép; rút màn hình phụ/đổi
+   độ phân giải/đổi chỗ thanh tác vụ → về chỗ nhìn thấy; bấm không lấy focus của ứng dụng đang dùng; chuột phải ra menu và menu tự đóng
+   khi bấm ra ngoài; luôn trên cả khi có cửa sổ "luôn trên" khác; RDP/VM (nền đặc khi không trong suốt được).
+2. **Khung**: sổ cạnh biểu tượng/lật bên; bấm ra ngoài thu (trừ khi ghim); Esc/X/Alt+F4 thu; đổi cỡ từ 4 cạnh + 4 góc (đặc biệt cạnh
+   trên với dải 5px), phóng to/thu nhỏ, nhớ cỡ theo màn hình/DPI; không nhấp nháy khi đổi cỡ; kéo khung bằng thanh tab; bo góc Win11.
+3. **Chat**: đăng nhập tự động qua web-session; đổi tab nội bộ/công việc tức thì; kéo thả tệp từ Explorer vào trang; dán ảnh (Ctrl+V);
+   tải tệp → hộp Lưu ở Downloads → toast mở tệp; xem ảnh/PDF trong cửa sổ xem (thanh công cụ PDF); `window.open`/`target=_blank` tới tệp
+   ERP và tới trang ngoài; menu chuột phải không có "Inspect", F12 không mở DevTools (bản release); phiên hết hạn → tự đăng nhập lại.
+4. **Toast**: chat → sổ khung đúng đoạn (kể cả bấm từ Trung tâm thông báo Win10/Win11); không toast đoạn đang đọc; Focus Assist bật thì
+   Windows giữ toast, huy hiệu vẫn tăng.
+5. **Hồ sơ quy trình**: toast/dòng chuông mở trang xử lý, `case-done` về danh sách và đánh dấu đã đọc, trang lỗi → trình duyệt.
+6. **Tự cập nhật**: tải, kiểm sha256, chờ rảnh 2 phút, cài, tự mở lại, giữ liên kết/cài đặt/vị trí; dòng "Đã cập nhật…"; nút "Kiểm tra
+   bản mới"; bản phát hành bị gắn nhầm số (không mới hơn) → không lặp.
+7. **WebView2**: Win10 cũ không có runtime → tự cài (có/không quyền admin), offline → menu rút gọn; script với `-WebView2Installer`.
+8. **Shortcut Desktop**: tạo khi cài (cả Desktop chuyển hướng OneDrive), không tạo lại sau khi xoá + tự cập nhật, "Tạo lại", chạy khi
+   đang chạy → sổ khung, gỡ cài đặt xoá.
+9. **Manifest/DPI**: `/MANIFEST:EMBED` qua `build.rs` chỉ kiểm được khi CI Windows link thật (`cargo check` không link).
+10. **Đo RAM/CPU** theo bảng trên.
+
 ## Cài tự động bằng tệp tải từ web (mã nằm trong tên tệp)
 
 **Cờ dòng lệnh** (không phân biệt hoa/thường): `--link-code <mã>` hoặc `--link-code=<mã>` (hoặc `svnerp-assistant://link?code=<mã>`), `--install`,

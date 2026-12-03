@@ -99,6 +99,35 @@
   }
   /* Đang mở cài đặt: tab vẫn đánh dấu chỗ sẽ quay về nhưng không nổi như đang xem. */
   body[data-view="settings"] .tab[aria-selected="true"] { background: transparent; }
+  /* Đang mở hồ sơ quy trình: nút "← Quay lại" ở đầu vùng phải; chỉ hiện chữ khi đủ rộng. */
+  .case-back { border: 0; background: var(--brand-soft); color: var(--brand); border-radius: 8px; height: 32px; padding: 0 10px 0 6px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; margin-right: 4px; transition: filter .12s; }
+  .case-back:hover { filter: brightness(.96); }
+  .case-back .lbl { display: none; }
+  @media (min-width: 760px) { .case-back .lbl { display: inline; } }
+  @media (max-width: 759px) { .case-back { width: 32px; padding: 0; justify-content: center; } }
+  /* Nút quay lại chiếm thêm ~38px: lùi các ngưỡng thu gọn thanh tab tương ứng. */
+  @media (min-width: 600px) and (max-width: 659px) {
+    body.has-case .tab .full { display: none; }
+    body.has-case .tab .short { display: inline; }
+  }
+  @media (min-width: 560px) and (max-width: 619px) {
+    body.has-case .tab { height: 36px; padding: 0 8px; gap: 0; }
+    body.has-case .tab .short { position: relative; top: 4px; }
+    body.has-case .tab .count { position: absolute; top: -1px; right: -3px; min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; box-shadow: 0 0 0 2px var(--surface); z-index: 1; }
+  }
+  @media (min-width: 450px) and (max-width: 499px) {
+    body.has-case .bar { gap: 0; padding: 0 3px 0 4px; }
+    body.has-case .tabs { gap: 1px; }
+    body.has-case .tab { padding: 0 6px; font-size: 12px; }
+    body.has-case .actions { gap: 0; }
+    body.has-case .icon-btn { width: 27px; height: 30px; }
+    body.has-case .icon-btn svg.i { width: 17px; height: 17px; }
+  }
+  @media (max-width: 419px) {
+    body.has-case .tab { padding: 0 4px; }
+    body.has-case .icon-btn { width: 25px; }
+    body.has-case .case-back { width: 27px; margin-right: 2px; }
+  }
 
   /* ---- phần thân: Thông báo / Cài đặt / thẻ chat thay thế ---- */
   .content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -248,6 +277,7 @@
   <nav class="tabs" role="tablist" id="tabs" aria-label="Khu vực"></nav>
   <div class="drag" aria-hidden="true"></div>
   <div class="actions">
+    <button class="case-back" id="caseBack" title="Quay lại danh sách thông báo" aria-label="Quay lại danh sách thông báo" hidden><svg class="i" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg><span class="lbl">Quay lại</span></button>
     <button class="icon-btn" id="openWeb" title="Mở SVN ERP trên trình duyệt" aria-label="Mở SVN ERP trên trình duyệt"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
     <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
     <button class="icon-btn" id="largeBtn" hidden></button>
@@ -264,7 +294,7 @@
   </div>
   <section class="view settings scroll" id="settings" hidden aria-label="Cài đặt"></section>
   <section class="view chat-view scroll" id="chat" hidden role="tabpanel"></section>
-  <div class="view" id="mockChat" hidden><div class="mock-chat">Mô phỏng: trang chat của web (WebView riêng do app đặt) nằm ở đây.<br>Trong app thật, trang nội bộ chỉ còn thanh tab cao 44px.</div></div>
+  <div class="view" id="mockChat" hidden><div class="mock-chat"><span id="mockWhat">Mô phỏng: trang chat của web (WebView riêng do app đặt) nằm ở đây.</span><br>Trong app thật, trang nội bộ chỉ còn thanh tab cao 44px.</div></div>
   <footer id="status"><span class="led"></span><span id="statusText">Đang tải…</span></footer>
 </div>
 
@@ -383,11 +413,21 @@
     return category ? category.unread || 0 : 0;
   }
 
-  // Phần thân đang hiện gì: 'settings' | 'notification' | 'legacy' (bản app cũ: danh sách mục chat) | 'chatShown' | 'chat' (thẻ thay thế).
+  function openCase() {
+    var p = panelOf();
+    return p && p.case && typeof p.case === 'object' ? p.case : null;
+  }
+
+  // Phần thân đang hiện gì: 'settings' | 'notification' | 'caseShown' / 'case' (hồ sơ quy trình đã phủ / đang mở)
+  // | 'legacy' (bản app cũ: danh sách mục chat) | 'chatShown' | 'chat' (thẻ thay thế).
   function currentView() {
     if (showSettings) return 'settings';
-    if (tab === 'notification') return 'notification';
     var p = panelOf();
+    if (tab === 'notification') {
+      var kase = openCase();
+      if (kase) return kase.shown === true ? 'caseShown' : 'case';
+      return 'notification';
+    }
     if (!p) return 'legacy';
     if (p.chatShown === true) return 'chatShown';
     return 'chat';
@@ -433,8 +473,11 @@
     render();
   }
 
-  function renderBar() {
+  function renderBar(view) {
     var p = panelOf();
+    var inCase = view === 'case' || view === 'caseShown';
+    $('caseBack').hidden = !inCase;
+    document.body.classList.toggle('has-case', inCase);
     TABS.forEach(function (t) {
       var parts = tabButtons[t.id];
       var selected = t.id === tab;
@@ -469,23 +512,26 @@
   function render() {
     if (!state) return;
     var focusedId = document.activeElement && document.activeElement.id;
-    renderBar();
     var view = currentView();
+    renderBar(view);
     document.body.setAttribute('data-view', view);
     var listView = view === 'notification' || view === 'legacy';
     $('notif').hidden = !listView;
     $('settings').hidden = view !== 'settings';
-    $('chat').hidden = view !== 'chat';
-    $('mockChat').hidden = !(view === 'chatShown' && isMock);
-    // Chat đang hiện: app đã co trang này còn thanh tab và đặt WebView chat ngay dưới; phần thân để trống.
-    $('content').hidden = view === 'chatShown' && !isMock;
-    $('status').hidden = view === 'chatShown';
+    var remoteShown = view === 'chatShown' || view === 'caseShown';
+    $('chat').hidden = !(view === 'chat' || view === 'case');
+    $('mockChat').hidden = !(remoteShown && isMock);
+    if (remoteShown && isMock) $('mockWhat').textContent = view === 'caseShown' ? 'Mô phỏng: trang xử lý hồ sơ quy trình của web (WebView riêng do app đặt) nằm ở đây.' : 'Mô phỏng: trang chat của web (WebView riêng do app đặt) nằm ở đây.';
+    // Chat/hồ sơ đang hiện: app đã co trang này còn thanh tab và đặt WebView của web ngay dưới; phần thân để trống.
+    $('content').hidden = remoteShown && !isMock;
+    $('status').hidden = remoteShown;
     var selected = tabButtons[tab] ? tabButtons[tab].button.id : '';
     $('notif').setAttribute('aria-labelledby', selected);
     $('chat').setAttribute('aria-labelledby', selected);
     if (listView) { renderUpdated(); renderBanner(); renderList(view === 'legacy' ? tabDef(tab).category : 'notification'); }
     else if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
     if (view === 'chat') renderChat();
+    if (view === 'case') renderCase();
     if (view === 'settings') renderSettings();
     renderStatus();
     if (focusedId && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();
@@ -614,6 +660,21 @@
       panel.appendChild(el('button', { class: 'primary', id: 'linkBtn', text: link.state === 'failed' ? 'Thử lại' : 'Liên kết tài khoản', onclick: function () { post({ cmd: 'link' }); } }));
     }
     container.appendChild(panel);
+  }
+
+  // Thẻ chờ trong lúc app mở trang xử lý hồ sơ quy trình (chưa phủ lên phần thân). Không hiện danh sách thông báo lúc này.
+  function renderCase() {
+    var box = $('chat');
+    box.textContent = '';
+    box.appendChild(el('div', { class: 'panel card', role: 'status' }, [
+      el('div', { class: 'kicker', text: 'Hồ sơ quy trình' }),
+      el('div', { class: 'spin big', 'aria-hidden': 'true' }),
+      el('p', { text: 'Đang mở hồ sơ…' }),
+      el('div', { class: 'actions-row' }, [
+        el('button', { class: 'ghost', id: 'caseBrowserBtn', text: 'Mở bằng trình duyệt', onclick: function () { post({ cmd: 'openInBrowser' }); } }),
+        el('button', { class: 'ghost', id: 'caseCloseBtn', text: 'Quay lại', onclick: function () { post({ cmd: 'closeCase' }); } })
+      ])
+    ]));
   }
 
   // Thẻ thay cho trang chat khi trang chat chưa (hoặc không thể) hiện.
@@ -759,6 +820,7 @@
   $('openWeb').addEventListener('click', function () { post({ cmd: 'openWeb' }); });
   $('pinBtn').addEventListener('click', function () { var p = panelOf(); post({ cmd: 'pin', pinned: !(p && p.pinned === true) }); });
   $('largeBtn').addEventListener('click', function () { post({ cmd: 'toggleLarge' }); });
+  $('caseBack').addEventListener('click', function () { post({ cmd: 'closeCase' }); });
   $('collapseBtn').addEventListener('click', function () { post({ cmd: 'collapse' }); });
   $('markAll').addEventListener('click', function () { post({ cmd: 'markAll', category: $('list').getAttribute('data-category') || 'notification' }); });
   // Giữ chuột trái vào chỗ trống của thanh tab (không phải nút/tab): app kéo khung đi.
@@ -817,7 +879,9 @@
       setTimeout(function () { m.update = { current: m.update.current, latest: m.update.current, state: 'upToDate', message: null }; mockPush(); }, 1200);
     }
     if (p) {
-      if (command.cmd === 'tab') p.tab = command.tab;
+      // App: bấm lại tab Thông báo khi đang mở hồ sơ là quay lại danh sách.
+      if (command.cmd === 'tab') { if (command.tab === 'notification' && p.tab === 'notification') p['case'] = null; p.tab = command.tab; }
+      if (command.cmd === 'closeCase') p['case'] = null;
       if (command.cmd === 'pin') p.pinned = command.pinned;
       if (command.cmd === 'toggleLarge') p.large = !p.large;
       if (command.cmd === 'settings') p.settingsOpen = command.open;
@@ -858,7 +922,7 @@
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 128 }, badgeTotal: 0,
       updatedTo: null, update: { current: '0.4.0', latest: '0.4.0', state: 'idle', message: null },
-      panel: { tab: 'notification', pinned: false, large: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, version: '0.4.0' },
+      panel: { tab: 'notification', pinned: false, large: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.4.0' },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, items: [
           { id: 'n1', title: 'Hồ sơ chờ bạn duyệt: PR-20261203-A099E3', body: 'Bước “Kế toán trưởng duyệt” đang chờ bạn xử lý.', occurredAt: iso(120), read: false },
@@ -903,6 +967,7 @@
     if (scenario === 'updated') m.updatedTo = '0.4.0';
     if (updates[scenario]) { updates[scenario].current = '0.4.0'; m.update = updates[scenario]; m.panel.settingsOpen = true; }
     if (scenario === 'empty') { m.categories.forEach(function (c) { c.items = []; c.unread = 0; }); m.chatUnread = { internal: 0, work: 0 }; }
+    if (scenario === 'case-loading' || scenario === 'case-shown') { m.panel.tab = 'notification'; m.panel['case'] = { instanceId: 'WF-20261203-0042', shown: scenario === 'case-shown' }; }
     if (chatStates[scenario]) { m.panel.chat = chatStates[scenario]; m.panel.tab = 'internal'; }
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
     if (params.get('pinned') === '1') m.panel.pinned = true;

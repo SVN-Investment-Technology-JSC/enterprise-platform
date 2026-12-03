@@ -51,6 +51,8 @@ pub enum UiCommand {
     CheckUpdate,
     /// Đóng dòng "Đã cập nhật trợ lý lên bản X".
     DismissUpdated,
+    /// Nút "Quay lại" khi đang xem trang xử lý hồ sơ: về danh sách thông báo.
+    CloseCase,
 }
 
 pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
@@ -89,6 +91,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "quit" => UiCommand::Quit,
         "checkUpdate" => UiCommand::CheckUpdate,
         "dismissUpdated" => UiCommand::DismissUpdated,
+        "closeCase" => UiCommand::CloseCase,
         _ => return None,
     })
 }
@@ -114,7 +117,7 @@ mod tests {
             ("toggleLarge", UiCommand::ToggleLarge), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
             ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
             ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
-            ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated),
+            ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase),
         ] {
             assert_eq!(parse_ui_command(&format!(r#"{{"cmd":"{text}"}}"#)), Some(command));
         }

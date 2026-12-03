@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{chat_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget};
+use erp_assistant::chat::{case_path, case_web_link, chat_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -205,7 +205,7 @@ impl App {
         if let Some(window) = &self.panel_window {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
-                let payload = ui_payload(value, &self.panel, self.is_large(), &view, APP_VERSION);
+                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), APP_VERSION);
                 window.push(&payload.to_string());
             }
         }
@@ -308,6 +308,24 @@ impl App {
         }
         if let (Some(target), Some(window)) = (effect.open_chat.clone(), self.panel_window.as_mut()) {
             window.open_chat(target);
+        }
+        if effect.close_case {
+            if let Some(window) = &mut self.panel_window {
+                window.close_case();
+            }
+        }
+        if let Some(instance_id) = effect.open_case.clone() {
+            let created = self.panel_window.as_mut().is_some_and(|w| w.ensure_case());
+            if created && snapshot.linked {
+                if let Some(window) = &mut self.panel_window {
+                    window.close_case();
+                }
+                self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+            } else {
+                // Chưa liên kết hoặc không tạo được WebView: mở hồ sơ trên web như cũ, khung về danh sách.
+                self.case_in_browser(&instance_id);
+                self.panel.handle(PanelEvent::CloseCase);
+            }
         }
         if effect.show {
             let rect = self.panel_rect();
@@ -451,12 +469,32 @@ impl App {
         self.refresh();
     }
 
+    /// Trang hồ sơ trong khung không dùng được: mở hồ sơ trên trình duyệt (hành vi cũ).
+    fn case_in_browser(&self, instance_id: &str) {
+        if let Some(url) = self.web(&case_web_link(instance_id)) {
+            toast::open_url(&url);
+        }
+    }
+
+    /// Đóng trang hồ sơ và mở nó trên trình duyệt (trang lỗi/quá giờ).
+    fn case_failed(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
+        if let Some(instance_id) = self.panel.case.clone() {
+            log::warn("trang xử lý hồ sơ không mở được, chuyển sang trình duyệt");
+            self.case_in_browser(&instance_id);
+        }
+        self.panel_event(target, PanelEvent::CloseCase);
+    }
+
     fn web(&self, path: &str) -> Option<String> {
         link_url(&self.base_url, path)
     }
 
     /// Mở tab đang chọn bằng trình duyệt (đúng đoạn chat nếu biết).
     fn open_tab_in_browser(&self) {
+        if let (Tab::Notification, Some(instance_id)) = (self.panel.tab, &self.panel.case) {
+            self.case_in_browser(instance_id);
+            return;
+        }
         let path = match self.panel.tab {
             Tab::Notification => "/dashboard".to_owned(),
             Tab::Internal => "/dashboard#chat".to_owned(),
@@ -555,11 +593,61 @@ impl App {
             }
             UiCommand::CheckUpdate => self.core.send(Command::CheckUpdate),
             UiCommand::DismissUpdated => self.core.send(Command::DismissUpdated),
+            UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
         }
     }
 
-    fn on_remote(&mut self, kind: Remote, request: RemoteRequest) {
-        if kind != Remote::Chat {
+    /// Tin/việc của trang xử lý hồ sơ (giai đoạn 2).
+    fn on_case(&mut self, target: &EventLoopWindowTarget<UserEvent>, request: RemoteRequest) {
+        match request {
+            RemoteRequest::Message(json) => match parse_bridge(&json) {
+                Some(BridgeMessage::Ready) => {
+                    if let Some(window) = &mut self.panel_window {
+                        window.mark_case_ready();
+                    }
+                    self.core.send(Command::CaseReady);
+                    self.refresh();
+                    let view = self.chat_view(&self.snapshot());
+                    if let Some(window) = &self.panel_window {
+                        window.focus_content(&self.panel, &view);
+                    }
+                }
+                Some(message @ BridgeMessage::CaseDone { .. }) => {
+                    self.core.send(Command::Bridge(message));
+                    self.panel_event(target, PanelEvent::CloseCase);
+                }
+                Some(BridgeMessage::Back) => self.panel_event(target, PanelEvent::CloseCase),
+                Some(BridgeMessage::SessionExpired) => {
+                    if let Some(instance_id) = self.panel.case.clone() {
+                        self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                    }
+                }
+                Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // `unread`/`active` chỉ có nghĩa với trang chat.
+                _ => {}
+            },
+            RemoteRequest::Popup(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.case_webview()) {
+                    webview::popup_in_page(view, &url);
+                }
+            }
+            RemoteRequest::Download(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.case_webview()) {
+                    webview::download_in_page(view, &url);
+                }
+            }
+            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::SessionExpired => {
+                if let Some(instance_id) = self.panel.case.clone() {
+                    self.core.send(Command::ChatSession { next: case_path(&instance_id) });
+                }
+            }
+        }
+    }
+
+    fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
+        if kind == Remote::Case {
+            self.on_case(target, request);
             return;
         }
         match request {
@@ -664,10 +752,15 @@ impl App {
 
     fn next_deadline(&self) -> Option<Instant> {
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
-        [self.save_size_at, self.keep_visible_at, chat].into_iter().flatten().min()
+        let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
+        [self.save_size_at, self.keep_visible_at, chat, case].into_iter().flatten().min()
     }
 
-    fn on_timers(&mut self) {
+    fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
+        let now = Instant::now();
+        if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
+            self.case_failed(target);
+        }
         let now = Instant::now();
         if self.save_size_at.is_some_and(|at| at <= now) {
             self.flush_size();
@@ -934,7 +1027,7 @@ pub fn run() {
                 }
                 state.refresh();
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(),
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(target),
             Event::WindowEvent { window_id, event, .. } => {
                 let is_panel = state.panel_window.as_ref().is_some_and(|w| w.id() == window_id);
                 if !is_panel {
@@ -994,7 +1087,18 @@ pub fn run() {
                     }
                     state.update_chat_focus();
                 }
-                UserEvent::Remote(kind, request) => state.on_remote(kind, request),
+                UserEvent::Remote(kind, request) => state.on_remote(target, kind, request),
+                UserEvent::OpenCase(instance_id) => state.panel_event(target, PanelEvent::OpenCase(instance_id)),
+                UserEvent::CaseLoad(url) => {
+                    if let Some(window) = &mut state.panel_window {
+                        window.case_load(url.expose());
+                    }
+                    drop(url);
+                }
+                UserEvent::CaseError(next) => {
+                    log::warn(&format!("không xin được phiên cho {next}"));
+                    state.case_failed(target);
+                }
                 UserEvent::ChatLoad(url) => {
                     if let Some(window) = &mut state.panel_window {
                         if window.has_chat() {

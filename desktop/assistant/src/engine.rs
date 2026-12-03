@@ -59,6 +59,8 @@ pub enum ToastTarget {
     List,
     /// Sổ khung ra ở tab chat, đúng đoạn chat (không mở trình duyệt).
     Chat(ChatTarget),
+    /// Sổ khung ra ở trang xử lý hồ sơ quy trình (giai đoạn 2).
+    Case(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +83,12 @@ pub trait Platform: Send + Sync {
     fn chat_reset(&self) {}
     /// Không xin được phiên chat (mạng/server lỗi; app tự thử lại): để khung hiện thẻ "không tải được".
     fn chat_error(&self, _message: &str) {}
+    /// Sổ khung ra ở trang xử lý hồ sơ quy trình `instance_id` (bấm dòng chuông/toast của hồ sơ).
+    fn open_case(&self, _instance_id: &str) {}
+    /// Địa chỉ đổi phiên cho WebView xử lý hồ sơ (chứa mã dùng một lần: KHÔNG ghi nhật ký).
+    fn case_load(&self, _url: &str) {}
+    /// Không mở được trang xử lý hồ sơ (`next` là trang đã xin): app mở hồ sơ bằng trình duyệt như cũ.
+    fn case_error(&self, _next: &str) {}
     /// Số giây người dùng không đụng bàn phím/chuột (để chỉ tự cập nhật khi rảnh).
     fn idle_secs(&self) -> u64 {
         u64::MAX
@@ -149,6 +157,8 @@ pub enum Command {
     ChatSession { next: String },
     /// Kết quả xin phiên (nội bộ).
     ChatSessionDone { next: String, result: Result<Secret, ApiError> },
+    /// Trang xử lý hồ sơ đã chạy được (thôi đếm lần xin phiên thất bại của trang hồ sơ).
+    CaseReady,
     SetPinned(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
@@ -272,9 +282,10 @@ struct State {
     /// Khung đang hiện + được chọn + đang hiện trang chat.
     chat_focused: bool,
     /// Đang xin phiên web.
-    chat_session_busy: bool,
+    /// Đang xin phiên: [khung chat, trang hồ sơ].
+    session_busy: [bool; 2],
     /// Số lần xin phiên liên tiếp chưa thấy trang chat chạy được (chặn vòng lặp hết hạn → xin lại).
-    chat_session_failures: u32,
+    session_failures: [u32; 2],
     update: UpdateView,
     updated_to: Option<String>,
 }
@@ -297,8 +308,8 @@ impl State {
             chat_active: None,
             chat_page_visible: false,
             chat_focused: false,
-            chat_session_busy: false,
-            chat_session_failures: 0,
+            session_busy: [false; 2],
+            session_failures: [0; 2],
             update: UpdateView { state: "idle", latest: None, message: None },
             updated_to: None,
         }
@@ -681,7 +692,7 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     state.chat_unread = None;
     state.chat_active = None;
     state.chat_page_visible = false;
-    state.chat_session_failures = 0;
+    state.session_failures = [0; 2];
     state.link = match message {
         Some(text) => LinkState::Failed(text.to_owned()),
         None => LinkState::Idle,
@@ -704,11 +715,17 @@ pub fn chat_session_delay(failures: u32) -> Duration {
     }
 }
 
-/// Xin phiên web cho khung chat (mục 5b), một lượt tại một thời điểm, chờ tăng dần khi thất bại liên tiếp.
+/// Phiên cho trang hồ sơ (ô 1) hay khung chat (ô 0).
+fn session_slot(next: &str) -> usize {
+    usize::from(next.starts_with(chat::CASE_PREFIX))
+}
+
+/// Xin phiên web cho khung chat/trang hồ sơ (mục 5b), mỗi loại một lượt tại một thời điểm, chờ tăng dần khi thất bại liên tiếp.
 fn request_chat_session(inner: &Arc<Inner>, next: String) {
+    let slot = session_slot(&next);
     let (token, delay) = {
         let mut state = inner.lock();
-        if state.chat_session_busy {
+        if state.session_busy[slot] {
             return;
         }
         let Some(token) = inner.deps.tokens.load().filter(|_| state.linked) else {
@@ -716,8 +733,8 @@ fn request_chat_session(inner: &Arc<Inner>, next: String) {
             inner.deps.platform.chat_reset();
             return;
         };
-        state.chat_session_busy = true;
-        (token, chat_session_delay(state.chat_session_failures))
+        state.session_busy[slot] = true;
+        (token, chat_session_delay(state.session_failures[slot]))
     };
     // `next` từ ngoài: chỉ nhận trang của trợ lý (`/desktop/...`), còn lại về trang chat mặc định.
     let next = if chat::is_assistant_page(&next) && crate::model::valid_link(&next) { next } else { chat::chat_path(&ChatTarget::tab(ChatTab::Internal)) };
@@ -825,6 +842,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut open_chat: Option<ChatTarget> = None;
     let mut chat_load: Option<Secret> = None;
     let mut chat_error: Option<String> = None;
+    let mut case_load: Option<Secret> = None;
+    let mut case_error: Option<String> = None;
+    let mut open_case: Option<String> = None;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
     {
@@ -833,8 +853,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::OpenNotice(id) => {
                 if let Some(item) = state.store.get(&id) {
                     // Tin chat: sổ khung ra đúng đoạn chat thay vì mở trình duyệt (mục 5d).
+                    let case = (item.notice.category == Category::Notification).then(|| chat::case_from_link(&item.notice.link)).flatten();
                     match ChatTab::of_category(item.notice.category).and_then(|_| chat::target_from_link(&item.notice.link)) {
                         Some(target) => open_chat = Some(target),
+                        // Hồ sơ quy trình: xử lý ngay trong khung (giai đoạn 2).
+                        None if case.is_some() => open_case = case,
                         None => open = link_url(&inner.cfg.base_url, &item.notice.link),
                     }
                 }
@@ -912,9 +935,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 let reading = chat_target.is_some()
                     && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
                 if !reading && policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
-                    let target = match chat_target {
-                        Some(target) => ToastTarget::Chat(target),
-                        None => ToastTarget::Link(notice.link.clone()),
+                    let case = (notice.category == Category::Notification).then(|| chat::case_from_link(&notice.link)).flatten();
+                    let target = match (chat_target, case) {
+                        (Some(target), _) => ToastTarget::Chat(target),
+                        (None, Some(instance_id)) => ToastTarget::Case(instance_id),
+                        (None, None) => ToastTarget::Link(notice.link.clone()),
                     };
                     toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target });
                 }
@@ -948,7 +973,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 BridgeMessage::Unread { internal, work } => {
                     state.chat_unread = Some((internal, work));
                     // Trang chat đã đăng nhập và chạy được: thôi đếm lần xin phiên thất bại.
-                    state.chat_session_failures = 0;
+                    state.session_failures[0] = 0;
                 }
                 BridgeMessage::Active { target, visible } => {
                     state.chat_active = Some(target);
@@ -965,7 +990,21 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     inner.changed();
                     return;
                 }
-                BridgeMessage::Ready => {}
+                BridgeMessage::Ready | BridgeMessage::Back => {}
+                // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
+                BridgeMessage::CaseDone { instance_id, action } => {
+                    let ids: Vec<String> = state
+                        .store
+                        .list_window(Category::Notification, usize::MAX)
+                        .into_iter()
+                        .filter(|item| chat::case_from_link(&item.notice.link).as_deref() == Some(instance_id.as_str()))
+                        .map(|item| item.notice.id.clone())
+                        .collect();
+                    for id in ids {
+                        state.store.mark_read(&id);
+                    }
+                    log::info(&format!("đã xử lý hồ sơ trong khung ({})", action.unwrap_or_default()));
+                }
             },
             Command::ChatFocus(focused) => state.chat_focused = focused,
             Command::ChatSession { next } => {
@@ -974,12 +1013,29 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 inner.changed();
                 return;
             }
+            Command::CaseReady => state.session_failures[1] = 0,
+            Command::ChatSessionDone { next, result } if session_slot(&next) == 1 => {
+                state.session_busy[1] = false;
+                match result {
+                    Ok(url) if state.linked => {
+                        state.session_failures[1] = state.session_failures[1].saturating_add(1);
+                        case_load = Some(url);
+                    }
+                    Ok(_) => {}
+                    Err(ApiError::Unauthorized) => revoke = true,
+                    Err(error) => {
+                        // Trang hồ sơ không mở được: không tự thử lại, mở hồ sơ trên trình duyệt như cũ.
+                        log::warn(&format!("không xin được phiên cho trang hồ sơ: {error}"));
+                        case_error = Some(next);
+                    }
+                }
+            }
             Command::ChatSessionDone { next, result } => {
-                state.chat_session_busy = false;
+                state.session_busy[0] = false;
                 match result {
                     Ok(url) if state.linked => {
                         // Đếm tới khi trang chat báo `unread` (đã đăng nhập được), để phiên hỏng liên tục không bị xin dồn dập.
-                        state.chat_session_failures = state.chat_session_failures.saturating_add(1);
+                        state.session_failures[0] = state.session_failures[0].saturating_add(1);
                         chat_load = Some(url);
                     }
                     Ok(_) => {}
@@ -990,7 +1046,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                             ApiError::Network(_) => "Không kết nối được máy chủ. Trợ lý sẽ tự thử lại.".to_owned(),
                             _ => "Máy chủ chưa mở được chat. Trợ lý sẽ tự thử lại.".to_owned(),
                         });
-                        state.chat_session_failures = state.chat_session_failures.saturating_add(1);
+                        state.session_failures[0] = state.session_failures[0].saturating_add(1);
                         if state.linked {
                             // Mạng/server lỗi: tự thử lại theo thời gian chờ tăng dần.
                             drop(state);
@@ -1037,6 +1093,15 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if let Some(message) = chat_error {
         inner.deps.platform.chat_error(&message);
+    }
+    if let Some(url) = case_load {
+        inner.deps.platform.case_load(url.expose());
+    }
+    if let Some(next) = case_error {
+        inner.deps.platform.case_error(&next);
+    }
+    if let Some(instance_id) = open_case {
+        inner.deps.platform.open_case(&instance_id);
     }
     for toast in toasts {
         inner.deps.platform.toast(toast);

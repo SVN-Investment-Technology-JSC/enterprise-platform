@@ -202,13 +202,13 @@ trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã d
   app nới cửa sổ thêm 30 mục. Hết mục trên máy mà server còn thì app lấy trang cũ hơn (`before`), hợp vào kho (phần vượt 200 mục chỉ giữ
   trong bộ nhớ, không ghi đĩa), rồi gửi lại trạng thái. Ảnh chụp trạng thái cho mỗi mục gồm `items` (chỉ phần cửa sổ, mới → cũ),
   `hasMore` (còn mục chưa hiện, trên máy hoặc trên server), `loadingMore` (đang lấy từ server). Số chưa đọc luôn tính trên TOÀN BỘ kho.
-- Mở từ biểu tượng khay (bấm trái hoặc mục "Mở danh sách thông báo").
+- Là tab **Thông báo** của khung trợ lý (mục 5d): mở bằng bấm biểu tượng nổi, menu "Mở trợ lý", hoặc khay (dự phòng).
 - Ba tab: **Thông báo**, **Chat nội bộ**, **Chat công việc**, mỗi tab có số chưa đọc. Mới nhất ở trên, nhóm theo ngày.
 - Bấm một mục: mở `link` trong trình duyệt, đánh dấu đã đọc. Có "Đánh dấu đã đọc tất cả" theo tab.
 - Lưu cục bộ (tối đa 200 mục mỗi tab, tệp JSON ở `%LOCALAPPDATA%\SVN ERP Assistant`), còn sau khi tắt máy.
 - Cài đặt: bật/tắt **hiện thông báo Windows** theo từng mục; tạm dừng báo 1 giờ / tới ngày mai; tự chạy khi bật máy; gỡ liên kết.
-- Giao diện là trang HTML nhúng trong app, mở bằng WebView2 **khi cần** và đóng hẳn khi tắt cửa sổ (không tốn RAM lúc chạy nền).
-  Máy chưa có WebView2 thì mở danh sách trên web thay thế.
+- Giao diện là trang HTML nhúng trong app (WebView2), tạo khi sổ khung lần đầu; khung thu lại thì giảm bộ nhớ của WebView.
+  Máy chưa có WebView2 thì menu rút gọn ở biểu tượng nổi (mục 5g).
 
 ## 5. Chat ngay trong trợ lý (thay Zalo)
 
@@ -217,7 +217,7 @@ trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuôn
 
 ### 5a. Không viết lại chat: nhúng trang chat của web
 
-- Web có trang riêng **`/desktop/chat`** (app `web`), chỉ có chat, không khung phân hệ, dùng lại đúng component chat của web
+- Web có trang riêng **`/desktop/chat`** (app `web`; trợ lý luôn mở với `&embed=1` để trang ẩn thanh tab riêng), chỉ có chat, không khung phân hệ, dùng lại đúng component chat của web
   (chat nội bộ của `feature-chat`, chat công việc như `/dashboard#chat/work/...`). Tham số: `?tab=internal|work`,
   `&conversation=<id>` (chat nội bộ) hoặc `&work=<entityId>` (chat công việc). Trang đổi được tab/đoạn chat mà không tải lại.
 - Trang biết mình chạy trong trợ lý khi có `window.chrome.webview` (WebView2). Khi đó: KHÔNG xin quyền Notification, KHÔNG đăng ký
@@ -237,7 +237,7 @@ trả lời, ghim, nhắc việc, đã xem/chưa đọc…). Thông báo (chuôn
 
 1. App: `POST /api/auth/v1/desktop/web-session` (Authorization: Bearer khoá thiết bị, body `{ next?: string }`) → `{ url }`, trong đó
    `url = /api/auth/v1/desktop/web-session/redeem?code=<mã dùng một lần>` (mã sống 60 giây, chỉ lưu băm). `next` chỉ nhận đường dẫn
-   bắt đầu bằng `/desktop/chat` (mặc định `/desktop/chat`).
+   bắt đầu bằng `/desktop/chat` hoặc `/modules/procedure/desktop/xu-ly/` (mặc định `/desktop/chat`).
 2. App cho WebView mở `url` (cùng origin ERP). Server đổi mã → tạo phiên web của đúng người sở hữu máy, đặt cookie như đăng nhập
    thường (ep_access, ep_refresh, ep_csrf…), rồi chuyển hướng 303 tới `next`. Mã sai/hết hạn/đã dùng → 303 tới
    `/desktop/chat?expired=1` (trang báo app qua `session-expired`).
@@ -251,29 +251,74 @@ Socket của trang `/desktop/chat` mang phiên có `desktop_device_id`. Realtime
 đang mở web" (mục 2: `alert`), để chat vẫn bắn toast khi người dùng không nhìn vào cửa sổ chat. Việc khử toast trùng cho đoạn chat
 đang đọc do app làm theo tin `active` (5a).
 
-### 5d. App: bong bóng chat và cửa sổ chat
+### 5d. App: MỘT biểu tượng nổi + MỘT khung (thiết kế đã chốt)
 
-- **Bong bóng**: cửa sổ nhỏ tròn (~56px), không viền, nền trong suốt, luôn nằm trên, không có ô ở thanh tác vụ, kéo thả tự do trên
-  màn hình, thả gần mép thì hít vào mép, nhớ vị trí (theo màn hình; màn hình đổi/độ phân giải đổi thì kéo về vùng nhìn thấy).
-  Hiện logo SVN ERP và huy hiệu số tin chưa đọc (nội bộ + công việc, quá 99 thì `99+`; 0 thì ẩn huy hiệu). Bấm (không kéo) → mở/ẩn
-  cửa sổ chat ngay cạnh bong bóng. Chuột phải → menu: Mở chat, Mở SVN ERP trên trình duyệt, Ẩn bong bóng, Cài đặt. Có cài đặt
-  "Hiện bong bóng chat" (mặc định bật) trong cửa sổ trợ lý và menu khay.
-- **Cửa sổ chat**: WebView2 tải `/desktop/chat` qua mục 5b, tạo NGAY khi app khởi động và ẩn (để số chưa đọc chạy realtime và
-  mở tức thì); đóng = ẩn, không huỷ. Có nút "Mở SVN ERP trên trình duyệt". Hỗ trợ: kéo thả tệp từ Windows vào, dán ảnh, tải tệp
-  về (hộp Lưu của Windows, mặc định thư mục Downloads), mở ảnh/tệp, mở liên kết ngoài bằng trình duyệt mặc định.
-  Tắt menu chuột phải "Inspect", tắt phím F12 trong bản phát hành.
-- **Toast chat**: bấm toast của tin chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → mở cửa sổ chat
-  đúng đoạn đó (`{type:'open'}`), KHÔNG mở trình duyệt. Thông báo chuông giữ hành vi cũ (mở web).
-- **Không bắn toast** cho tin thuộc đoạn chat đang mở trong cửa sổ chat khi cửa sổ đang hiện và đang được chọn (focus).
-- Cửa sổ danh sách 3 mục: tab "Chat nội bộ" và "Chat công việc" có nút "Mở chat"; bấm một dòng chat → mở cửa sổ chat đúng đoạn.
+"Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Đóng khung và thu
+khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biến mất xuống khay/thanh tác vụ.
+
+- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn ~56px (theo DPI), không viền, nền trong suốt, luôn trên
+  cùng, không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
+  Chat công việc** (`99+`; 0 thì ẩn). Kéo thả tự do (phân biệt kéo với bấm), thả gần mép thì hít mép, nhớ vị trí theo màn hình.
+  Mặc định lần đầu: mép phải, giữa chiều cao màn hình chính. Màn hình/DPI/đa màn hình đổi hoặc rút màn hình phụ: tâm còn trong vùng
+  nhìn thấy thì giữ chỗ, không thì về mép phải giữa màn hình chính. Bấm → sổ/thu khung. Chuột phải → menu: Mở trợ lý, Mở SVN ERP trên
+  trình duyệt, Cài đặt, Thoát trợ lý (hỏi xác nhận "Thoát trợ lý? Bạn sẽ không nhận thông báo và tin nhắn cho tới khi mở lại").
+  Thoát là cách duy nhất để tắt; tự chạy cùng Windows nên lần đăng nhập sau tự hiện lại.
+- **Khung** (một cửa sổ, sổ ra cạnh biểu tượng, lật bên khi sát mép, cỡ lớn thì neo về phía có chỗ, không tràn màn hình): thanh tab
+  trên cùng do app vẽ (trang nội bộ, cao 44px): **Thông báo | Chat nội bộ | Chat công việc**, mỗi tab có số chưa đọc; nút Mở SVN ERP
+  trên trình duyệt, Ghim, Phóng to/Thu nhỏ, Cài đặt, Thu (X).
+  - Tab Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở web đúng việc như cũ (hồ sơ quy trình: mục 5f).
+  - Hai tab chat = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
+    `{type:'open', tab, ...}`. WebView chat tạo khi cần (mở tab chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
+  - Thu khung: nút X, Esc, bấm lại biểu tượng, và bấm ra ngoài (trừ khi đang **ghim**). Ghim: khung ở lại khi bấm ra ngoài.
+  - Kéo đổi cỡ từ mọi cạnh/góc (tối thiểu 360×480, tối đa vùng làm việc); "Phóng to" ≈ 70% vùng làm việc (ít nhất 960×720 nếu vừa),
+    bấm lại về cỡ trước. Nhớ cỡ và trạng thái phóng to theo màn hình + DPI; kéo ra ngoài vùng nhìn thấy thì tự kéo vào. Bố cục bên
+    trong trang chat do web quyết định theo độ rộng.
+  - Trang chat: kéo thả tệp từ Windows tới được trang, dán ảnh, tải tệp (hộp Lưu của Windows, mặc định Downloads; xong có toast bấm
+    để mở tệp), xem trước ảnh/PDF/tệp cùng gốc ERP ngay trong app (cửa sổ xem của WebView2, có trình xem PDF), liên kết ngoài và trang
+    ERP khác (`/modules/...`, `/dashboard`) mở bằng trình duyệt mặc định. Tắt "Inspect"/F12 trong bản phát hành.
+- **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
+  Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
+- **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không
+  mở trình duyệt; toast hồ sơ quy trình → mục 5f; chuông khác → mở web như cũ. Không bắn toast cho tin thuộc đoạn chat đang mở khi
+  khung đang hiện và đang được chọn (tin `active`). Toast không hiện được (Focus Assist...) thì số trên biểu tượng vẫn tăng.
+- **Shortcut "SVN ERP" ngoài Desktop** (thư mục Desktop thật, kể cả khi OneDrive chuyển hướng), cùng Start Menu: tạo khi cài lần đầu
+  và khi cài ngầm; tự cập nhật không tạo lại nếu người dùng đã xoá; chạy shortcut khi trợ lý đang chạy → bản đang chạy đưa biểu tượng
+  về chỗ nhìn thấy và sổ khung. Gỡ cài đặt xoá cả shortcut Desktop.
 
 ### 5e. Tự cập nhật
 
-- Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`.
+- Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
+  CI đặt khi dựng (`<major.minor của Cargo.toml>.<số lần chạy CI>`), app dùng đúng số này cho so sánh, `appVersion` và Cài đặt.
 - `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
-- App kiểm lúc khởi động (sau 1 phút) và mỗi 6 giờ; bản mới hơn (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm
-  `sha256`, ghi tệp tạm cạnh bản cài, chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt, danh sách,
-  vị trí bong bóng. Sai `sha256` → bỏ, thử lại lần sau. Không tự cập nhật khi người dùng đang gõ trong chat (chờ tới khi rảnh 2 phút).
+- App kiểm lúc khởi động (sau 1 phút), mỗi 6 giờ, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
+  đang chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài,
+  chờ người dùng rảnh tay 2 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
+  danh sách, vị trí biểu tượng, cỡ khung. Sai `sha256` → bỏ tệp, thử lại lần sau. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại
+  bản đó (chống vòng lặp), chỉ thử khi người dùng bấm "Kiểm tra bản mới". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài.
+- Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
+  đang chạy: X · Bản mới nhất: Y" và trạng thái ngắn (đang kiểm tra / đang tải / chờ rảnh tay / đang cài / mới nhất / lỗi).
+
+### 5f. Xử lý hồ sơ quy trình ngay trong khung (giai đoạn 2)
+
+- Thông báo chuông của hồ sơ quy trình: link `/procedures/instances/<instanceId>` hoặc `/modules/procedure#workspace/<instanceId>`
+  (loại khác vẫn mở trình duyệt). Bấm toast hoặc bấm dòng ở tab Thông báo → sổ khung, WebView thứ ba tải
+  `/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` qua web-session (`next` bắt đầu bằng `/modules/procedure/desktop/xu-ly/`).
+  Thanh tab giữ nguyên, có nút "Quay lại" (bấm lại tab Thông báo cũng là quay lại).
+- Cầu nối như 5a, thêm `{type:'case-done', instanceId, action}` (xử lý xong → quay về danh sách, đánh dấu mọi thông báo của hồ sơ đó
+  đã đọc) và `{type:'back'}`. Kéo thả, tải tệp, xem trước tệp, `open-external`, `session-expired` dùng chung với khung chat.
+- Trang không mở được (xin phiên lỗi, quá 25 giây chưa `ready`, chưa có WebView2, chưa liên kết) → mở hồ sơ trên trình duyệt như cũ.
+
+### 5g. Tương thích Windows và hạ cấp mềm
+
+- Mọi bản Windows 10 (kể cả 1507–1803) và Windows 11, Home/Pro, tài khoản thường (không admin). Windows 7/8/8.1: bộ cài báo "Không hỗ
+  trợ Windows này" và thoát mã 9. App gửi `os` dạng `windows 11 (23H2, build 22631.4460)` / `windows 10 (1809, build 17763)`.
+- Thiếu WebView2 Runtime (Win10 cũ): dò bằng API + registry EdgeUpdate `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}` (per-machine, per-user),
+  tự cài Evergreen Bootstrapper chính thức (`/silent /install`, per-user được, kiểm chữ ký Authenticode); không cài được (offline/chặn)
+  → biểu tượng nổi + huy hiệu + toast vẫn chạy, bấm biểu tượng hiện menu rút gọn (thông báo mới nhất, mở chat/ERP bằng trình duyệt,
+  thử cài lại). Cài ngầm cho IT: thiếu WebView2 mà không cài được → thoát mã 8 (app vẫn được cài và chạy). Script IT nhận
+  `-WebView2Installer <đường dẫn bản Standalone>` để cài offline.
+- API chỉ có ở bản mới (bo góc DWM của Win11...) gọi động, lỗi thì bỏ qua. Cửa sổ trong suốt không dùng được (RDP/VM/driver cũ) →
+  biểu tượng nền đặc cắt tròn, vẫn kéo thả và luôn trên. DPI PerMonitorV2 qua manifest nhúng.
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 

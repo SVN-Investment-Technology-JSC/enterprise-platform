@@ -337,6 +337,9 @@ struct Recorder {
     /// Giây rảnh giả (mặc định 0: người dùng đang dùng máy).
     idle: AtomicU64,
     updates: Mutex<Vec<(std::path::PathBuf, Vec<u8>)>>,
+    cases: Mutex<Vec<String>>,
+    case_loads: Mutex<Vec<String>>,
+    case_errors: Mutex<Vec<String>>,
 }
 
 impl Platform for Recorder {
@@ -360,6 +363,15 @@ impl Platform for Recorder {
     }
     fn idle_secs(&self) -> u64 {
         self.idle.load(Ordering::SeqCst)
+    }
+    fn open_case(&self, instance_id: &str) {
+        self.cases.lock().unwrap().push(instance_id.to_owned());
+    }
+    fn case_load(&self, url: &str) {
+        self.case_loads.lock().unwrap().push(url.to_owned());
+    }
+    fn case_error(&self, next: &str) {
+        self.case_errors.lock().unwrap().push(next.to_owned());
     }
     fn apply_update(&self, installer: &std::path::Path) {
         let bytes = std::fs::read(installer).unwrap_or_default();
@@ -1295,4 +1307,56 @@ fn bam_kiem_tra_ban_moi_khi_da_moi_nhat() {
     assert_eq!(json["update"]["current"], erp_assistant::model::APP_VERSION);
     assert_eq!(json["update"]["latest"], erp_assistant::model::APP_VERSION);
     assert_eq!(json["update"]["state"], "upToDate");
+}
+
+// ---------------------------------------------------------------- giai đoạn 2: xử lý hồ sơ quy trình trong khung
+
+#[test]
+fn thong_bao_ho_so_quy_trinh_mo_trang_xu_ly_trong_khung() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "case-open");
+    link_and_connect(&harness);
+    harness.rec.opened.lock().unwrap().clear();
+    let case = json!({"id": "p-1", "category": "notification", "title": "Hồ sơ chờ bạn duyệt", "link": "/procedures/instances/PI-77", "occurredAt": "2026-12-03T10:42:00.000Z", "alert": true});
+    let other = json!({"id": "p-2", "category": "notification", "title": "Lịch điều xe", "link": "/modules/fleet#trip/9", "occurredAt": "2026-12-03T10:43:00.000Z", "alert": false});
+    let same_case = json!({"id": "p-3", "category": "notification", "title": "Nhắc lại", "link": "/modules/procedure#workspace/PI-77", "occurredAt": "2026-12-03T10:44:00.000Z", "alert": false});
+    server.send_event("assistant.notice", case);
+    server.send_event("assistant.notice", other);
+    server.send_event("assistant.notice", same_case);
+    wait_until("ba thông báo", 5, || harness.core().unread_total() == 3);
+    wait_until("toast hồ sơ", 3, || harness.toasts().iter().any(|t| t.title == "Hồ sơ chờ bạn duyệt"));
+    let toast = harness.toasts().into_iter().find(|t| t.title == "Hồ sơ chờ bạn duyệt").unwrap();
+    assert_eq!(toast.target, ToastTarget::Case("PI-77".into()), "bấm toast: sổ khung ở trang xử lý");
+
+    harness.core().send(Command::OpenNotice("p-1".into()));
+    wait_until("mở hồ sơ trong khung", 3, || harness.rec.cases.lock().unwrap().len() == 1);
+    assert_eq!(harness.rec.cases.lock().unwrap()[0], "PI-77");
+    assert!(harness.rec.opened.lock().unwrap().is_empty(), "không mở trình duyệt");
+    // Loại khác: vẫn mở trình duyệt.
+    harness.core().send(Command::OpenNotice("p-2".into()));
+    wait_until("mở web", 3, || harness.rec.opened.lock().unwrap().len() == 1);
+
+    // Trang xử lý xin phiên riêng (không chặn khung chat), `next` là trang hồ sơ.
+    harness.core().send(Command::ChatSession { next: erp_assistant::chat::case_path("PI-77") });
+    harness.core().send(Command::ChatSession { next: "/desktop/chat?embed=1&tab=internal".into() });
+    wait_until("trang hồ sơ nhận địa chỉ đổi mã", 5, || harness.rec.case_loads.lock().unwrap().len() == 1);
+    wait_until("khung chat cũng nhận", 5, || harness.rec.chat_loads.lock().unwrap().len() == 1);
+    let nexts: Vec<Value> = server.state.lock().unwrap().web_sessions.iter().map(|(_, body)| body["next"].clone()).collect();
+    assert!(nexts.contains(&json!("/modules/procedure/desktop/xu-ly/PI-77?embed=1")), "{nexts:?}");
+
+    // Xử lý xong: mọi thông báo của hồ sơ đó thành đã đọc, thông báo khác giữ nguyên.
+    harness.core().send(Command::Bridge(BridgeMessage::CaseDone { instance_id: "PI-77".into(), action: Some("approve".into()) }));
+    wait_until("đánh dấu đã đọc", 3, || harness.core().unread_total() == 0);
+}
+
+#[test]
+fn trang_ho_so_xin_phien_loi_thi_mo_trinh_duyet_khong_thu_lai() {
+    let server = Server::start(|srv| srv.web_session_status = 500);
+    let harness = Harness::with_token(&server, "case-error", Some(TOKEN));
+    harness.core().send(Command::ChatSession { next: erp_assistant::chat::case_path("PI-1") });
+    wait_until("báo lỗi trang hồ sơ", 5, || harness.rec.case_errors.lock().unwrap().len() == 1);
+    assert_eq!(harness.rec.case_errors.lock().unwrap()[0], "/modules/procedure/desktop/xu-ly/PI-1?embed=1");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(server.state.lock().unwrap().web_sessions.len(), 1, "không tự thử lại");
+    assert!(harness.core().is_linked());
 }

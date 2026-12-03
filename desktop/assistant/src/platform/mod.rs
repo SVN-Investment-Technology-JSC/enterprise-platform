@@ -64,6 +64,12 @@ pub enum UserEvent {
     ShowPanel(Option<Tab>),
     /// Sổ khung ra ở tab chat, đúng đoạn (toast chat, dòng chat).
     OpenChat(ChatTarget),
+    /// Sổ khung ra ở trang xử lý hồ sơ quy trình (toast/dòng chuông của hồ sơ).
+    OpenCase(String),
+    /// Địa chỉ đổi phiên cho trang hồ sơ (chứa mã dùng một lần).
+    CaseLoad(Secret),
+    /// Không xin được phiên cho trang hồ sơ: mở hồ sơ bằng trình duyệt.
+    CaseError(String),
     /// Bản chạy sau chuyển việc sang bản đang chạy.
     Forwarded(StartupAction),
     /// Lệnh từ trang nội bộ (thanh tab + Thông báo).
