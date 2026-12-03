@@ -17,6 +17,7 @@ const dispatch = (id: string, vehicleId: string, startAt: string, endAt: string,
   passengers: null,
   requesterUserId: null,
   requesterName: null,
+  projects: [],
   note: null,
   status: 'ACTIVE',
   createdBy: 'u',
@@ -62,5 +63,6 @@ describe('nhãn', () => {
     expect(dispatchSummary({ destination: 'Tây Ninh', purpose: 'x', driverName: 'Tài' })).toBe('Tây Ninh · Tài');
     expect(dispatchSummary({ destination: null, purpose: 'Kiểm định', driverName: null })).toBe('Kiểm định');
     expect(dispatchSummary({ destination: null, purpose: null, driverName: null })).toBe('Điều xe');
+    expect(dispatchSummary({ destination: 'Tây Ninh', purpose: null, driverName: 'Tài', projects: [{ code: 'DA-1', name: 'A' }, { code: '', name: 'Dự án B' }] })).toBe('Tây Ninh · Tài · DA-1, Dự án B');
   });
 });

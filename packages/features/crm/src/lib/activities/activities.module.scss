@@ -31,7 +31,7 @@
   background: transparent;
   color: var(--ep-text-sub, #475569);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   cursor: pointer;
 

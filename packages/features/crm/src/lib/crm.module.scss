@@ -22,13 +22,13 @@
 .title {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 16px;
+  font-size: var(--fs-title, 16px);
   font-weight: 600;
 }
 
 .muted {
   color: var(--ep-text-muted, #6b7280);
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .facts {
@@ -36,7 +36,7 @@
   grid-template-columns: max-content 1fr;
   gap: 8px 16px;
   margin: 4px 0 0;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 
   dt {
     color: var(--ep-text-muted, #6b7280);
@@ -93,8 +93,8 @@
 
   &:focus-visible {
     outline: none;
-    border-color: var(--ep-accent-strong, #d9ab00);
-    box-shadow: 0 0 0 3px var(--ep-accent-glow, rgb(255 201 10 / 28%));
+    border-color: var(--ep-accent-strong, var(--ept-accent-strong, #d9ab00));
+    box-shadow: 0 0 0 3px var(--ep-accent-glow, color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent));
   }
 }
 
@@ -108,9 +108,9 @@
   margin-left: auto;
   padding: 1px 8px;
   border-radius: 999px;
-  background: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+  background: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   color: var(--ep-accent-text, #8a6400);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   white-space: nowrap;
 }
 
@@ -119,7 +119,7 @@
   margin: 0 0 12px;
   padding: 10px 14px;
   border-radius: var(--ep-radius, 8px);
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .alert {
@@ -128,7 +128,7 @@
 }
 
 .notice {
-  background: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+  background: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   color: var(--ep-accent-text, #8a6400);
 }
 
@@ -159,7 +159,7 @@
   background: transparent;
   color: var(--ep-text-sub, #4b5563);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   &:hover,
@@ -188,7 +188,7 @@
   background: var(--ep-surface, #ffffff);
   color: var(--ep-text, #18181b);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;

@@ -143,7 +143,7 @@
   margin: 0;
   overflow: hidden;
   color: ui.$ink;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
   font-weight: 700;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -361,7 +361,7 @@
   border-radius: 50%;
   background: ui.$control;
   color: #4b5563;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -387,7 +387,7 @@
 // Trạng thái của bước, dòng nhỏ dưới tên bước.
 .stepperState {
   color: ui.$faint;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 500;
   line-height: 14px;
 }
@@ -430,7 +430,7 @@
 
   .stepperDot {
     background: ui.$accent;
-    box-shadow: 0 0 0 3px rgba(255, 201, 10, 0.25);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-accent, #ffc90a) 25%, transparent);
     color: #3b2a00;
   }
 }

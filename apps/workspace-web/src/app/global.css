@@ -17,11 +17,11 @@
 @theme inline {
   --color-border: var(--ep-border-strong, #e5e7eb);
   --color-input: var(--ep-border-strong, #e5e7eb);
-  --color-ring: var(--ep-accent-strong, #d9ab00);
+  --color-ring: var(--ep-accent-strong, var(--ept-accent-strong, #d9ab00));
   --color-background: var(--ep-surface, #ffffff);
   --color-foreground: var(--ep-text, #18181b);
 
-  --color-primary: var(--ep-accent, #ffc90a);
+  --color-primary: var(--ep-accent, var(--ept-accent, #ffc90a));
   --color-primary-foreground: #1a1a1a;
 
   --color-secondary: var(--ep-surface-soft, #fafbfc);
@@ -32,10 +32,10 @@
 
   --color-success: var(--ep-success, #047857);
 
-  --color-muted: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+  --color-muted: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   --color-muted-foreground: var(--ep-text-muted, #6b7280);
 
-  --color-accent: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+  --color-accent: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   --color-accent-foreground: var(--ep-text, #18181b);
 
   --color-card: var(--ep-surface, #ffffff);

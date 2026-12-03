@@ -34,7 +34,12 @@ describe('uiThemeCss', () => {
     expect(vars['--font-sans']).toContain('Arial');
     expect(vars['--ep-row-height']).toBe('48px');
     expect(Object.keys(vars)).toHaveLength(4);
-    expect(flags).toEqual(['font', 'row-height']);
+    expect(flags).toEqual(['font', 'accent', 'row-height']);
+  });
+
+  it('đổi cỡ chữ bật cờ fs một lần; đổi màu chủ đạo bật cờ accent một lần', () => {
+    expect(uiThemeCss({ fsBody: '15', fsSmall: '14' }).flags).toEqual(['fs']);
+    expect(uiThemeCss({ accent: '#112233', accentStrong: '#223344' }).flags).toEqual(['accent']);
   });
 
   it('font mặc định không sinh biến (giữ Be Vietnam Pro)', () => {

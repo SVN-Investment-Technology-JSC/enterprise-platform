@@ -10,8 +10,11 @@ export function itemTitle(item: Pick<DisplayItem, 'masked' | 'title'>): string {
 }
 
 /** Mở được chi tiết: lịch EVENT không bị che, hoặc mục nguồn khác có liên kết. */
-export function itemTarget(item: DisplayItem): { readonly kind: 'event'; readonly eventId: string } | { readonly kind: 'link'; readonly href: string } | null {
+export function itemTarget(
+  item: DisplayItem,
+): { readonly kind: 'event'; readonly eventId: string } | { readonly kind: 'dispatch'; readonly dispatchId: string } | { readonly kind: 'link'; readonly href: string } | null {
   if (item.masked) return null;
+  if (item.source === 'DISPATCH') return item.refId ? { kind: 'dispatch', dispatchId: item.refId } : null;
   if (item.source === 'EVENT') return item.refId ? { kind: 'event', eventId: item.refId } : null;
   return item.link ? { kind: 'link', href: item.link } : null;
 }

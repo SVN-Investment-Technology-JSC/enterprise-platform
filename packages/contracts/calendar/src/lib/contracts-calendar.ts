@@ -7,14 +7,17 @@
 // ---------------------------------------------------------------- nguồn dữ liệu
 
 /** Mỗi mục trên lịch thuộc một nguồn. `EVENT` do người dùng tạo (họp, công việc...); các nguồn còn lại lấy tự động từ HRM. */
-export type CalendarSource = 'EVENT' | 'LEAVE' | 'TRIP' | 'BIRTHDAY' | 'HOLIDAY';
+export type CalendarSource = 'EVENT' | 'LEAVE' | 'TRIP' | 'BIRTHDAY' | 'HOLIDAY' | 'DISPATCH';
 
-export const CALENDAR_SOURCES: readonly CalendarSource[] = ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'];
+export const CALENDAR_SOURCES: readonly CalendarSource[] = ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'];
 
 /** Các nguồn tự động (bật/tắt và đổi màu được trong cấu hình Lịch biểu). */
 export type CalendarFeedSource = Exclude<CalendarSource, 'EVENT'>;
 
-export const CALENDAR_FEED_SOURCES: readonly CalendarFeedSource[] = ['LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'];
+export const CALENDAR_FEED_SOURCES: readonly CalendarFeedSource[] = ['LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'];
+
+/** Các nguồn tự động lấy từ HRM (khác `DISPATCH` là dữ liệu của chính Lịch biểu). */
+export const CALENDAR_HRM_FEED_SOURCES: readonly CalendarFeedSource[] = ['LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'];
 
 export const CALENDAR_SOURCE_LABEL: Readonly<Record<CalendarSource, string>> = {
   EVENT: 'Lịch',
@@ -22,6 +25,7 @@ export const CALENDAR_SOURCE_LABEL: Readonly<Record<CalendarSource, string>> = {
   TRIP: 'Công tác',
   BIRTHDAY: 'Sinh nhật',
   HOLIDAY: 'Ngày lễ',
+  DISPATCH: 'Điều xe',
 };
 
 // ---------------------------------------------------------------- cấu hình
@@ -459,6 +463,13 @@ export interface CalendarFleet {
 
 export type CalendarDispatchStatus = 'ACTIVE' | 'CANCELLED';
 
+/** Dự án gắn với lịch điều xe: bản chụp mã và tên lúc gán (chỉ để lưu trữ và hiển thị). */
+export interface CalendarDispatchProject {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
 export interface CalendarDispatch {
   readonly id: string;
   readonly vehicleId: string;
@@ -475,6 +486,7 @@ export interface CalendarDispatch {
   /** Người dùng xe (có thể khác người xếp lịch). */
   readonly requesterUserId: string | null;
   readonly requesterName: string | null;
+  readonly projects: readonly CalendarDispatchProject[];
   readonly note: string | null;
   readonly status: CalendarDispatchStatus;
   readonly createdBy: string;
@@ -518,6 +530,8 @@ export interface SaveCalendarDispatchRequest {
   readonly purpose?: string | null;
   readonly passengers?: number | null;
   readonly requesterUserId?: string | null;
+  /** Các dự án của chuyến đi (tối đa 20). Vắng hoặc rỗng: không gắn dự án. */
+  readonly projects?: readonly { readonly id: string; readonly code?: string; readonly name?: string }[];
   readonly note?: string | null;
 }
 

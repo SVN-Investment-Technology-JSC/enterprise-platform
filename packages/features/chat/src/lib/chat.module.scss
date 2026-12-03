@@ -1,10 +1,10 @@
 /*
  * Chat nội bộ của core: nút tròn ở góc phải dưới và khung chat nổi. Dùng màu của khung sáng (ModuleShell):
- * nền trắng, chữ #18181b, màu nhấn vàng #ffc90a cho mục đang chọn và tin của chính mình, liên kết xanh #1d4ed8.
+ * nền trắng, chữ #18181b, màu nhấn vàng var(--ept-accent, #ffc90a) cho mục đang chọn và tin của chính mình, liên kết xanh #1d4ed8.
  */
-$accent: var(--ep-accent, #ffc90a);
-$accent-strong: #d9ab00;
-$accent-soft: rgb(255 201 10 / 16%);
+$accent: var(--ep-accent, var(--ept-accent, #ffc90a));
+$accent-strong: var(--ept-accent-strong, #d9ab00);
+$accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 16%, transparent);
 $text: var(--ep-text, #18181b);
 $muted: #64748b;
 $border: #e5e7eb;
@@ -146,11 +146,11 @@ $danger: #dc2626;
 
 @keyframes launcherGlow {
   0% {
-    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 0 rgb(255 201 10 / 70%);
+    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 0 color-mix(in srgb, var(--ept-accent, #ffc90a) 70%, transparent);
   }
 
   100% {
-    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 16px rgb(255 201 10 / 0%);
+    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 16px color-mix(in srgb, var(--ept-accent, #ffc90a) 0%, transparent);
   }
 }
 
@@ -171,7 +171,7 @@ $danger: #dc2626;
   border-radius: 9999px;
   background: $danger;
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 700;
   line-height: 18px;
   text-align: center;
@@ -194,7 +194,7 @@ $danger: #dc2626;
   border-radius: 16px;
   background: $surface;
   color: $text;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   box-shadow: 0 24px 60px rgb(15 23 42 / 22%);
   animation: panelIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -258,7 +258,7 @@ $danger: #dc2626;
 
 .headerTitle {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
   font-weight: 700;
 }
 
@@ -267,7 +267,7 @@ $danger: #dc2626;
   align-items: center;
   gap: 4px;
   color: #059669;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 
   svg {
     width: 14px;
@@ -339,7 +339,7 @@ $danger: #dc2626;
   border-radius: 10px;
   background: $subtle;
   color: #334155;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 
   svg {
     width: 15px;
@@ -413,7 +413,7 @@ $danger: #dc2626;
 
   &:focus-within {
     border-color: $accent-strong;
-    box-shadow: 0 0 0 2px rgb(255 201 10 / 22%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
   }
 
   svg {
@@ -444,7 +444,7 @@ $danger: #dc2626;
 .listSection {
   padding: 10px 8px 4px;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -546,13 +546,13 @@ $danger: #dc2626;
 .itemTime {
   flex-shrink: 0;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .itemSub {
   overflow: hidden;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -575,7 +575,7 @@ $danger: #dc2626;
   border-radius: 9999px;
   background: $danger;
   color: #ffffff;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   line-height: 20px;
   text-align: center;
@@ -719,7 +719,7 @@ $danger: #dc2626;
   background: transparent;
   color: $text;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   text-align: left;
   cursor: pointer;
 
@@ -746,7 +746,7 @@ $danger: #dc2626;
 
 .menuItemNote {
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .menuChevron {
@@ -788,7 +788,7 @@ $danger: #dc2626;
 .dialogText {
   margin: 0;
   color: #334155;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.5;
 }
 
@@ -804,7 +804,7 @@ $danger: #dc2626;
 .emptyList {
   padding: 24px 12px;
   color: $muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -836,14 +836,14 @@ $danger: #dc2626;
 
   strong {
     overflow: hidden;
-    font-size: 14.5px;
+    font-size: calc(var(--fs-body, 14px) + 0.5px);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   span {
     color: $muted;
-    font-size: 12.5px;
+    font-size: calc(var(--fs-caption, 12px) + 0.5px);
   }
 }
 
@@ -864,7 +864,7 @@ $danger: #dc2626;
 .threadNotice {
   padding: 6px;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-align: center;
 }
 
@@ -874,7 +874,7 @@ $danger: #dc2626;
   gap: 10px;
   margin: 12px 0 8px;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 
   &::before,
   &::after {
@@ -889,7 +889,7 @@ $danger: #dc2626;
   margin: 8px auto;
   max-width: 80%;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-align: center;
 }
 
@@ -935,7 +935,7 @@ $danger: #dc2626;
 .senderName {
   margin: 0 0 3px 10px;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .bubble {
@@ -1019,7 +1019,7 @@ $danger: #dc2626;
   border-radius: 6px;
   background: rgb(15 23 42 / 6%);
   color: #475569;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: normal;
   cursor: pointer;
 }
@@ -1027,13 +1027,13 @@ $danger: #dc2626;
 .edited {
   margin-left: 6px;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .meta {
   margin: 3px 8px 0;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .status {
@@ -1042,7 +1042,7 @@ $danger: #dc2626;
   gap: 4px;
   margin: 3px 4px 0;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 
   svg {
     width: 13px;
@@ -1114,7 +1114,7 @@ $danger: #dc2626;
   background: $surface;
   color: #334155;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   svg {
@@ -1260,7 +1260,7 @@ $danger: #dc2626;
 
 .fileName {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1268,7 +1268,7 @@ $danger: #dc2626;
 
 .fileSize {
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .typing {
@@ -1279,7 +1279,7 @@ $danger: #dc2626;
   min-height: 22px;
   padding: 0 16px;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .typingDots {
@@ -1331,7 +1331,7 @@ $danger: #dc2626;
   background: $surface;
   color: $text;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   box-shadow: 0 8px 18px rgb(15 23 42 / 14%);
   cursor: pointer;
 
@@ -1359,7 +1359,7 @@ $danger: #dc2626;
   border-left: 3px solid $accent-strong;
   border-radius: 8px;
   background: $subtle;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 
   span {
     overflow: hidden;
@@ -1387,7 +1387,7 @@ $danger: #dc2626;
   border: 1px solid $border;
   border-radius: 10px;
   background: $surface;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 
   img {
     width: 44px;
@@ -1412,7 +1412,7 @@ $danger: #dc2626;
 
 .pendingState {
   color: $muted;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
 }
 
 .pendingError {
@@ -1451,7 +1451,7 @@ $danger: #dc2626;
 
   &:focus-within {
     border-color: $accent-strong;
-    box-shadow: 0 0 0 2px rgb(255 201 10 / 22%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
   }
 
   textarea {
@@ -1506,7 +1506,7 @@ $danger: #dc2626;
 .composerError {
   margin: 6px 2px 0;
   color: $danger;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 /* ------------------------------ Bảng nổi nhỏ ------------------------------ */
@@ -1552,7 +1552,7 @@ $danger: #dc2626;
 
   small {
     color: $muted;
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
   }
 }
 
@@ -1584,7 +1584,7 @@ $danger: #dc2626;
   background: transparent;
   color: $muted;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   &:hover {
@@ -1613,7 +1613,7 @@ $danger: #dc2626;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  font-size: 22px;
+  font-size: calc(var(--fs-heading, 20px) + 2px);
   line-height: 1;
   cursor: pointer;
 
@@ -1631,7 +1631,7 @@ $danger: #dc2626;
 
 .settingsTitle {
   margin: 0 0 8px;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 700;
 }
 
@@ -1642,7 +1642,7 @@ $danger: #dc2626;
   gap: 10px;
   padding: 8px 0;
   border-top: 1px solid #f1f3f6;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 
   &:first-of-type {
     border-top: 0;
@@ -1651,7 +1651,7 @@ $danger: #dc2626;
   small {
     display: block;
     color: $muted;
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
   }
 }
 
@@ -1760,7 +1760,7 @@ $danger: #dc2626;
   h3 {
     margin: 0;
     color: #0f172a;
-    font-size: 17px;
+    font-size: calc(var(--fs-title, 16px) + 1px);
     font-weight: 700;
     letter-spacing: -0.01em;
   }
@@ -1768,7 +1768,7 @@ $danger: #dc2626;
   p {
     margin: 3px 0 0;
     color: $muted;
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     line-height: 1.4;
   }
 }
@@ -1829,7 +1829,7 @@ $danger: #dc2626;
   background: transparent;
   color: #475569;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1853,7 +1853,7 @@ $danger: #dc2626;
   border-radius: 6px;
   background: #fff7ed;
   color: #9a3412;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .pickList.pickListFill {
@@ -1870,7 +1870,7 @@ $danger: #dc2626;
 .pickRowTag {
   flex: none;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .pickMore {
@@ -1881,14 +1881,14 @@ $danger: #dc2626;
   background: transparent;
   color: #2563eb;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 }
 
 .footInfo {
   margin-right: auto;
   color: #475569;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .groupMembers {
@@ -1949,7 +1949,7 @@ $danger: #dc2626;
   label,
   .fieldLabel {
     color: #334155;
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     font-weight: 600;
   }
 
@@ -1960,7 +1960,7 @@ $danger: #dc2626;
     border-radius: 8px;
     color: $text;
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
@@ -1990,7 +1990,7 @@ $danger: #dc2626;
 
 .fieldHint {
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 400;
 }
 
@@ -2001,7 +2001,7 @@ $danger: #dc2626;
   border-radius: 9999px;
   background: $accent-soft;
   color: #854d0e;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 600;
 }
 
@@ -2043,7 +2043,7 @@ $danger: #dc2626;
     background: transparent;
     color: $text;
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
     outline: none;
 
     &::placeholder {
@@ -2129,7 +2129,7 @@ $danger: #dc2626;
 .pickName {
   overflow: hidden;
   color: $text;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2138,7 +2138,7 @@ $danger: #dc2626;
 .pickEmail {
   overflow: hidden;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2182,11 +2182,11 @@ $danger: #dc2626;
   gap: 6px;
   height: 28px;
   padding: 0 4px 0 6px;
-  border: 1px solid rgb(255 201 10 / 40%);
+  border: 1px solid color-mix(in srgb, var(--ept-accent, #ffc90a) 40%, transparent);
   border-radius: 9999px;
   background: $accent-soft;
   color: $text;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   line-height: 1;
 
   .chipLabel {
@@ -2211,7 +2211,7 @@ $danger: #dc2626;
     transition: background-color 0.12s ease;
 
     &:hover {
-      background: rgb(255 201 10 / 45%);
+      background: color-mix(in srgb, var(--ept-accent, #ffc90a) 45%, transparent);
     }
 
     svg {
@@ -2303,7 +2303,7 @@ $danger: #dc2626;
 
   small {
     color: $muted;
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
   }
 }
 
@@ -2314,7 +2314,7 @@ $danger: #dc2626;
   border-radius: 8px;
   background: #fef2f2;
   color: #991b1b;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 /* ------------------------------ Xem ảnh lớn ------------------------------ */
@@ -2361,7 +2361,7 @@ $danger: #dc2626;
   background: rgb(15 23 42 / 55%);
   color: #ffffff;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -2403,7 +2403,7 @@ $danger: #dc2626;
 
   strong {
     color: $text;
-    font-size: 15px;
+    font-size: calc(var(--fs-body, 14px) + 1px);
   }
 }
 
@@ -2477,7 +2477,7 @@ $danger: #dc2626;
   border-bottom: 1px solid #f1f3f6;
 
   strong {
-    font-size: 14.5px;
+    font-size: calc(var(--fs-body, 14px) + 0.5px);
   }
 }
 
@@ -2503,12 +2503,12 @@ $danger: #dc2626;
   max-width: 100%;
   margin-top: 6px;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
 }
 
 .infoSubtitle {
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .infoHeroActions {
@@ -2530,7 +2530,7 @@ $danger: #dc2626;
   background: $surface;
   color: #334155;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   cursor: pointer;
 
   &:hover {
@@ -2615,7 +2615,7 @@ $danger: #dc2626;
   max-width: 100%;
   overflow: hidden;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2689,7 +2689,7 @@ $danger: #dc2626;
 .infoNotice {
   margin: 0;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .infoViewAll {
@@ -2700,7 +2700,7 @@ $danger: #dc2626;
   background: #f1f5f9;
   color: $text;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -2810,7 +2810,7 @@ div.sharedRow {
 
 .sharedRowTitle {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2819,7 +2819,7 @@ div.sharedRow {
 .sharedRowMeta {
   overflow: hidden;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2851,7 +2851,7 @@ div.sharedRow {
   background: none;
   color: $danger;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   text-align: left;
   cursor: pointer;
 
@@ -2886,7 +2886,7 @@ div.sharedRow {
   background: none;
   color: $muted;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -2977,7 +2977,7 @@ div.sharedRow {
   background: transparent;
   color: #475569;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -3007,7 +3007,7 @@ div.sharedRow {
   border-radius: 9999px;
   background: $danger;
   color: #ffffff;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   line-height: 18px;
   text-align: center;
@@ -3055,7 +3055,7 @@ div.sharedRow {
   background: transparent;
   color: $muted;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -3107,7 +3107,7 @@ div.sharedRow {
 @keyframes rowFlash {
   0%,
   60% {
-    background: rgba(255, 201, 10, 0.28);
+    background: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
   }
   100% {
     background: transparent;
@@ -3117,7 +3117,7 @@ div.sharedRow {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   color: $link;
   svg {
     width: 12px;
@@ -3127,7 +3127,7 @@ div.sharedRow {
 .pinnedBar {
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   padding: 4px 10px;
-  background: rgba(255, 201, 10, 0.1);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 10%, transparent);
 }
 .pinnedList {
   list-style: none;
@@ -3174,7 +3174,7 @@ div.sharedRow {
   border: 0;
   background: none;
   color: $link;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
   svg {
     width: 14px;
@@ -3211,7 +3211,7 @@ div.sharedRow {
 }
 .searchNote {
   margin: 8px 6px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 .searchHit {
   display: block;
@@ -3238,11 +3238,11 @@ div.sharedRow {
 }
 .searchHitBody {
   display: block;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   overflow-wrap: anywhere;
 }
 .searchMark {
-  background: rgba(255, 201, 10, 0.55);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 55%, transparent);
   border-radius: 2px;
 }
 .forwardPreview {
@@ -3250,7 +3250,7 @@ div.sharedRow {
   padding: 8px 10px;
   border-left: 3px solid $accent;
   background: rgba(0, 0, 0, 0.04);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   overflow-wrap: anywhere;
   small {
     display: block;
@@ -3267,7 +3267,7 @@ div.sharedRow {
   font: inherit;
 }
 .pickRowOn {
-  background: rgba(255, 201, 10, 0.18);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 18%, transparent);
 }
 .pickCheck {
   width: 16px;

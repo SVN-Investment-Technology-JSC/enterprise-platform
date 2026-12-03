@@ -58,7 +58,7 @@
   background: transparent;
   color: var(--ep-text-sub);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -86,7 +86,7 @@
   border-radius: 999px;
   background: rgb(0 0 0 / 6%);
   color: #374151;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 18px;
@@ -116,7 +116,7 @@
   background: var(--ep-surface);
   color: var(--ep-text-sub);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -160,7 +160,7 @@
   margin: 0;
   padding: 10px 12px;
   color: var(--ep-text-muted);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .menuItem {
@@ -176,7 +176,7 @@
   background: transparent;
   color: var(--ep-text);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   text-align: left;
   cursor: pointer;
 
@@ -225,7 +225,7 @@
 .intro {
   margin: 0 0 12px;
   color: var(--ep-text-sub);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.5;
 }
 
@@ -291,7 +291,7 @@
   flex-direction: column;
   min-width: 0;
   color: var(--ep-text);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
 
   > span:first-child {
@@ -303,7 +303,7 @@
 
 .rowMeta {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 400;
 }
 
@@ -422,7 +422,7 @@
   grid-column: 1 / -1;
   margin: 0;
   color: #b91c1c;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 @media (width <= 640px) {

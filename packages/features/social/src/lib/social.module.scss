@@ -8,8 +8,8 @@
   --ep-accent: var(--ept-accent, #ffc90a);
   --ep-accent-strong: var(--ept-accent-strong, #d9ab00);
   --ep-accent-text: #8a6400;
-  --ep-accent-soft: rgb(255 201 10 / 12%);
-  --ep-accent-glow: rgb(255 201 10 / 28%);
+  --ep-accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
+  --ep-accent-glow: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
   --ep-bg: var(--ept-bg, #f6f7f9);
   --ep-surface: var(--ept-surface, #fff);
   --ep-surface-soft: #fafbfc;
@@ -49,7 +49,7 @@
   background: var(--ep-surface-soft);
   color: var(--ep-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 
   &:focus {
     @include focus-ring;
@@ -107,14 +107,14 @@
   border-radius: var(--ep-radius-md);
   background: #fef2f2;
   color: var(--ep-danger);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.55;
 }
 
 .muted {
   margin: 0;
   color: var(--ep-text-muted);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .buttonPrimary,
@@ -146,7 +146,7 @@
 .buttonDanger {
   min-height: 36px;
   padding: 0 14px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .buttonPrimary {
@@ -156,7 +156,7 @@
   font-weight: 700;
 
   &:hover:not(:disabled) {
-    box-shadow: 0 4px 12px rgb(255 201 10 / 30%);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--ept-accent, #ffc90a) 30%, transparent);
     filter: brightness(1.04);
   }
 }
@@ -188,7 +188,7 @@
   border: 1px solid var(--ep-border-strong);
   background: var(--ep-surface);
   color: var(--ep-text);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 
   &:hover:not(:disabled) {
     border-color: var(--ep-accent-strong);
@@ -228,7 +228,7 @@
   background: transparent;
   color: var(--ep-link);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -245,7 +245,7 @@
   border-radius: var(--ep-radius-sm);
   background: #f3f4f6;
   color: var(--ep-text-sub);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -292,7 +292,7 @@
 
 .topicCount {
   color: var(--ep-text-muted);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -321,7 +321,7 @@
   background: var(--ep-accent-soft);
   color: var(--ep-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -337,7 +337,7 @@
 .feedEnd {
   margin: 0;
   color: var(--ep-text-faint);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-align: center;
 }
 
@@ -368,7 +368,7 @@
   gap: 12px;
   padding: 36px 18px;
   color: var(--ep-text-muted);
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   text-align: center;
 
   p {
@@ -405,7 +405,7 @@
 }
 
 .postAuthor {
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -413,7 +413,7 @@
 .postRole,
 .postTime {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .postBadges {
@@ -449,7 +449,7 @@
     background: transparent;
     color: var(--ep-text);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     text-align: left;
     cursor: pointer;
 
@@ -478,7 +478,7 @@
   background: var(--ep-surface-soft);
   color: var(--ep-text-sub);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   cursor: pointer;
 
@@ -490,7 +490,7 @@
 
 .postTitle {
   margin: 0;
-  font-size: 17px;
+  font-size: calc(var(--fs-title, 16px) + 1px);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -506,7 +506,7 @@
 // Nội dung HTML (đã làm sạch ở server) và vùng soạn dùng chung kiểu chữ.
 .richBody {
   color: var(--ep-text);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   line-height: 1.6;
   overflow-wrap: anywhere;
 
@@ -618,7 +618,7 @@
   border-radius: var(--ep-radius);
   background: var(--ep-surface-soft);
   color: var(--ep-text);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-decoration: none;
 
   &[href]:hover {
@@ -636,7 +636,7 @@
 
 .fileSize {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   white-space: nowrap;
 }
 
@@ -676,7 +676,7 @@
   border-radius: 9999px;
   background: rgb(255 255 255 / 16%);
   color: #fff;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .viewerClose,
@@ -740,7 +740,7 @@
   background: transparent;
   color: var(--ep-text-sub);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   cursor: pointer;
 
   &:hover {
@@ -773,7 +773,7 @@
   align-items: center;
   gap: 5px;
   color: var(--ep-text-sub);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -799,7 +799,7 @@
   background: transparent;
   color: var(--ep-text-sub);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
   cursor: pointer;
 
@@ -831,7 +831,7 @@
 }
 
 .reactorTabCount {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -884,7 +884,7 @@
   background: transparent;
   color: var(--ep-text-sub);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -1031,7 +1031,7 @@
   border-radius: 999px;
   background: rgb(0 0 0 / 78%);
   color: #fff;
-  font-size: 9px;
+  font-size: calc(var(--fs-caption, 12px) - 3px);
   font-weight: 600;
   line-height: 14px;
   white-space: nowrap;
@@ -1184,13 +1184,13 @@ $thread-line: #b8bfca;
 }
 
 .commentAuthor {
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 700;
 }
 
 .commentBody {
   margin: 0;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1204,7 +1204,7 @@ $thread-line: #b8bfca;
   border-radius: var(--ep-radius-lg);
   background: #f6f7f9;
   color: var(--ep-text-faint);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-style: italic;
 }
 
@@ -1268,7 +1268,7 @@ $thread-line: #b8bfca;
 
 .commentTime {
   color: var(--ep-text-muted);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 400;
 
   &::before {
@@ -1285,20 +1285,20 @@ $thread-line: #b8bfca;
   border-radius: 999px;
   background: var(--ep-accent-soft);
   color: var(--ep-accent-text);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   line-height: 16px;
 }
 
 /* Nút "Thích" dưới bình luận: rê chuột hiện bảng chọn phản ứng như ở bài viết. */
 .commentReplyButton.commentReplyButton {
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 /* Tổng phản ứng cách hai nút bên cạnh xa hơn khoảng cách chung của hàng. */
 .commentReactionSummary.commentReactionSummary {
   margin-left: 4px;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .commentReactWrap {
@@ -1325,7 +1325,7 @@ $thread-line: #b8bfca;
   background: transparent;
   color: var(--ep-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   cursor: pointer;
 
@@ -1464,7 +1464,7 @@ $thread-line: #b8bfca;
   gap: 16px;
   padding-left: 6px;
   color: var(--ep-text-muted);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .commentInput {
@@ -1497,7 +1497,7 @@ $thread-line: #b8bfca;
   background: rgb(10 12 18 / 55%);
   color: var(--ep-text);
   font-family: var(--ep-font);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   line-height: 1.5;
   overflow-y: auto;
 }
@@ -1536,7 +1536,7 @@ $thread-line: #b8bfca;
 
   h3 {
     margin: 0;
-    font-size: 17px;
+    font-size: calc(var(--fs-title, 16px) + 1px);
     font-weight: 700;
     overflow-wrap: anywhere;
   }
@@ -1605,7 +1605,7 @@ $thread-line: #b8bfca;
 
 .fieldLabel {
   color: #334155;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
 }
 
@@ -1615,13 +1615,13 @@ $thread-line: #b8bfca;
 
 .fieldHint {
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .fieldError {
   margin: 0;
   color: var(--ep-danger);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .input {
@@ -1651,7 +1651,7 @@ $thread-line: #b8bfca;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   input {
@@ -1750,7 +1750,7 @@ $thread-line: #b8bfca;
     background: transparent;
     color: var(--ep-text);
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
     outline: none;
   }
 }
@@ -1771,7 +1771,7 @@ $thread-line: #b8bfca;
   padding: 2px 4px 2px 10px;
   border-radius: 999px;
   background: var(--ep-accent-soft);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
 }
 
@@ -1863,7 +1863,7 @@ $thread-line: #b8bfca;
 .suggestName {
   @include ellipsis;
 
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
 }
 
@@ -1871,14 +1871,14 @@ $thread-line: #b8bfca;
   @include ellipsis;
 
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .suggestEmpty {
   margin: 0;
   padding: 10px 12px;
   color: var(--ep-text-muted);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .uploadList {
@@ -1898,7 +1898,7 @@ $thread-line: #b8bfca;
   border: 1px solid var(--ep-border);
   border-radius: var(--ep-radius);
   background: var(--ep-surface-soft);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 
   &[data-status='error'] {
     border-color: #fecaca;
@@ -1916,7 +1916,7 @@ $thread-line: #b8bfca;
 
 .uploadMeta {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   white-space: nowrap;
 }
 
@@ -2041,7 +2041,7 @@ $thread-line: #b8bfca;
 
 .commentProgressText {
   position: relative;
-  font-size: 10px;
+  font-size: calc(var(--fs-caption, 12px) - 2px);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -2114,7 +2114,7 @@ $thread-line: #b8bfca;
   border-radius: var(--ep-radius);
   background: rgb(24 24 27 / 8%);
   color: #71717a;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -2123,7 +2123,7 @@ $thread-line: #b8bfca;
 }
 
 .videoPlaceholderDetail {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   opacity: 0.85;
 }
 
@@ -2145,14 +2145,14 @@ $thread-line: #b8bfca;
   border-radius: 4px;
   background: rgb(24 24 27 / 70%);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   pointer-events: none;
 }
 
 .videoExpired {
   margin: 4px 0 0;
   color: #71717a;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .videoRemove {
@@ -2164,6 +2164,6 @@ $thread-line: #b8bfca;
   border-radius: 4px;
   background: rgb(24 24 27 / 70%);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 }

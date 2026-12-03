@@ -6,7 +6,8 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import { Pool, type PoolClient } from 'pg';
 import { CalendarFleetService } from './calendar-fleet.service.js';
-import type { CalendarDatabases } from './calendar.service.js';
+import { CalendarService, type CalendarDatabases } from './calendar.service.js';
+import type { HrmCalendarFeedClient } from './hrm-calendar-feed.js';
 
 const integration = process.env.CORE_CALENDAR_TEST_ADMIN_URL ? describe : describe.skip;
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -44,6 +45,7 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
   let admin: Pool;
   let pool: Pool;
   let fleet: CalendarFleetService;
+  let calendar: CalendarService;
   const ids = { staff: randomUUID(), dispatcher: randomUUID(), manager: randomUUID(), driverUser: randomUUID() };
 
   const principal = (key: keyof typeof ids, permissions: string[]): TenantUserPrincipal => ({
@@ -92,6 +94,8 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       );
     }
     fleet = new CalendarFleetService(new TestDatabases(pool) as unknown as CalendarDatabases);
+    const emptyHrm: HrmCalendarFeedClient = { read: async () => ({ leaves: [], trips: [], birthdays: [], holidays: [] }) };
+    calendar = new CalendarService(new TestDatabases(pool) as unknown as CalendarDatabases, emptyHrm);
   }, 120_000);
 
   afterAll(async () => {
@@ -226,6 +230,68 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       );
       expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       expect((await fleet.dispatches(staff, { from: local('2026-12-07', '00:00'), to: local('2026-12-08', '00:00') })).dispatches).toHaveLength(1);
+    });
+  });
+
+  describe('gán dự án', () => {
+    const P1 = { id: randomUUID(), code: 'DA-001', name: 'Dự án Tây Ninh' };
+    const P2 = { id: randomUUID(), code: 'DA-002', name: 'Dự án Bình Dương' };
+
+    it('gán nhiều dự án (bản chụp mã, tên); trùng id chỉ giữ một; sửa được; rỗng là bỏ hết', async () => {
+      const vehicle = await addVehicle();
+      const made = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00'), projects: [P1, P2, { ...P1, name: 'Trùng' }] });
+      expect(made.projects).toEqual([P1, P2]);
+      const edited = await fleet.updateDispatch(dispatcher, made.id, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00'), projects: [{ id: P2.id, name: 'Chỉ có tên' }] });
+      expect(edited.projects).toEqual([{ id: P2.id, code: '', name: 'Chỉ có tên' }]);
+      const cleared = await fleet.updateDispatch(dispatcher, made.id, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00'), projects: [] });
+      expect(cleared.projects).toEqual([]);
+    });
+
+    it('từ chối dự án sai dạng và quá 20 dự án', async () => {
+      const vehicle = await addVehicle();
+      const base = { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') };
+      await rejects(fleet.createDispatch(dispatcher, { ...base, projects: [{ id: 'khong-phai-uuid' }] }), 400, /Dự án không hợp lệ/);
+      await rejects(fleet.createDispatch(dispatcher, { ...base, projects: Array.from({ length: 21 }, () => ({ id: randomUUID() })) }), 400, /tối đa 20 dự án/);
+    });
+  });
+
+  describe('hiện trên tab Lịch (nguồn "Điều xe")', () => {
+    const WINDOW = { from: local('2026-12-01', '00:00'), to: local('2026-12-31', '00:00') };
+
+    it('mọi người xem được Lịch đều thấy lịch điều xe: tiêu đề có biển số, nơi đến, tài xế; mã dự án ở nhãn; màu theo cấu hình', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const made = await fleet.createDispatch(dispatcher, {
+        vehicleId: vehicle.id,
+        driverId: driver.id,
+        ...range('2026-12-07', '08:00', '17:00'),
+        destination: 'Nhà máy Tây Ninh',
+        projects: [{ id: randomUUID(), code: 'DA-001', name: 'Dự án A' }, { id: randomUUID(), code: 'DA-002', name: 'Dự án B' }],
+      });
+      const { items } = await calendar.items(staff, WINDOW);
+      const item = items.find((entry) => entry.source === 'DISPATCH');
+      expect(item).toMatchObject({
+        key: `DISPATCH:${made.id}`,
+        refId: made.id,
+        title: '51A-123.45 · Nhà máy Tây Ninh · Nguyễn Văn Tài',
+        typeName: 'Dự án: DA-001, DA-002',
+        color: '#14b8a6',
+        masked: false,
+        allDay: false,
+      });
+    });
+
+    it('lọc theo nguồn; tắt nguồn "Điều xe" trong cấu hình thì không còn hiện; lịch đã huỷ không hiện', async () => {
+      const vehicle = await addVehicle();
+      const made = await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-07', '08:00', '10:00') });
+      expect((await calendar.items(staff, { ...WINDOW, sources: 'EVENT' })).items.filter((entry) => entry.source === 'DISPATCH')).toHaveLength(0);
+      expect((await calendar.items(staff, { ...WINDOW, sources: 'DISPATCH' })).items).toHaveLength(1);
+      await calendar.updateSettings(manager, { feeds: [{ source: 'LEAVE', enabled: true, color: '#f59e0b' }, { source: 'TRIP', enabled: true, color: '#0ea5e9' }, { source: 'BIRTHDAY', enabled: true, color: '#ec4899' }, { source: 'HOLIDAY', enabled: true, color: '#ef4444' }, { source: 'DISPATCH', enabled: false, color: '#14b8a6' }] });
+      expect((await calendar.items(staff, WINDOW)).items.filter((entry) => entry.source === 'DISPATCH')).toHaveLength(0);
+      await calendar.updateSettings(manager, { feeds: [{ source: 'DISPATCH', enabled: true, color: '#112233' }] });
+      expect((await calendar.items(staff, WINDOW)).items.find((entry) => entry.source === 'DISPATCH')?.color).toBe('#112233');
+      await fleet.cancelDispatch(dispatcher, made.id);
+      expect((await calendar.items(staff, WINDOW)).items.filter((entry) => entry.source === 'DISPATCH')).toHaveLength(0);
     });
   });
 });

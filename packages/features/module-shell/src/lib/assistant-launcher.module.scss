@@ -15,13 +15,13 @@
   cursor: pointer;
 
   &:hover {
-    border-color: #d9ab00;
-    background: rgb(255 201 10 / 12%);
+    border-color: var(--ept-accent-strong, #d9ab00);
+    background: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
     color: #18181b;
   }
 
   &:focus-visible {
-    outline: 2px solid #d9ab00;
+    outline: 2px solid var(--ept-accent-strong, #d9ab00);
     outline-offset: 2px;
   }
 
@@ -40,8 +40,8 @@
 }
 
 .buttonActive {
-  border-color: #d9ab00;
-  background: rgb(255 201 10 / 18%);
+  border-color: var(--ept-accent-strong, #d9ab00);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 18%, transparent);
   color: #18181b;
 }
 

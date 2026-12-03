@@ -16,7 +16,7 @@
 
 .kind {
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -25,7 +25,7 @@
 .title {
   margin: 0;
   color: var(--ink, #18181b);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
 }
 
@@ -34,7 +34,7 @@
   grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
   gap: 4px 16px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.5;
 }
 
@@ -63,7 +63,7 @@
   border-radius: 6px;
   color: #1d4ed8;
   background: #fff;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-decoration: none;
 }

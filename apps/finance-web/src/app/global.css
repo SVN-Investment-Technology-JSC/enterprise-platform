@@ -23,17 +23,17 @@
   margin-block: 8px;
 }
 .finance-workspace button {
-  font-size: 0.875rem;
+  font-size: var(--fs-body, 14px);
 }
 
 @theme {
   --color-border: #e2e8f0;
   --color-input: #e2e8f0;
-  --color-ring: #d9ab00;
+  --color-ring: var(--ept-accent-strong, #d9ab00);
   --color-background: #f8f9ff;
   --color-foreground: #0f172a;
 
-  --color-primary: #ffc90a;
+  --color-primary: var(--ept-accent, #ffc90a);
   --color-primary-foreground: #1a1a1a;
 
   --color-secondary: #f1f5f9;
@@ -55,9 +55,9 @@
   --color-popover-foreground: #0f172a;
 
   /* Màu nhấn của khung sáng chung: vàng là màu nhấn duy nhất; liên kết giữ màu xanh. */
-  --color-accent-strong: #d9ab00;
+  --color-accent-strong: var(--ept-accent-strong, #d9ab00);
   --color-accent-text: #8a6400;
-  --color-accent-soft: rgb(255 201 10 / 14%);
+  --color-accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 14%, transparent);
   --color-link: #1d4ed8;
 }
 

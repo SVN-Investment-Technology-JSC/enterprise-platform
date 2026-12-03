@@ -86,7 +86,7 @@
   gap: 8px;
   min-width: 0;
   padding: 4px 2px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   input {
@@ -124,7 +124,7 @@
 .columnHint {
   margin: 0;
   color: ui.$muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   line-height: 1.4;
 }
 
@@ -139,7 +139,7 @@
   border-radius: 6px;
   background: #fff;
   color: ui.$ink;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -172,7 +172,7 @@
   border-radius: ui.$radius-sm;
   background: ui.$blue;
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   &:disabled {
@@ -218,7 +218,7 @@
   border: 0;
   background: none;
   color: ui.$blue;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 }
 
@@ -408,7 +408,7 @@
 .groupCount {
   flex: none;
   color: ui.$muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 500;
 }
 
@@ -449,7 +449,7 @@
   display: block;
   overflow: hidden;
   color: ui.$muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 18px;
   text-decoration: none;
   text-overflow: ellipsis;
@@ -521,7 +521,7 @@
   background: none;
   color: ui.$blue;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   line-height: 20px;
   text-align: left;
   text-decoration: none;

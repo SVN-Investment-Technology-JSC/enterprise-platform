@@ -15,8 +15,8 @@ $hover-bg: #f4f6f9;
 $blue: #2563eb;
 $blue-hover: #1d4ed8;
 $blue-soft: #eff6ff;
-$accent: #ffc90a;
-$accent-strong: #d9ab00;
+$accent: var(--ept-accent, #ffc90a);
+$accent-strong: var(--ept-accent-strong, #d9ab00);
 $accent-ink: #6b4e00;
 $accent-soft: #fffbea;
 $danger: #dc2626;
@@ -168,7 +168,7 @@ $control-h: 32px;
 
   &:focus-within {
     border-color: $accent-strong;
-    box-shadow: 0 0 0 3px rgba(255, 201, 10, 0.22);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
   }
 }
 
@@ -251,6 +251,6 @@ $control-h: 32px;
   place-items: center;
   border-radius: 50%;
   color: #fff;
-  font-size: 10px;
+  font-size: calc(var(--fs-caption, 12px) - 2px);
   font-weight: 600;
 }

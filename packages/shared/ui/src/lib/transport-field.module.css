@@ -25,7 +25,7 @@
 }
 
 .label {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   color: #1e293b;
 }
@@ -38,7 +38,7 @@
   border-radius: 8px;
   background: #ffffff;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   color: #0f172a;
 }
 
@@ -54,13 +54,13 @@
 
 .hint {
   margin: 0;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   color: #64748b;
 }
 
 .error {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   color: #b91c1c;
 }

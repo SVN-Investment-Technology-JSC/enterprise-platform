@@ -75,7 +75,7 @@
 .pageTitle {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 20px;
+  font-size: var(--fs-heading, 20px);
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -83,7 +83,7 @@
 
 .pageCount {
   color: var(--ep-text-muted, #64748b);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -92,7 +92,7 @@
   margin: 0;
   max-width: 760px;
   color: var(--ep-text-muted, #64748b);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.45;
 }
 
@@ -138,14 +138,14 @@
   gap: 8px;
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 14.5px;
+  font-size: calc(var(--fs-body, 14px) + 0.5px);
   font-weight: 700;
 }
 
 .cardSubtitle {
   margin: 0;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .cardExtra {
@@ -201,14 +201,14 @@
 .stateTitle {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
 }
 
 .stateText {
   margin: 0;
   max-width: 420px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.45;
 }
 
@@ -290,7 +290,7 @@
   background: #ffffff;
   color: var(--ep-text, #18181b);
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 
   &::placeholder {
     color: #94a3b8;
@@ -347,7 +347,7 @@
   background: transparent;
   color: var(--ep-text-sub, #475569);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -383,7 +383,7 @@
   background: #ffffff;
   color: var(--ep-text-sub, #475569);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -414,7 +414,7 @@
   padding: 0 5px;
   border-radius: 999px;
   background: rgb(15 23 42 / 6%);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   line-height: 18px;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -428,7 +428,7 @@
   :global(.ant-table) {
     border-radius: 0;
     background: transparent;
-    font-size: 13.5px;
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
   }
 
   :global(.ant-table-thead > tr > th) {
@@ -437,7 +437,7 @@
     border-bottom: 1px solid var(--ep-border, #e6e9ee) !important;
     background: var(--ep-surface-soft, #f8fafc) !important;
     color: var(--ep-text-sub, #475569) !important;
-    font-size: 12px;
+    font-size: var(--fs-caption, 12px);
     font-weight: 700 !important;
     line-height: 1.3;
     white-space: normal;
@@ -553,7 +553,7 @@
   border-top: 1px solid var(--ep-border, #e6e9ee);
   background: var(--ep-surface-soft, #f8fafc);
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   border-radius: 0 0 var(--ep-radius-lg, 12px) var(--ep-radius-lg, 12px);
 }
 
@@ -584,7 +584,7 @@
   background: transparent;
   color: var(--ep-text-sub, #475569);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -616,7 +616,7 @@
 // Ô trong bảng.
 .cellCode {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   color: var(--ep-text-sub, #475569);
   overflow-wrap: anywhere;
 }
@@ -636,7 +636,7 @@
 
 .cellSub {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   overflow-wrap: anywhere;
 }
 
@@ -720,7 +720,7 @@
   background: transparent;
   color: var(--ep-text-muted, #64748b);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -754,7 +754,7 @@
   align-items: center;
   gap: 8px;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .detailCode {
@@ -764,13 +764,13 @@
   background: var(--ep-surface-soft, #f8fafc);
   color: var(--ep-text-sub, #475569);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .detailName {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 22px;
+  font-size: calc(var(--fs-heading, 20px) + 2px);
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -783,7 +783,7 @@
   align-items: center;
   gap: 6px 16px;
   color: var(--ep-text-sub, #475569);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .detailMetaItem {
@@ -850,14 +850,14 @@
 
 .infoLabel {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 500;
 }
 
 .infoValue {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-line;
@@ -896,7 +896,7 @@
   background: transparent;
   color: var(--ep-text-muted, #64748b);
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -933,7 +933,7 @@
   border-radius: 999px;
   background: #f1f5f9;
   color: var(--ep-text-sub, #475569);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   line-height: 18px;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -974,7 +974,7 @@
 .personSub {
   display: block;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .personEmpty {
@@ -1070,7 +1070,7 @@
 .formTitle {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 18px;
+  font-size: calc(var(--fs-title, 16px) + 2px);
   font-weight: 700;
   line-height: 1.3;
 }
@@ -1078,7 +1078,7 @@
 .formSubtitle {
   margin: 0;
   color: var(--ep-text-muted, #64748b);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.45;
 }
 
@@ -1135,7 +1135,7 @@
 .formFootStart {
   margin-right: auto;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .formError {
@@ -1148,7 +1148,7 @@
   border-radius: 8px;
   background: #fef2f2;
   color: #b91c1c;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .formSection {
@@ -1172,14 +1172,14 @@
 .formSectionTitle {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 700;
 }
 
 .formSectionHint {
   margin: 0;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .formGrid {
@@ -1275,7 +1275,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1283,7 +1283,7 @@
 
 .previewMeta {
   color: #94a3b8;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: nowrap;
 }
 
@@ -1298,7 +1298,7 @@
   background: rgb(255 255 255 / 8%);
   color: #e2e8f0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -1347,7 +1347,7 @@
   background: #ffffff;
   color: #18181b;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: pre-wrap;
 }
 
@@ -1432,7 +1432,7 @@
   border-radius: 999px;
   background: #ffffff;
   color: #64748b;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
 }
 
@@ -1445,14 +1445,14 @@
 
 .stepLabel {
   color: var(--ep-text-sub, #475569);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   line-height: 1.3;
 }
 
 .stepSub {
   color: var(--ep-text-muted, #64748b);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   line-height: 1.3;
 }
 
@@ -1584,13 +1584,13 @@
 
 .flowTitle {
   color: var(--ep-text, #18181b);
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
 }
 
 .flowMeta {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .flowNote {
@@ -1599,7 +1599,7 @@
   border-radius: 8px;
   background: var(--ep-surface-soft, #f8fafc);
   color: var(--ep-text-sub, #475569);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   white-space: pre-line;
 }
 
@@ -1638,13 +1638,13 @@ button.stat {
 
 .statLabel {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
 }
 
 .statValue {
   color: var(--ep-text, #18181b);
-  font-size: 22px;
+  font-size: calc(var(--fs-heading, 20px) + 2px);
   font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -1652,7 +1652,7 @@ button.stat {
 
 .statHint {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .stat_success .statValue {
@@ -1680,7 +1680,7 @@ button.stat {
   padding: 10px 14px;
   border: 1px solid;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.45;
 }
 

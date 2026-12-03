@@ -8,7 +8,7 @@
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .table th,
@@ -25,7 +25,7 @@
   position: relative;
   background: #f8fafc;
   color: #334155;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 700;
 }
 

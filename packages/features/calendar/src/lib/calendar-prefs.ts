@@ -21,6 +21,8 @@ export interface CalendarPrefs {
 }
 
 export const PREFS_KEY = 'ep.calendar.prefs.v1';
+/** 2: có nguồn "Điều xe". */
+const PREFS_VERSION = 2;
 export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [] };
 
 const VIEWS: readonly CalendarViewKind[] = ['month', 'week', 'day', 'agenda'];
@@ -29,7 +31,9 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 export function parsePrefs(raw: unknown): CalendarPrefs {
   if (!raw || typeof raw !== 'object') return DEFAULT_PREFS;
   const data = raw as Record<string, unknown>;
-  const sources = strings(data.sources).filter((entry): entry is CalendarSource => (CALENDAR_SOURCES as readonly string[]).includes(entry));
+  const stored = strings(data.sources).filter((entry): entry is CalendarSource => (CALENDAR_SOURCES as readonly string[]).includes(entry));
+  // Lựa chọn lưu từ bản chưa có nguồn "Điều xe" (không có `v`): thêm vào để người dùng cũ vẫn thấy lịch điều xe.
+  const sources = stored.length > 0 && data.v !== PREFS_VERSION && !stored.includes('DISPATCH') ? [...stored, 'DISPATCH' as CalendarSource] : stored;
   return {
     tab: data.tab === 'rooms' ? 'rooms' : data.tab === 'fleet' ? 'fleet' : 'calendar',
     view: VIEWS.includes(data.view as CalendarViewKind) ? (data.view as CalendarViewKind) : DEFAULT_PREFS.view,
@@ -52,7 +56,7 @@ export function loadPrefs(): CalendarPrefs {
 
 export function savePrefs(prefs: CalendarPrefs): void {
   try {
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, v: PREFS_VERSION }));
   } catch {
     // Trình duyệt chặn lưu trữ: lựa chọn chỉ giữ đến khi tải lại trang.
   }

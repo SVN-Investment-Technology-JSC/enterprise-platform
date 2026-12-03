@@ -2,14 +2,14 @@
 .status {
   margin: 0;
   color: #64748b;
-  font-size: 0.875rem;
+  font-size: var(--fs-body, 14px);
   line-height: 1.4;
 }
 
 .problem {
   margin: 0;
   color: #b91c1c;
-  font-size: 0.875rem;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -17,7 +17,7 @@
 .saved {
   margin: 0 0 0.35rem;
   color: #166534;
-  font-size: 0.875rem;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   line-height: 1.4;
 }

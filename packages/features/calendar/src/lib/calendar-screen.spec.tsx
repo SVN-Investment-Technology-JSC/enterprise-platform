@@ -79,6 +79,46 @@ describe('Lịch tháng', () => {
     expect((join).getAttribute('href')).toBe('https://meet.example.com/abc');
     expect((join).getAttribute('rel')).toBe('noopener noreferrer');
   });
+
+  it('lịch điều xe hiện trên tab Lịch; bấm vào mở đúng lịch điều xe (xe, giờ, dự án)', async () => {
+    const dispatch = {
+      id: 'd1',
+      vehicleId: 'v1',
+      plateNo: '51A-123.45',
+      vehicleName: 'Innova',
+      vehicleColor: '#0ea5e9',
+      driverId: null,
+      driverName: null,
+      startAt: at(2026, 12, 2, 8),
+      endAt: at(2026, 12, 2, 17),
+      destination: 'Tây Ninh',
+      purpose: null,
+      passengers: 3,
+      requesterUserId: null,
+      requesterName: null,
+      projects: [{ id: 'p1', code: 'DA-001', name: 'Dự án A' }],
+      note: null,
+      status: 'ACTIVE' as const,
+      createdBy: 'u',
+      createdByName: 'HCNS',
+    };
+    const fake = fakeApi({
+      items: jest.fn(async () => ({
+        items: [makeItem({ key: 'DISPATCH:d1', source: 'DISPATCH', refId: 'd1', title: '51A-123.45 · Tây Ninh', startAt: dispatch.startAt, endAt: dispatch.endAt, color: '#14b8a6', typeName: 'Dự án: DA-001' })],
+      })),
+      dispatches: jest.fn(async () => ({ dispatches: [dispatch] })),
+      fleet: jest.fn(async () => ({
+        vehicles: [{ id: 'v1', plateNo: '51A-123.45', name: 'Innova', seats: 7, color: '#0ea5e9', active: true, sortOrder: 1, note: null }],
+        drivers: [],
+      })),
+    });
+    await setup(fake);
+    fireEvent.click(await screen.findByText(/51A-123.45 · Tây Ninh/));
+    const dialog = await screen.findByRole('dialog', { name: /lịch điều xe|Điều xe/i });
+    await waitFor(() => expect(fake.dispatches).toHaveBeenCalledWith(dispatch.startAt, dispatch.endAt));
+    expect(within(dialog).getByDisplayValue('Tây Ninh')).toBeTruthy();
+    expect(within(dialog).getByText('DA-001 · Dự án A')).toBeTruthy();
+  });
 });
 
 describe('Bộ lọc người', () => {
@@ -386,7 +426,7 @@ describe('Cài đặt', () => {
       fireEvent.click(within(dialog).getByLabelText('Sinh nhật'));
     });
     const body = fake.updateSettings.mock.calls[0][0];
-    expect(body.feeds).toHaveLength(4);
+    expect(body.feeds).toHaveLength(5);
     expect(body.feeds.find((feed: { source: string }) => feed.source === 'BIRTHDAY')).toEqual({ source: 'BIRTHDAY', enabled: true, color: SETTINGS.feeds[2].color });
   });
 });

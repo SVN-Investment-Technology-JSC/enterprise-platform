@@ -56,7 +56,7 @@
   align-items: center;
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   text-transform: uppercase;
   background: #f1f5f9;
@@ -64,7 +64,7 @@
 }
 
 .codeTag {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   color: #0369a1;
   background: #e0f2fe;
@@ -74,7 +74,7 @@
 
 .title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-title, 16px);
   font-weight: 600;
   color: #18181b;
   overflow: hidden;
@@ -131,7 +131,7 @@
   display: grid;
   place-items: center;
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .requesterInfo {
@@ -142,12 +142,12 @@
 
 .requesterName {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   color: #0f172a;
 }
 
 .requesterMeta {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   color: #64748b;
 }
 
@@ -162,7 +162,7 @@
 }
 
 .blockTitle {
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   color: #334155;
   text-transform: uppercase;
@@ -183,18 +183,18 @@
 }
 
 .summaryLabel {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   color: #64748b;
 }
 
 .summaryValue {
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   color: #0f172a;
 }
 
 .summaryHint {
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   color: #94a3b8;
 }
 
@@ -223,7 +223,7 @@
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   text-align: left;
 
   th {
@@ -249,7 +249,7 @@
   border-radius: 8px;
   background: #fffbeb;
   border: 1px solid #fef3c7;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   color: #92400e;
 }
 
@@ -257,7 +257,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   color: #0f172a;
   padding-top: 4px;
@@ -277,7 +277,7 @@
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   background: #fafbfc;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .timelineList {
@@ -345,7 +345,7 @@
 }
 
 .reasonLabel {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
 }
 
@@ -354,7 +354,7 @@
   border-radius: 8px;
   border: 1px solid #cbd5e1;
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-family: inherit;
   resize: vertical;
   box-sizing: border-box;
@@ -373,7 +373,7 @@
   gap: 6px;
   padding: 7px 14px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   border: 1px solid transparent;
   cursor: pointer;
@@ -421,7 +421,7 @@
 }
 
 .linkDetail {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   color: #0284c7;
   text-decoration: none;
@@ -439,7 +439,7 @@
   height: 240px;
   gap: 10px;
   color: #64748b;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .errorBanner {
@@ -448,11 +448,11 @@
   background: #fff1f2;
   border: 1px solid #fecdd3;
   color: #be123c;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .proxyBadge {
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   color: #6b21a8;
   background: #f3e8ff;
@@ -472,7 +472,7 @@
   border: 1px solid #e9d5ff;
   background-color: #faf5ff;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   color: #581c87;
   display: flex;
   flex-direction: column;

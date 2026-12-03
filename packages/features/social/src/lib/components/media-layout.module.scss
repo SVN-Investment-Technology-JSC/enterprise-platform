@@ -11,7 +11,7 @@
 
 .sectionHead {
   color: var(--ep-text);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
 }
 
@@ -33,7 +33,7 @@
   background: var(--ep-surface);
   color: var(--ep-text-muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   line-height: 16px;
   cursor: pointer;
 

@@ -45,6 +45,7 @@ export const SETTINGS: CalendarSettings = {
     { source: 'TRIP', enabled: true, color: '#8b5cf6' },
     { source: 'BIRTHDAY', enabled: false, color: '#ec4899' },
     { source: 'HOLIDAY', enabled: true, color: '#dc2626' },
+    { source: 'DISPATCH', enabled: true, color: '#14b8a6' },
   ],
   rooms: [
     { id: 'r-1', name: 'Phòng họp A', location: 'Tầng 2', capacity: 10, equipment: ['Máy chiếu'], color: '#0ea5e9', active: true, sortOrder: 1, note: null },

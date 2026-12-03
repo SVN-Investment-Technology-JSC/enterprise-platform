@@ -21,7 +21,7 @@
 .tabDescription {
   margin: 0 0 -4px;
   color: var(--ep-text-muted, #64748b);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .dateRange {
@@ -94,7 +94,7 @@
   grid-template-columns: 100px minmax(0, 1fr) 210px;
   align-items: center;
   gap: 12px;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 
   @media (width <= 720px) {
     grid-template-columns: 80px minmax(0, 1fr);
@@ -128,7 +128,7 @@
   position: absolute;
   left: 10px;
   color: #0f172a;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 0 3px rgb(255 255 255 / 90%);
@@ -138,12 +138,12 @@
   display: flex;
   flex-direction: column;
   color: var(--ep-text-sub, #475569);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-variant-numeric: tabular-nums;
 
   small {
     color: var(--ep-text-muted, #64748b);
-    font-size: 12px;
+    font-size: var(--fs-caption, 12px);
   }
 }
 
@@ -155,7 +155,7 @@
 
 .stepPercent {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
 }
 

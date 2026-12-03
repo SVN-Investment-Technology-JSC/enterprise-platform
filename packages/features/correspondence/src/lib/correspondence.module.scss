@@ -24,8 +24,8 @@ $fs-meta: 12px;
   --ep-accent: var(--ept-accent, #ffc90a);
   --ep-accent-strong: var(--ept-accent-strong, #d9ab00);
   --ep-accent-text: #8a6400;
-  --ep-accent-soft: rgb(255 201 10 / 12%);
-  --ep-accent-glow: rgb(255 201 10 / 28%);
+  --ep-accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
+  --ep-accent-glow: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
   --ep-bg: var(--ept-bg, #f6f7f9);
   --ep-surface: var(--ept-surface, #ffffff);
   --ep-surface-soft: #fafbfc;
@@ -1563,7 +1563,7 @@ $fs-meta: 12px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.4;
   color: #1f2328;
 
@@ -1622,7 +1622,7 @@ $fs-meta: 12px;
 
 .ledgerKind {
   display: block;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-style: italic;
   text-transform: uppercase;
   color: var(--ep-text-muted);

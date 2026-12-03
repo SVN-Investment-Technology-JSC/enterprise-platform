@@ -13,7 +13,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 
   dt {
     color: var(--ep-text-muted, #64748b);
@@ -34,7 +34,7 @@
   dt,
   dd {
     color: var(--ep-text, #18181b);
-    font-size: 15px;
+    font-size: calc(var(--fs-body, 14px) + 1px);
     font-weight: 700;
   }
 }
@@ -75,7 +75,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-variant-numeric: tabular-nums;
 
   strong {
@@ -100,7 +100,7 @@
 
 .sub {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   overflow-wrap: anywhere;
 }
 
@@ -111,7 +111,7 @@
 
 .serials {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   overflow-wrap: anywhere;
 }
 
@@ -132,13 +132,13 @@
 
 .deliveryCode {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 700;
 }
 
 .deliveryMeta {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .deliveryActions {
@@ -173,7 +173,7 @@
 
 .toolsNote {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 // Dòng tổng dưới bảng (tổng đợt thanh toán, tồn khả dụng).
@@ -186,7 +186,7 @@
   border-top: 1px solid var(--ep-border, #e6e9ee);
   background: var(--ep-surface-soft, #f8fafc);
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .tableNoteWarning {
@@ -211,7 +211,7 @@
   background: #ffffff;
   color: #333333;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 
   &:focus {
     border-color: #2563eb;
@@ -271,7 +271,7 @@
 // Ô số tiền lớn trong hộp thu tiền.
 .amountHint {
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .allocationBar {
@@ -335,7 +335,7 @@
   gap: 6px;
   margin: 0 0 8px;
   color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 // Ghi chú đợt về Kế hoạch vì yêu cầu xuất bị huỷ.
@@ -344,7 +344,7 @@
   border-top: 1px solid var(--ep-border, #e6e9ee);
   color: #92400e;
   background: #fffbeb;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 // Tóm tắt theo kho trong hộp "Yêu cầu xuất kho toàn bộ".
@@ -354,7 +354,7 @@
   gap: 4px;
   margin: 8px 0 0;
   padding-left: 18px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .checkRow {
@@ -362,7 +362,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 12px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 }
 

@@ -27,7 +27,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -91,7 +91,7 @@
 .btnDangerSm {
   min-height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .btnIcon {
@@ -116,7 +116,7 @@
   min-height: 36px;
   padding: 0 4px;
   color: #4b5563;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
 }
 
@@ -126,7 +126,7 @@
   background: none;
   color: #1d4ed8;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 }
 
@@ -137,7 +137,7 @@
 .mutedText {
   margin: 0;
   color: #64748b;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 /* ---------------------------------------------------------------- ô nhập */
@@ -151,7 +151,7 @@
 
 .label {
   color: #334155;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
 }
 
@@ -170,7 +170,7 @@
   background: #fff;
   color: #18181b;
   font: inherit;
-  font-size: 14.5px;
+  font-size: calc(var(--fs-body, 14px) + 0.5px);
 }
 
 .textarea {
@@ -193,13 +193,13 @@
 .fieldHint {
   margin: 0;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .fieldError {
   margin: 0;
   color: #b91c1c;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .checkRow {
@@ -207,7 +207,7 @@
   align-items: center;
   gap: 8px;
   color: #334155;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   cursor: pointer;
 }
 
@@ -238,7 +238,7 @@
   border-radius: 999px;
   background: #f8fafc;
   color: #18181b;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .chipLabel {
@@ -276,7 +276,7 @@
   border-radius: 8px;
   background: #eff6ff;
   color: #1e3a8a;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.45;
 }
 
@@ -309,7 +309,7 @@
   background: none;
   color: #64748b;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   cursor: pointer;
 }
@@ -374,7 +374,7 @@
 .dialogTitle {
   margin: 0;
   color: #333;
-  font-size: 24px;
+  font-size: calc(var(--fs-heading, 20px) + 4px);
   font-weight: 700;
   line-height: 1.2;
 }
@@ -382,7 +382,7 @@
 .dialogSubtitle {
   margin: 4px 0 0;
   color: #666;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.4;
 }
 
@@ -443,7 +443,7 @@
 .confirmBox p {
   margin: 6px 0 14px;
   color: #64748b;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .confirmActions {
@@ -573,7 +573,7 @@
   gap: 8px;
   padding: 6px 6px;
   border-radius: 6px;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   cursor: pointer;
 }
 
@@ -590,7 +590,7 @@
   display: block;
   padding: 4px 6px;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
@@ -610,21 +610,21 @@
 .personMeta {
   max-width: 45%;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   text-align: right;
 }
 
 .count {
   margin-left: auto;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 500;
 }
 
 .popEmpty {
   margin: 8px;
   color: #64748b;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .searchBox {
@@ -647,7 +647,7 @@
   background: transparent;
   color: #18181b;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .searchBox:focus-within {
@@ -675,7 +675,7 @@
   }
 
   .dialogTitle {
-    font-size: 20px;
+    font-size: var(--fs-heading, 20px);
   }
 
   .dialogBody {

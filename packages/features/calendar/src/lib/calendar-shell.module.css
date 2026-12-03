@@ -7,7 +7,7 @@
   min-height: 560px;
   height: calc(100dvh - 150px);
   color: #18181b;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .sideTabs {
@@ -44,7 +44,7 @@
 }
 
 .sideTabActive {
-  background: rgb(255 201 10 / 16%);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 16%, transparent);
   color: #18181b;
 }
 
@@ -76,7 +76,7 @@
 
 .period {
   margin: 0 4px;
-  font-size: 18px;
+  font-size: calc(var(--fs-title, 16px) + 2px);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -113,7 +113,7 @@
   border-radius: 999px;
   background: #f1f5f9;
   color: #475569;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .toast {
@@ -125,7 +125,7 @@
   border-radius: 8px;
   background: #0f172a;
   color: #fff;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   transform: translateX(-50%);
   box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
 }
@@ -171,7 +171,7 @@
 
 @media (width <= 640px) {
   .period {
-    font-size: 16px;
+    font-size: var(--fs-title, 16px);
   }
 
   .jump,

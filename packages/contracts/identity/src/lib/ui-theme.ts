@@ -57,14 +57,14 @@ export const UI_THEME_GROUP_LABELS: Readonly<Record<UiThemeGroup, string>> = {
 
 export const UI_THEME_TOKENS: readonly UiThemeToken[] = [
   { key: 'fontFamily', cssVar: '--font-sans', group: 'font', label: 'Font chữ', kind: 'font', default: 'default', flag: 'font' },
-  { key: 'fsCaption', cssVar: '--fs-caption', group: 'font', label: 'Chữ chú thích', hint: 'Nhãn nhỏ, ghi chú', kind: 'px', default: '12', min: 10, max: 16 },
-  { key: 'fsSmall', cssVar: '--fs-small', group: 'font', label: 'Chữ nhỏ', hint: 'Nội dung phụ, ô bảng', kind: 'px', default: '13', min: 11, max: 18 },
-  { key: 'fsBody', cssVar: '--fs-body', group: 'font', label: 'Chữ nội dung', hint: 'Cỡ chữ chính', kind: 'px', default: '14', min: 12, max: 20 },
-  { key: 'fsTitle', cssVar: '--fs-title', group: 'font', label: 'Chữ tiêu đề nhỏ', kind: 'px', default: '16', min: 13, max: 24 },
-  { key: 'fsHeading', cssVar: '--fs-heading', group: 'font', label: 'Chữ tiêu đề trang', kind: 'px', default: '20', min: 16, max: 32 },
+  { key: 'fsCaption', cssVar: '--fs-caption', group: 'font', label: 'Chữ chú thích', hint: 'Nhãn nhỏ, ghi chú', kind: 'px', default: '12', min: 10, max: 16, flag: 'fs' },
+  { key: 'fsSmall', cssVar: '--fs-small', group: 'font', label: 'Chữ nhỏ', hint: 'Nội dung phụ, ô bảng', kind: 'px', default: '13', min: 11, max: 18, flag: 'fs' },
+  { key: 'fsBody', cssVar: '--fs-body', group: 'font', label: 'Chữ nội dung', hint: 'Cỡ chữ chính', kind: 'px', default: '14', min: 12, max: 20, flag: 'fs' },
+  { key: 'fsTitle', cssVar: '--fs-title', group: 'font', label: 'Chữ tiêu đề nhỏ', kind: 'px', default: '16', min: 13, max: 24, flag: 'fs' },
+  { key: 'fsHeading', cssVar: '--fs-heading', group: 'font', label: 'Chữ tiêu đề trang', kind: 'px', default: '20', min: 16, max: 32, flag: 'fs' },
 
-  { key: 'accent', cssVar: '--ept-accent', group: 'color', label: 'Màu chủ đạo', hint: 'Nút chính, mục đang chọn', kind: 'color', default: '#ffc90a' },
-  { key: 'accentStrong', cssVar: '--ept-accent-strong', group: 'color', label: 'Màu chủ đạo đậm', kind: 'color', default: '#d9ab00' },
+  { key: 'accent', cssVar: '--ept-accent', group: 'color', label: 'Màu chủ đạo', hint: 'Nút chính, mục đang chọn', kind: 'color', default: '#ffc90a', flag: 'accent' },
+  { key: 'accentStrong', cssVar: '--ept-accent-strong', group: 'color', label: 'Màu chủ đạo đậm', kind: 'color', default: '#d9ab00', flag: 'accent' },
   { key: 'link', cssVar: '--ept-link', group: 'color', label: 'Màu liên kết', kind: 'color', default: '#1d4ed8' },
   { key: 'text', cssVar: '--ept-text', group: 'color', label: 'Màu chữ chính', kind: 'color', default: '#18181b' },
   { key: 'textSub', cssVar: '--ept-text-sub', group: 'color', label: 'Màu chữ phụ', kind: 'color', default: '#4b5563' },
@@ -171,7 +171,7 @@ export function uiThemeCss(overrides: UiThemeOverrides): UiThemeCss {
     } else {
       vars[token.cssVar] = token.kind === 'px' ? `${value}px` : value;
     }
-    if (token.flag) flags.push(token.flag);
+    if (token.flag && !flags.includes(token.flag)) flags.push(token.flag);
   }
   return { vars, flags };
 }

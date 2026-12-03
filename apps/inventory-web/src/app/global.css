@@ -8,11 +8,11 @@
 @theme {
   --color-border: #e2e8f0;
   --color-input: #e2e8f0;
-  --color-ring: #d9ab00;
+  --color-ring: var(--ept-accent-strong, #d9ab00);
   --color-background: #f8f9ff;
   --color-foreground: #0f172a;
 
-  --color-primary: #ffc90a;
+  --color-primary: var(--ept-accent, #ffc90a);
   --color-primary-foreground: #1a1a1a;
 
   --color-secondary: #f1f5f9;

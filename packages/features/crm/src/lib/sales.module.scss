@@ -65,25 +65,25 @@
 .title {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 16px;
+  font-size: var(--fs-title, 16px);
   font-weight: 700;
 }
 
 .sectionTitle {
   margin: 8px 0 0;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 700;
 }
 
 .muted {
   margin: 0;
   color: var(--ep-text-muted, #6b7280);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 /* Danh sách lý do trong ô bảng (Việc cần xử lý). */
@@ -97,7 +97,7 @@
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--ep-radius, 8px);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .alert {
@@ -159,7 +159,7 @@
   padding: 0 12px;
   border-radius: 4px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -265,7 +265,7 @@
   border-radius: 4px;
   background: #ffffff;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -289,7 +289,7 @@
   gap: 6px;
   padding: 1px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   white-space: nowrap;
 
@@ -344,7 +344,7 @@
   background: #ffffff;
   color: #333333;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 
   &:focus {
     border-color: #2563eb;
@@ -391,7 +391,7 @@
 
 .fieldLabel {
   color: #334155;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
 }
 
@@ -401,20 +401,20 @@
 
 .fieldHint {
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 400;
 }
 
 .fieldError {
   color: #b91c1c;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .checkbox {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .formActions {
@@ -441,7 +441,7 @@
   background: rgb(0 0 0 / 45%);
   backdrop-filter: blur(4px);
   color: var(--ep-text);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   line-height: 1.5;
   overflow-y: auto;
 }
@@ -492,7 +492,7 @@
   border-radius: 0 0 var(--ep-radius-lg, 12px) var(--ep-radius-lg, 12px);
   background: #f8fafc;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .pagerButtons {
@@ -587,7 +587,7 @@
   background: transparent;
   color: var(--ep-text-sub, #4b5563);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
   cursor: pointer;
 
@@ -598,12 +598,12 @@
 
 .tabActive,
 .segmentActive {
-  background: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+  background: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   color: var(--ep-accent-text, #8a6400);
   font-weight: 600;
 
   &:hover {
-    background: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+    background: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   }
 }
 
@@ -647,7 +647,7 @@
   background: transparent;
   color: var(--ep-text, #18181b);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   text-align: left;
   cursor: pointer;

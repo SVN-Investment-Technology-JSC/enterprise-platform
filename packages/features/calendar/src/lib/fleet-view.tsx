@@ -152,7 +152,7 @@ export function FleetView({
                             type="button"
                             className={styles.booking}
                             style={{ borderLeftColor: safeColor(vehicle.color) }}
-                            title={`${hhmmOfIso(item.startAt)} - ${hhmmOfIso(item.endAt)} ${dispatchSummary(item)}${item.requesterName ? ` (${item.requesterName})` : ''}`}
+                            title={`${hhmmOfIso(item.startAt)} - ${hhmmOfIso(item.endAt)} ${dispatchSummary(item)}${item.requesterName ? ` (${item.requesterName})` : ''}${item.projects.length > 0 ? `\nDự án: ${item.projects.map((project) => project.code || project.name).join(', ')}` : ''}`}
                             onClick={(event) => {
                               event.stopPropagation();
                               onOpenDispatch(item);

@@ -52,7 +52,7 @@
 
   h3 {
     margin: 0;
-    font-size: 1rem;
+    font-size: var(--fs-title, 16px);
     font-weight: 700;
   }
 }
@@ -62,7 +62,7 @@
   border-radius: 999px;
   background: #f1f5f9;
   color: #475569;
-  font-size: 0.75rem;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
 }
 
@@ -106,7 +106,7 @@
     outline: none;
     background: transparent;
     font: inherit;
-    font-size: 0.875rem;
+    font-size: var(--fs-body, 14px);
     color: #17263d;
   }
 }
@@ -121,7 +121,7 @@
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.875rem;
+  font-size: var(--fs-body, 14px);
 
   th {
     position: sticky;
@@ -131,7 +131,7 @@
     border-bottom: 1px solid #e3e9f2;
     background: #f8fafc;
     color: #6e7d91;
-    font-size: 0.75rem;
+    font-size: var(--fs-caption, 12px);
     font-weight: 700;
     text-align: left;
     text-transform: uppercase;
@@ -159,7 +159,7 @@
 
 .code {
   color: #6e7d91;
-  font-size: 0.75rem;
+  font-size: var(--fs-caption, 12px);
 }
 
 .num {
@@ -178,7 +178,7 @@
   background: #f0f9ff;
   color: #0369a1;
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -205,7 +205,7 @@
   background: #fff;
   color: #b91c1c;
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -224,6 +224,6 @@
 .empty {
   padding: 2.5rem 1rem;
   color: #6e7d91;
-  font-size: 0.875rem;
+  font-size: var(--fs-body, 14px);
   text-align: center;
 }

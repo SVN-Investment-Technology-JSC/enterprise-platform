@@ -1,14 +1,15 @@
 'use client';
 
-import type { CalendarDispatch, CalendarFleet, CalendarPerson, SaveCalendarDispatchRequest } from '@enterprise-platform/contracts-calendar';
+import type { CalendarDispatch, CalendarDispatchProject, CalendarFleet, CalendarPerson, SaveCalendarDispatchRequest } from '@enterprise-platform/contracts-calendar';
 import { Popconfirm, SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Loader2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 import { Dialog, useDialogClose } from './dialog';
 import { toIso, hhmmOfIso, ymdOfIso } from './date-utils';
-import { Field, Notice } from './fields';
+import { Chip, Field, Notice } from './fields';
+import { loadAllProjects, projectLabel } from './projects-api';
 import { vehicleLabel } from './fleet-model';
 import ui from './calendar-ui.module.css';
 import styles from './event-form.module.css';
@@ -31,6 +32,7 @@ interface Form {
   readonly purpose: string;
   readonly passengers: string;
   readonly requesterUserId: string;
+  readonly projects: readonly CalendarDispatchProject[];
   readonly note: string;
 }
 
@@ -47,6 +49,7 @@ function initialForm(dispatch: CalendarDispatch | null, defaults: DispatchDefaul
       purpose: dispatch.purpose ?? '',
       passengers: dispatch.passengers === null ? '' : String(dispatch.passengers),
       requesterUserId: dispatch.requesterUserId ?? '',
+      projects: dispatch.projects,
       note: dispatch.note ?? '',
     };
   }
@@ -61,6 +64,7 @@ function initialForm(dispatch: CalendarDispatch | null, defaults: DispatchDefaul
     purpose: '',
     passengers: '',
     requesterUserId: '',
+    projects: [],
     note: '',
   };
 }
@@ -83,6 +87,7 @@ export function dispatchRequest(form: Form): { readonly request: SaveCalendarDis
       purpose: form.purpose.trim() || null,
       passengers: form.passengers === '' ? null : Number(form.passengers),
       requesterUserId: form.requesterUserId || null,
+      projects: form.projects.map((project) => ({ id: project.id, code: project.code, name: project.name })),
       note: form.note.trim() || null,
     },
   };
@@ -143,6 +148,22 @@ export function DispatchDialog({
     setForm((current) => ({ ...current, [key]: value }));
   };
   const readOnly = !canDispatch;
+  // Toàn bộ dự án để chọn (nạp một lần khi mở form có quyền sửa); lỗi hoặc không có Workspace thì rỗng.
+  const [allProjects, setAllProjects] = useState<readonly CalendarDispatchProject[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(!readOnly);
+  useEffect(() => {
+    if (readOnly) return undefined;
+    let alive = true;
+    void loadAllProjects().then((rows) => {
+      if (!alive) return;
+      setAllProjects(rows);
+      setProjectsLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [readOnly]);
+  const pickable = allProjects.filter((project) => !form.projects.some((chosen) => chosen.id === project.id));
   // Xe và tài xế đã ngừng dùng vẫn hiện nếu lịch cũ đang giữ chúng.
   const vehicles = fleet.vehicles.filter((vehicle) => vehicle.active || vehicle.id === form.vehicleId);
   const drivers = fleet.drivers.filter((driver) => driver.active || driver.id === form.driverId);
@@ -244,6 +265,31 @@ export function DispatchDialog({
             {(id) => <VnNumberInput id={id} className={ui.input} value={form.passengers} maxDecimals={0} disabled={readOnly} onChange={(value) => set('passengers', value)} />}
           </Field>
         </div>
+        <Field label="Dự án" hint="Chọn một hoặc nhiều dự án (hiện toàn bộ dự án của công ty). Chỉ để ghi chú chuyến đi, không ràng buộc gì với dự án.">
+          {() => (
+            <div>
+              {readOnly ? null : (
+                <SearchableSelect
+                  options={pickable.map((project) => ({ value: project.id, label: projectLabel(project) }))}
+                  value=""
+                  placeholder={projectsLoading ? 'Đang tải dự án...' : allProjects.length === 0 ? 'Không có dự án để chọn' : 'Thêm dự án'}
+                  searchPlaceholder="Tìm mã hoặc tên dự án"
+                  emptyText="Không còn dự án nào"
+                  onChange={(value) => {
+                    const project = allProjects.find((entry) => entry.id === value);
+                    if (project) set('projects', [...form.projects, project]);
+                  }}
+                />
+              )}
+              <div className={styles.chipRow}>
+                {form.projects.map((project) => (
+                  <Chip key={project.id} label={projectLabel(project)} onRemove={readOnly ? undefined : () => set('projects', form.projects.filter((entry) => entry.id !== project.id))} />
+                ))}
+                {readOnly && form.projects.length === 0 ? <span className={ui.mutedText}>Không gắn dự án.</span> : null}
+              </div>
+            </div>
+          )}
+        </Field>
         <Field label="Mục đích">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.purpose} disabled={readOnly} onChange={(event) => set('purpose', event.target.value)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={readOnly} onChange={(event) => set('note', event.target.value)} />}</Field>
         {dispatch ? <p className={ui.mutedText}>Xếp bởi {dispatch.createdByName || 'không rõ'}.</p> : null}

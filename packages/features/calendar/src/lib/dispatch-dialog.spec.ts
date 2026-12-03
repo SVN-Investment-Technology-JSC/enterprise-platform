@@ -11,6 +11,7 @@ const base = {
   purpose: '',
   passengers: '3',
   requesterUserId: '',
+  projects: [] as { id: string; code: string; name: string }[],
   note: '',
 };
 
@@ -27,6 +28,14 @@ describe('dispatchRequest', () => {
     expect(dispatchRequest({ ...base, endTime: '' })).toEqual({ error: 'Chọn ngày và giờ về.' });
     expect(dispatchRequest({ ...base, endTime: '08:00' })).toEqual({ error: 'Giờ về phải sau giờ đi.' });
     expect(dispatchRequest({ ...base, endDate: '2026-12-06' })).toEqual({ error: 'Giờ về phải sau giờ đi.' });
+  });
+
+  it('gửi các dự án đã chọn (id, mã, tên); không chọn thì mảng rỗng', () => {
+    const projects = [{ id: 'p1', code: 'DA-001', name: 'Dự án A' }, { id: 'p2', code: 'DA-002', name: 'Dự án B' }];
+    const built = dispatchRequest({ ...base, projects });
+    expect('request' in built && built.request.projects).toEqual(projects);
+    const none = dispatchRequest(base);
+    expect('request' in none && none.request.projects).toEqual([]);
   });
 
   it('không nhập số người thì null; có tài xế thì gửi id', () => {

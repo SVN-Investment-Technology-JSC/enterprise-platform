@@ -6,6 +6,14 @@
  * đổi cho MỌI bảng ở MỌI phân hệ, thay vì mỗi phân hệ một cỡ.
  */
 :root {
+  /* Thang cỡ chữ (cùng giá trị với type-scale.css, để ứng dụng không nạp type-scale.css vẫn có mốc cho các luật bên dưới). */
+  --fs-caption: 12px;
+  --fs-small: 13px;
+  --fs-body: 14px;
+  --fs-title: 16px;
+  --fs-heading: 20px;
+  --ept-accent: #ffc90a;
+  --ept-accent-strong: #d9ab00;
   --ep-th-bg: #f8fafc;
   --ep-th-color: #475569;
   --ep-th-size: 12px;
@@ -48,6 +56,103 @@ html[data-ep-row-height] table tbody td {
 
 html[data-ep-row-hover] table tbody tr:hover > td {
   background-color: var(--ep-row-hover) !important;
+}
+
+/*
+ * Cỡ chữ của Tailwind (`text-xs`, `text-[13px]`...) cũng theo thang cỡ chữ của công ty. Chỉ bật khi công ty đã đổi một cỡ chữ
+ * (cờ `data-ep-fs`); mặc định các lớp này giữ nguyên giá trị của Tailwind. Các cỡ lệch thang giữ khoảng chênh so với mốc gần nhất.
+ */
+html[data-ep-fs] .text-xs {
+  font-size: var(--fs-small) !important;
+}
+
+html[data-ep-fs] .text-sm {
+  font-size: var(--fs-body) !important;
+}
+
+html[data-ep-fs] .text-base {
+  font-size: var(--fs-title) !important;
+}
+
+html[data-ep-fs] .text-lg {
+  font-size: var(--fs-heading) !important;
+}
+
+html[data-ep-fs] .text-xl {
+  font-size: var(--fs-heading) !important;
+}
+
+html[data-ep-fs] .text-2xl {
+  font-size: calc(var(--fs-heading) + 4px) !important;
+}
+
+html[data-ep-fs] .text-\[10px\] {
+  font-size: calc(var(--fs-caption) - 2px) !important;
+}
+
+html[data-ep-fs] .text-\[10\.5px\] {
+  font-size: calc(var(--fs-caption) - 1.5px) !important;
+}
+
+html[data-ep-fs] .text-\[11px\] {
+  font-size: calc(var(--fs-caption) - 1px) !important;
+}
+
+html[data-ep-fs] .text-\[11\.5px\] {
+  font-size: calc(var(--fs-caption) - 0.5px) !important;
+}
+
+html[data-ep-fs] .text-\[12px\] {
+  font-size: var(--fs-caption) !important;
+}
+
+html[data-ep-fs] .text-\[12\.5px\] {
+  font-size: calc(var(--fs-caption) + 0.5px) !important;
+}
+
+html[data-ep-fs] .text-\[13px\] {
+  font-size: var(--fs-small) !important;
+}
+
+html[data-ep-fs] .text-\[13\.5px\] {
+  font-size: calc(var(--fs-small) + 0.5px) !important;
+}
+
+html[data-ep-fs] .text-\[14px\] {
+  font-size: var(--fs-body) !important;
+}
+
+html[data-ep-fs] .text-\[15px\] {
+  font-size: calc(var(--fs-body) + 1px) !important;
+}
+
+html[data-ep-fs] .text-\[16px\] {
+  font-size: var(--fs-title) !important;
+}
+
+html[data-ep-fs] .text-\[18px\] {
+  font-size: calc(var(--fs-title) + 2px) !important;
+}
+
+html[data-ep-fs] .text-\[20px\] {
+  font-size: var(--fs-heading) !important;
+}
+
+/*
+ * Màu chủ đạo của các lớp Tailwind khoá cứng `#ffc90a` / `#ffd84d`. Chỉ bật khi công ty đã đổi màu chủ đạo (cờ `data-ep-accent`).
+ */
+html[data-ep-accent] .bg-\[\#ffc90a\],
+html[data-ep-accent] .group:hover .group-hover\:bg-\[\#ffc90a\] {
+  background-color: var(--ept-accent) !important;
+}
+
+html[data-ep-accent] .hover\:bg-\[\#ffd84d\]:hover {
+  background-color: var(--ept-accent-strong) !important;
+}
+
+html[data-ep-accent] .border-\[\#ffc90a\],
+html[data-ep-accent] .focus-within\:border-\[\#ffc90a\]:focus-within {
+  border-color: var(--ept-accent) !important;
 }
 
 /* Font do công ty chọn: một số ứng dụng gắn font thẳng vào <body>, nên ép lại bằng biến `--font-sans` đã đổi. */

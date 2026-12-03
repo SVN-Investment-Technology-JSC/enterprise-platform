@@ -1,5 +1,6 @@
 import type {
   CalendarDispatch,
+  CalendarDispatchProject,
   CalendarDriver,
   CalendarFleetConflict,
   CalendarVehicle,
@@ -209,10 +210,22 @@ interface DispatchRow {
   passengers: number | null;
   requester_user_id: string | null;
   requester_name: string | null;
+  projects: unknown;
   note: string | null;
   status: 'ACTIVE' | 'CANCELLED';
   created_by: string;
   created_by_name: string | null;
+}
+
+/** Đọc cột `projects` (jsonb) an toàn: bỏ phần tử sai dạng. */
+function projectsOf(value: unknown): CalendarDispatchProject[] {
+  if (!Array.isArray(value)) return [];
+  const out: CalendarDispatchProject[] = [];
+  for (const item of value as unknown[]) {
+    const entry = item as Partial<CalendarDispatchProject> | null;
+    if (entry && typeof entry.id === 'string') out.push({ id: entry.id, code: String(entry.code ?? ''), name: String(entry.name ?? '') });
+  }
+  return out;
 }
 
 const dispatch = (row: DispatchRow): CalendarDispatch => ({
@@ -230,6 +243,7 @@ const dispatch = (row: DispatchRow): CalendarDispatch => ({
   passengers: row.passengers,
   requesterUserId: row.requester_user_id,
   requesterName: row.requester_name,
+  projects: projectsOf(row.projects),
   note: row.note,
   status: row.status,
   createdBy: row.created_by,
@@ -239,7 +253,7 @@ const dispatch = (row: DispatchRow): CalendarDispatch => ({
 const DISPATCH_SELECT = `
   SELECT d.id, d.vehicle_id, v.plate_no, v.name AS vehicle_name, v.color AS vehicle_color,
          d.driver_id, dr.name AS driver_name, d.start_at, d.end_at, d.destination, d.purpose, d.passengers,
-         d.requester_user_id, rq.full_name AS requester_name, d.note, d.status, d.created_by, cb.full_name AS created_by_name
+         d.requester_user_id, rq.full_name AS requester_name, d.projects, d.note, d.status, d.created_by, cb.full_name AS created_by_name
     FROM core_schema.calendar_dispatches d
     JOIN core_schema.calendar_vehicles v ON v.id = d.vehicle_id
     LEFT JOIN core_schema.calendar_drivers dr ON dr.id = d.driver_id
@@ -271,15 +285,16 @@ export interface DispatchInput {
   readonly purpose: string | null;
   readonly passengers: number | null;
   readonly requesterUserId: string | null;
+  readonly projects: readonly CalendarDispatchProject[];
   readonly note: string | null;
 }
 
 export async function insertDispatch(db: FleetDb, input: DispatchInput, createdBy: string): Promise<string> {
   const result = await db.query<{ id: string }>(
     `INSERT INTO core_schema.calendar_dispatches
-       (vehicle_id, driver_id, start_at, end_at, destination, purpose, passengers, requester_user_id, note, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-    [input.vehicleId, input.driverId, input.startAt, input.endAt, input.destination, input.purpose, input.passengers, input.requesterUserId, input.note, createdBy],
+       (vehicle_id, driver_id, start_at, end_at, destination, purpose, passengers, requester_user_id, projects, note, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11) RETURNING id`,
+    [input.vehicleId, input.driverId, input.startAt, input.endAt, input.destination, input.purpose, input.passengers, input.requesterUserId, JSON.stringify(input.projects), input.note, createdBy],
   );
   return (result.rows[0] as { id: string }).id;
 }
@@ -288,9 +303,9 @@ export async function updateDispatch(db: FleetDb, id: string, input: DispatchInp
   await db.query(
     `UPDATE core_schema.calendar_dispatches
         SET vehicle_id = $2, driver_id = $3, start_at = $4, end_at = $5, destination = $6, purpose = $7, passengers = $8,
-            requester_user_id = $9, note = $10, updated_at = now()
+            requester_user_id = $9, projects = $10::jsonb, note = $11, updated_at = now()
       WHERE id = $1 AND status = 'ACTIVE'`,
-    [id, input.vehicleId, input.driverId, input.startAt, input.endAt, input.destination, input.purpose, input.passengers, input.requesterUserId, input.note],
+    [id, input.vehicleId, input.driverId, input.startAt, input.endAt, input.destination, input.purpose, input.passengers, input.requesterUserId, JSON.stringify(input.projects), input.note],
   );
 }
 

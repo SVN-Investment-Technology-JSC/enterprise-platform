@@ -25,6 +25,7 @@ const dispatches: CalendarDispatch[] = [
     passengers: 3,
     requesterUserId: null,
     requesterName: 'Chị Hà',
+    projects: [{ id: 'p1', code: 'DA-001', name: 'Dự án A' }, { id: 'p2', code: 'DA-002', name: 'Dự án B' }],
     note: null,
     status: 'ACTIVE',
     createdBy: 'u',
@@ -62,6 +63,8 @@ describe('FleetView', () => {
     const chip = screen.getByRole('button', { name: /Tây Ninh/ });
     expect(chip.textContent).toContain('08:00 - 17:00');
     expect(chip.textContent).toContain('Anh Tài');
+    expect(chip.textContent).toContain('DA-001, DA-002');
+    expect(chip.getAttribute('title')).toContain('Dự án: DA-001, DA-002');
   });
 
   it('bấm lịch mở lịch đó; bấm chỗ trống của ô xếp xe cho xe và ngày đó', () => {

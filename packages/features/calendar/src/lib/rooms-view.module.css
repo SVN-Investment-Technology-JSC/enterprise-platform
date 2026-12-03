@@ -47,7 +47,7 @@
   padding: 8px 10px;
   background: #fafbfc;
   color: #475569;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-align: left;
 }
@@ -64,7 +64,7 @@
 
 .dayHead strong {
   color: #18181b;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
 }
 
 .dayToday strong {
@@ -86,7 +86,7 @@
 
 .roomCell strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   overflow-wrap: anywhere;
 }
 
@@ -94,7 +94,7 @@
   display: block;
   margin-top: 2px;
   color: #64748b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   overflow-wrap: anywhere;
 }
 
@@ -126,7 +126,7 @@
   background: #eef4ff;
   color: #18181b;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   text-align: left;
   cursor: pointer;
 }

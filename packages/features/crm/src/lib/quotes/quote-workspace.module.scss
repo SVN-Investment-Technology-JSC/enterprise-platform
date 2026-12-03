@@ -105,7 +105,7 @@ $border: var(--ep-border, #e6e9ee);
   background: transparent;
   color: var(--ep-text-sub, #4b5563);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
   cursor: pointer;
 }
@@ -131,7 +131,7 @@ $border: var(--ep-border, #e6e9ee);
 
 .versionText {
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
 }
 
@@ -180,12 +180,12 @@ $border: var(--ep-border, #e6e9ee);
   min-width: 0;
   margin-right: auto;
   color: var(--ep-text-sub, #475569);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .summaryMoney {
   color: var(--ep-text, #18181b);
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -194,7 +194,7 @@ $border: var(--ep-border, #e6e9ee);
   align-items: center;
   gap: 6px;
   color: #b45309;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
 
   &::before {
@@ -249,7 +249,7 @@ $border: var(--ep-border, #e6e9ee);
 
 .previewTitle {
   margin: 0;
-  font-size: 14.5px;
+  font-size: calc(var(--fs-body, 14px) + 0.5px);
   font-weight: 700;
 }
 
@@ -257,7 +257,7 @@ $border: var(--ep-border, #e6e9ee);
   flex: 1 1 auto;
   min-width: 0;
   color: $muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   overflow-wrap: anywhere;
 }
 
@@ -274,7 +274,7 @@ $border: var(--ep-border, #e6e9ee);
     > span {
       flex: none;
       color: $muted;
-      font-size: 13px;
+      font-size: var(--fs-small, 13px);
     }
 
     > :last-child {
@@ -291,7 +291,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: var(--ep-radius, 8px);
   background: #fffbeb;
   color: #92400e;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .previewError {
@@ -304,7 +304,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: var(--ep-radius, 8px);
   background: #fef2f2;
   color: var(--ep-danger, #b91c1c);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .previewRetry {
@@ -338,7 +338,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: 4px;
   background: #d1d5db;
   color: var(--ep-text-sub, #4b5563);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 // --- Khối dùng chung ở cột trái ---------------------------------------------------
@@ -368,14 +368,14 @@ $border: var(--ep-border, #e6e9ee);
 .blockTitle {
   margin: 0;
   color: var(--ep-text, #18181b);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 700;
 }
 
 .hint {
   margin: 0;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   line-height: 1.45;
 }
 
@@ -396,7 +396,7 @@ $border: var(--ep-border, #e6e9ee);
 
 .unit {
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .danger {
@@ -413,7 +413,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: var(--ep-radius, 8px);
   background: #eff6ff;
   color: #1e40af;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .reasonList {
@@ -471,7 +471,7 @@ $border: var(--ep-border, #e6e9ee);
   background: transparent;
   color: var(--ep-text, #18181b);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 700;
   text-align: left;
   cursor: pointer;
@@ -485,7 +485,7 @@ $border: var(--ep-border, #e6e9ee);
 
 .detailsSummary {
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 500;
 }
 
@@ -510,7 +510,7 @@ $border: var(--ep-border, #e6e9ee);
   border: 1px dashed var(--ep-border-strong, #d8dde5);
   border-radius: var(--ep-radius, 8px);
   color: $muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .fees {
@@ -529,7 +529,7 @@ $border: var(--ep-border, #e6e9ee);
 
 .feeHead {
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
 }
 
@@ -582,7 +582,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: 4px;
   background: #f1f5f9;
   color: var(--ep-text-sub, #475569);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .locked {
@@ -596,7 +596,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: var(--ep-radius, 8px);
   background: var(--ep-surface-soft, #f8fafc);
   color: $muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -613,7 +613,7 @@ $border: var(--ep-border, #e6e9ee);
   border-radius: var(--ep-radius, 8px);
   background: #eff6ff;
   color: #1e3a8a;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .contextMenu {
@@ -640,7 +640,7 @@ $border: var(--ep-border, #e6e9ee);
   background: transparent;
   color: var(--ep-text, #18181b);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: left;
   cursor: pointer;
 
@@ -670,7 +670,7 @@ $border: var(--ep-border, #e6e9ee);
   gap: 4px;
   min-width: min(360px, 100%);
   margin: 0;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .totalsCost {
@@ -703,7 +703,7 @@ $border: var(--ep-border, #e6e9ee);
   margin-top: 4px;
   padding-top: 6px;
   border-top: 1px solid $border;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
   font-weight: 700;
 
   dt {
@@ -786,14 +786,14 @@ $border: var(--ep-border, #e6e9ee);
 
 .itemTitle {
   display: block;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   overflow-wrap: anywhere;
 }
 
 .itemSub {
   display: block;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .linkForm {
@@ -871,14 +871,14 @@ button.fileMain {
 }
 
 .fileName {
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .fileMeta {
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .fileActions {
@@ -896,6 +896,6 @@ button.fileMain {
   border-radius: 999px;
   background: #ecfdf5;
   color: #047857;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
 }

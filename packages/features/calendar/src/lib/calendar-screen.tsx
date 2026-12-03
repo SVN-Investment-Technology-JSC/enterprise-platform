@@ -56,7 +56,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
-  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'], typeIds: [], roomIds: [], vehicleIds: [] }));
+  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [] }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [today] = useState(() => startOfDay(new Date()));
   const [anchor, setAnchor] = useState<Date>(today);
@@ -134,7 +134,8 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const bookings = useRoomBookings(api, roomsOn, weekRange.from, weekRange.to, prefs.roomIds);
   const fleetOn = Boolean(scope && settings && prefsReady && prefs.tab === 'fleet');
   const dispatches = useDispatches(api, fleetOn, weekRange.from, weekRange.to, prefs.vehicleIds);
-  const fleetCatalog = useFleet(api, fleetOn);
+  // Danh mục xe và tài xế nhỏ nên luôn nạp: bấm một lịch điều xe trên tab Lịch mở ngay hộp thoại của nó.
+  const fleetCatalog = useFleet(api, Boolean(scope && settings && prefsReady));
 
   const patchPrefs = (patch: Partial<CalendarPrefs>) => setPrefs((current) => ({ ...current, ...patch }));
 
@@ -144,6 +145,20 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     else setAnchor(addMonths(anchor, direction));
   };
 
+  /** Mở lịch điều xe từ một mục trên tab Lịch: lấy bản đầy đủ theo khoảng giờ của mục rồi mở hộp thoại. */
+  const openDispatchById = async (item: DisplayItem) => {
+    try {
+      const { dispatches: found } = await api.dispatches(item.startAt, item.endAt);
+      const dispatch = found.find((entry) => entry.id === item.refId);
+      if (dispatch) {
+        setDayList(null);
+        setDispatchForm({ dispatch, defaults: { startDate: toYmd(new Date(dispatch.startAt)), startTime: settings?.dayStart ?? '07:00', endTime: settings?.dayEnd ?? '19:00' } });
+      } else setNotice('Lịch điều xe này không còn (đã huỷ hoặc đã đổi).');
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'Không mở được lịch điều xe.');
+    }
+  };
+
   const refresh = () => {
     loadedItems.reload();
     bookings.reload();
@@ -151,6 +166,10 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   };
 
   const openItem = (item: DisplayItem) => {
+    if (item.source === 'DISPATCH' && item.refId) {
+      void openDispatchById(item);
+      return;
+    }
     const target = itemTarget(item);
     if (target?.kind === 'event') setDetail({ eventId: target.eventId, occurrenceStart: item.occurrenceStart });
     else if (target?.kind === 'link') window.location.assign(target.href);
@@ -378,6 +397,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
             setDispatchForm(null);
             setNotice(message);
             dispatches.reload();
+            loadedItems.reload();
           }}
           onClose={() => setDispatchForm(null)}
         />

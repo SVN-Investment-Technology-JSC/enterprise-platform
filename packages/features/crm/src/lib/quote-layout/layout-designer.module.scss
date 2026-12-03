@@ -67,7 +67,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font-family: var(--font-sans, -apple-system, blinkmacsystemfont, 'Segoe UI', 'Helvetica Neue', arial, sans-serif);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .topBar {
@@ -110,7 +110,7 @@
   min-width: 0;
 
   strong {
-    font-size: 15px;
+    font-size: calc(var(--fs-body, 14px) + 1px);
     font-weight: 700;
     line-height: 1.25;
     overflow-wrap: anywhere;
@@ -119,7 +119,7 @@
 
 .topKicker {
   color: var(--ep-text-muted);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -129,7 +129,7 @@
   flex: none;
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -171,7 +171,7 @@
 
 .toolCaption {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
 }
 
@@ -284,7 +284,7 @@
   background: transparent;
   color: var(--ep-link);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   cursor: pointer;
 
@@ -385,7 +385,7 @@
 .popoverTitle {
   margin: 0 0 10px;
   color: var(--ep-text-sub);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -521,7 +521,7 @@
   border-radius: var(--ep-radius);
   background: rgb(248 250 252 / 80%);
   color: var(--ep-text-muted);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   text-align: center;
   pointer-events: none;
 }
@@ -664,14 +664,14 @@
 
 .paneTitle {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 700;
 }
 
 .paneHint {
   margin: 0;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   line-height: 1.4;
 }
 
@@ -684,7 +684,7 @@
 .paletteGroupTitle {
   margin: 0;
   color: var(--ep-text-sub);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -760,12 +760,12 @@
   min-width: 0;
 
   strong {
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
   }
 
   span {
     color: var(--ep-text-muted);
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
     line-height: 1.35;
   }
 }
@@ -793,7 +793,7 @@
   background: transparent;
   color: var(--ep-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   cursor: pointer;
 
@@ -815,7 +815,7 @@
 
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: calc(var(--fs-body, 14px) + 1px);
     font-weight: 700;
     line-height: 1.3;
   }
@@ -851,7 +851,7 @@
   border-radius: var(--ep-radius-sm);
   background: #fef2f2;
   color: #991b1b;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .inspectorSection {
@@ -875,7 +875,7 @@
   h3 {
     margin: 0;
     color: var(--ep-text-sub);
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -884,7 +884,7 @@
 
 .muted {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .fieldRow {
@@ -895,7 +895,7 @@
 
 .fieldLabel {
   color: #334155;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
 }
 
@@ -903,7 +903,7 @@
 .fieldError,
 .fieldWarning {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   line-height: 1.4;
 }
 
@@ -1001,7 +1001,7 @@
   background: var(--ep-surface-soft);
   color: var(--ep-link);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -1033,7 +1033,7 @@
 
 .compactLabel {
   color: var(--ep-text-muted);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
 }
 
 .columnWidth .compactLabel {
@@ -1059,7 +1059,7 @@
   background: var(--ep-surface);
   color: var(--ep-text-sub);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   & + & {
@@ -1090,7 +1090,7 @@
   gap: 8px;
   padding: 2px 0;
   color: var(--ep-text);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   input {
@@ -1249,7 +1249,7 @@
   border: 1px dashed #cbd5e1;
   border-radius: 4px;
   color: var(--ep-text-muted);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
 }
 
 .imageActions {
@@ -1305,7 +1305,7 @@
 .variableGroupLabel {
   padding: 6px 8px 2px;
   color: var(--ep-text-muted);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   text-transform: uppercase;
 }
@@ -1339,7 +1339,7 @@
     overflow: hidden;
     max-width: 140px;
     color: var(--ep-text-muted);
-    font-size: 11px;
+    font-size: calc(var(--fs-caption, 12px) - 1px);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -1359,7 +1359,7 @@
   border-top: 1px solid var(--ep-border);
   background: var(--ep-surface);
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1381,7 +1381,7 @@
     background: var(--ep-surface-soft);
     color: var(--ep-text-sub);
     font-family: inherit;
-    font-size: 11px;
+    font-size: calc(var(--fs-caption, 12px) - 1px);
     line-height: 16px;
     text-align: center;
   }

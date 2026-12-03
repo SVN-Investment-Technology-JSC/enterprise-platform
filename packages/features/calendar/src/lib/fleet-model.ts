@@ -22,7 +22,8 @@ export function vehicleLabel(vehicle: Pick<CalendarVehicle, 'plateNo' | 'name' |
 }
 
 /** Tóm tắt một lịch điều xe cho chip trong lưới: nơi đến hoặc mục đích, kèm tài xế. */
-export function dispatchSummary(item: Pick<CalendarDispatch, 'destination' | 'purpose' | 'driverName'>): string {
+export function dispatchSummary(item: Pick<CalendarDispatch, 'destination' | 'purpose' | 'driverName'> & { readonly projects?: readonly { readonly code: string; readonly name: string }[] }): string {
   const what = item.destination || item.purpose || 'Điều xe';
-  return item.driverName ? `${what} · ${item.driverName}` : what;
+  const parts = [what, item.driverName, item.projects && item.projects.length > 0 ? item.projects.map((project) => project.code || project.name).join(', ') : null];
+  return parts.filter(Boolean).join(' · ');
 }

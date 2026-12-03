@@ -39,10 +39,10 @@ $cell: 36px;
   border-radius: var(--ep-radius-sm, 8px);
   background: var(--ep-surface-muted, #f3f4f6);
   color: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 
   &:focus-visible {
-    outline: 2px solid var(--ep-accent-strong, #d9ab00);
+    outline: 2px solid var(--ep-accent-strong, var(--ept-accent-strong, #d9ab00));
     outline-offset: -1px;
   }
 }
@@ -63,7 +63,7 @@ $cell: 36px;
   width: 32px;
   height: 32px;
   border-radius: var(--ep-radius-sm, 8px);
-  font-size: 18px;
+  font-size: calc(var(--fs-title, 16px) + 2px);
 
   &:hover {
     background: var(--ep-surface-muted, #f3f4f6);
@@ -88,7 +88,7 @@ $cell: 36px;
   }
 
   &[aria-selected='true'] {
-    border-bottom-color: var(--ep-accent-strong, #d9ab00);
+    border-bottom-color: var(--ep-accent-strong, var(--ept-accent-strong, #d9ab00));
     color: var(--ep-text, #111827);
   }
 }
@@ -107,7 +107,7 @@ $cell: 36px;
   height: $cell;
   padding: 0;
   border-radius: var(--ep-radius-sm, 8px);
-  font-size: 22px;
+  font-size: calc(var(--fs-heading, 20px) + 2px);
 
   &:hover {
     background: var(--ep-surface-muted, #f3f4f6);
@@ -125,14 +125,14 @@ $cell: 36px;
   justify-content: center;
   height: 100%;
   color: var(--ep-text-muted, #6b7280);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .categoryHeader {
   padding: 8px 10px 4px;
   background: var(--ep-surface, #fff);
   color: var(--ep-text-muted, #6b7280);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
 }
 
@@ -152,7 +152,7 @@ $cell: 36px;
   border: 0;
   border-radius: var(--ep-radius-sm, 8px);
   background: transparent;
-  font-size: 22px;
+  font-size: calc(var(--fs-heading, 20px) + 2px);
   line-height: 1;
   cursor: pointer;
 

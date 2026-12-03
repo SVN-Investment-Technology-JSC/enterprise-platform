@@ -5,6 +5,7 @@ import {
 } from '@enterprise-platform/contracts-identity';
 import type {
   CalendarDispatch,
+  CalendarDispatchProject,
   CalendarDispatchesResponse,
   CalendarDriver,
   CalendarFleet,
@@ -18,6 +19,9 @@ import { ConflictException, ForbiddenException, NotFoundException } from '@nestj
 import type { CalendarDatabases } from './calendar.service.js';
 import * as store from './calendar-fleet.store.js';
 import { bool, color, csv, fail, instant, integer, optionalInteger, range, text, uuid, uuidList } from './calendar-input.js';
+
+/** Số dự án tối đa gắn vào một lịch điều xe. */
+const MAX_PROJECTS = 20;
 
 /** Một lịch điều xe dài tối đa 31 ngày (chuyến dài hơn thì tách lịch). */
 const MAX_DISPATCH_DAYS = 31;
@@ -199,6 +203,23 @@ export class CalendarFleetService {
     });
   }
 
+  /** Dự án gửi lên: mỗi dự án có id hợp lệ; mã và tên là bản chụp để hiển thị. Trùng id chỉ giữ một. */
+  private parseProjects(value: unknown): CalendarDispatchProject[] {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) fail('Danh sách dự án không hợp lệ.');
+    if ((value as unknown[]).length > MAX_PROJECTS) fail(`Chọn tối đa ${MAX_PROJECTS} dự án cho một lịch điều xe.`);
+    const seen = new Map<string, CalendarDispatchProject>();
+    for (const raw of value as unknown[]) {
+      const entry = (raw ?? {}) as Record<string, unknown>;
+      const id = uuid(entry['id'], 'Dự án');
+      if (seen.has(id)) continue;
+      const code = text(entry['code'], 'Mã dự án', { max: 50 }) ?? '';
+      const name = text(entry['name'], 'Tên dự án', { max: 255 }) ?? '';
+      seen.set(id, { id, code, name: name || code });
+    }
+    return [...seen.values()];
+  }
+
   private parseDispatch(request: SaveCalendarDispatchRequest): store.DispatchInput {
     const body = (request ?? {}) as unknown as Record<string, unknown>;
     const startAt = instant(body['startAt'], 'Giờ đi');
@@ -216,6 +237,7 @@ export class CalendarFleetService {
       purpose: text(body['purpose'], 'Mục đích', { max: 2000 }),
       passengers: optionalInteger(body['passengers'], 'Số người đi', 0, 200),
       requesterUserId,
+      projects: this.parseProjects(body['projects']),
       note: text(body['note'], 'Ghi chú', { max: 2000 }),
     };
   }

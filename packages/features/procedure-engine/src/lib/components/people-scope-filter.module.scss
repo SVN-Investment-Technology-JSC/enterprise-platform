@@ -14,7 +14,7 @@
   background: #fff;
   color: #1f2937;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   &:hover {
@@ -58,7 +58,7 @@
   justify-content: space-between;
   padding: 8px 12px;
   border-bottom: 1px solid #e5e7eb;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .clear {
@@ -66,7 +66,7 @@
   background: transparent;
   color: #2563eb;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   cursor: pointer;
 
   &:disabled {

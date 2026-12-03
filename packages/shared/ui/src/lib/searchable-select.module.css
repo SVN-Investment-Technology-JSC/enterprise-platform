@@ -82,7 +82,7 @@
   box-sizing: border-box;
   height: 32px;
   padding: 4px 8px 4px 28px !important;
-  font-size: 14px !important;
+  font-size: var(--fs-body, 14px) !important;
   color: #0f172a !important;
   background: #ffffff !important;
   border: 1px solid #cbd5e1 !important;
@@ -228,7 +228,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   color: #334155;
   cursor: pointer;
   transition: background-color 0.1s ease;
@@ -273,7 +273,7 @@
 }
 
 .optionBadge {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 500;
   color: #475569;
   background: #e2e8f0;
@@ -282,7 +282,7 @@
 }
 
 .optionDescription {
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   color: #64748b;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -304,7 +304,7 @@
   padding: 8px 12px;
   border-top: 1px solid #e2e8f0;
   color: #2563eb;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 }
@@ -326,7 +326,7 @@
   padding: 0 8px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   color: #334155;
   background: #fff;
 }
@@ -343,7 +343,7 @@
 .emptyState {
   padding: 16px 12px;
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   color: #94a3b8;
 }
 
@@ -355,7 +355,7 @@
   border-top: 1px solid #e2e8f0;
   background: transparent;
   color: #2563eb;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-align: left;
   cursor: pointer;

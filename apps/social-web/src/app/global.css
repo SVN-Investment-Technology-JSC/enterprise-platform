@@ -10,8 +10,8 @@
 
 @theme {
   --color-border: #e2e8f0;
-  --color-ring: #d9ab00;
-  --color-primary: #ffc90a;
+  --color-ring: var(--ept-accent-strong, #d9ab00);
+  --color-primary: var(--ept-accent, #ffc90a);
   --color-primary-foreground: #1a1a1a;
   --color-secondary: #f1f5f9;
   --color-secondary-foreground: #0f172a;

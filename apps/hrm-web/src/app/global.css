@@ -9,7 +9,7 @@
   padding: 0;
 }
 .hrm-workspace > main > header h1 {
-  font-size: 1.25rem;
+  font-size: var(--fs-heading, 20px);
   line-height: 1.5rem;
 }
 .hrm-workspace .ant-table-wrapper {
@@ -31,7 +31,7 @@
   scrollbar-color: #cbd5e1 transparent;
 }
 .hrm-workspace button {
-  font-size: 0.8125rem;
+  font-size: var(--fs-small, 13px);
 }
 .hrm-workspace [role='alert'] {
   border: 1px solid #fecaca;
@@ -43,11 +43,11 @@
 @theme {
   --color-border: #e2e8f0;
   --color-input: #e2e8f0;
-  --color-ring: #d9ab00;
+  --color-ring: var(--ept-accent-strong, #d9ab00);
   --color-background: #f8f9ff;
   --color-foreground: #0f172a;
 
-  --color-primary: #ffc90a;
+  --color-primary: var(--ept-accent, #ffc90a);
   --color-primary-foreground: #1a1a1a;
 
   --color-secondary: #f1f5f9;
@@ -123,16 +123,16 @@ body {
 .bg-blue-600,
 .bg-blue-700,
 .bg-\[\#021E73\] {
-  background: linear-gradient(135deg, #ffc90a, #d9ab00);
+  background: linear-gradient(135deg, var(--ept-accent, #ffc90a), var(--ept-accent-strong, #d9ab00));
   color: #1a1a1a;
-  border-color: #d9ab00;
+  border-color: var(--ept-accent-strong, #d9ab00);
 }
 .hover\:bg-blue-700:hover,
 .hover\:bg-blue-900:hover,
 .hover\:bg-blue-800:hover {
-  background: linear-gradient(135deg, #ffc90a, #d9ab00);
+  background: linear-gradient(135deg, var(--ept-accent, #ffc90a), var(--ept-accent-strong, #d9ab00));
   filter: brightness(1.04);
-  box-shadow: 0 4px 12px rgb(255 201 10 / 30%);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ept-accent, #ffc90a) 30%, transparent);
 }
 .bg-blue-600 svg,
 .bg-blue-700 svg {
@@ -142,7 +142,7 @@ body {
 .bg-blue-100,
 .hover\:bg-blue-50:hover,
 .hover\:bg-blue-100:hover {
-  background-color: rgb(255 201 10 / 12%);
+  background-color: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
 }
 .border-blue-100,
 .border-blue-200,
@@ -154,7 +154,7 @@ body {
 }
 .border-blue-500,
 .border-blue-600 {
-  border-color: #d9ab00;
+  border-color: var(--ept-accent-strong, #d9ab00);
 }
 .text-blue-600,
 .hover\:text-blue-600:hover {
@@ -175,7 +175,7 @@ body {
   --tw-ring-color: rgb(217 171 0 / 45%);
 }
 .focus\:border-blue-500:focus {
-  border-color: #d9ab00;
+  border-color: var(--ept-accent-strong, #d9ab00);
 }
 
 /*
