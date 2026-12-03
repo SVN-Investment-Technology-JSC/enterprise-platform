@@ -115,6 +115,7 @@ export function ContentsTable({
                     role="row"
                     aria-current={current ? 'true' : 'false'}
                     className={styles.tableRow}
+                    data-ep-grid-row=""
                     data-drop={drops.over === folder.id || undefined}
                     {...drops.on<HTMLButtonElement>(folder.id, folder)}
                     onClick={() => onSelect({ type: 'folder', id: folder.id })}
@@ -151,6 +152,7 @@ export function ContentsTable({
                   role="row"
                   aria-current={current ? 'true' : 'false'}
                   className={styles.tableRow}
+                  data-ep-grid-row=""
                   onClick={() => onSelect({ type: 'document', id: document.id })}
                   onDoubleClick={() => onOpenDocument(document)}
                   {...menuHandlers(row)}

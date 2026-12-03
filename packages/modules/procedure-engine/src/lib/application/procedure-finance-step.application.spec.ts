@@ -425,7 +425,8 @@ describe('Bước Tài chính — can-act', () => {
       application.canActOnFinanceStepForService('tenant-finance', instance.id, stepId, { userId, activation: 1 });
     await expect(ask(accountant.userId)).resolves.toEqual({ allowed: true });
     await expect(ask(colleague.userId)).resolves.toEqual({ allowed: true });
-    await expect(ask(outsider.userId)).resolves.toMatchObject({ allowed: false });
+    // Chặn chỉ vì không được giao: báo `notAssigned` để Tài chính cho người có quyền xử lý thay.
+    await expect(ask(outsider.userId)).resolves.toMatchObject({ allowed: false, notAssigned: true });
   });
 
   it('tính theo chức danh lúc hỏi: người vừa chuyển đi bị từ chối, người vừa bổ nhiệm được phép', async () => {
@@ -458,6 +459,13 @@ describe('Bước Tài chính — can-act', () => {
         activation: 2,
       }),
     ).resolves.toMatchObject({ allowed: false, reason: expect.stringContaining('lần kích hoạt cũ') });
+    // Lý do khác ngoài "không được giao" không mang cờ: quyền xử lý thay bên Tài chính không vượt được.
+    await expect(
+      application.canActOnFinanceStepForService('tenant-finance', instance.id, stepId, {
+        userId: outsider.userId,
+        activation: 2,
+      }),
+    ).resolves.not.toHaveProperty('notAssigned');
     const otherStep = instance.steps.find((item) => item.key === 'DUYET')?.id ?? '';
     await expect(
       application.canActOnFinanceStepForService('tenant-finance', instance.id, otherStep, {

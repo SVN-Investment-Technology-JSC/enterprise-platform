@@ -1,4 +1,4 @@
-import { compareByColumn, nextColumnSort, parseColumnSort, type ProjectColumnSort } from './project-column-sort';
+import { compareByColumn, compareNewestFirst, nextColumnSort, parseColumnSort, type ProjectColumnSort } from './project-column-sort';
 
 interface P {
   name: string;
@@ -64,3 +64,20 @@ describe('compareByColumn', () => {
     expect(compareByColumn({ column: 'status', direction: 'asc' }, lookups, rows[0], { ...rows[0], name: 'Z' })).toBe(0);
   });
 });
+
+describe('xếp mặc định: dự án tạo mới nhất lên đầu', () => {
+  it('mới trước cũ; thiếu ngày tạo xuống cuối; cùng lúc thì theo tên', () => {
+    const rows = [
+      { name: 'B', createdAt: '2026-12-01T03:00:00.000Z' },
+      { name: 'Thiếu', createdAt: undefined },
+      { name: 'C', createdAt: '2026-12-03T03:00:00.000Z' },
+      { name: 'A', createdAt: '2026-12-01T03:00:00.000Z' },
+    ];
+    expect([...rows].sort(compareNewestFirst).map((row) => row.name)).toEqual(['C', 'A', 'B', 'Thiếu']);
+  });
+
+  it('cột Ngày tạo sắp xếp được và nhớ lại được', () => {
+    expect(parseColumnSort({ column: 'createdAt', direction: 'desc' })).toEqual({ column: 'createdAt', direction: 'desc' });
+  });
+});
+

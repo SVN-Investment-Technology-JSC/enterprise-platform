@@ -80,7 +80,12 @@ html[data-ep-row-height] table tbody td {
   height: var(--ep-row-height) !important;
 }
 
-html[data-ep-row-hover] table tbody tr:hover > td {
+/*
+ * Màu dòng khi rê chuột phủ MỌI ô của dòng: `td` lẫn `th` (ô tên của hàng nhóm, cột cố định bên trái là `<th scope="row">`),
+ * nếu không dòng đổi màu mà ô `th` đứng yên. Lưới dựng bằng div (không có <table>) mở bằng `data-ep-grid-row` trên dòng.
+ */
+html[data-ep-row-hover] table tbody tr:hover > :is(td, th),
+html[data-ep-row-hover] [data-ep-grid-row]:hover {
   background-color: var(--ep-row-hover) !important;
 }
 
