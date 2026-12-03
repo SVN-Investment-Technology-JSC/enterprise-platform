@@ -10,7 +10,6 @@ import {
   type WorkItemType,
 } from '@enterprise-platform/contracts-workspace';
 import {
-  fromLocalInput,
   type SearchableSelectExtra,
   type SearchableSelectOption,
 } from '@enterprise-platform/shared-ui';

@@ -114,12 +114,6 @@ function toInstant(date: string, time: string): string {
   return new Date(`${date}T${time}:00`).toISOString();
 }
 
-/** Như `toInstant` nhưng trả chuỗi rỗng khi giờ chưa nhập đủ, để dựng khung giờ khi người dùng đang gõ. */
-function instantOrEmpty(date: string, time: string): string {
-  const value = new Date(`${date}T${time}:00`);
-  return Number.isFinite(value.getTime()) ? value.toISOString() : '';
-}
-
 function timeOf(iso: string): string {
   const value = new Date(iso);
   return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;

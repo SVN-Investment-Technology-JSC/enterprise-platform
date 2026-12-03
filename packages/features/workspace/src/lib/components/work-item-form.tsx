@@ -12,7 +12,7 @@ import {
   type WorkItemReopenPolicy,
   type WorkItemType,
 } from '@enterprise-platform/contracts-workspace';
-import { fromLocalInput, toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
+import { toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
