@@ -11386,6 +11386,57 @@ button.kpiCard {
   }
 }
 
+.createdRangePanel {
+  width: 360px;
+}
+
+/* Khoảng chọn sẵn của nút "Ngày tạo": lưới 3 cột, bấm là lọc ngay. */
+.createdRangePresets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.createdRangePreset,
+.createdRangePresetOn {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--ep-border);
+  border-radius: 7px;
+  background: var(--ep-surface);
+  color: var(--ep-text);
+  font-family: inherit;
+  font-size: var(--fs-body, 14px);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--ep-accent);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+  }
+}
+
+.createdRangePresetOn {
+  border-color: var(--ep-accent);
+  background: color-mix(in srgb, var(--ep-accent) 12%, var(--ep-surface));
+  color: var(--ep-accent-text);
+  font-weight: 600;
+}
+
+/* Từ ngày / đến ngày: hai ô cạnh nhau, chia đều bề ngang bảng. */
+.createdRangeCustom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+
+  .filterField {
+    width: auto;
+  }
+}
+
 .reqPanelGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

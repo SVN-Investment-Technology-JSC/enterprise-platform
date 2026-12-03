@@ -26,7 +26,15 @@ import {
   viewerUnitIds,
   type ProjectTabContext,
 } from '../project-list-tabs';
-import { compareByColumn, nextColumnSort, type ProjectColumnSort, type ProjectSortColumn } from '../project-column-sort';
+import {
+  compareByColumn,
+  compareNewestFirst,
+  nextColumnSort,
+  type ProjectColumnSort,
+  type ProjectSortColumn,
+} from '../project-column-sort';
+import { NO_CREATED_RANGE, matchCreatedRange, type CreatedRange } from '../project-created-range';
+import { ProjectCreatedRangeButton } from './project-created-range-button';
 import { earliestStartDate, isProjectOverdue, nextEndDate } from '../project-dates';
 import { finishProjectCreate } from '../related-objects-link';
 import type { PendingRelatedObject } from '../related-objects.model';
@@ -56,7 +64,14 @@ import { mergeUpdated } from '../merge-updated';
 import { toast } from '@enterprise-platform/shared-ui';
 import * as api from '../workspace-api';
 import { formatVnd } from '../money';
-import { PROJECT_STATUS_LABELS, PROJECT_STATUS_TONE, formatDate, projectStatusKeys } from '../workspace-labels';
+import {
+  PROJECT_STATUS_LABELS,
+  PROJECT_STATUS_TONE,
+  formatDate,
+  formatDateTime,
+  formatTimestampDate,
+  projectStatusKeys,
+} from '../workspace-labels';
 import styles from '../workspace.module.scss';
 import { ErrorToast } from './error-toast';
 import { Choice } from './choice';
@@ -118,14 +133,21 @@ const DATA_SCOPE: ProjectListScope = 'all';
 /** Dự án đã đóng hoặc huỷ thì không còn đóng hồ sơ được nữa. */
 const CLOSED_PROJECT_STATUSES: readonly ProjectStatus[] = ['completed', 'cancelled'];
 
-/** Xếp mặc định trong từng nhóm (và làm tiêu chí phụ khi sắp xếp theo cột): theo tên. */
-const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name, 'vi');
 
 /** Số dự án đã lưu trữ trong danh sách, ghi kèm bản lưu tạm. */
 const archivedCountOf = (items: readonly ProjectSummary[]) => items.filter((project) => project.archivedAt).length;
 
 /** Cột bấm tiêu đề để sắp xếp được (ô chọn và nút "⋯" thì không). */
-const SORTABLE_COLUMNS: ReadonlySet<string> = new Set(['project', 'customer', 'tags', 'status', 'startDate', 'endDate', 'progress']);
+const SORTABLE_COLUMNS: ReadonlySet<string> = new Set([
+  'project',
+  'customer',
+  'tags',
+  'status',
+  'startDate',
+  'endDate',
+  'progress',
+  'createdAt',
+]);
 
 /** Các cột của bảng, theo thứ tự mặc định. */
 type ProjectColumn =
@@ -140,6 +162,7 @@ type ProjectColumn =
   | 'startDate'
   | 'endDate'
   | 'progress'
+  | 'createdAt'
   | 'actions';
 
 const PROJECT_COLUMNS: readonly ProjectColumn[] = [
@@ -154,6 +177,7 @@ const PROJECT_COLUMNS: readonly ProjectColumn[] = [
   'startDate',
   'endDate',
   'progress',
+  'createdAt',
   'actions',
 ];
 
@@ -219,6 +243,7 @@ const PROJECT_COLUMN_LABELS: Record<ProjectColumn, string> = {
   startDate: 'Bắt đầu',
   endDate: 'Kết thúc',
   progress: '% hoàn thành',
+  createdAt: 'Ngày tạo',
   actions: 'Thao tác',
 };
 
@@ -234,6 +259,7 @@ const PROJECT_COL_CLASS: Record<ProjectColumn, string | undefined> = {
   startDate: styles.projectsColDate,
   endDate: styles.projectsColDate,
   progress: styles.projectsColProgress,
+  createdAt: styles.projectsColDate,
   actions: styles.projectsColActions,
 };
 
@@ -357,6 +383,8 @@ export function ProjectsListView({
   const [customerFilter, setCustomerFilter] = useState(memory.customerFilter);
   /** Bộ lọc nhiều điều kiện từ nút "Lọc sâu"; chạy chồng lên các ô lọc nhanh. */
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(memory.projectFilter);
+  /** Lọc nhanh theo ngày tạo (nút "Ngày tạo"); chạy chồng lên các bộ lọc khác. */
+  const [createdRange, setCreatedRange] = useState<CreatedRange>(memory.createdRange ?? NO_CREATED_RANGE);
   const directory = useDirectory();
   const hasFilter = Boolean(statusFilter || typeFilter || tagFilter || customerFilter);
   const facets = [statusFilter, typeFilter, tagFilter, customerFilter].filter(Boolean).length;
@@ -389,7 +417,7 @@ export function ProjectsListView({
 
   /** Nhóm dự án đang mở; mới vào trang thì mọi nhóm thu gọn. */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(memory.expanded));
-  /** Sắp xếp theo cột đang bấm trên tiêu đề; chưa bấm là xếp theo tên. */
+  /** Sắp xếp theo cột đang bấm trên tiêu đề; chưa bấm là dự án tạo mới nhất lên đầu. */
   const [columnSort, setColumnSort] = useState<ProjectColumnSort | undefined>(memory.columnSort);
 
   // Nhớ mọi thao tác trên danh sách để quay lại từ một dự án vẫn thấy đúng như đã để.
@@ -404,8 +432,9 @@ export function ProjectsListView({
       customerFilter,
       columnSort,
       projectFilter,
+      createdRange,
     });
-  }, [scope, activeTab.id, expanded, statusFilter, typeFilter, tagFilter, customerFilter, columnSort, projectFilter]);
+  }, [scope, activeTab.id, expanded, statusFilter, typeFilter, tagFilter, customerFilter, columnSort, projectFilter, createdRange]);
   /** Dự án đang được lưu sau khi sửa trên bảng: khoá ô của dòng đó cho tới khi xong. */
   const [savingProject, setSavingProject] = useState<string>();
   const toggleGroup = (type: string) =>
@@ -665,13 +694,15 @@ export function ProjectsListView({
   const visible = useMemo(
     () =>
       inTab.filter((project) => {
+        const today = new Date();
         if (statusFilter && project.status !== statusFilter) return false;
         if (typeFilter && (project.projectType ?? '') !== typeFilter) return false;
         if (tagFilter && !(project.tagIds ?? []).includes(tagFilter)) return false;
         if (customerFilter && (project.customerId ?? '') !== customerFilter) return false;
-        return matchProjectFilter(project, projectFilter, { today: new Date(), orgNodes: directory.orgNodes });
+        if (!matchCreatedRange(project.createdAt, createdRange, today)) return false;
+        return matchProjectFilter(project, projectFilter, { today, orgNodes: directory.orgNodes });
       }),
-    [inTab, statusFilter, typeFilter, tagFilter, customerFilter, projectFilter, directory.orgNodes],
+    [inTab, statusFilter, typeFilter, tagFilter, customerFilter, createdRange, projectFilter, directory.orgNodes],
   );
 
   // Quay về từ một dự án: mở nhóm chứa nó (nếu người dùng đã thu gọn) rồi đưa dòng đó vào giữa khung nhìn. Dấu "Vừa xem"
@@ -726,7 +757,7 @@ export function ProjectsListView({
       },
     };
     for (const rows of byType.values()) {
-      rows.sort((a, b) => (columnSort ? compareByColumn(columnSort, lookups, a, b) : 0) || byName(a, b));
+      rows.sort((a, b) => (columnSort ? compareByColumn(columnSort, lookups, a, b) : 0) || compareNewestFirst(a, b));
     }
     return [...byType.entries()].sort(([a], [b]) => {
       // "Chưa phân loại" xuống cuối; còn lại xếp theo chữ cái tiếng Việt.
@@ -1145,6 +1176,7 @@ export function ProjectsListView({
                   </div>
                 ) : null}
               </div>
+              <ProjectCreatedRangeButton value={createdRange} onChange={setCreatedRange} />
               <ProjectFilterButton filter={projectFilter} onChange={setProjectFilter} />
               <button
                 type="button"
@@ -1642,6 +1674,10 @@ function GroupRows({
   const tagCount = new Set(rows.flatMap((project) => project.tagIds ?? [])).size;
   const nextEnd = nextEndDate(rows, CLOSED_PROJECT_STATUSES);
   const earliestStart = earliestStartDate(rows);
+  const newestCreated = rows.reduce<string | undefined>(
+    (newest, project) => (project.createdAt && (!newest || project.createdAt > newest) ? project.createdAt : newest),
+    undefined,
+  );
   const progress = rows.length
     ? Math.round(rows.reduce((sum, project) => sum + (project.progressPercent ?? 0), 0) / rows.length)
     : 0;
@@ -1750,6 +1786,17 @@ function GroupRows({
               <b>{progress}%</b>
             </span>
           </Tooltip>
+        </td>
+    ),
+    createdAt: (
+        <td>
+          {newestCreated ? (
+            <Tooltip content="Ngày tạo dự án mới nhất trong nhóm">
+              <span className={styles.groupSummaryText}>{formatTimestampDate(newestCreated)}</span>
+            </Tooltip>
+          ) : (
+            <span className={styles.groupSummaryMuted}>—</span>
+          )}
         </td>
     ),
     actions: <td />,
@@ -2040,6 +2087,17 @@ const ProjectRow = memo(function ProjectRow({
     progress: (
       <td>
         <ProjectProgressBar project={project} />
+      </td>
+    ),
+    createdAt: (
+      <td className={styles.nowrap}>
+        {project.createdAt ? (
+          <Tooltip content={`Tạo lúc ${formatDateTime(project.createdAt)}`}>
+            <span>{formatTimestampDate(project.createdAt)}</span>
+          </Tooltip>
+        ) : (
+          <span className={styles.muted}>—</span>
+        )}
       </td>
     ),
     actions: (

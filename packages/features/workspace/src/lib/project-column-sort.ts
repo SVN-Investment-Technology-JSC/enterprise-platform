@@ -2,7 +2,7 @@
  * Sắp xếp bảng Dự án theo cột (bấm tiêu đề cột): trong từng nhóm dự án, ô trống luôn xuống cuối dù tăng hay giảm dần.
  * Hàm thuần để kiểm thử; tên khách hàng và nhãn do nơi gọi tra giúp vì `ProjectSummary` chỉ có id.
  */
-export const PROJECT_SORT_COLUMNS = ['project', 'customer', 'tags', 'status', 'startDate', 'endDate', 'progress'] as const;
+export const PROJECT_SORT_COLUMNS = ['project', 'customer', 'tags', 'status', 'startDate', 'endDate', 'progress', 'createdAt'] as const;
 export type ProjectSortColumn = (typeof PROJECT_SORT_COLUMNS)[number];
 export type SortDirection = 'asc' | 'desc';
 
@@ -18,6 +18,7 @@ export interface SortableProject {
   readonly startDate?: string | null;
   readonly endDate?: string | null;
   readonly progressPercent?: number | null;
+  readonly createdAt?: string | null;
 }
 
 export interface ProjectSortLookups<P> {
@@ -66,7 +67,18 @@ function keyOf<P extends SortableProject>(column: ProjectSortColumn, project: P,
       return project.endDate || undefined;
     case 'progress':
       return project.progressPercent ?? 0;
+    case 'createdAt':
+      // Mốc ISO cùng định dạng (UTC) nên so chuỗi đúng thứ tự thời gian.
+      return project.createdAt || undefined;
   }
+}
+
+/** Xếp mặc định (chưa bấm cột nào): dự án tạo mới nhất lên đầu; cùng thời điểm thì theo tên. */
+export function compareNewestFirst<P extends Pick<SortableProject, 'name' | 'createdAt'>>(a: P, b: P): number {
+  const left = a.createdAt ?? '';
+  const right = b.createdAt ?? '';
+  if (left !== right) return left < right ? 1 : -1;
+  return text(a.name, b.name);
 }
 
 /**

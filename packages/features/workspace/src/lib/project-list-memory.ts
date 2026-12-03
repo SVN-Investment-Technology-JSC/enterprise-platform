@@ -7,6 +7,7 @@
  */
 
 import { parseColumnSort, type ProjectColumnSort } from './project-column-sort';
+import { NO_CREATED_RANGE, parseCreatedRange, type CreatedRange } from './project-created-range';
 import { EMPTY_PROJECT_FILTER, type ProjectFilter } from './project-filter.model';
 
 const STORAGE_KEY = 'workspace.projects-list.v1';
@@ -27,9 +28,11 @@ export interface ProjectListMemory {
   readonly typeFilter: string;
   readonly tagFilter: string;
   readonly customerFilter: string;
-  /** Sắp xếp theo cột đang bấm trên tiêu đề; vắng là xếp theo tên. */
+  /** Sắp xếp theo cột đang bấm trên tiêu đề; vắng là dự án tạo mới nhất lên đầu. */
   readonly columnSort?: ProjectColumnSort;
   readonly projectFilter: ProjectFilter;
+  /** Lọc nhanh theo ngày tạo (nút "Ngày tạo"). */
+  readonly createdRange?: CreatedRange;
 }
 
 const DEFAULTS: ProjectListMemory = {
@@ -40,6 +43,7 @@ const DEFAULTS: ProjectListMemory = {
   tagFilter: '',
   customerFilter: '',
   projectFilter: EMPTY_PROJECT_FILTER,
+  createdRange: NO_CREATED_RANGE,
 };
 
 interface Stored {
@@ -68,6 +72,7 @@ function parse(raw: string | null): Stored {
         customerFilter: text(list.customerFilter),
         columnSort: parseColumnSort(list.columnSort),
         projectFilter: { ...EMPTY_PROJECT_FILTER, ...(list.projectFilter ?? {}) },
+        createdRange: parseCreatedRange(list.createdRange),
       },
       opened:
         value.opened && typeof value.opened.id === 'string' && typeof value.opened.at === 'number'
