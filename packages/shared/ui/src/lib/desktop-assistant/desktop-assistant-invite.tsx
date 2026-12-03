@@ -1,9 +1,10 @@
 'use client';
 
-import { BellRing } from 'lucide-react';
+import { BellRing, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { listDesktopDevices } from './desktop-assistant-api';
 import { DESKTOP_ASSISTANT_PAGE } from './desktop-assistant-contract';
+import { DesktopInstallSteps } from './desktop-install-steps';
 import {
   inviteSuppressed,
   isWindowsDesktop,
@@ -13,31 +14,40 @@ import {
   snoozeInvite,
   writeSessionDevices,
 } from './assistant-invite-model';
+import { useDesktopInstall, type DesktopInstallOptions } from './use-desktop-install';
 import styles from './desktop-assistant-invite.module.css';
 
 /** Chờ chút rồi mới hỏi danh sách máy, để việc này không tranh băng thông với lúc trang đang tải. */
 const CHECK_DELAY_MS = 2_500;
+/** Báo "Đã liên kết" xong thì tự đóng thẻ sau chừng này. */
+const LINKED_CLOSE_MS = 7_000;
 
 /**
  * Lời mời cài trợ lý thông báo cho Windows. Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
  * liên kết máy nào. Gắn một lần ở khung dùng chung của các phân hệ.
  *
+ * Bấm "Đồng ý cài trợ lý" là lần đồng ý duy nhất: xin mã một lần, bắt đầu tải bộ cài, rồi thẻ chuyển sang các bước có trạng thái
+ * (cài một chạm, xem `useDesktopInstall`).
+ *
  * Không hiện (và không báo lỗi) khi: không phải Windows, đang trong khung nhúng, đang ở trang cài trợ lý, đã chọn "Để sau"
- * (14 ngày) hay "Không hỏi lại", đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ). Chỉ hỏi máy chủ
- * một lần mỗi phiên trình duyệt.
+ * (14 ngày) hay "Không hỏi lại", đã có máy liên kết, hoặc không hỏi được danh sách máy (máy chủ chưa hỗ trợ).
  */
 export function DesktopAssistantInvite({
   userId,
   userAgent,
   delayMs = CHECK_DELAY_MS,
+  install: installOptions,
 }: {
   /** Id người dùng đang đăng nhập; vắng thì không hiện (chưa biết là ai, hoặc không phải người dùng công ty). */
   readonly userId?: string;
   /** Chỉ để kiểm thử; mặc định lấy từ trình duyệt. */
   readonly userAgent?: string;
   readonly delayMs?: number;
+  /** Chỉ để kiểm thử luồng cài (chu kỳ hỏi, cách tải). */
+  readonly install?: DesktopInstallOptions;
 }) {
   const [visible, setVisible] = useState(false);
+  const { state, start, reset } = useDesktopInstall(installOptions);
 
   useEffect(() => {
     setVisible(false);
@@ -68,45 +78,102 @@ export function DesktopAssistantInvite({
     };
   }, [userId, userAgent, delayMs]);
 
+  // Đã liên kết xong: nhớ để không mời lại, rồi tự đóng thẻ.
+  useEffect(() => {
+    if (state.phase !== 'linked' || !userId) return undefined;
+    writeSessionDevices(userId, true);
+    const timer = window.setTimeout(() => setVisible(false), LINKED_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [state.phase, userId]);
+
   if (!visible || !userId) return null;
+
+  const installing = state.phase !== 'idle';
+  const close = () => {
+    reset();
+    setVisible(false);
+  };
+
   return (
     <aside className={styles.card} aria-label="Lời mời cài trợ lý thông báo">
       <div className={styles.head}>
         <span className={styles.icon} aria-hidden>
           <BellRing size={18} />
         </span>
-        <div>
-          <p className={styles.title}>Cài trợ lý thông báo cho Windows</p>
-          <p className={styles.text}>
-            Nhận thông báo công việc, quy trình, chat ngay cả khi bạn không mở ERP. Bấm vào thông báo là mở đúng nội dung.
+        <div className={styles.headText}>
+          <p className={styles.title}>
+            {state.phase === 'linked' ? 'Đã liên kết trợ lý' : installing ? 'Cài trợ lý thông báo' : 'Cài trợ lý thông báo cho Windows'}
           </p>
+          {!installing ? (
+            <p className={styles.text}>
+              Nhận thông báo công việc, quy trình, chat ngay cả khi bạn không mở ERP. Bấm vào thông báo là mở đúng nội dung.{' '}
+              <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
+                Tìm hiểu thêm
+              </a>
+            </p>
+          ) : null}
         </div>
+        {installing ? (
+          <button type="button" className={styles.close} aria-label="Đóng" onClick={close}>
+            <X size={16} aria-hidden />
+          </button>
+        ) : null}
       </div>
-      <div className={styles.actions}>
-        <a className={styles.primary} href={DESKTOP_ASSISTANT_PAGE}>
-          Cài đặt
-        </a>
-        <button
-          type="button"
-          className={styles.secondary}
-          onClick={() => {
-            snoozeInvite(userId, Date.now());
-            setVisible(false);
-          }}
-        >
-          Để sau
-        </button>
-        <button
-          type="button"
-          className={styles.secondary}
-          onClick={() => {
-            neverInvite(userId);
-            setVisible(false);
-          }}
-        >
-          Không hỏi lại
-        </button>
-      </div>
+
+      {!installing ? (
+        <div className={styles.actions}>
+          <button type="button" className={styles.primary} onClick={() => void start()}>
+            Đồng ý cài trợ lý
+          </button>
+          <button
+            type="button"
+            className={styles.secondary}
+            onClick={() => {
+              snoozeInvite(userId, Date.now());
+              setVisible(false);
+            }}
+          >
+            Để sau
+          </button>
+          <button
+            type="button"
+            className={styles.secondary}
+            onClick={() => {
+              neverInvite(userId);
+              setVisible(false);
+            }}
+          >
+            Không hỏi lại
+          </button>
+        </div>
+      ) : state.phase === 'starting' ? (
+        <p className={styles.status} role="status">
+          Đang chuẩn bị bộ cài...
+        </p>
+      ) : state.phase === 'error' || state.phase === 'expired' ? (
+        <>
+          <p className={styles.error} role="alert">
+            {state.phase === 'expired'
+              ? 'Đã quá 15 phút mà trợ lý chưa liên kết. Bấm "Thử lại" để lấy mã mới.'
+              : (state.error ?? 'Không bắt đầu được việc cài đặt.')}
+          </p>
+          <div className={styles.actions}>
+            <button type="button" className={styles.primary} onClick={() => void start()}>
+              Thử lại
+            </button>
+            <button type="button" className={styles.secondary} onClick={close}>
+              Đóng
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <DesktopInstallSteps state={state} />
+          <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
+            Xem hướng dẫn đầy đủ
+          </a>
+        </>
+      )}
     </aside>
   );
 }

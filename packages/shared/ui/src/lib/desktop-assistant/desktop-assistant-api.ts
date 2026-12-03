@@ -2,6 +2,7 @@ import { authFetch } from '../auth-fetch';
 import {
   DESKTOP_API_ROOT,
   type DesktopDevice,
+  type DesktopLinkCode,
   type LinkApproveResult,
   type LinkRequestInfo,
 } from './desktop-assistant-contract';
@@ -120,21 +121,57 @@ export async function approveLinkRequest(userCode: string, approve: boolean): Pr
 }
 
 /**
- * Tra thông tin máy đang xin liên kết để người dùng đối chiếu tên máy trước khi đồng ý. KHÔNG nằm trong hợp đồng bắt buộc:
- * server chưa có thì trả `null` (trang vẫn dùng được, chỉ không hiện tên máy), không bao giờ ném lỗi.
+ * Cài một chạm: tạo mã một lần cho đúng người đang đăng nhập (server tạo sẵn yêu cầu đã duyệt, sống 15 phút). Đây là lần
+ * đồng ý duy nhất; app nhận mã qua đường dẫn `svnerp-assistant://link?code=` rồi đổi lấy khoá thiết bị.
  */
-export async function lookupLinkRequest(userCode: string): Promise<LinkRequestInfo | null> {
+export async function createLinkCode(): Promise<DesktopLinkCode> {
+  let response: Response;
+  try {
+    response = await authFetch(`${DESKTOP_API_ROOT}/link-codes`, { method: 'POST' });
+  } catch {
+    throw new DesktopAssistantApiError('Không kết nối được máy chủ. Vui lòng thử lại.', 0);
+  }
+  if (!response.ok) {
+    throw await errorOf(
+      response,
+      response.status === 429
+        ? 'Bạn thử quá nhiều lần. Vui lòng đợi một lúc rồi thử lại.'
+        : 'Không tạo được mã cài đặt. Vui lòng thử lại.',
+    );
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await response.json()) as Record<string, unknown>;
+  } catch {
+    // Trả lời không đọc được: xử lý như thiếu mã ngay dưới.
+  }
+  const deviceCode = text(body['deviceCode']);
+  const expiresIn = typeof body['expiresIn'] === 'number' && body['expiresIn'] > 0 ? body['expiresIn'] : 900;
+  if (!deviceCode) throw new DesktopAssistantApiError('Máy chủ trả mã cài đặt không hợp lệ. Vui lòng thử lại.', response.status);
+  return { deviceCode, expiresIn };
+}
+
+/**
+ * Tra thông tin máy đang xin liên kết bằng mã để người dùng đối chiếu tên máy trước khi đồng ý. Không có (404, mã hết hạn, máy
+ * chủ chưa hỗ trợ) thì trả `null`: trang vẫn dùng được, chỉ không hiện tên máy. Không bao giờ ném lỗi.
+ */
+export async function describeLinkRequest(userCode: string): Promise<LinkRequestInfo | null> {
   const code = normalizeUserCode(userCode);
   if (!isUserCode(code)) return null;
   try {
-    const response = await authFetch(`${DESKTOP_API_ROOT}/link-requests/lookup?code=${encodeURIComponent(code)}`, {
+    const response = await authFetch(`${DESKTOP_API_ROOT}/link-requests/describe?code=${encodeURIComponent(code)}`, {
       cache: 'no-store',
     });
     if (!response.ok) return null;
     const body = (await response.json()) as Record<string, unknown>;
     const deviceName = text(body['deviceName']);
     if (!deviceName) return null;
-    return { deviceName, os: text(body['os']), appVersion: text(body['appVersion']) };
+    return {
+      userCode: text(body['userCode']) ?? code,
+      deviceName,
+      appVersion: text(body['appVersion']),
+      expiresAt: text(body['expiresAt']),
+    };
   } catch {
     return null;
   }

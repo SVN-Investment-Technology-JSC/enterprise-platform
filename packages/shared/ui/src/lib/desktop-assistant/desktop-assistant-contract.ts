@@ -24,11 +24,28 @@ export interface DesktopDevice {
   readonly online: boolean;
 }
 
-/** Thông tin yêu cầu liên kết của một mã, nếu server cho tra (không bắt buộc, xem `lookupLinkRequest`). */
+/** Đường dẫn riêng của app trợ lý (đã đăng ký ở Windows khi cài); chỉ nhận lệnh `link`. */
+export const DESKTOP_ASSISTANT_PROTOCOL = 'svnerp-assistant:';
+
+/** Đường dẫn để app hoàn tất liên kết bằng mã một lần của luồng cài một chạm. Chỉ dùng làm `href` cho nút người dùng bấm. */
+export function desktopAssistantLinkUrl(deviceCode: string): string {
+  return `${DESKTOP_ASSISTANT_PROTOCOL}//link?code=${encodeURIComponent(deviceCode)}`;
+}
+
+/** Mã một lần của luồng cài một chạm: server tạo sẵn yêu cầu đã duyệt cho đúng người đang đăng nhập. */
+export interface DesktopLinkCode {
+  /** Bí mật, dùng một lần, chỉ đưa vào `desktopAssistantLinkUrl`. */
+  readonly deviceCode: string;
+  /** Số giây còn hiệu lực (15 phút). */
+  readonly expiresIn: number;
+}
+
+/** Thông tin máy đang xin liên kết bằng mã (luồng đối chiếu mã), để người dùng nhìn tên máy trước khi đồng ý. */
 export interface LinkRequestInfo {
+  readonly userCode: string;
   readonly deviceName: string;
-  readonly os: string | null;
   readonly appVersion: string | null;
+  readonly expiresAt: string | null;
 }
 
 /** Kết quả đồng ý hoặc từ chối một yêu cầu liên kết. */

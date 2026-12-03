@@ -30,4 +30,6 @@ export * from './lib/file-preview/preview-kind';
 export * from './lib/desktop-assistant/desktop-assistant-contract';
 export * from './lib/desktop-assistant/desktop-assistant-api';
 export * from './lib/desktop-assistant/assistant-invite-model';
+export * from './lib/desktop-assistant/use-desktop-install';
+export * from './lib/desktop-assistant/desktop-install-steps';
 export * from './lib/desktop-assistant/desktop-assistant-invite';

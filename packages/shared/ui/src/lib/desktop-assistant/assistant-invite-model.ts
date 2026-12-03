@@ -68,17 +68,23 @@ export function neverInvite(userId: string): void {
 /** Kết quả hỏi danh sách máy trong phiên này: `true` đã có máy, `false` chưa có, `'unavailable'` hỏi không được. */
 export type SessionDevices = boolean | 'unavailable';
 
-export function readSessionDevices(userId: string): SessionDevices | undefined {
+/** "Chưa có máy" chỉ nhớ vài phút: người vừa cài xong ở trang khác không bị mời lại, còn người chưa cài không bị hỏi máy chủ mỗi lần đổi trang. */
+export const NO_DEVICE_CACHE_MS = 5 * 60_000;
+
+export function readSessionDevices(userId: string, now: number = Date.now()): SessionDevices | undefined {
   const raw = storage('session')?.getItem(SESSION_PREFIX + userId);
   if (raw === 'yes') return true;
-  if (raw === 'no') return false;
   if (raw === 'unavailable') return 'unavailable';
+  if (raw?.startsWith('no:')) {
+    const at = Number(raw.slice(3));
+    return Number.isFinite(at) && now - at < NO_DEVICE_CACHE_MS ? false : undefined;
+  }
   return undefined;
 }
 
-export function writeSessionDevices(userId: string, value: SessionDevices): void {
+export function writeSessionDevices(userId: string, value: SessionDevices, now: number = Date.now()): void {
   try {
-    storage('session')?.setItem(SESSION_PREFIX + userId, value === 'unavailable' ? 'unavailable' : value ? 'yes' : 'no');
+    storage('session')?.setItem(SESSION_PREFIX + userId, value === 'unavailable' ? 'unavailable' : value ? 'yes' : `no:${now}`);
   } catch {
     // Không nhớ được trong phiên: lần mở trang sau hỏi lại, không hại gì.
   }

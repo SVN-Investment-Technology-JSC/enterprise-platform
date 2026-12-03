@@ -26,10 +26,11 @@ describe('DesktopAssistantInvite', () => {
   const mount = (props: Partial<React.ComponentProps<typeof DesktopAssistantInvite>> = {}) =>
     render(<DesktopAssistantInvite userId="u1" userAgent={WINDOWS} delayMs={0} {...props} />);
 
-  it('hiện lời mời khi là Windows và chưa liên kết máy nào, nút Cài đặt dẫn tới trang cài', async () => {
+  it('hiện lời mời khi là Windows và chưa liên kết máy nào, có nút Đồng ý cài trợ lý và liên kết tìm hiểu thêm', async () => {
     mount();
     expect(await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Cài đặt' }).getAttribute('href')).toBe('/account/desktop-assistant');
+    expect(screen.getByRole('button', { name: 'Đồng ý cài trợ lý' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Tìm hiểu thêm' }).getAttribute('href')).toBe('/account/desktop-assistant');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/auth/v1/desktop/devices');
   });
@@ -106,5 +107,48 @@ describe('DesktopAssistantInvite', () => {
     expect(screen.queryByRole('complementary')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
     window.history.pushState({}, '', '/');
+  });
+
+  it('"Đồng ý cài trợ lý": xin mã một lần, tải bộ cài, hiện các bước và nút mở trợ lý trỏ đúng đường dẫn giao thức', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900 });
+      return reply(200, []);
+    });
+    const startDownload = jest.fn();
+    mount({ install: { startDownload, pollMs: 50 } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    expect(await screen.findByRole('list', { name: 'Các bước cài trợ lý' })).toBeTruthy();
+    expect(startDownload).toHaveBeenCalledTimes(1);
+    const open = screen.getByRole('link', { name: 'Mở trợ lý để hoàn tất' });
+    expect(open.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-1');
+    const postCalls = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+    expect(postCalls).toHaveLength(1);
+  });
+
+  it('thấy máy mới thì báo "Đã liên kết", nhớ trong phiên để không mời lại', async () => {
+    let linked = false;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900 });
+      return reply(200, linked ? [{ id: 'moi', deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
+    });
+    mount({ install: { startDownload: jest.fn(), pollMs: 20 } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
+    linked = true;
+    expect(await screen.findByText('Đã liên kết máy DESKTOP-AB12')).toBeTruthy();
+    expect(window.sessionStorage.getItem('ep-desktop-assistant-devices:u1')).toBe('yes');
+  });
+
+  it('xin mã lỗi thì báo lỗi, không tải bộ cài, cho thử lại', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/link-codes')) return reply(429);
+      return reply(200, []);
+    });
+    const startDownload = jest.fn();
+    mount({ install: { startDownload, pollMs: 50 } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/quá nhiều lần/);
+    expect(startDownload).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
   });
 });

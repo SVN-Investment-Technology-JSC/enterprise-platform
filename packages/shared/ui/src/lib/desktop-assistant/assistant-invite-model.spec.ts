@@ -1,5 +1,6 @@
 import {
   INVITE_SNOOZE_DAYS,
+  NO_DEVICE_CACHE_MS,
   inviteSuppressed,
   isWindowsDesktop,
   neverInvite,
@@ -59,5 +60,14 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     expect(readSessionDevices('u1')).toBe(true);
     expect(readSessionDevices('u2')).toBe(false);
     expect(readSessionDevices('u3')).toBe('unavailable');
+  });
+
+  it('"chưa có máy" chỉ nhớ 5 phút để người vừa cài xong không bị mời lại; "đã có máy" nhớ cả phiên', () => {
+    const at = Date.UTC(2026, 11, 3);
+    writeSessionDevices('u1', false, at);
+    writeSessionDevices('u2', true, at);
+    expect(readSessionDevices('u1', at + NO_DEVICE_CACHE_MS - 1)).toBe(false);
+    expect(readSessionDevices('u1', at + NO_DEVICE_CACHE_MS)).toBeUndefined();
+    expect(readSessionDevices('u2', at + 10 * NO_DEVICE_CACHE_MS)).toBe(true);
   });
 });

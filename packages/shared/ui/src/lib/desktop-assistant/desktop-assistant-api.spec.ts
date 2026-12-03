@@ -1,9 +1,11 @@
+import { desktopAssistantLinkUrl } from './desktop-assistant-contract';
 import {
   DesktopAssistantApiError,
   approveLinkRequest,
+  createLinkCode,
+  describeLinkRequest,
   isUserCode,
   listDesktopDevices,
-  lookupLinkRequest,
   normalizeUserCode,
   parseDevices,
   revokeDesktopDevice,
@@ -108,14 +110,43 @@ describe('API thiết bị của trợ lý', () => {
     await expect(approveLinkRequest('WXYZ-2345', true)).rejects.toThrow(/quá nhiều lần/);
   });
 
-  it('tra tên máy là tuỳ chọn: lỗi hay thiếu thì trả null, không ném', async () => {
-    fetchMock.mockResolvedValueOnce(reply(200, { deviceName: 'DESKTOP-AB12', os: 'windows', appVersion: '0.2.0' }));
-    await expect(lookupLinkRequest('WXYZ-2345')).resolves.toEqual({ deviceName: 'DESKTOP-AB12', os: 'windows', appVersion: '0.2.0' });
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/auth/v1/desktop/link-requests/lookup?code=WXYZ-2345');
-    fetchMock.mockResolvedValueOnce(reply(404));
-    await expect(lookupLinkRequest('WXYZ-2345')).resolves.toBeNull();
+  it('cài một chạm: POST link-codes kèm CSRF, trả mã một lần; thiếu mã hoặc lỗi thì ném câu tiếng Việt', async () => {
+    fetchMock.mockResolvedValueOnce(reply(201, { deviceCode: 'dc-secret', expiresIn: 900 }));
+    await expect(createLinkCode()).resolves.toEqual({ deviceCode: 'dc-secret', expiresIn: 900 });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/auth/v1/desktop/link-codes');
+    expect(init.method).toBe('POST');
+    expect(new Headers(init.headers).get('x-csrf-token')).toBe('csrf-1');
+
+    fetchMock.mockResolvedValueOnce(reply(201, { expiresIn: 900 }));
+    await expect(createLinkCode()).rejects.toThrow(/không hợp lệ/);
+    fetchMock.mockResolvedValueOnce(reply(429));
+    await expect(createLinkCode()).rejects.toMatchObject({ status: 429, message: expect.stringContaining('quá nhiều lần') });
+    fetchMock.mockResolvedValueOnce(reply(500));
+    await expect(createLinkCode()).rejects.toThrow('Không tạo được mã cài đặt. Vui lòng thử lại.');
     fetchMock.mockRejectedValueOnce(new Error('mạng'));
-    await expect(lookupLinkRequest('WXYZ-2345')).resolves.toBeNull();
-    await expect(lookupLinkRequest('x')).resolves.toBeNull();
+    await expect(createLinkCode()).rejects.toBeInstanceOf(DesktopAssistantApiError);
+  });
+
+  it('đường dẫn mở app dùng đúng giao thức riêng và mã hoá mã một lần', () => {
+    expect(desktopAssistantLinkUrl('abc+/=')).toBe('svnerp-assistant://link?code=abc%2B%2F%3D');
+  });
+
+  it('tra tên máy theo mã (describe) là tuỳ chọn: lỗi hay 404 thì trả null, không ném', async () => {
+    fetchMock.mockResolvedValueOnce(
+      reply(200, { userCode: 'WXYZ-2345', deviceName: 'DESKTOP-AB12', appVersion: '0.2.0', expiresAt: '2026-12-03T10:10:00Z' }),
+    );
+    await expect(describeLinkRequest('wxyz2345')).resolves.toEqual({
+      userCode: 'WXYZ-2345',
+      deviceName: 'DESKTOP-AB12',
+      appVersion: '0.2.0',
+      expiresAt: '2026-12-03T10:10:00Z',
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/auth/v1/desktop/link-requests/describe?code=WXYZ-2345');
+    fetchMock.mockResolvedValueOnce(reply(404));
+    await expect(describeLinkRequest('WXYZ-2345')).resolves.toBeNull();
+    fetchMock.mockRejectedValueOnce(new Error('mạng'));
+    await expect(describeLinkRequest('WXYZ-2345')).resolves.toBeNull();
+    await expect(describeLinkRequest('x')).resolves.toBeNull();
   });
 });

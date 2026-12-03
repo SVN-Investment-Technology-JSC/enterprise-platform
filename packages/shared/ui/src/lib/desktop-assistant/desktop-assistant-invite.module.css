@@ -91,3 +91,54 @@
   outline: 3px solid var(--ept-info-300, #86aef7);
   outline-offset: 2px;
 }
+
+.headText {
+  min-width: 0;
+  flex: 1;
+}
+
+.link {
+  color: var(--ept-info-700, #1d4ed8);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ept-neutral-500, #64748b);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+.close:focus-visible {
+  outline: 3px solid var(--ept-info-300, #86aef7);
+  outline-offset: 2px;
+}
+
+.status {
+  margin: 0;
+  color: var(--ept-neutral-600, #475569);
+}
+
+.error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ept-danger-50, #fef2f2);
+  color: var(--ept-danger-700, #b91c1c);
+  line-height: 1.5;
+}
