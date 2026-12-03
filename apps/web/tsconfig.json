@@ -57,9 +57,6 @@
       "path": "../../packages/shared/brand-icon"
     },
     {
-      "path": "../../packages/features/procedure-engine"
-    },
-    {
       "path": "../../packages/features/module-shell"
     },
     {
@@ -73,9 +70,6 @@
     },
     {
       "path": "../../packages/features/hrm"
-    },
-    {
-      "path": "../../packages/contracts/procedure-engine"
     },
     {
       "path": "../../packages/contracts/tenancy"

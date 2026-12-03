@@ -124,11 +124,11 @@ sách 300px; từ 1100px dải tin và ô soạn giới hạn ~880px, căn giữ
 giao diện thật trong Chrome headless (Playwright, API giả, `chrome.webview` giả): ready/unread/active, không đánh dấu đã xem khi ẩn, URL đổi
 không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, liên kết ngoài thành `open-external` bằng cú bấm thật, `?expired=1`.
 
-## Trang xử lý hồ sơ của trợ lý `/desktop/xu-ly/<instanceId>` (hợp đồng mục 5f)
+## Trang xử lý hồ sơ của trợ lý `/modules/procedure/desktop/xu-ly/<instanceId>` (hợp đồng mục 5f)
 
 | Việc | Nơi |
 |---|---|
-| Trang (server, kiểm id là uuid, không thì 404) | `apps/web/src/app/desktop/xu-ly/[instanceId]/page.tsx` |
+| Trang (server, kiểm id là uuid, không thì 404), thuộc app module Quy trình (basePath `/modules/procedure`) | `apps/procedure-web/src/app/desktop/xu-ly/[instanceId]/page.tsx` |
 | Trang client: nạp người đang đăng nhập (`/api/auth/v1/me`), thanh quay lại, cầu nối, trạng thái xong/lỗi/hết phiên | `packages/features/procedure-engine/src/lib/components/desktop-case-page.tsx` |
 | Khung xử lý dùng lại: `ProcedureInstanceDrawer` thêm `variant="page"`, `onDone`, `onLoaded`; `caseTurnNotice` | `procedure-instance-drawer.tsx` |
 | Cầu nối và hai hook chung (`useDesktopLinkGuard`, `useDesktopSessionExpired`), chuyển từ feature-chat sang shared-ui | `packages/shared/ui/src/lib/desktop-assistant/desktop-bridge.ts` |
@@ -143,8 +143,14 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 - `ready` gửi một lần khi hồ sơ mở xong HOẶC khi báo lỗi (để app bỏ màn chờ). Realtime cũng mang nhãn `desktop-chat` (cùng lý do 5c).
 - **Đã biết**: API quy trình (`procedure-api.ts`) khi gặp 401 tự điều hướng về `/` (hành vi cũ, không đổi). Trong trợ lý, sự kiện phiên
   hết hạn đã được phát trước đó nên app vẫn biết để xin phiên mới; cửa sổ có thể thoáng hiện trang gốc trước khi app tải lại.
-- **Cần máy chủ**: `POST /api/auth/v1/desktop/web-session` phải nhận `next` bắt đầu bằng `/desktop/xu-ly/` (hợp đồng 5b hiện chỉ ghi
-  `/desktop/chat`). Phía web đã thêm `/desktop/xu-ly/<uuid>` vào `safeNextPath` và proxy.
+- **Vì sao ở app module**: quy tắc kiến trúc (`architecture-boundary.spec.ts`) cấm app Portal/Platform (`apps/web`) phụ thuộc package module.
+  Trang nằm ở `apps/procedure-web` nên URL thật là `/modules/procedure/desktop/xu-ly/<id>`; `apps/web` không còn phụ thuộc
+  `feature-procedure-engine`/`contracts-procedure-engine`.
+- **Đăng nhập**: app module không có proxy ép đăng nhập; trang tự xử lý. Cùng origin nên dùng cookie phiên như các trang khác của module.
+  Chưa đăng nhập (`/api/auth/v1/me` trả 401) hoặc `?expired=1`: trong trợ lý gửi `session-expired`; ngoài trợ lý hiện nút "Đăng nhập lại" tới
+  `/login?next=/modules/procedure/desktop/xu-ly/<id>…`. Trang đăng nhập của `apps/web` nhận `next` đó (`safeNextPath`) và điều hướng hẳn
+  (`window.location.assign`, vì trang thuộc app khác); `/modules/procedure/desktop/…` cũng báo `session-expired` khi đăng nhập hiện trong cửa sổ trợ lý.
+- **Cần máy chủ** (đã làm ở `ac2396a4`): `web-session` nhận `next` bắt đầu bằng `/modules/procedure/desktop/xu-ly/`.
 - Đã chạy giao diện thật trong Chrome headless với API quy trình giả (fixture của case-layout-a): 420px và 1100px hiển thị đúng; bấm
   "Hoàn tất" gửi đúng `POST …/actions` rồi `case-done {action:'complete'}` và hiện màn đã xong; hồ sơ không còn ở bước của mình hiện câu
   báo; 404 hiện "Không mở được hồ sơ này."

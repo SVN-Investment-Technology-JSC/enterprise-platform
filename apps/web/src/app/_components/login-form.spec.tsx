@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { LoginForm, safeNextPath } from './login-form';
+import { LoginForm, loginDestination, safeNextPath } from './login-form';
 
 const replace = jest.fn();
 const refresh = jest.fn();
@@ -197,10 +197,17 @@ describe('LoginForm', () => {
   it('safeNextPath nhận trang chat và trang xử lý hồ sơ của trợ lý, từ chối biến thể lạ', () => {
     expect(safeNextPath('/desktop/chat')).toBe('/desktop/chat');
     expect(safeNextPath('/desktop/chat?tab=work&embed=1')).toBe('/desktop/chat?tab=work&embed=1');
-    expect(safeNextPath('/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1')).toBe('/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
-    for (const bad of ['/desktop', '/desktop/chatx', '/desktop/chat/../dashboard', '/desktop/xu-ly/abc', '/desktop/xu-ly/', 'https://evil.test/desktop/chat', '/desktop/chat?x=//evil']) {
+    expect(safeNextPath('/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1')).toBe('/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
+    for (const bad of ['/desktop', '/desktop/chatx', '/desktop/chat/../dashboard', '/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001', '/modules/procedure/desktop/xu-ly/abc', '/modules/procedure/desktop/xu-ly/', '/modules/procedure/other', 'https://evil.test/desktop/chat', '/desktop/chat?x=//evil']) {
       expect(safeNextPath(bad)).toBeUndefined();
     }
+  });
+
+  it('đích sau đăng nhập: trang của app module Quy trình thì điều hướng hẳn qua cổng, còn lại chuyển trang mềm', () => {
+    const path = '/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1';
+    expect(loginDestination(path, '/dashboard')).toEqual({ path, hard: true });
+    expect(loginDestination('/desktop/chat?embed=1', '/dashboard')).toEqual({ path: '/desktop/chat?embed=1', hard: false });
+    expect(loginDestination(undefined, '/dashboard')).toEqual({ path: '/dashboard', hard: false });
   });
 
   it('trang đăng nhập hiện trong cửa sổ của trợ lý (next=/desktop/...): báo app session-expired để app tự đăng nhập lại', () => {

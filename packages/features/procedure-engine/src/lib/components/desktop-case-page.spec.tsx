@@ -53,7 +53,7 @@ function installHost() {
 const me = (status = 200, body: unknown = { kind: 'tenant-user', userId: 'u1', displayName: 'Hồ Thọ' }) =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
 
-describe('trang /desktop/xu-ly/<id>', () => {
+describe('trang /modules/procedure/desktop/xu-ly/<id>', () => {
   const originalFetch = globalThis.fetch;
   let fetchMock: jest.Mock;
 
@@ -159,7 +159,7 @@ describe('trang /desktop/xu-ly/<id>', () => {
     delete (window as unknown as { chrome?: unknown }).chrome;
     render(<DesktopCasePage instanceId={ID} search="?embed=1" />);
     const link = await screen.findByRole('link', { name: 'Đăng nhập lại' });
-    expect(link.getAttribute('href')).toBe(`/login?next=${encodeURIComponent(`/desktop/xu-ly/${ID}?embed=1`)}`);
+    expect(link.getAttribute('href')).toBe(`/login?next=${encodeURIComponent(`/modules/procedure/desktop/xu-ly/${ID}?embed=1`)}`);
   });
 
   it('không phải người dùng doanh nghiệp: báo rõ, không dựng khung xử lý', async () => {

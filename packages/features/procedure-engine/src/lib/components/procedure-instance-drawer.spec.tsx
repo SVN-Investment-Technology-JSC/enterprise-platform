@@ -208,7 +208,7 @@ describe('ProcedureInstanceDrawer', () => {
   });
 });
 
-describe('ProcedureInstanceDrawer dạng trang (/desktop/xu-ly của trợ lý)', () => {
+describe('ProcedureInstanceDrawer dạng trang (/modules/procedure/desktop/xu-ly của trợ lý)', () => {
   it('không nền mờ, không hộp thoại, không tiêu đề riêng; báo onLoaded khi mở xong', async () => {
     const onLoaded = jest.fn();
     render(<ProcedureInstanceDrawer variant="page" instanceId="i1" actor={actor} onClose={jest.fn()} onLoaded={onLoaded} />);

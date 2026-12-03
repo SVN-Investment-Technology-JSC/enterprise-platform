@@ -7,7 +7,7 @@ export function proxy(request: NextRequest) {
   const protectedPlatformRoute = pathname === '/platform' || pathname.startsWith('/platform/');
   const protectedTenantRoute = ['/dashboard', '/organization', '/applications', '/users', '/authorization', '/account', '/roles', '/desktop']
     .some((route) => pathname === route || pathname.startsWith(`${route}/`));
-  // Các trang của trợ lý máy tính: `/desktop/chat` (mục 5a), `/desktop/xu-ly/<id>` (mục 5f).
+  // Trang của trợ lý máy tính ở app này: `/desktop/chat` (mục 5a). Trang xử lý hồ sơ (mục 5f) thuộc app module Quy trình.
   const desktopRoute = pathname === '/desktop' || pathname.startsWith('/desktop/');
   // Cửa sổ trợ lý mở lại sau thời gian dài: access token (cookie ngắn hạn) đã hết nhưng còn refresh token thì cho vào để trang tự làm
   // mới phiên, không đẩy sang trang đăng nhập bên trong cửa sổ của app. Không đổi gì về token hay cách làm mới phiên.

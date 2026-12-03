@@ -61,13 +61,23 @@ const TESTIMONIALS = [
 /** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
 /**
  * Trang được phép quay lại sau khi đăng nhập (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác): trang liên kết trợ lý,
- * trang chat của trợ lý (`/desktop/chat`) và trang xử lý một hồ sơ của trợ lý (`/desktop/xu-ly/<id hồ sơ>`).
+ * trang chat của trợ lý (`/desktop/chat`) và trang xử lý một hồ sơ của trợ lý, nằm ở app của module Quy trình
+ * (`/modules/procedure/desktop/xu-ly/<id hồ sơ>`).
  */
-const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i];
+const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i];
 
 export function safeNextPath(value: string | null): string | undefined {
   if (!value || value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
   return NEXT_PAGES.some((pattern) => pattern.test(value)) ? value : undefined;
+}
+
+/**
+ * Đích sau khi đăng nhập. Trang của app module khác (đường `/modules/...`) không thuộc app này nên phải điều hướng HẲN qua cổng
+ * (`hard`), không chuyển trang mềm bằng router của app này.
+ */
+export function loginDestination(next: string | undefined, fallback: string): { readonly path: string; readonly hard: boolean } {
+  if (next) return { path: next, hard: next.startsWith('/modules/') };
+  return { path: fallback, hard: false };
 }
 
 /**
@@ -78,7 +88,7 @@ function useAssistantSessionExpired(): void {
   useEffect(() => {
     const webview = (window as Window & { chrome?: { webview?: { postMessage?: (message: unknown) => void } } }).chrome?.webview;
     const next = new URLSearchParams(window.location.search).get('next');
-    if (!webview?.postMessage || !next?.startsWith('/desktop/')) return;
+    if (!webview?.postMessage || !(next?.startsWith('/desktop/') || next?.startsWith('/modules/procedure/desktop/'))) return;
     try {
       webview.postMessage({ type: 'session-expired' });
     } catch {
@@ -148,7 +158,9 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false }: L
         throw new Error('Phản hồi đăng nhập không hợp lệ. Vui lòng thử lại sau.');
       }
       const next = portal === 'tenant' ? safeNextPath(new URLSearchParams(window.location.search).get('next')) : undefined;
-      router.replace(next ?? payload.redirectTo);
+      const destination = loginDestination(next, payload.redirectTo);
+      if (destination.hard) window.location.assign(destination.path);
+      else router.replace(destination.path);
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Đăng nhập không thành công.');

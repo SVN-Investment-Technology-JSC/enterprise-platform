@@ -56,7 +56,7 @@ export interface ProcedureInstanceDrawerProps {
   /** Gọi sau mỗi thao tác làm đổi hồ sơ (duyệt, hoàn thành, trả lại, từ chối, xoá...) để màn gọi tải lại danh sách. */
   readonly onChanged?: () => void;
   /**
-   * `drawer` (mặc định): khung trượt phủ trên trang. `page`: cả trang chỉ để xử lý một hồ sơ (trang `/desktop/xu-ly/<id>` của trợ lý
+   * `drawer` (mặc định): khung trượt phủ trên trang. `page`: cả trang chỉ để xử lý một hồ sơ (trang `/modules/procedure/desktop/xu-ly/<id>` của trợ lý
    * máy tính): không nền mờ, không hộp thoại, không tiêu đề riêng (trang tự có thanh quay lại); xử lý xong một lượt thì KHÔNG tự đóng
    * mà gọi `onDone` để trang báo kết quả.
    */

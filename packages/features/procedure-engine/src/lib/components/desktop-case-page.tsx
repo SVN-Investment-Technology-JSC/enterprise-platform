@@ -16,8 +16,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './desktop-case-page.module.scss';
 import { ProcedureInstanceDrawer, type ProcedureDrawerActor } from './procedure-instance-drawer';
 
-/** Đường dẫn trang xử lý một hồ sơ của trợ lý máy tính (hợp đồng mục 5f). */
-export const DESKTOP_CASE_PATH = '/desktop/xu-ly';
+/** Đường dẫn trang xử lý một hồ sơ của trợ lý máy tính, TÍNH CẢ basePath của app module Quy trình (hợp đồng mục 5f). */
+export const DESKTOP_CASE_PATH = '/modules/procedure/desktop/xu-ly';
 
 const DONE_LABEL: Readonly<Record<ProcedureApplyAction | 'delete', string>> = {
   approve: 'Đã duyệt hồ sơ',

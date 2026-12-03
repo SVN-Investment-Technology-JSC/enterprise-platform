@@ -251,7 +251,7 @@ Socket của trang `/desktop/chat` mang phiên có `desktop_device_id`. Realtime
 đang mở web" (mục 2: `alert`), để chat vẫn bắn toast khi người dùng không nhìn vào cửa sổ chat. Việc khử toast trùng cho đoạn chat
 đang đọc do app làm theo tin `active` (5a).
 
-Cách làm (không đụng token/phiên): ở chế độ trợ lý, trang `/desktop/chat` (và `/desktop/xu-ly/<id>`, mục 5f) nối socket.io realtime
+Cách làm (không đụng token/phiên): ở chế độ trợ lý, trang `/desktop/chat` (và `/modules/procedure/desktop/xu-ly/<id>`, mục 5f) nối socket.io realtime
 kèm `auth: { client: 'desktop-chat' }` trong handshake (tuỳ chọn `realtimeClient` của `NotificationProvider`, `RealtimeClientKind` ở
 shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ dùng nhãn này để không tính kết nối là "đang mở web".
 
@@ -281,7 +281,7 @@ shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ d
 
 ### 5f. Xử lý hồ sơ quy trình ngay trong khung trợ lý
 
-- Web có trang **`/desktop/xu-ly/<instanceId>`** (app `web`): chỉ xử lý MỘT hồ sơ, dùng lại đúng khung xử lý hồ sơ của web
+- Web có trang **`/modules/procedure/desktop/xu-ly/<instanceId>`** (thuộc app `procedure-web` của module Quy trình, basePath `/modules/procedure`; app Portal `web` không được phụ thuộc package module): chỉ xử lý MỘT hồ sơ, dùng lại đúng khung xử lý hồ sơ của web
   (`ProcedureInstanceDrawer` → `WorkspaceBoard` + case-layout-a, biến thể trang): duyệt, từ chối, trả về, hoàn tất, trao đổi, xem và
   tải tệp đính kèm, xem trước như web. Quyền theo phiên web hiện có (máy chủ kiểm), không đổi logic xác thực.
 - `?embed=1` (app luôn dùng): chỉ còn thanh "Quay lại" gọn và mã hồ sơ, không tiêu đề thừa. Co giãn theo bề ngang thật của cửa sổ.
@@ -292,7 +292,7 @@ shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ d
   hoặc `delete` khi xoá hồ sơ): app quay về danh sách và đánh dấu thông báo đã xử lý; `{type:'back'}` khi bấm "Quay lại";
   `{type:'open-external', url}` cho mọi liên kết ra ngoài (liên kết chat được đưa dạng `/dashboard#chat/<id>` hoặc
   `/dashboard#chat/work/<id>` để app mở cửa sổ chat); `{type:'session-expired'}` như 5a (kể cả `?expired=1`).
-- App xin phiên web cho trang này qua 5b với `next=/desktop/xu-ly/<instanceId>?embed=1` (máy chủ phải nhận tiền tố này cho `next`).
+- App xin phiên web cho trang này qua 5b với `next=/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` (máy chủ phải nhận tiền tố này cho `next`).
 - Mở bằng trình duyệt thường vẫn dùng được để thử: "Quay lại" là quay lại trang trước (không có thì về `/dashboard`).
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có

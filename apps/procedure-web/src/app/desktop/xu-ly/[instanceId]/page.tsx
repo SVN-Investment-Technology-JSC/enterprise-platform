@@ -6,8 +6,9 @@ export const metadata = { title: 'Xử lý hồ sơ · SVN ERP' };
 const INSTANCE_ID = /^[0-9a-f-]{36}$/i;
 
 /**
- * Trang xử lý một hồ sơ quy trình trong khung trợ lý máy tính (hợp đồng `docs/desktop-assistant.md` mục 5f). Mở bằng trình duyệt
- * vẫn dùng được để thử. Đăng nhập do proxy và phiên web lo; quyền với hồ sơ do máy chủ kiểm.
+ * Trang xử lý một hồ sơ quy trình trong khung trợ lý máy tính (hợp đồng `docs/desktop-assistant.md` mục 5f). Thuộc app của module
+ * Quy trình nên URL thật là `/modules/procedure/desktop/xu-ly/<id>` (basePath). Dùng cookie phiên cùng origin; chưa đăng nhập thì trang
+ * tự báo hết phiên (trợ lý: gửi `session-expired`; trình duyệt: nút đăng nhập lại). Quyền với hồ sơ do máy chủ kiểm.
  */
 export default async function DesktopCaseRoute({
   params,

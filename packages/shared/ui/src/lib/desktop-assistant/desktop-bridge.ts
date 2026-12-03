@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { SESSION_EXPIRED_EVENT } from '../auth-fetch';
 
 /**
- * Cầu nối giữa các trang của trợ lý máy tính (`/desktop/chat`, `/desktop/xu-ly/<id>`) và app (WebView2), hợp đồng
+ * Cầu nối giữa các trang của trợ lý máy tính (`/desktop/chat`, `/modules/procedure/desktop/xu-ly/<id>`) và app (WebView2), hợp đồng
  * `docs/desktop-assistant.md` mục 5a, 5f: nhận diện app, đọc/ghi tham số trang, kiểm tin từ app, phân loại liên kết người dùng bấm,
  * và hai hook dùng chung (chặn liên kết ra ngoài, báo phiên hết hạn).
  */
