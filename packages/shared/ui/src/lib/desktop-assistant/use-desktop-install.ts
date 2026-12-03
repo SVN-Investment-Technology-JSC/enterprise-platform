@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { downloadFromUrl } from '../download-file';
 import { checkInstallerAvailable, createLinkCode, DesktopAssistantApiError, listDesktopDevices } from './desktop-assistant-api';
 import type { DesktopLinkCodeSource, PreparedLinkCode } from './use-desktop-link-code';
+import { writeDeviceMark } from './assistant-invite-model';
 import type { DesktopDevice } from './desktop-assistant-contract';
 
 /**
@@ -136,6 +137,8 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
         if (token !== run.current) return;
         if (fresh) {
           setState({ phase: 'linked', device: fresh });
+          // Máy MỚI vừa liên kết qua bộ cài tải từ trình duyệt này: chính là máy này (dấu máy cho lời mời).
+          writeDeviceMark(fresh.id);
           // Mã đã được trợ lý đổi: lần sau cần mã mới.
           linkCodeRef.current?.consume();
           onLinkedRef.current?.(fresh);

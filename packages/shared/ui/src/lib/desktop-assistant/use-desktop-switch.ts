@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listDesktopDevices } from './desktop-assistant-api';
 import { desktopAssistantLinkUrl, type DesktopDevice } from './desktop-assistant-contract';
 import type { DesktopLinkCodeSource } from './use-desktop-link-code';
+import { writeDeviceMark } from './assistant-invite-model';
 
 /**
  * Chuyển trợ lý trên máy này sang tài khoản đang đăng nhập (hợp đồng mục 5i), bằng MỘT cú bấm. Mã lấy từ nguồn mã chung của thẻ/trang
@@ -97,6 +98,8 @@ export function useDesktopSwitch(source: DesktopLinkCodeSource, options: Desktop
         if (token !== run.current) return;
         if (fresh) {
           setDevice(fresh);
+          // Trợ lý trên chính máy này vừa chuyển sang tài khoản đang đăng nhập (máy mới của tài khoản): ghi dấu máy.
+          writeDeviceMark(fresh.id);
           setPhase('linked');
           // Mã đã được đổi: lần sau cần mã mới.
           latest.current.source.consume();

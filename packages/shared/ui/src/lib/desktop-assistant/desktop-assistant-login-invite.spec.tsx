@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DesktopAssistantLoginInvite } from './desktop-assistant-login-invite';
-import { GUEST_INVITE_ID, inviteSuppressed, markBrowserLinked, readInviteState } from './assistant-invite-model';
+import { GUEST_INVITE_ID, clearDeviceMark, inviteSuppressed, readInviteState, writeDeviceMark } from './assistant-invite-model';
 
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15';
@@ -38,18 +38,24 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('không hiện trên macOS/điện thoại hay khi trình duyệt này đã có người liên kết', async () => {
+  it('không hiện trên macOS/điện thoại, hay khi trình duyệt có dấu máy (máy này đã có trợ lý); cờ cũ bị xoá', async () => {
     const { unmount } = mount({ userAgent: MAC });
     await act(async () => undefined);
     expect(screen.queryByRole('complementary')).toBeNull();
     unmount();
 
-    markBrowserLinked(true);
+    writeDeviceMark('dddddddd-0000-4000-8000-00000000000d');
     const second = mount();
     await act(async () => undefined);
     expect(screen.queryByRole('complementary')).toBeNull();
     second.unmount();
-    markBrowserLinked(false);
+    clearDeviceMark();
+
+    // Cờ cũ (xấp xỉ theo tài khoản) không còn chặn thẻ, và bị xoá.
+    window.localStorage.setItem('ep-desktop-assistant-linked', '1');
+    mount();
+    expect(await screen.findByRole('complementary')).toBeTruthy();
+    expect(window.localStorage.getItem('ep-desktop-assistant-linked')).toBeNull();
   });
 
   it('"Đồng ý cài trợ lý": HEAD đường tải chung (không mã) rồi tải đúng đường đó; hiện 3 bước, bước 3 là xác nhận trong trình duyệt, không dò thiết bị', async () => {
@@ -150,16 +156,12 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
   });
 
-  it('không bấm gì thì chỉ hiện lại sau 2 ngày; lựa chọn của khách không dính sang người dùng đã đăng nhập', async () => {
+  it('không bấm gì thì lần sau vẫn hiện; lựa chọn của khách không dính sang người dùng đã đăng nhập', async () => {
     const { unmount } = mount();
     await screen.findByRole('complementary');
     unmount();
     mount();
-    await act(async () => undefined);
-    expect(screen.queryByRole('complementary')).toBeNull();
-    const state = readInviteState(GUEST_INVITE_ID);
-    expect(inviteSuppressed(state, Date.now() + 47 * 60 * 60 * 1000)).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
+    expect(await screen.findByRole('complementary')).toBeTruthy();
     expect(window.localStorage.getItem('ep-desktop-assistant-invite:u1')).toBeNull();
     await waitFor(() => undefined);
   });

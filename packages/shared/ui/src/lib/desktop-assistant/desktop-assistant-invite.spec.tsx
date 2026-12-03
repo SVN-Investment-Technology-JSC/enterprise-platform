@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DesktopAssistantInvite } from './desktop-assistant-invite';
-import { inviteSuppressed, isBrowserLinked, markBrowserLinked, readInviteState } from './assistant-invite-model';
+import { inviteSuppressed, readDeviceMark, readInviteState, writeDeviceMark } from './assistant-invite-model';
+import { isWebPushHandledByAssistant } from './assistant-push-guard';
 
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+const NEW_DEVICE = 'eeeeeeee-0000-4000-8000-00000000000e';
+const MARKED_DEVICE = 'dddddddd-0000-4000-8000-00000000000d';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15';
 
 function reply(status: number, body?: unknown): Response {
@@ -26,14 +29,15 @@ describe('DesktopAssistantInvite', () => {
   const mount = (props: Partial<React.ComponentProps<typeof DesktopAssistantInvite>> = {}) =>
     render(<DesktopAssistantInvite userId="u1" userAgent={WINDOWS} delayMs={0} {...props} />);
 
-  it('hiện lời mời khi là Windows và chưa liên kết máy nào: tiêu đề, một dòng, Cài trợ lý, Để sau, liên kết chuyển tài khoản', async () => {
+  it('máy chưa có dấu: nhắc cài NGAY (không hỏi trạng thái máy), tiêu đề, một dòng, Cài trợ lý, Để sau, liên kết chuyển', async () => {
     mount();
     const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' });
+    expect(card.textContent).toContain('Cài trợ lý cho máy này');
+    expect(card.textContent).toContain('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.');
     expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Để sau' })).toBeTruthy();
-    expect(card.textContent).toContain('Trợ lý desktop ERP');
-    expect(card.textContent).toContain('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.');
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/auth/v1/desktop/devices');
+    // Quyết định nhắc không hỏi máy chủ gì (không có dấu máy thì không có gì để kiểm).
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/status'))).toBe(false);
   });
 
   it('không hiện và không gọi máy chủ khi không phải Windows hay chưa biết người dùng', async () => {
@@ -47,33 +51,7 @@ describe('DesktopAssistantInvite', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('không hiện khi đã có máy liên kết, và nhớ trong phiên để không hỏi lại', async () => {
-    fetchMock.mockResolvedValue(reply(200, [{ id: 'd1', createdAt: '2026-12-01T00:00:00Z' }]));
-    const { unmount } = mount();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    await act(async () => undefined);
-    expect(screen.queryByRole('complementary')).toBeNull();
-    unmount();
-    mount();
-    await act(async () => undefined);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('complementary')).toBeNull();
-  });
-
-  it('không hiện và không báo lỗi khi máy chủ lỗi hoặc chưa có API; trong phiên không hỏi lại', async () => {
-    fetchMock.mockResolvedValue(reply(404));
-    const { unmount } = mount();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    await act(async () => undefined);
-    expect(screen.queryByRole('complementary')).toBeNull();
-    expect(screen.queryByRole('alert')).toBeNull();
-    unmount();
-    mount();
-    await act(async () => undefined);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('"Để sau" ẩn 2 ngày, chỉ hiện "Sẽ hỏi lại sau 2 ngày."; lần sau không hiện và không hỏi máy chủ', async () => {
+  it('"Để sau" ẩn 2 ngày, chỉ hiện "Sẽ hỏi lại sau 2 ngày."; lần sau không hiện', async () => {
     const { unmount } = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
     expect(screen.queryByRole('complementary')).toBeNull();
@@ -82,38 +60,9 @@ describe('DesktopAssistantInvite', () => {
     expect(inviteSuppressed(state, Date.now() + 47 * 60 * 60 * 1000)).toBe(true);
     expect(inviteSuppressed(state, Date.now() + 49 * 60 * 60 * 1000)).toBe(false);
     unmount();
-    fetchMock.mockClear();
     mount();
     await act(async () => undefined);
     expect(screen.queryByRole('complementary')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('bỏ qua thẻ (không bấm gì): trong 2 ngày không hiện lại, qua 2 ngày thì hỏi lại', async () => {
-    const { unmount } = mount();
-    expect(await screen.findByRole('complementary')).toBeTruthy();
-    unmount();
-    window.sessionStorage.clear(); // trang mới (phân hệ khác là một ứng dụng web riêng, phiên tab mới)
-    fetchMock.mockClear();
-    const dayLater = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 25 * 60 * 60 * 1000);
-    try {
-      const again = mount();
-      await act(async () => undefined);
-      expect(screen.queryByRole('complementary')).toBeNull();
-      expect(fetchMock).not.toHaveBeenCalled();
-      again.unmount();
-    } finally {
-      dayLater.mockRestore();
-    }
-
-    const later = Date.now() + 49 * 60 * 60 * 1000;
-    const spy = jest.spyOn(Date, 'now').mockReturnValue(later);
-    try {
-      mount();
-      expect(await screen.findByRole('complementary')).toBeTruthy();
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   it('không hiện ở trang cài trợ lý (đã ở đúng chỗ)', async () => {
@@ -189,19 +138,20 @@ describe('DesktopAssistantInvite', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('thấy máy mới thì báo "Đã liên kết", nhớ trong phiên để không mời lại', async () => {
+  it('cài xong (thấy máy mới): báo "Đã liên kết", ghi dấu máy đúng id mới và thôi Web Push cho người này', async () => {
     let linked = false;
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
       if (url.includes('/desktop/installer')) return reply(200);
-      return reply(200, linked ? [{ id: 'moi', deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
+      return reply(200, linked ? [{ id: NEW_DEVICE, deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
     });
     mount({ install: { startDownload: jest.fn(), pollMs: 20 } });
     fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     linked = true;
     expect(await screen.findByText('Đã liên kết máy DESKTOP-AB12')).toBeTruthy();
-    expect(window.sessionStorage.getItem('ep-desktop-assistant-devices:u1')).toMatch(/^yes:/);
+    expect(readDeviceMark()?.deviceId).toBe(NEW_DEVICE);
+    expect(isWebPushHandledByAssistant('u1')).toBe(true);
   });
 
   it('xin mã lỗi thì báo lỗi, không tải bộ cài, cho thử lại', async () => {
@@ -215,20 +165,6 @@ describe('DesktopAssistantInvite', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/quá nhiều lần/);
     expect(startDownload).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
-  });
-
-  it('thấy đã có máy liên kết thì ghi cờ toàn trình duyệt cho thẻ ở trang đăng nhập; hết máy thì gỡ cờ', async () => {
-    fetchMock.mockResolvedValue(reply(200, [{ id: 'd1', createdAt: '2026-12-01T00:00:00Z' }]));
-    const { unmount } = mount();
-    await waitFor(() => expect(isBrowserLinked()).toBe(true));
-    unmount();
-
-    window.sessionStorage.clear();
-    fetchMock.mockResolvedValue(reply(200, []));
-    mount();
-    expect(await screen.findByRole('complementary')).toBeTruthy();
-    expect(isBrowserLinked()).toBe(false);
-    markBrowserLinked(false);
   });
 
   describe('chuyển trợ lý sang tài khoản này (một cú bấm)', () => {
@@ -271,17 +207,17 @@ describe('DesktopAssistantInvite', () => {
       expect((await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' })).getAttribute('href')).toBe('svnerp-assistant://link?code=dc-ok');
     });
 
-    it('thấy máy mới thì báo đã chuyển, nhớ đã liên kết và tự đóng thẻ sau 3 giây', async () => {
+    it('thấy máy mới thì báo đã chuyển, ghi dấu máy đúng id mới và tự đóng thẻ sau 3 giây', async () => {
       let linked = false;
       fetchMock.mockImplementation(async (url: string) => {
         if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/x' });
-        return reply(200, linked ? [{ id: 'moi', deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
+        return reply(200, linked ? [{ id: NEW_DEVICE, deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
       });
       mount({ switchOptions: { pollFastMs: 20 } });
       fireEvent.click(await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' }));
       linked = true;
       expect(await screen.findByText('Đã chuyển sang tài khoản này.')).toBeTruthy();
-      expect(isBrowserLinked()).toBe(true);
+      expect(readDeviceMark()?.deviceId).toBe(NEW_DEVICE);
       await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull(), { timeout: 4000 });
     });
 
@@ -341,43 +277,113 @@ describe('DesktopAssistantInvite', () => {
     });
   });
 
-  describe('lỗi production: máy đã gỡ hết thì mời lại', () => {
-    it('đang trong 2 ngày ẩn nhưng trước đó có máy (cờ trình duyệt): hỏi lại, thấy 0 máy thì xoá cờ, xoá mốc ẩn và hiện thẻ ngay', async () => {
-      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: Date.now() + 86_400_000, lastShownAt: Date.now() }));
-      markBrowserLinked(true);
-      fetchMock.mockResolvedValue(reply(200, []));
+  describe('nhắc theo từng MÁY (dấu máy của trình duyệt)', () => {
+    const statusOf = (state: string | number) => async (url: string) => {
+      if (/\/devices\/[^/]+\/status$/.test(url)) return typeof state === 'number' ? reply(state, { message: 'lỗi' }) : reply(200, { state });
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-sw' });
+      return reply(200, []);
+    };
+
+    it('máy mới mà tài khoản đã có máy ở NƠI KHÁC: vẫn nhắc cài ngay', async () => {
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/devices')) return reply(200, [{ id: 'may-khac', deviceName: 'PC-NHA', createdAt: '2026-11-01T00:00:00Z' }]);
+        return reply(200, []);
+      });
       mount();
-      expect(await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' })).toBeTruthy();
-      expect(isBrowserLinked()).toBe(false);
-      const state = readInviteState('u1');
-      expect(state.snoozedUntil).toBeUndefined();
-      expect(state.hadDevice).toBeUndefined();
+      expect((await screen.findByRole('complementary')).textContent).toContain('Cài trợ lý cho máy này');
     });
 
-    it('trước đó tài khoản có máy (ghi nhận của tài khoản, không có cờ trình duyệt) và giờ 0 máy: cũng mời lại ngay, chỉ một lần', async () => {
-      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ hadDevice: true, lastShownAt: Date.now() }));
-      fetchMock.mockResolvedValue(reply(200, []));
+    it('dấu máy `mine`: không nhắc; thôi Web Push cho người này (tránh báo trùng); trong 5 phút không hỏi lại', async () => {
+      writeDeviceMark(MARKED_DEVICE);
+      fetchMock.mockImplementation(statusOf('mine'));
       const { unmount } = mount();
-      expect(await screen.findByRole('complementary')).toBeTruthy();
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith(`/devices/${MARKED_DEVICE}/status`))).toBe(true));
+      await act(async () => undefined);
+      expect(screen.queryByRole('complementary')).toBeNull();
+      await waitFor(() => expect(isWebPushHandledByAssistant('u1')).toBe(true));
       unmount();
-      window.sessionStorage.clear();
-      // Lần sau trong 2 ngày: luật thường (đã hiện rồi thì chờ).
+      fetchMock.mockClear();
       mount();
       await act(async () => undefined);
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/status'))).toBe(false);
       expect(screen.queryByRole('complementary')).toBeNull();
     });
 
-    it('đang ẩn và chưa từng có máy: không hỏi máy chủ', async () => {
-      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: Date.now() + 86_400_000 }));
+    it('dấu máy `other`: nhắc chuyển NGAY: câu ngắn, nút "Chuyển sang tài khoản này" (thẻ <a> mã xin sẵn), "Để sau"; Web Push như thường', async () => {
+      writeDeviceMark(MARKED_DEVICE);
+      window.localStorage.setItem('ep-desktop-assistant-push-off:u1', '1');
+      fetchMock.mockImplementation(statusOf('other'));
       mount();
-      await act(async () => undefined);
-      expect(fetchMock).not.toHaveBeenCalled();
+      const card = await screen.findByRole('complementary', { name: 'Chuyển trợ lý sang tài khoản này' });
+      expect(card.textContent).toContain('Trợ lý trên máy này đang dùng tài khoản khác.');
+      const link = await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' });
+      expect(link.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-sw');
+      expect(screen.getByRole('button', { name: 'Để sau' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Cài trợ lý' })).toBeNull();
+      expect(isWebPushHandledByAssistant('u1')).toBe(false);
+      // Bấm: không chặn mở app, bắt đầu chờ, không nhắc chồng 30 phút.
+      expect(fireEvent.click(link)).toBe(true);
+      expect(screen.getByText('Đang chờ trợ lý…')).toBeTruthy();
+      expect(inviteSuppressed(readInviteState('u1'), Date.now() + 10 * 60_000)).toBe(true);
     });
 
-    it('vẫn còn máy: ghi nhận đã có máy và không hiện', async () => {
-      fetchMock.mockResolvedValue(reply(200, [{ id: 'd1', createdAt: '2026-12-01T00:00:00Z' }]));
+    it('dấu máy `gone`: xoá dấu, nhắc cài, Web Push như thường', async () => {
+      writeDeviceMark(MARKED_DEVICE);
+      window.localStorage.setItem('ep-desktop-assistant-push-off:u1', '1');
+      fetchMock.mockImplementation(statusOf('gone'));
       mount();
-      await waitFor(() => expect(readInviteState('u1').hadDevice).toBe(true));
+      expect((await screen.findByRole('complementary')).textContent).toContain('Cài trợ lý cho máy này');
+      expect(readDeviceMark()).toBeUndefined();
+      expect(isWebPushHandledByAssistant('u1')).toBe(false);
+    });
+
+    it('hỏi trạng thái lỗi: không nhắc (không đoán), không đổi Web Push', async () => {
+      writeDeviceMark(MARKED_DEVICE);
+      window.localStorage.setItem('ep-desktop-assistant-push-off:u1', '1');
+      fetchMock.mockImplementation(statusOf(500));
+      mount();
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/status'))).toBe(true));
+      await act(async () => undefined);
+      expect(screen.queryByRole('complementary')).toBeNull();
+      expect(isWebPushHandledByAssistant('u1')).toBe(true);
+    });
+
+    it('"Để sau" theo người dùng: A để sau, B đăng nhập cùng trình duyệt vẫn được hỏi ngay', async () => {
+      const a = mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
+      a.unmount();
+      mount({ userId: 'u2' });
+      expect(await screen.findByRole('complementary')).toBeTruthy();
+    });
+
+    it('không bấm gì: lần tải trang sau vẫn hỏi', async () => {
+      const first = mount();
+      await screen.findByRole('complementary');
+      first.unmount();
+      mount();
+      expect(await screen.findByRole('complementary')).toBeTruthy();
+    });
+
+    it('đóng bằng X: cùng phiên tab không hiện lại; phiên mới thì hỏi lại', async () => {
+      const first = mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Đóng' }));
+      expect(screen.queryByRole('complementary')).toBeNull();
+      first.unmount();
+      const second = mount();
+      await act(async () => undefined);
+      expect(screen.queryByRole('complementary')).toBeNull();
+      second.unmount();
+      window.sessionStorage.clear();
+      mount();
+      expect(await screen.findByRole('complementary')).toBeTruthy();
+    });
+
+    it('đang "Để sau" mà dấu máy là `mine`: vẫn kiểm để thôi Web Push (không hiện thẻ)', async () => {
+      writeDeviceMark(MARKED_DEVICE);
+      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: Date.now() + 86_400_000 }));
+      fetchMock.mockImplementation(statusOf('mine'));
+      mount();
+      await waitFor(() => expect(isWebPushHandledByAssistant('u1')).toBe(true));
       expect(screen.queryByRole('complementary')).toBeNull();
     });
 

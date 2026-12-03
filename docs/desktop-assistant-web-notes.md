@@ -186,6 +186,23 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 - Trang `/account/desktop-assistant` luôn có nút "Cài trợ lý" (không phụ thuộc trạng thái thẻ mời) và khi đang cài có nút "Tải lại bộ cài"
   hiện ngay (cùng mã).
 
+## Nhắc theo từng máy (hợp đồng mục 5j)
+
+| Việc | Nơi |
+|---|---|
+| Dấu máy, "Để sau" theo người, đóng trong phiên, kết quả kiểm 5 phút | `assistant-invite-model.ts` |
+| Hỏi `devices/:id/status` | `desktop-assistant-api.ts` (`getDesktopDeviceStatus`) |
+| Quy tắc Web Push (`mine` thôi push, còn lại bật lại) | `assistant-push-guard.ts`; `feature-chat/push-client.ts` kiểm cờ trước khi đăng ký |
+| Thẻ sau đăng nhập: dạng cài / dạng chuyển | `desktop-assistant-invite.tsx` |
+| Ghi dấu khi cài/chuyển xong | `use-desktop-install.ts`, `use-desktop-switch.ts`; liên kết bằng mã mở từ trợ lý: `desktop-assistant-workspace.tsx` |
+
+- Việc kiểm máy (và quy tắc Web Push) chạy ở mọi trang có khung phân hệ, KỂ CẢ khi thẻ không được phép hiện ("Để sau", đã đóng, trang trợ
+  lý), để máy có trợ lý của mình luôn thôi Web Push.
+- Bỏ cơ chế cũ "tài khoản có máy nào không" (`hadDevice`, bộ nhớ phiên có/chưa có máy, cờ `ep-desktop-assistant-linked`).
+- Liên kết bằng mã nhập tay (không mở từ trợ lý) không ghi dấu máy, vì có thể đang làm trên máy khác.
+- Người đã cài trợ lý TRƯỚC bản này chưa có dấu máy nên sẽ được nhắc cài một lần; bấm "Đã có trợ lý? Chuyển sang tài khoản này" (trợ lý
+  hỏi xác nhận, máy chủ cấp máy mới) hoặc cài lại là có dấu.
+
 ## Chữ trên giao diện (đã cắt theo phản hồi của người dùng)
 
 | Chỗ | Trước | Sau |
