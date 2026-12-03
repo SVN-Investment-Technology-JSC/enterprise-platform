@@ -5,6 +5,11 @@
 
 /** Số ngày ẩn sau khi bấm "Để sau". */
 export const INVITE_SNOOZE_DAYS = 14;
+/**
+ * Thẻ đã hiện mà người dùng KHÔNG bấm gì (bỏ qua) thì chỉ nhắc lại sau chừng này. Mỗi phân hệ là một ứng dụng web riêng nên chuyển
+ * phân hệ là tải lại trang; không có mốc này thẻ sẽ hiện lại ở mọi lần chuyển.
+ */
+export const INVITE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const STORAGE_PREFIX = 'ep-desktop-assistant-invite:';
 const SESSION_PREFIX = 'ep-desktop-assistant-devices:';
@@ -15,6 +20,8 @@ export interface InviteState {
   readonly snoozedUntil?: number;
   /** Người dùng đã chọn không hỏi lại. */
   readonly never?: boolean;
+  /** Lần gần nhất thẻ được hiện ra (epoch ms), dù người dùng có bấm gì hay không. */
+  readonly lastShownAt?: number;
 }
 
 /** Máy tính Windows (không phải điện thoại hay máy tính bảng): trợ lý chỉ có bản Windows. */
@@ -24,7 +31,9 @@ export function isWindowsDesktop(userAgent: string): boolean {
 }
 
 export function inviteSuppressed(state: InviteState, now: number): boolean {
-  return state.never === true || (typeof state.snoozedUntil === 'number' && state.snoozedUntil > now);
+  if (state.never === true) return true;
+  if (typeof state.snoozedUntil === 'number' && state.snoozedUntil > now) return true;
+  return typeof state.lastShownAt === 'number' && now >= state.lastShownAt && now - state.lastShownAt < INVITE_COOLDOWN_MS;
 }
 
 function storage(kind: 'local' | 'session'): Storage | undefined {
@@ -43,6 +52,7 @@ export function readInviteState(userId: string): InviteState {
     return {
       ...(typeof value['snoozedUntil'] === 'number' ? { snoozedUntil: value['snoozedUntil'] } : {}),
       ...(value['never'] === true ? { never: true } : {}),
+      ...(typeof value['lastShownAt'] === 'number' ? { lastShownAt: value['lastShownAt'] } : {}),
     };
   } catch {
     return {};
@@ -55,6 +65,11 @@ function writeInviteState(userId: string, state: InviteState): void {
   } catch {
     // Trình duyệt chặn bộ nhớ cục bộ: lời mời chỉ ẩn trong lần xem này.
   }
+}
+
+/** Ghi nhận thẻ vừa hiện ra: trong 24 giờ tới không hiện lại ở các lần tải trang khác (trừ khi người dùng bấm lựa chọn riêng). */
+export function markInviteShown(userId: string, now: number): void {
+  writeInviteState(userId, { ...readInviteState(userId), lastShownAt: now });
 }
 
 export function snoozeInvite(userId: string, now: number): void {

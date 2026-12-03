@@ -1,8 +1,10 @@
 import {
+  INVITE_COOLDOWN_MS,
   INVITE_SNOOZE_DAYS,
   NO_DEVICE_CACHE_MS,
   inviteSuppressed,
   isWindowsDesktop,
+  markInviteShown,
   neverInvite,
   readInviteState,
   readSessionDevices,
@@ -37,6 +39,23 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     expect(inviteSuppressed(state, now + 1)).toBe(true);
     expect(inviteSuppressed(state, now + (INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000 - 1))).toBe(true);
     expect(inviteSuppressed(state, now + INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000)).toBe(false);
+  });
+
+  it('thẻ đã hiện mà bị bỏ qua thì chỉ nhắc lại sau 24 giờ (không hiện lại ở mỗi lần chuyển phân hệ)', () => {
+    const now = Date.UTC(2026, 11, 3, 8);
+    expect(inviteSuppressed(readInviteState('u1'), now)).toBe(false);
+    markInviteShown('u1', now);
+    const state = readInviteState('u1');
+    expect(inviteSuppressed(state, now + 60_000)).toBe(true);
+    expect(inviteSuppressed(state, now + INVITE_COOLDOWN_MS - 1)).toBe(true);
+    expect(inviteSuppressed(state, now + INVITE_COOLDOWN_MS)).toBe(false);
+    // Đồng hồ máy chỉnh lùi: không bị ẩn vô hạn.
+    expect(inviteSuppressed(state, now - 3_600_000)).toBe(false);
+    // Không đè lựa chọn khác và không dính sang người dùng khác.
+    neverInvite('u1');
+    markInviteShown('u1', now + INVITE_COOLDOWN_MS * 3);
+    expect(readInviteState('u1')).toMatchObject({ never: true });
+    expect(inviteSuppressed(readInviteState('u2'), now + 60_000)).toBe(false);
   });
 
   it('"Không hỏi lại" ẩn mãi, và không dính sang người dùng khác trên cùng máy', () => {

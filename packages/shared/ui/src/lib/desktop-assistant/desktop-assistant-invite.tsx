@@ -8,6 +8,7 @@ import { DesktopInstallSteps } from './desktop-install-steps';
 import {
   inviteSuppressed,
   isWindowsDesktop,
+  markInviteShown,
   neverInvite,
   readInviteState,
   readSessionDevices,
@@ -62,13 +63,17 @@ export function DesktopAssistantInvite({
     let active = true;
     const timer = window.setTimeout(() => {
       if (cached === false) {
+        markInviteShown(userId, Date.now());
         setVisible(true);
         return;
       }
       listDesktopDevices()
         .then((devices) => {
           writeSessionDevices(userId, devices.length > 0);
-          if (active && devices.length === 0) setVisible(true);
+          if (active && devices.length === 0) {
+            markInviteShown(userId, Date.now());
+            setVisible(true);
+          }
         })
         .catch(() => writeSessionDevices(userId, 'unavailable'));
     }, delayMs);

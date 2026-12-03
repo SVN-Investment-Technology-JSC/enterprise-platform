@@ -87,6 +87,27 @@ describe('DesktopAssistantInvite', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('bỏ qua thẻ (không bấm gì) thì tải lại trang trong 24 giờ không hiện lại; qua 24 giờ thì hiện lại', async () => {
+    const { unmount } = mount();
+    expect(await screen.findByRole('complementary')).toBeTruthy();
+    unmount();
+    window.sessionStorage.clear(); // trang mới (phân hệ khác là một ứng dụng web riêng, phiên tab mới)
+    fetchMock.mockClear();
+    mount();
+    await act(async () => undefined);
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const later = Date.now() + 25 * 60 * 60 * 1000;
+    const spy = jest.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      mount();
+      expect(await screen.findByRole('complementary')).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('"Không hỏi lại" ẩn mãi và chỉ cho người dùng này', async () => {
     const { unmount } = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Không hỏi lại' }));
