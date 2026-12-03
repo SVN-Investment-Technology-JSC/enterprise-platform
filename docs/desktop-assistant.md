@@ -217,6 +217,15 @@ Chưa có `after` thì lấy 100 mục mới nhất.
 → `{ "items": [Notice...] (cũ → mới), "hasMore": true|false }`, trong đó `hasMore` = còn mục cũ hơn nữa. Không có `before` mà có `category` thì
 trả trang mới nhất của mục đó. Mốc không còn trong hộp (đã dọn) hoặc không phải của người này thì trả rỗng, `hasMore: false`. Có mục bỏ lỡ thì app hiện **một** thông báo tóm tắt "Bạn có N thông báo mới", không báo từng mục.
 
+### 3b. Thông báo CŨ và trạng thái đã đọc (core 0035)
+
+- Hộp trợ lý bù thông báo chuông CŨ từ chuông của web (`notification_schema.notifications`, 14 ngày gần nhất, tối đa 200 mục, bỏ mục đã hết
+  hạn): khi app đồng bộ lần đầu (không có `after`) hoặc khi hộp của người đó chưa có mục chuông nào gắn nguồn. Mã mục =
+  `stableUuid('n:' + id chuông)`, giống hệt khi giao trực tiếp, nên không trùng.
+- Mỗi mục trả thêm `read: true` khi đã đọc (đọc trên web từ trước, hoặc đọc trên web sau đó: server đọc trạng thái hiện tại của chuông gốc).
+  Vắng `read` = chưa đọc. App: mục mới về mà `read: true` thì ghi là đã đọc, KHÔNG tính vào chưa đọc, KHÔNG bắn toast.
+- Mục bù về qua `GET notices` (không qua socket) nên không bao giờ có `alert`.
+
 ## 4. Cửa sổ danh sách (app)
 
 - **Tải dần khi cuộn** (dữ liệu nhiều vẫn mượt): mỗi tab chỉ vẽ một "cửa sổ" 30 mục mới nhất. Kéo gần cuối thì giao diện gửi `{cmd:"more",category}`;
