@@ -38,6 +38,8 @@ pub struct Settings {
     pub account_id: Option<String>,
     /// Khung đang ghim (bấm ra ngoài không thu).
     pub pinned: bool,
+    /// Rung biểu tượng nổi khi có tin mới.
+    pub shake: bool,
     /// Vị trí biểu tượng nổi (theo màn hình). Không có: mép phải, giữa chiều cao màn hình chính.
     pub bubble: Option<BubblePlace>,
     /// Cỡ khung đã nhớ theo màn hình + DPI (`geometry::panel_key`).
@@ -60,6 +62,7 @@ impl Default for Settings {
             account_name: None,
             account_id: None,
             pinned: false,
+            shake: true,
             bubble: None,
             panel_sizes: BTreeMap::new(),
             last_run_version: None,

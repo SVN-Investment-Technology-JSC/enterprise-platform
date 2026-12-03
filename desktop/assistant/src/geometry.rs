@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Cỡ biểu tượng nổi ở 100% (điểm ảnh logic).
-pub const BUBBLE_LOGICAL: f64 = 56.0;
+pub const BUBBLE_LOGICAL: f64 = 64.0;
 /// Thả cách mép trong khoảng này (logic) thì hít vào mép.
 pub const SNAP_LOGICAL: f64 = 28.0;
 /// Khoảng hở giữa biểu tượng và mép màn hình khi hít (logic).
@@ -331,10 +331,11 @@ mod tests {
 
     #[test]
     fn co_bieu_tuong_theo_dpi() {
-        assert_eq!(bubble_size(1.0), 56);
-        assert_eq!(bubble_size(1.25), 70);
-        assert_eq!(bubble_size(1.5), 84);
-        assert_eq!(bubble_size(2.0), 112);
+        assert_eq!(bubble_size(1.0), 64);
+        assert_eq!(bubble_size(1.25), 80);
+        assert_eq!(bubble_size(1.5), 96);
+        assert_eq!(bubble_size(1.75), 112);
+        assert_eq!(bubble_size(2.0), 128);
     }
 
     #[test]
@@ -355,7 +356,7 @@ mod tests {
     #[test]
     fn nho_vi_tri_theo_man_hinh_va_doi_do_phan_giai() {
         let monitors = vec![screen("A", 0, 1920, 1080, 1.0, true), screen("B", 1920, 2560, 1440, 1.5, false)];
-        let on_b = snap(Rect::new(1920 + 2560 - 84 - 2, 600, 84, 84), &monitors[1]);
+        let on_b = snap(Rect::new(1920 + 2560 - 96 - 2, 600, 96, 96), &monitors[1]);
         let place = place_of(on_b, &monitors).unwrap();
         assert_eq!(place.monitor, "B");
         assert_eq!(restore(Some(&place), &monitors), Some(on_b), "khởi động lại: đúng chỗ cũ");
@@ -363,14 +364,14 @@ mod tests {
         // Màn hình B đổi độ phân giải: vẫn sát mép phải, cùng tỉ lệ chiều cao.
         let resized = vec![monitors[0].clone(), screen("B", 1920, 1920, 1080, 1.25, false)];
         let r = restore(Some(&place), &resized).unwrap();
-        assert_eq!(r.w, 70);
+        assert_eq!(r.w, 80);
         assert_eq!(r.right(), 1920 + 1920 - scaled(6.0, 1.25));
         assert!(resized[1].work.clamp(r) == r);
 
         // Rút màn hình B: về màn hình chính, nhìn thấy được.
         let only_a = vec![monitors[0].clone()];
         let r = restore(Some(&place), &only_a).unwrap();
-        assert!(only_a[0].work.clamp(r) == r && r.w == 56);
+        assert!(only_a[0].work.clamp(r) == r && r.w == 64);
     }
 
     #[test]
@@ -390,7 +391,7 @@ mod tests {
         // Biểu tượng đang ở màn hình phụ vừa rút (x = 3000): về mép phải, giữa chiều cao màn hình chính, đúng cỡ DPI.
         let r = ensure_visible(Rect::new(3000, 500, 84, 84), &monitors).unwrap();
         assert!(monitors[0].work.clamp(r) == r);
-        assert_eq!(r.w, 56);
+        assert_eq!(r.w, 64);
         assert_eq!(r.right(), 1920 - 6);
         assert_eq!(r.center().1, (1080 - 48) / 2);
         // Thanh tác vụ chuyển lên che biểu tượng: về chỗ mặc định, không nằm dưới thanh tác vụ.
@@ -402,7 +403,7 @@ mod tests {
         let mut hidpi = monitors[0].clone();
         hidpi.scale = 1.5;
         let r = ensure_visible(Rect::new(800, 400, 56, 56), &[hidpi]).unwrap();
-        assert_eq!((r.w, r.center()), (84, (828, 428)));
+        assert_eq!((r.w, r.center()), (96, (828, 428)));
         // Không còn màn hình nào: không có chỗ.
         assert_eq!(ensure_visible(Rect::new(0, 0, 56, 56), &[]), None);
     }
@@ -522,5 +523,21 @@ mod tests {
         let bubble = Rect::new(1858, 500, 56, 56);
         let p = panel_beside(bubble, (1344, 722), &monitors[0]);
         assert!(monitors[0].work.clamp(p) == p && p.right() <= bubble.x);
+    }
+
+    #[test]
+    fn bieu_tuong_to_len_van_dung_cho_cu_va_khong_lot_ra_ngoai() {
+        // Vị trí lưu từ bản 56px (tâm sát mép phải, gần đáy): bản 64px giữ tâm/mép, nằm trọn trong vùng làm việc.
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let taskbar = scaled(48.0, scale);
+            let m = Monitor { key: "A".into(), bounds: Rect::new(0, 0, 1920, 1080), work: Rect::new(0, 0, 1920, 1080 - taskbar), scale, primary: true };
+            for (fx, fy) in [(1.0, 0.5), (1.0, 1.0), (0.0, 0.0), (0.5, 0.98)] {
+                let r = restore(Some(&BubblePlace { monitor: "A".into(), fx, fy }), &[m.clone()]).unwrap();
+                assert_eq!(r.w, bubble_size(scale));
+                assert!(m.work.clamp(r) == r, "{scale} {fx} {fy}: {r:?}");
+            }
+            let right = restore(Some(&BubblePlace { monitor: "A".into(), fx: 1.0, fy: 0.5 }), &[m.clone()]).unwrap();
+            assert_eq!(right.right(), 1920 - scaled(6.0, scale), "vẫn hít mép phải");
+        }
     }
 }

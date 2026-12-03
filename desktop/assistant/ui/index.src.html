@@ -774,6 +774,7 @@
     }
     var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
     general.appendChild(toggle('autostart', 'Tự chạy khi bật máy', state.autostart === true, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
+    general.appendChild(toggle('shake', 'Rung khi có tin mới', state.shake !== false, function (value) { post({ cmd: 'setShake', enabled: value }); }));
     general.appendChild(el('button', { class: 'row-btn', id: 'shortcutBtn', onclick: function () { post({ cmd: 'createShortcut' }); } }, [
       el('span', { html: ICONS.shortcut, style: 'display:contents' }),
       el('span', { text: 'Tạo shortcut Desktop' })
@@ -958,6 +959,7 @@
     if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }
     if (command.cmd === 'resume') { m.paused = false; m.pausedUntil = null; }
     if (command.cmd === 'setAutostart') m.autostart = command.enabled;
+    if (command.cmd === 'setShake') m.shake = command.enabled;
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };

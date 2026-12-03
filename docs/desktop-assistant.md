@@ -281,7 +281,7 @@ shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ d
 "Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Đóng khung và thu
 khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biến mất xuống khay/thanh tác vụ.
 
-- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn ~56px (theo DPI), không viền, nền trong suốt, luôn trên
+- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn 64px (theo DPI), rung ngắn khi có tin mới (tắt được; theo cài đặt hiệu ứng của Windows), không viền, nền trong suốt, luôn trên
   cùng, không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
   Chat công việc** (`99+`; 0 thì ẩn). Kéo thả tự do (phân biệt kéo với bấm), thả gần mép thì hít mép, nhớ vị trí theo màn hình.
   Mặc định lần đầu: mép phải, giữa chiều cao màn hình chính. Màn hình/DPI/đa màn hình đổi hoặc rút màn hình phụ: tâm còn trong vùng

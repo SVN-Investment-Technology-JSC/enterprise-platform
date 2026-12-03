@@ -20,6 +20,7 @@ pub mod protocol;
 pub mod realtime;
 pub mod secret;
 pub mod settings;
+pub mod shake;
 pub mod store;
 pub mod system;
 pub mod update;

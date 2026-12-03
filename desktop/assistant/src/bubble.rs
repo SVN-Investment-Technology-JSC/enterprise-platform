@@ -9,6 +9,7 @@ use tiny_skia::{Color, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, Pixm
 
 use crate::chat::badge_text;
 use crate::geometry::bubble_size;
+use crate::shake::Frame;
 
 const LOGO_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const DIGITS_TTF: &[u8] = include_bytes!("../assets/badge-digits.ttf");
@@ -155,10 +156,17 @@ pub const CIRCLE_RADIUS: f32 = 23.0;
 
 /// Vẽ biểu tượng ở `scale` (DPI/96) với `unread` mục chưa đọc. `hover`: viền xanh nhạt khi rê chuột.
 pub fn render(scale: f64, unread: u64, hover: bool) -> Image {
+    render_frame(scale, unread, hover, Frame::REST)
+}
+
+/// Như `render`, ở một khung hình của hiệu ứng rung: logo lắc quanh tâm (kèm xê dịch ngang nhỏ), huy hiệu nảy.
+pub fn render_frame(scale: f64, unread: u64, hover: bool, frame: Frame) -> Image {
     let size = bubble_size(scale).max(16) as u32;
     let mut pixmap = Pixmap::new(size, size).expect("cỡ biểu tượng hợp lệ");
+    // Bố cục vẽ theo khung 56 đơn vị rồi phóng theo cỡ thật (64 logic × DPI): mọi phần to theo tỉ lệ.
     let k = size as f32 / 56.0;
-    let (cx, cy) = (CIRCLE_CENTER.0 * k, CIRCLE_CENTER.1 * k);
+    let sway = frame.angle_deg / crate::shake::MAX_ANGLE_DEG * 0.8 * k;
+    let (cx, cy) = (CIRCLE_CENTER.0 * k + sway, CIRCLE_CENTER.1 * k);
     let r = CIRCLE_RADIUS * k;
 
     // Bóng đổ mềm: vài vòng mờ dần, lệch xuống một chút.
@@ -173,19 +181,24 @@ pub fn render(scale: f64, unread: u64, hover: bool) -> Image {
     if let Some(logo) = logo() {
         let side = 2.0 * r * 0.70;
         let s = side / logo.width().max(1) as f32;
-        let transform = Transform::from_row(s, 0.0, 0.0, s, cx - side / 2.0, cy - side / 2.0);
+        let transform = Transform::from_row(s, 0.0, 0.0, s, cx - side / 2.0, cy - side / 2.0).post_rotate_at(frame.angle_deg, cx, cy);
         let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
         pixmap.draw_pixmap(0, 0, logo.as_ref(), &paint, transform, None);
     }
 
     if let Some(text) = badge_text(unread) {
-        let h = 20.0 * k;
-        let font = 12.0 * k;
-        let text_width = text_path(&text, font, 0.0, 0.0).map(|(_, w)| w).unwrap_or(font);
-        let w = (text_width + 10.0 * k).max(h);
+        let h0 = 20.0 * k;
+        let font0 = 12.0 * k;
+        let text_width = text_path(&text, font0, 0.0, 0.0).map(|(_, w)| w).unwrap_or(font0);
+        let w0 = (text_width + 10.0 * k).max(h0);
         let border = 1.5 * k;
-        let x = (size as f32 - w - border - 0.5 * k).max(border);
-        let y = border + 0.5 * k;
+        let x0 = (size as f32 - w0 - border - 0.5 * k).max(border);
+        let y0 = border + 0.5 * k;
+        // Nảy: phóng quanh tâm huy hiệu, giữ trong ảnh.
+        let pop = frame.badge_scale.clamp(1.0, 1.3);
+        let (w, h, font) = (w0 * pop, h0 * pop, font0 * pop);
+        let x = (x0 + w0 / 2.0 - w / 2.0).clamp(border, (size as f32 - w - border).max(border));
+        let y = (y0 + h0 / 2.0 - h / 2.0).max(border);
         // Viền trắng tách huy hiệu khỏi logo, rồi nền đỏ, rồi chữ số trắng.
         fill_pill(&mut pixmap, x - border, y - border, w + 2.0 * border, h + 2.0 * border, Color::WHITE);
         fill_pill(&mut pixmap, x, y, w, h, Color::from_rgba8(0xdc, 0x26, 0x26, 255));
@@ -212,7 +225,7 @@ mod tests {
 
     #[test]
     fn ve_dung_co_theo_dpi() {
-        for (scale, size) in [(1.0, 56), (1.25, 70), (1.5, 84), (2.0, 112)] {
+        for (scale, size) in [(1.0, 64), (1.25, 80), (1.5, 96), (1.75, 112), (2.0, 128)] {
             let image = render(scale, 0, false);
             assert_eq!((image.w, image.h), (size, size));
             assert_eq!(image.rgba.len(), (size * size * 4) as usize);
@@ -276,5 +289,18 @@ mod tests {
         let a = render(1.0, 0, false);
         let b = render(1.0, 0, true);
         assert_ne!(a.rgba, b.rgba);
+    }
+
+    #[test]
+    fn khung_hinh_rung_khac_anh_dung_yen_va_giu_trong_anh() {
+        let rest = render(1.5, 5, false);
+        let shaking = render_frame(1.5, 5, false, Frame { angle_deg: 12.0, badge_scale: 1.18 });
+        assert_eq!((shaking.w, shaking.h), (rest.w, rest.h), "cỡ cửa sổ không đổi khi rung");
+        assert_ne!(rest.rgba, shaking.rgba);
+        assert_eq!(render_frame(1.5, 5, false, Frame::REST).rgba, rest.rgba);
+        // Huy hiệu nảy vẫn nằm trong ảnh, góc dưới trái vẫn trong suốt (bấm lọt).
+        assert_eq!(shaking.pixel(0, shaking.h - 1)[3], 0);
+        let red = |img: &Image| img.rgba.chunks_exact(4).filter(|p| p[3] == 255 && p[0] > 200 && p[1] < 60 && p[2] < 60).count();
+        assert!(red(&shaking) > red(&rest), "huy hiệu to hơn khi nảy");
     }
 }

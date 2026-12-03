@@ -19,6 +19,7 @@ use erp_assistant::log;
 use erp_assistant::model::{link_url, APP_VERSION, DEFAULT_BASE_URL};
 use erp_assistant::panel::{ui_payload, ChatView, Panel, PanelEffect, PanelEvent, Tab};
 use erp_assistant::secret::Secret;
+use erp_assistant::shake::{Context as ShakeContext, Counts, ShakeGate};
 use erp_assistant::system::{RuntimeState, EXIT_UNSUPPORTED_WINDOWS, EXIT_WEBVIEW2_MISSING};
 use erp_assistant::update::{installer_args, UpdateTiming};
 use tao::event::{Event, StartCause, WindowEvent};
@@ -134,6 +135,8 @@ struct App {
     runtime: RuntimeState,
     dot: bool,
     was_linked: bool,
+    /// Quyết định rung biểu tượng khi số chưa đọc tăng.
+    shake: ShakeGate,
     chat_focused: bool,
     /// Đã có trang chat chạy được thì giữ thẻ "ready"; lỗi gần nhất khi xin phiên.
     chat_error: Option<String>,
@@ -190,6 +193,23 @@ impl App {
         let total = snapshot.badge_total;
         if let Some(bubble) = &self.bubble {
             bubble.set_unread(total as u64);
+        }
+        // Rung khi tổng chưa đọc tăng vì tin mới (không khi đang xem đúng tab đó, tối đa 1 lần/3 giây, tôn trọng tắt hiệu ứng của Windows).
+        let counts = Counts {
+            notification: snapshot.categories.iter().find(|c| c.id == "notification").map(|c| c.unread).unwrap_or(0),
+            internal: snapshot.chat_unread.internal,
+            work: snapshot.chat_unread.work,
+        };
+        let viewing = self
+            .panel_window
+            .as_ref()
+            .filter(|w| w.is_visible() && winsys::foreground_root() == w.hwnd() && !self.panel.settings_open)
+            .map(|_| self.panel.tab);
+        let context = ShakeContext { enabled: snapshot.shake, animations: winsys::animations_enabled(), viewing, chat_live: snapshot.chat_unread.live };
+        if self.shake.observe(counts, context, erp_assistant::clock::now_millis()) {
+            if let Some(bubble) = &self.bubble {
+                bubble.shake();
+            }
         }
         if let Some(tray) = &self.tray {
             let _ = tray.set_tooltip(Some(if total > 0 { format!("SVN ERP · {total} chưa đọc") } else { "SVN ERP · trợ lý".to_owned() }));
@@ -605,6 +625,7 @@ impl App {
             UiCommand::CheckUpdate => self.core.send(Command::CheckUpdate),
             UiCommand::DismissUpdated => self.core.send(Command::DismissUpdated),
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
+            UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
         }
     }
@@ -991,6 +1012,7 @@ pub fn run() {
         runtime: runtime_state,
         dot: false,
         was_linked: true,
+        shake: ShakeGate::default(),
         chat_focused: false,
         chat_error: None,
         save_size_at: None,

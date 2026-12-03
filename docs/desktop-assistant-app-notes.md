@@ -44,7 +44,7 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 
 ### Hành vi đã làm
 
-- **Biểu tượng nổi**: cửa sổ Win32 layered (alpha từng điểm ảnh, bấm vào góc trong suốt lọt xuống dưới), `WS_EX_TOPMOST|TOOLWINDOW|NOACTIVATE`
+- **Biểu tượng nổi** (64px logic): cửa sổ Win32 layered (alpha từng điểm ảnh, bấm vào góc trong suốt lọt xuống dưới), `WS_EX_TOPMOST|TOOLWINDOW|NOACTIVATE`
   (không ô thanh tác vụ, không lấy focus), vẽ lại ở đúng cỡ vật lý khi đổi DPI; kéo > 4px logic là kéo, nhỏ hơn là bấm; thả gần mép
   (28px) hít vào mép (chừa 6px); nhớ `{monitor, fx, fy}` trong `settings.json`; đổi màn hình → giữ chỗ nếu còn nhìn thấy, không thì mép
   phải giữa màn hình chính. Rê chuột: viền xanh. Chuột phải: Mở trợ lý / Mở SVN ERP trên trình duyệt / Cài đặt / Thoát trợ lý (hỏi).
@@ -110,6 +110,16 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 - Nối lại: chờ tối đa 30 giây (trước 60); nối lại **ngay** khi máy thức dậy (`WM_POWERBROADCAST` resume, và đồng hồ thật nhảy > 20 giây giữa
   hai nhịp 1 giây) — bỏ socket cũ vì thường đã chết; khi Windows báo đổi địa chỉ mạng (`NotifyAddrChange`) mà đang mất kết nối. Socket treo
   (không ping) bị phát hiện sau `pingInterval + pingTimeout + 5s`.
+
+### Biểu tượng 64px và rung khi có tin mới
+
+- Biểu tượng nổi 64px logic (trước 56), theo DPI: 80/96/112/128px ở 125/150/175/200%; logo, huy hiệu, vùng bấm to theo tỉ lệ. Vị trí lưu
+  theo tâm + màn hình nên bản cũ mở lên vẫn đúng chỗ, hít mép và không lọt ra ngoài (có test ở mọi DPI).
+- Rung (`shake.rs`, có test): khi số chưa đọc của Thông báo / Chat nội bộ / Chat công việc TĂNG; không rung khi giảm, khi mở app (chỉ ghi
+  mốc), khi số chat vừa chuyển từ đếm tạm sang số của trang chat, khi khung đang hiện + được chọn ở đúng tab có tin; tối đa 1 lần/3 giây;
+  tắt khi cài đặt "Rung khi có tin mới" tắt hoặc Windows tắt hiệu ứng (`SPI_GETCLIENTAREAANIMATION`). Hiệu ứng 700ms: logo lắc kiểu chuông
+  (tối đa 14°, tắt dần, xê dịch ngang < 1px logic), huy hiệu nảy 18% trong 300ms đầu; vẽ bằng `WM_TIMER` 16ms chỉ trong lúc rung rồi tắt
+  bộ đếm. Cỡ cửa sổ không đổi khi rung.
 
 ### Cờ và mã thoát mới
 

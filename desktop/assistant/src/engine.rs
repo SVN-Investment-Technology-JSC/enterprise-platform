@@ -171,6 +171,8 @@ pub enum Command {
     /// Trang xử lý hồ sơ đã chạy được (thôi đếm lần xin phiên thất bại của trang hồ sơ).
     CaseReady,
     SetPinned(bool),
+    /// Cài đặt "Rung khi có tin mới".
+    SetShake(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -238,6 +240,8 @@ pub struct UpdateStatus {
 pub struct ChatUnreadView {
     pub internal: usize,
     pub work: usize,
+    /// Số do trang chat báo (true) hay đếm tạm theo thông báo chat trên máy (false).
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -252,6 +256,8 @@ pub struct Snapshot {
     pub paused_until: Option<u64>,
     pub paused: bool,
     pub autostart: bool,
+    /// Cài đặt "Rung khi có tin mới".
+    pub shake: bool,
     pub now_secs: u64,
     /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
     pub chat_unread: ChatUnreadView,
@@ -356,8 +362,8 @@ impl State {
 
     fn chat_unread_view(&self) -> ChatUnreadView {
         match self.chat_unread {
-            Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize },
-            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat) },
+            Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize, live: true },
+            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat), live: false },
         }
     }
 
@@ -569,6 +575,7 @@ fn snapshot(state: &State) -> Snapshot {
         paused_until: state.settings.paused_until,
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
+        shake: state.settings.shake,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
         badge_total: {
@@ -1242,6 +1249,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             }
             Command::SetPinned(pinned) => state.settings.pinned = pinned,
+            Command::SetShake(enabled) => state.settings.shake = enabled,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
             Command::CheckUpdate => {

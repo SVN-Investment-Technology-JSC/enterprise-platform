@@ -7,7 +7,8 @@
 
 use std::cell::RefCell;
 
-use erp_assistant::bubble::{render, Image};
+use erp_assistant::bubble::{render_frame, Image};
+use erp_assistant::shake::{frame, Frame};
 use erp_assistant::geometry::{bubble_size, snap, DragTracker, Rect};
 use erp_assistant::log;
 use tao::event_loop::EventLoopProxy;
@@ -26,7 +27,7 @@ const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, LoadCursorW, RegisterClassExW, SetWindowLongPtrW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, SetTimer, WM_TIMER, GetWindowLongPtrW, GetWindowRect, LoadCursorW, RegisterClassExW, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_USERDATA, GWL_EXSTYLE, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -60,7 +61,11 @@ struct State {
     /// `false`: đã rơi về chế độ nền đặc (không layered).
     layered: bool,
     image: Option<Image>,
+    /// Đang rung: thời điểm bắt đầu (vẽ lại mỗi ~16ms bằng WM_TIMER tới khi xong, rồi tắt hẳn bộ đếm).
+    shake_started: Option<std::time::Instant>,
 }
+
+const SHAKE_TIMER: usize = 1;
 
 pub struct Bubble {
     hwnd: HWND,
@@ -160,7 +165,11 @@ fn paint_solid(hwnd: HWND, image: &Image) {
 
 fn redraw(hwnd: HWND, state: &RefCell<State>) {
     let Ok(mut s) = state.try_borrow_mut() else { return };
-    let image = render(s.scale, s.unread, s.hover);
+    let current = match s.shake_started {
+        Some(started) => frame(started.elapsed().as_millis() as u64).unwrap_or(Frame::REST),
+        None => Frame::REST,
+    };
+    let image = render_frame(s.scale, s.unread, s.hover, current);
     let rect = window_rect(hwnd);
     let size = image.w as i32;
     if s.layered {
@@ -278,6 +287,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lpar
             send(state, BubbleEvent::DisplayChanged);
             return LRESULT(0);
         }
+        WM_TIMER if wparam.0 == SHAKE_TIMER => {
+            let done = match state.try_borrow_mut() {
+                Ok(mut s) => {
+                    let done = s.shake_started.is_none_or(|started| frame(started.elapsed().as_millis() as u64).is_none());
+                    if done {
+                        s.shake_started = None;
+                    }
+                    done
+                }
+                Err(_) => false,
+            };
+            if done {
+                let _ = KillTimer(Some(hwnd), SHAKE_TIMER);
+            }
+            redraw(hwnd, state);
+            return LRESULT(0);
+        }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(state, BubbleEvent::DisplayChanged),
         WM_POWERBROADCAST if matches!(wparam.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => send(state, BubbleEvent::Resumed),
         WM_PAINT => {
@@ -322,7 +348,7 @@ impl Bubble {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            let state = Box::new(RefCell::new(State { proxy, unread: 0, hover: false, tracking: false, scale, drag: None, layered: true, image: None }));
+            let state = Box::new(RefCell::new(State { proxy, unread: 0, hover: false, tracking: false, scale, drag: None, layered: true, image: None, shake_started: None }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*state as *const RefCell<State> as isize);
             let bubble = Bubble { hwnd, state };
             redraw(hwnd, &bubble.state);
@@ -363,6 +389,22 @@ impl Bubble {
         redraw(self.hwnd, &self.state);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    /// Rung ngắn (~700ms): lắc kiểu chuông, huy hiệu nảy. Đang rung thì bỏ qua.
+    pub fn shake(&self) {
+        let start = match self.state.try_borrow_mut() {
+            Ok(mut s) if s.shake_started.is_none() => {
+                s.shake_started = Some(std::time::Instant::now());
+                true
+            }
+            _ => false,
+        };
+        if start {
+            unsafe {
+                SetTimer(Some(self.hwnd), SHAKE_TIMER, 16, None);
+            }
         }
     }
 
