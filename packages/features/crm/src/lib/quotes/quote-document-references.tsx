@@ -6,7 +6,7 @@ import {
   type QuoteDocumentReference,
   type QuoteDocumentSourceType,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, toast, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { Check, Download, Eye, FileText, Paperclip, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
@@ -87,7 +87,7 @@ export function QuoteDocumentReferences({ quoteId, canWrite }: { quoteId: string
   async function download(reference: QuoteDocumentReference) {
     try {
       const ticket = await getQuoteDocumentReferenceDownload(quoteId, reference.id);
-      window.open(ticket.downloadUrl, '_blank', 'noopener');
+      downloadFromUrl(ticket.downloadUrl, ticket.fileName);
     } catch (cause) {
       toast.error(errorMessage(cause, 'Không tải xuống được tài liệu.'));
     }

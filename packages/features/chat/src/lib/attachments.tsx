@@ -1,7 +1,7 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { Popconfirm, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, X } from 'lucide-react';
 import { useEffect, useState, type RefCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -18,19 +18,20 @@ interface CachedUrl {
 const urls = new Map<string, CachedUrl>();
 const inFlight = new Map<string, Promise<string>>();
 
-export function attachmentUrl(id: string): Promise<string> {
-  const cached = urls.get(id);
+export function attachmentUrl(id: string, download = false): Promise<string> {
+  const key = download ? `${id}:download` : id;
+  const cached = urls.get(key);
   if (cached && cached.expiresAt - 30_000 > Date.now()) return Promise.resolve(cached.url);
-  const pending = inFlight.get(id);
+  const pending = inFlight.get(key);
   if (pending) return pending;
   const request = chatApi
-    .attachmentUrl(id)
+    .attachmentUrl(id, download)
     .then((result) => {
-      urls.set(id, { url: result.url, expiresAt: Date.parse(result.expiresAt) });
+      urls.set(key, { url: result.url, expiresAt: Date.parse(result.expiresAt) });
       return result.url;
     })
-    .finally(() => inFlight.delete(id));
-  inFlight.set(id, request);
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
   return request;
 }
 
@@ -82,9 +83,12 @@ export function fileIcon(contentType: string) {
   return FileIcon;
 }
 
+/** Bấm vào tệp: PDF, video, âm thanh mở xem ngay trong tab mới (xem trước), mọi tệp khác tải thẳng về máy. */
 export async function openFile(attachment: ChatAttachmentView): Promise<void> {
-  const url = await attachmentUrl(attachment.id);
-  window.open(url, '_blank', 'noopener,noreferrer');
+  const preview = attachment.contentType === 'application/pdf' || /^(video|audio)\//.test(attachment.contentType);
+  const url = await attachmentUrl(attachment.id, !preview);
+  if (preview) window.open(url, '_blank', 'noopener,noreferrer');
+  else downloadFromUrl(url, attachment.fileName);
 }
 
 /** Đặt một ảnh đã gửi làm ảnh nhóm; lỗi thì ném ra (nơi gọi đã báo lỗi) để hộp xem ảnh không tự đóng. */

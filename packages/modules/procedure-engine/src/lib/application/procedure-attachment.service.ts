@@ -352,7 +352,7 @@ export class ProcedureAttachmentService {
       FROM procedure_schema.attachments a WHERE a.instance_id=$1 AND ${ATTACHMENT_LIVE} ORDER BY a.created_at DESC`,[instanceId]);
     return Promise.all(result.rows.map(async(row)=>({
       ...this.map(row),
-      downloadUrl:await this.storage.createDownloadUrl(row.object_key),
+      downloadUrl:await this.storage.createDownloadUrl(row.object_key, undefined, { attachment: true, fileName: row.file_name }),
       // Tenant chưa nâng cấp (chưa có cột xoá mềm) thì không ai xoá được: ẩn nút thay vì để bấm rồi báo lỗi.
       canDelete:row.soft_delete_ready===true && evaluateProcedureAttachmentDelete(instance,actor,{uploadedBy:row.uploaded_by,subtaskId:row.subtask_id}).allowed,
     })));

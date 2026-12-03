@@ -1,7 +1,7 @@
 'use client';
 
 import type { AssetDocument } from '@enterprise-platform/contracts-inventory';
-import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
+import { Popconfirm, toast, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   assetDocumentDownloadUrl,
@@ -57,7 +57,7 @@ export function AssetDocumentPanel({ assetCode, busy }: { assetCode: string; bus
   const open = async (documentId: string) => {
     try {
       const { url } = await assetDocumentDownloadUrl(assetCode, documentId);
-      window.open(url, '_blank', 'noopener');
+      downloadFromUrl(url);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : 'Không mở được tài liệu.');
     }

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Table, type TableColumnsType } from 'antd';
 import { ChevronRight, FileText, ImageIcon, Plus, TriangleAlert, Upload } from 'lucide-react';
-import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Popconfirm, SearchableSelect, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import type {
   HrmProfileDocumentChange,
   HrmProfileDocuments,
@@ -75,7 +75,7 @@ async function openFile(id: string) {
     const { data } = await hrmFetch<{ data: { url: string } }>(
       `/attachments/${id}/download`,
     );
-    window.open(data.url, '_blank', 'noopener,noreferrer');
+    downloadFromUrl(data.url);
   } catch (e) {
     toast.error(e instanceof Error ? e.message : 'Không mở được tệp');
   }

@@ -3,6 +3,7 @@ export const ATTACHMENT_STORAGE = Symbol('SOCIAL_ATTACHMENT_STORAGE');
 
 export interface AttachmentDownloadOptions {
   readonly inline?: boolean;
+  readonly attachment?: boolean;
   readonly contentType?: string;
   readonly fileName?: string;
 }

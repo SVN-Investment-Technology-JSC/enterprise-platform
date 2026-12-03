@@ -352,11 +352,11 @@ describe('DocumentService — tải xuống và xem trước', () => {
     return { service, logged, signed };
   }
 
-  it('tải xuống giữ nguyên cách cũ và ghi nhật ký "download"', async () => {
+  it('tải xuống buộc tải về (attachment) và ghi nhật ký "download"', async () => {
     const { service, logged, signed } = setup();
     const ticket = await service.download(me, 'doc1');
     expect(ticket).toMatchObject({ fileName: 'Bien-ban.pdf', contentType: 'application/pdf' });
-    expect(signed).toEqual([{ key: 'key/vpdf', options: undefined }]);
+    expect(signed).toEqual([{ key: 'key/vpdf', options: { attachment: true, fileName: 'Bien-ban.pdf' } }]);
     expect(logged).toEqual(['download']);
   });
 

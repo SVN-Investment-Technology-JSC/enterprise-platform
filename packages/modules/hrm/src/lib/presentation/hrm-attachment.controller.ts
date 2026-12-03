@@ -205,7 +205,7 @@ export class HrmAttachmentController {
     return {
       data: {
         fileName: file.file_name,
-        url: await this.storage.createDownloadUrl(file.object_key, 120),
+        url: await this.storage.createDownloadUrl(file.object_key, 120, { attachment: true, fileName: file.file_name }),
       },
     };
   }

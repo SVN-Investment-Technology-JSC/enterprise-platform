@@ -11,7 +11,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { formatTime } from '@enterprise-platform/shared-ui';
+import { formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { formatDateTimeVn } from '../../request-time-format';
 import { hrmFetch } from '../../hrm-api';
 import { procedureInstanceHref } from '../../hrm-approval-kinds';
@@ -384,7 +384,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                   onClick={async () => {
                     try {
                       const file = await hrmFetch<{ data: { url: string } }>(`/attachments/${row.attachmentFileId}/download`);
-                      window.open(file.data.url, '_blank', 'noopener,noreferrer');
+                      downloadFromUrl(file.data.url);
                     } catch (e) {
                       props.onError(e instanceof Error ? e.message : 'Không tải được chứng từ');
                     }

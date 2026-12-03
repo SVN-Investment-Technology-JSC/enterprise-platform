@@ -75,7 +75,7 @@ export class AssetDocumentService {
         sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes),
         note: row.note == null ? null : String(row.note),
         createdAt: mapDocument({ ...row, asset_code: '' }).createdAt,
-        downloadUrl: await this.storage.createDownloadUrl(String(row.object_key), expiresInSeconds),
+        downloadUrl: await this.storage.createDownloadUrl(String(row.object_key), expiresInSeconds, { attachment: true, fileName: String(row.file_name) }),
         expiresInSeconds,
       })),
     );
@@ -147,7 +147,7 @@ export class AssetDocumentService {
   async downloadUrl(actor: InventoryActor, assetCode: string, documentId: string): Promise<string> {
     const pool = await this.pools.forTenant(this.references.require(actor.tenantId));
     const result = await pool.query<Row>(
-      `SELECT d.object_key
+      `SELECT d.object_key, d.file_name
          FROM inventory_schema.asset_documents d
          JOIN inventory_schema.assets a ON a.id = d.asset_id
         WHERE a.code = $1 AND d.id = $2`,
@@ -155,7 +155,7 @@ export class AssetDocumentService {
     );
     const key = result.rows[0]?.object_key;
     if (!key) throw new InventoryError('DOCUMENT_NOT_FOUND', 'Không tìm thấy tài liệu.', 404);
-    return this.storage.createDownloadUrl(String(key), 300);
+    return this.storage.createDownloadUrl(String(key), 300, { attachment: true, fileName: String(result.rows[0]?.file_name ?? '') || undefined });
   }
 
   async remove(actor: InventoryActor, assetCode: string, documentId: string): Promise<void> {

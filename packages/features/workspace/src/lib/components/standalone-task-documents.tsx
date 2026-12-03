@@ -12,6 +12,7 @@ import { FileTile, formatBytes } from './document-panel';
 import { Tooltip } from './tooltip';
 import type { DirectoryView } from './use-directory';
 
+import { downloadFromUrl } from '@enterprise-platform/shared-ui';
 /**
  * Tài liệu đã gắn vào một Công việc khác: tên, dung lượng, người tải, thời điểm; xem trước và tải xuống như tài liệu
  * của công việc trong dự án. Chỉ đọc: việc ngoài dự án chưa có chỗ tải tệp lên. Việc chưa có tài liệu nào thì không vẽ.
@@ -54,8 +55,7 @@ export function StandaloneTaskDocuments({
     setError(undefined);
     try {
       const ticket = await api.getDownloadTicket(documentId, versionId);
-      // URL đã ký tự mang quyền; mở tab mới thay vì điều hướng trang hiện tại.
-      window.open(ticket.downloadUrl, '_blank', 'noopener');
+      downloadFromUrl(ticket.downloadUrl, ticket.fileName);
     } catch (cause) {
       setError((cause as { message?: string })?.message ?? 'Không tải xuống được.');
     }

@@ -14,6 +14,7 @@ import {
   type WorkAttachmentInfo,
 } from './work-chat-attachments';
 
+import { downloadFromUrl } from '@enterprise-platform/shared-ui';
 /** Thông tin các tài liệu đính kèm của một tin (cùng thứ tự); phần tử `undefined` là đang hỏi máy chủ. */
 function useWorkAttachments(ids: readonly string[]): readonly (WorkAttachmentInfo | undefined)[] {
   const [infos, setInfos] = useState<ReadonlyMap<string, WorkAttachmentInfo>>(new Map());
@@ -75,7 +76,8 @@ const viewOf = (info: WorkAttachmentInfo): ChatAttachmentView => ({
 
 async function openIn(info: WorkAttachmentInfo, mode: 'preview' | 'download'): Promise<void> {
   const url = await workAttachmentUrl(info.id, mode);
-  window.open(url, '_blank', 'noopener,noreferrer');
+  if (mode === 'download') downloadFromUrl(url, info.fileName);
+  else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function ImageThumb({ info, onOpen }: { info: WorkAttachmentInfo; onOpen: (url: string) => void }) {

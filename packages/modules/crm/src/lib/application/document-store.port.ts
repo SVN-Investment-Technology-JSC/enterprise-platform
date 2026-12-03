@@ -26,7 +26,8 @@ export interface DocumentStorage {
     readonly sizeBytes: number;
     readonly expiresInSeconds: number;
   }): Promise<string>;
-  createDownloadUrl(key: string, expiresInSeconds: number): Promise<string>;
+  /** `attachment` buộc trình duyệt tải tệp về máy (kèm tên tệp) thay vì mở trang kho. */
+  createDownloadUrl(key: string, expiresInSeconds: number, options?: { readonly attachment?: boolean; readonly fileName?: string }): Promise<string>;
   /** Dung lượng object đang có trên kho; `null` khi chưa có (chưa tải lên hoặc tải hỏng). */
   objectSize(key: string): Promise<number | null>;
 }

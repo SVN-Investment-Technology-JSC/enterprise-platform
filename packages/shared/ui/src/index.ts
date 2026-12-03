@@ -24,3 +24,4 @@ export * from './lib/time-combo-input';
 export * from './lib/sheet/sheet-preview';
 export * from './lib/sheet/spreadsheet-preview';
 export * from './lib/color-picker';
+export * from './lib/download-file';

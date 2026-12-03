@@ -28,8 +28,8 @@ export class S3DocumentStorage implements DocumentStorage {
     });
   }
 
-  createDownloadUrl(key: string, expiresInSeconds: number): Promise<string> {
-    return this.storage.createDownloadUrl(key, expiresInSeconds);
+  createDownloadUrl(key: string, expiresInSeconds: number, options?: { readonly attachment?: boolean; readonly fileName?: string }): Promise<string> {
+    return this.storage.createDownloadUrl(key, expiresInSeconds, options);
   }
 
   async objectSize(key: string): Promise<number | null> {

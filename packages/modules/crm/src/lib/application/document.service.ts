@@ -302,7 +302,7 @@ export class DocumentService {
       throw new CrmNotFoundError(versionNo ? 'Không tìm thấy phiên bản này hoặc phiên bản chưa tải lên xong.' : 'Tài liệu chưa có phiên bản tải lên xong.');
     }
     return {
-      downloadUrl: await this.storage.createDownloadUrl(stored.objectKey, CRM_DOCUMENT_URL_TTL_SECONDS),
+      downloadUrl: await this.storage.createDownloadUrl(stored.objectKey, CRM_DOCUMENT_URL_TTL_SECONDS, { attachment: true, fileName: stored.version.fileName }),
       expiresInSeconds: CRM_DOCUMENT_URL_TTL_SECONDS,
       fileName: stored.version.fileName,
       contentType: stored.version.contentType,

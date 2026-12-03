@@ -63,7 +63,7 @@ export async function toAttachmentView(
         row.storageKey,
         isVideo ? SOCIAL_VIDEO_URL_TTL_SECONDS : SOCIAL_PRESIGNED_URL_TTL_SECONDS,
         {
-          inline: isImage || isVideo,
+          ...(isImage || isVideo ? { inline: true } : { attachment: true }),
           contentType: row.contentType,
           fileName: row.fileName,
         },

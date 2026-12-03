@@ -610,7 +610,7 @@ export class DocumentService {
         PRESIGNED_URL_TTL_SECONDS,
         preview
           ? { inline: true, contentType: version.contentType, fileName: version.fileName }
-          : undefined,
+          : { attachment: true, fileName: version.fileName },
       ),
       expiresInSeconds: PRESIGNED_URL_TTL_SECONDS,
       fileName: version.fileName,

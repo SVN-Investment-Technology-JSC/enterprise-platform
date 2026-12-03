@@ -20,6 +20,7 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     <div>{options.map((o) => <button key={o.value} type="button" onClick={() => onChange(o.value)}>{`nguồn ${o.label}`}</button>)}</div>
   ),
   toast: { success: jest.fn(), error: jest.fn() },
+  downloadFromUrl: jest.requireActual('../../../../../shared/ui/src/lib/download-file').downloadFromUrl,
 }));
 const mockApi = {
   listQuoteDocumentCandidates: jest.fn(),
@@ -54,15 +55,16 @@ describe('QuoteDocumentReferences', () => {
     expect(screen.getByRole('button', { name: 'Tải xuống' })).toBeTruthy();
   });
 
-  it('tải xuống lấy ticket theo tham chiếu rồi mở URL', async () => {
+  it('tải xuống lấy ticket theo tham chiếu rồi tải thẳng về máy', async () => {
     mockApi.listQuoteDocumentReferences.mockResolvedValue([reference('d1')]);
-    mockApi.getQuoteDocumentReferenceDownload.mockResolvedValue({ downloadUrl: 'https://files.example/x' });
-    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    mockApi.getQuoteDocumentReferenceDownload.mockResolvedValue({ downloadUrl: 'https://files.example/x', fileName: 'x.pdf' });
+    const hrefs: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { hrefs.push(`${this.href}|${this.download}`); });
     render(<QuoteDocumentReferences quoteId="q1" canWrite />);
     fireEvent.click(await screen.findByRole('button', { name: 'Tải xuống' }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://files.example/x', '_blank', 'noopener'));
+    await waitFor(() => expect(hrefs).toEqual(['https://files.example/x|x.pdf']));
     expect(mockApi.getQuoteDocumentReferenceDownload).toHaveBeenCalledWith('q1', 'r-d1');
-    open.mockRestore();
+    click.mockRestore();
   });
 
   it('gỡ tham chiếu gọi DELETE theo id tham chiếu', async () => {

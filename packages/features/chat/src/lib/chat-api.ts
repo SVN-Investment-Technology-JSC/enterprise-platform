@@ -110,7 +110,9 @@ export const chatApi = {
   /** Chuyển tiếp tin (chữ và tệp) sang các cuộc khác của mình. */
   forward: (id: string, conversationIds: readonly string[]) =>
     request<ForwardChatMessageResponse>(`${message(id)}/forward`, json('POST', { conversationIds })),
-  attachmentUrl: (id: string) => request<ChatAttachmentUrl>(`${CHAT_API_ROOT}/attachments/${encodeURIComponent(id)}/url`),
+  /** `download` = bấm tải về: máy chủ ký URL buộc tải xuống (không mở trang kho). */
+  attachmentUrl: (id: string, download = false) =>
+    request<ChatAttachmentUrl>(`${CHAT_API_ROOT}/attachments/${encodeURIComponent(id)}/url${download ? '?download=1' : ''}`),
 
   /** Tải một tệp lên: xin URL ký sẵn, gửi thẳng tới kho đối tượng, rồi xác nhận để máy chủ đối chiếu dung lượng. */
   async upload(conversationId: string, file: File, signal?: AbortSignal): Promise<ChatAttachmentView> {
