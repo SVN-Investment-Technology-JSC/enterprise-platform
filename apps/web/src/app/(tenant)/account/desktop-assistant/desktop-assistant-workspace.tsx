@@ -38,7 +38,7 @@ export function DesktopAssistantWorkspace({ initialCode }: { initialCode?: strin
           <ArrowLeft className="size-3.5" aria-hidden />
           Tài khoản của tôi
         </Link>
-        <h1 className="m-0 text-[22px] font-bold tracking-[-0.3px]">Trợ lý SVN ERP cho Windows</h1>
+        <h1 className="m-0 text-[22px] font-bold tracking-[-0.3px]">Trợ lý desktop ERP</h1>
         <p className="m-0 mt-1 text-slate-600">Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.</p>
       </div>
 

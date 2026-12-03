@@ -31,7 +31,7 @@ describe('DesktopAssistantInvite', () => {
     const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' });
     expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Để sau' })).toBeTruthy();
-    expect(card.textContent).toContain('Trợ lý SVN ERP cho Windows');
+    expect(card.textContent).toContain('Trợ lý desktop ERP');
     expect(card.textContent).toContain('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.');
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/auth/v1/desktop/devices');
   });

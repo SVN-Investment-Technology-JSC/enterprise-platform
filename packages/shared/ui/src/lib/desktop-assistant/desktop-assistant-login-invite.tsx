@@ -113,7 +113,7 @@ export function DesktopAssistantLoginInvite({
           <BellRing size={18} />
         </span>
         <div className={styles.headText}>
-          <p className={styles.title}>Trợ lý SVN ERP cho Windows</p>
+          <p className={styles.title}>Trợ lý desktop ERP</p>
           {phase === 'idle' ? <p className={styles.text}>Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.</p> : null}
         </div>
         {phase !== 'idle' ? (

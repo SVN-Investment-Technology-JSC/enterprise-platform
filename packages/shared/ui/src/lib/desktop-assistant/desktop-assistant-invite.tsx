@@ -31,7 +31,7 @@ const SWITCH_CLOSE_MS = 3_000;
 const NOTE_CLOSE_MS = 10_000;
 
 /**
- * Lời mời cài Trợ lý SVN ERP cho Windows (chat và thông báo). Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
+ * Lời mời cài Trợ lý desktop ERP (chat và thông báo). Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
  * liên kết máy nào. Gắn một lần ở khung dùng chung của các phân hệ.
  *
  * Bấm "Cài trợ lý" là lần đồng ý duy nhất: xin mã một lần, bắt đầu tải bộ cài, rồi thẻ chuyển sang các bước có trạng thái (xem
@@ -144,7 +144,7 @@ export function DesktopAssistantInvite({
           <BellRing size={18} />
         </span>
         <div className={styles.headText}>
-          <p className={styles.title}>Trợ lý SVN ERP cho Windows</p>
+          <p className={styles.title}>Trợ lý desktop ERP</p>
           {!installing ? <p className={styles.text}>Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.</p> : null}
         </div>
         <button type="button" className={styles.close} aria-label="Đóng" onClick={close}>

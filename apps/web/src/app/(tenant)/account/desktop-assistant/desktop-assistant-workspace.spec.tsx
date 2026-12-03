@@ -29,7 +29,7 @@ function reply(status: number, body?: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
 }
 
-describe('trang Trợ lý SVN ERP cho Windows', () => {
+describe('trang Trợ lý desktop ERP', () => {
   const originalFetch = globalThis.fetch;
   let routes: Record<string, (init?: RequestInit) => Response | Promise<Response>>;
   let fetchMock: jest.Mock;
@@ -54,7 +54,7 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
   it('gọn: tiêu đề, một dòng mô tả, nút Cài trợ lý, danh sách máy; không có đoạn văn giải thích', async () => {
     routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
     render(<DesktopAssistantWorkspace />);
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Trợ lý SVN ERP cho Windows');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Trợ lý desktop ERP');
     expect(screen.getByText('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
     expect(screen.queryByText(/Trợ lý làm được gì/)).toBeNull();

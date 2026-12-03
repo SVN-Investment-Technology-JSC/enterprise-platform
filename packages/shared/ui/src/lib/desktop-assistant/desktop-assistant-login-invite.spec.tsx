@@ -31,7 +31,7 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     mount();
     const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' });
     expect(card.className).toMatch(/inline/);
-    expect(card.textContent).toContain('Trợ lý SVN ERP cho Windows');
+    expect(card.textContent).toContain('Trợ lý desktop ERP');
     expect(card.textContent).toContain('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.');
     // Chỉ hỏi "cài không": hai nút.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Cài trợ lý', 'Để sau']);
