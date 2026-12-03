@@ -1,15 +1,14 @@
 import {
-  CHAT_COMPANY_TITLE,
   CHAT_RECALLED_NOTICE_TITLE,
   chatNoticeTag,
   isAllowedPushEndpoint,
   type ChatPushMessage,
   type ChatPushRecalledMessage,
-  type CoreChatMessagePayload,
   type CoreChatMessageRecalledPayload,
 } from '@enterprise-platform/contracts-chat';
 import * as webPush from 'web-push';
 import type { ChatDb } from './chat.store.js';
+import { parseMessagePayload, pushMessageFor } from './chat-message-notice.js';
 import { resolveVapid, type VapidConfig } from './push-config.js';
 import {
   parseWorkspaceDeletedPayload,
@@ -20,6 +19,7 @@ import {
 import { markFailed, markSent, messageRecalled, removeSubscriptions, subscriptionsOf, type PushSubscriptionRecord } from './push.store.js';
 
 export { generateVapidKeys, resolveVapid, vapidFromEnv, type VapidConfig } from './push-config.js';
+export { parseMessagePayload, pushMessageFor } from './chat-message-notice.js';
 
 /** Một lần gửi tới dịch vụ push; ném lỗi kèm `statusCode` khi dịch vụ từ chối. */
 export interface PushSender {
@@ -54,53 +54,9 @@ function text(value: unknown): string {
 }
 
 function ids(value: unknown): string[] {
-  return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0).map((id) => id.toLowerCase()))] : [];
-}
-
-export function parseMessagePayload(value: unknown): CoreChatMessagePayload | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const record = value as Record<string, unknown>;
-  const kind = record.conversationKind;
-  if (!text(record.conversationId) || !text(record.messageId) || !text(record.actorUserId)) return null;
-  if (kind !== 'company' && kind !== 'direct' && kind !== 'group') return null;
-  return {
-    conversationId: text(record.conversationId),
-    conversationKind: kind,
-    conversationTitle: text(record.conversationTitle) || null,
-    messageId: text(record.messageId),
-    actorUserId: text(record.actorUserId),
-    actorName: text(record.actorName) || 'Đồng nghiệp',
-    excerpt: text(record.excerpt),
-    attachmentCount: Number(record.attachmentCount) || 0,
-    hasImage: record.hasImage === true,
-    mentionedUserIds: ids(record.mentionedUserIds),
-    recipientUserIds: ids(record.recipientUserIds),
-  };
-}
-
-/** Nội dung thông báo cho một người nhận (người được nhắc tên thấy "nhắc đến bạn"). */
-export function pushMessageFor(payload: CoreChatMessagePayload, recipientId: string): ChatPushMessage {
-  const where =
-    payload.conversationKind === 'direct'
-      ? ''
-      : ` · ${payload.conversationKind === 'company' ? (payload.conversationTitle?.trim() || CHAT_COMPANY_TITLE) : (payload.conversationTitle ?? 'Nhóm')}`;
-  const mentioned = payload.mentionedUserIds.includes(recipientId.toLowerCase());
-  const content =
-    payload.excerpt ||
-    (payload.hasImage
-      ? payload.attachmentCount > 1
-        ? `Đã gửi ${payload.attachmentCount} ảnh`
-        : 'Đã gửi một ảnh'
-      : `Đã gửi ${payload.attachmentCount} tệp đính kèm`);
-  return {
-    type: 'chat.message',
-    tag: chatNoticeTag(payload.messageId),
-    title: `${payload.actorName}${where}${mentioned ? ' nhắc đến bạn' : ''}`,
-    body: content,
-    conversationId: payload.conversationId,
-    url: `/dashboard#chat/${payload.conversationId}`,
-    icon: '/brand-icon-192.png',
-  };
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0).map((id) => id.toLowerCase()))]
+    : [];
 }
 
 export function parseRecalledPayload(value: unknown): CoreChatMessageRecalledPayload | null {

@@ -16,6 +16,7 @@ import {
   type ProcedureInstanceSignal,
   type WorkspaceChatSignal,
 } from '@enterprise-platform/contracts-realtime';
+import { ASSISTANT_SOURCE_EVENTS, RealtimeAssistantDelivery } from './realtime-assistant';
 import { RealtimeGateway, tenantRoom } from './realtime.gateway';
 import { procedureRoom } from './realtime-procedure-rooms';
 
@@ -48,6 +49,8 @@ export class RealtimeDeliveryHandler {
       'emitUserEvent' | 'emitRoomEvent' | 'disconnectSession'
     >,
     private readonly withActiveTenant: (tenantId: string, operation: () => Promise<void>) => Promise<void>,
+    /** Trợ lý máy tính: nhận THÊM một bản của thông báo/chat; mọi lỗi của nó bị nuốt, không ảnh hưởng việc giao cho web. */
+    private readonly assistant?: RealtimeAssistantDelivery,
   ) {}
 
   async handle(event: IntegrationEventEnvelope): Promise<void> {
@@ -67,6 +70,13 @@ export class RealtimeDeliveryHandler {
         throw new PermanentMessageError('Realtime delivery tenant does not match envelope tenant.');
       }
       await this.withActiveTenant(event.tenantId, () => this.gateway.emitUserEvent(realtime));
+      // Thông báo trên chuông cũng báo cho trợ lý (nếu người đó có máy liên kết); không bao giờ làm hỏng việc giao cho web.
+      await this.assistant?.handle(event);
+      return;
+    }
+    if (this.assistant && RealtimeAssistantDelivery.handles(event.type)) {
+      // Chat nội bộ, chat công việc, nhắc tên: chỉ trợ lý quan tâm (web nhận tín hiệu làm mới qua `*.chat.changed`).
+      await this.assistant.handle(event);
       return;
     }
     if (event.type === 'procedure.comment.posted') {
@@ -227,6 +237,8 @@ export class RealtimeDeliveryConsumer {
           'core.authorization.changed',
           CORE_CHAT_CHANGED_EVENT,
           ...SOCIAL_FEED_SOURCE_EVENT_TYPES,
+          // Trợ lý máy tính: nội dung tin chat để báo (chat nội bộ, chat công việc, nhắc tên).
+          ...ASSISTANT_SOURCE_EVENTS,
         ],
         prefetch: 64,
       });

@@ -173,6 +173,11 @@ export class RealtimePresence {
     (timer as { unref?: () => void }).unref?.();
   }
 
+  /** Người dùng đang mở web (còn ít nhất một socket web còn hạn ở bất kỳ replica nào). Socket của trợ lý không tính. */
+  async isOnline(tenantId: string, userId: string): Promise<boolean> {
+    return (await this.store.liveSockets(tenantId, userId, this.now())) > 0;
+  }
+
   snapshot(tenantId: string): Promise<PresenceSnapshot> {
     if (!this.enabled) return Promise.resolve({ online: [], lastSeen: {} });
     return this.store.snapshot(tenantId, this.now());

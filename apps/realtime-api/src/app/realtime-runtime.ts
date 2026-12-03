@@ -20,8 +20,17 @@ type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+/** Máy đã liên kết của trợ lý máy tính, xác thực bằng khoá thiết bị (không có cookie, không có phiên web). */
+export interface DeviceIdentity {
+  readonly deviceId: string;
+  readonly tenantId: string;
+  readonly userId: string;
+}
+
 export interface RealtimeAuthClient {
   authenticate(cookieHeader: string | undefined): Promise<TenantUserPrincipal>;
+  /** Khoá thiết bị sai, đã gỡ hay công ty bị khoá thì ném `UnauthorizedException`; lỗi dịch vụ thì `ServiceUnavailableException`. */
+  authenticateDevice?(deviceToken: string): Promise<DeviceIdentity>;
 }
 
 export class HttpRealtimeAuthClient implements RealtimeAuthClient {
@@ -46,6 +55,28 @@ export class HttpRealtimeAuthClient implements RealtimeAuthClient {
     });
     this.inFlight.set(key, pending);
     return pending;
+  }
+
+  async authenticateDevice(deviceToken: string): Promise<DeviceIdentity> {
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.baseUrl}/api/auth/v1/desktop/me`, {
+        method: 'GET',
+        headers: { accept: 'application/json', authorization: `Bearer ${deviceToken}` },
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch (error) {
+      throw new ServiceUnavailableException(
+        error instanceof Error ? `Authentication service unavailable: ${error.message}` : 'Authentication service unavailable.',
+      );
+    }
+    if (response.status === 401) throw new UnauthorizedException('Device token is not active.');
+    if (!response.ok) throw new ServiceUnavailableException(`Authentication service returned ${response.status}.`);
+    const value = (await response.json()) as unknown;
+    if (!isRecord(value) || !hasText(value.deviceId) || !hasText(value.tenantId) || !hasText(value.userId)) {
+      throw new UnauthorizedException('Device authentication response is invalid.');
+    }
+    return { deviceId: value.deviceId, tenantId: value.tenantId, userId: value.userId.toLowerCase() };
   }
 
   private async authenticateAccess(access: string): Promise<TenantUserPrincipal> {
@@ -101,6 +132,11 @@ export class PostgresRealtimeStoreRegistry implements RealtimeStoreRegistry {
   ) {}
 
   async forTenant(tenantId: string): Promise<PostgresNotificationStore> {
+    return new PostgresNotificationStore(await this.poolFor(tenantId));
+  }
+
+  /** Pool của DB công ty đang hoạt động (dùng chung với phần khác của realtime cần đọc/ghi DB công ty). */
+  async poolFor(tenantId: string): Promise<Pool> {
     const result = await this.platform.query<TenantDatabaseRow>(
       `SELECT database.tenant_id, database.database_name, database.host,
               database.port, database.secret_ref, database.ssl,
@@ -123,7 +159,7 @@ export class PostgresRealtimeStoreRegistry implements RealtimeStoreRegistry {
       ssl: row.ssl,
       configVersion: row.config_version,
     };
-    return new PostgresNotificationStore(await this.pools.forTenant(reference));
+    return (await this.pools.forTenant(reference)) as Pool;
   }
 }
 

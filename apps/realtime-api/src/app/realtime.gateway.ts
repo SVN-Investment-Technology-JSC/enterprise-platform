@@ -1,7 +1,7 @@
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { randomUUID } from 'node:crypto';
-import { Inject, Optional } from '@nestjs/common';
+import { Inject, Optional, UnauthorizedException } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -12,12 +12,19 @@ import {
   type OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
+import {
+  ASSISTANT_NOTICE_EVENT,
+  ASSISTANT_REVOKED_EVENT,
+  assistantDeviceRoom,
+  assistantRoom,
+  type AssistantNotice,
+} from './realtime-assistant';
 import { RealtimeChatTyping } from './realtime-chat-typing';
 import { RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence } from './realtime-presence';
 import { RealtimeProcedureRooms } from './realtime-procedure-rooms';
 import { RealtimeSocialRooms } from './realtime-social-rooms';
-import type { RealtimeAuthClient } from './realtime-runtime';
+import type { DeviceIdentity, RealtimeAuthClient } from './realtime-runtime';
 import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
 import { RealtimeMetrics } from './realtime-health';
 import { verifiedSocketPrincipal } from './realtime-recovery-security';
@@ -136,6 +143,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   @WebSocketServer()
   server!: Server;
   private readonly authenticatedSockets = new Set<string>();
+  /** Socket của trợ lý máy tính: tách hẳn khỏi socket web (không vào phòng của web, không tính trực tuyến, không gửi sự kiện). */
+  private readonly assistantSockets = new Map<string, ReturnType<typeof setTimeout> | undefined>();
 
   constructor(
     @Inject(REALTIME_AUTH_CLIENT)
@@ -153,6 +162,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   async handleConnection(client: Socket): Promise<void> {
+    // Trợ lý máy tính xác thực bằng khoá thiết bị, không phải trình duyệt nên không có Origin và không dùng cookie.
+    const deviceToken = assistantDeviceToken(client);
+    if (deviceToken) {
+      await this.handleAssistantConnection(client, deviceToken);
+      return;
+    }
     const origin = headerText(client.handshake.headers.origin);
     if (!this.origins.allows(origin)) {
       this.metrics.authFailed('origin');
@@ -184,6 +199,72 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.metrics.authFailed('session');
       client.disconnect(true);
     }
+  }
+
+  /**
+   * Máy của trợ lý: xác thực khoá thiết bị, vào đúng hai phòng riêng (mọi máy của người đó; máy này), rồi xác thực lại định kỳ để
+   * gỡ máy có hiệu lực trong chừng một phút. Khoá bị từ chối (sai, đã gỡ, công ty bị khoá) thì báo `assistant.revoked` để app dừng
+   * nối lại; lỗi tạm của dịch vụ xác thực thì chỉ ngắt, app tự nối lại.
+   */
+  private async handleAssistantConnection(client: Socket, token: string): Promise<void> {
+    const authenticate = this.auth.authenticateDevice?.bind(this.auth);
+    if (!authenticate) {
+      client.disconnect(true);
+      return;
+    }
+    let identity: DeviceIdentity;
+    try {
+      identity = await authenticate(token);
+    } catch (error) {
+      this.metrics.authFailed('device');
+      if (error instanceof UnauthorizedException) client.emit(ASSISTANT_REVOKED_EVENT, { reason: 'invalid' });
+      client.disconnect(true);
+      return;
+    }
+    if (!client.connected) return;
+    await client.join(assistantRoom(identity.tenantId, identity.userId));
+    await client.join(assistantDeviceRoom(identity.tenantId, identity.deviceId));
+    if (!client.connected) return;
+    client.data.assistant = identity;
+    this.assistantSockets.set(client.id, undefined);
+    this.metrics.socketConnected();
+    this.server.local.to(client.id).emit('session.ready', {
+      sessionId: `device:${identity.deviceId}`,
+      tenantId: identity.tenantId,
+      userId: identity.userId,
+    });
+    this.watchAssistant(client, token, authenticate);
+  }
+
+  private watchAssistant(client: Socket, token: string, authenticate: (token: string) => Promise<DeviceIdentity>): void {
+    const scheduleNext = () => {
+      if (!client.connected || !this.assistantSockets.has(client.id)) return;
+      const delay = 60_000 * (0.8 + Math.random() * 0.4);
+      this.assistantSockets.set(client.id, setTimeout(() => void check(), delay));
+    };
+    const check = async () => {
+      try {
+        await authenticate(token);
+        scheduleNext();
+      } catch (error) {
+        if (error instanceof UnauthorizedException) {
+          client.emit(ASSISTANT_REVOKED_EVENT, { reason: 'revoked' });
+          client.disconnect(true);
+        } else {
+          scheduleNext();
+        }
+      }
+    };
+    scheduleNext();
+  }
+
+  /** Giao một thông báo tới mọi máy trợ lý của người dùng (kể cả các replica khác qua Redis Streams). */
+  async emitAssistantNotice(tenantId: string, userId: string, notice: AssistantNotice): Promise<void> {
+    if (!this.server) throw new Error('Realtime gateway is not ready.');
+    const room = assistantRoom(tenantId, userId);
+    const offset = await this.publishClusterEvent(room, ASSISTANT_NOTICE_EVENT, notice);
+    this.metrics.deliveryPublished(ASSISTANT_NOTICE_EVENT, notice.occurredAt);
+    this.server.local.to(room).emit(ASSISTANT_NOTICE_EVENT, notice, offset);
   }
 
   /**
@@ -357,6 +438,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     if (this.authenticatedSockets.delete(client.id)) {
       this.metrics.socketDisconnected();
     }
+    if (this.assistantSockets.has(client.id)) {
+      const timer = this.assistantSockets.get(client.id);
+      if (timer) clearTimeout(timer);
+      this.assistantSockets.delete(client.id);
+      this.metrics.socketDisconnected();
+    }
   }
 
   async emitUserEvent(event: RealtimeEventEnvelope): Promise<void> {
@@ -459,4 +546,12 @@ function normalizeOrigin(value: string | undefined): string | undefined {
 
 function headerText(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
+}
+
+/** Khoá thiết bị của trợ lý nếu kết nối này là của trợ lý (`auth.kind === 'assistant'`); không thì `undefined` (kết nối web). */
+function assistantDeviceToken(client: Socket): string | undefined {
+  const auth = client.handshake.auth as { kind?: unknown; deviceToken?: unknown } | undefined;
+  if (auth?.kind !== 'assistant' || typeof auth.deviceToken !== 'string') return undefined;
+  const token = auth.deviceToken.trim();
+  return token.length >= 20 && token.length <= 200 ? token : undefined;
 }
