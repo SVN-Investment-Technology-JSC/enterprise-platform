@@ -1,5 +1,6 @@
 'use client';
 
+import { lunarLabel, lunarTitle } from './lunar';
 import { useMemo } from 'react';
 import { chunkWeeks, isBarItem, layoutWeek, monthGrid, type DisplayItem } from './calendar-layout';
 import { sameDay, toYmd, WEEKDAY_SHORT, WEEKDAY_TINY } from './date-utils';
@@ -72,6 +73,9 @@ export function MonthView({
                     >
                       {day.getDate()}
                     </button>
+                    <span className={`${styles.lunar} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`} title={lunarTitle(day)}>
+                      {lunarLabel(day)}
+                    </span>
                   </div>
                 ))}
                 {layout.segments.map((segment) => (

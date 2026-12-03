@@ -1,5 +1,6 @@
 'use client';
 
+import { lunarLabel, lunarTitle } from './lunar';
 import { useMemo, type MouseEvent } from 'react';
 import { isBarItem, itemDays, layoutTimedColumns, layoutWeek, timedItemsOfDay, type DisplayItem } from './calendar-layout';
 import { minutesOfDay, pad2, parseHhmm, sameDay, toYmd, WEEKDAY_SHORT, weekdayIndex } from './date-utils';
@@ -74,6 +75,9 @@ export function TimeGridView({
             <div key={toYmd(day)} className={`${styles.tgDayHead} ${sameDay(day, today) ? styles.tgToday : ''}`} role="columnheader">
               <span>{WEEKDAY_SHORT[weekdayIndex(day)]}</span>
               <strong>{day.getDate()}</strong>
+              <span className={styles.lunar} title={lunarTitle(day)}>
+                Âm {lunarLabel(day)}
+              </span>
             </div>
           ))}
         </div>

@@ -680,6 +680,11 @@ $danger: #dc2626;
   }
 }
 
+.itemMore.itemDetail {
+  right: 36px;
+  text-decoration: none;
+}
+
 /* Menu chuột phải của cuộc trò chuyện (portal ra body). */
 .menu {
   position: fixed;
@@ -3078,19 +3083,18 @@ div.sharedRow {
   min-width: 0;
 }
 
-/*
- * Vùng danh sách: chiếm hết chỗ còn lại giữa bộ lọc và thanh phân trang, KHÔNG cuộn. Giao diện đo chiều cao vùng này rồi chia cho
- * chiều cao dòng để biết mỗi trang có bao nhiêu dòng, nên `--work-row-height` phải bằng `WORK_ROW_HEIGHT` trong work-inbox-pager.ts.
- */
+/* Vùng danh sách: chiếm hết chỗ còn lại dưới bộ lọc và CUỘN; cuộn tới cuối thì tự tải thêm (xem work-inbox-list.tsx). */
 .workListBox {
   --work-row-height: 80px;
 
   flex: 1;
   min-height: 0;
   padding: 0 6px;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 
   .itemRow {
+    flex: none;
     height: var(--work-row-height);
   }
 
@@ -3098,59 +3102,6 @@ div.sharedRow {
     height: 100%;
     overflow: hidden;
   }
-}
-
-.workPager {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 10px;
-  border-top: 1px solid $border;
-  background: #fbfbfc;
-}
-
-.workPagerButton {
-  display: grid;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border: 1px solid #d6dbe2;
-  border-radius: 8px;
-  background: #ffffff;
-  color: $text;
-  cursor: pointer;
-  place-items: center;
-
-  svg {
-    width: 16px;
-    height: 16px;
-  }
-
-  &:hover:not(:disabled) {
-    background: #f1f3f6;
-  }
-
-  &:focus-visible {
-    outline: 2px solid $accent-strong;
-    outline-offset: 1px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.4;
-  }
-}
-
-.workPagerInfo {
-  overflow: hidden;
-  color: $muted;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---- Tìm tin, tin ghim, chuyển tiếp, nháy tin khi nhảy tới (chat nội bộ và trao đổi công việc dùng chung) ---- */

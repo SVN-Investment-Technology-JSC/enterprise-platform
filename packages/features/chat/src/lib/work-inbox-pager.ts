@@ -5,34 +5,19 @@ import { ChatApiError } from './chat-api';
 import { workChatApi } from './work-chat-api';
 import type { WorkInboxFilter, WorkInboxItem } from './work-chat-types';
 
-/**
- * Chiều cao một dòng của tab "Dự án & Công việc" (px). PHẢI khớp `--work-row-height` trong `chat.module.scss`: số dòng mỗi trang
- * bằng chiều cao vùng danh sách chia cho số này, nên mỗi trang vừa khít khung và không có thanh cuộn.
- */
-export const WORK_ROW_HEIGHT = 80;
-/** Tối thiểu 3 (không phải 5): khung quá thấp thì ít dòng còn hơn dòng bị cắt dở, vì vùng danh sách không cuộn. */
-export const WORK_MIN_PAGE_SIZE = 3;
-/** Khớp mức tối đa máy chủ chấp nhận cho một trang (`MAX_INBOX_PAGE_SIZE`). */
-export const WORK_MAX_PAGE_SIZE = 50;
-/** Trước khi đo được khung (môi trường không có ResizeObserver): cỡ trang tạm. */
-export const WORK_FALLBACK_PAGE_SIZE = 10;
+/** Số dòng tải mỗi lần cuộn tới cuối (máy chủ nhận tối đa 50 một trang). */
+export const WORK_PAGE_SIZE = 30;
 const SEARCH_DEBOUNCE_MS = 250;
-
-/** Số dòng vừa khít vùng danh sách cao `boxHeight` px, trong khoảng [3, 50]. */
-export function pageSizeFor(boxHeight: number, rowHeight: number = WORK_ROW_HEIGHT): number {
-  if (!Number.isFinite(boxHeight) || boxHeight <= 0) return WORK_FALLBACK_PAGE_SIZE;
-  return Math.min(WORK_MAX_PAGE_SIZE, Math.max(WORK_MIN_PAGE_SIZE, Math.floor(boxHeight / rowHeight)));
-}
 
 export interface WorkInboxPager {
   readonly items: readonly WorkInboxItem[];
   readonly total: number;
-  readonly page: number;
-  readonly pageCount: number;
   /** Chưa có dữ liệu lần nào. */
   readonly loading: boolean;
-  /** Đang tải một trang (đã có dữ liệu cũ hiển thị). */
+  /** Đang tải thêm một trang (đã có dữ liệu cũ hiển thị). */
   readonly fetching: boolean;
+  /** Còn trang chưa tải: cuộn tới cuối thì gọi `loadMore`. */
+  readonly hasMore: boolean;
   /** Tenant không có Workspace hoặc không có quyền: ẩn danh sách. */
   readonly unavailable: boolean;
   readonly query: string;
@@ -43,30 +28,48 @@ export interface WorkInboxPager {
   readonly setFilter: (value: WorkInboxFilter) => void;
   readonly setProjectId: (value: string) => void;
   readonly clearFilters: () => void;
-  readonly goTo: (page: number) => void;
-  /** Sửa ngay một dòng đang hiện (không đợi tải lại): đổi tuỳ chọn, đánh dấu đã đọc, đổi tên gợi nhớ. */
+  /** Tải trang kế tiếp (không làm gì nếu đang tải hoặc hết trang). */
+  readonly loadMore: () => void;
+  /** Sửa ngay một dòng đang hiện (không đợi tải lại): đổi tuỳ chọn, đánh dấu đã đọc. */
   readonly patchItem: (workItemId: string, patch: (item: WorkInboxItem) => WorkInboxItem) => void;
   /** Bỏ ngay một dòng đang hiện (ẩn, xoá hội thoại). */
   readonly removeItem: (workItemId: string) => void;
 }
 
+interface Loaded {
+  readonly scope: string;
+  readonly items: readonly WorkInboxItem[];
+  readonly total: number;
+  readonly pageCount: number;
+  /** Số trang đã nối vào `items`. */
+  readonly pages: number;
+}
+
+/** Nối trang mới vào cuối, bỏ dòng trùng (tin mới đẩy dòng xuống nên cùng một kênh có thể nằm ở hai trang). */
+function mergeItems(base: readonly WorkInboxItem[], more: readonly WorkInboxItem[]): readonly WorkInboxItem[] {
+  const seen = new Set(base.map((item) => item.channelId));
+  return [...base, ...more.filter((item) => !seen.has(item.channelId))];
+}
+
 /**
- * Danh sách phân trang của tab "Dự án & Công việc": mỗi trang là đúng `pageSize` dòng (giao diện đo theo chiều cao khung). Giữ nguyên
- * trang đang xem khi có tin mới / đổi ghim / ẩn (`refreshTick` tăng thì tải lại cùng trang; máy chủ lùi về trang cuối nếu trang đó không
- * còn). Đổi từ khoá, bộ lọc, dự án hoặc cỡ trang thì về trang 1. Từ khoá gõ được dồn lại một nhịp ngắn trước khi hỏi máy chủ.
+ * Danh sách "Dự án & Công việc" tải dần khi cuộn: trang đầu tải ngay, cuộn tới cuối thì tải trang kế (`loadMore`), áp dụng cho cả ba tab
+ * Tất cả / Chưa đọc / Có @. Khi có tin mới hoặc đổi ghim/ẩn (`refreshTick` tăng) thì tải lại đúng số trang đang xem để giữ nguyên vị trí
+ * cuộn. Đổi từ khoá, bộ lọc hoặc dự án thì làm lại từ trang 1. Từ khoá gõ được dồn lại một nhịp ngắn trước khi hỏi máy chủ.
  */
-export function useWorkInboxPager(options: { readonly pageSize: number | null; readonly refreshTick: number; readonly enabled?: boolean }): WorkInboxPager {
-  const { pageSize, refreshTick } = options;
+export function useWorkInboxPager(options: { readonly refreshTick: number; readonly enabled?: boolean }): WorkInboxPager {
+  const { refreshTick } = options;
   const enabled = options.enabled !== false;
   const [query, setQueryState] = useState('');
   const [debounced, setDebounced] = useState('');
   const [filter, setFilterState] = useState<WorkInboxFilter>('all');
   const [projectId, setProjectIdState] = useState('');
-  const [data, setData] = useState<{ items: readonly WorkInboxItem[]; total: number; pageCount: number } | null>(null);
+  const [data, setData] = useState<Loaded | null>(null);
   const [fetching, setFetching] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-  const [pageState, setPageState] = useState<{ scope: string; page: number }>({ scope: '', page: 1 });
   const requestId = useRef(0);
+  const busy = useRef(false);
+  const dataRef = useRef<Loaded | null>(null);
+  dataRef.current = data;
 
   useEffect(() => {
     if (query === debounced) return undefined;
@@ -74,32 +77,79 @@ export function useWorkInboxPager(options: { readonly pageSize: number | null; r
     return () => clearTimeout(timer);
   }, [debounced, query]);
 
-  // Phạm vi của số trang: đổi bất kỳ thứ nào trong đó thì số trang tự về 1 (không cần effect đặt lại, tránh tải hai lần).
-  const scope = `${pageSize ?? 0}|${debounced.trim()}|${filter}|${projectId}`;
-  const page = pageState.scope === scope ? pageState.page : 1;
+  const scope = `${debounced.trim()}|${filter}|${projectId}`;
 
+  // Tải lại từ đầu khi đổi phạm vi; khi chỉ `refreshTick` đổi thì tải lại đúng số trang đã có (không nhảy về đầu danh sách).
   useEffect(() => {
-    if (!enabled || pageSize === null || unavailable) return undefined;
+    if (!enabled || unavailable) return undefined;
     const mine = (requestId.current += 1);
+    const current = dataRef.current;
+    const pages = current && current.scope === scope ? current.pages : 1;
+    const ask = (page: number) => workChatApi.inboxPage({ page, limit: WORK_PAGE_SIZE, q: debounced, filter, projectId: projectId || undefined });
+    busy.current = true;
     setFetching(true);
-    workChatApi
-      .inboxPage({ page, limit: pageSize, q: debounced, filter, projectId: projectId || undefined })
-      .then((result) => {
+    void (async () => {
+      let items: readonly WorkInboxItem[] = [];
+      let total = 0;
+      let pageCount = 1;
+      let got = 0;
+      for (let page = 1; page <= pages; page += 1) {
+        const result = await ask(page);
         if (mine !== requestId.current) return;
         if (!Array.isArray(result?.items)) throw new Error('Không tải được trao đổi công việc.');
-        setData({ items: result.items, total: result.total ?? result.items.length, pageCount: Math.max(1, result.pageCount ?? 1) });
-        // Máy chủ lùi về trang cuối khi trang xin không còn: theo đúng trang thực trả về.
-        if (result.page !== undefined && result.page !== page) setPageState({ scope, page: result.page });
-      })
+        items = mergeItems(items, result.items);
+        total = result.total ?? items.length;
+        pageCount = Math.max(1, result.pageCount ?? 1);
+        got = page;
+        if (page >= pageCount) break;
+      }
+      setData({ scope, items, total, pageCount, pages: Math.max(1, got) });
+    })()
       .catch((cause: unknown) => {
         if (mine !== requestId.current) return;
         if (cause instanceof ChatApiError && (cause.status === 403 || cause.status === 404)) setUnavailable(true);
       })
       .finally(() => {
-        if (mine === requestId.current) setFetching(false);
+        if (mine === requestId.current) {
+          busy.current = false;
+          setFetching(false);
+        }
       });
     return undefined;
-  }, [debounced, enabled, filter, page, pageSize, projectId, refreshTick, scope, unavailable]);
+  }, [debounced, enabled, filter, projectId, refreshTick, scope, unavailable]);
+
+  const loadMore = useCallback(() => {
+    const current = dataRef.current;
+    if (!current || busy.current || current.scope !== scope || current.pages >= current.pageCount) return;
+    const mine = (requestId.current += 1);
+    const next = current.pages + 1;
+    busy.current = true;
+    setFetching(true);
+    workChatApi
+      .inboxPage({ page: next, limit: WORK_PAGE_SIZE, q: debounced, filter, projectId: projectId || undefined })
+      .then((result) => {
+        if (mine !== requestId.current) return;
+        if (!Array.isArray(result?.items)) throw new Error('Không tải được trao đổi công việc.');
+        setData((latest) =>
+          latest && latest.scope === scope
+            ? {
+                ...latest,
+                items: mergeItems(latest.items, result.items),
+                total: result.total ?? latest.total,
+                pageCount: Math.max(1, result.pageCount ?? latest.pageCount),
+                pages: next,
+              }
+            : latest,
+        );
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (mine === requestId.current) {
+          busy.current = false;
+          setFetching(false);
+        }
+      });
+  }, [debounced, filter, projectId, scope]);
 
   const setQuery = useCallback((value: string) => setQueryState(value), []);
   const setFilter = useCallback((value: WorkInboxFilter) => setFilterState(value), []);
@@ -110,10 +160,6 @@ export function useWorkInboxPager(options: { readonly pageSize: number | null; r
     setFilterState('all');
     setProjectIdState('');
   }, []);
-  const goTo = useCallback(
-    (target: number) => setPageState({ scope, page: Math.max(1, Math.min(target, data?.pageCount ?? 1)) }),
-    [data?.pageCount, scope],
-  );
   const patchItem = useCallback((workItemId: string, patch: (item: WorkInboxItem) => WorkInboxItem) => {
     setData((current) => (current ? { ...current, items: current.items.map((item) => (item.workItemId === workItemId ? patch(item) : item)) } : current));
   }, []);
@@ -123,14 +169,15 @@ export function useWorkInboxPager(options: { readonly pageSize: number | null; r
     );
   }, []);
 
+  // Giữ danh sách cũ trên màn hình trong lúc tải kết quả của từ khoá/bộ lọc mới (không nháy trắng); `fetching` cho giao diện biết đang tải.
+  const visible = data;
   return useMemo(
     () => ({
-      items: data?.items ?? [],
-      total: data?.total ?? 0,
-      page,
-      pageCount: data?.pageCount ?? 1,
-      loading: data === null && !unavailable,
+      items: visible?.items ?? [],
+      total: visible?.total ?? 0,
+      loading: visible === null && !unavailable,
       fetching,
+      hasMore: visible !== null && visible.scope === scope && visible.pages < visible.pageCount,
       unavailable,
       query,
       filter,
@@ -140,10 +187,10 @@ export function useWorkInboxPager(options: { readonly pageSize: number | null; r
       setFilter,
       setProjectId,
       clearFilters,
-      goTo,
+      loadMore,
       patchItem,
       removeItem,
     }),
-    [clearFilters, data, fetching, filter, goTo, page, patchItem, projectId, query, removeItem, setFilter, setProjectId, setQuery, unavailable],
+    [clearFilters, fetching, filter, loadMore, patchItem, projectId, query, removeItem, setFilter, setProjectId, setQuery, unavailable, visible],
   );
 }

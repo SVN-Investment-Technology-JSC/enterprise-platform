@@ -89,8 +89,20 @@
 }
 
 .dayNumberCell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 6px 2px;
   pointer-events: none;
+}
+
+/* Ngày âm lịch, nhỏ và nhạt, ngay sau số ngày dương. */
+.lunar {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .dayNumber {

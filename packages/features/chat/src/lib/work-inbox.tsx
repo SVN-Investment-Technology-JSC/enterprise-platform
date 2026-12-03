@@ -33,7 +33,6 @@ export interface WorkInboxState {
   /** Ghim, tắt thông báo, đánh dấu chưa đọc hoặc ẩn một kênh (cập nhật ngay, lỗi thì tải lại và báo). */
   readonly setPrefs: (workItemId: string, patch: PrefsPatch & { readonly hidden?: boolean }) => Promise<void>;
   /** Đặt (hoặc xoá khi null) tên gợi nhớ riêng của cuộc trao đổi; lỗi thì ném ra để hộp thoại hiện. */
-  readonly setAlias: (workItemId: string, alias: string | null) => Promise<void>;
   /** "Đánh dấu đã đọc" từ menu: đặt về 0 ngay và ghi mốc đọc phía máy chủ. */
   readonly markAsRead: (workItemId: string) => Promise<void>;
   /** "Đánh dấu đã đọc tất cả" mọi kênh trong hộp thư (không phụ thuộc trang/bộ lọc đang xem): đặt về 0 ngay; trả số kênh máy chủ vừa đánh dấu. */
@@ -238,13 +237,6 @@ export function useWorkInbox(options: {
     [fail, removeLocal, schedule],
   );
 
-  const setAlias = useCallback(async (workItemId: string, alias: string | null) => {
-    lastSelfPrefsAt.current = Date.now();
-    const updated = await workChatPrefsApi.update(workItemId, { alias });
-    lastSelfPrefsAt.current = Date.now();
-    setItems((current) => current.map((item) => (item.workItemId === workItemId ? { ...item, alias: updated?.alias ?? null } : item)));
-  }, []);
-
   const markAsRead = useCallback(
     async (workItemId: string) => {
       const before = items.find((item) => item.workItemId === workItemId);
@@ -289,5 +281,5 @@ export function useWorkInbox(options: {
     [removeLocal, schedule],
   );
 
-  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, setAlias, markAsRead, markAllAsRead, deleteConversation };
+  return { available, loaded, items, refreshTick, unread, hasMore, loadMore, refresh, markRead, setPrefs, markAsRead, markAllAsRead, deleteConversation };
 }

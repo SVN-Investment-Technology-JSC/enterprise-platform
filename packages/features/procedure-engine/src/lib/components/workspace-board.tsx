@@ -60,6 +60,7 @@ import { DeleteInstanceDialog, RelinkWorkspaceDialog } from './instance-admin-di
 import { AttributeForm, AttributeValues, attributeSlots, type AttributeDraft } from './attribute-form';
 import { useInstanceProjectLookup } from './use-instance-project';
 import { usePayeePicker } from './use-payee-picker';
+import { PeopleScopeFilter } from './people-scope-filter';
 import {
   instanceProgress,
   progressLabel,
@@ -384,6 +385,8 @@ export function WorkspaceBoard({
   const [source, setSource] = useState<
     'all' | 'manual' | 'maintenance_occurrence' | 'auto_from_parent' | typeof PROCEDURE_HISTORY_SOURCE_TYPE
   >('all');
+  /** Lọc theo người tạo: id các nhân viên (tích phòng ban là chọn mọi người trong phòng); rỗng là không lọc. */
+  const [peopleScope, setPeopleScope] = useState<string[]>([]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
@@ -443,8 +446,11 @@ export function WorkspaceBoard({
     const needle = query.trim().toLowerCase();
     const fromTime = from ? new Date(`${from}T00:00:00`).getTime() : undefined;
     const toTime = to ? new Date(`${to}T23:59:59.999`).getTime() : undefined;
+    const scope = peopleScope.length > 0 ? new Set(peopleScope) : undefined;
 
     const matched = instances.filter((instance) => {
+      // Người tạo: người nộp đơn hoặc người tạo hộ.
+      if (scope && !scope.has(instance.initiatedBy) && !(instance.createdOnBehalfBy && scope.has(instance.createdOnBehalfBy.userId))) return false;
       // Giao diện mới: "Đang xử lý" và "Duyệt gấp / SLA" chỉ gồm hồ sơ tới lượt mình (`isMyActive`); hồ sơ đang chạy mà
       // chưa tới lượt nằm ở "Đang theo dõi"; "Bạn đã xử lý" gồm hồ sơ mình đã làm xong phần mình. Chế độ nhúng không lọc thêm.
       if (layoutA && (filter === 'running' || filter === 'urgent') && !isMyActive(instance)) return false;
@@ -476,7 +482,7 @@ export function WorkspaceBoard({
 
     // Mới mở đơn trước (thứ tự mặc định của bảng hồ sơ).
     return [...matched].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
-  }, [filter, layoutA, instances, actorId, query, source, slaFilter, from, to]);
+  }, [filter, layoutA, instances, actorId, query, source, slaFilter, peopleScope, from, to]);
 
   // Lịch sử 1Office: không nằm trong `instances` (máy chạy quy trình không nạp chúng); server lọc theo người xem và cắt
   // trang. Chỉ có ở các tab hồ sơ đã đóng, và khi bộ lọc phụ không loại chúng (lịch sử không có SLA, nguồn riêng).
@@ -493,7 +499,9 @@ export function WorkspaceBoard({
     !embedded &&
     (filter === 'completed' || filter === 'cancelled' || filter === 'all') &&
     (source === 'all' || source === PROCEDURE_HISTORY_SOURCE_TYPE) &&
-    (slaFilter === 'all' || slaFilter === 'none');
+    (slaFilter === 'all' || slaFilter === 'none') &&
+    // Lịch sử 1Office không có người tạo theo sơ đồ tổ chức của hệ thống: đang lọc theo người thì không trộn vào.
+    peopleScope.length === 0;
   useEffect(() => {
     if (!loadHistory || embedded) return;
     let live = true;
@@ -507,7 +515,7 @@ export function WorkspaceBoard({
   }, [loadHistory, embedded]);
   useEffect(() => {
     setHistoryOffset(0);
-  }, [filter, query, from, to, source, slaFilter]);
+  }, [filter, query, from, to, source, slaFilter, peopleScope]);
   useEffect(() => {
     if (!loadHistory || !showHistory) return;
     let live = true;
@@ -593,7 +601,7 @@ export function WorkspaceBoard({
   const paged = visible.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const filtersActive =
-    source !== 'all' || slaFilter !== 'all' || Boolean(from) || Boolean(to);
+    source !== 'all' || slaFilter !== 'all' || peopleScope.length > 0 || Boolean(from) || Boolean(to);
 
   // Hồ sơ đang mở tìm trong TOÀN BỘ danh sách, không chỉ phần khớp bộ lọc: nạp lại ngầm (thời gian thực / định kỳ) mà
   // hồ sơ rời bộ lọc (vd vừa hoàn tất khi đang ở "Đang xử lý") thì vẫn giữ nguyên hồ sơ đó cùng ý kiến đang gõ, không
@@ -930,6 +938,10 @@ export function WorkspaceBoard({
     setSource((value || 'all') as typeof source);
     setPage(1);
   };
+  const changePeopleScope = (next: string[]) => {
+    setPeopleScope(next);
+    setPage(1);
+  };
   const changePageSize = (value: string) => {
     setPageSize(Number(value) || 15);
     setPage(1);
@@ -939,6 +951,7 @@ export function WorkspaceBoard({
     setFilter('all');
     setSlaFilter('all');
     setSource('all');
+    setPeopleScope([]);
     setFrom('');
     setTo('');
     setQuery('');
@@ -1894,6 +1907,7 @@ export function WorkspaceBoard({
           onSlaFilter: changeSlaFilter,
           source,
           onSource: changeSource,
+          people: <PeopleScopeFilter organization={organization} selected={peopleScope} onChange={changePeopleScope} />,
           canReset,
           onReset: resetFilters,
           headActions: exportCreateActions,
