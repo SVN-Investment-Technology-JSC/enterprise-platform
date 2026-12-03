@@ -340,6 +340,21 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - App xin phiên web cho trang này qua 5b với `next=/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` (máy chủ phải nhận tiền tố này cho `next`).
 - Mở bằng trình duyệt thường vẫn dùng được để thử: "Quay lại" là quay lại trang trước (không có thì về `/dashboard`).
 
+### 5i. Chuyển trợ lý sang tài khoản khác (cùng máy)
+
+- Trợ lý gắn cố định với tài khoản đã liên kết; **đăng xuất web không tắt trợ lý**. Mỗi máy chỉ nhận thông báo và chat của MỘT tài khoản.
+- Người khác đăng nhập web bằng tài khoản KHÁC trên máy đã có trợ lý và muốn nhận của mình: ở thẻ mời (sau đăng nhập) và trang
+  `/account/desktop-assistant` có dòng phụ **"Máy này đã có trợ lý? Chuyển trợ lý sang tài khoản này"** (kèm giải thích: tài khoản cũ ngừng
+  nhận trên máy này). Web KHÔNG biết máy này đã có trợ lý nên không tự hỏi lúc đăng nhập.
+- Luồng: web gọi `POST /api/auth/v1/desktop/link-codes` như cài (mã đã duyệt sẵn, sống 15 phút) nhưng KHÔNG tải bộ cài; hiện nút
+  **"Mở trợ lý để chuyển"** = `svnerp-assistant://link?code=<deviceCode>` (người dùng tự bấm, web không tự mở). App đang chạy nhận lệnh
+  `link`, đổi mã lấy khoá thiết bị của tài khoản mới (mục 1b) và thay khoá cũ (tài khoản cũ ngừng nhận trên máy này, danh sách máy của tài
+  khoản cũ không còn máy đó). Web thăm dò `GET …/devices` mỗi 3 giây; thấy MÁY MỚI trong danh sách của tài khoản này thì báo "Trợ lý đã
+  chuyển sang tài khoản này".
+- Sau 20 giây chưa thấy gì: gợi ý "Chưa thấy trợ lý trên máy này, bấm Cài trợ lý" (tải bộ cài có mã như mục 1d); vẫn tiếp tục chờ tới 15 phút.
+- Yêu cầu phía app: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` thì đổi sang tài khoản trong mã (không từ chối vì "đã liên kết"),
+  xoá dữ liệu cục bộ của tài khoản cũ (danh sách thông báo, phiên web trong WebView) rồi nạp lại cửa sổ chat.
+
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 
 - Mã thiết bị chỉ cho phép nhận thông báo của chính người dùng, không gọi được API nghiệp vụ nào khác.

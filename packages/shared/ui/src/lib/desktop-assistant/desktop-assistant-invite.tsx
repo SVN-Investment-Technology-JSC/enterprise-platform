@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { listDesktopDevices } from './desktop-assistant-api';
 import { DESKTOP_ASSISTANT_PAGE } from './desktop-assistant-contract';
 import { DesktopInstallSteps } from './desktop-install-steps';
+import { DesktopSwitchEntry, DesktopSwitchProgress } from './desktop-switch-account';
 import {
   inviteSuppressed,
   isWindowsDesktop,
@@ -54,7 +55,7 @@ export function DesktopAssistantInvite({
 }) {
   const [visible, setVisible] = useState(false);
   const [dismissed, setDismissed] = useState<'later'>();
-  const { state, start, reset } = useDesktopInstall(installOptions);
+  const { state, start, startSwitch, reset } = useDesktopInstall(installOptions);
 
   useEffect(() => {
     setVisible(false);
@@ -147,7 +148,15 @@ export function DesktopAssistantInvite({
         </span>
         <div className={styles.headText}>
           <p className={styles.title}>
-            {state.phase === 'linked' ? 'Đã liên kết trợ lý' : installing ? 'Cài Trợ lý SVN ERP' : 'Cài Trợ lý SVN ERP cho Windows'}
+            {state.mode === 'switch'
+              ? state.phase === 'linked'
+                ? 'Đã chuyển trợ lý'
+                : 'Chuyển Trợ lý SVN ERP sang tài khoản này'
+              : state.phase === 'linked'
+                ? 'Đã liên kết trợ lý'
+                : installing
+                  ? 'Cài Trợ lý SVN ERP'
+                  : 'Cài Trợ lý SVN ERP cho Windows'}
           </p>
           {!installing ? (
             <p className={styles.text}>
@@ -167,6 +176,7 @@ export function DesktopAssistantInvite({
       </div>
 
       {!installing ? (
+        <>
         <div className={styles.actions}>
           <button type="button" className={styles.primary} onClick={() => void start()}>
             Đồng ý cài trợ lý
@@ -183,9 +193,11 @@ export function DesktopAssistantInvite({
             Để sau
           </button>
         </div>
+        <DesktopSwitchEntry onSwitch={() => void startSwitch()} />
+        </>
       ) : state.phase === 'starting' ? (
         <p className={styles.status} role="status">
-          Đang chuẩn bị bộ cài...
+          {state.mode === 'switch' ? 'Đang chuẩn bị chuyển trợ lý...' : 'Đang chuẩn bị bộ cài...'}
         </p>
       ) : state.phase === 'error' || state.phase === 'expired' ? (
         <>
@@ -195,7 +207,7 @@ export function DesktopAssistantInvite({
               : (state.error ?? 'Không bắt đầu được việc cài đặt.')}
           </p>
           <div className={styles.actions}>
-            <button type="button" className={styles.primary} onClick={() => void start()}>
+            <button type="button" className={styles.primary} onClick={() => void (state.mode === 'switch' ? startSwitch() : start())}>
               Thử lại
             </button>
             <button type="button" className={styles.secondary} onClick={close}>
@@ -203,6 +215,8 @@ export function DesktopAssistantInvite({
             </button>
           </div>
         </>
+      ) : state.mode === 'switch' ? (
+        <DesktopSwitchProgress state={state} onInstall={() => void start()} />
       ) : (
         <>
           <DesktopInstallSteps state={state} troubleHref={DESKTOP_ASSISTANT_PAGE} />

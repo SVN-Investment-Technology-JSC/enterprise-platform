@@ -3,6 +3,8 @@
 import {
   DesktopAssistantApiError,
   DesktopInstallSteps,
+  DesktopSwitchEntry,
+  DesktopSwitchProgress,
   Popconfirm,
   approveLinkRequest,
   describeLinkRequest,
@@ -197,7 +199,7 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
 }
 
 function InstallCard({ onLinked }: { onLinked: () => void }) {
-  const { state, start, reset } = useDesktopInstall({ onLinked });
+  const { state, start, startSwitch, reset } = useDesktopInstall({ onLinked });
   const idle = state.phase === 'idle';
   const busy = state.phase === 'starting';
   return (
@@ -207,14 +209,26 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
       highlight={state.phase !== 'linked'}
     >
       {idle || busy ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button size="lg" disabled={busy} onClick={() => void start()}>
-            {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
-            Đồng ý cài trợ lý
-          </Button>
-          <span className="text-[13px] text-slate-500">
-            Bấm một lần: tải bộ cài, mở tệp vừa tải là trợ lý tự cài và tự liên kết với tài khoản này.
-          </span>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="lg" disabled={busy} onClick={() => void start()}>
+              {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
+              Đồng ý cài trợ lý
+            </Button>
+            <span className="text-[13px] text-slate-500">
+              Bấm một lần: tải bộ cài, mở tệp vừa tải là trợ lý tự cài và tự liên kết với tài khoản này.
+            </span>
+          </div>
+          <DesktopSwitchEntry busy={busy} onSwitch={() => void startSwitch()} />
+        </div>
+      ) : state.mode === 'switch' && (state.phase === 'waiting' || state.phase === 'linked') ? (
+        <div className="flex flex-col gap-3">
+          <DesktopSwitchProgress state={state} onInstall={() => void start()} />
+          <div>
+            <Button variant="outline" onClick={reset}>
+              {state.phase === 'linked' ? 'Xong' : 'Hủy'}
+            </Button>
+          </div>
         </div>
       ) : state.phase === 'error' || state.phase === 'expired' ? (
         <div className="flex flex-col gap-3">
@@ -224,7 +238,7 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
               : (state.error ?? 'Không bắt đầu được việc cài đặt. Vui lòng thử lại.')}
           </p>
           <div className="flex gap-2">
-            <Button size="lg" onClick={() => void start()}>
+            <Button size="lg" onClick={() => void (state.mode === 'switch' ? startSwitch() : start())}>
               Thử lại
             </Button>
             <Button size="lg" variant="outline" onClick={reset}>
@@ -369,6 +383,11 @@ function HowItWorksCard() {
         <strong>Chat ngay trong trợ lý</strong>: bấm biểu tượng nổi để mở khung có ba tab Thông báo, Chat nội bộ, Chat công việc; gửi tin,
         ảnh, tệp, kéo thả, dán ảnh, nhắc tên, trả lời, ghim như trên web. Bấm vào thông báo chat là mở đúng cuộc trò chuyện ngay trong
         trợ lý; thông báo khác (hồ sơ, công việc, lịch) mở đúng trang trên web.
+      </p>
+      <p className="m-0 text-slate-600">
+        <strong>Một tài khoản mỗi máy</strong>: trợ lý gắn cố định với tài khoản đã liên kết, đăng xuất web không tắt trợ lý. Người khác dùng
+        máy này muốn nhận thông báo và chat của mình thì đăng nhập web bằng tài khoản của họ rồi bấm &quot;Chuyển trợ lý sang tài khoản này&quot;;
+        tài khoản cũ sẽ ngừng nhận trên máy này.
       </p>
     </Card>
   );

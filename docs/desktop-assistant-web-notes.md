@@ -157,6 +157,26 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 - Chưa kiểm được: dữ liệu và quyền thật (máy chủ local chạy nhánh khác, không đăng nhập được), xem trước/tải tệp đính kèm trong WebView2,
   các bước có thuộc tính/tài chính/vật tư phức tạp trong khung hẹp.
 
+## Chuyển trợ lý sang tài khoản khác (hợp đồng mục 5i)
+
+| Việc | Nơi |
+|---|---|
+| Chế độ `switch` của hook cài: `startSwitch()`, cờ `stale` sau 20 giây (`staleMs`) | `packages/shared/ui/src/lib/desktop-assistant/use-desktop-install.ts` |
+| Dòng phụ `DesktopSwitchEntry` và tiến trình `DesktopSwitchProgress` (dùng chung hai nơi) | `desktop-switch-account.tsx` |
+| Gắn vào thẻ mời sau đăng nhập | `desktop-assistant-invite.tsx` |
+| Gắn vào trang `/account/desktop-assistant` (thẻ "Cài trợ lý thông báo") | `apps/web/src/app/(tenant)/account/desktop-assistant/desktop-assistant-workspace.tsx` |
+
+- Xin mã bằng `link-codes` (không `HEAD`/tải bộ cài), nút "Mở trợ lý để chuyển" là `<a href="svnerp-assistant://link?code=…">` để người dùng
+  tự bấm. Báo "Trợ lý đã chuyển sang tài khoản này" khi danh sách máy của tài khoản có MÁY MỚI (id chưa có lúc bấm; cùng cách nhận biết với
+  luồng cài). Quá 20 giây: gợi ý Cài trợ lý (gọi luồng cài, tải bộ cài có mã mới) và vẫn chờ tiếp.
+- Nội dung nói rõ: một tài khoản mỗi máy, chuyển thì tài khoản cũ ngừng nhận trên máy này, đăng xuất web không tắt trợ lý.
+- Không tự hỏi lúc đăng nhập (web không biết máy này đã có trợ lý). Thẻ mời chỉ hiện cho người chưa có máy nào nên dòng phụ ở thẻ là đủ; người
+  ĐÃ có máy ở tài khoản mình (không thấy thẻ) dùng trang `/account/desktop-assistant`.
+- **Cần app**: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` phải đổi sang tài khoản trong mã (không từ chối), xoá dữ liệu cục bộ
+  của tài khoản cũ và nạp lại cửa sổ chat. **Cần máy chủ**: đổi mã `link-codes` của tài khoản mới cho một máy đã có khoá cũ phải tạo máy mới
+  cho tài khoản mới (web nhận biết bằng id máy mới) và vô hiệu khoá/phiên web cũ của máy đó.
+- Chưa kiểm được: luồng thật với app (nút giao thức mở app đang chạy, app đổi khoá), hộp thoại của trình duyệt khi mở `svnerp-assistant://`.
+
 ## Cần máy chủ / quy trình chú ý
 
 1. **Nút cài chỉ chạy khi nơi phát hành có bản**: máy chủ lấy tệp từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Releases
