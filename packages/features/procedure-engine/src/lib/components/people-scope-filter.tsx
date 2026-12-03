@@ -8,7 +8,7 @@ import styles from './people-scope-filter.module.scss';
 
 /** Chỉ mục cây phòng ban và người từ sơ đồ tổ chức: mỗi người một lần (lấy đơn vị đầu tiên), bỏ node chức danh. */
 export function buildScopeIndex(organization: TenantOrganizationSnapshot | undefined): PeopleIndex | null {
-  if (!organization) return null;
+  if (!organization?.units || !organization.members) return null;
   const units = organization.units.filter((unit) => unit.typeCategory !== 'position');
   const seen = new Set<string>();
   const people = [];

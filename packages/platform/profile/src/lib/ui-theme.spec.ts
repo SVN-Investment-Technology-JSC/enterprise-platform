@@ -34,7 +34,7 @@ describe('uiThemeCss', () => {
     expect(vars['--font-sans']).toContain('Arial');
     expect(vars['--ep-row-height']).toBe('48px');
     expect(Object.keys(vars)).toHaveLength(4);
-    expect(flags).toEqual(['row-height']);
+    expect(flags).toEqual(['font', 'row-height']);
   });
 
   it('font mặc định không sinh biến (giữ Be Vietnam Pro)', () => {

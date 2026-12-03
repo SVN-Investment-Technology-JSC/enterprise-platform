@@ -216,24 +216,19 @@ describe('Tên gợi nhớ trong thông tin hội thoại 1-1', () => {
   });
 });
 
-describe('Tên gợi nhớ của cuộc trao đổi công việc', () => {
-  it('có tên gợi nhớ: là tiêu đề dòng, tên công việc thật xuống dòng phụ; tìm được theo tên gợi nhớ', async () => {
+describe('Trao đổi công việc không có tên gợi nhớ', () => {
+  it('dù dữ liệu cũ còn alias vẫn hiện tên công việc thật, không hiện alias', async () => {
     mockWorkItems = [work({ alias: 'Vé bay Hà Nội' })];
     render(<WorkInboxList />);
-    expect(await screen.findByText('Vé bay Hà Nội')).toBeTruthy();
-    expect(screen.getByText('CV045 · Thanh toán vé máy bay · Tư vấn PPA')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 've bay ha noi' } });
-    expect(await screen.findByText('Vé bay Hà Nội')).toBeTruthy();
+    expect(await screen.findByText('CV045 · Thanh toán vé máy bay')).toBeTruthy();
+    expect(screen.queryByText('Vé bay Hà Nội')).toBeNull();
   });
 
-  it('menu có Đổi tên gợi nhớ; lưu gọi work.setAlias với tên đã chuẩn hoá', async () => {
-    mockSetAlias.mockResolvedValue(undefined);
+  it('menu không có Đổi tên gợi nhớ', async () => {
     render(<WorkInboxList />);
     fireEvent.contextMenu((await screen.findByText('CV045 · Thanh toán vé máy bay')).closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Đổi tên gợi nhớ' }));
-    expect(screen.getByRole('dialog').textContent).toContain('CV045 · Thanh toán vé máy bay');
-    fireEvent.change(screen.getByLabelText('Tên gợi nhớ'), { target: { value: ' Vé  bay ' } });
-    fireEvent.keyDown(screen.getByLabelText('Tên gợi nhớ'), { key: 'Enter' });
-    await waitFor(() => expect(mockSetAlias).toHaveBeenCalledWith('w1', 'Vé bay'));
+    expect(screen.queryByRole('menuitem', { name: 'Đổi tên gợi nhớ' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Xem chi tiết' })).toBeTruthy();
+    expect(mockSetAlias).not.toHaveBeenCalled();
   });
 });

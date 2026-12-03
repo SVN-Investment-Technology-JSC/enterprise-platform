@@ -5,6 +5,7 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import type { Request } from 'express';
 import { CalendarController } from './calendar.controller.js';
+import type { CalendarFleetService } from './calendar-fleet.service.js';
 import type { CalendarService } from './calendar.service.js';
 
 const principal = { userId: 'u1', tenantId: 't1' } as unknown as TenantUserPrincipal;
@@ -19,11 +20,25 @@ function setup() {
       return fns.get(name);
     },
   }) as unknown as CalendarService;
-  return { controller: new CalendarController(access, service), csrf, service };
+  const fleet = new Proxy({}, { get: () => jest.fn(async () => ({})) }) as unknown as CalendarFleetService;
+  return { controller: new CalendarController(access, service, fleet), csrf, service };
 }
 const request = {} as Request;
 
 describe('CalendarController', () => {
+  it('route điều xe: ghi đòi CSRF, đọc không đòi', async () => {
+    const { controller, csrf } = setup();
+    await controller.fleetCatalog(request);
+    await controller.dispatches(request, 'a', 'b');
+    expect(csrf).not.toHaveBeenCalled();
+    await controller.createDispatch(request, {} as never);
+    await controller.updateDispatch(request, 'id', {} as never);
+    await controller.cancelDispatch(request, 'id');
+    await controller.createVehicle(request, {} as never);
+    await controller.deleteDriver(request, 'id');
+    expect(csrf).toHaveBeenCalledTimes(5);
+  });
+
   it('route đọc không đòi CSRF', async () => {
     const { controller, csrf } = setup();
     await controller.scope(request);
