@@ -61,10 +61,13 @@ export class ProfileController {
     return this.themes.get(await this.access.principal(request));
   }
 
-  /** Đổi giao diện của công ty (chỉ quản trị tenant). Thân `{ overrides: {...} }`; `{}` là đặt lại mặc định. */
+  /**
+   * Đổi giao diện của công ty (quản trị tenant hoặc người được cấp `core.appearance.manage`). Thân `{ overrides: {...} }`;
+   * `{}` là đặt lại mặc định. Dùng `authorizedPrincipal` vì token đăng nhập không mang quyền: phải giải lại từ DB tenant.
+   */
   @Put('theme')
   async saveTheme(@Req() request: Request, @Body() body: unknown) {
-    const principal = await this.access.principal(request);
+    const principal = await this.access.authorizedPrincipal(request);
     this.access.requireCsrf(request);
     return this.themes.save(principal, body);
   }
