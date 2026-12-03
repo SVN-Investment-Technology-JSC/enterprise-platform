@@ -1,0 +1,72 @@
+# Trợ lý máy tính của SVN ERP (Windows): dựng tệp chạy trên máy chủ Windows của GitHub rồi đưa lên mục Artifacts của lần chạy.
+# Tách khỏi `ci-cd.yml`: chỉ chạy khi thư mục `desktop/assistant` đổi, không nằm trong check bắt buộc của PR và không đụng tới
+# việc đóng image / deploy.
+name: Desktop assistant (Windows)
+
+on:
+  push:
+    branches: [feat/desktop-assistant, dev/release]
+    paths:
+      - 'desktop/assistant/**'
+      - '.github/workflows/desktop-assistant.yml'
+  pull_request:
+    paths:
+      - 'desktop/assistant/**'
+      - '.github/workflows/desktop-assistant.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-assistant-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop/assistant
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (bản ổn định)
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - name: Bộ nhớ đệm cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/assistant/target
+          key: assistant-${{ runner.os }}-${{ hashFiles('desktop/assistant/Cargo.lock') }}
+          restore-keys: assistant-${{ runner.os }}-
+
+      - name: Kiểm thử
+        run: cargo test --locked
+
+      - name: Dựng bản phát hành
+        run: cargo build --release --locked
+
+      - name: Mã SHA-256
+        shell: pwsh
+        run: |
+          $exe = 'target/release/erp-assistant.exe'
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $size = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          "SHA-256 ``$hash`` · $size MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Đưa tệp chạy lên Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: erp-assistant-windows
+          path: desktop/assistant/target/release/erp-assistant.exe
+          retention-days: 14
+          if-no-files-found: error

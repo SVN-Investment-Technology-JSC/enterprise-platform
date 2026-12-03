@@ -1,0 +1,24 @@
+[package]
+name = "erp-assistant"
+version = "0.1.0"
+edition = "2021"
+description = "Trợ lý máy tính của SVN ERP: chạy ở khay hệ thống, báo thông báo khi không mở web."
+publish = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+
+[target."cfg(windows)".dependencies]
+open = "5.4.5"
+png = "0.18.1"
+tao = "0.38.0"
+tauri-winrt-notification = "0.8.1"
+tray-icon = "0.28.0"
+winreg = "0.56.0"
