@@ -1,0 +1,63 @@
+import {
+  INVITE_SNOOZE_DAYS,
+  inviteSuppressed,
+  isWindowsDesktop,
+  neverInvite,
+  readInviteState,
+  readSessionDevices,
+  snoozeInvite,
+  writeSessionDevices,
+} from './assistant-invite-model';
+
+const WINDOWS_CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const WINDOWS_PHONE = 'Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1; Microsoft; Lumia 950) Mobile Safari/537.36';
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15';
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
+const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36';
+const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+
+describe('lời mời cài trợ lý: điều kiện máy', () => {
+  it('chỉ mời máy tính Windows', () => {
+    expect(isWindowsDesktop(WINDOWS_CHROME)).toBe(true);
+    for (const ua of [WINDOWS_PHONE, MAC, IPHONE, ANDROID, LINUX, '']) expect(isWindowsDesktop(ua)).toBe(false);
+  });
+});
+
+describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it('"Để sau" ẩn đúng 14 ngày rồi hiện lại', () => {
+    const now = Date.UTC(2026, 11, 3);
+    snoozeInvite('u1', now);
+    const state = readInviteState('u1');
+    expect(inviteSuppressed(state, now + 1)).toBe(true);
+    expect(inviteSuppressed(state, now + (INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000 - 1))).toBe(true);
+    expect(inviteSuppressed(state, now + INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000)).toBe(false);
+  });
+
+  it('"Không hỏi lại" ẩn mãi, và không dính sang người dùng khác trên cùng máy', () => {
+    neverInvite('u1');
+    expect(inviteSuppressed(readInviteState('u1'), Date.now() + 10 ** 12)).toBe(true);
+    expect(inviteSuppressed(readInviteState('u2'), Date.now())).toBe(false);
+  });
+
+  it('dữ liệu lưu hỏng thì coi như chưa chọn gì, không ném lỗi', () => {
+    window.localStorage.setItem('ep-desktop-assistant-invite:u1', '{không phải json');
+    expect(readInviteState('u1')).toEqual({});
+    window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: 'x', never: 'có' }));
+    expect(readInviteState('u1')).toEqual({});
+  });
+
+  it('kết quả hỏi danh sách máy nhớ trong phiên theo từng người dùng', () => {
+    expect(readSessionDevices('u1')).toBeUndefined();
+    writeSessionDevices('u1', true);
+    writeSessionDevices('u2', false);
+    writeSessionDevices('u3', 'unavailable');
+    expect(readSessionDevices('u1')).toBe(true);
+    expect(readSessionDevices('u2')).toBe(false);
+    expect(readSessionDevices('u3')).toBe('unavailable');
+  });
+});
