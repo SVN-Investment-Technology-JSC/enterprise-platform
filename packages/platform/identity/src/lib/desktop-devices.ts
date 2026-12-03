@@ -20,15 +20,16 @@ export const PREAPPROVED_TTL_SECONDS = 900;
 /** Mã đổi lấy phiên web cho cửa sổ chat của trợ lý (mục 5b): chỉ đủ để WebView mở một đường dẫn. */
 export const WEB_HANDOFF_TTL_SECONDS = 60;
 export const DESKTOP_CHAT_PATH = '/desktop/chat';
-
-/** Chỉ cho về trang chat của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat, không `//`, không ký tự điều khiển. */
+/** Chỉ cho về trang của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat hoặc /desktop/xu-ly/<mã>, không `//`, không ký tự điều khiển. */
 export function safeDesktopNext(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300) return DESKTOP_CHAT_PATH;
-  if (!value.startsWith(DESKTOP_CHAT_PATH) || value.includes('//') || value.includes('\\') || [...value].some((char) => char.charCodeAt(0) < 32)) {
-    return DESKTOP_CHAT_PATH;
+  if (value.includes('//') || value.includes('\\') || [...value].some((char) => char.charCodeAt(0) < 32)) return DESKTOP_CHAT_PATH;
+  if (value.startsWith(DESKTOP_CHAT_PATH)) {
+    const rest = value.slice(DESKTOP_CHAT_PATH.length);
+    return rest === '' || rest.startsWith('?') || rest.startsWith('#') ? value : DESKTOP_CHAT_PATH;
   }
-  const rest = value.slice(DESKTOP_CHAT_PATH.length);
-  return rest === '' || rest.startsWith('?') || rest.startsWith('#') ? value : DESKTOP_CHAT_PATH;
+  if (/^\/desktop\/xu-ly\/[A-Za-z0-9-]{8,64}(?:[?#].*)?$/.test(value)) return value;
+  return DESKTOP_CHAT_PATH;
 }
 /** Tên tạm của yêu cầu tạo sẵn; app điền tên máy thật khi đổi. */
 const PREPARED_DEVICE_NAME = 'Máy chưa đặt tên';
