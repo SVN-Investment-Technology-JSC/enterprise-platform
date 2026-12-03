@@ -258,6 +258,13 @@ export class DesktopDevicesService {
     if (!claimed.rowCount) return { status: 'expired' };
 
     const deviceToken = newSecret();
+    const deviceName = text(info?.deviceName, 120) ?? request.device_name;
+    // Cài lại hay liên kết lại trên cùng một máy: gỡ khoá cũ của chính người này cùng tên máy, để danh sách không có máy trùng.
+    await this.db.query(
+      `UPDATE identity_schema.desktop_devices SET revoked_at = $4::timestamptz
+        WHERE tenant_id = $1 AND core_user_id = $2 AND device_name = $3 AND revoked_at IS NULL`,
+      [request.tenant_id, request.core_user_id, deviceName, now],
+    );
     const created = await this.db.query<{ id: string }>(
       `INSERT INTO identity_schema.desktop_devices (tenant_id, core_user_id, token_hash, device_name, app_version, os, last_seen_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz) RETURNING id`,
@@ -265,7 +272,7 @@ export class DesktopDevicesService {
         request.tenant_id,
         request.core_user_id,
         hashSecret(deviceToken),
-        text(info?.deviceName, 120) ?? request.device_name,
+        deviceName,
         text(info?.appVersion, 32) ?? request.app_version,
         text(info?.os, 32) ?? request.os,
         now,
@@ -281,6 +288,16 @@ export class DesktopDevicesService {
       [request.tenant_id, request.core_user_id, MAX_DEVICES_PER_USER, now],
     );
     return { status: 'approved', deviceToken, deviceId: created.rows[0].id };
+  }
+
+  /** Máy tự gỡ liên kết của chính nó (app gọi bằng khoá thiết bị). `false` nếu khoá không còn hiệu lực. */
+  async revokeSelf(token: unknown): Promise<boolean> {
+    if (typeof token !== 'string' || token.length < 20 || token.length > 200) return false;
+    const result = await this.db.query(
+      `UPDATE identity_schema.desktop_devices SET revoked_at = $2::timestamptz WHERE token_hash = $1 AND revoked_at IS NULL`,
+      [hashSecret(token), this.now().toISOString()],
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   async listDevices(tenantId: string, userId: string): Promise<DesktopDevice[]> {

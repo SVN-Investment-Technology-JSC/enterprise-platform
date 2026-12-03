@@ -180,6 +180,16 @@ export class DesktopDevicesController {
     return this.devices.listDevices(principal.tenantId, principal.userId);
   }
 
+  /** App tự gỡ liên kết của chính nó (Authorization: Bearer khoá thiết bị). Đặt trước `devices/:id` để `self` không bị coi là mã máy. */
+  @Delete('devices/self')
+  @HttpCode(204)
+  async revokeSelf(@Req() request: Request): Promise<void> {
+    this.throttle(this.verifyLimiter, request);
+    const header = request.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
+    if (!(await this.devices.revokeSelf(token))) throw new UnauthorizedException('Khoá thiết bị không còn hiệu lực.');
+  }
+
   @Delete('devices/:id')
   @HttpCode(204)
   async revoke(@Param('id') id: string, @Req() request: Request): Promise<void> {

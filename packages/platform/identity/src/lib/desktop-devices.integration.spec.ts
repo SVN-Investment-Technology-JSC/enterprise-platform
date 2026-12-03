@@ -130,6 +130,22 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     expect(await service.exchange(late.deviceCode)).toEqual({ status: 'expired' });
   });
 
+  it('liên kết lại cùng tên máy thì gỡ khoá cũ của chính người đó, không đụng người khác; máy tự gỡ bằng khoá của nó', async () => {
+    const mine = randomUUID();
+    const first = await linkDevice(mine, 'MAY-TRUNG');
+    const other = await linkDevice(randomUUID(), 'MAY-TRUNG');
+    const again = await linkDevice(mine, 'MAY-TRUNG');
+    expect(await service.verifyDevice(first.deviceToken)).toBeNull();
+    expect(await service.verifyDevice(again.deviceToken)).not.toBeNull();
+    expect(await service.verifyDevice(other.deviceToken)).not.toBeNull();
+    expect((await service.listDevices(tenantId, mine)).filter((device) => device.deviceName === 'MAY-TRUNG')).toHaveLength(1);
+
+    expect(await service.revokeSelf(again.deviceToken)).toBe(true);
+    expect(await service.verifyDevice(again.deviceToken)).toBeNull();
+    expect(await service.revokeSelf(again.deviceToken)).toBe(false);
+    expect(await service.revokeSelf('ngắn')).toBe(false);
+  });
+
   it('xác thực khoá thiết bị: đúng người và công ty; gỡ máy thì vô hiệu ngay; công ty khoá thì từ chối', async () => {
     const linked = await linkDevice(otherUserId, 'MAY-XT');
     expect(await service.verifyDevice(linked.deviceToken)).toEqual({ deviceId: linked.deviceId, tenantId, userId: otherUserId });

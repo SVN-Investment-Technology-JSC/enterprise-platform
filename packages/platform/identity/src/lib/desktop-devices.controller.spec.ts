@@ -22,6 +22,7 @@ function build() {
     decide: jest.fn().mockResolvedValue(undefined),
     createPreapprovedLink: jest.fn().mockResolvedValue({ deviceCode: 'pre', expiresIn: 900 }),
     isInstallCodeLive: jest.fn().mockResolvedValue(true),
+    revokeSelf: jest.fn().mockResolvedValue(true),
     listDevices: jest.fn().mockResolvedValue([]),
     revoke: jest.fn().mockResolvedValue(true),
     verifyDevice: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1' }),
@@ -121,6 +122,16 @@ describe('DesktopDevicesController', () => {
 
     for (let index = 0; index < 60; index += 1) await controller.download(code, request({ ip: '10.9.9.9' }), asResponse).catch(() => undefined);
     await expect(controller.download(code, request({ ip: '10.9.9.9' }), asResponse)).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('máy tự gỡ liên kết bằng Bearer; khoá sai thì 401, không cần cookie', async () => {
+    const { controller, devices } = build();
+    await expect(controller.revokeSelf(request({ headers: { authorization: 'Bearer khoa-thiet-bi' } }))).resolves.toBeUndefined();
+    expect(devices.revokeSelf).toHaveBeenCalledWith('khoa-thiet-bi');
+    devices.revokeSelf.mockResolvedValueOnce(false);
+    await expect(controller.revokeSelf(request({ headers: { authorization: 'Bearer sai' } }))).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(controller.revokeSelf(request())).resolves.toBeUndefined();
+    expect(devices.revokeSelf).toHaveBeenLastCalledWith(undefined);
   });
 
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {
