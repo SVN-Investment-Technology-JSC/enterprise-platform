@@ -15,7 +15,7 @@ CREATE INDEX IF NOT EXISTS tenant_auth_sessions_desktop_device_idx
 CREATE TABLE IF NOT EXISTS identity_schema.desktop_web_handoffs (
   code_hash char(64) PRIMARY KEY,
   device_id uuid NOT NULL REFERENCES identity_schema.desktop_devices(id) ON DELETE CASCADE,
-  next_path varchar(300) NOT NULL CHECK (next_path LIKE '/desktop/chat%' OR next_path LIKE '/desktop/xu-ly/%'),
+  next_path varchar(300) NOT NULL CHECK (next_path LIKE '/desktop/chat%' OR next_path LIKE '/modules/procedure/desktop/xu-ly/%'),
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
   used_at timestamptz
