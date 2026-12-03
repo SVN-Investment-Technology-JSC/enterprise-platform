@@ -5,10 +5,11 @@ import {
   type SharedNasEntry,
   type SharedNasListing,
   type SharedNasOverview,
+  type SharedNasSearchResult,
   type SharedNasShare,
 } from '@enterprise-platform/contracts-shared';
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
-import { Download, File, Folder, FolderUp, Upload, X } from 'lucide-react';
+import { Download, File, Folder, FolderOpen, FolderUp, Search, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { draggingFiles, guardWindowFileDrop, readDrop } from '../file-drop';
@@ -22,6 +23,8 @@ const PREVIEWABLE = /\.(pdf|jpe?g|png|gif|webp)$/i;
 /** Kiểu dữ liệu khi kéo một dòng trong Kho NAS (chuyển mục), phân biệt với kéo tệp từ máy. */
 const ENTRY_TYPE = 'application/x-erp-nas-entry';
 const UPLOAD_CONCURRENCY = 3;
+const SEARCH_MIN_LENGTH = 2;
+const SEARCH_DEBOUNCE_MS = 450;
 
 type NameDialog = { readonly kind: 'folder' } | { readonly kind: 'rename'; readonly entry: SharedNasEntry };
 
@@ -51,6 +54,11 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
   const [dialogBusy, setDialogBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string>();
   const [preview, setPreview] = useState<{ entry: SharedNasEntry; url: string; image: boolean }>();
+  const [query, setQuery] = useState('');
+  const [searchAll, setSearchAll] = useState(false);
+  const [found, setFound] = useState<SharedNasSearchResult>();
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
 
@@ -85,6 +93,37 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
     if (share) void load(share, path);
   }, [share, path, load]);
 
+  /** Tìm theo tên trong thư mục đang mở (hoặc cả thư mục chia sẻ), tự chạy sau khi ngừng gõ một lúc. */
+  const term = query.trim().replace(/\s+/g, ' ');
+  const inSearch = term.length >= SEARCH_MIN_LENGTH;
+  useEffect(() => {
+    setFound(undefined);
+    setSearchError(undefined);
+    if (!share || !inSearch) {
+      setSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      api
+        .searchNasEntries(share.name, searchAll ? '' : path, term, controller.signal)
+        .then((result) => {
+          if (!controller.signal.aborted) setFound(result);
+        })
+        .catch((cause) => {
+          if (!controller.signal.aborted) setSearchError(api.errorMessage(cause, 'Không tìm được trên NAS.'));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [share, path, searchAll, term, inSearch]);
+
   // Ô chọn thư mục: `webkitdirectory` chưa có trong kiểu của React.
   const folderInputRef = useCallback((node: HTMLInputElement | null) => {
     folderInput.current = node;
@@ -101,7 +140,12 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
 
   const canWrite = Boolean(listing?.canWrite);
   const segments = path ? path.split('/') : [];
-  const entries = [...(listing?.entries ?? [])].sort((left, right) => Number(right.isDir) - Number(left.isDir));
+  const entries = [...(inSearch ? (found?.entries ?? []) : (listing?.entries ?? []))].sort((left, right) => Number(right.isDir) - Number(left.isDir));
+  const enter = (folder: string) => {
+    setQuery('');
+    setSearchAll(false);
+    setPath(folder);
+  };
   const refresh = () => share && void load(share, path);
 
   /* ---------------------------------------------------------- tải lên */
@@ -216,7 +260,7 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
   const openEntry = async (entry: SharedNasEntry) => {
     if (!share) return;
     if (entry.isDir) {
-      setPath(entry.path);
+      enter(entry.path);
       return;
     }
     try {
@@ -288,6 +332,8 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
             title={item.label}
             onClick={() => {
               setShare(item);
+              setQuery('');
+              setSearchAll(false);
               setPath('');
             }}
           >
@@ -300,7 +346,7 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
       <section className={`${styles.panel} ${styles.nasMain}`} aria-label="Nội dung thư mục" {...dropZone<HTMLElement>('panel', path)}>
         <div className={styles.nasToolbar}>
           <nav className={styles.nasCrumbs} aria-label="Đường dẫn">
-            <button type="button" onClick={() => setPath('')} {...dropZone<HTMLButtonElement>('crumb:', '')}>
+            <button type="button" onClick={() => enter('')} {...dropZone<HTMLButtonElement>('crumb:', '')}>
               {share?.label}
             </button>
             {segments.map((segment, index) => {
@@ -308,13 +354,32 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
               return (
                 <span key={target}>
                   <span aria-hidden="true">›</span>
-                  <button type="button" onClick={() => setPath(target)} {...dropZone<HTMLButtonElement>(`crumb:${target}`, target)}>
+                  <button type="button" onClick={() => enter(target)} {...dropZone<HTMLButtonElement>(`crumb:${target}`, target)}>
                     {segment}
                   </button>
                 </span>
               );
             })}
           </nav>
+          <div className={styles.nasSearch} role="search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              maxLength={100}
+              placeholder={path && !searchAll ? `Tìm tệp, thư mục trong ${segments[segments.length - 1]}…` : `Tìm tệp, thư mục trong ${share?.label ?? 'kho'}…`}
+              aria-label="Tìm tệp, thư mục theo tên"
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setQuery('');
+              }}
+            />
+            {query ? (
+              <button type="button" className={styles.nasSearchClear} aria-label="Xoá từ khoá" onClick={() => setQuery('')}>
+                <X size={14} />
+              </button>
+            ) : null}
+          </div>
           <div className={styles.storageActions}>
             <button type="button" className={styles.buttonGhost} disabled={loading} onClick={refresh}>
               Làm mới
@@ -338,13 +403,37 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
         </div>
 
         {progress ? <p role="status">{progress}</p> : null}
-        {listError ? <p className={styles.alert}>{listError}</p> : null}
+        {inSearch ? (
+          <div className={styles.nasSearchBar} role="status">
+            <span>
+              {searching
+                ? `Đang tìm “${term}”…`
+                : found
+                  ? `${found.entries.length}${found.truncated ? '+' : ''} kết quả cho “${found.query}” trong ${found.path ? found.path.split('/').pop() : share?.label}`
+                  : null}
+            </span>
+            {path ? (
+              <button type="button" className={styles.buttonSmall} onClick={() => setSearchAll((current) => !current)}>
+                {searchAll ? `Chỉ tìm trong ${segments[segments.length - 1]}` : `Tìm trong cả ${share?.label}`}
+              </button>
+            ) : null}
+            <button type="button" className={styles.buttonSmall} onClick={() => setQuery('')}>
+              Xong, về thư mục
+            </button>
+          </div>
+        ) : null}
+        {inSearch && found?.truncated && !searching ? (
+          <p className={styles.notice}>Chưa hiện hết kết quả. Gõ thêm từ khoá hoặc mở thư mục con rồi tìm lại để thu hẹp.</p>
+        ) : null}
+        {searchError ? <p className={styles.alert}>{searchError}</p> : null}
+        {listError && !inSearch ? <p className={styles.alert}>{listError}</p> : null}
 
         <div className={styles.tableScroll}>
           <table className={styles.storageTable}>
             <thead>
               <tr>
                 <th>Tên</th>
+                {inSearch ? <th>Vị trí</th> : null}
                 <th>Sửa đổi</th>
                 <th className={styles.number}>Dung lượng</th>
                 <th aria-label="Thao tác" />
@@ -355,8 +444,8 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
                 <tr
                   key={entry.path}
                   className={styles.nasRow}
-                  {...dragRow(entry)}
-                  {...(entry.isDir ? dropZone<HTMLTableRowElement>(`row:${entry.path}`, entry.path) : {})}
+                  {...(inSearch ? {} : dragRow(entry))}
+                  {...(entry.isDir && !inSearch ? dropZone<HTMLTableRowElement>(`row:${entry.path}`, entry.path) : {})}
                 >
                   <td>
                     <button type="button" className={styles.nasEntry} disabled={!entry.isDir && !canDownload && !PREVIEWABLE.test(entry.name)} onClick={() => void openEntry(entry)} title={entry.name}>
@@ -364,16 +453,26 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
                       <span>{entry.name}</span>
                     </button>
                   </td>
+                  {inSearch ? (
+                    <td className={styles.nasLocation} title={parentOf(entry.path) || share?.label}>
+                      {parentOf(entry.path) || share?.label}
+                    </td>
+                  ) : null}
                   <td>{entry.modifiedAt ? new Date(entry.modifiedAt).toLocaleString('vi-VN') : ''}</td>
                   <td className={styles.number}>{entry.isDir || entry.sizeBytes === undefined ? '' : formatBytes(entry.sizeBytes)}</td>
                   <td>
                     <div className={styles.nasRowActions}>
+                      {inSearch && !entry.isDir ? (
+                        <button type="button" className={styles.buttonSmall} title="Mở thư mục chứa tệp này" onClick={() => enter(parentOf(entry.path))}>
+                          <FolderOpen size={13} /> Mở vị trí
+                        </button>
+                      ) : null}
                       {!entry.isDir && canDownload ? (
                         <button type="button" className={styles.buttonSmall} onClick={() => void download(entry)}>
                           Tải về
                         </button>
                       ) : null}
-                      {canWrite ? (
+                      {canWrite && !inSearch ? (
                         <>
                           <button type="button" className={styles.buttonSmall} onClick={() => openDialog({ kind: 'rename', entry })}>
                             Đổi tên
@@ -396,7 +495,14 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
                   </td>
                 </tr>
               ))}
-              {!loading && entries.length === 0 && !listError ? (
+              {inSearch && !searching && !searchError && found && entries.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className={styles.nasEmpty}>
+                    Không thấy tệp hay thư mục nào có tên chứa “{found.query}”. Thử gõ ngắn hơn, hoặc bấm “Tìm trong cả {share?.label}”.
+                  </td>
+                </tr>
+              ) : null}
+              {!inSearch && !loading && entries.length === 0 && !listError ? (
                 <tr>
                   <td colSpan={4} className={styles.nasEmpty}>
                     {canWrite ? 'Thư mục trống. Kéo thả tệp hoặc thư mục vào đây để tải lên.' : 'Thư mục trống.'}
@@ -406,8 +512,8 @@ export function NasView({ canDownload = false }: { readonly canDownload?: boolea
             </tbody>
           </table>
         </div>
-        {loading ? <p className={styles.muted}>Đang tải…</p> : null}
-        {listing && listing.offset + listing.entries.length < listing.total && share ? (
+        {loading && !inSearch ? <p className={styles.muted}>Đang tải…</p> : null}
+        {!inSearch && listing && listing.offset + listing.entries.length < listing.total && share ? (
           <button type="button" className={styles.buttonGhost} disabled={loading} onClick={() => void load(share, path, listing.entries.length)}>
             Xem thêm ({listing.total - listing.entries.length} mục)
           </button>

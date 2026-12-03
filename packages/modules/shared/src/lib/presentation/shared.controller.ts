@@ -180,6 +180,11 @@ export class SharedController {
     return this.execute(() => this.nas.list(this.actor(request), share, path, offset, limit));
   }
 
+  @Get('nas/shares/:share/search')
+  nasSearch(@Req() request: SharedRequest, @Param('share') share: string, @Query('path') path?: string, @Query('q') query?: string) {
+    return this.execute(() => this.nas.search(this.actor(request), share, path, query));
+  }
+
   @Get('nas/shares/:share/download')
   nasDownload(
     @Req() request: SharedRequest,
