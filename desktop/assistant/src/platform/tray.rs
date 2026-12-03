@@ -442,13 +442,17 @@ impl App {
             self.fallback.push((item.id().clone(), action));
             let _ = menu.append(&item);
         }
-        let hwnd = self.bubble.as_ref().map(|b| b.hwnd().0 as isize);
-        if let Some(hwnd) = hwnd {
-            unsafe {
+        match self.bubble.as_ref().map(|b| b.hwnd().0 as isize) {
+            Some(hwnd) => unsafe {
                 menu.show_context_menu_for_hwnd(hwnd, None);
+            },
+            // Không có biểu tượng nổi (hiếm): mở trang thông báo trên web thay vì thay menu của khay.
+            None => {
+                self.fallback.clear();
+                if let Some(url) = self.web("/dashboard") {
+                    toast::open_url(&url);
+                }
             }
-        } else if let Some(tray) = &self.tray {
-            tray.set_menu(Some(Box::new(menu)));
         }
     }
 
