@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Thông báo SVN ERP</title>
+<style>
+/*{{FONTS}}*/
+  /* Bộ màu và cỡ chữ theo SVN ERP: xanh thương hiệu, nền xám nhạt, chữ #18181b, font Be Vietnam Pro, thân chữ 14px. */
+  :root {
+    color-scheme: light;
+    --brand: #0167d9; --brand-strong: #0044cb; --brand-soft: #e8f1fd; --brand-ring: rgb(1 103 217 / 28%);
+    --bg: #f6f7f9; --surface: #ffffff; --line: #eef0f3; --line-strong: #e1e4ea;
+    --text: #18181b; --text-sub: #4b5563; --text-muted: #6b7280;
+    --danger: #dc2626; --danger-soft: #fee2e2; --danger-text: #b91c1c;
+    --ok: #16a34a; --warn: #d97706; --warn-soft: #fef3c7; --warn-text: #92400e;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgb(16 24 40 / 5%), 0 1px 3px rgb(16 24 40 / 4%);
+    --font: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, 'Noto Sans', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 400 14px/1.5 var(--font); display: flex; flex-direction: column; overflow: hidden; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---- đầu cửa sổ: logo + tên + hai nút ---- */
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  header img { width: 30px; height: 30px; border-radius: 8px; flex: none; }
+  .brand { flex: 1; min-width: 0; line-height: 1.2; }
+  .brand strong { display: block; font-size: 15px; font-weight: 700; letter-spacing: -0.1px; }
+  .brand span { display: block; font-size: 12px; color: var(--text-muted); margin-top: 1px; }
+  .icon-btn { border: 0; background: transparent; border-radius: 8px; width: 34px; height: 34px; display: grid; place-items: center; color: var(--text-muted); transition: background .12s, color .12s; }
+  .icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--brand-soft); color: var(--brand); }
+
+  .banner { margin: 10px 14px 0; padding: 9px 12px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn-text); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+  .banner button { margin-left: auto; border: 1px solid currentColor; background: transparent; border-radius: 7px; padding: 3px 11px; white-space: nowrap; font-weight: 600; }
+
+  /* ---- ba tab dạng viên thuốc như thanh tab của ERP, kèm số chưa đọc ---- */
+  nav { display: flex; gap: 2px; margin: 12px 14px 0; padding: 3px; background: #eceef2; border-radius: 11px; }
+  nav button { flex: 1; min-width: 0; border: 0; background: transparent; padding: 7px 4px; border-radius: 8px; color: var(--text-sub); font-weight: 500; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; transition: background .12s, color .12s; }
+  nav button:hover { color: var(--text); }
+  nav button[aria-selected="true"] { background: var(--surface); color: var(--brand); font-weight: 600; box-shadow: 0 1px 3px rgb(16 24 40 / 10%); }
+  nav .count { background: var(--danger-soft); color: var(--danger-text); border-radius: 999px; font-size: 11px; font-weight: 700; min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center; }
+
+  .toolbar { display: flex; align-items: center; padding: 10px 16px 0; min-height: 34px; }
+  .toolbar .spacer { flex: 1; }
+  .link-btn { border: 0; background: transparent; color: var(--brand); padding: 4px 8px; margin-right: -8px; border-radius: 7px; font-size: 13px; font-weight: 500; }
+  .link-btn:hover { background: var(--brand-soft); }
+  .link-btn[disabled] { color: #aeb4bf; cursor: default; background: transparent; }
+
+  /* ---- danh sách ---- */
+  main { flex: 1; overflow-y: auto; padding: 0 14px 14px; }
+  main::-webkit-scrollbar { width: 8px; }
+  main::-webkit-scrollbar-thumb { background: #d6dae1; border-radius: 8px; border: 2px solid var(--bg); }
+  .day { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-muted); font-weight: 600; padding: 14px 2px 7px; }
+  .item { display: flex; gap: 12px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 11px 12px; margin-bottom: 7px; box-shadow: var(--shadow); position: relative; transition: border-color .12s, box-shadow .12s, transform .12s; }
+  .item:hover { border-color: #c9d6ee; box-shadow: 0 2px 8px rgb(16 24 40 / 8%); }
+  .item:active { transform: translateY(1px); }
+  .item.unread { border-color: #cfe0f8; background: linear-gradient(0deg, var(--surface), var(--surface)) padding-box; }
+  .item.unread::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand); }
+  .badge { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
+  .badge.chat { background: #e0f7f4; color: #0f766e; }
+  .badge.work_chat { background: #f1ecfd; color: #6d3fc9; }
+  .item .text { flex: 1; min-width: 0; }
+  .item .title { font-weight: 500; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .item.unread .title { font-weight: 700; }
+  .item .body { color: var(--text-sub); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .item.read .title, .item.read .body { color: var(--text-sub); }
+  .item .side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding-top: 1px; }
+  .item .time { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+  .item.unread .time { color: var(--brand); font-weight: 600; }
+  .item .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); }
+
+  .more { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 8px 4px; color: var(--text-muted); font-size: 12.5px; }
+  .more .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--brand-soft); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+  .more button { border: 0; background: transparent; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
+  .more button:hover { background: var(--brand-soft); }
+  .more.end { padding-top: 18px; font-size: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .more .spin { animation: none; } }
+
+  .empty { text-align: center; color: var(--text-muted); padding: 52px 24px; }
+  .empty .ring { width: 56px; height: 56px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; margin: 0 auto 14px; }
+  .empty .ring svg { width: 26px; height: 26px; }
+  .empty strong { display: block; color: var(--text); font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+
+  /* ---- liên kết tài khoản ---- */
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 20px; margin: 16px 0; box-shadow: var(--shadow); text-align: center; }
+  .panel img { width: 52px; height: 52px; border-radius: 14px; margin-bottom: 10px; }
+  .panel h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; }
+  .panel p { margin: 6px 0; color: var(--text-sub); font-size: 13.5px; }
+  .primary { background: linear-gradient(180deg, var(--brand), var(--brand-strong)); color: #fff; border: 0; border-radius: 9px; padding: 9px 20px; font-weight: 600; margin-top: 10px; box-shadow: 0 1px 2px rgb(1 68 203 / 35%); }
+  .primary:hover { filter: brightness(1.07); }
+  .ghost { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 9px; padding: 8px 14px; margin: 10px 4px 0; font-weight: 500; color: var(--text-sub); }
+  .ghost:hover { border-color: var(--brand); color: var(--brand); }
+  .code { font: 700 28px/1.2 'Cascadia Mono', Consolas, monospace; letter-spacing: 4px; background: var(--brand-soft); color: var(--brand-strong); border-radius: 10px; padding: 12px 18px; display: inline-block; margin: 10px 0 4px; }
+  .error { color: var(--danger-text); background: var(--danger-soft); border-radius: 8px; padding: 8px 10px; }
+
+  /* ---- cài đặt ---- */
+  .settings { flex: 1; min-height: 0; background: var(--bg); padding: 12px 14px 14px; overflow-y: auto; }
+  .settings .back { border: 0; background: transparent; color: var(--brand); padding: 5px 8px; margin: 0 0 8px -8px; border-radius: 7px; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+  .settings .back:hover { background: var(--brand-soft); }
+  .group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 14px 8px; margin-bottom: 12px; box-shadow: var(--shadow); }
+  .settings h2 { font-size: 12px; margin: 10px 0 4px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .group h2 + .row { border-top: 0; }
+  .row label { flex: 1; cursor: pointer; }
+  .switch { position: relative; width: 38px; height: 22px; flex: none; }
+  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+  .switch span { position: absolute; inset: 0; background: #cdd2db; border-radius: 999px; transition: background .15s; }
+  .switch span::after { content: ''; position: absolute; width: 18px; height: 18px; left: 2px; top: 2px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgb(0 0 0 / 25%); transition: transform .15s; }
+  .switch input:checked + span { background: var(--brand); }
+  .switch input:checked + span::after { transform: translateX(16px); }
+  .switch input:focus-visible + span { box-shadow: 0 0 0 3px var(--brand-ring); }
+  .pause-note { color: var(--warn-text); background: var(--warn-soft); border-radius: 8px; padding: 6px 10px; font-size: 13px; margin: 4px 0 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 4px; }
+  .chips button { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px; padding: 5px 14px; font-size: 13px; font-weight: 500; color: var(--text-sub); }
+  .chips button:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+  .account { display: flex; align-items: center; gap: 10px; padding: 10px 0 4px; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-strong); font-weight: 700; display: grid; place-items: center; flex: none; }
+  .account .who { flex: 1; min-width: 0; line-height: 1.3; }
+  .account .who strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account .who span { font-size: 12px; color: var(--text-muted); }
+  .danger { color: var(--danger-text); border: 1px solid #f5c2c2; background: var(--surface); border-radius: 9px; padding: 7px 14px; font-weight: 500; margin: 8px 0 2px; }
+  .danger:hover { background: var(--danger-soft); }
+
+  footer { padding: 7px 16px; background: var(--surface); border-top: 1px solid var(--line); color: var(--text-muted); font-size: 12px; display: flex; gap: 7px; align-items: center; }
+  footer .led { width: 8px; height: 8px; border-radius: 50%; background: #aeb4bf; flex: none; }
+  footer.online .led { background: var(--ok); box-shadow: 0 0 0 3px rgb(22 163 74 / 18%); }
+  footer.retry .led { background: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <img src="{{LOGO}}" alt="">
+  <div class="brand"><strong>SVN ERP</strong><span>Trợ lý thông báo</span></div>
+  <button class="icon-btn" id="openWeb" title="Mở SVN ERP trên web" aria-label="Mở SVN ERP trên web"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+  <button class="icon-btn" id="settingsBtn" title="Cài đặt" aria-label="Cài đặt" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<div id="banner" class="banner" hidden></div>
+<nav role="tablist" id="tabs"></nav>
+<div class="toolbar"><span class="spacer"></span><button class="link-btn" id="markAll">Đánh dấu đã đọc tất cả</button></div>
+<main id="list" role="tabpanel"></main>
+<section class="settings" id="settings" hidden aria-label="Cài đặt"></section>
+<footer id="status"><span class="led"></span><span id="statusText">Đang tải…</span></footer>
+
+<script>
+(function () {
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var isMock = params.get('mock') === '1' || !(window.ipc && window.ipc.postMessage);
+  var state = null;
+  var tab = 'notification';
+  var showSettings = false;
+
+  // ---- gửi lệnh sang Rust (hoặc giả lập khi chạy trong trình duyệt) ----
+  function post(command) {
+    if (isMock) { mockHandle(command); return; }
+    window.ipc.postMessage(JSON.stringify(command));
+  }
+
+  // ---- tiện ích ----
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (key) {
+      if (key === 'class') node.className = attrs[key];
+      else if (key === 'text') node.textContent = attrs[key];
+      else if (key === 'html') node.innerHTML = attrs[key];
+      else if (key.indexOf('on') === 0) node.addEventListener(key.slice(2), attrs[key]);
+      else node.setAttribute(key, attrs[key]);
+    });
+    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
+    return node;
+  }
+  // Biểu tượng nét mảnh như bộ icon của ERP (chuông, tin nhắn, cặp việc).
+  var ICONS = {
+    notification: '<svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+    chat: '<svg class="i" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.7-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5z"/></svg>',
+    work_chat: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M3 13h18"/></svg>',
+    inbox: '<svg class="i" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/></svg>',
+    back: '<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M15 18l-6-6 6-6"/></svg>'
+  };
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function dayKey(date) { return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()); }
+  function dayLabel(date, now) {
+    var today = dayKey(now);
+    var yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    var key = dayKey(date);
+    if (key === today) return 'Hôm nay';
+    if (key === yesterday) return 'Hôm qua';
+    return pad(date.getDate()) + '/' + pad(date.getMonth() + 1) + '/' + date.getFullYear();
+  }
+  function timeLabel(date) { return pad(date.getHours()) + ':' + pad(date.getMinutes()); }
+  // Mới thì nói "vừa xong / N phút trước", cũ hơn một giờ thì giờ:phút.
+  function ago(date, now) {
+    var minutes = Math.floor((now.getTime() - date.getTime()) / 60000);
+    if (minutes < 1) return 'Vừa xong';
+    if (minutes < 60) return minutes + ' phút trước';
+    return timeLabel(date);
+  }
+  function initials(name) {
+    var parts = String(name || '?').trim().split(/\s+/);
+    return (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : parts[0].slice(0, 2)).toUpperCase();
+  }
+
+  // ---- vẽ ----
+  function render() {
+    if (!state) return;
+    renderBanner();
+    var linked = state.linked;
+    document.getElementById('tabs').hidden = !linked || showSettings;
+    document.querySelector('.toolbar').hidden = !linked || showSettings;
+    document.getElementById('list').hidden = showSettings;
+    renderTabs();
+    renderList();
+    renderSettings();
+    renderStatus();
+  }
+
+  function renderBanner() {
+    var banner = document.getElementById('banner');
+    banner.textContent = '';
+    if (state.linked && state.paused) {
+      banner.hidden = false;
+      var until = new Date(state.pausedUntil * 1000);
+      banner.appendChild(el('span', { text: 'Đang tạm dừng báo tới ' + timeLabel(until) + ' ' + pad(until.getDate()) + '/' + pad(until.getMonth() + 1) + '. Thông báo vẫn được ghi vào danh sách.' }));
+      banner.appendChild(el('button', { text: 'Báo lại', onclick: function () { post({ cmd: 'resume' }); } }));
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  function renderTabs() {
+    var tabs = document.getElementById('tabs');
+    tabs.textContent = '';
+    state.categories.forEach(function (category) {
+      var button = el('button', { role: 'tab', 'aria-selected': String(category.id === tab), onclick: function () { tab = category.id; document.getElementById('list').scrollTop = 0; render(); } }, [
+        el('span', { text: category.label }),
+        category.unread > 0 ? el('span', { class: 'count', text: category.unread > 99 ? '99+' : String(category.unread), 'aria-label': category.unread + ' chưa đọc' }) : null
+      ]);
+      tabs.appendChild(button);
+    });
+  }
+
+  function currentCategory() {
+    return state.categories.filter(function (c) { return c.id === tab; })[0] || state.categories[0];
+  }
+
+  // Danh sách chỉ có một cửa sổ 30 mục; kéo gần cuối thì xin thêm. `requested` chặn xin lặp khi chưa có mục mới về
+  // (lỗi mạng, hết dữ liệu); bấm "Thử tải thêm" là xoá chặn để xin lại.
+  var requested = {};
+  var moreObserver = null;
+  function askMore(category) {
+    requested[category.id] = category.items.length;
+    post({ cmd: 'more', category: category.id });
+  }
+
+  function renderMoreRow(list, category) {
+    if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
+    if (category.loadingMore) {
+      list.appendChild(el('div', { class: 'more', role: 'status' }, [el('span', { class: 'spin', 'aria-hidden': 'true' }), el('span', { text: 'Đang tải thêm…' })]));
+      return;
+    }
+    if (!category.hasMore) {
+      if (category.items.length > 30) list.appendChild(el('div', { class: 'more end', text: 'Đã hiện hết thông báo' }));
+      return;
+    }
+    var stalled = requested[category.id] === category.items.length;
+    var row = el('div', { class: 'more' }, stalled ? [el('button', { text: 'Thử tải thêm', onclick: function () { askMore(category); } })] : []);
+    list.appendChild(row);
+    if (stalled || typeof IntersectionObserver === 'undefined') {
+      if (!stalled) row.appendChild(el('button', { text: 'Xem thêm', onclick: function () { askMore(category); } }));
+      return;
+    }
+    moreObserver = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) {
+        moreObserver.disconnect(); moreObserver = null;
+        askMore(category);
+      }
+    }, { root: list, rootMargin: '0px 0px 160px 0px' });
+    moreObserver.observe(row);
+  }
+
+  function renderList() {
+    var list = document.getElementById('list');
+    var scrollTop = list.scrollTop;
+    list.textContent = '';
+    if (moreObserver) { moreObserver.disconnect(); moreObserver = null; }
+    var markAll = document.getElementById('markAll');
+    if (!state.linked) { renderLinkPanel(list); markAll.disabled = true; return; }
+    var category = currentCategory();
+    markAll.disabled = category.unread === 0;
+    if (category.items.length === 0) {
+      var hint = { notification: 'Giao việc, duyệt hồ sơ, lịch điều xe… sẽ hiện ở đây.', chat: 'Tin nhắn chat công ty, 1-1 và nhóm sẽ hiện ở đây.', work_chat: 'Tin nhắn trong công việc, dự án và khi bạn được nhắc tên sẽ hiện ở đây.' }[category.id] || '';
+      list.appendChild(el('div', { class: 'empty' }, [el('div', { class: 'ring', html: ICONS.inbox }), el('strong', { text: 'Chưa có thông báo nào' }), el('span', { text: hint })]));
+      return;
+    }
+    var now = new Date(state.nowSecs * 1000);
+    var lastDay = '';
+    category.items.forEach(function (item) {
+      var date = new Date(item.occurredAt);
+      if (isNaN(date.getTime())) date = now;
+      var key = dayKey(date);
+      if (key !== lastDay) { lastDay = key; list.appendChild(el('div', { class: 'day', text: dayLabel(date, now) })); }
+      var texts = [el('div', { class: 'title', text: item.title })];
+      if (item.body) texts.push(el('div', { class: 'body', text: item.body }));
+      list.appendChild(el('button', { class: 'item ' + (item.read ? 'read' : 'unread'), title: item.title, onclick: function () { post({ cmd: 'open', id: item.id }); } }, [
+        el('span', { class: 'badge ' + category.id, 'aria-hidden': 'true', html: ICONS[category.id] || ICONS.notification }),
+        el('span', { class: 'text' }, texts),
+        el('span', { class: 'side' }, [
+          el('span', { class: 'time', text: ago(date, now) }),
+          item.read ? null : el('span', { class: 'dot', 'aria-label': 'Chưa đọc' })
+        ])
+      ]));
+    });
+    renderMoreRow(list, category);
+    // Dựng lại danh sách làm chiều cao tụt về 0 trong chốc lát: trả lại vị trí cuộn để đang đọc không bị nhảy lên đầu.
+    list.scrollTop = scrollTop;
+  }
+
+  function renderLinkPanel(list) {
+    var link = state.link || { state: 'idle' };
+    var panel = el('div', { class: 'panel' }, [el('img', { src: document.querySelector('header img').getAttribute('src'), alt: '' })]);
+    if (link.state === 'waiting') {
+      panel.appendChild(el('h2', { text: 'Đang chờ bạn đồng ý trên web' }));
+      panel.appendChild(el('p', { text: 'Trình duyệt đã mở trang xác nhận. Kiểm tra mã dưới đây khớp với mã trên trang rồi bấm “Đồng ý”.' }));
+      panel.appendChild(el('div', { class: 'code', text: link.userCode }));
+      panel.appendChild(el('div', {}, [
+        el('button', { class: 'ghost', text: 'Mở lại trang xác nhận', onclick: function () { post({ cmd: 'link' }); } }),
+        el('button', { class: 'ghost', text: 'Huỷ', onclick: function () { post({ cmd: 'cancelLink' }); } })
+      ]));
+    } else {
+      panel.appendChild(el('h2', { text: 'Liên kết tài khoản SVN ERP' }));
+      panel.appendChild(el('p', { text: 'Trợ lý sẽ báo thông báo, chat nội bộ và chat công việc của bạn ngay khi bạn không mở web. Bấm vào thông báo để mở đúng sự kiện.' }));
+      if (link.state === 'failed') panel.appendChild(el('p', { class: 'error', text: link.message }));
+      panel.appendChild(el('button', { class: 'primary', text: link.state === 'failed' ? 'Thử lại' : 'Liên kết tài khoản', onclick: function () { post({ cmd: 'link' }); } }));
+    }
+    list.appendChild(panel);
+  }
+
+  function toggle(id, label, checked, onChange) {
+    var input = el('input', { type: 'checkbox', id: id, role: 'switch' });
+    input.checked = checked;
+    input.addEventListener('change', function () { onChange(input.checked); });
+    return el('div', { class: 'row' }, [el('label', { for: id, text: label }), el('span', { class: 'switch' }, [input, el('span')])]);
+  }
+
+  function renderSettings() {
+    var box = document.getElementById('settings');
+    box.hidden = !showSettings;
+    document.getElementById('settingsBtn').setAttribute('aria-expanded', String(showSettings));
+    if (!showSettings) return;
+    box.textContent = '';
+    box.appendChild(el('button', { class: 'back', onclick: function () { showSettings = false; render(); } }, [el('span', { html: ICONS.back }), el('span', { text: 'Quay lại danh sách' })]));
+    if (state.linked) {
+      var alerts = el('div', { class: 'group' }, [el('h2', { text: 'Hiện thông báo Windows cho' })]);
+      state.categories.forEach(function (category) {
+        alerts.appendChild(toggle('alert-' + category.id, category.label, category.alert, function (value) { post({ cmd: 'setAlert', category: category.id, enabled: value }); }));
+      });
+      box.appendChild(alerts);
+
+      var pause = el('div', { class: 'group' }, [el('h2', { text: 'Tạm dừng báo' })]);
+      if (state.paused) pause.appendChild(el('div', { class: 'pause-note', text: 'Đang tạm dừng. Thông báo vẫn vào danh sách.' }));
+      var chips = el('div', { class: 'chips' });
+      chips.appendChild(el('button', { text: '1 giờ', onclick: function () { post({ cmd: 'pauseMinutes', minutes: 60 }); } }));
+      chips.appendChild(el('button', { text: 'Tới sáng mai', onclick: function () {
+        var now = new Date(); var morning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8, 0, 0);
+        post({ cmd: 'pauseUntil', ts: Math.floor(morning.getTime() / 1000) });
+      } }));
+      if (state.paused) chips.appendChild(el('button', { text: 'Báo lại ngay', onclick: function () { post({ cmd: 'resume' }); } }));
+      pause.appendChild(chips);
+      box.appendChild(pause);
+    }
+    var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
+    general.appendChild(toggle('autostart', 'Tự chạy khi bật máy', state.autostart, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
+    box.appendChild(general);
+    if (state.linked) {
+      var account = el('div', { class: 'group' }, [el('h2', { text: 'Tài khoản' })]);
+      account.appendChild(el('div', { class: 'account' }, [
+        el('span', { class: 'avatar', text: initials(state.accountName) }),
+        el('span', { class: 'who' }, [el('strong', { text: state.accountName || 'Đã liên kết tài khoản' }), el('span', { text: 'Máy này đang nhận thông báo của tài khoản' })])
+      ]));
+      account.appendChild(el('button', { class: 'danger', text: 'Gỡ liên kết máy này', onclick: function () {
+        if (!isMock && !window.confirm('Gỡ liên kết máy này? Danh sách thông báo trên máy sẽ bị xoá và bạn không còn nhận thông báo ở đây.')) return;
+        post({ cmd: 'unlink' });
+      } }));
+      box.appendChild(account);
+    }
+  }
+
+  function renderStatus() {
+    var footer = document.getElementById('status');
+    var text = document.getElementById('statusText');
+    var online = state.linked && state.connected;
+    footer.className = online ? 'online' : state.linked ? 'retry' : '';
+    text.textContent = !state.linked ? 'Chưa liên kết tài khoản' : online ? 'Đã kết nối' + (state.accountName ? ' · ' + state.accountName : '') : 'Đang kết nối lại…';
+  }
+
+  document.getElementById('settingsBtn').addEventListener('click', function () { showSettings = !showSettings; render(); });
+  document.getElementById('openWeb').addEventListener('click', function () { post({ cmd: 'openWeb' }); });
+  document.getElementById('markAll').addEventListener('click', function () { post({ cmd: 'markAll', category: tab }); });
+  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') { if (showSettings) { showSettings = false; render(); } else { post({ cmd: 'close' }); } } });
+
+  // Rust gọi hàm này mỗi khi trạng thái đổi.
+  window.assistant = { update: function (snapshot) { state = snapshot; render(); } };
+
+  // ---- dữ liệu giả để xem giao diện trong trình duyệt (?mock=1) ----
+  function mockHandle(command) {
+    var m = window.__mock;
+    if (command.cmd === 'markAll') { m.categories.forEach(function (c) { if (c.id === command.category) c.items.forEach(function (i) { i.read = true; }); }); }
+    if (command.cmd === 'open') { m.categories.forEach(function (c) { c.items.forEach(function (i) { if (i.id === command.id) i.read = true; }); }); }
+    if (command.cmd === 'setAlert') { m.categories.forEach(function (c) { if (c.id === command.category) c.alert = command.enabled; }); }
+    if (command.cmd === 'pauseMinutes') { m.paused = true; m.pausedUntil = m.nowSecs + command.minutes * 60; }
+    if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }
+    if (command.cmd === 'resume') { m.paused = false; m.pausedUntil = null; }
+    if (command.cmd === 'setAutostart') m.autostart = command.enabled;
+    if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
+    if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
+    if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
+    if (command.cmd === 'more') {
+      var target = m.categories.filter(function (c) { return c.id === command.category; })[0];
+      if (target && target.full && !target.loadingMore) {
+        target.loadingMore = true;
+        window.assistant.update(JSON.parse(JSON.stringify(m)));
+        setTimeout(function () {
+          if (params.get('fail') === '1' && !m.failedOnce) { m.failedOnce = true; target.loadingMore = false; }
+          else { target.window += 30; target.loadingMore = false; }
+          target.items = target.full.slice(0, target.window);
+          target.hasMore = target.window < target.full.length;
+          window.assistant.update(JSON.parse(JSON.stringify(m)));
+        }, 700);
+        return;
+      }
+    }
+    m.categories.forEach(function (c) { c.unread = c.items.filter(function (i) { return !i.read; }).length; });
+    m.unreadTotal = m.categories.reduce(function (sum, c) { return sum + c.unread; }, 0);
+    window.assistant.update(JSON.parse(JSON.stringify(m)));
+  }
+
+  function mockData() {
+    var now = Math.floor(Date.now() / 1000);
+    function iso(offsetSecs) { return new Date((now - offsetSecs) * 1000).toISOString(); }
+    var long = 'Đề nghị thanh toán số 2026-PTPM-0001-CV006 “Thanh toán 50% chi phí thiết kế PCB hoàn thiện thiết bị Gateway ESP triển khai dự án Giám Sát Nguyên Anh Group” đang chờ Kế toán trưởng duyệt, quá hạn SLA 3 giờ ';
+    var data = {
+      linked: true, connected: true, accountName: 'Nguyễn Văn An', link: { state: 'idle' }, unreadTotal: 0,
+      paused: false, pausedUntil: null, autostart: true, nowSecs: now,
+      categories: [
+        { id: 'notification', label: 'Thông báo', unread: 0, alert: true, items: [
+          { id: 'n1', title: 'Hồ sơ chờ bạn duyệt: PR-20261203-A099E3', body: 'Bước “Kế toán trưởng duyệt” đang chờ bạn xử lý.', occurredAt: iso(120), read: false },
+          { id: 'n2', title: long, body: long + long, occurredAt: iso(3600), read: false },
+          { id: 'n3', title: 'Lịch điều xe mới: 43A-123.45', body: 'Xe 43A-123.45 · 14:00 hôm nay · Đà Nẵng → Hội An', occurredAt: iso(5 * 3600), read: true },
+          { id: 'n4', title: 'Bạn được giao một công việc', body: 'Kiểm tra hồ sơ thanh toán tháng 12', occurredAt: iso(26 * 3600), read: true },
+          { id: 'n5', title: 'Hợp đồng sắp hết hạn', body: '', occurredAt: iso(9 * 86400), read: true }
+        ] },
+        { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [
+          { id: 'c1', title: 'Trần Thùy Uyên · Nhóm kế toán', body: 'Chị xem giúp em phiếu chi này nhé', occurredAt: iso(300), read: false },
+          { id: 'c2', title: 'Lê Thị Tố Nga', body: 'Đã gửi một ảnh', occurredAt: iso(7200), read: false }
+        ] },
+        { id: 'work_chat', label: 'Chat công việc', unread: 0, alert: false, items: [] }
+      ]
+    };
+    if (params.get('many') === '1') {
+      var first = data.categories[0];
+      first.full = first.items.slice();
+      for (var k = 0; k < 95; k += 1) first.full.push({ id: 'old' + k, title: 'Thông báo cũ số ' + (k + 1), body: 'Nội dung thông báo cũ để thử cuộn tải dần.', occurredAt: iso(10 * 86400 + k * 7200), read: true });
+      first.window = 30; first.items = first.full.slice(0, 30); first.hasMore = true; first.loadingMore = false;
+    }
+    data.categories.forEach(function (c) { c.unread = c.items.filter(function (i) { return !i.read; }).length; });
+    data.unreadTotal = data.categories.reduce(function (sum, c) { return sum + c.unread; }, 0);
+    return data;
+  }
+
+  if (isMock) {
+    window.__mock = mockData();
+    var scenario = params.get('scenario');
+    if (scenario === 'unlinked') window.__mock.linked = false;
+    if (scenario === 'waiting') { window.__mock.linked = false; window.__mock.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
+    if (scenario === 'failed') { window.__mock.linked = false; window.__mock.link = { state: 'failed', message: 'Mã liên kết đã hết hạn. Hãy thử lại.' }; }
+    if (scenario === 'offline') window.__mock.connected = false;
+    if (scenario === 'paused') { window.__mock.paused = true; window.__mock.pausedUntil = window.__mock.nowSecs + 3600; }
+    if (scenario === 'empty') window.__mock.categories.forEach(function (c) { c.items = []; c.unread = 0; });
+    if (params.get('settings') === '1') showSettings = true;
+    if (params.get('tab')) tab = params.get('tab');
+    window.assistant.update(JSON.parse(JSON.stringify(window.__mock)));
+  } else {
+    post({ cmd: 'ready' });
+  }
+})();
+</script>
+</body>
+</html>

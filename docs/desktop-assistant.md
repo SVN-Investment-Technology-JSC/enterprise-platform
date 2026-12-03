@@ -84,6 +84,15 @@ GET    B/api/auth/v1/desktop/devices                → [{ id, deviceName, appVe
 DELETE B/api/auth/v1/desktop/devices/:id            → 204 (gỡ máy: server ngắt kết nối và vô hiệu khoá ngay)
 ```
 
+**e. Máy tự gỡ chính nó** (không cookie; xác thực bằng khoá thiết bị)
+
+```
+DELETE B/api/auth/v1/desktop/devices/self           Authorization: Bearer <khoá thiết bị>   → 204 (khoá sai/đã gỡ → 401)
+```
+
+App gọi khi người dùng bấm "Gỡ liên kết máy này" và khi liên kết lại (gỡ bằng khoá cũ sau khi đã có khoá mới). Best-effort: chờ tối đa ~5 giây,
+lỗi mạng/401/5xx vẫn xoá khoá cục bộ. Khi đổi mã, server cũng tự gỡ khoá cũ của chính người đó có cùng `deviceName`.
+
 Mỗi người tối đa **5 máy**; vượt thì máy cũ nhất bị gỡ khi liên kết máy mới.
 
 ### 1b. Cài đặt một chạm từ web (đường chính)
@@ -136,6 +145,14 @@ Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa t�
 5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
 
 Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.
+
+### 1e. Gỡ liên kết và liên kết lại
+
+- `DELETE /api/auth/v1/desktop/devices/self` (Authorization: Bearer khoá thiết bị, không cần cookie) → `204`; khoá sai hoặc đã gỡ → `401`.
+  App gọi khi người dùng chọn "Gỡ liên kết máy này" hoặc khi liên kết lại sang tài khoản khác (bằng khoá cũ), nền, chờ tối đa 5 giây,
+  lỗi chỉ ghi nhật ký; khoá cục bộ luôn bị xoá ngay.
+- Khi đổi mã lấy khoá (`link-requests/token`), server gỡ các máy còn hiệu lực của chính người đó có cùng `deviceName`, nên cài lại
+  hay liên kết lại trên cùng một máy không để lại máy trùng trong danh sách. Không đụng máy của người khác trùng tên.
 
 ## 2. Nhận thông báo theo thời gian thực
 
