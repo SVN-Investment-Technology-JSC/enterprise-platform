@@ -80,6 +80,33 @@ integration('Hộp thông báo của trợ lý máy tính (core 0034) trên Post
     expect((await inbox.list('t', who, 'không-phải-uuid', 100)).items).toHaveLength(5);
   });
 
+  it('cuộn xuống tải thêm: trang cũ hơn mốc, lọc theo mục, cũ → mới, báo còn cũ hơn', async () => {
+    const who = randomUUID();
+    for (let index = 1; index <= 7; index += 1) {
+      await inbox.add('t', who, notice(`p${index}`, { title: `Tin ${index}`, category: index % 2 === 0 ? 'chat' : 'work_chat' }));
+    }
+    // Không có mốc: trang mới nhất.
+    const first = await inbox.listOlder('t', who, undefined, undefined, 3);
+    expect(first.items.map((item) => item.title)).toEqual(['Tin 5', 'Tin 6', 'Tin 7']);
+    expect(first.hasMore).toBe(true);
+    // Mốc là mục cũ nhất của trang trước.
+    const second = await inbox.listOlder('t', who, first.items[0].id, undefined, 3);
+    expect(second.items.map((item) => item.title)).toEqual(['Tin 2', 'Tin 3', 'Tin 4']);
+    expect(second.hasMore).toBe(true);
+    const third = await inbox.listOlder('t', who, second.items[0].id, undefined, 3);
+    expect(third.items.map((item) => item.title)).toEqual(['Tin 1']);
+    expect(third.hasMore).toBe(false);
+    // Lọc theo mục: chỉ chat (Tin 2, 4, 6).
+    const chats = await inbox.listOlder('t', who, undefined, 'chat', 2);
+    expect(chats.items.map((item) => item.title)).toEqual(['Tin 4', 'Tin 6']);
+    expect(chats.hasMore).toBe(true);
+    expect((await inbox.listOlder('t', who, chats.items[0].id, 'chat', 2)).items.map((item) => item.title)).toEqual(['Tin 2']);
+    // Mốc lạ hoặc của người khác: không lộ dữ liệu.
+    expect((await inbox.listOlder('t', who, randomUUID(), undefined, 3)).items).toEqual([]);
+    expect((await inbox.listOlder('t', other, first.items[0].id, undefined, 3)).items).toEqual([]);
+    expect((await inbox.listOlder('t', who, 'khong-phai-uuid', undefined, 3)).items).toEqual([]);
+  });
+
   it('dọn: bỏ mục quá 14 ngày và giữ tối đa 500 mục mỗi người', async () => {
     const who = randomUUID();
     await pool.query(

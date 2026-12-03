@@ -283,6 +283,42 @@ export class PostgresAssistantInbox implements AssistantInbox {
     }
   }
 
+  /**
+   * Trang CŨ HƠN (cho cuộn xuống tải thêm): tối đa `limit` mục ngay trước mốc `before` (mới nhất nếu không có mốc), có thể lọc theo
+   * mục. Trả cũ → mới như `list`; `hasMore` = còn mục cũ hơn nữa. Mốc đã bị dọn khỏi hộp thì coi như hết (không đoán).
+   */
+  async listOlder(
+    tenantId: string,
+    userId: string,
+    before: string | undefined,
+    category: AssistantCategory | undefined,
+    limit: number,
+  ): Promise<{ items: AssistantNotice[]; hasMore: boolean }> {
+    const pool = await this.pool(tenantId);
+    const size = Math.min(Math.max(Math.trunc(limit) || 30, 1), 100);
+    try {
+      let pivot: string | null = null;
+      if (before) {
+        const found = UUID.test(before)
+          ? (await pool.query<{ seq: string }>(`SELECT seq::text FROM core_schema.desktop_notices WHERE user_id = $1::uuid AND id = $2::uuid`, [userId, before])).rows[0]
+          : undefined;
+        if (!found) return { items: [], hasMore: false };
+        pivot = found.seq;
+      }
+      const rows = await pool.query<Row>(
+        `SELECT id, category, title, body, link, occurred_at, seq FROM core_schema.desktop_notices
+          WHERE user_id = $1::uuid AND ($2::bigint IS NULL OR seq < $2::bigint) AND ($3::text IS NULL OR category = $3)
+          ORDER BY seq DESC LIMIT $4`,
+        [userId, pivot, category ?? null, size + 1],
+      );
+      const hasMore = rows.rows.length > size;
+      return { items: rows.rows.slice(0, size).reverse().map(toNotice), hasMore };
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === '42P01') return { items: [], hasMore: false };
+      throw error;
+    }
+  }
+
   private async sweep(pool: Pick<Pool, 'query'>, userId: string): Promise<void> {
     await pool.query(
       `DELETE FROM core_schema.desktop_notices
