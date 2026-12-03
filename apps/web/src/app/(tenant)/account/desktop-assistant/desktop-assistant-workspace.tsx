@@ -3,8 +3,7 @@
 import {
   DesktopAssistantApiError,
   DesktopInstallSteps,
-  DesktopSwitchEntry,
-  DesktopSwitchProgress,
+  DesktopSwitchLink,
   Popconfirm,
   approveLinkRequest,
   describeLinkRequest,
@@ -13,8 +12,10 @@ import {
   listDesktopDevices,
   markBrowserLinked,
   normalizeUserCode,
+  isWindowsDesktop,
   revokeDesktopDevice,
   useDesktopInstall,
+  useDesktopSwitch,
   type DesktopDevice,
   type LinkRequestInfo,
 } from '@enterprise-platform/shared-ui';
@@ -23,15 +24,6 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/sonner';
-
-/** Số máy tối đa mỗi người (khớp hợp đồng với máy chủ); máy mới liên kết thì máy cũ nhất bị gỡ. */
-const MAX_DEVICES = 5;
-
-const CATEGORIES = [
-  { name: 'Thông báo', text: 'Giao việc, quy trình, chờ duyệt, lịch, điều xe và mọi thông báo trên chuông.' },
-  { name: 'Chat nội bộ', text: 'Chat công ty, chat 1-1 và chat nhóm, nhắn ngay trong trợ lý.' },
-  { name: 'Chat công việc', text: 'Tin nhắn trong công việc, dự án và khi có người nhắc tên bạn.' },
-] as const;
 
 export function DesktopAssistantWorkspace({ initialCode }: { initialCode?: string }) {
   const [reloadKey, setReloadKey] = useState(0);
@@ -46,11 +38,8 @@ export function DesktopAssistantWorkspace({ initialCode }: { initialCode?: strin
           <ArrowLeft className="size-3.5" aria-hidden />
           Tài khoản của tôi
         </Link>
-        <h1 className="m-0 text-[22px] font-bold tracking-[-0.3px]">Trợ lý SVN ERP cho Windows: chat và thông báo</h1>
-        <p className="m-0 mt-1 text-slate-600">
-          Trợ lý là một biểu tượng nổi trên màn hình Windows: bấm vào để chat nội bộ và chat công việc (đầy đủ như web: tệp, ảnh,
-          đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt.
-        </p>
+        <h1 className="m-0 text-[22px] font-bold tracking-[-0.3px]">Trợ lý desktop ERP</h1>
+        <p className="m-0 mt-1 text-slate-600">Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.</p>
       </div>
 
       {initialCode ? <LinkCard initialCode={initialCode} onLinked={onLinked} /> : null}
@@ -64,7 +53,6 @@ export function DesktopAssistantWorkspace({ initialCode }: { initialCode?: strin
         </details>
       )}
       <DevicesCard reloadKey={reloadKey} />
-      <HowItWorksCard />
     </div>
   );
 }
@@ -127,9 +115,7 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
     return (
       <Card title={done.approved ? 'Đã liên kết' : 'Đã từ chối'} highlight>
         <p role="status" className="m-0 text-slate-700">
-          {done.approved
-            ? `Đã liên kết${where} với tài khoản của bạn. Bạn có thể quay lại trợ lý, nó sẽ tự nhận kết quả sau vài giây.`
-            : `Đã từ chối yêu cầu liên kết${where}. Trợ lý sẽ không nhận thông báo của bạn.`}
+          {done.approved ? `Đã liên kết${where}.` : `Đã từ chối${where}.`}
         </p>
         <div>
           <Button variant="outline" onClick={() => { setDone(undefined); setCode(''); }}>
@@ -142,12 +128,8 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
 
   return (
     <Card
-      title="Liên kết máy với tài khoản"
-      description={
-        fromLink
-          ? 'Một trợ lý đang xin liên kết với tài khoản của bạn. Chỉ đồng ý khi mã dưới đây khớp mã đang hiện trên trợ lý.'
-          : 'Trợ lý đã chạy mà chưa tự liên kết và đang hiện một mã? Nhập mã đó để liên kết máy ấy với tài khoản của bạn.'
-      }
+      title="Liên kết máy"
+      description={fromLink ? 'Chỉ đồng ý khi mã khớp mã trên trợ lý.' : undefined}
       highlight={fromLink}
     >
       <form
@@ -199,46 +181,32 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
 }
 
 function InstallCard({ onLinked }: { onLinked: () => void }) {
-  const { state, start, startSwitch, reset } = useDesktopInstall({ onLinked });
+  const { state, start, reset } = useDesktopInstall({ onLinked });
   const idle = state.phase === 'idle';
   const busy = state.phase === 'starting';
+  // Liên kết chuyển tài khoản chỉ có ý nghĩa trên Windows (có thể đã có trợ lý); mã xin sẵn để bấm là mở app ngay.
+  const [windows, setWindows] = useState(false);
+  useEffect(() => setWindows(isWindowsDesktop(window.navigator.userAgent)), []);
+  const sw = useDesktopSwitch({ enabled: windows && idle, onLinked });
   return (
-    <Card
-      title="Cài trợ lý thông báo"
-      description="Dành cho máy tính Windows 10 và 11 (64-bit). Chạy ở khay hệ thống, rất nhẹ, không cần quyền quản trị."
-      highlight={state.phase !== 'linked'}
-    >
+    <Card title="Cài trợ lý" highlight={state.phase !== 'linked'}>
       {idle || busy ? (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col gap-2">
+          <div>
             <Button size="lg" disabled={busy} onClick={() => void start()}>
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
-              Đồng ý cài trợ lý
-            </Button>
-            <span className="text-[13px] text-slate-500">
-              Bấm một lần: tải bộ cài, mở tệp vừa tải là trợ lý tự cài và tự liên kết với tài khoản này.
-            </span>
-          </div>
-          <DesktopSwitchEntry busy={busy} onSwitch={() => void startSwitch()} />
-        </div>
-      ) : state.mode === 'switch' && (state.phase === 'waiting' || state.phase === 'linked') ? (
-        <div className="flex flex-col gap-3">
-          <DesktopSwitchProgress state={state} onInstall={() => void start()} />
-          <div>
-            <Button variant="outline" onClick={reset}>
-              {state.phase === 'linked' ? 'Xong' : 'Hủy'}
+              Cài trợ lý
             </Button>
           </div>
+          {windows ? <DesktopSwitchLink sw={sw} onInstall={() => void start()} /> : null}
         </div>
       ) : state.phase === 'error' || state.phase === 'expired' ? (
         <div className="flex flex-col gap-3">
           <p role="alert" className="m-0 rounded-lg bg-red-50 px-3 py-2 text-red-700">
-            {state.phase === 'expired'
-              ? 'Đã quá 15 phút mà trợ lý chưa liên kết. Bấm "Thử lại" để lấy mã mới.'
-              : (state.error ?? 'Không bắt đầu được việc cài đặt. Vui lòng thử lại.')}
+            {state.phase === 'expired' ? 'Mã đã hết hạn.' : (state.error ?? 'Không cài được.')}
           </p>
           <div className="flex gap-2">
-            <Button size="lg" onClick={() => void (state.mode === 'switch' ? startSwitch() : start())}>
+            <Button size="lg" onClick={() => void start()}>
               Thử lại
             </Button>
             <Button size="lg" variant="outline" onClick={reset}>
@@ -258,7 +226,6 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
           ) : null}
         </div>
       )}
-      <p className="m-0 text-[13px] text-slate-500">macOS: sắp có.</p>
     </Card>
   );
 }
@@ -299,7 +266,7 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
   }
 
   return (
-    <Card title="Máy đã liên kết" description={`Mỗi người liên kết tối đa ${MAX_DEVICES} máy. Gỡ một máy thì trợ lý trên máy đó ngừng nhận thông báo ngay.`}>
+    <Card title="Máy đã liên kết">
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-red-50 px-3 py-2 text-red-700">
           <span>{error}</span>
@@ -316,7 +283,7 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
       ) : devices.length === 0 ? (
         <div className="flex items-center gap-3 rounded-lg border border-dashed border-slate-300 px-4 py-5 text-slate-600">
           <BellRing className="size-5 flex-none text-slate-400" aria-hidden />
-          <span>Chưa có máy nào liên kết. Tải và cài trợ lý ở trên để nhận thông báo khi bạn không mở ERP.</span>
+          <span>Chưa có máy nào.</span>
         </div>
       ) : (
         <ul className="m-0 flex list-none flex-col divide-y divide-slate-100 p-0">
@@ -343,7 +310,7 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
               </div>
               <Popconfirm
                 title={`Gỡ máy ${device.deviceName}?`}
-                description="Trợ lý trên máy này sẽ ngừng nhận thông báo ngay. Muốn dùng lại thì liên kết lại từ trợ lý."
+                description="Trợ lý trên máy này sẽ ngừng nhận ngay."
                 okText="Gỡ máy"
                 cancelText="Hủy"
                 okType="danger"
@@ -360,35 +327,6 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
           ))}
         </ul>
       )}
-    </Card>
-  );
-}
-
-function HowItWorksCard() {
-  return (
-    <Card title="Trợ lý làm được gì">
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {CATEGORIES.map((category) => (
-          <li key={category.name} className="flex flex-col gap-0.5 rounded-lg bg-slate-50 px-3 py-2">
-            <span className="font-semibold">{category.name}</span>
-            <span className="text-slate-600">{category.text}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="m-0 text-slate-600">
-        Trợ lý chỉ hiện thông báo khi bạn <strong>không mở web ERP</strong>. Đang mở web thì web đã tự báo, trợ lý im lặng nhưng vẫn
-        ghi thông báo vào danh sách riêng của nó để bạn xem lại. Mỗi mục có thể bật hoặc tắt riêng trong cài đặt của trợ lý.
-      </p>
-      <p className="m-0 text-slate-600">
-        <strong>Chat ngay trong trợ lý</strong>: bấm biểu tượng nổi để mở khung có ba tab Thông báo, Chat nội bộ, Chat công việc; gửi tin,
-        ảnh, tệp, kéo thả, dán ảnh, nhắc tên, trả lời, ghim như trên web. Bấm vào thông báo chat là mở đúng cuộc trò chuyện ngay trong
-        trợ lý; thông báo khác (hồ sơ, công việc, lịch) mở đúng trang trên web.
-      </p>
-      <p className="m-0 text-slate-600">
-        <strong>Một tài khoản mỗi máy</strong>: trợ lý gắn cố định với tài khoản đã liên kết, đăng xuất web không tắt trợ lý. Người khác dùng
-        máy này muốn nhận thông báo và chat của mình thì đăng nhập web bằng tài khoản của họ rồi bấm &quot;Chuyển trợ lý sang tài khoản này&quot;;
-        tài khoản cũ sẽ ngừng nhận trên máy này.
-      </p>
     </Card>
   );
 }

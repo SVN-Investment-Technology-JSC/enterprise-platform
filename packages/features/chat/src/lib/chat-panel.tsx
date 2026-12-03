@@ -238,8 +238,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
           <section className={styles.thread}>
             <div className={styles.empty} role="status">
               <Briefcase aria-hidden="true" />
-              <strong>{work.loaded ? 'Chưa có chat công việc' : 'Đang tải chat công việc...'}</strong>
-              {work.loaded ? 'Tài khoản của bạn chưa dùng phân hệ Dự án & Công việc nên chưa có trao đổi công việc nào.' : null}
+              <strong>{work.loaded ? 'Chưa có chat công việc' : 'Đang tải…'}</strong>
             </div>
           </section>
         </div>

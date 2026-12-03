@@ -934,18 +934,21 @@ export function DocumentPanel({
             ))}
           </ul>
 
-          {/* Gõ lại tên để xác nhận: tài liệu lưu trữ biến khỏi mọi danh sách
-              đang dùng. Chỉ người có quyền xoá mới thấy nút này. */}
+          {/* Xóa = đưa vào lưu trữ: tài liệu biến khỏi mọi danh sách đang dùng, tệp gốc vẫn giữ. Chỉ người có quyền xoá mới thấy nút này. */}
           {canWrite && canDelete ? (
             <Confirm
-              title={`Bạn có chắc chắn muốn lưu trữ ${selected.name}?`}
-              description="Tài liệu sẽ được đưa vào lưu trữ. Tệp gốc vẫn được giữ trên kho lưu trữ."
-              okText="Lưu trữ"
+              title={`Bạn có chắc chắn muốn xóa ${selected.name}?`}
+              description="Tài liệu sẽ biến khỏi danh sách của dự án và công việc. Tệp gốc vẫn được giữ trên kho lưu trữ."
+              okText="Xóa tài liệu"
               okType="danger"
-              onConfirm={() => act(() => api.archiveDocument(selected.id), 'Không lưu trữ được.')}
+              onConfirm={() => {
+                const id = selected.id;
+                setSelected(undefined);
+                return act(() => api.archiveDocument(id), 'Không xóa được tài liệu.');
+              }}
             >
               <Button variant="ghost" size="xs" className="text-destructive hover:text-destructive" type="button" >
-                Lưu trữ tài liệu
+                Xóa tài liệu
               </Button>
             </Confirm>
           ) : null}
@@ -1578,6 +1581,29 @@ export function DocumentPanel({
                         </Button>
                       </span>
                     </Tooltip>
+                    {canWrite && canDelete ? (
+                      <Tooltip content="Xóa tài liệu">
+                        <span className={styles.tooltipAnchor}>
+                          <Confirm
+                            title={`Bạn có chắc chắn muốn xóa "${document.name}"?`}
+                            description="Tài liệu sẽ biến khỏi danh sách của dự án và công việc. Tệp gốc vẫn được giữ trên kho lưu trữ."
+                            okText="Xóa tài liệu"
+                            okType="danger"
+                            onConfirm={() => {
+                              if (selected?.id === document.id) setSelected(undefined);
+                              return act(() => api.archiveDocument(document.id), 'Không xóa được tài liệu.');
+                            }}
+                          >
+                            <Button variant="ghost" size="icon-sm"
+                              type="button"
+                              aria-label={`Xóa tài liệu ${document.name}`}
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          </Confirm>
+                        </span>
+                      </Tooltip>
+                    ) : null}
                   </td>
                 </tr>
               );

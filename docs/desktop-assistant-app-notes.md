@@ -44,7 +44,7 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 
 ### Hành vi đã làm
 
-- **Biểu tượng nổi**: cửa sổ Win32 layered (alpha từng điểm ảnh, bấm vào góc trong suốt lọt xuống dưới), `WS_EX_TOPMOST|TOOLWINDOW|NOACTIVATE`
+- **Biểu tượng nổi** (64px logic): cửa sổ Win32 layered (alpha từng điểm ảnh, bấm vào góc trong suốt lọt xuống dưới), `WS_EX_TOPMOST|TOOLWINDOW|NOACTIVATE`
   (không ô thanh tác vụ, không lấy focus), vẽ lại ở đúng cỡ vật lý khi đổi DPI; kéo > 4px logic là kéo, nhỏ hơn là bấm; thả gần mép
   (28px) hít vào mép (chừa 6px); nhớ `{monitor, fx, fy}` trong `settings.json`; đổi màn hình → giữ chỗ nếu còn nhìn thấy, không thì mép
   phải giữa màn hình chính. Rê chuột: viền xanh. Chuột phải: Mở trợ lý / Mở SVN ERP trên trình duyệt / Cài đặt / Thoát trợ lý (hỏi).
@@ -95,6 +95,31 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 - Chưa có WebView2 (không hiện được hộp trong khung): hỏi bằng hộp thoại của Windows.
 - **Cần server**: `POST /api/auth/v1/desktop/link-codes/describe {deviceCode}` → `{userId, userName}` (không tiêu thụ mã), và `userId` trong
   phản hồi `approved`. Thiếu thì app vẫn đúng nhưng hỏi cả khi cùng tài khoản và ghi "tài khoản mới".
+
+### Nhạy hơn khi chuyển tài khoản, nối lại realtime (sau thử trên Windows 11)
+
+- Nhận mã khi đang liên kết: hộp hỏi hiện sau tối đa ~250ms với "tài khoản mới" (không chờ `link-codes/describe`); tên cập nhật tại chỗ
+  khi mô tả về (tối đa 3 giây, quá thì bỏ). Cùng tài khoản mà mô tả về trước 250ms thì không hiện hộp; về sau khi hộp đã hiện thì hộp tự
+  đóng và liên kết lại im lặng.
+- Bấm "Chuyển": hộp đóng ngay, ảnh chụp có `switching: true` ("Đang chuyển tài khoản…") tới khi nối realtime bằng khoá mới. Đổi mã **ngay**
+  (trước đây chờ 2 giây nhịp hỏi đầu tiên); `DELETE devices/self` bằng khoá cũ chạy nền; phiên realtime cũ bị huỷ, phiên mới nối ngay (không
+  kế thừa thời gian chờ nối lại); khung chat xin phiên web mới ngay khi liên kết xong; bù thông báo của tài khoản mới (danh sách cũ đã xoá).
+  Nhật ký ghi thời gian: "chuyển tài khoản: đổi mã xong sau N ms", "…đã kết nối realtime sau N ms" (không ghi mã/khoá).
+- Trạng thái kết nối trong ảnh chụp: `connection` = `connecting` (phiên mới chưa nối lần nào) / `connected` / `offline` (đã nối rồi mất) /
+  `idle` (chưa liên kết), để giao diện không báo "Mất kết nối" lúc vừa mở app hay vừa chuyển tài khoản.
+- Nối lại: chờ tối đa 30 giây (trước 60); nối lại **ngay** khi máy thức dậy (`WM_POWERBROADCAST` resume, và đồng hồ thật nhảy > 20 giây giữa
+  hai nhịp 1 giây) — bỏ socket cũ vì thường đã chết; khi Windows báo đổi địa chỉ mạng (`NotifyAddrChange`) mà đang mất kết nối. Socket treo
+  (không ping) bị phát hiện sau `pingInterval + pingTimeout + 5s`.
+
+### Biểu tượng 64px và rung khi có tin mới
+
+- Biểu tượng nổi 64px logic (một hằng số `geometry::BUBBLE_LOGICAL`; trước 56), theo DPI: 80/96/112/128px ở 125/150/175/200%; logo, huy hiệu (cao ~23px ở 100%), vùng bấm to theo tỉ lệ; vùng bấm phủ cả khung tròn (vòng alpha 1/255 vô hình) nên rộng hơn hình vài px. Vị trí lưu
+  theo tâm + màn hình nên bản cũ mở lên vẫn đúng chỗ, hít mép và không lọt ra ngoài (có test ở mọi DPI).
+- Rung (`shake.rs`, có test): khi số chưa đọc của Thông báo / Chat nội bộ / Chat công việc TĂNG; không rung khi giảm, khi mở app (chỉ ghi
+  mốc), khi số chat vừa chuyển từ đếm tạm sang số của trang chat, khi khung đang hiện + được chọn ở đúng tab có tin; tối đa 1 lần/3 giây;
+  tắt khi cài đặt "Rung khi có tin mới" tắt hoặc Windows tắt hiệu ứng (`SPI_GETCLIENTAREAANIMATION`). Hiệu ứng 700ms: logo lắc kiểu chuông
+  (tối đa 14°, tắt dần, xê dịch ngang < 1px logic), huy hiệu nảy 18% trong 300ms đầu; vẽ bằng `WM_TIMER` 16ms chỉ trong lúc rung rồi tắt
+  bộ đếm. Cỡ cửa sổ không đổi khi rung.
 
 ### Cờ và mã thoát mới
 

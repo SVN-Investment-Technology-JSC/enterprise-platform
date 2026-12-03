@@ -139,6 +139,25 @@ pub fn foreground_root() -> HWND {
     }
 }
 
+/// Luồng nền chờ Windows báo địa chỉ mạng đổi (`NotifyAddrChange`, có từ mọi bản Windows) → `UserEvent::NetworkChanged`.
+pub fn watch_network(proxy: tao::event_loop::EventLoopProxy<super::UserEvent>) {
+    std::thread::Builder::new()
+        .name("assistant-network".into())
+        .spawn(move || loop {
+            // Gọi đồng bộ (không handle, không overlapped): chặn tới khi có thay đổi.
+            let result = unsafe { windows::Win32::NetworkManagement::IpHelper::NotifyAddrChange(std::ptr::null_mut(), std::ptr::null()) };
+            if result != 0 {
+                return;
+            }
+            // Mạng vừa lên thường đổi nhiều lần liền: chờ ổn định một chút rồi báo.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if proxy.send_event(super::UserEvent::NetworkChanged).is_err() {
+                return;
+            }
+        })
+        .ok();
+}
+
 /// Thư mục Desktop thật của người dùng (đúng cả khi OneDrive chuyển hướng Desktop).
 pub fn desktop_dir() -> Option<PathBuf> {
     unsafe {
@@ -147,6 +166,14 @@ pub fn desktop_dir() -> Option<PathBuf> {
         windows::Win32::System::Com::CoTaskMemFree(Some(path.0 as *const _));
         text.filter(|t| !t.is_empty()).map(PathBuf::from)
     }
+}
+
+/// Windows có bật hiệu ứng ("Hiệu ứng hoạt hình", SPI_GETCLIENTAREAANIMATION) không. Không đọc được thì coi là bật.
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut enabled = BOOL(1);
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut enabled as *mut BOOL as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    ok.is_err() || enabled.as_bool()
 }
 
 /// Bo góc tròn của Windows 11 cho cửa sổ không viền. Windows 10 không có thuộc tính này: lỗi thì bỏ qua (góc vuông, vẫn có bóng).

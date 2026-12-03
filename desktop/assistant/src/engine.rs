@@ -145,7 +145,11 @@ pub enum Command {
     Revoked(String),
     Linked { token: Secret, user_name: String, user_id: Option<String>, quiet: bool },
     /// Mã đã mô tả xong (nội bộ): hỏi người dùng hay đổi ngay.
-    CodeDescribed { code: Secret, quiet: bool, owner: Option<CodeOwner>, seq: u64 },
+    CodeDescribed { owner: Option<CodeOwner>, seq: u64 },
+    /// Đã chờ mô tả mã đủ lâu (~250ms): hiện hộp hỏi ngay với "tài khoản mới", tên cập nhật sau (nội bộ).
+    ShowSwitch { seq: u64 },
+    /// Nối lại realtime ngay (máy thức dậy, có mạng lại). `force`: bỏ cả kết nối đang có (sau khi ngủ, socket thường đã chết).
+    Reconnect { force: bool },
     /// Người dùng trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
     Missed(Vec<Notice>),
@@ -167,6 +171,8 @@ pub enum Command {
     /// Trang xử lý hồ sơ đã chạy được (thôi đếm lần xin phiên thất bại của trang hồ sơ).
     CaseReady,
     SetPinned(bool),
+    /// Cài đặt "Rung khi có tin mới".
+    SetShake(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -234,6 +240,8 @@ pub struct UpdateStatus {
 pub struct ChatUnreadView {
     pub internal: usize,
     pub work: usize,
+    /// Số do trang chat báo (true) hay đếm tạm theo thông báo chat trên máy (false).
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -248,11 +256,17 @@ pub struct Snapshot {
     pub paused_until: Option<u64>,
     pub paused: bool,
     pub autostart: bool,
+    /// Cài đặt "Rung khi có tin mới".
+    pub shake: bool,
     pub now_secs: u64,
     /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
     pub chat_unread: ChatUnreadView,
     /// Huy hiệu của biểu tượng nổi: Thông báo + Chat nội bộ + Chat công việc.
     pub badge_total: usize,
+    /// Đang chuyển tài khoản (từ lúc bấm "Chuyển" tới khi nối được realtime bằng khoá mới).
+    pub switching: bool,
+    /// `connected` | `connecting` (vừa liên kết/mở app/nối lại, chưa nối được lần nào) | `offline` (đã nối rồi mất) | `idle` (chưa liên kết).
+    pub connection: &'static str,
     /// Đang chờ người dùng xác nhận chuyển sang tài khoản khác (mã liên kết từ web khi máy đã gắn tài khoản khác).
     pub switch_request: Option<SwitchRequest>,
     /// Phiên bản đang chạy, bản mới nhất, trạng thái tự cập nhật.
@@ -298,9 +312,23 @@ struct State {
     update: UpdateView,
     updated_to: Option<String>,
     /// Mã liên kết chờ người dùng xác nhận chuyển tài khoản (bí mật; ghi đè bằng 0 khi bỏ) và câu hỏi hiện trên giao diện.
-    pending_switch: Option<(Secret, bool, SwitchRequest)>,
+    pending_switch: Option<PendingSwitch>,
     /// Số thứ tự lần nhận mã liên kết gần nhất: kết quả mô tả của mã cũ đến muộn thì bỏ (mã mới nhất thắng).
     switch_seq: u64,
+    /// Đang chuyển tài khoản (từ lúc bấm "Chuyển"): đo thời gian từng bước để ghi nhật ký.
+    switch_started: Option<std::time::Instant>,
+    /// Phiên realtime hiện tại đã từng nối được chưa (chưa: "đang kết nối"; rồi mà mất: "mất kết nối").
+    session_ready_once: bool,
+}
+
+/// Mã liên kết đang chờ người dùng xác nhận chuyển tài khoản.
+struct PendingSwitch {
+    code: Secret,
+    quiet: bool,
+    seq: u64,
+    /// Hộp hỏi đã hiện trên giao diện chưa.
+    shown: bool,
+    request: SwitchRequest,
 }
 
 impl State {
@@ -327,13 +355,15 @@ impl State {
             updated_to: None,
             pending_switch: None,
             switch_seq: 0,
+            switch_started: None,
+            session_ready_once: false,
         }
     }
 
     fn chat_unread_view(&self) -> ChatUnreadView {
         match self.chat_unread {
-            Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize },
-            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat) },
+            Some((internal, work)) => ChatUnreadView { internal: internal as usize, work: work as usize, live: true },
+            None => ChatUnreadView { internal: self.store.unread(Category::Chat), work: self.store.unread(Category::WorkChat), live: false },
         }
     }
 
@@ -545,13 +575,24 @@ fn snapshot(state: &State) -> Snapshot {
         paused_until: state.settings.paused_until,
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
+        shake: state.settings.shake,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
         badge_total: {
             let chat = state.chat_unread_view();
             state.store.unread(Category::Notification) + chat.internal + chat.work
         },
-        switch_request: state.pending_switch.as_ref().map(|(_, _, request)| request.clone()),
+        switch_request: state.pending_switch.as_ref().filter(|p| p.shown).map(|p| p.request.clone()),
+        switching: state.switch_started.is_some(),
+        connection: if state.connected {
+            "connected"
+        } else if !state.linked {
+            "idle"
+        } else if state.session_ready_once {
+            "offline"
+        } else {
+            "connecting"
+        },
         update: UpdateStatus { current: APP_VERSION, view: state.update.clone() },
         updated_to: state.updated_to.clone(),
     }
@@ -570,6 +611,7 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
     inner.changed();
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut last_wall = clock::now_secs();
     loop {
         tokio::select! {
             command = rx.recv() => {
@@ -584,49 +626,100 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                     }
                     Command::LinkWithCode { code, quiet } => {
                         // Máy chưa liên kết, hoặc IT cài ngầm (`quiet`): đổi mã ngay. Đã liên kết: hỏi server mã này thuộc tài khoản nào
-                        // (không tiêu thụ mã) rồi mới quyết định hỏi người dùng hay liên kết lại im lặng (cùng tài khoản).
-                        let (linked, seq) = {
+                        // (không tiêu thụ mã, tối đa 3 giây). Cùng tài khoản thì liên kết lại im lặng; khác/không rõ thì hỏi. Hộp hỏi hiện
+                        // ngay sau ~250ms với "tài khoản mới" nếu mô tả chưa về, tên cập nhật khi về.
+                        let (linked, seq, current) = {
                             let mut state = inner.lock();
                             state.switch_seq += 1;
-                            (state.linked, state.switch_seq)
+                            (state.linked, state.switch_seq, current_account(&state))
                         };
                         if !linked || quiet {
+                            inner.lock().pending_switch = None;
                             begin_link(&inner, &mut session, &mut link_task, code, quiet);
-                        } else {
-                            let (api, secret) = (inner.api.clone(), code.clone());
-                            let tx = inner.tx.clone();
-                            tokio::spawn(async move {
-                                let owner = tokio::task::spawn_blocking(move || api.describe_code(secret.expose())).await.ok().flatten();
-                                let _ = tx.send(Command::CodeDescribed { code, quiet, owner, seq });
-                            });
-                        }
-                    }
-                    Command::CodeDescribed { code, quiet, owner, seq } => {
-                        let (linked, current, latest) = {
-                            let state = inner.lock();
-                            (state.linked, current_account(&state), state.switch_seq == seq)
-                        };
-                        if !latest {
-                            // Đã có mã mới hơn: bỏ mã này (`Secret` tự ghi đè bằng 0).
                             continue;
                         }
-                        match account::decide(linked, quiet, &current, owner.as_ref()) {
-                            SwitchDecision::Proceed => begin_link(&inner, &mut session, &mut link_task, code, quiet),
+                        let secret = code.clone();
+                        inner.lock().pending_switch =
+                            Some(PendingSwitch { code, quiet, seq, shown: false, request: account::switch_request(&current, None) });
+                        let (api, tx) = (inner.api.clone(), inner.tx.clone());
+                        tokio::spawn(async move {
+                            let describe = tokio::task::spawn_blocking(move || api.describe_code(secret.expose()));
+                            let owner = match tokio::time::timeout(SWITCH_DESCRIBE_TIMEOUT, describe).await {
+                                Ok(Ok(owner)) => owner,
+                                _ => None,
+                            };
+                            let _ = tx.send(Command::CodeDescribed { owner, seq });
+                        });
+                        let tx = inner.tx.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(SWITCH_PROMPT_DELAY).await;
+                            let _ = tx.send(Command::ShowSwitch { seq });
+                        });
+                    }
+                    Command::ShowSwitch { seq } => {
+                        let show = match inner.lock().pending_switch.as_mut() {
+                            Some(pending) if pending.seq == seq && !pending.shown => {
+                                pending.shown = true;
+                                true
+                            }
+                            _ => false,
+                        };
+                        if show {
+                            inner.deps.platform.request_panel();
+                            inner.changed();
+                        }
+                    }
+                    Command::CodeDescribed { owner, seq } => {
+                        let (linked, current) = {
+                            let state = inner.lock();
+                            (state.linked, current_account(&state))
+                        };
+                        let mut state = inner.lock();
+                        // Mã cũ (đã có mã mới hơn) hoặc người dùng đã trả lời: bỏ.
+                        let Some(pending) = state.pending_switch.as_mut().filter(|p| p.seq == seq) else { continue };
+                        match account::decide(linked, pending.quiet, &current, owner.as_ref()) {
+                            SwitchDecision::Proceed => {
+                                let pending = state.pending_switch.take().expect("vừa kiểm");
+                                drop(state);
+                                begin_link(&inner, &mut session, &mut link_task, pending.code, pending.quiet);
+                                inner.changed();
+                            }
                             SwitchDecision::Ask { to } => {
-                                // Không đổi gì cho tới khi người dùng chọn: giữ khoá, danh sách, phiên chat. Mã mới thay mã chờ cũ (nếu có).
-                                inner.lock().pending_switch = Some((code, quiet, account::switch_request(&current, to.as_deref())));
-                                inner.deps.platform.request_panel();
+                                pending.request = account::switch_request(&current, to.as_deref());
+                                let newly = !pending.shown;
+                                pending.shown = true;
+                                drop(state);
+                                if newly {
+                                    inner.deps.platform.request_panel();
+                                }
                                 inner.changed();
                             }
                         }
                     }
                     Command::ConfirmSwitch(accept) => {
-                        let pending = inner.lock().pending_switch.take();
-                        inner.changed();
-                        if let (true, Some((code, quiet, _))) = (accept, pending) {
-                            begin_link(&inner, &mut session, &mut link_task, code, quiet);
+                        let pending = inner.lock().pending_switch.take().filter(|p| p.shown);
+                        if let (true, Some(pending)) = (accept, pending) {
+                            log::info("chuyển tài khoản: bắt đầu");
+                            inner.lock().switch_started = Some(std::time::Instant::now());
+                            begin_link(&inner, &mut session, &mut link_task, pending.code, pending.quiet);
                         }
-                        // "Giữ như cũ": bỏ mã (`Secret` tự ghi đè bằng 0), không đổi gì.
+                        // "Huỷ": bỏ mã (`Secret` tự ghi đè bằng 0), không đổi gì.
+                        inner.changed();
+                    }
+                    Command::Reconnect { force } => {
+                        let (linked, connected) = {
+                            let state = inner.lock();
+                            (state.linked, state.connected)
+                        };
+                        if linked && (force || !connected) {
+                            if let Some(token) = inner.deps.tokens.load() {
+                                log::info(if force { "nối lại realtime (máy thức dậy)" } else { "nối lại realtime (có mạng lại)" });
+                                if let Some(handle) = session.take() {
+                                    handle.stop();
+                                }
+                                session = Some(start_session(&inner, token));
+                            }
+                        }
                     }
                     Command::CancelLink => {
                         if let Some(task) = link_task.take() {
@@ -661,7 +754,10 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                                 target: ToastTarget::List,
                             });
                         }
-                        log::info("đã liên kết tài khoản");
+                        match inner.lock().switch_started {
+                            Some(started) => log::info(&format!("chuyển tài khoản: đổi mã xong sau {} ms", started.elapsed().as_millis())),
+                            None => log::info("đã liên kết tài khoản"),
+                        }
                         inner.changed();
                     }
                     Command::Unlink => {
@@ -693,6 +789,12 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                 }
             }
             _ = tick.tick() => {
+                // Đồng hồ thật nhảy xa so với nhịp 1 giây: máy vừa ngủ dậy → socket cũ thường đã chết, nối lại ngay.
+                let now = clock::now_secs();
+                if woke_up(last_wall, now) {
+                    inner.send(Command::Reconnect { force: true });
+                }
+                last_wall = now;
                 let summary = inner.lock().planner.take_summary(clock::now_millis());
                 if let Some(count) = summary {
                     inner.deps.platform.toast(ToastSpec { title: "SVN ERP".into(), body: policy::summary_text(count), target: ToastTarget::List });
@@ -773,6 +875,16 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     // Cookie phiên web trong WebView chat thuộc tài khoản cũ: xoá ngay.
     inner.deps.platform.chat_reset();
     inner.changed();
+}
+
+/// Chờ mô tả mã tối đa chừng này (không chặn người dùng: hộp hỏi đã hiện sau `SWITCH_PROMPT_DELAY`).
+pub const SWITCH_DESCRIBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Chưa có mô tả mã sau chừng này thì hiện hộp hỏi ngay với "tài khoản mới".
+pub const SWITCH_PROMPT_DELAY: Duration = Duration::from_millis(250);
+
+/// Máy vừa ngủ dậy (hoặc tiến trình bị treo lâu): giữa hai nhịp 1 giây, đồng hồ thật nhảy quá 20 giây.
+pub fn woke_up(last_wall_secs: u64, now_wall_secs: u64) -> bool {
+    now_wall_secs > last_wall_secs.saturating_add(20)
 }
 
 /// Chờ trước lần xin phiên chat thứ `failures` (0: ngay). Giới hạn của server: 30 lần/10 phút/khoá.
@@ -986,6 +1098,10 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::Realtime(Event::Ready) => {
                 state.connected = true;
+                state.session_ready_once = true;
+                if let Some(started) = state.switch_started.take() {
+                    log::info(&format!("chuyển tài khoản: đã kết nối realtime sau {} ms", started.elapsed().as_millis()));
+                }
                 if !state.catching_up {
                     state.catching_up = true;
                     let after = state.store.cursor().map(str::to_owned);
@@ -1108,6 +1224,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                         // Đếm tới khi trang chat báo `unread` (đã đăng nhập được), để phiên hỏng liên tục không bị xin dồn dập.
                         state.session_failures[0] = state.session_failures[0].saturating_add(1);
                         chat_load = Some(url);
+                        log::info("phiên chat mới đã sẵn sàng");
                     }
                     Ok(_) => {}
                     Err(ApiError::Unauthorized) => revoke = true,
@@ -1132,6 +1249,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             }
             Command::SetPinned(pinned) => state.settings.pinned = pinned,
+            Command::SetShake(enabled) => state.settings.shake = enabled,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
             Command::CheckUpdate => {
@@ -1181,6 +1299,12 @@ fn handle(inner: &Arc<Inner>, command: Command) {
 }
 
 fn start_session(inner: &Arc<Inner>, token: String) -> SessionHandle {
+    {
+        let mut state = inner.lock();
+        state.session_ready_once = false;
+        state.connected = false;
+    }
+    inner.changed();
     let (stop_tx, stop_rx) = watch::channel(false);
     let join = tokio::spawn(supervise(inner.clone(), token, stop_rx));
     SessionHandle { stop: stop_tx, join }
@@ -1298,8 +1422,10 @@ fn spawn_older(inner: Arc<Inner>, category: Category, before: Option<String>) {
 
 /// Luồng liên kết: (xin mã nếu chưa có) → mở trang xác nhận → hỏi kết quả tới khi xong.
 async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) {
+    let preapproved_now = preapproved.is_some();
     let fail = |message: &str| {
         let mut state = inner.lock();
+        state.switch_started = None;
         state.link = LinkState::Failed(message.to_owned());
         drop(state);
         inner.changed();
@@ -1344,8 +1470,13 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
     };
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(expires_in);
+    // Mã duyệt sẵn (chuyển tài khoản, tệp có mã): đổi ngay, không chờ nhịp hỏi đầu tiên.
+    let mut wait = !preapproved_now;
     loop {
-        tokio::time::sleep(Duration::from_secs(interval)).await;
+        if wait {
+            tokio::time::sleep(Duration::from_secs(interval)).await;
+        }
+        wait = true;
         if tokio::time::Instant::now() >= deadline {
             fail("Mã liên kết đã hết hạn. Hãy thử lại.");
             return;
@@ -1500,5 +1631,19 @@ mod tests {
         for key in ["hasMore", "loadingMore", "items", "unread"] {
             assert!(json["categories"][1].get(key).is_some(), "thiếu {key}");
         }
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    #[test]
+    fn nhan_ra_may_vua_thuc_day() {
+        assert!(!woke_up(1_000, 1_001));
+        assert!(!woke_up(1_000, 1_020));
+        assert!(woke_up(1_000, 1_021));
+        assert!(woke_up(1_000, 9_000));
+        assert!(!woke_up(1_000, 900), "đồng hồ lùi (chỉnh giờ) không tính");
     }
 }

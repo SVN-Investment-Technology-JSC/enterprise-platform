@@ -29,7 +29,7 @@ function reply(status: number, body?: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
 }
 
-describe('trang Trợ lý SVN ERP cho Windows', () => {
+describe('trang Trợ lý desktop ERP', () => {
   const originalFetch = globalThis.fetch;
   let routes: Record<string, (init?: RequestInit) => Response | Promise<Response>>;
   let fetchMock: jest.Mock;
@@ -51,17 +51,18 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
     jest.restoreAllMocks();
   });
 
-  it('có nút đồng ý cài một chạm, tên đúng chức năng mới (chat và thông báo), giải thích ba mục và chat ngay trong trợ lý', async () => {
+  it('gọn: tiêu đề, một dòng mô tả, nút Cài trợ lý, danh sách máy; không có đoạn văn giải thích', async () => {
     routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
     render(<DesktopAssistantWorkspace />);
-    expect(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ })).toBeTruthy();
-    for (const name of ['Thông báo', 'Chat nội bộ', 'Chat công việc']) expect(screen.getAllByText(name).length).toBeGreaterThan(0);
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Trợ lý SVN ERP cho Windows: chat và thông báo');
-    expect(screen.getByText(/Chat ngay trong trợ lý/)).toBeTruthy();
-    expect(screen.queryByText(/không trả lời tại chỗ/)).toBeNull();
-    expect(screen.getByText(/macOS: sắp có/)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Trợ lý desktop ERP');
+    expect(screen.getByText('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
+    expect(screen.queryByText(/Trợ lý làm được gì/)).toBeNull();
+    expect(screen.queryByText(/macOS/)).toBeNull();
     expect(document.body.innerHTML).not.toMatch(/github\.com/);
-    expect(await screen.findByText(/Chưa có máy nào liên kết/)).toBeTruthy();
+    // "Gặp sự cố?" thu gọn mặc định.
+    expect((screen.getByText(/Gặp sự cố\?/).closest('details') as HTMLDetailsElement).open).toBe(false);
+    expect(await screen.findByText('Chưa có máy nào.')).toBeTruthy();
   });
 
   it('liệt kê máy đã liên kết với trạng thái, phiên bản, ngày liên kết và lần kết nối cuối', async () => {
@@ -107,14 +108,14 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
       clicks.push(this.getAttribute('href') ?? '');
     });
     render(<DesktopAssistantWorkspace />);
-    await screen.findByText(/Chưa có máy nào liên kết/);
-    fireEvent.click(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ }));
+    await screen.findByText('Chưa có máy nào.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cài trợ lý' }));
     const steps = await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     expect(clicks).toEqual(['/api/auth/v1/desktop/installer?code=dc-1']);
-    expect(within(steps).getByText('Đang tải bộ cài')).toBeTruthy();
+    expect(within(steps).getByText('Đang tải bộ cài…')).toBeTruthy();
     expect(within(steps).getByText('Mở tệp vừa tải')).toBeTruthy();
-    expect(within(steps).getByText('Tự liên kết')).toBeTruthy();
-    expect(within(steps).getByText(/Windows đã bảo vệ PC của bạn/)).toBeTruthy();
+    expect(within(steps).getByText('Chờ liên kết…')).toBeTruthy();
+    expect(within(steps).getByText(/Thông tin thêm → Vẫn chạy/)).toBeTruthy();
     expect(steps.textContent).not.toMatch(/Mở trợ lý để hoàn tất/);
     const trouble = screen.getAllByText('Gặp sự cố?')[0]?.closest('details') as HTMLElement;
     expect(trouble.querySelector('a[href="svnerp-assistant://link?code=dc-1"]')).toBeTruthy();
@@ -134,8 +135,8 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
     routes['HEAD /api/auth/v1/desktop/installer'] = () => reply(status);
     const click = jest.spyOn(HTMLAnchorElement.prototype, 'click');
     render(<DesktopAssistantWorkspace />);
-    await screen.findByText(/Chưa có máy nào liên kết/);
-    fireEvent.click(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ }));
+    await screen.findByText('Chưa có máy nào.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cài trợ lý' }));
     const alerts = await screen.findAllByRole('alert');
     expect(alerts.some((alert) => message.test(alert.textContent ?? ''))).toBe(true);
     expect(click).not.toHaveBeenCalled();
@@ -146,8 +147,8 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
     routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
     routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(429);
     render(<DesktopAssistantWorkspace />);
-    await screen.findByText(/Chưa có máy nào liên kết/);
-    fireEvent.click(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ }));
+    await screen.findByText('Chưa có máy nào.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cài trợ lý' }));
     const alerts = await screen.findAllByRole('alert');
     expect(alerts.some((alert) => /quá nhiều lần/.test(alert.textContent ?? ''))).toBe(true);
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
@@ -158,7 +159,7 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
     render(<DesktopAssistantWorkspace />);
     const summary = screen.getByText('Gặp sự cố? Liên kết bằng mã');
     expect(summary.closest('details')?.contains(screen.getByLabelText('Mã liên kết'))).toBe(true);
-    await screen.findByText(/Chưa có máy nào liên kết/);
+    await screen.findByText('Chưa có máy nào.');
   });
 
   it('mở bằng ?code=: hiện mã đã chuẩn hoá và tên máy, đồng ý thì POST đúng thân và báo đã liên kết', async () => {
@@ -187,7 +188,7 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
     expect(screen.queryByText(/Đã liên kết máy/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Từ chối' }));
-    expect((await screen.findByRole('status')).textContent).toMatch(/Đã từ chối yêu cầu liên kết/);
+    expect((await screen.findByRole('status')).textContent).toMatch(/^Đã từ chối/);
     const denied = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-requests/approve')).at(-1);
     expect(JSON.parse(String((denied?.[1] as RequestInit).body)).approve).toBe(false);
   });
@@ -203,48 +204,42 @@ describe('trang Trợ lý SVN ERP cho Windows', () => {
     expect(agree.disabled).toBe(false);
   });
 
-  describe('chuyển trợ lý sang tài khoản này', () => {
-    const link = () => reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-sw' });
-
-    it('có dòng phụ và giải thích: một tài khoản mỗi máy, đăng xuất web không tắt trợ lý', async () => {
-      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
-      render(<DesktopAssistantWorkspace />);
-      expect(screen.getByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' })).toBeTruthy();
-      expect(screen.getAllByText(/chỉ nhận thông báo và chat của MỘT tài khoản trên mỗi máy/).length).toBeGreaterThan(0);
-      expect(screen.getByText(/đăng xuất web không tắt trợ lý/)).toBeTruthy();
-      await screen.findByText(/Chưa có máy nào liên kết/);
+  describe('chuyển trợ lý sang tài khoản này (Windows)', () => {
+    const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+    beforeEach(() => {
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(WINDOWS);
     });
 
-    it('bấm chuyển: xin mã, không tải bộ cài, hiện nút mở trợ lý đúng đường dẫn giao thức; thấy máy mới thì báo đã chuyển', async () => {
-      let devices: unknown[] = [];
-      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, devices);
-      routes['POST /api/auth/v1/desktop/link-codes'] = link;
+    it('mã xin sẵn: liên kết "Chuyển sang tài khoản này" là thẻ <a> trỏ svnerp-assistant://link?code=; không tải bộ cài', async () => {
+      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+      routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/x' });
       const click = jest.spyOn(HTMLAnchorElement.prototype, 'click');
       render(<DesktopAssistantWorkspace />);
-      await screen.findByText(/Chưa có máy nào liên kết/);
-      fireEvent.click(screen.getByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' }));
-      const open = await screen.findByRole('link', { name: 'Mở trợ lý để chuyển' });
-      expect(open.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-sw');
-      expect(screen.getByText(/Đang chờ trợ lý xác nhận/)).toBeTruthy();
+      const link = await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' });
+      expect(link.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-sw');
       expect(click).not.toHaveBeenCalled();
       expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'HEAD')).toBe(false);
-      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes'))).toHaveLength(1);
-
-      devices = [{ id: 'moi', deviceName: 'DESKTOP-AB12', appVersion: '0.2.0', os: 'windows', createdAt: new Date().toISOString(), lastSeenAt: null, online: true }];
-      await waitFor(() => expect(screen.getByText('Trợ lý đã chuyển sang tài khoản này.')).toBeTruthy(), { timeout: 8000 });
-      fireEvent.click(screen.getByRole('button', { name: 'Xong' }));
-      expect(screen.getByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' })).toBeTruthy();
     });
 
-    it('xin mã lỗi thì báo lỗi, cho thử lại', async () => {
-      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
-      routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(429);
+    it('bấm rồi thấy máy mới: báo đã chuyển', async () => {
+      let devices: unknown[] = [];
+      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, devices);
+      routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(201, { deviceCode: 'dc-sw', expiresIn: 900, downloadUrl: '/x' });
       render(<DesktopAssistantWorkspace />);
-      await screen.findByText(/Chưa có máy nào liên kết/);
-      fireEvent.click(screen.getByRole('button', { name: 'Chuyển trợ lý sang tài khoản này' }));
-      const alerts = await screen.findAllByRole('alert');
-      expect(alerts.some((alert) => /quá nhiều lần/.test(alert.textContent ?? ''))).toBe(true);
-      expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+      const link = await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' });
+      fireEvent.click(link);
+      expect(screen.getByText('Đang chờ trợ lý…')).toBeTruthy();
+      devices = [{ id: 'moi', deviceName: 'DESKTOP-AB12', appVersion: '0.2.0', os: 'windows', createdAt: new Date().toISOString(), lastSeenAt: null, online: true }];
+      expect(await screen.findByText('Đã chuyển sang tài khoản này.', undefined, { timeout: 5000 })).toBeTruthy();
+    });
+
+    it('không phải Windows: không có liên kết chuyển và không xin mã sẵn', async () => {
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+      render(<DesktopAssistantWorkspace />);
+      await screen.findByText('Chưa có máy nào.');
+      expect(screen.queryByText(/Đã có trợ lý\?/)).toBeNull();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/link-codes'))).toBe(false);
     });
   });
 });

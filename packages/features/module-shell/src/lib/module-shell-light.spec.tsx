@@ -15,6 +15,7 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     <Fallback className={className} />
   ),
   DesktopAssistantInvite: () => null,
+  OpenInAppPrompt: () => null,
   NotificationBell: () => null,
   NotificationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   SearchableSelect: () => null,

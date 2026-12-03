@@ -157,7 +157,7 @@ export function DesktopCasePage({ instanceId, search }: { readonly instanceId: s
       <main className={styles.shell}>
         <div className={styles.state} role="status">
           <Loader2 className={styles.spin} aria-hidden="true" />
-          Đang mở hồ sơ...
+          Đang mở hồ sơ…
         </div>
       </main>
     );
@@ -168,7 +168,7 @@ export function DesktopCasePage({ instanceId, search }: { readonly instanceId: s
         <div className={styles.state} role="alert">
           <strong>Phiên đăng nhập đã hết hạn</strong>
           {host ? (
-            'Trợ lý đang đăng nhập lại, vui lòng đợi trong giây lát.'
+            'Đang đăng nhập lại…'
           ) : (
             <a className={styles.action} href={`/login?next=${encodeURIComponent(`${DESKTOP_CASE_PATH}/${instanceId}${search}`)}`}>
               Đăng nhập lại
@@ -202,7 +202,6 @@ export function DesktopCasePage({ instanceId, search }: { readonly instanceId: s
             {DONE_LABEL[done] ?? 'Đã xử lý hồ sơ'}
             {instance ? ` ${instance.code}` : ''}.
           </strong>
-          {host ? 'Trợ lý sẽ quay về danh sách thông báo.' : null}
           <button type="button" className={styles.action} onClick={back}>
             <ArrowLeft aria-hidden="true" />
             Quay lại danh sách

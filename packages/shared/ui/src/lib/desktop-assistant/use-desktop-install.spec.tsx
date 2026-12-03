@@ -47,7 +47,7 @@ describe('useDesktopInstall (cài một chạm)', () => {
     expect(checkInstallerAvailable).toHaveBeenCalledWith(LINK.downloadUrl);
     expect(startDownload).toHaveBeenCalledTimes(1);
     expect(startDownload).toHaveBeenCalledWith(LINK.downloadUrl);
-    expect(result.current.state).toEqual({ phase: 'waiting', mode: 'install', deviceCode: 'dc', downloadUrl: LINK.downloadUrl });
+    expect(result.current.state).toEqual({ phase: 'waiting', deviceCode: 'dc', downloadUrl: LINK.downloadUrl });
   });
 
   it('mã hết hạn (404) hoặc chưa phát hành (503) khi thăm dò đường tải: báo lỗi thân thiện, KHÔNG tải, KHÔNG hỏi danh sách máy', async () => {
@@ -61,7 +61,7 @@ describe('useDesktopInstall (cài một chạm)', () => {
       const startDownload = jest.fn();
       const { result, unmount } = renderHook(() => useDesktopInstall({ startDownload }));
       await act(async () => { await result.current.start(); });
-      expect(result.current.state).toEqual({ phase: 'error', mode: 'install', error: message });
+      expect(result.current.state).toEqual({ phase: 'error', error: message });
       expect(startDownload).not.toHaveBeenCalled();
       const calls = listDesktopDevices.mock.calls.length;
       await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
@@ -117,7 +117,7 @@ describe('useDesktopInstall (cài một chạm)', () => {
 
     clock = 15 * 60_000;
     await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-    expect(result.current.state).toEqual({ phase: 'expired', mode: 'install' });
+    expect(result.current.state).toEqual({ phase: 'expired' });
     const calls = listDesktopDevices.mock.calls.length;
     await act(async () => { await jest.advanceTimersByTimeAsync(30_000); });
     expect(listDesktopDevices.mock.calls.length).toBe(calls);
@@ -129,7 +129,7 @@ describe('useDesktopInstall (cài một chạm)', () => {
     const startDownload = jest.fn();
     const { result } = renderHook(() => useDesktopInstall({ startDownload }));
     await act(async () => { await result.current.start(); });
-    expect(result.current.state).toEqual({ phase: 'error', mode: 'install', error: 'Bạn thử quá nhiều lần.' });
+    expect(result.current.state).toEqual({ phase: 'error', error: 'Bạn thử quá nhiều lần.' });
     expect(startDownload).not.toHaveBeenCalled();
   });
 
@@ -146,91 +146,4 @@ describe('useDesktopInstall (cài một chạm)', () => {
     expect(onLinked).not.toHaveBeenCalled();
     await flush();
   });
-
-  describe('chuyển trợ lý sang tài khoản này (mục 5i)', () => {
-    it('xin mã nhưng KHÔNG thăm dò đường tải và KHÔNG tải bộ cài; trạng thái chờ có mã để mở trợ lý', async () => {
-      createLinkCode.mockResolvedValue(LINK);
-      listDesktopDevices.mockResolvedValue([device('cu')]);
-      const startDownload = jest.fn();
-      const { result } = renderHook(() => useDesktopInstall({ startDownload }));
-      await act(async () => { await result.current.startSwitch(); });
-      expect(createLinkCode).toHaveBeenCalledTimes(1);
-      expect(checkInstallerAvailable).not.toHaveBeenCalled();
-      expect(startDownload).not.toHaveBeenCalled();
-      expect(result.current.state).toEqual({ phase: 'waiting', mode: 'switch', deviceCode: 'dc' });
-    });
-
-    it('thấy máy mới trong danh sách thì báo đã chuyển; máy cũ không bị nhận nhầm', async () => {
-      createLinkCode.mockResolvedValue(LINK);
-      listDesktopDevices.mockResolvedValue([device('cu')]);
-      const onLinked = jest.fn();
-      const { result } = renderHook(() => useDesktopInstall({ onLinked }));
-      await act(async () => { await result.current.startSwitch(); });
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state.phase).toBe('waiting');
-      listDesktopDevices.mockResolvedValue([device('cu'), device('moi')]);
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state).toMatchObject({ phase: 'linked', mode: 'switch' });
-      expect(result.current.state.device?.id).toBe('moi');
-      expect(onLinked).toHaveBeenCalledTimes(1);
-    });
-
-    it('sau 20 giây chưa thấy gì thì gợi ý cài (stale) nhưng vẫn chờ tiếp; thấy máy sau đó vẫn báo đã chuyển', async () => {
-      createLinkCode.mockResolvedValue(LINK);
-      listDesktopDevices.mockResolvedValue([]);
-      let clock = 0;
-      const { result } = renderHook(() => useDesktopInstall({ now: () => clock }));
-      await act(async () => { await result.current.startSwitch(); });
-      clock = 19_000;
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state.stale).toBeUndefined();
-      clock = 21_000;
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state).toMatchObject({ phase: 'waiting', mode: 'switch', stale: true });
-      listDesktopDevices.mockResolvedValue([device('moi')]);
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state.phase).toBe('linked');
-    });
-
-    it('chế độ cài không bao giờ có cờ stale; gợi ý cài sau đó dùng chế độ cài (tải bộ cài có mã mới)', async () => {
-      createLinkCode.mockResolvedValue(LINK);
-      listDesktopDevices.mockResolvedValue([]);
-      const startDownload = jest.fn();
-      let clock = 0;
-      const { result } = renderHook(() => useDesktopInstall({ now: () => clock, startDownload }));
-      await act(async () => { await result.current.start(); });
-      clock = 60_000;
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state.stale).toBeUndefined();
-      await act(async () => { await result.current.startSwitch(); });
-      clock += 25_000;
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state.stale).toBe(true);
-      await act(async () => { await result.current.start(); });
-      expect(startDownload).toHaveBeenCalledTimes(2);
-      expect(result.current.state).toMatchObject({ phase: 'waiting', mode: 'install' });
-      expect(result.current.state.stale).toBeUndefined();
-    });
-
-    it('xin mã lỗi: báo lỗi (mode switch), không tải', async () => {
-      createLinkCode.mockRejectedValue(new api.DesktopAssistantApiError('Bạn thử quá nhiều lần.', 429));
-      const startDownload = jest.fn();
-      const { result } = renderHook(() => useDesktopInstall({ startDownload }));
-      await act(async () => { await result.current.startSwitch(); });
-      expect(result.current.state).toEqual({ phase: 'error', mode: 'switch', error: 'Bạn thử quá nhiều lần.' });
-      expect(startDownload).not.toHaveBeenCalled();
-    });
-
-    it('hết 15 phút: expired (mode switch)', async () => {
-      createLinkCode.mockResolvedValue(LINK);
-      listDesktopDevices.mockResolvedValue([]);
-      let clock = 0;
-      const { result } = renderHook(() => useDesktopInstall({ now: () => clock }));
-      await act(async () => { await result.current.startSwitch(); });
-      clock = 15 * 60_000;
-      await act(async () => { await jest.advanceTimersByTimeAsync(3_000); });
-      expect(result.current.state).toEqual({ phase: 'expired', mode: 'switch' });
-    });
-  });
 });
-

@@ -160,8 +160,9 @@ Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá f
 
 **Trợ lý gắn cố định với tài khoản đã liên kết** (không đi theo phiên đăng nhập web). Muốn chuyển, người dùng bấm "Chuyển trợ lý sang tài
 khoản này" ở web → web mở `svnerp-assistant://link?code=<mã dựng sẵn>`. Khi app nhận mã (đường dẫn, `--link-code`, hoặc chạy lại tệp tải
-về có mã) mà máy **đang liên kết với tài khoản khác**, app KHÔNG thay lặng lẽ: sổ khung ra và hiện hộp "Chuyển trợ lý từ <tài khoản hiện
-tại> sang <tài khoản mới>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này" với hai nút **Chuyển** / **Giữ như cũ**. Chỉ khi chọn
+về có mã) mà máy **đang liên kết với tài khoản khác**, app KHÔNG thay lặng lẽ: sổ khung ra NGAY (không chờ mô tả mã) và hiện hộp
+"Chuyển trợ lý từ <tài khoản hiện tại> sang <tài khoản mới>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này" với hai nút
+**Chuyển** / **Giữ như cũ**; lúc đầu ghi "tài khoản mới", tên thật thay vào khi `describe` trả về. Chỉ khi chọn
 Chuyển app mới đổi mã lấy khoá, gọi `DELETE devices/self` bằng khoá cũ, xoá phiên web/cookie của khung chat cũ, xoá danh sách thông báo của
 tài khoản cũ (bộ nhớ và đĩa) rồi tải lại chat bằng phiên mới. Cùng tài khoản thì liên kết lại im lặng; máy chưa liên kết (tệp có mã trong tên)
 và `--install --silent --link-code` (IT chủ động) không hỏi.
@@ -280,7 +281,7 @@ shared-ui). Web thường không gửi gì, giữ nguyên như cũ. Máy chủ d
 "Một trợ lý, một icon trên màn hình Windows, luôn nổi trên cùng, bấm vào thì sổ ra để chat hoặc xem thông báo." Đóng khung và thu
 khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biến mất xuống khay/thanh tác vụ.
 
-- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn ~56px (theo DPI), không viền, nền trong suốt, luôn trên
+- **Biểu tượng nổi** (kênh chính, luôn hiện, không có cài đặt ẩn): tròn 64px (theo DPI), rung ngắn khi có tin mới (tắt được; theo cài đặt hiệu ứng của Windows), không viền, nền trong suốt, luôn trên
   cùng, không có ô ở thanh tác vụ, không lấy focus khi bấm. Logo SVN ERP + huy hiệu = tổng chưa đọc của **Thông báo + Chat nội bộ +
   Chat công việc** (`99+`; 0 thì ẩn). Kéo thả tự do (phân biệt kéo với bấm), thả gần mép thì hít mép, nhớ vị trí theo màn hình.
   Mặc định lần đầu: mép phải, giữa chiều cao màn hình chính. Màn hình/DPI/đa màn hình đổi hoặc rút màn hình phụ: tâm còn trong vùng
@@ -362,18 +363,17 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 
 ### 5i. Chuyển trợ lý sang tài khoản khác (cùng máy)
 
-- Trợ lý gắn cố định với tài khoản đã liên kết; **đăng xuất web không tắt trợ lý**. Mỗi máy chỉ nhận thông báo và chat của MỘT tài khoản.
-- Người khác đăng nhập web bằng tài khoản KHÁC trên máy đã có trợ lý và muốn nhận của mình: ở thẻ mời (sau đăng nhập) và trang
-  `/account/desktop-assistant` có dòng phụ **"Máy này đã có trợ lý? Chuyển trợ lý sang tài khoản này"** (kèm giải thích: tài khoản cũ ngừng
-  nhận trên máy này). Web KHÔNG biết máy này đã có trợ lý nên không tự hỏi lúc đăng nhập.
-- Luồng: web gọi `POST /api/auth/v1/desktop/link-codes` như cài (mã đã duyệt sẵn, sống 15 phút) nhưng KHÔNG tải bộ cài; hiện nút
-  **"Mở trợ lý để chuyển"** = `svnerp-assistant://link?code=<deviceCode>` (người dùng tự bấm, web không tự mở). App đang chạy nhận lệnh
-  `link`, đổi mã lấy khoá thiết bị của tài khoản mới (mục 1b) và thay khoá cũ (tài khoản cũ ngừng nhận trên máy này, danh sách máy của tài
-  khoản cũ không còn máy đó). Web thăm dò `GET …/devices` mỗi 3 giây; thấy MÁY MỚI trong danh sách của tài khoản này thì báo "Trợ lý đã
-  chuyển sang tài khoản này".
-- Sau 20 giây chưa thấy gì: gợi ý "Chưa thấy trợ lý trên máy này, bấm Cài trợ lý" (tải bộ cài có mã như mục 1d); vẫn tiếp tục chờ tới 15 phút.
-- Yêu cầu phía app: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` thì đổi sang tài khoản trong mã (không từ chối vì "đã liên kết"),
-  xoá dữ liệu cục bộ của tài khoản cũ (danh sách thông báo, phiên web trong WebView) rồi nạp lại cửa sổ chat.
+- Trợ lý gắn cố định với tài khoản đã liên kết; **đăng xuất web không tắt trợ lý**. Mỗi máy nhận thông báo và chat của MỘT tài khoản.
+- Thẻ mời (sau đăng nhập) và trang `/account/desktop-assistant` (chỉ trên Windows) có liên kết nhỏ **"Đã có trợ lý? Chuyển sang tài khoản
+  này"** (giải thích một máy một tài khoản nằm trong chú thích khi rê chuột). Web không biết máy đã có trợ lý nên không tự hỏi lúc đăng nhập.
+- **Một cú bấm**: khi thẻ/trang hiện, web xin sẵn mã `POST /api/auth/v1/desktop/link-codes` ở nền (sống 15 phút; xin lại khi còn dưới 2 phút
+  hoặc khi tab quay lại mà mã sắp hết; xin lỗi thì chờ người dùng bấm "Thử lại", không tự dội máy chủ). Liên kết là thẻ
+  `<a href="svnerp-assistant://link?code=<deviceCode>">` thật: bấm là trình duyệt mở app ngay. Không tải bộ cài. App hỏi người dùng xác nhận
+  chuyển (mục `link-codes/describe`) rồi đổi mã lấy khoá của tài khoản mới, thay khoá cũ.
+- Sau khi bấm: web hỏi `GET …/devices` mỗi 1,5 giây trong 2 phút đầu, rồi mỗi 5 giây tới 15 phút; thấy MÁY MỚI (so với danh sách lấy lúc xin
+  mã) thì báo "Đã chuyển sang tài khoản này"; thẻ mời tự đóng sau 3 giây. Sau 15 giây chưa thấy: một dòng "Chưa thấy trợ lý? Cài trợ lý".
+- Yêu cầu phía app: khi đã liên kết mà nhận `svnerp-assistant://link?code=…` thì đổi sang tài khoản trong mã (sau xác nhận), xoá dữ liệu cục bộ
+  và phiên web của tài khoản cũ rồi nạp lại khung. Máy chủ phải tạo máy MỚI cho tài khoản mới (web nhận biết bằng id máy mới).
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 

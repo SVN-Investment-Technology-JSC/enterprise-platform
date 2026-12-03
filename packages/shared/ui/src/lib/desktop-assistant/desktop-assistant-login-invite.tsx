@@ -91,14 +91,7 @@ export function DesktopAssistantLoginInvite({
     return (
       <div className={`${styles.card} ${styles.inline}`} role="status">
         <div className={styles.head}>
-          <span className={styles.icon} aria-hidden>
-            <BellRing size={18} />
-          </span>
-          <div className={styles.headText}>
-            <p className={styles.text}>
-              Sẽ hỏi lại sau {INVITE_SNOOZE_DAYS} ngày. Muốn cài ngay: đăng nhập rồi vào Tài khoản → Trợ lý SVN ERP.
-            </p>
-          </div>
+          <p className={`${styles.text} ${styles.headText}`}>Sẽ hỏi lại sau {INVITE_SNOOZE_DAYS} ngày.</p>
           <button type="button" className={styles.close} aria-label="Đóng" onClick={() => setDismissed(undefined)}>
             <X size={16} aria-hidden />
           </button>
@@ -114,19 +107,14 @@ export function DesktopAssistantLoginInvite({
   };
 
   return (
-    <aside className={`${styles.card} ${styles.inline}`} aria-label="Lời mời cài trợ lý thông báo">
+    <aside className={`${styles.card} ${styles.inline}`} aria-label="Lời mời cài trợ lý">
       <div className={styles.head}>
         <span className={styles.icon} aria-hidden>
           <BellRing size={18} />
         </span>
         <div className={styles.headText}>
-          <p className={styles.title}>{phase === 'idle' ? 'Cài Trợ lý SVN ERP cho Windows' : 'Cài Trợ lý SVN ERP'}</p>
-          {phase === 'idle' ? (
-            <p className={styles.text}>
-              Trợ lý là một biểu tượng nổi trên màn hình Windows: bấm vào để chat nội bộ và chat công việc (đầy đủ như web: tệp, ảnh,
-              đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt.
-            </p>
-          ) : null}
+          <p className={styles.title}>Trợ lý desktop ERP</p>
+          {phase === 'idle' ? <p className={styles.text}>Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.</p> : null}
         </div>
         {phase !== 'idle' ? (
           <button type="button" className={styles.close} aria-label="Đóng" onClick={close}>
@@ -138,7 +126,7 @@ export function DesktopAssistantLoginInvite({
       {phase === 'idle' ? (
         <div className={styles.actions}>
           <button type="button" className={styles.primary} onClick={() => void install()}>
-            Đồng ý cài trợ lý
+            Cài trợ lý
           </button>
           <button
             type="button"
@@ -154,7 +142,7 @@ export function DesktopAssistantLoginInvite({
         </div>
       ) : phase === 'starting' ? (
         <p className={styles.status} role="status">
-          Đang chuẩn bị bộ cài...
+          Đang chuẩn bị…
         </p>
       ) : phase === 'error' ? (
         <>

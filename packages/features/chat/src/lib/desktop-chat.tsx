@@ -100,7 +100,7 @@ export function DesktopChat({ search }: { readonly search: string }) {
         <MessageCircle aria-hidden="true" />
         <strong>Phiên đăng nhập đã hết hạn</strong>
         {host ? (
-          'Trợ lý đang đăng nhập lại, vui lòng đợi trong giây lát.'
+          'Đang đăng nhập lại…'
         ) : (
           <a className={styles.action} href={`/login?next=${encodeURIComponent(`${DESKTOP_CHAT_PATH}${chatSearch(location.target, location.embed)}`)}`}>
             Đăng nhập lại

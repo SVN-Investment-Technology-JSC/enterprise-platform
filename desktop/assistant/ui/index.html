@@ -194,7 +194,7 @@
   /* ---- thẻ: liên kết tài khoản, chat đang mở / lỗi / thiếu WebView2 ---- */
   .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 20px; margin: 16px auto; max-width: 460px; box-shadow: var(--shadow); text-align: center; }
   .panel img { width: 52px; height: 52px; border-radius: 14px; margin-bottom: 10px; }
-  .panel h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; }
+  .panel h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; overflow-wrap: anywhere; }
   .panel p { margin: 6px 0; color: var(--text-sub); font-size: 13.5px; overflow-wrap: anywhere; }
   .panel .actions-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
   .panel .actions-row .primary, .panel .actions-row .ghost { margin: 0; }
@@ -259,6 +259,7 @@
   .updated button { border: 0; background: transparent; color: inherit; width: 26px; height: 26px; padding: 0; border-radius: 6px; display: grid; place-items: center; flex: none; }
   .updated button:hover { background: var(--brand-ring); }
   .updated svg.i { width: 15px; height: 15px; }
+  .updated .spin { flex: none; margin: 0 1px; }
 
   footer { flex: none; padding: 7px var(--gutter); background: var(--surface); border-top: 1px solid var(--line); color: var(--text-muted); font-size: 12px; display: flex; gap: 7px; align-items: center; min-width: 0; }
   footer #statusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -304,7 +305,7 @@
   <div class="dialog">
     <div class="ring" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg></div>
     <h2 id="switchTitle">Chuyển trợ lý sang tài khoản mới?</h2>
-    <p id="switchText"></p>
+    <p id="switchText">Chuyển trợ lý từ <strong id="switchFrom"></strong> sang <strong id="switchTo"></strong>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này.</p>
     <div class="buttons">
       <button class="ghost" id="switchKeep">Giữ như cũ</button>
       <button class="primary" id="switchAccept">Chuyển</button>
@@ -347,8 +348,8 @@
   var listScroll = 0;
   var dismissedUpdated = null; // bản đã bấm × (ẩn ngay, không chờ app)
   // Hộp xác nhận chuyển tài khoản: chỉ ẩn khi ảnh chụp không còn switchRequest; sau khi bấm thì khoá hai nút ~3 giây.
-  var switchKey = null;
   var switchSentAt = 0;
+  var switchAccepted = false;
   var switchTimer = null;
   var SWITCH_LOCK = 3000;
 
@@ -400,6 +401,7 @@
     return pad(date.getDate()) + '/' + pad(date.getMonth() + 1) + '/' + date.getFullYear();
   }
   function timeLabel(date) { return pad(date.getHours()) + ':' + pad(date.getMinutes()); }
+  function untilLabel(secs) { var d = new Date(secs * 1000); return timeLabel(d) + ' ' + pad(d.getDate()) + '/' + pad(d.getMonth() + 1); }
   // Mới thì nói "vừa xong / N phút trước", cũ hơn một giờ thì giờ:phút.
   function ago(date, now) {
     var minutes = Math.floor((now.getTime() - date.getTime()) / 60000);
@@ -574,6 +576,13 @@
     var box = $('updated');
     var version = typeof state.updatedTo === 'string' && state.updatedTo ? state.updatedTo : null;
     box.textContent = '';
+    // Đang chuyển tài khoản: một dòng duy nhất thay cho các dòng trạng thái khác.
+    if (state.switching === true) {
+      box.hidden = false;
+      box.appendChild(el('span', { class: 'spin', 'aria-hidden': 'true' }));
+      box.appendChild(el('span', { text: 'Đang chuyển tài khoản…' }));
+      return;
+    }
     box.hidden = !version || version === dismissedUpdated;
     if (box.hidden) return;
     box.appendChild(el('span', { html: ICONS.check, style: 'display:contents', 'aria-hidden': 'true' }));
@@ -588,10 +597,10 @@
   function renderBanner() {
     var banner = $('banner');
     banner.textContent = '';
-    if (state.linked && state.paused && state.pausedUntil) {
+    if (state.linked && state.paused && state.pausedUntil && state.switching !== true) {
       banner.hidden = false;
       var until = new Date(state.pausedUntil * 1000);
-      banner.appendChild(el('span', { text: 'Đang tạm dừng báo tới ' + timeLabel(until) + ' ' + pad(until.getDate()) + '/' + pad(until.getMonth() + 1) + '. Thông báo vẫn được ghi vào danh sách.' }));
+      banner.appendChild(el('span', { text: 'Đang tạm dừng báo tới ' + untilLabel(state.pausedUntil) + '. Thông báo vẫn được ghi vào danh sách.' }));
       banner.appendChild(el('button', { text: 'Báo lại', onclick: function () { post({ cmd: 'resume' }); } }));
     } else {
       banner.hidden = true;
@@ -783,6 +792,7 @@
     }
     var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
     general.appendChild(toggle('autostart', 'Tự chạy khi bật máy', state.autostart === true, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
+    general.appendChild(toggle('shake', 'Rung khi có tin mới', state.shake !== false, function (value) { post({ cmd: 'setShake', enabled: value }); }));
     general.appendChild(el('button', { class: 'row-btn', id: 'shortcutBtn', onclick: function () { post({ cmd: 'createShortcut' }); } }, [
       el('span', { html: ICONS.shortcut, style: 'display:contents' }),
       el('span', { text: 'Tạo lại shortcut SVN ERP ngoài Desktop' })
@@ -841,9 +851,13 @@
   function renderStatus() {
     var footer = $('status');
     var text = $('statusText');
-    var online = state.linked && state.connected;
-    footer.className = online ? 'online' : state.linked ? 'retry' : '';
-    text.textContent = !state.linked ? 'Chưa liên kết tài khoản' : online ? 'Đã kết nối' + (state.accountName ? ' · ' + state.accountName : '') : 'Mất kết nối, đang kết nối lại…';
+    // Bản app cũ không có `connection`: suy từ `connected` như trước.
+    var connection = typeof state.connection === 'string' ? state.connection : (state.connected ? 'connected' : 'offline');
+    if (!state.linked || connection === 'idle') { footer.className = ''; text.textContent = 'Chưa liên kết tài khoản'; return; }
+    footer.className = connection === 'connected' ? 'online' : 'retry';
+    text.textContent = connection === 'connected' ? 'Đã kết nối' + (state.accountName ? ' · ' + state.accountName : '')
+      : connection === 'connecting' ? 'Đang kết nối…'
+      : 'Mất kết nối, đang kết nối lại…';
   }
 
   buildTabs();
@@ -878,21 +892,18 @@
     // Thanh tab và phần thân "trơ" khi hộp hiện: không bấm, không focus được, bấm vào cũng không bỏ hộp.
     $('bar').inert = open;
     $('content').inert = open;
-    if (!open) { switchKey = null; switchSentAt = 0; return; }
+    if (!open) { switchSentAt = 0; switchAccepted = false; return; }
+    // Tên có thể đổi khi hộp đang hiện (app hiện ngay với "tài khoản mới" rồi mới biết tên): chỉ thay chữ tại chỗ,
+    // không mở lại hiệu ứng, không đổi focus.
     var from = String(request.from || 'tài khoản hiện tại');
     var to = String(request.to || 'tài khoản mới');
-    var key = from + '\n' + to;
-    if (key !== switchKey) { switchKey = key; switchSentAt = 0; }
-    var text = $('switchText');
-    text.textContent = '';
-    text.appendChild(document.createTextNode('Chuyển trợ lý từ '));
-    text.appendChild(el('strong', { text: from }));
-    text.appendChild(document.createTextNode(' sang '));
-    text.appendChild(el('strong', { text: to }));
-    text.appendChild(document.createTextNode('? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này.'));
+    if ($('switchFrom').textContent !== from) $('switchFrom').textContent = from;
+    if ($('switchTo').textContent !== to) $('switchTo').textContent = to;
     var locked = switchSentAt > 0 && Date.now() - switchSentAt < SWITCH_LOCK;
+    if (!locked) switchAccepted = false;
     $('switchAccept').disabled = locked;
     $('switchKeep').disabled = locked;
+    $('switchAccept').textContent = locked && switchAccepted ? 'Đang chuyển…' : 'Chuyển';
     // Focus mặc định vào "Giữ như cũ" để Enter không đổi nhầm tài khoản.
     if (!wasOpen && !locked) $('switchKeep').focus();
   }
@@ -900,6 +911,7 @@
   function answerSwitch(accept) {
     if (!switchRequest()) return;
     switchSentAt = Date.now();
+    switchAccepted = accept;
     post({ cmd: 'confirmSwitch', accept: accept });
     renderSwitch();
     if (switchTimer) clearTimeout(switchTimer);
@@ -965,18 +977,24 @@
     if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }
     if (command.cmd === 'resume') { m.paused = false; m.pausedUntil = null; }
     if (command.cmd === 'setAutostart') m.autostart = command.enabled;
+    if (command.cmd === 'setShake') m.shake = command.enabled;
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
     if (command.cmd === 'dismissUpdated') m.updatedTo = null;
     if (command.cmd === 'confirmSwitch' && m.switchRequest) {
-      // Giả app trả lời chậm một chút để thấy hai nút bị khoá; slow=1 thì không trả lời (thử mở khoá sau 3 giây).
+      // Giả app gỡ yêu cầu gần như tức thì; chấp nhận thì "đang chuyển" ~1,5 giây rồi kết nối lại.
+      // slow=1 thì không trả lời (thử mở khoá sau 3 giây).
       if (params.get('slow') === '1') return;
       setTimeout(function () {
-        if (command.accept) m.accountName = m.switchRequest.to;
+        var to = m.switchRequest.to;
         m.switchRequest = null;
+        if (command.accept) {
+          m.switching = true; m.connection = 'connecting'; m.connected = false;
+          setTimeout(function () { m.switching = false; m.connection = 'connected'; m.connected = true; m.accountName = to; mockPush(); }, 1500);
+        }
         mockPush();
-      }, 600);
+      }, 150);
       return;
     }
     if (command.cmd === 'checkUpdate' && m.update) {
@@ -1026,7 +1044,7 @@
       linked: true, connected: true, accountName: 'Nguyễn Văn An', link: { state: 'idle' }, unreadTotal: 0,
       paused: false, pausedUntil: null, autostart: true, nowSecs: now,
       chatUnread: { internal: 3, work: 128 }, badgeTotal: 0,
-      switchRequest: null, updatedTo: null, update: { current: '0.4.0', latest: '0.4.0', state: 'idle', message: null },
+      connection: 'connected', switching: false, switchRequest: null, updatedTo: null, update: { current: '0.4.0', latest: '0.4.0', state: 'idle', message: null },
       panel: { tab: 'notification', pinned: false, large: false, settingsOpen: false, chatShown: false, chat: { state: 'ready' }, case: null, version: '0.4.0' },
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, items: [
@@ -1059,7 +1077,9 @@
     if (scenario === 'unlinked') m.linked = false;
     if (scenario === 'waiting') { m.linked = false; m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (scenario === 'failed') { m.linked = false; m.link = { state: 'failed', message: 'Mã liên kết đã hết hạn. Hãy thử lại.' }; }
-    if (scenario === 'offline') m.connected = false;
+    if (scenario === 'offline') { m.connected = false; m.connection = 'offline'; }
+    if (scenario === 'connecting') { m.connected = false; m.connection = 'connecting'; }
+    if (scenario === 'switching') { m.connected = false; m.connection = 'connecting'; m.switching = true; }
     if (scenario === 'paused') { m.paused = true; m.pausedUntil = m.nowSecs + 3600; }
     var updates = {
       'update-checking': { latest: null, state: 'checking', message: null },
@@ -1071,7 +1091,11 @@
     };
     if (scenario === 'updated') m.updatedTo = '0.4.0';
     if (scenario === 'switch') m.switchRequest = { from: 'Nguyễn Văn A', to: 'Trần Thị B' };
-    if (scenario === 'switch-unknown') m.switchRequest = { from: 'Nguyễn Văn A', to: 'tài khoản mới' };
+    if (scenario === 'switch-unknown') {
+      // Giả app hiện hộp ngay với "tài khoản mới" rồi ~1,2 giây sau mới biết tên (rename=0 để giữ nguyên chữ).
+      m.switchRequest = { from: 'Nguyễn Văn A', to: 'tài khoản mới' };
+      if (params.get('rename') !== '0') setTimeout(function () { if (m.switchRequest) { m.switchRequest.to = 'Trần Thị B'; mockPush(); } }, 1200);
+    }
     if (updates[scenario]) { updates[scenario].current = '0.4.0'; m.update = updates[scenario]; m.panel.settingsOpen = true; }
     if (scenario === 'empty') { m.categories.forEach(function (c) { c.items = []; c.unread = 0; }); m.chatUnread = { internal: 0, work: 0 }; }
     if (scenario === 'case-loading' || scenario === 'case-shown') { m.panel.tab = 'notification'; m.panel['case'] = { instanceId: 'WF-20261203-0042', shown: scenario === 'case-shown' }; }
@@ -1081,7 +1105,7 @@
     if (params.get('large') === '1') m.panel.large = true;
     if (params.get('tab')) m.panel.tab = params.get('tab');
     // legacy=1: giả bản app cũ (không có panel/chatUnread) để thử trang chịu được thiếu trường.
-    if (params.get('legacy') === '1') { delete m.panel; delete m.chatUnread; delete m.badgeTotal; delete m.update; delete m.updatedTo; if (params.get('tab')) tab = params.get('tab'); if (params.get('settings') === '1') showSettings = true; }
+    if (params.get('legacy') === '1') { delete m.panel; delete m.chatUnread; delete m.badgeTotal; delete m.update; delete m.updatedTo; delete m.connection; delete m.switching; if (params.get('tab')) tab = params.get('tab'); if (params.get('settings') === '1') showSettings = true; }
     mockPush();
   } else {
     post({ cmd: 'ready' });

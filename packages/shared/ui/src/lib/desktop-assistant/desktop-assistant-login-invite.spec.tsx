@@ -29,12 +29,12 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
 
   it('hiện trên Windows máy tính, nằm trong luồng (không nổi), mô tả đúng và không gọi máy chủ khi chưa bấm', async () => {
     mount();
-    const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' });
+    const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' });
     expect(card.className).toMatch(/inline/);
-    expect(card.textContent).toMatch(/biểu tượng nổi trên màn hình Windows/);
-    expect(card.textContent).toMatch(/xem thông báo hệ thống, không cần mở trình duyệt/);
+    expect(card.textContent).toContain('Trợ lý desktop ERP');
+    expect(card.textContent).toContain('Chat và nhận thông báo ngay trên màn hình, không cần mở trình duyệt.');
     // Chỉ hỏi "cài không": hai nút.
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Đồng ý cài trợ lý', 'Để sau']);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Cài trợ lý', 'Để sau']);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -55,7 +55,7 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
   it('"Đồng ý cài trợ lý": HEAD đường tải chung (không mã) rồi tải đúng đường đó; hiện 3 bước, bước 3 là xác nhận trong trình duyệt, không dò thiết bị', async () => {
     const startDownload = jest.fn();
     mount({ startDownload });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     const steps = await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     expect(steps.querySelectorAll('li')).toHaveLength(3);
     expect(startDownload).toHaveBeenCalledTimes(1);
@@ -65,10 +65,9 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(url).toBe('/api/auth/v1/desktop/installer');
     expect(init.method).toBe('HEAD');
     expect(url).not.toMatch(/code=/);
-    expect(screen.getByText(/bấm "Giữ"/)).toBeTruthy();
-    expect(screen.getByText(/Windows đã bảo vệ PC của bạn/)).toBeTruthy();
-    expect(screen.getByText(/Trợ lý sẽ tự mở trang xác nhận trong trình duyệt/)).toBeTruthy();
-    expect(screen.getByText(/Đăng nhập \(nếu được hỏi\) rồi bấm "Đồng ý"/)).toBeTruthy();
+    expect(screen.getByText(/bấm Giữ/)).toBeTruthy();
+    expect(screen.getByText(/Thông tin thêm → Vẫn chạy/)).toBeTruthy();
+    expect(screen.getByText('Bấm Đồng ý trên trình duyệt')).toBeTruthy();
     const trouble = screen.getByText('Gặp sự cố?').closest('details') as HTMLElement;
     expect(trouble.querySelector('a[href="/api/auth/v1/desktop/installer"]')).toBeTruthy();
     expect(trouble.querySelector('a[href^="svnerp-assistant"]')).toBeNull();
@@ -79,7 +78,7 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
 
   it('đã bấm "Đồng ý cài" thì ẩn 2 ngày: tải lại trang không hiện', async () => {
     const { unmount } = mount({ startDownload: jest.fn() });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     const state = readInviteState(GUEST_INVITE_ID);
     expect(inviteSuppressed(state, Date.now() + DAY)).toBe(true);
@@ -98,7 +97,7 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     fetchMock.mockResolvedValue(reply(status));
     const startDownload = jest.fn();
     mount({ startDownload });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(message);
     expect(startDownload).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
@@ -109,7 +108,7 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     fetchMock.mockRejectedValue(new Error('mạng'));
     const startDownload = jest.fn();
     mount({ startDownload });
-    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/Kiểm tra mạng/);
     expect(startDownload).not.toHaveBeenCalled();
   });
@@ -118,7 +117,7 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
     expect(screen.queryByRole('complementary')).toBeNull();
-    expect(screen.getByRole('status').textContent).toMatch(/Sẽ hỏi lại sau 2 ngày\. Muốn cài ngay: đăng nhập rồi vào Tài khoản → Trợ lý SVN ERP\./);
+    expect(screen.getByRole('status').textContent).toBe('Sẽ hỏi lại sau 2 ngày.');
     const state = readInviteState(GUEST_INVITE_ID);
     expect(inviteSuppressed(state, Date.now() + DAY)).toBe(true);
     expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
