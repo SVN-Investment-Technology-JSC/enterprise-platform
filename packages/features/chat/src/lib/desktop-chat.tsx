@@ -141,9 +141,26 @@ function DesktopChatReady({
   readonly location: DesktopChatLocation;
   readonly onExpired: () => void;
 }) {
-  // Có app: "đang mở" theo app báo (`visibility`). Chưa nhận tin nào thì đoán theo việc cửa sổ có đang được chọn không, để cửa sổ
-  // tạo sẵn và ẩn lúc khởi động không đánh dấu đã xem. Trình duyệt thường: luôn mở (khung chat tự kiểm tab có đang hiện không).
-  const [visible, setVisible] = useState(() => (host ? typeof document !== 'undefined' && document.hasFocus() : true));
+  // Có app: "đang mở" theo app báo (`visibility`), mặc định ẨN vì app tạo sẵn cửa sổ và giấu đi lúc khởi động (đoán bằng focus không
+  // tin được: trang trong cửa sổ ẩn vẫn có thể giữ focus). Dự phòng: người dùng bấm hay gõ trong trang thì chắc chắn cửa sổ đang hiện;
+  // WebView báo trang bị ẩn thì coi là ẩn. Trình duyệt thường: luôn mở (khung chat tự kiểm tab có đang hiện không).
+  const [visible, setVisible] = useState(() => !host);
+
+  useEffect(() => {
+    if (!host) return undefined;
+    const onInteract = () => setVisible(true);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') setVisible(false);
+    };
+    window.addEventListener('pointerdown', onInteract, true);
+    window.addEventListener('keydown', onInteract, true);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pointerdown', onInteract, true);
+      window.removeEventListener('keydown', onInteract, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [host]);
   const [pending, setPending] = useState<DesktopChatTarget | null>(location.target);
 
   useEffect(() => {

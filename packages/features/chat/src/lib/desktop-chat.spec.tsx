@@ -163,7 +163,8 @@ describe('trang /desktop/chat', () => {
     const host = installHost();
     render(<DesktopChat search="?embed=1" />);
     await screen.findByTestId('panel');
-    // Cửa sổ tạo sẵn và ẩn: chưa "đang mở" nên không đánh dấu đã xem.
+    // Cửa sổ tạo sẵn và ẩn: chưa "đang mở" nên không đánh dấu đã xem, KỂ CẢ khi trang đang giữ focus.
+    (document.hasFocus as jest.Mock).mockReturnValue(true);
     expect(state().open).toBe(false);
     host.send({ type: 'open', tab: 'internal', conversation: C1 });
     await waitFor(() => expect(state()).toMatchObject({ tab: 'messages', activeId: C1 }));
@@ -263,4 +264,22 @@ describe('trang /desktop/chat', () => {
     fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }));
     expect(await screen.findByTestId('panel')).toBeTruthy();
   });
+
+  it('trợ lý: người dùng bấm hoặc gõ trong trang thì coi là đang hiện; WebView báo trang bị ẩn thì coi là ẩn', async () => {
+    installHost();
+    render(<DesktopChat search="?embed=1" />);
+    await screen.findByTestId('panel');
+    expect(state().open).toBe(false);
+    fireEvent.pointerDown(screen.getByTestId('panel'));
+    expect(state().open).toBe(true);
+    const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(state().open).toBe(false);
+    visibility.mockRestore();
+    fireEvent.keyDown(window, { key: 'a' });
+    expect(state().open).toBe(true);
+  });
 });
+
