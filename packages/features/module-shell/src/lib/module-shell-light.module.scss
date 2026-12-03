@@ -562,16 +562,19 @@
 }
 
 .backButton {
-  display: inline-grid;
+  display: inline-flex;
   flex: none;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px 3px 8px;
   border: 1px solid var(--ep-border-strong);
   border-radius: 999px;
   background: var(--ep-surface);
   color: var(--ep-text-sub, var(--ep-text));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 
   &:hover {
