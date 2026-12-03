@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { Pool } from 'pg';
+import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import { DesktopDevicesService, DesktopLinkError, MAX_DEVICES_PER_USER, hashSecret, normalizeUserCode } from './desktop-devices.js';
 
 // Opt-in: tạo và xoá CHỈ database ngẫu nhiên tên desktop_test_*, trên máy chủ PostgreSQL cục bộ.
@@ -13,8 +13,8 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
   const otherTenantId = randomUUID();
   const userId = randomUUID();
   const otherUserId = randomUUID();
-  let admin: Pool;
-  let pool: Pool;
+  let admin: ReturnType<typeof createPostgresPool>;
+  let pool: ReturnType<typeof createPostgresPool>;
   let clock = new Date('2026-12-03T10:00:00.000Z');
   let service: DesktopDevicesService;
   const advance = (seconds: number) => {
@@ -24,10 +24,10 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
   beforeAll(async () => {
     const url = new URL(process.env.DESKTOP_TEST_ADMIN_URL as string);
     if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Test tích hợp chỉ chạy trên PostgreSQL cục bộ dùng một lần.');
-    admin = new Pool({ connectionString: url.toString() });
+    admin = createPostgresPool(url.toString());
     await admin.query(`CREATE DATABASE ${databaseName}`);
     url.pathname = `/${databaseName}`;
-    pool = new Pool({ connectionString: url.toString() });
+    pool = createPostgresPool(url.toString());
     const directory = resolve(process.cwd(), '../../../migrations/platform');
     for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
       await pool.query(`BEGIN; ${await readFile(resolve(directory, file), 'utf8')}; COMMIT;`);
