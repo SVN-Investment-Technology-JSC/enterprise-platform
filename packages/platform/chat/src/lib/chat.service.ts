@@ -78,7 +78,7 @@ export interface ChatStorage {
   createDownloadUrl(
     key: string,
     expiresInSeconds?: number,
-    options?: { readonly inline?: boolean; readonly contentType?: string; readonly fileName?: string },
+    options?: { readonly inline?: boolean; readonly attachment?: boolean; readonly contentType?: string; readonly fileName?: string },
   ): Promise<string>;
   objectMetadata(key: string): Promise<{ sizeBytes: number; contentType: string }>;
   deleteObjects(keys: readonly string[]): Promise<{ readonly failed: readonly string[] }>;
@@ -1015,8 +1015,11 @@ export class ChatService {
     return { id };
   }
 
-  /** URL tải về có hạn ngắn; ảnh mở thẳng trong trình duyệt (xem trước), tệp khác tải về với đúng tên. */
-  async attachmentUrl(principal: TenantUserPrincipal, attachmentId: string): Promise<ChatAttachmentUrl> {
+  /**
+   * URL có hạn ngắn. Mặc định ảnh và PDF mở thẳng trong trình duyệt (xem trước), tệp khác tải về với đúng tên.
+   * `download` = bấm tải về: luôn `attachment`, kể cả ảnh và PDF, để tệp xuống máy chứ không mở trang kho.
+   */
+  async attachmentUrl(principal: TenantUserPrincipal, attachmentId: string, download = false): Promise<ChatAttachmentUrl> {
     const id = uuid(attachmentId, 'Mã tệp');
     const pool = await this.databases.pool(principal.tenantId);
     const attachment = await store.findAttachment(pool, id);
@@ -1025,7 +1028,9 @@ export class ChatService {
     if (!attachment.messageId && !own) throw new NotFoundException('Không tìm thấy tệp.');
     await this.requireAccess(pool, principal, attachment.conversationId);
     const url = await this.storage.createDownloadUrl(attachment.storageKey, DOWNLOAD_URL_TTL_SECONDS, {
-      inline: attachment.isImage || attachment.contentType === 'application/pdf',
+      ...(download || !(attachment.isImage || attachment.contentType === 'application/pdf' || /^(video|audio)\//.test(attachment.contentType))
+        ? { attachment: true }
+        : { inline: true }),
       contentType: attachment.contentType,
       fileName: attachment.fileName,
     });

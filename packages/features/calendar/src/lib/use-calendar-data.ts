@@ -1,6 +1,6 @@
 'use client';
 
-import type { CalendarItem, CalendarItemsQuery, CalendarRoomBooking } from '@enterprise-platform/contracts-calendar';
+import type { CalendarDispatch, CalendarFleet, CalendarItem, CalendarItemsQuery, CalendarRoomBooking } from '@enterprise-platform/contracts-calendar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 
@@ -48,4 +48,17 @@ export function useCalendarItems(api: CalendarApi, enabled: boolean, query: Cale
 export function useRoomBookings(api: CalendarApi, enabled: boolean, from: string, to: string, roomIds: readonly string[]): Loaded<CalendarRoomBooking> {
   const key = JSON.stringify([from, to, roomIds]);
   return useLoaded(enabled, key, async () => (await api.roomBookings(from, to, roomIds)).bookings);
+}
+
+export function useDispatches(api: CalendarApi, enabled: boolean, from: string, to: string, vehicleIds: readonly string[]): Loaded<CalendarDispatch> {
+  const key = JSON.stringify([from, to, vehicleIds]);
+  return useLoaded(enabled, key, async () => (await api.dispatches(from, to, vehicleIds)).dispatches);
+}
+
+const NO_FLEET: CalendarFleet = { vehicles: [], drivers: [] };
+
+/** Danh mục xe và tài xế; nạp khi mở tab Điều xe (và nạp lại khi `reload`, sau khi sửa cấu hình). */
+export function useFleet(api: CalendarApi, enabled: boolean): { readonly fleet: CalendarFleet; readonly error: string; readonly reload: () => void } {
+  const loaded = useLoaded(enabled, 'fleet', async () => [await api.fleet()]);
+  return { fleet: loaded.data[0] ?? NO_FLEET, error: loaded.error, reload: loaded.reload };
 }

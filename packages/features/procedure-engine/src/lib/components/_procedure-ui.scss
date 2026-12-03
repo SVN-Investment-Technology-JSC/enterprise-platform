@@ -5,29 +5,29 @@
 
 // ---- Màu ----
 $ink: #18181b;
-$muted: #6b7280;
-$faint: #9ca3af;
-$line: #eef0f3;
-$control: #e5e7eb;
+$muted: var(--ept-neutral-500, #6b7280);
+$faint: var(--ept-neutral-400, #9ca3af);
+$line: var(--ept-neutral-100, #eef0f3);
+$control: var(--ept-neutral-200, #e5e7eb);
 $surface: #ffffff;
-$head-bg: #fafbfc;
-$hover-bg: #f4f6f9;
-$blue: #2563eb;
-$blue-hover: #1d4ed8;
-$blue-soft: #eff6ff;
-$accent: #ffc90a;
-$accent-strong: #d9ab00;
-$accent-ink: #6b4e00;
-$accent-soft: #fffbea;
-$danger: #dc2626;
-$danger-ink: #b91c1c;
-$danger-soft: #fef2f2;
-$success: #059669;
-$success-ink: #047857;
-$success-soft: #ecfdf5;
+$head-bg: var(--ept-neutral-50, #fafbfc);
+$hover-bg: var(--ept-neutral-100, #f4f6f9);
+$blue: var(--ept-info-500, #2563eb);
+$blue-hover: var(--ept-info-600, #1d4ed8);
+$blue-soft: var(--ept-neutral-100, #eff6ff);
+$accent: var(--ept-accent, #ffc90a);
+$accent-strong: var(--ept-accent-strong, #d9ab00);
+$accent-ink: var(--ept-primary-900, #6b4e00);
+$accent-soft: var(--ept-primary-50, #fffbea);
+$danger: var(--ept-danger-500, #dc2626);
+$danger-ink: var(--ept-danger-600, #b91c1c);
+$danger-soft: var(--ept-danger-50, #fef2f2);
+$success: var(--ept-success-600, #059669);
+$success-ink: var(--ept-success-700, #047857);
+$success-soft: var(--ept-success-50, #ecfdf5);
 // Dòng tiêu đề nhóm dự án: tên dự án chữ đỏ trên nền xám rất nhạt.
 $group-ink: #18181b;
-$group-bg: #f6f7f9;
+$group-bg: var(--ept-neutral-100, #f6f7f9);
 $selected-bg: $accent-soft;
 
 // ---- Khoảng cách (thang 4/8/12/16) ----
@@ -83,7 +83,7 @@ $control-h: 32px;
   padding: 3px;
   overflow-x: auto;
   border-radius: $radius;
-  background: #f3f4f6;
+  background: var(--ept-neutral-100, #f3f4f6);
   scrollbar-width: none;
 }
 
@@ -127,7 +127,7 @@ $control-h: 32px;
   padding: 0 6px;
   border-radius: 999px;
   background: $control;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: $fs-small;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -168,7 +168,7 @@ $control-h: 32px;
 
   &:focus-within {
     border-color: $accent-strong;
-    box-shadow: 0 0 0 3px rgba(255, 201, 10, 0.22);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
   }
 }
 
@@ -251,6 +251,6 @@ $control-h: 32px;
   place-items: center;
   border-radius: 50%;
   color: #fff;
-  font-size: 10px;
+  font-size: calc(var(--fs-caption, 12px) - 2px);
   font-weight: 600;
 }

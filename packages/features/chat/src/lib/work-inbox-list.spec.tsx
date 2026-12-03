@@ -52,11 +52,20 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   ),
 }));
 
-/** Vẽ danh sách rồi đợi trang đầu về (thanh phân trang có chữ). */
+/** Vẽ danh sách rồi đợi trang đầu về (hết chữ "Đang tải…"). */
 async function mount() {
   const view = render(<WorkInboxList />);
-  await screen.findByText(/Trang \d+\/\d+|Không có kênh nào/);
+  await waitFor(() => expect(screen.queryByText('Đang tải…')).toBeNull());
   return view;
+}
+
+/** jsdom không có bố cục: đặt kích thước cuộn của khung danh sách rồi bắn sự kiện cuộn (danh sách dùng đường dự phòng khi không có IntersectionObserver). */
+function scrollToEnd() {
+  const box = screen.getByRole('list');
+  Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 3000 });
+  Object.defineProperty(box, 'clientHeight', { configurable: true, value: 500 });
+  Object.defineProperty(box, 'scrollTop', { configurable: true, value: 2500 });
+  fireEvent.scroll(box);
 }
 
 jest.mock('./chat-context', () => ({
@@ -163,10 +172,10 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   };
   const names = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
 
-  it('chuột phải mở menu đủ 6 mục (có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
+  it('chuột phải mở menu đủ 6 mục (Xem chi tiết ở đầu; không có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
     await mount();
     openMenu('CV292 · Tạm ứng dầu');
-    expect(names()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(names()).toEqual(['Xem chi tiết', 'Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
 
   it('nút "…" cũng mở menu và không mở luồng', async () => {
@@ -263,7 +272,7 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   });
 });
 
-describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
+describe('WorkInboxList: cuộn vô hạn, tìm kiếm và lọc', () => {
   const many = (count: number): WorkInboxItem[] =>
     Array.from({ length: count }, (_, index) =>
       make({
@@ -277,56 +286,71 @@ describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
         unreadMentions: index === 11 ? 1 : 0,
       }),
     );
+  const rowCount = () => screen.getAllByRole('listitem').length;
 
-  it('mỗi trang là đúng số dòng vừa khung; thanh phân trang ghi trang X/Y và tổng số kênh; không có thanh cuộn (vùng danh sách ẩn phần dư)', async () => {
-    mockItems = many(12);
+  it('trang đầu tải 30 dòng; cuộn tới cuối thì tự tải thêm cho tới hết, không còn nút phân trang', async () => {
+    mockItems = many(70);
     await mount();
-    // jsdom không đo được khung nên dùng cỡ trang tạm 10.
-    expect(mockInboxPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, limit: 10 }));
-    expect(screen.getByText('Trang 1/2 · 12 kênh')).toBeTruthy();
-    expect(screen.getAllByRole('listitem')).toHaveLength(10);
-    expect((screen.getByRole('button', { name: 'Trang trước' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Trang sau' }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it('bấm Trang sau / Trang trước (và phím mũi tên trên thanh phân trang) đổi trang', async () => {
-    mockItems = many(12);
-    await mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
-    expect(await screen.findByText('Trang 2/2 · 12 kênh')).toBeTruthy();
+    expect(mockInboxPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, limit: 30 }));
+    expect(rowCount()).toBe(30);
+    expect(screen.queryByRole('navigation', { name: 'Phân trang trao đổi' })).toBeNull();
+    scrollToEnd();
+    await waitFor(() => expect(rowCount()).toBe(60));
     expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
-    expect((screen.getByRole('button', { name: 'Trang sau' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.keyDown(screen.getByRole('navigation', { name: 'Phân trang trao đổi' }), { key: 'ArrowLeft' });
-    expect(await screen.findByText('Trang 1/2 · 12 kênh')).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole('navigation', { name: 'Phân trang trao đổi' }), { key: 'ArrowRight' });
-    expect(await screen.findByText('Trang 2/2 · 12 kênh')).toBeTruthy();
+    scrollToEnd();
+    await waitFor(() => expect(rowCount()).toBe(70));
+    mockInboxPage.mockClear();
+    scrollToEnd();
+    expect(mockInboxPage).not.toHaveBeenCalled();
   });
 
-  it('tìm không dấu hỏi máy chủ (sau một nhịp ngắn) và về trang 1', async () => {
+  it('menu chuột phải có "Xem chi tiết": mở công việc (hoặc dự án với kênh chung) ở tab mới, không mở luồng chat', async () => {
+    mockItems = [
+      make({ channelId: 'c1', workItemId: 'w1', projectId: 'p1', workItemCode: 'CV045', workItemTitle: 'Thanh toán vé máy bay' }),
+      make({ channelId: 'cp', kind: 'project', workItemId: 'p9', projectId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung', projectName: 'Tư vấn PPA' }),
+    ];
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    await mount();
+    expect(screen.queryByRole('link', { name: /Xem chi tiết/ })).toBeNull();
+    fireEvent.contextMenu(screen.getByText('CV045 · Thanh toán vé máy bay').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
+    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p1#projects/work-item/w1', '_blank', 'noopener,noreferrer');
+    fireEvent.contextMenu(screen.getByText('Trao đổi chung · Tư vấn PPA').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
+    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p9', '_blank', 'noopener,noreferrer');
+    expect(mockSetActive).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('trao đổi công việc không có tên gợi nhớ: dù dữ liệu cũ còn alias vẫn hiện tên công việc thật', async () => {
+    mockItems = [make({ channelId: 'c1', workItemId: 'w1', workItemCode: 'CV045', workItemTitle: 'Thanh toán vé máy bay', alias: 'Việc của tôi' })];
+    await mount();
+    expect(screen.getByText('CV045 · Thanh toán vé máy bay')).toBeTruthy();
+    expect(screen.queryByText('Việc của tôi')).toBeNull();
+  });
+
+  it('tìm không dấu hỏi máy chủ (sau một nhịp ngắn) và làm lại từ trang 1', async () => {
     mockItems = many(12);
     await mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
-    await screen.findByText('Trang 2/2 · 12 kênh');
     fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'KHO van' } });
     await waitFor(() => expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'KHO van', page: 1 })));
-    expect(await screen.findByText('Trang 1/1 · 6 kênh')).toBeTruthy();
+    await waitFor(() => expect(rowCount()).toBe(6));
   });
 
   it('lọc Chưa đọc và Có @ gửi đúng bộ lọc; không có kết quả thì có nút Xoá bộ lọc', async () => {
     mockItems = many(12);
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Chưa đọc' }));
-    expect(await screen.findByText('Trang 1/1 · 1 kênh')).toBeTruthy();
+    await waitFor(() => expect(rowCount()).toBe(1));
     expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ filter: 'unread' }));
     expect(screen.getByRole('button', { name: 'Chưa đọc' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Có @' }));
-    expect(await screen.findByText('Trang 1/1 · 1 kênh')).toBeTruthy();
-    expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ filter: 'mentions' }));
+    await waitFor(() => expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ filter: 'mentions' })));
+    await waitFor(() => expect(rowCount()).toBe(1));
     fireEvent.change(screen.getByLabelText('Tìm công việc hoặc dự án'), { target: { value: 'không có chữ này' } });
     expect(await screen.findByText(/Không tìm thấy trao đổi phù hợp/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Xoá bộ lọc' }));
-    expect(await screen.findByText('Trang 1/2 · 12 kênh')).toBeTruthy();
+    await waitFor(() => expect(rowCount()).toBe(12));
   });
 
   it('lọc theo dự án chỉ hiện khi có từ 2 dự án; chọn dự án gửi projectId', async () => {
@@ -338,7 +362,7 @@ describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
     await mount();
     const select = await screen.findByLabelText('Lọc theo dự án');
     fireEvent.change(select, { target: { value: 'pb' } });
-    expect(await screen.findByText('Trang 1/1 · 6 kênh')).toBeTruthy();
+    await waitFor(() => expect(rowCount()).toBe(6));
     expect(mockInboxPage).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'pb', page: 1 }));
   });
 
@@ -349,7 +373,7 @@ describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
     expect(screen.queryByLabelText('Lọc theo dự án')).toBeNull();
   });
 
-  it('ghim một dòng cập nhật ngay trên trang đang xem rồi gọi đổi tuỳ chọn; ẩn thì dòng biến mất và tổng giảm', async () => {
+  it('ghim một dòng cập nhật ngay trên danh sách đang xem rồi gọi đổi tuỳ chọn; ẩn thì dòng biến mất', async () => {
     mockItems = many(3);
     await mount();
     fireEvent.contextMenu(screen.getByText('CV001 · Việc số 1').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
@@ -359,7 +383,7 @@ describe('WorkInboxList: phân trang, tìm kiếm và lọc', () => {
     fireEvent.contextMenu(screen.getByText('CV002 · Việc số 2').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
     expect(screen.queryByText('CV002 · Việc số 2')).toBeNull();
-    expect(screen.getByText('Trang 1/1 · 2 kênh')).toBeTruthy();
+    expect(rowCount()).toBe(2);
   });
 });
 

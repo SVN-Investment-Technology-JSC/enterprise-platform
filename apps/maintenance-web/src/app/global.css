@@ -1,35 +1,36 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 @import 'tailwindcss';
 @import '@enterprise-platform/shared-ui/type-scale.css';
 @source '../../../../packages/features/maintenance';
 @source '../../../../packages/shared/ui';
 
 @theme {
-  --color-border: #e2e8f0;
-  --color-input: #e2e8f0;
-  --color-ring: #2563eb;
-  --color-background: #f8f9ff;
-  --color-foreground: #0f172a;
+  --color-border: var(--ept-neutral-200, #e2e8f0);
+  --color-input: var(--ept-neutral-200, #e2e8f0);
+  --color-ring: var(--ept-info-500, #2563eb);
+  --color-background: var(--ept-neutral-50, #f8f9ff);
+  --color-foreground: var(--ept-neutral-900, #0f172a);
 
-  --color-primary: #2563eb;
+  --color-primary: var(--ept-info-500, #2563eb);
   --color-primary-foreground: #ffffff;
 
-  --color-secondary: #f1f5f9;
-  --color-secondary-foreground: #0f172a;
+  --color-secondary: var(--ept-neutral-100, #f1f5f9);
+  --color-secondary-foreground: var(--ept-neutral-900, #0f172a);
 
-  --color-destructive: #dc2626;
+  --color-destructive: var(--ept-danger-500, #dc2626);
   --color-destructive-foreground: #ffffff;
 
-  --color-muted: #f8fafc;
-  --color-muted-foreground: #64748b;
+  --color-muted: var(--ept-neutral-50, #f8fafc);
+  --color-muted-foreground: var(--ept-neutral-500, #64748b);
 
-  --color-accent: #f1f5f9;
-  --color-accent-foreground: #0f172a;
+  --color-accent: var(--ept-neutral-100, #f1f5f9);
+  --color-accent-foreground: var(--ept-neutral-900, #0f172a);
 
   --color-card: #ffffff;
-  --color-card-foreground: #0f172a;
+  --color-card-foreground: var(--ept-neutral-900, #0f172a);
 
   --color-popover: #ffffff;
-  --color-popover-foreground: #0f172a;
+  --color-popover-foreground: var(--ept-neutral-900, #0f172a);
 }
 
 html {
@@ -53,8 +54,8 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background-color: #f8f9ff;
-  color: #0f172a;
+  background-color: var(--ept-neutral-50, #f8f9ff);
+  color: var(--ept-neutral-900, #0f172a);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

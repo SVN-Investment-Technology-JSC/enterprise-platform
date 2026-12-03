@@ -71,13 +71,7 @@ import {
   exportRequestHistory,
   paginate,
 } from '../request-history-view';
-import {
-  SearchableSelect,
-  Popconfirm,
-  formatDate,
-  formatDateTime,
-  formatTime,
-} from '@enterprise-platform/shared-ui';
+import { SearchableSelect, Popconfirm, formatDate, formatDateTime, formatTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { reasonCell, requestReasonView } from '../request-reason-form';
 import {
   ProcedureProgressPanel,
@@ -1658,7 +1652,7 @@ export default function RequestsPage() {
       const file = await hrmFetch<{ data: { url: string } }>(
         `/attachments/${fileId}/download`,
       );
-      window.open(file.data.url, '_blank', 'noopener,noreferrer');
+      downloadFromUrl(file.data.url);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Không tải được chứng từ',

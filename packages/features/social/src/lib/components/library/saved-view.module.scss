@@ -47,7 +47,7 @@
     display: flex;
     align-items: center;
     margin: 0;
-    font-size: 17px;
+    font-size: calc(var(--fs-title, 16px) + 1px);
     font-weight: 700;
     line-height: 1.25;
   }
@@ -60,7 +60,7 @@
   border-radius: 999px;
   background: var(--ep-hover);
   color: var(--ep-text-sub);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   white-space: nowrap;
 

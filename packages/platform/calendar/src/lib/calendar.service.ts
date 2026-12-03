@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   CALENDAR_FEED_SOURCES,
+  CALENDAR_HRM_FEED_SOURCES,
   CORE_CALENDAR_CANCELLED_EVENT,
   CORE_CALENDAR_INVITED_EVENT,
   CORE_CALENDAR_RESPONDED_EVENT,
@@ -62,6 +63,7 @@ import {
   seriesEnd,
   allOccurrences,
 } from './calendar-recurrence.js';
+import * as fleetStore from './calendar-fleet.store.js';
 import { canOpenEvent, findRoomConflicts, isParticipant, itemVisibility, type EventAudience } from './calendar-rules.js';
 import { buildScopePeople, placements, type OrgSnapshot } from './calendar-scope.js';
 import * as store from './calendar.store.js';
@@ -206,6 +208,7 @@ export class CalendarService {
       canViewAll: viewer.canViewAll,
       canManage: viewer.canSettings,
       canBookRooms: mayBookRooms(viewer, settings.everyoneCanBookRooms),
+      canDispatch: held(viewer.principal, 'core.calendar.fleet.dispatch') || viewer.canSettings,
       people,
     };
   }
@@ -463,7 +466,7 @@ export class CalendarService {
     if (subjects.some((userId) => !allowed.has(userId))) forbidden('Bạn không có quyền xem lịch của một hoặc nhiều người đã chọn.');
 
     const sources = new Set(csv(query.sources).map((source) => source.toUpperCase()));
-    for (const source of sources) if (!['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'].includes(source)) fail('Nguồn lịch không hợp lệ.');
+    for (const source of sources) if (!['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'].includes(source)) fail('Nguồn lịch không hợp lệ.');
     const typeIds = new Set(uuidList(csv(query.typeIds), 'Loại lịch', 100));
     const wantEvents = sources.size === 0 || sources.has('EVENT');
     const people = new Map(scope.people.map((person) => [person.userId.toLowerCase(), person]));
@@ -508,10 +511,11 @@ export class CalendarService {
     }
 
     const feedSources: CalendarSource[] = ['LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY'];
-    const wantsFeed = sources.size === 0 || feedSources.some((source) => sources.has(source));
-    if (wantsFeed) {
+    const wantsHrmFeed = sources.size === 0 || feedSources.some((source) => sources.has(source));
+    const wantsDispatch = sources.size === 0 || sources.has('DISPATCH');
+    if (wantsHrmFeed || wantsDispatch) {
       const settings = new Map((await store.listFeedSettings(db)).map((setting) => [setting.source, setting]));
-      if ([...settings.values()].some((setting) => setting.enabled)) {
+      if (wantsHrmFeed && CALENDAR_HRM_FEED_SOURCES.some((source) => settings.get(source)?.enabled)) {
         // HRM lỗi hay quá hạn thì thôi: vẫn trả các lịch do người dùng tạo.
         const feed = await this.hrm
           .read(principal.tenantId, {
@@ -530,6 +534,32 @@ export class CalendarService {
               sources,
             }),
           );
+        }
+      }
+      // Lịch điều xe là dữ liệu của chính Lịch biểu, hiện cho mọi người xem được Lịch (không theo người được chọn).
+      const dispatchSetting = settings.get('DISPATCH');
+      if (wantsDispatch && dispatchSetting?.enabled) {
+        const dispatches = await fleetStore.listDispatches(db, window.from, window.to, null);
+        for (const dispatch of dispatches) {
+          const what = dispatch.destination || dispatch.purpose || 'Điều xe';
+          const projects = dispatch.projects.map((project) => project.code || project.name).filter(Boolean);
+          items.push({
+            key: `DISPATCH:${dispatch.id}`,
+            source: 'DISPATCH',
+            refId: dispatch.id,
+            occurrenceStart: null,
+            title: `${dispatch.plateNo} · ${what}${dispatch.driverName ? ` · ${dispatch.driverName}` : ''}`,
+            startAt: dispatch.startAt,
+            endAt: dispatch.endAt,
+            allDay: false,
+            color: dispatchSetting.color,
+            subjectUserId: dispatch.requesterUserId,
+            subjectName: dispatch.requesterName,
+            masked: false,
+            roomName: null,
+            typeName: projects.length > 0 ? `Dự án: ${projects.join(', ')}` : null,
+            link: null,
+          });
         }
       }
     }

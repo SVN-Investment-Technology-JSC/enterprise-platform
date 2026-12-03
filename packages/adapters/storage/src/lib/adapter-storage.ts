@@ -66,6 +66,27 @@ export interface ObjectStorageDownloadOptions {
   readonly fileName?: string;
 }
 
+/**
+ * Giá trị `Content-Disposition` giữ ĐÚNG tên tệp gốc (có dấu, khoảng trắng, ngoặc như "Chi phí (1).xlsx"): `filename*` theo
+ * RFC 5987 (mã hoá cả ' ( ) *) cho trình duyệt hiện đại, kèm `filename` chỉ ASCII làm phương án dự phòng. Không có tên tệp thì
+ * trình duyệt lấy tên theo đuôi đường dẫn kho (mã định danh dài), nên luôn truyền tên gốc.
+ */
+export function contentDispositionHeader(type: 'inline' | 'attachment', fileName?: string): string {
+  const name = fileName?.trim();
+  if (!name) return type;
+  const ascii =
+    name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^\x20-\x7e]/g, '_')
+      .replace(/["\\%;/]/g, '_')
+      .trim() || 'file';
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export interface ObjectStoragePort {
   createUploadUrl(input: ObjectStorageUpload): Promise<string>;
   createDownloadUrl(
@@ -320,11 +341,10 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
   ): Promise<string> {
     // Ký kèm tham số `response-content-*`: kho trả đúng các header này cho
     // riêng URL này, không đổi siêu dữ liệu lưu trên object.
-    const fileName = options.fileName ? `; filename*=UTF-8''${encodeURIComponent(options.fileName)}` : '';
     const disposition = options.inline
-      ? `inline${fileName}`
+      ? contentDispositionHeader('inline', options.fileName)
       : options.attachment
-        ? `attachment${fileName}`
+        ? contentDispositionHeader('attachment', options.fileName)
         : undefined;
     return getSignedUrl(
       this.publicClient,

@@ -63,6 +63,7 @@ import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 
+import { downloadFromUrl } from '@enterprise-platform/shared-ui';
 /** Cột có thể đổi chỗ của bảng tài liệu, theo thứ tự mặc định; cột Thao tác luôn đứng cuối. */
 const DOC_COLUMNS = ['name', 'location', 'version', 'links', 'updated'] as const;
 const DOC_COLUMN_DEFAULTS: readonly string[] = DOC_COLUMNS;
@@ -305,8 +306,8 @@ export function DocumentPanel({
     setError(undefined);
     try {
       const ticket = await api.getDownloadTicket(documentId, versionId);
-      // URL đã ký tự mang quyền; mở tab mới thay vì điều hướng trang hiện tại.
-      window.open(ticket.downloadUrl, '_blank', 'noopener');
+      // URL đã ký tự mang quyền và buộc tải xuống: lưu thẳng về máy, không mở tab kho.
+      downloadFromUrl(ticket.downloadUrl, ticket.fileName);
     } catch (cause) {
       setError((cause as { message?: string })?.message ?? 'Không tải xuống được.');
     }

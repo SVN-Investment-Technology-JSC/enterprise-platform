@@ -1,48 +1,24 @@
 'use client';
 
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { AtSign, BellOff, Briefcase, CheckCheck, ChevronLeft, ChevronRight, FolderOpen, Pin, Search } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { AtSign, BellOff, Briefcase, CheckCheck, FolderOpen, Pin, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { shortTime } from './chat-model';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
-import { AliasDialog } from './alias-dialog';
 import { DeleteConversationDialog } from './conversation-dialogs';
 import { applyPrefs, conversationMenuItems, isMutedNow, muteNote, showsUnread, type PrefsPatch } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { usePeople } from './people-directory';
 import { workChatApi } from './work-chat-api';
-import { pageSizeFor, useWorkInboxPager, WORK_FALLBACK_PAGE_SIZE } from './work-inbox-pager';
-import { workItemLabel, type WorkInboxFilter, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
+import { useWorkInboxPager } from './work-inbox-pager';
+import { workItemLabel, workItemUrl, type WorkInboxFilter, type WorkInboxItem, type WorkInboxProject } from './work-chat-types';
 
 const FILTERS: readonly { readonly id: WorkInboxFilter; readonly label: string; readonly title: string }[] = [
   { id: 'all', label: 'Tất cả', title: 'Mọi trao đổi' },
   { id: 'unread', label: 'Chưa đọc', title: 'Chỉ trao đổi còn tin chưa đọc hoặc bạn đã đánh dấu chưa đọc' },
   { id: 'mentions', label: 'Có @', title: 'Chỉ trao đổi có người nhắc đến bạn mà bạn chưa đọc' },
 ];
-
-/**
- * Số dòng vừa khít vùng danh sách: đo chiều cao khung (ResizeObserver) rồi chia cho chiều cao dòng cố định, nên mỗi trang là đúng
- * chừng đó dòng và không cần thanh cuộn. Chưa đo được (null) thì danh sách chưa tải; môi trường không có ResizeObserver dùng cỡ tạm.
- */
-function useBoxPageSize(box: { readonly current: HTMLElement | null }): number | null {
-  const [size, setSize] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) return undefined;
-    const measure = () => {
-      const height = element.clientHeight;
-      if (height > 0) setSize(pageSizeFor(height));
-      else if (typeof ResizeObserver === 'undefined') setSize(WORK_FALLBACK_PAGE_SIZE);
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [box]);
-  return size;
-}
 
 function badge(count: number): string {
   return count > 99 ? '99+' : String(count);
@@ -58,19 +34,18 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
 
 /**
  * Cột trái của tab "Dự án & Công việc": chat của các công việc và trao đổi chung của dự án mình tham gia, ghim trước rồi mới nhất trước.
- * Danh sách PHÂN TRANG theo chiều cao khung (mỗi trang vừa khít, không có thanh cuộn), thanh phân trang ghim ở đáy cột; có ô tìm (không dấu),
- * lọc nhanh Tất cả / Chưa đọc / Có @ và lọc theo dự án. Mỗi dòng ghi đủ công việc và dự án, kèm số tin chưa đọc.
+ * Danh sách CUỘN và tự tải thêm khi tới cuối (cả ba tab Tất cả / Chưa đọc / Có @); có ô tìm (không dấu) và lọc theo dự án. Mỗi dòng ghi đủ
+ * công việc và dự án, kèm số tin chưa đọc, và mục "Xem chi tiết" trong menu chuột phải mở công việc/dự án ở tab mới. Không có tên gợi nhớ cho trao đổi công việc.
  */
 export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId } = useChat();
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
-  const [renaming, setRenaming] = useState<WorkInboxItem | null>(null);
   const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [projects, setProjects] = useState<readonly WorkInboxProject[]>([]);
   const { byId } = usePeople();
   const box = useRef<HTMLDivElement>(null);
-  const pageSize = useBoxPageSize(box);
-  const pager = useWorkInboxPager({ pageSize, refreshTick: work.refreshTick });
+  const sentinel = useRef<HTMLDivElement>(null);
+  const pager = useWorkInboxPager({ refreshTick: work.refreshTick });
   const nameOf = (userId: string) => byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
 
   // Dự án có trao đổi (ô lọc): tải một lần khi mở tab, và tải lại khi chưa có dự án nào mà hộp thư vừa có dữ liệu.
@@ -84,6 +59,24 @@ export function WorkInboxList() {
       alive = false;
     };
   }, []);
+
+  // Cuộn gần cuối thì tải trang kế. Quan sát một "mốc" ở đáy danh sách; môi trường không có IntersectionObserver thì tải theo sự kiện cuộn.
+  const { hasMore, loadMore } = pager;
+  useEffect(() => {
+    const root = box.current;
+    const mark = sentinel.current;
+    if (!root || !mark || !hasMore) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      const onScroll = () => {
+        if (root.scrollHeight - root.scrollTop - root.clientHeight < 160) loadMore();
+      };
+      root.addEventListener('scroll', onScroll);
+      return () => root.removeEventListener('scroll', onScroll);
+    }
+    const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && loadMore(), { root, rootMargin: '0px 0px 240px 0px' });
+    observer.observe(mark);
+    return () => observer.disconnect();
+  }, [hasMore, loadMore, pager.items.length]);
 
   const patch = (item: WorkInboxItem, change: PrefsPatch & { readonly hidden?: boolean }) => {
     if (change.hidden) pager.removeItem(item.workItemId);
@@ -111,7 +104,7 @@ export function WorkInboxList() {
       muted: isMutedNow(item),
       muteNote: muteNote(item),
       canAddToGroup: false,
-      onRename: () => setRenaming(item),
+      onOpenDetail: () => window.open(workItemUrl(item), '_blank', 'noopener,noreferrer'),
       canDelete: true,
       onPin: (pinned) => patch(item, { pinned }),
       onMarkUnread: (unread) => {
@@ -127,16 +120,6 @@ export function WorkInboxList() {
       onHide: () => patch(item, { hidden: true }),
       onDelete: () => setDeleting(item),
     });
-
-  const onPagerKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'ArrowLeft' && pager.page > 1) {
-      event.preventDefault();
-      pager.goTo(pager.page - 1);
-    } else if (event.key === 'ArrowRight' && pager.page < pager.pageCount) {
-      event.preventDefault();
-      pager.goTo(pager.page + 1);
-    }
-  };
 
   const empty = !pager.loading && pager.total === 0;
   return (
@@ -195,7 +178,7 @@ export function WorkInboxList() {
           </div>
         ) : null}
       </div>
-      <div ref={box} className={styles.workListBox} role="list" aria-busy={pager.fetching || undefined}>
+      <div ref={box} className={styles.workListBox} role="list" aria-busy={pager.fetching || undefined} tabIndex={-1}>
         {pager.loading ? <p className={styles.emptyList}>Đang tải…</p> : null}
         {empty && !pager.filtered ? <p className={styles.emptyList}>Chưa có trao đổi nào ở các dự án và công việc bạn tham gia.</p> : null}
         {empty && pager.filtered ? (
@@ -224,18 +207,14 @@ export function WorkInboxList() {
               </span>
               <span className={styles.itemText}>
                 <span className={styles.itemTop}>
-                  <span
-                    className={styles.itemName}
-                    title={item.alias ? `${item.alias}\n${workItemLabel(item)}\n${item.projectName}` : `${workItemLabel(item)}\n${item.projectName}`}
-                  >
-                    {item.alias || workItemLabel(item)}
+                  <span className={styles.itemName} title={`${workItemLabel(item)}\n${item.projectName}`}>
+                    {workItemLabel(item)}
                   </span>
                   <span className={styles.itemTime}>{shortTime(item.lastMessageAt)}</span>
                 </span>
                 <span className={styles.itemTop}>
-                  {/* Có tên gợi nhớ thì tên công việc thật xuống dòng phụ, kèm dự án. */}
-                  <span className={styles.itemSub} title={item.alias ? `${workItemLabel(item)} · ${item.projectName}` : item.projectName}>
-                    {item.alias ? `${workItemLabel(item)} · ${item.projectName}` : item.projectName}
+                  <span className={styles.itemSub} title={item.projectName}>
+                    {item.projectName}
                   </span>
                 </span>
                 <span className={styles.itemTop}>
@@ -261,45 +240,9 @@ export function WorkInboxList() {
             </ConversationRow>
           );
         })}
+        <div ref={sentinel} aria-hidden="true" style={{ height: 1, flex: 'none' }} />
+        {pager.hasMore || (pager.fetching && !pager.loading) ? <p className={styles.emptyList}>Đang tải thêm…</p> : null}
       </div>
-      <nav className={styles.workPager} aria-label="Phân trang trao đổi" onKeyDown={onPagerKey}>
-        <button
-          type="button"
-          className={styles.workPagerButton}
-          disabled={pager.page <= 1}
-          aria-label="Trang trước"
-          title="Trang trước (←)"
-          onClick={() => pager.goTo(pager.page - 1)}
-        >
-          <ChevronLeft aria-hidden="true" />
-        </button>
-        <span className={styles.workPagerInfo} aria-live="polite">
-          {pager.loading ? '' : pager.total === 0 ? 'Không có kênh nào' : `Trang ${pager.page}/${pager.pageCount} · ${pager.total} kênh`}
-        </span>
-        <button
-          type="button"
-          className={styles.workPagerButton}
-          disabled={pager.page >= pager.pageCount}
-          aria-label="Trang sau"
-          title="Trang sau (→)"
-          onClick={() => pager.goTo(pager.page + 1)}
-        >
-          <ChevronRight aria-hidden="true" />
-        </button>
-      </nav>
-      {renaming ? (
-        <AliasDialog
-          realName={workItemLabel(renaming)}
-          initial={renaming.alias ?? ''}
-          maxLength={100}
-          description="Chỉ mình bạn thấy tên này trong hộp thư công việc. Tên và mã công việc thật không thay đổi."
-          onSave={async (alias) => {
-            await work.setAlias(renaming.workItemId, alias);
-            pager.patchItem(renaming.workItemId, (current) => ({ ...current, alias }));
-          }}
-          onClose={() => setRenaming(null)}
-        />
-      ) : null}
       {confirmingReadAll ? (
         <DeleteConversationDialog
           title="Đánh dấu đã đọc tất cả?"

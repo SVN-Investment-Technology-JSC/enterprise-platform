@@ -1,3 +1,4 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 html {
   -webkit-text-size-adjust: 100%;
   font-family:
@@ -19,8 +20,8 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background-color: #f8f9ff;
-  color: #0f172a;
+  background-color: var(--ept-neutral-50, #f8f9ff);
+  color: var(--ept-neutral-900, #0f172a);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

@@ -174,12 +174,15 @@ const SPLIT_COLUMNS: ReadonlySet<ProjectColumn> = new Set<ProjectColumn>([
  * Bấm vào điều khiển trong dòng (nút, ô chọn, chip, liên kết...) thì làm việc của điều khiển đó, không chọn dòng để xem
  * nhanh.
  */
-/** Địa chỉ trang chi tiết của một dự án (`?project=`), giữ nguyên đường dẫn hiện tại; bỏ khung xem nhanh và các tham số của dự án khác. */
+/**
+ * Địa chỉ trang chi tiết của một dự án (`?project=`), giữ nguyên đường dẫn hiện tại; bỏ khung xem nhanh và các tham số của dự án khác.
+ * Luôn kèm `#projects`: thiếu thì trang mở ở tab mới rơi về mục mặc định thay vì trang Dự án (xem `useHashView`).
+ */
 export function projectPageUrl(projectId: string, current: string = window.location.href): string {
   const url = new URL(current);
   url.searchParams.set('project', projectId);
   for (const key of ['quick', 'item', 'tab']) url.searchParams.delete(key);
-  url.hash = '';
+  url.hash = 'projects';
   return url.href;
 }
 

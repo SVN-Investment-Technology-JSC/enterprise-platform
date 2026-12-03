@@ -1,0 +1,157 @@
+/*
+ * Bảng tính (Excel, CSV) chỉ để xem. Lưới cuộn hai chiều, tiêu đề cột/dòng dính mép như Excel, tab sheet ở dưới. Kiểu của từng ô
+ * (font, cỡ chữ, màu, viền, căn lề) do tệp quyết định và được đặt trực tiếp trên ô; CSS này chỉ giữ phần khung.
+ */
+.sheetPreview {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+  background: #ffffff;
+}
+
+.sheetPreviewNote {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid #e5e7eb;
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-800, #92400e);
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
+}
+
+.previewNote {
+  margin: 0;
+  padding: 24px;
+  color: #6b7280;
+  font-size: var(--fs-body, 14px);
+}
+
+.sheetPreviewScroll {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Gốc toạ độ của ảnh nhúng: ảnh định vị tuyệt đối theo bảng. */
+.sheetCanvas {
+  position: relative;
+  align-self: flex-start;
+}
+
+.sheetImage {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  object-fit: fill;
+}
+
+.sheetTable {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: #000000;
+  /* Cỡ chữ mặc định của Excel (Calibri 11 pt); ô có cỡ riêng thì đặt trên ô. */
+  font-family: Calibri, Carlito, 'Segoe UI', Arial, sans-serif;
+  font-size: 14.67px;
+  line-height: 1.25;
+
+  td {
+    padding: 0 3px;
+    vertical-align: bottom;
+    overflow: hidden;
+  }
+}
+
+/* Đường lưới mặc định của Excel; ô có viền riêng ghi đè bằng kiểu trên ô. Sheet tắt đường lưới thì không có lớp này. */
+.sheetGrid td {
+  border-right: 1px solid #e1e3e6;
+  border-bottom: 1px solid #e1e3e6;
+}
+
+/* Chữ xuống dòng: ngắt theo dấu cách, chỉ bẻ giữa từ khi một từ dài hơn cả ô. */
+.cellWrap {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* Chữ không xuống dòng: một dòng; nếu còn tràn thì cắt (phần tràn sang ô trống đã được gộp vào ô lúc dựng lưới). */
+.cellNowrap {
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+.sheetColumnHead,
+.sheetRowHead,
+.sheetCorner {
+  position: sticky;
+  border-right: 1px solid #d4d4d8;
+  border-bottom: 1px solid #d4d4d8;
+  background: #f4f5f7;
+  color: #64748b;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
+  font-weight: 500;
+}
+
+.sheetColumnHead {
+  top: 0;
+  z-index: 2;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.sheetRowHead {
+  left: 0;
+  z-index: 1;
+  padding: 2px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheetCorner {
+  top: 0;
+  left: 0;
+  z-index: 3;
+}
+
+.sheetTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px 8px;
+  border-top: 1px solid #e5e7eb;
+  background: #f4f5f7;
+}
+
+.sheetTab,
+.sheetTabActive {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
+  cursor: pointer;
+}
+
+.sheetTab:hover {
+  background: #eef0f3;
+}
+
+.sheetTab:focus-visible,
+.sheetTabActive:focus-visible {
+  outline: 2px solid var(--ept-info-600, #1d4ed8);
+  outline-offset: -2px;
+}
+
+.sheetTabActive {
+  border-color: #e5e7eb;
+  background: #ffffff;
+  color: var(--ept-info-600, #1d4ed8);
+  font-weight: 600;
+}

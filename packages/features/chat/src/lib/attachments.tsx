@@ -1,9 +1,9 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Popconfirm } from '@enterprise-platform/shared-ui';
+import { Popconfirm, downloadFromUrl, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, X } from 'lucide-react';
-import { useEffect, useState, type RefCallback } from 'react';
+import { useCallback, useEffect, useState, type ReactNode, type RefCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
 import { formatBytes } from './chat-model';
@@ -18,19 +18,20 @@ interface CachedUrl {
 const urls = new Map<string, CachedUrl>();
 const inFlight = new Map<string, Promise<string>>();
 
-export function attachmentUrl(id: string): Promise<string> {
-  const cached = urls.get(id);
+export function attachmentUrl(id: string, download = false): Promise<string> {
+  const key = download ? `${id}:download` : id;
+  const cached = urls.get(key);
   if (cached && cached.expiresAt - 30_000 > Date.now()) return Promise.resolve(cached.url);
-  const pending = inFlight.get(id);
+  const pending = inFlight.get(key);
   if (pending) return pending;
   const request = chatApi
-    .attachmentUrl(id)
+    .attachmentUrl(id, download)
     .then((result) => {
-      urls.set(id, { url: result.url, expiresAt: Date.parse(result.expiresAt) });
+      urls.set(key, { url: result.url, expiresAt: Date.parse(result.expiresAt) });
       return result.url;
     })
-    .finally(() => inFlight.delete(id));
-  inFlight.set(id, request);
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
   return request;
 }
 
@@ -82,9 +83,54 @@ export function fileIcon(contentType: string) {
   return FileIcon;
 }
 
+const toPreviewFile = (attachment: ChatAttachmentView): PreviewFile => ({
+  id: attachment.id,
+  fileName: attachment.fileName,
+  contentType: attachment.contentType,
+  sizeBytes: attachment.sizeBytes,
+});
+
+/** Bản xem trước tươi của tệp chat: ảnh, PDF, video, âm thanh mở inline; Word, Excel, văn bản được tải về trình duyệt để dựng. */
+const resolveChatPreview = async (file: PreviewFile) => ({
+  downloadUrl: await attachmentUrl(file.id),
+  fileName: file.fileName,
+  contentType: file.contentType,
+});
+
+/** Nút "Tải về" trong khung xem trước: xin URL buộc tải xuống rồi lưu thẳng về máy. */
+const downloadChatFile = async (file: PreviewFile) => {
+  downloadFromUrl(await attachmentUrl(file.id, true), file.fileName);
+};
+
+/**
+ * Bấm vào tệp trong chat: loại xem được (PDF, Word, Excel, CSV, văn bản, video, âm thanh) mở khung xem trước ngay trong
+ * trang, có nút Tải về; loại khác (zip, rar…) tải thẳng về máy. `siblings` là các tệp cùng tin để bấm mũi tên chuyển tệp.
+ */
+export function useChatFilePreview(): {
+  readonly preview: ReactNode;
+  readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[]) => void;
+} {
+  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile);
+  const open = useCallback(
+    (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
+      if (!previewKindOf(attachment.fileName, attachment.contentType)) {
+        void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined);
+        return;
+      }
+      const list = siblings.filter((item) => item.id === attachment.id || previewKindOf(item.fileName, item.contentType));
+      openPreview(list.map(toPreviewFile), attachment.id);
+    },
+    [openPreview],
+  );
+  return { preview, open };
+}
+
+/** Bấm vào tệp: PDF, video, âm thanh mở xem ngay trong tab mới (xem trước), mọi tệp khác tải thẳng về máy. */
 export async function openFile(attachment: ChatAttachmentView): Promise<void> {
-  const url = await attachmentUrl(attachment.id);
-  window.open(url, '_blank', 'noopener,noreferrer');
+  const preview = attachment.contentType === 'application/pdf' || /^(video|audio)\//.test(attachment.contentType);
+  const url = await attachmentUrl(attachment.id, !preview);
+  if (preview) window.open(url, '_blank', 'noopener,noreferrer');
+  else downloadFromUrl(url, attachment.fileName);
 }
 
 /** Đặt một ảnh đã gửi làm ảnh nhóm; lỗi thì ném ra (nơi gọi đã báo lỗi) để hộp xem ảnh không tự đóng. */
@@ -161,6 +207,7 @@ export function MessageAttachments({
   onSetGroupAvatar?: SetGroupAvatar;
 }) {
   const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
+  const { preview: filePreview, open: openFilePreview } = useChatFilePreview();
   const images = attachments.filter((attachment) => attachment.isImage);
   const files = attachments.filter((attachment) => !attachment.isImage);
   if (attachments.length === 0) return null;
@@ -178,11 +225,19 @@ export function MessageAttachments({
           {files.map((attachment) => {
             const Icon = fileIcon(attachment.contentType);
             return (
-              <button key={attachment.id} type="button" className={styles.fileChip} onClick={() => void openFile(attachment)} title={attachment.fileName}>
-                <Icon aria-hidden="true" />
-                <span style={{ minWidth: 0 }}>
+              <button
+                key={attachment.id}
+                type="button"
+                className={styles.fileChip}
+                onClick={() => openFilePreview(attachment, files)}
+                title={attachment.fileName}
+                aria-label={`Mở ${attachment.fileName}`}
+              >
+                <span className={styles.fileIcon} aria-hidden="true">
+                  <Icon />
+                </span>
+                <span className={styles.fileText}>
                   <span className={styles.fileName}>{attachment.fileName}</span>
-                  <br />
                   <span className={styles.fileSize}>{formatBytes(attachment.sizeBytes)}</span>
                 </span>
               </button>
@@ -193,6 +248,7 @@ export function MessageAttachments({
       {preview ? (
         <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
       ) : null}
+      {filePreview}
     </>
   );
 }

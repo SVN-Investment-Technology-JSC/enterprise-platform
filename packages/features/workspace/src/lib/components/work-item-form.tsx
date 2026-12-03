@@ -12,7 +12,7 @@ import {
   type WorkItemReopenPolicy,
   type WorkItemType,
 } from '@enterprise-platform/contracts-workspace';
-import { fromLocalInput, toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
+import { toast, type SearchableSelectOption } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -395,20 +395,11 @@ export function WorkItemForm({
 
   const set = (patch: Partial<FormState>) => setForm((current) => ({ ...current, ...patch }));
 
-  // Công việc chỉ có ngày dự kiến, nên khung giờ dùng xe gợi ý là 8 giờ ngày bắt đầu đến 17 giờ ngày kết thúc;
-  // người dùng chỉnh được ngay trên khối phương tiện.
   // Chỉ dùng khi sửa; tạo mới thì mỗi việc có khối riêng.
   const transport = useSourceTransport({
     open: open && Boolean(item),
     sourceType: 'WORK_ITEM',
     sourceId: item?.id,
-    followsSource: false,
-    defaultRange: form.plannedStart
-      ? {
-          startAt: fromLocalInput(`${form.plannedStart}T08:00`),
-          endAt: fromLocalInput(`${form.plannedEnd || form.plannedStart}T17:00`),
-        }
-      : null,
   });
 
   // Nhóm công việc chỉ là vỏ chứa: server từ chối người phụ trách và giờ ước
@@ -1092,7 +1083,7 @@ function EditFields({
       )}
 
       {isPhase ? null : (
-        <TransportSection state={transport} editableRange idPrefix="work-item-transport" />
+        <TransportSection state={transport} idPrefix="work-item-transport" />
       )}
     </>
   );

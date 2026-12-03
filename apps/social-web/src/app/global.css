@@ -1,3 +1,4 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 /*
  * Tailwind chỉ nạp theme và utilities (không preflight) để các component shadcn dùng được
  * mà không làm đổi style SCSS sẵn có của Mạng nội bộ.
@@ -8,16 +9,16 @@
 @source '../../../../packages/features/social';
 
 @theme {
-  --color-border: #e2e8f0;
-  --color-ring: #d9ab00;
-  --color-primary: #ffc90a;
+  --color-border: var(--ept-neutral-200, #e2e8f0);
+  --color-ring: var(--ept-accent-strong, #d9ab00);
+  --color-primary: var(--ept-accent, #ffc90a);
   --color-primary-foreground: #1a1a1a;
-  --color-secondary: #f1f5f9;
-  --color-secondary-foreground: #0f172a;
-  --color-muted: #f8fafc;
-  --color-muted-foreground: #64748b;
-  --color-foreground: #0f172a;
-  --color-destructive: #ef4444;
+  --color-secondary: var(--ept-neutral-100, #f1f5f9);
+  --color-secondary-foreground: var(--ept-neutral-900, #0f172a);
+  --color-muted: var(--ept-neutral-50, #f8fafc);
+  --color-muted-foreground: var(--ept-neutral-500, #64748b);
+  --color-foreground: var(--ept-neutral-900, #0f172a);
+  --color-destructive: var(--ept-danger-400, #ef4444);
 }
 
 html {
@@ -41,8 +42,8 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background-color: #f8f9ff;
-  color: #0f172a;
+  background-color: var(--ept-neutral-50, #f8f9ff);
+  color: var(--ept-neutral-900, #0f172a);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

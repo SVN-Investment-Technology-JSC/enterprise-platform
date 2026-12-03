@@ -1,7 +1,7 @@
 'use client';
 
 import type { LetterAttachment } from '@enterprise-platform/contracts-correspondence';
-import { toast } from '@enterprise-platform/shared-ui';
+import { gridFromRows, parseCsvGrid, readWorkbookPreview, SheetPreview, toast, type SheetSource } from '@enterprise-platform/shared-ui';
 import { Download, X } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,14 +16,16 @@ export interface PreviewTarget {
 }
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
-const SHEET_ROWS = 1000;
-const SHEET_COLUMNS = 60;
+/** Trần dung lượng bảng tính dựng trong trình duyệt (như khung xem của Quy trình). */
+const SHEET_MAX_BYTES = 15 * 1024 * 1024;
+const LEGACY_ROWS = 2000;
+const LEGACY_COLUMNS = 50;
 
 type Loaded =
   | { readonly kind: 'url'; readonly as: 'pdf' | 'image' | 'video' | 'audio'; readonly url: string }
   | { readonly kind: 'text'; readonly text: string; readonly truncated: boolean }
   | { readonly kind: 'docx'; readonly blob: Blob }
-  | { readonly kind: 'sheet'; readonly sheets: readonly { readonly name: string; readonly rows: readonly (readonly string[])[]; readonly truncated: boolean }[] }
+  | { readonly kind: 'sheet'; readonly sheets: readonly SheetSource[] }
   | { readonly kind: 'deck'; readonly deck: Deck }
   | { readonly kind: 'none'; readonly message: string };
 
@@ -48,23 +50,28 @@ async function load(kind: PreviewKind, url: string, fileName: string): Promise<L
     case 'docx':
       return { kind: 'docx', blob: await (await fetchFile(url)).blob() };
     case 'sheet': {
-      const data = await (await fetchFile(url)).arrayBuffer();
-      // Nạp thư viện bảng tính khi cần: chỉ người mở bảng tính mới phải tải về.
+      const response = await fetchFile(url);
+      const data = await response.arrayBuffer();
+      if (data.byteLength > SHEET_MAX_BYTES) throw new Error('Bảng tính quá lớn để xem trước. Tải xuống để mở bằng Excel.');
+      const name = fileName.toLowerCase();
+      if (name.endsWith('.csv')) return { kind: 'sheet', sheets: [{ name: 'CSV', build: () => parseCsvGrid(new TextDecoder().decode(data)) }] };
+      // .xlsx/.xlsm: dựng lại đúng định dạng của tệp (ô gộp, viền, màu, font, chiều cao dòng, ảnh).
+      if (!name.endsWith('.xls') && !name.endsWith('.ods')) return { kind: 'sheet', sheets: await readWorkbookPreview(data) };
+      // .xls/.ods đời cũ: thư viện đọc chưa hỗ trợ định dạng nên chỉ hiện chữ trơn. Nạp khi cần.
       const XLSX = await import('xlsx');
-      const book = fileName.toLowerCase().endsWith('.csv')
-        ? XLSX.read(new TextDecoder().decode(data), { type: 'string' })
-        : XLSX.read(data, { type: 'array' });
+      const book = XLSX.read(data, { type: 'array' });
       return {
         kind: 'sheet',
-        sheets: book.SheetNames.map((name) => {
-          const rows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[name], { header: 1, raw: false, defval: '', blankrows: false });
-          const truncated = rows.length > SHEET_ROWS || rows.some((row) => row.length > SHEET_COLUMNS);
-          return {
-            name,
-            truncated,
-            rows: rows.slice(0, SHEET_ROWS).map((row) => row.slice(0, SHEET_COLUMNS).map((cell) => String(cell ?? ''))),
-          };
-        }),
+        sheets: book.SheetNames.map((sheetName) => ({
+          name: sheetName,
+          build: () =>
+            gridFromRows(
+              XLSX.utils
+                .sheet_to_json<unknown[]>(book.Sheets[sheetName] as never, { header: 1, raw: false, defval: '', blankrows: false })
+                .map((row) => row.map((cell) => String(cell ?? ''))),
+              { maxRows: LEGACY_ROWS, maxColumns: LEGACY_COLUMNS },
+            ),
+        })),
       };
     }
     case 'pptx':
@@ -85,14 +92,12 @@ async function load(kind: PreviewKind, url: string, fileName: string): Promise<L
 export function FilePreview({ target, onClose }: { readonly target?: PreviewTarget; readonly onClose: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>();
   const [error, setError] = useState<string>();
-  const [sheet, setSheet] = useState(0);
   const docxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!target) return undefined;
     setLoaded(undefined);
     setError(undefined);
-    setSheet(0);
     let alive = true;
     let disposeDeck: (() => void) | undefined;
     void (async () => {
@@ -201,7 +206,7 @@ export function FilePreview({ target, onClose }: { readonly target?: PreviewTarg
           ) : loaded.kind === 'docx' ? (
             <div ref={docxRef} className={styles.previewDocx} />
           ) : loaded.kind === 'sheet' ? (
-            <SheetView sheets={loaded.sheets} active={sheet} onSelect={setSheet} />
+            <SheetPreview key={`${target.letterId}:${file.id}`} sheets={loaded.sheets} />
           ) : loaded.kind === 'deck' ? (
             <DeckView deck={loaded.deck} />
           ) : (
@@ -217,80 +222,6 @@ export function FilePreview({ target, onClose }: { readonly target?: PreviewTarg
     </div>,
     document.body,
   );
-}
-
-function SheetView({
-  sheets,
-  active,
-  onSelect,
-}: {
-  readonly sheets: Extract<Loaded, { kind: 'sheet' }>['sheets'];
-  readonly active: number;
-  readonly onSelect: (index: number) => void;
-}) {
-  const sheet = sheets[active];
-  if (!sheet) return <p className={styles.previewNote}>Bảng tính trống.</p>;
-  const columns = Math.max(1, ...sheet.rows.map((row) => row.length));
-  return (
-    <div className={styles.sheetWrap}>
-      {sheets.length > 1 ? (
-        <div className={styles.sheetTabs} role="tablist">
-          {sheets.map((item, index) => (
-            <button
-              key={item.name}
-              type="button"
-              role="tab"
-              aria-selected={index === active}
-              className={index === active ? `${styles.chip} ${styles.chipOn}` : styles.chip}
-              onClick={() => onSelect(index)}
-            >
-              {item.name}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {sheet.truncated ? (
-        <p className={styles.notice}>
-          Bảng tính lớn: chỉ hiện {SHEET_ROWS} dòng và {SHEET_COLUMNS} cột đầu. Tải xuống để xem đủ.
-        </p>
-      ) : null}
-      <div className={styles.sheetScroll}>
-        <table className={styles.sheetTable}>
-          <thead>
-            <tr>
-              <th />
-              {Array.from({ length: columns }, (_, index) => (
-                <th key={index}>{columnName(index)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sheet.rows.map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                <th>{rowIndex + 1}</th>
-                {Array.from({ length: columns }, (_, index) => (
-                  <td key={index}>{row[index] ?? ''}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {sheet.rows.length === 0 ? <p className={styles.previewNote}>Trang tính trống.</p> : null}
-      </div>
-    </div>
-  );
-}
-
-/** A, B, …, Z, AA, AB… */
-function columnName(index: number): string {
-  let name = '';
-  let value = index + 1;
-  while (value > 0) {
-    const rest = (value - 1) % 26;
-    name = String.fromCharCode(65 + rest) + name;
-    value = Math.floor((value - 1) / 26);
-  }
-  return name;
 }
 
 function DeckView({ deck }: { readonly deck: Deck }) {

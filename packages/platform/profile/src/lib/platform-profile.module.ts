@@ -3,6 +3,7 @@ import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/p
 import { Module } from '@nestjs/common';
 import { ProfileController } from './profile.controller.js';
 import { ProfileService } from './profile.service.js';
+import { ThemeService } from './theme.service.js';
 
 /** Ảnh đại diện và danh bạ công ty của core (xem `ProfileService`). */
 @Module({
@@ -17,7 +18,12 @@ import { ProfileService } from './profile.service.js';
       useFactory: (access: TenantCoreAccess) =>
         new ProfileService(access, new S3ObjectStorage(tenantStorageOptions())),
     },
+    {
+      provide: ThemeService,
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess) => new ThemeService(access),
+    },
   ],
-  exports: [ProfileService],
+  exports: [ProfileService, ThemeService],
 })
 export class PlatformProfileModule {}

@@ -571,6 +571,12 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Tổ chức',
     label: 'Xóa dữ liệu tổ chức',
   },
+  // Giao diện hệ thống (font, màu, cỡ chữ, bảng… dùng chung cho cả công ty). Quản trị tenant luôn có; vai trò khác được cấp đích danh.
+  {
+    key: 'core.appearance.manage',
+    group: 'Giao diện hệ thống',
+    label: 'Xem và đổi giao diện hệ thống: font, màu, cỡ chữ, bảng, biểu tượng',
+  },
   // Lịch biểu là chức năng chung của core (không phải phân hệ): các action core.calendar.* không ánh xạ vào phân hệ nào.
   // Mặc định vai trò "Nhân viên mặc định" có read, create, room.book, view_team (migration core 0021); các quyền còn lại do quản trị cấp.
   {
@@ -587,6 +593,11 @@ export const TENANT_PERMISSION_ACTIONS = [
     key: 'core.calendar.room.book',
     group: 'Lịch biểu',
     label: 'Đặt phòng họp (khi cấu hình không mở đặt phòng cho mọi người)',
+  },
+  {
+    key: 'core.calendar.fleet.dispatch',
+    group: 'Lịch biểu',
+    label: 'Điều xe: xếp, sửa, huỷ lịch điều xe (xem lịch điều xe chỉ cần quyền xem Lịch biểu)',
   },
   {
     key: 'core.calendar.view_team',
@@ -795,6 +806,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.view_team': ['core.calendar.read'],
   'core.calendar.create': ['core.calendar.read'],
   'core.calendar.room.book': ['core.calendar.read'],
+  'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],
   'core.calendar.settings': ['core.calendar.read'],
   'inventory.document.reverse': ['inventory.read'],

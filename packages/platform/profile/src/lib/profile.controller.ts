@@ -3,6 +3,7 @@ import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
   BadRequestException,
   Controller,
+  Body,
   Delete,
   Get,
   HttpCode,
@@ -18,6 +19,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { ProfileService } from './profile.service.js';
+import { ThemeService } from './theme.service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -30,6 +32,7 @@ export class ProfileController {
   constructor(
     private readonly access: TenantCoreAccess,
     @Inject(ProfileService) private readonly profiles: ProfileService,
+    @Inject(ThemeService) private readonly themes: ThemeService,
   ) {}
 
   @Get('profile')
@@ -50,6 +53,23 @@ export class ProfileController {
     const principal = await this.access.principal(request);
     this.access.requireCsrf(request);
     return this.profiles.removeAvatar(principal);
+  }
+
+  /** Giao diện chung của công ty (font, cỡ chữ, màu, bảng): mọi người dùng đọc được để áp dụng ở mọi phân hệ. */
+  @Get('theme')
+  async theme(@Req() request: Request) {
+    return this.themes.get(await this.access.principal(request));
+  }
+
+  /**
+   * Đổi giao diện của công ty (quản trị tenant hoặc người được cấp `core.appearance.manage`). Thân `{ overrides: {...} }`;
+   * `{}` là đặt lại mặc định. Dùng `authorizedPrincipal` vì token đăng nhập không mang quyền: phải giải lại từ DB tenant.
+   */
+  @Put('theme')
+  async saveTheme(@Req() request: Request, @Body() body: unknown) {
+    const principal = await this.access.authorizedPrincipal(request);
+    this.access.requireCsrf(request);
+    return this.themes.save(principal, body);
   }
 
   @Get('people')

@@ -1,13 +1,12 @@
 'use client';
 
 import { PREVIEWABLE_DOCUMENT_CONTENT_TYPES } from '@enterprise-platform/contracts-workspace';
+import { parseCsvGrid, readWorkbookPreview, SheetPreview, type SheetSource } from '@enterprise-platform/shared-ui';
 import { Download, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { parseCsvGrid, readWorkbookPreview, type SheetSource } from '../spreadsheet-preview';
 import * as api from '../workspace-api';
 import styles from '../workspace.module.scss';
-import { SheetPreview } from './sheet-preview';
 import { Tooltip } from './tooltip';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';

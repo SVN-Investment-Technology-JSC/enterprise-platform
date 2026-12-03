@@ -1,5 +1,9 @@
 import type {
   RespondCalendarEventRequest,
+  SaveCalendarDispatchBatchRequest,
+  SaveCalendarDispatchRequest,
+  SaveCalendarDriverRequest,
+  SaveCalendarVehicleRequest,
   SaveCalendarAttendeeGroupRequest,
   SaveCalendarEventRequest,
   SaveCalendarEventTypeRequest,
@@ -10,6 +14,7 @@ import type {
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { CalendarFleetService } from './calendar-fleet.service.js';
 import { CalendarService } from './calendar.service.js';
 
 /**
@@ -22,6 +27,7 @@ export class CalendarController {
   constructor(
     private readonly access: TenantCoreAccess,
     @Inject(CalendarService) private readonly calendar: CalendarService,
+    @Inject(CalendarFleetService) private readonly fleet: CalendarFleetService,
   ) {}
 
   @Get('scope')
@@ -112,6 +118,72 @@ export class CalendarController {
   @HttpCode(204)
   async deleteEventType(@Req() request: Request, @Param('id') id: string) {
     await this.calendar.deleteEventType(await this.writer(request), id);
+  }
+
+  /* ------------------------------- điều xe ------------------------------- */
+
+  @Get('fleet')
+  async fleetCatalog(@Req() request: Request) {
+    return this.fleet.fleet(await this.access.authorizedPrincipal(request));
+  }
+
+  @Post('fleet/vehicles')
+  async createVehicle(@Req() request: Request, @Body() body: SaveCalendarVehicleRequest) {
+    return this.fleet.saveVehicle(await this.writer(request), body);
+  }
+
+  @Put('fleet/vehicles/:id')
+  async updateVehicle(@Req() request: Request, @Param('id') id: string, @Body() body: SaveCalendarVehicleRequest) {
+    return this.fleet.saveVehicle(await this.writer(request), body, id);
+  }
+
+  @Delete('fleet/vehicles/:id')
+  @HttpCode(204)
+  async deleteVehicle(@Req() request: Request, @Param('id') id: string) {
+    await this.fleet.deleteVehicle(await this.writer(request), id);
+  }
+
+  @Post('fleet/drivers')
+  async createDriver(@Req() request: Request, @Body() body: SaveCalendarDriverRequest) {
+    return this.fleet.saveDriver(await this.writer(request), body);
+  }
+
+  @Put('fleet/drivers/:id')
+  async updateDriver(@Req() request: Request, @Param('id') id: string, @Body() body: SaveCalendarDriverRequest) {
+    return this.fleet.saveDriver(await this.writer(request), body, id);
+  }
+
+  @Delete('fleet/drivers/:id')
+  @HttpCode(204)
+  async deleteDriver(@Req() request: Request, @Param('id') id: string) {
+    await this.fleet.deleteDriver(await this.writer(request), id);
+  }
+
+  @Get('fleet/dispatches')
+  async dispatches(@Req() request: Request, @Query('from') from?: string, @Query('to') to?: string, @Query('vehicleIds') vehicleIds?: string) {
+    return this.fleet.dispatches(await this.access.authorizedPrincipal(request), { from, to, vehicleIds });
+  }
+
+  @Post('fleet/dispatches')
+  async createDispatch(@Req() request: Request, @Body() body: SaveCalendarDispatchRequest) {
+    return this.fleet.createDispatch(await this.writer(request), body);
+  }
+
+  /** Điều xe cho nhiều khoảng thời gian một lượt. Khai báo trước `fleet/dispatches/:id`. */
+  @Post('fleet/dispatches/batch')
+  async createDispatches(@Req() request: Request, @Body() body: SaveCalendarDispatchBatchRequest) {
+    return this.fleet.createDispatches(await this.writer(request), body);
+  }
+
+  @Put('fleet/dispatches/:id')
+  async updateDispatch(@Req() request: Request, @Param('id') id: string, @Body() body: SaveCalendarDispatchRequest) {
+    return this.fleet.updateDispatch(await this.writer(request), id, body);
+  }
+
+  @Delete('fleet/dispatches/:id')
+  @HttpCode(204)
+  async cancelDispatch(@Req() request: Request, @Param('id') id: string) {
+    await this.fleet.cancelDispatch(await this.writer(request), id);
   }
 
   @Post('settings/rooms')

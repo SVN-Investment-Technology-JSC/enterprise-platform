@@ -4,7 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ConfigProvider } from 'antd';
 import viVN from 'antd/locale/vi_VN';
 import { ModuleShell, forwardEscapeToHost, type ModuleNavItem } from '@enterprise-platform/feature-module-shell';
-import { AppIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
+import { AppIcon, tenantAntdToken, useTenantThemeVars, type AppIconProps } from '@enterprise-platform/shared-ui';
 import { FinanceCrumbsProvider } from './finance-crumbs';
 import {
   financeNavigation,
@@ -31,13 +31,14 @@ const FINANCE_NAV_SLOT_LEGACY_SIZE: ReadonlySet<string> = new Set(['dashboard', 
 const COLLAPSED_KEY = 'finance_sidebar_collapsed';
 
 export function FinanceShell({ children }: { children: ReactNode }) {
+  const themeVars = useTenantThemeVars();
   return (
     <FinancePermissionsProvider>
       <ConfigProvider
         locale={viVN}
         componentSize="small"
         theme={{
-          token: { colorPrimary: '#d9ab00', colorLink: '#1d4ed8', fontSize: 14, borderRadius: 8 },
+          token: tenantAntdToken({ colorPrimary: '#d9ab00', colorLink: '#1d4ed8', fontSize: 14, borderRadius: 8 }, themeVars, { fontScale: '--fs-body' }),
           components: { Table: { cellPaddingBlockSM: 8, cellPaddingInlineSM: 10 } },
         }}
       >

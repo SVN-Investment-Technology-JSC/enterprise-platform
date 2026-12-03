@@ -1,6 +1,9 @@
 import type {
   CalendarAttendeeGroup,
+  CalendarDispatch,
+  CalendarDispatchesResponse,
   CalendarEvent,
+  CalendarFleet,
   CalendarItemsQuery,
   CalendarItemsResponse,
   CalendarPeopleTree,
@@ -10,10 +13,14 @@ import type {
   CalendarScope,
   CalendarSettings,
   SaveCalendarAttendeeGroupRequest,
+  SaveCalendarDispatchBatchRequest,
+  SaveCalendarDispatchRequest,
+  SaveCalendarDriverRequest,
   SaveCalendarEventRequest,
   SaveCalendarEventTypeRequest,
   SaveCalendarRoomRequest,
   SaveCalendarToolRequest,
+  SaveCalendarVehicleRequest,
   UpdateCalendarSettingsRequest,
 } from '@enterprise-platform/contracts-calendar';
 import { authFetch } from '@enterprise-platform/shared-ui';
@@ -34,6 +41,8 @@ export class CalendarApiError extends Error {
     this.name = 'CalendarApiError';
   }
 }
+
+export const isFleetConflict = (error: unknown): error is CalendarApiError => error instanceof CalendarApiError && error.code === 'FLEET_CONFLICT';
 
 export const isRoomConflict = (error: unknown): error is CalendarApiError => error instanceof CalendarApiError && error.code === 'ROOM_CONFLICT';
 
@@ -94,6 +103,17 @@ export interface CalendarApi {
   deleteRoom(roomId: string): Promise<void>;
   saveTool(body: SaveCalendarToolRequest): Promise<unknown>;
   deleteTool(toolId: string): Promise<void>;
+  fleet(): Promise<CalendarFleet>;
+  saveVehicle(body: SaveCalendarVehicleRequest): Promise<unknown>;
+  deleteVehicle(vehicleId: string): Promise<void>;
+  saveDriver(body: SaveCalendarDriverRequest): Promise<unknown>;
+  deleteDriver(driverId: string): Promise<void>;
+  dispatches(from: string, to: string, vehicleIds?: readonly string[]): Promise<CalendarDispatchesResponse>;
+  createDispatch(body: SaveCalendarDispatchRequest): Promise<CalendarDispatch>;
+  /** Điều xe cho nhiều khoảng thời gian một lượt (mỗi khoảng một lịch; tất cả hoặc không). */
+  createDispatches(body: SaveCalendarDispatchBatchRequest): Promise<CalendarDispatchesResponse>;
+  updateDispatch(dispatchId: string, body: SaveCalendarDispatchRequest): Promise<CalendarDispatch>;
+  cancelDispatch(dispatchId: string): Promise<void>;
   attendeeGroups(): Promise<CalendarAttendeeGroup[]>;
   saveAttendeeGroup(body: SaveCalendarAttendeeGroupRequest): Promise<CalendarAttendeeGroup>;
   deleteAttendeeGroup(groupId: string): Promise<void>;
@@ -135,6 +155,22 @@ export const calendarApi: CalendarApi = {
   saveTool: (body) =>
     body.id ? request(`${CALENDAR_API_ROOT}/settings/tools/${id(body.id)}`, json('PUT', body)) : request(`${CALENDAR_API_ROOT}/settings/tools`, json('POST', body)),
   deleteTool: (toolId) => request<void>(`${CALENDAR_API_ROOT}/settings/tools/${id(toolId)}`, { method: 'DELETE' }),
+  fleet: () => request<CalendarFleet>(`${CALENDAR_API_ROOT}/fleet`),
+  saveVehicle: (body) =>
+    body.id ? request(`${CALENDAR_API_ROOT}/fleet/vehicles/${id(body.id)}`, json('PUT', body)) : request(`${CALENDAR_API_ROOT}/fleet/vehicles`, json('POST', body)),
+  deleteVehicle: (vehicleId) => request<void>(`${CALENDAR_API_ROOT}/fleet/vehicles/${id(vehicleId)}`, { method: 'DELETE' }),
+  saveDriver: (body) =>
+    body.id ? request(`${CALENDAR_API_ROOT}/fleet/drivers/${id(body.id)}`, json('PUT', body)) : request(`${CALENDAR_API_ROOT}/fleet/drivers`, json('POST', body)),
+  deleteDriver: (driverId) => request<void>(`${CALENDAR_API_ROOT}/fleet/drivers/${id(driverId)}`, { method: 'DELETE' }),
+  dispatches: (from, to, vehicleIds) => {
+    const params = new URLSearchParams({ from, to });
+    if (vehicleIds?.length) params.set('vehicleIds', vehicleIds.join(','));
+    return request<CalendarDispatchesResponse>(`${CALENDAR_API_ROOT}/fleet/dispatches?${params.toString()}`);
+  },
+  createDispatches: (body) => request<CalendarDispatchesResponse>(`${CALENDAR_API_ROOT}/fleet/dispatches/batch`, json('POST', body)),
+  createDispatch: (body) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches`, json('POST', body)),
+  updateDispatch: (dispatchId, body) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, json('PUT', body)),
+  cancelDispatch: (dispatchId) => request<void>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, { method: 'DELETE' }),
   attendeeGroups: async () => listOf<CalendarAttendeeGroup>(await request<unknown>(`${CALENDAR_API_ROOT}/attendee-groups`), 'groups'),
   saveAttendeeGroup: (body) =>
     body.id

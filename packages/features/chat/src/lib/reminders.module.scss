@@ -1,12 +1,12 @@
 /* Nhắc hẹn trong chat: nút ở header, danh sách (popover) và hộp tạo/sửa. Dùng chung màu với chat.module.scss. */
 $text: var(--ep-text, #18181b);
-$muted: #64748b;
-$border: #e5e7eb;
+$muted: var(--ept-neutral-500, #64748b);
+$border: var(--ept-neutral-200, #e5e7eb);
 $surface: #ffffff;
-$subtle: #f6f7f9;
-$danger: #dc2626;
-$warn: #b45309;
-$accent: var(--ep-accent, #ffc90a);
+$subtle: var(--ept-neutral-100, #f6f7f9);
+$danger: var(--ept-danger-500, #dc2626);
+$warn: var(--ept-warning-700, #b45309);
+$accent: var(--ep-accent, var(--ept-accent, #ffc90a));
 
 .anchor {
   position: relative;
@@ -23,7 +23,7 @@ $accent: var(--ep-accent, #ffc90a);
   border-radius: 9999px;
   background: $danger;
   color: #fff;
-  font-size: 10px;
+  font-size: calc(var(--fs-caption, 12px) - 2px);
   font-weight: 700;
   line-height: 15px;
   text-align: center;
@@ -56,7 +56,7 @@ $accent: var(--ep-accent, #ffc90a);
   border-bottom: 1px solid $border;
 
   strong {
-    font-size: 14px;
+    font-size: var(--fs-body, 14px);
   }
 }
 
@@ -71,7 +71,7 @@ $accent: var(--ep-accent, #ffc90a);
   background: $accent;
   color: #18181b;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -95,7 +95,7 @@ $accent: var(--ep-accent, #ffc90a);
 .empty {
   padding: 22px 16px;
   color: $muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -124,7 +124,7 @@ $accent: var(--ep-accent, #ffc90a);
   align-items: center;
   justify-content: center;
   margin-top: 1px;
-  border: 1.5px solid #cbd5e1;
+  border: 1.5px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 9999px;
   background: $surface;
   color: #fff;
@@ -136,7 +136,7 @@ $accent: var(--ep-accent, #ffc90a);
   }
 
   &:hover:not(:disabled) {
-    border-color: #16a34a;
+    border-color: var(--ept-success-500, #16a34a);
   }
 
   &:disabled {
@@ -146,8 +146,8 @@ $accent: var(--ep-accent, #ffc90a);
 }
 
 .checkOn {
-  border-color: #16a34a;
-  background: #16a34a;
+  border-color: var(--ept-success-500, #16a34a);
+  background: var(--ept-success-500, #16a34a);
 }
 
 .itemBody {
@@ -160,7 +160,7 @@ $accent: var(--ep-accent, #ffc90a);
 
 .itemTitle {
   overflow-wrap: anywhere;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
 }
 
@@ -170,7 +170,7 @@ $accent: var(--ep-accent, #ffc90a);
   align-items: center;
   gap: 4px 8px;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .due {
@@ -179,7 +179,7 @@ $accent: var(--ep-accent, #ffc90a);
 }
 
 .upcoming {
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
 }
 
 .itemActions {
@@ -206,13 +206,13 @@ $accent: var(--ep-accent, #ffc90a);
   }
 
   &:hover:not(:disabled) {
-    background: #e2e8f0;
+    background: var(--ept-neutral-200, #e2e8f0);
     color: $text;
   }
 
   &:focus-visible,
   &.check:focus-visible {
-    outline: 2px solid #1d4ed8;
+    outline: 2px solid var(--ept-info-600, #1d4ed8);
     outline-offset: 1px;
   }
 }
@@ -221,9 +221,9 @@ $accent: var(--ep-accent, #ffc90a);
   padding: 0;
   border: 0;
   background: none;
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   &:hover {
@@ -235,7 +235,7 @@ $accent: var(--ep-accent, #ffc90a);
   margin: 0;
   padding: 6px 12px;
   color: $danger;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 /* Hộp tạo/sửa. */
@@ -248,7 +248,7 @@ $accent: var(--ep-accent, #ffc90a);
   background: $surface;
   color: $text;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
 }
 
 .choices {
@@ -261,7 +261,7 @@ $accent: var(--ep-accent, #ffc90a);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   cursor: pointer;
 
   input {

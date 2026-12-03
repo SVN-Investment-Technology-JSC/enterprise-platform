@@ -1,4 +1,5 @@
 import {
+  contentDispositionHeader,
   ObjectNotFoundError,
   ObjectRangeNotSatisfiableError,
   ObjectTooLargeError,
@@ -74,11 +75,10 @@ export class SharedFilesController {
     const contentType = ticket.c ?? object.contentType;
     // Chỉ PDF và ảnh được mở tại chỗ; mọi thứ khác tải về, để tệp HTML/SVG không thành trang trên tên miền ERP.
     const inline = ticket.d === 'inline' && SHARED_PREVIEWABLE_CONTENT_TYPES.includes(contentType);
-    const disposition = inline ? 'inline' : 'attachment';
-    const fileName = ticket.n ? `; filename*=UTF-8''${encodeURIComponent(ticket.n)}` : '';
+    const disposition = contentDispositionHeader(inline ? 'inline' : 'attachment', ticket.n);
     response.statusCode = object.contentRange ? 206 : 200;
     response.setHeader('Content-Type', contentType);
-    response.setHeader('Content-Disposition', `${disposition}${fileName}`);
+    response.setHeader('Content-Disposition', disposition);
     response.setHeader('Accept-Ranges', 'bytes');
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');

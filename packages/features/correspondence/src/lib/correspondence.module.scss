@@ -21,24 +21,24 @@ $fs-small: 13px;
 $fs-meta: 12px;
 
 @mixin ep-tokens {
-  --ep-accent: #ffc90a;
-  --ep-accent-strong: #d9ab00;
-  --ep-accent-text: #8a6400;
-  --ep-accent-soft: rgb(255 201 10 / 12%);
-  --ep-accent-glow: rgb(255 201 10 / 28%);
-  --ep-bg: #f6f7f9;
-  --ep-surface: #ffffff;
-  --ep-surface-soft: #fafbfc;
-  --ep-hover: #f4f6f9;
-  --ep-border: #eef0f3;
-  --ep-line: #f1f3f6;
-  --ep-border-strong: #e5e7eb;
-  --ep-text: #18181b;
-  --ep-text-sub: #4b5563;
-  --ep-text-muted: #6b7280;
-  --ep-link: #1d4ed8;
-  --ep-danger: #b91c1c;
-  --ep-success: #047857;
+  --ep-accent: var(--ept-accent, #ffc90a);
+  --ep-accent-strong: var(--ept-accent-strong, #d9ab00);
+  --ep-accent-text: var(--ept-primary-800, #8a6400);
+  --ep-accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
+  --ep-accent-glow: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
+  --ep-bg: var(--ept-bg, #f6f7f9);
+  --ep-surface: var(--ept-surface, #ffffff);
+  --ep-surface-soft: var(--ept-neutral-50, #fafbfc);
+  --ep-hover: var(--ept-neutral-100, #f4f6f9);
+  --ep-border: var(--ept-border, #eef0f3);
+  --ep-line: var(--ept-neutral-100, #f1f3f6);
+  --ep-border-strong: var(--ept-border-strong, #e5e7eb);
+  --ep-text: var(--ept-text, #18181b);
+  --ep-text-sub: var(--ept-text-sub, #4b5563);
+  --ep-text-muted: var(--ept-text-muted, #6b7280);
+  --ep-link: var(--ept-link, #1d4ed8);
+  --ep-danger: var(--ept-danger-600, #b91c1c);
+  --ep-success: var(--ept-success-700, #047857);
   --ep-radius-sm: 6px;
   --ep-radius: 8px;
   --ep-radius-md: 10px;
@@ -64,10 +64,10 @@ $fs-meta: 12px;
   }
 
   &:hover {
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
 
     &::-webkit-scrollbar-thumb {
-      background: #cbd5e1;
+      background: var(--ept-neutral-300, #cbd5e1);
     }
   }
 }
@@ -76,7 +76,7 @@ $fs-meta: 12px;
   width: 100%;
   min-height: 38px;
   padding: 8px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   background: var(--ep-surface);
   color: var(--ep-text);
@@ -85,8 +85,8 @@ $fs-meta: 12px;
 
   &:focus {
     outline: none;
-    border-color: #2563eb;
-    box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+    border-color: var(--ept-info-500, #2563eb);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
   }
 }
 
@@ -122,7 +122,7 @@ $fs-meta: 12px;
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: 2px;
   }
 }
@@ -138,76 +138,76 @@ $fs-meta: 12px;
 }
 
 .buttonPrimary {
-  border: 1px solid #2563eb;
-  background: #2563eb;
-  color: #fff !important;
+  border: 1px solid var(--ept-info-500, #2563eb);
+  background: var(--ept-info-500, #2563eb);
+  color: var(--ept-info-contrast, #ffffff)!important;
   font-weight: 700;
-  box-shadow: 0 1px 3px rgb(37 99 235 / 20%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 20%, transparent);
 
   &:hover:not(:disabled) {
-    background: #1d4ed8;
+    background: var(--ept-info-600, #1d4ed8);
   }
 
   &:disabled {
-    background: #93c5fd;
-    border-color: #93c5fd;
+    background: var(--ept-info-300, #93c5fd);
+    border-color: var(--ept-info-300, #93c5fd);
     opacity: 1;
   }
 }
 
 .buttonGhost {
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ept-neutral-300, #d1d5db);
   background: transparent;
-  color: #4b5563;
+  color: var(--ept-neutral-600, #4b5563);
 
   &:hover:not(:disabled) {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
   }
 }
 
 .buttonDanger {
-  border: 1px solid #fecaca;
+  border: 1px solid var(--ept-danger-100, #fecaca);
   background: #fff;
-  color: #c0392b;
+  color: var(--ept-danger-600, #c0392b);
 
   &:hover:not(:disabled) {
-    background: #fef2f2;
+    background: var(--ept-danger-50, #fef2f2);
   }
 }
 
 .buttonDangerSolid {
-  border: 1px solid #dc2626;
-  background: #dc2626;
-  color: #fff;
+  border: 1px solid var(--ept-danger-500, #dc2626);
+  background: var(--ept-danger-500, #dc2626);
+  color: var(--ept-danger-contrast, #ffffff);
   font-weight: 700;
 
   &:hover:not(:disabled) {
-    background: #b91c1c;
+    background: var(--ept-danger-600, #b91c1c);
   }
 }
 
 .buttonWarning {
-  border: 1px solid #f59e0b;
-  background: #fffbeb;
-  color: #92400e;
+  border: 1px solid var(--ept-warning-500, #f59e0b);
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-800, #92400e);
   font-weight: 700;
 
   &:hover:not(:disabled) {
-    background: #fef3c7;
+    background: var(--ept-primary-100, #fef3c7);
   }
 }
 
 .buttonSmall {
   min-height: 28px;
   padding: 0 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ept-neutral-300, #d1d5db);
   background: var(--ep-surface);
   color: var(--ep-text-sub);
   font-size: $fs-meta;
 
   &:hover:not(:disabled) {
-    border-color: #2563eb;
-    color: #1d4ed8;
+    border-color: var(--ept-info-500, #2563eb);
+    color: var(--ept-info-600, #1d4ed8);
   }
 }
 
@@ -243,15 +243,15 @@ $fs-meta: 12px;
 }
 
 .alert {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--ept-danger-100, #fecaca);
+  background: var(--ept-danger-50, #fef2f2);
   color: var(--ep-danger);
 }
 
 .notice {
   border-color: rgb(217 171 0 / 35%);
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
 }
 
 .muted {
@@ -288,33 +288,33 @@ $fs-meta: 12px;
 }
 
 .tone-neutral {
-  background: #eef2ff;
-  color: #3730a3;
+  background: var(--ept-neutral-100, #eef2ff);
+  color: var(--ept-info-700, #3730a3);
 }
 
 .tone-info {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--ept-info-100, #e0f2fe);
+  color: var(--ept-info-800, #0369a1);
 }
 
 .tone-warning {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
 }
 
 .tone-danger {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--ept-danger-50, #fee2e2);
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .tone-success {
-  background: #d1fae5;
-  color: #047857;
+  background: var(--ept-success-100, #d1fae5);
+  color: var(--ept-success-700, #047857);
 }
 
 .tone-muted {
-  background: #f3f4f6;
-  color: #6b7280;
+  background: var(--ept-neutral-100, #f3f4f6);
+  color: var(--ept-neutral-500, #6b7280);
 }
 
 .hint {
@@ -330,7 +330,7 @@ $fs-meta: 12px;
 }
 
 .hint-warning {
-  color: #92400e;
+  color: var(--ept-warning-800, #92400e);
 }
 
 /* -------------------------------------------------------------- tổng quan */
@@ -343,8 +343,8 @@ $fs-meta: 12px;
 
 .stat {
   padding: 14px 16px;
-  border: 1px solid #e2e8f0;
-  border-left: 4px solid #2563eb;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-left: 4px solid var(--ept-info-500, #2563eb);
   border-radius: 12px;
   background: var(--ep-surface);
   box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
@@ -353,7 +353,7 @@ $fs-meta: 12px;
   cursor: pointer;
 
   &:hover {
-    border-color: #cbd5e1;
+    border-color: var(--ept-neutral-300, #cbd5e1);
   }
 
   b {
@@ -370,15 +370,15 @@ $fs-meta: 12px;
 }
 
 .stat-warning {
-  border-left-color: #d97706;
+  border-left-color: var(--ept-warning-600, #d97706);
 }
 
 .stat-danger {
-  border-left-color: #c0392b;
+  border-left-color: var(--ept-danger-600, #c0392b);
 }
 
 .stat-success {
-  border-left-color: #059669;
+  border-left-color: var(--ept-success-600, #059669);
 }
 
 .stat-accent {
@@ -387,7 +387,7 @@ $fs-meta: 12px;
 
 .card {
   padding: 16px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 12px;
   background: var(--ep-surface);
   box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
@@ -451,7 +451,7 @@ $fs-meta: 12px;
     left: calc(50% + 18px);
     height: 2px;
     border-radius: 1px;
-    background: #e2e8f0;
+    background: var(--ept-neutral-200, #e2e8f0);
     content: '';
   }
 }
@@ -481,11 +481,11 @@ $fs-meta: 12px;
   }
 
   &:hover {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: 2px;
   }
 }
@@ -495,10 +495,10 @@ $fs-meta: 12px;
   place-items: center;
   width: 28px;
   height: 28px;
-  border: 2px solid #cbd5e1;
+  border: 2px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 50%;
   background: var(--ep-surface);
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   font-size: $fs-meta;
   font-weight: 700;
 }
@@ -511,9 +511,9 @@ $fs-meta: 12px;
 // Bước đang có công văn: chấm và số nổi lên.
 .stageStepBusy {
   .stageDot {
-    border-color: #2563eb;
-    background: #2563eb;
-    color: #fff;
+    border-color: var(--ept-info-500, #2563eb);
+    background: var(--ept-info-500, #2563eb);
+    color: var(--ept-info-contrast, #ffffff);
   }
 
   b {
@@ -537,7 +537,7 @@ $fs-meta: 12px;
 
 .chip {
   padding: 4px 12px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ept-neutral-300, #d1d5db);
   border-radius: 16px;
   background: var(--ep-surface);
   color: var(--ep-text-sub);
@@ -546,20 +546,19 @@ $fs-meta: 12px;
   cursor: pointer;
 
   &:hover {
-    border-color: #2563eb;
+    border-color: var(--ept-info-500, #2563eb);
   }
 }
 
 .chipOn {
-  border-color: #2563eb;
-  background: #2563eb;
-  color: #fff;
+  border-color: var(--ept-info-500, #2563eb);
+  background: var(--ept-info-500, #2563eb);
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 // Chip dùng làm tab / bộ lọc chuyển chế độ xem: chữ 14px, 500 → 600 khi chọn, cao tối thiểu 32px
 // (chip chèn mã số, nút thu phóng sổ giữ nguyên cỡ nhỏ).
 .tabs > .chip,
-.sheetTabs > .chip,
 .stageChips > .chip,
 .toolbar > .chip {
   min-height: 32px;
@@ -568,7 +567,6 @@ $fs-meta: 12px;
 }
 
 .tabs > .chipOn,
-.sheetTabs > .chipOn,
 .stageChips > .chipOn,
 .toolbar > .chipOn {
   font-weight: 600;
@@ -584,7 +582,7 @@ $fs-meta: 12px;
 
 .tableWrap {
   overflow-x: auto;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 12px;
   background: var(--ep-surface);
   box-shadow: 0 14px 35px rgb(23 51 93 / 6%);
@@ -599,9 +597,9 @@ $fs-meta: 12px;
 
   th {
     padding: 10px 16px;
-    border-bottom: 1px solid #e2e8f0;
-    background: #f8fafc;
-    color: #64748b;
+    border-bottom: 1px solid var(--ept-neutral-200, #e2e8f0);
+    background: var(--ept-neutral-50, #f8fafc);
+    color: var(--ept-neutral-500, #64748b);
     font-size: $fs-small;
     font-weight: 600;
     text-align: left;
@@ -610,7 +608,7 @@ $fs-meta: 12px;
 
   td {
     padding: 12px 16px;
-    border-bottom: 1px solid #eef1f5;
+    border-bottom: 1px solid var(--ept-neutral-100, #eef1f5);
     vertical-align: top;
     font-size: $fs-body;
     line-height: 1.45;
@@ -620,11 +618,11 @@ $fs-meta: 12px;
     cursor: pointer;
 
     &:hover {
-      background: #f8fafc;
+      background: var(--ept-neutral-50, #f8fafc);
     }
 
     &:focus-visible {
-      outline: 2px solid #2563eb;
+      outline: 2px solid var(--ept-info-500, #2563eb);
       outline-offset: -2px;
     }
   }
@@ -635,7 +633,7 @@ $fs-meta: 12px;
 }
 
 .rowActive {
-  background: #eff6ff !important;
+  background: var(--ept-neutral-100, #eff6ff) !important;
 }
 
 .code {
@@ -655,9 +653,9 @@ $fs-meta: 12px;
 
 .tableFoot {
   padding: 10px 14px;
-  border-top: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #64748b;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
+  background: var(--ept-neutral-50, #f8fafc);
+  color: var(--ept-neutral-500, #64748b);
   font-size: $fs-meta;
 }
 
@@ -667,7 +665,7 @@ $fs-meta: 12px;
   height: 7px;
   margin-right: 6px;
   border-radius: 50%;
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
   vertical-align: middle;
 }
 
@@ -734,7 +732,7 @@ $fs-meta: 12px;
   gap: 12px;
   margin: 0 -22px;
   padding: 18px 22px 12px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
   background: var(--ep-bg);
 
   @media (max-width: 560px) {
@@ -779,14 +777,14 @@ $fs-meta: 12px;
   cursor: pointer;
 
   &:hover {
-    background: #e5e5e5;
+    background: var(--ept-neutral-200, #e5e5e5);
   }
 }
 
 /* Thanh tiến trình theo quy trình: các bước cố định của luồng xen các bước duyệt. */
 .flowCard {
   padding: 14px 16px 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 12px;
   background: var(--ep-surface);
 }
@@ -842,7 +840,7 @@ $fs-meta: 12px;
     right: calc(-50% + 16px);
     height: 2px;
     border-radius: 2px;
-    background: #e2e8f0;
+    background: var(--ept-neutral-200, #e2e8f0);
   }
 }
 
@@ -851,10 +849,10 @@ $fs-meta: 12px;
   place-items: center;
   width: 28px;
   height: 28px;
-  border: 2px solid #cbd5e1;
+  border: 2px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 50%;
   background: #fff;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   font-size: $fs-meta;
   font-weight: 700;
 }
@@ -891,12 +889,12 @@ $fs-meta: 12px;
 .flowNodeDone {
   .flowDot {
     border: 0;
-    background: #059669;
+    background: var(--ept-success-600, #059669);
     color: #fff;
   }
 
   &::after {
-    background: #059669 !important;
+    background: var(--ept-success-600, #059669) !important;
   }
 
   .flowWhen {
@@ -907,9 +905,9 @@ $fs-meta: 12px;
 .flowNodeCurrent {
   .flowDot {
     border: 0;
-    background: #2563eb;
-    color: #fff;
-    box-shadow: 0 0 0 4px rgb(37 99 235 / 18%);
+    background: var(--ept-info-500, #2563eb);
+    color: var(--ept-info-contrast, #ffffff);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ept-info-500, #2563eb) 18%, transparent);
   }
 
   .flowLabel {
@@ -917,7 +915,7 @@ $fs-meta: 12px;
   }
 
   .flowWhen {
-    color: #1d4ed8;
+    color: var(--ept-info-600, #1d4ed8);
     font-weight: 600;
   }
 }
@@ -946,13 +944,13 @@ $fs-meta: 12px;
 
 .action {
   padding: 16px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--ept-info-200, #bfdbfe);
   border-radius: 12px;
   background: #fff;
 
   h3 {
     margin: 0 0 4px;
-    color: #1d4ed8;
+    color: var(--ept-info-600, #1d4ed8);
     font-size: $fs-h3;
   }
 
@@ -963,7 +961,7 @@ $fs-meta: 12px;
 }
 
 .actionDone {
-  border-color: #a7f3d0;
+  border-color: var(--ept-success-200, #a7f3d0);
 
   h3 {
     color: var(--ep-success);
@@ -1006,7 +1004,7 @@ $fs-meta: 12px;
 }
 
 .fieldLabel {
-  color: #334155;
+  color: var(--ept-neutral-700, #334155);
   font-size: $fs-small;
   font-weight: 600;
 }
@@ -1022,7 +1020,7 @@ $fs-meta: 12px;
   gap: 10px;
   margin-top: 4px;
   padding-top: 12px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--ept-neutral-200, #e5e7eb);
 }
 
 .unitChips {
@@ -1036,10 +1034,10 @@ $fs-meta: 12px;
   align-items: center;
   gap: 6px;
   padding: 3px 6px 3px 10px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--ept-info-200, #bfdbfe);
   border-radius: 14px;
-  background: #eff6ff;
-  color: #1e3a8a;
+  background: var(--ept-neutral-100, #eff6ff);
+  color: var(--ept-info-800, #1e3a8a);
   font-size: $fs-meta;
 
   button {
@@ -1054,7 +1052,7 @@ $fs-meta: 12px;
     cursor: pointer;
 
     &:hover {
-      background: #dbeafe;
+      background: var(--ept-info-100, #dbeafe);
     }
   }
 }
@@ -1074,7 +1072,7 @@ $fs-meta: 12px;
     width: 16px;
     height: 16px;
     margin: 2px 0 0;
-    accent-color: #2563eb;
+    accent-color: var(--ept-info-500, #2563eb);
     cursor: pointer;
   }
 }
@@ -1086,9 +1084,9 @@ $fs-meta: 12px;
   gap: 8px;
   min-height: 38px;
   padding: 9px 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 /* ------------------------------------------------------- phòng ban, tệp */
@@ -1149,7 +1147,7 @@ $fs-meta: 12px;
 .log {
   margin: 0;
   padding: 0 0 0 14px;
-  border-left: 2px solid #e2e8f0;
+  border-left: 2px solid var(--ept-neutral-200, #e2e8f0);
   list-style: none;
 
   li {
@@ -1165,7 +1163,7 @@ $fs-meta: 12px;
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #2563eb;
+      background: var(--ept-info-500, #2563eb);
     }
   }
 
@@ -1208,7 +1206,7 @@ $fs-meta: 12px;
   width: min(640px, 100%);
   max-height: 92vh;
   border-radius: 8px;
-  background: #f5f5f5;
+  background: var(--ept-neutral-100, #f5f5f5);
   box-shadow: 0 4px 12px rgb(0 0 0 / 10%);
   animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -1280,9 +1278,9 @@ $fs-meta: 12px;
   justify-content: flex-end;
   gap: 10px;
   padding: 12px 24px 16px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--ept-neutral-200, #e5e7eb);
   border-radius: 0 0 8px 8px;
-  background: #f5f5f5;
+  background: var(--ept-neutral-100, #f5f5f5);
 }
 
 @media (max-width: 480px) {
@@ -1324,7 +1322,7 @@ $fs-meta: 12px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--ept-neutral-200, #e2e8f0);
   padding-bottom: 8px;
 }
 
@@ -1333,7 +1331,7 @@ $fs-meta: 12px;
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 8px;
   background: #fff;
 }
@@ -1341,7 +1339,7 @@ $fs-meta: 12px;
 // Ô đầu, ô cuối: luôn có, nền nhạt để phân biệt với các bước thêm bớt được.
 .stepEditorFixed {
   border-style: dashed;
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 .stepEditorHead {
@@ -1384,14 +1382,14 @@ $fs-meta: 12px;
 .memberChip {
   padding: 2px 8px;
   border-radius: 12px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
   color: var(--ep-text-sub);
   font-size: $fs-meta;
 }
 
 .memberHead {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
   font-weight: 600;
 }
 
@@ -1410,7 +1408,7 @@ $fs-meta: 12px;
 /* ------------------------------------------------------------ thao tác theo bước */
 
 .actionMuted {
-  border-color: #e2e8f0;
+  border-color: var(--ept-neutral-200, #e2e8f0);
 
   h3 {
     color: var(--ep-text-sub);
@@ -1432,24 +1430,24 @@ $fs-meta: 12px;
   place-items: center;
   width: 38px;
   min-height: 38px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   background: var(--ep-surface);
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
   cursor: pointer;
 
   &:hover {
-    border-color: #2563eb;
-    background: #eff6ff;
+    border-color: var(--ept-info-500, #2563eb);
+    background: var(--ept-neutral-100, #eff6ff);
   }
 
   &[aria-expanded='true'] {
-    border-color: #2563eb;
-    background: #dbeafe;
+    border-color: var(--ept-info-500, #2563eb);
+    background: var(--ept-info-100, #dbeafe);
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: 2px;
   }
 }
@@ -1461,9 +1459,9 @@ $fs-meta: 12px;
   gap: 6px;
   align-items: center;
   padding: 8px;
-  border: 1px dashed #93c5fd;
+  border: 1px dashed var(--ept-info-300, #93c5fd);
   border-radius: 8px;
-  background: #f8fbff;
+  background: var(--ept-neutral-50, #f8fbff);
 
   > button {
     min-height: 38px;
@@ -1475,7 +1473,7 @@ $fs-meta: 12px;
   display: inline-flex;
   flex: none;
   margin-left: auto;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   overflow: hidden;
 
@@ -1489,13 +1487,13 @@ $fs-meta: 12px;
     cursor: pointer;
 
     & + button {
-      border-left: 1px solid #cbd5e1;
+      border-left: 1px solid var(--ept-neutral-300, #cbd5e1);
     }
   }
 
   .roleOn {
-    background: #2563eb;
-    color: #fff;
+    background: var(--ept-info-500, #2563eb);
+    color: var(--ept-info-contrast, #ffffff);
     font-weight: 600;
   }
 }
@@ -1554,7 +1552,7 @@ $fs-meta: 12px;
   overflow: auto;
   max-height: calc(100vh - 280px);
   min-height: 240px;
-  border: 1px solid #d0d7de;
+  border: 1px solid var(--ept-neutral-300, #d0d7de);
   border-radius: 6px;
   background: #fff;
 }
@@ -1563,14 +1561,14 @@ $fs-meta: 12px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.4;
   color: #1f2328;
 
   th,
   td {
-    border-right: 1px solid #d9d9d9;
-    border-bottom: 1px solid #d9d9d9;
+    border-right: 1px solid var(--ept-neutral-300, #d9d9d9);
+    border-bottom: 1px solid var(--ept-neutral-300, #d9d9d9);
     padding: 5px 8px;
     text-align: left;
     vertical-align: top;
@@ -1581,7 +1579,7 @@ $fs-meta: 12px;
     position: sticky;
     top: 0;
     z-index: 1;
-    background: #f2f2f2;
+    background: var(--ept-neutral-100, #f2f2f2);
     color: #1f2328;
     font-weight: 600;
     text-align: center;
@@ -1593,12 +1591,12 @@ $fs-meta: 12px;
     cursor: pointer;
 
     &:nth-child(even) td {
-      background: #fafafa;
+      background: var(--ept-neutral-50, #fafafa);
     }
 
     &:hover td,
     &:focus-visible td {
-      background: #e8f0fe;
+      background: var(--ept-info-50, #e8f0fe);
     }
 
     &:focus-visible {
@@ -1610,7 +1608,7 @@ $fs-meta: 12px;
 .ledgerIndex {
   text-align: center !important;
   color: #57606a;
-  background: #f2f2f2 !important;
+  background: var(--ept-neutral-100, #f2f2f2) !important;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1622,7 +1620,7 @@ $fs-meta: 12px;
 
 .ledgerKind {
   display: block;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-style: italic;
   text-transform: uppercase;
   color: var(--ep-text-muted);
@@ -1705,7 +1703,7 @@ $fs-meta: 12px;
 
 // Bút phê của lãnh đạo: viền trái màu nhấn để nổi giữa các khối.
 .directive {
-  border-left: 4px solid #2563eb;
+  border-left: 4px solid var(--ept-info-500, #2563eb);
 }
 
 .directiveNote {
@@ -1724,7 +1722,7 @@ $fs-meta: 12px;
   min-width: 0;
   margin: 0;
   padding: 12px 14px 14px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 8px;
 
   legend {
@@ -1751,7 +1749,7 @@ $fs-meta: 12px;
   align-items: flex-start;
   gap: 2px;
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 8px;
   background: var(--ep-surface);
   color: var(--ep-text-sub);
@@ -1771,22 +1769,22 @@ $fs-meta: 12px;
   }
 
   &:hover {
-    border-color: #94a3b8;
+    border-color: var(--ept-neutral-400, #94a3b8);
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: 2px;
   }
 }
 
 .choiceActive {
-  border-color: #b91c1c;
-  background: #fef2f2;
-  box-shadow: 0 0 0 1px #b91c1c inset;
+  border-color: var(--ept-danger-600, #b91c1c);
+  background: var(--ept-danger-50, #fef2f2);
+  box-shadow: 0 0 0 1px var(--ept-danger-600, #b91c1c) inset;
 
   b {
-    color: #991b1b;
+    color: var(--ept-danger-700, #991b1b);
   }
 }
 
@@ -1824,7 +1822,7 @@ $fs-meta: 12px;
   margin: 0;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
   color: var(--ep-text-sub);
   font-size: $fs-small;
   line-height: 1.5;
@@ -1845,9 +1843,9 @@ $fs-meta: 12px;
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 .unitPickHead {
@@ -1862,9 +1860,9 @@ $fs-meta: 12px;
 .instruction {
   margin: 0 0 8px;
   padding: 8px 12px;
-  border-left: 3px solid #93c5fd;
-  background: #eff6ff;
-  color: #1e3a8a;
+  border-left: 3px solid var(--ept-info-300, #93c5fd);
+  background: var(--ept-neutral-100, #eff6ff);
+  color: var(--ept-info-800, #1e3a8a);
   font-size: $fs-body;
   white-space: pre-wrap;
 }
@@ -1895,7 +1893,7 @@ $fs-meta: 12px;
 .response {
   padding: 8px 12px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 
   p {
     margin: 0 0 4px;
@@ -1930,7 +1928,7 @@ $fs-meta: 12px;
   li {
     padding: 10px 12px;
     border-radius: 8px;
-    background: #f8fafc;
+    background: var(--ept-neutral-50, #f8fafc);
   }
 
   p {
@@ -1956,7 +1954,7 @@ $fs-meta: 12px;
 }
 
 .mention {
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font-weight: 600;
 }
 
@@ -1987,7 +1985,7 @@ $fs-meta: 12px;
   margin: 0;
   padding: 4px;
   overflow-y: auto;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
@@ -2015,8 +2013,8 @@ $fs-meta: 12px;
 }
 
 .mentionActive {
-  background: #eff6ff !important;
-  color: #1d4ed8 !important;
+  background: var(--ept-neutral-100, #eff6ff) !important;
+  color: var(--ept-info-600, #1d4ed8) !important;
 }
 
 .composerActions {
@@ -2047,7 +2045,7 @@ $fs-meta: 12px;
 .fileIcon {
   flex: 0 0 auto;
   margin-top: 1px;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
 }
 
 // Hàng tệp: biểu tượng | tên và thông tin (chiếm hết phần còn lại, căn trái) | nút. Dùng chung
@@ -2120,7 +2118,7 @@ $fs-meta: 12px;
   align-items: center;
   gap: 10px;
   padding: 10px 12px 10px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
 }
 
 .previewTitle {
@@ -2149,7 +2147,7 @@ $fs-meta: 12px;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  background: #e5e7eb;
+  background: var(--ept-neutral-200, #e5e7eb);
   overflow: auto;
 }
 
@@ -2210,66 +2208,6 @@ $fs-meta: 12px;
   min-height: 100%;
 }
 
-.sheetWrap {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  padding: 12px;
-}
-
-.sheetTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.sheetScroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid #d1d5db;
-  background: #fff;
-}
-
-.sheetTable {
-  border-collapse: collapse;
-  font-size: $fs-small;
-
-  th,
-  td {
-    min-width: 72px;
-    max-width: 320px;
-    padding: 4px 8px;
-    border: 1px solid #e5e7eb;
-    text-align: left;
-    vertical-align: top;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: #f3f4f6;
-    color: #6b7280;
-    font-weight: 600;
-    text-align: center;
-  }
-
-  tbody th {
-    position: sticky;
-    left: 0;
-    min-width: 44px;
-    background: #f3f4f6;
-    color: #6b7280;
-    font-weight: 500;
-    text-align: right;
-  }
-}
-
 .deck {
   display: flex;
   flex-direction: column;
@@ -2306,7 +2244,7 @@ $fs-meta: 12px;
 }
 
 .slideText {
-  color: #111827;
+  color: var(--ept-neutral-900, #111827);
   line-height: 1.2;
 
   p {
@@ -2317,8 +2255,8 @@ $fs-meta: 12px;
 }
 
 .slideMissing {
-  border: 1px dashed #cbd5e1;
-  background: #f8fafc;
+  border: 1px dashed var(--ept-neutral-300, #cbd5e1);
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 .slideTable {
@@ -2328,7 +2266,7 @@ $fs-meta: 12px;
 
   td {
     padding: 0.3em 0.5em;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--ept-neutral-300, #cbd5e1);
     vertical-align: top;
   }
 }
@@ -2352,12 +2290,12 @@ $fs-meta: 12px;
 
 .legendIncoming,
 .barIncoming {
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
 }
 
 .legendOutgoing,
 .barOutgoing {
-  background: #f59e0b;
+  background: var(--ept-warning-500, #f59e0b);
 }
 
 .bars {
@@ -2388,7 +2326,7 @@ $fs-meta: 12px;
   width: min(28px, 100%);
   overflow: hidden;
   border-radius: 4px 4px 0 0;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 
   span {
     display: block;
@@ -2426,7 +2364,7 @@ $fs-meta: 12px;
   top: 12px;
   max-height: calc(100vh - 180px);
   padding: 12px 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 12px;
   background: var(--ep-surface);
 
@@ -2478,7 +2416,7 @@ $fs-meta: 12px;
 
   svg {
     flex: 0 0 auto;
-    color: #64748b;
+    color: var(--ept-neutral-500, #64748b);
   }
 
   &:hover {
@@ -2487,12 +2425,12 @@ $fs-meta: 12px;
 }
 
 .treeRowActive {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--ept-neutral-100, #eff6ff);
+  color: var(--ept-info-600, #1d4ed8);
   font-weight: 600;
 
   &:hover {
-    background: #dbeafe;
+    background: var(--ept-info-100, #dbeafe);
   }
 }
 
@@ -2508,20 +2446,20 @@ $fs-meta: 12px;
   margin-left: auto;
   padding: 0 7px;
   border-radius: 10px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
   color: var(--ep-text-muted);
   font-size: $fs-meta;
   font-weight: 500;
 }
 
 .treeArchived {
-  color: #059669 !important;
+  color: var(--ept-success-600, #059669) !important;
 }
 
 .archiveDetail {
   min-height: 240px;
   padding: 16px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 12px;
   background: var(--ep-surface);
 }
@@ -2574,15 +2512,15 @@ $fs-meta: 12px;
 .stepChip {
   padding: 2px 10px;
   border-radius: 12px;
-  background: #eef2ff;
-  color: #3730a3;
+  background: var(--ept-neutral-100, #eef2ff);
+  color: var(--ept-info-700, #3730a3);
   font-size: $fs-meta;
 }
 
 // Ô đầu, ô cuối của quy trình (luôn có): viền nét đứt để phân biệt với các bước cấu hình.
 .stepChipFixed {
   padding: 2px 8px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--ept-neutral-300, #cbd5e1);
   border-radius: 999px;
   color: var(--ep-text-muted);
   font-size: $fs-meta;
@@ -2606,12 +2544,12 @@ $fs-meta: 12px;
   }
 
   svg {
-    color: #94a3b8;
+    color: var(--ept-neutral-400, #94a3b8);
   }
 }
 
 .flowPreviewStep {
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font-weight: 600;
 }
 
@@ -2638,14 +2576,14 @@ $fs-meta: 12px;
     align-items: center;
     gap: 8px;
     padding: 6px 8px 6px 10px;
-    border: 1px solid #e2e8f0;
+    border: 1px solid var(--ept-neutral-200, #e2e8f0);
     border-radius: 6px;
     background: #fff;
     font-size: $fs-small;
 
     svg {
       flex: 0 0 auto;
-      color: #64748b;
+      color: var(--ept-neutral-500, #64748b);
     }
 
     span {
@@ -2673,7 +2611,7 @@ $fs-meta: 12px;
       cursor: pointer;
 
       &:hover {
-        background: #fee2e2;
+        background: var(--ept-danger-50, #fee2e2);
         color: var(--ep-danger);
       }
     }

@@ -321,7 +321,7 @@ export function RequestTypeDialog({
                   <div>
                     <p className="text-xs font-medium text-slate-700">Cần phương tiện</p>
                     <p className="text-[11px] leading-snug text-slate-500">
-                      Xe công ty được giữ chỗ trên Lịch xe.
+                      Đơn ghi nhận phương tiện tự sắp xếp; điều xe công ty làm trong Lịch.
                     </p>
                   </div>
                 </div>

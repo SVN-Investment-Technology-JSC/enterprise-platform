@@ -6,24 +6,24 @@
 // gốc trên nền trắng không đủ tương phản để đọc.
 
 .shell {
-  --ep-accent: #ffc90a;
-  --ep-accent-strong: #d9ab00;
-  --ep-accent-text: #8a6400;
-  --ep-accent-soft: rgb(255 201 10 / 12%);
-  --ep-accent-glow: rgb(255 201 10 / 28%);
-  --ep-bg: #f6f7f9;
-  --ep-surface: #ffffff;
-  --ep-surface-soft: #fafbfc;
-  --ep-hover: #f4f6f9;
-  --ep-border: #eef0f3;
-  --ep-line: #f1f3f6;
-  --ep-border-strong: #e5e7eb;
-  --ep-text: #18181b;
-  --ep-text-sub: #4b5563;
-  --ep-text-muted: #6b7280;
-  --ep-link: #1d4ed8;
-  --ep-danger: #b91c1c;
-  --ep-success: #047857;
+  --ep-accent: var(--ept-accent, #ffc90a);
+  --ep-accent-strong: var(--ept-accent-strong, #d9ab00);
+  --ep-accent-text: var(--ept-primary-800, #8a6400);
+  --ep-accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
+  --ep-accent-glow: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
+  --ep-bg: var(--ept-bg, #f6f7f9);
+  --ep-surface: var(--ept-surface, #ffffff);
+  --ep-surface-soft: var(--ept-neutral-50, #fafbfc);
+  --ep-hover: var(--ept-neutral-100, #f4f6f9);
+  --ep-border: var(--ept-border, #eef0f3);
+  --ep-line: var(--ept-neutral-100, #f1f3f6);
+  --ep-border-strong: var(--ept-border-strong, #e5e7eb);
+  --ep-text: var(--ept-text, #18181b);
+  --ep-text-sub: var(--ept-text-sub, #4b5563);
+  --ep-text-muted: var(--ept-text-muted, #6b7280);
+  --ep-link: var(--ept-link, #1d4ed8);
+  --ep-danger: var(--ept-danger-600, #b91c1c);
+  --ep-success: var(--ept-success-700, #047857);
   --ep-radius-sm: 6px;
   --ep-radius: 8px;
   --ep-radius-md: 10px;
@@ -45,7 +45,7 @@
   background: var(--ep-bg);
   color: var(--ep-text);
   font-family: var(--ep-font);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -135,7 +135,7 @@
 
 .brandTitle {
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 700;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -153,7 +153,7 @@
   border: 1px solid var(--ep-border);
   border-radius: var(--ep-radius);
   background: var(--ep-surface);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   cursor: pointer;
   text-decoration: none;
 
@@ -208,9 +208,9 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #e0f2fe;
-  color: #0c4a6e;
-  font-size: 14px;
+  background: var(--ept-info-100, #e0f2fe);
+  color: var(--ept-info-900, #0c4a6e);
+  font-size: var(--fs-body, 14px);
   font-weight: 400;
 }
 
@@ -223,7 +223,7 @@
 
 .userName {
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -232,7 +232,7 @@
 .userRole {
   overflow: hidden;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -242,7 +242,7 @@
   height: 36px;
   border: 1px solid var(--ep-border);
   border-radius: var(--ep-radius);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
 }
 
 // Nút vuông có icon thương hiệu: icon tự mang nền và bo góc nên lấp đầy cả nút, bỏ viền và nền bọc ngoài.
@@ -322,7 +322,7 @@
   background: var(--ep-surface-soft);
   color: var(--ep-text-muted);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   cursor: pointer;
 
   &:hover,
@@ -349,7 +349,7 @@
   border-radius: 5px;
   color: var(--ep-text-muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .scroll {
@@ -375,7 +375,7 @@
 .groupHeading {
   padding: 10px 16px 4px;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -393,7 +393,7 @@
   background: transparent;
   color: var(--ep-text);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   text-align: left;
   cursor: pointer;
 
@@ -478,9 +478,9 @@
 .navBadge {
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fee2e2;
-  color: #991b1b;
-  font-size: 12px;
+  background: var(--ept-danger-50, #fee2e2);
+  color: var(--ept-danger-700, #991b1b);
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
 }
 
@@ -509,7 +509,7 @@
   margin: 0;
   padding: 0 14px 10px;
   color: var(--ep-danger);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .shellCollapsed {
@@ -561,6 +561,33 @@
   padding: 24px 32px 0;
 }
 
+.backButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px 3px 8px;
+  border: 1px solid var(--ep-border-strong);
+  border-radius: 999px;
+  background: var(--ep-surface);
+  color: var(--ep-text-sub, var(--ep-text));
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-surface-hover, rgba(15, 23, 42, 0.06));
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ep-accent, var(--ept-info-500, #2563eb));
+    outline-offset: 1px;
+  }
+}
+
 .breadcrumb {
   display: flex;
   flex: 1;
@@ -569,7 +596,7 @@
   gap: 8px;
   min-width: 220px;
   color: var(--ep-text-muted);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .crumbHome {
@@ -581,7 +608,7 @@
   border-radius: 999px;
   background: var(--ep-surface);
   color: var(--ep-text-sub, var(--ep-text));
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-decoration: none;
 
@@ -592,7 +619,7 @@
 
   &:hover,
   &:focus-visible {
-    border-color: var(--ep-accent, #2563eb);
+    border-color: var(--ep-accent, var(--ept-info-500, #2563eb));
     color: var(--ep-text);
     outline: none;
   }
@@ -615,7 +642,7 @@
   background: none;
   color: var(--ep-text-muted);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   cursor: pointer;
 
   &:hover,
@@ -629,7 +656,7 @@
 /* Bậc giữa của breadcrumb (không bấm được), ví dụ "Dự án" trước tên dự án. */
 .crumbParent {
   color: var(--ep-text-muted);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   white-space: nowrap;
 }
 
@@ -768,7 +795,7 @@
 
 .sectionTitle {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
@@ -791,7 +818,7 @@
   }
 
   &:focus-visible {
-    outline: 2px solid var(--ep-accent-strong, #d9ab00);
+    outline: 2px solid var(--ep-accent-strong, var(--ept-accent-strong, #d9ab00));
     outline-offset: 1px;
   }
 }
@@ -824,14 +851,14 @@
 .sectionTrailing {
   flex: none;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
 }
 
 .sectionEmpty {
   padding: 4px 16px 8px;
   color: var(--ep-text-muted);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .sectionFooter {
@@ -842,7 +869,7 @@
   background: transparent;
   color: var(--ep-text-sub);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   text-align: left;
   cursor: pointer;
 
@@ -860,7 +887,7 @@
   border-radius: 999px;
   background: var(--ep-line);
   color: var(--ep-text-sub);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   letter-spacing: 0;
 }
 
@@ -869,14 +896,14 @@
 // nhập tự mang kiểu riêng của mình. To hơn ô <select> nhỏ trước đây.
 .sectionFilter {
   margin: 2px 14px 10px;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .sectionGroup {
   padding: 8px 16px 2px 46px;
   overflow: hidden;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.4px;
   text-overflow: ellipsis;

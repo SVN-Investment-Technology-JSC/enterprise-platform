@@ -282,8 +282,8 @@ export class ChatController {
   }
 
   @Get('attachments/:id/url')
-  async attachmentUrl(@Req() request: Request, @Param('id') id: string) {
-    return this.chat.attachmentUrl(await this.access.principal(request), id);
+  async attachmentUrl(@Req() request: Request, @Param('id') id: string, @Query('download') download?: string) {
+    return this.chat.attachmentUrl(await this.access.principal(request), id, download === '1' || download === 'true');
   }
 
   private async writer(request: Request) {

@@ -533,7 +533,7 @@ export function NotificationBell({ className = '' }: { readonly className?: stri
     >
       <AppIcon slot="header.notifications" fallback={Bell} size={17} />
       {realtime.unreadCount > 0 ? (
-        <span className={styles.badge}>{realtime.unreadCount > 99 ? '99+' : realtime.unreadCount}</span>
+        <span className={styles.badge} data-ep-role="badge">{realtime.unreadCount > 99 ? '99+' : realtime.unreadCount}</span>
       ) : null}
     </button>
   );

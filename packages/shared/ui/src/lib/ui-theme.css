@@ -1,0 +1,372 @@
+/*
+ * Giao diện chung của mọi ứng dụng: bảng và font. Nạp ở `global.css` của MỌI ứng dụng web (xem `UI_THEME_TOKENS` ở
+ * contracts-identity: mỗi biến dưới đây là một mục cấu hình của công ty, và `TenantTheme` ghi đè chúng ở `:root`).
+ *
+ * Mặc định ở đây là mức thống nhất chung: tiêu đề cột bảng IN HOA 12px đậm, ô dữ liệu 13px. Công ty đổi mục nào thì mục đó
+ * đổi cho MỌI bảng ở MỌI phân hệ, thay vì mỗi phân hệ một cỡ.
+ */
+@import './ui-theme-tailwind.css';
+
+:root {
+  /* Thang cỡ chữ (cùng giá trị với type-scale.css, để ứng dụng không nạp type-scale.css vẫn có mốc cho các luật bên dưới). */
+  --fs-caption: 12px;
+  --fs-small: 13px;
+  --fs-body: 14px;
+  --fs-title: 16px;
+  --fs-heading: 20px;
+  --ept-accent: #ffc90a;
+  --ept-accent-strong: #d9ab00;
+  /* Cỡ icon (năm mức). Chỉ có tác dụng khi công ty đổi một mức (cờ `data-ep-icons`). */
+  --ept-icon-xs: 12px;
+  --ept-icon-sm: 14px;
+  --ept-icon-md: 16px;
+  --ept-icon-lg: 20px;
+  --ept-icon-xl: 24px;
+  --ep-th-bg: #f8fafc;
+  --ep-th-color: #475569;
+  --ep-th-size: 12px;
+  --ep-th-weight: 700;
+  --ep-th-transform: uppercase;
+  --ep-th-height: 40px;
+  --ep-td-size: 13px;
+  --ep-td-color: #18181b;
+  --ep-row-height: 44px;
+  --ep-row-hover: #f4f6f9;
+  --ep-table-border: #eef0f3;
+}
+
+/*
+ * Tiêu đề cột (`thead th`) của mọi bảng. Dùng !important vì mỗi phân hệ có SCSS riêng với độ ưu tiên khác nhau; hàng tiêu đề
+ * nhóm (`tbody th`) không bị ảnh hưởng.
+ */
+table thead th {
+  background-color: var(--ep-th-bg) !important;
+  color: var(--ep-th-color) !important;
+  font-size: var(--ep-th-size) !important;
+  font-weight: var(--ep-th-weight) !important;
+  text-transform: var(--ep-th-transform) !important;
+}
+
+/* Ô dữ liệu: đặt thấp (độ ưu tiên bằng 0) để ô nào cần cỡ riêng vẫn tự đặt được. */
+:where(table tbody td) {
+  color: var(--ep-td-color);
+  font-size: var(--ep-td-size);
+}
+
+/*
+ * Lưới dựng bằng div (không phải <table>): đầu cột theo cùng token bảng, nhưng CHỈ khi công ty đã đổi một token đầu cột
+ * (cờ `data-ep-th`), để mặc định mỗi lưới giữ kiểu riêng. Hàng đầu cột gắn `data-ep-grid-head`; ô `role="columnheader"`
+ * trong `role="table"` (lưới của HRM, Chia sẻ...) được theo luôn. Lịch (`role="grid"`) không bị ảnh hưởng.
+ */
+html[data-ep-th] [data-ep-grid-head],
+html[data-ep-th] [role='table'] [role='columnheader'] {
+  background-color: var(--ep-th-bg) !important;
+  color: var(--ep-th-color) !important;
+  font-size: var(--ep-th-size) !important;
+  font-weight: var(--ep-th-weight) !important;
+  text-transform: var(--ep-th-transform) !important;
+}
+
+html[data-ep-th-height] [data-ep-grid-head] {
+  min-height: var(--ep-th-height) !important;
+}
+
+/* Chỉ bật khi công ty đã đặt giá trị tương ứng (cờ `data-ep-*` do `TenantTheme` gắn trên <html>). */
+html[data-ep-th-height] table thead th {
+  height: var(--ep-th-height) !important;
+}
+
+html[data-ep-row-height] table tbody td {
+  height: var(--ep-row-height) !important;
+}
+
+html[data-ep-row-hover] table tbody tr:hover > td {
+  background-color: var(--ep-row-hover) !important;
+}
+
+/*
+ * Cỡ chữ của Tailwind (`text-xs`, `text-[13px]`...) cũng theo thang cỡ chữ của công ty. Chỉ bật khi công ty đã đổi một cỡ chữ
+ * (cờ `data-ep-fs`); mặc định các lớp này giữ nguyên giá trị của Tailwind. Các cỡ lệch thang giữ khoảng chênh so với mốc gần nhất.
+ */
+html[data-ep-fs] .text-xs {
+  font-size: var(--fs-small) !important;
+}
+
+html[data-ep-fs] .text-sm {
+  font-size: var(--fs-body) !important;
+}
+
+html[data-ep-fs] .text-base {
+  font-size: var(--fs-title) !important;
+}
+
+html[data-ep-fs] .text-lg {
+  font-size: var(--fs-heading) !important;
+}
+
+html[data-ep-fs] .text-xl {
+  font-size: var(--fs-heading) !important;
+}
+
+html[data-ep-fs] .text-2xl {
+  font-size: calc(var(--fs-heading) + 4px) !important;
+}
+
+html[data-ep-fs] .text-\[10px\] {
+  font-size: calc(var(--fs-caption) - 2px) !important;
+}
+
+html[data-ep-fs] .text-\[10\.5px\] {
+  font-size: calc(var(--fs-caption) - 1.5px) !important;
+}
+
+html[data-ep-fs] .text-\[11px\] {
+  font-size: calc(var(--fs-caption) - 1px) !important;
+}
+
+html[data-ep-fs] .text-\[11\.5px\] {
+  font-size: calc(var(--fs-caption) - 0.5px) !important;
+}
+
+html[data-ep-fs] .text-\[12px\] {
+  font-size: var(--fs-caption) !important;
+}
+
+html[data-ep-fs] .text-\[12\.5px\] {
+  font-size: calc(var(--fs-caption) + 0.5px) !important;
+}
+
+html[data-ep-fs] .text-\[13px\] {
+  font-size: var(--fs-small) !important;
+}
+
+html[data-ep-fs] .text-\[13\.5px\] {
+  font-size: calc(var(--fs-small) + 0.5px) !important;
+}
+
+html[data-ep-fs] .text-\[14px\] {
+  font-size: var(--fs-body) !important;
+}
+
+html[data-ep-fs] .text-\[15px\] {
+  font-size: calc(var(--fs-body) + 1px) !important;
+}
+
+html[data-ep-fs] .text-\[16px\] {
+  font-size: var(--fs-title) !important;
+}
+
+html[data-ep-fs] .text-\[18px\] {
+  font-size: calc(var(--fs-title) + 2px) !important;
+}
+
+html[data-ep-fs] .text-\[20px\] {
+  font-size: var(--fs-heading) !important;
+}
+
+/*
+ * Màu chủ đạo của các lớp Tailwind khoá cứng `#ffc90a` / `#ffd84d`. Chỉ bật khi công ty đã đổi màu chủ đạo (cờ `data-ep-accent`).
+ */
+html[data-ep-accent] .bg-\[\#ffc90a\],
+html[data-ep-accent] .group:hover .group-hover\:bg-\[\#ffc90a\] {
+  background-color: var(--ept-accent) !important;
+  /* Chữ trên nền màu chủ đạo luôn đọc được dù công ty chọn màu đậm. */
+  color: var(--ept-primary-contrast, #18181b) !important;
+}
+
+html[data-ep-accent] .hover\:bg-\[\#ffd84d\]:hover {
+  background-color: var(--ept-accent-strong) !important;
+}
+
+html[data-ep-accent] .border-\[\#ffc90a\],
+html[data-ep-accent] .focus-within\:border-\[\#ffc90a\]:focus-within {
+  border-color: var(--ept-accent) !important;
+}
+
+/*
+ * CHỮ THEO VAI TRÒ. Mỗi vai trò là một nhóm phần tử (xem UI_THEME_ROLES ở contracts-identity: tên, nơi áp dụng, mặc định). Chỉ bật khi
+ * công ty đã chỉnh vai trò đó (cờ `data-ep-role-<vai trò>-size|weight` do TenantTheme gắn trên <html>), nên mặc định không đổi gì.
+ * Phần tử gắn `data-ep-role="..."` thuộc đúng vai trò đó bất kể thẻ nào; các thẻ chung (h1, label, button...) thuộc vai trò tương ứng.
+ */
+
+html[data-ep-role-page-title-size] h1,
+html[data-ep-role-page-title-size] [data-ep-role="page-title"] {
+  font-size: var(--ept-role-page-title-size) !important;
+}
+
+html[data-ep-role-page-title-weight] h1,
+html[data-ep-role-page-title-weight] [data-ep-role="page-title"] {
+  font-weight: var(--ept-role-page-title-weight) !important;
+}
+
+html[data-ep-role-section-title-size] h2,
+html[data-ep-role-section-title-size] h3,
+html[data-ep-role-section-title-size] [data-ep-role="section-title"] {
+  font-size: var(--ept-role-section-title-size) !important;
+}
+
+html[data-ep-role-section-title-weight] h2,
+html[data-ep-role-section-title-weight] h3,
+html[data-ep-role-section-title-weight] [data-ep-role="section-title"] {
+  font-weight: var(--ept-role-section-title-weight) !important;
+}
+
+html[data-ep-role-nav-group-size] [data-ep-role="nav-group"] {
+  font-size: var(--ept-role-nav-group-size) !important;
+}
+
+html[data-ep-role-nav-group-weight] [data-ep-role="nav-group"] {
+  font-weight: var(--ept-role-nav-group-weight) !important;
+}
+
+html[data-ep-role-nav-item-size] [data-ep-role="nav-item"] {
+  font-size: var(--ept-role-nav-item-size) !important;
+}
+
+html[data-ep-role-nav-item-weight] [data-ep-role="nav-item"] {
+  font-weight: var(--ept-role-nav-item-weight) !important;
+}
+
+html[data-ep-role-badge-size] [data-ep-role="badge"] {
+  font-size: var(--ept-role-badge-size) !important;
+}
+
+html[data-ep-role-badge-weight] [data-ep-role="badge"] {
+  font-weight: var(--ept-role-badge-weight) !important;
+}
+
+html[data-ep-role-button-size] button:not([data-ep-role]),
+html[data-ep-role-button-size] .ant-btn {
+  font-size: var(--ept-role-button-size) !important;
+}
+
+html[data-ep-role-button-weight] button:not([data-ep-role]),
+html[data-ep-role-button-weight] .ant-btn {
+  font-weight: var(--ept-role-button-weight) !important;
+}
+
+html[data-ep-role-label-size] label {
+  font-size: var(--ept-role-label-size) !important;
+}
+
+html[data-ep-role-label-weight] label {
+  font-weight: var(--ept-role-label-weight) !important;
+}
+
+html[data-ep-role-input-size] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+html[data-ep-role-input-size] textarea {
+  font-size: var(--ept-role-input-size) !important;
+}
+
+html[data-ep-role-input-weight] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+html[data-ep-role-input-weight] textarea {
+  font-weight: var(--ept-role-input-weight) !important;
+}
+
+html[data-ep-role-tab-size] [role="tab"] {
+  font-size: var(--ept-role-tab-size) !important;
+}
+
+html[data-ep-role-tab-weight] [role="tab"] {
+  font-weight: var(--ept-role-tab-weight) !important;
+}
+
+html[data-ep-role-breadcrumb-size] [data-ep-role="breadcrumb"] {
+  font-size: var(--ept-role-breadcrumb-size) !important;
+}
+
+html[data-ep-role-breadcrumb-weight] [data-ep-role="breadcrumb"] {
+  font-weight: var(--ept-role-breadcrumb-weight) !important;
+}
+
+html[data-ep-role-nav-user-size] [data-ep-role="nav-user"] {
+  font-size: var(--ept-role-nav-user-size) !important;
+}
+html[data-ep-role-nav-user-weight] [data-ep-role="nav-user"] {
+  font-weight: var(--ept-role-nav-user-weight) !important;
+}
+html[data-ep-role-nav-user-sub-size] [data-ep-role="nav-user-sub"] {
+  font-size: var(--ept-role-nav-user-sub-size) !important;
+}
+html[data-ep-role-nav-user-sub-weight] [data-ep-role="nav-user-sub"] {
+  font-weight: var(--ept-role-nav-user-sub-weight) !important;
+}
+html[data-ep-role-nav-search-size] [data-ep-role="nav-search"] {
+  font-size: var(--ept-role-nav-search-size) !important;
+}
+html[data-ep-role-nav-search-weight] [data-ep-role="nav-search"] {
+  font-weight: var(--ept-role-nav-search-weight) !important;
+}
+html[data-ep-role-nav-count-size] [data-ep-role="nav-count"] {
+  font-size: var(--ept-role-nav-count-size) !important;
+}
+html[data-ep-role-nav-count-weight] [data-ep-role="nav-count"] {
+  font-weight: var(--ept-role-nav-count-weight) !important;
+}
+html[data-ep-role-nav-tile-size] [data-ep-role="nav-tile"] {
+  font-size: var(--ept-role-nav-tile-size) !important;
+}
+html[data-ep-role-nav-tile-weight] [data-ep-role="nav-tile"] {
+  font-weight: var(--ept-role-nav-tile-weight) !important;
+}
+
+/*
+ * CỠ ICON (năm mức). Icon của lucide-react vẽ kích thước bằng thuộc tính width/height của <svg>; luật dưới đây gom các cỡ gần nhau về
+ * một mức (11-13 rất nhỏ, 14-15 nhỏ, 16-17 vừa, 18-20 lớn, 22+ rất lớn), kèm các lớp size-N của Tailwind trên <svg>. Chỉ bật khi công ty
+ * đổi một mức (cờ `data-ep-icons`).
+ */
+
+html[data-ep-icons] svg.lucide[width="11"],
+html[data-ep-icons] svg.lucide[width="12"],
+html[data-ep-icons] svg.lucide[width="13"],
+html[data-ep-icons] svg.size-3,
+html[data-ep-icons] svg.h-3.w-3 {
+  width: var(--ept-icon-xs) !important;
+  height: var(--ept-icon-xs) !important;
+}
+
+html[data-ep-icons] svg.lucide[width="14"],
+html[data-ep-icons] svg.lucide[width="15"],
+html[data-ep-icons] svg.size-3\.5,
+html[data-ep-icons] svg.h-3\.5.w-3\.5 {
+  width: var(--ept-icon-sm) !important;
+  height: var(--ept-icon-sm) !important;
+}
+
+html[data-ep-icons] svg.lucide[width="16"],
+html[data-ep-icons] svg.lucide[width="17"],
+html[data-ep-icons] svg.size-4,
+html[data-ep-icons] svg.h-4.w-4 {
+  width: var(--ept-icon-md) !important;
+  height: var(--ept-icon-md) !important;
+}
+
+html[data-ep-icons] svg.lucide[width="18"],
+html[data-ep-icons] svg.lucide[width="19"],
+html[data-ep-icons] svg.lucide[width="20"],
+html[data-ep-icons] svg.size-5,
+html[data-ep-icons] svg.h-5.w-5 {
+  width: var(--ept-icon-lg) !important;
+  height: var(--ept-icon-lg) !important;
+}
+
+html[data-ep-icons] svg.lucide[width="22"],
+html[data-ep-icons] svg.lucide[width="23"],
+html[data-ep-icons] svg.lucide[width="24"],
+html[data-ep-icons] svg.lucide[width="26"],
+html[data-ep-icons] svg.lucide[width="28"],
+html[data-ep-icons] svg.size-6,
+html[data-ep-icons] svg.h-6.w-6 {
+  width: var(--ept-icon-xl) !important;
+  height: var(--ept-icon-xl) !important;
+}
+
+/* Font do công ty chọn: một số ứng dụng gắn font thẳng vào <body>, nên ép lại bằng biến `--font-sans` đã đổi. */
+html[data-ep-font],
+html[data-ep-font] body,
+html[data-ep-font] button,
+html[data-ep-font] input,
+html[data-ep-font] select,
+html[data-ep-font] textarea {
+  font-family: var(--font-sans), sans-serif !important;
+}

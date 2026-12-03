@@ -4,7 +4,7 @@
 
 .toast {
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   border-radius: 12px !important;
   padding: 14px 16px !important;
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04) !important;
@@ -17,14 +17,14 @@
 }
 
 .title {
-  font-size: 14px !important;
+  font-size: var(--fs-body, 14px) !important;
   font-weight: 600 !important;
   line-height: 1.35 !important;
   letter-spacing: -0.01em;
 }
 
 .description {
-  font-size: 13px !important;
+  font-size: var(--fs-small, 13px) !important;
   line-height: 1.45 !important;
   opacity: 0.9;
   margin-top: 2px !important;
@@ -45,7 +45,7 @@
 }
 
 .actionButton {
-  font-size: 13px !important;
+  font-size: var(--fs-small, 13px) !important;
   font-weight: 500 !important;
   padding: 6px 12px !important;
   border-radius: 8px !important;
@@ -53,7 +53,7 @@
 }
 
 .cancelButton {
-  font-size: 13px !important;
+  font-size: var(--fs-small, 13px) !important;
   font-weight: 500 !important;
   padding: 6px 12px !important;
   border-radius: 8px !important;
@@ -62,39 +62,39 @@
 
 /* SUCCESS: Xanh lá dịu mắt, hài hòa */
 .success {
-  background-color: #ecfdf5 !important;
-  color: #064e3b !important;
-  border-color: #a7f3d0 !important;
+  background-color: var(--ept-success-50, #ecfdf5) !important;
+  color: var(--ept-success-900, #064e3b) !important;
+  border-color: var(--ept-success-200, #a7f3d0) !important;
 }
 .success .description {
-  color: #065f46 !important;
+  color: var(--ept-success-800, #065f46) !important;
 }
 
 /* INFO: Xanh dương trang nhã */
 .info {
-  background-color: #f0f9ff !important;
-  color: #0c4a6e !important;
-  border-color: #bae6fd !important;
+  background-color: var(--ept-neutral-100, #f0f9ff) !important;
+  color: var(--ept-info-900, #0c4a6e) !important;
+  border-color: var(--ept-info-200, #bae6fd) !important;
 }
 .info .description {
-  color: #0369a1 !important;
+  color: var(--ept-info-800, #0369a1) !important;
 }
 
 /* WARNING: Vàng hổ phách ấm áp */
 .warning {
-  background-color: #fffbeb !important;
-  color: #78350f !important;
-  border-color: #fde68a !important;
+  background-color: var(--ept-primary-50, #fffbeb) !important;
+  color: var(--ept-warning-800, #78350f) !important;
+  border-color: var(--ept-primary-300, #fde68a) !important;
 }
 .warning .description {
-  color: #92400e !important;
+  color: var(--ept-warning-800, #92400e) !important;
 }
 
 /* ERROR: Đỏ hồng dịu, không chói gắt */
 .error {
-  background-color: #fff1f2 !important;
+  background-color: var(--ept-danger-50, #fff1f2) !important;
   color: #881337 !important;
-  border-color: #fecdd3 !important;
+  border-color: var(--ept-danger-100, #fecdd3) !important;
 }
 .error .description {
   color: #9f1239 !important;
@@ -103,67 +103,67 @@
 /* DEFAULT */
 .default {
   background-color: #ffffff !important;
-  color: #0f172a !important;
-  border-color: #e2e8f0 !important;
+  color: var(--ept-neutral-900, #0f172a) !important;
+  border-color: var(--ept-neutral-200, #e2e8f0) !important;
 }
 .default .description {
-  color: #64748b !important;
+  color: var(--ept-neutral-500, #64748b) !important;
 }
 
 /* DARK THEME */
 :global(.dark) .toast.default,
 :global([data-theme='dark']) .toast.default {
-  background-color: #0f172a !important;
-  color: #f8fafc !important;
-  border-color: #334155 !important;
+  background-color: var(--ept-neutral-900, #0f172a) !important;
+  color: var(--ept-neutral-50, #f8fafc) !important;
+  border-color: var(--ept-neutral-700, #334155) !important;
 }
 :global(.dark) .toast.default .description,
 :global([data-theme='dark']) .toast.default .description {
-  color: #94a3b8 !important;
+  color: var(--ept-neutral-400, #94a3b8) !important;
 }
 
 :global(.dark) .toast.success,
 :global([data-theme='dark']) .toast.success {
   background-color: rgba(2, 44, 34, 0.88) !important;
-  color: #d1fae5 !important;
+  color: var(--ept-success-100, #d1fae5) !important;
   border-color: rgba(6, 95, 70, 0.6) !important;
 }
 :global(.dark) .toast.success .description,
 :global([data-theme='dark']) .toast.success .description {
-  color: #a7f3d0 !important;
+  color: var(--ept-success-200, #a7f3d0) !important;
 }
 
 :global(.dark) .toast.info,
 :global([data-theme='dark']) .toast.info {
   background-color: rgba(8, 47, 73, 0.88) !important;
-  color: #e0f2fe !important;
+  color: var(--ept-info-100, #e0f2fe) !important;
   border-color: rgba(3, 105, 161, 0.6) !important;
 }
 :global(.dark) .toast.info .description,
 :global([data-theme='dark']) .toast.info .description {
-  color: #bae6fd !important;
+  color: var(--ept-info-200, #bae6fd) !important;
 }
 
 :global(.dark) .toast.warning,
 :global([data-theme='dark']) .toast.warning {
   background-color: rgba(69, 26, 3, 0.88) !important;
-  color: #fef3c7 !important;
+  color: var(--ept-primary-100, #fef3c7) !important;
   border-color: rgba(146, 64, 14, 0.6) !important;
 }
 :global(.dark) .toast.warning .description,
 :global([data-theme='dark']) .toast.warning .description {
-  color: #fde68a !important;
+  color: var(--ept-primary-300, #fde68a) !important;
 }
 
 :global(.dark) .toast.error,
 :global([data-theme='dark']) .toast.error {
   background-color: rgba(76, 5, 25, 0.88) !important;
-  color: #ffe4e6 !important;
+  color: var(--ept-danger-50, #ffe4e6) !important;
   border-color: rgba(159, 18, 57, 0.6) !important;
 }
 :global(.dark) .toast.error .description,
 :global([data-theme='dark']) .toast.error .description {
-  color: #fecdd3 !important;
+  color: var(--ept-danger-100, #fecdd3) !important;
 }
 
 :global(.dark) .closeButton:hover,

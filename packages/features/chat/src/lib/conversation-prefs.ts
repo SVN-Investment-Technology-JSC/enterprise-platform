@@ -104,6 +104,8 @@ export interface ConversationMenuInput {
   /** Cuộc chung toàn công ty không xoá được. */
   readonly canDelete: boolean;
   readonly now?: Date;
+  /** Có thì thêm mục "Xem chi tiết" ở đầu menu (trao đổi công việc/dự án: mở trang chi tiết ở tab mới). */
+  readonly onOpenDetail?: () => void;
   readonly onPin: (pinned: boolean) => void;
   readonly onMarkUnread: (unread: boolean) => void;
   readonly onAddToGroup: () => void;
@@ -121,6 +123,7 @@ export interface ConversationMenuInput {
 /** Các mục menu cuộc trò chuyện (kiểu Zalo, không có Phân loại và Báo xấu); chat nội bộ và công việc dùng chung. */
 export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpec[] {
   const items: MenuItemSpec[] = [];
+  if (input.onOpenDetail) items.push({ id: 'open-detail', label: 'Xem chi tiết', onSelect: input.onOpenDetail });
   if (input.canPin !== false) {
     items.push({ id: 'pin', label: input.pinned ? 'Bỏ ghim hội thoại' : 'Ghim hội thoại', onSelect: () => input.onPin(!input.pinned) });
   }

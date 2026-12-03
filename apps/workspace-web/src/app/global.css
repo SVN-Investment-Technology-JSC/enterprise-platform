@@ -1,3 +1,4 @@
+@import '@enterprise-platform/shared-ui/ui-theme.css';
 /*
  * Tailwind v4 cho các thành phần shadcn/ui của Workspace. Cố ý KHÔNG nạp `preflight.css` (lớp reset của Tailwind): phần
  * lớn giao diện Workspace là SCSS module và đã có reset riêng bên dưới; nạp preflight sẽ đổi hình dạng các màn cũ.
@@ -14,27 +15,27 @@
  * `inline` để tiện ích đọc thẳng biến `--ep-*` tại chỗ dùng.
  */
 @theme inline {
-  --color-border: var(--ep-border-strong, #e5e7eb);
-  --color-input: var(--ep-border-strong, #e5e7eb);
-  --color-ring: var(--ep-accent-strong, #d9ab00);
+  --color-border: var(--ep-border-strong, var(--ept-neutral-200, #e5e7eb));
+  --color-input: var(--ep-border-strong, var(--ept-neutral-200, #e5e7eb));
+  --color-ring: var(--ep-accent-strong, var(--ept-accent-strong, #d9ab00));
   --color-background: var(--ep-surface, #ffffff);
   --color-foreground: var(--ep-text, #18181b);
 
-  --color-primary: var(--ep-accent, #ffc90a);
+  --color-primary: var(--ep-accent, var(--ept-accent, #ffc90a));
   --color-primary-foreground: #1a1a1a;
 
-  --color-secondary: var(--ep-surface-soft, #fafbfc);
+  --color-secondary: var(--ep-surface-soft, var(--ept-neutral-50, #fafbfc));
   --color-secondary-foreground: var(--ep-text, #18181b);
 
-  --color-destructive: var(--ep-danger, #b91c1c);
+  --color-destructive: var(--ep-danger, var(--ept-danger-600, #b91c1c));
   --color-destructive-foreground: #ffffff;
 
-  --color-success: var(--ep-success, #047857);
+  --color-success: var(--ep-success, var(--ept-success-700, #047857));
 
-  --color-muted: var(--ep-accent-soft, rgb(255 201 10 / 12%));
-  --color-muted-foreground: var(--ep-text-muted, #6b7280);
+  --color-muted: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
+  --color-muted-foreground: var(--ep-text-muted, var(--ept-neutral-500, #6b7280));
 
-  --color-accent: var(--ep-accent-soft, rgb(255 201 10 / 12%));
+  --color-accent: var(--ep-accent-soft, color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent));
   --color-accent-foreground: var(--ep-text, #18181b);
 
   --color-card: var(--ep-surface, #ffffff);
@@ -84,8 +85,8 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background-color: #f8f9ff;
-  color: #0f172a;
+  background-color: var(--ept-neutral-50, #f8f9ff);
+  color: var(--ept-neutral-900, #0f172a);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

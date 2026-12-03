@@ -13,7 +13,7 @@ import {
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
 import { AlarmClock, Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, useInView, type SetGroupAvatar } from './attachments';
+import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, useChatFilePreview, useInView, type SetGroupAvatar } from './attachments';
 import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
@@ -165,12 +165,12 @@ function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: O
   );
 }
 
-function FileRow({ item }: { item: ChatSharedItem }) {
+function FileRow({ item, onOpen }: { item: ChatSharedItem; onOpen: (attachment: ChatAttachmentView) => void }) {
   const attachment = item.attachment;
   if (!attachment) return null;
   const Icon = fileIcon(attachment.contentType);
   return (
-    <button type="button" className={styles.sharedRow} onClick={() => void openFile(attachment).catch(() => undefined)} title={attachment.fileName}>
+    <button type="button" className={styles.sharedRow} onClick={() => onOpen(attachment)} title={attachment.fileName}>
       <span className={styles.sharedRowIcon} aria-hidden="true">
         <Icon />
       </span>
@@ -219,9 +219,16 @@ function SharedItems({ kind, items, onOpenImage, wide }: { kind: ChatSharedKind;
       </div>
     );
   }
+  return <SharedList kind={kind} items={items} />;
+}
+
+function SharedList({ kind, items }: { kind: ChatSharedKind; items: readonly ChatSharedItem[] }) {
+  const { preview, open } = useChatFilePreview();
+  const files = items.flatMap((item) => (item.attachment ? [item.attachment] : []));
   return (
     <div className={styles.sharedList}>
-      {items.map((item) => (kind === 'file' ? <FileRow key={item.key} item={item} /> : <LinkRow key={item.key} item={item} />))}
+      {items.map((item) => (kind === 'file' ? <FileRow key={item.key} item={item} onOpen={(attachment) => open(attachment, files)} /> : <LinkRow key={item.key} item={item} />))}
+      {preview}
     </div>
   );
 }

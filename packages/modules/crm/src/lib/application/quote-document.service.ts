@@ -129,7 +129,7 @@ export class QuoteDocumentService {
     const stored = await this.documents.findDownloadVersion(actor.tenantId, reference.documentId, versionNo);
     if (!stored) throw new CrmNotFoundError('Tài liệu chưa có phiên bản tải lên xong hoặc không có phiên bản này.');
     return {
-      downloadUrl: await this.storage.createDownloadUrl(stored.objectKey, CRM_DOCUMENT_URL_TTL_SECONDS),
+      downloadUrl: await this.storage.createDownloadUrl(stored.objectKey, CRM_DOCUMENT_URL_TTL_SECONDS, { attachment: true, fileName: stored.version.fileName }),
       expiresInSeconds: CRM_DOCUMENT_URL_TTL_SECONDS,
       fileName: stored.version.fileName,
       contentType: stored.version.contentType,

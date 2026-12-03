@@ -32,3 +32,12 @@ describe('lựa chọn xem lịch ghi nhớ', () => {
     get.mockRestore();
   });
 });
+
+describe('nguồn Điều xe', () => {
+  it('lựa chọn lưu từ bản cũ (không có v) được thêm nguồn Điều xe; bản mới giữ đúng lựa chọn của người dùng', () => {
+    expect(parsePrefs({ sources: ['EVENT', 'LEAVE'] }).sources).toEqual(['EVENT', 'LEAVE', 'DISPATCH']);
+    expect(parsePrefs({ v: 2, sources: ['EVENT', 'LEAVE'] }).sources).toEqual(['EVENT', 'LEAVE']);
+    expect(parsePrefs({ v: 2, sources: ['EVENT', 'DISPATCH'] }).sources).toEqual(['EVENT', 'DISPATCH']);
+    expect(DEFAULT_PREFS.sources).toContain('DISPATCH');
+  });
+});

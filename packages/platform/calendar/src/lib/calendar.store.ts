@@ -192,7 +192,7 @@ export async function deactivateEventType(db: CalendarDb, id: string): Promise<v
 export async function listFeedSettings(db: CalendarDb): Promise<CalendarFeedSetting[]> {
   const result = await db.query<{ source: CalendarFeedSource; enabled: boolean; color: string }>(
     `SELECT source, enabled, color FROM core_schema.calendar_feed_settings
-      ORDER BY array_position(ARRAY['LEAVE','TRIP','BIRTHDAY','HOLIDAY']::varchar[], source)`,
+      ORDER BY array_position(ARRAY['LEAVE','TRIP','BIRTHDAY','HOLIDAY','DISPATCH']::varchar[], source)`,
   );
   return result.rows.map((row) => ({ source: row.source, enabled: row.enabled, color: row.color }));
 }

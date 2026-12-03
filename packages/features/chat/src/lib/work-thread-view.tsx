@@ -423,13 +423,9 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   };
 
   const typingNames = [...typers.keys()].map(nameOf);
-  // Tên gợi nhớ của mình (nếu có) là tiêu đề; tên công việc thật xuống dòng phụ.
-  const title = item ? item.alias || workItemLabel(item) : 'Trao đổi công việc';
-  const subtitle = item
-    ? item.alias
-      ? `${workItemLabel(item)} · ${item.projectCode} · ${item.projectName}`
-      : `${item.projectCode} · ${item.projectName}`
-    : '';
+  // Trao đổi công việc không có tên gợi nhớ: luôn hiện tên công việc thật.
+  const title = item ? workItemLabel(item) : 'Trao đổi công việc';
+  const subtitle = item ? `${item.projectCode} · ${item.projectName}` : '';
   void tick;
 
   return (

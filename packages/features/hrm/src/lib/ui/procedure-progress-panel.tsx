@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Download, Loader2, RefreshCw, X } from 'lucide-react';
-import { formatDateTime } from '@enterprise-platform/shared-ui';
+import { formatDateTime, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { hrmFetch } from '../hrm-api';
 import { Badge } from './badge';
 import { Button } from './button';
@@ -371,7 +371,7 @@ export function SubmittedAttributesBlock({
       const file = await hrmFetch<{ data: { url: string } }>(
         `/attachments/${id}/download`,
       );
-      window.open(file.data.url, '_blank', 'noopener,noreferrer');
+      downloadFromUrl(file.data.url);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không tải được tệp');
     }

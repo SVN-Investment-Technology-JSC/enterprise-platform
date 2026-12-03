@@ -1,5 +1,6 @@
 'use client';
 
+import { tenantAntdToken, useTenantThemeVars } from '@enterprise-platform/shared-ui';
 import { ConfigProvider } from 'antd';
 import viVN from 'antd/locale/vi_VN';
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
@@ -9,12 +10,13 @@ import { pageCountOf, pageItems } from './pagination.model';
 
 /** Bảng antd theo token của khung sáng (cùng cấu hình với Tài chính). */
 export function CrmAntdProvider({ children }: { children: ReactNode }) {
+  const themeVars = useTenantThemeVars();
   return (
     <ConfigProvider
       locale={viVN}
       componentSize="small"
       theme={{
-        token: { colorPrimary: '#2563eb', colorLink: '#1d4ed8', fontSize: 14, borderRadius: 8 },
+        token: tenantAntdToken({ colorPrimary: '#2563eb', colorLink: '#1d4ed8', fontSize: 14, borderRadius: 8 }, themeVars, { family: 'info', step: 500, fontScale: '--fs-body' }),
         components: { Table: { cellPaddingBlockSM: 8, cellPaddingInlineSM: 10 } },
       }}
     >

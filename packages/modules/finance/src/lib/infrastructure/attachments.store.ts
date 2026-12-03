@@ -14,7 +14,7 @@ export const FINANCE_STORAGE = Symbol('FINANCE_STORAGE');
 /** Phần của kho đối tượng mà Tài chính cần; tách ra để kiểm thử không phải dựng MinIO. */
 export interface FinanceStoragePort {
   createUploadUrl(input: { key: string; contentType: string; expiresInSeconds?: number }): Promise<string>;
-  createDownloadUrl(key: string, expiresInSeconds?: number, options?: { inline?: boolean; contentType?: string; fileName?: string }): Promise<string>;
+  createDownloadUrl(key: string, expiresInSeconds?: number, options?: { inline?: boolean; attachment?: boolean; contentType?: string; fileName?: string }): Promise<string>;
   objectMetadata(key: string): Promise<{ sizeBytes: number; contentType: string }>;
 }
 
@@ -185,7 +185,7 @@ export async function attachmentDownload(
 ): Promise<{ fileName: string; url: string }> {
   const row = (await db.query(`SELECT * FROM finance_schema.voucher_attachments WHERE tenant_id=$1 AND voucher_id=$2 AND id=$3 AND deleted_at IS NULL AND status='READY'`, [tenantId, voucherId, attachmentId])).rows[0] as Row | undefined;
   if (!row) throw notFound('tệp đính kèm');
-  return { fileName: String(row.file_name), url: await storage.createDownloadUrl(String(row.storage_key), 120, { fileName: String(row.file_name), contentType: String(row.content_type) }) };
+  return { fileName: String(row.file_name), url: await storage.createDownloadUrl(String(row.storage_key), 120, { attachment: true, fileName: String(row.file_name), contentType: String(row.content_type) }) };
 }
 
 /** Gỡ tệp (xoá mềm, ghi người gỡ) khi phiếu còn sửa được. */

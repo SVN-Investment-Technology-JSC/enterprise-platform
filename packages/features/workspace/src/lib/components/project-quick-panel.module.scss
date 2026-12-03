@@ -35,11 +35,11 @@ $fab-clearance: 84px;
 }
 
 .rowActive td {
-  background: #eff6ff !important;
+  background: var(--ept-neutral-100, #eff6ff) !important;
 }
 
 .rowActive td:first-child {
-  box-shadow: inset 3px 0 0 #2563eb;
+  box-shadow: inset 3px 0 0 var(--ept-info-500, #2563eb);
 }
 
 .panel {
@@ -137,7 +137,7 @@ $fab-clearance: 84px;
   &:hover::after,
   &:focus-visible::after,
   &[data-dragging='true']::after {
-    background: #2563eb;
+    background: var(--ept-info-500, #2563eb);
   }
 
   &:focus-visible {
@@ -180,7 +180,7 @@ $fab-clearance: 84px;
 
 .title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-title, 16px);
   font-weight: 700;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -192,7 +192,7 @@ $fab-clearance: 84px;
   gap: 2px 8px;
   margin-top: 2px;
   color: var(--ep-text-muted);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .metaSep {
@@ -224,7 +224,7 @@ $fab-clearance: 84px;
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: 1px;
   }
 }
@@ -242,7 +242,7 @@ $fab-clearance: 84px;
   align-items: center;
   gap: 5px;
   color: var(--ep-text-sub);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: nowrap;
 }
 
@@ -307,7 +307,7 @@ $fab-clearance: 84px;
   background: transparent;
   color: var(--ep-text-sub);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -317,13 +317,13 @@ $fab-clearance: 84px;
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: -2px;
   }
 }
 
 .tabActive {
-  border-bottom-color: #2563eb;
+  border-bottom-color: var(--ept-info-500, #2563eb);
   color: var(--ep-text);
   font-weight: 600;
 }
@@ -333,7 +333,7 @@ $fab-clearance: 84px;
   border-radius: 999px;
   background: var(--ep-line);
   color: var(--ep-text-sub);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   line-height: 17px;
 }
@@ -350,7 +350,7 @@ $fab-clearance: 84px;
   scrollbar-color: transparent transparent;
 
   &:hover {
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
   }
 
   /* Màn hẹp: nút trao đổi nổi nằm đè góc dưới; chừa thêm chỗ để ô / nút cuối không bị che. */
@@ -380,7 +380,7 @@ $fab-clearance: 84px;
   display: block;
   margin-top: 2px;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .sectionHead {
@@ -400,7 +400,7 @@ $fab-clearance: 84px;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 8px 16px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 
   dt {
     color: var(--ep-text-muted);
@@ -433,7 +433,7 @@ $fab-clearance: 84px;
     padding: 6px 8px;
     border-top: 1px solid var(--ep-line);
     border-radius: var(--ep-radius);
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     cursor: pointer;
 
     &:hover {
@@ -515,7 +515,7 @@ $fab-clearance: 84px;
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: 1px;
   }
 }
@@ -526,7 +526,7 @@ $fab-clearance: 84px;
   border-radius: 999px;
   background: var(--ep-line);
   color: var(--ep-text-sub);
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
@@ -539,19 +539,19 @@ $fab-clearance: 84px;
 /* Mã chỉ là chữ mờ, không nền màu. */
 .code {
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .date {
   color: var(--ep-text-sub);
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: nowrap;
 }
 
 .overdue {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-weight: 600;
 }
 
@@ -644,7 +644,7 @@ $fab-clearance: 84px;
   }
 
   &:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--ept-info-500, #2563eb);
     outline-offset: -2px;
   }
 }
@@ -707,7 +707,7 @@ $fab-clearance: 84px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 
 .itemToolbarLink {
@@ -730,7 +730,7 @@ $fab-clearance: 84px;
     gap: 10px;
     padding: 8px 0;
     border-top: 1px solid var(--ep-line);
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
   }
 
   li:first-child {
@@ -742,7 +742,7 @@ $fab-clearance: 84px;
   margin: 0;
   padding: 18px 0;
   color: var(--ep-text-muted);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -752,8 +752,8 @@ $fab-clearance: 84px;
   align-items: center;
   gap: 10px;
   padding: 18px 0;
-  color: #b91c1c;
-  font-size: 13px;
+  color: var(--ept-danger-600, #b91c1c);
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -797,7 +797,7 @@ $fab-clearance: 84px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
 }
 
 .phaseItem {
@@ -845,7 +845,7 @@ $fab-clearance: 84px;
     }
 
     > span:nth-of-type(2) {
-      font-size: 18px;
+      font-size: calc(var(--fs-title, 16px) + 2px);
     }
 
     /* Số thẻ lẻ (chưa tải xong thu chi chỉ còn thẻ hợp đồng): thẻ cuối chiếm cả hàng, không để ô trống. */

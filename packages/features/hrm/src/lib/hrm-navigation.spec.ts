@@ -39,7 +39,6 @@ describe('HRM navigation', () => {
           'Bảng công /timekeeping',
           'Phép năm /leave',
           'Báo cáo /reports',
-          'Lịch xe /fleet',
         ],
       ],
       ['HỆ THỐNG', ['Cấu hình /settings']],

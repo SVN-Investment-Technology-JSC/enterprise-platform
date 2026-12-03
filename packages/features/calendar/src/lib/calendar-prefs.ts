@@ -3,7 +3,8 @@ import type { CalendarViewKind } from './calendar-layout';
 
 /** Lựa chọn xem lịch ghi nhớ ở trình duyệt (chỉ tiện lợi; chặn lưu trữ thì dùng mặc định). */
 
-export type CalendarTab = 'calendar' | 'rooms';
+export type CalendarTab = 'calendar' | 'rooms' | 'fleet';
+export type FleetViewMode = 'month' | 'week';
 
 export interface CalendarPrefs {
   readonly tab: CalendarTab;
@@ -16,10 +17,16 @@ export interface CalendarPrefs {
   readonly typeIds: readonly string[];
   /** Phòng đang lọc ở tab Phòng họp; rỗng = tất cả. */
   readonly roomIds: readonly string[];
+  /** Xe đang lọc ở tab Điều xe; rỗng = tất cả. */
+  readonly vehicleIds: readonly string[];
+  /** Cách xem tab Điều xe: lưới tháng (mặc định) hoặc lưới tuần theo xe. */
+  readonly fleetView: FleetViewMode;
 }
 
 export const PREFS_KEY = 'ep.calendar.prefs.v1';
-export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [] };
+/** 2: có nguồn "Điều xe". */
+const PREFS_VERSION = 2;
+export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month' };
 
 const VIEWS: readonly CalendarViewKind[] = ['month', 'week', 'day', 'agenda'];
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []);
@@ -27,14 +34,18 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 export function parsePrefs(raw: unknown): CalendarPrefs {
   if (!raw || typeof raw !== 'object') return DEFAULT_PREFS;
   const data = raw as Record<string, unknown>;
-  const sources = strings(data.sources).filter((entry): entry is CalendarSource => (CALENDAR_SOURCES as readonly string[]).includes(entry));
+  const stored = strings(data.sources).filter((entry): entry is CalendarSource => (CALENDAR_SOURCES as readonly string[]).includes(entry));
+  // Lựa chọn lưu từ bản chưa có nguồn "Điều xe" (không có `v`): thêm vào để người dùng cũ vẫn thấy lịch điều xe.
+  const sources = stored.length > 0 && data.v !== PREFS_VERSION && !stored.includes('DISPATCH') ? [...stored, 'DISPATCH' as CalendarSource] : stored;
   return {
-    tab: data.tab === 'rooms' ? 'rooms' : 'calendar',
+    tab: data.tab === 'rooms' ? 'rooms' : data.tab === 'fleet' ? 'fleet' : 'calendar',
     view: VIEWS.includes(data.view as CalendarViewKind) ? (data.view as CalendarViewKind) : DEFAULT_PREFS.view,
     userIds: strings(data.userIds),
     sources: sources.length > 0 ? sources : DEFAULT_PREFS.sources,
     typeIds: strings(data.typeIds),
     roomIds: strings(data.roomIds),
+    vehicleIds: strings(data.vehicleIds),
+    fleetView: data.fleetView === 'week' ? 'week' : 'month',
   };
 }
 
@@ -49,7 +60,7 @@ export function loadPrefs(): CalendarPrefs {
 
 export function savePrefs(prefs: CalendarPrefs): void {
   try {
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, v: PREFS_VERSION }));
   } catch {
     // Trình duyệt chặn lưu trữ: lựa chọn chỉ giữ đến khi tải lại trang.
   }

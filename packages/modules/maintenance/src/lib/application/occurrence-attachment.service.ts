@@ -113,14 +113,14 @@ export class OccurrenceAttachmentService {
   async downloadUrl(actor: MaintenanceActor, occurrenceId: string, attachmentId: string): Promise<string> {
     const pool = await this.pools.forTenant(this.references.require(actor.tenantId));
     const result = await pool.query<Row>(
-      `SELECT object_key
+      `SELECT object_key, file_name
          FROM maintenance_schema.occurrence_attachments
         WHERE occurrence_id = $1 AND id = $2`,
       [occurrenceId, attachmentId],
     );
     const key = result.rows[0]?.object_key;
     if (!key) throw new MaintenanceError('not_found', 'Không tìm thấy tài liệu.');
-    return this.storage.createDownloadUrl(String(key), 300);
+    return this.storage.createDownloadUrl(String(key), 300, { attachment: true, fileName: String(result.rows[0]?.file_name ?? '') || undefined });
   }
 
   async remove(actor: MaintenanceActor, occurrenceId: string, attachmentId: string): Promise<void> {

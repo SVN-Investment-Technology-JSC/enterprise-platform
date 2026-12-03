@@ -288,6 +288,8 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
     );
     urlOf.mockImplementation(async (id, mode) => `https://kho.test/${id}?m=${mode}`);
     const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const saved: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(`${this.href}|${this.download}`); });
     render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
 
     const thumb = await screen.findByRole('button', { name: 'Xem ảnh man-hinh.png' });
@@ -298,16 +300,22 @@ describe('WorkThreadView: tệp đính kèm và gửi ảnh', () => {
 
     expect(await screen.findByText('bao-gia.pdf')).toBeTruthy();
     expect(screen.getByText('2.0 MB')).toBeTruthy();
-    // PDF xem được ngay; Excel chỉ có nút tải.
+    // PDF và Excel đều xem được ngay trong trang.
     fireEvent.click(screen.getByRole('button', { name: 'Xem bao-gia.pdf' }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://kho.test/pdf1?m=preview', '_blank', 'noopener,noreferrer'));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước bao-gia.pdf' });
+    await waitFor(() => expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe('https://kho.test/pdf1?m=preview'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng xem trước' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tải bao-gia.pdf' }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://kho.test/pdf1?m=download', '_blank', 'noopener,noreferrer'));
+    // Tải: lưu thẳng về máy bằng thẻ <a>, không mở tab mới.
+    await waitFor(() => expect(saved).toEqual(['https://kho.test/pdf1?m=download|bao-gia.pdf']));
+    expect(open).not.toHaveBeenCalled();
     expect(await screen.findByText('so-lieu.xlsx')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Xem so-lieu.xlsx' })).toBeNull();
+    // Excel cũng xem được ngay trong trang (dựng bảng ở trình duyệt).
+    expect(screen.getByRole('button', { name: 'Xem so-lieu.xlsx' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Tải so-lieu.xlsx' })).toBeTruthy();
     // Tài liệu đã xoá hoặc mất quyền: nhãn mờ, không có nút mở.
     expect(await screen.findByText('Không còn truy cập được')).toBeTruthy();
     open.mockRestore();
+    click.mockRestore();
   });
 });

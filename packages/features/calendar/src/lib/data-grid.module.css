@@ -1,6 +1,6 @@
 .wrap {
   overflow-x: auto;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
   border-radius: 8px;
 }
 
@@ -8,13 +8,13 @@
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .table th,
 .table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -23,14 +23,14 @@
 
 .table th {
   position: relative;
-  background: #f8fafc;
-  color: #334155;
-  font-size: 12.5px;
+  background: var(--ept-neutral-50, #f8fafc);
+  color: var(--ept-neutral-700, #334155);
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 700;
 }
 
 .table tbody tr:hover {
-  background: #fafbfc;
+  background: var(--ept-neutral-50, #fafbfc);
 }
 
 .sortBtn {
@@ -66,12 +66,12 @@
 
 .resizeHandle:hover,
 .resizeHandle:focus-visible {
-  background: rgb(37 99 235 / 35%);
+  background: color-mix(in srgb, var(--ept-info-500, #2563eb) 35%, transparent);
   outline: none;
 }
 
 .empty {
   padding: 24px 10px;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   text-align: center;
 }

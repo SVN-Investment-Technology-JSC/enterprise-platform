@@ -3,10 +3,10 @@
   gap: 8px;
   margin: 0 0 10px;
   padding: 10px 12px;
-  border: 1px solid #dbe3ed;
-  border-left: 3px solid #2563eb;
+  border: 1px solid var(--ept-info-100, #dbe3ed);
+  border-left: 3px solid var(--ept-info-500, #2563eb);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 .header {
@@ -15,8 +15,8 @@
 }
 
 .kind {
-  color: #64748b;
-  font-size: 12px;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -25,7 +25,7 @@
 .title {
   margin: 0;
   color: var(--ink, #18181b);
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
 }
 
@@ -34,7 +34,7 @@
   grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
   gap: 4px 16px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   line-height: 1.5;
 }
 
@@ -43,7 +43,7 @@
 }
 
 .item dt {
-  color: var(--muted, #64748b);
+  color: var(--muted, var(--ept-neutral-500, #64748b));
 }
 
 .item dd {
@@ -59,15 +59,15 @@
   align-items: center;
   justify-self: start;
   padding: 5px 10px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   background: #fff;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-decoration: none;
 }
 
 .open:hover {
-  border-color: #2563eb;
+  border-color: var(--ept-info-500, #2563eb);
 }

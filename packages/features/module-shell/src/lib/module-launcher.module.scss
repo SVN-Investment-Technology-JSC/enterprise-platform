@@ -16,11 +16,11 @@
   width: min(440px, 100vw);
   height: 100dvh;
   overflow: hidden;
-  border-right: 1px solid var(--ep-border-strong, #e2e8f0);
+  border-right: 1px solid var(--ep-border-strong, var(--ept-neutral-200, #e2e8f0));
   background: var(--ep-surface, #fff);
   box-shadow: 16px 0 44px rgb(15 23 42 / 16%);
-  color: var(--ep-text, #0f172a);
-  font-size: 13.5px;
+  color: var(--ep-text, var(--ept-neutral-900, #0f172a));
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   text-align: left;
   animation: launcherSlide 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -44,7 +44,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--ep-border, #eef1f5);
+  border-bottom: 1px solid var(--ep-border, var(--ept-neutral-100, #eef1f5));
 }
 
 .headLogo {
@@ -62,15 +62,15 @@
   gap: 8px;
   min-width: 0;
   padding: 0 10px;
-  border: 1px solid var(--ep-border-strong, #e5e7eb);
+  border: 1px solid var(--ep-border-strong, var(--ept-neutral-200, #e5e7eb));
   border-radius: 10px;
-  background: var(--ep-surface-soft, #f8fafc);
-  color: var(--ep-text-muted, #64748b);
+  background: var(--ep-surface-soft, var(--ept-neutral-50, #f8fafc));
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
 
   &:focus-within {
-    border-color: #2563eb;
+    border-color: var(--ept-info-500, #2563eb);
     background: var(--ep-surface, #fff);
-    box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
   }
 }
 
@@ -81,9 +81,9 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--ep-text, #0f172a);
+  color: var(--ep-text, var(--ept-neutral-900, #0f172a));
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
 }
 
 .close {
@@ -95,13 +95,13 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
   cursor: pointer;
 
   &:hover,
   &:focus-visible {
-    background: var(--ep-hover, #f1f5f9);
-    color: var(--ep-text, #0f172a);
+    background: var(--ep-hover, var(--ept-neutral-100, #f1f5f9));
+    color: var(--ep-text, var(--ept-neutral-900, #0f172a));
     outline: none;
   }
 }
@@ -124,16 +124,16 @@
 /* ---------------------------------------------------------------- thẻ phân hệ */
 
 // Màu của phân hệ: chỉ dùng cho ô mã ngắn (khi chưa có icon thương hiệu) và viền phân hệ đang mở.
-.tone-blue { --tone: #2563eb; }
-.tone-green { --tone: #16a34a; }
-.tone-amber { --tone: #d97706; }
+.tone-blue { --tone: var(--ept-info-500, #2563eb); }
+.tone-green { --tone: var(--ept-success-500, #16a34a); }
+.tone-amber { --tone: var(--ept-warning-600, #d97706); }
 .tone-violet { --tone: #7c3aed; }
-.tone-rose { --tone: #e11d48; }
-.tone-teal { --tone: #0d9488; }
-.tone-orange { --tone: #ea580c; }
-.tone-sky { --tone: #0284c7; }
+.tone-rose { --tone: var(--ept-danger-500, #e11d48); }
+.tone-teal { --tone: var(--ept-info-800, #0d9488); }
+.tone-orange { --tone: var(--ept-warning-500, #ea580c); }
+.tone-sky { --tone: var(--ept-info-700, #0284c7); }
 .tone-pink { --tone: #db2777; }
-.tone-slate { --tone: #475569; }
+.tone-slate { --tone: var(--ept-neutral-600, #475569); }
 
 // Thẻ đơn giản: nền trắng, viền xám nhạt, icon + tên. Logo thương hiệu của công ty là điểm nhấn duy nhất.
 .card {
@@ -142,10 +142,10 @@
   gap: 12px;
   min-height: 60px;
   padding: 0 12px;
-  border: 1px solid var(--ep-border, #e8ecf1);
+  border: 1px solid var(--ep-border, var(--ept-neutral-200, #e8ecf1));
   border-radius: 12px;
   background: var(--ep-surface, #fff);
-  color: var(--ep-text, #0f172a);
+  color: var(--ep-text, var(--ept-neutral-900, #0f172a));
   text-decoration: none;
   outline: none;
   transition:
@@ -155,22 +155,22 @@
   &:hover,
   &:focus-visible {
     border-color: var(--ep-border-strong, #d5dce5);
-    background: var(--ep-hover, #f6f8fb);
+    background: var(--ep-hover, var(--ept-neutral-50, #f6f8fb));
   }
 
   &:focus-visible {
-    box-shadow: 0 0 0 2px rgb(37 99 235 / 35%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 35%, transparent);
   }
 }
 
 // Phân hệ đang mở: viền xanh, nền xanh rất nhạt.
 .cardCurrent {
-  border-color: #93b4f5;
-  background: #f3f7ff;
+  border-color: var(--ept-info-300, #93b4f5);
+  background: var(--ept-neutral-100, #f3f7ff);
 
   &:hover {
-    border-color: #93b4f5;
-    background: #edf3ff;
+    border-color: var(--ept-info-300, #93b4f5);
+    background: var(--ept-neutral-100, #edf3ff);
   }
 }
 
@@ -181,7 +181,7 @@
   filter: grayscale(1);
 
   &:hover {
-    border-color: var(--ep-border, #e8ecf1);
+    border-color: var(--ep-border, var(--ept-neutral-200, #e8ecf1));
     background: var(--ep-surface, #fff);
   }
 }
@@ -214,14 +214,14 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--tone) 12%, #fff);
   color: var(--tone);
-  font-size: 10.5px;
+  font-size: calc(var(--fs-caption, 12px) - 1.5px);
   font-weight: 800;
   letter-spacing: 0.02em;
 }
 
 .cardName {
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -239,15 +239,15 @@
   gap: 10px;
   padding: 7px 8px;
   border-radius: 9px;
-  color: var(--ep-text, #0f172a);
-  font-size: 14px;
+  color: var(--ep-text, var(--ept-neutral-900, #0f172a));
+  font-size: var(--fs-body, 14px);
   font-weight: 500;
   text-decoration: none;
   outline: none;
 }
 
 .resultActive {
-  background: #eff6ff;
+  background: var(--ept-neutral-100, #eff6ff);
 }
 
 .resultText {
@@ -259,8 +259,8 @@
 
 .note {
   padding: 14px 6px;
-  color: var(--ep-text-muted, #64748b);
-  font-size: 13px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: var(--fs-small, 13px);
 }
 
 /* ---------------------------------------------------------------- icon */
@@ -277,7 +277,7 @@
 
 // Mã ngắn của phân hệ ("WS", "FIN") khi công ty chưa cấu hình icon thương hiệu.
 .iconText {
-  font-size: 10.5px;
+  font-size: calc(var(--fs-caption, 12px) - 1.5px);
   font-weight: 800;
   letter-spacing: 0.02em;
 }
@@ -294,15 +294,15 @@
   }
 }
 
-.c-blue { background: #e0ecff; color: #2563eb; }
-.c-green { background: #dcfce7; color: #16a34a; }
-.c-amber { background: #fef3c7; color: #d97706; }
-.c-violet { background: #ede9fe; color: #7c3aed; }
-.c-rose { background: #ffe4e6; color: #e11d48; }
-.c-teal { background: #ccfbf1; color: #0d9488; }
-.c-orange { background: #ffedd5; color: #ea580c; }
-.c-sky { background: #e0f2fe; color: #0284c7; }
-.c-slate { background: #e2e8f0; color: #475569; }
+.c-blue { background: var(--ept-info-100, #e0ecff); color: var(--ept-info-500, #2563eb); }
+.c-green { background: var(--ept-success-50, #dcfce7); color: var(--ept-success-500, #16a34a); }
+.c-amber { background: var(--ept-primary-100, #fef3c7); color: var(--ept-warning-600, #d97706); }
+.c-violet { background: var(--ept-info-50, #ede9fe); color: #7c3aed; }
+.c-rose { background: var(--ept-danger-50, #ffe4e6); color: var(--ept-danger-500, #e11d48); }
+.c-teal { background: var(--ept-success-100, #ccfbf1); color: var(--ept-info-800, #0d9488); }
+.c-orange { background: var(--ept-warning-100, #ffedd5); color: var(--ept-warning-500, #ea580c); }
+.c-sky { background: var(--ept-info-100, #e0f2fe); color: var(--ept-info-700, #0284c7); }
+.c-slate { background: var(--ept-neutral-200, #e2e8f0); color: var(--ept-neutral-600, #475569); }
 .c-pink { background: #fce7f3; color: #db2777; }
 
 /* ---------------------------------------------------------------- chân */
@@ -313,13 +313,13 @@
   justify-content: flex-end;
   gap: 12px;
   padding: 10px 16px;
-  border-top: 1px solid var(--ep-border, #eef1f5);
-  font-size: 12.5px;
+  border-top: 1px solid var(--ep-border, var(--ept-neutral-100, #eef1f5));
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 
 .footLink {
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
   font-weight: 600;
   text-decoration: none;
 

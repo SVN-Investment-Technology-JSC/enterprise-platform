@@ -136,10 +136,11 @@ describe('quyền Lịch biểu', () => {
     'core.calendar.view_all',
     'core.calendar.event.manage',
     'core.calendar.settings',
+    'core.calendar.fleet.dispatch',
   ];
   const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.calendar.'));
 
-  it('đủ 7 action, cùng nhóm "Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
+  it('đủ 8 action, cùng nhóm "Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
     expect(entries.map((a) => a.key).sort()).toEqual([...CALENDAR].sort());
     expect(new Set(entries.map((a) => a.key)).size).toBe(entries.length);
     for (const entry of entries) {
@@ -149,14 +150,14 @@ describe('quyền Lịch biểu', () => {
     }
   });
 
-  it('view_all ⊃ view_team ⊃ read; create, room.book, event.manage, settings ⊃ read', () => {
+  it('view_all ⊃ view_team ⊃ read; create, room.book, event.manage, settings, fleet.dispatch ⊃ read', () => {
     expect(expandTenantActions(['core.calendar.view_all'])).toEqual(
       expect.arrayContaining(['core.calendar.view_team', 'core.calendar.read']),
     );
     expect(tenantActionHeld(['core.calendar.view_all'], 'core.calendar.read')).toBe(true);
     expect(tenantActionHeld(['core.calendar.view_team'], 'core.calendar.read')).toBe(true);
     expect(tenantActionHeld(['core.calendar.view_team'], 'core.calendar.view_all')).toBe(false);
-    for (const key of ['core.calendar.create', 'core.calendar.room.book', 'core.calendar.event.manage', 'core.calendar.settings']) {
+    for (const key of ['core.calendar.create', 'core.calendar.room.book', 'core.calendar.event.manage', 'core.calendar.settings', 'core.calendar.fleet.dispatch']) {
       expect(expandTenantActions([key])).toContain('core.calendar.read');
       expect(tenantActionHeld([key], 'core.calendar.read')).toBe(true);
     }
@@ -169,9 +170,21 @@ describe('quyền Lịch biểu', () => {
     expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.event.manage')).toBe(false);
     expect(tenantActionHeld(['core.calendar.read'], 'core.calendar.create')).toBe(false);
     expect(tenantActionHeld(['core.calendar.create'], 'core.calendar.room.book')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.settings')).toBe(false);
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(false);
   });
 
   it('core.calendar.* không ánh xạ vào phân hệ nào (không cần cổng vào phân hệ)', () => {
     expect(tenantModulesForActions(CALENDAR)).toEqual([]);
+  });
+});
+
+describe('quyền Giao diện hệ thống', () => {
+  it('có đúng một action core.appearance.manage, nhóm riêng, nhãn tiếng Việt; chỉ quản trị mới có sẵn', () => {
+    const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.appearance.'));
+    expect(entries.map((a) => a.key)).toEqual(['core.appearance.manage']);
+    expect(entries[0]?.group).toBe('Giao diện hệ thống');
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.appearance.manage')).toBe(false);
+    expect(tenantActionHeld(['core.appearance.manage'], 'core.appearance.manage')).toBe(true);
   });
 });

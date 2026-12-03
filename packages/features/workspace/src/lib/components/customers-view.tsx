@@ -13,7 +13,7 @@ import {
   type UpdateContractRequest,
   type UpdateCustomerRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Download, FileText, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -218,8 +218,7 @@ export function CustomersView({
   const openDocument = useCallback(async (documentId: string) => {
     try {
       const ticket = await api.getDownloadTicket(documentId);
-      // URL đã ký tự mang quyền; mở tab mới thay vì điều hướng trang hiện tại.
-      window.open(ticket.downloadUrl, '_blank', 'noopener');
+      downloadFromUrl(ticket.downloadUrl, ticket.fileName);
     } catch (cause) {
       setError(messageOf(cause, 'Không mở được tài liệu.'));
     }

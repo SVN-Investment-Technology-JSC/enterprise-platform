@@ -1,6 +1,7 @@
 import type { FinanceVoucherAttachment } from '@enterprise-platform/contracts-finance';
 import { financeDelete, financeFetch, financePost } from './finance-api';
 
+import { downloadFromUrl } from '@enterprise-platform/shared-ui';
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 20;
 
@@ -60,10 +61,10 @@ export async function removeFinanceAttachment(voucherId: string, attachmentId: s
   await financeDelete(`/vouchers/${voucherId}/attachments/${attachmentId}`);
 }
 
-/** Mở tệp trong thẻ mới bằng URL tải xuống có thời hạn ngắn (máy chủ kiểm quyền xem phiếu). */
+/** Tải tệp về máy bằng URL tải xuống có thời hạn ngắn (máy chủ kiểm quyền xem phiếu). */
 export async function openFinanceAttachment(voucherId: string, attachmentId: string): Promise<void> {
-  const { url } = await financeFetch<{ fileName: string; url: string }>(`/vouchers/${voucherId}/attachments/${attachmentId}/download`);
-  window.open(url, '_blank', 'noopener,noreferrer');
+  const { url, fileName } = await financeFetch<{ fileName: string; url: string }>(`/vouchers/${voucherId}/attachments/${attachmentId}/download`);
+  downloadFromUrl(url, fileName);
 }
 
 /* -------------------------- Ảnh dán vào ô Ghi chú (rich text) -------------------------- */

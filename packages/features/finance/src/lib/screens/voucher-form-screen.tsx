@@ -632,7 +632,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
                 </label>
 
                 <div role="table" aria-label="Chi tiết" className="grid gap-2">
-                  <div role="row" className="hidden grid-cols-[1fr_90px_150px_150px_28px] gap-2 px-1 text-xs font-medium text-slate-500 sm:grid">
+                  <div role="row" data-ep-grid-head="" className="hidden grid-cols-[1fr_90px_150px_150px_28px] gap-2 px-1 text-xs font-medium text-slate-500 sm:grid">
                     <span>Diễn giải <span className="text-red-500">*</span></span>
                     <span>Số lượng <span className="text-red-500">*</span></span>
                     <span>Số tiền <span className="text-red-500">*</span></span>

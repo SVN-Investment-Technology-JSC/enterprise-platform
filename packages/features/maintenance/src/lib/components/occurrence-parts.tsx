@@ -1,7 +1,7 @@
 'use client';
 
 import type { MaintenanceOccurrence, MaintenanceOccurrenceStatus, MaintenancePriority, OccurrenceAttachment } from '@enterprise-platform/contracts-maintenance';
-import { formatDate, formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import { formatDate, formatDateTime, toast, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { Download, ExternalLink, Paperclip, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -377,7 +377,7 @@ export function OccurrenceDetail(props: {
   const download = async (attachmentId: string) => {
     try {
       const response = await occurrenceAttachmentDownloadUrl(occurrence.id, attachmentId);
-      if (response.url) window.open(response.url, '_blank', 'noopener,noreferrer');
+      if (response.url) downloadFromUrl(response.url);
     } catch (cause) {
       toast.error({ title: describeError(cause, 'Không lấy được đường dẫn tải tệp.') });
     }

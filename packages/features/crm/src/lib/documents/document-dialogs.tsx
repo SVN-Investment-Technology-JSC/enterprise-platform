@@ -10,7 +10,7 @@ import {
   type CrmDocumentType,
   type CrmDocumentVersion,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, toast, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { Download, Eye, FileText, UploadCloud } from 'lucide-react';
 import { useMemo, useReducer, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
@@ -49,7 +49,7 @@ const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.jpg,.jpeg,.png,.webp
 export async function openDownload(documentId: string, version?: number): Promise<void> {
   try {
     const ticket = await getDocumentDownload(documentId, version);
-    window.open(ticket.downloadUrl, '_blank', 'noopener');
+    downloadFromUrl(ticket.downloadUrl, ticket.fileName);
   } catch (cause) {
     toast.error(errorMessage(cause, 'Không tải xuống được tài liệu.'));
   }

@@ -4,7 +4,7 @@
 
 @mixin focus-ring {
   outline: none;
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 18%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 18%, transparent);
 }
 
 /* ------------------------------------------------------------ Thanh kỳ */
@@ -20,21 +20,21 @@
 }
 
 .dateDash {
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
 }
 
 .rangeText {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--ep-text-sub, #475569);
-  font-size: 13px;
+  color: var(--ep-text-sub, var(--ept-neutral-600, #475569));
+  font-size: var(--fs-small, 13px);
   font-variant-numeric: tabular-nums;
 }
 
 .updated {
-  color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: nowrap;
 }
 
@@ -47,11 +47,11 @@
   border: 1px solid var(--ep-border-strong, #d5dbe3);
   border-radius: var(--ep-radius-sm, 6px);
   background: var(--ep-surface, #ffffff);
-  color: var(--ep-text-sub, #475569);
+  color: var(--ep-text-sub, var(--ept-neutral-600, #475569));
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: var(--ep-hover, #f4f6f9);
+    background: var(--ep-hover, var(--ept-neutral-100, #f4f6f9));
     color: var(--ep-text, #18181b);
   }
 
@@ -84,9 +84,9 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--ep-link, #1d4ed8);
+  color: var(--ep-link, var(--ept-info-600, #1d4ed8));
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -115,15 +115,15 @@
 }
 
 .deltaGood {
-  color: #047857;
+  color: var(--ept-success-700, #047857);
 }
 
 .deltaBad {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .deltaFlat {
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
 }
 
 /* ------------------------------------------------------------ Lưới */
@@ -154,8 +154,8 @@
 
 .sectionTitle {
   margin: 8px 0 -2px;
-  color: var(--ep-text-sub, #475569);
-  font-size: 12px;
+  color: var(--ep-text-sub, var(--ept-neutral-600, #475569));
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
@@ -164,13 +164,13 @@
 .empty {
   margin: 0;
   padding: 18px 0;
-  color: var(--ep-text-muted, #64748b);
-  font-size: 13px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
 .rank {
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
   font-variant-numeric: tabular-nums;
 }
 
@@ -187,8 +187,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--ep-text-sub, #475569);
-  font-size: 12px;
+  color: var(--ep-text-sub, var(--ept-neutral-600, #475569));
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
 
   i {
@@ -219,8 +219,8 @@
   span {
     position: absolute;
     right: 8px;
-    color: var(--ep-text-muted, #64748b);
-    font-size: 11px;
+    color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+    font-size: calc(var(--fs-caption, 12px) - 1px);
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
@@ -240,12 +240,12 @@
   right: 0;
   left: 0;
   height: 0;
-  border-top: 1px solid #eef1f5;
+  border-top: 1px solid var(--ept-neutral-100, #eef1f5);
   pointer-events: none;
 }
 
 .baseline {
-  border-top-color: #cbd5e1;
+  border-top-color: var(--ept-neutral-300, #cbd5e1);
 }
 
 .columns {
@@ -291,8 +291,8 @@
 .xAxis {
   display: flex;
   padding-left: 56px;
-  color: var(--ep-text-muted, #64748b);
-  font-size: 11px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-variant-numeric: tabular-nums;
 
   // Ô nhãn chỉ rộng bằng một cột; nhãn đã được thưa bớt nên cho tràn hai bên thay vì cắt, giữ chữ căn giữa đúng cột.
@@ -314,24 +314,24 @@
   gap: 3px;
   min-width: 190px;
   padding: 8px 10px;
-  border: 1px solid var(--ep-border, #e6e9ee);
+  border: 1px solid var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   border-radius: 8px;
   background: #ffffff;
   box-shadow: 0 6px 18px rgb(15 23 42 / 12%);
   color: var(--ep-text, #18181b);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   pointer-events: none;
   transform: translateX(-50%);
 
   strong {
-    font-size: 12.5px;
+    font-size: calc(var(--fs-caption, 12px) + 0.5px);
   }
 
   span {
     display: flex;
     align-items: center;
     gap: 6px;
-    color: var(--ep-text-sub, #475569);
+    color: var(--ep-text-sub, var(--ept-neutral-600, #475569));
   }
 
   b {
@@ -376,12 +376,12 @@
     background: transparent;
     color: var(--ep-text, #18181b);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     text-align: left;
     cursor: pointer;
 
     &:hover {
-      background: var(--ep-hover, #f4f6f9);
+      background: var(--ep-hover, var(--ept-neutral-100, #f4f6f9));
     }
 
     &:focus-visible {
@@ -404,13 +404,13 @@
 }
 
 .barCount {
-  color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: var(--fs-caption, 12px);
   white-space: nowrap;
 }
 
 .barValue {
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -420,7 +420,7 @@
   height: 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 
   span {
     position: absolute;
@@ -430,8 +430,8 @@
 }
 
 .barSub {
-  color: var(--ep-text-muted, #64748b);
-  font-size: 11.5px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -441,9 +441,9 @@
   justify-content: space-between;
   gap: 4px 12px;
   padding-top: 10px;
-  border-top: 1px solid var(--ep-border, #e6e9ee);
-  color: var(--ep-text-muted, #64748b);
-  font-size: 12.5px;
+  border-top: 1px solid var(--ep-border, var(--ept-neutral-200, #e6e9ee));
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 
   strong {
     color: var(--ep-text, #18181b);
@@ -457,17 +457,17 @@
   min-width: 24px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
-  font-size: 12px;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
+  font-size: var(--fs-caption, 12px);
   font-weight: 700;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
 .countZero {
-  background: var(--ep-hover, #f4f6f9);
-  color: var(--ep-text-muted, #64748b);
+  background: var(--ep-hover, var(--ept-neutral-100, #f4f6f9));
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
 }
 
 .attentionList {
@@ -478,7 +478,7 @@
   list-style: none;
 
   li + li {
-    border-top: 1px solid #f0f2f5;
+    border-top: 1px solid var(--ept-neutral-100, #f0f2f5);
   }
 
   a {
@@ -488,11 +488,11 @@
     padding: 8px;
     border-radius: var(--ep-radius-sm, 6px);
     color: var(--ep-text, #18181b);
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     text-decoration: none;
 
     &:hover {
-      background: var(--ep-hover, #f4f6f9);
+      background: var(--ep-hover, var(--ept-neutral-100, #f4f6f9));
     }
 
     &:focus-visible {
@@ -513,14 +513,14 @@
 }
 
 .attentionSub {
-  color: var(--ep-text-muted, #64748b);
-  font-size: 12px;
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
+  font-size: var(--fs-caption, 12px);
   overflow-wrap: anywhere;
 }
 
 .attentionNote {
-  color: #b45309;
-  font-size: 12px;
+  color: var(--ept-warning-700, #b45309);
+  font-size: var(--fs-caption, 12px);
   font-weight: 600;
   text-align: right;
   white-space: nowrap;

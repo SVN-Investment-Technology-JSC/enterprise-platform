@@ -153,7 +153,6 @@ export const hrmPagePermissions: Record<string, HrmAction[]> = {
   '/leave': hubPagePermissions('/leave'),
   '/timekeeping': hubPagePermissions('/timekeeping'),
   '/reports': hubPagePermissions('/reports'),
-  '/fleet': hubPagePermissions('/fleet'),
   // Hệ thống
   '/settings': hubPagePermissions('/settings'),
 };

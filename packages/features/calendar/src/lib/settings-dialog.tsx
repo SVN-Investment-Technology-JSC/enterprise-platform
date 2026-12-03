@@ -1,23 +1,24 @@
 'use client';
 
-import type { CalendarSettings } from '@enterprise-platform/contracts-calendar';
+import type { CalendarPerson, CalendarSettings } from '@enterprise-platform/contracts-calendar';
 import { useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 import { Dialog } from './dialog';
 import { Tabs } from './fields';
 import { SettingsEventTypes } from './settings-event-types';
 import { SettingsFeeds } from './settings-feeds';
+import { SettingsFleet } from './settings-fleet';
 import { SettingsGeneral } from './settings-general';
 import { SettingsRooms } from './settings-rooms';
 import { SettingsTools } from './settings-tools';
 
-type SettingsTab = 'types' | 'rooms' | 'tools' | 'feeds' | 'general';
+type SettingsTab = 'types' | 'rooms' | 'fleet' | 'tools' | 'feeds' | 'general';
 
 /**
- * Cài đặt Lịch biểu (chỉ người có quyền quản trị lịch): Loại lịch, Phòng họp, Công cụ hỗ trợ, Nguồn tự động, Chung.
+ * Cài đặt Lịch biểu (chỉ người có quyền quản trị lịch): Loại lịch, Phòng họp, Xe và tài xế, Công cụ hỗ trợ, Nguồn tự động, Chung.
  * Mọi danh sách đều lấy từ API cấu hình, không có giá trị cố định trong giao diện.
  */
-export function SettingsDialog({ api, settings, reload, onClose }: { readonly api: CalendarApi; readonly settings: CalendarSettings; readonly reload: () => Promise<void>; readonly onClose: () => void }) {
+export function SettingsDialog({ api, settings, people, reload, onFleetChanged, onClose }: { readonly api: CalendarApi; readonly settings: CalendarSettings; readonly people: readonly CalendarPerson[]; readonly reload: () => Promise<void>; readonly onFleetChanged?: () => void; readonly onClose: () => void }) {
   const [tab, setTab] = useState<SettingsTab>('types');
   const props = { api, settings, reload };
   return (
@@ -29,6 +30,7 @@ export function SettingsDialog({ api, settings, reload, onClose }: { readonly ap
         tabs={[
           { id: 'types', label: 'Loại lịch' },
           { id: 'rooms', label: 'Phòng họp' },
+          { id: 'fleet', label: 'Xe và tài xế' },
           { id: 'tools', label: 'Công cụ hỗ trợ' },
           { id: 'feeds', label: 'Nguồn tự động' },
           { id: 'general', label: 'Chung' },
@@ -36,6 +38,7 @@ export function SettingsDialog({ api, settings, reload, onClose }: { readonly ap
       />
       {tab === 'types' ? <SettingsEventTypes {...props} /> : null}
       {tab === 'rooms' ? <SettingsRooms {...props} /> : null}
+      {tab === 'fleet' ? <SettingsFleet api={api} people={people} onChanged={onFleetChanged} /> : null}
       {tab === 'tools' ? <SettingsTools {...props} /> : null}
       {tab === 'feeds' ? <SettingsFeeds {...props} /> : null}
       {tab === 'general' ? <SettingsGeneral {...props} /> : null}

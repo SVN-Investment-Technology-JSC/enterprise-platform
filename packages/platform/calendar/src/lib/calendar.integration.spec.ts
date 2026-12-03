@@ -235,7 +235,7 @@ integration('Lịch biểu của core (PostgreSQL)', () => {
   });
 
   describe('migration và cấu hình', () => {
-    it('có sẵn 4 loại lịch, 4 nguồn tự động bật và cấu hình mặc định', async () => {
+    it('có sẵn 4 loại lịch, 5 nguồn tự động bật (gồm Điều xe) và cấu hình mặc định', async () => {
       const settings = await calendar.settings(nv);
       expect(settings.eventTypes.map((t) => t.name)).toEqual(['Họp', 'Công việc', 'Đào tạo', 'Khác']);
       expect(settings.eventTypes.every((t) => t.builtin && t.active)).toBe(true);
@@ -244,6 +244,7 @@ integration('Lịch biểu của core (PostgreSQL)', () => {
         ['TRIP', true],
         ['BIRTHDAY', true],
         ['HOLIDAY', true],
+        ['DISPATCH', true],
       ]);
       expect(settings).toMatchObject({ defaultReminderMinutes: [15], everyoneCanBookRooms: true, dayStart: '07:00', dayEnd: '19:00', rooms: [], tools: [] });
     });

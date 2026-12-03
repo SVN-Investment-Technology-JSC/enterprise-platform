@@ -1,17 +1,17 @@
 /*
  * Chat nội bộ của core: nút tròn ở góc phải dưới và khung chat nổi. Dùng màu của khung sáng (ModuleShell):
- * nền trắng, chữ #18181b, màu nhấn vàng #ffc90a cho mục đang chọn và tin của chính mình, liên kết xanh #1d4ed8.
+ * nền trắng, chữ #18181b, màu nhấn vàng var(--ept-accent, #ffc90a) cho mục đang chọn và tin của chính mình, liên kết xanh #1d4ed8.
  */
-$accent: var(--ep-accent, #ffc90a);
-$accent-strong: #d9ab00;
-$accent-soft: rgb(255 201 10 / 16%);
+$accent: var(--ep-accent, var(--ept-accent, #ffc90a));
+$accent-strong: var(--ept-accent-strong, #d9ab00);
+$accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 16%, transparent);
 $text: var(--ep-text, #18181b);
-$muted: #64748b;
-$border: #e5e7eb;
+$muted: var(--ept-neutral-500, #64748b);
+$border: var(--ept-neutral-200, #e5e7eb);
 $surface: #ffffff;
-$subtle: #f6f7f9;
-$link: var(--ep-link, #1d4ed8);
-$danger: #dc2626;
+$subtle: var(--ept-neutral-100, #f6f7f9);
+$link: var(--ep-link, var(--ept-info-600, #1d4ed8));
+$danger: var(--ept-danger-500, #dc2626);
 
 @mixin hover-scrollbar {
   overflow-y: auto;
@@ -30,13 +30,13 @@ $danger: #dc2626;
   }
 
   &:hover {
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
 
     &::-webkit-scrollbar-thumb {
-      background: #cbd5e1;
+      background: var(--ept-neutral-300, #cbd5e1);
 
       &:hover {
-        background: #94a3b8;
+        background: var(--ept-neutral-400, #94a3b8);
       }
     }
   }
@@ -146,11 +146,11 @@ $danger: #dc2626;
 
 @keyframes launcherGlow {
   0% {
-    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 0 rgb(255 201 10 / 70%);
+    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 0 color-mix(in srgb, var(--ept-accent, #ffc90a) 70%, transparent);
   }
 
   100% {
-    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 16px rgb(255 201 10 / 0%);
+    box-shadow: 0 10px 24px rgb(15 23 42 / 22%), 0 0 0 16px color-mix(in srgb, var(--ept-accent, #ffc90a) 0%, transparent);
   }
 }
 
@@ -171,7 +171,7 @@ $danger: #dc2626;
   border-radius: 9999px;
   background: $danger;
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 700;
   line-height: 18px;
   text-align: center;
@@ -194,7 +194,7 @@ $danger: #dc2626;
   border-radius: 16px;
   background: $surface;
   color: $text;
-  font-size: 14px;
+  font-size: var(--fs-body, 14px);
   box-shadow: 0 24px 60px rgb(15 23 42 / 22%);
   animation: panelIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -235,8 +235,8 @@ $danger: #dc2626;
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: #fff6d6;
-  color: #8a6400;
+  background: var(--ept-primary-100, #fff6d6);
+  color: var(--ept-primary-800, #8a6400);
   place-items: center;
 
   svg {
@@ -258,7 +258,7 @@ $danger: #dc2626;
 
 .headerTitle {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
   font-weight: 700;
 }
 
@@ -266,8 +266,8 @@ $danger: #dc2626;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #059669;
-  font-size: 12px;
+  color: var(--ept-success-600, #059669);
+  font-size: var(--fs-caption, 12px);
 
   svg {
     width: 14px;
@@ -298,11 +298,11 @@ $danger: #dc2626;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   cursor: pointer;
 
   &:hover {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
     color: $text;
   }
 
@@ -338,8 +338,8 @@ $danger: #dc2626;
   border: 1px solid $border;
   border-radius: 10px;
   background: $subtle;
-  color: #334155;
-  font-size: 13px;
+  color: var(--ept-neutral-700, #334155);
+  font-size: var(--fs-small, 13px);
 
   svg {
     width: 15px;
@@ -349,13 +349,13 @@ $danger: #dc2626;
 }
 
 .notifyBarOk {
-  color: #047857;
+  color: var(--ept-success-700, #047857);
 }
 
 .notifyBarWarn {
-  border-color: #fde68a;
-  background: #fffbeb;
-  color: #92400e;
+  border-color: var(--ept-primary-300, #fde68a);
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-800, #92400e);
 }
 
 .linkButton {
@@ -389,7 +389,7 @@ $danger: #dc2626;
   min-height: 0;
   flex-direction: column;
   border-right: 1px solid $border;
-  background: #fbfbfc;
+  background: var(--ept-neutral-50, #fbfbfc);
 }
 
 .sidebarTools {
@@ -413,7 +413,7 @@ $danger: #dc2626;
 
   &:focus-within {
     border-color: $accent-strong;
-    box-shadow: 0 0 0 2px rgb(255 201 10 / 22%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
   }
 
   svg {
@@ -444,7 +444,7 @@ $danger: #dc2626;
 .listSection {
   padding: 10px 8px 4px;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -465,7 +465,7 @@ $danger: #dc2626;
   cursor: pointer;
 
   &:hover {
-    background: #f1f3f6;
+    background: var(--ept-neutral-100, #f1f3f6);
   }
 
   &:focus-visible {
@@ -493,8 +493,8 @@ $danger: #dc2626;
   width: 38px;
   height: 38px;
   border-radius: 9999px;
-  background: #e8eefb;
-  color: #1d4ed8;
+  background: var(--ept-info-50, #e8eefb);
+  color: var(--ept-info-600, #1d4ed8);
   place-items: center;
 
   svg {
@@ -546,19 +546,19 @@ $danger: #dc2626;
 .itemTime {
   flex-shrink: 0;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .itemSub {
   overflow: hidden;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .itemSubOnline {
-  color: #059669;
+  color: var(--ept-success-600, #059669);
 }
 
 .itemBadges {
@@ -575,7 +575,7 @@ $danger: #dc2626;
   border-radius: 9999px;
   background: $danger;
   color: #ffffff;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   line-height: 20px;
   text-align: center;
@@ -586,7 +586,7 @@ $danger: #dc2626;
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: #1d4ed8;
+  background: var(--ept-info-600, #1d4ed8);
   color: #ffffff;
   place-items: center;
 
@@ -599,25 +599,25 @@ $danger: #dc2626;
 .mutedIcon {
   width: 14px;
   height: 14px;
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
 }
 
 .pinIcon {
   width: 13px;
   height: 13px;
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
   transform: rotate(35deg);
 }
 
 .unreadBadgeMuted {
-  background: #94a3b8;
+  background: var(--ept-neutral-400, #94a3b8);
 }
 
 .unreadDot {
   width: 10px;
   height: 10px;
   border-radius: 9999px;
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
 }
 
 /* Dòng cuộc trò chuyện kèm menu tuỳ chọn: nút chính + nút "…" (hai nút anh em). */
@@ -626,7 +626,7 @@ $danger: #dc2626;
 
   &:hover > .item:not(.itemActive),
   &[data-menu-open='true'] > .item:not(.itemActive) {
-    background: #f1f3f6;
+    background: var(--ept-neutral-100, #f1f3f6);
   }
 
   &:hover .itemTime,
@@ -680,6 +680,7 @@ $danger: #dc2626;
   }
 }
 
+
 /* Menu chuột phải của cuộc trò chuyện (portal ra body). */
 .menu {
   position: fixed;
@@ -704,7 +705,7 @@ $danger: #dc2626;
 .menuSeparator {
   height: 1px;
   margin: 5px 4px;
-  background: #eef2f6;
+  background: var(--ept-neutral-100, #eef2f6);
 }
 
 .menuItem {
@@ -718,14 +719,14 @@ $danger: #dc2626;
   background: transparent;
   color: $text;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   text-align: left;
   cursor: pointer;
 
   &:hover,
   &:focus-visible,
   &[aria-expanded='true'] {
-    background: #f1f3f6;
+    background: var(--ept-neutral-100, #f1f3f6);
     outline: none;
   }
 }
@@ -735,7 +736,7 @@ $danger: #dc2626;
 
   &:hover,
   &:focus-visible {
-    background: #fef2f2;
+    background: var(--ept-danger-50, #fef2f2);
   }
 }
 
@@ -745,7 +746,7 @@ $danger: #dc2626;
 
 .menuItemNote {
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .menuChevron {
@@ -786,24 +787,24 @@ $danger: #dc2626;
 
 .dialogText {
   margin: 0;
-  color: #334155;
-  font-size: 13.5px;
+  color: var(--ept-neutral-700, #334155);
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.5;
 }
 
 .primaryDanger {
   background: $danger;
-  box-shadow: 0 1px 3px rgb(220 38 38 / 20%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-danger-500, #dc2626) 20%, transparent);
 
   &:hover:not(:disabled) {
-    background: #b91c1c;
+    background: var(--ept-danger-600, #b91c1c);
   }
 }
 
 .emptyList {
   padding: 24px 12px;
   color: $muted;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   text-align: center;
 }
 
@@ -824,7 +825,7 @@ $danger: #dc2626;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-bottom: 1px solid #f1f3f6;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f3f6);
 }
 
 .threadTitle {
@@ -835,19 +836,19 @@ $danger: #dc2626;
 
   strong {
     overflow: hidden;
-    font-size: 14.5px;
+    font-size: calc(var(--fs-body, 14px) + 0.5px);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   span {
     color: $muted;
-    font-size: 12.5px;
+    font-size: calc(var(--fs-caption, 12px) + 0.5px);
   }
 }
 
 .threadStatusOnline {
-  color: #059669 !important;
+  color: var(--ept-success-600, #059669) !important;
 }
 
 .messages {
@@ -863,7 +864,7 @@ $danger: #dc2626;
 .threadNotice {
   padding: 6px;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-align: center;
 }
 
@@ -873,13 +874,13 @@ $danger: #dc2626;
   gap: 10px;
   margin: 12px 0 8px;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 
   &::before,
   &::after {
     flex: 1;
     height: 1px;
-    background: #eef0f3;
+    background: var(--ept-neutral-100, #eef0f3);
     content: '';
   }
 }
@@ -888,7 +889,7 @@ $danger: #dc2626;
   margin: 8px auto;
   max-width: 80%;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-align: center;
 }
 
@@ -934,7 +935,7 @@ $danger: #dc2626;
 .senderName {
   margin: 0 0 3px 10px;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .bubble {
@@ -942,7 +943,7 @@ $danger: #dc2626;
   max-width: 100%;
   padding: 8px 12px;
   border-radius: 16px;
-  background: #f1f3f6;
+  background: var(--ept-neutral-100, #f1f3f6);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -953,7 +954,7 @@ $danger: #dc2626;
 }
 
 .bubbleRecalled {
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--ept-neutral-300, #cbd5e1);
   background: transparent;
   color: $muted;
   font-style: italic;
@@ -971,7 +972,7 @@ $danger: #dc2626;
 }
 
 .bubbleMine .mention {
-  color: #1e3a8a;
+  color: var(--ept-info-800, #1e3a8a);
 }
 
 .mentionAllIcon {
@@ -981,8 +982,8 @@ $danger: #dc2626;
   height: 26px;
   place-items: center;
   border-radius: 50%;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
 
   svg {
     width: 15px;
@@ -999,8 +1000,8 @@ $danger: #dc2626;
 .mentionAll,
 .bubbleMine .mentionAll {
   padding: 0 4px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
   font-weight: 700;
 }
 
@@ -1014,11 +1015,11 @@ $danger: #dc2626;
   max-width: 100%;
   margin-bottom: 6px;
   padding: 4px 8px;
-  border-left: 3px solid #94a3b8;
+  border-left: 3px solid var(--ept-neutral-400, #94a3b8);
   border-radius: 6px;
   background: rgb(15 23 42 / 6%);
-  color: #475569;
-  font-size: 12.5px;
+  color: var(--ept-neutral-600, #475569);
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   white-space: normal;
   cursor: pointer;
 }
@@ -1026,13 +1027,13 @@ $danger: #dc2626;
 .edited {
   margin-left: 6px;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .meta {
   margin: 3px 8px 0;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .status {
@@ -1041,7 +1042,7 @@ $danger: #dc2626;
   gap: 4px;
   margin: 3px 4px 0;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 
   svg {
     width: 13px;
@@ -1111,9 +1112,9 @@ $danger: #dc2626;
   border: 1px solid $border;
   border-radius: 9999px;
   background: $surface;
-  color: #334155;
+  color: var(--ept-neutral-700, #334155);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   svg {
@@ -1152,7 +1153,7 @@ $danger: #dc2626;
   transition: transform 0.1s ease;
 
   &:hover {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
     transform: scale(1.15);
   }
 
@@ -1169,19 +1170,19 @@ $danger: #dc2626;
 }
 
 .quickReactOn {
-  color: #e11d48;
+  color: var(--ept-danger-500, #e11d48);
 }
 
 .reaction-like {
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
 }
 
 .reaction-love {
-  color: #e11d48;
+  color: var(--ept-danger-500, #e11d48);
 }
 
 .reaction-haha {
-  color: #d97706;
+  color: var(--ept-warning-600, #d97706);
 }
 
 .reaction-wow {
@@ -1189,11 +1190,11 @@ $danger: #dc2626;
 }
 
 .reaction-sad {
-  color: #0891b2;
+  color: var(--ept-info-700, #0891b2);
 }
 
 .reaction-angry {
-  color: #dc2626;
+  color: var(--ept-danger-500, #dc2626);
 }
 
 .images {
@@ -1226,18 +1227,25 @@ $danger: #dc2626;
 .files {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   margin-top: 4px;
 }
 
+// Thẻ tệp: ô biểu tượng, tên (cắt bằng dấu ba chấm khi dài) và dung lượng xếp dọc; không bao giờ rộng hơn khung tin nhắn.
 .fileChip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: 300px;
-  padding: 8px 10px;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: min(320px, 100%);
+  padding: 8px 12px 8px 8px;
   border: 1px solid $border;
-  border-radius: 10px;
+  border-radius: 12px;
   background: $surface;
   color: $text;
   font: inherit;
@@ -1245,29 +1253,61 @@ $danger: #dc2626;
   cursor: pointer;
 
   &:hover {
-    border-color: #cbd5e1;
+    border-color: var(--ept-neutral-300, #cbd5e1);
     background: $subtle;
   }
 
-  svg {
+  &:focus-visible {
+    outline: 2px solid var(--ept-primary-500, #ffc90a);
+    outline-offset: 2px;
+  }
+
+  // Biểu tượng dùng trực tiếp trong thẻ (thẻ không có ô bọc, như thẻ "Không còn truy cập được").
+  > svg {
     width: 18px;
     height: 18px;
     flex-shrink: 0;
-    color: #475569;
+    color: var(--ept-neutral-600, #475569);
   }
 }
 
+.fileIcon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-600, #475569);
+
+  svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.fileText {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+
 .fileName {
+  display: block;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .fileSize {
+  display: block;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
 .typing {
@@ -1278,7 +1318,7 @@ $danger: #dc2626;
   min-height: 22px;
   padding: 0 16px;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .typingDots {
@@ -1289,7 +1329,7 @@ $danger: #dc2626;
     width: 5px;
     height: 5px;
     border-radius: 9999px;
-    background: #94a3b8;
+    background: var(--ept-neutral-400, #94a3b8);
     animation: typingDot 1.2s infinite ease-in-out;
 
     &:nth-child(2) {
@@ -1330,7 +1370,7 @@ $danger: #dc2626;
   background: $surface;
   color: $text;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   box-shadow: 0 8px 18px rgb(15 23 42 / 14%);
   cursor: pointer;
 
@@ -1346,7 +1386,7 @@ $danger: #dc2626;
   position: relative;
   flex-shrink: 0;
   padding: 8px 12px 12px;
-  border-top: 1px solid #f1f3f6;
+  border-top: 1px solid var(--ept-neutral-100, #f1f3f6);
 }
 
 .contextBar {
@@ -1358,7 +1398,7 @@ $danger: #dc2626;
   border-left: 3px solid $accent-strong;
   border-radius: 8px;
   background: $subtle;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 
   span {
     overflow: hidden;
@@ -1386,7 +1426,7 @@ $danger: #dc2626;
   border: 1px solid $border;
   border-radius: 10px;
   background: $surface;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 
   img {
     width: 44px;
@@ -1399,7 +1439,7 @@ $danger: #dc2626;
     width: 20px;
     height: 20px;
     margin-left: 6px;
-    color: #475569;
+    color: var(--ept-neutral-600, #475569);
   }
 }
 
@@ -1411,7 +1451,7 @@ $danger: #dc2626;
 
 .pendingState {
   color: $muted;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
 }
 
 .pendingError {
@@ -1450,7 +1490,7 @@ $danger: #dc2626;
 
   &:focus-within {
     border-color: $accent-strong;
-    box-shadow: 0 0 0 2px rgb(255 201 10 / 22%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
   }
 
   textarea {
@@ -1470,7 +1510,7 @@ $danger: #dc2626;
 
 .dropping {
   border-color: $accent-strong;
-  background: #fffbea;
+  background: var(--ept-primary-50, #fffbea);
 }
 
 .sendButton {
@@ -1487,12 +1527,12 @@ $danger: #dc2626;
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: #f2bd00;
+    background: var(--ept-primary-600, #f2bd00);
   }
 
   &:disabled {
-    background: #f3f4f6;
-    color: #9ca3af;
+    background: var(--ept-neutral-100, #f3f4f6);
+    color: var(--ept-neutral-400, #9ca3af);
     cursor: not-allowed;
   }
 
@@ -1505,7 +1545,7 @@ $danger: #dc2626;
 .composerError {
   margin: 6px 2px 0;
   color: $danger;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 /* ------------------------------ Bảng nổi nhỏ ------------------------------ */
@@ -1551,7 +1591,7 @@ $danger: #dc2626;
 
   small {
     color: $muted;
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
   }
 }
 
@@ -1572,7 +1612,7 @@ $danger: #dc2626;
   display: flex;
   gap: 2px;
   padding: 6px;
-  border-bottom: 1px solid #f1f3f6;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f3f6);
 }
 
 .emojiTab {
@@ -1583,11 +1623,11 @@ $danger: #dc2626;
   background: transparent;
   color: $muted;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
 
   &:hover {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
   }
 }
 
@@ -1612,12 +1652,12 @@ $danger: #dc2626;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  font-size: 22px;
+  font-size: calc(var(--fs-heading, 20px) + 2px);
   line-height: 1;
   cursor: pointer;
 
   &:hover {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
   }
 }
 
@@ -1630,7 +1670,7 @@ $danger: #dc2626;
 
 .settingsTitle {
   margin: 0 0 8px;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 700;
 }
 
@@ -1640,8 +1680,8 @@ $danger: #dc2626;
   justify-content: space-between;
   gap: 10px;
   padding: 8px 0;
-  border-top: 1px solid #f1f3f6;
-  font-size: 13px;
+  border-top: 1px solid var(--ept-neutral-100, #f1f3f6);
+  font-size: var(--fs-small, 13px);
 
   &:first-of-type {
     border-top: 0;
@@ -1650,7 +1690,7 @@ $danger: #dc2626;
   small {
     display: block;
     color: $muted;
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
   }
 }
 
@@ -1662,7 +1702,7 @@ $danger: #dc2626;
   padding: 0;
   border: 0;
   border-radius: 9999px;
-  background: #cbd5e1;
+  background: var(--ept-neutral-300, #cbd5e1);
   cursor: pointer;
 
   &::after {
@@ -1678,7 +1718,7 @@ $danger: #dc2626;
   }
 
   &[aria-checked='true'] {
-    background: #10b981;
+    background: var(--ept-success-500, #10b981);
 
     &::after {
       transform: translateX(16px);
@@ -1748,7 +1788,7 @@ $danger: #dc2626;
   align-items: flex-start;
   gap: 12px;
   padding: 18px 20px 14px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f5f9);
   background: $surface;
 
   .dialogHeadInfo {
@@ -1758,8 +1798,8 @@ $danger: #dc2626;
 
   h3 {
     margin: 0;
-    color: #0f172a;
-    font-size: 17px;
+    color: var(--ept-neutral-900, #0f172a);
+    font-size: calc(var(--fs-title, 16px) + 1px);
     font-weight: 700;
     letter-spacing: -0.01em;
   }
@@ -1767,7 +1807,7 @@ $danger: #dc2626;
   p {
     margin: 3px 0 0;
     color: $muted;
-    font-size: 13px;
+    font-size: var(--fs-small, 13px);
     line-height: 1.4;
   }
 }
@@ -1816,7 +1856,7 @@ $danger: #dc2626;
   align-self: flex-start;
   padding: 3px;
   border-radius: 9px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
   gap: 2px;
 }
 
@@ -1826,9 +1866,9 @@ $danger: #dc2626;
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1836,7 +1876,7 @@ $danger: #dc2626;
 .pickTabOn {
   background: #ffffff;
   box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
 }
 
 .pickChips {
@@ -1850,9 +1890,9 @@ $danger: #dc2626;
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #fff7ed;
-  color: #9a3412;
-  font-size: 13px;
+  background: var(--ept-warning-50, #fff7ed);
+  color: var(--ept-warning-700, #9a3412);
+  font-size: var(--fs-small, 13px);
 }
 
 .pickList.pickListFill {
@@ -1868,8 +1908,8 @@ $danger: #dc2626;
 
 .pickRowTag {
   flex: none;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-caption, 12px);
 }
 
 .pickMore {
@@ -1878,16 +1918,16 @@ $danger: #dc2626;
   padding: 10px 12px;
   border: 0;
   background: transparent;
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   cursor: pointer;
 }
 
 .footInfo {
   margin-right: auto;
-  color: #475569;
-  font-size: 13px;
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-small, 13px);
 }
 
 .groupMembers {
@@ -1903,7 +1943,7 @@ $danger: #dc2626;
 
   flex: 1;
   min-height: 0;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 8px;
   padding: 4px 10px;
 }
@@ -1947,29 +1987,29 @@ $danger: #dc2626;
 
   label,
   .fieldLabel {
-    color: #334155;
-    font-size: 13px;
+    color: var(--ept-neutral-700, #334155);
+    font-size: var(--fs-small, 13px);
     font-weight: 600;
   }
 
   input {
     height: 38px;
     padding: 0 12px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--ept-neutral-300, #cbd5e1);
     border-radius: 8px;
     color: $text;
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
     &:focus {
-      border-color: #2563eb;
-      box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+      border-color: var(--ept-info-500, #2563eb);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
     }
 
     &::placeholder {
-      color: #94a3b8;
+      color: var(--ept-neutral-400, #94a3b8);
     }
   }
 }
@@ -1989,7 +2029,7 @@ $danger: #dc2626;
 
 .fieldHint {
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   font-weight: 400;
 }
 
@@ -1999,8 +2039,8 @@ $danger: #dc2626;
   padding: 1px 7px;
   border-radius: 9999px;
   background: $accent-soft;
-  color: #854d0e;
-  font-size: 11.5px;
+  color: var(--ept-warning-800, #854d0e);
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 600;
 }
 
@@ -2017,22 +2057,22 @@ $danger: #dc2626;
   gap: 8px;
   height: 38px;
   padding: 0 10px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 8px;
   background: $surface;
   color: $muted;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
   &:focus-within {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+    border-color: var(--ept-info-500, #2563eb);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
   }
 
   svg {
     width: 16px;
     height: 16px;
     flex-shrink: 0;
-    color: #94a3b8;
+    color: var(--ept-neutral-400, #94a3b8);
   }
 
   input {
@@ -2042,11 +2082,11 @@ $danger: #dc2626;
     background: transparent;
     color: $text;
     font: inherit;
-    font-size: 13.5px;
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
     outline: none;
 
     &::placeholder {
-      color: #94a3b8;
+      color: var(--ept-neutral-400, #94a3b8);
     }
   }
 }
@@ -2059,15 +2099,15 @@ $danger: #dc2626;
   padding: 0;
   border: 0;
   border-radius: 9999px;
-  background: #e2e8f0;
-  color: #64748b;
+  background: var(--ept-neutral-200, #e2e8f0);
+  color: var(--ept-neutral-500, #64748b);
   cursor: pointer;
   place-items: center;
   transition: background-color 0.12s ease;
 
   &:hover {
-    background: #cbd5e1;
-    color: #334155;
+    background: var(--ept-neutral-300, #cbd5e1);
+    color: var(--ept-neutral-700, #334155);
   }
 
   svg {
@@ -2080,7 +2120,7 @@ $danger: #dc2626;
   @include hover-scrollbar;
 
   max-height: 200px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 8px;
   background: #ffffff;
 }
@@ -2092,7 +2132,7 @@ $danger: #dc2626;
   gap: 10px;
   padding: 8px 12px;
   border: 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f5f9);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2105,14 +2145,14 @@ $danger: #dc2626;
   }
 
   &:hover {
-    background: #f8fafc;
+    background: var(--ept-neutral-50, #f8fafc);
   }
 
   &[aria-selected='true'] {
-    background: rgb(37 99 235 / 5%);
+    background: color-mix(in srgb, var(--ept-info-500, #2563eb) 5%, transparent);
 
     &:hover {
-      background: rgb(37 99 235 / 9%);
+      background: color-mix(in srgb, var(--ept-info-500, #2563eb) 9%, transparent);
     }
   }
 }
@@ -2128,7 +2168,7 @@ $danger: #dc2626;
 .pickName {
   overflow: hidden;
   color: $text;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2137,7 +2177,7 @@ $danger: #dc2626;
 .pickEmail {
   overflow: hidden;
   color: $muted;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2147,7 +2187,7 @@ $danger: #dc2626;
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  border: 1.5px solid #cbd5e1;
+  border: 1.5px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 5px;
   background: #ffffff;
   color: #ffffff;
@@ -2161,8 +2201,8 @@ $danger: #dc2626;
 }
 
 .checkOn {
-  border-color: #2563eb;
-  background: #2563eb;
+  border-color: var(--ept-info-500, #2563eb);
+  background: var(--ept-info-500, #2563eb);
 }
 
 .chips {
@@ -2181,11 +2221,11 @@ $danger: #dc2626;
   gap: 6px;
   height: 28px;
   padding: 0 4px 0 6px;
-  border: 1px solid rgb(255 201 10 / 40%);
+  border: 1px solid color-mix(in srgb, var(--ept-accent, #ffc90a) 40%, transparent);
   border-radius: 9999px;
   background: $accent-soft;
   color: $text;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   line-height: 1;
 
   .chipLabel {
@@ -2204,13 +2244,13 @@ $danger: #dc2626;
     border: 0;
     border-radius: 9999px;
     background: transparent;
-    color: #713f12;
+    color: var(--ept-warning-800, #713f12);
     cursor: pointer;
     place-items: center;
     transition: background-color 0.12s ease;
 
     &:hover {
-      background: rgb(255 201 10 / 45%);
+      background: color-mix(in srgb, var(--ept-accent, #ffc90a) 45%, transparent);
     }
 
     svg {
@@ -2227,8 +2267,8 @@ $danger: #dc2626;
   gap: 10px;
   margin-top: 0;
   padding: 14px 20px 16px;
-  border-top: 1px solid #eef2f6;
-  background: #fafbfc;
+  border-top: 1px solid var(--ept-neutral-100, #eef2f6);
+  background: var(--ept-neutral-50, #fafbfc);
 }
 
 .primary {
@@ -2239,20 +2279,20 @@ $danger: #dc2626;
   padding: 0 16px;
   border: 0;
   border-radius: 8px;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--ept-info-500, #2563eb);
+  color: var(--ept-info-contrast, #ffffff);
   font: inherit;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgb(37 99 235 / 20%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 20%, transparent);
   transition: background-color 0.15s ease;
 
   &:hover:not(:disabled) {
-    background: #1d4ed8;
+    background: var(--ept-info-600, #1d4ed8);
   }
 
   &:disabled {
-    background: #93c5fd;
+    background: var(--ept-info-300, #93c5fd);
     box-shadow: none;
     cursor: not-allowed;
   }
@@ -2264,16 +2304,16 @@ $danger: #dc2626;
   gap: 6px;
   height: 38px;
   padding: 0 14px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--ept-neutral-300, #d1d5db);
   border-radius: 8px;
   background: #ffffff;
-  color: #4b5563;
+  color: var(--ept-neutral-600, #4b5563);
   font: inherit;
   cursor: pointer;
   transition: background-color 0.15s ease;
 
   &:hover {
-    background: #f1f5f9;
+    background: var(--ept-neutral-100, #f1f5f9);
   }
 }
 
@@ -2286,7 +2326,7 @@ $danger: #dc2626;
   align-items: center;
   gap: 10px;
   padding: 7px 0;
-  border-bottom: 1px solid #f8fafc;
+  border-bottom: 1px solid var(--ept-neutral-50, #f8fafc);
 
   &:last-child {
     border-bottom: 0;
@@ -2302,18 +2342,18 @@ $danger: #dc2626;
 
   small {
     color: $muted;
-    font-size: 11.5px;
+    font-size: calc(var(--fs-caption, 12px) - 0.5px);
   }
 }
 
 .formError {
   margin: 0;
   padding: 8px 10px;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--ept-danger-100, #fecaca);
   border-radius: 8px;
-  background: #fef2f2;
-  color: #991b1b;
-  font-size: 13px;
+  background: var(--ept-danger-50, #fef2f2);
+  color: var(--ept-danger-700, #991b1b);
+  font-size: var(--fs-small, 13px);
 }
 
 /* ------------------------------ Xem ảnh lớn ------------------------------ */
@@ -2360,7 +2400,7 @@ $danger: #dc2626;
   background: rgb(15 23 42 / 55%);
   color: #ffffff;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
@@ -2397,12 +2437,12 @@ $danger: #dc2626;
   svg {
     width: 36px;
     height: 36px;
-    color: #cbd5e1;
+    color: var(--ept-neutral-300, #cbd5e1);
   }
 
   strong {
     color: $text;
-    font-size: 15px;
+    font-size: calc(var(--fs-body, 14px) + 1px);
   }
 }
 
@@ -2473,10 +2513,10 @@ $danger: #dc2626;
   gap: 8px;
   min-height: 57px;
   padding: 0 8px 0 14px;
-  border-bottom: 1px solid #f1f3f6;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f3f6);
 
   strong {
-    font-size: 14.5px;
+    font-size: calc(var(--fs-body, 14px) + 0.5px);
   }
 }
 
@@ -2502,12 +2542,12 @@ $danger: #dc2626;
   max-width: 100%;
   margin-top: 6px;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
 }
 
 .infoSubtitle {
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .infoHeroActions {
@@ -2527,9 +2567,9 @@ $danger: #dc2626;
   border: 1px solid $border;
   border-radius: 9999px;
   background: $surface;
-  color: #334155;
+  color: var(--ept-neutral-700, #334155);
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   cursor: pointer;
 
   &:hover {
@@ -2575,8 +2615,8 @@ $danger: #dc2626;
   height: 24px;
   border: 2px solid $surface;
   border-radius: 9999px;
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-700, #334155);
   place-items: center;
 
   svg {
@@ -2614,7 +2654,7 @@ $danger: #dc2626;
   max-width: 100%;
   overflow: hidden;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2688,7 +2728,7 @@ $danger: #dc2626;
 .infoNotice {
   margin: 0;
   color: $muted;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .infoViewAll {
@@ -2696,15 +2736,15 @@ $danger: #dc2626;
   height: 32px;
   border: 0;
   border-radius: 8px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
   color: $text;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
   &:hover {
-    background: #e2e8f0;
+    background: var(--ept-neutral-200, #e2e8f0);
   }
 }
 
@@ -2744,7 +2784,7 @@ $danger: #dc2626;
   display: grid;
   width: 100%;
   height: 100%;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   place-items: center;
 
   svg {
@@ -2790,8 +2830,8 @@ div.sharedRow {
   height: 36px;
   flex-shrink: 0;
   border-radius: 8px;
-  background: #eef2ff;
-  color: #1d4ed8;
+  background: var(--ept-neutral-100, #eef2ff);
+  color: var(--ept-info-600, #1d4ed8);
   place-items: center;
 
   svg {
@@ -2809,7 +2849,7 @@ div.sharedRow {
 
 .sharedRowTitle {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2818,7 +2858,7 @@ div.sharedRow {
 .sharedRowMeta {
   overflow: hidden;
   color: $muted;
-  font-size: 11.5px;
+  font-size: calc(var(--fs-caption, 12px) - 0.5px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2850,12 +2890,12 @@ div.sharedRow {
   background: none;
   color: $danger;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   text-align: left;
   cursor: pointer;
 
   &:hover {
-    background: #fef2f2;
+    background: var(--ept-danger-50, #fef2f2);
   }
 
   svg {
@@ -2875,7 +2915,7 @@ div.sharedRow {
   flex-shrink: 0;
   gap: 4px;
   padding: 8px 20px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f5f9);
 }
 
 .libraryTab {
@@ -2885,7 +2925,7 @@ div.sharedRow {
   background: none;
   color: $muted;
   font: inherit;
-  font-size: 13.5px;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -2974,14 +3014,14 @@ div.sharedRow {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 
   &:hover {
-    background: #e7eaef;
+    background: var(--ept-neutral-200, #e7eaef);
   }
 
   &:focus-visible {
@@ -2992,7 +3032,7 @@ div.sharedRow {
 
 .tabActive {
   background: $accent;
-  color: #1f2937;
+  color: var(--ept-neutral-800, #1f2937);
 
   &:hover {
     background: $accent;
@@ -3006,7 +3046,7 @@ div.sharedRow {
   border-radius: 9999px;
   background: $danger;
   color: #ffffff;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   line-height: 18px;
   text-align: center;
@@ -3018,8 +3058,8 @@ div.sharedRow {
   width: 38px;
   height: 38px;
   border-radius: 10px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-700, #b45309);
   place-items: center;
 
   svg {
@@ -3042,7 +3082,7 @@ div.sharedRow {
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  background: #eef0f3;
+  background: var(--ept-neutral-100, #eef0f3);
 }
 
 .workFilterTab {
@@ -3054,7 +3094,7 @@ div.sharedRow {
   background: transparent;
   color: $muted;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
   cursor: pointer;
 
@@ -3078,19 +3118,18 @@ div.sharedRow {
   min-width: 0;
 }
 
-/*
- * Vùng danh sách: chiếm hết chỗ còn lại giữa bộ lọc và thanh phân trang, KHÔNG cuộn. Giao diện đo chiều cao vùng này rồi chia cho
- * chiều cao dòng để biết mỗi trang có bao nhiêu dòng, nên `--work-row-height` phải bằng `WORK_ROW_HEIGHT` trong work-inbox-pager.ts.
- */
+/* Vùng danh sách: chiếm hết chỗ còn lại dưới bộ lọc và CUỘN; cuộn tới cuối thì tự tải thêm (xem work-inbox-list.tsx). */
 .workListBox {
   --work-row-height: 80px;
 
   flex: 1;
   min-height: 0;
   padding: 0 6px;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 
   .itemRow {
+    flex: none;
     height: var(--work-row-height);
   }
 
@@ -3100,59 +3139,6 @@ div.sharedRow {
   }
 }
 
-.workPager {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 10px;
-  border-top: 1px solid $border;
-  background: #fbfbfc;
-}
-
-.workPagerButton {
-  display: grid;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border: 1px solid #d6dbe2;
-  border-radius: 8px;
-  background: #ffffff;
-  color: $text;
-  cursor: pointer;
-  place-items: center;
-
-  svg {
-    width: 16px;
-    height: 16px;
-  }
-
-  &:hover:not(:disabled) {
-    background: #f1f3f6;
-  }
-
-  &:focus-visible {
-    outline: 2px solid $accent-strong;
-    outline-offset: 1px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.4;
-  }
-}
-
-.workPagerInfo {
-  overflow: hidden;
-  color: $muted;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---- Tìm tin, tin ghim, chuyển tiếp, nháy tin khi nhảy tới (chat nội bộ và trao đổi công việc dùng chung) ---- */
 .rowFlash {
   animation: rowFlash 1.6s ease-out;
@@ -3160,7 +3146,7 @@ div.sharedRow {
 @keyframes rowFlash {
   0%,
   60% {
-    background: rgba(255, 201, 10, 0.28);
+    background: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
   }
   100% {
     background: transparent;
@@ -3170,7 +3156,7 @@ div.sharedRow {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   color: $link;
   svg {
     width: 12px;
@@ -3180,7 +3166,7 @@ div.sharedRow {
 .pinnedBar {
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   padding: 4px 10px;
-  background: rgba(255, 201, 10, 0.1);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 10%, transparent);
 }
 .pinnedList {
   list-style: none;
@@ -3227,7 +3213,7 @@ div.sharedRow {
   border: 0;
   background: none;
   color: $link;
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
   cursor: pointer;
   svg {
     width: 14px;
@@ -3264,7 +3250,7 @@ div.sharedRow {
 }
 .searchNote {
   margin: 8px 6px;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
 }
 .searchHit {
   display: block;
@@ -3291,11 +3277,11 @@ div.sharedRow {
 }
 .searchHitBody {
   display: block;
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   overflow-wrap: anywhere;
 }
 .searchMark {
-  background: rgba(255, 201, 10, 0.55);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 55%, transparent);
   border-radius: 2px;
 }
 .forwardPreview {
@@ -3303,7 +3289,7 @@ div.sharedRow {
   padding: 8px 10px;
   border-left: 3px solid $accent;
   background: rgba(0, 0, 0, 0.04);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   overflow-wrap: anywhere;
   small {
     display: block;
@@ -3320,7 +3306,7 @@ div.sharedRow {
   font: inherit;
 }
 .pickRowOn {
-  background: rgba(255, 201, 10, 0.18);
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 18%, transparent);
 }
 .pickCheck {
   width: 16px;

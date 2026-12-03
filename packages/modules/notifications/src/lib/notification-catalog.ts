@@ -1845,6 +1845,29 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi
   // (lịch lặp nhắc từng buổi một, cùng buổi nhắc lại thì trùng khoá).
+  // Lịch điều xe mới: người nhận là người giữ quyền điều xe (kèm quản trị tenant), giải ở bộ thông báo từ `recipientPermissions`;
+  // người vừa xếp lịch không nhận. Mỗi lượt điều xe một thông báo riêng (sourceId theo mã lịch đầu tiên của lượt).
+  directPolicy({
+    eventType: 'core.calendar-fleet.dispatched',
+    module: 'calendar',
+    category: 'calendar',
+    priority: 'informational',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions' },
+    actorField: 'actorUserId',
+    template: ({ payload }) => {
+      const periods = Number(payload.periodCount) > 1 ? ` (${Number(payload.periodCount)} khoảng thời gian)` : '';
+      const driver = text(payload, 'driverName', '');
+      const trip = text(payload, 'destination', '') || text(payload, 'purpose', '');
+      return {
+        title: `${text(payload, 'actorName', 'Một đồng nghiệp')} vừa xếp lịch điều xe`,
+        body: [`${text(payload, 'vehicleName', 'Xe')} ${text(payload, 'plateNo', '')}`.trim(), formatDue(payload.startAt), driver ? `Tài xế ${driver}` : '', trip].filter(Boolean).join(' · ') + periods,
+        deepLink: text(payload, 'deepLink', '/calendar'),
+        sourceType: 'calendar_fleet_dispatch',
+        sourceId: `${id(payload, 'eventId')}:dispatched`,
+        data: { eventId: id(payload, 'eventId') },
+      };
+    },
+  }),
   calendarPolicy({
     eventType: 'core.calendar-event.invited',
     category: 'calendar',

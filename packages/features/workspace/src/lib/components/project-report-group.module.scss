@@ -57,7 +57,7 @@
   background: var(--ep-surface);
   box-shadow: var(--ep-shadow-pop);
   color: var(--ep-text);
-  font-size: 13px;
+  font-size: var(--fs-small, 13px);
   white-space: normal;
 }
 
@@ -69,11 +69,11 @@
 .hint {
   margin: 0;
   color: var(--ep-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }
 
 .error {
   margin: 0;
   color: var(--ep-danger);
-  font-size: 12px;
+  font-size: var(--fs-caption, 12px);
 }

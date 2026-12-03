@@ -201,7 +201,7 @@ export function TrashPanel({ folders, capabilities, restorable, query, onChanged
       ) : null}
       <div className={styles.tableScroll}>
         <div className={styles.table} role="table">
-          <div className={`${styles.tableHead} ${styles.trashGrid}`} role="row">
+          <div className={`${styles.tableHead} ${styles.trashGrid}`} role="row" data-ep-grid-head="">
             <span aria-hidden />
             <span>Tên · Vị trí cũ</span>
             <span>Loại</span>

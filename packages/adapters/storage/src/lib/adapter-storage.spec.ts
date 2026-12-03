@@ -1,5 +1,6 @@
 import { CopyObjectCommand, DeleteObjectsCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
+  contentDispositionHeader,
   ObjectNotFoundError,
   ObjectTooLargeError,
   S3ObjectStorage,
@@ -151,13 +152,23 @@ describe('S3ObjectStorage – URL tải về', () => {
   it('ký kèm attachment khi buộc tải về, để trình duyệt không tự mở tệp', async () => {
     const params = await signed({ attachment: true, fileName: 'Biên bản.html' });
     expect(params.get('response-content-disposition')).toBe(
-      "attachment; filename*=UTF-8''Bi%C3%AAn%20b%E1%BA%A3n.html",
+      `attachment; filename="Bien ban.html"; filename*=UTF-8''Bi%C3%AAn%20b%E1%BA%A3n.html`,
     );
+  });
+
+  it('giữ đúng tên tệp gốc trong header: dấu tiếng Việt, ngoặc "(1)", dấu nháy và đ/Đ', () => {
+    expect(contentDispositionHeader('attachment', 'DNTT Chi phí Bảo trì thay giảng lọc dầu MBA trung thế Nhà máy Posco (1).xlsx')).toBe(
+      `attachment; filename="DNTT Chi phi Bao tri thay giang loc dau MBA trung the Nha may Posco (1).xlsx"; ` +
+        `filename*=UTF-8''DNTT%20Chi%20ph%C3%AD%20B%E1%BA%A3o%20tr%C3%AC%20thay%20gi%E1%BA%A3ng%20l%E1%BB%8Dc%20d%E1%BA%A7u%20MBA%20trung%20th%E1%BA%BF%20Nh%C3%A0%20m%C3%A1y%20Posco%20%281%29.xlsx`,
+    );
+    expect(contentDispositionHeader('inline', 'Đơn "A"; B.pdf')).toBe(`inline; filename="Don _A__ B.pdf"; filename*=UTF-8''%C4%90%C6%A1n%20%22A%22%3B%20B.pdf`);
+    expect(contentDispositionHeader('attachment', '   ')).toBe('attachment');
+    expect(contentDispositionHeader('attachment')).toBe('attachment');
   });
 
   it('xem tại chỗ vẫn là inline, không yêu cầu gì thì không ký disposition', async () => {
     const preview = await signed({ inline: true, contentType: 'application/pdf', fileName: 'a.pdf' });
-    expect(preview.get('response-content-disposition')).toBe("inline; filename*=UTF-8''a.pdf");
+    expect(preview.get('response-content-disposition')).toBe(`inline; filename="a.pdf"; filename*=UTF-8''a.pdf`);
     expect(preview.get('response-content-type')).toBe('application/pdf');
     expect((await signed({ fileName: 'a.pdf' })).has('response-content-disposition')).toBe(false);
   });

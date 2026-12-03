@@ -51,6 +51,8 @@ export interface CaseLayoutAToolbar<F extends string> {
   readonly onSlaFilter: (value: string) => void;
   readonly source: string;
   readonly onSource: (value: string) => void;
+  /** Lọc theo người tạo (nhân viên hoặc cả phòng ban); vắng thì không hiện nút. */
+  readonly people?: ReactNode;
   readonly canReset: boolean;
   readonly onReset: () => void;
   /** Xuất Excel, Tạo đơn. */
@@ -257,6 +259,7 @@ export function CaseLayoutA<F extends string>({
             options={SOURCE_FILTER_OPTIONS}
             onChange={toolbar.onSource}
           />
+          {toolbar.people}
           {toolbar.canReset ? (
             <button type="button" className={styles.reset} onClick={toolbar.onReset} title="Đặt lại tất cả bộ lọc">
               Đặt lại

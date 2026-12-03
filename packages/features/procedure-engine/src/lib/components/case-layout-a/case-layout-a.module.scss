@@ -45,8 +45,8 @@
 }
 
 .segmentItemUrgent .segmentCount {
-  background: #fee2e2;
-  color: #991b1b;
+  background: var(--ept-danger-50, #fee2e2);
+  color: var(--ept-danger-700, #991b1b);
 }
 
 .toolbarFilters {
@@ -143,7 +143,7 @@
   margin: 0;
   overflow: hidden;
   color: ui.$ink;
-  font-size: 15px;
+  font-size: calc(var(--fs-body, 14px) + 1px);
   font-weight: 700;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -360,8 +360,8 @@
   place-items: center;
   border-radius: 50%;
   background: ui.$control;
-  color: #4b5563;
-  font-size: 11px;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -387,7 +387,7 @@
 // Trạng thái của bước, dòng nhỏ dưới tên bước.
 .stepperState {
   color: ui.$faint;
-  font-size: 11px;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 500;
   line-height: 14px;
 }
@@ -430,8 +430,8 @@
 
   .stepperDot {
     background: ui.$accent;
-    box-shadow: 0 0 0 3px rgba(255, 201, 10, 0.25);
-    color: #3b2a00;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-accent, #ffc90a) 25%, transparent);
+    color: var(--ept-primary-950, #3b2a00);
   }
 }
 
@@ -572,13 +572,13 @@
 }
 
 .flowNode_done {
-  background: #10b981;
-  color: #fff;
+  background: var(--ept-success-500, #10b981);
+  color: var(--ept-success-contrast, #ffffff);
 }
 
 .flowNode_rejected {
-  background: #ef4444;
-  color: #fff;
+  background: var(--ept-danger-400, #ef4444);
+  color: var(--ept-danger-contrast, #ffffff);
 }
 
 .flowNode_returned {
@@ -587,7 +587,7 @@
 }
 
 .flowNodeUpcoming {
-  border: 2px solid #d1d5db;
+  border: 2px solid var(--ept-neutral-300, #d1d5db);
   background: ui.$surface;
   color: ui.$muted;
 }
@@ -642,7 +642,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
 }
 
 .flowWhoName {
@@ -684,7 +684,7 @@
   line-clamp: 2;
   overflow-wrap: anywhere;
   white-space: normal;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: ui.$fs-small;
   line-height: 18px;
 }
@@ -699,16 +699,16 @@
 .flowStatus {
   @include ui.chip;
 
-  background: #f3f4f6;
-  color: #4b5563;
+  background: var(--ept-neutral-100, #f3f4f6);
+  color: var(--ept-neutral-600, #4b5563);
 }
 
 // Kết quả của bước.
 .decision {
   @include ui.chip;
 
-  background: #f3f4f6;
-  color: #4b5563;
+  background: var(--ept-neutral-100, #f3f4f6);
+  color: var(--ept-neutral-600, #4b5563);
 }
 
 .decision_ok {
@@ -763,7 +763,7 @@
   gap: ui.$space-2;
   min-width: 0;
   min-height: 20px;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
 }
 
 .stageRole {
@@ -935,7 +935,7 @@
   @include ui.chip;
 
   flex: none;
-  background: #f3f4f6;
+  background: var(--ept-neutral-100, #f3f4f6);
   color: ui.$muted;
   font-weight: 500;
 }
@@ -1267,15 +1267,9 @@
 }
 
 /* ---- Cách xếp thanh công cụ theo bề rộng khung ---- */
-// Hàng 1: tab trạng thái + các nút; hàng 2: ô tìm và bộ lọc.
-.toolbar_split {
-  .toolbarFilters {
-    flex-basis: 100%;
-    order: 3;
-  }
-}
-
-// Hàng 1: tab trạng thái; hàng 2: ô tìm, bộ lọc, rồi các nút (hết chỗ thì xuống hàng, canh phải).
+// Hàng 1: tab trạng thái; hàng 2: ô tìm, bộ lọc rồi các nút (Dự án, Cột, Xuất Excel, Tạo đơn) cùng hàng với bộ lọc, canh phải
+// (hết chỗ thì các nút xuống hàng riêng, vẫn canh phải).
+.toolbar_split,
 .toolbar_stack {
   .segment {
     flex: 1 1 100%;
