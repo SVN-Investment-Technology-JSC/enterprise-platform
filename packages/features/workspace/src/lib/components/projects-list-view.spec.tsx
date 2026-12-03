@@ -110,8 +110,10 @@ describe('bảng dự án: xuống dòng hay gọn một dòng', () => {
 
   it('projectPageUrl: đặt ?project=, giữ đường dẫn, bỏ khung xem nhanh, việc và tab của dự án khác', () => {
     expect(projectPageUrl('p-9', 'https://erp.test/modules/workspace?quick=p-1&item=i-1&tab=gantt&q=abc#projects')).toBe(
-      'https://erp.test/modules/workspace?q=abc&project=p-9',
+      'https://erp.test/modules/workspace?q=abc&project=p-9#projects',
     );
+    // Đang ở mục khác (không có hash) thì link tab mới vẫn phải trỏ về trang Dự án.
+    expect(projectPageUrl('p-9', 'https://erp.test/modules/workspace')).toBe('https://erp.test/modules/workspace?project=p-9#projects');
   });
 
   it('bấm nút giữa chuột (hoặc Ctrl+bấm) vào dòng hay tên dự án: mở dự án ở tab mới, danh sách không đổi', async () => {
