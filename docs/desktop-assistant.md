@@ -120,6 +120,23 @@ Cài lại / nâng cấp: chạy tệp mới thì ghi đè bản cũ (đóng b�
 
 Đường dẫn `svnerp-assistant://` chỉ cần `link`; từ chối mọi lệnh khác. Bản đang chạy nhận đường dẫn qua cơ chế một bản duy nhất.
 
+### 1d. Cài tự động: file tải về mang sẵn mã liên kết
+
+Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa tải; không gõ mã, không bấm "Mở trợ lý".
+
+1. Web gọi `POST /api/auth/v1/desktop/link-codes` (cookie + CSRF). Trả `{ deviceCode, expiresIn: 900, downloadUrl }`, với
+   `downloadUrl = /api/auth/v1/desktop/installer?code=<deviceCode>`.
+2. Trình duyệt mở `downloadUrl` (không cần cookie, mã là bằng chứng). Server kiểm mã còn dùng được (đã duyệt sẵn, chưa đổi,
+   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant-<deviceCode>.exe"`.
+   File lấy từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Release cố định `desktop-assistant-latest`, tệp `erp-assistant.exe`),
+   giữ trong bộ nhớ 10 phút; nơi phát hành chưa có bản thì `503`. Giới hạn 60 lượt/10 phút/IP.
+3. Lần chạy đầu, app đọc tên file của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows), tự cài
+   vào `%LOCALAPPDATA%\SVN ERP Assistant\`, chạy bản đã cài với mã đó và đổi lấy khoá thiết bị như mục 1 (không cần xác nhận thêm).
+4. Web hỏi `GET …/devices` tới khi thấy máy mới online thì báo "Đã liên kết".
+5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
+
+Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.
+
 ## 2. Nhận thông báo theo thời gian thực
 
 Socket.IO v4, **chỉ websocket**, cùng máy chủ realtime của web:

@@ -4,7 +4,7 @@
  * GitHub Releases), giữ bản trong bộ nhớ vài phút để 50 người cài cùng lúc không đập vào nơi phát hành.
  */
 
-export const DEFAULT_INSTALLER_URL = 'https://github.com/SVN-Investment-Technology-JSC/enterprise-platform/releases/latest/download/erp-assistant.exe';
+export const DEFAULT_INSTALLER_URL = 'https://github.com/SVN-Investment-Technology-JSC/enterprise-platform/releases/download/desktop-assistant-latest/erp-assistant.exe';
 /** Không nhận file quá lớn: trợ lý chỉ vài MB, quá xa con số đó là cấu hình sai hoặc bị thay thế. */
 export const MAX_INSTALLER_BYTES = 80 * 1024 * 1024;
 export const INSTALLER_CACHE_MS = 10 * 60_000;

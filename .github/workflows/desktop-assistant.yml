@@ -1,4 +1,6 @@
 # Trợ lý máy tính của SVN ERP (Windows): dựng tệp chạy trên máy chủ Windows của GitHub rồi đưa lên mục Artifacts của lần chạy.
+# Khi gộp vào dev/release, bản vừa dựng còn được đưa lên GitHub Release cố định `desktop-assistant-latest` (tệp erp-assistant.exe):
+# máy chủ ERP lấy file cài ở địa chỉ cố định này để phát cho người dùng bấm "Cài trợ lý" trên web.
 # Tách khỏi `ci-cd.yml`: chỉ chạy khi thư mục `desktop/assistant` đổi, không nằm trong check bắt buộc của PR và không đụng tới
 # việc đóng image / deploy.
 name: Desktop assistant (Windows)
@@ -70,3 +72,32 @@ jobs:
           path: desktop/assistant/target/release/erp-assistant.exe
           retention-days: 14
           if-no-files-found: error
+
+  # Chỉ bản trên dev/release mới thành bản phát hành; nhánh tính năng và PR chỉ dựng để kiểm tra.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/dev/release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: desktop-assistant-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: erp-assistant-windows
+          path: dist
+
+      - name: Cập nhật bản phát hành cố định
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum dist/erp-assistant.exe | cut -d' ' -f1)
+          notes="Bản trợ lý máy tính dựng từ ${GITHUB_SHA::8}. SHA-256: ${sha}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes" --latest=false
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Trợ lý máy tính SVN ERP (bản mới nhất)" --notes "$notes" --latest=false --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" dist/erp-assistant.exe --repo "$GITHUB_REPOSITORY" --clobber
