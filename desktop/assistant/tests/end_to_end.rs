@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, MemoryTokenStore, Platform, ToastSpec, ToastTarget, TokenStore, UiSink};
 use erp_assistant::model::Category;
+use erp_assistant::secret::Secret;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -36,6 +37,8 @@ struct Srv {
     older_delay_ms: u64,
     older_fail_next: usize,
     older_unauthorized: bool,
+    /// Khoá cũ còn hiệu lực ngoài khoá do lần đổi mã cấp (để thử liên kết lại).
+    extra_tokens: Vec<String>,
 }
 
 struct Server {
@@ -141,7 +144,7 @@ async fn websocket(stream: TcpStream, state: Arc<Mutex<Srv>>, push: broadcast::S
     let reject = {
         let mut srv = state.lock().unwrap();
         srv.ws_auths.push(auth.clone());
-        srv.reject_token || auth["deviceToken"] != TOKEN
+        srv.reject_token || (auth["deviceToken"] != TOKEN && !srv.extra_tokens.iter().any(|t| auth["deviceToken"] == t.as_str()))
     };
     if reject {
         let _ = ws.send(Message::Text(r#"44{"message":"unauthorized","data":{"code":"invalid_token"}}"#.into())).await;
@@ -219,7 +222,9 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
             let mut srv = state.lock().unwrap();
             let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(&format!("{name}="))).map(str::to_owned);
             let older = param("before").is_some() || param("category").is_some();
-            if headers.get("authorization").map(String::as_str) != Some(&format!("Bearer {TOKEN}")) || srv.reject_token || (older && srv.older_unauthorized) {
+            let bearer = headers.get("authorization").map(String::as_str).unwrap_or("");
+            let known = bearer == format!("Bearer {TOKEN}") || srv.extra_tokens.iter().any(|t| bearer == format!("Bearer {t}"));
+            if !known || srv.reject_token || (older && srv.older_unauthorized) {
                 (401, json!({"message": "unauthorized"}))
             } else if older {
                 let (before, category) = (param("before"), param("category"));
@@ -427,7 +432,7 @@ fn ma_duyet_san_tu_web_lien_ket_ngay_khong_xin_ma_va_thay_the_lien_ket_cu() {
     let harness = Harness::with_token(&server, "code", Some("khoa-cu-khong-hop-le-12345"));
     wait_until("bị gỡ vì khoá cũ sai", 10, || !harness.core().is_linked());
 
-    harness.core().send(Command::LinkWithCode(DEVICE_CODE.to_owned()));
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
     wait_until("liên kết bằng mã", 10, || harness.core().is_linked());
     wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
     let srv = server.state.lock().unwrap();
@@ -769,4 +774,77 @@ fn muc_moi_chen_vao_dau_cua_so_tang_1_va_dong_cua_so_ve_30() {
     wait_until("nới", 5, || chat(&harness).items.len() == 91);
     harness.core().send(Command::ResetWindows);
     wait_until("về 30", 5, || chat(&harness).items.len() == 30);
+}
+
+// ---------------------------------------------------------------- cài tự động bằng mã trong tên tệp
+
+fn log_path() -> std::path::PathBuf {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("erp-assistant-e2e-log-{}.log", std::process::id()));
+        erp_assistant::log::init(path.clone());
+        path
+    })
+    .clone()
+}
+
+#[test]
+fn da_lien_ket_ma_moi_thay_khoa_cu_khong_tao_trung_va_im_lang_khi_quiet() {
+    let log = log_path();
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| srv.extra_tokens.push(old.clone()));
+    let harness = Harness::with_token(&server, "relink", Some(&old));
+    wait_until("nối bằng khoá cũ", 10, || harness.core().snapshot().connected);
+    assert_eq!(server.state.lock().unwrap().ws_auths[0]["deviceToken"], old.as_str());
+    server.notice("o-1", "chat", false);
+    wait_until("có thông báo của tài khoản cũ", 5, || harness.core().unread_total() == 1);
+
+    // Chạy lại tệp mới tải kèm mã (tài khoản trong mã có thể khác): thay khoá, bỏ danh sách của tài khoản cũ, không hỏi gì thêm.
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: true });
+    wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    wait_until("nối lại bằng khoá mới", 10, || {
+        let srv = server.state.lock().unwrap();
+        srv.ws_auths.last().is_some_and(|a| a["deviceToken"] == TOKEN) && harness.core().snapshot().connected
+    });
+    assert_eq!(harness.core().unread_total(), 0, "danh sách của tài khoản cũ đã bị xoá");
+    {
+        let srv = server.state.lock().unwrap();
+        assert_eq!(srv.link_requests, 0, "không xin mã mới");
+        assert_eq!(srv.poll_bodies.len(), 1, "đúng một lần đổi mã");
+    }
+    assert!(harness.toasts().iter().all(|t| t.title != "Trợ lý SVN ERP đã sẵn sàng"), "chế độ im lặng: không toast");
+
+    // Mã và khoá không nằm trong nhật ký, tệp dữ liệu.
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(text.contains("đã liên kết"), "có ghi nhật ký: {text:?}");
+    for secret in [DEVICE_CODE, TOKEN, old.as_str()] {
+        assert!(!text.contains(secret), "nhật ký chứa bí mật");
+    }
+    for entry in std::fs::read_dir(&harness.dir).unwrap() {
+        let file = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
+        assert!(!file.contains(DEVICE_CODE) && !file.contains(TOKEN), "tệp dữ liệu chứa bí mật");
+    }
+}
+
+#[test]
+fn ma_trong_ten_tep_khong_im_lang_thi_van_bao_san_sang_dung_mot_lan() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "namecode");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("đã liên kết", 10, || harness.core().is_linked());
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connected);
+    assert_eq!(server.state.lock().unwrap().link_requests, 0, "không xin mã");
+    assert_eq!(harness.toasts().iter().filter(|t| t.title == "Trợ lý SVN ERP đã sẵn sàng").count(), 1);
+    assert!(harness.rec.opened.lock().unwrap().is_empty(), "không mở trình duyệt, không cần xác nhận thêm");
+}
+
+#[test]
+fn ma_het_han_hoac_da_dung_thi_bao_loi_va_khong_giu_khoa() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "expired");
+    // Server giả coi mã ngắn hơn 16 ký tự là hết hạn (410).
+    harness.core().send(Command::LinkWithCode { code: Secret::new("het-han"), quiet: true });
+    wait_until("báo lỗi", 10, || matches!(harness.core().snapshot().link, erp_assistant::engine::LinkView::Failed { .. }));
+    assert!(!harness.core().is_linked());
+    assert_eq!(harness.tokens.load(), None);
 }

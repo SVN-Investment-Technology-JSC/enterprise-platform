@@ -782,6 +782,7 @@ dependencies = [
  "windows",
  "winreg",
  "wry",
+ "zeroize",
 ]
 
 [[package]]

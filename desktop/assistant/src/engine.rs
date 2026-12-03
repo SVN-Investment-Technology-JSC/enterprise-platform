@@ -17,6 +17,7 @@ use crate::log;
 use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
 use crate::policy::{self, Plan, ToastPlanner};
 use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
+use crate::secret::Secret;
 use crate::settings::Settings;
 use crate::store::{NoticeStore, MAX_IN_MEMORY, MAX_PER_CATEGORY};
 
@@ -92,8 +93,8 @@ pub struct CoreDeps {
 pub enum Command {
     /// Liên kết bằng cách xin mã rồi chờ người dùng đồng ý trên web (mục 1a).
     Link,
-    /// Liên kết bằng mã đã duyệt sẵn từ web (mục 1b).
-    LinkWithCode(String),
+    /// Liên kết bằng mã đã duyệt sẵn từ web (mục 1b). `quiet`: không hiện thông báo "đã sẵn sàng" (triển khai hàng loạt).
+    LinkWithCode { code: Secret, quiet: bool },
     CancelLink,
     Unlink,
     OpenNotice(String),
@@ -108,7 +109,7 @@ pub enum Command {
     Realtime(Event),
     Connection(bool),
     Revoked(String),
-    Linked { token: String, user_name: String },
+    Linked { token: Secret, user_name: String, quiet: bool },
     Missed(Vec<Notice>),
     CatchUpDone { ok: bool },
     /// Cuộn gần cuối danh sách của một mục: nới cửa sổ thêm `PAGE` mục, và lấy trang cũ hơn từ server nếu máy hết mục.
@@ -422,9 +423,9 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         if inner.lock().linked || link_task.as_ref().is_some_and(|task| !task.is_finished()) {
                             continue;
                         }
-                        link_task = Some(tokio::spawn(link_flow(inner.clone(), None)));
+                        link_task = Some(tokio::spawn(link_flow(inner.clone(), None, false)));
                     }
-                    Command::LinkWithCode(code) => {
+                    Command::LinkWithCode { code, quiet } => {
                         // Mã duyệt sẵn từ web là một thao tác chủ động: thay liên kết cũ (nếu có) và bỏ lượt liên kết đang chờ.
                         if let Some(task) = link_task.take() {
                             task.abort();
@@ -435,7 +436,7 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                             }
                             forget_account(&inner, None);
                         }
-                        link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code))));
+                        link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code), quiet)));
                     }
                     Command::CancelLink => {
                         if let Some(task) = link_task.take() {
@@ -448,7 +449,7 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         drop(state);
                         inner.changed();
                     }
-                    Command::Linked { token, user_name } => {
+                    Command::Linked { token, user_name, quiet } => {
                         link_task = None;
                         if let Some(handle) = session.take() {
                             handle.stop();
@@ -460,12 +461,14 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                             state.settings.account_name = (!user_name.is_empty()).then_some(user_name);
                             inner.persist(&state);
                         }
-                        session = Some(start_session(&inner, token));
-                        inner.deps.platform.toast(ToastSpec {
-                            title: "Trợ lý SVN ERP đã sẵn sàng".into(),
-                            body: "Thông báo mới sẽ hiện ở đây khi bạn không mở web.".into(),
-                            target: ToastTarget::List,
-                        });
+                        session = Some(start_session(&inner, token.expose().to_owned()));
+                        if !quiet {
+                            inner.deps.platform.toast(ToastSpec {
+                                title: "Trợ lý SVN ERP đã sẵn sàng".into(),
+                                body: "Thông báo mới sẽ hiện ở đây khi bạn không mở web.".into(),
+                                target: ToastTarget::List,
+                            });
+                        }
                         log::info("đã liên kết tài khoản");
                         inner.changed();
                     }
@@ -779,7 +782,7 @@ fn spawn_older(inner: Arc<Inner>, category: Category, before: Option<String>) {
 }
 
 /// Luồng liên kết: (xin mã nếu chưa có) → mở trang xác nhận → hỏi kết quả tới khi xong.
-async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
+async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) {
     let fail = |message: &str| {
         let mut state = inner.lock();
         state.link = LinkState::Failed(message.to_owned());
@@ -787,6 +790,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
         inner.changed();
     };
 
+    // Mã thiết bị là bí mật dùng một lần: giữ trong `Secret` (ghi đè bằng 0 khi `link_flow` kết thúc, dù thành công hay lỗi).
     let (device_code, interval, expires_in) = match preapproved {
         Some(code) => (code, 2, 900),
         None => {
@@ -809,7 +813,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
                         body: format!("Mã xác nhận của bạn: {}. Kiểm tra mã trên trang web rồi bấm Đồng ý.", request.user_code),
                         target: ToastTarget::List,
                     });
-                    (request.device_code, request.interval, request.expires_in)
+                    (Secret::new(request.device_code), request.interval, request.expires_in)
                 }
                 Ok(Err(error)) => {
                     log::warn(&format!("không xin được mã liên kết: {error}"));
@@ -833,7 +837,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
         }
         let api = inner.api.clone();
         let (code, name) = (device_code.clone(), inner.cfg.device_name.clone());
-        match tokio::task::spawn_blocking(move || api.poll_link(&code, &name)).await {
+        match tokio::task::spawn_blocking(move || api.poll_link(code.expose(), &name)).await {
             Ok(Ok(PollResult::Pending)) => {}
             Ok(Ok(PollResult::Approved { device_token, user_name })) => {
                 if let Err(error) = inner.deps.tokens.save(&device_token) {
@@ -841,7 +845,7 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
                     fail("Không lưu được khoá liên kết vào Windows. Hãy thử lại.");
                     return;
                 }
-                inner.send(Command::Linked { token: device_token, user_name });
+                inner.send(Command::Linked { token: Secret::new(device_token), user_name, quiet });
                 return;
             }
             Ok(Ok(PollResult::Denied)) => {

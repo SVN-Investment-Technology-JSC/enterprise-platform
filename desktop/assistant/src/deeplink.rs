@@ -17,8 +17,13 @@ pub enum StartupAction {
     Rejected,
 }
 
-const MIN_CODE: usize = 16;
-const MAX_CODE: usize = 512;
+pub const MIN_CODE: usize = 16;
+pub const MAX_CODE: usize = 512;
+
+/// Mã liên kết hợp lệ: 16–512 ký tự `A-Z a-z 0-9 _ -`.
+pub fn valid_code(code: &str) -> bool {
+    (MIN_CODE..=MAX_CODE).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
 
 /// `Some(code)` nếu đúng là `svnerp-assistant://link?code=...` (cho phép một dấu `/` sau `link`, trình duyệt hay thêm).
 pub fn parse_link_url(text: &str) -> Option<String> {
@@ -38,26 +43,100 @@ pub fn parse_link_url(text: &str) -> Option<String> {
     if value.contains(['&', '#', '=', '%', '/', '?']) {
         return None;
     }
-    let valid = (MIN_CODE..=MAX_CODE).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    valid.then(|| value.to_owned())
+    valid_code(value).then(|| value.to_owned())
 }
 
-/// Phân tích tham số dòng lệnh (`args[0]` là đường dẫn tệp chạy).
-pub fn parse_args(args: &[String]) -> StartupAction {
-    let mut action = StartupAction::Normal;
-    for arg in args.iter().skip(1) {
+const INSTALLER_PREFIX: &str = "SVN-ERP-Assistant-";
+const MIN_NAME_CODE: usize = 20;
+const MAX_NAME_CODE: usize = 200;
+
+/// Mã liên kết nằm trong tên tệp cài đặt do web cấp: `SVN-ERP-Assistant-<mã>.exe`. Chịu được hậu tố của trình duyệt/Windows
+/// (` (1)`, `(2)`), phần mở rộng hoa/thường; mã phải dài 20–200 ký tự `A-Z a-z 0-9 _ -` và kết thúc ở `.`, khoảng trắng hoặc `(`.
+/// Quá dài, quá ngắn, hay còn ký tự lạ dính liền thì bỏ (không cắt bớt).
+pub fn code_from_exe_name(file_name: &str) -> Option<String> {
+    let name = file_name.rsplit(['\\', '/']).next().unwrap_or(file_name);
+    if !name.is_ascii() || name.len() < INSTALLER_PREFIX.len() || !name[..INSTALLER_PREFIX.len()].eq_ignore_ascii_case(INSTALLER_PREFIX) {
+        return None;
+    }
+    let rest = &name[INSTALLER_PREFIX.len()..];
+    let run = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').count();
+    let (code, after) = rest.split_at(run);
+    if !(MIN_NAME_CODE..=MAX_NAME_CODE).contains(&code.len()) {
+        return None;
+    }
+    match after.chars().next() {
+        None | Some('.') | Some(' ') | Some('(') => Some(code.to_owned()),
+        Some(_) => None,
+    }
+}
+
+/// Mọi tham số khi khởi chạy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Startup {
+    pub action: StartupAction,
+    /// `--first-run`: bản vừa được tự cài.
+    pub first_run: bool,
+    /// `--silent`: không cửa sổ, không thông báo, không hộp thoại (triển khai hàng loạt).
+    pub silent: bool,
+    /// `--install`: chỉ cài (và liên kết nếu có mã) rồi thoát.
+    pub install: bool,
+    /// `--background`: tự chạy lúc đăng nhập.
+    pub background: bool,
+}
+
+impl Startup {
+    /// Lấy mã liên kết ra khỏi cấu trúc (để không còn nằm lâu trong bộ nhớ) và đặt việc về `Normal`.
+    pub fn take_link_code(&mut self) -> Option<crate::secret::Secret> {
+        match std::mem::replace(&mut self.action, StartupAction::Normal) {
+            StartupAction::Link { code } => Some(crate::secret::Secret::new(code)),
+            other => {
+                self.action = other;
+                None
+            }
+        }
+    }
+}
+
+/// Phân tích tham số dòng lệnh (`args[0]` là đường dẫn tệp chạy). Tham số lạ bị bỏ qua.
+/// Mã liên kết có thể đến từ `svnerp-assistant://link?code=…`, `--link-code <mã>` hoặc `--link-code=<mã>`; sai dạng thì `Rejected`.
+pub fn parse_startup(args: &[String]) -> Startup {
+    let mut startup = Startup { action: StartupAction::Normal, first_run: false, silent: false, install: false, background: false };
+    let mut iter = args.iter().skip(1).peekable();
+    while let Some(arg) = iter.next() {
         let lowered = arg.trim_matches('"').to_ascii_lowercase();
         if lowered.starts_with(&format!("{SCHEME}:")) {
-            return match parse_link_url(arg) {
+            startup.action = match parse_link_url(arg) {
                 Some(code) => StartupAction::Link { code },
                 None => StartupAction::Rejected,
             };
+            continue;
         }
-        if lowered == "--show" {
-            action = StartupAction::ShowWindow;
+        let value = if lowered == "--link-code" {
+            Some(iter.next().map(|v| v.trim_matches('"').to_owned()).unwrap_or_default())
+        } else if lowered.starts_with("--link-code=") {
+            Some(arg.trim_matches('"')["--link-code=".len()..].to_owned())
+        } else {
+            None
+        };
+        if let Some(code) = value {
+            startup.action = if valid_code(&code) { StartupAction::Link { code } } else { StartupAction::Rejected };
+            continue;
+        }
+        match lowered.as_str() {
+            "--show" if startup.action == StartupAction::Normal => startup.action = StartupAction::ShowWindow,
+            "--first-run" => startup.first_run = true,
+            "--silent" => startup.silent = true,
+            "--install" => startup.install = true,
+            "--background" => startup.background = true,
+            _ => {}
         }
     }
-    action
+    startup
+}
+
+/// Chỉ việc cần làm (xem `parse_startup` cho đầy đủ).
+pub fn parse_args(args: &[String]) -> StartupAction {
+    parse_startup(args).action
 }
 
 /// Nội dung tệp chuyển tiếp từ bản chạy sau sang bản đang chạy: `show` hoặc `link <mã>`.
@@ -79,11 +158,6 @@ pub fn encode_forward(action: &StartupAction) -> Option<String> {
         StartupAction::ShowWindow | StartupAction::Normal => Some("show\n".to_owned()),
         StartupAction::Rejected => None,
     }
-}
-
-/// Cờ `--first-run`: bản vừa được tự cài, nếu chưa liên kết thì tự bắt đầu liên kết.
-pub fn is_first_run(args: &[String]) -> bool {
-    args.iter().skip(1).any(|arg| arg.eq_ignore_ascii_case("--first-run"))
 }
 
 #[cfg(test)]
@@ -134,6 +208,91 @@ mod tests {
     }
 
     #[test]
+    fn co_dong_lenh_trien_khai_hang_loat() {
+        let exe = "x.exe".to_string();
+        let s = parse_startup(&[exe.clone(), "--install".into(), "--silent".into(), "--link-code".into(), CODE.into()]);
+        assert_eq!(s, Startup { action: StartupAction::Link { code: CODE.into() }, first_run: false, silent: true, install: true, background: false });
+        let s = parse_startup(&[exe.clone(), "--INSTALL".into(), "--Silent".into(), format!("--link-code={CODE}")]);
+        assert!(s.install && s.silent);
+        assert_eq!(s.action, StartupAction::Link { code: CODE.into() });
+        let s = parse_startup(&[exe.clone(), "--install".into(), "--silent".into()]);
+        assert_eq!(s.action, StartupAction::Normal, "không mã thì chỉ cài");
+        let s = parse_startup(&[exe.clone(), "--first-run".into(), "--background".into()]);
+        assert!(s.first_run && s.background && !s.silent && !s.install);
+        assert!(!parse_startup(&["--first-run".into()]).first_run, "argv[0] không phải cờ");
+    }
+
+    #[test]
+    fn link_code_sai_dang_thi_tu_choi() {
+        let exe = "x.exe".to_string();
+        for bad in [vec!["--link-code"], vec!["--link-code", ""], vec!["--link-code", "ngan"], vec!["--link-code=ngan"], vec!["--link-code", "co khoang trang 1234567890123"]] {
+            let mut args = vec![exe.clone()];
+            args.extend(bad.iter().map(|s| s.to_string()));
+            assert_eq!(parse_args(&args), StartupAction::Rejected, "{bad:?}");
+        }
+        let long = "a".repeat(600);
+        assert_eq!(parse_args(&[exe, "--link-code".into(), long]), StartupAction::Rejected);
+    }
+
+    #[test]
+    fn lay_ma_ra_khoi_cau_truc() {
+        let mut startup = parse_startup(&["x.exe".into(), "--link-code".into(), CODE.into(), "--silent".into()]);
+        let code = startup.take_link_code().expect("có mã");
+        assert_eq!(code.expose(), CODE);
+        assert_eq!(startup.action, StartupAction::Normal, "mã không còn nằm trong cấu trúc");
+        assert!(startup.take_link_code().is_none());
+        let mut show = parse_startup(&["x.exe".into(), "--show".into()]);
+        assert!(show.take_link_code().is_none());
+        assert_eq!(show.action, StartupAction::ShowWindow, "việc khác được giữ nguyên");
+    }
+
+    #[test]
+    fn tach_ma_tu_ten_tep() {
+        let code = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdE"; // 43 ký tự base64url
+        assert_eq!(code.len(), 43);
+        for name in [
+            format!("SVN-ERP-Assistant-{code}.exe"),
+            format!("SVN-ERP-Assistant-{code} (1).exe"),
+            format!("SVN-ERP-Assistant-{code} (12).exe"),
+            format!("SVN-ERP-Assistant-{code}(1).exe"),
+            format!("SVN-ERP-Assistant-{code}.EXE"),
+            format!("svn-erp-assistant-{code}.exe"),
+            format!("SVN-ERP-Assistant-{code}"),
+            format!("C:\\Users\\An\\Downloads\\SVN-ERP-Assistant-{code} (1).exe"),
+            format!("/home/an/SVN-ERP-Assistant-{code}.exe"),
+        ] {
+            assert_eq!(code_from_exe_name(&name).as_deref(), Some(code), "{name:?}");
+        }
+        // mã kết thúc bằng dấu gạch vẫn là một phần của mã
+        let dashed = "AbCdEfGhIjKlMnOpQrStUvWx-_";
+        assert_eq!(code_from_exe_name(&format!("SVN-ERP-Assistant-{dashed}.exe")).as_deref(), Some(dashed));
+    }
+
+    #[test]
+    fn ten_tep_khong_co_ma_hop_le() {
+        let ok = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdE";
+        for name in [
+            "erp-assistant.exe".to_string(),
+            "SVN-ERP-Assistant.exe".to_string(),
+            "SVN-ERP-Assistant-.exe".to_string(),
+            "SVN-ERP-Assistant-ngan.exe".to_string(),                       // dưới 20 ký tự
+            format!("SVN-ERP-Assistant-{}.exe", "a".repeat(19)),
+            format!("SVN-ERP-Assistant-{}.exe", "a".repeat(201)),           // quá dài: không cắt bớt
+            format!("SVN-ERP-Assistant-{ok}!.exe"),                          // ký tự lạ dính liền
+            format!("SVN-ERP-Assistant-{ok}é.exe"),
+            format!("SVN-ERP-Assistant-{ok}+x.exe"),
+            format!("Setup-SVN-ERP-Assistant-{ok}.exe"),                     // không đứng đầu tên
+            format!("SVN_ERP_Assistant_{ok}.exe"),
+            String::new(),
+        ] {
+            assert_eq!(code_from_exe_name(&name), None, "{name:?}");
+        }
+        // ranh giới
+        assert!(code_from_exe_name(&format!("SVN-ERP-Assistant-{}.exe", "a".repeat(20))).is_some());
+        assert!(code_from_exe_name(&format!("SVN-ERP-Assistant-{}.exe", "a".repeat(200))).is_some());
+    }
+
+    #[test]
     fn chuyen_tiep_giua_hai_ban_chay() {
         assert_eq!(parse_forward("show\n"), StartupAction::ShowWindow);
         assert_eq!(parse_forward(&format!("link {CODE}\n")), StartupAction::Link { code: CODE.into() });
@@ -144,12 +303,5 @@ mod tests {
         assert_eq!(parse_forward(&encode_forward(&action).unwrap()), action);
         assert_eq!(encode_forward(&StartupAction::Rejected), None);
         assert_eq!(parse_forward(&encode_forward(&StartupAction::Normal).unwrap()), StartupAction::ShowWindow, "chạy lại app thì đưa cửa sổ lên");
-    }
-
-    #[test]
-    fn co_first_run() {
-        assert!(is_first_run(&["x.exe".into(), "--first-run".into()]));
-        assert!(!is_first_run(&["--first-run".into()]), "argv[0] không phải cờ");
-        assert!(!is_first_run(&["x.exe".into(), "--background".into()]));
     }
 }

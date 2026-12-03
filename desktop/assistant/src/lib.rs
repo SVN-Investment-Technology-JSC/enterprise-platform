@@ -13,5 +13,6 @@ pub mod model;
 pub mod policy;
 pub mod protocol;
 pub mod realtime;
+pub mod secret;
 pub mod settings;
 pub mod store;
