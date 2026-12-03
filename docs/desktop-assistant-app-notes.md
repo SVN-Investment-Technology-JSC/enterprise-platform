@@ -121,6 +121,17 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
   (tối đa 14°, tắt dần, xê dịch ngang < 1px logic), huy hiệu nảy 18% trong 300ms đầu; vẽ bằng `WM_TIMER` 16ms chỉ trong lúc rung rồi tắt
   bộ đếm. Cỡ cửa sổ không đổi khi rung.
 
+### Thông báo CŨ (trước khi liên kết) và trạng thái đã đọc (hợp đồng 3b)
+
+- `Notice.read` (vắng = chưa đọc). Mục mới về mà `read: true` → vào kho là đã đọc (không tính chưa đọc, không toast, không rung). Mục đã có
+  trên máy mà server báo `read: true` (qua bù, trang cũ hơn hay socket) → đánh dấu đã đọc. Một chiều: không bao giờ biến đã đọc thành chưa đọc.
+- Lần đồng bộ ĐẦU (máy chưa có con trỏ: vừa liên kết/chuyển tài khoản) chỉ cập nhật số, không toast tóm tắt. Các lần bù sau: tóm tắt "Bạn có
+  N thông báo mới" chỉ đếm mục chưa đọc phát sinh trong 24 giờ. Không bao giờ toast từng mục bù.
+- Rung: thay đổi số do phần bù lặng lẽ (lần đầu, mục cũ/đã đọc, trang cũ hơn) không rung (`quiet_seq` trong ảnh chụp); tin mới thật qua socket
+  vẫn toast/rung như cũ. Danh sách sắp theo `occurredAt` nên mục cũ về sau vẫn nằm đúng chỗ.
+- Lưu ý: bù dùng `after` = mục cuối máy đã có, nên trạng thái đã đọc của mục CŨ hơn con trỏ chỉ được cập nhật khi máy tải lại mục đó (cuộn
+  xuống lấy trang cũ hơn) hoặc khi server gửi lại.
+
 ### Cờ và mã thoát mới
 
 `--update` (cùng `--install --silent`): bộ cài tự cập nhật. Mã thoát thêm: **8** cài ngầm xong nhưng máy chưa có WebView2 và không cài

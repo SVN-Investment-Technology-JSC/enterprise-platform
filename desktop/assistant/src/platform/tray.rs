@@ -137,6 +137,7 @@ struct App {
     was_linked: bool,
     /// Quyết định rung biểu tượng khi số chưa đọc tăng.
     shake: ShakeGate,
+    last_quiet_seq: u64,
     chat_focused: bool,
     /// Đã có trang chat chạy được thì giữ thẻ "ready"; lỗi gần nhất khi xin phiên.
     chat_error: Option<String>,
@@ -205,7 +206,10 @@ impl App {
             .as_ref()
             .filter(|w| w.is_visible() && winsys::foreground_root() == w.hwnd() && !self.panel.settings_open)
             .map(|_| self.panel.tab);
-        let context = ShakeContext { enabled: snapshot.shake, animations: winsys::animations_enabled(), viewing, chat_live: snapshot.chat_unread.live };
+        let quiet = snapshot.quiet_seq != self.last_quiet_seq;
+        self.last_quiet_seq = snapshot.quiet_seq;
+        let context =
+            ShakeContext { enabled: snapshot.shake, animations: winsys::animations_enabled(), viewing, chat_live: snapshot.chat_unread.live, quiet };
         if self.shake.observe(counts, context, erp_assistant::clock::now_millis()) {
             if let Some(bubble) = &self.bubble {
                 bubble.shake();
@@ -1016,6 +1020,7 @@ pub fn run() {
         dot: false,
         was_linked: true,
         shake: ShakeGate::default(),
+        last_quiet_seq: 0,
         chat_focused: false,
         chat_error: None,
         save_size_at: None,
