@@ -122,7 +122,7 @@ body {
  */
 .bg-blue-600,
 .bg-blue-700,
-.bg-\[\var(--ept-info-900, #021E73)\] {
+.bg-\[\#021E73\] {
   background: linear-gradient(135deg, var(--ept-accent, #ffc90a), var(--ept-accent-strong, #d9ab00));
   color: var(--ept-primary-contrast, #1a1a1a);
   border-color: var(--ept-accent-strong, #d9ab00);
