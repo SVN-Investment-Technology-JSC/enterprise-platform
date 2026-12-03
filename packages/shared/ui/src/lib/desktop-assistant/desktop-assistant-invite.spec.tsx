@@ -76,6 +76,7 @@ describe('DesktopAssistantInvite', () => {
     const { unmount } = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
     expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.getByRole('status').textContent).toMatch(/nhắc lại sau 14 ngày/);
     const state = readInviteState('u1');
     expect(inviteSuppressed(state, Date.now())).toBe(true);
     expect(inviteSuppressed(state, Date.now() + 15 * 24 * 60 * 60 * 1000)).toBe(false);
@@ -112,6 +113,9 @@ describe('DesktopAssistantInvite', () => {
     const { unmount } = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Không hỏi lại' }));
     expect(screen.queryByRole('complementary')).toBeNull();
+    // Nói rõ cài lại ở đâu khi cần.
+    expect(screen.getByRole('status').textContent).toMatch(/không hỏi lại.*Tài khoản → Trợ lý thông báo cho Windows/);
+    expect(screen.getByRole('link', { name: /Trợ lý thông báo cho Windows/ }).getAttribute('href')).toBe('/account/desktop-assistant');
     unmount();
     mount();
     await act(async () => undefined);
