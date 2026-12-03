@@ -114,8 +114,19 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     expect(result.status).toBe('approved');
     expect((await service.listDevices(tenantId, userId)).some((device) => device.deviceName === 'MAY-WEB')).toBe(true);
 
+    // Mã cài tự động còn dùng được cho tới khi đổi hoặc hết hạn; kiểm tra không tiêu thụ mã.
+    const live = await service.createPreapprovedLink(tenantId, userId);
+    expect(await service.isInstallCodeLive(live.deviceCode)).toBe(true);
+    expect(await service.isInstallCodeLive(live.deviceCode)).toBe(true);
+    expect(await service.isInstallCodeLive('không hợp lệ!')).toBe(false);
+    expect(await service.isInstallCodeLive('x'.repeat(43))).toBe(false);
+    await service.exchange(live.deviceCode, { deviceName: 'MAY-LIVE' });
+    expect(await service.isInstallCodeLive(live.deviceCode)).toBe(false);
+
     const late = await service.createPreapprovedLink(tenantId, userId);
+    expect(await service.isInstallCodeLive(late.deviceCode)).toBe(true);
     advance(901);
+    expect(await service.isInstallCodeLive(late.deviceCode)).toBe(false);
     expect(await service.exchange(late.deviceCode)).toEqual({ status: 'expired' });
   });
 

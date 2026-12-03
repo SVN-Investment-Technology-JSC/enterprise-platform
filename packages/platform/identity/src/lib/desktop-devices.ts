@@ -209,6 +209,17 @@ export class DesktopDevicesService {
     if (!result.rowCount) throw new DesktopLinkError('NOT_FOUND', 'Mã liên kết không đúng hoặc đã hết hạn.');
   }
 
+  /** Mã cài tự động còn dùng được (đã duyệt sẵn, chưa đổi, chưa hết hạn)? Không tiêu thụ mã. */
+  async isInstallCodeLive(deviceCode: unknown): Promise<boolean> {
+    if (typeof deviceCode !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(deviceCode)) return false;
+    const found = await this.db.query(
+      `SELECT 1 FROM identity_schema.desktop_link_requests
+        WHERE device_code_hash = $1 AND status = 'approved' AND expires_at > $2::timestamptz`,
+      [hashSecret(deviceCode), this.now().toISOString()],
+    );
+    return (found.rowCount ?? 0) > 0;
+  }
+
   /**
    * App hỏi kết quả bằng mã bí mật. Đã duyệt thì tạo máy và trả khoá MỘT lần (yêu cầu chuyển sang `consumed`; hỏi lại sau đó
    * coi như hết hạn). Dùng khoá hàng để hai lần hỏi cùng lúc không tạo hai máy.

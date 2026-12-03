@@ -2,6 +2,7 @@ import { HttpException, NotFoundException, UnauthorizedException } from '@nestjs
 import type { Request } from 'express';
 import { DesktopDevicesController, SlidingWindowLimiter } from './desktop-devices.controller.js';
 import { DesktopLinkError, type DesktopDevicesService } from './desktop-devices.js';
+import { InstallerUnavailableError } from './desktop-installer.js';
 import type { PlatformIdentityService } from './platform-identity.service.js';
 
 jest.mock('./platform-identity.service.js', () => ({ PlatformIdentityService: class {} }));
@@ -20,6 +21,7 @@ function build() {
     describeLinkRequest: jest.fn().mockResolvedValue({ userCode: 'ABCD-2345' }),
     decide: jest.fn().mockResolvedValue(undefined),
     createPreapprovedLink: jest.fn().mockResolvedValue({ deviceCode: 'pre', expiresIn: 900 }),
+    isInstallCodeLive: jest.fn().mockResolvedValue(true),
     listDevices: jest.fn().mockResolvedValue([]),
     revoke: jest.fn().mockResolvedValue(true),
     verifyDevice: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1' }),
@@ -71,7 +73,11 @@ describe('DesktopDevicesController', () => {
     await controller.approve({ userCode: 'ABCD-2345', approve: false }, request(signedIn));
     expect(devices.decide).toHaveBeenLastCalledWith('tenant-1', 'user-1', 'ABCD-2345', false);
     await expect(controller.linkCode(request({ cookies: signedIn.cookies }))).rejects.toMatchObject({ status: 403 });
-    await expect(controller.linkCode(request(signedIn))).resolves.toEqual({ deviceCode: 'pre', expiresIn: 900 });
+    await expect(controller.linkCode(request(signedIn))).resolves.toEqual({
+      deviceCode: 'pre',
+      expiresIn: 900,
+      downloadUrl: '/api/auth/v1/desktop/installer?code=pre',
+    });
   });
 
   it('phiên hết hạn thì từ chối; gỡ máy không có thì 404', async () => {
@@ -82,6 +88,39 @@ describe('DesktopDevicesController', () => {
     await expect(controller.revoke('d9', request(signedIn))).rejects.toBeInstanceOf(NotFoundException);
     await expect(controller.revoke('d1', request(signedIn))).resolves.toBeUndefined();
     expect(devices.revoke).toHaveBeenLastCalledWith('tenant-1', 'user-1', 'd1');
+  });
+
+  it('tải file cài đặt: tên file mang mã, mã sai/hết hạn thì 404, nơi phát hành chưa có bản thì 503, bị giới hạn tần suất', async () => {
+    const { controller, devices } = build();
+    const code = 'A'.repeat(43);
+    const headers: Record<string, string> = {};
+    const sent: Buffer[] = [];
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn().mockImplementation((name: string, value: string) => {
+        headers[name] = value;
+        return response;
+      }),
+      end: jest.fn().mockImplementation((bytes: Buffer) => sent.push(bytes)),
+    };
+    const asResponse = response as unknown as import('express').Response;
+    const installer = { get: jest.fn().mockResolvedValue(Buffer.from('MZ-binary')) };
+    (controller as unknown as { installer: typeof installer }).installer = installer;
+
+    await controller.download(code, request(), asResponse);
+    expect(headers['Content-Disposition']).toBe(`attachment; filename="SVN-ERP-Assistant-${code}.exe"`);
+    expect(headers['Cache-Control']).toBe('no-store');
+    expect(sent[0].toString()).toBe('MZ-binary');
+
+    devices.isInstallCodeLive.mockResolvedValueOnce(false);
+    await expect(controller.download('sai', request(), asResponse)).rejects.toBeInstanceOf(NotFoundException);
+    expect(installer.get).toHaveBeenCalledTimes(1);
+
+    installer.get.mockRejectedValueOnce(new InstallerUnavailableError('chưa phát hành'));
+    await expect(controller.download(code, request(), asResponse)).rejects.toMatchObject({ status: 503 });
+
+    for (let index = 0; index < 60; index += 1) await controller.download(code, request({ ip: '10.9.9.9' }), asResponse).catch(() => undefined);
+    await expect(controller.download(code, request({ ip: '10.9.9.9' }), asResponse)).rejects.toMatchObject({ status: 429 });
   });
 
   it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {

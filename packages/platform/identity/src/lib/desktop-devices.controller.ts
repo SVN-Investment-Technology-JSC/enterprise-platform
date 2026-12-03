@@ -11,11 +11,14 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { DesktopDevicesService, DesktopLinkError, type LinkRequestInput } from './desktop-devices.js';
+import { DesktopInstallerSource, InstallerUnavailableError, installerFileName } from './desktop-installer.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
 
 const ACCESS_COOKIE = 'ep_access';
@@ -77,6 +80,8 @@ export class DesktopDevicesController {
   private readonly tokenLimiter = new SlidingWindowLimiter(400, 10 * 60_000);
   private readonly verifyLimiter = new SlidingWindowLimiter(1_200, 60_000);
   private readonly decideLimiter = new SlidingWindowLimiter(30, 10 * 60_000);
+  private readonly installerLimiter = new SlidingWindowLimiter(60, 10 * 60_000);
+  private readonly installer = new DesktopInstallerSource();
 
   constructor(
     private readonly devices: DesktopDevicesService,
@@ -136,10 +141,37 @@ export class DesktopDevicesController {
     const principal = await this.principal(request, true);
     this.throttle(this.decideLimiter, request);
     try {
-      return await this.devices.createPreapprovedLink(principal.tenantId, principal.userId);
+      const link = await this.devices.createPreapprovedLink(principal.tenantId, principal.userId);
+      // Đường tải file cài đặt mang sẵn mã trong tên file: chạy file là tự cài và tự liên kết (hợp đồng, mục 1d).
+      return { ...link, downloadUrl: `/api/auth/v1/desktop/installer?code=${encodeURIComponent(link.deviceCode)}` };
     } catch (error) {
       return httpError(error);
     }
+  }
+
+  /**
+   * Tải file cài đặt trợ lý, tên file chứa mã liên kết của người vừa bấm "Cài". Mã là bằng chứng quyền tải (không cần cookie vì
+   * trình duyệt tải bằng một lần mở đường dẫn); mã sai/hết hạn thì 404 để không ai dùng máy chủ làm kho tải công khai.
+   */
+  @Get('installer')
+  async download(@Query('code') code: string | undefined, @Req() request: Request, @Res() response: Response): Promise<void> {
+    this.throttle(this.installerLimiter, request);
+    if (!(await this.devices.isInstallCodeLive(code))) throw new NotFoundException('Mã cài đặt không đúng hoặc đã hết hạn. Hãy bấm "Cài trợ lý" lại trên web.');
+    let bytes: Buffer;
+    try {
+      bytes = await this.installer.get();
+    } catch (error) {
+      if (error instanceof InstallerUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw error;
+    }
+    response
+      .status(200)
+      .setHeader('Content-Type', 'application/vnd.microsoft.portable-executable')
+      .setHeader('Content-Length', String(bytes.length))
+      .setHeader('Content-Disposition', `attachment; filename="${installerFileName(code as string)}"`)
+      .setHeader('Cache-Control', 'no-store')
+      .setHeader('X-Content-Type-Options', 'nosniff')
+      .end(bytes);
   }
 
   @Get('devices')
