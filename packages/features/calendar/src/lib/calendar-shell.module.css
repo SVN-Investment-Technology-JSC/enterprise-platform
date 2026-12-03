@@ -18,7 +18,7 @@
   box-sizing: border-box;
   width: 160px;
   padding: 8px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
   border-radius: 12px;
   background: #fff;
   align-self: flex-start;
@@ -32,7 +32,7 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #4b5563;
+  color: var(--ept-neutral-600, #4b5563);
   font: inherit;
   font-weight: 600;
   text-align: left;
@@ -40,12 +40,12 @@
 }
 
 .sideTab:hover {
-  background: #f4f6f9;
+  background: var(--ept-neutral-100, #f4f6f9);
 }
 
 .sideTabActive {
   background: color-mix(in srgb, var(--ept-accent, #ffc90a) 16%, transparent);
-  color: #18181b;
+  color: var(--ept-primary-contrast, #18181b);
 }
 
 .main {
@@ -95,7 +95,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
   border-radius: 12px;
   background: #fff;
   overflow: hidden;
@@ -111,8 +111,8 @@
   gap: 6px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-600, #475569);
   font-size: var(--fs-caption, 12px);
 }
 
@@ -123,7 +123,7 @@
   z-index: 20;
   padding: 8px 16px;
   border-radius: 8px;
-  background: #0f172a;
+  background: var(--ept-neutral-900, #0f172a);
   color: #fff;
   font-size: calc(var(--fs-small, 13px) + 0.5px);
   transform: translateX(-50%);
@@ -138,7 +138,7 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
 }
 
 .loadingFull {

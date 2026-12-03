@@ -20,7 +20,7 @@
 
 .tabDescription {
   margin: 0 0 -4px;
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
   font-size: var(--fs-small, 13px);
 }
 
@@ -35,7 +35,7 @@
 }
 
 .dateDash {
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
 }
 
 .groupBy {
@@ -47,7 +47,7 @@
 }
 
 .daysLate {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -68,14 +68,14 @@
   height: 6px;
   overflow: hidden;
   border-radius: 9999px;
-  background: #eef2f7;
+  background: var(--ept-neutral-100, #eef2f7);
 }
 
 .bar {
   display: block;
   height: 100%;
   border-radius: 9999px;
-  background: #3b82f6;
+  background: var(--ept-info-400, #3b82f6);
 }
 
 /* ------------------------------------------------------------ Phễu */
@@ -116,7 +116,7 @@
   gap: 8px;
   height: 26px;
   border-radius: 6px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 }
 
 .funnelBar {
@@ -127,7 +127,7 @@
 .funnelCount {
   position: absolute;
   left: 10px;
-  color: #0f172a;
+  color: var(--ept-neutral-900, #0f172a);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -137,12 +137,12 @@
 .funnelNote {
   display: flex;
   flex-direction: column;
-  color: var(--ep-text-sub, #475569);
+  color: var(--ep-text-sub, var(--ept-neutral-600, #475569));
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-variant-numeric: tabular-nums;
 
   small {
-    color: var(--ep-text-muted, #64748b);
+    color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
     font-size: var(--fs-caption, 12px);
   }
 }
@@ -154,7 +154,7 @@
 }
 
 .stepPercent {
-  color: var(--ep-text-muted, #64748b);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
   font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
 }
@@ -164,7 +164,7 @@
 .summaryRow > td {
   padding: 10px 12px !important;
   border-top: 1px solid var(--ep-border-strong, #d5dbe3);
-  background: var(--ep-surface-soft, #f8fafc) !important;
+  background: var(--ep-surface-soft, var(--ept-neutral-50, #f8fafc)) !important;
   color: var(--ep-text, #18181b);
   font-weight: 700;
   font-variant-numeric: tabular-nums;

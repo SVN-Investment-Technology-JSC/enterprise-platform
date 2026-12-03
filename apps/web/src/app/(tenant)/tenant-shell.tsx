@@ -226,6 +226,7 @@ function ModuleBadge({ module }: { module: CatalogModule }) {
     () => (
       <span
         aria-hidden
+        data-ep-role="badge"
         className={`grid h-6 min-w-[34px] place-items-center rounded-md px-1 text-[12px] font-extrabold ${tint}`}
       >
         {abbr}

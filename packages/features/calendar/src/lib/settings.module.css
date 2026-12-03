@@ -35,8 +35,8 @@
   margin-left: 6px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-600, #475569);
   font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 600;
 }
@@ -57,14 +57,14 @@
   width: 44px;
   height: 36px;
   padding: 2px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   background: #fff;
   cursor: pointer;
 }
 
 .colorHex {
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font-size: var(--fs-small, 13px);
 }
 
@@ -94,7 +94,7 @@
   align-items: center;
   gap: 12px;
   padding: 12px 4px;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
 }
 
 .saveRow {

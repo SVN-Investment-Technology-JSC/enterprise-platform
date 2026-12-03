@@ -261,7 +261,7 @@
   }
 
   tbody tr:not(.groupRow):hover td {
-    background: #fafbfd;
+    background: var(--ept-neutral-50, #fafbfd);
   }
 }
 
@@ -505,7 +505,7 @@
     bottom: 6px;
     left: 0;
     width: 7px;
-    border: 1px solid #cfd5de;
+    border: 1px solid var(--ept-neutral-300, #cfd5de);
     border-right: 0;
     border-radius: 2px 0 0 2px;
   }
@@ -529,7 +529,7 @@
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    color: #1d4ed8;
+    color: var(--ept-info-600, #1d4ed8);
     text-decoration: underline;
   }
 
@@ -554,7 +554,7 @@
 
   display: inline-block;
   min-width: 0;
-  background: #f3f4f6;
+  background: var(--ept-neutral-100, #f3f4f6);
   color: ui.$muted;
   font-weight: 500;
 }

@@ -12,13 +12,13 @@
 .monthHead {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  border-bottom: 1px solid #e5e7eb;
-  background: #fafbfc;
+  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
+  background: var(--ept-neutral-50, #fafbfc);
 }
 
 .monthHeadCell {
   padding: 8px 10px;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-align: left;
@@ -29,7 +29,7 @@
 }
 
 .weekend {
-  color: #b45309;
+  color: var(--ept-warning-700, #b45309);
 }
 
 .monthBody {
@@ -44,7 +44,7 @@
   position: relative;
   flex: 1 0 auto;
   min-height: calc(var(--lane-h) * 4 + 34px);
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
 }
 
 .weekRow:last-child {
@@ -59,7 +59,7 @@
 }
 
 .dayBg {
-  border-right: 1px solid #eef0f3;
+  border-right: 1px solid var(--ept-neutral-100, #eef0f3);
   cursor: pointer;
 }
 
@@ -68,15 +68,15 @@
 }
 
 .dayBg:hover {
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 .weekendBg {
-  background-color: #fcfcfd;
+  background-color: var(--ept-neutral-50, #fcfcfd);
 }
 
 .otherMonth {
-  background: #f8fafc;
+  background: var(--ept-neutral-50, #f8fafc);
 }
 
 .weekFg {
@@ -98,7 +98,7 @@
 
 /* Ngày âm lịch, nhỏ và nhạt, ngay sau số ngày dương. */
 .lunar {
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 500;
   line-height: 1;
@@ -123,16 +123,16 @@
 }
 
 .dayNumber:hover {
-  background: #e2e8f0;
+  background: var(--ept-neutral-200, #e2e8f0);
 }
 
 .dimNumber {
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
 }
 
 .today,
 .today:hover {
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
   color: #fff;
 }
 
@@ -153,7 +153,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font: inherit;
   font-size: var(--fs-caption, 12px);
   font-weight: 600;
@@ -163,7 +163,7 @@
 }
 
 .moreBtn:hover {
-  background: #eff6ff;
+  background: var(--ept-neutral-100, #eff6ff);
 }
 
 /* ---------------------------------------------------------------- mục trên lưới */
@@ -213,7 +213,7 @@
 }
 
 .line:hover {
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
   filter: none;
 }
 
@@ -275,14 +275,14 @@
 
 .tgHead {
   display: flex;
-  border-bottom: 1px solid #e5e7eb;
-  background: #fafbfc;
+  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
+  background: var(--ept-neutral-50, #fafbfc);
 }
 
 .tgGutter {
   flex: none;
   width: 56px;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   font-size: calc(var(--fs-caption, 12px) - 0.5px);
 }
 
@@ -310,7 +310,7 @@
   align-items: center;
   gap: 2px;
   padding: 8px 4px;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
@@ -325,7 +325,7 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
   color: #fff;
 }
 
@@ -349,8 +349,8 @@
 
 .tgColumn {
   position: relative;
-  border-left: 1px solid #eef0f3;
-  background-image: linear-gradient(to bottom, #eef0f3 1px, transparent 1px);
+  border-left: 1px solid var(--ept-neutral-100, #eef0f3);
+  background-image: linear-gradient(to bottom, var(--ept-neutral-100, #eef0f3) 1px, transparent 1px);
   cursor: pointer;
 }
 
@@ -394,7 +394,7 @@
   left: 0;
   right: 0;
   height: 0;
-  border-top: 2px solid #ef4444;
+  border-top: 2px solid var(--ept-danger-400, #ef4444);
   pointer-events: none;
 }
 
@@ -409,7 +409,7 @@
 .agendaEmpty {
   margin: 0;
   padding: 40px 16px;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   text-align: center;
 }
 
@@ -420,14 +420,14 @@
 .agendaDayTitle {
   margin: 0 0 6px;
   padding-bottom: 6px;
-  border-bottom: 1px solid #eef0f3;
-  color: #334155;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
+  color: var(--ept-neutral-700, #334155);
   font-size: var(--fs-body, 14px);
   font-weight: 700;
 }
 
 .agendaToday {
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
 }
 
 .agendaList {
@@ -454,7 +454,7 @@
 }
 
 .agendaRow:hover {
-  background: #f4f6f9;
+  background: var(--ept-neutral-100, #f4f6f9);
 }
 
 .agendaBar {
@@ -466,7 +466,7 @@
 .agendaTime {
   flex: none;
   width: 150px;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font-size: var(--fs-small, 13px);
 }
 
@@ -482,7 +482,7 @@
 }
 
 .agendaMeta {
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 

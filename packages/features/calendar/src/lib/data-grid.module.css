@@ -1,6 +1,6 @@
 .wrap {
   overflow-x: auto;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
   border-radius: 8px;
 }
 
@@ -14,7 +14,7 @@
 .table th,
 .table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -23,14 +23,14 @@
 
 .table th {
   position: relative;
-  background: #f8fafc;
-  color: #334155;
+  background: var(--ept-neutral-50, #f8fafc);
+  color: var(--ept-neutral-700, #334155);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 700;
 }
 
 .table tbody tr:hover {
-  background: #fafbfc;
+  background: var(--ept-neutral-50, #fafbfc);
 }
 
 .sortBtn {
@@ -72,6 +72,6 @@
 
 .empty {
   padding: 24px 10px;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   text-align: center;
 }

@@ -6,6 +6,8 @@ import { useEffect } from 'react';
 export interface TenantThemeCss {
   readonly vars: Readonly<Record<string, string>>;
   readonly flags: readonly string[];
+  /** Tệp CSS @font-face của font đã chọn (`/fonts/<id>.css`); vắng với font hệ thống hoặc bản lưu cũ. */
+  readonly fonts?: readonly string[];
 }
 
 export const TENANT_THEME_CACHE_KEY = 'ep_ui_theme_v1';
@@ -14,6 +16,20 @@ export const TENANT_THEME_ENDPOINT = '/api/platform/v1/theme';
 
 let appliedVars: string[] = [];
 let appliedFlags: string[] = [];
+
+/** Chỉ nhận tệp CSS font tự lưu của chính hệ thống: không cho nạp CSS từ nơi khác dù cache bị sửa tay. */
+const FONT_CSS = /^\/fonts\/[a-z0-9-]+\.css$/;
+
+/** Nạp CSS của một font (một lần cho mỗi tệp); dùng cho xem trước trong trang Giao diện. */
+export function ensureFontCss(href: string, root: Document = document): void {
+  if (!FONT_CSS.test(href)) return;
+  if (root.head.querySelector(`link[data-ep-font-css="${href}"]`)) return;
+  const link = root.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  link.setAttribute('data-ep-font-css', href);
+  root.head.appendChild(link);
+}
 
 /** Chỉ nhận biến CSS và cờ có tên an toàn (phòng cache localStorage bị sửa tay). */
 const VAR_NAME = /^--[a-z][a-z0-9-]*$/;
@@ -26,6 +42,15 @@ export function applyTenantTheme(css: TenantThemeCss | null | undefined, root: H
   for (const flag of appliedFlags) root.removeAttribute(`data-ep-${flag}`);
   appliedVars = [];
   appliedFlags = [];
+  // Font tự lưu: giữ đúng các tệp đang cần (bỏ tệp của font đã đổi đi).
+  const wantedFonts = new Set((css?.fonts ?? []).filter((href) => FONT_CSS.test(href)));
+  root.ownerDocument.head.querySelectorAll<HTMLLinkElement>('link[data-ep-font-css][data-ep-font-applied]').forEach((link) => {
+    if (!wantedFonts.has(link.getAttribute('data-ep-font-css') ?? '')) link.remove();
+  });
+  for (const href of wantedFonts) {
+    ensureFontCss(href, root.ownerDocument);
+    root.ownerDocument.head.querySelector(`link[data-ep-font-css="${href}"]`)?.setAttribute('data-ep-font-applied', '');
+  }
   if (!css) return;
   for (const [name, value] of Object.entries(css.vars ?? {})) {
     if (!VAR_NAME.test(name) || typeof value !== 'string' || !VAR_VALUE.test(value)) continue;

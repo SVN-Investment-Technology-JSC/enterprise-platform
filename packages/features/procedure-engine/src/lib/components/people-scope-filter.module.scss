@@ -12,20 +12,20 @@
   border: 1px solid #d6dbe2;
   border-radius: 8px;
   background: #fff;
-  color: #1f2937;
+  color: var(--ept-neutral-800, #1f2937);
   font: inherit;
   font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   &:hover {
-    background: #f1f3f6;
+    background: var(--ept-neutral-100, #f1f3f6);
   }
 }
 
 .buttonActive {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: var(--ept-info-500, #2563eb);
+  background: var(--ept-neutral-100, #eff6ff);
+  color: var(--ept-info-600, #1d4ed8);
 }
 
 .label {
@@ -57,20 +57,20 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb);
   font-size: var(--fs-small, 13px);
 }
 
 .clear {
   border: 0;
   background: transparent;
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
   font: inherit;
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
   cursor: pointer;
 
   &:disabled {
-    color: #9ca3af;
+    color: var(--ept-neutral-400, #9ca3af);
     cursor: default;
   }
 }

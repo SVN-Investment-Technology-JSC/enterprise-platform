@@ -8,22 +8,22 @@
 @mixin ep-tokens {
   --ep-accent: var(--ept-accent, #ffc90a);
   --ep-accent-strong: var(--ept-accent-strong, #d9ab00);
-  --ep-accent-text: #8a6400;
+  --ep-accent-text: var(--ept-primary-800, #8a6400);
   --ep-accent-soft: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
   --ep-accent-glow: color-mix(in srgb, var(--ept-accent, #ffc90a) 28%, transparent);
   --ep-bg: var(--ept-bg, #f6f7f9);
   --ep-surface: var(--ept-surface, #ffffff);
-  --ep-surface-soft: #fafbfc;
-  --ep-hover: #f4f6f9;
+  --ep-surface-soft: var(--ept-neutral-50, #fafbfc);
+  --ep-hover: var(--ept-neutral-100, #f4f6f9);
   --ep-border: var(--ept-border, #eef0f3);
-  --ep-line: #f1f3f6;
+  --ep-line: var(--ept-neutral-100, #f1f3f6);
   --ep-border-strong: var(--ept-border-strong, #e5e7eb);
   --ep-text: var(--ept-text, #18181b);
   --ep-text-sub: var(--ept-text-sub, #4b5563);
   --ep-text-muted: var(--ept-text-muted, #6b7280);
   --ep-link: var(--ept-link, #1d4ed8);
-  --ep-danger: #b91c1c;
-  --ep-success: #047857;
+  --ep-danger: var(--ept-danger-600, #b91c1c);
+  --ep-success: var(--ept-success-700, #047857);
   --ep-radius-sm: 6px;
   --ep-radius: 8px;
   --ep-radius-md: 10px;
@@ -86,15 +86,15 @@
 }
 
 .alert {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--ept-danger-100, #fecaca);
+  background: var(--ept-danger-50, #fef2f2);
   color: var(--ep-danger);
 }
 
 .notice {
   border-color: rgb(217 171 0 / 35%);
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
 }
 
 .muted {
@@ -181,12 +181,12 @@
 
 .buttonDanger {
   align-self: flex-start;
-  border: 1px solid #fecaca;
-  background: #fef2f2;
+  border: 1px solid var(--ept-danger-100, #fecaca);
+  background: var(--ept-danger-50, #fef2f2);
   color: var(--ep-danger);
 
   &:hover:not(:disabled) {
-    border-color: #f87171;
+    border-color: var(--ept-danger-300, #f87171);
   }
 }
 
@@ -217,7 +217,7 @@
   border: 1px solid var(--ep-border);
   border-radius: var(--ep-radius);
   background: var(--ep-surface);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -288,7 +288,7 @@
 
 .countPill {
   background: var(--ep-line);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
 }
 
 .countBadge {
@@ -311,16 +311,16 @@
 
 .badgeCustomer {
   background: rgb(59 130 246 / 15%);
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
 }
 
 .badgeLocked {
   background: rgb(245 158 11 / 18%);
-  color: #92400e;
+  color: var(--ept-warning-800, #92400e);
 }
 
 .badgeWarn {
-  background: #fef2f2;
+  background: var(--ept-danger-50, #fef2f2);
   color: var(--ep-danger);
 }
 
@@ -366,7 +366,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
 }
 
 .loadTrack {
@@ -383,7 +383,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
 }
 
 .avatar {
@@ -470,8 +470,8 @@
 }
 
 .statDanger {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--ept-danger-100, #fecaca);
+  background: var(--ept-danger-50, #fef2f2);
 }
 
 .statValue {
@@ -555,7 +555,7 @@
   margin: 0;
   padding: 12px 14px;
   border-left: 1px solid var(--ep-border-strong);
-  background: linear-gradient(135deg, #eef4ff 0%, #f7f9ff 55%, #fffbea 100%);
+  background: linear-gradient(135deg, var(--ept-neutral-100, #eef4ff) 0%, var(--ept-neutral-50, #f7f9ff) 55%, var(--ept-primary-50, #fffbea) 100%);
 
   @media (width <=720px) {
     border-top: 1px solid var(--ep-border-strong);
@@ -564,7 +564,7 @@
 }
 
 .transportExternal {
-  background: linear-gradient(135deg, #f3f5f8 0%, #fafbfc 100%);
+  background: linear-gradient(135deg, var(--ept-neutral-100, #f3f5f8) 0%, var(--ept-neutral-50, #fafbfc) 100%);
 }
 
 .transportHead {
@@ -604,18 +604,18 @@
 }
 
 .toneOk {
-  background: #d1fae5;
-  color: #047857;
+  background: var(--ept-success-100, #d1fae5);
+  color: var(--ept-success-700, #047857);
 }
 
 .toneWait {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
 }
 
 .toneBad {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--ept-danger-50, #fee2e2);
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .transportChips {
@@ -633,7 +633,7 @@
 
   svg {
     flex: none;
-    color: #1d4ed8;
+    color: var(--ept-info-600, #1d4ed8);
   }
 }
 
@@ -648,7 +648,7 @@
   margin: 12px 0 0;
   padding-top: 12px;
   border-top: 1px solid var(--ep-line);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: calc(var(--fs-small, 13px) + 0.5px);
   line-height: 1.7;
   white-space: pre-wrap;
@@ -722,7 +722,7 @@
   padding: 8px 12px;
   border-radius: var(--ep-radius);
   background: rgb(245 158 11 / 14%);
-  color: #92400e;
+  color: var(--ept-warning-800, #92400e);
   font-size: var(--fs-small, 13px);
   line-height: 1.55;
 }
@@ -761,7 +761,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: var(--fs-small, 13px);
 
   input[type='checkbox'] {
@@ -887,7 +887,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--ep-accent-strong, #1d4ed8);
+  color: var(--ep-accent-strong, var(--ept-info-600, #1d4ed8));
   font-size: var(--fs-small, 13px);
   text-align: left;
   cursor: pointer;
@@ -907,7 +907,7 @@
   height: var(--group-head-height, 40px);
   background: var(--ep-surface-soft);
   /* Đường kẻ đậm hơn hàng thường để các nhóm tách bạch nhau. */
-  border-top: 2px solid #cbd5e1;
+  border-top: 2px solid var(--ept-neutral-300, #cbd5e1);
   font-size: var(--fs-small, 13px);
   font-weight: 700;
   letter-spacing: 0;
@@ -926,7 +926,7 @@
 .groupRow td {
   height: 40px;
   background: var(--ep-surface-soft);
-  border-top: 2px solid #cbd5e1;
+  border-top: 2px solid var(--ept-neutral-300, #cbd5e1);
   font-size: var(--fs-small, 13px);
 
   .groupCounts {
@@ -938,7 +938,7 @@
    dòng đầu bảng cắt mất. Giữ vạch đậm cho mọi nhóm đứng sau nhóm đầu tiên. */
 .table tbody + tbody tr.groupRow:first-child th,
 .table tbody + tbody tr.groupRow:first-child td {
-  border-top: 2px solid #cbd5e1;
+  border-top: 2px solid var(--ept-neutral-300, #cbd5e1);
 }
 
 .groupSummaryText {
@@ -958,7 +958,7 @@
 }
 
 .groupOverdue {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-weight: 700;
 }
 
@@ -1017,7 +1017,7 @@
 
   &:hover,
   &:hover svg {
-    color: var(--group-head-hover, #1d4ed8);
+    color: var(--group-head-hover, var(--ept-info-600, #1d4ed8));
   }
 }
 
@@ -2389,7 +2389,7 @@
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-family: inherit;
   font-size: var(--fs-body, 14px);
   font-weight: 500;
@@ -2697,7 +2697,7 @@
 }
 
 .treeOverdue {
-  background: #fef2f2;
+  background: var(--ept-danger-50, #fef2f2);
   color: var(--ep-danger);
 }
 
@@ -2705,7 +2705,7 @@
 // module Quy trình — là việc cần làm tiếp, không phải lỗi hỏng dữ liệu.
 .treePending {
   background: rgb(245 158 11 / 16%);
-  color: #92400e;
+  color: var(--ept-warning-800, #92400e);
 }
 
 .treeUnread {
@@ -2717,7 +2717,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #dc2626;
+  background: var(--ept-danger-500, #dc2626);
   color: #ffffff;
   font-size: calc(var(--fs-caption, 12px) - 1.5px);
   font-weight: 700;
@@ -2773,7 +2773,7 @@
   color: var(--ep-danger);
 
   &:hover {
-    background: #fef2f2;
+    background: var(--ept-danger-50, #fef2f2);
   }
 }
 
@@ -2930,7 +2930,7 @@
   }
 
   button:disabled {
-    color: #9ca3af;
+    color: var(--ept-neutral-400, #9ca3af);
     cursor: not-allowed;
   }
 }
@@ -3210,7 +3210,7 @@
   border-radius: inherit;
   border-bottom-right-radius: 0;
   border-bottom-left-radius: 0;
-  background: #e5e8ed;
+  background: var(--ept-neutral-200, #e5e8ed);
 
   h3 {
     margin: 0;
@@ -3231,7 +3231,7 @@
     border: 0;
     border-radius: var(--ep-radius);
     background: rgb(239 68 68 / 10%);
-    color: #ef4444;
+    color: var(--ept-danger-400, #ef4444);
     cursor: pointer;
     transition:
       background-color 0.15s ease,
@@ -3239,7 +3239,7 @@
 
     &:hover {
       background: rgb(239 68 68 / 20%);
-      color: #dc2626;
+      color: var(--ept-danger-500, #dc2626);
     }
   }
 }
@@ -3340,20 +3340,20 @@
 
   .buttonDanger {
     align-self: auto;
-    border-color: #dc2626;
-    background: #dc2626;
+    border-color: var(--ept-danger-500, #dc2626);
+    background: var(--ept-danger-500, #dc2626);
     color: #fff;
 
     &:hover:not(:disabled) {
-      border-color: #b91c1c;
-      background: #b91c1c;
+      border-color: var(--ept-danger-600, #b91c1c);
+      background: var(--ept-danger-600, #b91c1c);
     }
   }
 }
 
 .buttonPrimary.confirmWarning {
-  border-color: #d97706;
-  background: #f59e0b;
+  border-color: var(--ept-warning-600, #d97706);
+  background: var(--ept-warning-500, #f59e0b);
 }
 
 /*
@@ -3526,7 +3526,7 @@
 }
 
 .fieldRequired {
-  color: #dc2626;
+  color: var(--ept-danger-500, #dc2626);
 }
 
 
@@ -3566,7 +3566,7 @@
   border: 1px solid rgb(217 171 0 / 45%);
   border-radius: 999px;
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 
   button {
@@ -3617,15 +3617,15 @@
 }
 
 .assigneeTagIn {
-  border-color: #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: var(--ept-info-200, #bfdbfe);
+  background: var(--ept-neutral-100, #eff6ff);
+  color: var(--ept-info-600, #1d4ed8);
 }
 
 .assigneeTagOut {
   border-color: rgb(217 171 0 / 45%);
-  background: #fff8db;
-  color: #5c4500;
+  background: var(--ept-primary-100, #fff8db);
+  color: var(--ept-primary-900, #5c4500);
 }
 
 // Ô chọn nhiều người theo dự án (ProjectPeoplePicker): danh sách mở ngay dưới ô tìm, không nổi lên trên hộp thoại.
@@ -3665,7 +3665,7 @@
   margin-top: 4px;
   border-top: 1px solid var(--ep-border);
   border-radius: 0;
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
   font-size: var(--fs-small, 13px);
   font-weight: 600;
 }
@@ -3700,7 +3700,7 @@
   border: 1px solid rgb(217 171 0 / 45%);
   border-radius: 999px;
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   white-space: nowrap;
@@ -3716,7 +3716,7 @@
     border: 1px solid var(--ep-border-strong);
     border-radius: 999px;
     background: var(--ep-surface);
-    color: #374151;
+    color: var(--ept-neutral-700, #374151);
     font-family: inherit;
     font-size: var(--fs-caption, 12px);
     font-weight: 600;
@@ -3804,7 +3804,7 @@
   padding: 0 7px;
   border-radius: 999px;
   background: var(--ep-line);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
 }
@@ -3860,7 +3860,7 @@
   padding: 16px 0;
   border: 2px dashed var(--ep-border);
   border-radius: var(--ep-radius);
-  color: #9ca3af;
+  color: var(--ept-neutral-400, #9ca3af);
   font-size: var(--fs-caption, 12px);
   text-align: center;
 }
@@ -3899,7 +3899,7 @@
   overflow: hidden;
   border: 0;
   background: transparent;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-family: inherit;
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
   text-align: left;
@@ -4040,7 +4040,7 @@
 }
 
 .calendarCellWeekend {
-  background: #fcfcfd;
+  background: var(--ept-neutral-50, #fcfcfd);
 }
 
 .calendarCellMuted {
@@ -4103,7 +4103,7 @@
   width: 100%;
   padding: 3px 6px;
   border: 0;
-  border-left: 3px solid #2563eb;
+  border-left: 3px solid var(--ept-info-500, #2563eb);
   border-radius: 5px;
   background: var(--ep-line);
   color: var(--ep-text);
@@ -4261,7 +4261,7 @@
   right: 0;
   left: 0;
   height: 2px;
-  background: #dc2626;
+  background: var(--ept-danger-500, #dc2626);
 
   &::before {
     position: absolute;
@@ -4270,7 +4270,7 @@
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: #dc2626;
+    background: var(--ept-danger-500, #dc2626);
     content: '';
   }
 }
@@ -4463,7 +4463,7 @@
   font-size: calc(var(--fs-caption, 12px) - 0.5px);
 
   strong {
-    color: #3730a3;
+    color: var(--ept-info-700, #3730a3);
     font-size: calc(var(--fs-caption, 12px) + 0.5px);
   }
 
@@ -4741,7 +4741,7 @@
 
 // Lượt nhắc hợp lệ: chỉ đổi màu, không đổi độ đậm (xem ghi chú ở trên).
 .mentionTag {
-  color: #1677ff;
+  color: var(--ept-info-500, #1677ff);
 }
 
 // Gợi ý `@`: nổi ngay trên ô nhập (neo vào `.chatComposer`) để luồng tin không
@@ -5282,7 +5282,7 @@
   svg {
     position: absolute;
     left: 11px;
-    color: #9ca3af;
+    color: var(--ept-neutral-400, #9ca3af);
     pointer-events: none;
   }
 
@@ -5438,29 +5438,29 @@
 
 .fileTile {
   background: rgb(156 163 175 / 20%);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: calc(var(--fs-caption, 12px) - 3px);
   font-weight: 800;
   letter-spacing: 0.2px;
 
   &[data-tone='green'] {
     background: rgb(16 185 129 / 15%);
-    color: #047857;
+    color: var(--ept-success-700, #047857);
   }
 
   &[data-tone='blue'] {
     background: rgb(59 130 246 / 15%);
-    color: #1d4ed8;
+    color: var(--ept-info-600, #1d4ed8);
   }
 
   &[data-tone='red'] {
     background: rgb(239 68 68 / 13%);
-    color: #b91c1c;
+    color: var(--ept-danger-600, #b91c1c);
   }
 
   &[data-tone='orange'] {
     background: rgb(249 115 22 / 15%);
-    color: #c2410c;
+    color: var(--ept-warning-600, #c2410c);
   }
 
   &[data-tone='purple'] {
@@ -5517,13 +5517,13 @@
   align-items: center;
   gap: 5px;
   margin: 10px 0 0;
-  color: #92400e;
+  color: var(--ept-warning-800, #92400e);
   font-size: var(--fs-caption, 12px);
 }
 
 .detailHeading {
   margin: 18px 0 6px;
-  color: #15803d;
+  color: var(--ept-success-600, #15803d);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 700;
   letter-spacing: 0.8px;
@@ -5545,7 +5545,7 @@
   padding: 3px 4px 3px 8px;
   border-radius: 6px;
   background: rgb(59 130 246 / 12%);
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font-size: var(--fs-caption, 12px);
   font-weight: 600;
 
@@ -5570,7 +5570,7 @@
 .addLinkButton {
   height: 28px;
   padding: 0 8px;
-  border: 1px dashed #d1d5db;
+  border: 1px dashed var(--ept-neutral-300, #d1d5db);
   border-radius: 6px;
   background: transparent;
   color: var(--ep-text-sub);
@@ -5790,7 +5790,7 @@
   align-items: flex-start;
   justify-content: center;
   min-height: 0;
-  background: #e5e7eb;
+  background: var(--ept-neutral-200, #e5e7eb);
   overflow: auto;
 }
 
@@ -5837,8 +5837,8 @@
   margin: 0;
   padding: 8px 14px;
   border-bottom: 1px solid var(--ep-border);
-  background: #fffbeb;
-  color: #92400e;
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-800, #92400e);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
@@ -6133,7 +6133,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: #10b981;
+  background: var(--ept-success-500, #10b981);
 }
 
 .avatarStack {
@@ -6465,7 +6465,7 @@
 .wbsMilestone {
   flex: none;
   width: 20px;
-  color: #d97706;
+  color: var(--ept-warning-600, #d97706);
 }
 
 .wbsPerson {
@@ -6592,7 +6592,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px 10px 20px;
-  background: #0a5fc7;
+  background: var(--ept-info-700, #0a5fc7);
   color: #ffffff;
 }
 
@@ -6803,12 +6803,12 @@
 
 .linkStatusOk {
   background: rgb(16 185 129 / 12%);
-  color: #047857;
+  color: var(--ept-success-700, #047857);
 }
 
 .linkStatusBad {
   background: rgb(239 68 68 / 10%);
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .linkStatusRun {
@@ -6877,7 +6877,7 @@
   padding: 2px 7px;
   border-radius: var(--ep-radius-sm);
   background: rgb(59 130 246 / 12%);
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
 }
@@ -7058,12 +7058,12 @@
   font-size: var(--fs-small, 13px);
 
   dt {
-    color: var(--ep-text-muted, #6b7280);
+    color: var(--ep-text-muted, var(--ept-neutral-500, #6b7280));
   }
 
   dd {
     margin: 0;
-    color: var(--ep-text, #111827);
+    color: var(--ep-text, var(--ept-neutral-900, #111827));
     font-weight: 500;
   }
 }
@@ -7104,7 +7104,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: rgb(59 130 246 / 12%);
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   white-space: nowrap;
 }
@@ -7112,7 +7112,7 @@
 /* Bảng thứ tự ưu tiên tính công: kéo thả và ô sửa số công. */
 .priorityHandle {
   width: 28px;
-  color: var(--ep-text-muted, #9ca3af);
+  color: var(--ep-text-muted, var(--ept-neutral-400, #9ca3af));
   cursor: grab;
 }
 
@@ -7124,7 +7124,7 @@
 .priorityUnits {
   width: 72px;
   padding: 4px 8px;
-  border: 1px solid var(--ep-border, #e5e7eb);
+  border: 1px solid var(--ep-border, var(--ept-neutral-200, #e5e7eb));
   border-radius: 6px;
   font: inherit;
 }
@@ -7529,7 +7529,7 @@
   border: 1px solid rgb(217 171 0 / 45%);
   border-radius: 999px;
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
   font-family: inherit;
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
   font-weight: 600;
@@ -7697,7 +7697,7 @@
   padding: 8px 10px 8px 8px;
   border-bottom: 1px solid var(--ep-border);
   border-radius: 9px 9px 0 0;
-  background: #f1f3f6;
+  background: var(--ept-neutral-100, #f1f3f6);
 }
 
 /* Thu gọn: không còn phần thân nên thanh tiêu đề bo đủ bốn góc. */
@@ -7782,7 +7782,7 @@
   gap: 12px;
   padding: 6px 8px 6px 12px;
   border-radius: 8px;
-  background: #f1f3f6;
+  background: var(--ept-neutral-100, #f1f3f6);
 }
 
 .draftIndex {
@@ -7843,38 +7843,38 @@
 }
 
 .draftIconTruck {
-  color: #d99a00;
+  color: var(--ept-primary-600, #d99a00);
 
   &:hover:not(:disabled) {
-    border-color: #f5c000;
-    background: #fff8db;
-    color: #b87f00;
+    border-color: var(--ept-primary-600, #f5c000);
+    background: var(--ept-primary-100, #fff8db);
+    color: var(--ept-primary-700, #b87f00);
   }
 }
 
 .draftIconCopy {
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
 
   &:hover:not(:disabled) {
-    border-color: #93b4f5;
-    background: #eef4ff;
-    color: #1d4ed8;
+    border-color: var(--ept-info-300, #93b4f5);
+    background: var(--ept-neutral-100, #eef4ff);
+    color: var(--ept-info-600, #1d4ed8);
   }
 }
 
 .draftIconRemove {
-  color: #ef2b2b;
+  color: var(--ept-danger-500, #ef2b2b);
 
   &:hover:not(:disabled) {
-    border-color: #f5a3a3;
-    background: #fff0f0;
-    color: #d11414;
+    border-color: var(--ept-danger-200, #f5a3a3);
+    background: var(--ept-danger-50, #fff0f0);
+    color: var(--ept-danger-600, #d11414);
   }
 }
 
 .draftIconButtonActive {
-  border-color: #f5c000;
-  background: #fff8db;
+  border-color: var(--ept-primary-600, #f5c000);
+  background: var(--ept-primary-100, #fff8db);
 }
 
 /* Lưới 4 cột đều nhau; mọi ô cao 36px. Hẹp thì xuống 2 cột, rồi 1 cột. */
@@ -8751,7 +8751,7 @@
 }
 
 .reportPeriod button.reportPeriodActive {
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
   color: #fff;
   font-weight: 600;
 }
@@ -8796,14 +8796,14 @@ button.kpiCard {
   cursor: pointer;
 
   &:hover {
-    border-color: #93c5fd;
+    border-color: var(--ept-info-300, #93c5fd);
     box-shadow: 0 1px 4px rgb(37 99 235 / 12%);
   }
 }
 
 .kpiCardDanger {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--ept-danger-100, #fecaca);
+  background: var(--ept-danger-50, #fef2f2);
 }
 
 .kpiDeltaGood,
@@ -8814,11 +8814,11 @@ button.kpiCard {
 }
 
 .kpiDeltaGood {
-  color: #047857;
+  color: var(--ept-success-700, #047857);
 }
 
 .kpiDeltaBad {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .kpiDeltaFlat {
@@ -8886,7 +8886,7 @@ button.kpiCard {
 }
 
 .reportNumberDanger {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .reportExportList {
@@ -9052,7 +9052,7 @@ button.kpiCard {
   height: 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 
   span {
     display: block;
@@ -9111,7 +9111,7 @@ button.kpiCard {
   }
 
   em {
-    color: #92400e;
+    color: var(--ept-warning-800, #92400e);
     font-style: normal;
   }
 }
@@ -9190,8 +9190,8 @@ button.kpiCard {
   align-self: flex-start;
   padding: 2px 10px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--ept-primary-100, #fef3c7);
+  color: var(--ept-warning-800, #92400e);
   font-size: var(--fs-caption, 12px);
   font-weight: 700;
 }
@@ -9599,7 +9599,7 @@ button.kpiCard {
 .chipCreateError {
   flex-basis: 100%;
   margin: 0;
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-size: var(--fs-caption, 12px);
 }
 
@@ -9779,8 +9779,8 @@ button.kpiCard {
 }
 
 .dateChipDanger :global(.ant-picker) {
-  border-color: #fca5a5;
-  background: #fef2f2;
+  border-color: var(--ept-danger-200, #fca5a5);
+  background: var(--ept-danger-50, #fef2f2);
   color: var(--ep-danger);
 
   input,
@@ -9809,7 +9809,7 @@ button.kpiCard {
     position: absolute;
     inset: 0 auto 0 0;
     border-radius: inherit;
-    background: #4f46e5;
+    background: var(--ept-info-500, #4f46e5);
   }
 }
 
@@ -9838,14 +9838,14 @@ button.kpiCard {
 }
 
 .progressValueManual {
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
 }
 
 .progressInput {
   width: 48px;
   height: 26px;
   padding: 0 6px;
-  border: 1px solid #2563eb;
+  border: 1px solid var(--ept-info-500, #2563eb);
   border-radius: 4px;
   background: var(--ep-surface);
   font-size: var(--fs-small, 13px);
@@ -10001,7 +10001,7 @@ button.kpiCard {
     box-shadow 0.15s ease;
 
   &:hover {
-    border-color: #94a3b8;
+    border-color: var(--ept-neutral-400, #94a3b8);
   }
 
   &:focus-within,
@@ -10059,7 +10059,7 @@ button.kpiCard {
   border: 1px solid rgb(217 171 0 / 45%);
   border-radius: 6px;
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 
   button {
@@ -10187,7 +10187,7 @@ button.kpiCard {
 
 .multiChevron {
   flex: none;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   transition: transform 0.2s ease;
 }
 
@@ -10214,9 +10214,9 @@ button.kpiCard {
   gap: 10px 16px;
   padding: 10px 14px;
   border: 1px solid var(--ep-border-strong);
-  border-left: 3px solid #64748b;
+  border-left: 3px solid var(--ept-neutral-500, #64748b);
   border-radius: var(--ep-radius);
-  background: #f1f3f6;
+  background: var(--ept-neutral-100, #f1f3f6);
   color: var(--ep-text);
   font-size: var(--fs-small, 13px);
 }
@@ -10262,7 +10262,7 @@ button.kpiCard {
   list-style: none;
   /* Thanh cuộn mảnh: 6px, nền trong, tay nắm xám nhạt. */
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
 
   &::-webkit-scrollbar {
     width: 6px;
@@ -10274,10 +10274,10 @@ button.kpiCard {
 
   &::-webkit-scrollbar-thumb {
     border-radius: 999px;
-    background: #cbd5e1;
+    background: var(--ept-neutral-300, #cbd5e1);
 
     &:hover {
-      background: #94a3b8;
+      background: var(--ept-neutral-400, #94a3b8);
     }
   }
 }
@@ -10325,11 +10325,11 @@ button.kpiCard {
   }
 
   .taskTitleRemove {
-    color: #ef4444;
+    color: var(--ept-danger-400, #ef4444);
 
     &:hover:not(:disabled) {
       background: rgb(239 68 68 / 12%);
-      color: #dc2626;
+      color: var(--ept-danger-500, #dc2626);
     }
   }
 }
@@ -10364,7 +10364,7 @@ button.kpiCard {
   gap: 4px;
   padding: 14px 20px;
   border-bottom: 1px solid var(--ep-border-strong);
-  background: #eef0f4;
+  background: var(--ept-neutral-100, #eef0f4);
 
   h3 {
     margin: 0;
@@ -10451,7 +10451,7 @@ button.kpiCard {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: var(--ept-neutral-300, #cbd5e1);
   cursor: pointer;
   transition: background-color 0.15s ease;
 
@@ -10523,7 +10523,7 @@ button.kpiCard {
     background-color 0.15s ease;
 
   &:hover {
-    border-color: #94a3b8;
+    border-color: var(--ept-neutral-400, #94a3b8);
   }
 
   &:has(.gsRadioInput:focus-visible) {
@@ -10559,7 +10559,7 @@ button.kpiCard {
   width: 18px;
   height: 18px;
   margin-top: 1px;
-  border: 2px solid #94a3b8;
+  border: 2px solid var(--ept-neutral-400, #94a3b8);
   border-radius: 50%;
   background: #fff;
   transition:
@@ -10678,7 +10678,7 @@ button.kpiCard {
   max-width: 280px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: #0f172a;
+  background: var(--ept-neutral-900, #0f172a);
   color: #fff;
   font-size: var(--fs-caption, 12px);
   font-weight: 500;
@@ -10738,11 +10738,11 @@ button.kpiCard {
 }
 
 .finPositive {
-  color: #15803d;
+  color: var(--ept-success-600, #15803d);
 }
 
 .finNegative {
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .finKpiSub {
@@ -10820,7 +10820,7 @@ button.kpiCard {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #15803d;
+  background: var(--ept-success-600, #15803d);
 }
 
 .finPending {
@@ -11282,9 +11282,9 @@ button.kpiCard {
     top: 0;
     z-index: 1;
     /* Nền xám xanh đậm hơn nền thân bảng và hàng nhóm để đầu bảng dễ phân biệt. */
-    background: #e9eef5;
-    border-bottom: 1px solid #cbd5e1;
-    color: #334155;
+    background: var(--ept-info-100, #e9eef5);
+    border-bottom: 1px solid var(--ept-neutral-300, #cbd5e1);
+    color: var(--ept-neutral-700, #334155);
   }
 
   tfoot td {
@@ -11447,7 +11447,7 @@ button.kpiCard {
 
 .filePickerProblem {
   margin: 0;
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
@@ -11540,16 +11540,16 @@ button.kpiCard {
   align-items: flex-start;
   gap: 10px;
   padding: 10px 14px;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--ept-danger-100, #fecaca);
   border-radius: var(--ep-radius-lg);
-  background: #fef2f2;
-  color: #7f1d1d;
+  background: var(--ept-danger-50, #fef2f2);
+  color: var(--ept-danger-800, #7f1d1d);
 }
 
 .blockedNoticeIcon {
   flex: none;
   margin-top: 2px;
-  color: #dc2626;
+  color: var(--ept-danger-500, #dc2626);
 }
 
 .blockedNoticeBody {
@@ -11559,7 +11559,7 @@ button.kpiCard {
 
 .blockedNoticeLabel {
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }
 
 .blockedNoticeText {
@@ -11580,18 +11580,18 @@ button.kpiCard {
   height: 18px;
   margin-left: 4px;
   border-radius: 50%;
-  color: #dc2626;
+  color: var(--ept-danger-500, #dc2626);
   vertical-align: middle;
   cursor: help;
 
   &:focus-visible {
-    outline: 2px solid #dc2626;
+    outline: 2px solid var(--ept-danger-500, #dc2626);
     outline-offset: 1px;
   }
 }
 
 .blockedMarkEmpty {
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
 }
 
 .blockedTip {
@@ -11697,9 +11697,9 @@ button.kpiCard {
 
 /* Mỗi số liệu là một ô tô màu nhạt: biểu tượng trong ô vuông đậm hơn, số lớn, nhãn nhỏ. Màu đặt bằng biến --stat-*. */
 .myWorkStat {
-  --stat-bg: #eff6ff;
-  --stat-icon-bg: #dbeafe;
-  --stat-fg: #1d4ed8;
+  --stat-bg: var(--ept-neutral-100, #eff6ff);
+  --stat-icon-bg: var(--ept-info-100, #dbeafe);
+  --stat-fg: var(--ept-info-600, #1d4ed8);
 
   display: inline-flex;
   align-items: center;
@@ -11763,28 +11763,28 @@ button.kpiCard {
 }
 
 .myWorkStatOpen {
-  --stat-bg: #eff6ff;
-  --stat-icon-bg: #dbeafe;
-  --stat-fg: #1d4ed8;
+  --stat-bg: var(--ept-neutral-100, #eff6ff);
+  --stat-icon-bg: var(--ept-info-100, #dbeafe);
+  --stat-fg: var(--ept-info-600, #1d4ed8);
 }
 
 .myWorkStatLate {
-  --stat-bg: #fef2f2;
-  --stat-icon-bg: #fee2e2;
-  --stat-fg: #b91c1c;
+  --stat-bg: var(--ept-danger-50, #fef2f2);
+  --stat-icon-bg: var(--ept-danger-50, #fee2e2);
+  --stat-fg: var(--ept-danger-600, #b91c1c);
 }
 
 /* Không có việc quá hạn: ô trung tính, không gây chú ý. */
 .myWorkStatQuiet {
-  --stat-bg: #f4f5f7;
-  --stat-icon-bg: #e9ebef;
-  --stat-fg: #6b7280;
+  --stat-bg: var(--ept-neutral-100, #f4f5f7);
+  --stat-icon-bg: var(--ept-neutral-200, #e9ebef);
+  --stat-fg: var(--ept-neutral-500, #6b7280);
 }
 
 .myWorkStatDone {
-  --stat-bg: #f0fdf4;
-  --stat-icon-bg: #dcfce7;
-  --stat-fg: #15803d;
+  --stat-bg: var(--ept-neutral-100, #f0fdf4);
+  --stat-icon-bg: var(--ept-success-50, #dcfce7);
+  --stat-fg: var(--ept-success-600, #15803d);
 }
 
 /* Bảng bên trái, cột phụ bên phải; chiều cao do thẻ bảng quyết định (useFillViewportHeight), cột phụ chỉ cuộn bên trong. */
@@ -12156,9 +12156,9 @@ button.kpiCard {
       top: 0;
       z-index: 1;
       /* Cùng màu đầu bảng với các bảng sổ khác: xám xanh đậm hơn thân bảng. */
-      background: #e9eef5;
-      border-bottom: 1px solid #cbd5e1;
-      color: #334155;
+      background: var(--ept-info-100, #e9eef5);
+      border-bottom: 1px solid var(--ept-neutral-300, #cbd5e1);
+      color: var(--ept-neutral-700, #334155);
     }
   }
 }
@@ -12172,7 +12172,7 @@ button.kpiCard {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 999px;
-  background: #bfdbfe;
+  background: var(--ept-info-200, #bfdbfe);
 }
 
 .progressTrackLayered .progressFill,
@@ -12181,7 +12181,7 @@ button.kpiCard {
 }
 
 .progressLate {
-  color: #b45309;
+  color: var(--ept-warning-700, #b45309);
 }
 
 /* Bảng chọn nhanh tiến độ (ProgressCell). */
@@ -12223,24 +12223,24 @@ button.kpiCard {
   padding: 0 6px;
   border: 0;
   border-radius: 4px;
-  background: #dbeafe;
-  color: #2563eb;
+  background: var(--ept-info-100, #dbeafe);
+  color: var(--ept-info-500, #2563eb);
   font: inherit;
   font-size: var(--fs-small, 13px);
   cursor: pointer;
 
   &:hover {
-    background: #bfdbfe;
+    background: var(--ept-info-200, #bfdbfe);
   }
 }
 
 .progressPickerStepActive {
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
   color: #fff;
   font-weight: 700;
 
   &:hover {
-    background: #1d4ed8;
+    background: var(--ept-info-600, #1d4ed8);
   }
 }
 
@@ -12299,7 +12299,7 @@ button.kpiCard {
 
   b {
     min-width: 42px;
-    color: #2563eb;
+    color: var(--ept-info-500, #2563eb);
   }
 
   span {
@@ -12309,7 +12309,7 @@ button.kpiCard {
 
 /* Lớp tiến độ dự kiến trong thanh của ProgressCell (nằm dưới lớp thực tế vì vẽ trước). */
 .progressBar > .progressExpected {
-  background: #bfdbfe;
+  background: var(--ept-info-200, #bfdbfe);
 }
 
 /* Dòng tổng ở đầu sổ chứng từ của dự án. */
@@ -12342,7 +12342,7 @@ button.kpiCard {
 .weekdayBtnOn {
   border-color: rgb(217 171 0 / 70%);
   background: var(--ep-accent-soft);
-  color: #5c4500;
+  color: var(--ept-primary-900, #5c4500);
   font-weight: 600;
 }
 
@@ -12378,7 +12378,7 @@ button.kpiCard {
 
   &:hover {
     background: var(--ep-line);
-    color: var(--ep-text, #111827);
+    color: var(--ep-text, var(--ept-neutral-900, #111827));
   }
 }
 
@@ -12458,7 +12458,7 @@ th[data-column-id='select'] .columnResizeHandle {
     bottom: 4px;
     width: 2px;
     border-radius: 999px;
-    background: var(--ep-text-muted, #6b7280);
+    background: var(--ep-text-muted, var(--ept-neutral-500, #6b7280));
     opacity: 0.55;
     transition:
       width 0.12s,
@@ -12494,7 +12494,7 @@ th[data-column-id='select'] .columnResizeHandle {
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--ep-text-muted, #6b7280);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #6b7280));
   cursor: pointer;
   opacity: 0.45;
   transform: translateY(-50%);
@@ -12554,7 +12554,7 @@ span:has(> .moveOptionRow) {
   flex: none;
   width: 14px;
   height: 14px;
-  color: var(--ep-text-muted, #6b7280);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #6b7280));
 }
 
 .moveOptionTags {
@@ -12567,9 +12567,9 @@ span:has(> .moveOptionRow) {
 /* Vai trong cây: Việc gốc / Việc cha · N con / Việc con, chữ nhỏ viền xám. */
 .moveOptionRole {
   padding: 0 6px;
-  border: 1px solid var(--ep-border, #d4d4d8);
+  border: 1px solid var(--ep-border, var(--ept-neutral-300, #d4d4d8));
   border-radius: 999px;
-  color: var(--ep-text-muted, #6b7280);
+  color: var(--ep-text-muted, var(--ept-neutral-500, #6b7280));
   font-size: calc(var(--fs-caption, 12px) - 0.5px);
   white-space: nowrap;
 }
@@ -12971,9 +12971,9 @@ span:has(> .moveOptionRow) {
 
 .procedureStepsReturned {
   .procedureStepsDot {
-    border-color: #d97706;
+    border-color: var(--ept-warning-600, #d97706);
     background: rgb(245 158 11 / 18%);
-    color: #92400e;
+    color: var(--ept-warning-800, #92400e);
   }
 }
 
@@ -13033,7 +13033,7 @@ span:has(> .moveOptionRow) {
 }
 
 .procedureStepsSummaryWarn {
-  border-left-color: #d97706;
+  border-left-color: var(--ept-warning-600, #d97706);
   background: rgb(245 158 11 / 12%);
 }
 
@@ -13197,13 +13197,13 @@ span:has(> .moveOptionRow) {
 
 .procedureFlowReturned {
   .procedureFlowNode {
-    border-color: #d97706;
+    border-color: var(--ept-warning-600, #d97706);
   }
 
   .procedureFlowDot {
-    border-color: #d97706;
+    border-color: var(--ept-warning-600, #d97706);
     background: rgb(245 158 11 / 18%);
-    color: #92400e;
+    color: var(--ept-warning-800, #92400e);
   }
 }
 
@@ -13747,7 +13747,7 @@ span:has(> .moveOptionRow) {
   padding: 2px 8px;
   border-radius: var(--ep-radius-sm);
   background: rgb(59 130 246 / 12%);
-  color: #1d4ed8;
+  color: var(--ept-info-600, #1d4ed8);
   font-size: calc(var(--fs-caption, 12px) - 1px);
   font-weight: 600;
   white-space: nowrap;
@@ -13758,7 +13758,7 @@ span:has(> .moveOptionRow) {
   padding: 2px 10px;
   border-radius: 999px;
   background: var(--ep-line);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: calc(var(--fs-caption, 12px) - 0.5px);
   font-weight: 600;
   white-space: nowrap;
@@ -13780,7 +13780,7 @@ span:has(> .moveOptionRow) {
   cursor: pointer;
 
   &:hover {
-    background: #fef2f2;
+    background: var(--ept-danger-50, #fef2f2);
     color: var(--ep-danger);
   }
 
@@ -13867,9 +13867,9 @@ span:has(> .moveOptionRow) {
 .exportReportHint {
   padding: 0.5rem 0.75rem;
   border-radius: var(--ep-radius);
-  border: 1px solid #fde68a;
-  background: #fffbeb;
-  color: #92400e;
+  border: 1px solid var(--ept-primary-300, #fde68a);
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-800, #92400e);
 }
 
 @media (max-width: 560px) {

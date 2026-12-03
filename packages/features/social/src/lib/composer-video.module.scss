@@ -30,7 +30,7 @@
   height: 56px;
   overflow: hidden;
   border-radius: var(--ep-radius-sm);
-  background: #111827;
+  background: var(--ept-neutral-900, #111827);
   color: #fff;
 
   img,

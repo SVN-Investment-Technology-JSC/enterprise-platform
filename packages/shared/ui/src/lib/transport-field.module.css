@@ -27,40 +27,40 @@
 .label {
   font-size: var(--fs-caption, 12px);
   font-weight: 600;
-  color: #1e293b;
+  color: var(--ept-neutral-800, #1e293b);
 }
 
 .input {
   height: 32px;
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 8px;
   background: #ffffff;
   padding: 0 10px;
   font-size: var(--fs-caption, 12px);
-  color: #0f172a;
+  color: var(--ept-neutral-900, #0f172a);
 }
 
 .input:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--ept-info-500, #2563eb);
   outline-offset: 1px;
 }
 
 .input:disabled {
-  background: #f1f5f9;
-  color: #94a3b8;
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-400, #94a3b8);
 }
 
 .hint {
   margin: 0;
   font-size: calc(var(--fs-caption, 12px) - 1px);
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
 }
 
 .error {
   margin: 0;
   font-size: var(--fs-caption, 12px);
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
 }

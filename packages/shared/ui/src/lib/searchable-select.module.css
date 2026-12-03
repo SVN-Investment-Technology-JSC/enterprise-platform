@@ -15,7 +15,7 @@
 .searchIcon {
   position: absolute;
   left: 10px;
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
   pointer-events: none;
   display: flex;
   align-items: center;
@@ -26,10 +26,10 @@
   width: 100%;
   padding: var(--ss-pad-y, 8px) var(--ss-pad-r, 32px) var(--ss-pad-y, 8px) var(--ss-pad-l, 32px) !important;
   font-size: var(--ss-font-size, 13.5px) !important;
-  border: 1px solid #cbd5e1 !important;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1) !important;
   border-radius: 6px !important;
   background: #ffffff !important;
-  color: #0f172a !important;
+  color: var(--ept-neutral-900, #0f172a) !important;
   outline: none !important;
   box-sizing: border-box !important;
   /* Giá trị dài (vd. nhãn ca) bị cắt bằng dấu … thay vì tràn sát nút xoá/mũi tên. */
@@ -37,12 +37,12 @@
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
   &:focus {
-    border-color: #2563eb !important;
+    border-color: var(--ept-info-500, #2563eb) !important;
     box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15) !important;
   }
 
   &::placeholder {
-    color: #94a3b8;
+    color: var(--ept-neutral-400, #94a3b8);
   }
 }
 
@@ -63,7 +63,7 @@
 .dropdownSearch {
   position: relative;
   padding: 6px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--ept-neutral-200, #e2e8f0);
 }
 
 .dropdownSearchIcon {
@@ -73,7 +73,7 @@
   transform: translateY(-50%);
   display: flex;
   align-items: center;
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
   pointer-events: none;
 }
 
@@ -83,22 +83,22 @@
   height: 32px;
   padding: 4px 8px 4px 28px !important;
   font-size: var(--fs-body, 14px) !important;
-  color: #0f172a !important;
+  color: var(--ept-neutral-900, #0f172a) !important;
   background: #ffffff !important;
-  border: 1px solid #cbd5e1 !important;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1) !important;
   border-radius: 6px !important;
   outline: none !important;
 }
 
 .dropdownSearchInput:focus {
-  border-color: #2563eb !important;
+  border-color: var(--ept-info-500, #2563eb) !important;
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15) !important;
 }
 
 .inputDisabled {
-  background-color: #f1f5f9 !important;
-  border-color: #e2e8f0 !important;
-  color: #94a3b8 !important;
+  background-color: var(--ept-neutral-100, #f1f5f9) !important;
+  border-color: var(--ept-neutral-200, #e2e8f0) !important;
+  color: var(--ept-neutral-400, #94a3b8) !important;
   cursor: not-allowed;
 }
 
@@ -118,13 +118,13 @@
   background: transparent;
   border: none;
   border-radius: 50%;
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
   cursor: pointer;
   transition: all 0.15s ease;
 
   &:hover {
-    color: #475569;
-    background-color: #e2e8f0;
+    color: var(--ept-neutral-600, #475569);
+    background-color: var(--ept-neutral-200, #e2e8f0);
   }
 }
 
@@ -136,11 +136,11 @@
   background: transparent;
   border: none;
   cursor: pointer;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   border-radius: 4px;
 
   &:hover {
-    color: #1e293b;
+    color: var(--ept-neutral-800, #1e293b);
   }
 }
 
@@ -148,7 +148,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   transition: transform 0.2s ease;
 }
 
@@ -164,7 +164,7 @@
   right: 0;
   z-index: 1000;
   background-color: #ffffff;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
   overflow: hidden;
@@ -200,7 +200,7 @@
 /* Chân danh sách: cố định dưới các mục, ngăn bằng đường kẻ. */
 .dropdownFooter {
   padding: 8px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
   background: #ffffff;
 }
 
@@ -211,7 +211,7 @@
   max-height: 320px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
 }
 
 .optionsList::-webkit-scrollbar {
@@ -219,7 +219,7 @@
 }
 
 .optionsList::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--ept-neutral-300, #cbd5e1);
   border-radius: 9999px;
 }
 
@@ -229,25 +229,25 @@
   justify-content: space-between;
   padding: 8px 12px;
   font-size: var(--fs-body, 14px);
-  color: #334155;
+  color: var(--ept-neutral-700, #334155);
   cursor: pointer;
   transition: background-color 0.1s ease;
 }
 
 .optionItem:hover,
 .optionActive {
-  background-color: #f1f5f9;
-  color: #0f172a;
+  background-color: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-900, #0f172a);
 }
 
 .optionSelected {
-  background-color: #eff6ff;
-  color: #2563eb;
+  background-color: var(--ept-neutral-100, #eff6ff);
+  color: var(--ept-info-500, #2563eb);
   font-weight: 600;
 }
 
 .optionDisabled {
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
   cursor: not-allowed;
   background-color: transparent !important;
 }
@@ -275,15 +275,15 @@
 .optionBadge {
   font-size: var(--fs-caption, 12px);
   font-weight: 500;
-  color: #475569;
-  background: #e2e8f0;
+  color: var(--ept-neutral-600, #475569);
+  background: var(--ept-neutral-200, #e2e8f0);
   padding: 1px 6px;
   border-radius: 4px;
 }
 
 .optionDescription {
   font-size: var(--fs-caption, 12px);
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -302,15 +302,15 @@
   justify-content: space-between;
   margin-top: 4px;
   padding: 8px 12px;
-  border-top: 1px solid #e2e8f0;
-  color: #2563eb;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
+  color: var(--ept-info-500, #2563eb);
   font-size: var(--fs-small, 13px);
   font-weight: 600;
   cursor: pointer;
 }
 
 .extraToggle:hover {
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 }
 
 .extraFilters {
@@ -324,10 +324,10 @@
   min-width: 0;
   height: 30px;
   padding: 0 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
-  color: #334155;
+  color: var(--ept-neutral-700, #334155);
   background: #fff;
 }
 
@@ -336,7 +336,7 @@
 }
 
 .extraFilterInput:focus {
-  border-color: #2563eb;
+  border-color: var(--ept-info-500, #2563eb);
   outline: none;
 }
 
@@ -344,7 +344,7 @@
   padding: 16px 12px;
   text-align: center;
   font-size: var(--fs-body, 14px);
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
 }
 
 .footerAction {
@@ -352,9 +352,9 @@
   width: 100%;
   padding: 8px 12px;
   border: 0;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
   background: transparent;
-  color: #2563eb;
+  color: var(--ept-info-500, #2563eb);
   font-size: var(--fs-small, 13px);
   font-weight: 600;
   text-align: left;
@@ -362,5 +362,5 @@
 }
 
 .footerAction:hover {
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 }

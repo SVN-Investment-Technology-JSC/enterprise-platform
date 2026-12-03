@@ -23,12 +23,12 @@
 }
 
 .input[aria-invalid='true'] {
-  border-color: #dc2626;
+  border-color: var(--ept-danger-500, #dc2626);
 }
 
 .input:disabled {
-  background: #f4f6f9;
-  color: #9ca3af;
+  background: var(--ept-neutral-100, #f4f6f9);
+  color: var(--ept-neutral-400, #9ca3af);
 }
 
 .icon {
@@ -37,7 +37,7 @@
   right: 9px;
   width: 14px;
   height: 14px;
-  color: #94a3b8;
+  color: var(--ept-neutral-400, #94a3b8);
   pointer-events: none;
   transform: translateY(-50%);
 }
@@ -52,7 +52,7 @@
   margin: 0;
   padding: 4px 0;
   overflow-y: auto;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 10px 28px rgb(15 23 42 / 18%);
@@ -71,7 +71,7 @@
 
 .option {
   padding: 5px 12px;
-  color: #334155;
+  color: var(--ept-neutral-700, #334155);
   font-size: var(--fs-small, 13px);
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -79,12 +79,12 @@
 }
 
 .option:hover {
-  background: #f1f5f9;
+  background: var(--ept-neutral-100, #f1f5f9);
 }
 
 .selected,
 .selected:hover {
   background: var(--ept-accent, #ffc90a);
-  color: #18181b;
+  color: var(--ept-primary-contrast, #18181b);
   font-weight: 700;
 }

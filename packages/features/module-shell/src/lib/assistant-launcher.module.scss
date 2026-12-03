@@ -8,16 +8,16 @@
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 1px solid #eef0f3;
+  border: 1px solid var(--ept-neutral-100, #eef0f3);
   border-radius: 8px;
   background: #ffffff;
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   cursor: pointer;
 
   &:hover {
     border-color: var(--ept-accent-strong, #d9ab00);
     background: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
-    color: #18181b;
+    color: var(--ept-primary-contrast, #18181b);
   }
 
   &:focus-visible {
@@ -42,7 +42,7 @@
 .buttonActive {
   border-color: var(--ept-accent-strong, #d9ab00);
   background: color-mix(in srgb, var(--ept-accent, #ffc90a) 18%, transparent);
-  color: #18181b;
+  color: var(--ept-primary-contrast, #18181b);
 }
 
 .icon {
@@ -68,7 +68,7 @@
   bottom: 0;
   display: flex;
   width: min(580px, 100vw);
-  border-left: 1px solid #e5e7eb;
+  border-left: 1px solid var(--ept-neutral-200, #e5e7eb);
   background: #ffffff;
   box-shadow: -14px 0 32px rgb(15 23 42 / 10%);
 

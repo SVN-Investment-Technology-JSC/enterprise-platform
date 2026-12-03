@@ -1,14 +1,14 @@
 /* Dòng trạng thái của trang form nhúng trong card Trợ lý: đang tải, đã mở hồ sơ, không mở được. */
 .status {
   margin: 0;
-  color: #64748b;
+  color: var(--ept-neutral-500, #64748b);
   font-size: var(--fs-body, 14px);
   line-height: 1.4;
 }
 
 .problem {
   margin: 0;
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-size: var(--fs-body, 14px);
   font-weight: 600;
   line-height: 1.4;

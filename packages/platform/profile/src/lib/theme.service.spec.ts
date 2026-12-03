@@ -23,7 +23,7 @@ describe('ThemeService', () => {
     expect(await service.get(principal([]))).toEqual({
       overrides: { thSize: '13' },
       updatedAt: '2026-12-02T00:00:00.000Z',
-      css: { vars: { '--ep-th-size': '13px' }, flags: [] },
+      css: { vars: { '--ep-th-size': '13px' }, flags: [], fonts: [] },
     });
   });
 

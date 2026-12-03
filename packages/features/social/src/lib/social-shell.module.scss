@@ -849,7 +849,7 @@
 }
 
 .panelTopics {
-  --panel-head-color: #e5383b;
+  --panel-head-color: var(--ept-danger-500, #e5383b);
 }
 
 .panelHead {
@@ -860,7 +860,7 @@
   padding: 0 12px;
   border-bottom: 1px solid var(--ep-border);
   // Xanh ngọc đậm: tách khỏi màu xanh dương của "Thông báo công ty", đủ tương phản trên nền sáng.
-  color: var(--panel-head-color, #0f766e);
+  color: var(--panel-head-color, var(--ept-info-800, #0f766e));
 
   h2 {
     flex: 1;

@@ -39,7 +39,7 @@
   display: inline-flex;
   align-self: flex-start;
   overflow: hidden;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
 }
 
@@ -48,7 +48,7 @@
   padding: 0 18px;
   border: 0;
   background: #fff;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font: inherit;
   font-size: var(--fs-body, 14px);
   font-weight: 600;
@@ -56,11 +56,11 @@
 }
 
 .segment + .segment {
-  border-left: 1px solid #cbd5e1;
+  border-left: 1px solid var(--ept-neutral-300, #cbd5e1);
 }
 
 .segmentActive {
-  background: #2563eb;
+  background: var(--ept-info-500, #2563eb);
   color: #fff;
 }
 
@@ -85,18 +85,18 @@
 .weekdayBtn {
   width: 42px;
   height: 36px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
   border-radius: 6px;
   background: #fff;
-  color: #475569;
+  color: var(--ept-neutral-600, #475569);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 
 .weekdayOn {
-  border-color: #2563eb;
-  background: #2563eb;
+  border-color: var(--ept-info-500, #2563eb);
+  background: var(--ept-info-500, #2563eb);
   color: #fff;
 }
 
@@ -117,7 +117,7 @@
 }
 
 .radioRow input[type='radio'] {
-  accent-color: #2563eb;
+  accent-color: var(--ept-info-500, #2563eb);
 }
 
 .inlineControl {

@@ -388,7 +388,7 @@ export function ModuleShellLight<TViewId extends string = string>(
               </button>
             ) : null}
             {props.hideBreadcrumb ? null : (
-            <nav className={styles.breadcrumb} aria-label="Đường dẫn">
+            <nav className={styles.breadcrumb} aria-label="Đường dẫn" data-ep-role="breadcrumb">
               {!props.hideHomeButton ? (
                 <>
                   {/* "Trang chủ" (Bảng điều khiển) luôn là bậc đầu, có cả chữ để người dùng biết quay về đâu. */}
@@ -484,18 +484,19 @@ function SidebarSection(props: { section: ModuleSidebarSection; collapsed: boole
                   : `${styles.sectionTitle} ${styles.sectionTitleButton}`
               }
               aria-current={section.titleActive ? 'page' : undefined}
+              data-ep-role="nav-group"
               onClick={section.onTitleClick}
             >
               {section.title}
               {section.count !== undefined ? (
-                <span className={styles.sectionCount}>{section.count}</span>
+                <span className={styles.sectionCount} data-ep-role="badge">{section.count}</span>
               ) : null}
             </button>
           ) : (
-            <span className={styles.sectionTitle}>
+            <span className={styles.sectionTitle} data-ep-role="nav-group">
               {section.title}
               {section.count !== undefined ? (
-                <span className={styles.sectionCount}>{section.count}</span>
+                <span className={styles.sectionCount} data-ep-role="badge">{section.count}</span>
               ) : null}
             </span>
           )}
@@ -538,11 +539,12 @@ function SidebarSection(props: { section: ModuleSidebarSection; collapsed: boole
       {section.items.map((item, index) => (
         <Fragment key={item.id}>
           {!collapsed && item.group && item.group !== section.items[index - 1]?.group ? (
-            <span className={styles.sectionGroup}>{item.group}</span>
+            <span className={styles.sectionGroup} data-ep-role="nav-group">{item.group}</span>
           ) : null}
         <button
           type="button"
           className={item.active ? `${styles.navItem} ${styles.navItemActive}` : styles.navItem}
+          data-ep-role="nav-item"
           aria-current={item.active ? 'page' : undefined}
           title={item.title ?? (collapsed ? item.label : undefined)}
           aria-label={collapsed ? item.label : undefined}
@@ -572,6 +574,7 @@ function NavParent(props: { label: string; icon?: ReactNode; active: boolean; op
   return (
     <button
       aria-expanded={props.open}
+      data-ep-role="nav-item"
       className={props.active ? `${styles.navItem} ${styles.navParent} ${styles.navParentActive}` : `${styles.navItem} ${styles.navParent}`}
       onClick={props.onToggle}
       type="button"
@@ -607,13 +610,14 @@ function NavEntry<TViewId extends string>(props: {
   const { item } = props;
   return (
     <>
-      {props.groupHeading ? <span className={styles.groupHeading}>{item.group}</span> : null}
+      {props.groupHeading ? <span className={styles.groupHeading} data-ep-role="nav-group">{item.group}</span> : null}
       <button
         type="button"
         className={[styles.navItem, props.active ? styles.navItemActive : '', props.child ? styles.navChild : '']
           .filter(Boolean)
           .join(' ')}
         aria-current={props.active ? 'page' : undefined}
+        data-ep-role="nav-item"
         title={props.collapsed ? item.label : undefined}
         aria-label={props.collapsed ? item.label : undefined}
         onClick={props.onSelect}

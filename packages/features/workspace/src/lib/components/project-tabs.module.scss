@@ -28,7 +28,7 @@
   overscroll-behavior-x: contain;
 
   &:hover {
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: var(--ept-neutral-300, #cbd5e1) transparent;
   }
 
   &::-webkit-scrollbar {
@@ -41,7 +41,7 @@
   }
 
   &:hover::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
+    background: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
@@ -85,7 +85,7 @@
   padding: 0 6px;
   border-radius: 999px;
   background: rgb(0 0 0 / 6%);
-  color: #374151;
+  color: var(--ept-neutral-700, #374151);
   font-size: var(--fs-caption, 12px);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -359,7 +359,7 @@
   height: 22px;
   margin: 0;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: var(--ept-neutral-300, #cbd5e1);
   appearance: none;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -378,7 +378,7 @@
   }
 
   &:checked {
-    background: #2563eb;
+    background: var(--ept-info-500, #2563eb);
   }
 
   &:checked::after {
@@ -421,7 +421,7 @@
 .customError {
   grid-column: 1 / -1;
   margin: 0;
-  color: #b91c1c;
+  color: var(--ept-danger-600, #b91c1c);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 

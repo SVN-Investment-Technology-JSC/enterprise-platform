@@ -36,6 +36,26 @@ describe('applyTenantTheme', () => {
   });
 });
 
+describe('font tự lưu', () => {
+  const links = () => [...document.head.querySelectorAll('link[data-ep-font-css]')].map((link) => link.getAttribute('href'));
+  afterEach(() => document.head.querySelectorAll('link[data-ep-font-css]').forEach((link) => link.remove()));
+
+  it('nạp tệp CSS của font đã chọn một lần; đổi font thì bỏ tệp cũ', () => {
+    applyTenantTheme({ vars: {}, flags: ['font'], fonts: ['/fonts/inter.css'] });
+    applyTenantTheme({ vars: {}, flags: ['font'], fonts: ['/fonts/inter.css'] });
+    expect(links()).toEqual(['/fonts/inter.css']);
+    applyTenantTheme({ vars: {}, flags: ['font'], fonts: ['/fonts/nunito.css'] });
+    expect(links()).toEqual(['/fonts/nunito.css']);
+    applyTenantTheme(null);
+    expect(links()).toEqual([]);
+  });
+
+  it('chỉ nhận /fonts/<tên>.css cùng nguồn; đường dẫn khác bị bỏ', () => {
+    applyTenantTheme({ vars: {}, flags: [], fonts: ['https://evil.example/x.css', '/fonts/../x.css', '/fonts/ok-font.css'] });
+    expect(links()).toEqual(['/fonts/ok-font.css']);
+  });
+});
+
 describe('TenantTheme', () => {
   it('dùng bản lưu ngay, rồi lấy bản mới của máy chủ và lưu lại', async () => {
     window.localStorage.setItem(TENANT_THEME_CACHE_KEY, JSON.stringify({ vars: { '--ep-th-size': '11px' }, flags: [] }));
