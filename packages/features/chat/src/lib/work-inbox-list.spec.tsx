@@ -172,10 +172,10 @@ describe('WorkInboxList: menu tuỳ chọn kiểu Zalo', () => {
   };
   const names = () => screen.getAllByRole('menuitem').map((node) => node.textContent);
 
-  it('chuột phải mở menu đủ 5 mục (không có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
+  it('chuột phải mở menu đủ 6 mục (Xem chi tiết ở đầu; không có Đổi tên gợi nhớ, không có Thêm vào nhóm), Xoá hội thoại nằm cuối', async () => {
     await mount();
     openMenu('CV292 · Tạm ứng dầu');
-    expect(names()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
+    expect(names()).toEqual(['Xem chi tiết', 'Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá hội thoại']);
   });
 
   it('nút "…" cũng mở menu và không mở luồng', async () => {
@@ -304,20 +304,22 @@ describe('WorkInboxList: cuộn vô hạn, tìm kiếm và lọc', () => {
     expect(mockInboxPage).not.toHaveBeenCalled();
   });
 
-  it('mỗi dòng có nút "Xem chi tiết" mở công việc ở tab mới; dòng của kênh dự án mở dự án', async () => {
+  it('menu chuột phải có "Xem chi tiết": mở công việc (hoặc dự án với kênh chung) ở tab mới, không mở luồng chat', async () => {
     mockItems = [
       make({ channelId: 'c1', workItemId: 'w1', projectId: 'p1', workItemCode: 'CV045', workItemTitle: 'Thanh toán vé máy bay' }),
       make({ channelId: 'cp', kind: 'project', workItemId: 'p9', projectId: 'p9', workItemCode: '', workItemTitle: 'Trao đổi chung', projectName: 'Tư vấn PPA' }),
     ];
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
     await mount();
-    const work = screen.getByRole('link', { name: 'Xem chi tiết CV045 Thanh toán vé máy bay' });
-    expect(work.getAttribute('href')).toBe('/modules/workspace?project=p1#projects/work-item/w1');
-    expect(work.getAttribute('target')).toBe('_blank');
-    const project = screen.getByRole('link', { name: /Xem chi tiết Trao đổi chung/ });
-    expect(project.getAttribute('href')).toBe('/modules/workspace?project=p9');
-    // Bấm nút chi tiết không mở luồng chat.
-    fireEvent.click(work);
+    expect(screen.queryByRole('link', { name: /Xem chi tiết/ })).toBeNull();
+    fireEvent.contextMenu(screen.getByText('CV045 · Thanh toán vé máy bay').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
+    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p1#projects/work-item/w1', '_blank', 'noopener,noreferrer');
+    fireEvent.contextMenu(screen.getByText('Trao đổi chung · Tư vấn PPA').closest('[role="listitem"]') as HTMLElement, { clientX: 100, clientY: 100 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xem chi tiết' }));
+    expect(open).toHaveBeenLastCalledWith('/modules/workspace?project=p9', '_blank', 'noopener,noreferrer');
     expect(mockSetActive).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it('trao đổi công việc không có tên gợi nhớ: dù dữ liệu cũ còn alias vẫn hiện tên công việc thật', async () => {

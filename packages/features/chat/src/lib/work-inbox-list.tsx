@@ -35,7 +35,7 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
 /**
  * Cột trái của tab "Dự án & Công việc": chat của các công việc và trao đổi chung của dự án mình tham gia, ghim trước rồi mới nhất trước.
  * Danh sách CUỘN và tự tải thêm khi tới cuối (cả ba tab Tất cả / Chưa đọc / Có @); có ô tìm (không dấu) và lọc theo dự án. Mỗi dòng ghi đủ
- * công việc và dự án, kèm số tin chưa đọc, và nút "Xem chi tiết" mở công việc/dự án ở tab mới. Không có tên gợi nhớ cho trao đổi công việc.
+ * công việc và dự án, kèm số tin chưa đọc, và mục "Xem chi tiết" trong menu chuột phải mở công việc/dự án ở tab mới. Không có tên gợi nhớ cho trao đổi công việc.
  */
 export function WorkInboxList() {
   const { me, work, activeWorkId, setActiveWorkId } = useChat();
@@ -104,6 +104,7 @@ export function WorkInboxList() {
       muted: isMutedNow(item),
       muteNote: muteNote(item),
       canAddToGroup: false,
+      onOpenDetail: () => window.open(workItemUrl(item), '_blank', 'noopener,noreferrer'),
       canDelete: true,
       onPin: (pinned) => patch(item, { pinned }),
       onMarkUnread: (unread) => {
@@ -200,7 +201,6 @@ export function WorkInboxList() {
               className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}
               onOpen={() => setActiveWorkId(item.workItemId)}
               buildMenu={() => buildMenu(item)}
-              detailHref={workItemUrl(item)}
             >
               <span className={styles.workAvatar} aria-hidden="true">
                 {item.kind === 'project' ? <FolderOpen /> : <Briefcase />}

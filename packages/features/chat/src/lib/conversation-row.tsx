@@ -1,6 +1,6 @@
 'use client';
 
-import { ExternalLink, MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import styles from './chat.module.scss';
 import { ConversationMenu } from './conversation-menu';
@@ -16,7 +16,6 @@ export function ConversationRow({
   active,
   onOpen,
   buildMenu,
-  detailHref,
   children,
 }: {
   /** Tên cuộc trò chuyện, dùng cho nhãn truy cập của menu. */
@@ -25,8 +24,6 @@ export function ConversationRow({
   active: boolean;
   onOpen: () => void;
   buildMenu: () => MenuItemSpec[];
-  /** Có thì hiện nút "Xem chi tiết" (mở trang chi tiết ở tab mới) cạnh nút "…". */
-  detailHref?: string;
   children: ReactNode;
 }) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
@@ -51,19 +48,6 @@ export function ConversationRow({
       <button type="button" aria-current={active ? 'true' : undefined} className={className} onClick={onOpen}>
         {children}
       </button>
-      {detailHref ? (
-        <a
-          className={`${styles.itemMore} ${styles.itemDetail}`}
-          href={detailHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Xem chi tiết ${label}`}
-          title="Xem chi tiết (mở tab mới)"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <ExternalLink aria-hidden="true" />
-        </a>
-      ) : null}
       <button
         type="button"
         className={styles.itemMore}
