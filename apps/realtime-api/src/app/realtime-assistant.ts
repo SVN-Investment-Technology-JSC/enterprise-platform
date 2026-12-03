@@ -81,7 +81,9 @@ export interface DraftFor {
 export function draftsFromBell(event: IntegrationEventEnvelope): DraftFor[] {
   const envelope = event.payload as { event?: unknown; userId?: unknown; occurredAt?: unknown; data?: unknown } | null;
   if (!envelope || envelope.event !== 'notification.created' || typeof envelope.userId !== 'string' || !envelope.userId) return [];
-  const record = envelope.data as Partial<NotificationRecord> | null;
+  // Bản ghi chuông nằm trong `data.notification` (notification_events.payload của module Thông báo); chấp nhận cả dạng phẳng cũ.
+  const data = envelope.data as { notification?: Partial<NotificationRecord> } & Partial<NotificationRecord> | null;
+  const record = (data && typeof data.notification === 'object' && data.notification ? data.notification : data) as Partial<NotificationRecord> | null;
   if (!record || typeof record.id !== 'string' || !record.id) return [];
   const title = clip(record.title, TITLE_MAX);
   if (!title) return [];
