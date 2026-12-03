@@ -30,8 +30,19 @@ export function appleAppSiteAssociation() {
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
 /**
- * Vân tay SHA-256 chứng chỉ ký app Android, lấy từ `ANDROID_APP_SHA256_FINGERPRINTS` (cách nhau bằng dấu phẩy hoặc khoảng
- * trắng; khi dùng Play App Signing thì là vân tay "App signing key" trong Google Play Console). Mục sai định dạng bị bỏ.
+ * Vân tay SHA-256 các chứng chỉ ký app Android do đội mobile cung cấp (Google Play App Signing): khoá ký cổ điển, khoá hậu
+ * lượng tử, khoá cũ và khoá upload. Vân tay là dữ liệu công khai (ai cũng đọc được `assetlinks.json`) nên để thẳng trong mã;
+ * đổi khoá thì sửa ở đây, hoặc đặt `ANDROID_APP_SHA256_FINGERPRINTS` để thay mà không cần build lại.
+ */
+export const ANDROID_APP_SHA256_FINGERPRINTS: readonly string[] = [
+  '62:E9:87:12:F5:A8:56:12:2A:9A:40:82:C4:AC:A3:34:DB:32:96:5E:23:5A:3A:2F:3C:C2:8B:FA:0D:28:72:12',
+  '0B:B5:A0:A4:68:72:A2:89:D0:12:62:3D:7C:96:E6:6C:BF:99:C2:3A:89:BD:5D:F2:A8:35:41:1E:C1:F5:A7:22',
+  'DD:F7:F2:F9:87:FB:05:87:07:88:35:1F:E2:C7:C3:B3:D6:25:28:7D:12:C1:6C:B0:F2:27:61:36:40:0D:D5:55',
+  'CC:B1:67:F2:2D:B0:95:85:4D:D0:E5:48:00:F9:C0:FD:16:16:6D:92:96:23:4A:91:DA:AA:86:B4:4B:6E:7D:25',
+];
+
+/**
+ * Vân tay đọc từ biến môi trường (cách nhau bằng dấu phẩy hoặc khoảng trắng). Mục sai định dạng bị bỏ.
  */
 export function androidFingerprints(raw: string | undefined): string[] {
   return (raw ?? '')
@@ -40,10 +51,10 @@ export function androidFingerprints(raw: string | undefined): string[] {
     .filter((entry) => FINGERPRINT.test(entry));
 }
 
-/** `null` khi chưa có vân tay hợp lệ: không phát tệp rỗng/giả, route trả 404 cho tới khi cấu hình. */
+/** Biến môi trường có vân tay hợp lệ thì dùng nó (thay toàn bộ), không thì dùng danh sách trong mã. */
 export function androidAssetLinks(raw: string | undefined) {
-  const fingerprints = androidFingerprints(raw);
-  if (fingerprints.length === 0) return null;
+  const configured = androidFingerprints(raw);
+  const fingerprints = configured.length > 0 ? configured : [...ANDROID_APP_SHA256_FINGERPRINTS];
   return [
     {
       relation: ['delegate_permission/common.handle_all_urls'],
