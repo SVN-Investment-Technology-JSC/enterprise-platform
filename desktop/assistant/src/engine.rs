@@ -1,0 +1,742 @@
+//! Bộ điều phối của trợ lý: liên kết tài khoản → kết nối realtime → nhận thông báo → ghi vào danh sách → báo (nếu cần) → bù
+//! thông báo bỏ lỡ. Không phụ thuộc hệ điều hành: phần của Windows (thông báo, mở trình duyệt, kho khoá, tự chạy) đi qua các giao
+//! diện `Platform`, `TokenStore`, `UiSink`, nên chạy và kiểm thử được trên mọi máy.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+
+use crate::api::{self, Api, ApiError, PollResult};
+use crate::clock;
+use crate::log;
+use crate::model::{link_url, verify_target, Category, Notice, APP_VERSION};
+use crate::policy::{self, Plan, ToastPlanner};
+use crate::realtime::{self, Backoff, Connection, Event, SessionEnd};
+use crate::settings::Settings;
+use crate::store::NoticeStore;
+
+/// Kho khoá thiết bị (Windows: Credential Manager). Khoá không bao giờ ghi vào tệp thường.
+pub trait TokenStore: Send + Sync {
+    fn load(&self) -> Option<String>;
+    fn save(&self, token: &str) -> Result<(), String>;
+    fn clear(&self);
+}
+
+#[derive(Default)]
+pub struct MemoryTokenStore(Mutex<Option<String>>);
+
+impl TokenStore for MemoryTokenStore {
+    fn load(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn save(&self, token: &str) -> Result<(), String> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.to_owned());
+        Ok(())
+    }
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// Bấm vào thông báo Windows thì làm gì.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastTarget {
+    /// Mở đường dẫn tương đối của ERP.
+    Link(String),
+    /// Mở cửa sổ danh sách của trợ lý.
+    List,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastSpec {
+    pub title: String,
+    pub body: String,
+    pub target: ToastTarget,
+}
+
+/// Việc của hệ điều hành.
+pub trait Platform: Send + Sync {
+    fn toast(&self, spec: ToastSpec);
+    fn open_url(&self, url: &str);
+    fn set_autostart(&self, enabled: bool);
+}
+
+/// Báo cho giao diện biết trạng thái đã đổi (giao diện tự lấy `Core::snapshot`).
+pub trait UiSink: Send + Sync {
+    fn changed(&self);
+}
+
+pub struct CoreConfig {
+    pub base_url: String,
+    /// Thư mục dữ liệu (`notices.json`, `settings.json`).
+    pub dir: PathBuf,
+    pub device_name: String,
+}
+
+pub struct CoreDeps {
+    pub tokens: Arc<dyn TokenStore>,
+    pub platform: Arc<dyn Platform>,
+    pub ui: Arc<dyn UiSink>,
+}
+
+/// Lệnh gửi cho bộ điều phối.
+#[derive(Debug)]
+pub enum Command {
+    /// Liên kết bằng cách xin mã rồi chờ người dùng đồng ý trên web (mục 1a).
+    Link,
+    /// Liên kết bằng mã đã duyệt sẵn từ web (mục 1b).
+    LinkWithCode(String),
+    CancelLink,
+    Unlink,
+    OpenNotice(String),
+    MarkRead(String),
+    MarkAll(Category),
+    SetAlert(Category, bool),
+    PauseSecs(u64),
+    PauseUntil(u64),
+    Resume,
+    SetAutostart(bool),
+    /// Từ các tác vụ nền (nội bộ).
+    Realtime(Event),
+    Connection(bool),
+    Revoked(String),
+    Linked { token: String, user_name: String },
+    Missed(Vec<Notice>),
+    CatchUpDone { ok: bool },
+    Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum LinkView {
+    Idle,
+    Waiting { user_code: String, verify_url: String },
+    Failed { message: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub occurred_at: String,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryView {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub unread: usize,
+    pub alert: bool,
+    pub items: Vec<ItemView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub linked: bool,
+    pub connected: bool,
+    pub account_name: Option<String>,
+    pub link: LinkView,
+    pub unread_total: usize,
+    pub categories: Vec<CategoryView>,
+    pub paused_until: Option<u64>,
+    pub paused: bool,
+    pub autostart: bool,
+    pub now_secs: u64,
+}
+
+enum LinkState {
+    Idle,
+    Waiting { user_code: String, verify_url: String },
+    Failed(String),
+}
+
+struct State {
+    store: NoticeStore,
+    settings: Settings,
+    planner: ToastPlanner,
+    linked: bool,
+    connected: bool,
+    link: LinkState,
+    /// Số thông báo bỏ lỡ (mới, mục đang bật) gom trong lúc bù, để báo một lần khi xong.
+    missed_new: usize,
+    catching_up: bool,
+}
+
+struct Inner {
+    cfg: CoreConfig,
+    deps: CoreDeps,
+    api: Api,
+    state: Mutex<State>,
+    tx: mpsc::UnboundedSender<Command>,
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn notices_path(&self) -> PathBuf {
+        self.cfg.dir.join("notices.json")
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.cfg.dir.join("settings.json")
+    }
+
+    fn persist(&self, state: &State) {
+        if let Err(error) = state.store.save(&self.notices_path()) {
+            log::warn(&format!("không lưu được danh sách thông báo: {error}"));
+        }
+        if let Err(error) = state.settings.save(&self.settings_path()) {
+            log::warn(&format!("không lưu được cài đặt: {error}"));
+        }
+    }
+
+    fn send(&self, command: Command) {
+        let _ = self.tx.send(command);
+    }
+
+    fn changed(&self) {
+        self.deps.ui.changed();
+    }
+}
+
+/// Tay cầm điều khiển bộ điều phối từ luồng giao diện.
+pub struct Core {
+    inner: Arc<Inner>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+struct SessionHandle {
+    stop: watch::Sender<bool>,
+    join: JoinHandle<()>,
+}
+
+impl SessionHandle {
+    fn stop(self) {
+        let _ = self.stop.send(true);
+        // Phiên tự thoát khi nhận tín hiệu dừng; huỷ thêm để chắc chắn không treo.
+        self.join.abort();
+    }
+}
+
+impl Core {
+    pub fn start(cfg: CoreConfig, deps: CoreDeps) -> Core {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let settings = Settings::load(&cfg.dir.join("settings.json"));
+        let store = NoticeStore::load(&cfg.dir.join("notices.json"));
+        let linked = deps.tokens.load().is_some();
+        let inner = Arc::new(Inner {
+            api: Api::new(&cfg.base_url),
+            state: Mutex::new(State {
+                store,
+                settings,
+                planner: ToastPlanner::default(),
+                linked,
+                connected: false,
+                link: LinkState::Idle,
+                missed_new: 0,
+                catching_up: false,
+            }),
+            cfg,
+            deps,
+            tx,
+        });
+        let runner = inner.clone();
+        let thread = std::thread::Builder::new()
+            .name("assistant-core".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("không dựng được bộ chạy nền");
+                runtime.block_on(run(runner, rx));
+            })
+            .expect("không tạo được luồng nền");
+        Core { inner, thread: Some(thread) }
+    }
+
+    pub fn send(&self, command: Command) {
+        self.inner.send(command);
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        snapshot(&self.inner.lock())
+    }
+
+    pub fn unread_total(&self) -> usize {
+        self.inner.lock().store.unread_total()
+    }
+
+    pub fn is_linked(&self) -> bool {
+        self.inner.lock().linked
+    }
+
+    /// Đường dẫn ERP tuyệt đối của một thông báo (để giao diện mở).
+    pub fn url_of(&self, id: &str) -> Option<String> {
+        let state = self.inner.lock();
+        let item = state.store.get(id)?;
+        link_url(&self.inner.cfg.base_url, &item.notice.link)
+    }
+
+    /// Dừng và chờ luồng nền kết thúc.
+    pub fn shutdown(mut self) {
+        self.inner.send(Command::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn snapshot(state: &State) -> Snapshot {
+    let now = clock::now_secs();
+    let categories = Category::ALL
+        .iter()
+        .map(|category| CategoryView {
+            id: category.as_str(),
+            label: category.label(),
+            unread: state.store.unread(*category),
+            alert: state.settings.alert_enabled(*category),
+            items: state
+                .store
+                .list(*category)
+                .into_iter()
+                .map(|item| ItemView {
+                    id: item.notice.id.clone(),
+                    title: item.notice.title.clone(),
+                    body: item.notice.body.clone(),
+                    occurred_at: item.notice.occurred_at.clone(),
+                    read: item.read,
+                })
+                .collect(),
+        })
+        .collect();
+    Snapshot {
+        linked: state.linked,
+        connected: state.connected,
+        account_name: state.settings.account_name.clone(),
+        link: match &state.link {
+            LinkState::Idle => LinkView::Idle,
+            LinkState::Waiting { user_code, verify_url } => LinkView::Waiting { user_code: user_code.clone(), verify_url: verify_url.clone() },
+            LinkState::Failed(message) => LinkView::Failed { message: message.clone() },
+        },
+        unread_total: state.store.unread_total(),
+        categories,
+        paused_until: state.settings.paused_until,
+        paused: state.settings.is_paused(now),
+        autostart: state.settings.autostart,
+        now_secs: now,
+    }
+}
+
+async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
+    let mut session: Option<SessionHandle> = None;
+    let mut link_task: Option<JoinHandle<()>> = None;
+
+    if let Some(token) = inner.deps.tokens.load() {
+        session = Some(start_session(&inner, token));
+    }
+    inner.changed();
+
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            command = rx.recv() => {
+                let Some(command) = command else { break };
+                match command {
+                    Command::Shutdown => break,
+                    Command::Link => {
+                        if inner.lock().linked || link_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                            continue;
+                        }
+                        link_task = Some(tokio::spawn(link_flow(inner.clone(), None)));
+                    }
+                    Command::LinkWithCode(code) => {
+                        // Mã duyệt sẵn từ web là một thao tác chủ động: thay liên kết cũ (nếu có) và bỏ lượt liên kết đang chờ.
+                        if let Some(task) = link_task.take() {
+                            task.abort();
+                        }
+                        if inner.lock().linked {
+                            if let Some(handle) = session.take() {
+                                handle.stop();
+                            }
+                            forget_account(&inner, None);
+                        }
+                        link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code))));
+                    }
+                    Command::CancelLink => {
+                        if let Some(task) = link_task.take() {
+                            task.abort();
+                        }
+                        let mut state = inner.lock();
+                        if matches!(state.link, LinkState::Waiting { .. }) {
+                            state.link = LinkState::Idle;
+                        }
+                        drop(state);
+                        inner.changed();
+                    }
+                    Command::Linked { token, user_name } => {
+                        link_task = None;
+                        if let Some(handle) = session.take() {
+                            handle.stop();
+                        }
+                        {
+                            let mut state = inner.lock();
+                            state.linked = true;
+                            state.link = LinkState::Idle;
+                            state.settings.account_name = (!user_name.is_empty()).then_some(user_name);
+                            inner.persist(&state);
+                        }
+                        session = Some(start_session(&inner, token));
+                        inner.deps.platform.toast(ToastSpec {
+                            title: "Trợ lý SVN ERP đã sẵn sàng".into(),
+                            body: "Thông báo mới sẽ hiện ở đây khi bạn không mở web.".into(),
+                            target: ToastTarget::List,
+                        });
+                        log::info("đã liên kết tài khoản");
+                        inner.changed();
+                    }
+                    Command::Unlink => {
+                        if let Some(task) = link_task.take() {
+                            task.abort();
+                        }
+                        if let Some(handle) = session.take() {
+                            handle.stop();
+                        }
+                        forget_account(&inner, None);
+                    }
+                    Command::Revoked(reason) => {
+                        if let Some(handle) = session.take() {
+                            handle.stop();
+                        }
+                        log::warn(&format!("máy bị gỡ liên kết: {reason}"));
+                        forget_account(&inner, Some("Máy này đã được gỡ liên kết khỏi tài khoản. Hãy liên kết lại nếu muốn tiếp tục nhận thông báo."));
+                        inner.deps.platform.toast(ToastSpec {
+                            title: "SVN ERP · Đã gỡ liên kết".into(),
+                            body: "Máy này không còn nhận thông báo. Bấm để xem.".into(),
+                            target: ToastTarget::List,
+                        });
+                    }
+                    other => handle(&inner, other),
+                }
+            }
+            _ = tick.tick() => {
+                let summary = inner.lock().planner.take_summary(clock::now_millis());
+                if let Some(count) = summary {
+                    inner.deps.platform.toast(ToastSpec { title: "SVN ERP".into(), body: policy::summary_text(count), target: ToastTarget::List });
+                }
+            }
+        }
+    }
+    if let Some(handle) = session.take() {
+        handle.stop();
+    }
+    if let Some(task) = link_task.take() {
+        task.abort();
+    }
+}
+
+/// Quên tài khoản: xoá khoá, danh sách và tên tài khoản. `message` là lý do hiện cho người dùng (nếu có).
+fn forget_account(inner: &Inner, message: Option<&str>) {
+    inner.deps.tokens.clear();
+    let mut state = inner.lock();
+    state.linked = false;
+    state.connected = false;
+    state.catching_up = false;
+    state.missed_new = 0;
+    state.store.clear();
+    state.settings.account_name = None;
+    state.link = match message {
+        Some(text) => LinkState::Failed(text.to_owned()),
+        None => LinkState::Idle,
+    };
+    inner.persist(&state);
+    drop(state);
+    inner.changed();
+}
+
+/// Các lệnh đổi trạng thái đơn giản (không cần giữ tác vụ nền).
+fn handle(inner: &Arc<Inner>, command: Command) {
+    let now = clock::now_secs();
+    let mut toasts: Vec<ToastSpec> = Vec::new();
+    let mut open: Option<String> = None;
+    let mut autostart: Option<bool> = None;
+    {
+        let mut state = inner.lock();
+        match command {
+            Command::OpenNotice(id) => {
+                if let Some(item) = state.store.get(&id) {
+                    open = link_url(&inner.cfg.base_url, &item.notice.link);
+                }
+                state.store.mark_read(&id);
+            }
+            Command::MarkRead(id) => {
+                state.store.mark_read(&id);
+            }
+            Command::MarkAll(category) => {
+                state.store.mark_all_read(category);
+            }
+            Command::SetAlert(category, enabled) => state.settings.set_alert(category, enabled),
+            Command::PauseSecs(secs) => state.settings.pause_for(now, secs.min(14 * 86_400)),
+            Command::PauseUntil(ts) => {
+                if ts > now && ts <= now + 14 * 86_400 {
+                    state.settings.paused_until = Some(ts);
+                }
+            }
+            Command::Resume => state.settings.paused_until = None,
+            Command::SetAutostart(enabled) => {
+                state.settings.autostart = enabled;
+                autostart = Some(enabled);
+            }
+            Command::Connection(connected) => state.connected = connected,
+            Command::Realtime(Event::Ready) => {
+                state.connected = true;
+                if !state.catching_up {
+                    state.catching_up = true;
+                    let after = state.store.cursor().map(str::to_owned);
+                    drop(state);
+                    spawn_catch_up(inner.clone(), after);
+                    inner.changed();
+                    return;
+                }
+            }
+            Command::Realtime(Event::Notice(notice)) => {
+                let is_new = state.store.insert(notice.clone(), now);
+                if is_new {
+                    state.store.set_cursor(&notice.id);
+                }
+                if policy::should_alert(&notice, is_new, &state.settings, now) && state.planner.offer(clock::now_millis()) == Plan::Show {
+                    toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target: ToastTarget::Link(notice.link.clone()) });
+                }
+            }
+            Command::Missed(items) => {
+                for notice in items {
+                    let enabled = state.settings.alert_enabled(notice.category);
+                    let last_id = notice.id.clone();
+                    if state.store.insert(notice, now) && enabled {
+                        state.missed_new += 1;
+                    }
+                    state.store.set_cursor(&last_id);
+                }
+            }
+            Command::CatchUpDone { ok: _ } => {
+                state.catching_up = false;
+                let count = std::mem::take(&mut state.missed_new);
+                if count > 0 && !state.settings.is_paused(now) {
+                    toasts.push(ToastSpec {
+                        title: "SVN ERP".into(),
+                        body: format!("Bạn có {count} thông báo mới"),
+                        target: ToastTarget::List,
+                    });
+                }
+            }
+            _ => {}
+        }
+        inner.persist(&state);
+    }
+    if let Some(enabled) = autostart {
+        inner.deps.platform.set_autostart(enabled);
+    }
+    if let Some(url) = open {
+        inner.deps.platform.open_url(&url);
+    }
+    for toast in toasts {
+        inner.deps.platform.toast(toast);
+    }
+    inner.changed();
+}
+
+fn start_session(inner: &Arc<Inner>, token: String) -> SessionHandle {
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let join = tokio::spawn(supervise(inner.clone(), token, stop_rx));
+    SessionHandle { stop: stop_tx, join }
+}
+
+/// Giữ kết nối realtime: nối lại khi đứt, dừng khi máy bị gỡ.
+async fn supervise(inner: Arc<Inner>, token: String, mut stop: watch::Receiver<bool>) {
+    let mut backoff = Backoff::default();
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        let conn = Connection { base_url: inner.cfg.base_url.clone(), token: token.clone(), app_version: APP_VERSION.to_owned() };
+        let tx = inner.tx.clone();
+        let mut on_event = move |event: Event| {
+            let _ = tx.send(Command::Realtime(event));
+        };
+        let end = realtime::run_session(&conn, &mut on_event, &mut stop).await;
+        inner.send(Command::Connection(false));
+        match end {
+            SessionEnd::Stopped => return,
+            SessionEnd::Revoked(reason) => {
+                inner.send(Command::Revoked(reason));
+                return;
+            }
+            SessionEnd::Rejected(reason) => {
+                inner.send(Command::Revoked(reason));
+                return;
+            }
+            SessionEnd::Closed { ready, why } => {
+                log::info(&format!("mất kết nối: {why}"));
+                if ready {
+                    backoff.reset();
+                } else {
+                    // Chưa xác thực xong: có thể token đã bị thu hồi mà server chỉ đóng kết nối. Hỏi nhanh bằng HTTP.
+                    let api = inner.api.clone();
+                    let probe_token = token.clone();
+                    let result = tokio::task::spawn_blocking(move || api.notices(&probe_token, None, 1)).await;
+                    if matches!(result, Ok(Err(ApiError::Unauthorized))) {
+                        inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+                        return;
+                    }
+                }
+                let delay = backoff.next_delay_ms(fastrand::f64());
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
+                    _ = stop.changed() => {}
+                }
+            }
+        }
+    }
+}
+
+/// Lấy thông báo bỏ lỡ từ server (tối đa 10 trang x 100 mục), gửi từng trang về bộ điều phối.
+fn spawn_catch_up(inner: Arc<Inner>, mut after: Option<String>) {
+    tokio::spawn(async move {
+        let Some(token) = inner.deps.tokens.load() else {
+            inner.send(Command::CatchUpDone { ok: false });
+            return;
+        };
+        let mut ok = true;
+        for _ in 0..10 {
+            let api = inner.api.clone();
+            let (page_token, page_after) = (token.clone(), after.clone());
+            let result = tokio::task::spawn_blocking(move || api.notices(&page_token, page_after.as_deref(), 100)).await;
+            match result {
+                Ok(Ok(page)) => {
+                    let last = page.items.last().map(|n| n.id.clone());
+                    let empty = page.items.is_empty();
+                    inner.send(Command::Missed(page.items));
+                    if empty || !page.has_more {
+                        break;
+                    }
+                    match last {
+                        Some(id) => after = Some(id),
+                        None => break,
+                    }
+                }
+                Ok(Err(ApiError::Unauthorized)) => {
+                    inner.send(Command::Revoked("khoá thiết bị không còn hiệu lực".into()));
+                    ok = false;
+                    break;
+                }
+                Ok(Err(error)) => {
+                    log::warn(&format!("không bù được thông báo bỏ lỡ: {error}"));
+                    ok = false;
+                    break;
+                }
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        inner.send(Command::CatchUpDone { ok });
+    });
+}
+
+/// Luồng liên kết: (xin mã nếu chưa có) → mở trang xác nhận → hỏi kết quả tới khi xong.
+async fn link_flow(inner: Arc<Inner>, preapproved: Option<String>) {
+    let fail = |message: &str| {
+        let mut state = inner.lock();
+        state.link = LinkState::Failed(message.to_owned());
+        drop(state);
+        inner.changed();
+    };
+
+    let (device_code, interval, expires_in) = match preapproved {
+        Some(code) => (code, 2, 900),
+        None => {
+            let api = inner.api.clone();
+            let name = inner.cfg.device_name.clone();
+            match tokio::task::spawn_blocking(move || api.request_link(&name)).await {
+                Ok(Ok(request)) => {
+                    let Some(url) = verify_target(&inner.cfg.base_url, &request.verify, &request.user_code) else {
+                        fail("Máy chủ trả mã liên kết không hợp lệ.");
+                        return;
+                    };
+                    {
+                        let mut state = inner.lock();
+                        state.link = LinkState::Waiting { user_code: request.user_code.clone(), verify_url: url.clone() };
+                    }
+                    inner.changed();
+                    inner.deps.platform.open_url(&url);
+                    inner.deps.platform.toast(ToastSpec {
+                        title: "Liên kết SVN ERP".into(),
+                        body: format!("Mã xác nhận của bạn: {}. Kiểm tra mã trên trang web rồi bấm Đồng ý.", request.user_code),
+                        target: ToastTarget::List,
+                    });
+                    (request.device_code, request.interval, request.expires_in)
+                }
+                Ok(Err(error)) => {
+                    log::warn(&format!("không xin được mã liên kết: {error}"));
+                    fail("Không kết nối được máy chủ để liên kết. Kiểm tra mạng rồi thử lại.");
+                    return;
+                }
+                Err(_) => {
+                    fail("Không liên kết được. Hãy thử lại.");
+                    return;
+                }
+            }
+        }
+    };
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(expires_in);
+    loop {
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        if tokio::time::Instant::now() >= deadline {
+            fail("Mã liên kết đã hết hạn. Hãy thử lại.");
+            return;
+        }
+        let api = inner.api.clone();
+        let (code, name) = (device_code.clone(), inner.cfg.device_name.clone());
+        match tokio::task::spawn_blocking(move || api.poll_link(&code, &name)).await {
+            Ok(Ok(PollResult::Pending)) => {}
+            Ok(Ok(PollResult::Approved { device_token, user_name })) => {
+                if let Err(error) = inner.deps.tokens.save(&device_token) {
+                    log::warn(&format!("không lưu được khoá liên kết: {error}"));
+                    fail("Không lưu được khoá liên kết vào Windows. Hãy thử lại.");
+                    return;
+                }
+                inner.send(Command::Linked { token: device_token, user_name });
+                return;
+            }
+            Ok(Ok(PollResult::Denied)) => {
+                fail("Yêu cầu liên kết đã bị từ chối.");
+                return;
+            }
+            Ok(Ok(PollResult::Expired)) => {
+                fail("Mã liên kết đã hết hạn. Hãy thử lại.");
+                return;
+            }
+            Ok(Err(ApiError::Unauthorized)) => {
+                fail("Mã liên kết không còn hiệu lực. Hãy thử lại từ trang web.");
+                return;
+            }
+            // Mạng chập chờn: thử tiếp tới khi hết hạn.
+            Ok(Err(error)) => log::warn(&format!("chưa hỏi được kết quả liên kết: {error}")),
+            Err(_) => {}
+        }
+    }
+}
+
+/// Đếm mục bỏ lỡ có mục đang bật (dùng cho kiểm thử/tóm tắt).
+pub fn missed_count(items: &[Notice], settings: &Settings) -> usize {
+    api::count_enabled(items, |category| settings.alert_enabled(category))
+}

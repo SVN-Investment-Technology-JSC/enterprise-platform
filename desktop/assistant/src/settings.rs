@@ -30,11 +30,13 @@ pub struct Settings {
     pub paused_until: Option<u64>,
     /// Tự chạy khi đăng nhập Windows.
     pub autostart: bool,
+    /// Tên tài khoản đã liên kết (chỉ để hiển thị; khoá nằm ở Credential Manager, không nằm ở đây).
+    pub account_name: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { alerts: Alerts::default(), paused_until: None, autostart: true }
+        Settings { alerts: Alerts::default(), paused_until: None, autostart: true, account_name: None }
     }
 }
 

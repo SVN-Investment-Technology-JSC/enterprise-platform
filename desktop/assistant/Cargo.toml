@@ -28,3 +28,6 @@ tao = "0.38.0"
 tauri-winrt-notification = "0.8.1"
 tray-icon = "0.28.0"
 winreg = "0.56.0"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

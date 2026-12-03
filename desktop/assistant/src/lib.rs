@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod clock;
+pub mod engine;
 pub mod deeplink;
 pub mod fsutil;
 pub mod install;
