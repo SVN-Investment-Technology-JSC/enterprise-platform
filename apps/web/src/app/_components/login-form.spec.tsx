@@ -193,4 +193,40 @@ describe('LoginForm', () => {
       expect(screen.queryByRole('complementary')).toBeNull();
     });
   });
+
+  it('safeNextPath nhận trang chat và trang xử lý hồ sơ của trợ lý, từ chối biến thể lạ', () => {
+    expect(safeNextPath('/desktop/chat')).toBe('/desktop/chat');
+    expect(safeNextPath('/desktop/chat?tab=work&embed=1')).toBe('/desktop/chat?tab=work&embed=1');
+    expect(safeNextPath('/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1')).toBe('/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
+    for (const bad of ['/desktop', '/desktop/chatx', '/desktop/chat/../dashboard', '/desktop/xu-ly/abc', '/desktop/xu-ly/', 'https://evil.test/desktop/chat', '/desktop/chat?x=//evil']) {
+      expect(safeNextPath(bad)).toBeUndefined();
+    }
+  });
+
+  it('trang đăng nhập hiện trong cửa sổ của trợ lý (next=/desktop/...): báo app session-expired để app tự đăng nhập lại', () => {
+    const postMessage = jest.fn();
+    (window as unknown as { chrome?: unknown }).chrome = { webview: { postMessage } };
+    window.history.pushState({}, '', '/login?next=%2Fdesktop%2Fchat%3Fembed%3D1');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      expect(postMessage).toHaveBeenCalledWith({ type: 'session-expired' });
+    } finally {
+      delete (window as unknown as { chrome?: unknown }).chrome;
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('trang đăng nhập thường (không có app, hoặc next khác): không gửi gì', () => {
+    const postMessage = jest.fn();
+    (window as unknown as { chrome?: unknown }).chrome = { webview: { postMessage } };
+    window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as { chrome?: unknown }).chrome;
+      window.history.pushState({}, '', '/');
+    }
+  });
 });
+

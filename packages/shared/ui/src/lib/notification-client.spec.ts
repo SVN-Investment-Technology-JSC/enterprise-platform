@@ -63,3 +63,24 @@ describe('BrowserNotificationClient reconnect policy', () => {
     );
   });
 });
+
+describe('BrowserNotificationClient: nhãn loại máy khách trong handshake realtime', () => {
+  const ioMock = jest.requireMock('socket.io-client').io as jest.Mock;
+  const fakeSocket = { on: jest.fn(), io: { on: jest.fn() }, disconnect: jest.fn(), emit: jest.fn() };
+
+  beforeEach(() => {
+    ioMock.mockReset();
+    ioMock.mockReturnValue(fakeSocket);
+  });
+
+  it('web thường: không gửi auth (giữ nguyên như cũ)', () => {
+    new BrowserNotificationClient().connect({ onConnected: jest.fn(), onEvent: jest.fn() } as never);
+    expect(ioMock.mock.calls[0]?.[0]).not.toHaveProperty('auth');
+  });
+
+  it('cửa sổ chat của trợ lý: gửi auth.client = desktop-chat, vẫn dùng cookie phiên', () => {
+    new BrowserNotificationClient(undefined, 'desktop-chat').connect({ onConnected: jest.fn(), onEvent: jest.fn() } as never);
+    expect(ioMock.mock.calls[0]?.[0]).toMatchObject({ auth: { client: 'desktop-chat' }, withCredentials: true, path: '/realtime/socket.io' });
+  });
+});
+

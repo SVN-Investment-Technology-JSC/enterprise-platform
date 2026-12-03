@@ -143,9 +143,10 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
   useEffect(() => {
     if (!shown || activeId || conversations.length === 0 || workTab || workUnavailable) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches) return;
+    // Màn hẹp (một cột) thì để danh sách hiện trước. Ngưỡng một cột: khung nổi 720px, trang riêng 560px (xem chat.module.scss).
+    if (typeof window !== 'undefined' && window.matchMedia?.(page ? '(max-width: 559px)' : '(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeId, conversations, shown, setActiveId, workTab, workUnavailable]);
+  }, [activeId, conversations, page, shown, setActiveId, workTab, workUnavailable]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {

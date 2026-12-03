@@ -13,6 +13,7 @@ import {
   classifyLink,
   classifyWindowOpen,
   getDesktopHost,
+  isUserGesture,
   parseChatLocation,
   parseHostMessage,
   postToHost,
@@ -235,9 +236,10 @@ function DesktopChatSync({
     postToHost(host, { type: 'unread', internal: unreadMessages, work: unreadWork });
   }, [host, loaded, unreadMessages, unreadWork]);
 
+  // `active` chỉ gửi sau `ready` (app biết trang đã sẵn sàng rồi mới nhận trạng thái đoạn đang mở).
   const lastActive = useRef<string | null>(null);
   useEffect(() => {
-    if (!host) return;
+    if (!host || !loaded) return;
     const message = {
       type: 'active' as const,
       tab: desktopTab,
@@ -249,7 +251,7 @@ function DesktopChatSync({
     if (key === lastActive.current) return;
     lastActive.current = key;
     postToHost(host, message);
-  }, [conversation, desktopTab, host, visible, work]);
+  }, [conversation, desktopTab, host, loaded, visible, work]);
 
   // Trong trợ lý: liên kết người dùng bấm (hoặc `window.open`) không được kéo cửa sổ chat sang trang khác.
   useEffect(() => {
@@ -257,7 +259,7 @@ function DesktopChatSync({
     const origin = window.location.origin;
     const onClick = (event: MouseEvent) => {
       // Tải tệp do code tạo thẻ `<a>` rồi bấm (không phải người dùng bấm): để WebView tải về như web.
-      if (!event.isTrusted || event.defaultPrevented) return;
+      if (!isUserGesture(event) || event.defaultPrevented) return;
       const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!anchor || anchor.hasAttribute('download')) return;
       const action = classifyLink(anchor.getAttribute('href') ?? '', origin);

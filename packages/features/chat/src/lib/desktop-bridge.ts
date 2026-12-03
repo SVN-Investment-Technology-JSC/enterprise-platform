@@ -56,6 +56,14 @@ export function getDesktopHost(win: Window | undefined = typeof window === 'unde
     : undefined;
 }
 
+/**
+ * Cú bấm thật của người dùng, không phải code tự tạo thẻ `<a>` rồi gọi `click()` để tải tệp (đường tải tệp của chat làm vậy, và
+ * phải để WebView tự tải). Tách thành hàm riêng để kiểm thử thay được (môi trường thử không tạo được sự kiện "thật").
+ */
+export function isUserGesture(event: Event): boolean {
+  return event.isTrusted;
+}
+
 /** Gửi cho app; không có app (trình duyệt) hay app lỗi thì bỏ qua, không bao giờ làm hỏng trang. */
 export function postToHost(host: DesktopHost | undefined, message: DesktopBridgeOutbound): void {
   if (!host) return;
