@@ -14,6 +14,7 @@ import {
   type SharedNasListing,
   type SharedNasOverview,
   type SharedNasPermission,
+  type SharedNasSearchResult,
   type SharedNasSyncResult,
   type SharedNasTestResult,
   type SharedNasUploadTicket,
@@ -109,6 +110,8 @@ export const listNasEntries = (share: string, path: string, offset = 0) =>
   request<SharedNasListing>(`${nasShare(share)}/entries?${new URLSearchParams({ path, offset: String(offset) })}`, {
     cache: 'no-store',
   });
+export const searchNasEntries = (share: string, path: string, query: string, signal?: AbortSignal) =>
+  request<SharedNasSearchResult>(`${nasShare(share)}/search?${new URLSearchParams({ path, q: query })}`, { cache: 'no-store', signal });
 export const nasDownloadTicket = (share: string, path: string, mode: SharedDownloadMode = 'download') =>
   request<SharedDownloadTicket>(`${nasShare(share)}/download?${new URLSearchParams({ path, mode })}`, { cache: 'no-store' });
 export const loadNasPermissions = (share: string) =>

@@ -1641,3 +1641,65 @@
   color: var(--ep-text-muted);
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
+
+/* Ô tìm tệp, thư mục theo tên trong Kho NAS. */
+.nasSearch {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 6px;
+  max-width: 420px;
+  min-width: 180px;
+  padding: 0 8px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-surface);
+  color: var(--ep-text-muted);
+
+  &:focus-within {
+    border-color: var(--ep-accent-strong);
+    box-shadow: 0 0 0 2px var(--ep-accent-soft);
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ep-text);
+    font: inherit;
+  }
+}
+
+.nasSearchClear {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--ep-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.nasSearchBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ep-text-muted);
+
+  > span {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+.nasLocation {
+  max-width: 260px;
+  overflow: hidden;
+  color: var(--ep-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -8,6 +8,7 @@ jest.mock('../shared-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message ?? fallback,
   loadNasOverview: jest.fn(),
   listNasEntries: jest.fn(),
+  searchNasEntries: jest.fn(),
   nasDownloadTicket: jest.fn(),
   openNasFile: jest.fn(),
   uploadToNas: jest.fn(),
@@ -122,6 +123,63 @@ describe('NasView', () => {
       dataTransfer: transfer({ entry: JSON.stringify(['Báo giá.xlsx']) }),
     });
     expect(mocked.moveNasEntries).not.toHaveBeenCalled();
+  });
+
+  it('ô tìm kiếm: gõ đủ 2 ký tự thì tìm trong thư mục đang mở, hiện vị trí; bấm thư mục kết quả thì mở và xoá từ khoá', async () => {
+    mocked.loadNasOverview.mockResolvedValue(overview);
+    mocked.listNasEntries.mockResolvedValue(listing());
+    mocked.searchNasEntries.mockResolvedValue({
+      share: 'SAVINA',
+      path: '',
+      query: 'hợp',
+      truncated: false,
+      entries: [
+        { name: 'Hợp đồng 01.pdf', path: '2025/HỢP ĐỒNG/Hợp đồng 01.pdf', isDir: false, sizeBytes: 10 },
+        { name: 'HỢP ĐỒNG', path: '2025/HỢP ĐỒNG', isDir: true },
+      ],
+    });
+    render(<NasView />);
+    const box = await screen.findByRole('searchbox', { name: /Tìm tệp, thư mục theo tên/ });
+    fireEvent.change(box, { target: { value: 'h' } });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(mocked.searchNasEntries).not.toHaveBeenCalled();
+
+    fireEvent.change(box, { target: { value: '  hợp ' } });
+    await waitFor(() => expect(mocked.searchNasEntries).toHaveBeenCalledTimes(1));
+    expect(mocked.searchNasEntries.mock.calls[0].slice(0, 3)).toEqual(['SAVINA', '', 'hợp']);
+    expect(await screen.findByText(/2 kết quả cho/)).toBeTruthy();
+    expect(screen.getAllByText('2025/HỢP ĐỒNG').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Đổi tên' })).toBeNull();
+
+    mocked.listNasEntries.mockResolvedValue(listing({ path: '2025/HỢP ĐỒNG', entries: [] }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^HỢP ĐỒNG$/ })[0]);
+    await waitFor(() => expect(mocked.listNasEntries).toHaveBeenLastCalledWith('SAVINA', '2025/HỢP ĐỒNG', 0));
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('');
+  });
+
+  it('tìm kiếm: không có kết quả, báo chưa đủ khi NAS tìm chưa hết, báo lỗi; trong thư mục con có nút tìm cả thư mục chia sẻ', async () => {
+    mocked.loadNasOverview.mockResolvedValue(overview);
+    mocked.listNasEntries.mockResolvedValue(listing({ path: 'HỢP ĐỒNG' }));
+    mocked.searchNasEntries.mockResolvedValueOnce({ share: 'SAVINA', path: 'HỢP ĐỒNG', query: 'zzz', truncated: false, entries: [] });
+    render(<NasView />);
+    const box = await screen.findByRole('searchbox');
+    // Mở thư mục con thật sự bằng cách đổi đường dẫn qua một dòng thư mục.
+    mocked.listNasEntries.mockResolvedValue(listing());
+    fireEvent.click(await screen.findByRole('button', { name: /^HỢP ĐỒNG$/ }));
+    await waitFor(() => expect(mocked.listNasEntries).toHaveBeenLastCalledWith('SAVINA', 'HỢP ĐỒNG', 0));
+
+    fireEvent.change(box, { target: { value: 'zzz' } });
+    expect(await screen.findByText(/Không thấy tệp hay thư mục nào/)).toBeTruthy();
+    expect(mocked.searchNasEntries.mock.calls[0].slice(0, 3)).toEqual(['SAVINA', 'HỢP ĐỒNG', 'zzz']);
+
+    mocked.searchNasEntries.mockResolvedValueOnce({ share: 'SAVINA', path: '', query: 'zzz', truncated: true, entries: [{ name: 'zzz.txt', path: 'zzz.txt', isDir: false }] });
+    fireEvent.click(screen.getByRole('button', { name: /Tìm trong cả DỮ LIỆU CHUNG/ }));
+    await waitFor(() => expect(mocked.searchNasEntries.mock.calls[1].slice(0, 3)).toEqual(['SAVINA', '', 'zzz']));
+    expect(await screen.findByText(/Chưa hiện hết kết quả/)).toBeTruthy();
+
+    mocked.searchNasEntries.mockRejectedValueOnce({ message: 'NAS đang bận.' });
+    fireEvent.change(box, { target: { value: 'zzzz' } });
+    expect(await screen.findByText('NAS đang bận.')).toBeTruthy();
   });
 
   it('chưa ghép tài khoản NAS thì báo ngắn gọn, không đọc thư mục', async () => {

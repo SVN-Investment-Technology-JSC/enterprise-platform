@@ -61,6 +61,16 @@ export interface NasGateway {
     fullPath: string,
     page: { readonly offset: number; readonly limit: number },
   ): Promise<{ readonly entries: readonly NasListedEntry[]; readonly total: number }>;
+  /**
+   * Tìm theo tên (không phân biệt hoa thường, khớp một phần) trong thư mục và mọi thư mục con.
+   * `complete=false` khi hết thời gian chờ hoặc còn kết quả ngoài `limit`.
+   */
+  search(
+    credentials: NasCredentials,
+    folderFullPath: string,
+    pattern: string,
+    options: { readonly limit: number; readonly timeoutMs?: number },
+  ): Promise<{ readonly entries: readonly NasListedEntry[]; readonly complete: boolean }>;
   createFolder(credentials: NasCredentials, parentFullPath: string, name: string): Promise<void>;
   rename(credentials: NasCredentials, fullPath: string, name: string): Promise<void>;
   remove(credentials: NasCredentials, fullPath: string): Promise<void>;
