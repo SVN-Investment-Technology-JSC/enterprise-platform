@@ -649,6 +649,11 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'finance.voucher.source.process', group: 'Tài chính · Phiếu có nguồn', label: 'Xử lý, ghi sổ hoặc trả hồ sơ phiếu có nguồn' },
   { key: 'finance.voucher.source.take_over', group: 'Tài chính · Phiếu có nguồn', label: 'Nhận xử lý thay phiếu có nguồn' },
   { key: 'finance.voucher.source.unpost', group: 'Tài chính · Phiếu có nguồn', label: 'Huỷ ghi sổ phiếu có nguồn (hồ sơ quay lại chờ ghi sổ)' },
+  {
+    key: 'finance.voucher.source.override',
+    group: 'Tài chính · Phiếu có nguồn',
+    label: 'Xử lý, ghi sổ hoặc trả hồ sơ phiếu từ quy trình kể cả khi không được giao bước Tài chính',
+  },
   { key: 'finance.books.lock', group: 'Tài chính · Cấu hình', label: 'Khoá và mở kỳ sổ Tài chính' },
   { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ' },
   { key: 'finance.payment.reverse', group: 'Tài chính · Phiếu chi', label: 'Đảo phiếu chi đã ghi sổ' },

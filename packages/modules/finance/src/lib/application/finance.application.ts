@@ -207,6 +207,15 @@ export function bulkSkipReason(error: unknown): FinanceBulkSkipReason {
   }
 }
 
+/**
+ * Người có quyền `finance.voucher.source.override` xử lý phiếu từ hồ sơ quy trình dù không được giao bước Tài chính. Chỉ vượt
+ * được khi Procedure chặn VÌ không được giao (`notAssigned`); hồ sơ đã kết thúc, bước không còn chờ hay lần kích hoạt cũ vẫn
+ * chặn như thường. Hồ sơ vẫn ghi cảnh báo "không phụ trách bước Tài chính" vào nhật ký khi nhận kết quả.
+ */
+function canOverrideStep(actor: FinanceActor, result: { allowed: boolean; notAssigned?: boolean }): boolean {
+  return !result.allowed && result.notAssigned === true && can(actor, 'finance.voucher.source.override');
+}
+
 @Injectable()
 export class FinanceApplication {
   private readonly availability = new Map<string, { value: boolean; expiresAt: number }>();
@@ -807,7 +816,8 @@ export class FinanceApplication {
         userId: actor.userId,
         activation: num(source.activation),
       });
-      return { canAct: result.allowed, reason: result.allowed ? null : (result.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.') };
+      if (result.allowed || canOverrideStep(actor, result)) return { canAct: true, reason: null };
+      return { canAct: false, reason: result.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.' };
     } catch (error) {
       if (error instanceof FinanceError && error.code === FINANCE_STEP_UNVERIFIED_CODE) return { canAct: null, reason: error.message };
       throw error;
@@ -838,7 +848,7 @@ export class FinanceApplication {
       userId: actor.userId,
       activation: num(source.activation),
     });
-    if (!result.allowed) throw forbidden(result.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.');
+    if (!result.allowed && !canOverrideStep(actor, result)) throw forbidden(result.reason ?? 'Bạn không được giao bước Tài chính của hồ sơ này.');
     return num(source.activation);
   }
 

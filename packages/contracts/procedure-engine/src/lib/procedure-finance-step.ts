@@ -279,6 +279,11 @@ export interface ProcedureFinanceStepCanActResponse {
   readonly reason?: string;
   readonly viaDelegation?: boolean;
   readonly viaEscalation?: boolean;
+  /**
+   * Bị chặn CHỈ vì người này không được giao vai R (hay uỷ quyền R) ở bước: hồ sơ còn chạy, bước đang chờ đúng lần kích hoạt.
+   * Tài chính dùng cờ này để người có quyền `finance.voucher.source.override` xử lý thay; mọi lý do khác thì không vượt được.
+   */
+  readonly notAssigned?: boolean;
 }
 
 /**
