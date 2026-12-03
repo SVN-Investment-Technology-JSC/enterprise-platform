@@ -71,6 +71,13 @@
   font-size: ui.$fs-control;
 }
 
+/* Ô "Bước": tên bước dài (vd "Kế toán trưởng duyệt đề nghị (3)") nên rộng hơn ô SLA / Nguồn. */
+.filterSelectWide {
+  flex: none;
+  width: 230px;
+  font-size: ui.$fs-control;
+}
+
 .reset {
   height: ui.$control-h;
   padding: 0 ui.$space-2;

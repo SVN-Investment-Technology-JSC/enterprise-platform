@@ -51,6 +51,12 @@ export interface CaseLayoutAToolbar<F extends string> {
   readonly onSlaFilter: (value: string) => void;
   readonly source: string;
   readonly onSource: (value: string) => void;
+  /** Lọc theo bước hồ sơ đang đứng; vắng thì không hiện ô. */
+  readonly step?: {
+    readonly value: string;
+    readonly options: readonly { readonly value: string; readonly label: string; readonly description?: string }[];
+    readonly onChange: (value: string) => void;
+  };
   /** Lọc theo người tạo (nhân viên hoặc cả phòng ban); vắng thì không hiện nút. */
   readonly people?: ReactNode;
   readonly canReset: boolean;
@@ -259,6 +265,19 @@ export function CaseLayoutA<F extends string>({
             options={SOURCE_FILTER_OPTIONS}
             onChange={toolbar.onSource}
           />
+          {toolbar.step ? (
+            <SearchableSelect
+              className={styles.filterSelectWide}
+              height={32}
+              searchInDropdown
+              dropdownMinWidth={300}
+              clearable={false}
+              searchPlaceholder="Tìm bước, vd kế toán trưởng"
+              value={toolbar.step.value}
+              options={toolbar.step.options}
+              onChange={toolbar.step.onChange}
+            />
+          ) : null}
           {toolbar.people}
           {toolbar.canReset ? (
             <button type="button" className={styles.reset} onClick={toolbar.onReset} title="Đặt lại tất cả bộ lọc">
