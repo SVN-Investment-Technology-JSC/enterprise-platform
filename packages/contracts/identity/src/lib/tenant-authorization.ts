@@ -652,7 +652,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   {
     key: 'finance.voucher.source.override',
     group: 'Tài chính · Phiếu có nguồn',
-    label: 'Xử lý, ghi sổ hoặc trả hồ sơ phiếu từ quy trình kể cả khi không được giao bước Tài chính',
+    label: 'Ghi sổ phiếu chi, phiếu thu của quy trình dù không được giao ở bước Lập phiếu',
   },
   { key: 'finance.books.lock', group: 'Tài chính · Cấu hình', label: 'Khoá và mở kỳ sổ Tài chính' },
   { key: 'finance.receipt.reverse', group: 'Tài chính · Phiếu thu', label: 'Đảo phiếu thu đã ghi sổ' },
