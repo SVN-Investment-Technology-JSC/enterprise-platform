@@ -202,7 +202,7 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
       (e: { code: string; details: string[] }) => e,
     );
     expect(error?.code).toBe('FINANCE_SUBMIT_INVALID');
-    expect(error?.details[0]).toBe('Còn thiếu: Lý do thu, Tài khoản thu, Đối tượng thu, Số tiền (lớn hơn 0).');
+    expect(error?.details[0]).toBe('Còn thiếu: Lý do thu, Tài khoản thu, Số tiền (lớn hơn 0).');
     expect((await app.voucher(accountant, draft.id)).status).toBe('DRAFT');
     await app.deleteVoucher(accountant, draft.id);
     await rejects(app.voucher(accountant, draft.id), 'FINANCE_NOT_FOUND');
@@ -863,10 +863,10 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     const own = await app.createVoucher(maker, receipt({ content: 'Tự lập', lines: [line('C', 1, 5_000)] }));
     await app.submit(maker, own.id);
     const draft = await app.createVoucher(accountant, receipt({ content: 'Còn nháp', accountId: null, lines: [line('D', 1, 5_000)] }));
-    // Phiếu nháp đủ thông tin cũng duyệt thẳng được (người nộp tiền không bắt buộc); phiếu nháp thiếu đối tượng thì bị bỏ qua
-    // kèm danh sách trường thiếu.
-    const ready = await app.createVoucher(accountant, receipt({ content: 'Nháp đủ thông tin', counterpartyName: null, lines: [line('E', 1, 50_000)] }));
-    const noPayer = await app.createVoucher(accountant, receipt({ content: 'Thiếu đối tượng', counterpartyGroupId: null, lines: [line('F', 1, 7_000)] }));
+    // Phiếu nháp đủ thông tin cũng duyệt thẳng được (người nộp tiền và đối tượng thu không bắt buộc); phiếu nháp thiếu lý do thì
+    // bị bỏ qua kèm danh sách trường thiếu.
+    const ready = await app.createVoucher(accountant, receipt({ content: 'Nháp đủ thông tin', counterpartyName: null, counterpartyGroupId: null, lines: [line('E', 1, 50_000)] }));
+    const noPayer = await app.createVoucher(accountant, receipt({ content: 'Thiếu lý do', reasonId: null, lines: [line('F', 1, 7_000)] }));
 
     const result = await app.bulkApprove(maker, { ids: [a.id, b.id, own.id, draft.id, ready.id, noPayer.id] });
     expect(result.approved.map((r) => r.id)).toEqual([a.id, b.id, ready.id]);
@@ -874,14 +874,14 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     expect(result.failed).toEqual([
       { id: own.id, code: own.code, reason: 'FORBIDDEN', message: expect.stringMatching(/tự duyệt/) },
       { id: draft.id, code: draft.code, reason: 'INCOMPLETE', message: 'Còn thiếu: Tài khoản thu.' },
-      { id: noPayer.id, code: noPayer.code, reason: 'INCOMPLETE', message: 'Còn thiếu: Đối tượng thu.' },
+      { id: noPayer.id, code: noPayer.code, reason: 'INCOMPLETE', message: 'Còn thiếu: Lý do thu.' },
     ]);
     expect(await balance(accountA)).toBe(before! + 350_000);
     expect((await app.voucher(approver, a.id)).status).toBe('APPROVED');
     expect((await app.voucher(approver, noPayer.id)).status).toBe('DRAFT');
     // Danh sách báo trước trường thiếu của từng phiếu (giao diện không cho chọn phiếu đó để duyệt hàng loạt).
-    const listed = await app.listVouchers(approver, { kind: 'RECEIPT', search: 'Thiếu đối tượng' });
-    expect(listed.items.map((v) => v.missingFields)).toEqual([['counterpartyGroup']]);
+    const listed = await app.listVouchers(approver, { kind: 'RECEIPT', search: 'Thiếu lý do' });
+    expect(listed.items.map((v) => v.missingFields)).toEqual([['reason']]);
 
     // Không có quyền duyệt: không ghi sổ phiếu nào, không lộ mã phiếu không xem được.
     const denied = await app.bulkApprove(outsider, { ids: [own.id] });
