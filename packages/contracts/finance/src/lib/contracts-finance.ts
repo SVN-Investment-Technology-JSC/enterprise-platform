@@ -857,7 +857,6 @@ export const FINANCE_REQUIRED_FIELDS = [
   'content',
   'reason',
   'account',
-  'counterpartyGroup',
   'counterpartyName',
   'counterpartyAccountNo',
   'counterpartyBank',
@@ -873,7 +872,6 @@ const REQUIRED_FIELD_LABELS: Readonly<Record<'RECEIPT' | 'PAYMENT', Readonly<Rec
     content: 'Nội dung thu',
     reason: 'Lý do thu',
     account: 'Tài khoản thu',
-    counterpartyGroup: 'Đối tượng thu',
     counterpartyName: 'Người nộp tiền',
     counterpartyAccountNo: 'Số tài khoản nộp tiền',
     counterpartyBank: 'Ngân hàng nộp tiền',
@@ -886,7 +884,6 @@ const REQUIRED_FIELD_LABELS: Readonly<Record<'RECEIPT' | 'PAYMENT', Readonly<Rec
     content: 'Nội dung chi',
     reason: 'Lý do chi',
     account: 'Tài khoản chi',
-    counterpartyGroup: 'Đối tượng chi',
     counterpartyName: 'Người nhận tiền',
     counterpartyAccountNo: 'Số tài khoản nhận tiền',
     counterpartyBank: 'Ngân hàng nhận tiền',
@@ -921,7 +918,7 @@ const blank = (value: string | null | undefined): boolean => !value || !value.tr
 
 /**
  * Trường bắt buộc còn thiếu (rỗng = đủ để duyệt ghi sổ). Phiếu thu/chi cần: ngày phiếu, ngày hạch toán, nội dung, lý do, tài khoản
- * thu/chi, đối tượng, số tiền lớn hơn 0, dự án khi bắt buộc hạch toán. Người nộp/nhận tiền, số tài khoản và ngân hàng của họ
+ * thu/chi, số tiền lớn hơn 0, dự án khi bắt buộc hạch toán. Đối tượng thu/chi và người nộp/nhận tiền, số tài khoản và ngân hàng của họ
  * có thể có hoặc không (kể cả phiếu chi từ tài khoản ngân hàng), nên không bắt. Lệnh chuyển tiền giữ luật riêng (không dùng
  * danh sách này).
  */
@@ -933,7 +930,6 @@ export function financeMissingFields(input: FinanceCompletenessInput): FinanceRe
   if (blank(input.content)) missing.add('content');
   if (blank(input.reasonId)) missing.add('reason');
   if (blank(input.accountId)) missing.add('account');
-  if (blank(input.counterpartyGroupId)) missing.add('counterpartyGroup');
   if (input.allocationRequired && !input.hasAllocation) missing.add('allocation');
   if (!(input.totalAmount > 0)) missing.add('amount');
   return FINANCE_REQUIRED_FIELDS.filter((field) => missing.has(field));
