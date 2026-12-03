@@ -76,13 +76,14 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('đã bấm "Đồng ý cài" thì ẩn 2 ngày: tải lại trang không hiện', async () => {
+  it('bấm Cài trợ lý không tính là ẩn 2 ngày: chỉ ẩn 30 phút (đang cài), chưa có trợ lý thì sau đó mời lại', async () => {
     const { unmount } = mount({ startDownload: jest.fn() });
     fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
     await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     const state = readInviteState(GUEST_INVITE_ID);
-    expect(inviteSuppressed(state, Date.now() + DAY)).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
+    expect(inviteSuppressed(state, Date.now() + 10 * 60_000)).toBe(true);
+    expect(inviteSuppressed(state, Date.now() + 31 * 60_000)).toBe(false);
+    expect(inviteSuppressed(state, Date.now() + DAY)).toBe(false);
     unmount();
     mount();
     await act(async () => undefined);
@@ -104,13 +105,39 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(inviteSuppressed(readInviteState(GUEST_INVITE_ID), Date.now() + 2 * DAY)).toBe(false);
   });
 
-  it('mạng đứt: báo lỗi mạng, không tải', async () => {
-    fetchMock.mockRejectedValue(new Error('mạng'));
+  it('lượt kiểm đường tải bị huỷ hoặc mất mạng: vẫn tải thẳng bộ cài chung', async () => {
+    fetchMock.mockRejectedValue(new DOMException('Đã huỷ', 'AbortError'));
     const startDownload = jest.fn();
     mount({ startDownload });
     fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Kiểm tra mạng/);
-    expect(startDownload).not.toHaveBeenCalled();
+    await waitFor(() => expect(startDownload).toHaveBeenCalledWith('/api/auth/v1/desktop/installer'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('bấm cài lần nữa trong lúc đang chuẩn bị: bỏ qua (một lượt kiểm, một lần tải)', async () => {
+    let release!: () => void;
+    fetchMock.mockImplementation(() => new Promise((resolve) => { release = () => resolve(reply(200)); }));
+    const startDownload = jest.fn();
+    mount({ startDownload });
+    const install = await screen.findByRole('button', { name: 'Cài trợ lý' });
+    fireEvent.click(install);
+    fireEvent.click(install);
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(startDownload).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('đang trong luồng liên kết (next tới trang trợ lý): không mời cài lại', async () => {
+    window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant%3Fcode%3DABCD-2345');
+    try {
+      mount();
+      await act(async () => undefined);
+      expect(screen.queryByRole('complementary')).toBeNull();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
   });
 
   it('"Để sau" ẩn 2 ngày, hiện dòng chỉ chỗ cài ngay (trang đăng nhập không có menu Tài khoản nên nhắc đăng nhập trước)', async () => {

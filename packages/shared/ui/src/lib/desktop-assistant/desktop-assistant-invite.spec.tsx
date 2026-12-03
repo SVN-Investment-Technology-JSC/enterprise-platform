@@ -139,7 +139,8 @@ describe('DesktopAssistantInvite', () => {
     const postsBefore = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes')).length;
     fireEvent.click(installButton);
     const steps = await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes')).length).toBe(postsBefore + 1);
+    // Bấm cài dùng ĐÚNG mã đã xin sẵn (mã đó cũng là mã của liên kết chuyển tài khoản): không xin mã thứ hai.
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes')).length).toBe(postsBefore);
     expect(startDownload).toHaveBeenCalledTimes(1);
     expect(startDownload).toHaveBeenCalledWith('/api/auth/v1/desktop/installer?code=dc-1');
     expect(steps.querySelectorAll('li')).toHaveLength(3);
@@ -175,17 +176,17 @@ describe('DesktopAssistantInvite', () => {
     expect(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/devices') && !(init as RequestInit | undefined)?.method).length).toBe(listCalls);
   });
 
-  it('mạng đứt khi thăm dò đường tải: báo lỗi mạng, không tải', async () => {
+  it('lượt kiểm đường tải bị huỷ hoặc mất mạng: vẫn tải thẳng (không chặn người dùng vì bước kiểm trước)', async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
-      if (init?.method === 'HEAD') throw new Error('mạng');
+      if (init?.method === 'HEAD') throw new DOMException('Đã huỷ', 'AbortError');
       return reply(200, []);
     });
     const startDownload = jest.fn();
     mount({ install: { startDownload, pollMs: 50 } });
     fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Kiểm tra mạng/);
-    expect(startDownload).not.toHaveBeenCalled();
+    await waitFor(() => expect(startDownload).toHaveBeenCalledWith('/api/auth/v1/desktop/installer?code=dc-1'));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('thấy máy mới thì báo "Đã liên kết", nhớ trong phiên để không mời lại', async () => {
@@ -200,7 +201,7 @@ describe('DesktopAssistantInvite', () => {
     await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     linked = true;
     expect(await screen.findByText('Đã liên kết máy DESKTOP-AB12')).toBeTruthy();
-    expect(window.sessionStorage.getItem('ep-desktop-assistant-devices:u1')).toBe('yes');
+    expect(window.sessionStorage.getItem('ep-desktop-assistant-devices:u1')).toMatch(/^yes:/);
   });
 
   it('xin mã lỗi thì báo lỗi, không tải bộ cài, cho thử lại', async () => {
@@ -293,6 +294,106 @@ describe('DesktopAssistantInvite', () => {
       const install = screen.getAllByRole('button', { name: 'Cài trợ lý' }).at(-1) as HTMLElement;
       fireEvent.click(install);
       await waitFor(() => expect(startDownload).toHaveBeenCalledTimes(1));
+    });
+  });
+
+  describe('lỗi production: bấm cài cùng lúc với lượt xin sẵn mã', () => {
+    it('chỉ MỘT link-codes, HEAD đúng mã đó không bị huỷ, tải đúng mã; bấm lần nữa khi đang chuẩn bị thì bỏ qua', async () => {
+      let releaseCode!: () => void;
+      let releaseHead!: () => void;
+      const headSignals: Array<AbortSignal | null | undefined> = [];
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url.endsWith('/link-codes')) {
+          return new Promise((resolve) => {
+            releaseCode = () => resolve(reply(201, { deviceCode: 'dc-A', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-A' }));
+          });
+        }
+        if (init?.method === 'HEAD') {
+          headSignals.push(init.signal);
+          return new Promise((resolve) => {
+            releaseHead = () => resolve(reply(200));
+          });
+        }
+        return Promise.resolve(reply(200, []));
+      });
+      const startDownload = jest.fn();
+      mount({ install: { startDownload, pollMs: 50 } });
+      const install = await screen.findByRole('button', { name: 'Cài trợ lý' });
+      // Lượt xin sẵn đang dở (mã chưa về) thì người dùng bấm cài, rồi bấm thêm lần nữa.
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/link-codes'))).toBe(true));
+      fireEvent.click(install);
+      await act(async () => {
+        releaseCode();
+      });
+      await waitFor(() => expect(headSignals).toHaveLength(1));
+      expect(screen.getByRole('status').textContent).toBe('Đang chuẩn bị…');
+      await act(async () => {
+        releaseHead();
+      });
+      await waitFor(() => expect(startDownload).toHaveBeenCalledTimes(1));
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes'))).toHaveLength(1);
+      expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'HEAD')).toHaveLength(1);
+      expect(headSignals[0]?.aborted ?? false).toBe(false);
+      expect(startDownload).toHaveBeenCalledWith('/api/auth/v1/desktop/installer?code=dc-A');
+      // Liên kết gỡ rối "Mở trợ lý" trong các bước cũng là mã đó.
+      const trouble = screen.getByText('Gặp sự cố?').closest('details') as HTMLElement;
+      expect(trouble.querySelector('a[href="svnerp-assistant://link?code=dc-A"]')).toBeTruthy();
+    });
+  });
+
+  describe('lỗi production: máy đã gỡ hết thì mời lại', () => {
+    it('đang trong 2 ngày ẩn nhưng trước đó có máy (cờ trình duyệt): hỏi lại, thấy 0 máy thì xoá cờ, xoá mốc ẩn và hiện thẻ ngay', async () => {
+      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: Date.now() + 86_400_000, lastShownAt: Date.now() }));
+      markBrowserLinked(true);
+      fetchMock.mockResolvedValue(reply(200, []));
+      mount();
+      expect(await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' })).toBeTruthy();
+      expect(isBrowserLinked()).toBe(false);
+      const state = readInviteState('u1');
+      expect(state.snoozedUntil).toBeUndefined();
+      expect(state.hadDevice).toBeUndefined();
+    });
+
+    it('trước đó tài khoản có máy (ghi nhận của tài khoản, không có cờ trình duyệt) và giờ 0 máy: cũng mời lại ngay, chỉ một lần', async () => {
+      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ hadDevice: true, lastShownAt: Date.now() }));
+      fetchMock.mockResolvedValue(reply(200, []));
+      const { unmount } = mount();
+      expect(await screen.findByRole('complementary')).toBeTruthy();
+      unmount();
+      window.sessionStorage.clear();
+      // Lần sau trong 2 ngày: luật thường (đã hiện rồi thì chờ).
+      mount();
+      await act(async () => undefined);
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
+
+    it('đang ẩn và chưa từng có máy: không hỏi máy chủ', async () => {
+      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: Date.now() + 86_400_000 }));
+      mount();
+      await act(async () => undefined);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('vẫn còn máy: ghi nhận đã có máy và không hiện', async () => {
+      fetchMock.mockResolvedValue(reply(200, [{ id: 'd1', createdAt: '2026-12-01T00:00:00Z' }]));
+      mount();
+      await waitFor(() => expect(readInviteState('u1').hadDevice).toBe(true));
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
+
+    it('bấm Cài trợ lý không tính là ẩn 2 ngày: chỉ ẩn 30 phút, quá đó mà chưa có máy thì mời lại', async () => {
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+        if (url.includes('/desktop/installer')) return reply(200);
+        return reply(200, []);
+      });
+      const { unmount } = mount({ install: { startDownload: jest.fn(), pollMs: 5_000 } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Cài trợ lý' }));
+      await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
+      unmount();
+      const state = readInviteState('u1');
+      expect(inviteSuppressed(state, Date.now() + 10 * 60_000)).toBe(true);
+      expect(inviteSuppressed(state, Date.now() + 31 * 60_000)).toBe(false);
     });
   });
 });

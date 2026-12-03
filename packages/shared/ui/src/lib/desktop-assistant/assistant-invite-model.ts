@@ -20,7 +20,17 @@ export interface InviteState {
   readonly snoozedUntil?: number;
   /** Lần gần nhất thẻ được hiện ra (epoch ms), dù người dùng có bấm gì hay không. */
   readonly lastShownAt?: number;
+  /**
+   * Lúc người dùng bấm "Cài trợ lý" (epoch ms). Chỉ ẩn thẻ một lúc ngắn (đang cài, khỏi nhắc ở trang kế tiếp); KHÔNG tính là ẩn 2 ngày:
+   * cài xong thì đã có máy nên thẻ tự thôi, còn chưa có máy thì sau đó mời lại.
+   */
+  readonly installStartedAt?: number;
+  /** Lần hỏi gần nhất tài khoản này có máy liên kết: để biết khi máy vừa bị gỡ hết (mời lại ngay). */
+  readonly hadDevice?: boolean;
 }
+
+/** Bấm "Cài trợ lý" rồi thì ẩn thẻ chừng này (đang cài); quá mà vẫn chưa có máy thì mời lại. */
+export const INVITE_INSTALL_PENDING_MS = 30 * 60 * 1000;
 
 /** Máy tính Windows (không phải điện thoại hay máy tính bảng): trợ lý chỉ có bản Windows. */
 export function isWindowsDesktop(userAgent: string): boolean {
@@ -30,6 +40,9 @@ export function isWindowsDesktop(userAgent: string): boolean {
 
 export function inviteSuppressed(state: InviteState, now: number): boolean {
   if (typeof state.snoozedUntil === 'number' && state.snoozedUntil > now) return true;
+  if (typeof state.installStartedAt === 'number' && now >= state.installStartedAt && now - state.installStartedAt < INVITE_INSTALL_PENDING_MS) {
+    return true;
+  }
   return typeof state.lastShownAt === 'number' && now >= state.lastShownAt && now - state.lastShownAt < INVITE_COOLDOWN_MS;
 }
 
@@ -49,6 +62,8 @@ export function readInviteState(userId: string): InviteState {
     return {
       ...(typeof value['snoozedUntil'] === 'number' ? { snoozedUntil: value['snoozedUntil'] } : {}),
       ...(typeof value['lastShownAt'] === 'number' ? { lastShownAt: value['lastShownAt'] } : {}),
+      ...(typeof value['installStartedAt'] === 'number' ? { installStartedAt: value['installStartedAt'] } : {}),
+      ...(value['hadDevice'] === true ? { hadDevice: true } : {}),
     };
   } catch {
     return {};
@@ -68,6 +83,29 @@ export function markInviteShown(userId: string, now: number): void {
   writeInviteState(userId, { ...readInviteState(userId), lastShownAt: now });
 }
 
+/**
+ * Bấm "Cài trợ lý": bỏ mốc "đã hiện" (không coi là bỏ qua thẻ) và chỉ ẩn ngắn trong lúc cài (`INVITE_INSTALL_PENDING_MS`).
+ */
+export function markInstallStarted(userId: string, now: number): void {
+  const next: { -readonly [K in keyof InviteState]: InviteState[K] } = { ...readInviteState(userId), installStartedAt: now };
+  delete next.lastShownAt;
+  writeInviteState(userId, next);
+}
+
+/** Ghi nhận tài khoản này hiện có (hoặc không có) máy liên kết. */
+export function recordHadDevice(userId: string, had: boolean): void {
+  const next: { -readonly [K in keyof InviteState]: InviteState[K] } = { ...readInviteState(userId) };
+  if (had) next.hadDevice = true;
+  else delete next.hadDevice;
+  writeInviteState(userId, next);
+}
+
+/** Máy vừa bị gỡ hết: xoá mọi mốc ẩn (2 ngày, đã hiện, đang cài) để mời lại ngay. */
+export function clearInviteSuppression(userId: string): void {
+  const { hadDevice } = readInviteState(userId);
+  writeInviteState(userId, hadDevice ? { hadDevice } : {});
+}
+
 export function snoozeInvite(userId: string, now: number): void {
   writeInviteState(userId, { ...readInviteState(userId), snoozedUntil: now + INVITE_SNOOZE_DAYS * DAY_MS });
 }
@@ -81,18 +119,18 @@ export const NO_DEVICE_CACHE_MS = 5 * 60_000;
 
 export function readSessionDevices(userId: string, now: number = Date.now()): SessionDevices | undefined {
   const raw = storage('session')?.getItem(SESSION_PREFIX + userId);
-  if (raw === 'yes') return true;
   if (raw === 'unavailable') return 'unavailable';
-  if (raw?.startsWith('no:')) {
-    const at = Number(raw.slice(3));
-    return Number.isFinite(at) && now - at < NO_DEVICE_CACHE_MS ? false : undefined;
-  }
-  return undefined;
+  // Cả "có máy" lẫn "chưa có máy" chỉ nhớ vài phút: máy có thể vừa được cài hay vừa bị gỡ ở nơi khác.
+  const match = raw ? /^(yes|no):(\d+)$/.exec(raw) : null;
+  if (!match) return undefined;
+  const at = Number(match[2]);
+  if (!Number.isFinite(at) || now - at >= NO_DEVICE_CACHE_MS) return undefined;
+  return match[1] === 'yes';
 }
 
 export function writeSessionDevices(userId: string, value: SessionDevices, now: number = Date.now()): void {
   try {
-    storage('session')?.setItem(SESSION_PREFIX + userId, value === 'unavailable' ? 'unavailable' : value ? 'yes' : `no:${now}`);
+    storage('session')?.setItem(SESSION_PREFIX + userId, value === 'unavailable' ? 'unavailable' : `${value ? 'yes' : 'no'}:${now}`);
   } catch {
     // Không nhớ được trong phiên: lần mở trang sau hỏi lại, không hại gì.
   }

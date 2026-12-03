@@ -15,6 +15,7 @@ import {
   isWindowsDesktop,
   revokeDesktopDevice,
   useDesktopInstall,
+  useDesktopLinkCode,
   useDesktopSwitch,
   type DesktopDevice,
   type LinkRequestInfo,
@@ -181,13 +182,15 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
 }
 
 function InstallCard({ onLinked }: { onLinked: () => void }) {
-  const { state, start, reset } = useDesktopInstall({ onLinked });
-  const idle = state.phase === 'idle';
-  const busy = state.phase === 'starting';
-  // Liên kết chuyển tài khoản chỉ có ý nghĩa trên Windows (có thể đã có trợ lý); mã xin sẵn để bấm là mở app ngay.
+  // Liên kết chuyển tài khoản chỉ có ý nghĩa trên Windows (có thể đã có trợ lý). MỘT mã cho cả trang: xin sẵn trên Windows, nút Cài và
+  // liên kết chuyển dùng chung mã này (không xin mã thứ hai khi bấm cài).
   const [windows, setWindows] = useState(false);
   useEffect(() => setWindows(isWindowsDesktop(window.navigator.userAgent)), []);
-  const sw = useDesktopSwitch({ enabled: windows && idle, onLinked });
+  const linkCode = useDesktopLinkCode({ prefetch: windows });
+  const { state, start, reset } = useDesktopInstall({ onLinked, linkCode });
+  const idle = state.phase === 'idle';
+  const busy = state.phase === 'starting';
+  const sw = useDesktopSwitch(linkCode, { onLinked });
   return (
     <Card title="Cài trợ lý" highlight={state.phase !== 'linked'}>
       {idle || busy ? (
@@ -217,6 +220,19 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
       ) : (
         <div className="flex flex-col gap-3">
           <DesktopInstallSteps state={state} />
+          {state.phase === 'waiting' && state.downloadUrl ? (
+            <div>
+              {/* Luôn có cách tải lại bộ cài (cùng mã) ngay trên trang, không giấu trong "Gặp sự cố?". */}
+              <a
+                href={state.downloadUrl}
+                download
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-800 no-underline hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+              >
+                <Download className="size-4" aria-hidden />
+                Tải lại bộ cài
+              </a>
+            </div>
+          ) : null}
           {state.phase === 'linked' ? (
             <div>
               <Button variant="outline" onClick={reset}>

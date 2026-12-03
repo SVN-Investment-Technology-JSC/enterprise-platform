@@ -242,5 +242,62 @@ describe('trang Trợ lý desktop ERP', () => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/link-codes'))).toBe(false);
     });
   });
+
+  describe('lỗi production: cài tay ở trang trợ lý', () => {
+    const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+
+    it('Windows: mã xin sẵn dùng chung cho liên kết chuyển và nút Cài (chỉ MỘT link-codes, một HEAD, tải đúng mã); có nút Tải lại bộ cài', async () => {
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(WINDOWS);
+      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+      let issued = 0;
+      routes['POST /api/auth/v1/desktop/link-codes'] = () => {
+        issued += 1;
+        return reply(201, { deviceCode: `dc-${issued}`, expiresIn: 900, downloadUrl: `/api/auth/v1/desktop/installer?code=dc-${issued}` });
+      };
+      routes['HEAD /api/auth/v1/desktop/installer'] = () => reply(200);
+      const clicks: string[] = [];
+      jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        clicks.push(this.getAttribute('href') ?? '');
+      });
+      render(<DesktopAssistantWorkspace />);
+      const link = await screen.findByRole('link', { name: 'Chuyển sang tài khoản này' });
+      expect(link.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-1');
+      fireEvent.click(screen.getByRole('button', { name: 'Cài trợ lý' }));
+      await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
+      expect(issued).toBe(1);
+      expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'HEAD')).toHaveLength(1);
+      expect(clicks).toEqual(['/api/auth/v1/desktop/installer?code=dc-1']);
+      // Luôn có cách tải lại bộ cài ngay trên trang.
+      const again = screen.getAllByRole('link', { name: 'Tải lại bộ cài' });
+      expect(again.some((anchor) => !anchor.closest('details'))).toBe(true);
+      for (const anchor of again) expect(anchor.getAttribute('href')).toBe('/api/auth/v1/desktop/installer?code=dc-1');
+    });
+
+    it('nút Cài trợ lý luôn có trên trang, bất kể thẻ mời đang ẩn hay trình duyệt đánh dấu đã liên kết', async () => {
+      window.localStorage.setItem('ep-desktop-assistant-invite:u1', JSON.stringify({ snoozedUntil: Date.now() + 86_400_000 }));
+      window.localStorage.setItem('ep-desktop-assistant-linked', '1');
+      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+      render(<DesktopAssistantWorkspace />);
+      expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
+      await screen.findByText('Chưa có máy nào.');
+      window.localStorage.clear();
+    });
+
+    it('lượt kiểm đường tải bị huỷ: vẫn tải thẳng', async () => {
+      routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+      routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(201, { deviceCode: 'dc-x', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-x' });
+      routes['HEAD /api/auth/v1/desktop/installer'] = () => {
+        throw new DOMException('Đã huỷ', 'AbortError');
+      };
+      const clicks: string[] = [];
+      jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        clicks.push(this.getAttribute('href') ?? '');
+      });
+      render(<DesktopAssistantWorkspace />);
+      await screen.findByText('Chưa có máy nào.');
+      fireEvent.click(screen.getByRole('button', { name: 'Cài trợ lý' }));
+      await waitFor(() => expect(clicks).toEqual(['/api/auth/v1/desktop/installer?code=dc-x']));
+    });
+  });
 });
 

@@ -2,7 +2,11 @@ import {
   INVITE_COOLDOWN_MS,
   INVITE_SNOOZE_DAYS,
   NO_DEVICE_CACHE_MS,
+  INVITE_INSTALL_PENDING_MS,
+  clearInviteSuppression,
   inviteSuppressed,
+  markInstallStarted,
+  recordHadDevice,
   isBrowserLinked,
   markBrowserLinked,
   isWindowsDesktop,
@@ -79,13 +83,36 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     expect(readSessionDevices('u3')).toBe('unavailable');
   });
 
-  it('"chưa có máy" chỉ nhớ 5 phút để người vừa cài xong không bị mời lại; "đã có máy" nhớ cả phiên', () => {
+  it('"chưa có máy" lẫn "đã có máy" chỉ nhớ 5 phút (máy có thể vừa được cài hay vừa bị gỡ)', () => {
     const at = Date.UTC(2026, 11, 3);
     writeSessionDevices('u1', false, at);
     writeSessionDevices('u2', true, at);
     expect(readSessionDevices('u1', at + NO_DEVICE_CACHE_MS - 1)).toBe(false);
     expect(readSessionDevices('u1', at + NO_DEVICE_CACHE_MS)).toBeUndefined();
-    expect(readSessionDevices('u2', at + 10 * NO_DEVICE_CACHE_MS)).toBe(true);
+    expect(readSessionDevices('u2', at + NO_DEVICE_CACHE_MS - 1)).toBe(true);
+    expect(readSessionDevices('u2', at + NO_DEVICE_CACHE_MS)).toBeUndefined();
+  });
+
+  it('bấm Cài: bỏ mốc "đã hiện", chỉ ẩn 30 phút; quá 30 phút mà chưa có máy thì mời lại', () => {
+    const at = Date.UTC(2026, 11, 3);
+    markInviteShown('u1', at);
+    markInstallStarted('u1', at + 1_000);
+    const state = readInviteState('u1');
+    expect(state.lastShownAt).toBeUndefined();
+    expect(inviteSuppressed(state, at + 29 * 60_000)).toBe(true);
+    expect(inviteSuppressed(state, at + 1_000 + INVITE_INSTALL_PENDING_MS)).toBe(false);
+  });
+
+  it('nhớ "đã từng có máy"; máy bị gỡ hết thì xoá mọi mốc ẩn để mời lại ngay', () => {
+    const at = Date.UTC(2026, 11, 3);
+    recordHadDevice('u1', true);
+    snoozeInvite('u1', at);
+    markInviteShown('u1', at);
+    expect(readInviteState('u1').hadDevice).toBe(true);
+    clearInviteSuppression('u1');
+    expect(inviteSuppressed(readInviteState('u1'), at + 1)).toBe(false);
+    recordHadDevice('u1', false);
+    expect(readInviteState('u1')).toEqual({});
   });
 
   it('cờ "đã liên kết" toàn trình duyệt: bật, tắt, và không ném lỗi khi dữ liệu lạ', () => {

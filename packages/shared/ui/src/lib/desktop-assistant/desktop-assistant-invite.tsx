@@ -6,9 +6,14 @@ import { listDesktopDevices } from './desktop-assistant-api';
 import { DESKTOP_ASSISTANT_PAGE } from './desktop-assistant-contract';
 import { DesktopInstallSteps } from './desktop-install-steps';
 import { DesktopSwitchLink } from './desktop-switch-account';
+import { useDesktopLinkCode } from './use-desktop-link-code';
 import { useDesktopSwitch, type DesktopSwitchOptions } from './use-desktop-switch';
 import {
+  clearInviteSuppression,
   inviteSuppressed,
+  isBrowserLinked,
+  markInstallStarted,
+  recordHadDevice,
   isWindowsDesktop,
   markBrowserLinked,
   markInviteShown,
@@ -56,13 +61,14 @@ export function DesktopAssistantInvite({
   /** Chỉ để kiểm thử luồng cài (chu kỳ hỏi, cách tải). */
   readonly install?: DesktopInstallOptions;
   /** Chỉ để kiểm thử luồng chuyển (chu kỳ hỏi). */
-  readonly switchOptions?: Omit<DesktopSwitchOptions, 'enabled'>;
+  readonly switchOptions?: DesktopSwitchOptions;
 }) {
   const [visible, setVisible] = useState(false);
   const [dismissed, setDismissed] = useState<'later'>();
-  const { state, start, reset } = useDesktopInstall(installOptions);
-  // Mã chuyển tài khoản xin sẵn khi thẻ đang hiện và chưa bắt đầu cài, để bấm là mở app ngay.
-  const sw = useDesktopSwitch({ ...switchOptions, enabled: visible && state.phase === 'idle' });
+  // MỘT mã cho cả thẻ: xin sẵn khi thẻ hiện; nút Cài (tải bộ cài mang mã) và liên kết chuyển tài khoản dùng chung mã này.
+  const linkCode = useDesktopLinkCode({ prefetch: visible });
+  const { state, start, reset } = useDesktopInstall({ ...installOptions, linkCode });
+  const sw = useDesktopSwitch(linkCode, switchOptions);
 
   useEffect(() => {
     setVisible(false);
@@ -70,26 +76,42 @@ export function DesktopAssistantInvite({
     if (window.self !== window.top) return undefined;
     if (window.location.pathname.startsWith(DESKTOP_ASSISTANT_PAGE)) return undefined;
     if (!isWindowsDesktop(userAgent ?? window.navigator.userAgent)) return undefined;
-    if (inviteSuppressed(readInviteState(userId), Date.now())) return undefined;
+    const stored = readInviteState(userId);
+    const suppressed = inviteSuppressed(stored, Date.now());
+    // Đã từng có máy (cờ của trình duyệt hoặc lần hỏi trước của tài khoản này): phải hỏi lại KỂ CẢ khi thẻ đang trong thời gian ẩn, để
+    // biết máy vừa bị gỡ hết thì mời lại ngay.
+    const hadDevice = isBrowserLinked() || stored.hadDevice === true;
+    if (suppressed && !hadDevice) return undefined;
     const cached = readSessionDevices(userId);
     if (cached === true || cached === 'unavailable') return undefined;
+    if (cached === false && suppressed) return undefined;
 
     let active = true;
+    const show = () => {
+      if (!active) return;
+      markInviteShown(userId, Date.now());
+      setVisible(true);
+    };
     const timer = window.setTimeout(() => {
       if (cached === false) {
-        markInviteShown(userId, Date.now());
-        setVisible(true);
+        show();
         return;
       }
       listDesktopDevices()
         .then((devices) => {
-          writeSessionDevices(userId, devices.length > 0);
+          const has = devices.length > 0;
+          writeSessionDevices(userId, has);
           // Cờ toàn trình duyệt cho thẻ ở trang đăng nhập (xấp xỉ, xem `markBrowserLinked`); hết máy thì gỡ cờ.
-          markBrowserLinked(devices.length > 0);
-          if (active && devices.length === 0) {
-            markInviteShown(userId, Date.now());
-            setVisible(true);
+          markBrowserLinked(has);
+          recordHadDevice(userId, has);
+          if (has) return;
+          if (hadDevice) {
+            // Vừa gỡ hết máy: bỏ mọi mốc ẩn và mời lại ngay (một lần: `hadDevice` đã về false).
+            clearInviteSuppression(userId);
+            show();
+            return;
           }
+          if (!suppressed) show();
         })
         .catch(() => writeSessionDevices(userId, 'unavailable'));
     }, delayMs);
@@ -105,6 +127,7 @@ export function DesktopAssistantInvite({
     if (!linkedBy || !userId) return undefined;
     writeSessionDevices(userId, true);
     markBrowserLinked(true);
+    recordHadDevice(userId, true);
     const timer = window.setTimeout(() => setVisible(false), linkedBy === 'switch' ? SWITCH_CLOSE_MS : LINKED_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [linkedBy, userId]);
@@ -155,7 +178,15 @@ export function DesktopAssistantInvite({
       {!installing ? (
         <>
           <div className={styles.actions}>
-            <button type="button" className={styles.primary} onClick={() => void start()}>
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={() => {
+                // Không tính là ẩn 2 ngày: chỉ ẩn ngắn trong lúc cài; chưa có máy thì sau đó mời lại.
+                markInstallStarted(userId, Date.now());
+                void start();
+              }}
+            >
               Cài trợ lý
             </button>
             <button
@@ -171,7 +202,13 @@ export function DesktopAssistantInvite({
               Để sau
             </button>
           </div>
-          <DesktopSwitchLink sw={sw} onInstall={() => void start()} />
+          <DesktopSwitchLink
+            sw={sw}
+            onInstall={() => {
+              markInstallStarted(userId, Date.now());
+              void start();
+            }}
+          />
         </>
       ) : state.phase === 'starting' ? (
         <p className={styles.status} role="status">

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { downloadFromUrl } from '../download-file';
 import { checkInstallerAvailable, createLinkCode, DesktopAssistantApiError, listDesktopDevices } from './desktop-assistant-api';
+import type { DesktopLinkCodeSource, PreparedLinkCode } from './use-desktop-link-code';
 import type { DesktopDevice } from './desktop-assistant-contract';
 
 /**
@@ -31,6 +32,11 @@ export interface DesktopInstallOptions {
   readonly startDownload?: (downloadUrl: string) => void;
   readonly now?: () => number;
   readonly onLinked?: (device: DesktopDevice) => void;
+  /**
+   * Nguồn mã chung của thẻ/trang (`useDesktopLinkCode`): cài dùng ĐÚNG mã đang có (mã cũng dùng cho liên kết chuyển tài khoản), không xin
+   * mã thứ hai. Vắng thì tự xin một mã như trước.
+   */
+  readonly linkCode?: DesktopLinkCodeSource;
 }
 
 const POLL_MS = 3_000;
@@ -50,7 +56,11 @@ function isNewDevice(device: DesktopDevice, baseline: ReadonlySet<string> | unde
  * `svnerp-assistant://`: đó chỉ là phương án dự phòng, người dùng tự bấm (tránh hộp thoại lặp).
  */
 export function useDesktopInstall(options: DesktopInstallOptions = {}) {
-  const { pollMs = POLL_MS, timeoutMs = TIMEOUT_MS, startDownload, now = Date.now, onLinked } = options;
+  const { pollMs = POLL_MS, timeoutMs = TIMEOUT_MS, startDownload, now = Date.now, onLinked, linkCode } = options;
+  const linkCodeRef = useRef(linkCode);
+  linkCodeRef.current = linkCode;
+  /** Đang chuẩn bị (xin mã, kiểm đường tải): bấm lần nữa thì bỏ qua, không khởi động lại luồng. */
+  const preparing = useRef(false);
   const [state, setState] = useState<DesktopInstallState>({ phase: 'idle' });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const run = useRef(0);
@@ -66,26 +76,40 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
   useEffect(() => stop, [stop]);
 
   const start = useCallback(async () => {
+    if (preparing.current) return;
+    preparing.current = true;
     stop();
     const token = run.current;
     setState({ phase: 'starting' });
 
-    // Máy đã liên kết từ trước: để biết máy nào là máy mới. Không lấy được thì so theo ngày liên kết.
-    let baseline: Set<string> | undefined;
-    try {
-      baseline = new Set((await listDesktopDevices()).map((device) => device.id));
-    } catch {
-      baseline = undefined;
-    }
-
+    let baseline: ReadonlySet<string> | undefined;
     let code: string;
     let downloadUrl: string;
     try {
-      const link = await createLinkCode();
-      code = link.deviceCode;
-      downloadUrl = link.downloadUrl;
-      await checkInstallerAvailable(downloadUrl);
+      let prepared: PreparedLinkCode;
+      if (linkCodeRef.current) {
+        prepared = await linkCodeRef.current.ensure();
+      } else {
+        // Không có nguồn mã chung: tự xin, kèm danh sách máy để nhận ra máy mới.
+        const [link, devices] = await Promise.all([createLinkCode(), listDesktopDevices().catch(() => undefined)]);
+        prepared = {
+          deviceCode: link.deviceCode,
+          downloadUrl: link.downloadUrl,
+          expiresAt: now() + link.expiresIn * 1000,
+          ...(devices ? { baseline: new Set(devices.map((device) => device.id)) } : {}),
+        };
+      }
+      code = prepared.deviceCode;
+      downloadUrl = prepared.downloadUrl;
+      baseline = prepared.baseline;
+      try {
+        await checkInstallerAvailable(downloadUrl);
+      } catch (cause) {
+        // Bước kiểm trước chỉ để báo lỗi thân thiện: bị huỷ hay mất mạng (status 0) thì vẫn cho tải thẳng.
+        if (!(cause instanceof DesktopAssistantApiError) || cause.status !== 0) throw cause;
+      }
     } catch (cause) {
+      preparing.current = false;
       if (token !== run.current) return;
       setState({
         phase: 'error',
@@ -93,6 +117,7 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
       });
       return;
     }
+    preparing.current = false;
     if (token !== run.current) return;
 
     const startedAt = now();
@@ -111,6 +136,8 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
         if (token !== run.current) return;
         if (fresh) {
           setState({ phase: 'linked', device: fresh });
+          // Mã đã được trợ lý đổi: lần sau cần mã mới.
+          linkCodeRef.current?.consume();
           onLinkedRef.current?.(fresh);
           return;
         }
@@ -125,6 +152,7 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
 
   const reset = useCallback(() => {
     stop();
+    preparing.current = false;
     setState({ phase: 'idle' });
   }, [stop]);
 

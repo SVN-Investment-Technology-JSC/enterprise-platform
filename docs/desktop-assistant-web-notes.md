@@ -171,6 +171,21 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 - Danh sách máy gốc lấy CÙNG LÚC xin mã, nên trợ lý nhận mã nhanh tới đâu cũng nhận ra máy mới.
 - Hook cài (`useDesktopInstall`) quay về như trước, không còn chế độ chuyển.
 
+## Sửa lỗi production (cài tay ở trang trợ lý; máy gỡ hết không được mời lại)
+
+- **Một mã cho cả thẻ/trang** (`use-desktop-link-code.ts`): nút "Cài trợ lý" (tải bộ cài mang mã) và liên kết "Chuyển sang tài khoản này"
+  dùng chung MỘT mã; không xin mã thứ hai khi mã còn hơn 2 phút; nhiều nơi gọi cùng lúc dùng chung một lần xin. Trước đây bấm cài cùng lúc
+  với lượt xin sẵn tạo hai mã, máy chủ cũ xoá mã trước làm lượt kiểm/tải hỏng (nhật ký gateway: HEAD bị huỷ 499, phải bấm nhiều lần).
+- Bấm cài lần nữa trong lúc đang chuẩn bị thì bỏ qua (không khởi động lại luồng). Lượt kiểm `HEAD` bị huỷ hoặc mất mạng (status 0) thì vẫn
+  tải thẳng; chỉ 404/503/429 mới chặn với câu báo lỗi.
+- Thẻ sau đăng nhập: nếu cờ "đã liên kết" của trình duyệt đang bật hoặc lần hỏi trước tài khoản có máy (`hadDevice`), thì hỏi danh sách máy
+  KỂ CẢ khi đang trong thời gian ẩn; thấy 0 máy thì xoá cờ, xoá mọi mốc ẩn và mời lại ngay (một lần). Bộ nhớ phiên "có máy"/"chưa có máy"
+  đều chỉ 5 phút.
+- Bấm "Cài trợ lý" (cả hai thẻ) không còn tính là ẩn 2 ngày: bỏ mốc "đã hiện", chỉ ẩn 30 phút trong lúc cài (`INVITE_INSTALL_PENDING_MS`);
+  chưa có máy thì sau đó mời lại. Thẻ ở trang đăng nhập không hiện khi đang trong luồng liên kết (`next=/account/desktop-assistant…`).
+- Trang `/account/desktop-assistant` luôn có nút "Cài trợ lý" (không phụ thuộc trạng thái thẻ mời) và khi đang cài có nút "Tải lại bộ cài"
+  hiện ngay (cùng mã).
+
 ## Chữ trên giao diện (đã cắt theo phản hồi của người dùng)
 
 | Chỗ | Trước | Sau |
