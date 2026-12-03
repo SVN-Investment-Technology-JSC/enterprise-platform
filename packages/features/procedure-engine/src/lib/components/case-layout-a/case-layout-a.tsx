@@ -22,7 +22,7 @@ import {
   type CaseOpenHandler,
 } from '../case-table/case-table';
 import { useInstanceProjects } from '../use-instance-project';
-import { PAGE_SIZE_OPTIONS, SLA_FILTER_OPTIONS, SOURCE_FILTER_OPTIONS } from '../workspace-board-options';
+import { PAGE_SIZE_OPTIONS, SLA_FILTER_OPTIONS } from '../workspace-board-options';
 import boardStyles from '../workspace-board.module.scss';
 import { CaseDetail, CaseHeading, type CaseLayoutADetail } from './case-detail';
 import { CaseModal } from './case-modal';
@@ -49,8 +49,6 @@ export interface CaseLayoutAToolbar<F extends string> {
   readonly onQuery: (value: string) => void;
   readonly slaFilter: string;
   readonly onSlaFilter: (value: string) => void;
-  readonly source: string;
-  readonly onSource: (value: string) => void;
   /** Lọc theo bước hồ sơ đang đứng; vắng thì không hiện ô. */
   readonly step?: {
     readonly value: string;
@@ -253,17 +251,6 @@ export function CaseLayoutA<F extends string>({
             value={toolbar.slaFilter}
             options={SLA_FILTER_OPTIONS}
             onChange={toolbar.onSlaFilter}
-          />
-          <SearchableSelect
-            className={styles.filterSelect}
-            height={32}
-            searchInDropdown
-            hideDropdownSearch
-            dropdownMinWidth={160}
-            clearable={false}
-            value={toolbar.source}
-            options={SOURCE_FILTER_OPTIONS}
-            onChange={toolbar.onSource}
           />
           {toolbar.step ? (
             <SearchableSelect
