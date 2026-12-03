@@ -130,9 +130,9 @@ export function AccountWorkspace({ principal }: { principal: AuthenticatedPrinci
             <BellRing className="size-5" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[16px] font-bold">Trợ lý thông báo cho Windows</span>
+            <span className="block text-[16px] font-bold">Trợ lý SVN ERP cho Windows: chat và thông báo</span>
             <span className="block text-[13px] text-slate-500">
-              Nhận thông báo công việc, quy trình, chat ngay cả khi bạn không mở ERP.
+              Biểu tượng nổi trên màn hình: chat nội bộ, chat công việc và xem thông báo mà không cần mở trình duyệt.
             </span>
           </span>
           <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-slate-400" />

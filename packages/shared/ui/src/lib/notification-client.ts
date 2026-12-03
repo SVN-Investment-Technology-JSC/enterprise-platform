@@ -90,8 +90,18 @@ const NOTIFICATION_EVENTS = [
   'core.presence.changed',
 ] as const;
 
+/**
+ * Loại máy khách báo cho máy chủ realtime trong handshake (`auth.client`). Vắng = trang web thường (giữ nguyên như cũ).
+ * `desktop-chat`: cửa sổ chat của trợ lý máy tính; máy chủ không tính kết nối này là "người dùng đang mở web" (hợp đồng 5c).
+ * Chỉ là nhãn, không phải thông tin xác thực: đăng nhập vẫn bằng cookie phiên như mọi trang.
+ */
+export type RealtimeClientKind = 'desktop-chat';
+
 export class BrowserNotificationClient implements NotificationClient {
-  constructor(private readonly baseUrl = '/api/realtime/v1') {}
+  constructor(
+    private readonly baseUrl = '/api/realtime/v1',
+    private readonly clientKind?: RealtimeClientKind,
+  ) {}
 
   list(options: NotificationListOptions = {}): Promise<NotificationListResult> {
     const query = new URLSearchParams();
@@ -151,6 +161,7 @@ export class BrowserNotificationClient implements NotificationClient {
       reconnectionDelay: 2_000,
       reconnectionDelayMax: 30_000,
       randomizationFactor: 1,
+      ...(this.clientKind ? { auth: { client: this.clientKind } } : {}),
     });
 
     socket.on('connect', () => {

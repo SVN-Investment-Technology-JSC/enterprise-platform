@@ -28,6 +28,20 @@ describe('proxy route guard', () => {
     expect(run('/account').headers.get('location')).toBe('http://localhost/login');
   });
 
+  it('trang của trợ lý máy tính (/desktop/chat, /desktop/xu-ly/<id>): chưa đăng nhập thì về /login nhớ đúng đường dẫn', () => {
+    const chat = new URL(run('/desktop/chat?tab=work&embed=1').headers.get('location') as string);
+    expect(chat.pathname).toBe('/login');
+    expect(chat.searchParams.get('next')).toBe('/desktop/chat?tab=work&embed=1');
+    const caseUrl = new URL(run('/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1').headers.get('location') as string);
+    expect(caseUrl.searchParams.get('next')).toBe('/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
+  });
+
+  it('trang của trợ lý: access token hết nhưng còn refresh token thì cho vào để trang tự làm mới phiên', () => {
+    expect(run('/desktop/chat?embed=1', 'ep_refresh=r').headers.get('location')).toBeNull();
+    // Các trang khác giữ nguyên hành vi cũ.
+    expect(run('/dashboard', 'ep_refresh=r').headers.get('location')).toBe('http://localhost/login');
+  });
+
   it('cho qua khi có cookie phiên', () => {
     expect(run('/platform/brand-studio', 'ep_access=token').headers.get('location')).toBeNull();
   });

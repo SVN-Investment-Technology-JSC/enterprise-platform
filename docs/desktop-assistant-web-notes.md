@@ -50,16 +50,106 @@ trang này, quyền do chính phiên đăng nhập bảo đảm ở server (API 
   phát hành, 429, mạng đứt), rồi tải bộ cài chung `SVN-ERP-Assistant.exe`. Ba bước: Đang tải (bấm Giữ nếu Chrome hỏi), Mở tệp vừa tải
   (SmartScreen: Thông tin thêm, Vẫn chạy), Xác nhận trong trình duyệt (trợ lý tự mở trang xác nhận, đăng nhập nếu được hỏi rồi bấm Đồng
   ý). **Không có bước dò thiết bị** vì chưa đăng nhập; mục "Gặp sự cố?" chỉ có "Tải lại bộ cài" và chỉ dẫn mở trợ lý ở khay.
-- Nhớ theo trình duyệt, khoá `ep-desktop-assistant-invite:guest` (dùng lại `assistant-invite-model`): Để sau ẩn 3 ngày, Không cần ẩn 7 ngày,
-  không bấm gì thì 24 giờ sau mới hiện lại, đã bấm Đồng ý cài thì ẩn 7 ngày (chỉ khi tải bắt đầu được; lỗi thì không ẩn). Sau Để sau /
-  Không cần hiện một dòng: "Đăng nhập rồi vào Tài khoản → Trợ lý thông báo cho Windows" (trang đăng nhập không có menu Tài khoản).
+- Nhớ theo trình duyệt, khoá `ep-desktop-assistant-invite:guest` (dùng lại `assistant-invite-model`). Luật chung cho CẢ HAI thẻ (sau
+  đăng nhập và trang đăng nhập): thẻ chỉ hỏi "cài không", hai nút **Đồng ý cài trợ lý** và **Để sau**. "Để sau", bỏ qua không bấm, hay
+  (trang đăng nhập) đã bấm Đồng ý cài mà tải bắt đầu được: hỏi lại sau **2 ngày** (`INVITE_SNOOZE_DAYS`, một mốc duy nhất; đã bỏ nút
+  "Không cần" và các mốc 3/7 ngày, 24 giờ). Sau "Để sau" hiện dòng "Sẽ hỏi lại sau 2 ngày. Muốn cài ngay: Tài khoản → Trợ lý SVN ERP"
+  (trang đăng nhập: "đăng nhập rồi vào Tài khoản → Trợ lý SVN ERP" vì không có menu Tài khoản).
+- Lời mô tả của thẻ: trợ lý là biểu tượng nổi trên màn hình Windows, bấm vào để chat nội bộ / chat công việc (đầy đủ như web: tệp, ảnh,
+  đính kèm) và xem thông báo hệ thống, không cần mở trình duyệt. Trang Tài khoản và `/account/desktop-assistant` mang tên "Trợ lý SVN ERP
+  cho Windows: chat và thông báo".
 - **Cờ "đã liên kết" toàn trình duyệt** (`ep-desktop-assistant-linked` trong localStorage): thẻ đã đăng nhập ghi cờ khi thấy người dùng
   có máy liên kết (và gỡ cờ khi hết máy); trang `/account/desktop-assistant` cũng ghi khi tải danh sách. Thẻ ở trang đăng nhập không hiện
   khi cờ bật. **Cờ chỉ xấp xỉ**: không chắc máy đang dùng chính là máy đã liên kết (có thể liên kết ở máy khác, hoặc người khác đăng nhập
   sau trên cùng trình duyệt). Sai theo hướng ít làm phiền. Cờ chỉ được ghi khi thẻ đã đăng nhập thực sự hỏi danh sách máy, nên người
-  đang trong thời gian ẩn (Để sau, 24 giờ) chưa chắc đã có cờ.
+  đang trong thời gian ẩn (2 ngày) chưa chắc đã có cờ.
 - Luồng sau khi cài do app và server lo (hợp đồng 4b): app xin mã ngắn, mở `/account/desktop-assistant?code=XXXX-XXXX`; chưa đăng nhập thì
   qua `/login?next=…` rồi về lại đúng trang để bấm Đồng ý.
+
+## Trang chat của trợ lý `/desktop/chat` (hợp đồng mục 5a, 5c)
+
+**Tệp chính**
+
+| Việc | Nơi |
+|---|---|
+| Trang (server, mỏng) | `apps/web/src/app/desktop/chat/page.tsx` |
+| Trang client: nạp hồ sơ, providers, cầu nối, đồng bộ URL, chặn liên kết | `packages/features/chat/src/lib/desktop-chat.tsx` |
+| Logic thuần của cầu nối (nhận diện app, kiểm tin, tham số trang, phân loại liên kết) | `packages/features/chat/src/lib/desktop-bridge.ts` |
+| Khung chat dùng lại, thêm biến thể `page` và `tabs={false}` | `chat-panel.tsx`, `chat-context.tsx` (`surface`, `visible`, `quiet`, `unreadMessages`/`unreadWork`) |
+| Hoãn tải luồng công việc khi ẩn | `work-thread-view.tsx` |
+| Nhãn handshake realtime `auth.client = 'desktop-chat'` | `shared-ui` `notification-client.ts` (`RealtimeClientKind`), `NotificationProvider realtimeClient` |
+| Sự kiện "phiên hết hạn" | `shared-ui` `auth-fetch.ts` (`SESSION_EXPIRED_EVENT`) |
+| Proxy `/desktop/*`, `safeNextPath`, trang đăng nhập báo app | `apps/web/src/proxy.ts`, `apps/web/src/app/_components/login-form.tsx` |
+
+**Dùng lại, không viết lại**: trang dựng đúng `ChatProvider` + `ChatPanel` của khung chat nổi (danh sách, luồng, ô soạn, tệp, ảnh, kéo
+thả, dán ảnh, nhắc tên, trả lời, ghim, nhắc hẹn, tìm tin, chuyển tiếp, đã xem…), chỉ thêm biến thể `variant="page"`: chiếm trọn cửa sổ,
+không tiêu đề nổi/nút đóng/Esc/thanh xin quyền thông báo, tab mang tên "Chat nội bộ" / "Chat công việc". `?embed=1` (app luôn dùng) ẩn
+luôn thanh tab; app đổi tab bằng `{type:'open'}`. Tab "Chat công việc" khi tài khoản không có phân hệ: báo "Chưa có chat công việc".
+
+**Số chưa đọc** (`unread {internal, work}`): cùng một nguồn với huy hiệu và chấm đỏ của web. `ChatProvider` tách `unreadTotal` thành
+`unreadMessages` (tổng `unreadWeight` các cuộc chat nội bộ: tin chưa đọc, đánh dấu chưa đọc tay, cuộc tắt thông báo chỉ tính khi có nhắc
+tên) + `unreadWork` (hộp thư công việc tải đủ thì cộng tại chỗ cùng công thức; còn trang sau thì lấy tổng máy chủ
+`chat-inbox/unread`). Huy hiệu trên tab của khung chat web nay cũng dùng hai số này (trước đây tab "Tin nhắn" lấy tổng trừ số máy chủ nên
+có thể lệch khi đổi tuỳ chọn tại chỗ). Cả hai tab chạy realtime dù chỉ hiện một tab. Gửi `ready` một lần khi danh sách tải xong, rồi
+`unread` ngay sau và mỗi khi số đổi (không gửi lặp số cũ). `active` chỉ gửi sau `ready`, mỗi khi tab/đoạn/hiện-ẩn đổi.
+
+**Hiện/ẩn**: trong trợ lý, trang mặc định coi cửa sổ là ẨN tới khi app gửi `{type:'visibility', visible:true}` (app tạo sẵn cửa sổ và giấu
+đi; đoán bằng focus sai trong Chrome thật). Dự phòng: người dùng bấm/gõ trong trang thì coi là hiện; WebView báo `visibilitychange` hidden
+thì coi là ẩn. Khi ẩn: không đánh dấu đã xem, không tự mở cuộc nào, và luồng chat công việc chỉ ghi nhớ có tin mới (tải luồng là máy chủ
+ghi đã đọc) rồi tải bù khi hiện lại. **App phải gửi `visibility`** mỗi khi hiện/ẩn cửa sổ chat.
+
+**Liên kết** (chỉ trong trợ lý): cú bấm thật của người dùng vào `<a>`: liên kết tới đoạn chat (`#chat/<id>`, `#chat/work/<id>`,
+`/desktop/chat?...`) mở tại chỗ; `/api/...` (tải tệp), `blob:`, `data:`, `mailto:` để WebView tự xử lý; trang ERP khác gửi `open-external`
+với đường dẫn tương đối; trang ngoài gửi URL tuyệt đối. `window.open` (xem trước PDF/video, mở trang công việc ở tab mới) được thay bằng
+`open-external` (kể cả URL `/api` đã ký, vì ý là "mở để xem"). Tải tệp do code tạo `<a>` rồi bấm (không phải cú bấm thật) nên không bị chặn:
+WebView tự hỏi lưu như web. Xem trước ảnh/PDF trong trang (hộp xem trước của shared-ui) giữ nguyên. Thả tệp ra ngoài ô soạn bị chặn để
+WebView không mở tệp thay trang chat.
+
+**Im lặng trong trợ lý** (`ChatProvider quiet`): không xin quyền Notification, không tạo Notification, không toast/âm báo/nháy tiêu đề,
+không đăng ký hay huỷ đăng ký Web Push/service worker, không nghe tin từ service worker. Thông báo chuông cũng không toast
+(`NotificationProvider toasts={false}`, cả khi mở bằng trình duyệt). Không có thẻ mời (trang không nằm trong khung phân hệ).
+
+**Phiên**: gửi `session-expired` (một lần) khi: trang mở với `?expired=1`; `authFetch` gặp 401 mà máy chủ TỪ CHỐI làm mới (không phát khi
+chỉ mất mạng); hồ sơ trả 401; socket báo phiên bị thu hồi. Trang đăng nhập hiện trong cửa sổ trợ lý (`next=/desktop/...`) cũng gửi
+`session-expired`. Proxy: `/desktop/*` cần đăng nhập, chuyển `/login?next=<đường dẫn đầy đủ>`; nếu còn `ep_refresh` mà hết `ep_access`
+thì cho vào để trang tự làm mới phiên (không đổi gì về token). Không đổi logic token/làm mới phiên.
+
+**Co giãn theo cỡ cửa sổ thật** (media query của WebView, không theo user agent, chỉ bằng CSS nên không gỡ thành phần: đoạn đang mở, vị trí
+cuộn, bản nháp giữ nguyên): dưới 560px một cột (danh sách → bấm đoạn → nút quay lại); 560–720px hai cột, danh sách 240px; từ 721px danh
+sách 300px; từ 1100px dải tin và ô soạn giới hạn ~880px, căn giữa. Đã đo trong Chrome thật: 640px → `240px 400px`, 900px →
+`300px 600px`, 1300px → `300px 1000px`, 380px → một cột.
+
+**Kiểm thử**: jest (`desktop-bridge.spec.ts`, `desktop-chat.spec.tsx`, `chat-panel.page.spec.tsx`, `work-thread-view.hidden.spec.tsx`,
+`auth-fetch.session-expired.spec.ts`, thêm ca ở `notification-client.spec.ts`, `proxy.spec.ts`, `login-form.spec.tsx`). Ngoài ra đã chạy
+giao diện thật trong Chrome headless (Playwright, API giả, `chrome.webview` giả): ready/unread/active, không đánh dấu đã xem khi ẩn, URL đổi
+không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, liên kết ngoài thành `open-external` bằng cú bấm thật, `?expired=1`.
+
+## Trang xử lý hồ sơ của trợ lý `/desktop/xu-ly/<instanceId>` (hợp đồng mục 5f)
+
+| Việc | Nơi |
+|---|---|
+| Trang (server, kiểm id là uuid, không thì 404) | `apps/web/src/app/desktop/xu-ly/[instanceId]/page.tsx` |
+| Trang client: nạp người đang đăng nhập (`/api/auth/v1/me`), thanh quay lại, cầu nối, trạng thái xong/lỗi/hết phiên | `packages/features/procedure-engine/src/lib/components/desktop-case-page.tsx` |
+| Khung xử lý dùng lại: `ProcedureInstanceDrawer` thêm `variant="page"`, `onDone`, `onLoaded`; `caseTurnNotice` | `procedure-instance-drawer.tsx` |
+| Cầu nối và hai hook chung (`useDesktopLinkGuard`, `useDesktopSessionExpired`), chuyển từ feature-chat sang shared-ui | `packages/shared/ui/src/lib/desktop-assistant/desktop-bridge.ts` |
+
+- Dùng lại nguyên khung xử lý hồ sơ của Dashboard (`WorkspaceBoard` embedded + case-layout-a): mọi luật hiển thị theo `authorization`
+  của hồ sơ giữ nguyên, không có bản sao. Biến thể trang: không nền mờ/hộp thoại/tiêu đề riêng; xử lý xong một lượt (duyệt, từ chối, trả
+  về, hoàn tất, huỷ, xoá) KHÔNG tự đóng mà gọi `onDone` → trang gửi `case-done {instanceId, action}` và hiện "Đã duyệt hồ sơ PR-1." kèm
+  nút "Quay lại danh sách" (gửi `back`). Khung drawer cũ giữ nguyên hành vi (đóng sau khi xong).
+- `caseTurnNotice`: hồ sơ không còn bước nào chờ người dùng (`availableActions` rỗng và không được hoàn duyệt) thì báo theo
+  `currentStepPart` (đã xong phần mình / chưa tới lượt / người khác đã xử lý) hoặc theo trạng thái (đã hoàn thành, bị từ chối, bị huỷ,
+  đã kết thúc). Nội dung vẫn xem và trao đổi được nếu quyền cho phép.
+- `ready` gửi một lần khi hồ sơ mở xong HOẶC khi báo lỗi (để app bỏ màn chờ). Realtime cũng mang nhãn `desktop-chat` (cùng lý do 5c).
+- **Đã biết**: API quy trình (`procedure-api.ts`) khi gặp 401 tự điều hướng về `/` (hành vi cũ, không đổi). Trong trợ lý, sự kiện phiên
+  hết hạn đã được phát trước đó nên app vẫn biết để xin phiên mới; cửa sổ có thể thoáng hiện trang gốc trước khi app tải lại.
+- **Cần máy chủ**: `POST /api/auth/v1/desktop/web-session` phải nhận `next` bắt đầu bằng `/desktop/xu-ly/` (hợp đồng 5b hiện chỉ ghi
+  `/desktop/chat`). Phía web đã thêm `/desktop/xu-ly/<uuid>` vào `safeNextPath` và proxy.
+- Đã chạy giao diện thật trong Chrome headless với API quy trình giả (fixture của case-layout-a): 420px và 1100px hiển thị đúng; bấm
+  "Hoàn tất" gửi đúng `POST …/actions` rồi `case-done {action:'complete'}` và hiện màn đã xong; hồ sơ không còn ở bước của mình hiện câu
+  báo; 404 hiện "Không mở được hồ sơ này."
+- Chưa kiểm được: dữ liệu và quyền thật (máy chủ local chạy nhánh khác, không đăng nhập được), xem trước/tải tệp đính kèm trong WebView2,
+  các bước có thuộc tính/tài chính/vật tư phức tạp trong khung hẹp.
 
 ## Cần máy chủ / quy trình chú ý
 
@@ -82,3 +172,8 @@ màn hình hẹp), thẻ ở trang đăng nhập (vị trí dưới form, có l�
 được trên trình duyệt thật: Chrome có hỏi giữ tệp .exe không, tệp tải về có đúng tên `SVN-ERP-Assistant-<mã>.exe` (tên do máy chủ đặt qua
 `Content-Disposition`; thẻ `<a download>` không đặt tên), SmartScreen, và việc `HEAD` qua gateway nginx trả đúng 404/503; bộ cài chung từ trang đăng nhập chạy tới bước app mở trang xác nhận rồi quay lại sau đăng nhập. Phần logic đã có
 test (jest); cần người dùng xem bằng mắt sau khi server có API.
+
+Trang `/desktop/chat` chưa kiểm được trong WebView2 thật (máy này Linux, không có app và không đăng nhập được): hộp Lưu tệp của WebView2
+khi tải tệp đính kèm; kéo thả tệp từ Windows vào ô soạn và dán ảnh trong WebView2; `document.visibilityState` của WebView2 khi app ẩn cửa
+sổ; nối realtime thật với nhãn `desktop-chat` (máy chủ local đang chạy nhánh khác); số chưa đọc chạy realtime với dữ liệu thật. Đã kiểm
+bằng Chrome headless với API giả (xem mục trên).

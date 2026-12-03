@@ -1,0 +1,293 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import { SESSION_EXPIRED_EVENT } from '../auth-fetch';
+
+/**
+ * Cầu nối giữa các trang của trợ lý máy tính (`/desktop/chat`, `/desktop/xu-ly/<id>`) và app (WebView2), hợp đồng
+ * `docs/desktop-assistant.md` mục 5a, 5f: nhận diện app, đọc/ghi tham số trang, kiểm tin từ app, phân loại liên kết người dùng bấm,
+ * và hai hook dùng chung (chặn liên kết ra ngoài, báo phiên hết hạn).
+ */
+
+/** Hai tab của cửa sổ chat theo hợp đồng (khác tên nội bộ `messages`/`work` của khung chat web). */
+export type DesktopChatTab = 'internal' | 'work';
+
+export interface DesktopChatTarget {
+  readonly tab: DesktopChatTab;
+  /** Id cuộc trò chuyện (chat nội bộ). */
+  readonly conversation?: string;
+  /** Id công việc hoặc dự án (chat công việc). */
+  readonly work?: string;
+}
+
+/** Trang → app. */
+export type DesktopBridgeOutbound =
+  | { readonly type: 'ready' }
+  | { readonly type: 'unread'; readonly internal: number; readonly work: number }
+  | {
+      readonly type: 'active';
+      readonly tab: DesktopChatTab;
+      readonly conversation?: string;
+      readonly work?: string;
+      readonly visible: boolean;
+    }
+  | { readonly type: 'open-external'; readonly url: string }
+  | { readonly type: 'session-expired' }
+  /** Trang xử lý hồ sơ (5f): người dùng vừa duyệt/từ chối/trả về… xong; app quay về danh sách và đánh dấu thông báo đã xử lý. */
+  | { readonly type: 'case-done'; readonly instanceId: string; readonly action: string }
+  /** Trang xử lý hồ sơ (5f): người dùng bấm nút quay lại. */
+  | { readonly type: 'back' };
+
+/** App → trang. */
+export type DesktopBridgeInbound =
+  | ({ readonly type: 'open' } & DesktopChatTarget)
+  | { readonly type: 'visibility'; readonly visible: boolean };
+
+/** Phần của WebView2 mà trang dùng (`window.chrome.webview`). */
+export interface DesktopHost {
+  postMessage(message: unknown): void;
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+}
+
+/** Đường dẫn trang chat riêng. */
+export const DESKTOP_CHAT_PATH = '/desktop/chat';
+
+const ID = /^[0-9a-f-]{36}$/i;
+
+const cleanId = (value: unknown): string | undefined =>
+  typeof value === 'string' && ID.test(value) ? value.toLowerCase() : undefined;
+
+/** App trợ lý: có `window.chrome.webview` (WebView2). Mở bằng trình duyệt thường thì `undefined`. */
+export function getDesktopHost(win: Window | undefined = typeof window === 'undefined' ? undefined : window): DesktopHost | undefined {
+  const webview = (win as (Window & { chrome?: { webview?: Partial<DesktopHost> } }) | undefined)?.chrome?.webview;
+  return webview && typeof webview.postMessage === 'function' && typeof webview.addEventListener === 'function'
+    ? (webview as DesktopHost)
+    : undefined;
+}
+
+/**
+ * Cú bấm thật của người dùng, không phải code tự tạo thẻ `<a>` rồi gọi `click()` để tải tệp (đường tải tệp của chat làm vậy, và
+ * phải để WebView tự tải). Tách thành hàm riêng để kiểm thử thay được (môi trường thử không tạo được sự kiện "thật").
+ */
+let userGesture: (event: Event) => boolean = (event) => event.isTrusted;
+
+export function isUserGesture(event: Event): boolean {
+  return userGesture(event);
+}
+
+/** Chỉ dùng trong kiểm thử: thay phép kiểm cú bấm thật (vắng = trả về mặc định). */
+export function setUserGestureCheckForTest(check?: (event: Event) => boolean): void {
+  userGesture = check ?? ((event) => event.isTrusted);
+}
+
+/** Gửi cho app; không có app (trình duyệt) hay app lỗi thì bỏ qua, không bao giờ làm hỏng trang. */
+export function postToHost(host: DesktopHost | undefined, message: DesktopBridgeOutbound): void {
+  if (!host) return;
+  try {
+    host.postMessage(message);
+  } catch {
+    // App đóng cầu nối giữa chừng: bỏ qua.
+  }
+}
+
+/** Kiểm tin app gửi; sai dạng thì `null` (bỏ qua). */
+export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
+  let value = data;
+  // App có thể gửi chuỗi JSON (PostWebMessageAsString) thay vì đối tượng (PostWebMessageAsJson).
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (record['type'] === 'visibility') {
+    return typeof record['visible'] === 'boolean' ? { type: 'visibility', visible: record['visible'] } : null;
+  }
+  if (record['type'] === 'open') {
+    const tab = record['tab'] === 'work' ? 'work' : record['tab'] === 'internal' ? 'internal' : null;
+    const conversation = cleanId(record['conversation']);
+    const work = cleanId(record['work']);
+    // Thiếu tab thì suy từ id kèm theo.
+    const resolved: DesktopChatTab | null = tab ?? (work ? 'work' : conversation ? 'internal' : null);
+    if (!resolved) return null;
+    return {
+      type: 'open',
+      tab: resolved,
+      ...(resolved === 'internal' && conversation ? { conversation } : {}),
+      ...(resolved === 'work' && work ? { work } : {}),
+    };
+  }
+  return null;
+}
+
+export interface DesktopChatLocation {
+  readonly target: DesktopChatTarget;
+  /** App luôn mở với `embed=1`: ẩn thanh tab của trang (app vẽ tab của nó). */
+  readonly embed: boolean;
+  /** Máy chủ chuyển về `?expired=1` khi mã đăng nhập của app sai/hết hạn (hợp đồng 5b). */
+  readonly expired: boolean;
+}
+
+/** Đọc `?tab=internal|work&conversation=<id>&work=<id>&embed=1&expired=1`. Tham số lạ hay id sai dạng thì bỏ. */
+export function parseChatLocation(search: string): DesktopChatLocation {
+  const params = new URLSearchParams(search);
+  const conversation = cleanId(params.get('conversation'));
+  const work = cleanId(params.get('work'));
+  const rawTab = params.get('tab');
+  const tab: DesktopChatTab = rawTab === 'work' ? 'work' : rawTab === 'internal' ? 'internal' : work && !conversation ? 'work' : 'internal';
+  return {
+    target: { tab, ...(tab === 'internal' && conversation ? { conversation } : {}), ...(tab === 'work' && work ? { work } : {}) },
+    embed: params.get('embed') === '1',
+    expired: params.get('expired') === '1',
+  };
+}
+
+/** Chuỗi truy vấn cho trạng thái hiện tại (giữ `embed=1`; bỏ `expired` vì đã xử lý). */
+export function chatSearch(target: DesktopChatTarget, embed: boolean): string {
+  const params = new URLSearchParams();
+  params.set('tab', target.tab);
+  if (target.tab === 'internal' && target.conversation) params.set('conversation', target.conversation);
+  if (target.tab === 'work' && target.work) params.set('work', target.work);
+  if (embed) params.set('embed', '1');
+  return `?${params.toString()}`;
+}
+
+const CHAT_HASH = /^#chat\/([0-9a-f-]{36})$/i;
+const WORK_HASH = /^#chat\/work\/([0-9a-f-]{36})$/i;
+
+export type LinkAction =
+  /** Mở ngay trong cửa sổ chat (liên kết tới một đoạn chat). */
+  | { readonly kind: 'chat'; readonly target: DesktopChatTarget }
+  /** Đưa app mở bằng trình duyệt mặc định: đường dẫn tương đối của ERP hoặc URL http(s) tuyệt đối. */
+  | { readonly kind: 'external'; readonly url: string }
+  /** Để WebView tự xử lý (tải tệp qua `/api/...`, blob/data, mailto, liên kết trong trang). */
+  | { readonly kind: 'ignore' };
+
+/** Liên kết tới đoạn chat (`#chat/<id>`, `#chat/work/<id>`, `/desktop/chat?...`) thì trả đích; không thì `null`. */
+function chatTargetOf(url: URL, origin: string): DesktopChatTarget | null {
+  if (url.origin !== origin) return null;
+  const work = WORK_HASH.exec(url.hash);
+  if (work) return { tab: 'work', work: work[1].toLowerCase() };
+  const chat = CHAT_HASH.exec(url.hash);
+  if (chat) return { tab: 'internal', conversation: chat[1].toLowerCase() };
+  if (url.pathname === DESKTOP_CHAT_PATH) return parseChatLocation(url.search).target;
+  return null;
+}
+
+/**
+ * Người dùng bấm một liên kết trong cửa sổ chat của trợ lý: liên kết tới đoạn chat mở ngay tại chỗ, đường tải tệp (`/api/...`) để
+ * WebView tải về, mọi trang khác của ERP hay trang ngoài thì nhờ app mở bằng trình duyệt (không điều hướng cửa sổ chat đi chỗ khác).
+ */
+export function classifyLink(href: string, origin: string): LinkAction {
+  const raw = href.trim();
+  if (!raw || raw.startsWith('#') && !CHAT_HASH.test(raw) && !WORK_HASH.test(raw)) return { kind: 'ignore' };
+  let url: URL;
+  try {
+    url = new URL(raw, `${origin}${DESKTOP_CHAT_PATH}`);
+  } catch {
+    return { kind: 'ignore' };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { kind: 'ignore' };
+  const target = chatTargetOf(url, origin);
+  if (target) return { kind: 'chat', target };
+  if (url.origin === origin) {
+    if (url.pathname.startsWith('/api/')) return { kind: 'ignore' };
+    return { kind: 'external', url: `${url.pathname}${url.search}${url.hash}` };
+  }
+  return { kind: 'external', url: url.toString() };
+}
+
+/**
+ * `window.open` trong cửa sổ chat của trợ lý (xem trước PDF/video, mở trang công việc ở tab mới...): không mở cửa sổ WebView mới mà
+ * nhờ app mở bằng trình duyệt. Khác `classifyLink`: đường `/api/...` (URL xem trước đã ký) cũng đưa ra ngoài vì "tab mới" là ý định
+ * mở để xem, không phải tải về.
+ */
+export function classifyWindowOpen(href: string, origin: string): LinkAction {
+  const action = classifyLink(href, origin);
+  if (action.kind !== 'ignore') return action;
+  try {
+    const url = new URL(href.trim(), `${origin}${DESKTOP_CHAT_PATH}`);
+    if (url.origin === origin && url.pathname.startsWith('/api/')) return { kind: 'external', url: `${url.pathname}${url.search}${url.hash}` };
+  } catch {
+    return { kind: 'ignore' };
+  }
+  return { kind: 'ignore' };
+}
+
+/**
+ * Trong trợ lý: cú bấm liên kết thật của người dùng (và `window.open`) không được kéo cửa sổ của app sang trang khác. Liên kết tới đoạn
+ * chat gọi `onChatTarget` nếu trang có chat (cửa sổ chat), không thì đưa nguyên liên kết cho app (app mở đúng cửa sổ chat). Tải tệp do
+ * code tạo thẻ `<a>` rồi bấm thì để WebView tự tải. Thả tệp ra ngoài vùng nhận thả bị chặn để WebView không mở tệp thay trang.
+ * `host` vắng (trình duyệt thường) thì không làm gì.
+ */
+export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChatTarget?: (target: DesktopChatTarget) => void): void {
+  const chatTarget = useRef(onChatTarget);
+  chatTarget.current = onChatTarget;
+  useEffect(() => {
+    if (!host) return undefined;
+    const origin = window.location.origin;
+    const handle = (action: LinkAction): boolean => {
+      if (action.kind === 'ignore') return false;
+      if (action.kind === 'chat' && chatTarget.current) chatTarget.current(action.target);
+      else postToHost(host, { type: 'open-external', url: action.kind === 'external' ? action.url : chatLink(action.target) });
+      return true;
+    };
+    const onClick = (event: MouseEvent) => {
+      if (!isUserGesture(event) || event.defaultPrevented) return;
+      const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor || anchor.hasAttribute('download')) return;
+      const href = anchor.getAttribute('href') ?? '';
+      if (handle(classifyLink(href, origin))) event.preventDefault();
+    };
+    const originalOpen = window.open;
+    window.open = ((url?: string | URL) => {
+      if (url) handle(classifyWindowOpen(String(url), origin));
+      return null;
+    }) as typeof window.open;
+    const onDragOver = (event: DragEvent) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    };
+    const onDrop = (event: DragEvent) => {
+      if (!event.defaultPrevented) event.preventDefault();
+    };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('auxclick', onClick, true);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('auxclick', onClick, true);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+      window.open = originalOpen;
+    };
+  }, [host]);
+}
+
+/** Liên kết chuẩn tới một đoạn chat (dạng của thông báo chat): app nhận ra và mở đúng đoạn trong cửa sổ chat (mục 5d). */
+export function chatLink(target: DesktopChatTarget): string {
+  if (target.tab === 'work' && target.work) return `/dashboard#chat/work/${target.work}`;
+  if (target.tab === 'internal' && target.conversation) return `/dashboard#chat/${target.conversation}`;
+  return `${DESKTOP_CHAT_PATH}${chatSearch(target, false)}`;
+}
+
+/**
+ * Gọi `onExpired` khi phiên chắc chắn đã hết: `authFetch` gặp 401 mà máy chủ từ chối làm mới (sự kiện `SESSION_EXPIRED_EVENT`).
+ * Chỉ khi có app; trang tự lo phần hiển thị.
+ */
+export function useDesktopSessionExpired(host: DesktopHost | null | undefined, onExpired: () => void): void {
+  const callback = useRef(onExpired);
+  callback.current = onExpired;
+  useEffect(() => {
+    if (!host) return undefined;
+    const listener = () => callback.current();
+    window.addEventListener(SESSION_EXPIRED_EVENT, listener);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, listener);
+  }, [host]);
+}

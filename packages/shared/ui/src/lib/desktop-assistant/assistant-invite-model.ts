@@ -3,15 +3,13 @@
  * lưu theo từng người dùng để đổi tài khoản trên cùng máy không dính nhau.
  */
 
-/** Số ngày ẩn sau khi bấm "Để sau". */
-export const INVITE_SNOOZE_DAYS = 3;
-/** Số ngày ẩn sau khi bấm "Không cần". Hết hạn mà vẫn chưa cài thì mời lại một lần nữa. */
-export const INVITE_DECLINE_DAYS = 7;
 /**
- * Thẻ đã hiện mà người dùng KHÔNG bấm gì (bỏ qua) thì chỉ nhắc lại sau chừng này. Mỗi phân hệ là một ứng dụng web riêng nên chuyển
- * phân hệ là tải lại trang; không có mốc này thẻ sẽ hiện lại ở mọi lần chuyển.
+ * Thẻ mời chỉ hỏi "cài không": "Để sau" hoặc bỏ qua không bấm gì đều hỏi lại sau chừng này ngày (một mốc duy nhất). Mỗi phân hệ là
+ * một ứng dụng web riêng nên chuyển phân hệ là tải lại trang; mốc này cũng chặn thẻ hiện lại ở mọi lần chuyển.
  */
-export const INVITE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const INVITE_SNOOZE_DAYS = 2;
+/** Thẻ đã hiện mà người dùng không bấm gì: hỏi lại sau đúng mốc của "Để sau". */
+export const INVITE_COOLDOWN_MS = INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000;
 
 const STORAGE_PREFIX = 'ep-desktop-assistant-invite:';
 const SESSION_PREFIX = 'ep-desktop-assistant-devices:';
@@ -74,10 +72,6 @@ export function snoozeInvite(userId: string, now: number): void {
   writeInviteState(userId, { ...readInviteState(userId), snoozedUntil: now + INVITE_SNOOZE_DAYS * DAY_MS });
 }
 
-/** "Không cần": ẩn lâu hơn "Để sau", nhưng không vĩnh viễn: người dùng vẫn chưa cài thì sau chừng này sẽ được mời lại. */
-export function declineInvite(userId: string, now: number): void {
-  writeInviteState(userId, { ...readInviteState(userId), snoozedUntil: now + INVITE_DECLINE_DAYS * DAY_MS });
-}
 
 /** Kết quả hỏi danh sách máy trong phiên này: `true` đã có máy, `false` chưa có, `'unavailable'` hỏi không được. */
 export type SessionDevices = boolean | 'unavailable';

@@ -21,6 +21,19 @@ const NOTIFIED_PREFIX = 'ep-chat-notified:';
 const DEFAULT_SETTINGS: ChatSettings = { desktop: true, sound: true };
 
 let settings: ChatSettings = readSettings();
+/**
+ * Trang đang chạy trong cửa sổ chat của trợ lý máy tính: app tự báo tin mới bằng thông báo Windows của nó, nên trang KHÔNG báo
+ * (không xin quyền, không tạo Notification, không toast, không âm báo, không nhấp nháy tiêu đề).
+ */
+let hostQuiet = false;
+
+export function setChatHostQuiet(quiet: boolean): void {
+  hostQuiet = quiet;
+}
+
+export function isChatHostQuiet(): boolean {
+  return hostQuiet;
+}
 let permission: DesktopPermission = readPermission();
 const listeners = new Set<() => void>();
 
@@ -60,6 +73,7 @@ export function updateChatSettings(patch: Partial<ChatSettings>): void {
 
 /** Xin quyền hiện thông báo; phải gọi từ một thao tác của người dùng (bấm nút). */
 export async function requestDesktopPermission(): Promise<DesktopPermission> {
+  if (hostQuiet) return readPermission();
   if (readPermission() === 'unsupported') return 'unsupported';
   try {
     permission = (await window.Notification.requestPermission()) as DesktopPermission;
@@ -159,7 +173,7 @@ const BACKGROUND_TAB_DELAY_MS = 400;
  *   toast chờ sẵn trong trang; kèm âm báo và tiêu đề tab nhấp nháy.
  */
 export async function notifyChat(notice: ChatNotice): Promise<ChatNoticeChannel> {
-  if (typeof window === 'undefined') return 'none';
+  if (typeof window === 'undefined' || hostQuiet) return 'none';
   const looking = isLookingAtPage();
   if (!looking) {
     flashTitle(notice.title);

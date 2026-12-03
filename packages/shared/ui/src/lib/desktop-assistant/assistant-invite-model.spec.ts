@@ -1,6 +1,5 @@
 import {
   INVITE_COOLDOWN_MS,
-  INVITE_DECLINE_DAYS,
   INVITE_SNOOZE_DAYS,
   NO_DEVICE_CACHE_MS,
   inviteSuppressed,
@@ -8,7 +7,6 @@ import {
   markBrowserLinked,
   isWindowsDesktop,
   markInviteShown,
-  declineInvite,
   readInviteState,
   readSessionDevices,
   snoozeInvite,
@@ -35,41 +33,33 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     window.sessionStorage.clear();
   });
 
-  it('"Để sau" ẩn đúng 3 ngày rồi hiện lại', () => {
-    expect(INVITE_SNOOZE_DAYS).toBe(3);
+  it('"Để sau" ẩn đúng 2 ngày rồi hiện lại', () => {
+    expect(INVITE_SNOOZE_DAYS).toBe(2);
     const now = Date.UTC(2026, 11, 3);
     snoozeInvite('u1', now);
     const state = readInviteState('u1');
     expect(inviteSuppressed(state, now + 1)).toBe(true);
-    expect(inviteSuppressed(state, now + (INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000 - 1))).toBe(true);
-    expect(inviteSuppressed(state, now + INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000)).toBe(false);
+    expect(inviteSuppressed(state, now + (2 * 24 * 60 * 60 * 1000 - 1))).toBe(true);
+    expect(inviteSuppressed(state, now + 2 * 24 * 60 * 60 * 1000)).toBe(false);
+    expect(inviteSuppressed(readInviteState('u2'), now + 1)).toBe(false);
   });
 
-  it('thẻ đã hiện mà bị bỏ qua thì chỉ nhắc lại sau 24 giờ (không hiện lại ở mỗi lần chuyển phân hệ)', () => {
+  it('bỏ qua không bấm gì cũng hỏi lại sau đúng 2 ngày (một mốc duy nhất, không còn 24 giờ riêng)', () => {
+    expect(INVITE_COOLDOWN_MS).toBe(2 * 24 * 60 * 60 * 1000);
     const now = Date.UTC(2026, 11, 3, 8);
     expect(inviteSuppressed(readInviteState('u1'), now)).toBe(false);
     markInviteShown('u1', now);
     const state = readInviteState('u1');
-    expect(inviteSuppressed(state, now + 60_000)).toBe(true);
+    expect(inviteSuppressed(state, now + 25 * 60 * 60 * 1000)).toBe(true);
     expect(inviteSuppressed(state, now + INVITE_COOLDOWN_MS - 1)).toBe(true);
     expect(inviteSuppressed(state, now + INVITE_COOLDOWN_MS)).toBe(false);
     // Đồng hồ máy chỉnh lùi: không bị ẩn vô hạn.
     expect(inviteSuppressed(state, now - 3_600_000)).toBe(false);
-    // Không đè lựa chọn khác và không dính sang người dùng khác.
-    declineInvite('u1', now);
-    markInviteShown('u1', now + INVITE_COOLDOWN_MS * 3);
-    expect(readInviteState('u1')).toMatchObject({ snoozedUntil: now + INVITE_DECLINE_DAYS * 24 * 60 * 60 * 1000 });
+    // Không đè lựa chọn "Để sau" và không dính sang người dùng khác.
+    snoozeInvite('u1', now);
+    markInviteShown('u1', now + 1_000);
+    expect(readInviteState('u1')).toMatchObject({ snoozedUntil: now + INVITE_SNOOZE_DAYS * 24 * 60 * 60 * 1000 });
     expect(inviteSuppressed(readInviteState('u2'), now + 60_000)).toBe(false);
-  });
-
-  it('"Không cần" ẩn đúng 7 ngày (không vĩnh viễn: chưa cài thì mời lại), và không dính sang người dùng khác', () => {
-    expect(INVITE_DECLINE_DAYS).toBe(7);
-    const now = Date.UTC(2026, 11, 3);
-    declineInvite('u1', now);
-    const day = 24 * 60 * 60 * 1000;
-    expect(inviteSuppressed(readInviteState('u1'), now + 7 * day - 1)).toBe(true);
-    expect(inviteSuppressed(readInviteState('u1'), now + 7 * day)).toBe(false);
-    expect(inviteSuppressed(readInviteState('u2'), now)).toBe(false);
   });
 
   it('dữ liệu lưu hỏng thì coi như chưa chọn gì, không ném lỗi', () => {

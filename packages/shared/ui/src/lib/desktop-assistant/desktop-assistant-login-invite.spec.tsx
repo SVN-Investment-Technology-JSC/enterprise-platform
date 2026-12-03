@@ -31,10 +31,10 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     mount();
     const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' });
     expect(card.className).toMatch(/inline/);
-    expect(card.textContent).toMatch(/Khi bạn không mở trình duyệt hay ERP, trợ lý vẫn báo ngay trên màn hình Windows/);
-    expect(screen.getByRole('button', { name: 'Đồng ý cài trợ lý' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Để sau' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Không cần' })).toBeTruthy();
+    expect(card.textContent).toMatch(/biểu tượng nổi trên màn hình Windows/);
+    expect(card.textContent).toMatch(/xem thông báo hệ thống, không cần mở trình duyệt/);
+    // Chỉ hỏi "cài không": hai nút.
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Đồng ý cài trợ lý', 'Để sau']);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -77,13 +77,13 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('đã bấm "Đồng ý cài" thì ẩn 7 ngày: tải lại trang không hiện', async () => {
+  it('đã bấm "Đồng ý cài" thì ẩn 2 ngày: tải lại trang không hiện', async () => {
     const { unmount } = mount({ startDownload: jest.fn() });
     fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
     await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     const state = readInviteState(GUEST_INVITE_ID);
-    expect(inviteSuppressed(state, Date.now() + 6 * DAY)).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + 7 * DAY + 1000)).toBe(false);
+    expect(inviteSuppressed(state, Date.now() + DAY)).toBe(true);
+    expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
     unmount();
     mount();
     await act(async () => undefined);
@@ -114,28 +114,17 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     expect(startDownload).not.toHaveBeenCalled();
   });
 
-  it('"Để sau" ẩn 3 ngày, "Không cần" ẩn 7 ngày; mỗi lần hiện dòng chỉ chỗ cài lại (không có menu Tài khoản ở trang đăng nhập)', async () => {
-    const { unmount } = mount();
+  it('"Để sau" ẩn 2 ngày, hiện dòng chỉ chỗ cài ngay (trang đăng nhập không có menu Tài khoản nên nhắc đăng nhập trước)', async () => {
+    mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Để sau' }));
     expect(screen.queryByRole('complementary')).toBeNull();
-    expect(screen.getByRole('status').textContent).toMatch(/hỏi lại sau 3 ngày/);
-    expect(screen.getByRole('status').textContent).toMatch(/đăng nhập rồi vào Tài khoản → Trợ lý thông báo cho Windows/);
-    let state = readInviteState(GUEST_INVITE_ID);
-    expect(inviteSuppressed(state, Date.now() + 2 * DAY)).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + 3 * DAY + 1000)).toBe(false);
-    unmount();
-
-    window.localStorage.clear();
-    const second = mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Không cần' }));
-    expect(screen.getByRole('status').textContent).toMatch(/hỏi lại sau 7 ngày/);
-    state = readInviteState(GUEST_INVITE_ID);
-    expect(inviteSuppressed(state, Date.now() + 6 * DAY)).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + 7 * DAY + 1000)).toBe(false);
-    second.unmount();
+    expect(screen.getByRole('status').textContent).toMatch(/Sẽ hỏi lại sau 2 ngày\. Muốn cài ngay: đăng nhập rồi vào Tài khoản → Trợ lý SVN ERP\./);
+    const state = readInviteState(GUEST_INVITE_ID);
+    expect(inviteSuppressed(state, Date.now() + DAY)).toBe(true);
+    expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
   });
 
-  it('không bấm gì thì chỉ hiện lại sau 24 giờ; lựa chọn của khách không dính sang người dùng đã đăng nhập', async () => {
+  it('không bấm gì thì chỉ hiện lại sau 2 ngày; lựa chọn của khách không dính sang người dùng đã đăng nhập', async () => {
     const { unmount } = mount();
     await screen.findByRole('complementary');
     unmount();
@@ -143,8 +132,8 @@ describe('DesktopAssistantLoginInvite (trang đăng nhập)', () => {
     await act(async () => undefined);
     expect(screen.queryByRole('complementary')).toBeNull();
     const state = readInviteState(GUEST_INVITE_ID);
-    expect(inviteSuppressed(state, Date.now() + 23 * 60 * 60 * 1000)).toBe(true);
-    expect(inviteSuppressed(state, Date.now() + DAY + 1000)).toBe(false);
+    expect(inviteSuppressed(state, Date.now() + 47 * 60 * 60 * 1000)).toBe(true);
+    expect(inviteSuppressed(state, Date.now() + 2 * DAY + 1000)).toBe(false);
     expect(window.localStorage.getItem('ep-desktop-assistant-invite:u1')).toBeNull();
     await waitFor(() => undefined);
   });

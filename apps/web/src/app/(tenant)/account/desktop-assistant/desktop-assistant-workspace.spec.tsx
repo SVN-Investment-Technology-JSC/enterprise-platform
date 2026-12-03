@@ -29,7 +29,7 @@ function reply(status: number, body?: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
 }
 
-describe('trang Trợ lý thông báo cho Windows', () => {
+describe('trang Trợ lý SVN ERP cho Windows', () => {
   const originalFetch = globalThis.fetch;
   let routes: Record<string, (init?: RequestInit) => Response | Promise<Response>>;
   let fetchMock: jest.Mock;
@@ -51,12 +51,14 @@ describe('trang Trợ lý thông báo cho Windows', () => {
     jest.restoreAllMocks();
   });
 
-  it('có nút đồng ý cài một chạm, giải thích ba mục thông báo và lưu ý trợ lý chỉ báo', async () => {
+  it('có nút đồng ý cài một chạm, tên đúng chức năng mới (chat và thông báo), giải thích ba mục và chat ngay trong trợ lý', async () => {
     routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
     render(<DesktopAssistantWorkspace />);
     expect(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ })).toBeTruthy();
     for (const name of ['Thông báo', 'Chat nội bộ', 'Chat công việc']) expect(screen.getAllByText(name).length).toBeGreaterThan(0);
-    expect(screen.getByText(/không trả lời tại chỗ/)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Trợ lý SVN ERP cho Windows: chat và thông báo');
+    expect(screen.getByText(/Chat ngay trong trợ lý/)).toBeTruthy();
+    expect(screen.queryByText(/không trả lời tại chỗ/)).toBeNull();
     expect(screen.getByText(/macOS: sắp có/)).toBeTruthy();
     expect(document.body.innerHTML).not.toMatch(/github\.com/);
     expect(await screen.findByText(/Chưa có máy nào liên kết/)).toBeTruthy();

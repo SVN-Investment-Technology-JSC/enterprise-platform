@@ -18,7 +18,7 @@ import { coalesceRefresh, planListRefresh, reconnectDelay, refreshDelay, shouldR
 import { previewText } from './chat-model';
 import { ensureAliases } from './contact-aliases';
 import { applyPrefs, comparePinned, isMutedNow, unreadWeight, type PrefsPatch } from './conversation-prefs';
-import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, useChatSettings } from './desktop-notify';
+import { isLookingAtPage, notifyChat, refreshDesktopPermission, retractChatNotice, setChatHostQuiet, useChatSettings } from './desktop-notify';
 import { disablePushSubscription, syncPushSubscription, type PushState } from './push-client';
 import { ensurePeople, usePeople } from './people-directory';
 import { useWorkInbox, type WorkInboxState } from './work-inbox';
@@ -52,6 +52,12 @@ export interface ChatContextValue {
   readonly setActiveId: (id: string | null) => void;
   readonly conversations: readonly ChatConversationView[];
   readonly unreadTotal: number;
+  /** Số chưa đọc của riêng chat nội bộ (tab "Tin nhắn" / "Chat nội bộ"); `unreadTotal = unreadMessages + unreadWork`. */
+  readonly unreadMessages: number;
+  /** Số chưa đọc của riêng chat công việc (0 khi tenant không có chat công việc). */
+  readonly unreadWork: number;
+  /** Khung chat là cả trang (`/desktop/chat`) thay vì khung nổi: không có nút đóng, "đang mở" theo việc cửa sổ có đang hiện. */
+  readonly surface: ChatSurface;
   readonly loaded: boolean;
   readonly error: string | null;
   readonly refresh: () => Promise<void>;
@@ -82,6 +88,22 @@ export interface ChatContextValue {
 
 export type ChatTab = 'messages' | 'work';
 
+/** `floating`: nút tròn và khung nổi trong mọi trang (mặc định). `page`: trang chat riêng (cửa sổ chat của trợ lý máy tính). */
+export type ChatSurface = 'floating' | 'page';
+
+export interface ChatProviderOptions {
+  readonly surface?: ChatSurface;
+  /**
+   * Chỉ cho `surface: 'page'`: cửa sổ chat đang hiện cho người dùng. Đây là "khung đang mở": ẩn thì không đánh dấu đã xem, không
+   * tải lại luồng công việc (tải luồng là đã đọc). Mặc định `true`.
+   */
+  readonly visible?: boolean;
+  /**
+   * Chạy trong trợ lý máy tính: không báo tin (app báo), không xin quyền thông báo, không đăng ký Web Push hay service worker.
+   */
+  readonly quiet?: boolean;
+}
+
 export type ConversationPrefsChange = PrefsPatch & { readonly hidden?: boolean };
 
 const ChatContext = createContext<ChatContextValue | null>(null);
@@ -97,8 +119,17 @@ export function useChat(): ChatContextValue {
  * `core.chat.changed` để làm mới (gộp các tín hiệu liền nhau), báo tin mới bằng thông báo Windows khi người dùng
  * không đang xem đúng cuộc đó. Mất kết nối realtime thì hỏi lại định kỳ.
  */
-export function ChatProvider({ me, children }: { me: MyProfile; children: ReactNode }) {
-  const [open, setOpenState] = useState(false);
+export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
+  // Đặt ngay trong lần dựng (trước các effect con) để không có thông báo nào lọt ra trước khi chế độ im lặng có hiệu lực.
+  if (quiet) setChatHostQuiet(true);
+  useEffect(() => {
+    if (!quiet) return undefined;
+    setChatHostQuiet(true);
+    return () => setChatHostQuiet(false);
+  }, [quiet]);
+  const [openState, setOpenState] = useState(false);
+  // Trang chat riêng luôn "mở" khi cửa sổ đang hiện; khung nổi thì do nút chat quyết.
+  const open = surface === 'page' ? visible : openState;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [tab, setTabState] = useState<ChatTab>('messages');
   const [activeWorkId, setActiveWorkId] = useState<string | null>(null);
@@ -120,8 +151,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
 
   const setOpen = useCallback((next: boolean) => {
     setOpenState(next);
-    if (next) refreshDesktopPermission();
-  }, []);
+    if (next && !quiet) refreshDesktopPermission();
+  }, [quiet]);
   const setTab = useCallback((next: ChatTab) => setTabState(next), []);
   const openWork = useCallback(
     (workItemId: string) => {
@@ -436,6 +467,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   // Thông báo đẩy theo cài đặt "Thông báo Windows": bật và được phép thì đăng ký (làm mới mỗi lần mở trang), tắt thì huỷ.
   useEffect(() => {
     let active = true;
+    // Trợ lý máy tính: không đăng ký Web Push / service worker (app tự báo); cũng không huỷ đăng ký của trình duyệt khác.
+    if (quiet) return undefined;
     if (settings.desktop && permission === 'granted') {
       void syncPushSubscription(me.userId).then((state) => active && setPush(state));
     } else {
@@ -445,11 +478,11 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     return () => {
       active = false;
     };
-  }, [me.userId, permission, settings.desktop]);
+  }, [me.userId, permission, quiet, settings.desktop]);
 
   // Bấm vào thông báo đẩy khi tab này đang mở: service worker nhờ tab mở đúng cuộc trò chuyện.
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (quiet || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: unknown; conversationId?: unknown; workId?: unknown } | null;
       if (data?.type !== 'ep-chat:open') return;
@@ -465,10 +498,10 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [openWork, setOpen]);
+  }, [openWork, quiet, setOpen]);
 
   // Chấm đỏ của biểu tượng chat gộp tin chưa đọc của trò chuyện và của trao đổi công việc có liên quan.
-  const unreadTotal = useMemo(() => {
+  const { unreadMessages, unreadWork } = useMemo(() => {
     const messages = conversations.reduce(
       (sum, item) =>
         sum + unreadWeight({ unread: item.unreadCount, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentionCount }),
@@ -481,8 +514,9 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
           (sum, item) => sum + unreadWeight({ unread: item.unread, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentions }),
           0,
         );
-    return messages + (work.available ? tasks : 0);
+    return { unreadMessages: messages, unreadWork: work.available ? tasks : 0 };
   }, [conversations, work.available, work.hasMore, work.items, work.unread.total]);
+  const unreadTotal = unreadMessages + unreadWork;
 
   // Mở một cuộc đang "đánh dấu chưa đọc" là đã đọc: bỏ dấu (chỉ khi đổi cuộc hoặc mở khung, không phải khi vừa đánh dấu cuộc đang xem).
   useEffect(() => {
@@ -494,8 +528,8 @@ export function ChatProvider({ me, children }: { me: MyProfile; children: ReactN
   }, [open, tab, activeId, activeWorkId]);
 
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
   );
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
