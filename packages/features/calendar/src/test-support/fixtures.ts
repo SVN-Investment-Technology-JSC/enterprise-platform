@@ -155,6 +155,7 @@ export function fakeApi(overrides: Partial<Record<keyof CalendarApi, unknown>> =
     deleteDriver: jest.fn(async () => undefined),
     dispatches: jest.fn(async () => ({ dispatches: [] })),
     createDispatch: jest.fn(async () => ({})),
+    createDispatches: jest.fn(async () => ({ dispatches: [] })),
     updateDispatch: jest.fn(async () => ({})),
     cancelDispatch: jest.fn(async () => undefined),
     attendeeGroups: jest.fn(async () => []),

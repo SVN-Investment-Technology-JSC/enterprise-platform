@@ -33,7 +33,7 @@ const HRM_NAV_SLOT: Partial<Record<string, AppIconProps['slot']>> = {
   timekeeping: 'sidebar.hrm.timekeeping',
   leave: 'sidebar.hrm.leave',
   reports: 'sidebar.hrm.reports',
-  fleet: 'sidebar.hrm.fleet',
+  secondments: 'custom.reassignment',
 };
 
 const COLLAPSED_KEY = 'hrm_sidebar_collapsed';

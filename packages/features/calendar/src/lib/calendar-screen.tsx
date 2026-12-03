@@ -56,7 +56,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
-  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [] }));
+  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month' }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [today] = useState(() => startOfDay(new Date()));
   const [anchor, setAnchor] = useState<Date>(today);
@@ -133,14 +133,16 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const roomsOn = Boolean(scope && settings && prefsReady && prefs.tab === 'rooms');
   const bookings = useRoomBookings(api, roomsOn, weekRange.from, weekRange.to, prefs.roomIds);
   const fleetOn = Boolean(scope && settings && prefsReady && prefs.tab === 'fleet');
-  const dispatches = useDispatches(api, fleetOn, weekRange.from, weekRange.to, prefs.vehicleIds);
+  const fleetRange = prefs.fleetView === 'month' ? viewRange('month', anchor) : weekRange;
+  const dispatches = useDispatches(api, fleetOn, fleetRange.from, fleetRange.to, prefs.vehicleIds);
   // Danh mục xe và tài xế nhỏ nên luôn nạp: bấm một lịch điều xe trên tab Lịch mở ngay hộp thoại của nó.
   const fleetCatalog = useFleet(api, Boolean(scope && settings && prefsReady));
 
   const patchPrefs = (patch: Partial<CalendarPrefs>) => setPrefs((current) => ({ ...current, ...patch }));
 
   const step = (direction: -1 | 1) => {
-    if (prefs.tab === 'rooms' || prefs.tab === 'fleet' || view === 'week') setAnchor(addDays(anchor, 7 * direction));
+    if (prefs.tab === 'fleet' && prefs.fleetView === 'month') setAnchor(addMonths(anchor, direction));
+    else if (prefs.tab === 'rooms' || prefs.tab === 'fleet' || view === 'week') setAnchor(addDays(anchor, 7 * direction));
     else if (view === 'day') setAnchor(addDays(anchor, direction));
     else setAnchor(addMonths(anchor, direction));
   };
@@ -308,13 +310,20 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
               anchor={anchor}
               today={today}
               vehicleIds={prefs.vehicleIds}
+              mode={prefs.fleetView}
+              narrow={narrow}
               canDispatch={canDispatch}
               loading={dispatches.loading}
+              onModeChange={(next) => patchPrefs({ fleetView: next })}
+              onJumpToWeek={(day) => {
+                setAnchor(day);
+                patchPrefs({ fleetView: 'week' });
+              }}
               onVehicleIdsChange={(next) => patchPrefs({ vehicleIds: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
               onCreate={() => openDispatch(null)}
-              onCreateInCell={(vehicle, day) => openDispatch(null, { startDate: toYmd(day), vehicleId: vehicle.id })}
+              onCreateInCell={(vehicle, day) => openDispatch(null, { startDate: toYmd(day), vehicleId: vehicle?.id })}
               onOpenDispatch={(item) => openDispatch(item)}
             />
           </>

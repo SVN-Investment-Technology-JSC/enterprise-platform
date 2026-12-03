@@ -1,21 +1,24 @@
 'use client';
 
 import type { CalendarDispatch, CalendarDispatchProject, CalendarFleet, CalendarPerson, SaveCalendarDispatchRequest } from '@enterprise-platform/contracts-calendar';
-import { Popconfirm, SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
-import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Loader2 } from 'lucide-react';
+import { Popconfirm, SearchableSelect, TimeComboInput, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
+import { Loader2, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 import { Dialog, useDialogClose } from './dialog';
-import { toIso, hhmmOfIso, ymdOfIso } from './date-utils';
+import { hhmmOfIso, ymdOfIso } from './date-utils';
+import { nextPeriod, overlappingPair, overlaps, periodIso, splitAroundBusy, type Period, type PeriodIso } from './dispatch-periods';
 import { Chip, Field, Notice } from './fields';
 import { loadAllProjects, projectLabel } from './projects-api';
-import { vehicleLabel } from './fleet-model';
+import { conflictLabel, dispatchConflicts, vehicleLabel } from './fleet-model';
 import ui from './calendar-ui.module.css';
 import styles from './event-form.module.css';
 
 export interface DispatchDefaults {
   readonly startDate: string;
+  /** Ngày về mặc định; vắng là cùng ngày đi. */
+  readonly endDate?: string;
   readonly startTime: string;
   readonly endTime: string;
   readonly vehicleId?: string;
@@ -24,10 +27,8 @@ export interface DispatchDefaults {
 interface Form {
   readonly vehicleId: string;
   readonly driverId: string;
-  readonly startDate: string;
-  readonly startTime: string;
-  readonly endDate: string;
-  readonly endTime: string;
+  /** Một hoặc nhiều khoảng thời gian (chỉ khi tạo mới mới thêm được nhiều khoảng). */
+  readonly periods: readonly Period[];
   readonly destination: string;
   readonly purpose: string;
   readonly passengers: string;
@@ -41,10 +42,7 @@ function initialForm(dispatch: CalendarDispatch | null, defaults: DispatchDefaul
     return {
       vehicleId: dispatch.vehicleId,
       driverId: dispatch.driverId ?? '',
-      startDate: ymdOfIso(dispatch.startAt),
-      startTime: hhmmOfIso(dispatch.startAt),
-      endDate: ymdOfIso(dispatch.endAt),
-      endTime: hhmmOfIso(dispatch.endAt),
+      periods: [{ startDate: ymdOfIso(dispatch.startAt), startTime: hhmmOfIso(dispatch.startAt), endDate: ymdOfIso(dispatch.endAt), endTime: hhmmOfIso(dispatch.endAt) }],
       destination: dispatch.destination ?? '',
       purpose: dispatch.purpose ?? '',
       passengers: dispatch.passengers === null ? '' : String(dispatch.passengers),
@@ -56,10 +54,7 @@ function initialForm(dispatch: CalendarDispatch | null, defaults: DispatchDefaul
   return {
     vehicleId: defaults.vehicleId ?? '',
     driverId: '',
-    startDate: defaults.startDate,
-    startTime: defaults.startTime,
-    endDate: defaults.startDate,
-    endTime: defaults.endTime,
+    periods: [{ startDate: defaults.startDate, startTime: defaults.startTime, endDate: defaults.endDate ?? defaults.startDate, endTime: defaults.endTime }],
     destination: '',
     purpose: '',
     passengers: '',
@@ -69,20 +64,34 @@ function initialForm(dispatch: CalendarDispatch | null, defaults: DispatchDefaul
   };
 }
 
-/** Form → request, hoặc lỗi tiếng Việt đầu tiên. */
-export function dispatchRequest(form: Form): { readonly request: SaveCalendarDispatchRequest } | { readonly error: string } {
+/**
+ * Form → request, hoặc lỗi tiếng Việt đầu tiên. `request` mang khoảng thời gian đầu tiên (đủ để lưu một lịch), `periods` là tất
+ * cả các khoảng (điều nhiều khoảng một lượt dùng `periods`).
+ */
+export function dispatchRequest(form: Form): { readonly request: SaveCalendarDispatchRequest; readonly periods: readonly PeriodIso[] } | { readonly error: string } {
   if (!form.vehicleId) return { error: 'Chọn xe.' };
-  const startAt = toIso(form.startDate, form.startTime);
-  const endAt = toIso(form.endDate, form.endTime);
-  if (!startAt) return { error: 'Chọn ngày và giờ đi.' };
-  if (!endAt) return { error: 'Chọn ngày và giờ về.' };
-  if (new Date(endAt).getTime() <= new Date(startAt).getTime()) return { error: 'Giờ về phải sau giờ đi.' };
+  const periods: PeriodIso[] = [];
+  for (const [index, period] of form.periods.entries()) {
+    const label = form.periods.length > 1 ? `Khoảng ${index + 1}: ` : '';
+    const iso = periodIso(period);
+    if (iso) {
+      periods.push(iso);
+      continue;
+    }
+    if (!period.startDate || !period.startTime) return { error: `${label}Chọn ngày và giờ đi.` };
+    if (!period.endDate || !period.endTime) return { error: `${label}Chọn ngày và giờ về.` };
+    return { error: `${label}Giờ về phải sau giờ đi.` };
+  }
+  const pair = overlappingPair(form.periods);
+  if (pair) return { error: `Khoảng ${pair[0] + 1} và khoảng ${pair[1] + 1} chồng nhau về thời gian.` };
+  const first = periods[0] as PeriodIso;
   return {
+    periods,
     request: {
       vehicleId: form.vehicleId,
       driverId: form.driverId || null,
-      startAt,
-      endAt,
+      startAt: first.startAt,
+      endAt: first.endAt,
       destination: form.destination.trim() || null,
       purpose: form.purpose.trim() || null,
       passengers: form.passengers === '' ? null : Number(form.passengers),
@@ -163,6 +172,68 @@ export function DispatchDialog({
       alive = false;
     };
   }, [readOnly]);
+  // Lịch điều xe trong các khoảng giờ đang chọn: báo ngay xe hoặc tài xế bận, không đợi tới lúc lưu.
+  const isoPeriods = useMemo(() => form.periods.map(periodIso), [form.periods]);
+  const valid = useMemo(() => isoPeriods.filter((range): range is PeriodIso => range !== null), [isoPeriods]);
+  const windowStart = valid.length > 0 ? valid.reduce((min, range) => (range.startAt < min ? range.startAt : min), (valid[0] as PeriodIso).startAt) : '';
+  const windowEnd = valid.length > 0 ? valid.reduce((max, range) => (range.endAt > max ? range.endAt : max), (valid[0] as PeriodIso).endAt) : '';
+  const [inWindow, setInWindow] = useState<readonly CalendarDispatch[]>([]);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    if (readOnly || !windowStart || !windowEnd) {
+      setInWindow([]);
+      return undefined;
+    }
+    let alive = true;
+    setChecking(true);
+    const timer = setTimeout(() => {
+      api
+        .dispatches(windowStart, windowEnd)
+        .then((result) => alive && setInWindow(result.dispatches))
+        // Không kiểm được thì thôi: máy chủ vẫn chặn trùng lịch khi lưu.
+        .catch(() => alive && setInWindow([]))
+        .finally(() => alive && setChecking(false));
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [api, readOnly, windowStart, windowEnd]);
+  const exceptId = dispatch?.id ?? null;
+  // Trùng theo từng khoảng (chỉ tính lịch giao với đúng khoảng đó).
+  const perPeriod = useMemo(
+    () => isoPeriods.map((range) => dispatchConflicts(range ? inWindow.filter((item) => overlaps(item, range)) : [], form.vehicleId, form.driverId, exceptId)),
+    [isoPeriods, inWindow, form.vehicleId, form.driverId, exceptId],
+  );
+  const anyConflict = perPeriod.some((entry) => entry.vehicle.length > 0 || entry.driver.length > 0);
+  const busyVehicleIds = useMemo(() => new Set(perPeriod.flatMap((entry) => [...entry.busyVehicleIds])), [perPeriod]);
+  const busyDriverIds = useMemo(() => new Set(perPeriod.flatMap((entry) => [...entry.busyDriverIds])), [perPeriod]);
+  const plateOf = (id: string) => fleet.vehicles.find((vehicle) => vehicle.id === id)?.plateNo ?? 'Xe';
+  const driverNameOf = (id: string) => fleet.drivers.find((entry) => entry.id === id)?.name ?? 'Tài xế';
+  const editing = Boolean(dispatch);
+
+  const setPeriod = (index: number, patch: Partial<Period>) => {
+    setError('');
+    setForm((current) => ({ ...current, periods: current.periods.map((period, at) => (at === index ? { ...period, ...patch } : period)) }));
+  };
+  const addPeriod = () => {
+    setError('');
+    setForm((current) => ({ ...current, periods: [...current.periods, nextPeriod(current.periods[current.periods.length - 1] as Period)] }));
+  };
+  const removePeriod = (index: number) => {
+    setError('');
+    setForm((current) => ({ ...current, periods: current.periods.filter((_, at) => at !== index) }));
+  };
+  /** Chia khoảng nhiều ngày thành các khoảng nhỏ bỏ ngày bận (xe và tài xế đang chọn). */
+  const splitPeriod = (index: number) => {
+    const entry = perPeriod[index];
+    const period = form.periods[index];
+    if (!entry || !period) return;
+    const pieces = splitAroundBusy(period, [...entry.vehicle, ...entry.driver]);
+    setError('');
+    setForm((current) => ({ ...current, periods: [...current.periods.slice(0, index), ...pieces, ...current.periods.slice(index + 1)] }));
+  };
+
   const pickable = allProjects.filter((project) => !form.projects.some((chosen) => chosen.id === project.id));
   // Xe và tài xế đã ngừng dùng vẫn hiện nếu lịch cũ đang giữ chúng.
   const vehicles = fleet.vehicles.filter((vehicle) => vehicle.active || vehicle.id === form.vehicleId);
@@ -186,7 +257,14 @@ export function DispatchDialog({
       setError(built.error);
       return;
     }
-    void run(() => (dispatch ? api.updateDispatch(dispatch.id, built.request) : api.createDispatch(built.request)), dispatch ? 'Đã lưu lịch điều xe.' : 'Đã điều xe.');
+    if (dispatch) {
+      void run(() => api.updateDispatch(dispatch.id, built.request), 'Đã lưu lịch điều xe.');
+    } else if (built.periods.length === 1) {
+      void run(() => api.createDispatch(built.request), 'Đã điều xe.');
+    } else {
+      const { startAt: _start, endAt: _end, ...common } = built.request;
+      void run(() => api.createDispatches({ ...common, periods: built.periods }), `Đã điều xe cho ${built.periods.length} khoảng thời gian.`);
+    }
   };
 
   return (
@@ -197,17 +275,53 @@ export function DispatchDialog({
       onClose={onClose}
       footer={
         readOnly ? undefined : (
-          <Footer busy={busy} canSave existing={Boolean(dispatch)} onSave={save} onCancelDispatch={() => void run(() => api.cancelDispatch((dispatch as CalendarDispatch).id), 'Đã huỷ lịch điều xe.')} />
+          <Footer busy={busy} canSave={!anyConflict && !checking} existing={editing} onSave={save} onCancelDispatch={() => void run(() => api.cancelDispatch((dispatch as CalendarDispatch).id), 'Đã huỷ lịch điều xe.')} />
         )
       }
     >
       <div className={styles.tabPanel}>
         {error ? <Notice kind="error">{error}</Notice> : null}
+        {perPeriod.map((entry, index) =>
+          entry.vehicle.length > 0 || entry.driver.length > 0 ? (
+            <Notice key={`busy-${index}`} kind="warning">
+              {form.periods.length > 1 ? <strong>Khoảng {index + 1}: </strong> : null}
+              {entry.vehicle.length > 0 ? (
+                <>
+                  <strong>Xe {plateOf(form.vehicleId)} đã có lịch trùng giờ:</strong>
+                  {entry.vehicle.map((item) => (
+                    <div key={item.id}>{conflictLabel(item)}</div>
+                  ))}
+                </>
+              ) : null}
+              {entry.driver.length > 0 ? (
+                <>
+                  <strong>Tài xế {driverNameOf(form.driverId)} đã có lịch trùng giờ:</strong>
+                  {entry.driver.map((item) => (
+                    <div key={item.id}>
+                      {item.plateNo} · {conflictLabel(item)}
+                    </div>
+                  ))}
+                </>
+              ) : null}
+              <div>
+                Đổi xe, tài xế hoặc giờ để lưu.
+                {!editing && (form.periods[index]?.startDate ?? '') !== (form.periods[index]?.endDate ?? '') ? (
+                  <>
+                    {' '}
+                    <button type="button" className={ui.linkBtn} onClick={() => splitPeriod(index)}>
+                      Chia lại, bỏ các ngày bận
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </Notice>
+          ) : null,
+        )}
         {readOnly ? <Notice>Bạn chỉ xem được lịch điều xe. Cần quyền "Điều xe" để xếp hoặc sửa.</Notice> : null}
         <Field label="Xe" required>
           {() => (
             <SearchableSelect
-              options={vehicles.map((vehicle) => ({ value: vehicle.id, label: vehicleLabel(vehicle) }))}
+              options={vehicles.map((vehicle) => ({ value: vehicle.id, label: `${vehicleLabel(vehicle)}${busyVehicleIds.has(vehicle.id) ? ' - đang bận giờ này' : ''}` }))}
               value={form.vehicleId}
               placeholder="Chọn xe"
               searchPlaceholder="Tìm biển số hoặc tên xe"
@@ -220,7 +334,7 @@ export function DispatchDialog({
         <Field label="Tài xế" hint="Để trống nếu người đi tự lái.">
           {() => (
             <SearchableSelect
-              options={drivers.map((driver) => ({ value: driver.id, label: driver.phone ? `${driver.name} (${driver.phone})` : driver.name }))}
+              options={drivers.map((driver) => ({ value: driver.id, label: `${driver.phone ? `${driver.name} (${driver.phone})` : driver.name}${busyDriverIds.has(driver.id) ? ' - đang bận giờ này' : ''}` }))}
               value={form.driverId}
               placeholder="Không có tài xế"
               searchPlaceholder="Tìm tài xế"
@@ -231,20 +345,41 @@ export function DispatchDialog({
             />
           )}
         </Field>
-        <div className={styles.timeGrid}>
-          <Field label="Ngày đi" required>
-            {(id) => <DatePickerInput id={id} height={38} allowClear={false} value={form.startDate} disabled={readOnly} onChange={(value) => set('startDate', value)} />}
-          </Field>
-          <Field label="Giờ đi" required>
-            {() => <TimePickerInput height={38} allowTyping aria-label="Giờ đi" value={form.startTime} disabled={readOnly} onChange={(value) => set('startTime', value)} />}
-          </Field>
-          <Field label="Ngày về" required>
-            {(id) => <DatePickerInput id={id} height={38} allowClear={false} value={form.endDate} min={form.startDate} disabled={readOnly} onChange={(value) => set('endDate', value)} />}
-          </Field>
-          <Field label="Giờ về" required>
-            {() => <TimePickerInput height={38} allowTyping aria-label="Giờ về" value={form.endTime} disabled={readOnly} onChange={(value) => set('endTime', value)} />}
-          </Field>
-        </div>
+        {form.periods.map((period, index) => (
+          <div key={index} role="group" aria-label={form.periods.length > 1 ? `Khoảng thời gian ${index + 1}` : 'Thời gian'}>
+            {form.periods.length > 1 || !editing ? (
+              <div className={ui.mutedText} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <strong>{form.periods.length > 1 ? `Khoảng thời gian ${index + 1}` : 'Thời gian'}</strong>
+                {form.periods.length > 1 && !readOnly ? (
+                  <button type="button" className={ui.btnIcon} aria-label={`Bỏ khoảng thời gian ${index + 1}`} onClick={() => removePeriod(index)}>
+                    <X size={16} aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            <div className={styles.timeGrid}>
+              <Field label="Ngày đi" required>
+                {(id) => <DatePickerInput id={id} height={38} allowClear={false} value={period.startDate} disabled={readOnly} onChange={(value) => setPeriod(index, { startDate: value, ...(period.endDate < value ? { endDate: value } : {}) })} />}
+              </Field>
+              <Field label="Giờ đi" required>
+                {() => <TimeComboInput height={38} aria-label={`Giờ đi${form.periods.length > 1 ? ` ${index + 1}` : ''}`} value={period.startTime} disabled={readOnly} onChange={(value) => setPeriod(index, { startTime: value })} />}
+              </Field>
+              <Field label="Ngày về" required>
+                {(id) => <DatePickerInput id={id} height={38} allowClear={false} value={period.endDate} min={period.startDate} disabled={readOnly} onChange={(value) => setPeriod(index, { endDate: value })} />}
+              </Field>
+              <Field label="Giờ về" required>
+                {() => <TimeComboInput height={38} aria-label={`Giờ về${form.periods.length > 1 ? ` ${index + 1}` : ''}`} value={period.endTime} disabled={readOnly} onChange={(value) => setPeriod(index, { endTime: value })} />}
+              </Field>
+            </div>
+          </div>
+        ))}
+        {!editing && !readOnly ? (
+          <div>
+            <button type="button" className={ui.btnGhost} onClick={addPeriod} disabled={form.periods.length >= 20}>
+              <Plus size={16} aria-hidden /> Thêm khoảng thời gian
+            </button>
+          </div>
+        ) : null}
         <Field label="Nơi đến">{(id) => <input id={id} className={ui.input} value={form.destination} maxLength={255} disabled={readOnly} onChange={(event) => set('destination', event.target.value)} />}</Field>
         <div className={styles.grid2}>
           <Field label="Người dùng xe">

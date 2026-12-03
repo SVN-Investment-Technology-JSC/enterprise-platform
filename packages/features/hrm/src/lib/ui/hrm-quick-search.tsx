@@ -190,6 +190,7 @@ const PAGES: readonly PageItem[] = [
   },
   {
     id: 'secondments',
+    slot: 'custom.reassignment',
     label: 'Điều động nhân viên',
     href: '/secondments',
     group: 'Trang',

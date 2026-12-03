@@ -13,6 +13,7 @@ import type {
   CalendarScope,
   CalendarSettings,
   SaveCalendarAttendeeGroupRequest,
+  SaveCalendarDispatchBatchRequest,
   SaveCalendarDispatchRequest,
   SaveCalendarDriverRequest,
   SaveCalendarEventRequest,
@@ -109,6 +110,8 @@ export interface CalendarApi {
   deleteDriver(driverId: string): Promise<void>;
   dispatches(from: string, to: string, vehicleIds?: readonly string[]): Promise<CalendarDispatchesResponse>;
   createDispatch(body: SaveCalendarDispatchRequest): Promise<CalendarDispatch>;
+  /** Điều xe cho nhiều khoảng thời gian một lượt (mỗi khoảng một lịch; tất cả hoặc không). */
+  createDispatches(body: SaveCalendarDispatchBatchRequest): Promise<CalendarDispatchesResponse>;
   updateDispatch(dispatchId: string, body: SaveCalendarDispatchRequest): Promise<CalendarDispatch>;
   cancelDispatch(dispatchId: string): Promise<void>;
   attendeeGroups(): Promise<CalendarAttendeeGroup[]>;
@@ -164,6 +167,7 @@ export const calendarApi: CalendarApi = {
     if (vehicleIds?.length) params.set('vehicleIds', vehicleIds.join(','));
     return request<CalendarDispatchesResponse>(`${CALENDAR_API_ROOT}/fleet/dispatches?${params.toString()}`);
   },
+  createDispatches: (body) => request<CalendarDispatchesResponse>(`${CALENDAR_API_ROOT}/fleet/dispatches/batch`, json('POST', body)),
   createDispatch: (body) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches`, json('POST', body)),
   updateDispatch: (dispatchId, body) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, json('PUT', body)),
   cancelDispatch: (dispatchId) => request<void>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, { method: 'DELETE' }),

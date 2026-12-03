@@ -1,5 +1,6 @@
 import type {
   RespondCalendarEventRequest,
+  SaveCalendarDispatchBatchRequest,
   SaveCalendarDispatchRequest,
   SaveCalendarDriverRequest,
   SaveCalendarVehicleRequest,
@@ -166,6 +167,12 @@ export class CalendarController {
   @Post('fleet/dispatches')
   async createDispatch(@Req() request: Request, @Body() body: SaveCalendarDispatchRequest) {
     return this.fleet.createDispatch(await this.writer(request), body);
+  }
+
+  /** Điều xe cho nhiều khoảng thời gian một lượt. Khai báo trước `fleet/dispatches/:id`. */
+  @Post('fleet/dispatches/batch')
+  async createDispatches(@Req() request: Request, @Body() body: SaveCalendarDispatchBatchRequest) {
+    return this.fleet.createDispatches(await this.writer(request), body);
   }
 
   @Put('fleet/dispatches/:id')

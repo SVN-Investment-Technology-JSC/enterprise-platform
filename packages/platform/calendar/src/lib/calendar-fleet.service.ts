@@ -11,14 +11,18 @@ import type {
   CalendarFleet,
   CalendarFleetConflict,
   CalendarVehicle,
+  SaveCalendarDispatchBatchRequest,
   SaveCalendarDispatchRequest,
   SaveCalendarDriverRequest,
   SaveCalendarVehicleRequest,
 } from '@enterprise-platform/contracts-calendar';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
 import * as store from './calendar-fleet.store.js';
 import { bool, color, csv, fail, instant, integer, optionalInteger, range, text, uuid, uuidList } from './calendar-input.js';
+
+/** Số khoảng thời gian tối đa trong một lần điều xe. */
+const MAX_PERIODS = 20;
 
 /** Số dự án tối đa gắn vào một lịch điều xe. */
 const MAX_PROJECTS = 20;
@@ -176,6 +180,42 @@ export class CalendarFleetService {
       await this.check(db, input, null);
       const id = await store.insertDispatch(db, input, principal.userId);
       return (await store.getDispatch(db, id)) as CalendarDispatch;
+    });
+  }
+
+  /** Điều xe cho nhiều khoảng thời gian (mỗi khoảng một lịch). Tất cả hoặc không: khoảng nào trùng giờ thì cả lượt bị từ chối. */
+  async createDispatches(principal: TenantUserPrincipal, request: SaveCalendarDispatchBatchRequest): Promise<CalendarDispatchesResponse> {
+    this.dispatcher(principal);
+    const body = (request ?? {}) as unknown as Record<string, unknown>;
+    const periods = body['periods'];
+    if (!Array.isArray(periods) || periods.length === 0) fail('Chọn ít nhất một khoảng thời gian.');
+    if ((periods as unknown[]).length > MAX_PERIODS) fail(`Một lần điều xe tối đa ${MAX_PERIODS} khoảng thời gian.`);
+    const inputs = (periods as unknown[]).map((period, index) => {
+      const entry = (period ?? {}) as Record<string, unknown>;
+      try {
+        return this.parseDispatch({ ...body, startAt: entry['startAt'], endAt: entry['endAt'] } as unknown as SaveCalendarDispatchRequest);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'không hợp lệ';
+        throw new BadRequestException({ statusCode: 400, code: 'VALIDATION', message: `Khoảng thời gian ${index + 1}: ${message}` });
+      }
+    });
+    return this.databases.transaction(principal.tenantId, async (db) => {
+      const created: CalendarDispatch[] = [];
+      // Kiểm rồi ghi lần lượt: khoảng sau thấy khoảng trước nên hai khoảng chồng nhau cũng bị chặn.
+      for (const [index, input] of inputs.entries()) {
+        try {
+          await this.check(db, input, null);
+        } catch (error) {
+          if (error instanceof ConflictException) {
+            const response = error.getResponse() as Record<string, unknown>;
+            throw new ConflictException({ ...response, message: `Khoảng thời gian ${index + 1}: ${String(response['message'] ?? 'trùng lịch')}` });
+          }
+          throw error;
+        }
+        const id = await store.insertDispatch(db, input, principal.userId);
+        created.push((await store.getDispatch(db, id)) as CalendarDispatch);
+      }
+      return { dispatches: created };
     });
   }
 

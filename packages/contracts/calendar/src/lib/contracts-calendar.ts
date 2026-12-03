@@ -535,6 +535,14 @@ export interface SaveCalendarDispatchRequest {
   readonly note?: string | null;
 }
 
+/**
+ * Điều một xe cho nhiều khoảng thời gian cùng lúc (cùng xe, tài xế, nơi đến, dự án...): mỗi khoảng thành một lịch điều xe riêng.
+ * Tất cả hoặc không: một khoảng trùng giờ thì không khoảng nào được lưu.
+ */
+export interface SaveCalendarDispatchBatchRequest extends Omit<SaveCalendarDispatchRequest, 'startAt' | 'endAt'> {
+  readonly periods: readonly { readonly startAt: string; readonly endAt: string }[];
+}
+
 /** Lỗi khi xe hoặc tài xế đã có lịch điều trùng giờ (HTTP 409, mã `FLEET_CONFLICT`). */
 export interface CalendarFleetConflict {
   readonly code: 'FLEET_CONFLICT';

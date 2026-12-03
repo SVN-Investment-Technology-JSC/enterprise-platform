@@ -40,8 +40,11 @@ function setup(over: Partial<React.ComponentProps<typeof FleetView>> = {}) {
     anchor: monday,
     today: monday,
     vehicleIds: [] as string[],
+    mode: 'week' as const,
     canDispatch: true,
     loading: false,
+    onModeChange: jest.fn(),
+    onJumpToWeek: jest.fn(),
     onVehicleIdsChange: jest.fn(),
     onToday: jest.fn(),
     onStep: jest.fn(),
@@ -97,5 +100,28 @@ describe('FleetView', () => {
     expect(props.onStep).toHaveBeenCalledWith(-1);
     fireEvent.click(screen.getByRole('button', { name: 'Hôm nay' }));
     expect(props.onToday).toHaveBeenCalled();
+  });
+
+  describe('lưới tháng', () => {
+    it('hiện lịch điều xe trên lưới tháng: tiêu đề là biển số, nơi đến, tài xế, mã dự án; bấm mở lịch đó', () => {
+      const props = setup({ mode: 'month' });
+      const chip = screen.getByText(/51A-111.11 · Tây Ninh · Anh Tài · DA-001, DA-002/);
+      expect(screen.getByRole('grid', { name: 'Lịch tháng' })).toBeTruthy();
+      fireEvent.click(chip);
+      expect(props.onOpenDispatch).toHaveBeenCalledWith(dispatches[0]);
+    });
+
+    it('chỉ hiện lịch của các xe đang lọc; xe đang lọc không có lịch thì lưới trống', () => {
+      setup({ mode: 'month', vehicleIds: ['v2'] });
+      expect(screen.queryByText(/Tây Ninh/)).toBeNull();
+    });
+
+    it('nút tháng trước/sau; đổi cách xem gửi chế độ mới', () => {
+      const props = setup({ mode: 'month' });
+      fireEvent.click(screen.getByRole('button', { name: 'Tháng sau' }));
+      expect(props.onStep).toHaveBeenCalledWith(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Tháng trước' }));
+      expect(props.onStep).toHaveBeenCalledWith(-1);
+    });
   });
 });

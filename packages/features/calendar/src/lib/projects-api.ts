@@ -4,11 +4,11 @@ import type { CalendarDispatchProject } from '@enterprise-platform/contracts-cal
  * TOÀN BỘ dự án Workspace người dùng xem được (kể cả đã hoàn thành hay đã huỷ), để gán vào lịch điều xe. Chỉ đọc mã và tên.
  * Lỗi hoặc chưa bật Workspace thì trả rỗng (không chặn việc điều xe). Xếp theo mã dự án.
  */
-export async function loadAllProjects(fetcher: typeof fetch = fetch): Promise<CalendarDispatchProject[]> {
+export async function loadAllProjects(fetcher?: typeof fetch): Promise<CalendarDispatchProject[]> {
   const rows: CalendarDispatchProject[] = [];
   try {
     for (let page = 1; page <= 20; page += 1) {
-      const response = await fetcher(`/api/workspace/v1/projects?page=${page}&pageSize=60`, { credentials: 'same-origin', cache: 'no-store' });
+      const response = await (fetcher ?? fetch)(`/api/workspace/v1/projects?page=${page}&pageSize=60`, { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) return [];
       const body = (await response.json()) as { items?: { id: string; code: string; name: string }[]; total?: number };
       const items = body.items ?? [];

@@ -233,6 +233,57 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
     });
   });
 
+  describe('nhiều khoảng thời gian một lượt', () => {
+    const common = { destination: 'Tây Ninh', projects: [{ id: randomUUID(), code: 'DA-1', name: 'A' }] };
+    const periods = [
+      { startAt: local('2026-12-03', '07:00'), endAt: local('2026-12-05', '19:00') },
+      { startAt: local('2026-12-10', '07:00'), endAt: local('2026-12-12', '19:00') },
+    ];
+
+    it('tạo mỗi khoảng một lịch điều xe, cùng xe, tài xế, nơi đến, dự án', async () => {
+      const vehicle = await addVehicle();
+      const driver = await addDriver();
+      const { dispatches } = await fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, driverId: driver.id, ...common, periods });
+      expect(dispatches).toHaveLength(2);
+      expect(dispatches.map((item) => [item.startAt, item.endAt])).toEqual(periods.map((period) => [period.startAt, period.endAt]));
+      for (const item of dispatches) expect(item).toMatchObject({ vehicleId: vehicle.id, driverId: driver.id, destination: 'Tây Ninh' });
+      expect(dispatches[0]?.projects).toHaveLength(1);
+    });
+
+    it('tất cả hoặc không: một khoảng trùng giờ thì không khoảng nào được lưu, lỗi nói rõ khoảng nào', async () => {
+      const vehicle = await addVehicle();
+      await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, startAt: local('2026-12-11', '08:00'), endAt: local('2026-12-11', '09:00') });
+      const error = await rejects(fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, periods }), 409, /Khoảng thời gian 2:/);
+      expect((error.getResponse() as unknown as CalendarFleetConflict).code).toBe('FLEET_CONFLICT');
+      const left = await fleet.dispatches(staff, { from: local('2026-12-01', '00:00'), to: local('2026-12-31', '00:00') });
+      expect(left.dispatches).toHaveLength(1);
+    });
+
+    it('hai khoảng chồng nhau trong cùng lượt bị chặn', async () => {
+      const vehicle = await addVehicle();
+      await rejects(
+        fleet.createDispatches(dispatcher, {
+          vehicleId: vehicle.id,
+          periods: [
+            { startAt: local('2026-12-03', '08:00'), endAt: local('2026-12-03', '12:00') },
+            { startAt: local('2026-12-03', '11:00'), endAt: local('2026-12-03', '15:00') },
+          ],
+        }),
+        409,
+        /Khoảng thời gian 2/,
+      );
+    });
+
+    it('kiểm đầu vào: cần ít nhất một khoảng, tối đa 20, mỗi khoảng hợp lệ; cần quyền điều xe', async () => {
+      const vehicle = await addVehicle();
+      await rejects(fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, periods: [] }), 400, /ít nhất một khoảng/);
+      const many = Array.from({ length: 21 }, (_, index) => ({ startAt: local('2026-12-01', '08:00').replace(/.{10}T/, `2027-01-${String(index + 1).padStart(2, '0')}T`), endAt: local('2026-12-01', '09:00').replace(/.{10}T/, `2027-01-${String(index + 1).padStart(2, '0')}T`) }));
+      await rejects(fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, periods: many }), 400, /tối đa 20 khoảng/);
+      await rejects(fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, periods: [{ startAt: local('2026-12-03', '10:00'), endAt: local('2026-12-03', '09:00') }] }), 400, /Khoảng thời gian 1: Giờ về phải sau giờ đi/);
+      await rejects(fleet.createDispatches(staff, { vehicleId: vehicle.id, periods }), 403);
+    });
+  });
+
   describe('gán dự án', () => {
     const P1 = { id: randomUUID(), code: 'DA-001', name: 'Dự án Tây Ninh' };
     const P2 = { id: randomUUID(), code: 'DA-002', name: 'Dự án Bình Dương' };
