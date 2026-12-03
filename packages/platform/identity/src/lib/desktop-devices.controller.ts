@@ -207,6 +207,13 @@ export class DesktopDevicesController {
     return { userId: owner.userId, ...(userName ? { userName } : {}) };
   }
 
+  /** Máy trợ lý mà trình duyệt này nhớ (đã liên kết trên chính máy này) giờ thuộc ai: `mine` / `other` / `gone`. */
+  @Get('devices/:id/status')
+  async deviceStatus(@Param('id') id: string, @Req() request: Request) {
+    const principal = await this.principal(request);
+    return { state: await this.devices.deviceStatus(principal.tenantId, principal.userId, id) };
+  }
+
   @Get('devices')
   async list(@Req() request: Request) {
     const principal = await this.principal(request);

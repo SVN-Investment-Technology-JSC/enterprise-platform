@@ -257,6 +257,19 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     expect(await service.redeemWebHandoff(pendingCode)).toBeNull();
   });
 
+  it('trạng thái máy trình duyệt nhớ: của mình, của người khác cùng công ty, đã gỡ; công ty khác coi như không có', async () => {
+    const mine = randomUUID();
+    const other = randomUUID();
+    const device = await linkDevice(mine, 'MAY-TRANG-THAI');
+    expect(await service.deviceStatus(tenantId, mine, device.deviceId)).toBe('mine');
+    expect(await service.deviceStatus(tenantId, other, device.deviceId)).toBe('other');
+    expect(await service.deviceStatus(otherTenantId, other, device.deviceId)).toBe('gone');
+    expect(await service.deviceStatus(tenantId, mine, 'khong-phai-uuid')).toBe('gone');
+    expect(await service.deviceStatus(tenantId, mine, randomUUID())).toBe('gone');
+    await service.revoke(tenantId, mine, device.deviceId);
+    expect(await service.deviceStatus(tenantId, mine, device.deviceId)).toBe('gone');
+  });
+
   it('tenant đang xoá thì không liên kết được máy mới', async () => {
     const doomed = randomUUID();
     await pool.query(`INSERT INTO tenancy_schema.tenants (id, slug, name, status) VALUES ($1, $2, 'Đang xoá', 'deleting')`, [doomed, `d-${doomed.slice(0, 8)}`]);

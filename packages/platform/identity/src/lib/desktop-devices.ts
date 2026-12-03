@@ -16,6 +16,7 @@ export const LINK_POLL_INTERVAL_SECONDS = 3;
 /** Mỗi người tối đa chừng này máy; liên kết thêm thì máy cũ nhất bị gỡ. */
 export const MAX_DEVICES_PER_USER = 5;
 /** Mã cài một chạm từ web sống lâu hơn mã thường vì còn phải tải và chạy bộ cài. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PREAPPROVED_TTL_SECONDS = 900;
 /** Số mã cài dựng sẵn còn hiệu lực tối đa mỗi người (cài, chuyển tài khoản, tải lại bộ cài trong 15 phút). */
 export const MAX_PREPARED_CODES = 5;
@@ -358,6 +359,22 @@ export class DesktopDevicesService {
     );
     const row = result.rows[0];
     return row ? { deviceId: row.device_id, tenantId: row.tenant_id, userId: row.core_user_id, next: safeDesktopNext(row.next_path) } : null;
+  }
+
+  /**
+   * Trình duyệt nhớ máy trợ lý đã liên kết TRÊN chính máy này (mã máy); hỏi lại máy đó giờ thuộc ai, để web biết nhắc cài, nhắc chuyển
+   * tài khoản hay thôi. Chỉ trả trạng thái, không lộ người khác: `mine` (máy của người đang đăng nhập), `other` (đang dùng tài khoản
+   * khác cùng công ty), `gone` (đã gỡ, không có, hoặc thuộc công ty khác).
+   */
+  async deviceStatus(tenantId: string, userId: string, deviceId: unknown): Promise<'mine' | 'other' | 'gone'> {
+    if (typeof deviceId !== 'string' || !UUID_PATTERN.test(deviceId)) return 'gone';
+    const found = await this.db.query<{ tenant_id: string; core_user_id: string }>(
+      `SELECT tenant_id, core_user_id FROM identity_schema.desktop_devices WHERE id = $1::uuid AND revoked_at IS NULL`,
+      [deviceId],
+    );
+    const row = found.rows[0];
+    if (!row || row.tenant_id !== tenantId) return 'gone';
+    return row.core_user_id === userId ? 'mine' : 'other';
   }
 
   /** Máy tự gỡ liên kết của chính nó (app gọi bằng khoá thiết bị). `false` nếu khoá không còn hiệu lực. */
