@@ -6,6 +6,9 @@ danh sách của Windows), tách rõ ba mục. Khi người dùng đang mở web
 
 Mã nguồn app: `desktop/assistant` (Rust). Server: `packages/platform/identity` (thiết bị), `apps/realtime-api` (giao thông báo).
 
+**Chỉ báo, không trả lời tại chỗ.** Trợ lý không có ô nhập hay nút gửi: mỗi thông báo có một đường dẫn, bấm vào là mở đúng sự kiện
+trên web (đúng hồ sơ, công việc, lịch hay cuộc trò chuyện), việc trả lời làm trên web.
+
 ## Ba mục thông báo
 
 | `category` | Hiển thị | Nguồn |
@@ -47,19 +50,19 @@ POST B/api/auth/v1/desktop/link-requests
 → 201 {
   "deviceCode": "<chuỗi bí mật dài, chỉ app giữ>",
   "userCode": "WXYZ-2345",
-  "verifyUrl": "B/account/desktop-assistant?code=WXYZ-2345",
+  "verifyPath": "/account/desktop-assistant?code=WXYZ-2345",
   "expiresIn": 600,
   "interval": 3
 }
 ```
 
-App mở `verifyUrl` bằng trình duyệt mặc định và hiện `userCode` cho người dùng đối chiếu.
+App ghép `verifyPath` với địa chỉ ERP của nó (`B`) rồi mở bằng trình duyệt mặc định, và hiện `userCode` cho người dùng đối chiếu. (Server không trả địa chỉ tuyệt đối vì không biết tên miền công khai.)
 
 **b. Hỏi kết quả** (app gọi mỗi `interval` giây tới khi xong hoặc hết hạn)
 
 ```
 POST B/api/auth/v1/desktop/link-requests/token
-{ "deviceCode": "..." }
+{ "deviceCode": "...", "deviceName": "DESKTOP-AB12", "appVersion": "0.2.0", "os": "windows" }   // 3 trường sau tuỳ chọn
 → 200 { "status": "pending" }
 → 200 { "status": "approved", "deviceToken": "<bí mật dài>", "deviceId": "uuid", "userName": "Nguyễn Văn A" }
 → 200 { "status": "denied" }  |  { "status": "expired" }
@@ -82,6 +85,40 @@ DELETE B/api/auth/v1/desktop/devices/:id            → 204 (gỡ máy: server n
 ```
 
 Mỗi người tối đa **5 máy**; vượt thì máy cũ nhất bị gỡ khi liên kết máy mới.
+
+### 1b. Cài đặt một chạm từ web (đường chính)
+
+Người dùng đang đăng nhập web bấm **"Đồng ý cài trợ lý"**. Đây là lần đồng ý duy nhất; không còn bước duyệt thứ hai.
+
+1. Web gọi (cookie + CSRF như các lệnh ghi khác):
+   ```
+   POST B/api/auth/v1/desktop/link-codes
+   → 201 { "deviceCode": "<bí mật dài, dùng một lần>", "expiresIn": 900 }
+   ```
+   Server tạo sẵn một yêu cầu **đã duyệt** cho đúng người đang đăng nhập, hết hạn sau 15 phút. Cùng lúc web bắt đầu tải bộ cài.
+2. Người dùng chạy tệp tải về. Tệp này **vừa là bộ cài vừa là app** (xem "Tự cài đặt" dưới).
+3. Web hiện nút **"Mở trợ lý để hoàn tất"** trỏ tới đường dẫn riêng của app:
+   ```
+   svnerp-assistant://link?code=<deviceCode>
+   ```
+   App nhận `code`, gọi `POST …/link-requests/token` (kèm tên máy, phiên bản) và nhận khoá thiết bị ngay vì yêu cầu đã duyệt sẵn. Trang web thăm dò `GET …/devices` mỗi 3 giây để chuyển sang "Đã liên kết" khi máy xuất hiện.
+4. Nếu người dùng chạy tệp mà chưa qua web (hoặc quên bước 3), app dùng luồng 1a (xin mã, mở trình duyệt, người dùng bấm "Đồng ý").
+
+`deviceCode` trong đường dẫn chỉ sống 15 phút và dùng một lần; đổi xong là vô hiệu.
+
+### 1c. Tự cài đặt (app là chính bộ cài)
+
+Một tệp `erp-assistant.exe`, **không cần quyền quản trị**, Windows 10 và 11 (bản 64-bit). Lần đầu chạy từ nơi khác `%LOCALAPPDATA%\SVN ERP Assistant\`:
+
+- chép chính nó vào thư mục đó (`erp-assistant.exe`), chạy bản đã cài rồi thoát bản vừa tải;
+- đăng ký đường dẫn `svnerp-assistant://` cho người dùng hiện tại (`HKCU\Software\Classes\svnerp-assistant`);
+- bật tự chạy khi đăng nhập Windows (`HKCU\...\Run`);
+- tạo lối tắt Start Menu có AppUserModelID `vn.svndts.erp.assistant` (để thông báo Windows hiện đúng tên và bấm vào luôn hoạt động);
+- chạy ngầm ở khay hệ thống, không mở cửa sổ nào; chỉ hiện một thông báo "Trợ lý SVN ERP đã sẵn sàng" sau khi liên kết xong.
+
+Cài lại / nâng cấp: chạy tệp mới thì ghi đè bản cũ (đóng bản đang chạy trước). Mục menu khay "Gỡ cài đặt" xoá lối tắt, khoá đăng ký, tự chạy và thư mục dữ liệu (hỏi xác nhận, không xoá âm thầm). macOS để sau.
+
+Đường dẫn `svnerp-assistant://` chỉ cần `link`; từ chối mọi lệnh khác. Bản đang chạy nhận đường dẫn qua cơ chế một bản duy nhất.
 
 ## 2. Nhận thông báo theo thời gian thực
 
