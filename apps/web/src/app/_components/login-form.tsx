@@ -1,7 +1,7 @@
 'use client';
 
 import type { LoginPortal, LoginResponse } from '@enterprise-platform/contracts-identity';
-import { DesktopAssistantLoginInvite } from '@enterprise-platform/shared-ui';
+import { DesktopAssistantLoginInvite, OpenInAppPrompt } from '@enterprise-platform/shared-ui';
 import {
   AlertCircle,
   ArrowRight,
@@ -480,6 +480,7 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false }: L
         </div>
 
         {assistantInvite ? <DesktopAssistantLoginInvite /> : null}
+        {portal === 'tenant' ? <OpenInAppPrompt /> : null}
 
         {isPlatform ? null : (
           <footer className="pt-4 border-t border-slate-100 text-center">
