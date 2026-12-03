@@ -22,12 +22,15 @@ tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"]
 ureq = { version = "3.5.2", features = ["json"] }
 
 [target."cfg(windows)".dependencies]
+keyring = "4.2.0"
 open = "5.4.5"
 png = "0.18.1"
 tao = "0.38.0"
 tauri-winrt-notification = "0.8.1"
 tray-icon = "0.28.0"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Storage_EnhancedStorage", "Win32_System_Variant", "Win32_Security"] }
 winreg = "0.56.0"
+wry = "0.58.2"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

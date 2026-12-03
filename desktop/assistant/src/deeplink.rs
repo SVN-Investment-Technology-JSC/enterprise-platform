@@ -60,6 +60,32 @@ pub fn parse_args(args: &[String]) -> StartupAction {
     action
 }
 
+/// Nội dung tệp chuyển tiếp từ bản chạy sau sang bản đang chạy: `show` hoặc `link <mã>`.
+pub fn parse_forward(text: &str) -> StartupAction {
+    let line = text.lines().next().unwrap_or("").trim();
+    if line == "show" {
+        return StartupAction::ShowWindow;
+    }
+    match line.strip_prefix("link ") {
+        Some(code) if parse_link_url(&format!("{SCHEME}://link?code={code}")).is_some() => StartupAction::Link { code: code.to_owned() },
+        _ => StartupAction::Rejected,
+    }
+}
+
+/// Ngược lại của `parse_forward`: nội dung tệp để chuyển tiếp một việc. `None` nếu không cần chuyển (`Normal`, `Rejected`).
+pub fn encode_forward(action: &StartupAction) -> Option<String> {
+    match action {
+        StartupAction::Link { code } => Some(format!("link {code}\n")),
+        StartupAction::ShowWindow | StartupAction::Normal => Some("show\n".to_owned()),
+        StartupAction::Rejected => None,
+    }
+}
+
+/// Cờ `--first-run`: bản vừa được tự cài, nếu chưa liên kết thì tự bắt đầu liên kết.
+pub fn is_first_run(args: &[String]) -> bool {
+    args.iter().skip(1).any(|arg| arg.eq_ignore_ascii_case("--first-run"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +131,25 @@ mod tests {
         assert_eq!(parse_args(&[exe.clone(), link]), StartupAction::Link { code: CODE.into() });
         assert_eq!(parse_args(&[exe.clone(), "svnerp-assistant://link?code=x".into()]), StartupAction::Rejected);
         assert_eq!(parse_args(&[exe, "tham-so-la".into()]), StartupAction::Normal);
+    }
+
+    #[test]
+    fn chuyen_tiep_giua_hai_ban_chay() {
+        assert_eq!(parse_forward("show\n"), StartupAction::ShowWindow);
+        assert_eq!(parse_forward(&format!("link {CODE}\n")), StartupAction::Link { code: CODE.into() });
+        for bad in ["", "link ngan", "link ", "xoa tat ca", "link a b c d e f g h i j k l m n o p"] {
+            assert_eq!(parse_forward(bad), StartupAction::Rejected, "{bad:?}");
+        }
+        let action = StartupAction::Link { code: CODE.into() };
+        assert_eq!(parse_forward(&encode_forward(&action).unwrap()), action);
+        assert_eq!(encode_forward(&StartupAction::Rejected), None);
+        assert_eq!(parse_forward(&encode_forward(&StartupAction::Normal).unwrap()), StartupAction::ShowWindow, "chạy lại app thì đưa cửa sổ lên");
+    }
+
+    #[test]
+    fn co_first_run() {
+        assert!(is_first_run(&["x.exe".into(), "--first-run".into()]));
+        assert!(!is_first_run(&["--first-run".into()]), "argv[0] không phải cờ");
+        assert!(!is_first_run(&["x.exe".into(), "--background".into()]));
     }
 }
