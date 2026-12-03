@@ -169,8 +169,11 @@ và `--install --silent --link-code` (IT chủ động) không hỏi.
 Để biết mã thuộc tài khoản nào mà **không tiêu thụ mã**, app gọi (tuỳ chọn; thiếu thì hỏi với chữ "tài khoản mới"):
 
 ```
-POST B/api/auth/v1/desktop/link-codes/describe   { "deviceCode": "<mã>" }   → 200 { "userId": "<mã người dùng>", "userName": "<tên>" }
+POST B/api/auth/v1/desktop/link-codes/describe   { "deviceCode": "<mã>" }   → 200 { "userId": "<mã người dùng>", "userName"?: "<tên>" }
 ```
+
+Không tiêu thụ mã; mã sai/đã đổi/hết hạn → 404 (app coi như không mô tả được: vẫn hỏi, ghi "tài khoản mới"); giới hạn 400 lượt/10 phút/IP.
+`userName` có thể vắng (tra tên lỗi): app vẫn so theo `userId` và ghi "tài khoản mới" thay tên.
 
 `userId` cũng cần có trong phản hồi `approved` của `link-requests/token` (cạnh `userName`) để lần sau app biết "cùng tài khoản". Thiếu
 `userId` ở một trong hai bên thì app coi là khác tài khoản và hỏi (an toàn: không bao giờ tự đổi nhầm).
