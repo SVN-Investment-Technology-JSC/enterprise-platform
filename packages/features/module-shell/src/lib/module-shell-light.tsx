@@ -4,6 +4,7 @@ import { ChatLauncher, UserAvatar } from '@enterprise-platform/feature-chat';
 import {
   AppIcon,
   DesktopAssistantInvite,
+  OpenInAppPrompt,
   NotificationBell,
   NotificationProvider,
   SearchableSelect,
@@ -453,6 +454,8 @@ export function ModuleShellLight<TViewId extends string = string>(
       <ChatLauncher />
       {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
       <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
+      {/* Điện thoại: hỏi mở bằng ứng dụng Savina (trình duyệt trong Zalo… chặn link mở app). Không hỏi ở trang quản trị nền tảng. */}
+      <OpenInAppPrompt enabled={principal?.kind !== 'platform-admin'} />
     </NotificationProvider>
   );
 }

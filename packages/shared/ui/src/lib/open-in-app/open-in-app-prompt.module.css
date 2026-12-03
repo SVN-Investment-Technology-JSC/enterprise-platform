@@ -1,0 +1,71 @@
+/* Hộp hỏi gọn giữa màn hình điện thoại, như hộp xác nhận của ứng dụng. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(15 23 42 / 40%);
+}
+
+.dialog {
+  display: grid;
+  width: min(320px, 100%);
+  gap: 16px;
+  padding: 20px 18px 14px;
+  border-radius: 14px;
+  background: var(--ep-surface, #fff);
+  color: var(--ept-neutral-800, #1f2937);
+  box-shadow: 0 12px 32px rgb(15 23 42 / 20%);
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.note {
+  margin: -6px 0 0;
+  color: var(--ept-neutral-600, #475569);
+  font-size: 13px;
+  text-align: center;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.primary,
+.secondary {
+  min-height: 40px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.primary {
+  border: 0;
+  background: var(--ept-brand-600, #0167d9);
+  color: #fff;
+}
+
+.secondary {
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  background: transparent;
+  color: var(--ept-neutral-700, #334155);
+}
+
+.primary:focus-visible,
+.secondary:focus-visible {
+  outline: 2px solid var(--ept-brand-600, #0167d9);
+  outline-offset: 2px;
+}
