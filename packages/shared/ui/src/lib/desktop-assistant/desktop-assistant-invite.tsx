@@ -22,6 +22,8 @@ import styles from './desktop-assistant-invite.module.css';
 const CHECK_DELAY_MS = 2_500;
 /** Báo "Đã liên kết" xong thì tự đóng thẻ sau chừng này. */
 const LINKED_CLOSE_MS = 7_000;
+/** Dòng "đã ghi nhớ" sau khi chọn "Để sau" / "Không hỏi lại" tự tắt sau chừng này. */
+const NOTE_CLOSE_MS = 10_000;
 
 /**
  * Lời mời cài trợ lý thông báo cho Windows. Hiện ở góc phải dưới khi người dùng dùng web trên máy tính Windows và chưa
@@ -48,6 +50,7 @@ export function DesktopAssistantInvite({
   readonly install?: DesktopInstallOptions;
 }) {
   const [visible, setVisible] = useState(false);
+  const [dismissed, setDismissed] = useState<'later' | 'never'>();
   const { state, start, reset } = useDesktopInstall(installOptions);
 
   useEffect(() => {
@@ -91,7 +94,38 @@ export function DesktopAssistantInvite({
     return () => window.clearTimeout(timer);
   }, [state.phase, userId]);
 
-  if (!visible || !userId) return null;
+  // Sau khi từ chối: một dòng ngắn nói rõ cài lại ở đâu khi cần (không hỏi lại thì đây là lần cuối người dùng thấy trợ lý).
+  useEffect(() => {
+    if (!dismissed) return undefined;
+    const timer = window.setTimeout(() => setDismissed(undefined), NOTE_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [dismissed]);
+
+  if (!userId) return null;
+  if (dismissed && !visible) {
+    return (
+      <div className={styles.card} role="status">
+        <div className={styles.head}>
+          <span className={styles.icon} aria-hidden>
+            <BellRing size={18} />
+          </span>
+          <div className={styles.headText}>
+            <p className={styles.text}>
+              {dismissed === 'never' ? 'Đã ghi nhớ, sẽ không hỏi lại.' : 'Sẽ nhắc lại sau 14 ngày.'} Khi cần, cài trợ lý ở{' '}
+              <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
+                Tài khoản → Trợ lý thông báo cho Windows
+              </a>
+              .
+            </p>
+          </div>
+          <button type="button" className={styles.close} aria-label="Đóng" onClick={() => setDismissed(undefined)}>
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!visible) return null;
 
   const installing = state.phase !== 'idle';
   const close = () => {
@@ -111,7 +145,8 @@ export function DesktopAssistantInvite({
           </p>
           {!installing ? (
             <p className={styles.text}>
-              Nhận thông báo công việc, quy trình, chat ngay cả khi bạn không mở ERP. Bấm vào thông báo là mở đúng nội dung.{' '}
+              Khi bạn không mở trình duyệt hay ERP, trợ lý vẫn báo ngay trên màn hình Windows: việc được giao, hồ sơ chờ duyệt, tin nhắn
+              chat và chat công việc. Bấm vào thông báo là mở đúng nội dung.{' '}
               <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
                 Tìm hiểu thêm
               </a>
@@ -136,6 +171,7 @@ export function DesktopAssistantInvite({
             onClick={() => {
               snoozeInvite(userId, Date.now());
               setVisible(false);
+              setDismissed('later');
             }}
           >
             Để sau
@@ -146,6 +182,7 @@ export function DesktopAssistantInvite({
             onClick={() => {
               neverInvite(userId);
               setVisible(false);
+              setDismissed('never');
             }}
           >
             Không hỏi lại
