@@ -561,6 +561,30 @@
   padding: 24px 32px 0;
 }
 
+.backButton {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--ep-border-strong);
+  border-radius: 999px;
+  background: var(--ep-surface);
+  color: var(--ep-text-sub, var(--ep-text));
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ep-surface-hover, rgba(15, 23, 42, 0.06));
+    color: var(--ep-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ep-accent, #2563eb);
+    outline-offset: 1px;
+  }
+}
+
 .breadcrumb {
   display: flex;
   flex: 1;

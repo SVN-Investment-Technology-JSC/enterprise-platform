@@ -27,6 +27,7 @@ import {
   SearchFallback,
   SettingsFallback,
 } from './shell-icons';
+import { goBack, useCanGoBack } from './use-can-go-back';
 import { initialsOfName, useShellSession } from './use-shell-session';
 import styles from './module-shell-light.module.scss';
 
@@ -52,6 +53,7 @@ export function ModuleShellLight<TViewId extends string = string>(
   const activeItem = props.nav.find((item) => item.id === props.view);
   const firstItem = visible[0];
   const { principal, loggingOut, logoutError, logout } = useShellSession();
+  const canGoBack = useCanGoBack();
   const collapsed = Boolean(props.collapsible && props.collapsed);
   // Menu cha mặc định mở; người dùng thu lại thì nhớ trong phiên.
   const [closedParents, setClosedParents] = useState<ReadonlySet<string>>(new Set());
@@ -370,6 +372,20 @@ export function ModuleShellLight<TViewId extends string = string>(
         >
           {props.hideBreadcrumb && !props.actions ? null : (
           <div className={styles.head}>
+            {canGoBack ? (
+              <button
+                type="button"
+                className={styles.backButton}
+                aria-label="Quay lại trang trước"
+                title="Quay lại trang trước (Alt + ←)"
+                onClick={() => goBack(dashboardHref)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 12H5" />
+                  <path d="m12 19-7-7 7-7" />
+                </svg>
+              </button>
+            ) : null}
             {props.hideBreadcrumb ? null : (
             <nav className={styles.breadcrumb} aria-label="Đường dẫn">
               {!props.hideHomeButton ? (
