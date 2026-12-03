@@ -1,6 +1,7 @@
 'use client';
 
 import type { LoginPortal, LoginResponse } from '@enterprise-platform/contracts-identity';
+import { DesktopAssistantLoginInvite } from '@enterprise-platform/shared-ui';
 import {
   AlertCircle,
   ArrowRight,
@@ -26,6 +27,8 @@ interface LoginFormProps {
   title: string;
   /** Không còn hiển thị; giữ để nơi gọi cũ vẫn biên dịch. */
   description?: string;
+  /** Hiện lời mời cài trợ lý thông báo (Windows) dưới form. Chỉ trang đăng nhập doanh nghiệp bật. */
+  assistantInvite?: boolean;
 }
 
 const TESTIMONIALS = [
@@ -63,7 +66,7 @@ export function safeNextPath(value: string | null): string | undefined {
   return rest === '' || rest.startsWith('?') ? value : undefined;
 }
 
-export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
+export function LoginForm({ portal, eyebrow, title, assistantInvite = false }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -441,6 +444,8 @@ export function LoginForm({ portal, eyebrow, title }: LoginFormProps) {
             </button>
           </form>
         </div>
+
+        {assistantInvite ? <DesktopAssistantLoginInvite /> : null}
 
         {isPlatform ? null : (
           <footer className="pt-4 border-t border-slate-100 text-center">

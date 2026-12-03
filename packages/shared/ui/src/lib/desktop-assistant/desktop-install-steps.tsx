@@ -32,7 +32,16 @@ function Step({ index, status, label, children }: { index: number; status: StepS
  * Phương án dự phòng (tải lại, mở trợ lý bằng `svnerp-assistant://`) nằm trong mục "Gặp sự cố?"; mục này chỉ là liên kết để
  * chính người dùng bấm, không bao giờ tự chạy. Phần nhập mã (userCode) ở trang cài đặt, nên khung nhỏ chỉ dẫn tới đó.
  */
-export function DesktopInstallSteps({ state, troubleHref }: { state: DesktopInstallState; troubleHref?: string }) {
+export function DesktopInstallSteps({
+  state,
+  troubleHref,
+  guest = false,
+}: {
+  state: DesktopInstallState;
+  troubleHref?: string;
+  /** Khách chưa đăng nhập (trang đăng nhập): bộ cài chung, bước 3 là xác nhận trong trình duyệt, không có mã để dự phòng. */
+  guest?: boolean;
+}) {
   const linked = state.phase === 'linked';
   const waiting = state.phase === 'waiting';
   return (
@@ -53,13 +62,23 @@ export function DesktopInstallSteps({ state, troubleHref }: { state: DesktopInst
             </p>
           ) : null}
         </Step>
-        <Step
-          index={3}
-          status={linked ? 'done' : 'pending'}
-          label={linked ? `Đã liên kết${state.device ? ` máy ${state.device.deviceName}` : ''}` : 'Tự liên kết'}
-        >
-          {waiting ? <p className={styles.hint}>Trợ lý tự liên kết với tài khoản của bạn. Trang tự cập nhật ngay khi máy kết nối, không cần tải lại.</p> : null}
-        </Step>
+        {guest ? (
+          <Step index={3} status="pending" label="Xác nhận trong trình duyệt">
+            {waiting ? (
+              <p className={styles.hint}>
+                Trợ lý sẽ tự mở trang xác nhận trong trình duyệt. Đăng nhập (nếu được hỏi) rồi bấm &quot;Đồng ý&quot;.
+              </p>
+            ) : null}
+          </Step>
+        ) : (
+          <Step
+            index={3}
+            status={linked ? 'done' : 'pending'}
+            label={linked ? `Đã liên kết${state.device ? ` máy ${state.device.deviceName}` : ''}` : 'Tự liên kết'}
+          >
+            {waiting ? <p className={styles.hint}>Trợ lý tự liên kết với tài khoản của bạn. Trang tự cập nhật ngay khi máy kết nối, không cần tải lại.</p> : null}
+          </Step>
+        )}
       </ol>
       {waiting ? (
         <details className={styles.trouble}>
@@ -74,7 +93,10 @@ export function DesktopInstallSteps({ state, troubleHref }: { state: DesktopInst
                 .
               </li>
             ) : null}
-            {state.deviceCode ? (
+            {guest ? (
+              <li>Trang xác nhận không tự mở? Mở trợ lý ở khay hệ thống (cạnh đồng hồ) rồi chọn &quot;Liên kết tài khoản&quot;.</li>
+            ) : null}
+            {!guest && state.deviceCode ? (
               <li>
                 Đã chạy trợ lý mà chưa tự liên kết?{' '}
                 <a className={styles.troubleLink} href={desktopAssistantLinkUrl(state.deviceCode)}>
@@ -83,6 +105,7 @@ export function DesktopInstallSteps({ state, troubleHref }: { state: DesktopInst
                 .
               </li>
             ) : null}
+            {guest ? null : (
             <li>
               Trợ lý hiện một mã dạng WXYZ-2345?{' '}
               {troubleHref ? (
@@ -94,6 +117,7 @@ export function DesktopInstallSteps({ state, troubleHref }: { state: DesktopInst
               )}
               .
             </li>
+            )}
           </ul>
         </details>
       ) : null}

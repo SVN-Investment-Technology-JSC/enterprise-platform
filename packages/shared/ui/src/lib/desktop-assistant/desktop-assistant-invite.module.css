@@ -142,3 +142,14 @@
   color: var(--ept-danger-700, #b91c1c);
   line-height: 1.5;
 }
+
+/* Biến thể ở trang đăng nhập: nằm trong luồng trang, dưới form, nên không bao giờ che form ở bất kỳ độ rộng nào. */
+.inline {
+  position: static;
+  z-index: auto;
+  width: 100%;
+  max-width: 384px;
+  margin: 0 auto 16px;
+  box-shadow: none;
+  box-sizing: border-box;
+}

@@ -11,6 +11,7 @@ trang này, quyền do chính phiên đăng nhập bảo đảm ở server (API 
 | API client (`createLinkCode`, `listDesktopDevices`, `revokeDesktopDevice`, `approveLinkRequest`, `describeLinkRequest`) | `desktop-assistant-api.ts` |
 | Hook cài tự động (xin mã, thăm dò đường tải, tải bộ cài, hỏi máy mới mỗi 3 giây, hết hạn 15 phút) | `use-desktop-install.ts` |
 | Ba bước có trạng thái và mục "Gặp sự cố?" (dự phòng) | `desktop-install-steps.tsx` |
+| Lời mời ở trang đăng nhập doanh nghiệp (khách chưa đăng nhập, bộ cài chung) | `desktop-assistant-login-invite.tsx`; gắn bằng prop `assistantInvite` của `LoginForm` (`apps/web/src/app/_components/login-form.tsx`), chỉ `app/login/page.tsx` bật |
 | Lời mời (thẻ nổi, Để sau ẩn 3 ngày, Không cần ẩn 7 ngày rồi mời lại nếu chưa cài, theo người dùng) | `desktop-assistant-invite.tsx`, `assistant-invite-model.ts` |
 | Chỗ gắn lời mời | `ModuleShellLight` và `ClassicShell` (`packages/features/module-shell`), cạnh `ChatLauncher`; `apps/web` chạy trong khung này nên cũng có |
 | Trang `/account/desktop-assistant` | `apps/web/src/app/(tenant)/account/desktop-assistant/` |
@@ -40,6 +41,26 @@ trang này, quyền do chính phiên đăng nhập bảo đảm ở server (API 
   vòng 2 phút trước lúc bấm trở đi.
 - Danh sách máy là danh sách thẻ, không phải bảng dữ liệu (tối đa 5 dòng cố định, không cần sắp xếp/đổi cỡ cột).
 
+## Lời mời ở trang đăng nhập (khách chưa đăng nhập)
+
+- Chỉ trang `/login` của doanh nghiệp; `/login/admin` (nền tảng) không có. Chỉ Windows máy tính, ngoài iframe.
+- **Vị trí**: nằm trong luồng trang, ngay dưới form đăng nhập (không nổi), nên không che form ở mọi độ rộng, kể cả màn hình hẹp. Khác
+  thẻ của người đã đăng nhập (nổi ở góc phải dưới).
+- Bấm "Đồng ý cài trợ lý": `HEAD /api/auth/v1/desktop/installer` (không `?code=`) để báo lỗi thân thiện (404 không thấy bộ cài, 503 chưa
+  phát hành, 429, mạng đứt), rồi tải bộ cài chung `SVN-ERP-Assistant.exe`. Ba bước: Đang tải (bấm Giữ nếu Chrome hỏi), Mở tệp vừa tải
+  (SmartScreen: Thông tin thêm, Vẫn chạy), Xác nhận trong trình duyệt (trợ lý tự mở trang xác nhận, đăng nhập nếu được hỏi rồi bấm Đồng
+  ý). **Không có bước dò thiết bị** vì chưa đăng nhập; mục "Gặp sự cố?" chỉ có "Tải lại bộ cài" và chỉ dẫn mở trợ lý ở khay.
+- Nhớ theo trình duyệt, khoá `ep-desktop-assistant-invite:guest` (dùng lại `assistant-invite-model`): Để sau ẩn 3 ngày, Không cần ẩn 7 ngày,
+  không bấm gì thì 24 giờ sau mới hiện lại, đã bấm Đồng ý cài thì ẩn 7 ngày (chỉ khi tải bắt đầu được; lỗi thì không ẩn). Sau Để sau /
+  Không cần hiện một dòng: "Đăng nhập rồi vào Tài khoản → Trợ lý thông báo cho Windows" (trang đăng nhập không có menu Tài khoản).
+- **Cờ "đã liên kết" toàn trình duyệt** (`ep-desktop-assistant-linked` trong localStorage): thẻ đã đăng nhập ghi cờ khi thấy người dùng
+  có máy liên kết (và gỡ cờ khi hết máy); trang `/account/desktop-assistant` cũng ghi khi tải danh sách. Thẻ ở trang đăng nhập không hiện
+  khi cờ bật. **Cờ chỉ xấp xỉ**: không chắc máy đang dùng chính là máy đã liên kết (có thể liên kết ở máy khác, hoặc người khác đăng nhập
+  sau trên cùng trình duyệt). Sai theo hướng ít làm phiền. Cờ chỉ được ghi khi thẻ đã đăng nhập thực sự hỏi danh sách máy, nên người
+  đang trong thời gian ẩn (Để sau, 24 giờ) chưa chắc đã có cờ.
+- Luồng sau khi cài do app và server lo (hợp đồng 4b): app xin mã ngắn, mở `/account/desktop-assistant?code=XXXX-XXXX`; chưa đăng nhập thì
+  qua `/login?next=…` rồi về lại đúng trang để bấm Đồng ý.
+
 ## Cần máy chủ / quy trình chú ý
 
 1. **Nút cài chỉ chạy khi nơi phát hành có bản**: máy chủ lấy tệp từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Releases
@@ -57,7 +78,7 @@ trang này, quyền do chính phiên đăng nhập bảo đảm ở server (API 
 ## Chưa kiểm được thị giác
 
 Trình duyệt của môi trường này chưa đăng nhập, nên chưa xem thật: thẻ nổi (vị trí so với nút chat ở góc phải dưới, độ rộng trên
-màn hình hẹp), ba bước trong thẻ và trong trang, mục "Gặp sự cố?", trang `/account/desktop-assistant` ở các độ rộng. Càng chưa kiểm
+màn hình hẹp), thẻ ở trang đăng nhập (vị trí dưới form, có lệch bố cục cột phải không, màn hình rất thấp), ba bước trong thẻ và trong trang, mục "Gặp sự cố?", trang `/account/desktop-assistant` ở các độ rộng. Càng chưa kiểm
 được trên trình duyệt thật: Chrome có hỏi giữ tệp .exe không, tệp tải về có đúng tên `SVN-ERP-Assistant-<mã>.exe` (tên do máy chủ đặt qua
-`Content-Disposition`; thẻ `<a download>` không đặt tên), SmartScreen, và việc `HEAD` qua gateway nginx trả đúng 404/503. Phần logic đã có
+`Content-Disposition`; thẻ `<a download>` không đặt tên), SmartScreen, và việc `HEAD` qua gateway nginx trả đúng 404/503; bộ cài chung từ trang đăng nhập chạy tới bước app mở trang xác nhận rồi quay lại sau đăng nhập. Phần logic đã có
 test (jest); cần người dùng xem bằng mắt sau khi server có API.

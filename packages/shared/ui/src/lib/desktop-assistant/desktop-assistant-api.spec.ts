@@ -156,6 +156,11 @@ describe('API thiết bị của trợ lý', () => {
     fetchMock.mockResolvedValueOnce(reply(405));
     await expect(checkInstallerAvailable(url)).resolves.toBeUndefined();
     fetchMock.mockResolvedValueOnce(reply(404));
+    await expect(checkInstallerAvailable('/api/auth/v1/desktop/installer', { anonymous: true })).rejects.toMatchObject({
+      status: 404,
+      message: expect.stringContaining('Không tìm thấy bộ cài'),
+    });
+    fetchMock.mockResolvedValueOnce(reply(404));
     await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 404, message: expect.stringContaining('hết hạn') });
     fetchMock.mockResolvedValueOnce(reply(503));
     await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 503, message: expect.stringContaining('quản trị viên') });

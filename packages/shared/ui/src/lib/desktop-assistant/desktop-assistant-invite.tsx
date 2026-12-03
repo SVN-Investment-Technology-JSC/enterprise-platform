@@ -8,6 +8,7 @@ import { DesktopInstallSteps } from './desktop-install-steps';
 import {
   inviteSuppressed,
   isWindowsDesktop,
+  markBrowserLinked,
   markInviteShown,
   declineInvite,
   INVITE_DECLINE_DAYS,
@@ -75,6 +76,8 @@ export function DesktopAssistantInvite({
       listDesktopDevices()
         .then((devices) => {
           writeSessionDevices(userId, devices.length > 0);
+          // Cờ toàn trình duyệt cho thẻ ở trang đăng nhập (xấp xỉ, xem `markBrowserLinked`); hết máy thì gỡ cờ.
+          markBrowserLinked(devices.length > 0);
           if (active && devices.length === 0) {
             markInviteShown(userId, Date.now());
             setVisible(true);
@@ -92,6 +95,7 @@ export function DesktopAssistantInvite({
   useEffect(() => {
     if (state.phase !== 'linked' || !userId) return undefined;
     writeSessionDevices(userId, true);
+    markBrowserLinked(true);
     const timer = window.setTimeout(() => setVisible(false), LINKED_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [state.phase, userId]);

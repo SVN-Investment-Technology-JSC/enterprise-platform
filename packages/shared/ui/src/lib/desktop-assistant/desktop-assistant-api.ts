@@ -165,7 +165,7 @@ export function safeInstallerUrl(value: string | null, deviceCode: string): stri
  * Hỏi trước đường tải (HEAD, không tải thân tệp) để báo lỗi thân thiện thay vì đưa người dùng sang một trang JSON lỗi: 404 là mã
  * hết hạn hoặc sai, 503 là nơi phát hành chưa có bản. Máy chủ không hỗ trợ HEAD (405/501) thì coi như được, để trình duyệt tải thẳng.
  */
-export async function checkInstallerAvailable(downloadUrl: string): Promise<void> {
+export async function checkInstallerAvailable(downloadUrl: string, options: { readonly anonymous?: boolean } = {}): Promise<void> {
   let response: Response;
   try {
     response = await fetch(downloadUrl, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
@@ -174,7 +174,12 @@ export async function checkInstallerAvailable(downloadUrl: string): Promise<void
   }
   if (response.ok || response.status === 405 || response.status === 501) return;
   if (response.status === 404) {
-    throw new DesktopAssistantApiError('Mã cài đặt đã hết hạn hoặc không đúng. Bấm "Thử lại" để lấy mã mới và tải lại bộ cài.', 404);
+    throw new DesktopAssistantApiError(
+      options.anonymous
+        ? 'Không tìm thấy bộ cài trên máy chủ. Vui lòng thử lại sau hoặc nhờ quản trị viên.'
+        : 'Mã cài đặt đã hết hạn hoặc không đúng. Bấm "Thử lại" để lấy mã mới và tải lại bộ cài.',
+      404,
+    );
   }
   if (response.status === 503) {
     throw new DesktopAssistantApiError(

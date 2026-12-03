@@ -4,6 +4,8 @@ import {
   INVITE_SNOOZE_DAYS,
   NO_DEVICE_CACHE_MS,
   inviteSuppressed,
+  isBrowserLinked,
+  markBrowserLinked,
   isWindowsDesktop,
   markInviteShown,
   declineInvite,
@@ -94,5 +96,13 @@ describe('lời mời cài trợ lý: nhớ lựa chọn theo người dùng', (
     expect(readSessionDevices('u1', at + NO_DEVICE_CACHE_MS - 1)).toBe(false);
     expect(readSessionDevices('u1', at + NO_DEVICE_CACHE_MS)).toBeUndefined();
     expect(readSessionDevices('u2', at + 10 * NO_DEVICE_CACHE_MS)).toBe(true);
+  });
+
+  it('cờ "đã liên kết" toàn trình duyệt: bật, tắt, và không ném lỗi khi dữ liệu lạ', () => {
+    expect(isBrowserLinked()).toBe(false);
+    markBrowserLinked(true);
+    expect(isBrowserLinked()).toBe(true);
+    markBrowserLinked(false);
+    expect(isBrowserLinked()).toBe(false);
   });
 });

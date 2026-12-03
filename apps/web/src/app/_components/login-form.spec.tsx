@@ -158,4 +158,39 @@ describe('LoginForm', () => {
       expect(safeNextPath(bad)).toBeUndefined();
     }
   });
+
+  describe('lời mời cài trợ lý ở trang đăng nhập', () => {
+    const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+
+    beforeEach(() => {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(WINDOWS);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('trang đăng nhập doanh nghiệp (assistantInvite) hiện thẻ mời trên Windows, nằm cùng cột với form', async () => {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
+      const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý thông báo' }, { timeout: 3000 });
+      expect(card.closest('section')?.contains(screen.getByLabelText('Email'))).toBe(true);
+      expect(screen.getByRole('button', { name: 'Đồng ý cài trợ lý' })).toBeTruthy();
+    });
+
+    it('trang quản trị nền tảng và trang không bật assistantInvite thì không có thẻ mời', async () => {
+      const { unmount } = render(<LoginForm portal="platform" eyebrow="Platform Admin" title="Quản trị nền tảng" />);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(screen.queryByRole('complementary')).toBeNull();
+      unmount();
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
+
+    it('không hiện trên máy không phải Windows', async () => {
+      jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15');
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(screen.queryByRole('complementary')).toBeNull();
+    });
+  });
 });

@@ -9,6 +9,7 @@ import {
   formatDateTime,
   isUserCode,
   listDesktopDevices,
+  markBrowserLinked,
   normalizeUserCode,
   revokeDesktopDevice,
   useDesktopInstall,
@@ -255,7 +256,10 @@ function DevicesCard({ reloadKey }: { reloadKey: number }) {
   const load = useCallback(async () => {
     setError(undefined);
     try {
-      setDevices(await listDesktopDevices());
+      const list = await listDesktopDevices();
+      // Cờ xấp xỉ cho thẻ mời ở trang đăng nhập (xem `markBrowserLinked`).
+      markBrowserLinked(list.length > 0);
+      setDevices(list);
     } catch (cause) {
       setDevices(undefined);
       setError(cause instanceof DesktopAssistantApiError ? cause.message : 'Không tải được danh sách máy đã liên kết.');

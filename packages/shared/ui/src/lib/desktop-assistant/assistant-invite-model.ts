@@ -103,3 +103,30 @@ export function writeSessionDevices(userId: string, value: SessionDevices, now: 
     // Không nhớ được trong phiên: lần mở trang sau hỏi lại, không hại gì.
   }
 }
+
+/** Mã dùng cho khách chưa đăng nhập (trang đăng nhập): lựa chọn nhớ theo trình duyệt, không theo người dùng. */
+export const GUEST_INVITE_ID = 'guest';
+
+const LINKED_FLAG_KEY = 'ep-desktop-assistant-linked';
+
+/**
+ * Cờ toàn trình duyệt "đã có người liên kết trợ lý ở trình duyệt này": thẻ ở trang đăng nhập (chưa biết là ai) dựa vào đó để
+ * không mời nữa. CHỈ XẤP XỈ: cờ ghi khi một người đã đăng nhập thấy mình có máy liên kết, không chắc máy đang dùng chính là máy
+ * đã liên kết (có thể họ liên kết ở máy khác, hoặc người khác đăng nhập sau). Sai theo hướng ít làm phiền, chấp nhận được.
+ */
+export function markBrowserLinked(linked: boolean): void {
+  try {
+    if (linked) storage('local')?.setItem(LINKED_FLAG_KEY, '1');
+    else storage('local')?.removeItem(LINKED_FLAG_KEY);
+  } catch {
+    // Không ghi được: thẻ ở trang đăng nhập có thể mời lại, không hại gì.
+  }
+}
+
+export function isBrowserLinked(): boolean {
+  try {
+    return storage('local')?.getItem(LINKED_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}

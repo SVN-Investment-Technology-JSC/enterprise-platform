@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DesktopAssistantInvite } from './desktop-assistant-invite';
-import { inviteSuppressed, readInviteState } from './assistant-invite-model';
+import { inviteSuppressed, isBrowserLinked, markBrowserLinked, readInviteState } from './assistant-invite-model';
 
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15';
@@ -230,5 +230,19 @@ describe('DesktopAssistantInvite', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/quá nhiều lần/);
     expect(startDownload).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+
+  it('thấy đã có máy liên kết thì ghi cờ toàn trình duyệt cho thẻ ở trang đăng nhập; hết máy thì gỡ cờ', async () => {
+    fetchMock.mockResolvedValue(reply(200, [{ id: 'd1', createdAt: '2026-12-01T00:00:00Z' }]));
+    const { unmount } = mount();
+    await waitFor(() => expect(isBrowserLinked()).toBe(true));
+    unmount();
+
+    window.sessionStorage.clear();
+    fetchMock.mockResolvedValue(reply(200, []));
+    mount();
+    expect(await screen.findByRole('complementary')).toBeTruthy();
+    expect(isBrowserLinked()).toBe(false);
+    markBrowserLinked(false);
   });
 });
