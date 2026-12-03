@@ -15,7 +15,7 @@ const ROW_HEAD_WIDTH = 44;
  * Đây là bản sao hình của tệp, không phải bảng dữ liệu nghiệp vụ: không sắp xếp hay kéo cột, vì thứ tự và bề rộng là của tệp. Chữ
  * trong ô ngắt theo dấu cách (không bẻ giữa từ); số và ngày căn phải trừ khi tệp đặt căn khác.
  */
-export function SheetPreview({ sheets }: { readonly sheets: readonly SheetSource[] }) {
+export function SheetPreview({ sheets, zoom = 1 }: { readonly sheets: readonly SheetSource[]; readonly zoom?: number }) {
   const [active, setActive] = useState(0);
   const source = sheets[active];
   const grid = useMemo<SheetGrid | undefined>(() => source?.build(), [source]);
@@ -29,11 +29,11 @@ export function SheetPreview({ sheets }: { readonly sheets: readonly SheetSource
         </p>
       ) : null}
 
-      <div className={styles.sheetPreviewScroll}>
+      <div className={styles.sheetPreviewScroll} data-zoom-scroll="">
         {!grid || grid.rows.length === 0 ? (
           <p className={styles.previewNote}>{sheets.length ? 'Sheet này trống.' : 'Tệp không có sheet nào.'}</p>
         ) : (
-          <SheetTable grid={grid} label={source?.name ?? ''} />
+          <SheetTable grid={grid} label={source?.name ?? ''} zoom={zoom} />
         )}
       </div>
 
@@ -57,7 +57,7 @@ export function SheetPreview({ sheets }: { readonly sheets: readonly SheetSource
   );
 }
 
-function SheetTable({ grid, label }: { readonly grid: SheetGrid; readonly label: string }) {
+function SheetTable({ grid, label, zoom }: { readonly grid: SheetGrid; readonly label: string; readonly zoom: number }) {
   const width = ROW_HEAD_WIDTH + grid.columns.reduce((sum, column) => sum + column.width, 0);
   const canvas = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<readonly PlacedImage[]>([]);
@@ -79,10 +79,11 @@ function SheetTable({ grid, label }: { readonly grid: SheetGrid; readonly label:
   }, [grid]);
 
   return (
-    <div ref={canvas} className={styles.sheetCanvas}>
+    <div ref={canvas} className={styles.sheetCanvas} style={zoom === 1 ? undefined : { zoom }}>
       <table
         className={grid.showGridLines ? `${styles.sheetTable} ${styles.sheetGrid}` : styles.sheetTable}
         style={{ width }}
+        data-zoom-content=""
         aria-label={label}
       >
         <colgroup>

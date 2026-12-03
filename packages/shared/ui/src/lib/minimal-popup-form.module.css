@@ -141,7 +141,7 @@
 
 .input:focus {
   border-color: var(--ept-info-500, #2563eb);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
 }
 
 .inputError {
@@ -150,7 +150,7 @@
 }
 
 .inputError:focus {
-  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.15) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-danger-500, #dc2626) 15%, transparent) !important;
 }
 
 .errorText {
@@ -200,12 +200,12 @@
   padding: 10px 22px;
   font-size: var(--fs-title, 16px);
   font-weight: 600;
-  color: #ffffff;
+  color: var(--ept-info-contrast, #ffffff);
   background-color: var(--ept-info-500, #2563eb);
   border: 1px solid var(--ept-info-500, #2563eb);
   border-radius: 4px;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.2);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 20%, transparent);
   transition: all 0.15s ease;
 }
 

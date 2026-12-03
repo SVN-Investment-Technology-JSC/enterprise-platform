@@ -34,7 +34,7 @@
   &[aria-expanded='true'] {
     outline: none;
     border-color: var(--ept-info-500, #2563eb);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
   }
 
   &:disabled {
@@ -90,7 +90,7 @@
 
   &:focus {
     border-color: var(--ept-info-500, #2563eb);
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
   }
 }
 

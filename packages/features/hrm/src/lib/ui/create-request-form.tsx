@@ -33,7 +33,6 @@ import {
   Popconfirm,
   TransportField,
   type TransportFieldValue,
-  fromLocalInput,
   toTransportPayload,
   transportError,
 } from '@enterprise-platform/shared-ui';
@@ -57,7 +56,6 @@ import { toast } from './toast';
 import { hrmApiUrl, hrmFetch } from '../hrm-api';
 import { ProjectLinkField } from './project-link-field';
 import type { LinkableProject } from '../workspace-projects';
-import { useFleetAvailability } from '../use-fleet-availability';
 import {
   DynamicAttributeForm,
   type ProcedureAttributeItem,
@@ -451,9 +449,8 @@ export function CreateRequestForm({
   const [customValues, setCustomValues] = useState<Record<string, unknown>>(start.customValues ?? {});
   const [customFromAt, setCustomFromAt] = useState(start.customFromAt ?? '');
   const [customToAt, setCustomToAt] = useState(start.customToAt ?? '');
-  // Phương tiện của loại đơn bật "Cần phương tiện"; loại đơn không nhập giờ (chỉ ngày) thì giờ dùng xe nhập riêng.
+  // Phương tiện (tự sắp xếp) của loại đơn bật "Cần phương tiện".
   const [customTransport, setCustomTransport] = useState<TransportFieldValue>(EMPTY_TRANSPORT);
-  const [customTransportRange, setCustomTransportRange] = useState({ startAt: '', endAt: '' });
   // Các khoảng thời gian bổ sung của đơn nghỉ, làm thêm giờ, công tác (mỗi khoảng gửi thành một đơn).
   const [extraRanges, setExtraRanges] = useState<ExtraRange[]>([]);
   // Đơn làm thêm qua đêm: sáng hôm sau có đi làm không (khoảng chính; các khoảng thêm giữ riêng trong `extraRanges`).
@@ -719,20 +716,7 @@ export function CreateRequestForm({
   const otToAt = !fromDate ? '' : dateTimeOf(toDate || fromDate, endTime);
   const tripFromAt = dateTimeOf(fromDate, tripStartTime);
   const tripToAt = dateTimeOf(toDate || fromDate, tripEndTime);
-  // Khung giờ dùng xe công ty = thời gian công tác; xe và tài xế bận trong khung này không chọn được.
-  const tripTransportRange = tripFromAt && tripToAt ? { startAt: fromLocalInput(tripFromAt), endAt: fromLocalInput(tripToAt) } : null;
-  const tripFleet = useFleetAvailability(tripTransportRange, tripTransport.mode === 'COMPANY_VEHICLE');
   const customNeedsTransport = selectedCatalogId === 'custom' && selectedCustomType?.requiresTransport === true;
-  const customTimeIsDateTime = selectedCustomType?.timeMode === 'RANGE_DATETIME';
-  const customTransportWindow = customTimeIsDateTime
-    ? customFromAt && customToAt
-      ? { startAt: fromLocalInput(customFromAt), endAt: fromLocalInput(customToAt) }
-      : null
-    : customTransportRange;
-  const customFleet = useFleetAvailability(
-    customTransportWindow,
-    customNeedsTransport && customTransport.mode === 'COMPANY_VEHICLE',
-  );
   const applyTimeRange =
     (setStart: (t: string) => void, setEnd: (t: string) => void, touched?: () => void) =>
     (next: { fromAt: string; toAt: string }) => {
@@ -1530,7 +1514,7 @@ export function CreateRequestForm({
         }
 
         if (!saveAsDraft) {
-          const transportProblem = transportError(tripTransport, tripTransportRange);
+          const transportProblem = transportError(tripTransport);
           if (transportProblem) {
             notifyFormError('Thiếu thông tin phương tiện', transportProblem);
             return;
@@ -1584,13 +1568,7 @@ export function CreateRequestForm({
               ) + 1,
             ),
             allowOt,
-            // Mỗi khoảng thời gian của đơn giữ xe theo đúng khoảng đó.
-            transport:
-              toTransportPayload(
-                tripTransport,
-                { startAt: fromLocalInput(range.fromAt), endAt: fromLocalInput(range.toAt) },
-                destination.trim(),
-              ) ?? undefined,
+            transport: toTransportPayload(tripTransport) ?? undefined,
             ...reasonPayload('business_trip', reasonId, description),
             attributes: {
               ...dynamicValues,
@@ -1598,12 +1576,7 @@ export function CreateRequestForm({
               tripEndTime: range.endTime,
               destinationAddress: tripAddress.trim() || undefined,
               workDepartment: tripDepartment.trim() || undefined,
-              vehicle:
-                tripTransport.mode === 'COMPANY_VEHICLE'
-                  ? 'Xe công ty'
-                  : tripTransport.mode === 'EXTERNAL'
-                    ? tripTransport.detail
-                    : undefined,
+              vehicle: tripTransport.mode === 'EXTERNAL' ? tripTransport.detail : undefined,
               requiredFinger: tripRequiredFinger,
               surcharges: tripSurcharges.filter(
                 (s) => s.name.trim() || s.amount > 0,
@@ -1689,7 +1662,7 @@ export function CreateRequestForm({
         });
       } else if (selectedCatalogId === 'custom' && selectedCustomType) {
         if (!saveAsDraft && customNeedsTransport) {
-          const transportProblem = transportError(customTransport, customTransportWindow);
+          const transportProblem = transportError(customTransport);
           if (transportProblem) {
             notifyFormError('Thiếu thông tin phương tiện', transportProblem);
             return;
@@ -1712,9 +1685,7 @@ export function CreateRequestForm({
             typeId: selectedCustomType.id,
             fromAt: customFromAt || null,
             toAt: customToAt || null,
-            transport: customNeedsTransport
-              ? (toTransportPayload(customTransport, customTransportWindow, null) ?? undefined)
-              : undefined,
+            transport: customNeedsTransport ? (toTransportPayload(customTransport) ?? undefined) : undefined,
             fields: customValues,
             reasonId: reasonId || null,
             description,
@@ -2635,13 +2606,7 @@ export function CreateRequestForm({
                 selectHeight={36}
                 value={customTransport}
                 onChange={setCustomTransport}
-                range={customTransportWindow}
-                onRangeChange={customTimeIsDateTime ? undefined : setCustomTransportRange}
-                availability={customFleet.availability}
-                loading={customFleet.loading}
-                error={customFleet.error}
                 disabled={isSubmitting}
-                note="Xe được giữ chỗ khi gửi đơn; đơn bị từ chối hoặc huỷ thì xe được trả lại."
               />
             ) : null}
             <label className="block space-y-1 font-semibold">
@@ -2945,11 +2910,6 @@ export function CreateRequestForm({
               selectHeight={36}
               value={tripTransport}
               onChange={setTripTransport}
-              range={tripTransportRange}
-              availability={tripFleet.availability}
-              loading={tripFleet.loading}
-              error={tripFleet.error}
-              note="Xe được giữ chỗ khi gửi đơn; đơn bị từ chối hoặc huỷ thì xe được trả lại."
             />
 
             {/* Các thiết lập tuỳ chọn: Cho phép OT & Chấm công GPS */}

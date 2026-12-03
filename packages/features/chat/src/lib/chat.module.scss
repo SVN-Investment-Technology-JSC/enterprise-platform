@@ -794,7 +794,7 @@ $danger: var(--ept-danger-500, #dc2626);
 
 .primaryDanger {
   background: $danger;
-  box-shadow: 0 1px 3px rgb(220 38 38 / 20%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-danger-500, #dc2626) 20%, transparent);
 
   &:hover:not(:disabled) {
     background: var(--ept-danger-600, #b91c1c);
@@ -2005,7 +2005,7 @@ $danger: var(--ept-danger-500, #dc2626);
 
     &:focus {
       border-color: var(--ept-info-500, #2563eb);
-      box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
     }
 
     &::placeholder {
@@ -2065,7 +2065,7 @@ $danger: var(--ept-danger-500, #dc2626);
 
   &:focus-within {
     border-color: var(--ept-info-500, #2563eb);
-    box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
   }
 
   svg {
@@ -2149,10 +2149,10 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 
   &[aria-selected='true'] {
-    background: rgb(37 99 235 / 5%);
+    background: color-mix(in srgb, var(--ept-info-500, #2563eb) 5%, transparent);
 
     &:hover {
-      background: rgb(37 99 235 / 9%);
+      background: color-mix(in srgb, var(--ept-info-500, #2563eb) 9%, transparent);
     }
   }
 }
@@ -2280,11 +2280,11 @@ $danger: var(--ept-danger-500, #dc2626);
   border: 0;
   border-radius: 8px;
   background: var(--ept-info-500, #2563eb);
-  color: #ffffff;
+  color: var(--ept-info-contrast, #ffffff);
   font: inherit;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgb(37 99 235 / 20%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 20%, transparent);
   transition: background-color 0.15s ease;
 
   &:hover:not(:disabled) {

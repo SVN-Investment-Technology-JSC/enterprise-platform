@@ -9,7 +9,6 @@ import {
   type WorkItem,
   type WorkItemDependency,
 } from '@enterprise-platform/contracts-workspace';
-import { CalendarClock, MapPin, UserRound } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   DEPENDENCY_TYPE_LABELS,
@@ -397,65 +396,20 @@ export function TabOverview({
   );
 }
 
-/** Phương tiện di chuyển của công việc (cột phải của phần Chi tiết); không có thì không hiện gì. */
+/** Phương tiện tự sắp xếp của công việc (cột phải của phần Chi tiết); không có thì không hiện gì. */
 function TransportCard({ summary }: { summary: TransportSummary | null }) {
   if (!summary) return null;
   const { transport } = summary;
-  if (transport.mode === 'EXTERNAL') {
-    return (
-      <div className={`${styles.transportCard} ${styles.transportExternal}`}>
-        <div className={styles.transportHead}>
-          <div className={styles.transportTitle}>
-            <small>Phương tiện</small>
-            <strong>Tự sắp xếp{transport.detail ? ` · ${transport.detail}` : ''}</strong>
-          </div>
-        </div>
-      </div>
-    );
-  }
-  const tone =
-    transport.status === 'CONFIRMED' ? styles.toneOk : transport.status === 'CONFLICT' ? styles.toneBad : styles.toneWait;
-  const statusText =
-    transport.status === 'CONFIRMED' ? 'Đã giữ xe' : transport.status === 'CONFLICT' ? 'Bị trùng lịch' : 'Chờ HRM giữ xe';
   return (
-    <div className={styles.transportCard}>
+    <div className={`${styles.transportCard} ${styles.transportExternal}`}>
       <div className={styles.transportHead}>
         <div className={styles.transportTitle}>
-          <small>Xe công ty</small>
-          <strong>{summary.vehicleLabel ?? 'Chưa rõ xe'}</strong>
+          <small>Phương tiện</small>
+          <strong>Tự sắp xếp{transport.detail ? ` · ${transport.detail}` : ''}</strong>
         </div>
-        <span className={`${styles.transportStatus} ${tone}`}>{statusText}</span>
       </div>
-      <div className={styles.transportChips}>
-        <span className={styles.transportChip}>
-          <UserRound size={14} aria-hidden />
-          {summary.driverLabel ?? 'Chưa rõ tài xế'}
-        </span>
-        <span className={styles.transportChip}>
-          <CalendarClock size={14} aria-hidden />
-          {timeRange(transport.startAt, transport.endAt)}
-        </span>
-        {transport.destination ? (
-          <span className={styles.transportChip}>
-            <MapPin size={14} aria-hidden />
-            {transport.destination}
-          </span>
-        ) : null}
-      </div>
-      {transport.status === 'CONFLICT' ? (
-        <p className={styles.transportWarn}>
-          {transport.statusReason ?? 'Xe đã có người đặt trước.'} Hãy sửa công việc để chọn xe hoặc giờ khác.
-        </p>
-      ) : null}
     </div>
   );
-}
-
-function timeRange(start?: string | null, end?: string | null): string {
-  if (!start || !end) return '—';
-  const text = (iso: string) =>
-    new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-  return `${text(start)} → ${text(end)}`;
 }
 
 function Definition({ label, value }: { label: string; value: string }) {

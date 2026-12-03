@@ -315,7 +315,7 @@
 }
 
 .badgeLocked {
-  background: rgb(245 158 11 / 18%);
+  background: color-mix(in srgb, var(--ept-warning-500, #f59e0b) 18%, transparent);
   color: var(--ept-warning-800, #92400e);
 }
 
@@ -721,7 +721,7 @@
   margin: 0 0 10px;
   padding: 8px 12px;
   border-radius: var(--ep-radius);
-  background: rgb(245 158 11 / 14%);
+  background: color-mix(in srgb, var(--ept-warning-500, #f59e0b) 14%, transparent);
   color: var(--ept-warning-800, #92400e);
   font-size: var(--fs-small, 13px);
   line-height: 1.55;
@@ -2704,7 +2704,7 @@
 // Hổ phách, không phải đỏ: công việc vẫn dùng được, chỉ thiếu con trỏ sang
 // module Quy trình — là việc cần làm tiếp, không phải lỗi hỏng dữ liệu.
 .treePending {
-  background: rgb(245 158 11 / 16%);
+  background: color-mix(in srgb, var(--ept-warning-500, #f59e0b) 16%, transparent);
   color: var(--ept-warning-800, #92400e);
 }
 
@@ -2718,7 +2718,7 @@
   padding: 0 5px;
   border-radius: 999px;
   background: var(--ept-danger-500, #dc2626);
-  color: #ffffff;
+  color: var(--ept-danger-contrast, #ffffff);
   font-size: calc(var(--fs-caption, 12px) - 1.5px);
   font-weight: 700;
 }
@@ -3342,7 +3342,7 @@
     align-self: auto;
     border-color: var(--ept-danger-500, #dc2626);
     background: var(--ept-danger-500, #dc2626);
-    color: #fff;
+    color: var(--ept-danger-contrast, #ffffff);
 
     &:hover:not(:disabled) {
       border-color: var(--ept-danger-600, #b91c1c);
@@ -8651,7 +8651,7 @@
 
 .reportPeriod button.reportPeriodActive {
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
   font-weight: 600;
 }
 
@@ -8696,7 +8696,7 @@ button.kpiCard {
 
   &:hover {
     border-color: var(--ept-info-300, #93c5fd);
-    box-shadow: 0 1px 4px rgb(37 99 235 / 12%);
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
   }
 }
 
@@ -12135,7 +12135,7 @@ button.kpiCard {
 
 .progressPickerStepActive {
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
   font-weight: 700;
 
   &:hover {
@@ -12871,7 +12871,7 @@ span:has(> .moveOptionRow) {
 .procedureStepsReturned {
   .procedureStepsDot {
     border-color: var(--ept-warning-600, #d97706);
-    background: rgb(245 158 11 / 18%);
+    background: color-mix(in srgb, var(--ept-warning-500, #f59e0b) 18%, transparent);
     color: var(--ept-warning-800, #92400e);
   }
 }
@@ -12933,7 +12933,7 @@ span:has(> .moveOptionRow) {
 
 .procedureStepsSummaryWarn {
   border-left-color: var(--ept-warning-600, #d97706);
-  background: rgb(245 158 11 / 12%);
+  background: color-mix(in srgb, var(--ept-warning-500, #f59e0b) 12%, transparent);
 }
 
 .procedureStepsSummaryBad {
@@ -13101,7 +13101,7 @@ span:has(> .moveOptionRow) {
 
   .procedureFlowDot {
     border-color: var(--ept-warning-600, #d97706);
-    background: rgb(245 158 11 / 18%);
+    background: color-mix(in srgb, var(--ept-warning-500, #f59e0b) 18%, transparent);
     color: var(--ept-warning-800, #92400e);
   }
 }

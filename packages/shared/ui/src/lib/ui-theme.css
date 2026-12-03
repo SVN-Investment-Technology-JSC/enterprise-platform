@@ -53,6 +53,24 @@ table thead th {
   font-size: var(--ep-td-size);
 }
 
+/*
+ * Lưới dựng bằng div (không phải <table>): đầu cột theo cùng token bảng, nhưng CHỈ khi công ty đã đổi một token đầu cột
+ * (cờ `data-ep-th`), để mặc định mỗi lưới giữ kiểu riêng. Hàng đầu cột gắn `data-ep-grid-head`; ô `role="columnheader"`
+ * trong `role="table"` (lưới của HRM, Chia sẻ...) được theo luôn. Lịch (`role="grid"`) không bị ảnh hưởng.
+ */
+html[data-ep-th] [data-ep-grid-head],
+html[data-ep-th] [role='table'] [role='columnheader'] {
+  background-color: var(--ep-th-bg) !important;
+  color: var(--ep-th-color) !important;
+  font-size: var(--ep-th-size) !important;
+  font-weight: var(--ep-th-weight) !important;
+  text-transform: var(--ep-th-transform) !important;
+}
+
+html[data-ep-th-height] [data-ep-grid-head] {
+  min-height: var(--ep-th-height) !important;
+}
+
 /* Chỉ bật khi công ty đã đặt giá trị tương ứng (cờ `data-ep-*` do `TenantTheme` gắn trên <html>). */
 html[data-ep-th-height] table thead th {
   height: var(--ep-th-height) !important;

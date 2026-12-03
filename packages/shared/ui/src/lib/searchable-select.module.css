@@ -38,7 +38,7 @@
 
   &:focus {
     border-color: var(--ept-info-500, #2563eb) !important;
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent) !important;
   }
 
   &::placeholder {
@@ -92,7 +92,7 @@
 
 .dropdownSearchInput:focus {
   border-color: var(--ept-info-500, #2563eb) !important;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent) !important;
 }
 
 .inputDisabled {

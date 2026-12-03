@@ -61,7 +61,7 @@
 
 .segmentActive {
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 .multiBox {
@@ -97,7 +97,7 @@
 .weekdayOn {
   border-color: var(--ept-info-500, #2563eb);
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 .endGroup {

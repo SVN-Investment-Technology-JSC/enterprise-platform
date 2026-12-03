@@ -93,7 +93,7 @@ export function ContentsTable({
     >
       <div className={styles.tableScroll}>
         <div className={styles.table} role="table">
-          <div className={styles.tableHead} role="row">
+          <div className={styles.tableHead} role="row" data-ep-grid-head="">
             <span aria-hidden />
             <span>Tên · Đối tác</span>
             <span>Số hiệu</span>

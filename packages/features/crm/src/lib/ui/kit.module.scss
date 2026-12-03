@@ -46,7 +46,7 @@
 
 @mixin focus-ring {
   outline: none;
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 18%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 18%, transparent);
 }
 
 // --- Đầu trang -----------------------------------------------------------------
@@ -604,7 +604,7 @@
 .pagerBtnCurrent {
   border-color: var(--ept-info-500, #2563eb);
   background: var(--ept-info-500, #2563eb);
-  color: #ffffff;
+  color: var(--ept-info-contrast, #ffffff);
   cursor: default;
 }
 
@@ -1460,7 +1460,7 @@
   .stepDot {
     border-color: var(--ept-success-500, #16a34a);
     background: var(--ept-success-500, #16a34a);
-    color: #ffffff;
+    color: var(--ept-success-contrast, #ffffff);
   }
 
   .stepLine {
@@ -1473,7 +1473,7 @@
     border-color: var(--ept-info-500, #2563eb);
     background: var(--ept-neutral-100, #eff6ff);
     color: var(--ept-info-600, #1d4ed8);
-    box-shadow: 0 0 0 3px rgb(37 99 235 / 15%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
   }
 
   .stepLabel {
@@ -1484,7 +1484,7 @@
 .step_rejected .stepDot {
   border-color: var(--ept-danger-500, #dc2626);
   background: var(--ept-danger-500, #dc2626);
-  color: #ffffff;
+  color: var(--ept-danger-contrast, #ffffff);
 }
 
 .step_skipped {
@@ -1561,7 +1561,7 @@
 .flow_current .flowDot {
   background: var(--ept-info-100, #dbeafe);
   color: var(--ept-info-600, #1d4ed8);
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
 }
 
 .flow_rejected .flowDot {
@@ -1628,7 +1628,7 @@ button.stat {
 
   &:hover {
     border-color: var(--ept-info-200, #bfdbfe);
-    box-shadow: 0 2px 8px rgb(37 99 235 / 8%);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ept-info-500, #2563eb) 8%, transparent);
   }
 
   &:focus-visible {

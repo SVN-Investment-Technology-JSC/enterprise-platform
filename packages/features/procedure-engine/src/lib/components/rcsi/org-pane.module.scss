@@ -19,7 +19,7 @@
 .close:hover { color: var(--ept-info-600, #1d4ed8); border-color: var(--ept-info-300, #93c5fd); }
 
 .search { display: flex; gap: .35rem; align-items: center; padding: 0 .5rem; border: 1px solid var(--ept-neutral-300, #cbd5e1); border-radius: .4rem; color: var(--ept-neutral-500, #64748b); }
-.search:focus-within { border-color: var(--ept-info-500, #2563eb); box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
+.search:focus-within { border-color: var(--ept-info-500, #2563eb); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent); }
 .search input { flex: 1; min-width: 0; height: 2rem; border: 0; outline: none; color: var(--ept-neutral-800, #1e293b); background: transparent; font: inherit; font-size: calc(var(--fs-caption, 12px) + 0.8px); }
 
 .tree { flex: 1; min-height: 0; overflow: auto; }

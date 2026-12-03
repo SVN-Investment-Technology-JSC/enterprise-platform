@@ -172,7 +172,7 @@
 
 .searchBox:focus-within {
   border-color: var(--ept-info-500, #2563eb);
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 18%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 18%, transparent);
 }
 
 /* Chế độ chỉ xem (danh sách thành viên theo phòng ban): không có ô chọn. */

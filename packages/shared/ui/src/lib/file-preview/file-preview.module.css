@@ -222,3 +222,39 @@
     padding: 6px 8px;
   }
 }
+
+/* Thu phóng và toàn màn hình */
+.zoomGroup {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.zoomValue {
+  min-width: 48px;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ep-radius-md, 8px);
+  background: transparent;
+  color: var(--ep-text, #18181b);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.zoomValue:hover {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+.overlayMax {
+  padding: 0;
+}
+
+.panelMax {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}

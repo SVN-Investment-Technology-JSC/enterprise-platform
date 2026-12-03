@@ -66,10 +66,10 @@
 }
 
 .actionPrimary {
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
   background: var(--ept-info-500, #2563eb);
   border-color: var(--ept-info-500, #2563eb);
-  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.2);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 20%, transparent);
 }
 .actionPrimary:hover:not(:disabled) {
   background: var(--ept-info-600, #1d4ed8);
@@ -465,7 +465,7 @@
 .formGrid select:focus {
   background: #ffffff;
   border-color: var(--ept-info-500, #2563eb);
-  outline: 3px solid rgb(37 99 235 / 14%);
+  outline: 3px solid color-mix(in srgb, var(--ept-info-500, #2563eb) 14%, transparent);
 }
 
 .checkboxField {

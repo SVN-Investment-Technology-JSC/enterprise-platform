@@ -131,6 +131,5 @@ export function LeaveHub() {
 export const TimekeepingHub = () => <HrmTabHub tabs={tabsOf('/timekeeping')} tabsInHeader />;
 /** Báo cáo: đơn từ, nghỉ phép đã dùng, làm thêm giờ, công tác, bảng chấm công; xuất Excel theo phạm vi và cột tự chọn. */
 export const ReportsHub = () => <HrmTabHub tabs={tabsOf('/reports')} tabsInHeader />;
-/** Lịch xe công ty: lịch đặt xe, danh mục xe và tài xế. */
 /** Trung tâm cấu hình: thanh bên theo nhóm chức năng và trang tổng quan. */
 export const SettingsHub = () => <SettingsCenter screens={SCREENS['/settings']} />;

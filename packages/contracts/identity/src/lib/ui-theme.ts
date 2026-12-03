@@ -99,7 +99,7 @@ export const UI_THEME_GROUP_HINTS: Readonly<Record<UiThemeGroup, string>> = {
   icon: 'Cỡ icon theo năm mức.',
   brand: 'Chọn một màu gốc, hệ thống tự sinh các sắc độ.',
   color: 'Màu nền, chữ và đường kẻ chung.',
-  table: 'Tiêu đề cột và ô dữ liệu của mọi bảng.',
+  table: 'Tiêu đề cột và ô dữ liệu của mọi bảng, kể cả danh sách dạng lưới.',
 };
 
 /** Các tab của trang cấu hình giao diện: mỗi tab gom một vài nhóm token theo chức năng. */
@@ -186,11 +186,11 @@ export const UI_THEME_TOKENS: readonly UiThemeToken[] = [
   { key: 'border', cssVar: '--ept-border', group: 'color', label: 'Màu đường kẻ nhạt', kind: 'color', default: '#eef0f3' },
   { key: 'borderStrong', cssVar: '--ept-border-strong', group: 'color', label: 'Màu đường kẻ đậm', kind: 'color', default: '#e5e7eb' },
 
-  { key: 'thBg', cssVar: '--ep-th-bg', group: 'table', label: 'Nền tiêu đề cột', kind: 'color', default: '#f8fafc' },
-  { key: 'thColor', cssVar: '--ep-th-color', group: 'table', label: 'Màu chữ tiêu đề cột', kind: 'color', default: '#475569' },
-  { key: 'thSize', cssVar: '--ep-th-size', group: 'table', label: 'Cỡ chữ tiêu đề cột', kind: 'px', default: '12', min: 10, max: 16 },
-  { key: 'thWeight', cssVar: '--ep-th-weight', group: 'table', label: 'Độ đậm tiêu đề cột', kind: 'weight', default: '700' },
-  { key: 'thTransform', cssVar: '--ep-th-transform', group: 'table', label: 'Kiểu chữ tiêu đề cột', hint: 'IN HOA hoặc giữ nguyên', kind: 'transform', default: 'uppercase' },
+  { key: 'thBg', cssVar: '--ep-th-bg', group: 'table', label: 'Nền tiêu đề cột', kind: 'color', default: '#f8fafc', flag: 'th' },
+  { key: 'thColor', cssVar: '--ep-th-color', group: 'table', label: 'Màu chữ tiêu đề cột', kind: 'color', default: '#475569', flag: 'th' },
+  { key: 'thSize', cssVar: '--ep-th-size', group: 'table', label: 'Cỡ chữ tiêu đề cột', kind: 'px', default: '12', min: 10, max: 16, flag: 'th' },
+  { key: 'thWeight', cssVar: '--ep-th-weight', group: 'table', label: 'Độ đậm tiêu đề cột', kind: 'weight', default: '700', flag: 'th' },
+  { key: 'thTransform', cssVar: '--ep-th-transform', group: 'table', label: 'Kiểu chữ tiêu đề cột', hint: 'IN HOA hoặc giữ nguyên', kind: 'transform', default: 'uppercase', flag: 'th' },
   { key: 'thHeight', cssVar: '--ep-th-height', group: 'table', label: 'Chiều cao tiêu đề cột', hint: 'Để trống: bảng giữ cỡ riêng', kind: 'px', default: '40', min: 28, max: 64, flag: 'th-height' },
   { key: 'tdSize', cssVar: '--ep-td-size', group: 'table', label: 'Cỡ chữ ô dữ liệu', kind: 'px', default: '13', min: 11, max: 18 },
   { key: 'tdColor', cssVar: '--ep-td-color', group: 'table', label: 'Màu chữ ô dữ liệu', kind: 'color', default: '#18181b' },

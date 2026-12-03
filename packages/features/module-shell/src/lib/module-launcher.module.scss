@@ -70,7 +70,7 @@
   &:focus-within {
     border-color: var(--ept-info-500, #2563eb);
     background: var(--ep-surface, #fff);
-    box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
   }
 }
 
@@ -159,7 +159,7 @@
   }
 
   &:focus-visible {
-    box-shadow: 0 0 0 2px rgb(37 99 235 / 35%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 35%, transparent);
   }
 }
 

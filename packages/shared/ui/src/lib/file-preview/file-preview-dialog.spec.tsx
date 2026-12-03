@@ -350,6 +350,49 @@ describe('FilePreviewDialog: nút Tải về tự xin URL (onDownload)', () => {
   });
 });
 
+describe('FilePreviewDialog: thu phóng và toàn màn hình', () => {
+  const textFile = () => file({ id: 'z-1', fileName: 'ghi-chu.txt', contentType: 'text/plain' });
+
+  it('văn bản/bảng tính có nhóm Thu phóng: phóng to, thu nhỏ, về 100%, phím + - 0; PDF thì không có', async () => {
+    serveTickets();
+    serveBytes(new TextEncoder().encode('xin chào'));
+    open([textFile()]);
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByText('xin chào');
+    const group = await within(dialog).findByRole('group', { name: 'Thu phóng' });
+    expect(within(group).getByRole('button', { name: 'Về 100%' }).textContent).toBe('100%');
+    fireEvent.click(within(group).getByRole('button', { name: 'Phóng to' }));
+    expect(within(group).getByRole('button', { name: 'Về 100%' }).textContent).toBe('110%');
+    fireEvent.click(within(group).getByRole('button', { name: 'Thu nhỏ' }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Thu nhỏ' }));
+    expect(within(group).getByRole('button', { name: 'Về 100%' }).textContent).toBe('90%');
+    expect((dialog.querySelector('pre')?.parentElement as HTMLElement).style.zoom).toBe('0.9');
+    fireEvent.keyDown(window, { key: '0' });
+    expect(within(group).getByRole('button', { name: 'Về 100%' }).textContent).toBe('100%');
+    fireEvent.keyDown(window, { key: '+' });
+    expect(within(group).getByRole('button', { name: 'Về 100%' }).textContent).toBe('110%');
+  });
+
+  it('PDF dùng thanh công cụ của trình xem PDF nên không có nhóm Thu phóng', async () => {
+    serveTickets();
+    open([file({ id: 'z-2', fileName: 'a.pdf', contentType: 'application/pdf' })]);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+    expect(screen.queryByRole('group', { name: 'Thu phóng' })).toBeNull();
+  });
+
+  it('nút Toàn màn hình mở rộng khung phủ kín rồi thu lại', async () => {
+    serveTickets();
+    serveBytes(new TextEncoder().encode('xin chào'));
+    open([textFile()]);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).not.toContain('panelMax');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Toàn màn hình' }));
+    expect(dialog.className).toContain('panelMax');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thu nhỏ khung' }));
+    expect(dialog.className).not.toContain('panelMax');
+  });
+});
+
 describe('useFilePreview', () => {
   it('mở đúng tệp được chọn trong danh sách và đóng được', async () => {
     serveTickets();

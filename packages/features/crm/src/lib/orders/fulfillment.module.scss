@@ -216,7 +216,7 @@
   &:focus {
     border-color: var(--ept-info-500, #2563eb);
     outline: none;
-    box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
   }
 }
 

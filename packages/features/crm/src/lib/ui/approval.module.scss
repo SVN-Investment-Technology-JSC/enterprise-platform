@@ -163,7 +163,7 @@
   border: 1px solid var(--ept-success-500, #16a34a);
   border-radius: 4px;
   background: var(--ept-success-500, #16a34a);
-  color: #ffffff;
+  color: var(--ept-success-contrast, #ffffff);
   font: inherit;
   font-size: var(--fs-small, 13px);
   font-weight: 700;
@@ -182,7 +182,7 @@
 
   &:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 3px rgb(22 163 74 / 25%);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-success-500, #16a34a) 25%, transparent);
   }
 }
 

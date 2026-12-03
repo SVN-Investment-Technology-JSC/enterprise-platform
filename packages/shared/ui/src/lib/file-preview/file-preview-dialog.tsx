@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Maximize2, Minimize2, ScanLine, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -186,6 +186,16 @@ async function loadPreview(
   return { kind: 'text', text: prettyText(decodeText(bytes, truncated), file.fileName, truncated), truncated };
 }
 
+/** Các mức thu phóng của khung xem trước (1 = 100%). */
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 2, 3] as const;
+/** Loại nội dung thu phóng được; PDF dùng thanh công cụ của trình xem PDF, video và âm thanh không cần. */
+const ZOOMABLE = new Set<string>(['sheet', 'docx', 'text', 'image']);
+
+function stepZoom(current: number, delta: -1 | 1): number {
+  if (delta > 0) return ZOOM_STEPS.find((step) => step > current + 0.001) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  return [...ZOOM_STEPS].reverse().find((step) => step < current - 0.001) ?? ZOOM_STEPS[0];
+}
+
 const FOCUSABLE = 'a[href], button:not(:disabled), [tabindex]:not([tabindex="-1"]), input, textarea';
 
 /** Phím mũi tên đang dành cho chính thành phần này (gõ chữ, tua video), không dùng để chuyển tệp. */
@@ -225,8 +235,38 @@ export interface FilePreviewDialogProps {
 export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolveTicket, onDownload }: FilePreviewDialogProps) {
   const file = files[index];
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const latest = useRef({ files, index, onIndexChange, onClose });
   latest.current = { files, index, onIndexChange, onClose };
+  const [zoom, setZoom] = useState(1);
+  const [maximized, setMaximized] = useState(false);
+  const [kind, setKind] = useState<string>();
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const zoomable = kind !== undefined && ZOOMABLE.has(kind);
+  const zoomableRef = useRef(zoomable);
+  zoomableRef.current = zoomable;
+  const fileId = file?.id;
+
+  // Mỗi tệp mở ở 100% (loại nội dung do PreviewBody của tệp đó báo lại khi tải xong).
+  useEffect(() => {
+    setZoom(1);
+  }, [fileId]);
+
+  /** Chọn mức thu phóng vừa chiều ngang khung: đo bề rộng thật của bảng/trang rồi chia cho bề rộng khung chứa. */
+  const fitWidth = useCallback(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const content = body.querySelector<HTMLElement>('[data-zoom-content], .docx-wrapper > section');
+    if (!content) {
+      setZoom(1);
+      return;
+    }
+    const scroller = content.closest<HTMLElement>('[data-zoom-scroll]') ?? body;
+    const natural = content.getBoundingClientRect().width / zoomRef.current;
+    const available = scroller.clientWidth - 24;
+    if (natural > 0 && available > 0) setZoom(Math.min(3, Math.max(0.25, Math.floor((available / natural) * 100) / 100)));
+  }, []);
 
   const hasFile = Boolean(file);
   useEffect(() => {
@@ -243,6 +283,23 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
         event.stopImmediatePropagation();
         latest.current.onClose();
         return;
+      }
+      if (zoomableRef.current && !event.ctrlKey && !event.metaKey && !event.altKey && !ownsArrowKeys(event.target)) {
+        if (event.key === '+' || event.key === '=') {
+          event.preventDefault();
+          setZoom((current) => stepZoom(current, 1));
+          return;
+        }
+        if (event.key === '-') {
+          event.preventDefault();
+          setZoom((current) => stepZoom(current, -1));
+          return;
+        }
+        if (event.key === '0') {
+          event.preventDefault();
+          setZoom(1);
+          return;
+        }
       }
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || ownsArrowKeys(event.target)) return;
@@ -286,7 +343,7 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
 
   return createPortal(
     <div
-      className={styles.overlay}
+      className={maximized ? `${styles.overlay} ${styles.overlayMax}` : styles.overlay}
       role="presentation"
       onMouseDown={(event) => {
         // Khung nằm trong cây React của drawer/popup: không để cú bấm lan lên làm chúng đóng theo.
@@ -297,7 +354,7 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
     >
       <div
         ref={panelRef}
-        className={styles.panel}
+        className={maximized ? `${styles.panel} ${styles.panelMax}` : styles.panel}
         role="dialog"
         aria-modal="true"
         aria-label={`Xem trước ${file.fileName}`}
@@ -336,6 +393,31 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
               </button>
             </>
           ) : null}
+          {zoomable ? (
+            <div className={styles.zoomGroup} role="group" aria-label="Thu phóng">
+              <button type="button" className={styles.iconBtn} aria-label="Thu nhỏ" title="Thu nhỏ (-)" disabled={zoom <= ZOOM_STEPS[0]} onClick={() => setZoom((current) => stepZoom(current, -1))}>
+                <ZoomOut size={16} aria-hidden />
+              </button>
+              <button type="button" className={styles.zoomValue} aria-label="Về 100%" title="Về 100% (0)" onClick={() => setZoom(1)}>
+                {Math.round(zoom * 100)}%
+              </button>
+              <button type="button" className={styles.iconBtn} aria-label="Phóng to" title="Phóng to (+)" disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => setZoom((current) => stepZoom(current, 1))}>
+                <ZoomIn size={16} aria-hidden />
+              </button>
+              <button type="button" className={styles.iconBtn} aria-label="Vừa khung" title="Vừa chiều ngang khung, xem cả tài liệu không phải cuộn ngang" onClick={fitWidth}>
+                <ScanLine size={16} aria-hidden />
+              </button>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className={styles.iconBtn}
+            aria-label={maximized ? 'Thu nhỏ khung' : 'Toàn màn hình'}
+            title={maximized ? 'Thu nhỏ khung' : 'Mở rộng ra toàn màn hình'}
+            onClick={() => setMaximized((current) => !current)}
+          >
+            {maximized ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+          </button>
           {onDownload ? (
             <button type="button" className={styles.btn} title="Tải tệp về máy" aria-label="Tải về" onClick={() => void onDownload(file)}>
               <Download size={14} aria-hidden />
@@ -358,8 +440,8 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
           </button>
         </div>
 
-        <div className={styles.body}>
-          <PreviewBody key={file.id} file={file} resolveTicket={resolveTicket} onDownload={onDownload} />
+        <div ref={bodyRef} className={styles.body} data-zoom-scroll="">
+          <PreviewBody key={file.id} file={file} resolveTicket={resolveTicket} onDownload={onDownload} zoom={zoom} onKind={setKind} />
         </div>
       </div>
     </div>,
@@ -367,7 +449,19 @@ export function FilePreviewDialog({ files, index, onIndexChange, onClose, resolv
   );
 }
 
-function PreviewBody({ file, resolveTicket, onDownload }: { file: PreviewFile; resolveTicket: ResolvePreviewTicket; onDownload?: (file: PreviewFile) => void | Promise<void> }) {
+function PreviewBody({
+  file,
+  resolveTicket,
+  onDownload,
+  zoom,
+  onKind,
+}: {
+  file: PreviewFile;
+  resolveTicket: ResolvePreviewTicket;
+  onDownload?: (file: PreviewFile) => void | Promise<void>;
+  zoom: number;
+  onKind: (kind: string | undefined) => void;
+}) {
   // Tệp đã biết trước là không xem trước được thì báo ngay ở lần vẽ đầu, không qua trạng thái "Đang mở".
   const [loaded, setLoaded] = useState<Loaded | undefined>(() => {
     const blocked = previewBlocker(file);
@@ -432,6 +526,12 @@ function PreviewBody({ file, resolveTicket, onDownload }: { file: PreviewFile; r
   }, [loaded]);
 
   const fail = (message: string) => setLoaded({ kind: 'error', message });
+  const loadedKind = loaded?.kind;
+  useEffect(() => {
+    onKind(loadedKind);
+  }, [loadedKind, onKind]);
+  // Phóng to thì nội dung rộng hơn khung: chia ngược bề rộng khung chứa để phần tử vẫn vừa đúng chiều ngang khi 100% và chỉ cuộn khi lớn hơn.
+  const scaled = zoom === 1 ? undefined : { zoom, width: `${100 / zoom}%`, minHeight: `${100 / zoom}%` };
 
   if (!loaded) {
     return (
@@ -475,18 +575,19 @@ function PreviewBody({ file, resolveTicket, onDownload }: { file: PreviewFile; r
       return (
         <img
           className={styles.image}
+          style={zoom === 1 ? undefined : { width: `${zoom * 100}%`, maxWidth: 'none', maxHeight: 'none' }}
           src={loaded.url}
           alt={file.fileName}
           onError={() => fail('Không hiển thị được ảnh này. Hãy tải về để mở.')}
         />
       );
     case 'docx':
-      return <div ref={docxRef} className={styles.docx} />;
+      return <div ref={docxRef} className={styles.docx} style={scaled} />;
     case 'sheet':
-      return <SheetPreview key={file.id} sheets={loaded.sheets} />;
+      return <SheetPreview key={file.id} sheets={loaded.sheets} zoom={zoom} />;
     case 'text':
       return (
-        <div className={styles.textWrap}>
+        <div className={styles.textWrap} style={scaled}>
           {loaded.truncated ? (
             <p className={styles.sheetPreviewNote} role="note">
               Chỉ hiển thị 1 MB đầu của tệp, tải về để xem đầy đủ.

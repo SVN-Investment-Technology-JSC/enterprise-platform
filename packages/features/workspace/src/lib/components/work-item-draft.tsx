@@ -181,17 +181,10 @@ export function WorkItemDraftEditor({
   const doneParent = row.parentId ? parentOptions.find((option) => option.value === row.parentId && option.done) : undefined;
   const [showTransport, setShowTransport] = useState(false);
 
-  // Mỗi việc một khối phương tiện riêng: khung giờ gợi ý theo ngày của chính việc đó.
+  // Mỗi việc một khối phương tiện riêng.
   const transport = useSourceTransport({
     open,
     sourceType: 'WORK_ITEM',
-    followsSource: false,
-    defaultRange: row.plannedStart
-      ? {
-          startAt: fromLocalInput(`${row.plannedStart}T08:00`),
-          endAt: fromLocalInput(`${row.plannedEnd || row.plannedStart}T17:00`),
-        }
-      : null,
   });
 
   useEffect(() => {
@@ -548,7 +541,6 @@ export function WorkItemDraftEditor({
           <div className={`${styles.draftTransport} ${styles.draftSpanAll}`}>
             <TransportSection
               state={transport}
-              editableRange
               idPrefix={`work-item-draft-${row.key}-transport`}
             />
           </div>

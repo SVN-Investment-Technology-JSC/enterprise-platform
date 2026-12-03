@@ -133,7 +133,7 @@
 .today,
 .today:hover {
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 .segment {
@@ -326,7 +326,7 @@
   height: 32px;
   border-radius: 50%;
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 .tgScroll {

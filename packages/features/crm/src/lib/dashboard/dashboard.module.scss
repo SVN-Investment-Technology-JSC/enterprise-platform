@@ -4,7 +4,7 @@
 
 @mixin focus-ring {
   outline: none;
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 18%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 18%, transparent);
 }
 
 /* ------------------------------------------------------------ Thanh kỳ */

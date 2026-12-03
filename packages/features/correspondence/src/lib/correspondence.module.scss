@@ -86,7 +86,7 @@ $fs-meta: 12px;
   &:focus {
     outline: none;
     border-color: var(--ept-info-500, #2563eb);
-    box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
   }
 }
 
@@ -140,9 +140,9 @@ $fs-meta: 12px;
 .buttonPrimary {
   border: 1px solid var(--ept-info-500, #2563eb);
   background: var(--ept-info-500, #2563eb);
-  color: #fff !important;
+  color: var(--ept-info-contrast, #ffffff)!important;
   font-weight: 700;
-  box-shadow: 0 1px 3px rgb(37 99 235 / 20%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 20%, transparent);
 
   &:hover:not(:disabled) {
     background: var(--ept-info-600, #1d4ed8);
@@ -178,7 +178,7 @@ $fs-meta: 12px;
 .buttonDangerSolid {
   border: 1px solid var(--ept-danger-500, #dc2626);
   background: var(--ept-danger-500, #dc2626);
-  color: #fff;
+  color: var(--ept-danger-contrast, #ffffff);
   font-weight: 700;
 
   &:hover:not(:disabled) {
@@ -513,7 +513,7 @@ $fs-meta: 12px;
   .stageDot {
     border-color: var(--ept-info-500, #2563eb);
     background: var(--ept-info-500, #2563eb);
-    color: #fff;
+    color: var(--ept-info-contrast, #ffffff);
   }
 
   b {
@@ -553,7 +553,7 @@ $fs-meta: 12px;
 .chipOn {
   border-color: var(--ept-info-500, #2563eb);
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 // Chip dùng làm tab / bộ lọc chuyển chế độ xem: chữ 14px, 500 → 600 khi chọn, cao tối thiểu 32px
@@ -906,8 +906,8 @@ $fs-meta: 12px;
   .flowDot {
     border: 0;
     background: var(--ept-info-500, #2563eb);
-    color: #fff;
-    box-shadow: 0 0 0 4px rgb(37 99 235 / 18%);
+    color: var(--ept-info-contrast, #ffffff);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ept-info-500, #2563eb) 18%, transparent);
   }
 
   .flowLabel {
@@ -1493,7 +1493,7 @@ $fs-meta: 12px;
 
   .roleOn {
     background: var(--ept-info-500, #2563eb);
-    color: #fff;
+    color: var(--ept-info-contrast, #ffffff);
     font-weight: 600;
   }
 }

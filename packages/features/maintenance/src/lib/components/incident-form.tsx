@@ -14,12 +14,10 @@ import {
   toTransportPayload,
   transportError,
   type TransportFieldValue,
-  type TransportRange,
 } from '@enterprise-platform/shared-ui';
 import { Paperclip, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { IncidentFormValues } from '../assistant-incident-draft';
-import { loadFleetAvailability } from '../maintenance-api';
 import { selectableProcedures } from '../procedure-options';
 import { Button } from '../ui/button';
 import { FormDialog, FormField } from '../ui/form-dialog';
@@ -35,9 +33,6 @@ import {
   type OccurredAtValue,
 } from './incident-occurred-at';
 import { OccurredAtField } from './incident-occurred-at-field';
-
-/** Chờ người dùng gõ xong giờ rồi mới hỏi xe trống, tránh gọi API sau mỗi phím. */
-const DEBOUNCE_MS = 300;
 
 /** Chiều cao chuẩn của mọi ô chọn trong form: 36px, chữ 14px. */
 const CONTROL_HEIGHT = 36;
@@ -190,41 +185,9 @@ export function IncidentForm({
   const clearError = (key: keyof FieldErrors) =>
     setErrors((current) => (current[key] ? { ...current, [key]: undefined } : current));
 
-  // Phương tiện đi hiện trường: xe công ty được giữ trên Lịch xe của HRM, tài xế và xe chọn trong danh sách còn trống.
+  // Phương tiện đi hiện trường: chỉ ghi nhận phương tiện ngoài tự sắp xếp; điều xe công ty làm trong Lịch (tab Điều xe).
   const [transport, setTransport] = useState<TransportFieldValue>(EMPTY_TRANSPORT);
-  const [transportRange, setTransportRange] = useState<TransportRange>({ startAt: '', endAt: '' });
-  const [transportDestination, setTransportDestination] = useState('');
   const [transportOpen, setTransportOpen] = useState(false);
-  const [availability, setAvailability] = useState<Awaited<ReturnType<typeof loadFleetAvailability>> | null>(null);
-  const [availabilityLoading, setAvailabilityLoading] = useState(false);
-  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
-  const rangeReady =
-    Boolean(transportRange.startAt && transportRange.endAt) &&
-    Date.parse(transportRange.endAt) > Date.parse(transportRange.startAt);
-  const needsAvailability = transport.mode === 'COMPANY_VEHICLE' && rangeReady;
-  useEffect(() => {
-    if (!needsAvailability) return;
-    let cancelled = false;
-    setAvailabilityLoading(true);
-    const timer = setTimeout(() => {
-      loadFleetAvailability(transportRange.startAt, transportRange.endAt)
-        .then((data) => {
-          if (cancelled) return;
-          setAvailability(data);
-          setAvailabilityError(null);
-        })
-        .catch((cause: unknown) => {
-          if (!cancelled) setAvailabilityError(cause instanceof Error ? cause.message : 'Không tải được danh sách xe.');
-        })
-        .finally(() => {
-          if (!cancelled) setAvailabilityLoading(false);
-        });
-    }, DEBOUNCE_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [needsAvailability, transportRange.startAt, transportRange.endAt]);
 
   const asset = useMemo(
     () => assets.find((item) => item.code.toLowerCase() === assetCode.trim().toLowerCase()),
@@ -300,7 +263,7 @@ export function IncidentForm({
     if (!title.trim()) next.title = 'Vui lòng nhập tiêu đề sự cố';
     // Chỉ kiểm khi người dùng đã đổi: giờ mặc định là lúc mở form, luôn hợp lệ.
     if (occurredChanged) next.occurredAt = validateOccurredAt(occurred);
-    const transportProblem = transport.mode ? transportError(transport, transportRange) : null;
+    const transportProblem = transport.mode ? transportError(transport) : null;
     if (transportProblem) {
       next.transport = transportProblem;
       setTransportOpen(true);
@@ -320,7 +283,7 @@ export function IncidentForm({
         assigneeName: member?.displayName,
         // Không đổi giờ thì để máy chủ ghi đúng lúc nhận (không gửi giờ mở form, đã cũ vài phút).
         occurredAt: occurredChanged ? occurredAtToDate(occurred)?.toISOString() : undefined,
-        transport: toTransportPayload(transport, transportRange, transportDestination.trim() || null) ?? undefined,
+        transport: toTransportPayload(transport) ?? undefined,
       },
       attachments.map((item) => item.file),
     );
@@ -544,31 +507,9 @@ export function IncidentForm({
                 setTransport(next);
                 clearError('transport');
               }}
-              range={transportRange}
-              onRangeChange={(next) => {
-                setTransportRange(next);
-                clearError('transport');
-              }}
-              availability={availability}
-              loading={availabilityLoading}
-              error={needsAvailability ? availabilityError : null}
               disabled={busy}
-              note="Xe được giữ trên Lịch xe của HRM ngay khi ghi nhận sự cố; nếu xe vừa có người đặt trước, phiếu sự cố sẽ báo lại để chọn xe khác."
             />
           </div>
-          {transport.mode === 'COMPANY_VEHICLE' ? (
-            <FormField label="Điểm đến" htmlFor="incident-destination">
-              <Input
-                id="incident-destination"
-                className="h-9 rounded-md"
-                maxLength={255}
-                placeholder="VD: Trạm biến áp 500kV Phố Nối"
-                value={transportDestination}
-                disabled={busy}
-                onChange={(event) => setTransportDestination(event.target.value)}
-              />
-            </FormField>
-          ) : null}
           {errors.transport ? (
             <small role="alert" className="break-words text-xs text-red-700">
               {errors.transport}

@@ -198,7 +198,7 @@
 
 .searchBox:focus-within {
   border-color: var(--ept-info-500, #2563eb);
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
 }
 
 .groupRow {
@@ -309,7 +309,7 @@
 
 .smallPrimary {
   background: var(--ept-info-500, #2563eb);
-  color: #fff;
+  color: var(--ept-info-contrast, #ffffff);
 }
 
 .smallPrimary:disabled {

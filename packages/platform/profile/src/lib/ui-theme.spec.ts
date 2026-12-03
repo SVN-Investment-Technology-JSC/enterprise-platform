@@ -46,7 +46,13 @@ describe('uiThemeCss', () => {
     expect(vars['--ept-accent']).toBe('#112233');
     expect(vars['--font-sans']).toContain('Arial');
     expect(vars['--ep-row-height']).toBe('48px');
-    expect(flags).toEqual(['font', 'row-height', 'c-primary', 'accent']);
+    expect(flags).toEqual(['font', 'th', 'row-height', 'c-primary', 'accent']);
+  });
+
+  it('đổi bất kỳ token đầu cột nào bật cờ th một lần (lưới div theo token bảng); không đổi thì không có cờ', () => {
+    expect(uiThemeCss({ thBg: '#112233', thSize: '14', thWeight: '600' }).flags).toEqual(['th']);
+    expect(uiThemeCss({ tdSize: '14' }).flags).toEqual([]);
+    expect(uiThemeCss({}).flags).toEqual([]);
   });
 
   it('đổi cỡ chữ bật cờ fs một lần; đổi màu chủ đạo bật cờ accent một lần', () => {

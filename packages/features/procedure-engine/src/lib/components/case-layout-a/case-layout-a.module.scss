@@ -573,12 +573,12 @@
 
 .flowNode_done {
   background: var(--ept-success-500, #10b981);
-  color: #fff;
+  color: var(--ept-success-contrast, #ffffff);
 }
 
 .flowNode_rejected {
   background: var(--ept-danger-400, #ef4444);
-  color: #fff;
+  color: var(--ept-danger-contrast, #ffffff);
 }
 
 .flowNode_returned {

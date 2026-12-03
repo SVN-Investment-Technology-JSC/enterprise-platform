@@ -135,7 +135,7 @@
   border-color: var(--ept-info-500, #2563eb);
   border-style: solid;
   background: var(--ept-neutral-100, #eff6ff);
-  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500, #2563eb) 12%, transparent);
 }
 
 .columnHead {
@@ -429,13 +429,13 @@
 .targetActive {
   border-color: var(--ept-info-500, #2563eb);
   background: var(--ept-neutral-100, #eff6ff);
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-info-500, #2563eb) 15%, transparent);
 }
 
 .targetActive_LOST {
   border-color: var(--ept-danger-500, #dc2626);
   background: var(--ept-danger-50, #fef2f2);
-  box-shadow: 0 0 0 2px rgb(220 38 38 / 12%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ept-danger-500, #dc2626) 12%, transparent);
 }
 
 .targetSub {
