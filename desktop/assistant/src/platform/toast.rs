@@ -63,7 +63,7 @@ pub fn open_external(url: &str) {
 pub fn downloaded(icon: Option<&Path>, path: &Path) {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let target = path.to_owned();
-    let mut toast = Toast::new(APP_ID).title("Đã tải xong").text1(&name).duration(Duration::Short);
+    let mut toast = Toast::new(APP_ID).title("Đã tải xong").text1(&name).text2("Bấm để mở tệp").duration(Duration::Short);
     if let Some(icon) = icon {
         toast = toast.icon(icon, IconCrop::Square, APP_NAME);
     }

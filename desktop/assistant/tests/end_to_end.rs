@@ -1159,7 +1159,7 @@ fn so_chua_doc_chat_lay_tu_trang_huy_hieu_cong_ca_ba() {
     harness.core().send(Command::Bridge(BridgeMessage::Unread { internal: 4, work: 2 }));
     wait_until("số của trang chat", 3, || harness.core().snapshot().badge_total == 7);
     let json = serde_json::to_value(harness.core().snapshot()).unwrap();
-    assert_eq!(json["chatUnread"], json!({"internal": 4, "work": 2}));
+    assert_eq!(json["chatUnread"], json!({"internal": 4, "work": 2, "live": true}));
     assert_eq!(json["badgeTotal"], 7);
 }
 

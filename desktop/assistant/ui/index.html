@@ -195,7 +195,6 @@
   .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 20px; margin: 16px auto; max-width: 460px; box-shadow: var(--shadow); text-align: center; }
   .panel img { width: 52px; height: 52px; border-radius: 14px; margin-bottom: 10px; }
   .panel h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; overflow-wrap: anywhere; }
-  .panel h2.msg { font-size: 15px; font-weight: 600; }
   .panel p { margin: 6px 0; color: var(--text-sub); font-size: 13.5px; overflow-wrap: anywhere; }
   .panel .actions-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
   .panel .actions-row .primary, .panel .actions-row .ghost { margin: 0; }
@@ -294,8 +293,8 @@
   <nav class="tabs" role="tablist" id="tabs" aria-label="Khu vực"></nav>
   <div class="drag" aria-hidden="true"></div>
   <div class="actions">
-    <button class="case-back" id="caseBack" title="Quay lại" aria-label="Quay lại" hidden><svg class="i" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg><span class="lbl">Quay lại</span></button>
-    <button class="icon-btn" id="openWeb" title="Mở ERP" aria-label="Mở ERP"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+    <button class="case-back" id="caseBack" title="Quay lại danh sách thông báo" aria-label="Quay lại danh sách thông báo" hidden><svg class="i" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg><span class="lbl">Quay lại</span></button>
+    <button class="icon-btn" id="openWeb" title="Mở SVN ERP trên trình duyệt" aria-label="Mở SVN ERP trên trình duyệt"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
     <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
     <button class="icon-btn" id="largeBtn" hidden></button>
     <button class="icon-btn" id="settingsBtn" title="Cài đặt" aria-label="Cài đặt" aria-expanded="false" aria-controls="settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -305,10 +304,10 @@
 <div class="modal" id="switchModal" role="dialog" aria-modal="true" aria-labelledby="switchTitle" aria-describedby="switchText" hidden>
   <div class="dialog">
     <div class="ring" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg></div>
-    <h2 id="switchTitle">Chuyển trợ lý sang <span id="switchTo"></span>?</h2>
-    <p id="switchText">Tài khoản <strong id="switchFrom"></strong> sẽ ngừng nhận trên máy này.</p>
+    <h2 id="switchTitle">Chuyển trợ lý sang tài khoản mới?</h2>
+    <p id="switchText">Chuyển trợ lý từ <strong id="switchFrom"></strong> sang <strong id="switchTo"></strong>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này.</p>
     <div class="buttons">
-      <button class="ghost" id="switchKeep">Huỷ</button>
+      <button class="ghost" id="switchKeep">Giữ như cũ</button>
       <button class="primary" id="switchAccept">Chuyển</button>
     </div>
   </div>
@@ -529,7 +528,7 @@
     if (p) {
       var pinned = p.pinned === true;
       pin.setAttribute('aria-pressed', String(pinned));
-      pin.title = pinned ? 'Bỏ ghim khung' : 'Ghim khung';
+      pin.title = pinned ? 'Bỏ ghim khung' : 'Ghim khung (không tự thu khi bấm ra ngoài)';
       pin.setAttribute('aria-label', pinned ? 'Bỏ ghim khung' : 'Ghim khung');
       var isLarge = p.large === true;
       if (large.getAttribute('data-large') !== String(isLarge)) {
@@ -587,8 +586,8 @@
     box.hidden = !version || version === dismissedUpdated;
     if (box.hidden) return;
     box.appendChild(el('span', { html: ICONS.check, style: 'display:contents', 'aria-hidden': 'true' }));
-    box.appendChild(el('span', { text: 'Đã cập nhật lên bản ' + version }));
-    box.appendChild(el('button', { id: 'dismissUpdatedBtn', title: 'Ẩn', 'aria-label': 'Ẩn', html: ICONS.close, onclick: function () {
+    box.appendChild(el('span', { text: 'Đã cập nhật trợ lý lên bản ' + version }));
+    box.appendChild(el('button', { id: 'dismissUpdatedBtn', title: 'Ẩn', 'aria-label': 'Ẩn thông báo đã cập nhật', html: ICONS.close, onclick: function () {
       dismissedUpdated = version;
       post({ cmd: 'dismissUpdated' });
       render();
@@ -601,7 +600,7 @@
     if (state.linked && state.paused && state.pausedUntil && state.switching !== true) {
       banner.hidden = false;
       var until = new Date(state.pausedUntil * 1000);
-      banner.appendChild(el('span', { text: 'Tạm dừng báo tới ' + untilLabel(state.pausedUntil) }));
+      banner.appendChild(el('span', { text: 'Đang tạm dừng báo tới ' + untilLabel(state.pausedUntil) + '. Thông báo vẫn được ghi vào danh sách.' }));
       banner.appendChild(el('button', { text: 'Báo lại', onclick: function () { post({ cmd: 'resume' }); } }));
     } else {
       banner.hidden = true;
@@ -624,7 +623,7 @@
       return;
     }
     if (!category.hasMore) {
-      if (category.items.length > 30) list.appendChild(el('div', { class: 'more end', text: 'Đã hiện hết' }));
+      if (category.items.length > 30) list.appendChild(el('div', { class: 'more end', text: 'Đã hiện hết thông báo' }));
       return;
     }
     var stalled = requested[category.id] === category.items.length;
@@ -656,7 +655,8 @@
     if (!state.linked) { renderLinkPanel(list); return; }
     markAll.disabled = !(category.unread > 0);
     if (category.items.length === 0) {
-      list.appendChild(el('div', { class: 'empty' }, [el('div', { class: 'ring', html: ICONS.inbox }), el('strong', { text: category.id === 'notification' ? 'Chưa có thông báo' : 'Chưa có tin nhắn' })]));
+      var hint = { notification: 'Giao việc, duyệt hồ sơ, lịch điều xe… sẽ hiện ở đây.', chat: 'Tin nhắn chat công ty, 1-1 và nhóm sẽ hiện ở đây.', work_chat: 'Tin nhắn trong công việc, dự án và khi bạn được nhắc tên sẽ hiện ở đây.' }[category.id] || '';
+      list.appendChild(el('div', { class: 'empty' }, [el('div', { class: 'ring', html: ICONS.inbox }), el('strong', { text: 'Chưa có thông báo nào' }), el('span', { text: hint })]));
       return;
     }
     var now = new Date(state.nowSecs * 1000);
@@ -687,15 +687,16 @@
     var link = state.link || { state: 'idle' };
     var panel = el('div', { class: 'panel' }, [el('img', { src: LOGO, alt: '' })]);
     if (link.state === 'waiting') {
-      panel.appendChild(el('h2', { text: 'Xác nhận trên web' }));
-      panel.appendChild(el('p', { text: 'Mã phải khớp với mã trên web.' }));
+      panel.appendChild(el('h2', { text: 'Đang chờ bạn đồng ý trên web' }));
+      panel.appendChild(el('p', { text: 'Trình duyệt đã mở trang xác nhận. Kiểm tra mã dưới đây khớp với mã trên trang rồi bấm “Đồng ý”.' }));
       panel.appendChild(el('div', { class: 'code', text: link.userCode || '' }));
       panel.appendChild(el('div', {}, [
-        el('button', { class: 'ghost', id: 'relinkBtn', text: 'Mở lại', onclick: function () { post({ cmd: 'link' }); } }),
+        el('button', { class: 'ghost', id: 'relinkBtn', text: 'Mở lại trang xác nhận', onclick: function () { post({ cmd: 'link' }); } }),
         el('button', { class: 'ghost', id: 'cancelLinkBtn', text: 'Huỷ', onclick: function () { post({ cmd: 'cancelLink' }); } })
       ]));
     } else {
       panel.appendChild(el('h2', { text: 'Liên kết tài khoản SVN ERP' }));
+      panel.appendChild(el('p', { text: 'Trợ lý sẽ báo thông báo, chat nội bộ và chat công việc của bạn ngay khi bạn không mở web. Bấm vào thông báo để mở đúng sự kiện.' }));
       if (link.state === 'failed') panel.appendChild(el('p', { class: 'error', text: link.message || 'Liên kết không thành công.' }));
       panel.appendChild(el('button', { class: 'primary', id: 'linkBtn', text: link.state === 'failed' ? 'Thử lại' : 'Liên kết tài khoản', onclick: function () { post({ cmd: 'link' }); } }));
     }
@@ -707,10 +708,11 @@
     var box = $('chat');
     box.textContent = '';
     box.appendChild(el('div', { class: 'panel card', role: 'status' }, [
+      el('div', { class: 'kicker', text: 'Hồ sơ quy trình' }),
       el('div', { class: 'spin big', 'aria-hidden': 'true' }),
       el('p', { text: 'Đang mở hồ sơ…' }),
       el('div', { class: 'actions-row' }, [
-        el('button', { class: 'ghost', id: 'caseBrowserBtn', text: 'Mở trên web', onclick: function () { post({ cmd: 'openInBrowser' }); } }),
+        el('button', { class: 'ghost', id: 'caseBrowserBtn', text: 'Mở bằng trình duyệt', onclick: function () { post({ cmd: 'openInBrowser' }); } }),
         el('button', { class: 'ghost', id: 'caseCloseBtn', text: 'Quay lại', onclick: function () { post({ cmd: 'closeCase' }); } })
       ])
     ]));
@@ -723,11 +725,13 @@
     var p = panelOf() || {};
     var chat = p.chat && typeof p.chat === 'object' ? p.chat : { state: 'loading' };
     if (!state.linked || chat.state === 'unlinked') { renderLinkPanel(box); return; }
+    var label = tabDef(tab) ? tabDef(tab).full : 'Chat';
     var card = el('div', { class: 'panel card' });
-    var openInBrowser = el('button', { class: 'ghost', id: 'openInBrowserBtn', text: 'Mở trên web', onclick: function () { post({ cmd: 'openInBrowser' }); } });
+    var openInBrowser = el('button', { class: 'ghost', id: 'openInBrowserBtn', text: 'Mở bằng trình duyệt', onclick: function () { post({ cmd: 'openInBrowser' }); } });
     if (chat.state === 'failed') {
       card.appendChild(el('div', { class: 'ring bad', html: ICONS.alert }));
-      card.appendChild(el('h2', { class: 'msg', text: chat.message || 'Không mở được chat' }));
+      card.appendChild(el('h2', { text: 'Chưa mở được ' + label.toLowerCase() }));
+      card.appendChild(el('p', { text: chat.message || 'Không tải được trang chat. Kiểm tra mạng rồi thử lại.' }));
       card.appendChild(el('div', { class: 'actions-row' }, [
         el('button', { class: 'primary', id: 'chatRetryBtn', text: 'Thử lại', onclick: function () { post({ cmd: 'chatRetry' }); } }),
         openInBrowser
@@ -735,14 +739,17 @@
     } else if (chat.state === 'unavailable') {
       var installing = chat.installing === true;
       card.appendChild(el('div', { class: 'ring warn', html: ICONS.download }));
-      card.appendChild(el('h2', { text: 'Thiếu WebView2' }));
+      card.appendChild(el('h2', { text: 'Chưa mở được chat trong trợ lý' }));
+      card.appendChild(el('p', { text: 'Máy này chưa có thành phần WebView2 để mở chat ngay trong trợ lý.' }));
+      if (chat.message) card.appendChild(el('p', { class: 'error', text: chat.message }));
       var install = installing
         ? el('button', { class: 'primary', id: 'installBtn', disabled: true, 'aria-busy': 'true' }, [el('span', { class: 'spin', 'aria-hidden': 'true' }), el('span', { text: 'Đang cài WebView2…' })])
-        : el('button', { class: 'primary', id: 'installBtn', text: 'Cài WebView2', onclick: function () { post({ cmd: 'installWebView' }); } });
+        : el('button', { class: 'primary', id: 'installBtn', text: 'Thử cài lại', onclick: function () { post({ cmd: 'installWebView' }); } });
       card.appendChild(el('div', { class: 'actions-row' }, [install, openInBrowser]));
     } else {
       // 'loading', hoặc 'ready' trong chốc lát trước khi app đặt trang chat vào chỗ.
       card.setAttribute('role', 'status');
+      card.appendChild(el('div', { class: 'kicker', text: label }));
       card.appendChild(el('div', { class: 'spin big', 'aria-hidden': 'true' }));
       card.appendChild(el('p', { text: 'Đang mở chat…' }));
     }
@@ -765,39 +772,40 @@
       el('h1', { text: 'Cài đặt' })
     ]));
     if (state.linked) {
-      var alerts = el('div', { class: 'group' }, [el('h2', { text: 'Thông báo Windows' })]);
+      var alerts = el('div', { class: 'group' }, [el('h2', { text: 'Hiện thông báo Windows cho' })]);
       state.categories.forEach(function (category) {
         alerts.appendChild(toggle('alert-' + category.id, category.label, category.alert !== false, function (value) { post({ cmd: 'setAlert', category: category.id, enabled: value }); }));
       });
       box.appendChild(alerts);
 
       var pause = el('div', { class: 'group' }, [el('h2', { text: 'Tạm dừng báo' })]);
-      if (state.paused) pause.appendChild(el('div', { class: 'pause-note', text: 'Tạm dừng tới ' + (state.pausedUntil ? untilLabel(state.pausedUntil) : '…') }));
+      if (state.paused) pause.appendChild(el('div', { class: 'pause-note', text: 'Đang tạm dừng. Thông báo vẫn vào danh sách.' }));
       var chips = el('div', { class: 'chips' });
       chips.appendChild(el('button', { id: 'pause1h', text: '1 giờ', onclick: function () { post({ cmd: 'pauseMinutes', minutes: 60 }); } }));
       chips.appendChild(el('button', { id: 'pauseMorning', text: 'Tới sáng mai', onclick: function () {
         var now = new Date(); var morning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8, 0, 0);
         post({ cmd: 'pauseUntil', ts: Math.floor(morning.getTime() / 1000) });
       } }));
-      if (state.paused) chips.appendChild(el('button', { id: 'resumeNow', text: 'Báo lại', onclick: function () { post({ cmd: 'resume' }); } }));
+      if (state.paused) chips.appendChild(el('button', { id: 'resumeNow', text: 'Báo lại ngay', onclick: function () { post({ cmd: 'resume' }); } }));
       pause.appendChild(chips);
       box.appendChild(pause);
     }
     var general = el('div', { class: 'group' }, [el('h2', { text: 'Chung' })]);
     general.appendChild(toggle('autostart', 'Tự chạy khi bật máy', state.autostart === true, function (value) { post({ cmd: 'setAutostart', enabled: value }); }));
+    general.appendChild(toggle('shake', 'Rung khi có tin mới', state.shake !== false, function (value) { post({ cmd: 'setShake', enabled: value }); }));
     general.appendChild(el('button', { class: 'row-btn', id: 'shortcutBtn', onclick: function () { post({ cmd: 'createShortcut' }); } }, [
       el('span', { html: ICONS.shortcut, style: 'display:contents' }),
-      el('span', { text: 'Tạo shortcut Desktop' })
+      el('span', { text: 'Tạo lại shortcut SVN ERP ngoài Desktop' })
     ]));
     box.appendChild(general);
     if (state.linked) {
       var account = el('div', { class: 'group' }, [el('h2', { text: 'Tài khoản' })]);
       account.appendChild(el('div', { class: 'account' }, [
         el('span', { class: 'avatar', text: initials(state.accountName) }),
-        el('span', { class: 'who' }, [el('strong', { text: state.accountName || 'Đã liên kết' })])
+        el('span', { class: 'who' }, [el('strong', { text: state.accountName || 'Đã liên kết tài khoản' }), el('span', { text: 'Máy này đang nhận thông báo của tài khoản' })])
       ]));
-      account.appendChild(el('button', { class: 'danger', id: 'unlinkBtn', text: 'Gỡ liên kết', onclick: function () {
-        if (!isMock && !window.confirm('Gỡ liên kết và xoá thông báo trên máy này?')) return;
+      account.appendChild(el('button', { class: 'danger', id: 'unlinkBtn', text: 'Gỡ liên kết máy này', onclick: function () {
+        if (!isMock && !window.confirm('Gỡ liên kết máy này? Danh sách thông báo trên máy sẽ bị xoá và bạn không còn nhận thông báo ở đây.')) return;
         post({ cmd: 'unlink' });
       } }));
       box.appendChild(account);
@@ -805,6 +813,7 @@
     var app = el('div', { class: 'group' }, [el('h2', { text: 'Trợ lý' })]);
     renderUpdate(app);
     app.appendChild(el('div', { class: 'sep' }));
+    app.appendChild(el('p', { class: 'note', text: 'Thoát hẳn trợ lý trên máy này: biểu tượng nổi biến mất và bạn không nhận thông báo cho tới khi mở lại.' }));
     app.appendChild(el('button', { class: 'danger', id: 'quitBtn', onclick: function () { post({ cmd: 'quit' }); } }, [el('span', { html: ICONS.power, style: 'display:contents' }), el('span', { text: 'Thoát trợ lý' })]));
     box.appendChild(app);
     box.scrollTop = scrollTop;
@@ -817,15 +826,15 @@
     var p = panelOf();
     var current = (update && update.current) || (p && p.version) || '';
     if (!update) {
-      if (current) group.appendChild(el('div', { class: 'version', text: 'Bản ' + current }));
+      if (current) group.appendChild(el('div', { class: 'version', text: 'Phiên bản đang chạy: ' + current }));
       return;
     }
     var latest = update.latest || '';
-    group.appendChild(el('div', { class: 'version', text: 'Bản ' + (current || '—') + ' · Mới nhất ' + (latest || '—') }));
+    group.appendChild(el('div', { class: 'version', text: 'Phiên bản đang chạy: ' + (current || '—') + ' · Bản mới nhất: ' + (latest || '—') }));
     var st = update.state;
     var message = update.message || '';
     var shown = latest || 'mới';
-    var text = { checking: 'Đang kiểm tra…', downloading: 'Đang tải bản ' + shown + '…', waiting: 'Sẽ cài khi rảnh tay', installing: 'Đang cài…', upToDate: 'Đã mới nhất' }[st] || '';
+    var text = { checking: 'Đang kiểm tra…', downloading: 'Đang tải bản ' + shown + '…', waiting: 'Đã tải bản ' + shown + ', sẽ cài khi bạn rảnh tay', installing: 'Đang cài bản ' + shown + ', trợ lý sẽ tự mở lại', upToDate: 'Đang dùng bản mới nhất' }[st] || '';
     if (st === 'failed') text = message || 'Chưa cập nhật được';
     var busy = UPDATE_BUSY[st] === true;
     var status = el('span', { class: 'update-status' + (st === 'failed' ? ' bad' : st === 'upToDate' ? ' good' : ''), role: 'status' }, [
@@ -834,7 +843,7 @@
     ]);
     group.appendChild(el('div', { class: 'update-row' }, [
       status,
-      el('button', { class: 'ghost', id: 'checkUpdateBtn', text: 'Kiểm tra cập nhật', disabled: busy, onclick: function () { post({ cmd: 'checkUpdate' }); } })
+      el('button', { class: 'ghost', id: 'checkUpdateBtn', text: 'Kiểm tra bản mới', disabled: busy, onclick: function () { post({ cmd: 'checkUpdate' }); } })
     ]));
     if (message && st !== 'failed') group.appendChild(el('p', { class: 'update-msg', text: message }));
   }
@@ -844,12 +853,11 @@
     var text = $('statusText');
     // Bản app cũ không có `connection`: suy từ `connected` như trước.
     var connection = typeof state.connection === 'string' ? state.connection : (state.connected ? 'connected' : 'offline');
-    if (!state.linked) { footer.className = ''; text.textContent = 'Chưa liên kết'; return; }
-    footer.className = connection === 'connected' ? 'online' : connection === 'idle' ? '' : 'retry';
+    if (!state.linked || connection === 'idle') { footer.className = ''; text.textContent = 'Chưa liên kết tài khoản'; return; }
+    footer.className = connection === 'connected' ? 'online' : 'retry';
     text.textContent = connection === 'connected' ? 'Đã kết nối' + (state.accountName ? ' · ' + state.accountName : '')
       : connection === 'connecting' ? 'Đang kết nối…'
-      : connection === 'idle' ? 'Chưa kết nối'
-      : 'Mất kết nối';
+      : 'Mất kết nối, đang kết nối lại…';
   }
 
   buildTabs();
@@ -896,7 +904,7 @@
     $('switchAccept').disabled = locked;
     $('switchKeep').disabled = locked;
     $('switchAccept').textContent = locked && switchAccepted ? 'Đang chuyển…' : 'Chuyển';
-    // Focus mặc định vào "Huỷ" để Enter không đổi nhầm tài khoản.
+    // Focus mặc định vào "Giữ như cũ" để Enter không đổi nhầm tài khoản.
     if (!wasOpen && !locked) $('switchKeep').focus();
   }
 
@@ -969,6 +977,7 @@
     if (command.cmd === 'pauseUntil') { m.paused = true; m.pausedUntil = command.ts; }
     if (command.cmd === 'resume') { m.paused = false; m.pausedUntil = null; }
     if (command.cmd === 'setAutostart') m.autostart = command.enabled;
+    if (command.cmd === 'setShake') m.shake = command.enabled;
     if (command.cmd === 'unlink') { m.linked = false; m.link = { state: 'idle' }; }
     if (command.cmd === 'link') { m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (command.cmd === 'cancelLink') m.link = { state: 'idle' };
@@ -1064,7 +1073,7 @@
   if (isMock) {
     var m = window.__mock = mockData();
     var scenario = params.get('scenario') || '';
-    var chatStates = { 'chat-loading': { state: 'loading' }, 'chat-failed': { state: 'failed', message: 'Không tải được chat (lỗi 502)' }, 'chat-unavailable': { state: 'unavailable' }, 'chat-installing': { state: 'unavailable', installing: true }, 'chat-ready': { state: 'ready' } };
+    var chatStates = { 'chat-loading': { state: 'loading' }, 'chat-failed': { state: 'failed', message: 'Không tải được trang chat (mã lỗi 502). Máy chủ đang bận, thử lại sau ít phút.' }, 'chat-unavailable': { state: 'unavailable' }, 'chat-installing': { state: 'unavailable', installing: true }, 'chat-ready': { state: 'ready' } };
     if (scenario === 'unlinked') m.linked = false;
     if (scenario === 'waiting') { m.linked = false; m.link = { state: 'waiting', userCode: 'WXYZ-2345', verifyUrl: '' }; }
     if (scenario === 'failed') { m.linked = false; m.link = { state: 'failed', message: 'Mã liên kết đã hết hạn. Hãy thử lại.' }; }
@@ -1078,7 +1087,7 @@
       'update-waiting': { latest: '0.5.0', state: 'waiting', message: null },
       'update-installing': { latest: '0.5.0', state: 'installing', message: null },
       'update-uptodate': { latest: null, state: 'upToDate', message: 'Máy chủ chưa có bản phát hành.' },
-      'update-failed': { latest: '0.5.0', state: 'failed', message: 'Chữ ký bản 0.5.0 không khớp' }
+      'update-failed': { latest: '0.5.0', state: 'failed', message: 'Không tải được bản 0.5.0: chữ ký tệp không khớp. Sẽ thử lại sau.' }
     };
     if (scenario === 'updated') m.updatedTo = '0.4.0';
     if (scenario === 'switch') m.switchRequest = { from: 'Nguyễn Văn A', to: 'Trần Thị B' };
