@@ -134,8 +134,11 @@ describe('Panel "Thông tin hội thoại"', () => {
     expect(api.shared).toHaveBeenCalledWith('c1', 'file', { limit: 3 });
     expect(api.shared).toHaveBeenCalledWith('c1', 'link', { limit: 3 });
 
+    // Bấm tệp PDF: mở khung xem trước ngay trong trang (có nút Tải về), không mở tab mới.
     fireEvent.click(screen.getByText('bao-cao-3.pdf'));
-    await waitFor(() => expect(window.open).toHaveBeenCalledWith('https://kho.test/file-3', '_blank', 'noopener,noreferrer'));
+    const dialog = await screen.findByRole('dialog', { name: 'Xem trước bao-cao-3.pdf' });
+    await waitFor(() => expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe('https://kho.test/file-3'));
+    expect(within(dialog).getByRole('button', { name: 'Tải về' })).toBeTruthy();
   });
 
   it('mục trống và lỗi tải có thông báo, lỗi thì thử lại được', async () => {

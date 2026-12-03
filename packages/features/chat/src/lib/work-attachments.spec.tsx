@@ -38,17 +38,15 @@ describe('WorkMessageAttachments (tệp đính kèm trong chat công việc)', (
     expect(container.querySelector('[class*="imagesSingle"]')).not.toBeNull();
   });
 
-  it('Word, Excel, PowerPoint có nút xem trước mở trang Tài liệu ở tab mới; PDF không có nút này', async () => {
+  it('Word, Excel và PDF đều có nút Xem mở khung xem trước ngay trong trang (không còn liên kết sang tab mới)', async () => {
     info.mockImplementation(async (id: string) =>
       id === 'w'
         ? file('w', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Hợp đồng.docx')
         : file('p', 'application/pdf', 'Bảng giá.pdf'),
     );
     render(<WorkMessageAttachments documentIds={['w', 'p']} />);
-    const link = await screen.findByRole('link', { name: 'Xem Hợp đồng.docx trong Tài liệu' });
-    expect(link.getAttribute('href')).toBe('/modules/workspace#documents/w');
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(screen.queryByRole('link', { name: /Bảng giá\.pdf/ })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Xem Hợp đồng.docx' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Hợp đồng\.docx/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Xem Bảng giá.pdf' })).toBeTruthy();
   });
 

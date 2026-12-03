@@ -1,7 +1,8 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { Download, Eye, ExternalLink } from 'lucide-react';
+import { downloadFromUrl, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
+import { Download, Eye } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fileIcon, ImageLightbox } from './attachments';
 import { formatBytes } from './chat-model';
@@ -14,7 +15,6 @@ import {
   type WorkAttachmentInfo,
 } from './work-chat-attachments';
 
-import { downloadFromUrl } from '@enterprise-platform/shared-ui';
 /** Thông tin các tài liệu đính kèm của một tin (cùng thứ tự); phần tử `undefined` là đang hỏi máy chủ. */
 function useWorkAttachments(ids: readonly string[]): readonly (WorkAttachmentInfo | undefined)[] {
   const [infos, setInfos] = useState<ReadonlyMap<string, WorkAttachmentInfo>>(new Map());
@@ -74,6 +74,24 @@ const viewOf = (info: WorkAttachmentInfo): ChatAttachmentView => ({
   isImage: info.isImage,
 });
 
+const previewFileOf = (info: WorkAttachmentInfo): PreviewFile => ({
+  id: info.id,
+  fileName: info.fileName,
+  contentType: info.contentType,
+  sizeBytes: info.sizeBytes ?? undefined,
+});
+
+/** PDF, văn bản, ảnh có URL xem trước (inline); Word, Excel, CSV, video, âm thanh lấy URL tải về để trình duyệt dựng. */
+const resolveWorkPreview = async (file: PreviewFile) => ({
+  downloadUrl: await workAttachmentUrl(file.id, canPreviewInBrowser(file.contentType) ? 'preview' : 'download'),
+  fileName: file.fileName,
+  contentType: file.contentType,
+});
+
+const downloadWorkFile = async (file: PreviewFile) => {
+  downloadFromUrl(await workAttachmentUrl(file.id, 'download'), file.fileName);
+};
+
 async function openIn(info: WorkAttachmentInfo, mode: 'preview' | 'download'): Promise<void> {
   const url = await workAttachmentUrl(info.id, mode);
   if (mode === 'download') downloadFromUrl(url, info.fileName);
@@ -89,7 +107,7 @@ function ImageThumb({ info, onOpen }: { info: WorkAttachmentInfo; onOpen: (url: 
   );
 }
 
-function FileCard({ info }: { info: WorkAttachmentInfo }) {
+function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: WorkAttachmentInfo) => void }) {
   const [failed, setFailed] = useState(false);
   const Icon = fileIcon(info.contentType);
   const open = (mode: 'preview' | 'download') => {
@@ -100,44 +118,29 @@ function FileCard({ info }: { info: WorkAttachmentInfo }) {
     return (
       <div className={styles.fileChip} title="Tài liệu đã bị xoá hoặc bạn không còn quyền xem">
         <Icon aria-hidden="true" />
-        <span style={{ minWidth: 0 }}>
+        <span className={styles.fileText}>
           <span className={styles.fileName}>{info.fileName}</span>
-          <br />
           <span className={styles.fileSize}>Không còn truy cập được</span>
         </span>
       </div>
     );
   }
-  const previewable = canPreviewInBrowser(info.contentType);
-  const office = isOfficeDocument(info.contentType);
+  const previewable = Boolean(previewKindOf(info.fileName, info.contentType));
   return (
     <div className={styles.fileChip} style={{ cursor: 'default' }}>
       <Icon aria-hidden="true" />
-      <span style={{ minWidth: 0, flex: 1 }}>
+      <span className={styles.fileText}>
         <span className={styles.fileName} title={info.fileName}>
           {info.fileName}
         </span>
-        <br />
         <span className={failed ? `${styles.fileSize} ${styles.pendingError}` : styles.fileSize} role={failed ? 'alert' : undefined}>
           {failed ? 'Không mở được tệp, thử lại.' : info.sizeBytes ? formatBytes(info.sizeBytes) : ''}
         </span>
       </span>
       {previewable ? (
-        <button type="button" className={styles.iconButton} aria-label={`Xem ${info.fileName}`} title="Xem tệp" onClick={() => open('preview')}>
+        <button type="button" className={styles.iconButton} aria-label={`Xem ${info.fileName}`} title="Xem trước" onClick={() => onView(info)}>
           <Eye aria-hidden="true" />
         </button>
-      ) : null}
-      {office ? (
-        <a
-          className={styles.iconButton}
-          href={workDocumentHref(info.id)}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Xem ${info.fileName} trong Tài liệu`}
-          title="Xem trước trong trang Tài liệu (tab mới)"
-        >
-          <ExternalLink aria-hidden="true" />
-        </a>
       ) : null}
       <button type="button" className={styles.iconButton} aria-label={`Tải ${info.fileName}`} title="Tải về" onClick={() => open('download')}>
         <Download aria-hidden="true" />
@@ -154,6 +157,7 @@ function FileCard({ info }: { info: WorkAttachmentInfo }) {
 export function WorkMessageAttachments({ documentIds }: { documentIds: readonly string[] }) {
   const infos = useWorkAttachments(documentIds);
   const [preview, setPreview] = useState<{ url: string; info: WorkAttachmentInfo } | null>(null);
+  const { preview: filePreview, openPreview } = useFilePreview(resolveWorkPreview, downloadWorkFile);
   if (documentIds.length === 0) return null;
   const images = infos.filter((info): info is WorkAttachmentInfo => Boolean(info && info.isImage && !info.unavailable));
   const files = infos.filter((info): info is WorkAttachmentInfo => Boolean(info && !(info.isImage && !info.unavailable)));
@@ -170,7 +174,7 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
       {files.length > 0 || loading > 0 ? (
         <div className={styles.files}>
           {files.map((info) => (
-            <FileCard key={info.id} info={info} />
+            <FileCard key={info.id} info={info} onView={(target) => openPreview(files.map(previewFileOf), target.id)} />
           ))}
           {Array.from({ length: loading }, (_, index) => (
             <div key={`loading-${index}`} className={styles.fileChip} aria-busy="true">
@@ -180,6 +184,7 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
         </div>
       ) : null}
       {preview ? <ImageLightbox url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} /> : null}
+      {filePreview}
     </div>
   );
 }

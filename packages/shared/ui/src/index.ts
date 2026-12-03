@@ -25,3 +25,5 @@ export * from './lib/sheet/sheet-preview';
 export * from './lib/sheet/spreadsheet-preview';
 export * from './lib/color-picker';
 export * from './lib/download-file';
+export * from './lib/file-preview/file-preview-dialog';
+export * from './lib/file-preview/preview-kind';

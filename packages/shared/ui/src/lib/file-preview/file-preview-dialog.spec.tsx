@@ -3,13 +3,11 @@ import { Workbook } from 'exceljs';
 import { useState } from 'react';
 import { TextDecoder as NodeTextDecoder, TextEncoder as NodeTextEncoder } from 'util';
 import { renderAsync } from 'docx-preview';
-import { getProcedureAttachmentPreviewTicket } from '../procedure-api';
 import { FilePreviewDialog, useFilePreview, type PreviewFile } from './file-preview-dialog';
 
-jest.mock('../procedure-api', () => ({ getProcedureAttachmentPreviewTicket: jest.fn() }));
 jest.mock('docx-preview', () => ({ renderAsync: jest.fn().mockResolvedValue(undefined) }));
 
-const ticketFor = getProcedureAttachmentPreviewTicket as jest.MockedFunction<typeof getProcedureAttachmentPreviewTicket>;
+const ticketFor = jest.fn<Promise<{ downloadUrl: string; expiresInSeconds: number; fileName: string; contentType: string }>, [string, string]>();
 const docx = renderAsync as jest.MockedFunction<typeof renderAsync>;
 
 // jsdom không có sẵn TextDecoder/TextEncoder; trình duyệt thật thì có.
@@ -63,7 +61,7 @@ function open(files: readonly PreviewFile[], startIndex = 0) {
   const onClose = jest.fn();
   function Harness() {
     const [index, setIndex] = useState(startIndex);
-    return <FilePreviewDialog files={files} index={index} onIndexChange={setIndex} onClose={onClose} />;
+    return <FilePreviewDialog files={files} index={index} onIndexChange={setIndex} onClose={onClose} resolveTicket={(target) => ticketFor(String(target['instanceId']), target.id)} />;
   }
   render(<Harness />);
   return { onClose };
@@ -235,17 +233,6 @@ describe('FilePreviewDialog', () => {
     expect(screen.queryByRole('link', { name: 'Tải về' })).toBeNull();
   });
 
-  it('server chưa có đường xem trước (API cũ): dùng downloadUrl của danh sách, không mất tính năng', async () => {
-    ticketFor.mockRejectedValue(new Error('HTTP 404'));
-    open([file({ id: 'f-1', fileName: 'a.pdf', contentType: 'application/pdf' })]);
-    const frame = await waitFor(() => {
-      const found = document.querySelector('iframe');
-      expect(found).toBeTruthy();
-      return found as HTMLIFrameElement;
-    });
-    expect(frame.getAttribute('src')).toBe('https://kho.test/download/f-1');
-  });
-
   describe('chuyển tệp, đóng khung, bàn phím', () => {
     const files = [
       file({ id: 'n-1', fileName: 'mot.pdf', contentType: 'application/pdf' }),
@@ -330,7 +317,7 @@ describe('FilePreviewDialog', () => {
       trigger.focus();
       document.body.style.overflow = 'auto';
       lastFiles = [files[0]];
-      const { unmount } = render(<FilePreviewDialog files={[files[0]]} index={0} onIndexChange={jest.fn()} onClose={jest.fn()} />);
+      const { unmount } = render(<FilePreviewDialog files={[files[0]]} index={0} onIndexChange={jest.fn()} onClose={jest.fn()} resolveTicket={(target) => ticketFor(String(target['instanceId']), target.id)} />);
       expect(document.body.style.overflow).toBe('hidden');
       expect(document.activeElement).toBe(screen.getByRole('dialog'));
       unmount();
@@ -338,6 +325,28 @@ describe('FilePreviewDialog', () => {
       expect(document.activeElement).toBe(trigger);
       trigger.remove();
     });
+  });
+});
+
+describe('FilePreviewDialog: nút Tải về tự xin URL (onDownload)', () => {
+  it('tệp chưa có downloadUrl nhưng có onDownload: vẫn có nút Tải về và bấm thì gọi đúng tệp', async () => {
+    serveTickets();
+    const pdf = file({ id: 'd-1', fileName: 'bao-cao.pdf', contentType: 'application/pdf', downloadUrl: undefined });
+    lastFiles = [pdf];
+    const onDownload = jest.fn();
+    render(
+      <FilePreviewDialog
+        files={[pdf]}
+        index={0}
+        onIndexChange={jest.fn()}
+        onClose={jest.fn()}
+        resolveTicket={(target) => ticketFor(String(target['instanceId']), target.id)}
+        onDownload={onDownload}
+      />,
+    );
+    const button = within(screen.getByRole('dialog')).getByRole('button', { name: 'Tải về' });
+    fireEvent.click(button);
+    expect(onDownload).toHaveBeenCalledWith(expect.objectContaining({ id: 'd-1', fileName: 'bao-cao.pdf' }));
   });
 });
 
@@ -350,7 +359,7 @@ describe('useFilePreview', () => {
     ];
     lastFiles = files;
     function Host() {
-      const { preview, openPreview } = useFilePreview();
+      const { preview, openPreview } = useFilePreview((target) => ticketFor(String(target['instanceId']), target.id));
       return (
         <>
           <button type="button" onClick={() => openPreview(files, 'h-2')}>
