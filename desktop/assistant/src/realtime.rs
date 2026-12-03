@@ -144,7 +144,8 @@ pub struct Backoff {
     attempt: u32,
 }
 
-pub const BACKOFF_MAX_MS: u64 = 60_000;
+/// Chờ nối lại tối đa 30 giây (và nối lại ngay khi máy thức dậy / có mạng lại, xem `Command::Reconnect`).
+pub const BACKOFF_MAX_MS: u64 = 30_000;
 
 impl Backoff {
     /// `random` trong [0, 1).
@@ -165,12 +166,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nho_cho_tang_dan_va_khong_vuot_60_giay() {
+    fn nho_cho_tang_dan_va_khong_vuot_30_giay() {
         let mut backoff = Backoff::default();
         let tops: Vec<u64> = (0..10).map(|_| backoff.next_delay_ms(0.999)).collect();
         assert_eq!(&tops[..4], &[999, 1999, 3998, 7996]);
         assert!(tops.iter().all(|d| *d <= BACKOFF_MAX_MS));
-        assert!(tops[6..].iter().all(|d| *d >= 59_000), "chạm trần 60 giây");
+        assert!(tops[5..].iter().all(|d| *d >= 29_000), "chạm trần 30 giây");
     }
 
     #[test]

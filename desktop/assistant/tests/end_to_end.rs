@@ -59,6 +59,7 @@ struct Srv {
     /// `POST …/link-codes/describe`: Some = trả tài khoản của mã; None = 404 (server chưa có endpoint).
     describe: Option<Value>,
     describes: usize,
+    describe_delay_ms: u64,
     /// `GET …/latest` (None = 503 chưa có bản).
     latest: Option<Value>,
     latest_hits: usize,
@@ -268,6 +269,7 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
         ("POST", "/api/auth/v1/desktop/link-codes/describe") => {
             let mut srv = state.lock().unwrap();
             srv.describes += 1;
+            delay_ms = srv.describe_delay_ms;
             match srv.describe.clone() {
                 Some(owner) => (200, owner),
                 None => (404, json!({"message": "không có"})),
@@ -1518,7 +1520,6 @@ fn cung_tai_khoan_thi_lien_ket_lai_im_lang() {
     harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
     wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
     assert!(harness.core().snapshot().switch_request.is_none(), "không hỏi");
-    assert_eq!(harness.rec.panel_requests.load(Ordering::SeqCst), 0);
     assert_eq!(server.state.lock().unwrap().polls, 1);
 }
 
@@ -1606,4 +1607,90 @@ fn mo_ta_ma_chi_co_user_id_thi_hoi_ghi_tai_khoan_moi_va_cung_id_thi_im_lang() {
     assert!(harness.core().snapshot().switch_request.is_none());
     // Mã sai/hết hạn (404): không tiêu thụ gì, vẫn hỏi.
     assert_eq!(server.state.lock().unwrap().describes, 1);
+}
+
+#[test]
+fn hop_hoi_hien_ngay_khi_mo_ta_cham_roi_cap_nhat_ten() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+        srv.describe_delay_ms = 1200;
+    });
+    let (harness, _) = linked_as_old(&server, "switch-fast-prompt");
+    let started = Instant::now();
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hộp hiện ngay", 2, || harness.core().snapshot().switch_request.is_some());
+    assert!(started.elapsed() < Duration::from_millis(600), "hộp hiện sau {:?}", started.elapsed());
+    assert_eq!(harness.core().snapshot().switch_request.unwrap().to, "tài khoản mới");
+    assert!(harness.rec.panel_requests.load(Ordering::SeqCst) >= 1);
+    wait_until("tên cập nhật khi mô tả về", 5, || harness.core().snapshot().switch_request.is_some_and(|r| r.to == "Trần Thị B"));
+}
+
+#[test]
+fn mo_ta_qua_3_giay_thi_bo_qua_van_chuyen_duoc() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+        srv.describe_delay_ms = 6000;
+    });
+    let (harness, _) = linked_as_old(&server, "switch-describe-timeout");
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hộp hiện", 2, || harness.core().snapshot().switch_request.is_some());
+    // Bấm Chuyển trước khi mô tả về: chuyển ngay, mô tả về muộn thì bỏ.
+    harness.core().send(Command::ConfirmSwitch(true));
+    wait_until("đã thay khoá", 5, || harness.tokens.load().as_deref() == Some(TOKEN));
+    assert!(harness.core().snapshot().switch_request.is_none());
+}
+
+#[test]
+fn bam_chuyen_doi_ma_ngay_va_noi_realtime_moi_ngay() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| {
+        srv.extra_tokens.push(old.clone());
+        srv.describe = Some(owner("u-new", "Trần Thị B"));
+        srv.token_user_id = Some("u-new".into());
+    });
+    let (harness, _) = linked_as_old(&server, "switch-fast");
+    // Hộp thư của tài khoản mới trên server.
+    server.state.lock().unwrap().missed = (0..3).map(|i| notice_seq(i, "notification")).collect();
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: false });
+    wait_until("hộp hiện", 5, || harness.core().snapshot().switch_request.as_ref().is_some_and(|r| r.to == "Trần Thị B"));
+    let connects = server.state.lock().unwrap().ws_connects;
+    let started = Instant::now();
+    harness.core().send(Command::ConfirmSwitch(true));
+    wait_until("đổi mã", 3, || harness.tokens.load().as_deref() == Some(TOKEN));
+    assert!(started.elapsed() < Duration::from_millis(1500), "đổi mã không chờ nhịp hỏi: {:?}", started.elapsed());
+    wait_until("đã kết nối bằng khoá mới", 5, || {
+        let snapshot = harness.core().snapshot();
+        snapshot.connection == "connected" && server.state.lock().unwrap().ws_auths.last().is_some_and(|a| a["deviceToken"] == TOKEN)
+    });
+    assert!(started.elapsed() < Duration::from_millis(3000), "nối realtime mới ngay: {:?}", started.elapsed());
+    assert!(server.state.lock().unwrap().ws_connects > connects);
+    // Nạp thông báo bỏ lỡ của tài khoản mới (danh sách cũ đã xoá).
+    wait_until("bù thông báo của tài khoản mới", 5, || harness.core().unread_total() == 3);
+}
+
+#[test]
+fn trang_thai_ket_noi_dang_ket_noi_roi_da_ket_noi_va_noi_lai_ngay_khi_thuc_day() {
+    let server = Server::start(|_| {});
+    let harness = Harness::with_token(&server, "reconnect", Some(TOKEN));
+    wait_until("đã kết nối", 10, || harness.core().snapshot().connection == "connected");
+    let before = server.state.lock().unwrap().ws_connects;
+    // Máy thức dậy: bỏ socket cũ, nối lại ngay (không chờ backoff).
+    harness.core().send(Command::Reconnect { force: true });
+    wait_until("nối lại", 3, || server.state.lock().unwrap().ws_connects > before);
+    wait_until("đã kết nối lại", 5, || harness.core().snapshot().connection == "connected");
+    // Đang kết nối tốt mà Windows báo có mạng: không làm gì.
+    let before = server.state.lock().unwrap().ws_connects;
+    harness.core().send(Command::Reconnect { force: false });
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(server.state.lock().unwrap().ws_connects, before);
+    // Mất kết nối rồi có mạng lại: nối lại ngay.
+    server.drop_connections();
+    wait_until("mất kết nối", 5, || harness.core().snapshot().connection == "offline");
+    let before = server.state.lock().unwrap().ws_connects;
+    harness.core().send(Command::Reconnect { force: false });
+    wait_until("nối lại ngay khi có mạng", 2, || server.state.lock().unwrap().ws_connects > before);
 }

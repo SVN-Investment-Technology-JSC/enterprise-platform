@@ -201,7 +201,14 @@ impl Api {
     /// endpoint (404...) hoặc lỗi → `None` (app hỏi xác nhận với "tài khoản mới").
     pub fn describe_code(&self, device_code: &str) -> Option<crate::account::CodeOwner> {
         let url = format!("{}/api/auth/v1/desktop/link-codes/describe", self.base);
-        let response = self.agent.post(&url).send_json(&json!({ "deviceCode": device_code })).ok()?;
+        // Hộp hỏi đã hiện sẵn; chỉ chờ tên tài khoản tối đa 3 giây.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .http_status_as_error(false)
+            .user_agent(format!("SVN-ERP-Assistant/{APP_VERSION}"))
+            .build()
+            .into();
+        let response = agent.post(&url).send_json(&json!({ "deviceCode": device_code })).ok()?;
         let (status, value) = Self::read(response).ok()?;
         if !(200..300).contains(&status) {
             return None;

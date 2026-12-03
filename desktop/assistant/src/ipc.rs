@@ -53,7 +53,7 @@ pub enum UiCommand {
     DismissUpdated,
     /// Nút "Quay lại" khi đang xem trang xử lý hồ sơ: về danh sách thông báo.
     CloseCase,
-    /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
+    /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Huỷ.
     ConfirmSwitch(bool),
 }
 
