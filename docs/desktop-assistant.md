@@ -64,7 +64,7 @@ App ghép `verifyPath` với địa chỉ ERP của nó (`B`) rồi mở bằng 
 POST B/api/auth/v1/desktop/link-requests/token
 { "deviceCode": "...", "deviceName": "DESKTOP-AB12", "appVersion": "0.2.0", "os": "windows" }   // 3 trường sau tuỳ chọn
 → 200 { "status": "pending" }
-→ 200 { "status": "approved", "deviceToken": "<bí mật dài>", "deviceId": "uuid", "userName": "Nguyễn Văn A" }
+→ 200 { "status": "approved", "deviceToken": "<bí mật dài>", "deviceId": "uuid" }
 → 200 { "status": "denied" }  |  { "status": "expired" }
 ```
 

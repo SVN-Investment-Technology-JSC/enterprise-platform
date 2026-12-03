@@ -1,0 +1,175 @@
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { Pool } from 'pg';
+import { DesktopDevicesService, DesktopLinkError, MAX_DEVICES_PER_USER, hashSecret, normalizeUserCode } from './desktop-devices.js';
+
+// Opt-in: tạo và xoá CHỈ database ngẫu nhiên tên desktop_test_*, trên máy chủ PostgreSQL cục bộ.
+const integration = process.env.DESKTOP_TEST_ADMIN_URL ? describe : describe.skip;
+
+integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)', () => {
+  const databaseName = 'desktop_test_' + randomUUID().replace(/-/g, '');
+  const tenantId = randomUUID();
+  const otherTenantId = randomUUID();
+  const userId = randomUUID();
+  const otherUserId = randomUUID();
+  let admin: Pool;
+  let pool: Pool;
+  let clock = new Date('2026-12-03T10:00:00.000Z');
+  let service: DesktopDevicesService;
+  const advance = (seconds: number) => {
+    clock = new Date(clock.getTime() + seconds * 1000);
+  };
+
+  beforeAll(async () => {
+    const url = new URL(process.env.DESKTOP_TEST_ADMIN_URL as string);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Test tích hợp chỉ chạy trên PostgreSQL cục bộ dùng một lần.');
+    admin = new Pool({ connectionString: url.toString() });
+    await admin.query(`CREATE DATABASE ${databaseName}`);
+    url.pathname = `/${databaseName}`;
+    pool = new Pool({ connectionString: url.toString() });
+    const directory = resolve(process.cwd(), '../../../migrations/platform');
+    for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      await pool.query(`BEGIN; ${await readFile(resolve(directory, file), 'utf8')}; COMMIT;`);
+    }
+    for (const id of [tenantId, otherTenantId]) {
+      await pool.query(`INSERT INTO tenancy_schema.tenants (id, slug, name) VALUES ($1, $2, 'Công ty thử')`, [id, `t-${id.slice(0, 8)}`]);
+      await pool.query(
+        `INSERT INTO tenancy_schema.tenant_db_configs (id, tenant_id, database_name, host, port, secret_ref) VALUES ($1, $2, 'db', 'localhost', 5432, 'ref')`,
+        [randomUUID(), id],
+      );
+    }
+    service = new DesktopDevicesService(pool, () => clock);
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+    await admin?.query(`DROP DATABASE IF EXISTS ${databaseName}`);
+    await admin?.end();
+  });
+
+  /** Chạy trọn luồng 1a: app xin mã, người dùng duyệt, app đổi lấy khoá. */
+  async function linkDevice(forUser = userId, name = 'DESKTOP-AB12') {
+    const request = await service.createLinkRequest({ deviceName: name, appVersion: '0.2.0', os: 'windows' });
+    await service.decide(tenantId, forUser, request.userCode, true);
+    const result = await service.exchange(request.deviceCode);
+    if (result.status !== 'approved') throw new Error(`Mong đợi approved, nhận ${result.status}`);
+    return { request, ...result };
+  }
+
+  it('xin mã: có mã người dùng gõ được, đường dẫn tương đối, mã bí mật chỉ lưu băm', async () => {
+    const created = await service.createLinkRequest({ deviceName: '  DESKTOP-AB12\n', appVersion: '0.2.0', os: 'windows' });
+    expect(created.userCode).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+    expect(created.verifyPath).toBe(`/account/desktop-assistant?code=${created.userCode}`);
+    expect(created.expiresIn).toBe(600);
+    const stored = await pool.query(`SELECT device_code_hash, device_name FROM identity_schema.desktop_link_requests WHERE user_code = $1`, [created.userCode]);
+    expect(stored.rows[0]).toMatchObject({ device_code_hash: hashSecret(created.deviceCode), device_name: 'DESKTOP-AB12' });
+    expect(JSON.stringify(stored.rows)).not.toContain(created.deviceCode);
+    await expect(service.createLinkRequest({ deviceName: '   ' })).rejects.toMatchObject({ code: 'INVALID' });
+  });
+
+  it('chưa duyệt thì pending; duyệt xong đổi được khoá đúng MỘT lần', async () => {
+    const request = await service.createLinkRequest({ deviceName: 'MAY-1' });
+    expect(await service.exchange(request.deviceCode)).toEqual({ status: 'pending' });
+    expect((await service.describeLinkRequest(request.userCode.toLowerCase())).deviceName).toBe('MAY-1');
+    await service.decide(tenantId, userId, request.userCode.replace('-', ' '), true);
+    const first = await service.exchange(request.deviceCode, { deviceName: 'MAY-1 (tên thật)', appVersion: '0.3.0', os: 'windows' });
+    expect(first.status).toBe('approved');
+    if (first.status !== 'approved') return;
+    expect(first.deviceToken.length).toBeGreaterThan(30);
+    expect(await service.exchange(request.deviceCode)).toEqual({ status: 'expired' });
+    const devices = await service.listDevices(tenantId, userId);
+    const mine = devices.find((device) => device.id === first.deviceId);
+    expect(mine).toMatchObject({ deviceName: 'MAY-1 (tên thật)', appVersion: '0.3.0', os: 'windows' });
+    // Chỉ lưu băm của khoá.
+    const row = await pool.query(`SELECT token_hash FROM identity_schema.desktop_devices WHERE id = $1`, [first.deviceId]);
+    expect(row.rows[0].token_hash).toBe(hashSecret(first.deviceToken));
+  });
+
+  it('từ chối, hết hạn, mã sai đều không cấp khoá', async () => {
+    const denied = await service.createLinkRequest({ deviceName: 'MAY-2' });
+    await service.decide(tenantId, userId, denied.userCode, false);
+    expect(await service.exchange(denied.deviceCode)).toEqual({ status: 'denied' });
+    await expect(service.decide(tenantId, userId, denied.userCode, true)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    const stale = await service.createLinkRequest({ deviceName: 'MAY-3' });
+    advance(601);
+    expect(await service.exchange(stale.deviceCode)).toEqual({ status: 'expired' });
+    await expect(service.decide(tenantId, userId, stale.userCode, true)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(service.describeLinkRequest(stale.userCode)).rejects.toBeInstanceOf(DesktopLinkError);
+
+    expect(await service.exchange('x'.repeat(40))).toEqual({ status: 'expired' });
+    await expect(service.exchange('ngắn')).rejects.toMatchObject({ code: 'INVALID' });
+    expect(normalizeUserCode('abcd efg')).toBeNull();
+    expect(normalizeUserCode('ABCD-EFGH')).toBe('ABCD-EFGH');
+    expect(normalizeUserCode('ABCD-EF0H')).toBeNull();
+  });
+
+  it('cài một chạm từ web: mã tạo sẵn đã duyệt, đổi được ngay, hết hạn sau 15 phút, tạo lại thì mã cũ mất', async () => {
+    const first = await service.createPreapprovedLink(tenantId, userId);
+    expect(first.expiresIn).toBe(900);
+    const second = await service.createPreapprovedLink(tenantId, userId);
+    expect(await service.exchange(first.deviceCode)).toEqual({ status: 'expired' });
+    const result = await service.exchange(second.deviceCode, { deviceName: 'MAY-WEB', appVersion: '0.3.0', os: 'windows' });
+    expect(result.status).toBe('approved');
+    expect((await service.listDevices(tenantId, userId)).some((device) => device.deviceName === 'MAY-WEB')).toBe(true);
+
+    const late = await service.createPreapprovedLink(tenantId, userId);
+    advance(901);
+    expect(await service.exchange(late.deviceCode)).toEqual({ status: 'expired' });
+  });
+
+  it('xác thực khoá thiết bị: đúng người và công ty; gỡ máy thì vô hiệu ngay; công ty khoá thì từ chối', async () => {
+    const linked = await linkDevice(otherUserId, 'MAY-XT');
+    expect(await service.verifyDevice(linked.deviceToken)).toEqual({ deviceId: linked.deviceId, tenantId, userId: otherUserId });
+    expect(await service.verifyDevice('sai-khoa-' + 'x'.repeat(30))).toBeNull();
+    expect(await service.verifyDevice(undefined)).toBeNull();
+
+    // Trực tuyến theo lần xác thực gần nhất.
+    expect((await service.listDevices(tenantId, otherUserId))[0]).toMatchObject({ id: linked.deviceId, online: true });
+    advance(400);
+    expect((await service.listDevices(tenantId, otherUserId))[0].online).toBe(false);
+
+    await pool.query(`UPDATE tenancy_schema.tenants SET status = 'suspended' WHERE id = $1`, [tenantId]);
+    expect(await service.verifyDevice(linked.deviceToken)).toBeNull();
+    await pool.query(`UPDATE tenancy_schema.tenants SET status = 'active' WHERE id = $1`, [tenantId]);
+    expect(await service.verifyDevice(linked.deviceToken)).not.toBeNull();
+
+    // Người khác không gỡ được máy của mình; chính chủ gỡ thì khoá vô hiệu ngay.
+    expect(await service.revoke(tenantId, userId, linked.deviceId)).toBe(false);
+    expect(await service.revoke(otherTenantId, otherUserId, linked.deviceId)).toBe(false);
+    expect(await service.revoke(tenantId, otherUserId, linked.deviceId)).toBe(true);
+    expect(await service.verifyDevice(linked.deviceToken)).toBeNull();
+    expect(await service.revoke(tenantId, otherUserId, linked.deviceId)).toBe(false);
+    expect(await service.revoke(tenantId, otherUserId, 'không-phải-uuid')).toBe(false);
+  });
+
+  it(`mỗi người tối đa ${MAX_DEVICES_PER_USER} máy: liên kết thêm thì máy cũ nhất bị gỡ`, async () => {
+    const fresh = randomUUID();
+    const tokens: string[] = [];
+    for (let index = 0; index < MAX_DEVICES_PER_USER + 1; index += 1) {
+      advance(5);
+      tokens.push((await linkDevice(fresh, `MAY-${index}`)).deviceToken);
+    }
+    expect((await service.listDevices(tenantId, fresh)).length).toBe(MAX_DEVICES_PER_USER);
+    expect(await service.verifyDevice(tokens[0])).toBeNull();
+    expect(await service.verifyDevice(tokens[MAX_DEVICES_PER_USER])).not.toBeNull();
+  });
+
+  it('người dùng nào có máy liên kết (realtime lọc người nhận hộp thông báo)', async () => {
+    const lonely = randomUUID();
+    const have = await service.usersWithDevices(tenantId, [userId, lonely]);
+    expect(have).toContain(userId);
+    expect(have).not.toContain(lonely);
+    expect(await service.usersWithDevices(tenantId, [])).toEqual([]);
+    expect(await service.usersWithDevices(otherTenantId, [userId])).toEqual([]);
+  });
+
+  it('tenant đang xoá thì không liên kết được máy mới', async () => {
+    const doomed = randomUUID();
+    await pool.query(`INSERT INTO tenancy_schema.tenants (id, slug, name, status) VALUES ($1, $2, 'Đang xoá', 'deleting')`, [doomed, `d-${doomed.slice(0, 8)}`]);
+    await expect(
+      pool.query(`INSERT INTO identity_schema.desktop_devices (tenant_id, core_user_id, token_hash, device_name) VALUES ($1, $2, $3, 'x')`, [doomed, userId, hashSecret('x')]),
+    ).rejects.toMatchObject({ message: expect.stringContaining('TENANT_DELETING') });
+  });
+});

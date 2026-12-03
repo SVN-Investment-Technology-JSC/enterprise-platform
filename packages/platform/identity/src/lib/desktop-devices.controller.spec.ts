@@ -1,0 +1,98 @@
+import { HttpException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import type { Request } from 'express';
+import { DesktopDevicesController, SlidingWindowLimiter } from './desktop-devices.controller.js';
+import { DesktopLinkError, type DesktopDevicesService } from './desktop-devices.js';
+import type { PlatformIdentityService } from './platform-identity.service.js';
+
+jest.mock('./platform-identity.service.js', () => ({ PlatformIdentityService: class {} }));
+
+const principal = { kind: 'tenant-user', tenantId: 'tenant-1', userId: 'user-1', sessionId: 's' };
+
+function request(options: { cookies?: Record<string, string>; headers?: Record<string, string>; ip?: string } = {}): Request {
+  return { cookies: options.cookies ?? {}, headers: options.headers ?? {}, ip: options.ip ?? '10.0.0.1', socket: {} } as unknown as Request;
+}
+const signedIn = { cookies: { ep_access: 'jwt', ep_csrf: 'csrf-1' }, headers: { 'x-csrf-token': 'csrf-1' } };
+
+function build() {
+  const devices = {
+    createLinkRequest: jest.fn().mockResolvedValue({ deviceCode: 'dc', userCode: 'ABCD-2345' }),
+    exchange: jest.fn().mockResolvedValue({ status: 'pending' }),
+    describeLinkRequest: jest.fn().mockResolvedValue({ userCode: 'ABCD-2345' }),
+    decide: jest.fn().mockResolvedValue(undefined),
+    createPreapprovedLink: jest.fn().mockResolvedValue({ deviceCode: 'pre', expiresIn: 900 }),
+    listDevices: jest.fn().mockResolvedValue([]),
+    revoke: jest.fn().mockResolvedValue(true),
+    verifyDevice: jest.fn().mockResolvedValue({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1' }),
+  };
+  const identity = { verifyTenantSession: jest.fn().mockResolvedValue(principal) };
+  const controller = new DesktopDevicesController(devices as unknown as DesktopDevicesService, identity as unknown as PlatformIdentityService);
+  return { controller, devices, identity };
+}
+
+describe('SlidingWindowLimiter', () => {
+  it('cho tối đa N lần trong cửa sổ rồi mở lại khi cửa sổ trôi qua', () => {
+    let now = 0;
+    const limiter = new SlidingWindowLimiter(2, 1000, () => now);
+    expect([limiter.allow('a'), limiter.allow('a'), limiter.allow('a'), limiter.allow('b')]).toEqual([true, true, false, true]);
+    now = 1001;
+    expect(limiter.allow('a')).toBe(true);
+  });
+});
+
+describe('DesktopDevicesController', () => {
+  it('đường cho app không cần đăng nhập và bị giới hạn tần suất theo IP', async () => {
+    const { controller, devices } = build();
+    for (let index = 0; index < 12; index += 1) await controller.create({ deviceName: 'M' }, request());
+    await expect(controller.create({ deviceName: 'M' }, request())).rejects.toMatchObject({ status: 429 });
+    await expect(controller.create({ deviceName: 'M' }, request({ ip: '10.0.0.2' }))).resolves.toBeDefined();
+    expect(devices.createLinkRequest).toHaveBeenCalledTimes(13);
+  });
+
+  it('lỗi nghiệp vụ đổi thành mã HTTP đúng', async () => {
+    const { controller, devices } = build();
+    devices.createLinkRequest.mockRejectedValueOnce(new DesktopLinkError('INVALID', 'Thiếu tên máy.'));
+    await expect(controller.create({}, request())).rejects.toMatchObject({ status: 400 });
+    devices.exchange.mockRejectedValueOnce(new DesktopLinkError('INVALID', 'Mã thiết bị không hợp lệ.'));
+    await expect(controller.token({ deviceCode: 'x' }, request())).rejects.toBeInstanceOf(HttpException);
+    devices.describeLinkRequest.mockRejectedValueOnce(new DesktopLinkError('NOT_FOUND', 'Mã sai.'));
+    await expect(controller.describe('XXXX-XXXX', request(signedIn))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('đường cho trang web cần phiên đăng nhập; lệnh ghi cần thêm mã CSRF trùng cookie', async () => {
+    const { controller, devices } = build();
+    await expect(controller.list(request())).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(controller.list(request(signedIn))).resolves.toEqual([]);
+    await expect(controller.approve({ userCode: 'ABCD-2345' }, request({ cookies: signedIn.cookies }))).rejects.toMatchObject({ status: 403 });
+    await expect(
+      controller.approve({ userCode: 'ABCD-2345' }, request({ cookies: signedIn.cookies, headers: { 'x-csrf-token': 'khac' } })),
+    ).rejects.toMatchObject({ status: 403 });
+    await controller.approve({ userCode: 'ABCD-2345' }, request(signedIn));
+    expect(devices.decide).toHaveBeenCalledWith('tenant-1', 'user-1', 'ABCD-2345', true);
+    await controller.approve({ userCode: 'ABCD-2345', approve: false }, request(signedIn));
+    expect(devices.decide).toHaveBeenLastCalledWith('tenant-1', 'user-1', 'ABCD-2345', false);
+    await expect(controller.linkCode(request({ cookies: signedIn.cookies }))).rejects.toMatchObject({ status: 403 });
+    await expect(controller.linkCode(request(signedIn))).resolves.toEqual({ deviceCode: 'pre', expiresIn: 900 });
+  });
+
+  it('phiên hết hạn thì từ chối; gỡ máy không có thì 404', async () => {
+    const { controller, devices, identity } = build();
+    identity.verifyTenantSession.mockRejectedValueOnce(new Error('hết hạn'));
+    await expect(controller.list(request(signedIn))).rejects.toBeInstanceOf(UnauthorizedException);
+    devices.revoke.mockResolvedValueOnce(false);
+    await expect(controller.revoke('d9', request(signedIn))).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.revoke('d1', request(signedIn))).resolves.toBeUndefined();
+    expect(devices.revoke).toHaveBeenLastCalledWith('tenant-1', 'user-1', 'd1');
+  });
+
+  it('`me` xác thực bằng Bearer khoá thiết bị, không bằng cookie', async () => {
+    const { controller, devices } = build();
+    await expect(controller.me(request({ headers: { authorization: 'Bearer khoa-thiet-bi' } }))).resolves.toEqual({ deviceId: 'd1', tenantId: 'tenant-1', userId: 'user-1' });
+    expect(devices.verifyDevice).toHaveBeenCalledWith('khoa-thiet-bi');
+    devices.verifyDevice.mockResolvedValueOnce(null);
+    await expect(controller.me(request({ headers: { authorization: 'Bearer sai' } }))).rejects.toBeInstanceOf(UnauthorizedException);
+    // Chỉ có cookie, không có Bearer: bộ điều khiển gọi dịch vụ với `undefined` (dịch vụ thật trả null → 401).
+    devices.verifyDevice.mockResolvedValueOnce(null);
+    await expect(controller.me(request({ cookies: { ep_access: 'jwt' } }))).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(devices.verifyDevice).toHaveBeenLastCalledWith(undefined);
+  });
+});
