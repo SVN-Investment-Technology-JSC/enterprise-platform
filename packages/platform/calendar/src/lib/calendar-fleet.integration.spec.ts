@@ -164,6 +164,22 @@ integration('Điều xe của Lịch biểu (PostgreSQL)', () => {
       expect(made).toMatchObject({ plateNo: '51A-123.45', status: 'ACTIVE', driverId: null, createdBy: ids.manager });
     });
 
+    it('xếp lịch ghi outbox "điều xe mới" cho người giữ quyền điều xe, kèm người xếp để bỏ qua; một lượt nhiều khoảng chỉ một sự kiện', async () => {
+      const vehicle = await addVehicle();
+      const count = async () =>
+        Number((await pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.dispatched'`)).rows[0].n);
+      const before = await count();
+      await fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-20', '08:00', '10:00') });
+      expect(await count()).toBe(before + 1);
+      await fleet.createDispatches(dispatcher, { vehicleId: vehicle.id, periods: [range('2026-12-21', '08:00', '10:00'), range('2026-12-22', '08:00', '10:00')] });
+      expect(await count()).toBe(before + 2);
+      const row = (await pool.query(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.calendar-fleet.dispatched' ORDER BY occurred_at DESC LIMIT 1`)).rows[0].payload;
+      expect(row.payload).toMatchObject({ periodCount: 2, actorUserId: ids.dispatcher, recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'] });
+      // Xếp thất bại (trùng giờ) thì không để lại sự kiện nào.
+      await rejects(fleet.createDispatch(dispatcher, { vehicleId: vehicle.id, ...range('2026-12-20', '09:00', '11:00') }), 409);
+      expect(await count()).toBe(before + 2);
+    });
+
     it('xếp kèm tài xế, nơi đến, số người; người xem thấy trong khoảng ngày', async () => {
       const vehicle = await addVehicle();
       const driver = await addDriver();

@@ -63,7 +63,7 @@ Phạm vi xem (`CalendarScope`), tính ở server từ `core_schema`, không tin
 
 ## Thông báo
 
-Mọi thay đổi ghi outbox cùng transaction (skill `erp-events`): `core.calendar-event.invited|updated|cancelled|responded|reminder`
+Mọi thay đổi ghi outbox cùng transaction (skill `erp-events`): `core.calendar-event.invited|updated|cancelled|responded|reminder` và `core.calendar-fleet.dispatched` (có lịch điều xe mới: báo người giữ quyền `core.calendar.fleet.dispatch` hoặc `core.calendar.settings` cùng quản trị tenant, trừ người vừa xếp lịch)
 (hằng số trong contracts), payload `CoreCalendarEventPayload`. Người nhận: người được mời (invited), người tham gia (updated,
 cancelled), người tạo (responded). Không gửi cho chính người thao tác. Thêm vào `notification-catalog.ts`, nhãn trong
 trung tâm thông báo, deep link `/calendar?event=<id>`. Nhắc trước giờ họp do worker quét định kỳ.

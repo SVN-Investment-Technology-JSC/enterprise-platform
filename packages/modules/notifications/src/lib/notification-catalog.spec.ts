@@ -1260,6 +1260,43 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     expect(untitled?.template.body).toBe('Nguyễn Văn An mời bạn tham dự "Họp giao ban" · 01/12/2026 09:30');
   });
 
+  it('điều xe mới: báo người giữ quyền điều xe (và cấu hình), trừ người vừa xếp lịch', async () => {
+    const holders: Record<string, string[]> = {
+      'core.calendar.fleet.dispatch': ['user-a', 'user-d'],
+      'core.calendar.settings': ['user-d', 'user-e'],
+    };
+    const resolved = await registry.resolve(
+      {
+        ...event('core.calendar-fleet.dispatched', {
+          eventId,
+          dispatchIds: [eventId],
+          vehicleName: 'Toyota Innova',
+          plateNo: '51A-123.45',
+          driverName: 'Nguyễn Văn Tài',
+          startAt: '2026-12-01T02:30:00.000Z',
+          endAt: '2026-12-01T10:00:00.000Z',
+          periodCount: 3,
+          destination: 'Nhà máy Tây Ninh',
+          purpose: null,
+          actorUserId: 'user-a',
+          actorName: 'Nguyễn Văn An',
+          recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'],
+          deepLink: '/calendar',
+        }),
+        occurredAt: '2026-10-05T08:00:00.000Z',
+      },
+      { ...directory(), usersWithPermission: async (permission: string) => holders[permission] ?? [] },
+    );
+    expect([...(resolved?.recipients ?? [])].sort()).toEqual(['user-d', 'user-e']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Nguyễn Văn An vừa xếp lịch điều xe',
+      body: 'Toyota Innova 51A-123.45 · 01/12/2026 09:30 · Tài xế Nguyễn Văn Tài · Nhà máy Tây Ninh (3 khoảng thời gian)',
+      deepLink: '/calendar',
+      sourceType: 'calendar_fleet_dispatch',
+      sourceId: `${eventId}:dispatched`,
+    });
+  });
+
   it('sửa: gộp các lần sửa liên tiếp của một lịch trong 10 phút, nêu summary', async () => {
     const resolved = await resolve('core.calendar-event.updated', { summary: 'Đổi sang 10:00' });
     expect(resolved?.template.title).toBe('Lịch đã được cập nhật');

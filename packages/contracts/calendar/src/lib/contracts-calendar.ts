@@ -379,6 +379,29 @@ export const CORE_CALENDAR_UPDATED_EVENT = 'core.calendar-event.updated';
 export const CORE_CALENDAR_CANCELLED_EVENT = 'core.calendar-event.cancelled';
 export const CORE_CALENDAR_RESPONDED_EVENT = 'core.calendar-event.responded';
 export const CORE_CALENDAR_REMINDER_EVENT = 'core.calendar-event.reminder';
+/** Có lịch điều xe mới (một lần điều xe, có thể nhiều khoảng thời gian). Người nhận là người giữ quyền điều xe. */
+export const CORE_CALENDAR_FLEET_DISPATCHED_EVENT = 'core.calendar-fleet.dispatched';
+
+/** Payload `core.calendar-fleet.dispatched`; người nhận do bộ thông báo giải ra từ `recipientPermissions`. */
+export interface CoreCalendarFleetDispatchPayload {
+  /** Mã lịch điều xe đầu tiên của lượt (làm khoá liên kết). */
+  readonly eventId: string;
+  readonly dispatchIds: readonly string[];
+  readonly vehicleName: string;
+  readonly plateNo: string;
+  readonly driverName: string | null;
+  readonly startAt: string;
+  readonly endAt: string;
+  /** Số khoảng thời gian trong lượt điều xe. */
+  readonly periodCount: number;
+  readonly destination: string | null;
+  readonly purpose: string | null;
+  readonly actorUserId: string;
+  readonly actorName: string;
+  /** Người giữ BẤT KỲ quyền nào trong danh sách này (và quản trị tenant) nhận thông báo. */
+  readonly recipientPermissions: readonly string[];
+  readonly deepLink: string;
+}
 
 export interface CoreCalendarEventPayload {
   readonly eventId: string;

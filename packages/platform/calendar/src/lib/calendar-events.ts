@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
   CORE_CALENDAR_CANCELLED_EVENT,
+  CORE_CALENDAR_FLEET_DISPATCHED_EVENT,
   CORE_CALENDAR_INVITED_EVENT,
   CORE_CALENDAR_REMINDER_EVENT,
   CORE_CALENDAR_RESPONDED_EVENT,
   CORE_CALENDAR_UPDATED_EVENT,
   type CoreCalendarEventPayload,
+  type CoreCalendarFleetDispatchPayload,
 } from '@enterprise-platform/contracts-calendar';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { CalendarDb } from './calendar.store.js';
@@ -58,4 +60,30 @@ export async function writeCalendarEvent(
     [event.id, payload.eventId, event.type, JSON.stringify(event), event.occurredAt],
   );
   return true;
+}
+
+/**
+ * Ghi sự kiện "có lịch điều xe mới" vào outbox, trong CÙNG giao dịch với việc xếp lịch. Không có người nhận cụ thể ở đây:
+ * bộ thông báo giải người giữ quyền điều xe từ `recipientPermissions`, và bỏ chính người vừa xếp lịch.
+ */
+export async function writeFleetDispatchEvent(
+  db: CalendarDb,
+  tenantId: string,
+  payload: CoreCalendarFleetDispatchPayload,
+  newId: () => string = randomUUID,
+): Promise<void> {
+  const event = createIntegrationEvent({
+    id: newId(),
+    type: CORE_CALENDAR_FLEET_DISPATCHED_EVENT,
+    tenantId,
+    source: SOURCE,
+    correlationId: payload.eventId,
+    payload,
+  });
+  await db.query(
+    `INSERT INTO integration_schema.outbox_events
+       (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
+     VALUES ($1, 'core-calendar-fleet-dispatch', $2, $3, 1, $4::jsonb, $5)`,
+    [event.id, payload.eventId, event.type, JSON.stringify(event), event.occurredAt],
+  );
 }

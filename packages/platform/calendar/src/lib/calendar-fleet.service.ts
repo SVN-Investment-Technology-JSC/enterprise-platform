@@ -19,6 +19,7 @@ import type {
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { CalendarDatabases } from './calendar.service.js';
 import * as store from './calendar-fleet.store.js';
+import { writeFleetDispatchEvent } from './calendar-events.js';
 import { bool, color, csv, fail, instant, integer, optionalInteger, range, text, uuid, uuidList } from './calendar-input.js';
 
 /** Số khoảng thời gian tối đa trong một lần điều xe. */
@@ -34,6 +35,9 @@ const MAX_QUERY_DAYS = 93;
 function held(principal: TenantUserPrincipal, action: string): boolean {
   return isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage') || tenantActionHeld(principal.permissions, action);
 }
+
+/** Người giữ một trong các quyền này (và quản trị tenant) được báo khi có lịch điều xe mới. */
+const DISPATCH_RECIPIENT_PERMISSIONS = ['core.calendar.fleet.dispatch', 'core.calendar.settings'] as const;
 
 function notFound(message: string): never {
   throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND', message });
@@ -179,7 +183,32 @@ export class CalendarFleetService {
     return this.databases.transaction(principal.tenantId, async (db) => {
       await this.check(db, input, null);
       const id = await store.insertDispatch(db, input, principal.userId);
-      return (await store.getDispatch(db, id)) as CalendarDispatch;
+      const created = (await store.getDispatch(db, id)) as CalendarDispatch;
+      await this.announce(db, principal, [created]);
+      return created;
+    });
+  }
+
+  /** Báo cho người giữ quyền điều xe (trừ người vừa xếp lịch) biết có lịch điều xe mới; ghi outbox cùng giao dịch. */
+  private async announce(db: Parameters<typeof store.getDispatch>[0], principal: TenantUserPrincipal, created: readonly CalendarDispatch[]): Promise<void> {
+    const first = created[0];
+    if (!first) return;
+    const last = created[created.length - 1] as CalendarDispatch;
+    await writeFleetDispatchEvent(db, principal.tenantId, {
+      eventId: first.id,
+      dispatchIds: created.map((dispatch) => dispatch.id),
+      vehicleName: first.vehicleName,
+      plateNo: first.plateNo,
+      driverName: first.driverName,
+      startAt: first.startAt,
+      endAt: last.endAt,
+      periodCount: created.length,
+      destination: first.destination,
+      purpose: first.purpose,
+      actorUserId: principal.userId,
+      actorName: principal.displayName,
+      recipientPermissions: DISPATCH_RECIPIENT_PERMISSIONS,
+      deepLink: '/calendar',
     });
   }
 
@@ -215,6 +244,7 @@ export class CalendarFleetService {
         const id = await store.insertDispatch(db, input, principal.userId);
         created.push((await store.getDispatch(db, id)) as CalendarDispatch);
       }
+      await this.announce(db, principal, created);
       return { dispatches: created };
     });
   }
