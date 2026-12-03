@@ -120,3 +120,35 @@ jobs:
           printf '{"version":"%s","sha256":"%s","size":%s,"publishedAt":"%s"}\n' "$version" "$sha" "$size" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/latest.json
           cat dist/latest.json
           gh release upload "$TAG" dist/erp-assistant.exe dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Bản dùng thử từ nhánh tính năng: đưa lên một bản phát hành THỬ (prerelease) cố định để tải thẳng bằng đường dẫn công khai
+  # (Artifacts của lần chạy cần đăng nhập GitHub mới tải được). Không phải bản người dùng nhận: bản chính chỉ ra từ dev/release.
+  preview:
+    needs: build
+    if: github.ref == 'refs/heads/feat/desktop-assistant' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: desktop-assistant-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: erp-assistant-windows
+          path: dist
+
+      - name: Cập nhật bản thử
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum dist/erp-assistant.exe | cut -d' ' -f1)
+          version=$(cat dist/target-version.txt)
+          cp dist/erp-assistant.exe "dist/SVN-ERP-Assistant.exe"
+          notes="Bản THỬ từ nhánh feat/desktop-assistant (${GITHUB_SHA::8}), phiên bản ${version}. SHA-256: ${sha}. Không phải bản phát cho nhân viên."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Trợ lý máy tính SVN ERP (bản thử)" --notes "$notes" --prerelease --latest=false --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" dist/SVN-ERP-Assistant.exe --repo "$GITHUB_REPOSITORY" --clobber
