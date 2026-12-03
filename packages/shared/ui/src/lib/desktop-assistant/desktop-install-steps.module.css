@@ -60,28 +60,6 @@
   line-height: 1.5;
 }
 
-.open {
-  display: inline-flex;
-  min-height: 32px;
-  width: fit-content;
-  align-items: center;
-  padding: 0 12px;
-  border-radius: 8px;
-  background: var(--ept-info-600, #2563eb);
-  color: var(--ept-info-contrast, #fff);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.open:hover {
-  background: var(--ept-info-700, #1d4ed8);
-}
-
-.open:focus-visible {
-  outline: 3px solid var(--ept-info-300, #86aef7);
-  outline-offset: 2px;
-}
-
 .sr {
   position: absolute;
   width: 1px;
@@ -101,4 +79,35 @@
   background: var(--ept-warning-50, #fffbeb);
   color: var(--ept-warning-800, #92400e);
   line-height: 1.5;
+}
+
+.trouble {
+  margin-top: 4px;
+  color: var(--ept-neutral-600, #475569);
+}
+
+.trouble > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ept-info-700, #1d4ed8);
+  font-weight: 600;
+}
+
+.trouble > summary:focus-visible,
+.troubleLink:focus-visible {
+  outline: 3px solid var(--ept-info-300, #86aef7);
+  outline-offset: 2px;
+}
+
+.troubleList {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.troubleLink {
+  color: var(--ept-info-700, #1d4ed8);
+  font-weight: 600;
 }

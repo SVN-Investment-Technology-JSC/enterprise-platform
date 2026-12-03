@@ -173,7 +173,7 @@ export function DesktopAssistantInvite({
         </>
       ) : (
         <>
-          <DesktopInstallSteps state={state} />
+          <DesktopInstallSteps state={state} troubleHref={DESKTOP_ASSISTANT_PAGE} />
           <a className={styles.link} href={DESKTOP_ASSISTANT_PAGE}>
             Xem hướng dẫn đầy đủ
           </a>

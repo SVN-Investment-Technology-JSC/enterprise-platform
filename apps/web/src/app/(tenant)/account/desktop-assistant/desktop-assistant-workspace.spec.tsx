@@ -58,6 +58,7 @@ describe('trang Trợ lý thông báo cho Windows', () => {
     for (const name of ['Thông báo', 'Chat nội bộ', 'Chat công việc']) expect(screen.getAllByText(name).length).toBeGreaterThan(0);
     expect(screen.getByText(/không trả lời tại chỗ/)).toBeTruthy();
     expect(screen.getByText(/macOS: sắp có/)).toBeTruthy();
+    expect(document.body.innerHTML).not.toMatch(/github\.com/);
     expect(await screen.findByText(/Chưa có máy nào liên kết/)).toBeTruthy();
   });
 
@@ -94,22 +95,52 @@ describe('trang Trợ lý thông báo cho Windows', () => {
     expect(screen.getByText('LAPTOP-KT')).toBeTruthy();
   });
 
-  it('cài một chạm: xin mã, hiện các bước và nút mở trợ lý trỏ đúng đường dẫn giao thức, không tự mở', async () => {
+  it('cài tự động: xin mã, thăm dò đường tải, tải bằng đường có mã (không URL ngoài), hiện 3 bước, dự phòng trong "Gặp sự cố?"', async () => {
     routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
-    routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(201, { deviceCode: 'dc-1', expiresIn: 900 });
+    routes['POST /api/auth/v1/desktop/link-codes'] = () =>
+      reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+    routes['HEAD /api/auth/v1/desktop/installer'] = () => reply(200);
+    const clicks: string[] = [];
+    jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push(this.getAttribute('href') ?? '');
+    });
     render(<DesktopAssistantWorkspace />);
     await screen.findByText(/Chưa có máy nào liên kết/);
     fireEvent.click(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ }));
-    const open = await screen.findByRole('link', { name: 'Mở trợ lý để hoàn tất' });
-    expect(open.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-1');
-    const steps = screen.getByRole('list', { name: 'Các bước cài trợ lý' });
-    expect(within(steps).getByText('Đã tải bộ cài')).toBeTruthy();
-    expect(within(steps).getByText(/Windows đã bảo vệ máy tính của bạn/)).toBeTruthy();
-    // Chỉ một lần gọi tạo mã; đường dẫn giao thức không bị gọi tự động (chỉ tải bộ cài bằng một lần bấm liên kết ẩn).
+    const steps = await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
+    expect(clicks).toEqual(['/api/auth/v1/desktop/installer?code=dc-1']);
+    expect(within(steps).getByText('Đang tải bộ cài')).toBeTruthy();
+    expect(within(steps).getByText('Mở tệp vừa tải')).toBeTruthy();
+    expect(within(steps).getByText('Tự liên kết')).toBeTruthy();
+    expect(within(steps).getByText(/Windows đã bảo vệ PC của bạn/)).toBeTruthy();
+    expect(steps.textContent).not.toMatch(/Mở trợ lý để hoàn tất/);
+    const trouble = screen.getAllByText('Gặp sự cố?')[0]?.closest('details') as HTMLElement;
+    expect(trouble.querySelector('a[href="svnerp-assistant://link?code=dc-1"]')).toBeTruthy();
+    expect(trouble.querySelector('a[href="/api/auth/v1/desktop/installer?code=dc-1"]')).toBeTruthy();
+    // Chỉ một lần xin mã; không có đường tải nào trỏ ra ngoài (GitHub).
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/link-codes'))).toHaveLength(1);
+    expect(document.body.innerHTML).not.toMatch(/github\.com/);
   });
 
-  it('cài một chạm: xin mã lỗi thì báo lỗi và cho thử lại', async () => {
+  it.each([
+    [404, /Mã cài đặt đã hết hạn/],
+    [503, /nhờ quản trị viên/],
+  ])('đường tải trả %i: báo lỗi thân thiện và cho thử lại, không tải', async (status, message) => {
+    routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+    routes['POST /api/auth/v1/desktop/link-codes'] = () =>
+      reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+    routes['HEAD /api/auth/v1/desktop/installer'] = () => reply(status);
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click');
+    render(<DesktopAssistantWorkspace />);
+    await screen.findByText(/Chưa có máy nào liên kết/);
+    fireEvent.click(screen.getByRole('button', { name: /Đồng ý cài trợ lý/ }));
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((alert) => message.test(alert.textContent ?? ''))).toBe(true);
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+
+  it('cài tự động: xin mã lỗi thì báo lỗi và cho thử lại', async () => {
     routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
     routes['POST /api/auth/v1/desktop/link-codes'] = () => reply(429);
     render(<DesktopAssistantWorkspace />);
@@ -118,6 +149,14 @@ describe('trang Trợ lý thông báo cho Windows', () => {
     const alerts = await screen.findAllByRole('alert');
     expect(alerts.some((alert) => /quá nhiều lần/.test(alert.textContent ?? ''))).toBe(true);
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+
+  it('phần nhập mã (dự phòng) nằm trong mục "Gặp sự cố?" khi mở trang không kèm mã', async () => {
+    routes['GET /api/auth/v1/desktop/devices'] = () => reply(200, []);
+    render(<DesktopAssistantWorkspace />);
+    const summary = screen.getByText('Gặp sự cố? Liên kết bằng mã');
+    expect(summary.closest('details')?.contains(screen.getByLabelText('Mã liên kết'))).toBe(true);
+    await screen.findByText(/Chưa có máy nào liên kết/);
   });
 
   it('mở bằng ?code=: hiện mã đã chuẩn hoá và tên máy, đồng ý thì POST đúng thân và báo đã liên kết', async () => {

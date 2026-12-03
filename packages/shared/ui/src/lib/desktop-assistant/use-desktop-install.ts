@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { downloadFromUrl } from '../download-file';
-import { createLinkCode, DesktopAssistantApiError, listDesktopDevices } from './desktop-assistant-api';
-import { DESKTOP_ASSISTANT_DOWNLOAD_URL, type DesktopDevice } from './desktop-assistant-contract';
+import { checkInstallerAvailable, createLinkCode, DesktopAssistantApiError, listDesktopDevices } from './desktop-assistant-api';
+import type { DesktopDevice } from './desktop-assistant-contract';
 
 /**
  * Luồng cài một chạm (hợp đồng mục 1b). `idle` chưa bấm; `starting` đang xin mã; `waiting` đã tải bộ cài và chờ người dùng chạy
@@ -13,8 +13,10 @@ export type DesktopInstallPhase = 'idle' | 'starting' | 'waiting' | 'linked' | '
 
 export interface DesktopInstallState {
   readonly phase: DesktopInstallPhase;
-  /** Mã một lần cho nút "Mở trợ lý để hoàn tất"; chỉ có khi đang `waiting`, bỏ ngay khi xong. */
+  /** Mã một lần cho đường dẫn dự phòng `svnerp-assistant://`; chỉ có khi đang `waiting`, bỏ ngay khi xong. */
   readonly deviceCode?: string;
+  /** Đường tải bộ cài (cho nút "Tải lại"); chỉ có khi đang `waiting`. */
+  readonly downloadUrl?: string;
   readonly error?: string;
   /** Máy vừa liên kết. */
   readonly device?: DesktopDevice;
@@ -25,8 +27,8 @@ export interface DesktopInstallOptions {
   readonly pollMs?: number;
   /** Thời gian chờ tối đa (mặc định 15 phút, bằng hạn của mã). */
   readonly timeoutMs?: number;
-  /** Cách bắt đầu tải bộ cài; chỉ để kiểm thử. */
-  readonly startDownload?: () => void;
+  /** Cách bắt đầu tải bộ cài (nhận đường tải); chỉ để kiểm thử. Mặc định: mở đường tải bằng thẻ `<a download>` ẩn. */
+  readonly startDownload?: (downloadUrl: string) => void;
   readonly now?: () => number;
   readonly onLinked?: (device: DesktopDevice) => void;
 }
@@ -43,8 +45,9 @@ function isNewDevice(device: DesktopDevice, baseline: ReadonlySet<string> | unde
 }
 
 /**
- * Bấm một nút: xin mã một lần, bắt đầu tải bộ cài, rồi hỏi danh sách máy mỗi vài giây tới khi thấy máy mới (đã liên kết) hoặc
- * hết hạn. KHÔNG tự mở đường dẫn của app: nút "Mở trợ lý để hoàn tất" là `<a href>` để chính người dùng bấm (tránh hộp thoại lặp).
+ * Bấm một nút: xin mã một lần, kiểm tra đường tải còn dùng được, tải bộ cài (tên tệp mang sẵn mã nên chạy xong là app tự cài và tự
+ * liên kết), rồi hỏi danh sách máy mỗi vài giây tới khi thấy máy mới (đã liên kết) hoặc hết hạn. KHÔNG tự mở đường dẫn
+ * `svnerp-assistant://`: đó chỉ là phương án dự phòng, người dùng tự bấm (tránh hộp thoại lặp).
  */
 export function useDesktopInstall(options: DesktopInstallOptions = {}) {
   const { pollMs = POLL_MS, timeoutMs = TIMEOUT_MS, startDownload, now = Date.now, onLinked } = options;
@@ -76,8 +79,12 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
     }
 
     let code: string;
+    let downloadUrl: string;
     try {
-      code = (await createLinkCode()).deviceCode;
+      const link = await createLinkCode();
+      code = link.deviceCode;
+      downloadUrl = link.downloadUrl;
+      await checkInstallerAvailable(downloadUrl);
     } catch (cause) {
       if (token !== run.current) return;
       setState({
@@ -89,8 +96,9 @@ export function useDesktopInstall(options: DesktopInstallOptions = {}) {
     if (token !== run.current) return;
 
     const startedAt = now();
-    (startDownload ?? (() => downloadFromUrl(DESKTOP_ASSISTANT_DOWNLOAD_URL, 'erp-assistant.exe')))();
-    setState({ phase: 'waiting', deviceCode: code });
+    // Tên tệp do máy chủ đặt (`SVN-ERP-Assistant-<mã>.exe`): mã nằm trong tên tệp nên app tự liên kết, không cần đối số tên.
+    (startDownload ?? ((url: string) => downloadFromUrl(url)))(downloadUrl);
+    setState({ phase: 'waiting', deviceCode: code, downloadUrl });
 
     const tick = async () => {
       if (token !== run.current) return;

@@ -2,6 +2,7 @@ import { desktopAssistantLinkUrl } from './desktop-assistant-contract';
 import {
   DesktopAssistantApiError,
   approveLinkRequest,
+  checkInstallerAvailable,
   createLinkCode,
   describeLinkRequest,
   isUserCode,
@@ -9,6 +10,7 @@ import {
   normalizeUserCode,
   parseDevices,
   revokeDesktopDevice,
+  safeInstallerUrl,
 } from './desktop-assistant-api';
 
 function reply(status: number, body?: unknown): Response {
@@ -111,8 +113,14 @@ describe('API thiết bị của trợ lý', () => {
   });
 
   it('cài một chạm: POST link-codes kèm CSRF, trả mã một lần; thiếu mã hoặc lỗi thì ném câu tiếng Việt', async () => {
-    fetchMock.mockResolvedValueOnce(reply(201, { deviceCode: 'dc-secret', expiresIn: 900 }));
-    await expect(createLinkCode()).resolves.toEqual({ deviceCode: 'dc-secret', expiresIn: 900 });
+    fetchMock.mockResolvedValueOnce(
+      reply(201, { deviceCode: 'dc-secret', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-secret' }),
+    );
+    await expect(createLinkCode()).resolves.toEqual({
+      deviceCode: 'dc-secret',
+      expiresIn: 900,
+      downloadUrl: '/api/auth/v1/desktop/installer?code=dc-secret',
+    });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/auth/v1/desktop/link-codes');
     expect(init.method).toBe('POST');
@@ -126,6 +134,37 @@ describe('API thiết bị của trợ lý', () => {
     await expect(createLinkCode()).rejects.toThrow('Không tạo được mã cài đặt. Vui lòng thử lại.');
     fetchMock.mockRejectedValueOnce(new Error('mạng'));
     await expect(createLinkCode()).rejects.toBeInstanceOf(DesktopAssistantApiError);
+  });
+
+  it('đường tải chỉ nhận cùng origin; thiếu hoặc lạ thì tự dựng từ mã (không bao giờ đưa trình duyệt sang trang khác)', async () => {
+    expect(safeInstallerUrl('/api/auth/v1/desktop/installer?code=abc', 'abc')).toBe('/api/auth/v1/desktop/installer?code=abc');
+    for (const bad of [null, '', 'https://evil.example/x.exe', '//evil.example/x.exe', '/\\evil', 'javascript:alert(1)', '/other/path', '/api/x y']) {
+      expect(safeInstallerUrl(bad, 'a+b')).toBe('/api/auth/v1/desktop/installer?code=a%2Bb');
+    }
+    fetchMock.mockResolvedValueOnce(reply(201, { deviceCode: 'dc-1', downloadUrl: 'https://evil.example/x.exe' }));
+    await expect(createLinkCode()).resolves.toMatchObject({ downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+  });
+
+  it('thăm dò đường tải: HEAD; 404 là mã hết hạn, 503 là chưa phát hành, mạng lỗi báo riêng; HEAD không hỗ trợ thì cho tải thẳng', async () => {
+    const url = '/api/auth/v1/desktop/installer?code=dc-1';
+    fetchMock.mockResolvedValueOnce(reply(200));
+    await expect(checkInstallerAvailable(url)).resolves.toBeUndefined();
+    const [calledUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(calledUrl).toBe(url);
+    expect(init.method).toBe('HEAD');
+
+    fetchMock.mockResolvedValueOnce(reply(405));
+    await expect(checkInstallerAvailable(url)).resolves.toBeUndefined();
+    fetchMock.mockResolvedValueOnce(reply(404));
+    await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 404, message: expect.stringContaining('hết hạn') });
+    fetchMock.mockResolvedValueOnce(reply(503));
+    await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 503, message: expect.stringContaining('quản trị viên') });
+    fetchMock.mockResolvedValueOnce(reply(429));
+    await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 429 });
+    fetchMock.mockResolvedValueOnce(reply(500));
+    await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 500, message: expect.stringContaining('thử lại sau') });
+    fetchMock.mockRejectedValueOnce(new Error('mạng'));
+    await expect(checkInstallerAvailable(url)).rejects.toMatchObject({ status: 0, message: expect.stringContaining('Kiểm tra mạng') });
   });
 
   it('đường dẫn mở app dùng đúng giao thức riêng và mã hoá mã một lần', () => {

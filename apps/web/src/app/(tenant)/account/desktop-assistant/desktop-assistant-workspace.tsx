@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  DESKTOP_ASSISTANT_DOWNLOAD_URL,
   DesktopAssistantApiError,
   DesktopInstallSteps,
   Popconfirm,
@@ -52,7 +51,14 @@ export function DesktopAssistantWorkspace({ initialCode }: { initialCode?: strin
 
       {initialCode ? <LinkCard initialCode={initialCode} onLinked={onLinked} /> : null}
       <InstallCard onLinked={onLinked} />
-      {initialCode ? null : <LinkCard onLinked={onLinked} />}
+      {initialCode ? null : (
+        <details className="rounded-[14px] border border-slate-200 bg-white px-4 py-3">
+          <summary className="w-fit cursor-pointer font-semibold text-blue-700">Gặp sự cố? Liên kết bằng mã</summary>
+          <div className="mt-3">
+            <LinkCard onLinked={onLinked} />
+          </div>
+        </details>
+      )}
       <DevicesCard reloadKey={reloadKey} />
       <HowItWorksCard />
     </div>
@@ -136,7 +142,7 @@ function LinkCard({ initialCode, onLinked }: { initialCode?: string; onLinked: (
       description={
         fromLink
           ? 'Một trợ lý đang xin liên kết với tài khoản của bạn. Chỉ đồng ý khi mã dưới đây khớp mã đang hiện trên trợ lý.'
-          : 'Đã chạy trợ lý trước và nó hiện một mã? Nhập mã đó để liên kết máy ấy với tài khoản của bạn.'
+          : 'Trợ lý đã chạy mà chưa tự liên kết và đang hiện một mã? Nhập mã đó để liên kết máy ấy với tài khoản của bạn.'
       }
       highlight={fromLink}
     >
@@ -204,7 +210,9 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
             {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
             Đồng ý cài trợ lý
           </Button>
-          <span className="text-[13px] text-slate-500">Bấm một lần: tải bộ cài và liên kết với tài khoản này.</span>
+          <span className="text-[13px] text-slate-500">
+            Bấm một lần: tải bộ cài, mở tệp vừa tải là trợ lý tự cài và tự liên kết với tài khoản này.
+          </span>
         </div>
       ) : state.phase === 'error' || state.phase === 'expired' ? (
         <div className="flex flex-col gap-3">
@@ -234,13 +242,7 @@ function InstallCard({ onLinked }: { onLinked: () => void }) {
           ) : null}
         </div>
       )}
-      <p className="m-0 text-[13px] text-slate-500">
-        Đã có tệp cài và muốn tự chạy?{' '}
-        <a className="font-medium text-blue-600 hover:underline" href={DESKTOP_ASSISTANT_DOWNLOAD_URL}>
-          Chỉ tải bộ cài
-        </a>
-        , chạy xong trợ lý sẽ hiện mã để bạn nhập ở phần liên kết bên dưới. macOS: sắp có.
-      </p>
+      <p className="m-0 text-[13px] text-slate-500">macOS: sắp có.</p>
     </Card>
   );
 }

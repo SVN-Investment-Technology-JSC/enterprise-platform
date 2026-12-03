@@ -26,35 +26,77 @@ function Step({ index, status, label, children }: { index: number; status: StepS
 }
 
 /**
- * Bốn bước của cài một chạm, có trạng thái: ① Đã tải ② Chạy tệp vừa tải ③ Mở trợ lý để hoàn tất ④ Đã liên kết. Dùng chung cho
- * lời mời và trang cài đặt. Nút ở bước ③ là liên kết `svnerp-assistant://` để chính người dùng bấm.
+ * Ba bước của cài tự động, có trạng thái: ① Đang tải bộ cài ② Mở tệp vừa tải ③ Tự liên kết (trang tự nhận khi máy kết nối). Dùng
+ * chung cho lời mời và trang cài đặt. Tên tệp tải về đã mang mã liên kết nên người dùng chỉ cần mở tệp.
+ *
+ * Phương án dự phòng (tải lại, mở trợ lý bằng `svnerp-assistant://`) nằm trong mục "Gặp sự cố?"; mục này chỉ là liên kết để
+ * chính người dùng bấm, không bao giờ tự chạy. Phần nhập mã (userCode) ở trang cài đặt, nên khung nhỏ chỉ dẫn tới đó.
  */
-export function DesktopInstallSteps({ state }: { state: DesktopInstallState }) {
+export function DesktopInstallSteps({ state, troubleHref }: { state: DesktopInstallState; troubleHref?: string }) {
   const linked = state.phase === 'linked';
   const waiting = state.phase === 'waiting';
   return (
-    <ol className={styles.steps} aria-label="Các bước cài trợ lý">
-      <Step index={1} status="done" label="Đã tải bộ cài" />
-      <Step index={2} status={linked ? 'done' : 'current'} label="Chạy tệp vừa tải">
-        {waiting ? (
-          <p className={styles.note}>
-            Nếu Windows hiện &quot;Windows đã bảo vệ máy tính của bạn&quot;: bấm &quot;Thông tin thêm&quot; rồi &quot;Vẫn chạy&quot;. Chỉ hiện ở lần cài đầu.
-          </p>
-        ) : null}
-      </Step>
-      <Step index={3} status={linked ? 'done' : 'pending'} label="Mở trợ lý để hoàn tất">
-        {waiting && state.deviceCode ? (
-          <>
-            <a className={styles.open} href={desktopAssistantLinkUrl(state.deviceCode)}>
-              Mở trợ lý để hoàn tất
-            </a>
-            <p className={styles.hint}>Bấm sau khi đã chạy tệp. Trình duyệt hỏi mở &quot;SVN ERP Assistant&quot; thì chọn Mở.</p>
-          </>
-        ) : null}
-      </Step>
-      <Step index={4} status={linked ? 'done' : 'pending'} label={linked ? `Đã liên kết${state.device ? ` máy ${state.device.deviceName}` : ''}` : 'Đã liên kết'}>
-        {waiting ? <p className={styles.hint}>Trang tự cập nhật ngay khi máy kết nối, bạn không cần tải lại.</p> : null}
-      </Step>
-    </ol>
+    <>
+      <ol className={styles.steps} aria-label="Các bước cài trợ lý">
+        <Step index={1} status="done" label="Đang tải bộ cài">
+          {waiting ? (
+            <p className={styles.hint}>
+              Nếu trình duyệt hỏi có giữ tệp không (Chrome hay chặn tệp .exe), bấm &quot;Giữ&quot;.
+            </p>
+          ) : null}
+        </Step>
+        <Step index={2} status={linked ? 'done' : 'current'} label="Mở tệp vừa tải">
+          {waiting ? (
+            <p className={styles.note}>
+              Mở tệp trong thanh tải xuống của trình duyệt. Nếu Windows hiện &quot;Windows đã bảo vệ PC của bạn&quot;: bấm &quot;Thông tin thêm&quot; rồi
+              &quot;Vẫn chạy&quot;. Chỉ hiện ở lần cài đầu.
+            </p>
+          ) : null}
+        </Step>
+        <Step
+          index={3}
+          status={linked ? 'done' : 'pending'}
+          label={linked ? `Đã liên kết${state.device ? ` máy ${state.device.deviceName}` : ''}` : 'Tự liên kết'}
+        >
+          {waiting ? <p className={styles.hint}>Trợ lý tự liên kết với tài khoản của bạn. Trang tự cập nhật ngay khi máy kết nối, không cần tải lại.</p> : null}
+        </Step>
+      </ol>
+      {waiting ? (
+        <details className={styles.trouble}>
+          <summary>Gặp sự cố?</summary>
+          <ul className={styles.troubleList}>
+            {state.downloadUrl ? (
+              <li>
+                Không thấy tệp tải về?{' '}
+                <a className={styles.troubleLink} href={state.downloadUrl} download>
+                  Tải lại bộ cài
+                </a>
+                .
+              </li>
+            ) : null}
+            {state.deviceCode ? (
+              <li>
+                Đã chạy trợ lý mà chưa tự liên kết?{' '}
+                <a className={styles.troubleLink} href={desktopAssistantLinkUrl(state.deviceCode)}>
+                  Mở trợ lý để hoàn tất
+                </a>
+                .
+              </li>
+            ) : null}
+            <li>
+              Trợ lý hiện một mã dạng WXYZ-2345?{' '}
+              {troubleHref ? (
+                <a className={styles.troubleLink} href={troubleHref}>
+                  Nhập mã ở trang cài đặt
+                </a>
+              ) : (
+                'Nhập mã ở phần "Liên kết máy với tài khoản" ngay trên trang này'
+              )}
+              .
+            </li>
+          </ul>
+        </details>
+      ) : null}
+    </>
   );
 }

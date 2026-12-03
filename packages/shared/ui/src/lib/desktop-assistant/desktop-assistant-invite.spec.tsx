@@ -130,26 +130,71 @@ describe('DesktopAssistantInvite', () => {
     window.history.pushState({}, '', '/');
   });
 
-  it('"Đồng ý cài trợ lý": xin mã một lần, tải bộ cài, hiện các bước và nút mở trợ lý trỏ đúng đường dẫn giao thức', async () => {
+  it('"Đồng ý cài trợ lý": xin mã một lần, thăm dò đường tải, tải bằng đường có mã, hiện 3 bước; dự phòng nằm trong "Gặp sự cố?"', async () => {
     fetchMock.mockImplementation(async (url: string) => {
-      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900 });
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+      if (url.includes('/desktop/installer')) return reply(200);
       return reply(200, []);
     });
     const startDownload = jest.fn();
     mount({ install: { startDownload, pollMs: 50 } });
     fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
-    expect(await screen.findByRole('list', { name: 'Các bước cài trợ lý' })).toBeTruthy();
+    const steps = await screen.findByRole('list', { name: 'Các bước cài trợ lý' });
     expect(startDownload).toHaveBeenCalledTimes(1);
-    const open = screen.getByRole('link', { name: 'Mở trợ lý để hoàn tất' });
-    expect(open.getAttribute('href')).toBe('svnerp-assistant://link?code=dc-1');
+    expect(startDownload).toHaveBeenCalledWith('/api/auth/v1/desktop/installer?code=dc-1');
+    expect(steps.querySelectorAll('li')).toHaveLength(3);
+    expect(screen.getByText(/Windows đã bảo vệ PC của bạn/)).toBeTruthy();
+    expect(screen.getByText(/bấm "Giữ"/)).toBeTruthy();
+    // Phương án dự phòng chỉ là liên kết để người dùng tự bấm, không nằm trong luồng chính.
+    expect(steps.textContent).not.toMatch(/Mở trợ lý để hoàn tất/);
+    const trouble = screen.getByText('Gặp sự cố?').closest('details') as HTMLElement;
+    expect(trouble.querySelector('a[href="svnerp-assistant://link?code=dc-1"]')).toBeTruthy();
+    expect(trouble.querySelector('a[href="/api/auth/v1/desktop/installer?code=dc-1"]')).toBeTruthy();
+    expect(trouble.querySelector('a[href="/account/desktop-assistant"]')).toBeTruthy();
+    const head = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'HEAD');
+    expect(head).toHaveLength(1);
     const postCalls = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
     expect(postCalls).toHaveLength(1);
+  });
+
+  it.each([
+    [404, /hết hạn/],
+    [503, /quản trị viên/],
+  ])('đường tải trả %i: báo lỗi thân thiện, không tải, không hỏi máy mới, cho thử lại', async (status, message) => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+      if (url.includes('/desktop/installer')) return reply(status);
+      return reply(200, []);
+    });
+    const startDownload = jest.fn();
+    mount({ install: { startDownload, pollMs: 20 } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(message);
+    expect(startDownload).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    const listCalls = fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/devices') && !(init as RequestInit | undefined)?.method).length;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/devices') && !(init as RequestInit | undefined)?.method).length).toBe(listCalls);
+  });
+
+  it('mạng đứt khi thăm dò đường tải: báo lỗi mạng, không tải', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+      if (init?.method === 'HEAD') throw new Error('mạng');
+      return reply(200, []);
+    });
+    const startDownload = jest.fn();
+    mount({ install: { startDownload, pollMs: 50 } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý cài trợ lý' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Kiểm tra mạng/);
+    expect(startDownload).not.toHaveBeenCalled();
   });
 
   it('thấy máy mới thì báo "Đã liên kết", nhớ trong phiên để không mời lại', async () => {
     let linked = false;
     fetchMock.mockImplementation(async (url: string) => {
-      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900 });
+      if (url.endsWith('/link-codes')) return reply(201, { deviceCode: 'dc-1', expiresIn: 900, downloadUrl: '/api/auth/v1/desktop/installer?code=dc-1' });
+      if (url.includes('/desktop/installer')) return reply(200);
       return reply(200, linked ? [{ id: 'moi', deviceName: 'DESKTOP-AB12', createdAt: new Date().toISOString() }] : []);
     });
     mount({ install: { startDownload: jest.fn(), pollMs: 20 } });

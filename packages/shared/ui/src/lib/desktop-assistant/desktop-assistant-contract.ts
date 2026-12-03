@@ -9,9 +9,8 @@ export const DESKTOP_API_ROOT = '/api/auth/v1/desktop';
 /** Trang cài đặt, liên kết và quản lý máy; cũng là đích của `verifyUrl` (`?code=WXYZ-2345`). Thuộc app `web`. */
 export const DESKTOP_ASSISTANT_PAGE = '/account/desktop-assistant';
 
-/** Tệp cài đặt bản mới nhất (đính kèm ở mục Releases của repo). */
-export const DESKTOP_ASSISTANT_DOWNLOAD_URL =
-  'https://github.com/SVN-Investment-Technology-JSC/enterprise-platform/releases/latest/download/erp-assistant.exe';
+/** Đường tải bộ cài (cùng origin, mã nằm trong query); máy chủ đặt tên tệp `SVN-ERP-Assistant-<mã>.exe` nên chạy xong là tự cài và tự liên kết. */
+export const DESKTOP_INSTALLER_PATH = `${DESKTOP_API_ROOT}/installer`;
 
 /** Một máy đã liên kết. `appVersion`/`lastSeenAt` có thể chưa có khi máy mới liên kết, chưa kết nối lần nào. */
 export interface DesktopDevice {
@@ -34,8 +33,10 @@ export function desktopAssistantLinkUrl(deviceCode: string): string {
 
 /** Mã một lần của luồng cài một chạm: server tạo sẵn yêu cầu đã duyệt cho đúng người đang đăng nhập. */
 export interface DesktopLinkCode {
-  /** Bí mật, dùng một lần, chỉ đưa vào `desktopAssistantLinkUrl`. */
+  /** Bí mật, dùng một lần. Dùng cho đường dẫn dự phòng `desktopAssistantLinkUrl`; đường tải đã mang sẵn mã trong `downloadUrl`. */
   readonly deviceCode: string;
+  /** Đường tải bộ cài cùng origin, không cần cookie: `/api/auth/v1/desktop/installer?code=<deviceCode>`. */
+  readonly downloadUrl: string;
   /** Số giây còn hiệu lực (15 phút). */
   readonly expiresIn: number;
 }

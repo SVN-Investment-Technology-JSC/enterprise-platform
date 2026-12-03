@@ -1,6 +1,7 @@
 import { authFetch } from '../auth-fetch';
 import {
   DESKTOP_API_ROOT,
+  DESKTOP_INSTALLER_PATH,
   type DesktopDevice,
   type DesktopLinkCode,
   type LinkApproveResult,
@@ -148,7 +149,43 @@ export async function createLinkCode(): Promise<DesktopLinkCode> {
   const deviceCode = text(body['deviceCode']);
   const expiresIn = typeof body['expiresIn'] === 'number' && body['expiresIn'] > 0 ? body['expiresIn'] : 900;
   if (!deviceCode) throw new DesktopAssistantApiError('Máy chủ trả mã cài đặt không hợp lệ. Vui lòng thử lại.', response.status);
-  return { deviceCode, expiresIn };
+  return { deviceCode, expiresIn, downloadUrl: safeInstallerUrl(text(body['downloadUrl']), deviceCode) };
+}
+
+/**
+ * Chỉ nhận đường tải cùng origin (bắt đầu bằng `/api/`, không `//`, không `\`); thiếu hoặc lạ thì tự dựng từ mã. Không để một giá
+ * trị từ máy chủ đưa trình duyệt sang trang khác.
+ */
+export function safeInstallerUrl(value: string | null, deviceCode: string): string {
+  if (value && /^\/api\/[^\s\\]*$/.test(value) && !value.startsWith('//')) return value;
+  return `${DESKTOP_INSTALLER_PATH}?code=${encodeURIComponent(deviceCode)}`;
+}
+
+/**
+ * Hỏi trước đường tải (HEAD, không tải thân tệp) để báo lỗi thân thiện thay vì đưa người dùng sang một trang JSON lỗi: 404 là mã
+ * hết hạn hoặc sai, 503 là nơi phát hành chưa có bản. Máy chủ không hỗ trợ HEAD (405/501) thì coi như được, để trình duyệt tải thẳng.
+ */
+export async function checkInstallerAvailable(downloadUrl: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(downloadUrl, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
+  } catch {
+    throw new DesktopAssistantApiError('Không kết nối được máy chủ để tải bộ cài. Kiểm tra mạng rồi bấm "Thử lại".', 0);
+  }
+  if (response.ok || response.status === 405 || response.status === 501) return;
+  if (response.status === 404) {
+    throw new DesktopAssistantApiError('Mã cài đặt đã hết hạn hoặc không đúng. Bấm "Thử lại" để lấy mã mới và tải lại bộ cài.', 404);
+  }
+  if (response.status === 503) {
+    throw new DesktopAssistantApiError(
+      'Chưa có bản trợ lý để tải về. Vui lòng nhờ quản trị viên phát hành bản trợ lý rồi thử lại sau.',
+      503,
+    );
+  }
+  if (response.status === 429) {
+    throw new DesktopAssistantApiError('Bạn tải quá nhiều lần. Vui lòng đợi một lúc rồi thử lại.', 429);
+  }
+  throw new DesktopAssistantApiError('Máy chủ chưa phát được bộ cài. Vui lòng thử lại sau ít phút.', response.status);
 }
 
 /**
