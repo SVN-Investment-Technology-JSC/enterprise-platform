@@ -20,6 +20,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 /// `WM_MOUSELEAVE` (không có trong module WindowsAndMessaging của crate `windows`).
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMRESUMESUSPEND: u32 = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -43,6 +46,8 @@ pub enum BubbleEvent {
     Dropped,
     /// Màn hình/DPI/vùng làm việc đổi: kiểm lại chỗ đứng.
     DisplayChanged,
+    /// Máy vừa thức dậy (WM_POWERBROADCAST): nối lại realtime ngay.
+    Resumed,
 }
 
 struct State {
@@ -274,6 +279,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lpar
             return LRESULT(0);
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(state, BubbleEvent::DisplayChanged),
+        WM_POWERBROADCAST if matches!(wparam.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => send(state, BubbleEvent::Resumed),
         WM_PAINT => {
             let image = state.try_borrow().ok().filter(|s| !s.layered).and_then(|s| s.image.clone());
             if let Some(image) = image {

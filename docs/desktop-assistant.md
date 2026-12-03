@@ -160,8 +160,9 @@ Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá f
 
 **Trợ lý gắn cố định với tài khoản đã liên kết** (không đi theo phiên đăng nhập web). Muốn chuyển, người dùng bấm "Chuyển trợ lý sang tài
 khoản này" ở web → web mở `svnerp-assistant://link?code=<mã dựng sẵn>`. Khi app nhận mã (đường dẫn, `--link-code`, hoặc chạy lại tệp tải
-về có mã) mà máy **đang liên kết với tài khoản khác**, app KHÔNG thay lặng lẽ: sổ khung ra và hiện hộp "Chuyển trợ lý từ <tài khoản hiện
-tại> sang <tài khoản mới>? Thông báo và chat của tài khoản cũ sẽ ngừng trên máy này" với hai nút **Chuyển** / **Giữ như cũ**. Chỉ khi chọn
+về có mã) mà máy **đang liên kết với tài khoản khác**, app KHÔNG thay lặng lẽ: sổ khung ra NGAY (không chờ mô tả mã) và hiện hộp
+"Chuyển trợ lý sang <tài khoản mới>?" (dòng phụ "Tài khoản <cũ> sẽ ngừng nhận trên máy này.") với hai nút **Chuyển** / **Huỷ**; tên tài khoản
+mới cập nhật khi `describe` trả về. Chỉ khi chọn
 Chuyển app mới đổi mã lấy khoá, gọi `DELETE devices/self` bằng khoá cũ, xoá phiên web/cookie của khung chat cũ, xoá danh sách thông báo của
 tài khoản cũ (bộ nhớ và đĩa) rồi tải lại chat bằng phiên mới. Cùng tài khoản thì liên kết lại im lặng; máy chưa liên kết (tệp có mã trong tên)
 và `--install --silent --link-code` (IT chủ động) không hỏi.

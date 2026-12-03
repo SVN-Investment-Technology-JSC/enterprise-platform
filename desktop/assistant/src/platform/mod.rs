@@ -77,6 +77,8 @@ pub enum UserEvent {
     Bubble(bubble::BubbleEvent),
     /// Cửa sổ được chọn của Windows đổi (bấm ra ngoài khung?).
     Foreground,
+    /// Địa chỉ mạng của máy đổi (có mạng lại): nối lại realtime nếu đang mất kết nối.
+    NetworkChanged,
     Remote(Remote, RemoteRequest),
     /// Địa chỉ đổi phiên web cho WebView chat (chứa mã dùng một lần: `Secret`).
     ChatLoad(Secret),
