@@ -1,7 +1,14 @@
 'use client';
 
 import { ChatLauncher, UserAvatar } from '@enterprise-platform/feature-chat';
-import { AppIcon, NotificationBell, NotificationProvider, SearchableSelect, SessionKeepAlive } from '@enterprise-platform/shared-ui';
+import {
+  AppIcon,
+  DesktopAssistantInvite,
+  NotificationBell,
+  NotificationProvider,
+  SearchableSelect,
+  SessionKeepAlive,
+} from '@enterprise-platform/shared-ui';
 import {
   Fragment,
   useCallback,
@@ -444,6 +451,8 @@ export function ModuleShellLight<TViewId extends string = string>(
       </div>
       {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
       <ChatLauncher />
+      {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
+      <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
     </NotificationProvider>
   );
 }

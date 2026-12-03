@@ -14,6 +14,7 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   AppIcon: ({ fallback: Fallback, className }: { fallback: ComponentType<{ className?: string }>; className?: string }) => (
     <Fallback className={className} />
   ),
+  DesktopAssistantInvite: () => null,
   NotificationBell: () => null,
   NotificationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   SearchableSelect: () => null,
