@@ -84,6 +84,15 @@ GET    B/api/auth/v1/desktop/devices                → [{ id, deviceName, appVe
 DELETE B/api/auth/v1/desktop/devices/:id            → 204 (gỡ máy: server ngắt kết nối và vô hiệu khoá ngay)
 ```
 
+**e. Máy tự gỡ chính nó** (không cookie; xác thực bằng khoá thiết bị)
+
+```
+DELETE B/api/auth/v1/desktop/devices/self           Authorization: Bearer <khoá thiết bị>   → 204 (khoá sai/đã gỡ → 401)
+```
+
+App gọi khi người dùng bấm "Gỡ liên kết máy này" và khi liên kết lại (gỡ bằng khoá cũ sau khi đã có khoá mới). Best-effort: chờ tối đa ~5 giây,
+lỗi mạng/401/5xx vẫn xoá khoá cục bộ. Khi đổi mã, server cũng tự gỡ khoá cũ của chính người đó có cùng `deviceName`.
+
 Mỗi người tối đa **5 máy**; vượt thì máy cũ nhất bị gỡ khi liên kết máy mới.
 
 ### 1b. Cài đặt một chạm từ web (đường chính)

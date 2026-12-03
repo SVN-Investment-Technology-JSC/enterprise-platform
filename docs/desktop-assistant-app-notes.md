@@ -41,9 +41,12 @@ người dùng, không cần quyền admin; phải chạy trong phiên của ch�
 đè sau khi dùng; tệp chuyển tiếp giữa hai bản chạy được ghi đè rồi mới xoá. Có test kiểm nhật ký và tệp dữ liệu không chứa mã/khoá. Giới hạn: dòng lệnh của tiến trình cài
 đặt (và của bản đã cài lúc khởi động) tồn tại ngắn trong hệ điều hành; mã sống 15 phút và dùng một lần.
 
-**Server cần làm để "không tạo máy trùng":** `POST /link-requests/token` hiện luôn tạo bản ghi máy MỚI. Chạy lại tệp có mã trên cùng máy sẽ để lại bản ghi cũ (đến khi vượt 5 máy thì
-bị gỡ). Đề xuất: khi đổi mã, gỡ (revoke) các máy chưa gỡ của cùng người dùng có cùng `deviceName` (tên máy = `COMPUTERNAME`) trước khi tạo máy mới; hoặc thêm
-`DELETE /api/auth/v1/desktop/devices/self` (Bearer) để app tự gỡ khoá cũ trước khi thay. App hiện chỉ thay khoá cục bộ.
+**Không tạo máy trùng (server đã làm, app đã nối):** `POST /link-requests/token` tự gỡ khoá cũ của chính người đó có cùng `deviceName`.
+App thêm `DELETE /api/auth/v1/desktop/devices/self` (Bearer khoá cũ, thời gian chờ 5 giây, chạy nền, không chặn giao diện) ở ba chỗ:
+(1) "Gỡ liên kết máy này" (`Command::Unlink`) gọi trước khi xoá khoá cục bộ; (2) liên kết lại bằng mã duyệt sẵn (`LinkWithCode`) khi đang có khoá: gọi bằng khoá cũ
+rồi mới thay (kể cả khi mã thuộc tài khoản khác); (3) liên kết lại bằng luồng xin mã khi còn khoá cũ: gọi bằng khoá cũ sau khi lưu khoá mới. Lỗi mạng/401/5xx/quá giờ chỉ ghi nhật ký
+(không có khoá) và vẫn xoá cục bộ ngay. Máy bị server gỡ (`assistant.revoked`, 401) thì không gọi lại. Thoát app ngay sau khi gỡ có thể làm mất cuộc gọi nền này; khoá cũ khi đó còn hiệu lực
+trên server tới khi người dùng gỡ máy ở web (hoặc bị dồn khi vượt 5 máy).
 
 **Giới hạn đã biết:** khi triển khai im lặng mà đã có một bản app đang chạy (cùng phiên đăng nhập), mã được chuyển cho bản đang chạy qua tệp chuyển tiếp và có thể hiện
 thông báo "đã sẵn sàng" một lần (cờ im lặng không đi theo bản chuyển tiếp). Chạy tại lúc đăng nhập (chưa có bản nào chạy) thì im lặng đúng như mong đợi.
@@ -89,3 +92,5 @@ thông báo "đã sẵn sàng" một lần (cờ im lặng không đi theo bản
 3. `erp-assistant.exe --install --silent` (và có `--link-code <mã>`): không chớp cửa sổ/toast, mã thoát 0; thử một lỗi (vd thư mục cài chỉ đọc) để xem mã thoát khác 0.
 4. Script `Install-SvnErpAssistant.ps1` (chưa chạy được ở đây: máy dựng không có PowerShell) từ GPO/Intune trong phiên người dùng.
 5. Mã liên kết không xuất hiện trong `assistant.log` (kiểm bằng mắt sau một lần cài thật) và không còn tệp `forward.txt`.
+
+8. Gỡ liên kết thật (bấm "Gỡ liên kết máy này" rồi vào trang quản lý máy của web để xác nhận máy đã biến mất); liên kết lại sang tài khoản khác không để lại máy cũ.

@@ -163,6 +163,27 @@ impl Api {
         }
     }
 
+    /// `DELETE /api/auth/v1/desktop/devices/self` (Bearer khoá thiết bị): máy tự gỡ chính nó khỏi tài khoản.
+    /// 204 = đã gỡ; 401 = khoá sai/đã gỡ (coi như xong, trả `Unauthorized`). Thời gian chờ ngắn (5 giây).
+    pub fn revoke_self(&self, device_token: &str) -> Result<(), ApiError> {
+        let url = format!("{}/api/auth/v1/desktop/devices/self", self.base);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .http_status_as_error(false)
+            .user_agent(format!("SVN-ERP-Assistant/{APP_VERSION}"))
+            .build()
+            .into();
+        let response = agent
+            .delete(&url)
+            .header("Authorization", format!("Bearer {device_token}"))
+            .call()
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        match Self::map_status(response.status().as_u16()) {
+            None => Ok(()),
+            Some(error) => Err(error),
+        }
+    }
+
     fn get_notices(&self, device_token: &str, url: &str) -> Result<NoticePage, ApiError> {
         let response = self
             .agent

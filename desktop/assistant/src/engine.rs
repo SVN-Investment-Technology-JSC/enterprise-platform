@@ -434,6 +434,10 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                             if let Some(handle) = session.take() {
                                 handle.stop();
                             }
+                            // Có thể là tài khoản khác: gỡ máy này khỏi tài khoản cũ bằng khoá cũ trước khi thay (nền, không chặn).
+                            if let Some(old) = inner.deps.tokens.load() {
+                                revoke_in_background(&inner, old);
+                            }
                             forget_account(&inner, None);
                         }
                         link_task = Some(tokio::spawn(link_flow(inner.clone(), Some(code), quiet)));
@@ -479,6 +483,10 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
                         if let Some(handle) = session.take() {
                             handle.stop();
                         }
+                        // "Gỡ liên kết máy này": báo server gỡ máy (nền, tối đa ~5 giây, lỗi gì cũng vẫn xoá cục bộ ngay).
+                        if let Some(old) = inner.deps.tokens.load() {
+                            revoke_in_background(&inner, old);
+                        }
                         forget_account(&inner, None);
                     }
                     Command::Revoked(reason) => {
@@ -510,6 +518,21 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Command>) {
     if let Some(task) = link_task.take() {
         task.abort();
     }
+}
+
+/// Báo server gỡ máy bằng khoá cũ (`DELETE …/devices/self`). Chạy nền, không chặn bộ điều phối hay giao diện;
+/// quá 5 giây, lỗi mạng hay 401 (khoá đã bị gỡ) đều bỏ qua. Khoá không bao giờ vào nhật ký.
+fn revoke_in_background(inner: &Arc<Inner>, token: String) {
+    let api = inner.api.clone();
+    tokio::spawn(async move {
+        let call = tokio::task::spawn_blocking(move || api.revoke_self(&token));
+        match tokio::time::timeout(Duration::from_secs(6), call).await {
+            Ok(Ok(Ok(()))) => log::info("đã báo server gỡ máy khỏi tài khoản cũ"),
+            Ok(Ok(Err(ApiError::Unauthorized))) => log::info("khoá cũ đã bị server gỡ từ trước"),
+            Ok(Ok(Err(error))) => log::warn(&format!("không báo được server gỡ máy (đã xoá cục bộ): {error}")),
+            _ => log::warn("báo server gỡ máy quá thời gian (đã xoá cục bộ)"),
+        }
+    });
 }
 
 /// Quên tài khoản: xoá khoá, danh sách và tên tài khoản. `message` là lý do hiện cho người dùng (nếu có).
@@ -840,10 +863,15 @@ async fn link_flow(inner: Arc<Inner>, preapproved: Option<Secret>, quiet: bool) 
         match tokio::task::spawn_blocking(move || api.poll_link(code.expose(), &name)).await {
             Ok(Ok(PollResult::Pending)) => {}
             Ok(Ok(PollResult::Approved { device_token, user_name })) => {
+                // Liên kết lại khi còn khoá cũ (luồng xin mã): gỡ máy khỏi tài khoản cũ sau khi đã lưu khoá mới.
+                let previous = inner.deps.tokens.load().filter(|old| *old != device_token);
                 if let Err(error) = inner.deps.tokens.save(&device_token) {
                     log::warn(&format!("không lưu được khoá liên kết: {error}"));
                     fail("Không lưu được khoá liên kết vào Windows. Hãy thử lại.");
                     return;
+                }
+                if let Some(old) = previous {
+                    revoke_in_background(&inner, old);
                 }
                 inner.send(Command::Linked { token: Secret::new(device_token), user_name, quiet });
                 return;

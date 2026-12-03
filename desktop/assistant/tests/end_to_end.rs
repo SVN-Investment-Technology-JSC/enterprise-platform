@@ -39,6 +39,11 @@ struct Srv {
     older_unauthorized: bool,
     /// Khoá cũ còn hiệu lực ngoài khoá do lần đổi mã cấp (để thử liên kết lại).
     extra_tokens: Vec<String>,
+    /// Các lần `DELETE …/devices/self`: khoá Bearer đã gửi.
+    revokes: Vec<String>,
+    /// Trả về cho DELETE devices/self (mặc định 204).
+    revoke_status: u16,
+    revoke_delay_ms: u64,
 }
 
 struct Server {
@@ -251,6 +256,14 @@ async fn http(mut stream: TcpStream, state: Arc<Mutex<Srv>>) {
                 let end = (start + srv.page_size).min(srv.missed.len());
                 (200, json!({"items": srv.missed[start..end].to_vec(), "hasMore": end < srv.missed.len()}))
             }
+        }
+        ("DELETE", "/api/auth/v1/desktop/devices/self") => {
+            let mut srv = state.lock().unwrap();
+            let bearer = headers.get("authorization").map(String::as_str).unwrap_or("").trim_start_matches("Bearer ").to_owned();
+            srv.revokes.push(bearer);
+            delay_ms = srv.revoke_delay_ms;
+            let status = if srv.revoke_status == 0 { 204 } else { srv.revoke_status };
+            (status, json!(null))
         }
         _ => (404, json!({"message": "không có"})),
     };
@@ -824,6 +837,76 @@ fn da_lien_ket_ma_moi_thay_khoa_cu_khong_tao_trung_va_im_lang_khi_quiet() {
         let file = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
         assert!(!file.contains(DEVICE_CODE) && !file.contains(TOKEN), "tệp dữ liệu chứa bí mật");
     }
+}
+
+#[test]
+fn go_lien_ket_goi_server_go_may_bang_khoa_cu_roi_xoa_cuc_bo() {
+    let log = log_path();
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "unlink");
+    link_and_connect(&harness);
+    server.notice("u-1", "chat", false);
+    wait_until("có thông báo", 5, || harness.core().unread_total() == 1);
+
+    harness.core().send(Command::Unlink);
+    wait_until("đã xoá cục bộ", 5, || !harness.core().is_linked() && harness.tokens.load().is_none());
+    wait_until("server nhận DELETE devices/self", 5, || !server.state.lock().unwrap().revokes.is_empty());
+    assert_eq!(server.state.lock().unwrap().revokes, vec![TOKEN.to_owned()], "gửi đúng khoá cũ, đúng một lần");
+    assert_eq!(harness.core().unread_total(), 0);
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!text.contains(TOKEN), "nhật ký chứa khoá");
+}
+
+#[test]
+fn go_lien_ket_khi_server_loi_401_hoac_cham_van_xoa_cuc_bo_ngay() {
+    for (name, status, delay) in [("u401", 401u16, 0u64), ("u500", 500, 0), ("uslow", 204, 8000)] {
+        let server = Server::start(|srv| {
+            srv.revoke_status = status;
+            srv.revoke_delay_ms = delay;
+        });
+        let harness = Harness::new(&server, name);
+        link_and_connect(&harness);
+        let started = Instant::now();
+        harness.core().send(Command::Unlink);
+        wait_until("đã xoá cục bộ", 3, || !harness.core().is_linked() && harness.tokens.load().is_none());
+        assert!(started.elapsed() < Duration::from_secs(3), "{name}: xoá cục bộ không chờ server");
+        // Giao diện vẫn dùng được ngay (không bị kẹt chờ server).
+        harness.core().send(Command::Link);
+        wait_until("mở được luồng liên kết mới", 5, || harness.core().is_linked());
+    }
+}
+
+#[test]
+fn server_khong_chay_thi_go_lien_ket_van_xoa_cuc_bo() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "udown");
+    link_and_connect(&harness);
+    let base = server.base();
+    drop(server);
+    let _ = base;
+    harness.core().send(Command::Unlink);
+    wait_until("đã xoá cục bộ", 5, || !harness.core().is_linked() && harness.tokens.load().is_none());
+}
+
+#[test]
+fn lien_ket_lai_sang_tai_khoan_khac_goi_devices_self_bang_khoa_cu() {
+    let old = "khoa-cu-con-hieu-luc-0000".to_owned();
+    let server = Server::start(|srv| srv.extra_tokens.push(old.clone()));
+    let harness = Harness::with_token(&server, "relink-revoke", Some(&old));
+    wait_until("nối bằng khoá cũ", 10, || harness.core().snapshot().connected);
+    harness.core().send(Command::LinkWithCode { code: Secret::new(DEVICE_CODE), quiet: true });
+    wait_until("đã thay khoá", 10, || harness.tokens.load().as_deref() == Some(TOKEN));
+    wait_until("server nhận DELETE bằng khoá cũ", 5, || !server.state.lock().unwrap().revokes.is_empty());
+    assert_eq!(server.state.lock().unwrap().revokes, vec![old.clone()], "gỡ bằng khoá cũ, không gỡ khoá mới");
+}
+
+#[test]
+fn lien_ket_lan_dau_khong_goi_devices_self() {
+    let server = Server::start(|_| {});
+    let harness = Harness::new(&server, "first-no-revoke");
+    link_and_connect(&harness);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(server.state.lock().unwrap().revokes.is_empty());
 }
 
 #[test]
