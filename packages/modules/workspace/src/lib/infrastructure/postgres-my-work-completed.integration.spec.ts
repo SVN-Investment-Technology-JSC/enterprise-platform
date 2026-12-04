@@ -125,6 +125,46 @@ integration('Workspace: việc tôi đã hoàn thành trong tuần (PostgreSQL)'
     expect(await store.myWork.completedCount(tenantId, owner, past.from, past.to)).toBe(0);
   });
 
+  it('việc tôi đã xong: theo người làm, gồm việc ngoài dự án, bỏ việc đã mở lại và việc của dự án đã rời', async () => {
+    const worker = randomUUID();
+    await pool.query(
+      `INSERT INTO workspace_schema.project_members (project_id, user_id, role, created_by) VALUES ($1, $2, 'member', $3)`,
+      [projectId, worker, owner],
+    );
+    const doneByManager = async (title: string) => {
+      const created = await items.create(actor, {
+        projectId,
+        title,
+        assigneeUserId: worker,
+        plannedEnd: '2026-12-04',
+      } as never);
+      await items.changeStatus(actor, created.id, { status: 'in_progress' });
+      await items.changeStatus(actor, created.id, { status: 'done' });
+      return created;
+    };
+    const first = await doneByManager('Quản lý duyệt xong');
+    const reopened = await doneByManager('Xong rồi mở lại');
+    await items.changeStatus(actor, reopened.id, { status: 'in_progress' });
+    await pool.query(
+      `INSERT INTO workspace_schema.standalone_tasks (id, root_id, code, title, status, assignee_user_id, created_by)
+       VALUES ($1, $1, 'GV-XONG', 'Việc lẻ đã xong', 'done', $3, $4), ($2, $2, 'GV-MO', 'Việc lẻ đang mở', 'todo', $3, $4)`,
+      [randomUUID(), randomUUID(), worker, owner],
+    );
+
+    const { from, to } = window();
+    const listed = await store.myWork.doneItems(tenantId, worker, from, to);
+    const doneAt = expect.any(String);
+    expect(listed).toEqual([
+      { code: first.code, title: 'Quản lý duyệt xong', projectName: 'Dự án xong tuần', dueDate: '2026-12-04', doneAt },
+      { code: 'GV-XONG', title: 'Việc lẻ đã xong', projectName: 'Công việc khác', dueDate: undefined, doneAt },
+    ]);
+    expect(await store.myWork.completedItems(tenantId, worker, from, to)).toEqual([]);
+    expect(await store.myWork.doneItems(tenantId, worker, new Date(0), new Date(1))).toEqual([]);
+
+    await pool.query('DELETE FROM workspace_schema.project_members WHERE user_id = $1', [worker]);
+    expect((await store.myWork.doneItems(tenantId, worker, from, to)).map((row) => row.code)).toEqual(['GV-XONG']);
+  });
+
   it('người đã rời dự án không còn thấy việc của dự án đó trong danh sách', async () => {
     const { from, to } = window();
     expect((await store.myWork.completedItems(tenantId, owner, from, to)).length).toBeGreaterThan(0);
