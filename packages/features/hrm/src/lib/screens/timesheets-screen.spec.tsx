@@ -719,6 +719,22 @@ describe('TimesheetsScreen: liên kết đơn từ, chốt công có chi tiết,
     expect(await screen.findByText('Chi tiết ngày công')).toBeTruthy();
   });
 
+  it('ngày bất thường chỉ cảnh báo: vẫn chốt công được, Mở ô công mở đúng ngày', async () => {
+    const message = '1 ngày bất thường của 1 nhân viên sẽ tính 0 công: 1 ngày thiếu chấm ra';
+    const items = [{ employeeId: 'e1', employeeCode: 'NV001', employeeName: 'Nguyễn Văn An', date: d(3), codes: ['MISSING_CHECK_OUT'] }];
+    mockApi(makeBoard('OPEN', true), {
+      data: { ...closeState().data, warningsForLock: [{ code: 'ABNORMAL_DAYS', message, count: 1, items }] },
+    });
+    render(<TimesheetsScreen />);
+    await screen.findAllByTestId('board-day-header');
+    fireEvent.click(screen.getByRole('button', { name: /Chốt công/ }));
+    expect((await screen.findByTestId('close-warnings')).textContent).toContain(message);
+    expect(screen.queryByTestId('close-blockers')).toBeNull();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Xác nhận chốt công' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /Mở ô công NV001 ngày/ }));
+    expect(await screen.findByText('Chi tiết ngày công')).toBeTruthy();
+  });
+
   it('chi tiết ngày liệt kê các đơn tác động, có link mở đơn ở màn Duyệt đơn', async () => {
     const board = makeBoard('OPEN', true);
     (board.employees[0].days as Record<string, HrmBoardDay>)[d(2)] = baseDay(d(2), {

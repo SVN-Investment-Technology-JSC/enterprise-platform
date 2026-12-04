@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Calculator, Download, Loader2, Lock, LockKeyhole, Maximize2, Minimize2, PiggyBank, Search, Unlock } from 'lucide-react';
 import type {
   HrmCompOffReversalPreview,
+  HrmMonthCloseBlocker,
   HrmMonthCloseState,
   HrmTimesheetBoard,
 } from '@enterprise-platform/contracts-hrm';
@@ -66,6 +67,47 @@ const CLOSE_TEXT: Record<
   },
 };
 
+type JumpToDay = (item: { employeeId: string; employeeCode: string; date: string }) => void;
+
+/** Các việc còn vướng hoặc cần xem trước khi chốt, kèm từng ngày công. */
+function CloseIssueList({ issues, onJump }: { issues: readonly HrmMonthCloseBlocker[]; onJump?: JumpToDay }) {
+  return (
+    <ul className="list-disc space-y-1 pl-4">
+      {issues.map((b) => (
+        <li key={b.code}>
+          {b.message}
+          {b.count > 0 && !b.items ? ` (${b.count})` : ''}
+          {b.items && b.items.length > 0 && (
+            <ul data-testid={`blocker-items-${b.code}`} className="mt-1 max-h-40 space-y-0.5 overflow-y-auto pl-2">
+              {b.items.map((item) => (
+                <li key={`${item.employeeId}-${item.date}`} className="flex items-center justify-between gap-2">
+                  <span>
+                    {item.employeeCode} - {item.employeeName} - {formatDateVn(item.date)}:{' '}
+                    {item.codes.map(anomalyLabel).join('; ') || 'Cần xử lý'}
+                  </span>
+                  {onJump && (
+                    <button
+                      type="button"
+                      className="shrink-0 font-semibold text-blue-700 hover:underline"
+                      aria-label={`Mở ô công ${item.employeeCode} ngày ${formatDateVn(item.date)}`}
+                      onClick={() => onJump(item)}
+                    >
+                      Mở ô công
+                    </button>
+                  )}
+                </li>
+              ))}
+              {b.count > b.items.length && (
+                <li className="text-amber-800">Và {b.count - b.items.length} ngày khác...</li>
+              )}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function MonthCloseDialog({
   month,
   kind,
@@ -81,7 +123,7 @@ function MonthCloseDialog({
   /** Tải lại bảng công mà không đóng hộp thoại (dùng khi còn bước xác nhận quỹ nghỉ bù). */
   onRefresh?: () => void;
   /** Mở thẳng ô công đang vướng trên bảng công. */
-  onJump?: (item: { employeeId: string; employeeCode: string; date: string }) => void;
+  onJump?: JumpToDay;
 }) {
   const text = CLOSE_TEXT[kind];
   const [state, setState] = useState<HrmMonthCloseState | null>(null);
@@ -155,6 +197,7 @@ function MonthCloseDialog({
       : kind === 'lock'
         ? (state?.blockersForLock ?? [])
         : [];
+  const warnings = kind === 'lock' ? (state?.warningsForLock ?? []) : [];
   const stateUnknown = kind !== 'reopen' && !state;
   const missingReason = kind === 'reopen' && !reason.trim();
   const disabled =
@@ -230,39 +273,12 @@ function MonthCloseDialog({
                   className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900"
                 >
                   <p className="mb-1 font-semibold">Còn vướng, chưa thể thực hiện:</p>
-                  <ul className="list-disc space-y-1 pl-4">
-                    {blockers.map((b) => (
-                      <li key={b.code}>
-                        {b.message}
-                        {b.count > 0 ? ` (${b.count})` : ''}
-                        {b.items && b.items.length > 0 && (
-                          <ul data-testid={`blocker-items-${b.code}`} className="mt-1 max-h-40 space-y-0.5 overflow-y-auto pl-2">
-                            {b.items.map((item) => (
-                              <li key={`${item.employeeId}-${item.date}`} className="flex items-center justify-between gap-2">
-                                <span>
-                                  {item.employeeCode} - {item.employeeName} - {formatDateVn(item.date)}:{' '}
-                                  {item.codes.map(anomalyLabel).join('; ') || 'Cần xử lý'}
-                                </span>
-                                {onJump && (
-                                  <button
-                                    type="button"
-                                    className="shrink-0 font-semibold text-blue-700 hover:underline"
-                                    aria-label={`Mở ô công ${item.employeeCode} ngày ${formatDateVn(item.date)}`}
-                                    onClick={() => onJump(item)}
-                                  >
-                                    Mở ô công
-                                  </button>
-                                )}
-                              </li>
-                            ))}
-                            {b.count > b.items.length && (
-                              <li className="text-amber-800">Và {b.count - b.items.length} ngày khác...</li>
-                            )}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                  <CloseIssueList issues={blockers} onJump={onJump} />
+                </div>
+              )}
+              {warnings.length > 0 && (
+                <div data-testid="close-warnings" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-700">
+                  <CloseIssueList issues={warnings} onJump={onJump} />
                 </div>
               )}
               {!loading && !stateUnknown && kind !== 'reopen' && blockers.length === 0 && (

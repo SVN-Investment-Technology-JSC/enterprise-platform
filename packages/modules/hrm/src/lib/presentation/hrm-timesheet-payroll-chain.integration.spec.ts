@@ -353,6 +353,7 @@ integration('Chuỗi phân ca - chấm công - đơn từ - bảng công - bản
       return monthCloseState(db, tenantId, range, TODAY);
     });
     expect(state.blockersForLock).toEqual([]);
+    expect(state.warningsForLock).toEqual([]);
     const result = await tx((db) => calculateMonth(db, tenantId, userA, range));
     // Nhân viên A có 31 dòng, B có 16 dòng (đến hết 16/8, nghỉ việc từ 17/8).
     expect(result).toEqual({ count: 47, abnormal: 0 });
