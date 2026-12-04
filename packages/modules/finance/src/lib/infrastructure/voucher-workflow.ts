@@ -1,6 +1,6 @@
 import { FINANCE_SOURCE_MODULE_PROCEDURE, type FinanceSourceModule, type FinanceVoucherKind } from '@enterprise-platform/contracts-finance';
-import { canApprove, canCreate, canDeleteVoucher, canReverse, type FinanceActor } from '../domain/finance.access.js';
-import { conflict, forbidden, invalid, invalidMany, notFound } from '../domain/finance.error.js';
+import { balanceFigures, balanceMessageFor, canApprove, canCreate, canDeleteVoucher, canReverse, type FinanceActor } from '../domain/finance.access.js';
+import { FinanceError, conflict, forbidden, invalid, invalidMany, notFound } from '../domain/finance.error.js';
 import { assertPostingDateAllowed, validateForSubmit, type NormalizedVoucher } from '../domain/voucher.rules.js';
 import { loadSettings } from './catalogs.store.js';
 import { notificationFacts, notifyApprovalRequested, notifyOutcome } from './finance-notification-events.js';
@@ -190,7 +190,7 @@ async function postEntries(
     if (entry.amount < 0 && !account.allowNegative && account.balance + entry.amount < 0)
       throw conflict(
         'FINANCE_INSUFFICIENT_BALANCE',
-        `Số dư ${account.name} không đủ: hiện có ${account.balance.toLocaleString('vi-VN')}, cần ${(-entry.amount).toLocaleString('vi-VN')}.`,
+        `Số dư ${account.name} không đủ${balanceFigures(account.balance, -entry.amount)}.`,
       );
   }
   const description = `${voucher.code}${options.reversal ? ' (đảo)' : ''}`;
@@ -404,7 +404,7 @@ export async function cancelVoucher(
   if (row.status === 'CANCELLED') throw conflict('FINANCE_VOUCHER_STATE', 'Phiếu đã huỷ.');
   if (row.status === 'APPROVED') {
     if (!canReverse(actor, kind)) throw forbidden('Bạn không có quyền đảo phiếu đã ghi sổ.');
-    await postReversal(db, tenantId, row, actor, reason);
+    await postReversalBy(db, tenantId, row, actor, reason);
     return { id, code: String(row.code), deleted: false };
   }
   assertCanCancelUnposted(actor, { kind, created_by: row.created_by, status: row.status });
@@ -437,7 +437,7 @@ export async function reverseVoucher(db: Db, tenantId: string, actor: FinanceAct
   if (row.status !== 'APPROVED') throw conflict('FINANCE_VOUCHER_STATE', 'Chỉ đảo được phiếu đã duyệt và ghi sổ.');
   const reason = note?.trim();
   if (!reason) throw invalid('Nhập lý do huỷ phiếu đã ghi sổ.');
-  await postReversal(db, tenantId, row, actor, reason, external ? sourceEventFields(external) : undefined);
+  await postReversalBy(db, tenantId, row, actor, reason, external ? sourceEventFields(external) : undefined);
   if (external)
     await db.query(
       `UPDATE finance_schema.voucher_sources SET status='REVERSED', handling_by=NULL, handling_by_name=NULL, handling_since=NULL, updated_at=now()
@@ -497,6 +497,23 @@ export async function postReversal(
   await notifyOutcome(db, notificationFacts(tenantId, row), 'REVERSED', decider.userId, decider.displayName, reason, eventExtra);
 }
 
+/** Đảo phiếu theo thao tác của người dùng: quyền đảo không kèm quyền xem số dư nên lỗi trả về theo quyền của người đó. */
+async function postReversalBy(
+  db: Db,
+  tenantId: string,
+  row: Row,
+  actor: FinanceActor,
+  reason: string,
+  eventExtra?: Readonly<Record<string, unknown>>,
+): Promise<void> {
+  try {
+    await postReversal(db, tenantId, row, actor, reason, eventExtra);
+  } catch (error) {
+    if (!(error instanceof FinanceError)) throw error;
+    throw new FinanceError(error.code, balanceMessageFor(actor, error.message), error.status, error.details);
+  }
+}
+
 /**
  * Huỷ ghi sổ: ghi bút toán đảo (ngày hôm nay, kỳ đang mở) cho phiếu đã ghi sổ MÀ KHÔNG chuyển phiếu sang Đã huỷ — phiếu được trả
  * về nháp và ghi sổ lại sau (sổ cái chỉ thêm: dòng gốc, dòng đảo rồi dòng ghi sổ mới). Khoá sổ hoặc số dư không đủ thì ném lỗi
@@ -528,7 +545,7 @@ export async function reversalBlocker(db: Db, tenantId: string, row: Row): Promi
   for (const entry of plan) {
     const account = rows.find((candidate) => String(candidate.id) === entry.accountId);
     if (account && !account.allow_negative && num(account.balance) + entry.amount < 0)
-      return `Số dư ${String(account.name)} không đủ để đảo phiếu ${String(row.code)}: hiện có ${num(account.balance).toLocaleString('vi-VN')}, cần ${(-entry.amount).toLocaleString('vi-VN')}.`;
+      return `Số dư ${String(account.name)} không đủ để đảo phiếu ${String(row.code)}${balanceFigures(num(account.balance), -entry.amount)}.`;
   }
   return null;
 }
