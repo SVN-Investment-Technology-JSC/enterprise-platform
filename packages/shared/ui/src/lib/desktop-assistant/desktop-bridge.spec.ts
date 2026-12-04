@@ -6,6 +6,7 @@ import {
   parseChatLocation,
   parseHostMessage,
   postToHost,
+  workDetailFor,
 } from './desktop-bridge';
 
 const ORIGIN = 'https://erp.svndts.com';
@@ -99,3 +100,30 @@ describe('cầu nối trợ lý: phân loại liên kết', () => {
     expect(classifyWindowOpen('javascript:alert(1)', ORIGIN)).toEqual({ kind: 'ignore' });
   });
 });
+
+describe('cầu nối trợ lý: công việc để hiện chi tiết (work-detail)', () => {
+  const base = { tab: 'work' as const, activeWorkId: W, inboxLoaded: true, available: true };
+
+  it('tab công việc + kênh công việc: trả id công việc (kênh không rõ loại, ở trang sau của hộp thư, cũng coi là công việc)', () => {
+    expect(workDetailFor(base)).toBe(W);
+    expect(workDetailFor({ ...base, channelKind: 'work_item' })).toBe(W);
+  });
+
+  it('chat chung của dự án (kênh project) không có công việc: null', () => {
+    expect(workDetailFor({ ...base, channelKind: 'project' })).toBeNull();
+  });
+
+  it('bỏ chọn, chat nội bộ, không có phân hệ công việc: null', () => {
+    expect(workDetailFor({ ...base, activeWorkId: null })).toBeNull();
+    expect(workDetailFor({ ...base, tab: 'internal' })).toBeNull();
+    expect(workDetailFor({ ...base, available: false })).toBeNull();
+  });
+
+  it('hộp thư công việc chưa tải xong: chưa biết (undefined), để khỏi gửi nhầm id kênh dự án như công việc', () => {
+    expect(workDetailFor({ ...base, inboxLoaded: false })).toBeUndefined();
+    // Nhưng không chọn gì thì chắc chắn là không có, kể cả khi chưa tải.
+    expect(workDetailFor({ ...base, inboxLoaded: false, activeWorkId: null })).toBeNull();
+    expect(workDetailFor({ ...base, inboxLoaded: false, tab: 'internal' })).toBeNull();
+  });
+});
+

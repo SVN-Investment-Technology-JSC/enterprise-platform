@@ -415,6 +415,30 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   xoá đăng ký phía máy chủ `DELETE /api/platform/v1/push/subscription` rồi huỷ ở trình duyệt; `syncPushSubscription` không đăng ký lại).
   Trạng thái `other`/`gone` hoặc không có dấu thì bỏ cờ, lần mở trang sau Web Push đăng ký lại như cũ. Không đụng app mobile (FCM).
 
+### 5k. Chi tiết công việc ở khung bên trái khi chọn một cuộc chat công việc (web)
+
+- Trang **`/modules/workspace/desktop/cong-viec/<workItemId>`** (thuộc app `workspace-web` của module Dự án & Công việc, basePath
+  `/modules/workspace`; app Portal `web` không được phụ thuộc package module). Mở với `?embed=1`. Trang hiện ĐÚNG hộp "Chi tiết công
+  việc · CV002" của web (dùng lại `QuickWorkItemDialog` ở dạng `inline`, không hộp nổi): trạng thái, hạn, công việc con, các tab Trao
+  đổi / Chi tiết / Lịch sử tiến độ / Phụ thuộc / Tài liệu, trường tuỳ chỉnh, xem trước tài liệu, lịch sử hoạt động bên phải; quyền sửa
+  theo vai trò trong dự án như web (máy chủ kiểm lại). Trang tự tìm dự án từ id công việc. Không sidebar/header web, không toast thông báo.
+- App xin phiên web cho trang này như mục 5b với `next=/modules/workspace/desktop/cong-viec/<workItemId>?embed=1`. Máy chủ chấp nhận
+  tiền tố này (`safeDesktopNext`, migration platform `0017` nới CHECK `next_path`). Trang đăng nhập của web cũng nhận `next` đó.
+- Cầu nối trang → app (cùng cách 5a): `{type:'ready'}` khi đã mở xong hoặc đã báo lỗi (một lần); `{type:'open-external', url}` cho liên kết
+  ra ngoài và cho "Mở trong trang dự án" (đường dẫn tương đối `/modules/workspace?project=<id>#projects/work-item/<workItemId>`);
+  `{type:'session-expired'}` như 5a (kể cả `?expired=1`, 401, sự kiện thu hồi phiên). Phiên hết giữa chừng KHÔNG đưa khung về trang đăng
+  nhập (app xin phiên mới rồi tải lại trang).
+- **Thông điệp mới từ trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<uuid công việc>" | null }`.**
+  - Gửi khi cuộc chat công việc đang chọn ứng với MỘT công việc: `workItemId` là id CÔNG VIỆC (không phải id kênh hay dự án). Khi đó app
+    mở khung chi tiết bên trái, nạp trang trên.
+  - Gửi `workItemId: null` khi bỏ chọn, chuyển sang tab chat nội bộ, hoặc chọn chat CHUNG của dự án (kênh `project`: không có công việc).
+  - Chỉ gửi khi giá trị ĐỔI (so với lần gửi trước của lần tải trang này), sau `ready`; không gửi `null` đầu tiên (mặc định chưa có khung).
+    Chưa gửi gì khi hộp thư công việc chưa tải xong (chưa phân biệt được kênh công việc với kênh dự án). Mở bằng trình duyệt thường: không gửi.
+  - Id kiểm dạng như `active.work`: chuỗi, tối đa 100 ký tự, chỉ chữ/số/gạch ngang (uuid). Thiếu hoặc sai dạng thì app bỏ qua.
+  - Gợi ý cho app: cùng lúc vẫn có `active {tab:'work', work: <id kênh>}`; dùng `work-detail` để biết hiện khung chi tiết hay không.
+- Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
+  công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
+
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 
 - Mã thiết bị chỉ cho phép nhận thông báo của chính người dùng, không gọi được API nghiệp vụ nào khác.

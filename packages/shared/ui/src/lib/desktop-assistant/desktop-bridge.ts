@@ -36,7 +36,12 @@ export type DesktopBridgeOutbound =
   /** Trang xử lý hồ sơ (5f): người dùng vừa duyệt/từ chối/trả về… xong; app quay về danh sách và đánh dấu thông báo đã xử lý. */
   | { readonly type: 'case-done'; readonly instanceId: string; readonly action: string }
   /** Trang xử lý hồ sơ (5f): người dùng bấm nút quay lại. */
-  | { readonly type: 'back' };
+  | { readonly type: 'back' }
+  /**
+   * Trang chat (5k): cuộc chat công việc đang chọn ứng với MỘT công việc (id công việc, không phải id kênh/dự án) thì app hiện khung
+   * chi tiết công việc bên trái; `null` khi bỏ chọn, đổi sang chat nội bộ hoặc chọn chat chung của dự án (không có công việc).
+   */
+  | { readonly type: 'work-detail'; readonly workItemId: string | null };
 
 /** App → trang. */
 export type DesktopBridgeInbound =
@@ -48,6 +53,25 @@ export interface DesktopHost {
   postMessage(message: unknown): void;
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
   removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+}
+
+/**
+ * Công việc để app hiện chi tiết bên cạnh cuộc chat công việc đang chọn (thông điệp `work-detail`):
+ * - `string`: id công việc;
+ * - `null`: không có (không ở tab công việc, chưa chọn cuộc nào, hoặc là chat chung của dự án — kênh `project` không có công việc);
+ * - `undefined`: CHƯA BIẾT (hộp thư công việc chưa tải xong nên chưa phân biệt được kênh công việc với kênh dự án): chưa gửi gì.
+ * Cuộc chọn mà không có trong phần hộp thư đã tải (đang ở trang sau) coi là công việc, như khung chat vẫn làm (`workEntityType`).
+ */
+export function workDetailFor(input: {
+  readonly tab: DesktopChatTab;
+  readonly activeWorkId: string | null;
+  readonly inboxLoaded: boolean;
+  readonly available: boolean;
+  readonly channelKind?: 'work_item' | 'project';
+}): string | null | undefined {
+  if (input.tab !== 'work' || !input.activeWorkId || !input.available) return null;
+  if (!input.inboxLoaded) return undefined;
+  return input.channelKind === 'project' ? null : input.activeWorkId;
 }
 
 /** Đường dẫn trang chat riêng. */

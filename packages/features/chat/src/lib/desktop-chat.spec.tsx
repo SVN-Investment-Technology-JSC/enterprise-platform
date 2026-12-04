@@ -49,10 +49,13 @@ jest.mock('./chat-api', () => {
   }
   return { ChatApiError, chatApi: new Proxy({}, { get: (_target, key: string) => (mockApi as Record<string, unknown>)[key] }) };
 });
+const P1 = 'dddddddd-0000-4000-8000-00000000000d';
+// Chat chung của dự án: kênh `project`, id là id DỰ ÁN, không ứng với công việc nào.
+const mockProjectChannel = { kind: 'project', workItemId: P1, unread: 0, unreadMentions: 0, markedUnread: false, muted: false, mutedUntil: null, pinnedAt: null, lastMessage: null };
 const mockWorkItem = { workItemId: W1, unread: 2, unreadMentions: 0, markedUnread: false, muted: false, mutedUntil: null, pinnedAt: null, lastMessage: null };
 jest.mock('./work-chat-api', () => ({
   workChatApi: {
-    inbox: jest.fn(async () => ({ items: [mockWorkItem], hasMore: false, nextBefore: null })),
+    inbox: jest.fn(async () => ({ items: [mockWorkItem, mockProjectChannel], hasMore: false, nextBefore: null })),
     unread: jest.fn(async () => ({ total: 2, mentions: 0, channels: 1 })),
   },
 }));
@@ -281,6 +284,62 @@ describe('trang /desktop/chat', () => {
     visibility.mockRestore();
     fireEvent.keyDown(window, { key: 'a' });
     expect(state().open).toBe(true);
+  });
+
+  describe('work-detail: báo app công việc để hiện chi tiết bên trái', () => {
+    const workDetails = (host: ReturnType<typeof installHost>) => host.ofType('work-detail');
+
+    it('chọn cuộc chat công việc (kênh công việc): gửi {type:"work-detail", workItemId} sau ready, đúng một lần', async () => {
+      const host = installHost();
+      render(<DesktopChat search="?embed=1" />);
+      await screen.findByTestId('panel');
+      await waitFor(() => expect(host.ofType('ready')).toHaveLength(1));
+      expect(workDetails(host)).toHaveLength(0);
+      host.send({ type: 'open', tab: 'work', work: W1 });
+      await waitFor(() => expect(workDetails(host)).toEqual([{ type: 'work-detail', workItemId: W1 }]));
+      // Gửi trước active/unread khác thì ready vẫn đứng đầu.
+      expect(host.posted.findIndex((message) => message['type'] === 'ready')).toBeLessThan(host.posted.findIndex((message) => message['type'] === 'work-detail'));
+      // Cuộc chat không đổi mà trang vẽ lại (hiện/ẩn): không gửi lặp.
+      host.send({ type: 'visibility', visible: true });
+      host.send({ type: 'visibility', visible: false });
+      await act(async () => undefined);
+      expect(workDetails(host)).toHaveLength(1);
+    });
+
+    it('đổi sang chat nội bộ hoặc bỏ chọn: gửi workItemId null', async () => {
+      const host = installHost();
+      render(<DesktopChat search={`?tab=work&work=${W1}&embed=1`} />);
+      await waitFor(() => expect(workDetails(host)).toEqual([{ type: 'work-detail', workItemId: W1 }]));
+      fireEvent.click(screen.getByRole('button', { name: 'mở C2' }));
+      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: null }));
+      expect(workDetails(host)).toHaveLength(2);
+      // Chọn lại công việc rồi bỏ chọn.
+      host.send({ type: 'open', tab: 'work', work: W1 });
+      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: W1 }));
+    });
+
+    it('chat chung của dự án (kênh project): không gửi id; nếu trước đó đang xem một công việc thì gửi null', async () => {
+      const host = installHost();
+      render(<DesktopChat search="?embed=1" />);
+      await screen.findByTestId('panel');
+      await waitFor(() => expect(host.ofType('ready')).toHaveLength(1));
+      host.send({ type: 'open', tab: 'work', work: P1 });
+      await waitFor(() => expect(state().activeWorkId).toBe(P1));
+      await act(async () => undefined);
+      expect(workDetails(host)).toHaveLength(0);
+      host.send({ type: 'open', tab: 'work', work: W1 });
+      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: W1 }));
+      host.send({ type: 'open', tab: 'work', work: P1 });
+      await waitFor(() => expect(workDetails(host).at(-1)).toEqual({ type: 'work-detail', workItemId: null }));
+    });
+
+    it('mở bằng trình duyệt thường: không gửi gì', async () => {
+      const host = installHost();
+      delete (window as unknown as { chrome?: unknown }).chrome;
+      render(<DesktopChat search={`?tab=work&work=${W1}`} />);
+      await waitFor(() => expect(state().activeWorkId).toBe(W1));
+      expect(host.posted).toHaveLength(0);
+    });
   });
 });
 

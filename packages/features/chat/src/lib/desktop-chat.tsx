@@ -12,6 +12,7 @@ import {
   postToHost,
   useDesktopLinkGuard,
   useDesktopSessionExpired,
+  workDetailFor,
   type DesktopChatLocation,
   type DesktopChatTab,
   type DesktopChatTarget,
@@ -204,7 +205,7 @@ function DesktopChatSync({
   readonly pending: DesktopChatTarget | null;
   readonly onApplied: () => void;
 }) {
-  const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded } = useChat();
+  const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded, work: inbox } = useChat();
   const apply = useRef({ setTab, setActiveId, setActiveWorkId });
   apply.current = { setTab, setActiveId, setActiveWorkId };
 
@@ -264,6 +265,23 @@ function DesktopChatSync({
     lastActive.current = key;
     postToHost(host, message);
   }, [conversation, desktopTab, host, loaded, visible, work]);
+
+  // `work-detail`: cuộc chat công việc đang chọn ứng với một công việc → app mở khung chi tiết công việc bên trái; bỏ chọn, đổi sang chat
+  // nội bộ hay chọn chat chung của dự án → `null`. Chỉ gửi khi đổi (và sau `ready`), không gửi `null` đầu tiên (app mặc định chưa có khung).
+  const channel = activeWorkId ? inbox.items.find((entry) => entry.workItemId === activeWorkId) : undefined;
+  const workDetail = workDetailFor({
+    tab: desktopTab,
+    activeWorkId,
+    inboxLoaded: inbox.loaded,
+    available: inbox.available,
+    channelKind: channel?.kind,
+  });
+  const lastWorkDetail = useRef<string | null>(null);
+  useEffect(() => {
+    if (!host || !loaded || workDetail === undefined || workDetail === lastWorkDetail.current) return;
+    lastWorkDetail.current = workDetail;
+    postToHost(host, { type: 'work-detail', workItemId: workDetail });
+  }, [host, loaded, workDetail]);
 
   // Trong trợ lý: liên kết người dùng bấm (hoặc `window.open`) không được kéo cửa sổ chat sang trang khác; liên kết tới đoạn chat
   // mở ngay tại chỗ.
