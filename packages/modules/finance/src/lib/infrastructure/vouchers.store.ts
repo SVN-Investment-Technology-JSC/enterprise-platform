@@ -18,6 +18,7 @@ import {
   type FinanceProjectWorkItemTotals,
   type FinanceRelatedProject,
   type FinanceVoucherAttachment,
+  type FinanceVoucherDuplicate,
   type FinanceVoucherEvent,
   type FinanceVoucherEventAction,
   type FinanceVoucherInvoice,
@@ -509,6 +510,59 @@ export function canViewVoucher(actor: FinanceActor, row: Row): boolean {
   );
 }
 
+/** Phạm vi xem một loại phiếu khi không thấy hết: điều kiện SQL, `?` là id người xem. */
+function voucherVisibility(actor: FinanceActor, kind: FinanceVoucherKind): string | null {
+  if (canReadAll(actor) || approvableKinds(actor).includes(kind)) return null;
+  return canReverse(actor, kind) ? `(${OWNER_SQL} OR v.posted_at IS NOT NULL)` : OWNER_SQL;
+}
+
+/**
+ * Phiếu chi có thể trùng với từng phiếu chi chưa ghi sổ trong `rows`: cùng số hoá đơn của một bên bán, hoặc cùng người nhận và số tiền
+ * cách nhau tối đa 7 ngày. Chỉ trả phiếu người xem thấy được.
+ */
+export async function possibleDuplicates(db: Db, tenantId: string, actor: FinanceActor, rows: readonly Row[]): Promise<Map<string, FinanceVoucherDuplicate[]>> {
+  const duplicates = new Map<string, FinanceVoucherDuplicate[]>();
+  const ids = rows
+    .filter((row) => row.kind === 'PAYMENT' && FINANCE_VOUCHER_DRAFT_LIKE_STATUSES.includes(row.status as FinanceVoucherStatus))
+    .map((row) => String(row.id));
+  if (!ids.length) return duplicates;
+  const visibility = voucherVisibility(actor, 'PAYMENT');
+  const found = (
+    await db.query(
+      `SELECT DISTINCT ON (x.of_id, v.id) x.of_id, v.id, v.code, v.voucher_date, x.invoice_no
+         FROM (
+           SELECT a.voucher_id AS of_id, b.voucher_id AS id, b.invoice_no
+             FROM finance_schema.voucher_invoices a
+             JOIN finance_schema.voucher_invoices b ON b.tenant_id = a.tenant_id AND b.voucher_id <> a.voucher_id
+              AND ltrim(upper(btrim(b.invoice_no)), '0') = ltrim(upper(btrim(a.invoice_no)), '0')
+              AND (b.tax_code = a.tax_code OR ((a.tax_code IS NULL OR b.tax_code IS NULL) AND b.amount = a.amount))
+              -- Số hoá đơn đánh lại từ đầu mỗi năm.
+              AND COALESCE(abs(b.invoice_date - a.invoice_date), 0) < 60
+            WHERE a.tenant_id = $1 AND a.voucher_id = ANY($2::uuid[])
+           UNION ALL
+           SELECT a.id, b.id, NULL
+             FROM finance_schema.vouchers a
+             JOIN finance_schema.vouchers b ON b.tenant_id = a.tenant_id AND b.kind = a.kind AND b.id <> a.id AND b.total_amount = a.total_amount
+              AND b.voucher_date BETWEEN a.voucher_date - 7 AND a.voucher_date + 7
+              AND lower(btrim(b.counterparty_name)) = lower(btrim(a.counterparty_name))
+            WHERE a.tenant_id = $1 AND a.id = ANY($2::uuid[]) AND a.total_amount > 0 AND btrim(a.counterparty_name) <> ''
+         ) x
+         JOIN finance_schema.vouchers v ON v.tenant_id = $1 AND v.id = x.id
+        WHERE v.kind = 'PAYMENT' AND v.status NOT IN ('CANCELLED', 'REJECTED')${visibility ? ` AND ${visibility.replace('?', '$3')}` : ''}
+        ORDER BY x.of_id, v.id, x.invoice_no NULLS LAST`,
+      visibility ? [tenantId, ids, actor.userId] : [tenantId, ids],
+    )
+  ).rows as Row[];
+  for (const row of found) {
+    const of = String(row.of_id);
+    duplicates.set(of, [
+      ...(duplicates.get(of) ?? []),
+      { id: String(row.id), code: String(row.code), voucherDate: dateOnly(row.voucher_date), invoiceNo: optStr(row.invoice_no) },
+    ]);
+  }
+  return duplicates;
+}
+
 /** 500: Trợ lý đọc danh sách để cộng và gộp. */
 const PAGE_SIZES = [10, 20, 50, 100, 500];
 
@@ -540,10 +594,8 @@ export async function listVouchers(
   };
 
   // Phạm vi xem: người đọc toàn bộ hoặc duyệt loại này thấy hết; còn lại chỉ phiếu của mình.
-  if (!canReadAll(actor) && !approvableKinds(actor).includes(query.kind)) {
-    const visibility = canReverse(actor, query.kind) ? "(" + OWNER_SQL + " OR v.posted_at IS NOT NULL)" : OWNER_SQL;
-    add(visibility, actor.userId);
-  }
+  const visibility = voucherVisibility(actor, query.kind);
+  if (visibility) add(visibility, actor.userId);
   if (query.scope === 'mine') add(OWNER_SQL, actor.userId);
   if (query.scope === 'to-approve') {
     where.push(`v.status = 'PENDING'`);
@@ -624,8 +676,13 @@ export async function listVouchers(
       params,
     )
   ).rows as Row[];
+  const duplicates = await possibleDuplicates(db, tenantId, actor, rows);
   return {
-    items: rows.map((row) => ({ ...mapSummary(row), missingFields: voucherMissingFields(row, requireAllocation) })),
+    items: rows.map((row) => ({
+      ...mapSummary(row),
+      missingFields: voucherMissingFields(row, requireAllocation),
+      duplicates: duplicates.get(String(row.id)),
+    })),
     total,
     page,
     pageSize,

@@ -470,7 +470,15 @@ describe('Duyệt hàng loạt và cột hiển thị', () => {
           [
             summary({ id: 'm1', code: 'NHAP_PC_2610_0011', kind: 'PAYMENT', status: 'DRAFT', officialCode: null, missingFields: ['account', 'counterpartyName'] }),
             summary({ id: 's1', code: 'NHAP_PC_2610_0012', kind: 'PAYMENT', status: 'DRAFT', officialCode: null, approvalMode: 'INHERITED', sourceCode: 'HS-01' }),
-            summary({ id: 'ok', code: 'NHAP_PC_2610_0013', kind: 'PAYMENT', status: 'DRAFT', officialCode: null, missingFields: [] }),
+            summary({
+              id: 'ok',
+              code: 'NHAP_PC_2610_0013',
+              kind: 'PAYMENT',
+              status: 'DRAFT',
+              officialCode: null,
+              missingFields: [],
+              duplicates: [{ id: 'm1', code: 'NHAP_PC_2610_0011', voucherDate: '2026-10-14', invoiceNo: '0001234' }],
+            }),
           ],
           { DRAFT: 3 },
         ) as never;
@@ -489,6 +497,8 @@ describe('Duyệt hàng loạt và cột hiển thị', () => {
     expect((screen.getByLabelText('Chọn phiếu NHAP_PC_2610_0012') as HTMLInputElement).disabled).toBe(false);
     // Cột trạng thái báo phiếu còn thiếu thông tin.
     expect(screen.getByRole('img', { name: 'Thiếu thông tin' }).getAttribute('title')).toBe('Còn thiếu: Tài khoản chi, Người nhận tiền.');
+    // Phiếu có thể trùng chỉ được báo, vẫn chọn duyệt được.
+    expect(screen.getByRole('img', { name: 'Có thể trùng' }).getAttribute('title')).toBe('Có thể trùng với NHAP_PC_2610_0011: cùng hoá đơn 0001234.');
     // Phiếu từ hồ sơ: không còn dòng "Từ hồ sơ ..." dưới mã, chỉ biểu tượng nhỏ kèm chú thích.
     expect(screen.getByRole('img', { name: 'Từ hồ sơ HS-01' }).getAttribute('title')).toBe('Từ hồ sơ HS-01');
     expect(screen.queryByText('Từ hồ sơ HS-01')).toBeNull();

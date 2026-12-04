@@ -325,6 +325,23 @@ function linkedPayload(payload: FinanceStepVoucherRequestedPayload, voucher: Row
   };
 }
 
+/** Lý do của phiếu đã ghi sổ gần nhất cùng quy trình; chỉ phiếu đã ghi sổ vì lý do ở đó đã được kế toán xác nhận. */
+async function lastPostedReason(db: Db, tenantId: string, payload: FinanceStepVoucherRequestedPayload): Promise<{ reasonId: string; code: string } | null> {
+  if (!payload.definitionId) return null;
+  const row = (
+    await db.query(
+      `SELECT v.reason_id, v.code
+         FROM finance_schema.voucher_sources s
+         JOIN finance_schema.vouchers v ON v.id = s.voucher_id
+         JOIN finance_schema.reasons r ON r.id = v.reason_id AND r.is_active
+        WHERE s.tenant_id = $1 AND s.definition_id = $2 AND v.kind = $3 AND v.status = 'APPROVED'
+        ORDER BY v.posted_at DESC LIMIT 1`,
+      [tenantId, payload.definitionId, payload.voucherKind],
+    )
+  ).rows[0] as Row | undefined;
+  return row ? { reasonId: String(row.reason_id), code: String(row.code) } : null;
+}
+
 export type VoucherRequestedOutcome = 'created' | 'updated' | 'relinked' | 'reposted' | 'ignored';
 
 /**
@@ -352,11 +369,13 @@ export async function applyVoucherRequested(
       displayName: payload.initiatedByName ?? 'Người khởi tạo hồ sơ',
       permissions: [],
     };
-    const voucherId = await createVoucher(db, tenantId, creator, plan.voucher, plan.links);
+    const last = await lastPostedReason(db, tenantId, payload);
+    const voucherId = await createVoucher(db, tenantId, creator, { ...plan.voucher, reasonId: last?.reasonId ?? null }, plan.links);
     await db.query(`UPDATE finance_schema.vouchers SET approval_mode='INHERITED' WHERE tenant_id=$1 AND id=$2`, [tenantId, voucherId]);
+    const reasonNote = last ? `. Lý do ${payload.voucherKind === 'RECEIPT' ? 'thu' : 'chi'} theo phiếu ${last.code}.` : '';
     await db.query(
       `UPDATE finance_schema.voucher_events SET note=$2 WHERE voucher_id=$1 AND action='CREATED'`,
-      [voucherId, `Tạo từ hồ sơ ${payload.instanceCode}${payload.stepName ? ` (bước ${payload.stepName})` : ''}`],
+      [voucherId, `Tạo từ hồ sơ ${payload.instanceCode}${payload.stepName ? ` (bước ${payload.stepName})` : ''}${reasonNote}`],
     );
     if (plan.allocationNote) await addEvent(db, tenantId, voucherId, 'UPDATED', null, plan.allocationNote);
     await db.query(

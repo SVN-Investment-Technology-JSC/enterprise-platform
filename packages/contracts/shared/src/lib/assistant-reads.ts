@@ -24,7 +24,7 @@ export const SHARED_ASSISTANT_READS = defineAssistantReads('shared', {
     },
     params: {
       search: {
-        describe: 'Một cụm liền nhau trong tên, số hiệu hoặc đối tác; chỉ lấy tên riêng hoặc số hiệu, ví dụ "Sông Hồng".',
+        describe: 'Các từ trong tên, số hiệu, đối tác hoặc tên thư mục; chỉ lấy tên riêng hoặc số hiệu, ví dụ "Sông Hồng".',
         type: 'text',
       },
     },

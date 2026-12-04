@@ -137,6 +137,25 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
     expect(await store.documents.accessLog(TENANT, doc.id, 10)).toHaveLength(2);
   });
 
+  it('tìm tài liệu: không cần dấu, không cần đúng thứ tự, tính cả tên thư mục; chỉ trong thư mục được giao', async () => {
+    const customer = await folder('Minh Long 100%');
+    const other = await folder('Khách khác');
+    const contract = await document(customer, 'Hợp đồng số 12_A');
+    await document(other, 'Hợp đồng số 12BA');
+    const search = async (text: string, folderIds = [customer.id, other.id]) =>
+      (await store.documents.list(TENANT, { folderIds, status: 'active', search: text, limit: 100 })).map((row) => row.id);
+    expect(await search('minh long hop dong')).toEqual([contract.document.id]);
+    expect(await search('ĐỒNG   hợp')).toHaveLength(2);
+    expect(await search('hop dong 12_a')).toEqual([contract.document.id]);
+    expect(await search('100% hop')).toEqual([contract.document.id]);
+    expect(await search('hop dong thanh ly')).toEqual([]);
+    expect(await search('minh long', [other.id])).toEqual([]);
+    // Tài liệu mới hơn có đủ từ rời không đẩy tài liệu đúng cả cụm khỏi trang kết quả.
+    await document(customer, 'Đồng ý hợp tác');
+    const [first] = await store.documents.list(TENANT, { folderIds: [customer.id], status: 'active', search: 'hop dong', limit: 1 });
+    expect(first.id).toBe(contract.document.id);
+  });
+
   describe('kho lưu trữ ngoài', () => {
     it('cấu hình: lưu lần đầu, sửa theo phiên bản, phiên bản cũ thì không ghi đè', async () => {
       expect(await store.storageSettings.get(TENANT)).toBeUndefined();

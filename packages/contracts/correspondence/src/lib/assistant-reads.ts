@@ -41,5 +41,14 @@ export const CORRESPONDENCE_ASSISTANT_READS = defineAssistantReads('corresponden
       currentAssigneeNames: 'Đang chờ',
       dueOn: { label: 'Hạn xử lý', type: 'date' },
     },
+    report: {
+      label: 'Công văn chờ xử lý',
+      unit: 'công văn',
+      params: { box: 'mine' },
+      id: 'id',
+      name: 'subject',
+      due: 'dueOn',
+      link: '/modules/correspondence#letters/{id}',
+    },
   },
 });

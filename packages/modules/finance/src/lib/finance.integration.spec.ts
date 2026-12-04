@@ -912,6 +912,37 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     for (const voucher of made) await app.deleteVoucher(accountant, voucher.id);
   });
 
+  it('phiếu chi có thể trùng: cùng hoá đơn của một bên bán, hoặc cùng người nhận và số tiền trong 7 ngày; chỉ nêu phiếu người xem thấy được', async () => {
+    const invoice = (invoiceNo: string, taxCode: string | null, amount = 1_000) => ({ invoices: [{ invoiceNo, invoiceDate: '2026-03-01', taxCode, amount }] });
+    const create = (name: string, amount: number, over: Partial<SaveFinanceVoucherRequest> = {}, by = accountant) =>
+      app.createVoucher(by, payment(amount, { voucherDate: '2026-03-10', counterpartyName: name, ...over }));
+    const codes = async (viewer: FinanceActor, id: string) => ((await app.voucher(viewer, id)).duplicates ?? []).map((d) => d.code).sort();
+
+    const a = await create('Bên bán X', 1_001, invoice('0001234', '0101'));
+    const same = await create('Bên bán X (chi nhánh)', 1_002, invoice('1234', '0101'));
+    await create('Bên bán Y', 1_003, invoice('0001234', '0202'));
+    const noTaxCode = await create('Không ghi mã số thuế', 1_004, invoice('0001234', null));
+    await create('Không ghi mã số thuế, khác tiền', 1_005, invoice('0001234', null, 9_000));
+    expect(await codes(accountant, a.id)).toEqual([same.code, noTaxCode.code].sort());
+    expect((await app.voucher(accountant, a.id)).duplicates).toContainEqual({ id: same.id, code: same.code, voucherDate: '2026-03-10', invoiceNo: '1234' });
+
+    const b = await create('Nguyễn Văn Nhận', 2_000);
+    const near = await create(' nguyễn văn nhận', 2_000, { voucherDate: '2026-03-15' });
+    await create('Nguyễn Văn Nhận', 2_000, { voucherDate: '2026-03-20' });
+    await create('Nguyễn Văn Nhận', 2_100);
+    const rejected = await create('Nguyễn Văn Nhận', 2_000);
+    await app.submit(accountant, rejected.id);
+    await app.reject(approver, rejected.id, 'Trùng');
+    const list = await app.listVouchers(approver, { kind: 'PAYMENT', search: b.code });
+    expect(list.items.map((v) => v.duplicates)).toEqual([[{ id: near.id, code: near.code, voucherDate: '2026-03-15', invoiceNo: null }]]);
+
+    // Người chỉ lập phiếu không biết mã phiếu của người khác.
+    const own = await create('Nguyễn Văn Nhận', 2_000, {}, maker);
+    expect(await codes(approver, own.id)).toEqual([b.code, near.code].sort());
+    expect(await codes({ ...maker, permissions: CREATE_ALL }, own.id)).toEqual([]);
+    expect((await app.listVouchers({ ...maker, permissions: CREATE_ALL }, { kind: 'PAYMENT', search: own.code })).items[0].duplicates).toBeUndefined();
+  });
+
   it('cột hiển thị danh sách phiếu: mỗi người một bộ riêng theo loại phiếu, xoá thì về mặc định', async () => {
     expect(await app.listColumns(accountant, 'PAYMENT')).toEqual({ listKey: 'PAYMENT', columns: null });
     await app.saveListColumns(accountant, 'PAYMENT', ['code', 'project', 'amount', 'amount']);
