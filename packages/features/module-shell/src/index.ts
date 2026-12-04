@@ -4,6 +4,7 @@ export * from './lib/assistant-actions';
 export * from './lib/assistant-form-host';
 export * from './lib/assistant-saved';
 export * from './lib/assistant-launcher';
+export * from './lib/assistant-brief';
 export * from './lib/launcher-only-modules';
 export * from './lib/core-apps';
 export * from './lib/module-shell.types';

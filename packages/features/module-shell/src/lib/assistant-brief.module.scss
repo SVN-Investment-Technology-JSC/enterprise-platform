@@ -1,0 +1,123 @@
+/* Nút Trợ lý của một danh sách và popover kết quả. Màu đặt đủ ở đây để chạy được ngoài khung sáng. */
+.root {
+  position: relative;
+  margin-left: auto;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ept-neutral-700, #374151);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    border-color: var(--ept-accent-strong, #d9ab00);
+    background: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, #ffffff);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-accent-strong, #d9ab00);
+    outline-offset: 2px;
+  }
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+// Icon thương hiệu không thừa hưởng nét viền của .icon (xem module-shell-light.module.scss).
+.icon[data-brand-slot]:not([stroke]) {
+  stroke: none;
+}
+
+.popover {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 32px));
+  max-height: min(60vh, 480px);
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  outline: none;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+  color: var(--ept-neutral-900, #18181b);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.head,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+}
+
+.row {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f4f6f9);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-accent-strong, #d9ab00);
+    outline-offset: -2px;
+  }
+}
+
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.totals {
+  margin-left: auto;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: 13px;
+}
+
+.flag {
+  margin-top: 4px;
+  background: var(--ept-warning-50, #fffbeb);
+}
+
+.warning {
+  flex-basis: 100%;
+  color: var(--ept-warning-700, #b45309);
+  font-size: 13px;
+}
