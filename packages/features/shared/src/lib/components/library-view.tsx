@@ -8,7 +8,7 @@ import type {
   SharedFolder,
 } from '@enterprise-platform/contracts-shared';
 import { SHARED_PREVIEWABLE_CONTENT_TYPES } from '@enterprise-platform/contracts-shared';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { removeVietnameseTones, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildMenu, rightsOf, type MenuActionId, type MenuEntry, type MenuTarget } from '../context-menu.model';
@@ -272,7 +272,7 @@ export function LibraryView({
     const branch = folderId ? branchIds(folders, folderId) : undefined;
     const inBranch = (id: string) => !branch || branch.has(id);
     const matchKind = (folder: SharedFolder) => !kind || folder.docKind === kind;
-    const needle = query.toLowerCase();
+    const terms = removeVietnameseTones(query).split(/\s+/);
 
     let folderRows: SharedFolder[];
     if (status === 'archived') folderRows = [];
@@ -290,9 +290,7 @@ export function LibraryView({
           folder.id !== folderId &&
           inBranch(folder.id) &&
           matchKind(folder) &&
-          [folder.name, folder.docNumber, folder.partner]
-            .filter(Boolean)
-            .some((text) => String(text).toLowerCase().includes(needle)),
+          terms.every((term) => removeVietnameseTones([folder.name, folder.docNumber, folder.partner].join(' ')).includes(term)),
       );
     } else {
       folderRows = childrenOf(folders, folderId).filter(matchKind);

@@ -184,7 +184,7 @@ function fixedOrigin(from: HTMLElement | null): { x: number; y: number } {
 }
 
 /** Chuẩn hoá chuỗi tiếng Việt không dấu */
-function removeVietnameseTones(str: string): string {
+export function removeVietnameseTones(str: string): string {
   return str
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')

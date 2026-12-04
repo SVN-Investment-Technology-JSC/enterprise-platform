@@ -560,7 +560,10 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
             {voucher.duplicates.map((duplicate) => (
               <p key={duplicate.id}>
                 Có thể trùng với{' '}
-                <button type="button" className="font-medium text-link hover:underline" onClick={() => router.push(`${basePath}/${duplicate.id}`)}>
+                <button type="button" className="font-medium text-link hover:underline" onClick={() =>
+                    // Trong popup của hồ sơ Quy trình: mở tab khác để không mất phiếu đang xử lý.
+                    embedded ? window.open(`/modules/finance${config.path}/${duplicate.id}`, '_blank') : router.push(`${basePath}/${duplicate.id}`)
+                  }>
                   {duplicate.code}
                 </button>
                 {duplicateReason(duplicate)}

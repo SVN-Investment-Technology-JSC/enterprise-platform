@@ -150,6 +150,10 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
     expect(await search('100% hop')).toEqual([contract.document.id]);
     expect(await search('hop dong thanh ly')).toEqual([]);
     expect(await search('minh long', [other.id])).toEqual([]);
+    // Tài liệu mới hơn có đủ từ rời không đẩy tài liệu đúng cả cụm khỏi trang kết quả.
+    await document(customer, 'Đồng ý hợp tác');
+    const [first] = await store.documents.list(TENANT, { folderIds: [customer.id], status: 'active', search: 'hop dong', limit: 1 });
+    expect(first.id).toBe(contract.document.id);
   });
 
   describe('kho lưu trữ ngoài', () => {
