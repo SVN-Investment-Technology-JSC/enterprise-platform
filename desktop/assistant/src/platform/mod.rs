@@ -31,11 +31,13 @@ pub use tray::run;
 pub const APP_ID: &str = "vn.svndts.erp.assistant";
 pub const APP_NAME: &str = "SVN ERP";
 
-/// Trang từ xa nào gửi việc (khung chat; giai đoạn 2: trang xử lý hồ sơ).
+/// Trang từ xa nào gửi việc (khung chat; trang xử lý hồ sơ; chi tiết công việc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remote {
     Chat,
     Case,
+    /// Chi tiết công việc ở khung bên trái của tab Chat công việc.
+    Detail,
 }
 
 /// Việc trang từ xa xin mà app phải làm (đã qua luật trong `erp_assistant::chat`).

@@ -1765,3 +1765,19 @@ fn muc_da_co_tren_may_thanh_da_doc_khi_server_bao_va_tom_tat_chi_dem_moi_chua_do
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(harness.core().snapshot().categories.iter().find(|c| c.id == "chat").unwrap().unread, 3);
 }
+
+#[test]
+fn nut_an_hien_khung_chi_tiet_duoc_nho_qua_lan_mo_lai() {
+    let server = Server::start(|_| {});
+    let mut harness = Harness::new(&server, "detail-visible");
+    assert!(harness.core().snapshot().detail_visible, "mặc định hiện");
+    harness.core().send(Command::SetDetailVisible(false));
+    wait_until("đã ẩn", 3, || !harness.core().snapshot().detail_visible);
+    assert!(!harness.core().settings().detail_visible);
+    harness.restart(&server);
+    assert!(!harness.core().snapshot().detail_visible, "nhớ sau khi mở lại app");
+    let json = serde_json::to_value(harness.core().snapshot()).unwrap();
+    assert_eq!(json["detailVisible"], false);
+    harness.core().send(Command::SetDetailVisible(true));
+    wait_until("đã hiện lại", 3, || harness.core().snapshot().detail_visible);
+}

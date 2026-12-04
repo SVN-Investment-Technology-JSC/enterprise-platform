@@ -55,6 +55,8 @@ pub enum UiCommand {
     CloseCase,
     /// Cài đặt "Rung khi có tin mới".
     SetShake(bool),
+    /// Nút ẩn/hiện khung chi tiết công việc (bên trái tab Chat công việc).
+    SetDetailVisible(bool),
     /// Trả lời hộp "Chuyển trợ lý sang tài khoản mới?": `true` = Chuyển, `false` = Giữ như cũ.
     ConfirmSwitch(bool),
 }
@@ -96,6 +98,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "checkUpdate" => UiCommand::CheckUpdate,
         "dismissUpdated" => UiCommand::DismissUpdated,
         "closeCase" => UiCommand::CloseCase,
+        "setDetailVisible" => UiCommand::SetDetailVisible(value.get("visible")?.as_bool()?),
         "setShake" => UiCommand::SetShake(value.get("enabled")?.as_bool()?),
         "confirmSwitch" => UiCommand::ConfirmSwitch(value.get("accept")?.as_bool()?),
         _ => return None,
@@ -120,6 +123,8 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"pin","pinned":true}"#), Some(UiCommand::Pin(true)));
         assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch","accept":false}"#), Some(UiCommand::ConfirmSwitch(false)));
         assert_eq!(parse_ui_command(r#"{"cmd":"setShake","enabled":false}"#), Some(UiCommand::SetShake(false)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"setDetailVisible","visible":false}"#), Some(UiCommand::SetDetailVisible(false)));
+        assert_eq!(parse_ui_command(r#"{"cmd":"setDetailVisible"}"#), None);
         assert_eq!(parse_ui_command(r#"{"cmd":"confirmSwitch"}"#), None, "thiếu accept: không mặc định là Chuyển");
         assert_eq!(parse_ui_command(r#"{"cmd":"settings","open":false}"#), Some(UiCommand::Settings(false)));
         for (text, command) in [

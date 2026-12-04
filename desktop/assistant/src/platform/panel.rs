@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
+use erp_assistant::split::window_min_logical;
 use erp_assistant::log;
 use erp_assistant::panel::{layout, ChatView, Panel};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -29,6 +30,15 @@ pub struct PanelWindow {
     case: Option<WebView>,
     case_ready: bool,
     pub case_deadline: Option<Instant>,
+    /// Chi tiết công việc (khung bên trái tab Chat công việc), tạo khi cần, dùng chung hồ sơ đăng nhập với chat.
+    detail: Option<WebView>,
+    detail_ready: bool,
+    pub detail_deadline: Option<Instant>,
+    /// Bề rộng khung chi tiết (vật lý) khi cửa sổ đang ở dạng hai khung; 0 = một khung.
+    detail_w: i32,
+    /// Bề rộng cửa sổ ngay sau khi mở rộng và bề rộng khung chat trước khi mở rộng (để thu về đúng như cũ).
+    expanded_total: i32,
+    chat_before: i32,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
     /// Đoạn cần mở khi trang chat sẵn sàng.
@@ -56,9 +66,27 @@ impl PanelWindow {
         winsys::round_corners(HWND(window.hwnd() as *mut _));
         let mut context = WebContext::new(Some(data_dir.join("webview")));
         let size = window.inner_size();
-        let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false).internal;
+        let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0).internal;
         let internal = webview::internal(&window, &mut context, rect, proxy.clone())?;
-        Ok(PanelWindow { window, internal, chat: None, case: None, case_ready: false, case_deadline: None, chat_ready: false, pending_open: None, chat_deadline: None, base: base.to_owned(), proxy, context })
+        Ok(PanelWindow {
+            window,
+            internal,
+            chat: None,
+            case: None,
+            case_ready: false,
+            case_deadline: None,
+            detail: None,
+            detail_ready: false,
+            detail_deadline: None,
+            detail_w: 0,
+            expanded_total: 0,
+            chat_before: 0,
+            chat_ready: false, pending_open: None,
+            chat_deadline: None,
+            base: base.to_owned(),
+            proxy,
+            context,
+        })
     }
 
     pub fn id(&self) -> WindowId {
@@ -87,6 +115,56 @@ impl PanelWindow {
         (size.width as i32, size.height as i32)
     }
 
+    /// Cỡ phần khung chat (không tính khung chi tiết): thứ được nhớ theo màn hình/DPI.
+    pub fn chat_size(&self) -> (i32, i32) {
+        let (w, h) = self.size();
+        ((w - self.detail_w).max(1), h)
+    }
+
+    pub fn detail_w(&self) -> i32 {
+        self.detail_w
+    }
+
+    pub fn expanded_total(&self) -> i32 {
+        self.expanded_total
+    }
+
+    pub fn chat_before(&self) -> i32 {
+        self.chat_before
+    }
+
+    /// Cửa sổ sang dạng hai khung: `detail_w` là bề rộng khung chi tiết, `total` bề rộng cửa sổ vừa đặt, `chat_before` bề rộng khung chat trước đó.
+    pub fn begin_split(&mut self, detail_w: i32, total: i32, chat_before: i32) {
+        self.detail_w = detail_w;
+        self.expanded_total = total;
+        self.chat_before = chat_before;
+        self.set_min_size(true);
+    }
+
+    /// Về một khung (chưa/không đặt lại cỡ cửa sổ).
+    pub fn end_split(&mut self) {
+        self.detail_w = 0;
+        self.expanded_total = 0;
+        self.set_min_size(false);
+    }
+
+    /// Người dùng đổi cỡ khi đang mở hai khung: cập nhật bề rộng khung chi tiết.
+    pub fn set_detail_w(&mut self, detail_w: i32) {
+        self.detail_w = detail_w;
+    }
+
+    /// Sau khi đặt cỡ lớn/nhỏ khi đang hai khung: ghi nhận tổng và phần chat để thu về đúng.
+    pub fn retarget_split(&mut self, total: i32, chat_before: i32) {
+        self.expanded_total = total;
+        self.chat_before = chat_before;
+    }
+
+    fn set_min_size(&self, split: bool) {
+        let (w, h) = window_min_logical(split);
+        self.window.set_min_inner_size(Some(LogicalSize::new(w, h)));
+    }
+
+
     pub fn rect(&self) -> Rect {
         let position = self.window.outer_position().unwrap_or_default();
         let (w, h) = self.size();
@@ -109,6 +187,9 @@ impl PanelWindow {
         if let Some(case) = &self.case {
             webview::set_hidden(case, false);
         }
+        if let Some(detail) = &self.detail {
+            webview::set_hidden(detail, false);
+        }
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
             webview::post_json(chat, &visibility_message(true));
@@ -121,6 +202,9 @@ impl PanelWindow {
         if let Some(case) = &self.case {
             webview::set_hidden(case, true);
         }
+        if let Some(detail) = &self.detail {
+            webview::set_hidden(detail, true);
+        }
         if let Some(chat) = &self.chat {
             webview::post_json(chat, &visibility_message(false));
             webview::set_hidden(chat, true);
@@ -132,8 +216,20 @@ impl PanelWindow {
         let chat_shown = panel.chat_shown(chat) && self.chat.is_some();
         let case_shown = panel.case_shown(self.case_ready) && self.case.is_some();
         let scale = self.window.scale_factor();
-        let l = layout(self.size(), scale, top_inset(scale), chat_shown || case_shown);
+        let l = layout(self.size(), scale, top_inset(scale), chat_shown || case_shown, self.detail_w);
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
+        // Khung chi tiết bên trái: chỉ hiện khi trang chat chiếm phần thân, cửa sổ đang ở dạng hai khung và trang đã sẵn sàng.
+        if let Some(detail) = &self.detail {
+            match l.detail.filter(|_| chat_shown && panel.detail_open(self.detail_ready)) {
+                Some(rect) => {
+                    let _ = detail.set_bounds(webview::bounds(rect));
+                    let _ = detail.set_visible(true);
+                }
+                None => {
+                    let _ = detail.set_visible(false);
+                }
+            }
+        }
         for (view, shown) in [(&self.chat, chat_shown), (&self.case, case_shown)] {
             let Some(view) = view else { continue };
             match l.chat.filter(|_| shown) {
@@ -148,6 +244,65 @@ impl PanelWindow {
         }
     }
 
+    /// Tạo WebView chi tiết công việc (lần đầu, ẩn). `false` nếu không tạo được.
+    pub fn ensure_detail(&mut self) -> bool {
+        if self.detail.is_some() {
+            return true;
+        }
+        let size = self.size();
+        let scale = self.window.scale_factor();
+        let rect = layout(size, scale, top_inset(scale), true, size.0 / 2).detail.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let owner = self.hwnd();
+        match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Detail, self.proxy.clone()) {
+            Ok(view) => {
+                let _ = view.set_visible(false);
+                if !self.window.is_visible() {
+                    webview::set_hidden(&view, true);
+                }
+                self.detail = Some(view);
+                true
+            }
+            Err(error) => {
+                log::warn(&format!("không tạo được WebView chi tiết công việc: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Nạp trang chi tiết (địa chỉ cùng gốc ERP, dùng chung phiên đăng nhập với chat). Chờ `ready` tối đa như trang chat.
+    pub fn detail_load(&mut self, url: &str) {
+        if let Some(view) = &self.detail {
+            self.detail_ready = false;
+            self.detail_deadline = Some(Instant::now() + CHAT_LOAD_TIMEOUT);
+            if let Err(error) = view.load_url(url) {
+                log::warn(&format!("không mở được chi tiết công việc: {error}"));
+            }
+        }
+    }
+
+    pub fn mark_detail_ready(&mut self) {
+        self.detail_ready = true;
+        self.detail_deadline = None;
+    }
+
+    pub fn detail_ready(&self) -> bool {
+        self.detail_ready
+    }
+
+    /// Đóng trang chi tiết: về trang trống (giải phóng bộ nhớ của trang), ẩn.
+    pub fn close_detail(&mut self) {
+        self.detail_ready = false;
+        self.detail_deadline = None;
+        if let Some(view) = &self.detail {
+            let _ = view.set_visible(false);
+            let _ = view.load_url("about:blank");
+        }
+    }
+
+    pub fn detail_webview(&self) -> Option<&WebView> {
+        self.detail.as_ref()
+    }
+
     /// Tạo WebView trang xử lý hồ sơ (lần đầu). `false` nếu không tạo được.
     pub fn ensure_case(&mut self) -> bool {
         if self.case.is_some() {
@@ -155,7 +310,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, top_inset(scale), true, 0).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Case, self.proxy.clone()) {
             Ok(view) => {
@@ -224,7 +379,7 @@ impl PanelWindow {
         }
         let size = self.size();
         let scale = self.window.scale_factor();
-        let rect = layout(size, scale, top_inset(scale), true).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
+        let rect = layout(size, scale, top_inset(scale), true, self.detail_w).chat.unwrap_or(Rect::new(0, 0, size.0, size.1));
         let owner = self.hwnd();
         match webview::remote(&self.window, owner, &mut self.context, rect, &self.base, Remote::Chat, self.proxy.clone()) {
             Ok(view) => {
@@ -262,6 +417,7 @@ impl PanelWindow {
             let _ = chat.load_url("about:blank");
         }
         self.close_case();
+        self.close_detail();
     }
 
     /// Trang chat báo sẵn sàng/đã đăng nhập: gửi đoạn đang chờ mở.

@@ -40,6 +40,8 @@ pub struct Settings {
     pub pinned: bool,
     /// Rung biểu tượng nổi khi có tin mới.
     pub shake: bool,
+    /// Hiện khung chi tiết công việc bên trái tab Chat công việc (nút ẩn/hiện; mặc định hiện).
+    pub detail_visible: bool,
     /// Vị trí biểu tượng nổi (theo màn hình). Không có: mép phải, giữa chiều cao màn hình chính.
     pub bubble: Option<BubblePlace>,
     /// Cỡ khung đã nhớ theo màn hình + DPI (`geometry::panel_key`).
@@ -63,6 +65,7 @@ impl Default for Settings {
             account_id: None,
             pinned: false,
             shake: true,
+            detail_visible: true,
             bubble: None,
             panel_sizes: BTreeMap::new(),
             last_run_version: None,
@@ -159,6 +162,7 @@ mod tests {
         let path = dir.join("settings.json");
         let mut settings = Settings::default();
         settings.pinned = true;
+        settings.detail_visible = false;
         settings.bubble = Some(BubblePlace { monitor: r"\\.\DISPLAY2".into(), fx: 1.0, fy: 0.25 });
         settings.remember_panel_size("A@150", PanelSize { w: 800.0, h: 640.0, maximized: false, normal_w: 800.0, normal_h: 640.0 });
         settings.save(&path).unwrap();
@@ -171,6 +175,7 @@ mod tests {
         // Tệp cũ (chưa có các trường mới) vẫn đọc được.
         std::fs::write(&path, br#"{"autostart": true, "alerts": {"notification": true, "chat": false, "work_chat": true}}"#).unwrap();
         let old = Settings::load(&path);
+        assert!(old.detail_visible, "tệp cũ: mặc định hiện khung chi tiết");
         assert!(!old.pinned && old.bubble.is_none() && old.panel_sizes.is_empty() && !old.alert_enabled(Category::Chat));
     }
 

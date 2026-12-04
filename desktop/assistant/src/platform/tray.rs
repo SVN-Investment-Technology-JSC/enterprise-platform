@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{case_path, case_web_link, chat_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget};
+use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -20,6 +20,7 @@ use erp_assistant::model::{link_url, APP_VERSION, DEFAULT_BASE_URL};
 use erp_assistant::panel::{ui_payload, ChatView, Panel, PanelEffect, PanelEvent, Tab};
 use erp_assistant::secret::Secret;
 use erp_assistant::shake::{Context as ShakeContext, Counts, ShakeGate};
+use erp_assistant::split::{collapse_rect, fit_detail, plan_expand};
 use erp_assistant::system::{RuntimeState, EXIT_UNSUPPORTED_WINDOWS, EXIT_WEBVIEW2_MISSING};
 use erp_assistant::update::{installer_args, UpdateTiming};
 use tao::event::{Event, StartCause, WindowEvent};
@@ -146,6 +147,8 @@ struct App {
     keep_visible_at: Option<Instant>,
     /// Đang tự đặt chỗ/cỡ khung (bỏ qua sự kiện Resized/Moved do chính app gây ra).
     placing: bool,
+    /// Cỡ vừa tự đặt: sự kiện Resized tới sau (tao gom lại) với đúng cỡ này không phải do người dùng kéo, nên không ghi nhớ cỡ.
+    expected_size: Option<((i32, i32), Instant)>,
     hook: HWINEVENTHOOK,
 }
 
@@ -228,10 +231,11 @@ impl App {
         // Hộp xác nhận chuyển tài khoản: các trang từ xa nhường chỗ; app KHÔNG tự đổi gì cho tới khi người dùng chọn.
         self.panel.modal = snapshot.switch_request.is_some();
         let view = self.chat_view(&snapshot);
+        self.sync_detail();
         if let Some(window) = &self.panel_window {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
-                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), APP_VERSION);
+                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), window.detail_ready(), APP_VERSION);
                 window.push(&payload.to_string());
             }
         }
@@ -249,6 +253,56 @@ impl App {
         if focused != self.chat_focused {
             self.chat_focused = focused;
             self.core.send(Command::ChatFocus(focused));
+        }
+    }
+
+    /// Tự đặt chỗ/cỡ khung và nhớ cỡ vừa đặt để bỏ qua sự kiện Resized do chính mình gây ra.
+    fn place_panel(&mut self, rect: Rect) {
+        let Some(window) = &self.panel_window else { return };
+        self.expected_size = Some(((rect.w.max(1), rect.h.max(1)), Instant::now() + Duration::from_secs(2)));
+        self.placing = true;
+        window.place(rect);
+        self.placing = false;
+    }
+
+    /// Đưa cửa sổ về đúng dạng một/hai khung: hai khung khi tab Chat công việc đã chọn công việc, người dùng không ẩn khung chi tiết
+    /// và trang chi tiết đã sẵn sàng; chỉ khi khung đang hiện (cửa sổ ẩn thì lần mở sau tính lại).
+    fn sync_detail(&mut self) {
+        let Some(window) = &self.panel_window else { return };
+        let want = self.panel.detail_open(window.detail_ready()) && window.is_visible();
+        let is_open = window.detail_w() > 0;
+        if want == is_open {
+            return;
+        }
+        let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
+        let rect = window.rect();
+        if want {
+            // Mở rộng sang TRÁI, giữ cạnh phải, kẹp trong vùng làm việc.
+            let Some(plan) = plan_expand(rect, &monitor) else { return };
+            self.flush_size();
+            if let Some(window) = &mut self.panel_window {
+                window.begin_split(plan.detail_w, plan.window.w, rect.w);
+            }
+            self.place_panel(plan.window);
+        } else {
+            let (detail_w, expanded_total, chat_before) = (window.detail_w(), window.expanded_total(), window.chat_before());
+            self.flush_size();
+            let target = collapse_rect(rect, detail_w, expanded_total, chat_before, &monitor);
+            if let Some(window) = &mut self.panel_window {
+                window.end_split();
+            }
+            self.place_panel(target);
+        }
+    }
+
+    /// Nạp trang chi tiết của công việc đang chọn: cùng hồ sơ đăng nhập với chat nên đi thẳng tới địa chỉ (không xin phiên mới); trang
+    /// báo `session-expired` thì chat đăng nhập lại rồi nạp lại.
+    fn load_detail(&mut self, work_item_id: &str) {
+        let Some(url) = self.web(&detail_path(work_item_id)) else { return };
+        if let Some(window) = &mut self.panel_window {
+            if window.ensure_detail() {
+                window.detail_load(&url);
+            }
         }
     }
 
@@ -340,6 +394,17 @@ impl App {
                 window.close_case();
             }
         }
+        if effect.close_detail {
+            if let Some(window) = &mut self.panel_window {
+                window.close_detail();
+            }
+        }
+        if let Some(id) = effect.open_detail.clone() {
+            // Chỉ nạp khi chat đã đăng nhập (id do chính trang chat báo nên thường là đã); chưa thì nạp sau khi chat sẵn sàng.
+            if self.panel_window.as_ref().is_some_and(|w| w.chat_ready()) {
+                self.load_detail(&id);
+            }
+        }
         if let Some(instance_id) = effect.open_case.clone() {
             let created = self.panel_window.as_mut().is_some_and(|w| w.ensure_case());
             if created && snapshot.linked {
@@ -358,19 +423,27 @@ impl App {
             if let Some(window) = &self.panel_window {
                 if !window.is_visible() {
                     if let Some(rect) = rect {
-                        self.placing = true;
-                        window.place(rect);
-                        self.placing = false;
+                        // Mở lại luôn bắt đầu ở dạng một khung; cần khung chi tiết thì `sync_detail` mở rộng ngay sau đó.
+                        if window.detail_w() > 0 {
+                            if let Some(window) = &mut self.panel_window {
+                                window.end_split();
+                            }
+                        }
+                        self.place_panel(rect);
                     }
                 }
+            }
+            if let Some(window) = &self.panel_window {
                 window.show(self.panel.pinned);
             }
         }
         if effect.hide {
-            if let Some(window) = &self.panel_window {
-                window.hide();
-            }
+            // Ghi cỡ (phần khung chat) rồi về dạng một khung; lần mở sau đặt lại cạnh biểu tượng.
             self.flush_size();
+            if let Some(window) = &mut self.panel_window {
+                window.hide();
+                window.end_split();
+            }
         }
         self.refresh();
         if effect.show || effect.relayout {
@@ -407,7 +480,7 @@ impl App {
         }
         let Some(window) = &self.panel_window else { return };
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
-        let size = resized(window.size(), &monitor);
+        let size = resized(window.chat_size(), &monitor);
         self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size });
     }
 
@@ -415,16 +488,23 @@ impl App {
         let Some(window) = &self.panel_window else { return };
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
         let saved = self.core.settings().panel_sizes.get(&panel_key(&monitor)).copied();
-        let (state, size) = toggle_large(saved.as_ref(), window.size(), &monitor);
+        let (state, size) = toggle_large(saved.as_ref(), window.chat_size(), &monitor);
         self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size: state });
+        // Đang hai khung: cửa sổ = khung chat + khung chi tiết (cỡ lớn là tổng cả hai).
+        let detail_w = window.detail_w();
+        let total_w = if detail_w > 0 && !state.maximized { size.0 + detail_w } else { size.0 };
+        let size = (total_w.min(erp_assistant::geometry::panel_max(&monitor).0), size.1);
         // Cỡ lớn: neo về phía có chỗ cạnh biểu tượng, không tràn ra ngoài màn hình.
         let rect = match &self.bubble {
             Some(bubble) => panel_beside(bubble.rect(), size, &monitor),
             None => monitor.work.clamp(Rect::new(window.rect().x, window.rect().y, size.0, size.1)),
         };
-        self.placing = true;
-        window.place(rect);
-        self.placing = false;
+        if detail_w > 0 {
+            if let Some(window) = &mut self.panel_window {
+                window.retarget_split(rect.w, (rect.w - detail_w).max(1));
+            }
+        }
+        self.place_panel(rect);
         self.save_size_at = None;
     }
 
@@ -634,6 +714,10 @@ impl App {
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
+            UiCommand::SetDetailVisible(visible) => {
+                self.core.send(Command::SetDetailVisible(visible));
+                self.panel_event(target, PanelEvent::DetailVisible(visible));
+            }
         }
     }
 
@@ -685,9 +769,55 @@ impl App {
         }
     }
 
+    /// Tin/việc của khung chi tiết công việc (bên trái tab Chat công việc).
+    fn on_detail(&mut self, request: RemoteRequest) {
+        match request {
+            RemoteRequest::Message(json) => match parse_bridge(&json) {
+                Some(BridgeMessage::Ready) => {
+                    if let Some(window) = &mut self.panel_window {
+                        window.mark_detail_ready();
+                    }
+                    // `sync_detail` (trong `refresh`) mở rộng cửa sổ sang trái.
+                    self.refresh();
+                }
+                Some(BridgeMessage::SessionExpired) => self.detail_session_expired(),
+                Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // Các tin khác chỉ có nghĩa với chat/hồ sơ.
+                _ => {}
+            },
+            RemoteRequest::Popup(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.detail_webview()) {
+                    webview::popup_in_page(view, &url);
+                }
+            }
+            RemoteRequest::Download(url) => {
+                if let Some(view) = self.panel_window.as_ref().and_then(|w| w.detail_webview()) {
+                    webview::download_in_page(view, &url);
+                }
+            }
+            RemoteRequest::External(url) => toast::open_external(&url),
+            RemoteRequest::SessionExpired => self.detail_session_expired(),
+        }
+    }
+
+    /// Chi tiết báo hết phiên: chat đăng nhập lại (chung hồ sơ), xong thì nạp lại chi tiết (xem `on_remote`).
+    fn detail_session_expired(&mut self) {
+        if let Some(window) = &mut self.panel_window {
+            window.close_detail();
+            window.mark_chat_loading();
+        }
+        let next = chat_path(&ChatTarget::tab(ChatTab::Work));
+        self.core.send(Command::ChatSession { next });
+        self.refresh();
+    }
+
     fn on_remote(&mut self, target: &EventLoopWindowTarget<UserEvent>, kind: Remote, request: RemoteRequest) {
         if kind == Remote::Case {
             self.on_case(target, request);
+            return;
+        }
+        if kind == Remote::Detail {
+            self.on_detail(request);
             return;
         }
         match request {
@@ -696,11 +826,25 @@ impl App {
                 match &message {
                     BridgeMessage::Ready | BridgeMessage::Unread { .. } => {
                         self.chat_error = None;
+                        let mut just_ready = false;
                         if let Some(window) = &mut self.panel_window {
                             if !window.chat_ready() {
                                 window.mark_chat_ready();
+                                just_ready = true;
                             }
                         }
+                        // Chat đăng nhập lại (hết phiên): nạp lại chi tiết công việc đang chọn nếu chưa sẵn sàng.
+                        if just_ready && self.panel.detail_wanted() && self.panel_window.as_ref().is_some_and(|w| !w.detail_ready()) {
+                            if let Some(id) = self.panel.detail.clone() {
+                                self.load_detail(&id);
+                            }
+                        }
+                    }
+                    // Chat công việc đang chọn công việc nào: mở/đóng khung chi tiết bên trái.
+                    BridgeMessage::WorkDetail { work_item_id } => {
+                        let id = work_item_id.clone();
+                        self.panel_event(target, PanelEvent::SetDetail(id));
+                        return;
                     }
                     BridgeMessage::SessionExpired => {
                         if let Some(window) = &mut self.panel_window {
@@ -793,13 +937,21 @@ impl App {
     fn next_deadline(&self) -> Option<Instant> {
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.save_size_at, self.keep_visible_at, chat, case].into_iter().flatten().min()
+        let detail = self.panel_window.as_ref().and_then(|w| w.detail_deadline);
+        [self.save_size_at, self.keep_visible_at, chat, case, detail].into_iter().flatten().min()
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         let now = Instant::now();
         if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
             self.case_failed(target);
+        }
+        // Chi tiết công việc không phản hồi: bỏ qua (khung chat vẫn dùng được ở dạng một khung, không mở rộng).
+        if self.panel_window.as_ref().and_then(|w| w.detail_deadline).is_some_and(|at| at <= now) {
+            if let Some(window) = &mut self.panel_window {
+                window.detail_deadline = None;
+            }
+            log::warn("trang chi tiết công việc không phản hồi sau khi mở");
         }
         let now = Instant::now();
         if self.save_size_at.is_some_and(|at| at <= now) {
@@ -1003,6 +1155,7 @@ pub fn run() {
     };
     let mut panel = Panel::default();
     panel.pinned = pinned;
+    panel.detail_visible = core.settings().detail_visible;
     let app = App {
         core,
         base_url,
@@ -1026,6 +1179,7 @@ pub fn run() {
         save_size_at: None,
         keep_visible_at: None,
         placing: false,
+        expected_size: None,
         hook: HWINEVENTHOOK::default(),
     };
     let _primary = primary; // giữ mutex tới khi thoát
@@ -1080,8 +1234,35 @@ pub fn run() {
                     // Alt+F4: thu khung (đóng và thu là một).
                     WindowEvent::CloseRequested => state.panel_event(target, PanelEvent::Collapse),
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        // Cỡ do chính app vừa đặt (mở rộng/thu khung chi tiết, phóng to...) thì không phải người dùng kéo: không ghi nhớ.
+                        let current = state.panel_window.as_ref().map(|w| w.size());
+                        let ours = match (state.expected_size.take(), current) {
+                            (Some((expected, until)), Some(now_size)) => expected == now_size && Instant::now() <= until,
+                            _ => false,
+                        };
+                        // Người dùng kéo đổi cỡ khi đang hai khung: giữ bề rộng khung chi tiết, khung chat nhận phần còn lại.
+                        if !ours {
+                            let adjust = state.panel_window.as_ref().and_then(|w| {
+                                let monitor = winsys::monitor_of_window(w.hwnd())?;
+                                (w.detail_w() > 0).then(|| fit_detail(w.size().0, w.detail_w(), monitor.scale))
+                            });
+                            match adjust {
+                                Some(Some(detail_w)) => {
+                                    if let Some(w) = &mut state.panel_window {
+                                        w.set_detail_w(detail_w);
+                                    }
+                                }
+                                // Quá hẹp cho hai khung: đóng khung chi tiết (người dùng bật lại bằng nút ẩn/hiện).
+                                Some(None) => {
+                                    if let Some(w) = &mut state.panel_window {
+                                        w.end_split();
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
                         state.refresh();
-                        if !state.placing {
+                        if !ours {
                             state.save_size_at = Some(Instant::now() + Duration::from_millis(600));
                         }
                     }
@@ -1157,6 +1338,8 @@ pub fn run() {
                     if let Some(window) = &mut state.panel_window {
                         window.chat_reset();
                     }
+                    // Tài khoản đổi/gỡ: bỏ chi tiết công việc của tài khoản cũ (cửa sổ thu về một khung ở `refresh`).
+                    state.panel.handle(PanelEvent::SetDetail(None));
                     state.chat_error = None;
                     state.refresh();
                 }
