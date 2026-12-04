@@ -256,14 +256,16 @@ impl Panel {
     }
 
     /// Có cần khung chi tiết bên trái không: đang ở tab Chat công việc và người dùng đã bấm xem chi tiết một công việc.
-    /// (Cửa sổ chỉ mở rộng khi trang chi tiết cũng đã sẵn sàng: xem `detail_open`.)
+    /// (Cửa sổ mở rộng ngay khi app giao địa chỉ trang chi tiết: xem `detail_open`.)
     pub fn detail_wanted(&self) -> bool {
         self.tab == Tab::Work && self.detail.is_some()
     }
 
-    /// Cửa sổ ở dạng hai khung: cần khung chi tiết và trang chi tiết đã sẵn sàng.
-    pub fn detail_open(&self, detail_ready: bool) -> bool {
-        self.detail_wanted() && detail_ready
+    /// Cửa sổ ở dạng hai khung: cần khung chi tiết và app đã giao địa chỉ trang chi tiết (`detail_started`). KHÔNG chờ trang báo
+    /// `ready`: bấm nút là khung mở ngay, trang tự hiện "Đang mở công việc…"/lỗi + "Thử lại" (trước đây chờ `ready`, trang lỗi hay
+    /// chậm thì bấm nút không thấy gì).
+    pub fn detail_open(&self, detail_started: bool) -> bool {
+        self.detail_wanted() && detail_started
     }
 
     /// Trang xử lý hồ sơ có đang chiếm phần thân khung không (tab Thông báo, đang mở hồ sơ, trang đã sẵn sàng).
@@ -303,7 +305,7 @@ pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, 
 }
 
 /// Phần thêm vào ảnh chụp trạng thái gửi trang nội bộ: `panel = {tab, pinned, large, settingsOpen, chatShown, chat, version}`.
-pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, chat: &ChatView, case_ready: bool, detail_ready: bool, version: &str) -> serde_json::Value {
+pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, chat: &ChatView, case_ready: bool, detail_started: bool, version: &str) -> serde_json::Value {
     if let Some(object) = snapshot.as_object_mut() {
         object.insert(
             "panel".into(),
@@ -319,7 +321,7 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, c
                 // Khung chi tiết công việc (do trang chat điều khiển): `null` khi đóng; `open` = đang hiện bên trái.
                 "detail": (panel.tab == Tab::Work && panel.detail.is_some()).then(|| serde_json::json!({
                     "workItemId": panel.detail,
-                    "open": panel.detail_open(detail_ready),
+                    "open": panel.detail_open(detail_started),
                 })),
                 "version": version,
             }),
@@ -434,7 +436,7 @@ mod tests {
         // Người dùng bấm nút "Xem chi tiết công việc": trang chat gửi work-detail.
         let e = panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
         assert!(e.open_detail.as_deref() == Some("WI-1") && e.relayout && !e.close_detail);
-        assert!(panel.detail_wanted() && !panel.detail_open(false) && panel.detail_open(true), "chỉ mở rộng khi trang đã sẵn sàng");
+        assert!(panel.detail_wanted() && !panel.detail_open(false) && panel.detail_open(true), "mở rộng ngay khi app đã giao địa chỉ trang chi tiết");
         // Báo lại cùng công việc: không nạp lại.
         assert_eq!(panel.handle(PanelEvent::SetDetail(Some("WI-1".into()))), PanelEffect::default());
         // Đổi sang cuộc chat công việc khác khi đang mở: trang chat gửi id mới, app chỉ điều hướng khung trái.

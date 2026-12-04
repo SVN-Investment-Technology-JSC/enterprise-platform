@@ -32,7 +32,8 @@ pub struct PanelWindow {
     pub case_deadline: Option<Instant>,
     /// Chi tiết công việc (khung bên trái tab Chat công việc), tạo khi cần, dùng chung hồ sơ đăng nhập với chat.
     detail: Option<WebView>,
-    detail_ready: bool,
+    /// Đã giao địa chỉ trang chi tiết (đang tải hoặc đã xong): khung bên trái hiện NGAY từ lúc này, trang tự hiện "Đang mở công việc…".
+    detail_started: bool,
     pub detail_deadline: Option<Instant>,
     /// Bề rộng khung chi tiết (vật lý) khi cửa sổ đang ở dạng hai khung; 0 = một khung.
     detail_w: i32,
@@ -76,7 +77,7 @@ impl PanelWindow {
             case_ready: false,
             case_deadline: None,
             detail: None,
-            detail_ready: false,
+            detail_started: false,
             detail_deadline: None,
             detail_w: 0,
             expanded_total: 0,
@@ -220,7 +221,7 @@ impl PanelWindow {
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
         // Khung chi tiết bên trái: chỉ hiện khi trang chat chiếm phần thân, cửa sổ đang ở dạng hai khung và trang đã sẵn sàng.
         if let Some(detail) = &self.detail {
-            match l.detail.filter(|_| chat_shown && panel.detail_open(self.detail_ready)) {
+            match l.detail.filter(|_| chat_shown && panel.detail_open(self.detail_started)) {
                 Some(rect) => {
                     let _ = detail.set_bounds(webview::bounds(rect));
                     let _ = detail.set_visible(true);
@@ -272,7 +273,7 @@ impl PanelWindow {
     /// Nạp trang chi tiết (địa chỉ cùng gốc ERP, dùng chung phiên đăng nhập với chat). Chờ `ready` tối đa như trang chat.
     pub fn detail_load(&mut self, url: &str) {
         if let Some(view) = &self.detail {
-            self.detail_ready = false;
+            self.detail_started = true;
             self.detail_deadline = Some(Instant::now() + CHAT_LOAD_TIMEOUT);
             if let Err(error) = view.load_url(url) {
                 log::warn(&format!("không mở được chi tiết công việc: {error}"));
@@ -280,18 +281,19 @@ impl PanelWindow {
         }
     }
 
+    /// Trang chi tiết báo `ready`: thôi đếm giờ chờ (khung đã hiện từ lúc giao địa chỉ).
     pub fn mark_detail_ready(&mut self) {
-        self.detail_ready = true;
         self.detail_deadline = None;
     }
 
-    pub fn detail_ready(&self) -> bool {
-        self.detail_ready
+    /// Trang chi tiết đã được giao địa chỉ (khung trái được hiện, không chờ `ready`).
+    pub fn detail_started(&self) -> bool {
+        self.detail_started
     }
 
     /// Đóng trang chi tiết: về trang trống (giải phóng bộ nhớ của trang), ẩn.
     pub fn close_detail(&mut self) {
-        self.detail_ready = false;
+        self.detail_started = false;
         self.detail_deadline = None;
         if let Some(view) = &self.detail {
             let _ = view.set_visible(false);

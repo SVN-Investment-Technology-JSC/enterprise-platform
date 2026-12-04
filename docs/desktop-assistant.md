@@ -329,8 +329,9 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - Khi nhận id: panel mở rộng sang TRÁI (giữ nguyên cạnh phải; sát mép trái hoặc màn hình hẹp thì kẹp trong vùng làm việc) thành hai khung:
   trái = chi tiết công việc, phải = khung chat như cũ. Thanh tab ở trên trải suốt cả hai khung. Chi tiết là một WebView riêng nạp
   `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup, tải tệp,
-  `open-external`, `session-expired` như chat). Cầu nối của trang chi tiết: `ready` (bắt buộc: app chỉ mở rộng cửa sổ sau `ready`),
-  `open-external`, `session-expired`. Quá 25 giây chưa `ready` thì app bỏ qua và khung chat vẫn dùng bình thường ở một khung.
+  `open-external`, `session-expired` như chat). App mở rộng cửa sổ NGAY khi giao địa chỉ trang chi tiết (không chờ `ready`): trang tự
+  hiện "Đang mở công việc…", lỗi + "Thử lại" nếu không tải được. Cầu nối của trang chi tiết: `ready` (chỉ để app thôi đếm giờ chờ; quá
+  25 giây chưa có thì app ghi nhật ký), `open-external`, `session-expired`.
 - Bề rộng mặc định khung chi tiết 420px logic (tối thiểu 280); khung chat giữ bề rộng đã nhớ (tối thiểu 360). Người dùng kéo đổi cỡ khi
   đang hai khung thì khung chi tiết giữ bề rộng, khung chat nhận phần còn lại; cỡ được nhớ theo màn hình/DPI là cỡ của khung chat.
 - KHÔNG nhớ gì giữa các lần mở: chi tiết luôn bắt đầu đóng. Nhận `workItemId: null`, đổi sang tab Chat nội bộ/Thông báo (hoặc mở hồ sơ),
@@ -343,9 +344,10 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
   CI đặt khi dựng (`<major.minor của Cargo.toml>.<số lần chạy CI>`), app dùng đúng số này cho so sánh, `appVersion` và Cài đặt.
 - `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
-- App kiểm lúc khởi động (sau 1 phút), mỗi 6 giờ, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
+- App kiểm lúc khởi động (sau 15 giây), mỗi 5 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
   đang chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài,
-  chờ người dùng rảnh tay 2 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
+  hiện ngay một thông báo Windows "Trợ lý SVN ERP có bản mới X" (một lần cho mỗi bản; nút Cài đặt đổi thành "Cập nhật ngay" để cài
+  liền), chờ người dùng rảnh tay 1 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
   danh sách, vị trí biểu tượng, cỡ khung. Sai `sha256` → bỏ tệp, thử lại lần sau. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại
   bản đó (chống vòng lặp), chỉ thử khi người dùng bấm "Kiểm tra bản mới". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài.
 - Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
