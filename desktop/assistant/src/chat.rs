@@ -333,6 +333,29 @@ fn looks_like_download(path: &str) -> bool {
     bare.contains("/download") || query.split('&').any(|p| p == "download=1" || p == "download=true" || p.starts_with("disposition=attachment") || p == "attachment")
 }
 
+/// Tham số `name` (không phân biệt hoa/thường) của chuỗi truy vấn trong URL (không giải mã).
+fn query_param<'a>(url: &'a str, name: &str) -> Option<&'a str> {
+    let query = url.split_once('?')?.1.split('#').next().unwrap_or("");
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        key.eq_ignore_ascii_case(name).then_some(value)
+    })
+}
+
+/// URL ký sẵn của kho tệp (S3/MinIO, thường KHÁC gốc ERP) do server cấp để xem/tải một tệp: có chữ ký AWS v4 trong truy vấn.
+/// App không giữ tên miền kho (đổi theo môi trường), nên nhận diện theo chữ ký; chỉ dùng cho `http(s)` hợp lệ.
+pub fn is_signed_file_url(url: &str) -> bool {
+    origin_of(url).is_some()
+        && external_url("", url).is_some()
+        && query_param(url, "X-Amz-Signature").is_some_and(|value| !value.is_empty())
+        && query_param(url, "X-Amz-Credential").is_some_and(|value| !value.is_empty())
+}
+
+/// URL ký buộc tải về (`response-content-disposition=attachment…`): kho trả `Content-Disposition: attachment`, tệp tải về chứ không thay trang.
+fn is_signed_attachment(url: &str) -> bool {
+    query_param(url, "response-content-disposition").is_some_and(|value| value.to_ascii_lowercase().starts_with("attachment"))
+}
+
 /// Việc khung chat làm với một lần điều hướng (khung chính).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Navigation {
@@ -379,6 +402,10 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
             return if looks_like_download(path) { Navigation::Allow } else { Navigation::Popup(url.to_owned()) };
         }
     }
+    // URL ký của kho tệp (khác gốc ERP): tải về thì để WebView tải (hộp Lưu), xem thì cửa sổ xem trong app; không đẩy ra trình duyệt.
+    if !same_origin && is_signed_file_url(url) {
+        return if is_signed_attachment(url) { Navigation::Allow } else { Navigation::Popup(url.to_owned()) };
+    }
     match external_url(base, url) {
         Some(url) => Navigation::External(url),
         None => Navigation::Block,
@@ -412,6 +439,9 @@ pub fn new_window(base: &str, url: &str) -> NewWindow {
         if is_file_path(&bare) {
             return if looks_like_download(path) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
         }
+    }
+    if origin_of(base).is_some_and(|b| b != origin) && is_signed_file_url(url) {
+        return if is_signed_attachment(url) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
     }
     match external_url(base, url) {
         Some(url) => NewWindow::External(url),
@@ -652,5 +682,42 @@ mod tests {
         assert_eq!(badge_text(7).as_deref(), Some("7"));
         assert_eq!(badge_text(99).as_deref(), Some("99"));
         assert_eq!(badge_text(100).as_deref(), Some("99+"));
+    }
+
+    const SIGNED: &str = "https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=k%2F20261204%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261204T000000Z&X-Amz-Expires=300&X-Amz-Signature=abc123";
+
+    #[test]
+    fn url_ky_cua_kho_tep_khong_bi_day_ra_trinh_duyet() {
+        let attachment = format!("{SIGNED}&response-content-disposition=attachment%3B%20filename%3D%22bao-cao.pdf%22");
+        let inline = format!("{SIGNED}&response-content-disposition=inline");
+        assert!(is_signed_file_url(&attachment) && is_signed_file_url(SIGNED));
+        // Tải về: để WebView tải (hộp Lưu), không thay trang chat.
+        assert_eq!(navigation(BASE, &attachment), Navigation::Allow);
+        assert_eq!(new_window(BASE, &attachment), NewWindow::Download(attachment.clone()));
+        // Xem: cửa sổ xem trong app.
+        assert_eq!(navigation(BASE, &inline), Navigation::Popup(inline.clone()));
+        assert_eq!(new_window(BASE, &inline), NewWindow::Popup);
+        assert_eq!(navigation(BASE, SIGNED), Navigation::Popup(SIGNED.to_owned()), "không nói rõ: coi là xem");
+        assert_eq!(new_window(BASE, SIGNED), NewWindow::Popup);
+    }
+
+    #[test]
+    fn chi_url_co_chu_ky_day_du_moi_duoc_coi_la_url_ky() {
+        for url in [
+            "https://example.com/a.pdf",
+            "https://example.com/a.pdf?X-Amz-Signature=abc",
+            "https://example.com/a.pdf?X-Amz-Credential=k%2Fs3",
+            "https://example.com/a.pdf?X-Amz-Signature=&X-Amz-Credential=k",
+            "https://example.com/a.pdf?utm=X-Amz-Signature%3Dabc%26X-Amz-Credential%3Dk",
+            "https://user@example.com/a.pdf?X-Amz-Signature=abc&X-Amz-Credential=k",
+            "ftp://example.com/a.pdf?X-Amz-Signature=abc&X-Amz-Credential=k",
+            "javascript:alert(1)//?X-Amz-Signature=abc&X-Amz-Credential=k",
+        ] {
+            assert!(!is_signed_file_url(url), "{url:?}");
+        }
+        // Không có chữ ký thì vẫn ra trình duyệt như cũ.
+        assert_eq!(navigation(BASE, "https://example.com/a.pdf?response-content-disposition=attachment"), Navigation::External("https://example.com/a.pdf?response-content-disposition=attachment".into()));
+        assert_eq!(new_window(BASE, "https://example.com/a.pdf?X-Amz-Signature=abc"), NewWindow::External("https://example.com/a.pdf?X-Amz-Signature=abc".into()));
+        assert_eq!(navigation(BASE, "https://user@example.com/a?X-Amz-Signature=abc&X-Amz-Credential=k"), Navigation::Block);
     }
 }
