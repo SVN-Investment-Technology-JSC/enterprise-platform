@@ -10,10 +10,13 @@ const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
 const mockMarkRead = jest.fn();
 const mockRefresh = jest.fn();
 
+const mockToggleDetail = jest.fn();
+let mockWorkDetail: { openId: string | null; toggle: jest.Mock } | undefined;
 jest.mock('./chat-context', () => ({
   useChat: () => ({
     me: { userId: 'aaaaaaaa-0000-4000-8000-000000000001', fullName: 'Hồ Thọ', email: 'tho@test.local', avatarVersion: null },
     work: { markRead: mockMarkRead, refresh: mockRefresh },
+    workDetail: mockWorkDetail,
   }),
 }));
 
@@ -73,6 +76,7 @@ function message(over: Partial<WorkChatMessage>): WorkChatMessage {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockWorkDetail = undefined;
   api.thread.mockResolvedValue({ messages: [message({ id: 'a1', body: 'Ai gửi chứng từ chưa?' }), message({ id: 'a2', body: 'Em gửi rồi', createdBy: ME, createdAt: minutesAgo(2) })], hasMore: false });
 });
 
@@ -166,3 +170,41 @@ describe('WorkThreadView: trao đổi công việc ngay trong khung chat', () =>
     expect(await screen.findByText(/đã sửa/)).toBeTruthy();
   });
 });
+
+describe('WorkThreadView: nút bật/tắt chi tiết công việc (chỉ trong trợ lý)', () => {
+  it('chat web thường: không có nút', async () => {
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    expect(screen.queryByRole('button', { name: /Chi tiết|Ẩn chi tiết/ })).toBeNull();
+  });
+
+  it('khung chi tiết đang ẩn: nút "Chi tiết"; bấm gọi toggle với công việc này', async () => {
+    mockWorkDetail = { openId: null, toggle: mockToggleDetail };
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    const button = screen.getByRole('button', { name: 'Chi tiết' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(button);
+    expect(mockToggleDetail).toHaveBeenCalledWith('w1');
+  });
+
+  it('đang hiện chi tiết của chính công việc này: nút "Ẩn chi tiết"; hiện chi tiết việc khác thì vẫn là "Chi tiết"', async () => {
+    mockWorkDetail = { openId: 'w1', toggle: mockToggleDetail };
+    const first = render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    expect(screen.getByRole('button', { name: 'Ẩn chi tiết' }).getAttribute('aria-pressed')).toBe('true');
+    first.unmount();
+    mockWorkDetail = { openId: 'w9', toggle: mockToggleDetail };
+    render(<WorkThreadView workItemId="w1" item={item} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    expect(screen.getByRole('button', { name: 'Chi tiết' })).toBeTruthy();
+  });
+
+  it('chat chung của dự án (kênh project) không có công việc: không có nút', async () => {
+    mockWorkDetail = { openId: null, toggle: mockToggleDetail };
+    render(<WorkThreadView workItemId="p1" item={{ ...item, kind: 'project', workItemId: 'p1' }} onBack={jest.fn()} />);
+    await screen.findByText('Ai gửi chứng từ chưa?');
+    expect(screen.queryByRole('button', { name: /Chi tiết|Ẩn chi tiết/ })).toBeNull();
+  });
+});
+

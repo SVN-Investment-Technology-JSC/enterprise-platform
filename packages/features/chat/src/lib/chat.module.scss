@@ -2377,7 +2377,69 @@ $danger: var(--ept-danger-500, #dc2626);
     border-radius: 8px;
     object-fit: contain;
     box-shadow: 0 20px 60px rgb(0 0 0 / 40%);
+    cursor: zoom-in;
+    touch-action: none;
+    user-select: none;
+    will-change: transform;
   }
+
+  img.lightboxImageZoomed {
+    cursor: grab;
+
+    &:active {
+      cursor: grabbing;
+    }
+  }
+}
+
+.lightboxZoom {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 8px;
+  background: rgb(15 23 42 / 55%);
+  color: #ffffff;
+  overflow: hidden;
+}
+
+.lightboxZoomButton,
+.lightboxZoomValue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: rgb(255 255 255 / 14%);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.lightboxZoomButton {
+  width: 34px;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.lightboxZoomValue {
+  min-width: 52px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .lightboxBar {
@@ -3422,3 +3484,98 @@ div.sharedRow {
     padding-left: max(14px, calc((100% - 880px) / 2));
   }
 }
+
+/* ------------------- Nút "Xem chi tiết công việc" (chỉ trong trợ lý máy tính) ------------------- */
+
+/* Dòng chat công việc có nút chi tiết: chừa chỗ bên phải để nút không đè chữ; nút đứng góc dưới phải, cạnh nút "…" ở góc trên. */
+.itemRowDetail > .item {
+  padding-right: 40px;
+}
+
+.itemDetail {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: transparent;
+  color: $muted;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  &:hover {
+    border-color: $border;
+    background: $surface;
+    color: $text;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: 1px;
+  }
+}
+
+.itemDetailActive {
+  border-color: $border;
+  background: $accent-soft;
+  color: $text;
+}
+
+/* Nút bật/tắt chi tiết ở đầu khung chat công việc. */
+.detailToggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid $border;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ept-neutral-700, #374151);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+    color: $text;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: 1px;
+  }
+}
+
+.detailToggleActive {
+  background: $accent-soft;
+  color: $text;
+}
+
+/* Khung hẹp: chỉ còn biểu tượng (nút vẫn có tên truy cập và chú thích). */
+@media (max-width: 480px) {
+  .detailToggle {
+    font-size: 0;
+    gap: 0;
+    padding: 0 8px;
+  }
+}
+

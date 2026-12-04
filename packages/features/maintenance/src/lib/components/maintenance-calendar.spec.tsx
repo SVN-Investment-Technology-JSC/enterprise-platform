@@ -60,7 +60,8 @@ describe('Lịch bảo trì', () => {
     const cell = screen.getByRole('gridcell', { name: /: 4 việc$/ });
     expect(within(cell).getAllByText(/Máy số/)).toHaveLength(4);
     expect(within(cell).queryByText(/khác/)).toBeNull();
-    expect(within(cell).getByText('4')).toBeTruthy();
+    // Số việc nằm trong huy hiệu cam của ô; không tìm theo chữ '4' trần vì ngày 4 hằng tháng cũng có số ngày '4' trong ô.
+    expect(cell.querySelector('.bg-amber-500')?.textContent).toBe('4');
   });
 
   it('10 máy một ngày: ô hiện 3 mục + "+7 khác", hộp ngày đủ 10 máy; xem tuần không giấu máy nào', () => {

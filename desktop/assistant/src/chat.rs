@@ -180,6 +180,8 @@ pub enum BridgeMessage {
     CaseDone { instance_id: String, action: Option<String> },
     /// Trang xử lý hồ sơ: người dùng bấm quay lại.
     Back,
+    /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
+    WorkDetail { work_item_id: Option<String> },
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -229,6 +231,14 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
         },
         "back" => BridgeMessage::Back,
+        "work-detail" => BridgeMessage::WorkDetail {
+            work_item_id: match object.get("workItemId") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) if text.is_empty() => None,
+                Some(Value::String(text)) if valid_thread_id(text) => Some(text.clone()),
+                _ => return None,
+            },
+        },
         _ => return None,
     })
 }
@@ -290,10 +300,25 @@ pub fn case_web_link(instance_id: &str) -> String {
     format!("/modules/procedure#workspace/{}", encode_query(instance_id))
 }
 
+/// Trang chi tiết công việc nhúng ở khung bên trái của tab Chat công việc: `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1`
+/// (app Công việc của web). Đổi đường dẫn thật chỉ cần sửa hằng số này.
+pub const DETAIL_PREFIX: &str = "/modules/workspace/desktop/cong-viec/";
+/// Dạng ngắn mà web có thể dùng (`/desktop/cong-viec/<id>`): cũng được ở lại trong khung khi điều hướng.
+const DETAIL_ALT_PREFIX: &str = "/desktop/cong-viec/";
+
+/// Trang chi tiết công việc `work_item_id` (nhúng, `embed=1`).
+pub fn detail_path(work_item_id: &str) -> String {
+    format!("{DETAIL_PREFIX}{}?embed=1", encode_query(work_item_id))
+}
+
 /// Đường dẫn của trợ lý được phép làm `next` của web-session và được ở lại trong khung.
 pub fn is_assistant_page(path: &str) -> bool {
     let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
-    bare == "/desktop/chat" || bare.starts_with("/desktop/chat/") || bare.starts_with(CASE_PREFIX)
+    bare == "/desktop/chat"
+        || bare.starts_with("/desktop/chat/")
+        || bare.starts_with(CASE_PREFIX)
+        || bare.starts_with(&DETAIL_PREFIX.to_ascii_lowercase())
+        || bare.starts_with(DETAIL_ALT_PREFIX)
 }
 
 /// Tệp/xem trước cùng gốc ERP (vé tải, `/files`, xem trước): mở trong app, không ra trình duyệt.
@@ -306,6 +331,29 @@ fn looks_like_download(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let (bare, query) = lower.split_once('?').unwrap_or((&lower, ""));
     bare.contains("/download") || query.split('&').any(|p| p == "download=1" || p == "download=true" || p.starts_with("disposition=attachment") || p == "attachment")
+}
+
+/// Tham số `name` (không phân biệt hoa/thường) của chuỗi truy vấn trong URL (không giải mã).
+fn query_param<'a>(url: &'a str, name: &str) -> Option<&'a str> {
+    let query = url.split_once('?')?.1.split('#').next().unwrap_or("");
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        key.eq_ignore_ascii_case(name).then_some(value)
+    })
+}
+
+/// URL ký sẵn của kho tệp (S3/MinIO, thường KHÁC gốc ERP) do server cấp để xem/tải một tệp: có chữ ký AWS v4 trong truy vấn.
+/// App không giữ tên miền kho (đổi theo môi trường), nên nhận diện theo chữ ký; chỉ dùng cho `http(s)` hợp lệ.
+pub fn is_signed_file_url(url: &str) -> bool {
+    origin_of(url).is_some()
+        && external_url("", url).is_some()
+        && query_param(url, "X-Amz-Signature").is_some_and(|value| !value.is_empty())
+        && query_param(url, "X-Amz-Credential").is_some_and(|value| !value.is_empty())
+}
+
+/// URL ký buộc tải về (`response-content-disposition=attachment…`): kho trả `Content-Disposition: attachment`, tệp tải về chứ không thay trang.
+fn is_signed_attachment(url: &str) -> bool {
+    query_param(url, "response-content-disposition").is_some_and(|value| value.to_ascii_lowercase().starts_with("attachment"))
 }
 
 /// Việc khung chat làm với một lần điều hướng (khung chính).
@@ -354,6 +402,10 @@ pub fn navigation(base: &str, url: &str) -> Navigation {
             return if looks_like_download(path) { Navigation::Allow } else { Navigation::Popup(url.to_owned()) };
         }
     }
+    // URL ký của kho tệp (khác gốc ERP): tải về thì để WebView tải (hộp Lưu), xem thì cửa sổ xem trong app; không đẩy ra trình duyệt.
+    if !same_origin && is_signed_file_url(url) {
+        return if is_signed_attachment(url) { Navigation::Allow } else { Navigation::Popup(url.to_owned()) };
+    }
     match external_url(base, url) {
         Some(url) => Navigation::External(url),
         None => Navigation::Block,
@@ -387,6 +439,9 @@ pub fn new_window(base: &str, url: &str) -> NewWindow {
         if is_file_path(&bare) {
             return if looks_like_download(path) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
         }
+    }
+    if origin_of(base).is_some_and(|b| b != origin) && is_signed_file_url(url) {
+        return if is_signed_attachment(url) { NewWindow::Download(url.to_owned()) } else { NewWindow::Popup };
     }
     match external_url(base, url) {
         Some(url) => NewWindow::External(url),
@@ -530,6 +585,29 @@ mod tests {
     }
 
     #[test]
+    fn chi_tiet_cong_viec_cau_noi_va_duong_dan() {
+        assert_eq!(
+            parse_bridge(r#"{"type":"work-detail","workItemId":"WI-1"}"#),
+            Some(BridgeMessage::WorkDetail { work_item_id: Some("WI-1".into()) })
+        );
+        for none in [r#"{"type":"work-detail","workItemId":null}"#, r#"{"type":"work-detail"}"#, r#"{"type":"work-detail","workItemId":""}"#] {
+            assert_eq!(parse_bridge(none), Some(BridgeMessage::WorkDetail { work_item_id: None }), "{none}");
+        }
+        for bad in [r#"{"type":"work-detail","workItemId":"a b"}"#, r#"{"type":"work-detail","workItemId":5}"#, r#"{"type":"work-detail","workItemId":"../x"}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+        assert_eq!(detail_path("WI:1"), "/modules/workspace/desktop/cong-viec/WI%3A1?embed=1");
+        assert!(is_assistant_page(&detail_path("WI-1")) && is_assistant_page("/desktop/cong-viec/WI-1?embed=1"));
+        assert!(!is_assistant_page("/modules/workspace") && !is_assistant_page("/modules/workspace/desktop/khac"));
+        // Điều hướng trong khung chi tiết: ở lại; trang ERP khác ra trình duyệt.
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/modules/workspace/desktop/cong-viec/WI-1?embed=1"), Navigation::Allow);
+        assert_eq!(
+            navigation(BASE, "https://erp.svndts.com/modules/workspace#project/P-1"),
+            Navigation::External("https://erp.svndts.com/modules/workspace#project/P-1".into())
+        );
+    }
+
+    #[test]
     fn mo_ngoai_chi_http_https_hoac_duong_dan_erp() {
         assert_eq!(external_url(BASE, "/workspace#PR-1"), Some(format!("{BASE}/workspace#PR-1")));
         assert_eq!(external_url(BASE, "https://example.com/a?b=1"), Some("https://example.com/a?b=1".into()));
@@ -604,5 +682,42 @@ mod tests {
         assert_eq!(badge_text(7).as_deref(), Some("7"));
         assert_eq!(badge_text(99).as_deref(), Some("99"));
         assert_eq!(badge_text(100).as_deref(), Some("99+"));
+    }
+
+    const SIGNED: &str = "https://minio-erp.savinatestinghub.com/erp-documents/a/bao-cao.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=k%2F20261204%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261204T000000Z&X-Amz-Expires=300&X-Amz-Signature=abc123";
+
+    #[test]
+    fn url_ky_cua_kho_tep_khong_bi_day_ra_trinh_duyet() {
+        let attachment = format!("{SIGNED}&response-content-disposition=attachment%3B%20filename%3D%22bao-cao.pdf%22");
+        let inline = format!("{SIGNED}&response-content-disposition=inline");
+        assert!(is_signed_file_url(&attachment) && is_signed_file_url(SIGNED));
+        // Tải về: để WebView tải (hộp Lưu), không thay trang chat.
+        assert_eq!(navigation(BASE, &attachment), Navigation::Allow);
+        assert_eq!(new_window(BASE, &attachment), NewWindow::Download(attachment.clone()));
+        // Xem: cửa sổ xem trong app.
+        assert_eq!(navigation(BASE, &inline), Navigation::Popup(inline.clone()));
+        assert_eq!(new_window(BASE, &inline), NewWindow::Popup);
+        assert_eq!(navigation(BASE, SIGNED), Navigation::Popup(SIGNED.to_owned()), "không nói rõ: coi là xem");
+        assert_eq!(new_window(BASE, SIGNED), NewWindow::Popup);
+    }
+
+    #[test]
+    fn chi_url_co_chu_ky_day_du_moi_duoc_coi_la_url_ky() {
+        for url in [
+            "https://example.com/a.pdf",
+            "https://example.com/a.pdf?X-Amz-Signature=abc",
+            "https://example.com/a.pdf?X-Amz-Credential=k%2Fs3",
+            "https://example.com/a.pdf?X-Amz-Signature=&X-Amz-Credential=k",
+            "https://example.com/a.pdf?utm=X-Amz-Signature%3Dabc%26X-Amz-Credential%3Dk",
+            "https://user@example.com/a.pdf?X-Amz-Signature=abc&X-Amz-Credential=k",
+            "ftp://example.com/a.pdf?X-Amz-Signature=abc&X-Amz-Credential=k",
+            "javascript:alert(1)//?X-Amz-Signature=abc&X-Amz-Credential=k",
+        ] {
+            assert!(!is_signed_file_url(url), "{url:?}");
+        }
+        // Không có chữ ký thì vẫn ra trình duyệt như cũ.
+        assert_eq!(navigation(BASE, "https://example.com/a.pdf?response-content-disposition=attachment"), Navigation::External("https://example.com/a.pdf?response-content-disposition=attachment".into()));
+        assert_eq!(new_window(BASE, "https://example.com/a.pdf?X-Amz-Signature=abc"), NewWindow::External("https://example.com/a.pdf?X-Amz-Signature=abc".into()));
+        assert_eq!(navigation(BASE, "https://user@example.com/a?X-Amz-Signature=abc&X-Amz-Credential=k"), Navigation::Block);
     }
 }

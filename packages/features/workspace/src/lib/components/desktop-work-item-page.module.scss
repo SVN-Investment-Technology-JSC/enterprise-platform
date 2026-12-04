@@ -1,0 +1,70 @@
+/* Trang chi tiết một công việc trong khung bên trái của trợ lý: chiếm trọn cửa sổ, không khung web. */
+.shell {
+  display: flex;
+  height: 100dvh;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--ept-neutral-50, #f7f8fa);
+  color: var(--ept-neutral-800, #1f2937);
+  font-size: var(--fs-body, 14px);
+}
+
+.state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--ept-neutral-600, #475569);
+  text-align: center;
+
+  strong {
+    color: var(--ept-neutral-800, #1f2937);
+    font-size: calc(var(--fs-body, 14px) + 1px);
+  }
+}
+
+.spin {
+  width: 24px;
+  height: 24px;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.action {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 0 14px;
+  border: 1px solid var(--ept-neutral-300, #cbd5e1);
+  border-radius: 8px;
+  background: var(--ep-surface, #ffffff);
+  color: var(--ept-neutral-800, #1f2937);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-info-300, #86aef7);
+    outline-offset: 2px;
+  }
+
+  svg {
+    width: 15px;
+    height: 15px;
+  }
+}

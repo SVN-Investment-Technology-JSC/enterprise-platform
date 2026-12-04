@@ -227,7 +227,9 @@ integration('Liên kết trợ lý máy tính trên PostgreSQL (platform 0015)',
     expect((await service.createWebHandoff(linked.deviceToken, 'https://evil.test'))?.next).toBe('/desktop/chat');
     // Màn xử lý hồ sơ quy trình được phép; đường dẫn lạ khác hoặc thoát ra ngoài thì về trang chat.
     expect((await service.createWebHandoff(linked.deviceToken, '/modules/procedure/desktop/xu-ly/6e62ba50-1fee-405e-8e12-6eaee0603849?embed=1'))?.next).toBe('/modules/procedure/desktop/xu-ly/6e62ba50-1fee-405e-8e12-6eaee0603849?embed=1');
-    for (const bad of ['/modules/procedure/desktop/xu-ly/', '/modules/procedure/desktop/xu-ly/x', '/modules/procedure/desktop/xu-ly/../../account', '/desktop/xu-ly/6e62ba50-1fee-405e-8e12-6eaee0603849', '/dashboard', '/desktop/chatx']) {
+    // Trang chi tiết công việc ở app module Dự án & Công việc cũng được phép.
+    expect((await service.createWebHandoff(linked.deviceToken, '/modules/workspace/desktop/cong-viec/6e62ba50-1fee-405e-8e12-6eaee0603849?embed=1'))?.next).toBe('/modules/workspace/desktop/cong-viec/6e62ba50-1fee-405e-8e12-6eaee0603849?embed=1');
+    for (const bad of ['/modules/workspace/desktop/cong-viec/', '/modules/workspace/desktop/cong-viec/x', '/desktop/cong-viec/6e62ba50-1fee-405e-8e12-6eaee0603849', '/modules/procedure/desktop/xu-ly/', '/modules/procedure/desktop/xu-ly/x', '/modules/procedure/desktop/xu-ly/../../account', '/desktop/xu-ly/6e62ba50-1fee-405e-8e12-6eaee0603849', '/dashboard', '/desktop/chatx']) {
       expect((await service.createWebHandoff(linked.deviceToken, bad))?.next).toBe('/desktop/chat');
     }
 

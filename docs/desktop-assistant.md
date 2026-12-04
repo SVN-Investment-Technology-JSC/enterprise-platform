@@ -319,6 +319,25 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   và khi cài ngầm; tự cập nhật không tạo lại nếu người dùng đã xoá; chạy shortcut khi trợ lý đang chạy → bản đang chạy đưa biểu tượng
   về chỗ nhìn thấy và sổ khung. Gỡ cài đặt xoá cả shortcut Desktop.
 
+#### Khung chi tiết công việc (bên trái tab Chat công việc)
+
+- KHÔNG tự mở khi chọn cuộc chat công việc: chọn cuộc chat mà chưa bấm nút thì panel giữ nguyên chiều hẹp. Chỉ khi người dùng bấm nút
+  "Xem chi tiết công việc" (bên phải dòng cuộc chat, hoặc nút bật/tắt ở đầu khung chat — nút nằm TRONG trang chat) thì trang chat gửi
+  `{type:'work-detail', workItemId: string}`. Đã mở mà đổi sang cuộc chat công việc khác thì trang chat gửi `workItemId` mới (app chỉ điều
+  hướng khung trái). `workItemId: null` (hoặc vắng) = đóng. `workItemId` chỉ gồm `A-Z a-z 0-9 - _ . : ~ @` (tối đa 128 ký tự), sai dạng
+  thì app bỏ tin. App bỏ tin `work-detail` đến khi không ở tab Chat công việc hoặc khung đã thu.
+- Khi nhận id: panel mở rộng sang TRÁI (giữ nguyên cạnh phải; sát mép trái hoặc màn hình hẹp thì kẹp trong vùng làm việc) thành hai khung:
+  trái = chi tiết công việc, phải = khung chat như cũ. Thanh tab ở trên trải suốt cả hai khung. Chi tiết là một WebView riêng nạp
+  `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup, tải tệp,
+  `open-external`, `session-expired` như chat). Cầu nối của trang chi tiết: `ready` (bắt buộc: app chỉ mở rộng cửa sổ sau `ready`),
+  `open-external`, `session-expired`. Quá 25 giây chưa `ready` thì app bỏ qua và khung chat vẫn dùng bình thường ở một khung.
+- Bề rộng mặc định khung chi tiết 420px logic (tối thiểu 280); khung chat giữ bề rộng đã nhớ (tối thiểu 360). Người dùng kéo đổi cỡ khi
+  đang hai khung thì khung chi tiết giữ bề rộng, khung chat nhận phần còn lại; cỡ được nhớ theo màn hình/DPI là cỡ của khung chat.
+- KHÔNG nhớ gì giữa các lần mở: chi tiết luôn bắt đầu đóng. Nhận `workItemId: null`, đổi sang tab Chat nội bộ/Thông báo (hoặc mở hồ sơ),
+  thu khung, gỡ liên kết/chuyển tài khoản: khung chi tiết đóng và panel thu về đúng bề rộng cũ; quay lại tab Chat công việc hay mở lại
+  khung thì vẫn đóng. Trang chat phải tự đặt lại trạng thái "đang xem chi tiết" khi nhận `{type:'visibility', visible:false}` hoặc
+  `{type:'open', tab}` sang tab khác (app không gửi tin nào để đóng).
+
 ### 5e. Tự cập nhật
 
 - Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
@@ -367,6 +386,7 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   hoặc `delete` khi xoá hồ sơ): app quay về danh sách và đánh dấu thông báo đã xử lý; `{type:'back'}` khi bấm "Quay lại";
   `{type:'open-external', url}` cho mọi liên kết ra ngoài (liên kết chat được đưa dạng `/dashboard#chat/<id>` hoặc
   `/dashboard#chat/work/<id>` để app mở cửa sổ chat); `{type:'session-expired'}` như 5a (kể cả `?expired=1`).
+- Xem/tải tệp trong các trang của trợ lý: `window.open` tới `/api/...`, URL ký của kho tệp (`X-Amz-Signature` + `X-Amz-Credential`) hoặc `blob:` của trang được trang chuyển nguyên cho WebView; `chat.rs` `new_window()` trả `Popup` (xem) hoặc `Download` (URL ký có `response-content-disposition=attachment`), `navigation()` cho phép tải URL ký attachment và mở URL ký xem bằng cửa sổ xem trong app. Không còn đẩy ra trình duyệt.
 - App xin phiên web cho trang này qua 5b với `next=/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` (máy chủ phải nhận tiền tố này cho `next`).
 - Mở bằng trình duyệt thường vẫn dùng được để thử: "Quay lại" là quay lại trang trước (không có thì về `/dashboard`).
 
@@ -399,6 +419,37 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 - **Tránh báo trùng**: khi trạng thái là `mine`, trình duyệt thôi Web Push chat cho người đó (ghi cờ `ep-desktop-assistant-push-off:<userId>`,
   xoá đăng ký phía máy chủ `DELETE /api/platform/v1/push/subscription` rồi huỷ ở trình duyệt; `syncPushSubscription` không đăng ký lại).
   Trạng thái `other`/`gone` hoặc không có dấu thì bỏ cờ, lần mở trang sau Web Push đăng ký lại như cũ. Không đụng app mobile (FCM).
+
+### 5k. Chi tiết công việc ở khung bên trái khi chọn một cuộc chat công việc (web)
+
+- Trang **`/modules/workspace/desktop/cong-viec/<workItemId>`** (thuộc app `workspace-web` của module Dự án & Công việc, basePath
+  `/modules/workspace`; app Portal `web` không được phụ thuộc package module). Mở với `?embed=1`. Trang hiện ĐÚNG hộp "Chi tiết công
+  việc · CV002" của web (dùng lại `QuickWorkItemDialog` ở dạng `inline`, không hộp nổi): trạng thái, hạn, công việc con, các tab Trao
+  đổi / Chi tiết / Lịch sử tiến độ / Phụ thuộc / Tài liệu, trường tuỳ chỉnh, xem trước tài liệu, lịch sử hoạt động bên phải; quyền sửa
+  theo vai trò trong dự án như web (máy chủ kiểm lại). Trang tự tìm dự án từ id công việc. Không sidebar/header web, không toast thông báo.
+- App xin phiên web cho trang này như mục 5b với `next=/modules/workspace/desktop/cong-viec/<workItemId>?embed=1`. Máy chủ chấp nhận
+  tiền tố này (`safeDesktopNext`, migration platform `0017` nới CHECK `next_path`). Trang đăng nhập của web cũng nhận `next` đó.
+- Cầu nối trang → app (cùng cách 5a): `{type:'ready'}` khi đã mở xong hoặc đã báo lỗi (một lần); `{type:'open-external', url}` cho liên kết
+  ra ngoài và cho "Mở trong trang dự án" (đường dẫn tương đối `/modules/workspace?project=<id>#projects/work-item/<workItemId>`);
+  `{type:'session-expired'}` như 5a (kể cả `?expired=1`, 401, sự kiện thu hồi phiên). Phiên hết giữa chừng KHÔNG đưa khung về trang đăng
+  nhập (app xin phiên mới rồi tải lại trang).
+- **Khung chi tiết KHÔNG tự mở khi chọn cuộc chat.** Bấm một dòng cuộc chat công việc chỉ mở khung chat như cũ. Chỉ trong trang `/desktop/chat`
+  nhúng ở trợ lý (có `window.chrome.webview`; chat web thường và mở bằng trình duyệt không có nút nào):
+  - mỗi dòng cuộc chat công việc (kênh của một công việc; chat chung của dự án thì không) có MỘT nút nhỏ bên phải dòng, `aria-label` và
+    `title` "Xem chi tiết công việc"; bấm KHÔNG mở cuộc chat (chặn nổi bọt), chỉ bật khung chi tiết của công việc ở dòng đó (bấm lại thì tắt);
+  - đầu khung chat của một công việc có nút bật/tắt "Chi tiết" (đang ẩn) / "Ẩn chi tiết" (đang hiện chi tiết của chính công việc này).
+- **Thông điệp trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<uuid công việc>" | null }`.**
+  - Là id CÔNG VIỆC (không phải id kênh hay dự án). `null` = đóng khung chi tiết.
+  - Chỉ gửi khi người dùng bấm một trong hai nút trên (id), hoặc khi khung đang mở mà trạng thái đổi: đổi sang cuộc chat công việc khác →
+    gửi id công việc của cuộc mới; đổi sang chat nội bộ, chọn chat chung của dự án (không có công việc), hoặc cửa sổ chat bị ẩn (đổi sang tab
+    Thông báo, thu về biểu tượng) → `null`. Khi khung đang đóng thì đổi cuộc chat KHÔNG gửi gì.
+  - Chỉ gửi khi giá trị ĐỔI, sau `ready`; không gửi `null` đầu tiên (app mặc định chưa có khung).
+  - Id kiểm dạng như `active.work`: chuỗi, tối đa 100 ký tự, chỉ chữ/số/gạch ngang (uuid). Thiếu hoặc sai dạng thì app bỏ qua.
+- **Đồng bộ ngược (tuỳ chọn, app → trang)**: cùng shape `{ "type": "work-detail", "workItemId": "<uuid>" | null }`. Khi người dùng đóng khung
+  bên trái ngay trong app (bấm X ở đó) thì app gửi `workItemId: null` để nút "Chi tiết" của trang về trạng thái đóng; trang KHÔNG gửi lại
+  (tránh dội qua lại). Thiếu `workItemId` hoặc id sai dạng thì trang bỏ qua (không hiểu là đóng).
+- Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
+  công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
 
 ## Bảo mật và không ảnh hưởng hệ thống hiện có
 

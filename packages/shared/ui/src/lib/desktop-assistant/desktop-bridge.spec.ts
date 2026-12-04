@@ -3,9 +3,11 @@ import {
   classifyLink,
   classifyWindowOpen,
   getDesktopHost,
+  isSignedFileUrl,
   parseChatLocation,
   parseHostMessage,
   postToHost,
+  workDetailFor,
 } from './desktop-bridge';
 
 const ORIGIN = 'https://erp.svndts.com';
@@ -41,6 +43,16 @@ describe('cầu nối trợ lý: tin từ app', () => {
   it('visibility: chỉ nhận boolean', () => {
     expect(parseHostMessage({ type: 'visibility', visible: true })).toEqual({ type: 'visibility', visible: true });
     expect(parseHostMessage({ type: 'visibility', visible: 'true' })).toBeNull();
+  });
+
+  it('work-detail từ app (đồng bộ ngược khi app đóng khung bên trái): id hợp lệ, null hoặc rỗng là đóng; id sai dạng bị bỏ', () => {
+    expect(parseHostMessage({ type: 'work-detail', workItemId: W.toUpperCase() })).toEqual({ type: 'work-detail', workItemId: W });
+    expect(parseHostMessage(JSON.stringify({ type: 'work-detail', workItemId: null }))).toEqual({ type: 'work-detail', workItemId: null });
+    expect(parseHostMessage({ type: 'work-detail', workItemId: '' })).toEqual({ type: 'work-detail', workItemId: null });
+    for (const bad of [{ type: 'work-detail' }, { type: 'work-detail', workItemId: '../x' }, { type: 'work-detail', workItemId: 5 }]) {
+      // Thiếu trường hoặc sai dạng không được hiểu thành "đóng".
+      expect(parseHostMessage(bad)).toBeNull();
+    }
   });
 
   it('tin sai dạng hay lạ thì bỏ qua', () => {
@@ -89,13 +101,51 @@ describe('cầu nối trợ lý: phân loại liên kết', () => {
     }
   });
 
-  it('window.open: xem trước tệp qua /api cũng đưa ra trình duyệt (mở để xem), còn lại như liên kết', () => {
-    expect(classifyWindowOpen('/api/workspace/v1/documents/1/download?mode=preview', ORIGIN)).toEqual({
-      kind: 'external',
-      url: '/api/workspace/v1/documents/1/download?mode=preview',
-    });
+  it('window.open: tệp /api và URL ký của kho để WebView mở thật (app quyết định), trang khác như liên kết', () => {
+    const signed = 'https://minio-erp.savinatestinghub.com/erp-documents/a.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=k%2Fs3&X-Amz-Signature=abc&response-content-disposition=inline';
+    expect(classifyWindowOpen('/api/workspace/v1/documents/1/download?mode=preview', ORIGIN)).toEqual({ kind: 'ignore' });
+    expect(classifyWindowOpen(signed, ORIGIN)).toEqual({ kind: 'ignore' });
+    // Có tham số giống chữ ký nhưng thiếu một nửa, hoặc không phải http(s): vẫn như liên kết thường.
+    expect(classifyWindowOpen('https://nas.example/bucket/a.pdf?X-Amz-Signature=abc', ORIGIN)).toEqual({ kind: 'external', url: 'https://nas.example/bucket/a.pdf?X-Amz-Signature=abc' });
     expect(classifyWindowOpen('https://nas.example/bucket/a.pdf?sig=1', ORIGIN)).toEqual({ kind: 'external', url: 'https://nas.example/bucket/a.pdf?sig=1' });
+    expect(classifyWindowOpen('/modules/workspace?project=p-1', ORIGIN)).toEqual({ kind: 'external', url: '/modules/workspace?project=p-1' });
     expect(classifyWindowOpen(`/dashboard#chat/${C}`, ORIGIN)).toEqual({ kind: 'chat', target: { tab: 'internal', conversation: C } });
     expect(classifyWindowOpen('javascript:alert(1)', ORIGIN)).toEqual({ kind: 'ignore' });
   });
+
+  it('isSignedFileUrl: cần http(s), chữ ký và thông tin xác thực đủ, không có user:pass', () => {
+    const ok = 'https://kho.example/b/a.pdf?X-Amz-Credential=k%2Fs3&X-Amz-Signature=abc';
+    expect(isSignedFileUrl(ok)).toBe(true);
+    expect(isSignedFileUrl(`  ${ok}`)).toBe(true);
+    for (const bad of ['https://kho.example/a.pdf', 'https://kho.example/a.pdf?X-Amz-Signature=abc', 'https://kho.example/a.pdf?X-Amz-Credential=k', 'https://kho.example/a.pdf?X-Amz-Signature=&X-Amz-Credential=k', 'ftp://kho.example/a?X-Amz-Credential=k&X-Amz-Signature=abc', 'https://u:p@kho.example/a?X-Amz-Credential=k&X-Amz-Signature=abc', '/api/x?X-Amz-Credential=k&X-Amz-Signature=abc', '']) {
+      expect(isSignedFileUrl(bad)).toBe(false);
+    }
+  });
 });
+
+describe('cầu nối trợ lý: công việc để hiện chi tiết (work-detail)', () => {
+  const base = { tab: 'work' as const, activeWorkId: W, inboxLoaded: true, available: true };
+
+  it('tab công việc + kênh công việc: trả id công việc (kênh không rõ loại, ở trang sau của hộp thư, cũng coi là công việc)', () => {
+    expect(workDetailFor(base)).toBe(W);
+    expect(workDetailFor({ ...base, channelKind: 'work_item' })).toBe(W);
+  });
+
+  it('chat chung của dự án (kênh project) không có công việc: null', () => {
+    expect(workDetailFor({ ...base, channelKind: 'project' })).toBeNull();
+  });
+
+  it('bỏ chọn, chat nội bộ, không có phân hệ công việc: null', () => {
+    expect(workDetailFor({ ...base, activeWorkId: null })).toBeNull();
+    expect(workDetailFor({ ...base, tab: 'internal' })).toBeNull();
+    expect(workDetailFor({ ...base, available: false })).toBeNull();
+  });
+
+  it('hộp thư công việc chưa tải xong: chưa biết (undefined), để khỏi gửi nhầm id kênh dự án như công việc', () => {
+    expect(workDetailFor({ ...base, inboxLoaded: false })).toBeUndefined();
+    // Nhưng không chọn gì thì chắc chắn là không có, kể cả khi chưa tải.
+    expect(workDetailFor({ ...base, inboxLoaded: false, activeWorkId: null })).toBeNull();
+    expect(workDetailFor({ ...base, inboxLoaded: false, tab: 'internal' })).toBeNull();
+  });
+});
+

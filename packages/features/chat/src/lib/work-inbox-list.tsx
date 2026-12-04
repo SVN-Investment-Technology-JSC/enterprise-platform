@@ -1,7 +1,7 @@
 'use client';
 
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { AtSign, BellOff, Briefcase, CheckCheck, FolderOpen, Pin, Search } from 'lucide-react';
+import { AtSign, BellOff, Briefcase, CheckCheck, FolderOpen, PanelLeftOpen, Pin, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { shortTime } from './chat-model';
 import { useChat } from './chat-context';
@@ -38,7 +38,7 @@ function previewOf(item: WorkInboxItem, nameOf: (userId: string) => string, me: 
  * công việc và dự án, kèm số tin chưa đọc, và mục "Xem chi tiết" trong menu chuột phải mở công việc/dự án ở tab mới. Không có tên gợi nhớ cho trao đổi công việc.
  */
 export function WorkInboxList() {
-  const { me, work, activeWorkId, setActiveWorkId } = useChat();
+  const { me, work, activeWorkId, setActiveWorkId, workDetail: detail } = useChat();
   const [deleting, setDeleting] = useState<WorkInboxItem | null>(null);
   const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   const [projects, setProjects] = useState<readonly WorkInboxProject[]>([]);
@@ -196,6 +196,27 @@ export function WorkInboxList() {
           return (
             <ConversationRow
               key={item.channelId}
+              rowClassName={detail && item.kind !== 'project' ? styles.itemRowDetail : undefined}
+              trailing={
+                // Chỉ trong trợ lý, và chỉ kênh của một công việc (chat chung của dự án không có công việc để xem).
+                detail && item.kind !== 'project' ? (
+                  <button
+                    type="button"
+                    className={detail.openId === item.workItemId ? `${styles.itemDetail} ${styles.itemDetailActive}` : styles.itemDetail}
+                    aria-label="Xem chi tiết công việc"
+                    aria-pressed={detail.openId === item.workItemId}
+                    title="Xem chi tiết công việc"
+                    data-work-item-id={item.workItemId}
+                    onClick={(event) => {
+                      // Không mở cuộc chat: nút này chỉ bật khung chi tiết.
+                      event.stopPropagation();
+                      detail.toggle(item.workItemId);
+                    }}
+                  >
+                    <PanelLeftOpen aria-hidden="true" />
+                  </button>
+                ) : undefined
+              }
               label={item.kind === 'project' ? workItemLabel(item) : `${item.workItemCode} ${item.workItemTitle}`}
               active={active}
               className={[styles.item, active ? styles.itemActive : '', unread ? styles.itemUnread : ''].filter(Boolean).join(' ')}

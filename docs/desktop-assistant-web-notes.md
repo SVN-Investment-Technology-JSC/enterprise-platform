@@ -203,6 +203,54 @@ không tải lại, một cột có nút quay lại, đổi cỡ giữ nháp, li
 - Người đã cài trợ lý TRƯỚC bản này chưa có dấu máy nên sẽ được nhắc cài một lần; bấm "Đã có trợ lý? Chuyển sang tài khoản này" (trợ lý
   hỏi xác nhận, máy chủ cấp máy mới) hoặc cài lại là có dấu.
 
+## Chi tiết công việc cho khung bên trái của trợ lý (hợp đồng mục 5k)
+
+| Việc | Nơi |
+|---|---|
+| Route (server, kiểm id là uuid, không thì 404) ở app module Dự án & Công việc | `apps/workspace-web/src/app/desktop/cong-viec/[workItemId]/page.tsx` |
+| Trang client: nạp người dùng, công việc, quyền tài liệu; điểm nối đầy đủ cho `QuickWorkItemDialog` | `packages/features/workspace/src/lib/components/desktop-work-item-page.tsx` |
+| Tuỳ chọn `inline` (mặc định hộp nổi như cũ) | `work-item-dialog.tsx`, `project-quick-work-item.tsx`, `workspace.module.scss` (`.itemOverlayInline`, `.itemDialogInline` cuối tệp) |
+| Tắt chuyển hướng 401 trong trợ lý (`setRedirectOnUnauthenticated`, mặc định bật) | `workspace-api.ts` |
+| Thông điệp `work-detail` (`workDetailFor` quyết định công việc theo cuộc chat khi khung đang mở); điều khiển `WorkDetailControl` trong context chat | `shared-ui/.../desktop-bridge.ts`, `feature-chat/.../desktop-chat.tsx`, `chat-context.tsx` |
+| Nút "Xem chi tiết công việc" ở dòng chat công việc (`ConversationRow` thêm khe `trailing`) và nút "Chi tiết"/"Ẩn chi tiết" ở đầu khung chat | `work-inbox-list.tsx`, `work-thread-view.tsx`, `conversation-row.tsx`, `chat.module.scss` |
+| Đích phiên web | `identity/.../desktop-devices.ts` (`safeDesktopNext`), migration `platform/0017`, `apps/web/.../login-form.tsx` (`safeNextPath`) |
+
+- **Đường dẫn công khai qua gateway**: `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (nginx đã route cả tiền tố `/modules/workspace/`).
+- Chỉ THÊM: hộp nổi của web, trang dự án, khung xem nhanh giữ nguyên hành vi (các test cũ vẫn qua). Dạng inline: không cổng ra `body`, không lớp
+  phủ nền tối, không nút Đóng, không Esc/bấm nền đóng; chiều cao theo khung (`100dvh`).
+- Điểm nối copy từ `ProjectQuickPanel` nhưng cho một công việc: quyền theo `projectAccess`, đổi trạng thái qua `useWorkItemStatusActions`
+  (hộp hoàn thành/vướng mắc/huỷ), báo tiến độ, sửa nhanh hạn, form sửa và thêm việc con (`WorkItemForm`), trao đổi + tệp đính kèm của dự án,
+  tài liệu (quyền tài liệu tính như màn Dự án & Công việc từ `/status`). Bấm tên dự án ở đường dẫn cha hoặc "Mở trong trang dự án" thì
+  `open-external` (trình duyệt) thay vì chuyển khung.
+- Công việc bị xoá sau khi tải lại hiện "Công việc này không còn".
+- **Khung chi tiết KHÔNG tự mở**: chọn cuộc chat chỉ mở khung chat; chi tiết chỉ mở khi bấm nút ở dòng hoặc nút ở đầu khung chat (xem mục 5k trong
+  hợp đồng). Chỉ có nút trong trợ lý (`ChatProvider workDetail` chỉ truyền khi có `window.chrome.webview`); chat web thường giữ nguyên. Chat
+  chung của dự án (kênh `project`) không có nút. Đang mở mà đổi cuộc chat: theo công việc của cuộc mới, hoặc đóng nếu không có công việc; cửa
+  sổ chat bị ẩn cũng đóng. Chưa phân biệt được kênh công việc với kênh dự án (hộp thư chưa tải xong) thì chờ, không đoán.
+- Migration `platform/0017` là file MỚI (0016 đã merge nên không sửa); đã đăng ký trong `apps/migrator/src/main.ts`.
+- Chưa kiểm được: giao diện thật trong WebView2 ở bề ngang khung bên trái nhỏ (hộp hai cột co về một cột theo media query ≤768px của web;
+  khung bên trái của app có thể hẹp hơn nhiều), xem trước tài liệu/tải tệp trong WebView2, dữ liệu và quyền thật.
+
+### Xem trước tệp và thao tác trong khung chi tiết hẹp (đã chạy Chrome headless 420/600px, API giả)
+
+- **Đã chạy được, không sửa**: xem trước PDF/ảnh/văn bản/Word/video từ nút "Xem trước" ở dòng tài liệu (`FilePreviewDialog` nằm trọn khung, có "Tải xuống"
+  và "Đóng xem trước"; Esc chỉ đóng hộp xem trước), tải xuống ra tệp thật, tải lên (chọn tệp và kéo thả; ensure-path → tạo → PUT URL ký → complete),
+  xoá tài liệu (hộp xác nhận + `DELETE`), "Gắn tài liệu có sẵn", gửi tin trao đổi, nút kẹp giấy mở hộp "Tải tệp mới lên", đổi trạng thái (menu), hạn
+  (lịch), hộp xác nhận Hoàn thành, "Chỉnh sửa", "Thêm công việc con", checklist tiến độ. Mọi hộp nằm trong khung và Esc đóng đúng hộp phụ.
+- **Đã sửa (chỉ ở dạng `inline`, web giữ nguyên)**: bảng tài liệu ở 420px bị ép cột Tên về 0 (nay cuộn ngang, `min-width: 34rem`); bảng "Bộ lọc" tài liệu
+  tràn mép trái khung (nay trải đúng bề ngang thanh lọc).
+- **Khác web, vốn có**: tab Trao đổi của workspace chỉ hiện TÊN tệp đính kèm (không xem trước trong tin, không `ImageLightbox`); lightbox có thu phóng nằm ở
+  chat công việc của `feature-chat`, không nằm trong trang này. Tài liệu không có "Đổi tên" (web cũng chỉ đổi tên thư mục). Lịch chọn hạn hiện tiếng Anh
+  (thành phần dùng chung `DatePickerInput`, web cũng vậy).
+- **`window.open` và tải tệp trong trợ lý** (chạm cả chat): trước đây `useDesktopLinkGuard` biến `window.open('/api/...')` và URL ký của kho (khác gốc ERP) thành
+  `open-external`; còn tải bằng thẻ `<a download>` tạo bằng code tới URL ký thì `chat.rs` `navigation()` coi là địa chỉ ngoài và mở trình duyệt. Nay:
+  - web: `classifyWindowOpen` trả `ignore` cho URL ký (`isSignedFileUrl`: http(s), có `X-Amz-Signature` và `X-Amz-Credential`, không user:pass) và đường `/api/...`;
+    guard gọi `window.open` thật cho `/api/...`, URL ký, `blob:` của chính trang (app quyết định qua `new_window`); trang ERP khác và địa chỉ ngoài vẫn `open-external`;
+  - app (`chat.rs`): `is_signed_file_url`; URL ký khác gốc ERP: có `response-content-disposition=attachment…` → `navigation()` `Allow` (WebView tải, hộp Lưu),
+    `new_window()` `Download`; còn lại (xem) → `Popup`. Có test Rust. Tên miền kho không hard-code (đổi theo môi trường).
+  - Rủi ro đã cân nhắc: một trang ngoài tự thêm hai tham số `X-Amz-*` sẽ được mở ở cửa sổ xem trong app (cùng phiên WebView nhưng khác gốc, không có cookie ERP) thay vì
+    trình duyệt. Liên kết người dùng bấm trong tin nhắn vẫn đi `open-external`; chỉ `window.open` do code ERP gọi và điều hướng khung chính mới tới luật này.
+
 ## Chữ trên giao diện (đã cắt theo phản hồi của người dùng)
 
 | Chỗ | Trước | Sau |

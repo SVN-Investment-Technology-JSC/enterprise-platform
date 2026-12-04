@@ -29,6 +29,11 @@ export interface WorkItemDialogProps {
   readonly aside: ReactNode;
   /** Lớp thêm cho lớp phủ, ví dụ khi hộp mở từ khung xem nhanh dự án (cần nằm trên khung đó). */
   readonly overlayClassName?: string;
+  /**
+   * Hiện ngay tại chỗ như một trang, KHÔNG phải hộp nổi: không lớp phủ, không cổng ra `document.body`, không đóng khi bấm nền hay
+   * Esc, không nút đóng. Dùng cho khung chi tiết công việc của trợ lý máy tính. Mặc định `false`: hộp nổi như cũ.
+   */
+  readonly inline?: boolean;
 }
 
 /**
@@ -47,11 +52,14 @@ export function WorkItemDialog({
   children,
   aside,
   overlayClassName,
+  inline = false,
 }: WorkItemDialogProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
+    // Dạng trang không có gì để đóng bằng Esc.
+    if (inline) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || escapeBlocked) return;
       // Form sửa hay xác nhận đang mở đè lên thì Esc là của form đó.
@@ -62,23 +70,24 @@ export function WorkItemDialog({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [escapeBlocked, onClose]);
+  }, [escapeBlocked, inline, onClose]);
 
   if (!mounted) return null;
 
-  return createPortal(
+  const content = (
     <div
-      className={overlayClassName ? `${styles.itemOverlay} ${overlayClassName}` : styles.itemOverlay}
-      role="presentation"
-      onMouseDown={onClose}
+      className={inline ? styles.itemOverlayInline : overlayClassName ? `${styles.itemOverlay} ${overlayClassName}` : styles.itemOverlay}
+      role={inline ? undefined : 'presentation'}
+      onMouseDown={inline ? undefined : onClose}
     >
       <div
-        className={styles.itemDialog}
-        role="dialog"
-        aria-modal="true"
+        className={inline ? `${styles.itemDialog} ${styles.itemDialogInline}` : styles.itemDialog}
+        // Dạng trang không chặn thao tác ngoài nó nên không phải hộp thoại modal.
+        role={inline ? 'region' : 'dialog'}
+        aria-modal={inline ? undefined : true}
         aria-label={`${item.code} · ${item.title}`}
         data-work-item
-        onMouseDown={(event) => event.stopPropagation()}
+        onMouseDown={inline ? undefined : (event) => event.stopPropagation()}
       >
         <header className={styles.itemDialogHead}>
           {back ? (
@@ -95,27 +104,29 @@ export function WorkItemDialog({
             </Tooltip>
           ) : null}
           <span className={styles.itemDialogHeading}>{heading}</span>
-          <Tooltip content="Đóng (Esc)">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="bg-white/15 text-white hover:bg-white/25 hover:text-white"
-              aria-label="Đóng"
-              onClick={onClose}
-            >
-              <X size={16} />
-            </Button>
-          </Tooltip>
+          {inline ? null : (
+            <Tooltip content="Đóng (Esc)">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="bg-white/15 text-white hover:bg-white/25 hover:text-white"
+                aria-label="Đóng"
+                onClick={onClose}
+              >
+                <X size={16} />
+              </Button>
+            </Tooltip>
+          )}
         </header>
         <div className={styles.itemDialogBody}>
           <div className={styles.itemDialogMain}>{children}</div>
           <aside className={styles.itemDialogAside}>{aside}</aside>
         </div>
       </div>
-    </div>,
-    document.body,
+    </div>
   );
+  return inline ? content : createPortal(content, document.body);
 }
 
 /** Danh sách việc con trực tiếp, có lối thêm việc con ngay tại chỗ. */

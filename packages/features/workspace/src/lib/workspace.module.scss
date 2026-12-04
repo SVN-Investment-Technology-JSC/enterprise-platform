@@ -13839,3 +13839,59 @@ span:has(> .moveOptionRow) {
   flex-direction: column;
   gap: 6px;
 }
+
+/*
+ * Chi tiết công việc dạng TRANG (WorkItemDialog `inline`, khung bên trái của cửa sổ chat trợ lý): nằm trong luồng trang, chiếm trọn
+ * chiều cao khung, không lớp phủ nền tối, không bo góc, không bóng. Đặt cuối tệp để thắng các quy tắc `.itemOverlay`/`.itemDialog`
+ * ở trên (cùng độ ưu tiên) kể cả trong các khối @media.
+ */
+.itemOverlayInline {
+  @include ep-tokens;
+
+  display: flex;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  background: var(--ep-bg);
+  color: var(--ep-text);
+  font-family: var(--ep-font);
+  font-size: var(--fs-body, 14px);
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+.itemDialogInline {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/*
+ * Khung chi tiết công việc của trợ lý hẹp (420–600px): các cột phụ của bảng tài liệu (bản, gắn với, cập nhật, thao tác) cộng lại đã bằng
+ * cả bề ngang, cột Tên bị ép về 0 nên không thấy tên tệp. Cho bảng một bề rộng tối thiểu: bảng cuộn ngang trong `.tableScroll`, tên tệp luôn
+ * thấy và bấm được. Chỉ áp trong dạng trang (`inline`); hộp nổi trên web không đổi.
+ */
+.itemDialogInline .docTable {
+  min-width: 34rem;
+}
+
+/*
+ * Bảng "Bộ lọc" tài liệu trong khung chi tiết hẹp: mặc định bảng canh phải theo nút "Bộ lọc" (rộng 360–440px) nên ở 420px tràn ra mép trái
+ * và bị cắt mất nhãn. Trong dạng trang (`inline`) cho bảng trải đúng bề ngang thanh lọc, ngay dưới thanh.
+ */
+.itemDialogInline .filterBar {
+  position: relative;
+}
+
+.itemDialogInline .timelinePanelBox {
+  position: static;
+}
+
+.itemDialogInline .timelinePanel {
+  right: 0;
+  left: 0;
+  width: auto;
+  max-width: none;
+}

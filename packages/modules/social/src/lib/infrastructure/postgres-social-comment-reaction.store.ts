@@ -1,8 +1,9 @@
-import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
+import { PostgresPoolRegistry, TenantDatabaseRegistry, inTransaction } from '@enterprise-platform/adapter-database';
 import type { SocialReactionType } from '@enterprise-platform/contracts-social';
 import type { SocialCommentReactionStore } from '../application/social-comment-reaction-store.port.js';
-import type { ReactionSummaryRow, ReactorRow } from '../application/social-store.port.js';
+import type { ReactionSummaryRow, ReactorRow, SocialOutboxEvent } from '../application/social-store.port.js';
 import { TenantQueryRunner, isoColumn } from './group-sql-support.js';
+import { writeOutbox } from './postgres-social-store.js';
 
 export class PostgresSocialCommentReactionStore implements SocialCommentReactionStore {
   private readonly runner: TenantQueryRunner;
@@ -11,16 +12,31 @@ export class PostgresSocialCommentReactionStore implements SocialCommentReaction
     this.runner = new TenantQueryRunner(references, pools);
   }
 
-  set(tenantId: string, commentId: string, userId: string, type: SocialReactionType): Promise<void> {
-    return this.runner.run(tenantId, async (pool) => {
-      await pool.query(
-        `INSERT INTO social_schema.comment_reactions (comment_id, user_id, type)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (comment_id, user_id)
-         DO UPDATE SET type = EXCLUDED.type, reacted_at = now()`,
-        [commentId, userId, type],
-      );
-    });
+  set(
+    tenantId: string,
+    commentId: string,
+    userId: string,
+    type: SocialReactionType,
+    events: readonly SocialOutboxEvent[] = [],
+  ): Promise<SocialReactionType | undefined> {
+    return this.runner.run(tenantId, (pool) =>
+      inTransaction(pool, async (client) => {
+        const before = await client.query<{ type: SocialReactionType }>(
+          `SELECT type FROM social_schema.comment_reactions WHERE comment_id = $1 AND user_id = $2 FOR UPDATE`,
+          [commentId, userId],
+        );
+        await client.query(
+          `INSERT INTO social_schema.comment_reactions (comment_id, user_id, type)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (comment_id, user_id)
+           DO UPDATE SET type = EXCLUDED.type, reacted_at = now()`,
+          [commentId, userId, type],
+        );
+        // Chỉ ghi sự kiện (báo cho tác giả) khi đây là phản ứng mới, không phải đổi loại.
+        if (before.rows.length === 0) for (const event of events) await writeOutbox(client, tenantId, event);
+        return before.rows[0]?.type;
+      }),
+    );
   }
 
   remove(tenantId: string, commentId: string, userId: string): Promise<void> {

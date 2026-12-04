@@ -321,6 +321,8 @@ export interface QuickWorkItemDialogProps {
   readonly canDeleteDocuments: boolean;
   /** Trao đổi của công việc (tab đầu của hộp, như trang dự án). */
   readonly chat: QuickItemChat;
+  /** Hiện ngay tại chỗ như một trang thay vì hộp nổi (khung chi tiết công việc của trợ lý máy tính); mặc định hộp nổi như cũ. */
+  readonly inline?: boolean;
 }
 
 /**
@@ -349,6 +351,7 @@ export function QuickWorkItemDialog({
   canWriteDocuments,
   canDeleteDocuments,
   chat,
+  inline = false,
 }: QuickWorkItemDialogProps) {
   const { me, canWrite, canManage, archived } = access;
   const extras = useItemExtras(project.id, `${item.id}|${item.updatedAt}`);
@@ -361,6 +364,7 @@ export function QuickWorkItemDialog({
       escapeBlocked={escapeBlocked}
       onClose={onClose}
       overlayClassName={quick.itemOverlay}
+      inline={inline}
       aside={
         <section className={styles.panel}>
           <h3>Lịch sử hoạt động</h3>
