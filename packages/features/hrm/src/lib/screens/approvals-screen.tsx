@@ -32,7 +32,7 @@ import { ApprovalFooter } from '../ui/approvals/approval-footer';
 import { useIsNarrow, useTableFit } from '../ui/approvals/use-table-fit';
 import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
 import { useDirectApprovals } from '../ui/approvals/use-direct-approvals';
-import { groupFirst, overtimeBriefItems } from '../ui/approvals/approval-brief';
+import { briefItems, groupFirst } from '../ui/approvals/approval-brief';
 import { kindCounts, nextSort, sortApprovals, type ApprovalSortKey, type ApprovalSortState } from '../ui/approvals/approval-list-model';
 import {
   withDirectRejecter,
@@ -57,6 +57,11 @@ import {
   type ProcedureActionKind,
 } from '../procedure-progress-view';
 
+/** Hàng đơn Trợ lý gom được, theo thứ tự ưu tiên hiện. */
+const BRIEF_QUEUES = [
+  { brief: HRM_ASSISTANT_BRIEFS.otQueue, kind: 'OT' },
+  { brief: HRM_ASSISTANT_BRIEFS.tripQueue, kind: 'BUSINESS_TRIP' },
+];
 
 export default function ApprovalsScreen() {
   // useSearchParams cần ranh giới Suspense để trang vẫn prerender được.
@@ -517,9 +522,15 @@ function ApprovalsContent() {
     setSort((current) => nextSort(current, key));
     setPage(1);
   };
-  /** Nhóm chọn từ Trợ lý: tick các đơn duyệt trực tiếp được và đưa cả nhóm lên đầu danh sách đơn làm thêm giờ chờ mình. */
+  // Một nút Trợ lý: hàng của loại đơn đang lọc, không thì hàng đầu tiên đủ đơn để gom.
+  const briefQueues = BRIEF_QUEUES.map((queue) => ({ ...queue, items: briefItems(rows, ability, queue.kind) }));
+  const briefQueue =
+    briefQueues.find((queue) => queue.kind === filter.kind) ??
+    briefQueues.find((queue) => queue.items.length >= queue.brief.minRows) ??
+    briefQueues[0];
+  /** Nhóm chọn từ Trợ lý: tick các đơn duyệt trực tiếp được và đưa cả nhóm lên đầu danh sách đơn loại đó đang chờ mình. */
   const selectBriefGroup = (ids: readonly string[]) => {
-    patch({ tab: 'MINE', kind: 'OT', department: '', status: '', search: '', from: '', to: '' });
+    patch({ tab: 'MINE', kind: briefQueue.kind, department: '', status: '', search: '', from: '', to: '' });
     setSort(null);
     setBriefGroup(ids);
     setSelected(rows.filter((r) => ids.includes(r.id) && eligible(r)).map((r) => r.key));
@@ -563,9 +574,10 @@ function ApprovalsContent() {
           <h1 className="text-[24px] font-extrabold leading-tight tracking-tight text-slate-900">Đơn từ cần xử lý</h1>
         </div>
         <AssistantBrief
-          briefKey={HRM_ASSISTANT_BRIEFS.otQueue.key}
-          minItems={HRM_ASSISTANT_BRIEFS.otQueue.minRows}
-          items={overtimeBriefItems(rows, ability)}
+          key={briefQueue.brief.key}
+          briefKey={briefQueue.brief.key}
+          minItems={briefQueue.brief.minRows}
+          items={briefQueue.items}
           onSelect={selectBriefGroup}
           onOpen={(id) => {
             const row = rows.find((r) => r.id === id);
