@@ -13876,3 +13876,22 @@ span:has(> .moveOptionRow) {
 .itemDialogInline .docTable {
   min-width: 34rem;
 }
+
+/*
+ * Bảng "Bộ lọc" tài liệu trong khung chi tiết hẹp: mặc định bảng canh phải theo nút "Bộ lọc" (rộng 360–440px) nên ở 420px tràn ra mép trái
+ * và bị cắt mất nhãn. Trong dạng trang (`inline`) cho bảng trải đúng bề ngang thanh lọc, ngay dưới thanh.
+ */
+.itemDialogInline .filterBar {
+  position: relative;
+}
+
+.itemDialogInline .timelinePanelBox {
+  position: static;
+}
+
+.itemDialogInline .timelinePanel {
+  right: 0;
+  left: 0;
+  width: auto;
+  max-width: none;
+}
