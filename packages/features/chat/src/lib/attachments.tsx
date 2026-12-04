@@ -2,8 +2,18 @@
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, downloadFromUrl, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, X } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode, type RefCallback } from 'react';
+import { FileArchive, FileSpreadsheet, FileText, File as FileIcon, ImageUp, Minus, Plus, X } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefCallback,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
 import { formatBytes } from './chat-model';
@@ -136,6 +146,113 @@ export async function openFile(attachment: ChatAttachmentView): Promise<void> {
 /** Đặt một ảnh đã gửi làm ảnh nhóm; lỗi thì ném ra (nơi gọi đã báo lỗi) để hộp xem ảnh không tự đóng. */
 export type SetGroupAvatar = (attachment: ChatAttachmentView) => Promise<void>;
 
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+const ZOOM_STEP = 1.25;
+
+interface ImageView {
+  readonly scale: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+const FIT_VIEW: ImageView = { scale: 1, x: 0, y: 0 };
+
+/** Phóng to quanh một điểm (toạ độ so với tâm khung): điểm đó đứng yên trên màn hình. Về 1x thì ảnh về giữa. */
+export function zoomAround(view: ImageView, nextScale: number, anchorX: number, anchorY: number): ImageView {
+  const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextScale));
+  if (scale <= MIN_ZOOM) return FIT_VIEW;
+  const ratio = scale / view.scale;
+  return { scale, x: anchorX - (anchorX - view.x) * ratio, y: anchorY - (anchorY - view.y) * ratio };
+}
+
+/**
+ * Zoom ảnh trong hộp xem ảnh: cuộn chuột/bấm +/− /phím +,−,0, bấm đúp (vừa khung ⇄ 2x…), kéo để di chuyển khi đã phóng to,
+ * hai ngón tay để chụm/giãn. Bấm ra ngoài ảnh vẫn đóng như cũ.
+ */
+function useImageZoom(frame: RefObject<HTMLDivElement | null>) {
+  const [view, setView] = useState<ImageView>(FIT_VIEW);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ distance: number; view: ImageView; moved: boolean } | null>(null);
+
+  const centerOf = useCallback(() => {
+    const box = frame.current?.getBoundingClientRect();
+    return box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: 0, y: 0 };
+  }, [frame]);
+
+  const zoomTo = useCallback(
+    (factor: number, clientX?: number, clientY?: number) => {
+      const center = centerOf();
+      const ax = (clientX ?? center.x) - center.x;
+      const ay = (clientY ?? center.y) - center.y;
+      setView((current) => zoomAround(current, current.scale * factor, ax, ay));
+    },
+    [centerOf],
+  );
+
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return undefined;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      zoomTo(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [frame, zoomTo]);
+
+  const reset = useCallback(() => setView(FIT_VIEW), []);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const points = [...pointers.current.values()];
+    gesture.current = {
+      distance: points.length === 2 ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) : 0,
+      view,
+      moved: false,
+    };
+  };
+  const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const last = pointers.current.get(event.pointerId);
+    if (!last) return;
+    const start = gesture.current;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size === 2 && start && start.distance > 0) {
+      const [a, b] = [...pointers.current.values()];
+      const center = centerOf();
+      const mx = (a.x + b.x) / 2 - center.x;
+      const my = (a.y + b.y) / 2 - center.y;
+      setView(zoomAround(start.view, start.view.scale * (Math.hypot(a.x - b.x, a.y - b.y) / start.distance), mx, my));
+      start.moved = true;
+    } else if (pointers.current.size === 1) {
+      const dx = event.clientX - last.x;
+      const dy = event.clientY - last.y;
+      if (dx === 0 && dy === 0) return;
+      if (start) start.moved = true;
+      setView((current) => (current.scale > MIN_ZOOM ? { ...current, x: current.x + dx, y: current.y + dy } : current));
+    }
+  };
+  const onPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size === 0) gesture.current = null;
+  };
+  const onDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const center = centerOf();
+    setView((current) =>
+      current.scale > MIN_ZOOM ? FIT_VIEW : zoomAround(current, 2.5, event.clientX - center.x, event.clientY - center.y),
+    );
+  };
+
+  return {
+    view,
+    zoomIn: () => zoomTo(ZOOM_STEP),
+    zoomOut: () => zoomTo(1 / ZOOM_STEP),
+    reset,
+    handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onDoubleClick },
+  };
+}
+
 /**
  * Xem ảnh lớn (phủ cả màn hình). Ảnh trong nhóm có thêm "Đặt làm ảnh nhóm" (hỏi lại trước khi đặt); đặt xong thì đóng.
  */
@@ -150,16 +267,23 @@ export function ImageLightbox({
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
 }) {
+  const frame = useRef<HTMLDivElement | null>(null);
+  const zoom = useImageZoom(frame);
+  const { zoomIn, zoomOut, reset } = zoom;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose();
+      } else if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === '+' || event.key === '=') zoomIn();
+        else if (event.key === '-' || event.key === '_') zoomOut();
+        else if (event.key === '0') reset();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [onClose, zoomIn, zoomOut, reset]);
   const setAvatar = async () => {
     if (!onSetGroupAvatar) return;
     try {
@@ -171,8 +295,19 @@ export function ImageLightbox({
   };
   // Gắn thẳng vào body: lớp phủ có backdrop-filter hay transform sẽ giam phần tử `position: fixed` trong nó.
   const view = (
-    <div className={styles.lightbox} role="dialog" aria-label="Xem ảnh" onClick={onClose}>
+    <div ref={frame} className={styles.lightbox} role="dialog" aria-label="Xem ảnh" onClick={onClose}>
       <div className={styles.lightboxBar} onClick={(event) => event.stopPropagation()}>
+        <div className={styles.lightboxZoom} role="group" aria-label="Thu phóng ảnh">
+          <button type="button" className={styles.lightboxZoomButton} aria-label="Thu nhỏ" onClick={zoomOut} disabled={zoom.view.scale <= MIN_ZOOM}>
+            <Minus aria-hidden="true" />
+          </button>
+          <button type="button" className={styles.lightboxZoomValue} aria-label="Về vừa khung" onClick={reset} title="Về vừa khung (phím 0)">
+            {Math.round(zoom.view.scale * 100)}%
+          </button>
+          <button type="button" className={styles.lightboxZoomButton} aria-label="Phóng to" onClick={zoomIn} disabled={zoom.view.scale >= MAX_ZOOM}>
+            <Plus aria-hidden="true" />
+          </button>
+        </div>
         {onSetGroupAvatar && attachment.isImage ? (
           <Popconfirm
             title="Đặt ảnh này làm ảnh nhóm?"
@@ -191,7 +326,15 @@ export function ImageLightbox({
           <X aria-hidden="true" />
         </button>
       </div>
-      <img src={url} alt={attachment.fileName} onClick={(event) => event.stopPropagation()} />
+      <img
+        src={url}
+        alt={attachment.fileName}
+        draggable={false}
+        className={zoom.view.scale > MIN_ZOOM ? styles.lightboxImageZoomed : undefined}
+        style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.scale})` }}
+        onClick={(event) => event.stopPropagation()}
+        {...zoom.handlers}
+      />
     </div>
   );
   return typeof document === 'undefined' ? view : createPortal(view, document.body);
