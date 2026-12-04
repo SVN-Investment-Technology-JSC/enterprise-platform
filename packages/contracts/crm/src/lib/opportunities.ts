@@ -171,7 +171,7 @@ export const CRM_OPPORTUNITY_STAGE_ASSIGNED = 'crm.opportunity.stage-assigned';
 /**
  * Payload sự kiện gán người đảm nhận giai đoạn. `recipientUserIds` là người cũ (nếu có) và người
  * mới, trừ người thực hiện; `assigneeUserId` rỗng khi bỏ gán. `cause`: `CREATED` (kế hoạch lúc tạo
- * dự án), `OVERRIDE` (sửa tay theo dự án).
+ * dự án), `OVERRIDE` (sửa tay theo dự án), `ACTIVATED` (dự án vừa chuyển sang giai đoạn này).
  */
 export interface CrmOpportunityStageAssignedPayload {
   readonly opportunityId: string;
@@ -182,7 +182,7 @@ export interface CrmOpportunityStageAssignedPayload {
   readonly assigneeUserId: string | null;
   readonly previousAssigneeUserId: string | null;
   readonly actorUserId: string | null;
-  readonly cause: 'CREATED' | 'OVERRIDE';
+  readonly cause: 'CREATED' | 'OVERRIDE' | 'ACTIVATED';
   readonly recipientUserIds: readonly string[];
   readonly summary: string;
   readonly deepLink: string;

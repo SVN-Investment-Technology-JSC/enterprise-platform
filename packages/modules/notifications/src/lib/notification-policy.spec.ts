@@ -153,6 +153,17 @@ describe('NotificationPolicyRegistry', () => {
     expect((await resolve(3, 4, ['A', 'B', 'C']))?.body).toBe('Hôm nay 3 việc đến hạn, 4 việc quá hạn: A, B, C và 4 việc khác.');
     expect((await resolve(1, 0, ['A'], '2026-12-08'))?.sourceId).not.toBe(full?.sourceId);
   });
+  it('dự án bán hàng tới giai đoạn của bạn: tiêu đề riêng, tới lượt lại là thông báo mới', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (cause: string, id = event({}).id) => {
+      const payload = { opportunityId: 'o1', stageId: 's1', assigneeUserId: 'u1', recipientUserIds: ['u1'], cause };
+      return (await registry.resolve({ ...event(payload), type: 'crm.opportunity.stage-assigned', id }, directory))?.template;
+    };
+    const first = await resolve('ACTIVATED');
+    expect(first?.title).toBe('Đến lượt bạn ở dự án bán hàng');
+    expect((await resolve('ACTIVATED', '10000000-0000-4000-8000-000000000099'))?.sourceId).not.toBe(first?.sourceId);
+    expect((await resolve('OVERRIDE'))?.title).toBe('Giai đoạn dự án bán hàng thay đổi người đảm nhận');
+  });
   it('báo người được giao đầu việc: một việc nêu tên việc, nhiều việc nêu số lượng; không báo chính người giao', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const resolve = (payload: Record<string, unknown>) =>

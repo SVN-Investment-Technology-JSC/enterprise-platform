@@ -502,6 +502,29 @@ export class PostgresOpportunityStore implements OpportunityStore {
         }),
       });
       await applyPlanStageChange(client, id, change);
+      if (change.toSemantic === 'OPEN') {
+        const plan = await client.query<{ assignee_user_id: string | null; name: string }>(
+          `SELECT sp.assignee_user_id, s.name
+             FROM crm_schema.opportunity_stage_plan sp JOIN crm_schema.pipeline_stages s ON s.id = sp.stage_id
+            WHERE sp.opportunity_id = $1::uuid AND sp.stage_id = $2::uuid`,
+          [id, change.toStageId],
+        );
+        const next = plan.rows[0];
+        if (next?.assignee_user_id && next.assignee_user_id !== actorId) {
+          await writeStageAssigned(client, tenantId, {
+            opportunityId: id,
+            opportunityName: row.name,
+            stageId: change.toStageId,
+            stageCode: change.to,
+            stageName: next.name,
+            assigneeUserId: next.assignee_user_id,
+            previousAssigneeUserId: null,
+            actorUserId: actorId,
+            cause: 'ACTIVATED',
+            summary: `Dự án "${row.name}" đã sang giai đoạn ${next.name}, bạn đảm nhận bước này.${change.reason ? ` Lý do: ${change.reason}` : ''}`,
+          });
+        }
+      }
       // Dòng cơ hội đã bị UPDATE khoá: hai lần chuyển sang Báo giá cùng lúc không tạo hai nháp.
       if (change.draftQuoteValidUntil) {
         await ensureDraftQuoteForOpportunity(client, id, change.draftQuoteValidUntil, actorId);
@@ -794,7 +817,8 @@ interface StageAssignedInput {
   readonly assigneeUserId: string | null;
   readonly previousAssigneeUserId: string | null;
   readonly actorUserId: string | null;
-  readonly cause: 'CREATED' | 'OVERRIDE';
+  readonly cause: 'CREATED' | 'OVERRIDE' | 'ACTIVATED';
+  readonly summary?: string;
 }
 
 /** Ghi sự kiện `crm.opportunity.stage-assigned`; người nhận thông báo là người cũ và mới, trừ người thực hiện. */
@@ -813,7 +837,7 @@ async function writeStageAssigned(client: CrmSqlClient, tenantId: string, input:
     actorUserId: input.actorUserId,
     cause: input.cause,
     recipientUserIds: recipients,
-    summary: `Người đảm nhận giai đoạn "${input.stageName}" của dự án "${input.opportunityName}" đã thay đổi.`,
+    summary: input.summary ?? `Người đảm nhận giai đoạn "${input.stageName}" của dự án "${input.opportunityName}" đã thay đổi.`,
     deepLink: `/modules/crm#opportunities/${input.opportunityId}`,
   };
   await writeCrmOutbox(client, tenantId, {
