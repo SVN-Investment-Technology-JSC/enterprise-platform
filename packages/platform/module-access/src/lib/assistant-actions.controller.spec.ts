@@ -1,7 +1,7 @@
-import { defineAssistantActions } from '@enterprise-platform/contracts-assistant';
+import { defineAssistantActions, defineAssistantBriefs } from '@enterprise-platform/contracts-assistant';
 import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import type { Request } from 'express';
-import { assistantActionsController } from './assistant-actions.controller';
+import { assistantActionsController, type AssistantCatalogResponse } from './assistant-actions.controller';
 import { ModuleAccess } from './module-access';
 
 const ACTIONS = defineAssistantActions('workspace', {
@@ -21,7 +21,20 @@ const ACTIONS = defineAssistantActions('workspace', {
   },
 });
 
-function controllerFor(granted: string[]) {
+const BRIEFS = defineAssistantBriefs('workspace', {
+  queue: {
+    key: 'workspace.task-queue.brief',
+    title: 'Việc chờ xử lý',
+    permission: 'workspace.read',
+    read: '/api/workspace/v1/tasks',
+    model: { title: 'Tên việc' },
+    rule: 'Gom theo dự án.',
+    minRows: 5,
+    maxRows: 100,
+  },
+});
+
+function controllerFor(granted: string[], briefs?: typeof BRIEFS) {
   const asked: string[] = [];
   const access = new ModuleAccess({
     moduleKey: 'workspace',
@@ -33,8 +46,8 @@ function controllerFor(granted: string[]) {
       return { ok: true, status: 200, json: async () => ({ allowed: granted.includes(permission) }) } as Response;
     },
   });
-  const Controller = assistantActionsController('workspace', ACTIONS, access);
-  return { controller: new Controller() as { list(request: Request): Promise<{ actions: { key: string }[] }> }, asked };
+  const Controller = assistantActionsController('workspace', ACTIONS, access, briefs);
+  return { controller: new Controller() as { list(request: Request): Promise<AssistantCatalogResponse> }, asked };
 }
 
 const request = { headers: { authorization: 'Bearer t' }, cookies: {} } as unknown as Request;
@@ -50,5 +63,33 @@ describe('assistantActionsController', () => {
   it('không có quyền nào thì danh mục rỗng', async () => {
     const { controller } = controllerFor([]);
     expect((await controller.list(request)).actions).toEqual([]);
+  });
+
+  it('phân hệ không khai brief thì briefs là mảng rỗng', async () => {
+    const { controller } = controllerFor(['workspace.read']);
+    expect((await controller.list(request)).briefs).toEqual([]);
+  });
+
+  it('trả brief người gọi có quyền, không hỏi lại khoá quyền đã hỏi cho thao tác', async () => {
+    const { controller, asked } = controllerFor(['workspace.read'], BRIEFS);
+    expect((await controller.list(request)).briefs).toEqual([
+      {
+        key: 'workspace.task-queue.brief',
+        module: 'workspace',
+        title: 'Việc chờ xử lý',
+        read: '/api/workspace/v1/tasks',
+        model: { title: 'Tên việc' },
+        rule: 'Gom theo dự án.',
+        checks: {},
+        minRows: 5,
+        maxRows: 100,
+      },
+    ]);
+    expect(asked.sort()).toEqual(['workspace.read', 'workspace.task.write']);
+  });
+
+  it('không có quyền của brief thì không thấy brief', async () => {
+    const { controller } = controllerFor(['workspace.task.write'], BRIEFS);
+    expect((await controller.list(request)).briefs).toEqual([]);
   });
 });

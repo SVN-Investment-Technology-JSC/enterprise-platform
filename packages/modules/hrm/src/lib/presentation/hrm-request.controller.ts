@@ -77,7 +77,7 @@ import {
   rejectionNote,
 } from '../infrastructure/hrm-validation.js';
 import { markOnBehalf, onBehalfView } from '../infrastructure/hrm-request-proxy.js';
-import { nextDayRestOf, otGroupRangesView } from '../infrastructure/hrm-ot-view.js';
+import { nextDayRestOf, otGroupRangesView, withOtTotalMinutes } from '../infrastructure/hrm-ot-view.js';
 import { businessTripDetails } from '../infrastructure/hrm-trip-details.js';
 import { RequirePermission } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
@@ -282,7 +282,7 @@ export class HrmRequestController {
         pool,
         tenantId,
         'ot',
-        res.rows.map(this.mapOt),
+        res.rows.map((row) => withOtTotalMinutes(this.mapOt(row))),
       ),
       meta: {
         total: res.rows.length,

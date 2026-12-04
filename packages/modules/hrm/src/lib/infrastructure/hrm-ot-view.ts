@@ -1,4 +1,4 @@
-import type { HrmOtGroupRange } from '@enterprise-platform/contracts-hrm';
+import type { HrmOtGroupRange, HrmOtRequest } from '@enterprise-platform/contracts-hrm';
 import { isoDate } from './hrm-time.js';
 
 /** `next_day_rest` đọc từ DB: giá trị lạ hoặc cột chưa có (tenant cũ) thì không trả, để giao diện hiện "Chưa khai báo". */
@@ -25,4 +25,14 @@ export function otGroupRangesView(
     nextDayRest: nextDayRestOf(g.nextDayRest),
     status: g.status as HrmOtGroupRange['status'],
   }));
+}
+
+/** Thêm tổng phút đăng ký của cả đơn: đơn nhiều khoảng cộng mọi khoảng, đơn một khoảng là chính nó. */
+export function withOtTotalMinutes(ot: HrmOtRequest): HrmOtRequest {
+  return {
+    ...ot,
+    totalMinutes: ot.groupRanges?.length
+      ? ot.groupRanges.reduce((total, range) => total + range.plannedMinutes, 0)
+      : ot.plannedMinutes,
+  };
 }
