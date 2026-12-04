@@ -32,6 +32,7 @@ import { formatVnd } from '../money';
 import { projectAccess } from '../project-access';
 import { parentCandidateOptions } from '../project-tree.model';
 import { createProjectWorkItem, saveProjectEdit, updateProjectWorkItem } from '../project-writes';
+import { presetRange } from '../report-period';
 import * as api from '../workspace-api';
 import {
   ITEM_TYPE_LABELS,
@@ -44,6 +45,7 @@ import {
 import styles from '../workspace.module.scss';
 import { DocumentPanel } from './document-panel';
 import { MembersDialog } from './members-dialog';
+import { ProjectAssistantSummary } from './project-assistant-summary';
 import { ProjectAvatar } from './project-avatar';
 import { initials, StatusPicker } from './project-header';
 import { ProjectForm } from './project-form';
@@ -254,6 +256,10 @@ export function ProjectQuickPanel({
   const openItem = openItemId ? detail?.items.find((item) => item.id === openItemId) : undefined;
   /** Công việc vừa mở từ phần trao đổi của dự án: hộp mở thẳng tab Trao đổi của việc đó. */
   const [chatRequestFor, setChatRequestFor] = useState<string>();
+  const openItemChat = (item: WorkItem) => {
+    setChatRequestFor(item.id);
+    setOpenItemId(item.id);
+  };
 
   /* -------------------------------------------------------------- Trao đổi */
   // Cùng nguồn với trang dự án: số tin chưa đọc (realtime), quyền nhắn tin (dự án lưu trữ theo Cấu hình chung).
@@ -529,6 +535,8 @@ export function ProjectQuickPanel({
               onEdit={() => setEditOpen(true)}
               onAddItem={() => setItemForm({ open: true })}
               onOpenItem={(item) => setOpenItemId(item.id)}
+              onOpenItemChat={openItemChat}
+              onOpenChats={() => setTab('chats')}
               workCount={taskCount}
             />
           ) : tab === 'work' ? (
@@ -583,10 +591,7 @@ export function ProjectQuickPanel({
                   // Tín hiệu realtime không gửi cho chính người nhắn: báo phần tổng hợp tại chỗ.
                   invalidateChatFeed(projectId, []);
                 }}
-                onOpenItemChat={(item) => {
-                  setChatRequestFor(item.id);
-                  setOpenItemId(item.id);
-                }}
+                onOpenItemChat={openItemChat}
               />
             </div>
           ) : tab === 'members' ? (
@@ -775,6 +780,8 @@ function OverviewTab({
   onEdit,
   onAddItem,
   onOpenItem,
+  onOpenItemChat,
+  onOpenChats,
   workCount,
 }: {
   detail: QuickProjectDetail;
@@ -785,6 +792,8 @@ function OverviewTab({
   onEdit: () => void;
   onAddItem: () => void;
   onOpenItem: (item: WorkItem) => void;
+  onOpenItemChat: (item: WorkItem) => void;
+  onOpenChats: () => void;
   /** Số công việc (gồm cả việc con, bỏ nhóm công việc) cho tiêu đề khối. */
   workCount: number;
 }) {
@@ -793,7 +802,9 @@ function OverviewTab({
   // Nhóm công việc ("phase") chỉ là vỏ chứa, không phải việc ai làm: không đếm.
   const tasks = items.filter((item) => item.itemType !== 'phase');
   const counted = tasks.filter((item) => item.status !== 'cancelled');
-  const doneCount = counted.filter((item) => item.status === 'done').length;
+  const done = counted.filter((item) => item.status === 'done');
+  const monday = presetRange('week').from;
+  const doneThisWeek = done.filter((item) => item.actualEnd && item.actualEnd >= monday).length;
   const activeCount = counted.filter((item) => item.status === 'in_progress' || item.status === 'review').length;
   const overdueCount = counted.filter((item) => isOverdue(item)).length;
   // Toàn bộ công việc theo đúng thứ tự cây (như ở trang dự án), con thụt dưới cha; mở / thu nhánh dùng chung với tab
@@ -810,11 +821,20 @@ function OverviewTab({
 
   return (
     <>
+      <ProjectAssistantSummary
+        project={project}
+        items={items}
+        onOpenItemChat={onOpenItemChat}
+        onOpenChats={onOpenChats}
+      />
       <div className={quick.stats}>
         <div className={styles.stat}>
           <span className={styles.statLabel}>Công việc</span>
           <span className={styles.statValue}>{counted.length}</span>
-          <span className={quick.statSub}>Đã hoàn thành {doneCount}</span>
+          <span className={quick.statSub}>
+            Đã hoàn thành {done.length}
+            {doneThisWeek > 0 ? ` · tuần này ${doneThisWeek}` : null}
+          </span>
         </div>
         <div className={styles.stat}>
           <span className={styles.statLabel}>Đang thực hiện</span>

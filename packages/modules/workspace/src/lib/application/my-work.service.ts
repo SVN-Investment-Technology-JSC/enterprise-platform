@@ -8,6 +8,7 @@ import {
   type CalendarEvent,
   type MyWorkBucket,
   type MyWorkCounters,
+  type MyWorkDoneRow,
   type MyWorkEvent,
   type MyWorkFocus,
   type MyWorkFilterOptions,
@@ -41,6 +42,8 @@ import type { WorkspaceActor } from './workspace.application.js';
 import type { MyWorkAssignedRow, WorkspaceStore } from './workspace-store.port.js';
 
 const MENTION_LIMIT = 20;
+/** Khoảng dài nhất của `done`: một quý. */
+const MAX_DONE_MS = 92 * 86_400_000;
 
 /**
  * Thứ tự ưu tiên khi sắp xếp, từ khẩn nhất xuống.
@@ -327,6 +330,24 @@ export class MyWorkService {
     };
   }
 
+  /** Việc tôi đã xong từ ngày `from` đến hết ngày `to` (`YYYY-MM-DD`); bỏ trống thì lấy đầu, cuối tuần này. */
+  async done(
+    actor: WorkspaceActor,
+    from?: string,
+    to?: string,
+    now: Date = new Date(),
+  ): Promise<{ readonly items: readonly MyWorkDoneRow[] }> {
+    const timezone = timezoneOf(actor.tenantId);
+    const week = weekWindow(timezone, now);
+    const start = from ? dayWindow(parseDay(from), timezone).from : week.from;
+    const end = to ? dayWindow(parseDay(to), timezone).to : week.to;
+    const length = end.getTime() - start.getTime();
+    if (length < 0 || length > MAX_DONE_MS) {
+      throw new WorkspaceValidationError('Khoảng ngày phải từ trước đến sau và không quá 92 ngày.');
+    }
+    return { items: await this.store.myWork.doneItems(actor.tenantId, actor.userId, start, end) };
+  }
+
   /**
    * Khai triển sự kiện của tôi thành các buổi rơi vào hôm nay.
    *
@@ -543,6 +564,15 @@ function textOf(value: unknown, label: string): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value !== 'string') throw new WorkspaceValidationError(`${label} không hợp lệ.`);
   return value.trim() || undefined;
+}
+
+/** Giữa trưa UTC của ngày `YYYY-MM-DD`: cùng ngày đó ở múi giờ Việt Nam. */
+function parseDay(raw: string): Date {
+  const noon = new Date(`${raw}T12:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(noon.getTime())) {
+    throw new WorkspaceValidationError('Ngày phải có dạng YYYY-MM-DD.');
+  }
+  return noon;
 }
 
 function parseSort(raw: unknown): MyWorkSortKey {

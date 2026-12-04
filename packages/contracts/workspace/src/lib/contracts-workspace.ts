@@ -2464,6 +2464,16 @@ export interface MyWorkProjectLoad {
   readonly items: readonly MyWorkProjectLoadEntry[];
 }
 
+/** Một việc tôi đã xong, trong hay ngoài dự án. */
+export interface MyWorkDoneRow {
+  readonly code: string;
+  readonly title: string;
+  /** "Công việc khác" khi việc ngoài dự án. */
+  readonly projectName: string;
+  readonly dueDate?: string;
+  readonly doneAt: string;
+}
+
 export interface MyWorkItemsPage {
   readonly items: readonly MyWorkItem[];
   /** Tổng số việc khớp bộ lọc của nhóm. */

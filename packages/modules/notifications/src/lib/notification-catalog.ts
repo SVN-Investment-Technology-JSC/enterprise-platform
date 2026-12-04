@@ -89,6 +89,13 @@ function formatDue(value: unknown): string | undefined {
   return `${part('day')}/${part('month')}/${part('year')} ${part('hour')}:${part('minute')}`;
 }
 
+/** Hạn của bước quy trình: "bước “Duyệt” hết hạn lúc 15:30 ngày 05/12". Sự kiện cũ thiếu tên bước hay hạn thì rỗng. */
+function slaDeadline(payload: Payload, breached: boolean): string {
+  const [date, time] = formatDue(payload.dueAt)?.split(' ') ?? [];
+  const step = text(payload, 'stepName', '');
+  return step && date ? `bước “${step}” ${breached ? 'đã ' : ''}hết hạn lúc ${time} ngày ${date.slice(0, 5)}` : '';
+}
+
 /**
  * Nội dung thông báo bảo trì: luôn nêu mã và tiêu đề phiếu để người nhận phân biệt
  * được nhiều phiếu, thay vì câu chung "có cập nhật mới".
@@ -145,6 +152,15 @@ function shortText(value: string, max: number): string {
   const plain = value.replace(/\s+/g, ' ').trim();
   const chars = [...plain];
   return chars.length <= max ? plain : `${chars.slice(0, max - 1).join('').trimEnd()}…`;
+}
+
+/** Dãy số dài như số tài khoản. */
+const LONG_NUMBER = /((?:\bs?tk\b|tài khoản)\D{0,20})\d(?:[ .]?\d){7,}|\d(?: ?\d){7,}/gi;
+
+/** " Lý do: …." nối sau câu báo trả lại / từ chối; sự kiện không cho in lý do thì rỗng. */
+function because(payload: Payload): string {
+  const reason = shortText(text(payload, 'notifyReason', '').replace(LONG_NUMBER, '$1[số]'), 160);
+  return reason ? ` Lý do: ${reason}${/[.!?…]$/.test(reason) ? '' : '.'}` : '';
 }
 
 /** Liên kết tới một nhóm Mạng nội bộ. */
@@ -277,8 +293,15 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     actorField: 'actorUserId',
     template: ({ payload, event }) => ({
-      title: 'Đến lượt bạn xử lý',
-      body: text(payload, 'title', 'Một bước quy trình đang chờ bạn xử lý.'),
+      ...(payload.kind === 'return'
+        ? {
+            title: 'Hồ sơ bị trả lại',
+            body: `${text(payload, 'caseTitle', 'Hồ sơ')}: ${text(payload, 'actorName', 'Một người xử lý')} đã trả hồ sơ về “${text(payload, 'currentStepName', 'Bước')}”.${because(payload)}`,
+          }
+        : {
+            title: 'Đến lượt bạn xử lý',
+            body: text(payload, 'title', 'Một bước quy trình đang chờ bạn xử lý.'),
+          }),
       deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
       sourceType: 'procedure_instance',
       sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${event.id}`,
@@ -344,7 +367,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
           : kind === 'return'
             ? {
                 title: 'Hồ sơ bị trả lại',
-                body: `${subject}: ${actor} đã trả hồ sơ${current ? ` về “${current}”` : ''}.`,
+                body: `${subject}: ${actor} đã trả hồ sơ${current ? ` về “${current}”` : ''}.${because(payload)}`,
               }
             : kind === 'withdraw'
               ? {
@@ -401,13 +424,21 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     priority: 'informational',
     recipients: { kind: 'payload', fields: ['requesterUserId', 'recipientUserIds'] },
     actorField: 'actorId',
-    template: ({ payload }) => ({
-      title: PROCEDURE_END_TITLE[text(payload, 'status', '')] ?? 'Hồ sơ đã kết thúc',
-      body: `${procedureCase(payload)}.`,
-      deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
-      sourceType: 'procedure_instance',
-      sourceId: id(payload, 'instanceId'),
-    }),
+    template: ({ payload, event }) => {
+      const actor = text(payload, 'actorName', '');
+      const step = text(payload, 'finalStepName', '');
+      return {
+        title: PROCEDURE_END_TITLE[text(payload, 'status', '')] ?? 'Hồ sơ đã kết thúc',
+        body:
+          payload.status === 'rejected' && actor
+            ? `${procedureCase(payload)}: ${actor} đã từ chối${step ? ` ở bước “${step}”` : ''}.${because(payload)}`
+            : `${procedureCase(payload)}.`,
+        deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
+        sourceType: 'procedure_instance',
+        // Gồm id sự kiện: hồ sơ mở lại rồi kết thúc lần nữa là thông báo mới.
+        sourceId: `${id(payload, 'instanceId')}:${event.id}`,
+      };
+    },
   }),
   directPolicy({
     // Người tạo hồ sơ (và người tạo hộ) được báo khi người khác đổi dự án / công việc liên kết của hồ sơ; Quy trình đã
@@ -473,13 +504,17 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       category: 'sla',
       priority: kind === 'breached' ? 'required' : 'actionable',
       recipients: { kind: 'payload', fields: ['assigneeUserId', 'assigneeUserIds'] },
-      template: ({ payload }) => ({
-        title: kind === 'breached' ? 'Quy trình đã quá hạn' : 'Quy trình sắp quá hạn',
-        body: text(payload, 'title', 'Một bước quy trình cần được xử lý.'),
-        deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
-        sourceType: 'procedure_sla',
-        sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${kind}`,
-      }),
+      template: ({ payload }) => {
+        const deadline = slaDeadline(payload, kind === 'breached');
+        return {
+          title: kind === 'breached' ? 'Quy trình đã quá hạn' : 'Quy trình sắp quá hạn',
+          body: deadline ? `${procedureCase(payload)}: ${deadline}.` : text(payload, 'title', 'Một bước quy trình cần được xử lý.'),
+          deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
+          sourceType: 'procedure_sla',
+          // Gồm hạn: bước bị trả về giữ nguyên id và nhận hạn mới, lời nhắc theo hạn mới là thông báo mới.
+          sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${kind}:${text(payload, 'dueAt', '')}`,
+        };
+      },
       aggregation: {
         windowMinutes: 15,
         key: ({ payload }) => `procedure:sla:${id(payload, 'instanceId')}`,
@@ -1066,22 +1101,28 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: id(payload, 'workItemId'),
     }),
   }),
-  ...(['due-soon', 'overdue'] as const).map((kind) =>
-    directPolicy({
-      eventType: `workspace.work-item.${kind}`,
-      module: 'workspace',
-      category: 'deadline',
-      priority: kind === 'overdue' ? 'actionable' : 'informational',
-      recipients: { kind: 'payload', fields: ['assigneeUserId'] },
-      template: ({ payload }) => ({
-        title: kind === 'overdue' ? 'Công việc đã quá hạn' : 'Công việc sắp đến hạn',
-        body: text(payload, 'title', 'Một công việc cần được xử lý.'),
-        deepLink: workspaceTargetLink(payload, 'work-item', 'workItemId'),
-        sourceType: 'workspace_work_item_deadline',
-        sourceId: `${id(payload, 'workItemId')}:${kind}`,
-      }),
-    }),
-  ),
+  // Việc đến hạn và quá hạn của một người, gộp thành một tin mỗi sáng (nguồn lịch của notification-worker).
+  directPolicy({
+    eventType: 'workspace.work-item.daily',
+    module: 'workspace',
+    category: 'deadline',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['assigneeUserId'] },
+    template: ({ payload }) => {
+      const dueToday = Number(payload.dueToday);
+      const overdue = Number(payload.overdue);
+      const titles = (payload.titles as readonly string[]).map((title) => shortText(title, 60));
+      const more = dueToday + overdue - titles.length;
+      const counts = [dueToday ? `Hôm nay ${dueToday} việc đến hạn` : '', overdue ? `${overdue} việc quá hạn` : ''].filter(Boolean);
+      return {
+        title: 'Công việc hôm nay',
+        body: `${counts.join(', ')}: ${titles.join(', ')}${more > 0 ? ` và ${more} việc khác` : ''}.`,
+        deepLink: '/modules/workspace#my-work',
+        sourceType: 'workspace_work_item_daily',
+        sourceId: id(payload, 'day'),
+      };
+    },
+  }),
   directPolicy({
     eventType: 'workspace.calendar-event.scheduled',
     module: 'workspace',
@@ -1318,6 +1359,27 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: `/hrm/payslips/${id(payload, 'payslipId')}`,
       sourceType: 'hrm_payslip',
       sourceId: id(payload, 'payslipId'),
+    }),
+  }),
+  directPolicy({
+    // Nhắc mỗi người duyệt một lần trong ngày; nội dung chỉ có số đếm.
+    eventType: 'hrm.approval.reminder',
+    module: 'hrm',
+    category: 'approval',
+    priority: 'actionable',
+    recipients: {
+      kind: 'permissions-in-payload',
+      field: 'approvalPermissions',
+      userFields: ['recipientUserIds'],
+      scopedPermissionsField: 'scopePermissions',
+      scopedUserField: 'scopeUserIds',
+    },
+    template: ({ payload }) => ({
+      title: 'Đơn chờ bạn duyệt',
+      body: text(payload, 'summary', 'Bạn còn đơn chờ duyệt.'),
+      deepLink: '/modules/hrm/approvals',
+      sourceType: 'hrm_approval_reminder',
+      sourceId: id(payload, 'date'),
     }),
   }),
   // Tài chính. Phiếu duyệt trực tiếp: báo người có quyền duyệt đúng loại phiếu (quyền đi cùng sự kiện, quản trị tenant luôn
@@ -1588,12 +1650,14 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     priority: 'actionable',
     recipients: { kind: 'payload', fields: ['recipientUserIds'] },
     actorField: 'actorUserId',
-    template: ({ payload }) => ({
-      title: 'Giai đoạn dự án bán hàng thay đổi người đảm nhận',
+    template: ({ payload, event }) => ({
+      title:
+        payload.cause === 'ACTIVATED' ? 'Đến lượt bạn ở dự án bán hàng' : 'Giai đoạn dự án bán hàng thay đổi người đảm nhận',
       body: text(payload, 'summary', 'Người đảm nhận giai đoạn của dự án bán hàng đã thay đổi.'),
       deepLink: text(payload, 'deepLink', '/modules/crm#opportunities'),
       sourceType: 'crm_opportunity_stage',
-      sourceId: `${id(payload, 'opportunityId')}:${id(payload, 'stageId')}:${text(payload, 'assigneeUserId', 'none')}`,
+      // Gồm id sự kiện: cùng người có thể được gán, rồi tới lượt, rồi tới lượt lại ở một giai đoạn.
+      sourceId: `${id(payload, 'opportunityId')}:${id(payload, 'stageId')}:${text(payload, 'assigneeUserId', 'none')}:${event.id}`,
     }),
   }),
   // Hợp đồng sắp hết hạn (nguồn lịch của notification-worker, trước N ngày theo cấu hình `contract.expiring`): báo

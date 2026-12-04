@@ -15,6 +15,11 @@ jest.mock('../finance-api', () => {
   const actual = jest.requireActual('../finance-api');
   return { ...actual, financeFetch: jest.fn(), financePost: jest.fn(), financeDelete: jest.fn() };
 });
+const mockAuthFetch = jest.fn();
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  ...jest.requireActual('@enterprise-platform/shared-ui'),
+  authFetch: (path: string) => mockAuthFetch(path),
+}));
 let mockCapabilities: Record<string, unknown> | null = null;
 jest.mock('../finance-permissions', () => ({
   useFinancePermissions: () => ({ loading: false, error: null, capabilities: mockCapabilities, canOpenPage: () => true }),
@@ -102,6 +107,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockPathname = '/modules/finance/payments/v1';
   mockCapabilities = null;
+  mockAuthFetch.mockResolvedValue({ ok: false });
   postMock.mockImplementation(async () => voucher({ status: 'APPROVED', posted: true }) as never);
 });
 
@@ -279,6 +285,23 @@ describe('Chi tiết phiếu', () => {
     expect(screen.queryByRole('alert', { name: 'Phiếu còn thiếu thông tin' })).toBeNull();
   });
 
+  it('phiếu chi có thể trùng: nêu lý do, bấm mã thì mở phiếu kia', async () => {
+    load(
+      voucher({
+        duplicates: [
+          { id: 'v7', code: 'PC-2610-0031', voucherDate: '2026-10-12', invoiceNo: '0001234' },
+          { id: 'v8', code: 'PC-2610-0032', voucherDate: '2026-10-12', invoiceNo: null },
+        ],
+      }),
+    );
+    render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+    const banner = await screen.findByRole('alert', { name: 'Phiếu có thể trùng' });
+    expect(within(banner).getByText(/cùng hoá đơn/).textContent).toBe('Có thể trùng với PC-2610-0031: cùng hoá đơn 0001234.');
+    expect(within(banner).getByText(/cùng người nhận/).textContent).toBe('Có thể trùng với PC-2610-0032 ngày 12/10/2026: cùng người nhận và số tiền.');
+    fireEvent.click(within(banner).getByRole('button', { name: 'PC-2610-0031' }));
+    expect(mockPush).toHaveBeenCalledWith('/payments/v7');
+  });
+
   describe('phiếu tạo từ hồ sơ quy trình', () => {
     const source = (over: Partial<NonNullable<FinanceVoucher['source']>> = {}): NonNullable<FinanceVoucher['source']> => ({
       instanceId: 'inst-12',
@@ -323,6 +346,43 @@ describe('Chi tiết phiếu', () => {
       fireEvent.click(screen.getByRole('button', { name: /Ghi sổ/ }));
       await confirm('Ghi sổ');
       await waitFor(() => expect(postMock).toHaveBeenCalledWith('/vouchers/v1/post-sourced', { revision: 2 }));
+    });
+
+    it('phiếu chờ ghi sổ hiện 3 ý kiến mới nhất và tệp của hồ sơ; người không xem được hồ sơ thì không thấy', async () => {
+      const entry = (id: string, comment?: string, action = 'approve') => ({ id, action, actorName: 'Trần Hưng', comment, createdAt: '2026-12-02T18:00:00.000Z' });
+      mockAuthFetch.mockImplementation(async (path: string) => ({
+        ok: true,
+        json: async () =>
+          path.endsWith('/attachments')
+            ? [
+                { id: 'f1', fileName: 'hop-dong.pdf', downloadUrl: 'https://tep.test/1' },
+                { id: 'f2', fileName: 'de-nghi.pdf', downloadUrl: 'https://tep.test/2' },
+              ]
+            : { activity: [entry('a0', 'Tải nhầm tệp', 'attachment_delete'), entry('a1', 'Duyệt, kèm biên bản nghiệm thu'), entry('a2'), entry('a3', 'Ý kiến 2'), entry('a4', 'Ý kiến 3'), entry('a5', 'Ý kiến 4')] },
+      }));
+      load(sourced());
+      const { unmount } = render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+      const panel = await screen.findByRole('region', { name: 'Nguồn hồ sơ quy trình' });
+      expect(await within(panel).findByText('Trần Hưng, 03/12/2026: Duyệt, kèm biên bản nghiệm thu')).toBeTruthy();
+      expect(within(panel).getAllByText(/^Trần Hưng/)).toHaveLength(3);
+      expect(within(panel).queryByText(/Ý kiến 4|Tải nhầm tệp/)).toBeNull();
+      expect((await within(panel).findByRole('link', { name: 'hop-dong.pdf' })).getAttribute('href')).toBe('https://tep.test/1');
+      expect(mockAuthFetch.mock.calls.map(([path]) => path)).toEqual(['/api/procedure/v1/instances/inst-12', '/api/procedure/v1/instances/inst-12/attachments']);
+      unmount();
+
+      mockAuthFetch.mockReset().mockResolvedValue({ ok: false });
+      const { unmount: close } = render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+      await screen.findByRole('region', { name: 'Nguồn hồ sơ quy trình' });
+      await waitFor(() => expect(mockAuthFetch).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText('Ý kiến')).toBeNull();
+      expect(screen.queryByText('Tệp của hồ sơ')).toBeNull();
+      close();
+
+      mockAuthFetch.mockClear();
+      load(sourced({ source: source({ status: 'POSTED' }) }));
+      render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+      await screen.findByRole('region', { name: 'Nguồn hồ sơ quy trình' });
+      expect(mockAuthFetch).not.toHaveBeenCalled();
     });
 
     it('người khác đang xử lý: chỉ có Nhận xử lý thay', async () => {
@@ -433,6 +493,8 @@ describe('Chi tiết phiếu nhúng trong popup của phân hệ khác (/embed)'
       render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
       await screen.findByRole('region', { name: 'Thông tin chung' });
 
+      // Popup mở ngay trên hồ sơ: không đọc lại ý kiến và tệp.
+      expect(mockAuthFetch).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: /^Sửa$/ }));
       expect(mockPush).toHaveBeenCalledWith('/embed/payments/v1/edit');
 

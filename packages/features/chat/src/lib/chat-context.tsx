@@ -86,6 +86,8 @@ export interface ChatContextValue {
   readonly work: WorkInboxState;
   /** Khung chi tiết công việc của trợ lý (nút "Xem chi tiết công việc"); vắng ở chat web thường. */
   readonly workDetail?: WorkDetailControl;
+  /** Mở Trợ lý để tạo việc từ một tin nhắn. */
+  readonly createTask?: (prompt: string) => void;
 }
 
 export type ChatTab = 'messages' | 'work';
@@ -115,6 +117,8 @@ export interface ChatProviderOptions {
   readonly quiet?: boolean;
   /** Chỉ trong trợ lý: điều khiển khung chi tiết công việc; có thì mỗi dòng chat công việc và đầu khung chat có nút chi tiết. */
   readonly workDetail?: WorkDetailControl;
+  /** Có thì tin nhắn có mục "Tạo việc"; khung chat tự thu lại để không che ngăn Trợ lý. */
+  readonly onCreateTask?: (prompt: string) => void;
 }
 
 export type ConversationPrefsChange = PrefsPatch & { readonly hidden?: boolean };
@@ -132,7 +136,7 @@ export function useChat(): ChatContextValue {
  * `core.chat.changed` để làm mới (gộp các tín hiệu liền nhau), báo tin mới bằng thông báo Windows khi người dùng
  * không đang xem đúng cuộc đó. Mất kết nối realtime thì hỏi lại định kỳ.
  */
-export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false, workDetail }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
+export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false, workDetail, onCreateTask }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
   // Đặt ngay trong lần dựng (trước các effect con) để không có thông báo nào lọt ra trước khi chế độ im lặng có hiệu lực.
   if (quiet) setChatHostQuiet(true);
   useEffect(() => {
@@ -166,6 +170,15 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     setOpenState(next);
     if (next && !quiet) refreshDesktopPermission();
   }, [quiet]);
+  const createTask = useMemo(
+    () =>
+      onCreateTask &&
+      ((prompt: string) => {
+        setOpen(false);
+        onCreateTask(prompt);
+      }),
+    [onCreateTask, setOpen],
+  );
   const setTab = useCallback((next: ChatTab) => setTabState(next), []);
   const openWork = useCallback(
     (workItemId: string) => {
@@ -541,8 +554,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   }, [open, tab, activeId, activeWorkId]);
 
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail, createTask }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail, createTask],
   );
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }

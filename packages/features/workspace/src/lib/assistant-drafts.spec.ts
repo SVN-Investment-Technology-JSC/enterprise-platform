@@ -3,6 +3,7 @@ import {
   eventDraftToForm,
   standaloneTaskDraftToForm,
   workItemDraftToForm,
+  workItemsDraftToForm,
   workspaceHref,
 } from './assistant-drafts';
 
@@ -109,6 +110,76 @@ describe('workItemDraftToForm', () => {
         estimateHours: -2,
       }),
     ).toEqual({});
+  });
+});
+
+describe('workItemsDraftToForm', () => {
+  const people = [
+    { userId: 'minh', displayName: 'Lê Quang Minh' },
+    { userId: 'minh-2', displayName: 'Trần Minh' },
+    { userId: 'ha', displayName: 'Nguyễn Thu Hà' },
+    { userId: 'ha-linh', displayName: 'Phạm Hà Linh' },
+    { userId: 'an-1', displayName: 'Vũ An' },
+    { userId: 'an-2', displayName: 'Vũ An' },
+    { userId: 'thanh', displayName: 'Đỗ Thanh' },
+    { userId: 'thành', displayName: 'Lý Thành' },
+    { userId: 'thuy', displayName: 'Mai Thuý' },
+    { userId: 'hào', displayName: 'Trần Văn Hào' },
+    { userId: 'hòa', displayName: 'Nguyễn Thị Hòa' },
+    { userId: 'na', displayName: 'Bùi Lê Na' },
+  ];
+  const assigneeOf = (assignee: string, members: string[] = []) =>
+    workItemsDraftToForm({ items: [{ title: 'Việc', assignee }] }, people, new Set(members)).rows?.[0];
+
+  it('mỗi phần tử có tên thành một việc, kèm hạn và mô tả', () => {
+    expect(
+      workItemsDraftToForm(
+        {
+          projectId: 'p1',
+          items: [
+            { title: ' Gửi báo giá ', description: 'Kèm bản vẽ', assignee: 'nguyễn thu hà', plannedEnd: '2026-12-12' },
+            { description: 'Không có tên' },
+            null,
+            { title: 'Đặt phòng họp' },
+          ],
+        },
+        people,
+        new Set(),
+      ),
+    ).toEqual({
+      projectId: 'p1',
+      rows: [
+        { title: 'Gửi báo giá', description: 'Kèm bản vẽ', assigneeUserId: 'ha', plannedEnd: '2026-12-12' },
+        { title: 'Đặt phòng họp' },
+      ],
+    });
+  });
+
+  it('gọi tắt thì lấy người duy nhất khớp, thành viên dự án trước', () => {
+    expect(assigneeOf('Thu Hà')).toEqual({ title: 'Việc', assigneeUserId: 'ha' });
+    // "Hà" là tên riêng: không nhầm sang "Phạm Hà Linh" dù người đó ở trong dự án.
+    expect(assigneeOf('Hà', ['ha-linh'])).toMatchObject({ assigneeUserId: 'ha' });
+    expect(assigneeOf('Minh', ['minh'])).toMatchObject({ assigneeUserId: 'minh' });
+  });
+
+  it('tên khác nhau ở dấu là hai người; ghi không dấu thì so không dấu', () => {
+    expect(assigneeOf('Thành', ['thanh'])).toMatchObject({ assigneeUserId: 'thành' });
+    expect(assigneeOf('Thúy')).toMatchObject({ assigneeUserId: 'thuy' });
+    expect(assigneeOf('Hòa', ['hào'])).toMatchObject({ assigneeUserId: 'hòa' });
+    expect(assigneeOf('Lê An', ['na'])).toMatchObject({ description: 'Người làm: Lê An' });
+    expect(assigneeOf('ly thanh')).toMatchObject({ assigneeUserId: 'thành' });
+    expect(assigneeOf('thanh')).toMatchObject({ description: 'Người làm: thanh' });
+  });
+
+  it('không rõ là ai thì để trống, ghi tên vào mô tả', () => {
+    for (const name of ['Minh', 'Vũ An', 'Bình']) {
+      expect(assigneeOf(name)).toEqual({ title: 'Việc', description: `Người làm: ${name}` });
+    }
+  });
+
+  it('không có việc nào thì không đụng tới các việc đang có trên form', () => {
+    expect(workItemsDraftToForm({ items: [] }, people, new Set())).toEqual({});
+    expect(workItemsDraftToForm({ items: 'họp' }, people, new Set())).toEqual({});
   });
 });
 

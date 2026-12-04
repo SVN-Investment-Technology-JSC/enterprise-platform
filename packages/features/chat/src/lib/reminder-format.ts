@@ -61,6 +61,27 @@ export function reminderTitleFromMessage(body: string, max = 120): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+/** Số tài khoản (nhóm 1 là chữ đứng trước), số điện thoại (nhóm 2), rồi dãy số dài khác. */
+const LONG_NUMBER =
+  /((?:\bs?tk\b|tài khoản)\D{0,20})(?!\d{1,2}\.\d{1,2}\.\d{4}\b)\d(?:[ .]?\d){7,}|(\b0(?:\d{3} ?\d{3} ?\d{3}|\d{2} ?\d{3} ?\d{4})\b)|\d(?: ?(?!\b0\d{9}\b)\d){7,}/gi;
+
+/** Câu gửi Trợ lý để tạo việc từ một tin nhắn. Số tài khoản, giấy tờ được che; số điện thoại giữ lại. */
+export function taskPromptFromMessage(message: { readonly body: string; readonly createdAt: string }, sender: string, project?: string): string {
+  const sent = new Date(message.createdAt).toLocaleString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+  const body = message.body
+    .slice(0, 2000)
+    .replace(/"/g, "'")
+    .replace(LONG_NUMBER, (_, account?: string, phone?: string) => phone ?? `${account ?? ''}[số]`);
+  return `Tạo công việc từ tin nhắn của ${sender}, gửi lúc ${sent}: "${body}"${project ? `. Dự án: ${project}` : ''}`;
+}
+
 /** Giờ hẹn gợi ý khi tạo mới: một giờ nữa, làm tròn lên bội số 5 phút. */
 export function defaultReminderTime(now: Date = new Date()): string {
   const step = 5 * 60_000;

@@ -295,6 +295,28 @@ integration('Bán hàng GĐ B: kế hoạch giai đoạn, bỏ qua, phạm vi v�
     expect(envelope).toMatchObject({ type: CRM_OPPORTUNITY_STAGE_ASSIGNED, source: 'crm', tenantId });
   });
 
+  it('chuyển giai đoạn báo người đảm nhận giai đoạn mới; không báo người tự chuyển, không báo khi đóng dự án', async () => {
+    const g = await create(nv1, 'Dự án G');
+    await handle.pool.query(`UPDATE crm_schema.opportunities SET need = 'Cần' WHERE id = $1`, [g.id]);
+    const activated = async () =>
+      (await outbox(g.id, CRM_OPPORTUNITY_STAGE_ASSIGNED))
+        .map((event) => event.payload.payload)
+        .filter((payload) => payload['cause'] === 'ACTIVATED');
+    await opportunities.changeStage(nv1, g.id, { stage: 'CONTACTED' });
+    expect(await activated()).toEqual([]);
+    await opportunities.changeStage(nv1, g.id, { stage: 'DISCOVERY', reason: 'Khách hẹn khảo sát' });
+    expect(await activated()).toMatchObject([
+      {
+        stageCode: 'DISCOVERY',
+        assigneeUserId: QL,
+        recipientUserIds: [QL],
+        summary: 'Dự án "Dự án G" đã sang giai đoạn Khảo sát nhu cầu, bạn đảm nhận bước này. Lý do: Khách hẹn khảo sát',
+      },
+    ]);
+    await opportunities.changeStage(manager, g.id, { stage: 'LOST', reason: 'Khách huỷ' });
+    expect(await activated()).toHaveLength(1);
+  });
+
   it('TC-SKP-02/06: bỏ qua lúc tạo dự án, kế hoạch ghi lý do, nhật ký và lịch sử có dòng bỏ qua', async () => {
     const e = await create(nv1, 'Dự án E', { skipStages: [{ stage: 'DISCOVERY', reason: 'Khách đã khảo sát trước' }] });
     const plan = await opportunities.stagePlan(nv1, e.id);

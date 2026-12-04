@@ -75,5 +75,7 @@ describe('isAssistantFrameMessage cho action có trang và biến thể', () => 
     expect(isAssistantFrameMessage({ ...base, page: 'https://evil.example' })).toBe(false);
     expect(isAssistantFrameMessage({ ...base, variant: 3 })).toBe(false);
     expect(isAssistantFrameMessage({ type: ASSISTANT_MESSAGE.refresh })).toBe(true);
+    expect(isAssistantFrameMessage({ type: ASSISTANT_MESSAGE.ask, text: 'Tạo việc', page: '/modules/workspace' })).toBe(true);
+    expect(isAssistantFrameMessage({ type: ASSISTANT_MESSAGE.ask, text: 'Tạo việc' })).toBe(false);
   });
 });

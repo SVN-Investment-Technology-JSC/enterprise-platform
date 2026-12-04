@@ -1661,6 +1661,7 @@ const ASSISTANT_KEYS = [
   'hrm.leave-request.create',
   'hrm.ot-request.create',
   'hrm.business-trip-request.create',
+  'hrm.attendance-correction.create',
   'hrm.custom-request.create',
 ];
 
@@ -1756,6 +1757,38 @@ describe('Trợ lý Savina: form tạo đơn trong card của khung chat (trang 
     expect(description.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(error.compareDocumentPosition(submitButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(results).toHaveLength(0);
+  });
+
+  it('giải trình công: điền ngày và giờ ra người dùng nói, ca của ngày tải xong không đè; không nói giờ thì lấy theo ca', async () => {
+    const base = hrmFetchMock.getMockImplementation() as (path: string) => unknown;
+    let shiftLoaded = false;
+    hrmFetchMock.mockImplementation((async (path: string) => {
+      if (!path.startsWith('/timesheet-board')) return base(path);
+      shiftLoaded = true;
+      return { data: { employees: [{ days: { '2026-10-20': { shiftStart: '07:30', shiftEnd: '17:30' } } }] } };
+    }) as never);
+    reasonCatalog = { ATTENDANCE_CORRECTION: [catalogReason('ATTENDANCE_CORRECTION', 'ac1', 'Quên chấm công')] };
+    render(<HrmAssistantFormPage />);
+    // 17:00 trùng giờ gợi ý mặc định của giờ ra.
+    ask('hrm.attendance-correction.create', 'r8', { requestDate: '2026-10-20', newCheckOutAt: '2026-10-20T17:00', reasonId: 'ac1' });
+    const time = async (label: string) => ((await screen.findByLabelText(label)) as HTMLInputElement).value;
+    await screen.findByLabelText('Giờ ra (giờ)');
+    await waitFor(() => expect(shiftLoaded).toBe(true));
+    await act(async () => undefined);
+    expect(await time('Giờ ra (giờ)')).toBe('17:00');
+    ask('hrm.attendance-correction.create', 'r8', { newCheckInAt: '2026-10-20' });
+    await waitFor(async () => expect(await time('Giờ vào (giờ)')).toBe('07:30'));
+    ask('hrm.attendance-correction.create', 'r8', { newCheckOutAt: '2026-10-20T17:00' });
+    expect(await time('Giờ ra (giờ)')).toBe('17:00');
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toMatchObject({ requestId: 'r8', key: 'hrm.attendance-correction.create', outcome: 'saved' });
+    expect(draftBody('correction')?.payload).toMatchObject({
+      requestDate: '2026-10-20',
+      reasonId: 'ac1',
+      punches: [{ kind: 'OUT', at: new Date('2026-10-20T17:00').toISOString() }],
+    });
   });
 
   it('loại đơn tuỳ chỉnh: mở đúng loại theo biến thể, điền trường riêng rồi gửi', async () => {

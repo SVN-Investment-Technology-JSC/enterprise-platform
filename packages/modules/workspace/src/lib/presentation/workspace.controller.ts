@@ -1224,6 +1224,12 @@ export class WorkspaceController {
     return this.execute(() => this.myWorkService.summary(this.actor(request)));
   }
 
+  /** Việc người gọi đã xong trong kỳ (mặc định tuần này). */
+  @Get('my-work/done')
+  myWorkDone(@Req() request: WorkspaceRequest, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.execute(() => this.myWorkService.done(this.actor(request), from, to));
+  }
+
   /** Tổng quan "Công việc của tôi" theo trang: số liệu và tóm tắt nhóm, không có dòng việc. */
   @Get('my-work/overview')
   myWorkOverview(

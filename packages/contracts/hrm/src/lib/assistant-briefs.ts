@@ -28,4 +28,18 @@ export const HRM_ASSISTANT_BRIEFS = defineAssistantBriefs('hrm', {
     minRows: 8,
     maxRows: 100,
   },
+  tripQueue: {
+    key: 'hrm.trip-queue.brief',
+    title: 'Đơn công tác chờ duyệt',
+    permission: 'hrm.read',
+    read: '/api/hrm/v1/business-trip-requests?forApproval=1&status=PENDING',
+    model: {
+      destination: 'Nơi đến',
+      fromDate: 'Ngày đi',
+      description: 'Việc ghi trong đơn',
+    },
+    rule: 'Gom theo nơi đến và việc phải làm; cùng một nơi hay một việc viết khác nhau vẫn vào một nhóm.',
+    minRows: 8,
+    maxRows: 100,
+  },
 });

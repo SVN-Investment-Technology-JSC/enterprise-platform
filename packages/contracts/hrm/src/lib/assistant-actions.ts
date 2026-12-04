@@ -3,6 +3,7 @@ import {
   draftOf,
 } from '@enterprise-platform/contracts-assistant';
 import type {
+  CreateAttendanceCorrectionRequest,
   CreateBusinessTripRequestPayload,
   CreateCustomRequestPayload,
   CreateLeaveRequestPayload,
@@ -10,7 +11,7 @@ import type {
 } from './contracts-hrm.js';
 
 /**
- * Trang Đơn từ của tôi, nơi có form tạo đơn của cả bốn thao tác. Card Trợ lý dựng chính form đó ở trang form nhúng
+ * Trang Đơn từ của tôi, nơi có form tạo đơn của mọi thao tác. Card Trợ lý dựng chính form đó ở trang form nhúng
  * `assistantFormPath(REQUESTS_PAGE)` = `/modules/hrm/assistant/form` của hrm-web.
  */
 const REQUESTS_PAGE = '/modules/hrm/requests';
@@ -110,6 +111,26 @@ export const HRM_ASSISTANT_ACTIONS = defineAssistantActions('hrm', {
         required: true,
       },
       description: workDescription('nội dung công việc của chuyến công tác'),
+    }),
+  },
+  createAttendanceCorrection: {
+    key: 'hrm.attendance-correction.create',
+    title: 'Tạo đơn giải trình công',
+    hints: ['giải trình công', 'quên chấm công', 'bổ sung công', 'thiếu chấm ra'],
+    permission: 'hrm.self.request',
+    page: REQUESTS_PAGE,
+    draft: draftOf<CreateAttendanceCorrectionRequest>({
+      requestDate: { describe: 'Ngày công cần giải trình, YYYY-MM-DD.', required: true },
+      newCheckInAt:
+        'Giờ vào cần bổ sung khi quên chấm vào: YYYY-MM-DDTHH:mm giờ địa phương. Người dùng không nói giờ thì gửi chỉ ngày YYYY-MM-DD, form tự lấy giờ vào theo ca. Mỗi đơn chỉ một trong hai ô newCheckInAt, newCheckOutAt; thiếu cả giờ vào và giờ ra thì tạo hai đơn.',
+      newCheckOutAt: 'Giờ ra cần bổ sung khi quên chấm ra, cùng cách ghi với newCheckInAt.',
+      reasonId: {
+        describe:
+          'Lý do giải trình: id trong danh mục lý do giải trình công của công ty. Không rõ thì bỏ trống để người dùng tự chọn.',
+        lookup: '/api/hrm/v1/request-reasons?kind=ATTENDANCE_CORRECTION&active=true',
+        columns: REASON_COLUMNS,
+      },
+      description: DESCRIPTION,
     }),
   },
   createCustomRequest: {

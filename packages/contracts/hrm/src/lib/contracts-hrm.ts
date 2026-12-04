@@ -3395,6 +3395,8 @@ export interface HrmMonthCloseState {
   readonly month: HrmBoardMonthInfo;
   readonly blockersForRequests: readonly HrmMonthCloseBlocker[];
   readonly blockersForLock: readonly HrmMonthCloseBlocker[];
+  /** Việc nên xem trước khi chốt công nhưng không chặn chốt (ngày bất thường tính 0 công). */
+  readonly warningsForLock?: readonly HrmMonthCloseBlocker[];
 }
 
 

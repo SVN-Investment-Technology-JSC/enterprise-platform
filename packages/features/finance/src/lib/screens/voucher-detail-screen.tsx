@@ -9,7 +9,7 @@ import {
   postModuleEmbedSummary,
   type ModuleEmbedBadgeTone,
 } from '@enterprise-platform/feature-module-shell';
-import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
+import { Popconfirm, authFetch, toast } from '@enterprise-platform/shared-ui';
 import {
   FINANCE_ALLOCATION_LABELS,
   FINANCE_SOURCE_MODULE_PROCEDURE,
@@ -27,7 +27,7 @@ import {
 import { formatBytes, openFinanceAttachment } from '../attachment-upload';
 import { financeErrorMessage, financeFetch, financePost } from '../finance-api';
 import { useFinanceCrumbs } from '../finance-crumbs';
-import { dateTimeVn, dateVn, money, newFinanceIdempotencyKey } from '../finance-format';
+import { dateTimeVn, dateVn, duplicateReason, money, newFinanceIdempotencyKey } from '../finance-format';
 import { FINANCE_KIND_CONFIG } from '../finance-kinds';
 import { FINANCE_EMBED_PREFIX, isFinanceEmbedPath } from '../finance-navigation';
 import { useFinancePermissions } from '../finance-permissions';
@@ -161,8 +161,74 @@ function RelatedPanel({ voucher }: { voucher: FinanceVoucher }) {
   );
 }
 
+interface SourceActivity {
+  id: string;
+  action: string;
+  actorName: string;
+  comment?: string;
+  createdAt: string;
+}
+
+interface SourceFile {
+  id: string;
+  fileName: string;
+  downloadUrl?: string;
+}
+
+/** Ý kiến mới nhất và tệp của hồ sơ, đọc bằng quyền của người xem ở Quy trình: không xem được hồ sơ thì không hiện gì. */
+function SourceOpinions({ instanceId }: { instanceId: string }) {
+  const [opinions, setOpinions] = useState<SourceActivity[]>([]);
+  const [files, setFiles] = useState<SourceFile[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const read = async <T,>(path: string, apply: (data: T) => void) => {
+      const response = await authFetch(`/api/procedure/v1/instances/${encodeURIComponent(instanceId)}${path}`);
+      const data = response.ok ? ((await response.json()) as T) : null;
+      if (active && data) apply(data);
+    };
+    read<{ activity: SourceActivity[] }>('', ({ activity }) =>
+      setOpinions(activity.filter((entry) => entry.comment && !['attachment_delete', 'relink'].includes(entry.action)).slice(0, 3)),
+    ).catch(() => undefined);
+    read<SourceFile[]>('/attachments', setFiles).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [instanceId]);
+
+  return (
+    <>
+      {opinions.length ? (
+        <div className="sm:col-span-3">
+          <Info label="Ý kiến">
+            {opinions.map((entry) => (
+              <p key={entry.id}>
+                {entry.actorName}, {dateTimeVn(entry.createdAt).slice(0, 10)}: {entry.comment}
+              </p>
+            ))}
+          </Info>
+        </div>
+      ) : null}
+      {files.length ? (
+        <div className="sm:col-span-3">
+          <Info label="Tệp của hồ sơ">
+            {files.map((file, index) => (
+              <span key={file.id}>
+                {index ? ', ' : ''}
+                <a className="text-link hover:underline" href={file.downloadUrl} target="_blank" rel="noreferrer">
+                  {file.fileName}
+                </a>
+              </span>
+            ))}
+          </Info>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** Khối "Nguồn": hồ sơ quy trình đã tạo ra phiếu, giá trị nhận từ hồ sơ, ai phụ trách và ai đang xử lý. */
-function SourcePanel({ source }: { source: FinanceVoucherSource }) {
+function SourcePanel({ source, embedded }: { source: FinanceVoucherSource; embedded: boolean }) {
   const values = source.values;
   return (
     <section aria-label="Nguồn hồ sơ quy trình" className="rounded-xl border border-sky-200 bg-white p-4 shadow-sm">
@@ -187,6 +253,8 @@ function SourcePanel({ source }: { source: FinanceVoucherSource }) {
         <Info label="Người nhận">{values.counterpartyName}</Info>
         <Info label="Tài khoản người nhận">{[values.counterpartyAccountNo, values.counterpartyBank].filter(Boolean).join(' · ')}</Info>
         <div className="sm:col-span-3"><Info label="Nội dung đề nghị">{values.content}</Info></div>
+        {/* Popup nhúng mở ngay trên hồ sơ nên không lặp lại. */}
+        {source.status === 'OPEN' && source.instanceId && !embedded ? <SourceOpinions instanceId={source.instanceId} /> : null}
       </dl>
       {source.handlingBy ? (
         <p role="status" className="mt-3 text-sm text-slate-700">
@@ -487,9 +555,25 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
             ) : null}
           </div>
         ) : null}
+        {voucher.duplicates?.length ? (
+          <div role="alert" aria-label="Phiếu có thể trùng" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {voucher.duplicates.map((duplicate) => (
+              <p key={duplicate.id}>
+                Có thể trùng với{' '}
+                <button type="button" className="font-medium text-link hover:underline" onClick={() =>
+                    // Trong popup của hồ sơ Quy trình: mở tab khác để không mất phiếu đang xử lý.
+                    embedded ? window.open(`/modules/finance${config.path}/${duplicate.id}`, '_blank') : router.push(`${basePath}/${duplicate.id}`)
+                  }>
+                  {duplicate.code}
+                </button>
+                {duplicateReason(duplicate)}
+              </p>
+            ))}
+          </div>
+        ) : null}
         <div className="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-4">
-            {source ? <SourcePanel source={source} /> : null}
+            {source ? <SourcePanel source={source} embedded={embedded} /> : null}
             <section aria-label="Thông tin chung" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="mb-3 text-sm font-semibold text-slate-900">Thông tin chung</h2>
               <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-3">

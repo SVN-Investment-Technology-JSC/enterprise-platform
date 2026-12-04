@@ -380,6 +380,16 @@ export interface FinanceVoucherSummary {
    * Vắng ở dữ liệu cũ hoặc nơi không tính (bảng điều khiển).
    */
   missingFields?: FinanceRequiredField[];
+  /** Phiếu chi khác người xem thấy được và có thể là cùng một khoản; chỉ tính cho phiếu chi chưa ghi sổ. */
+  duplicates?: FinanceVoucherDuplicate[];
+}
+
+export interface FinanceVoucherDuplicate {
+  id: string;
+  code: string;
+  voucherDate: string;
+  /** Hoá đơn trùng; null khi trùng người nhận và số tiền, ngày phiếu gần nhau. */
+  invoiceNo: string | null;
 }
 
 export interface FinanceVoucher extends FinanceVoucherSummary {

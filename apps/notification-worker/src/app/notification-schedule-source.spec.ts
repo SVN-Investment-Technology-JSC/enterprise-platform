@@ -27,9 +27,9 @@ describe('notification schedule source', () => {
   it('maps task, SLA, maintenance and reservation deadlines to their policy payloads', async () => {
     const query = jest.fn(async (sql: string) => {
       if (sql.includes('to_regclass')) return { rows: [{ workspace: true, calendar: false, procedure: true, maintenance: true, inventory: true }] };
-      if (sql.includes('work_items')) return { rows: [{ id: 'task-a', title: 'Task', assignee_user_id: 'user-a', due_at: new Date('2026-10-02T17:00:00Z') }] };
+      if (sql.includes('work_items')) return { rows: [{ user_id: 'user-a', day: '2026-10-02', scheduled_for: new Date('2026-10-02T00:30:00Z'), due_today: 1, overdue: 0, titles: ['Task'] }] };
       if (sql.includes('procedure_schema.instances')) return { rows: [{ snapshot: {
-        id: 'instance-a', title: 'Approval', currentStepId: 'step-a', steps: [{ id: 'step-a', slaDueAt: '2026-10-02T02:00:00Z', currentRoleStage: 'A', assignments: [{ subjectType: 'user', subjectId: 'user-b', role: 'A' }], resolutions: [] }],
+        id: 'instance-a', title: 'Approval', currentStepId: 'step-a', steps: [{ id: 'step-a', name: 'Duyệt giá', slaDueAt: '2026-10-02T02:00:00Z', currentRoleStage: 'A', assignments: [{ subjectType: 'user', subjectId: 'user-b', role: 'A' }], resolutions: [] }],
       } }] };
       if (sql.includes('maintenance_schema.occurrences')) return { rows: [{ id: 'occurrence-a', title: 'Repair', due_at: new Date('2026-10-02T03:00:00Z'), assignee_id: 'user-c', created_by: 'user-d' }] };
       if (sql.includes('inventory_schema.reservations')) return { rows: [{ id: 'reservation-a', reservation_code: 'R001', expires_at: new Date('2026-10-02T04:00:00Z'), created_by: 'user-e' }] };
@@ -37,10 +37,15 @@ describe('notification schedule source', () => {
     });
     const candidates = await new PostgresNotificationScheduleSource({ query } as never).candidates(new Date('2026-10-02T01:00:00Z'));
     expect(candidates.map((item) => item.eventType)).toEqual(expect.arrayContaining([
-      'workspace.work-item.due-soon', 'workspace.work-item.overdue', 'procedure.sla.warning',
+      'workspace.work-item.daily', 'procedure.sla.warning',
       'procedure.sla.breached', 'maintenance.occurrence.due-soon', 'maintenance.occurrence.overdue', 'inventory.reservation.expiring',
     ]));
-    expect(candidates.find((item) => item.eventType === 'procedure.sla.warning')?.userId).toBe('user-b');
+    expect(candidates.find((item) => item.eventType === 'procedure.sla.warning')).toMatchObject({ userId: 'user-b', payload: { stepName: 'Duyệt giá' } });
+    expect(candidates.find((item) => item.eventType === 'workspace.work-item.daily')).toEqual({
+      scheduleKey: 'workspace:work-item:daily', eventType: 'workspace.work-item.daily', aggregateType: 'workspace-work-item',
+      aggregateId: 'user-a', userId: 'user-a', scheduledFor: '2026-10-02T00:30:00.000Z',
+      payload: { assigneeUserId: 'user-a', day: '2026-10-02', dueToday: 1, overdue: 0, titles: ['Task'] },
+    });
     expect(candidates.find((item) => item.eventType === 'inventory.reservation.expiring')?.payload).toMatchObject({ sourceId: 'reservation-a' });
   });
 
@@ -92,20 +97,14 @@ describe('notification schedule source', () => {
       expect(at(after)).toBe('2026-10-03T02:30:00.000Z');
     });
 
-    it('Công việc và Bảo trì vẫn nhắc trước 24 giờ', async () => {
+    it('Bảo trì vẫn nhắc trước 24 giờ', async () => {
       const query = jest.fn(async (sql: string) => {
-        if (sql.includes('to_regclass')) return { rows: [{ workspace: true, calendar: false, procedure: false, maintenance: true, inventory: false, crm: false }] };
-        if (sql.includes('work_items')) return { rows: [{ id: 'task-a', title: 'Task', assignee_user_id: 'user-a', project_id: 'p1', due_at: new Date('2026-10-03T00:00:00Z') }] };
+        if (sql.includes('to_regclass')) return { rows: [{ workspace: false, calendar: false, procedure: false, maintenance: true, inventory: false, crm: false }] };
         if (sql.includes('maintenance_schema.occurrences')) return { rows: [{ id: 'occ-a', title: 'Repair', due_at: new Date('2026-10-03T00:00:00Z'), assignee_id: 'user-c' }] };
         return { rows: [] };
       });
       const candidates = await new PostgresNotificationScheduleSource({ query } as never).candidates(new Date('2026-10-02T00:00:00Z'));
-      expect(candidates.filter((item) => item.eventType.endsWith('due-soon')).map((item) => item.scheduledFor)).toEqual([
-        '2026-10-02T00:00:00.000Z', '2026-10-02T00:00:00.000Z',
-      ]);
-      expect(candidates.find((item) => item.eventType === 'workspace.work-item.due-soon')?.payload).toEqual({
-        workItemId: 'task-a', title: 'Task', projectId: 'p1', dueAt: '2026-10-03T00:00:00.000Z', assigneeUserId: 'user-a',
-      });
+      expect(candidates.filter((item) => item.eventType.endsWith('due-soon')).map((item) => item.scheduledFor)).toEqual(['2026-10-02T00:00:00.000Z']);
       expect(query.mock.calls.some(([sql]) => sql.includes('FROM crm_schema'))).toBe(false);
     });
   });

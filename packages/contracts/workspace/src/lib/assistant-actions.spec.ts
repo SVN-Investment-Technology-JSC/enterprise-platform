@@ -11,6 +11,7 @@ describe('WORKSPACE_ASSISTANT_ACTIONS', () => {
       ['workspace.event.create', 'workspace.task.write'],
       ['workspace.work-item.create', 'workspace.task.write'],
       ['workspace.standalone-task.create', 'workspace.task.write'],
+      ['workspace.work-item.create-many', 'workspace.task.write'],
     ]);
   });
 });

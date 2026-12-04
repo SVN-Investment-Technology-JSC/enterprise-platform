@@ -48,6 +48,7 @@ import type {
   EventType,
   ExternalModuleKey,
   ExternalReference,
+  MyWorkDoneRow,
   MyWorkEvent,
   MyWorkExternalCard,
   MyWorkMention,
@@ -4879,6 +4880,35 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         item: mapWorkItem(row),
         projectCode: str(row.project_code),
         projectName: str(row.project_name),
+      }));
+    },
+
+    doneItems: async (tenantId: string, userId: string, from: Date, to: Date): Promise<MyWorkDoneRow[]> => {
+      const pool = await this.poolFor(tenantId);
+      const result = await pool.query<Row>(
+        `SELECT w.code, w.title, p.name AS project_name, w.planned_end AS due_date, w.status_changed_at AS done_at
+           FROM workspace_schema.work_items w
+           JOIN workspace_schema.projects p ON p.id = w.project_id
+          WHERE ${mine('$1')}
+            AND w.status = 'done'
+            AND w.status_changed_at BETWEEN $2 AND $3
+            AND EXISTS (SELECT 1 FROM workspace_schema.project_members pm
+                         WHERE pm.project_id = w.project_id AND pm.user_id = $1)
+         UNION ALL
+         SELECT t.code, t.title, 'Công việc khác', t.due_date, t.status_changed_at
+           FROM workspace_schema.standalone_tasks t
+          WHERE ${taskExecutor('$1')}
+            AND t.status = 'done'
+            AND t.status_changed_at BETWEEN $2 AND $3
+          ORDER BY done_at, code`,
+        [userId, from, to],
+      );
+      return result.rows.map((row) => ({
+        code: str(row.code),
+        title: str(row.title),
+        projectName: str(row.project_name),
+        dueDate: day(row.due_date),
+        doneAt: iso(row.done_at),
       }));
     },
 

@@ -36,6 +36,7 @@ import {
   SECONDMENT_SOURCE_TYPE,
   runAutoAttendance,
   runHrmAutomation,
+  runHrmReminders,
   processHrmProcedureSync,
   receiveHrmProcedureResult,
   receiveHrmProcedureStep,
@@ -466,6 +467,7 @@ async function processHrmJobs(database: TenantDatabaseReference) {
     applyDueDecisions(pool, database.tenantId, {
       org: defaultOrgAppointmentPort(),
     }),
+    runHrmReminders(pool, database.tenantId),
   ]);
   for (const outcome of outcomes)
     if (outcome.status === 'rejected')

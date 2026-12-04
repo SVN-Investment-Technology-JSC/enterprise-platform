@@ -514,6 +514,38 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     expect(posted?.payload.payload).toMatchObject({ activation: 2, stepInstanceId: again.stepInstanceId, amount: 3_000_000 });
   });
 
+  it('lý do chi điền sẵn theo phiếu đã ghi sổ gần nhất của cùng quy trình', async () => {
+    const definitionId = randomUUID();
+    const receive = async (over: Partial<FinanceStepVoucherRequestedPayload> = {}) => {
+      const payload = requested({ definitionId, ...over });
+      await receiveFinanceProcedureEvent(pool, tenantId, event(payload));
+      return { payload, voucher: await app.voucher(manager, await voucherIdOf(payload.instanceId)) };
+    };
+    const reason = await app.saveReason(manager, null, { kind: 'PAYMENT', code: 'IN', name: 'In ấn' });
+
+    const first = await receive();
+    await app.updateVoucher(cashierA, first.voucher.id, accountantInput({ reasonId: reason.id }));
+    // Phiếu trước còn nháp: chưa lấy lý do của nó.
+    expect((await receive()).voucher.reasonId).toBeNull();
+    const posted = await app.postSourced(cashierA, first.voucher.id, {});
+
+    const next = await receive();
+    expect(next.voucher.reasonId).toBe(reason.id);
+    expect(next.voucher.events[0].note).toBe(`Tạo từ hồ sơ ${next.payload.instanceCode} (bước Chi tiền). Lý do chi theo phiếu ${posted.code}.`);
+    expect((await receive({ definitionId: randomUUID() })).voucher.reasonId).toBeNull();
+    expect((await receive({ definitionId: '' })).voucher.reasonId).toBeNull();
+    expect((await receive({ voucherKind: 'RECEIPT' })).voucher.reasonId).toBeNull();
+
+    // Hồ sơ quay lại: lý do kế toán đã đổi vẫn giữ.
+    await app.updateVoucher(cashierA, next.voucher.id, accountantInput());
+    await app.returnSourced(cashierA, next.voucher.id, { reason: 'Sai số tiền' });
+    await receiveFinanceProcedureEvent(pool, tenantId, event({ ...next.payload, activation: 2, stepInstanceId: randomUUID() }));
+    expect((await app.voucher(cashierA, next.voucher.id)).reasonId).toBe(reasonId);
+
+    await app.saveReason(manager, reason.id, { kind: 'PAYMENT', code: 'IN', name: 'In ấn', isActive: false });
+    expect((await receive()).voucher.reasonId).toBeNull();
+  });
+
   it('bộ lọc: chờ tôi ghi sổ (gán thẳng hoặc qua Procedure), chờ ghi sổ (tất cả), từ quy trình, tìm theo mã hồ sơ', async () => {
     const direct = requested({ assigneeIds: [cashierB.userId] });
     const viaPosition = requested({ assigneeIds: [], assigneeSubjects: [{ subjectType: 'position', subjectId: randomUUID() }] });

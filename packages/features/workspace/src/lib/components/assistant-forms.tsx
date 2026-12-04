@@ -4,6 +4,7 @@ import {
   WORKSPACE_ASSISTANT_ACTIONS,
   type ProjectMember,
   type ProjectSummary,
+  type WorkItem,
 } from '@enterprise-platform/contracts-workspace';
 import {
   useAssistantAction,
@@ -14,12 +15,16 @@ import {
   eventDraftToForm,
   standaloneTaskDraftToForm,
   workItemDraftToForm,
+  workItemsDraftToForm,
   workspaceHref,
+  type FormPrefill,
+  type WorkItemPrefill,
 } from '../assistant-drafts';
 import { mergeNewProjectMembers } from '../project-tree.model';
 import * as api from '../workspace-api';
 import { EventForm } from './event-form';
 import { StandaloneTaskForm } from './standalone-task-form';
+import { useDirectory } from './use-directory';
 import { WorkItemForm } from './work-item-form';
 
 type Kind = 'event' | 'work-item' | 'standalone-task';
@@ -44,6 +49,9 @@ function draftProjectId(draft: Partial<Record<string, unknown>>): string | undef
     : undefined;
 }
 
+/** Lần mở đầu của bản nháp nhiều việc; sửa tiếp sau đó không dựng lại các việc. */
+const openingMany = (session: Session) => session.seq === 1 && Array.isArray(session.draft.items);
+
 /**
  * Form tạo của Workspace mà Trợ lý Savina mở với bản nháp: cuộc họp hoặc sự kiện, công việc trong dự án, việc ngoài dự
  * án. Dựng trong trang form nhúng của card Trợ lý (`WorkspaceAssistantFormPage`), nên form hiện ngay trong card; form và
@@ -62,6 +70,8 @@ export function WorkspaceAssistantForms({
     sessionRef.current = next;
     setSessionState(next);
   }, []);
+  /** Công việc dự án đã tạo trong form đang mở: card gỡ form ngay khi nhận `saved`, nên chỉ báo lúc form đóng. */
+  const createdItems = useRef<WorkItem[]>([]);
 
   /** Dự án của sự kiện hoặc công việc: từ bản nháp, hoặc người dùng đổi trên form. */
   const [projectId, setProjectId] = useState<string>();
@@ -85,10 +95,7 @@ export function WorkspaceAssistantForms({
       return;
     }
     // Lệnh mới thay form Trợ lý đang mở: form cũ coi như đóng mà không lưu.
-    if (current) {
-      finished.current.add(current.context.requestId);
-      if (!current.saved) current.context.report('cancelled');
-    }
+    if (current) finish(current);
     setSession({ kind, context, draft, seq: 1 });
     setProjectId(nextProjectId);
   };
@@ -97,6 +104,7 @@ export function WorkspaceAssistantForms({
   // được tin, các hàm đổi sang ô form tự kiểm.
   useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createEvent.key, openWith('event'));
   useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createWorkItem.key, openWith('work-item'));
+  useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createWorkItems.key, openWith('work-item'));
   useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createStandaloneTask.key, openWith('standalone-task'));
 
   const kind = session?.kind;
@@ -128,7 +136,9 @@ export function WorkspaceAssistantForms({
       .then((result) => {
         if (alive) setMembers(result.items);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (alive) setMembers([]);
+      });
     if (kind === 'event') {
       api
         .getProject(projectId)
@@ -170,7 +180,7 @@ export function WorkspaceAssistantForms({
   );
   const workItemPrefill = useMemo(
     () =>
-      session?.kind === 'work-item'
+      session?.kind === 'work-item' && !openingMany(session)
         ? {
             values: workItemDraftToForm(session.draft, {
               // Không nói người phụ trách thì chọn sẵn chính người dùng, chỉ ở lần mở đầu.
@@ -181,6 +191,17 @@ export function WorkspaceAssistantForms({
         : undefined,
     [session, currentUserId],
   );
+
+  // Nhiều việc: chờ danh bạ và thành viên dự án để đổi tên người làm ra mã. Chỉ dựng một lần cho mỗi bản nháp: thành viên
+  // đổi sau đó (đổi dự án, thêm người lúc tạo) mà dựng lại thì mất phần người dùng đã sửa.
+  const directory = useDirectory();
+  const [manyPrefill, setManyPrefill] = useState<FormPrefill<WorkItemPrefill> & { readonly session: Session }>();
+  const peopleReady = directory.loaded && (!projectId || members !== undefined);
+  useEffect(() => {
+    if (!session || !peopleReady || !openingMany(session) || manyPrefill?.session === session) return;
+    const memberIds = new Set((members ?? []).map((member) => member.userId));
+    setManyPrefill({ session, seq: session.seq, values: workItemsDraftToForm(session.draft, directory.people, memberIds) });
+  }, [session, peopleReady, manyPrefill, members, directory.people]);
   const taskPrefill = useMemo(
     () =>
       session?.kind === 'standalone-task'
@@ -202,12 +223,27 @@ export function WorkspaceAssistantForms({
     current.context.report('saved', detail);
   };
 
+  /** Báo kết quả của form đang mở về card. */
+  function finish(current: Session & { saved?: boolean }) {
+    finished.current.add(current.context.requestId);
+    const [item, ...rest] = createdItems.current.splice(0);
+    if (rest.length > 0) {
+      current.context.report('saved', {
+        label: `Đã tạo ${rest.length + 1} công việc`,
+        href: workspaceHref.project(item.projectId),
+      });
+    } else if (item) {
+      current.context.report('saved', {
+        id: item.id,
+        label: `${item.code} · ${item.title}`,
+        href: workspaceHref.workItem(item.id, item.projectId),
+      });
+    } else if (!current.saved) current.context.report('cancelled');
+  }
+
   const close = () => {
     const current = sessionRef.current;
-    if (current) {
-      finished.current.add(current.context.requestId);
-      if (!current.saved) current.context.report('cancelled');
-    }
+    if (current) finish(current);
     setSession(undefined);
     setProjectId(undefined);
   };
@@ -248,7 +284,7 @@ export function WorkspaceAssistantForms({
         }))}
         onProjectChange={(next) => setProjectId(next || undefined)}
         parentOptions={parentOptions}
-        prefill={workItemPrefill}
+        prefill={manyPrefill?.session === session ? manyPrefill : workItemPrefill}
         onClose={close}
         onCreate={async (input, procedureDefinitionId, addMemberUserIds) => {
           if (!projectId) throw new Error('Hãy chọn dự án cho công việc.');
@@ -268,11 +304,7 @@ export function WorkspaceAssistantForms({
               .catch(() => undefined);
           }
           const created = await api.createWorkItem({ ...input, projectId, procedureDefinitionId });
-          markSaved({
-            id: created.id,
-            label: `${created.code} · ${created.title}`,
-            href: workspaceHref.workItem(created.id, created.projectId),
-          });
+          createdItems.current.push(created);
           return created;
         }}
         onUpdate={async () => undefined}

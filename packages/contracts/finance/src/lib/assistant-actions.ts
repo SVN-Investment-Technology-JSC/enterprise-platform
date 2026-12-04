@@ -38,7 +38,7 @@ export const FINANCE_ASSISTANT_ACTIONS = defineAssistantActions('finance', {
   createPayment: {
     key: 'finance.payment.create',
     title: 'Tạo phiếu chi',
-    hints: ['soạn phiếu chi', 'lập phiếu chi', 'ghi khoản chi'],
+    hints: ['soạn phiếu chi', 'lập phiếu chi', 'ghi khoản chi', 'gửi ảnh hoá đơn'],
     permission: 'finance.payment.create',
     page: '/modules/finance/payments',
     draft: voucherDraft('PAYMENT', 'chi', 'Người nhận tiền'),

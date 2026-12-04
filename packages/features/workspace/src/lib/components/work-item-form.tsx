@@ -296,17 +296,24 @@ export function WorkItemForm({
   // Chạy sau bước dựng form ở trên: chỉ gộp các ô có trong bản nháp, ô người dùng đã sửa mà bản nháp không nhắc thì giữ.
   useEffect(() => {
     if (!open || item || !prefill) return;
+    const { rows: many, ...values } = prefill.values;
     setForm((current) => ({
       ...current,
-      ...prefill.values,
+      ...values,
       // Đổi dự án thì công việc cha của dự án cũ không còn đúng.
-      ...(prefill.values.projectId && prefill.values.projectId !== current.projectId
+      ...(values.projectId && values.projectId !== current.projectId
         ? { parentId: '' }
         : {}),
     }));
-    // Bản nháp của Trợ lý là một công việc: gộp vào việc đầu tiên.
+    if (many) {
+      const drafts = many.map((row) => draftRow(row));
+      setRows(drafts);
+      setCollapsed(new Set(drafts.length > 1 ? drafts.map((row) => row.key) : []));
+      return;
+    }
+    // Bản nháp một công việc: gộp vào việc đầu tiên.
     const fields: Partial<DraftFields> = Object.fromEntries(
-      Object.entries(prefill.values).filter(([key]) => key !== 'projectId'),
+      Object.entries(values).filter(([key]) => key !== 'projectId'),
     );
     setRows((current) => {
       const [first, ...rest] = current;

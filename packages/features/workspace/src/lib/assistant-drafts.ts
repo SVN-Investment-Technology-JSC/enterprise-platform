@@ -7,7 +7,9 @@ import {
   type EventType,
   type WorkItemPriority,
   type WorkItemType,
+  type WorkItemsDraft,
 } from '@enterprise-platform/contracts-workspace';
+import { normaliseSearchText } from './my-work-search';
 import type { WorkspaceStatus } from './workspace-api';
 import { priorityKeys } from './workspace-labels';
 
@@ -45,6 +47,8 @@ export interface WorkItemPrefill {
   plannedStart?: string;
   plannedEnd?: string;
   estimateHours?: string;
+  /** Bản nháp nhiều việc: thay toàn bộ các việc của form. */
+  rows?: WorkItemPrefill[];
 }
 
 /** Ô của form giao việc ngoài dự án (`StandaloneTaskForm`, tạo mới). */
@@ -179,6 +183,68 @@ export function workItemDraftToForm(
   return values;
 }
 
+interface NamedPerson {
+  readonly userId: string;
+  readonly displayName: string;
+}
+
+/** Dấu huyền, sắc, ngã, hỏi, nặng đã tách khỏi chữ. */
+const TONE = /[\u0300\u0301\u0303\u0309\u0323]/g;
+
+/**
+ * Người mà ghi chú gọi bằng tên: trùng trọn họ tên, hoặc gọi tắt ("Thu Hà" của "Nguyễn Thu Hà"); thành viên dự án xét
+ * trước. Không ra đúng một người thì không đoán. Tên ghi có dấu thì phải khớp cả dấu: Thành không phải là Thanh.
+ */
+function personByName(
+  name: string,
+  people: readonly NamedPerson[],
+  memberIds: ReadonlySet<string>,
+): string | undefined {
+  const plain = normaliseSearchText(name) === name.trim().toLowerCase().replace(/\s+/g, ' ');
+  // Đưa dấu thanh về cuối từ để "Thuý" và "Thúy" là một.
+  const toneLast = (word: string) => word.replace(TONE, '') + (word.match(TONE) ?? []).join('');
+  const fold = (value: string) =>
+    plain ? normaliseSearchText(value) : value.trim().toLowerCase().normalize('NFD').split(/\s+/).map(toneLast).join(' ');
+  const words = fold(name).split(' ');
+  const members = people.filter((person) => memberIds.has(person.userId));
+  const exact = (person: NamedPerson) => fold(person.displayName) === words.join(' ');
+  // Gọi tắt luôn có tên riêng (chữ cuối): "Hà" không phải là "Trần Hà Linh".
+  const short = (person: NamedPerson) => {
+    const full = fold(person.displayName).split(' ');
+    return full.at(-1) === words.at(-1) && words.every((word) => full.includes(word));
+  };
+  for (const matches of [exact, short]) {
+    for (const group of [members, people]) {
+      const found = group.filter(matches);
+      if (found.length > 0) return found.length === 1 ? found[0].userId : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Bản nháp nhiều việc: người làm đổi từ tên ra mã ở đây; không rõ là ai thì để "Chưa giao" và ghi tên vào mô tả. */
+export function workItemsDraftToForm(
+  draft: AssistantDraft<WorkItemsDraft>,
+  people: readonly NamedPerson[],
+  memberIds: ReadonlySet<string>,
+): WorkItemPrefill {
+  const projectId = text(draft.projectId);
+  const rows = (Array.isArray(draft.items) ? draft.items : [])
+    .filter((item): item is Record<string, unknown> => Boolean(text(item?.title)))
+    .map((item) => {
+      const assignee = text(item.assignee);
+      const assigneeUserId = assignee && personByName(assignee, people, memberIds);
+      const unknown = assignee && !assigneeUserId ? `Người làm: ${assignee}` : undefined;
+      return workItemDraftToForm({
+        title: item.title,
+        description: [text(item.description), unknown].filter(Boolean).join('\n'),
+        assigneeUserId,
+        plannedEnd: item.plannedEnd,
+      });
+    });
+  return { ...(projectId ? { projectId } : {}), ...(rows.length > 0 ? { rows } : {}) };
+}
+
 export function standaloneTaskDraftToForm(
   draft: AssistantDraft<CreateStandaloneTaskRequest>,
   options: { readonly defaultAssigneeUserId?: string } = {},
@@ -235,4 +301,5 @@ export const workspaceHref = {
   workItem: (workItemId: string, projectId: string) =>
     `/modules/workspace?project=${encodeURIComponent(projectId)}#projects/work-item/${workItemId}`,
   standaloneTask: (taskId: string) => `/modules/workspace#tasks/${taskId}`,
+  project: (projectId: string) => `/modules/workspace?project=${encodeURIComponent(projectId)}#projects`,
 };

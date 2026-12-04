@@ -11,6 +11,8 @@ import { CollapsibleGroup } from '../collapsible-group';
 import {
   ApplicationsQuickIcon,
   ApprovalsCardIcon,
+  CalendarCardIcon,
+  CorrespondenceCardIcon,
   MaintenanceIncidentsCardIcon,
   OrganizationQuickIcon,
   ProcedureTasksCardIcon,
@@ -97,6 +99,32 @@ type WorkspaceWork = {
     myRole: string;
     awaitingMyApproval: boolean;
   }[];
+  todayEvents?: {
+    eventId: string;
+    title: string;
+    startAt: string;
+    endAt: string;
+    allDay: boolean;
+    location?: string;
+    projectId?: string;
+  }[];
+};
+/** Phần của `GET /api/platform/v1/calendar/items` mà trang chủ dùng. */
+type CalendarDay = {
+  items: {
+    key: string;
+    refId: string | null;
+    occurrenceStart: string | null;
+    title: string;
+    startAt: string;
+    endAt: string;
+    allDay: boolean;
+    roomName: string | null;
+  }[];
+};
+/** Phần của `GET /api/correspondence/v1/letters` mà trang chủ dùng. */
+type Letters = {
+  items: { id: string; subject: string; displayNo: string; senderOrg: string; dueOn?: string; stageLabel: string }[];
 };
 type Warehouse = { code: string; isActive: boolean };
 type Material = {
@@ -186,6 +214,19 @@ const VN_WEEKDAY_DATE = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
 });
 
+const VN_TIME = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+/** Ngày theo giờ Việt Nam, dạng yyyy-mm-dd. */
+const VN_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+/** `09:00 - 10:00`; lịch qua nhiều ngày thì kèm ngày. */
+function eventTime(startAt: string, endAt: string): string {
+  const [start, end] = [new Date(startAt), new Date(endAt)];
+  const sameDay = VN_DAY.format(start) === VN_DAY.format(end);
+  return [start, end]
+    .map((at) => (sameDay ? VN_TIME.format(at) : `${VN_TIME.format(at)} ${VN_DAY.format(at).split('-').reverse().slice(0, 2).join('/')}`))
+    .join(' - ');
+}
+
 async function read<T>(url: string, cookie: string): Promise<T | undefined> {
   try {
     const res = await fetch(url, { headers: { cookie }, cache: 'no-store' });
@@ -226,7 +267,10 @@ export default async function TenantPortalPage() {
   const inventoryApi =
     process.env.INVENTORY_API_BASE_URL ?? 'http://localhost:3336';
   const hrmApi = process.env.HRM_API_BASE_URL ?? 'http://localhost:3339';
-  const [users, procedure, maintenance, warehouses, materials, workspace, hrmTasksRes] =
+  const now = new Date();
+  const today = VN_DAY.format(now);
+  const tomorrow = VN_DAY.format(now.getTime() + 24 * 60 * 60 * 1000);
+  const [users, procedure, maintenance, warehouses, materials, workspace, hrmTasksRes, calendar, letters] =
     await Promise.all([
       manager
         ? read<UserPayload>(`${api}/api/platform/v1/tenant-users`, cookie)
@@ -261,6 +305,13 @@ export default async function TenantPortalPage() {
       has('hrm')
         ? read<{ data: UniversalTaskDto[]; total: number }>(
           `${hrmApi}/api/hrm/v1/tasks/pending?limit=${GROUP_ROWS}`,
+          cookie,
+        )
+        : Promise.resolve(undefined),
+      read<CalendarDay>(`${api}/api/platform/v1/calendar/items?sources=EVENT&from=${today}&to=${tomorrow}`, cookie),
+      has('correspondence')
+        ? read<Letters>(
+          `${process.env.CORRESPONDENCE_API_BASE_URL ?? 'http://localhost:3345'}/api/correspondence/v1/letters?box=mine`,
           cookie,
         )
         : Promise.resolve(undefined),
@@ -371,6 +422,29 @@ export default async function TenantPortalPage() {
   })();
   // Mỗi dự án là một nhóm gập lại sẵn (chỉ thấy tên dự án và số việc); mở ra mới thấy các việc.
   const visibleWorkGroups = workGroups;
+  // Lịch chung và cuộc họp dự án còn lại trong ngày.
+  const todayEvents = [
+    ...(calendar?.items ?? []).map((item) => ({
+      ...item,
+      place: item.roomName ?? undefined,
+      // Lịch riêng tư của người khác chỉ có khung giờ, không mở được chi tiết.
+      href: item.refId
+        ? `/calendar?event=${item.refId}${item.occurrenceStart ? `&at=${encodeURIComponent(item.occurrenceStart)}` : ''}`
+        : '/calendar',
+    })),
+    ...(workspace?.todayEvents ?? []).map((event) => ({
+      ...event,
+      key: `${event.eventId}@${event.startAt}`,
+      place: event.location,
+      href: event.projectId
+        ? `/modules/workspace?project=${event.projectId}&occurrence=${encodeURIComponent(event.startAt)}#projects/calendar/${event.eventId}`
+        : '/modules/workspace#my-work',
+    })),
+  ]
+    .filter((event) => Date.parse(event.endAt) > now.getTime())
+    .sort((left, right) => Date.parse(left.startAt) - Date.parse(right.startAt));
+  // Hạn gần nhất lên đầu, không có hạn xuống cuối.
+  const myLetters = [...(letters?.items ?? [])].sort((left, right) => (left.dueOn ?? '9').localeCompare(right.dueOn ?? '9'));
   // Trang chủ là việc CỦA BẠN: chỉ sự cố được giao cho mình hoặc do mình ghi nhận. Không hiện sự cố của người khác;
   // xem toàn bộ thì vào module Bảo trì.
   const sameUser = (left: string | undefined, right: string) => left?.toLowerCase() === right.toLowerCase();
@@ -431,11 +505,15 @@ export default async function TenantPortalPage() {
   const displayName = principal.displayName || 'Quản trị viên';
 
   const workClauses: ReactNode[] = [
+    ...(todayEvents.length > 0 ? [<><Strong>{todayEvents.length} lịch</Strong></>] : []),
     ...(procedure
       ? [<><Strong>{actionable.length} hồ sơ</Strong> quy trình chờ bạn thao tác</>]
       : []),
     ...(hrmTasksTotal > 0
       ? [<><Strong>{hrmTasksTotal} đơn từ</Strong> Nhân sự chờ bạn duyệt</>]
+      : []),
+    ...(myLetters.length > 0
+      ? [<><Strong>{myLetters.length} công văn</Strong> chờ bạn xử lý</>]
       : []),
     ...(workspace
       ? [<><Strong>{workToDo.length} công việc</Strong> cần xử lý</>]
@@ -569,6 +647,32 @@ export default async function TenantPortalPage() {
         </div>
       </section>
 
+      {calendar || workspace ? (
+        <CollapsibleGroup
+          title="Lịch hôm nay"
+          count={todayEvents.length}
+          tone="bg-sky-100 text-sky-700"
+          icon={<CalendarCardIcon />}
+        >
+          {todayEvents.length > 0 ? (
+            <GroupTable columns="22px 190px minmax(220px,1fr) 220px" headings={['GIỜ', 'NỘI DUNG', 'ĐỊA ĐIỂM']}>
+              {todayEvents.map((event) => (
+                <GroupRow key={event.key} columns="22px 190px minmax(220px,1fr) 220px" href={event.href}>
+                  <Dot className="bg-sky-400 shadow-[0_0_0_4px_rgba(56,189,248,.12)]" />
+                  <Cell muted>
+                    {event.allDay ? 'Cả ngày' : eventTime(event.startAt, event.endAt)}
+                  </Cell>
+                  <Cell strong title={event.title}>{event.title}</Cell>
+                  <Cell small title={event.place}>{event.place ?? '—'}</Cell>
+                </GroupRow>
+              ))}
+            </GroupTable>
+          ) : (
+            <Empty>Hôm nay bạn không có lịch.</Empty>
+          )}
+        </CollapsibleGroup>
+      ) : null}
+
       {has('hrm') ? (
         <CollapsibleGroup
           title="Đơn từ cần bạn duyệt"
@@ -685,6 +789,50 @@ export default async function TenantPortalPage() {
             </GroupTable>
           ) : (
             <Empty>Không có hồ sơ nào chờ bạn thao tác.</Empty>
+          )}
+        </CollapsibleGroup>
+      ) : null}
+
+      {letters ? (
+        <CollapsibleGroup
+          title="Công văn chờ bạn xử lý"
+          count={myLetters.length}
+          tone="bg-blue-100 text-blue-800"
+          icon={<CorrespondenceCardIcon />}
+        >
+          {myLetters.length > 0 ? (
+            <GroupTable
+              columns="22px minmax(220px,1fr) 130px 190px 110px 150px"
+              headings={['TRÍCH YẾU', 'SỐ', 'NƠI GỬI', 'HẠN', 'BƯỚC']}
+              footer={
+                myLetters.length > GROUP_ROWS ? (
+                  <a href="/modules/correspondence#mine" className="font-semibold text-blue-700 hover:text-blue-800">
+                    Xem đủ {myLetters.length} công văn
+                  </a>
+                ) : undefined
+              }
+            >
+              {myLetters.slice(0, GROUP_ROWS).map((letter) => (
+                <GroupRow
+                  key={letter.id}
+                  columns="22px minmax(220px,1fr) 130px 190px 110px 150px"
+                  href={`/modules/correspondence#letters/${encodeURIComponent(letter.id)}`}
+                >
+                  <Dot className="bg-amber-500 shadow-[0_0_0_4px_rgba(245,158,11,.12)]" />
+                  <Cell strong title={letter.subject}>{letter.subject}</Cell>
+                  <Cell muted title={letter.displayNo}>{letter.displayNo}</Cell>
+                  <Cell small title={letter.senderOrg}>{letter.senderOrg}</Cell>
+                  <Cell small>
+                    <span className={letter.dueOn && letter.dueOn < today ? 'font-semibold text-red-600' : undefined}>
+                      {formatTaskDate(letter.dueOn)}
+                    </span>
+                  </Cell>
+                  <Cell small title={letter.stageLabel}>{letter.stageLabel}</Cell>
+                </GroupRow>
+              ))}
+            </GroupTable>
+          ) : (
+            <Empty>Không có công văn nào chờ bạn xử lý.</Empty>
           )}
         </CollapsibleGroup>
       ) : null}
