@@ -1,7 +1,7 @@
 'use client';
 
 import type { WorkItem } from '@enterprise-platform/contracts-workspace';
-import { ArrowLeft, Plus, X } from 'lucide-react';
+import { ArrowLeft, History, Plus, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -31,9 +31,13 @@ export interface WorkItemDialogProps {
   readonly overlayClassName?: string;
   /**
    * Hiện ngay tại chỗ như một trang, KHÔNG phải hộp nổi: không lớp phủ, không cổng ra `document.body`, không đóng khi bấm nền hay
-   * Esc, không nút đóng. Dùng cho khung chi tiết công việc của trợ lý máy tính. Mặc định `false`: hộp nổi như cũ.
+   * Esc; chỉ có nút X khi truyền `onDismiss`. Dùng cho khung chi tiết công việc của trợ lý máy tính. Mặc định `false`: hộp nổi như cũ.
    */
   readonly inline?: boolean;
+  /**
+   * Chỉ dạng trang: có thì dải đầu có nút X để đóng khung chứa trang (khung chi tiết của trợ lý: báo app thu khung). Vắng thì không có X.
+   */
+  readonly onDismiss?: () => void;
 }
 
 /**
@@ -53,9 +57,12 @@ export function WorkItemDialog({
   aside,
   overlayClassName,
   inline = false,
+  onDismiss,
 }: WorkItemDialogProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  // Dạng trang hẹp (khung chi tiết của trợ lý): cột lịch sử hoạt động ẩn, nút "Lịch sử" ở dải đầu mở nó thành ngăn trượt bên phải.
+  const [asideOpen, setAsideOpen] = useState(false);
 
   useEffect(() => {
     // Dạng trang không có gì để đóng bằng Esc.
@@ -81,7 +88,7 @@ export function WorkItemDialog({
       onMouseDown={inline ? undefined : onClose}
     >
       <div
-        className={inline ? `${styles.itemDialog} ${styles.itemDialogInline}` : styles.itemDialog}
+        className={inline ? `${styles.itemDialog} ${styles.itemDialogInline}${asideOpen ? ` ${styles.itemDialogAsideOpen}` : ''}` : styles.itemDialog}
         // Dạng trang không chặn thao tác ngoài nó nên không phải hộp thoại modal.
         role={inline ? 'region' : 'dialog'}
         aria-modal={inline ? undefined : true}
@@ -104,6 +111,33 @@ export function WorkItemDialog({
             </Tooltip>
           ) : null}
           <span className={styles.itemDialogHeading}>{heading}</span>
+          {inline ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={`${styles.itemDialogAsideToggle} flex-none bg-white/15 font-semibold text-white hover:bg-white/25 hover:text-white`}
+              aria-expanded={asideOpen}
+              aria-controls="work-item-dialog-aside"
+              onClick={() => setAsideOpen((open) => !open)}
+            >
+              <History size={15} aria-hidden /> {asideOpen ? 'Ẩn lịch sử' : 'Lịch sử'}
+            </Button>
+          ) : null}
+          {inline && onDismiss ? (
+            <Tooltip content="Đóng khung chi tiết">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="flex-none bg-white/15 text-white hover:bg-white/25 hover:text-white"
+                aria-label="Đóng khung chi tiết"
+                onClick={onDismiss}
+              >
+                <X size={16} />
+              </Button>
+            </Tooltip>
+          ) : null}
           {inline ? null : (
             <Tooltip content="Đóng (Esc)">
               <Button
@@ -121,7 +155,9 @@ export function WorkItemDialog({
         </header>
         <div className={styles.itemDialogBody}>
           <div className={styles.itemDialogMain}>{children}</div>
-          <aside className={styles.itemDialogAside}>{aside}</aside>
+          <aside id={inline ? 'work-item-dialog-aside' : undefined} className={styles.itemDialogAside}>
+            {aside}
+          </aside>
         </div>
       </div>
     </div>

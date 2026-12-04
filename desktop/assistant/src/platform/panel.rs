@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
-use erp_assistant::split::window_min_logical;
+use erp_assistant::split::{split_gap, window_min_logical, DETAIL_RATIO_DEFAULT};
 use erp_assistant::log;
 use erp_assistant::panel::{layout, ChatView, Panel};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::{Window, WindowBuilder, WindowId};
+use tao::window::{CursorIcon, Window, WindowBuilder, WindowId};
 use windows::Win32::Foundation::HWND;
 use wry::{WebContext, WebView};
 
@@ -21,6 +21,10 @@ use super::{webview, winsys, Remote, UserEvent};
 
 /// Chờ trang chat báo sẵn sàng tối đa chừng này sau khi giao địa chỉ; quá thì hiện thẻ "không tải được".
 const CHAT_LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Màu nền cửa sổ (chỉ lộ ra ở thanh chia giữa khung chi tiết và khung chat, dải viền trên): đúng màu `--line-strong` của trang nội bộ.
+/// Trợ lý luôn tông sáng như web ERP, không theo chế độ tối của Windows.
+const SPLITTER_COLOR: (u8, u8, u8, u8) = (0xe1, 0xe4, 0xea, 255);
 
 pub struct PanelWindow {
     window: Window,
@@ -40,6 +44,12 @@ pub struct PanelWindow {
     /// Bề rộng cửa sổ ngay sau khi mở rộng và bề rộng khung chat trước khi mở rộng (để thu về đúng như cũ).
     expanded_total: i32,
     chat_before: i32,
+    /// Phần bề ngang của khung chi tiết đang dùng (giữ khi người dùng đổi cỡ cửa sổ; đổi khi kéo thanh chia).
+    ratio: f64,
+    /// Đang chạy hiệu ứng mở/đóng: bề rộng THẬT của trang chi tiết (trang giữ bề rộng này và trượt từ mép trái, `detail_w` là phần lộ ra).
+    slide: Option<i32>,
+    /// Đã bỏ chọn công việc nhưng cửa sổ còn đang thu về: giữ trang hiện để nó trượt ra, xong mới ẩn và về trang trống (`end_split`).
+    detail_closing: bool,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
     /// Đoạn cần mở khi trang chat sẵn sàng.
@@ -65,6 +75,7 @@ impl PanelWindow {
             .build(target)
             .map_err(|error| format!("không tạo được khung: {error}"))?;
         winsys::round_corners(HWND(window.hwnd() as *mut _));
+        window.set_background_color(Some(SPLITTER_COLOR));
         let mut context = WebContext::new(Some(data_dir.join("webview")));
         let size = window.inner_size();
         let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0).internal;
@@ -82,6 +93,9 @@ impl PanelWindow {
             detail_w: 0,
             expanded_total: 0,
             chat_before: 0,
+            ratio: DETAIL_RATIO_DEFAULT,
+            slide: None,
+            detail_closing: false,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
             base: base.to_owned(),
@@ -116,10 +130,37 @@ impl PanelWindow {
         (size.width as i32, size.height as i32)
     }
 
-    /// Cỡ phần khung chat (không tính khung chi tiết): thứ được nhớ theo màn hình/DPI.
+    /// Cỡ phần khung chat (không tính khung chi tiết và thanh chia): thứ được nhớ theo màn hình/DPI.
     pub fn chat_size(&self) -> (i32, i32) {
         let (w, h) = self.size();
-        ((w - self.detail_w).max(1), h)
+        let gap = if self.detail_w > 0 { split_gap(self.window.scale_factor()) } else { 0 };
+        ((w - self.detail_w - gap).max(1), h)
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.window.scale_factor()
+    }
+
+    pub fn ratio(&self) -> f64 {
+        self.ratio
+    }
+
+    pub fn set_ratio(&mut self, ratio: f64) {
+        self.ratio = ratio;
+    }
+
+    /// Vùng thanh chia đang hiện (vật lý, trong vùng khách), nếu cửa sổ đang ở dạng hai khung và khung chi tiết đang hiện.
+    pub fn splitter(&self, panel: &Panel, chat: &ChatView) -> Option<Rect> {
+        if self.detail.is_none() || !panel.detail_open(self.detail_started) || !(panel.chat_shown(chat) && self.chat.is_some()) {
+            return None;
+        }
+        let scale = self.window.scale_factor();
+        layout(self.size(), scale, top_inset(scale), true, self.detail_w).splitter
+    }
+
+    /// Con trỏ chuột: mũi tên hai chiều khi nằm trên thanh chia (hoặc đang kéo).
+    pub fn set_split_cursor(&self, on: bool) {
+        self.window.set_cursor_icon(if on { CursorIcon::ColResize } else { CursorIcon::Default });
     }
 
     pub fn detail_w(&self) -> i32 {
@@ -135,18 +176,50 @@ impl PanelWindow {
     }
 
     /// Cửa sổ sang dạng hai khung: `detail_w` là bề rộng khung chi tiết, `total` bề rộng cửa sổ vừa đặt, `chat_before` bề rộng khung chat trước đó.
-    pub fn begin_split(&mut self, detail_w: i32, total: i32, chat_before: i32) {
+    /// CHƯA nâng cỡ tối thiểu (`lock_split_min`): nâng khi cửa sổ còn hẹp thì Windows nới ngay sang phải, cửa sổ giật.
+    pub fn begin_split(&mut self, detail_w: i32, total: i32, chat_before: i32, ratio: f64) {
         self.detail_w = detail_w;
+        self.ratio = ratio;
         self.expanded_total = total;
         self.chat_before = chat_before;
+    }
+
+    /// Cửa sổ đã ở dạng hai khung (sau hiệu ứng): cỡ tối thiểu đủ cho hai khung.
+    pub fn lock_split_min(&self) {
         self.set_min_size(true);
     }
 
-    /// Về một khung (chưa/không đặt lại cỡ cửa sổ).
+    /// Về một khung (chưa/không đặt lại cỡ cửa sổ). Trang chi tiết đang chờ trượt ra thì giờ mới ẩn và về trang trống.
     pub fn end_split(&mut self) {
         self.detail_w = 0;
         self.expanded_total = 0;
+        self.slide = None;
         self.set_min_size(false);
+        if self.detail_closing {
+            self.detail_closing = false;
+            if let Some(view) = &self.detail {
+                let _ = view.set_visible(false);
+                let _ = view.load_url("about:blank");
+            }
+        }
+    }
+
+    /// Bắt đầu/kết thúc hiệu ứng trượt của trang chi tiết (`Some(bề rộng thật)`).
+    pub fn set_slide(&mut self, full: Option<i32>) {
+        self.slide = full;
+    }
+
+    /// Cỡ tối thiểu về một khung ngay (trước khi thu cửa sổ bằng hiệu ứng).
+    pub fn unlock_split_min(&self) {
+        self.set_min_size(false);
+    }
+
+    /// Đặt chỗ và cỡ trong MỘT lần gọi (khung hình của hiệu ứng): đặt riêng cỡ rồi chỗ thì cạnh phải nhảy qua lại.
+    pub fn place_frame(&self, rect: Rect) {
+        let inner = self.window.inner_size();
+        let outer = self.window.outer_size();
+        let (dw, dh) = (outer.width as i32 - inner.width as i32, outer.height as i32 - inner.height as i32);
+        winsys::set_window_rect(self.hwnd(), Rect::new(rect.x, rect.y, rect.w.max(1) + dw.max(0), rect.h.max(1) + dh.max(0)));
     }
 
     /// Người dùng đổi cỡ khi đang mở hai khung: cập nhật bề rộng khung chi tiết.
@@ -221,8 +294,14 @@ impl PanelWindow {
         let _ = self.internal.set_bounds(webview::bounds(l.internal));
         // Khung chi tiết bên trái: chỉ hiện khi trang chat chiếm phần thân, cửa sổ đang ở dạng hai khung và trang đã sẵn sàng.
         if let Some(detail) = &self.detail {
-            match l.detail.filter(|_| chat_shown && panel.detail_open(self.detail_started)) {
+            let wanted = panel.detail_open(self.detail_started) || self.detail_closing;
+            match l.detail.filter(|_| chat_shown && wanted) {
                 Some(rect) => {
+                    // Đang trượt: trang giữ bề rộng thật, mép phải bám thanh chia (phần bên trái nằm ngoài cửa sổ).
+                    let rect = match self.slide {
+                        Some(full) if full > rect.w => Rect::new(rect.right() - full, rect.y, full, rect.h),
+                        _ => rect,
+                    };
                     let _ = detail.set_bounds(webview::bounds(rect));
                     let _ = detail.set_visible(true);
                 }
@@ -273,6 +352,7 @@ impl PanelWindow {
     /// Nạp trang chi tiết (địa chỉ cùng gốc ERP, dùng chung phiên đăng nhập với chat). Chờ `ready` tối đa như trang chat.
     pub fn detail_load(&mut self, url: &str) {
         if let Some(view) = &self.detail {
+            self.detail_closing = false;
             self.detail_started = true;
             self.detail_deadline = Some(Instant::now() + CHAT_LOAD_TIMEOUT);
             if let Err(error) = view.load_url(url) {
@@ -291,10 +371,15 @@ impl PanelWindow {
         self.detail_started
     }
 
-    /// Đóng trang chi tiết: về trang trống (giải phóng bộ nhớ của trang), ẩn.
+    /// Đóng trang chi tiết: về trang trống (giải phóng bộ nhớ của trang), ẩn. Cửa sổ còn ở dạng hai khung thì chờ thu xong (`end_split`)
+    /// để trang trượt ra cùng hiệu ứng, không biến mất để lộ nền trống.
     pub fn close_detail(&mut self) {
         self.detail_started = false;
         self.detail_deadline = None;
+        if self.detail_w > 0 && self.detail.is_some() && self.window.is_visible() {
+            self.detail_closing = true;
+            return;
+        }
         if let Some(view) = &self.detail {
             let _ = view.set_visible(false);
             let _ = view.load_url("about:blank");

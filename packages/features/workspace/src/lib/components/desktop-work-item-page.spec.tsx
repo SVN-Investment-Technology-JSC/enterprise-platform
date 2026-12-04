@@ -183,6 +183,9 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
       type: 'open-external',
       url: `/modules/workspace?project=p-1#projects/work-item/${ID}`,
     });
+    // Nút X trên dải xanh: nhờ app thu khung chi tiết.
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng khung chi tiết' }));
+    expect(host.ofType('back')).toEqual([{ type: 'back' }]);
     unmount();
     expect(api.setRedirectOnUnauthenticated).toHaveBeenLastCalledWith(true);
   });
@@ -193,6 +196,7 @@ describe('trang chi tiết công việc của trợ lý /modules/workspace/deskt
     render(<DesktopWorkItemPage workItemId={ID} search="" />);
     await screen.findByRole('region', { name: 'CV002 · Khảo sát hiện trường' });
     expect(host.posted).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Đóng khung chi tiết' })).toBeNull();
   });
 
   it.each([

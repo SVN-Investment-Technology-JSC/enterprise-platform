@@ -2,7 +2,7 @@
 
 import type { ChatAttachmentView, ChatMessageView, ChatReaction } from '@enterprise-platform/contracts-chat';
 import { sendRealtime, toast, useRealtimeEvent } from '@enterprise-platform/shared-ui';
-import { ArrowDown, ArrowLeft, ExternalLink, PanelLeftOpen, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ExternalLink, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChatApiError } from './chat-api';
 import { useChat } from './chat-context';
@@ -62,7 +62,7 @@ function newClientId(): string {
  * trang công việc. Mở luồng là đã đọc.
  */
 export function WorkThreadView({ workItemId, item, onBack }: { workItemId: string; item: WorkInboxItem | undefined; onBack: () => void }) {
-  const { me, work, openDirect, open, workDetail } = useChat();
+  const { me, work, openDirect, open } = useChat();
   /**
    * Khung đang ẩn (cửa sổ chat của trợ lý máy tính chạy nền): tải luồng là máy chủ ghi "đã đọc", nên có tin mới thì CHỈ ghi nhớ, đợi
    * hiện lại mới tải. Khung nổi trên web luôn bị gỡ khỏi màn hình khi đóng nên không vướng chuyện này.
@@ -462,19 +462,6 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
             <strong title={title}>{title}</strong>
             {subtitle ? <span title={subtitle}>{subtitle}</span> : null}
           </div>
-          {workDetail && entityType === 'work_item' ? (
-            // Chỉ trong trợ lý: bật/tắt khung chi tiết công việc bên trái (chat chung của dự án không có công việc nên không có nút).
-            <button
-              type="button"
-              className={workDetail.openId === workItemId ? `${styles.detailToggle} ${styles.detailToggleActive}` : styles.detailToggle}
-              aria-pressed={workDetail.openId === workItemId}
-              title={workDetail.openId === workItemId ? 'Ẩn khung chi tiết công việc' : 'Xem chi tiết công việc'}
-              onClick={() => workDetail.toggle(workItemId)}
-            >
-              <PanelLeftOpen aria-hidden="true" />
-              {workDetail.openId === workItemId ? 'Ẩn chi tiết' : 'Chi tiết'}
-            </button>
-          ) : null}
           <ChatReminders
             adapter={reminderAdapter}
             open={remindersOpen}
