@@ -319,6 +319,21 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   và khi cài ngầm; tự cập nhật không tạo lại nếu người dùng đã xoá; chạy shortcut khi trợ lý đang chạy → bản đang chạy đưa biểu tượng
   về chỗ nhìn thấy và sổ khung. Gỡ cài đặt xoá cả shortcut Desktop.
 
+#### Khung chi tiết công việc (bên trái tab Chat công việc)
+
+- Trang chat (`/desktop/chat?embed=1`) gửi `{type:'work-detail', workItemId: string|null}` mỗi khi cuộc chat CÔNG VIỆC đang chọn đổi
+  (`null` hoặc vắng `workItemId` = bỏ chọn). `workItemId` chỉ gồm `A-Z a-z 0-9 - _ . : ~ @` (tối đa 128 ký tự), sai dạng thì app bỏ tin.
+- App mở **hai khung**: panel mở rộng sang TRÁI (giữ nguyên cạnh phải; sát mép trái hoặc màn hình hẹp thì kẹp trong vùng làm việc) thành
+  trái = chi tiết công việc, phải = khung chat như cũ. Thanh tab ở trên trải suốt cả hai khung. Chi tiết là một WebView riêng nạp
+  `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup, tải tệp,
+  `open-external`, `session-expired` như chat). Cầu nối của trang chi tiết: `ready` (bắt buộc: app chỉ mở rộng cửa sổ sau `ready`),
+  `open-external`, `session-expired`. Quá 25 giây chưa `ready` thì app bỏ qua và khung chat vẫn dùng bình thường ở một khung.
+- Bề rộng mặc định khung chi tiết 420px logic (tối thiểu 280); khung chat giữ bề rộng đã nhớ (tối thiểu 360). Người dùng kéo đổi cỡ khi
+  đang hai khung thì khung chi tiết giữ bề rộng, khung chat nhận phần còn lại; cỡ được nhớ theo màn hình/DPI là cỡ của khung chat.
+- Nút "Chi tiết công việc" trên thanh tab ẩn/hiện khung này (nhớ trong cài đặt, mặc định hiện). Bỏ chọn công việc, đổi sang tab Chat nội
+  bộ/Thông báo, thu khung, hay ẩn bằng nút: khung chi tiết đóng và panel thu về đúng bề rộng cũ. Quay lại tab Chat công việc thì mở lại.
+- Gỡ liên kết/chuyển tài khoản: khung chi tiết bị bỏ cùng phiên web cũ.
+
 ### 5e. Tự cập nhật
 
 - Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
