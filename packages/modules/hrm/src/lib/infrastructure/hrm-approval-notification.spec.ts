@@ -26,6 +26,20 @@ describe('approvalRequestedEvent', () => {
     });
   });
 
+  it('thêm ngày giờ của đơn vào câu thông báo khi có', () => {
+    const event = approvalRequestedEvent({
+      tenantId: TENANT,
+      requestId: 'request-1',
+      requestKind: 'ot',
+      employeeName: 'Lê Minh An',
+      actorUserId: 'user-a',
+      detail: 'thứ Năm 12/03, 18:00–21:00 (3 giờ)',
+    });
+    expect(event.payload.summary).toBe(
+      'Đơn làm thêm giờ của Lê Minh An đang chờ bạn phê duyệt: thứ Năm 12/03, 18:00–21:00 (3 giờ).',
+    );
+  });
+
   it('maps every request kind to the permission its approve endpoint requires', () => {
     expect(HRM_APPROVAL_PERMISSIONS).toEqual({
       leave: 'hrm.request.approve',

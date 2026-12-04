@@ -46,6 +46,8 @@ export interface ApprovalRequestedEventInput {
   readonly recipientUserIds?: readonly string[];
   /** Mọi cấp trên của chủ đơn; chỉ người trong số này giữ quyền duyệt mới được báo. */
   readonly scopeUserIds?: readonly string[];
+  /** Ngày giờ của đơn (`approvalDetail`), nối vào cuối câu thông báo. */
+  readonly detail?: string;
 }
 
 /**
@@ -83,7 +85,7 @@ export function approvalRequestedEvent(input: ApprovalRequestedEventInput) {
         { assigned: input.recipientUserIds ?? [], superiors: input.scopeUserIds ?? [] },
         input.actorUserId,
       ),
-      summary: `Đơn ${REQUEST_LABELS[input.requestKind]} của ${input.employeeName} đang chờ bạn phê duyệt.`,
+      summary: `Đơn ${REQUEST_LABELS[input.requestKind]} của ${input.employeeName} đang chờ bạn phê duyệt${input.detail ? `: ${input.detail}` : ''}.`,
       actorUserId: input.actorUserId,
     },
   });
