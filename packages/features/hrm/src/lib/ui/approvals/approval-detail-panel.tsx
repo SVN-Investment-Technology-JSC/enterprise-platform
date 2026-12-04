@@ -46,6 +46,7 @@ import { OnBehalfName } from '../on-behalf-name';
 import { requestProjectName } from '../request-project-info';
 import { OT_NEXT_DAY_REST_UNKNOWN, OT_NEXT_DAY_REST_LABELS, otRequestView } from '../../ot-request-view';
 import { OtRangesTable } from '../ot-ranges-table';
+import { approvalFactFields, useApprovalFacts } from './use-approval-facts';
 
 /** "26/11/2026 17:00 -> 27/11/2026 03:00" đọc thành "... đến ...". */
 const readable = (text: string) => text.replace(/ -> /g, ' đến ');
@@ -214,6 +215,7 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
   const { row, progress, onRevise } = props;
   const [revising, setRevising] = useState(false);
   useEffect(() => setRevising(Boolean(props.autoRevise)), [row?.key, props.autoRevise]);
+  const facts = useApprovalFacts(row, props.canDecide || props.canProcedure, props.threadRefresh);
 
   if (!row) return null;
 
@@ -376,6 +378,11 @@ export function ApprovalDetailPanel(props: ApprovalDetailPanelProps) {
                 </Field>
               );
             })}
+            {approvalFactFields(facts, otView?.totalMinutes).map(([label, value]) => (
+              <Field key={label} label={label} wide>
+                {value}
+              </Field>
+            ))}
             {row.attachmentFileId ? (
               <Field label="Tệp đính kèm" wide>
                 <button

@@ -186,8 +186,16 @@ export async function employedEmployeeIds(
 
 const MAX_BLOCKER_ITEMS = 200;
 
+/** Loại ngày bất thường trong câu cảnh báo: mỗi ngày tính một loại, theo thứ tự này. */
+const ABNORMAL_LABELS: readonly [string, string][] = [
+  ['MISSING_CHECK_OUT', 'thiếu chấm ra'],
+  ['MISSING_CHECK_IN', 'thiếu chấm vào'],
+  ['NO_ATTENDANCE', 'không có dữ liệu chấm'],
+];
+
 interface DayProblems {
-  abnormal: { days: number; employees: number; items: HrmMonthCloseItem[] };
+  /** Ngày bất thường hoặc không có dữ liệu chấm mà tính 0 công; `types` đếm đủ mọi ngày, không chỉ các ngày có trong `items`. */
+  abnormal: { days: number; employees: number; items: HrmMonthCloseItem[]; types: Map<string, number> };
   unscheduled: { days: number; employees: number; items: HrmMonthCloseItem[] };
 }
 
@@ -200,7 +208,7 @@ async function dayProblems(
   today: string,
 ): Promise<DayProblems> {
   const out: DayProblems = {
-    abnormal: { days: 0, employees: 0, items: [] },
+    abnormal: { days: 0, employees: 0, items: [], types: new Map() },
     unscheduled: { days: 0, employees: 0, items: [] },
   };
   if (range.from > today) return out;
@@ -217,22 +225,26 @@ async function dayProblems(
     let unscheduled = 0;
     for (const [date, day] of Object.entries(e.days)) {
       const bucket =
-        day.status === 'ABNORMAL'
+        (day.status === 'ABNORMAL' || day.status === 'ABSENT') && day.workdayUnits === 0
           ? out.abnormal
           : day.status === 'NO_SCHEDULE' && day.anomalies.includes('NO_SHIFT')
             ? out.unscheduled
             : null;
       if (!bucket) continue;
       bucket.days++;
-      if (day.status === 'ABNORMAL') abnormal++;
-      else unscheduled++;
+      const codes = day.status === 'ABSENT' ? ['NO_ATTENDANCE'] : [...day.anomalies];
+      if (bucket === out.abnormal) {
+        abnormal++;
+        const type = ABNORMAL_LABELS.find(([code]) => codes.includes(code))?.[1] ?? 'lỗi khác';
+        out.abnormal.types.set(type, (out.abnormal.types.get(type) ?? 0) + 1);
+      } else unscheduled++;
       if (bucket.items.length < MAX_BLOCKER_ITEMS)
         bucket.items.push({
           employeeId: e.employeeId,
           employeeCode: e.employeeCode,
           employeeName: e.employeeName,
           date,
-          codes: [...day.anomalies],
+          codes,
         });
     }
     if (abnormal) out.abnormal.employees++;
@@ -247,8 +259,9 @@ async function lockBlockers(
   range: MonthRange,
   periods: MonthPeriods,
   today: string,
-): Promise<HrmMonthCloseBlocker[]> {
+): Promise<{ blockers: HrmMonthCloseBlocker[]; warnings: HrmMonthCloseBlocker[] }> {
   const out: HrmMonthCloseBlocker[] = [...overlapBlocker(range, periods.others)];
+  const warnings: HrmMonthCloseBlocker[] = [];
   if (range.to >= today)
     out.push({
       code: 'MONTH_NOT_ENDED',
@@ -271,8 +284,19 @@ async function lockBlockers(
         count: problems.unscheduled.days,
         items: problems.unscheduled.items,
       });
+    const { days, employees, items, types } = problems.abnormal;
+    if (days)
+      warnings.push({
+        code: 'ABNORMAL_DAYS',
+        message: `${days} ngày bất thường của ${employees} nhân viên sẽ tính 0 công: ${[...types]
+          .sort((a, b) => b[1] - a[1])
+          .map(([type, count]) => `${count} ngày ${type}`)
+          .join(', ')}`,
+        count: days,
+        items,
+      });
   }
-  return out;
+  return { blockers: out, warnings };
 }
 
 /** Trạng thái chốt của tháng và những việc còn vướng (chỉ đọc, không tạo kỳ công). */
@@ -302,11 +326,9 @@ export async function monthCloseState(
     ...overlapBlocker(range, periods.others),
     ...(month.state === 'REQUESTS_CLOSED' ? [] : await pendingRequestBlockers(db, tenant, range)),
   ];
-  return {
-    month,
-    blockersForRequests,
-    blockersForLock: options.lockBlockers === false ? [] : await lockBlockers(db, tenant, range, periods, today),
-  };
+  if (options.lockBlockers === false) return { month, blockersForRequests, blockersForLock: [] };
+  const { blockers, warnings } = await lockBlockers(db, tenant, range, periods, today);
+  return { month, blockersForRequests, blockersForLock: blockers, warningsForLock: warnings };
 }
 
 function blocked(message: string, blockers: readonly HrmMonthCloseBlocker[]): ConflictException {
@@ -350,7 +372,7 @@ export async function closeMonth(
   const period = await ensureMonthPeriod(db, tenant, range);
   if (period.status === 'LOCKED')
     throw new ConflictException(`Tháng ${label(range.month)} đã chốt công`);
-  const blockers = await lockBlockers(db, tenant, range, { exact: period, others: [] }, today);
+  const { blockers } = await lockBlockers(db, tenant, range, { exact: period, others: [] }, today);
   if (blockers.length) throw blocked('Chưa thể chốt công', blockers);
   // Chốt đơn từ đã tính công của tháng, và từ đó mọi thay đổi dữ liệu đầu vào (đơn từ, chấm công, lịch làm việc) đều bị chặn hoặc đặt lại
   // `calculated_at`. Còn `calculated_at` nghĩa là bảng công đang khớp dữ liệu: chốt công chỉ khoá và chốt quỹ nghỉ bù, không tính lại.

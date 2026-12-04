@@ -1,10 +1,10 @@
-import { groupFirst, overtimeBriefItems } from './approval-brief';
+import { briefItems, groupFirst } from './approval-brief';
 import type { ActionAbility, Row } from './approvals-model';
 
 const row = (id: string, extra: Record<string, unknown> = {}): Row =>
   ({ id, key: `OT:${id}`, status: 'PENDING', source: { kind: 'OT' }, employeeName: `Người ${id}`, ...extra }) as unknown as Row;
 
-describe('overtimeBriefItems', () => {
+describe('briefItems', () => {
   it('chỉ lấy đơn làm thêm giờ đang chờ chính người dùng, duyệt trực tiếp hoặc qua quy trình', () => {
     const ability: ActionAbility = {
       eligible: (r) => r.id !== 'other' && r.id !== 'procedure',
@@ -17,17 +17,23 @@ describe('overtimeBriefItems', () => {
       row('done', { status: 'APPROVED' }),
       row('leave', { source: { kind: 'LEAVE' } }),
     ];
-    expect(overtimeBriefItems(rows, ability).map((item) => item.id)).toEqual(['direct', 'procedure']);
+    expect(briefItems(rows, ability, 'OT').map((item) => item.id)).toEqual(['direct', 'procedure']);
   });
 
   it('số phút là của cả đơn; API cũ chưa có totalMinutes thì dùng plannedMinutes', () => {
     const ability: ActionAbility = { eligible: () => true, procedureActionable: () => false };
     const rows = [row('a', { plannedMinutes: 120, totalMinutes: 480 }), row('b', { plannedMinutes: 120 }), row('c')];
-    expect(overtimeBriefItems(rows, ability)).toEqual([
+    expect(briefItems(rows, ability, 'OT')).toEqual([
       { id: 'a', minutes: 480, label: 'Người a' },
       { id: 'b', minutes: 120, label: 'Người b' },
       { id: 'c', minutes: 0, label: 'Người c' },
     ]);
+  });
+
+  it('đơn công tác không tính giờ', () => {
+    const ability: ActionAbility = { eligible: () => true, procedureActionable: () => false };
+    const rows = [row('ot'), row('trip', { source: { kind: 'BUSINESS_TRIP' } })];
+    expect(briefItems(rows, ability, 'BUSINESS_TRIP')).toEqual([{ id: 'trip', label: 'Người trip' }]);
   });
 });
 
