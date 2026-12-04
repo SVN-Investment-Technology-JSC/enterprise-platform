@@ -86,6 +86,11 @@ import type {
   ProjectCodePreview,
   ProjectCodeSettings,
   SaveWorkspaceLabelSettingsRequest,
+  CustomReportDocument,
+  CustomReportListItem,
+  CustomReportParams,
+  CustomReportSettingsView,
+  SaveCustomReportSettingsRequest,
   WorkspaceLabelSettingsView,
   ProjectTypeOption,
   RecurrenceScope,
@@ -1271,6 +1276,26 @@ export const loadLabelSettings = () =>
 
 export const saveLabelSettings = (body: SaveWorkspaceLabelSettingsRequest) =>
   request<WorkspaceLabelSettingsView>('/label-settings', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Báo cáo riêng của công ty (đã bật cho tenant và người dùng được xem); nội dung từng báo cáo do server dựng. */
+export const loadCustomReports = async () =>
+  (await request<{ items: readonly CustomReportListItem[] }>('/custom-reports', { cache: 'no-store' })).items;
+
+export const loadCustomReport = (key: string, params: CustomReportParams = {}) => {
+  const query = new URLSearchParams();
+  if (params.from) query.set('from', params.from);
+  if (params.to) query.set('to', params.to);
+  if (params.projectIds) query.set('projectIds', params.projectIds);
+  if (params.userId) query.set('userId', params.userId);
+  const suffix = query.toString() ? `?${query}` : '';
+  return request<CustomReportDocument>(`/custom-reports/${encodeURIComponent(key)}${suffix}`, { cache: 'no-store' });
+};
+
+export const loadCustomReportSettings = () =>
+  request<CustomReportSettingsView>('/custom-report-settings', { cache: 'no-store' });
+
+export const saveCustomReportSettings = (body: SaveCustomReportSettingsRequest) =>
+  request<CustomReportSettingsView>('/custom-report-settings', { method: 'PUT', body: JSON.stringify(body) });
 
 /** Mã dự kiến của dự án sắp tạo trong nhóm `projectType`; số thật được cấp khi lưu. */
 export const previewProjectCode = (projectType?: string) =>

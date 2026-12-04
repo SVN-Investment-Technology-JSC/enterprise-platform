@@ -1,0 +1,73 @@
+import type { CustomReportDocument } from '@enterprise-platform/contracts-workspace';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as api from '../workspace-api';
+import { downloadReportXlsx } from '../report-xlsx';
+import { CustomReportView } from './custom-report-view';
+
+jest.mock('../workspace-api', () => ({ loadCustomReport: jest.fn() }));
+jest.mock('../report-xlsx', () => ({ downloadReportXlsx: jest.fn() }));
+jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => <input aria-label="ngày" /> }));
+
+const mocked = api as jest.Mocked<typeof api>;
+
+const doc: CustomReportDocument = {
+  key: 'savina-du-an',
+  title: 'Báo cáo Savina',
+  subtitle: 'Tính đến 2026-12-04 · 2 dự án',
+  generatedAt: 'now',
+  blocks: [
+    { type: 'kpis', items: [{ label: 'Việc quá hạn', value: '7', tone: 'bad' }, { label: 'Hoàn thành', value: '1' }] },
+    {
+      type: 'table',
+      title: 'Danh sách dự án',
+      columns: [{ key: 'code', label: 'Mã dự án' }, { key: 'progress', label: 'Tiến độ', format: 'percent', align: 'right' }],
+      rows: [{ code: 'DA-1', progress: 40 }],
+    },
+    { type: 'bars', title: 'Theo tháng', labels: ['T11'], series: [{ name: 'Mới', values: [3] }] },
+    { type: 'text', text: 'Số liệu tạm tính' },
+  ],
+};
+
+afterEach(() => {
+  cleanup();
+  jest.clearAllMocks();
+});
+
+describe('CustomReportView', () => {
+  it('tải đúng báo cáo theo khoá và kỳ, vẽ đủ các loại khối', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="savina-du-an" />);
+    expect(await screen.findByText('Báo cáo Savina')).toBeTruthy();
+    const [key, params] = mocked.loadCustomReport.mock.calls[0];
+    expect(key).toBe('savina-du-an');
+    expect(params?.from).toBeTruthy();
+    expect(params?.to).toBeTruthy();
+    expect(screen.getByText('Tính đến 2026-12-04 · 2 dự án')).toBeTruthy();
+    expect(screen.getByText('Việc quá hạn')).toBeTruthy();
+    expect(screen.getByText('7')).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Mã dự án' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: '40%' })).toBeTruthy();
+    expect(screen.getByLabelText('Theo tháng')).toBeTruthy();
+    expect(screen.getByText('Số liệu tạm tính')).toBeTruthy();
+  });
+
+  it('đổi kỳ thì tải lại; Xuất Excel gửi tài liệu đang xem', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="savina-du-an" />);
+    await screen.findByText('Báo cáo Savina');
+    fireEvent.click(screen.getByRole('button', { name: 'Năm nay' }));
+    await waitFor(() => expect(mocked.loadCustomReport).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
+    expect(downloadReportXlsx).toHaveBeenCalledTimes(1);
+    const [fileName, sheets] = (downloadReportXlsx as jest.Mock).mock.calls[0];
+    expect(fileName).toMatch(/^bao-cao-savina-du-an-\d{8}\.xlsx$/);
+    expect(sheets[0].tables.map((table: { title: string }) => table.title)).toEqual(['Số liệu chính', 'Danh sách dự án', 'Theo tháng']);
+  });
+
+  it('lỗi từ server hiện một dòng báo, không vỡ trang và không cho xuất Excel', async () => {
+    mocked.loadCustomReport.mockRejectedValue(new Error('Báo cáo này không có hoặc chưa được bật cho công ty của bạn.'));
+    render(<CustomReportView reportKey="x" />);
+    expect((await screen.findByRole('alert')).textContent).toContain('chưa được bật');
+    expect((screen.getByRole('button', { name: /Xuất Excel/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

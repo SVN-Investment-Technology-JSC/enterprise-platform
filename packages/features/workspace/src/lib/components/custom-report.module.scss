@@ -1,0 +1,256 @@
+/* Báo cáo riêng của công ty: dải chọn báo cáo, khối số liệu, bảng, biểu đồ cột. Dùng biến màu sẵn có của Workspace. */
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.stripButton {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 8px;
+  background: var(--ep-surface, #fff);
+  color: var(--ept-neutral-700, #334155);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+}
+
+.stripActive {
+  border-color: var(--ept-info-300, #86aef7);
+  background: var(--ept-info-50, #eff6ff);
+  color: var(--ept-info-700, #1d4ed8);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: var(--ep-surface, #fff);
+}
+
+.period {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 8px;
+
+  button {
+    height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-right: 1px solid var(--ept-neutral-200, #e2e8f0);
+    background: transparent;
+    color: var(--ept-neutral-700, #334155);
+    font: inherit;
+    cursor: pointer;
+
+    &:last-child {
+      border-right: 0;
+    }
+  }
+}
+
+.periodActive {
+  background: var(--ept-info-600, #2563eb) !important;
+  color: #fff !important;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.doc {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.sub {
+  margin: 2px 0 0;
+  color: var(--ept-neutral-500, #64748b);
+}
+
+.panel {
+  padding: 14px 16px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: var(--ep-surface, #fff);
+
+  h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.kpi {
+  padding: 12px 14px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: var(--ep-surface, #fff);
+
+  span {
+    display: block;
+    color: var(--ept-neutral-500, #64748b);
+    font-weight: 600;
+  }
+
+  strong {
+    display: block;
+    margin-top: 4px;
+    font-size: 24px;
+    line-height: 1.2;
+  }
+
+  small {
+    display: block;
+    margin-top: 2px;
+    color: var(--ept-neutral-500, #64748b);
+  }
+}
+
+.toneGood strong {
+  color: var(--ept-success-700, #15803d);
+}
+
+.toneWarn strong {
+  color: var(--ept-warning-700, #b45309);
+}
+
+.toneBad {
+  border-color: var(--ept-danger-200, #fecaca);
+  background: var(--ept-danger-50, #fef2f2);
+
+  strong {
+    color: var(--ept-danger-700, #b91c1c);
+  }
+}
+
+.tableWrap {
+  overflow-x: auto;
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  th,
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--ept-neutral-100, #f1f5f9);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    color: var(--ept-neutral-500, #64748b);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+}
+
+.right {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.center {
+  text-align: center !important;
+}
+
+.note {
+  margin: 8px 0 0;
+  color: var(--ept-neutral-500, #64748b);
+}
+
+.bars {
+  display: grid;
+  gap: 10px;
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: minmax(80px, 160px) 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.barTracks {
+  display: grid;
+  gap: 4px;
+}
+
+.barTrack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  i {
+    display: block;
+    height: 10px;
+    min-width: 2px;
+    border-radius: 5px;
+    background: var(--ept-info-500, #3b82f6);
+  }
+
+  span {
+    color: var(--ept-neutral-600, #475569);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--ept-neutral-600, #475569);
+
+  i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 3px;
+  }
+}
+
+.empty {
+  padding: 24px;
+  color: var(--ept-neutral-500, #64748b);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stripButton {
+    transition: none;
+  }
+}

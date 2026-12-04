@@ -64,6 +64,24 @@ export class ReportService {
   constructor(private readonly store: WorkspaceStore) {}
 
   /**
+   * Phạm vi và kỳ cho các báo cáo riêng theo tenant (`custom-reports/`): CÙNG hàng rào với báo cáo chuẩn, nên một báo cáo
+   * riêng không bao giờ thấy dự án người gọi không được xem. `projectIds` đã lọc theo vai, lọc dự án đích danh, nhóm, nhãn.
+   */
+  async customScope(actor: WorkspaceActor, query: ReportQuery) {
+    const { timezone, from, to, today, projectIds, scope } = await this.prepare(actor, query);
+    const userId = scope.level === 'self' ? actor.userId : query.userId?.trim() || undefined;
+    return {
+      timezone,
+      today,
+      fromDay: todayKey(timezone, from),
+      toDay: todayKey(timezone, to),
+      projectIds,
+      level: scope.level,
+      ...(userId ? { userId } : {}),
+    };
+  }
+
+  /**
    * Ba báo cáo cộng khối "Của tôi".
    *
    * Phạm vi được dịch từ vai trò sang điều kiện SQL và nhúng thẳng vào truy
