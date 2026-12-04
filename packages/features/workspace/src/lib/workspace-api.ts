@@ -144,6 +144,15 @@ import { authFetch } from '@enterprise-platform/shared-ui';
 
 const API = '/api/workspace/v1';
 
+/**
+ * Gặp 401 (làm mới phiên đã thất bại) thì mặc định đưa về trang đăng nhập (`/`). Cửa sổ của trợ lý máy tính tắt việc này: app tự xin
+ * phiên mới khi nhận `session-expired`, không để cửa sổ nhỏ nhảy sang trang đăng nhập. Mặc định bật như cũ.
+ */
+let redirectOnUnauthenticated = true;
+export function setRedirectOnUnauthenticated(enabled: boolean): void {
+  redirectOnUnauthenticated = enabled;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // `authFetch` của shared-ui tự gắn cookie phiên và `x-csrf-token`, và tự làm
   // mới phiên một lần khi gặp 401 rồi phát lại request — nên ở đây không tự
@@ -158,7 +167,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   // Làm mới phiên vẫn không cứu được thì mới đưa về trang đăng nhập.
   if (response.status === 401) {
-    window.location.assign('/');
+    if (redirectOnUnauthenticated) window.location.assign('/');
     throw new Error('unauthenticated');
   }
   // 204 không có body; gọi .json() sẽ ném lỗi parse.

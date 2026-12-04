@@ -13839,3 +13839,31 @@ span:has(> .moveOptionRow) {
   flex-direction: column;
   gap: 6px;
 }
+
+/*
+ * Chi tiết công việc dạng TRANG (WorkItemDialog `inline`, khung bên trái của cửa sổ chat trợ lý): nằm trong luồng trang, chiếm trọn
+ * chiều cao khung, không lớp phủ nền tối, không bo góc, không bóng. Đặt cuối tệp để thắng các quy tắc `.itemOverlay`/`.itemDialog`
+ * ở trên (cùng độ ưu tiên) kể cả trong các khối @media.
+ */
+.itemOverlayInline {
+  @include ep-tokens;
+
+  display: flex;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  background: var(--ep-bg);
+  color: var(--ep-text);
+  font-family: var(--ep-font);
+  font-size: var(--fs-body, 14px);
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+.itemDialogInline {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+}
