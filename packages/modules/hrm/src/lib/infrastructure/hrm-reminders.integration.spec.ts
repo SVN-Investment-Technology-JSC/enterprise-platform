@@ -203,13 +203,18 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
     expect(await queueOf(lead)).not.toContain(own);
   });
 
-  it('chạy trong khung 08:00–12:00 ngày làm việc, mỗi ngày một lần', async () => {
+  it('chạy trong khung 08:00–12:00 ngày làm việc, mỗi ngày một tin; lần lỗi được bù trong buổi sáng', async () => {
     await ot(10);
     await pool.query(`INSERT INTO hrm_schema.work_calendar (tenant_id, work_date, day_kind, name) VALUES ($1,'2026-12-08','HOLIDAY','Nghỉ lễ')`, [tenantId]);
     for (const at of ['2026-12-06T02:00:00Z', '2026-12-08T02:00:00Z', '2026-12-09T00:59:00Z', '2026-12-09T05:00:00Z'])
       await runHrmReminders(pool, tenantId, new Date(at));
     expect((await sent()).size).toBe(0);
-    await runHrmReminders(pool, tenantId, new Date('2026-12-09T01:00:00Z'));
+    const broken = { query: async () => Promise.reject(new Error('mất kết nối')) } as unknown as Pool;
+    await expect(runHrmReminders(broken, tenantId, new Date('2026-12-09T01:00:00Z'))).rejects.toThrow('mất kết nối');
+    await runHrmReminders(pool, tenantId, new Date('2026-12-09T01:29:00Z'));
+    expect((await sent()).size).toBe(0);
+    await runHrmReminders(pool, tenantId, new Date('2026-12-09T01:30:00Z'));
+    await runHrmReminders(pool, tenantId, new Date('2026-12-09T02:00:00Z'));
     expect((await sent()).size).toBe(1);
     await runHrmReminders(pool, tenantId, new Date('2026-12-10T01:00:00Z'));
     expect((await pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events WHERE event_type='hrm.approval.reminder'`)).rows[0].n).toBe(2);

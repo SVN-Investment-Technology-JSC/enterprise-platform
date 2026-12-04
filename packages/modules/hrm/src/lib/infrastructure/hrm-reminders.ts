@@ -12,15 +12,19 @@ import { dayKindOf } from './hrm-time.js';
 const REMINDED_KINDS: readonly HrmRequestKind[] = ['leave', 'ot', 'business_trip', 'correction', 'custom'];
 /** Có đơn gửi từ chừng này ngày trước thì mới nhắc. */
 const WAIT_DAYS = 2;
-const lastRun = new Map<string, string>();
+const RUN_INTERVAL_MS = 30 * 60_000;
+const lastRun = new Map<string, number>();
 
-/** Việc nhắc hằng ngày của HRM: mỗi công ty một lần, từ 08:00 đến trước 12:00 giờ Việt Nam, trừ Chủ nhật và ngày nghỉ, lễ. */
+/**
+ * Việc nhắc buổi sáng của HRM: từ 08:00 đến trước 12:00 giờ Việt Nam, trừ Chủ nhật và ngày nghỉ, lễ. Mỗi người chỉ nhận một tin
+ * một ngày (`dailyEventId`), nên quét lại mỗi 30 phút chỉ để bù lần bị lỗi.
+ */
 export async function runHrmReminders(pool: Pool, tenantId: string, now = new Date()): Promise<void> {
   const today = vietnamToday(now);
   const hour = (now.getUTCHours() + 7) % 24;
-  if (hour < 8 || hour >= 12 || lastRun.get(tenantId) === today) return;
+  if (hour < 8 || hour >= 12 || now.getTime() - (lastRun.get(tenantId) ?? 0) < RUN_INTERVAL_MS) return;
   // Đặt mốc trước khi chạy để một lần lỗi không làm tick 1 giây gọi lại liên tục.
-  lastRun.set(tenantId, today);
+  lastRun.set(tenantId, now.getTime());
   if (new Date(`${today}T00:00:00Z`).getUTCDay() === 0) return;
   if (['OFF', 'HOLIDAY'].includes((await dayKindOf(pool, tenantId, today)) ?? '')) return;
   await remindApprovers(pool, tenantId, now);
