@@ -1166,7 +1166,7 @@ export class HrmApprovalPolicyService {
     firstParam: number,
     options: { decidableOnly?: boolean; shared?: DirectScopeShared } = {},
   ) {
-    const filtered = await this.listFilterBase(ctx, kind, alias, firstParam);
+    const filtered = await this.listFilterBase(ctx, kind, alias, firstParam, options.decidableOnly);
     if (!options.decidableOnly || hasApproveAll(ctx.principal, kind)) return filtered;
     // Chỉ đơn người này duyệt được: bỏ đơn thuộc QLTT khác (quản lý cũ chỉ xem).
     const covered = await actingCoveredRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId, options.shared);
@@ -1186,6 +1186,7 @@ export class HrmApprovalPolicyService {
     kind: HrmRequestKind,
     alias: string,
     firstParam: number,
+    decidableOnly = false,
   ) {
     const permissions = ctx.principal.permissions ?? [];
     const canApprove =
@@ -1197,6 +1198,8 @@ export class HrmApprovalPolicyService {
       // Không có đơn nào được giao ở loại này thì chỉ thấy đơn của chính mình. Không thể trông vào `scoped` để giới hạn:
       // người được giao duyệt MỘT loại đơn được đọc không theo nhân viên ở mọi loại (các loại dùng chung một quyền duyệt),
       // nên trả 'TRUE' ở đây sẽ lộ toàn bộ đơn của những loại không được giao.
+      // Hỏi riêng đơn mình duyệt được thì đơn của chính mình không phải "chờ tôi duyệt".
+      if (!requestIds.length && decidableOnly) return { sql: 'FALSE', params: [] as unknown[] };
       if (!requestIds.length)
         return {
           sql: `${alias}.employee_id IN (SELECT oe.id FROM core_schema.employees oe WHERE oe.tenant_id = ${alias}.tenant_id AND oe.user_id = $${firstParam}::uuid)`,
