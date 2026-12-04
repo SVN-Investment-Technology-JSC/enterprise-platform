@@ -1202,7 +1202,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     inner.changed();
                     return;
                 }
-                BridgeMessage::Ready | BridgeMessage::Back => {}
+                // `work-detail` do app (khung) xử lý, không đổi dữ liệu của bộ điều phối.
+                BridgeMessage::Ready | BridgeMessage::Back | BridgeMessage::WorkDetail { .. } => {}
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
                     let ids: Vec<String> = state

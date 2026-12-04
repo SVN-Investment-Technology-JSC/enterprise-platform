@@ -180,6 +180,8 @@ pub enum BridgeMessage {
     CaseDone { instance_id: String, action: Option<String> },
     /// Trang xử lý hồ sơ: người dùng bấm quay lại.
     Back,
+    /// Trang chat công việc: đang chọn cuộc chat của công việc `work_item_id` (`None`: bỏ chọn) → app mở/đóng khung chi tiết bên trái.
+    WorkDetail { work_item_id: Option<String> },
 }
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
@@ -229,6 +231,14 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
         },
         "back" => BridgeMessage::Back,
+        "work-detail" => BridgeMessage::WorkDetail {
+            work_item_id: match object.get("workItemId") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) if text.is_empty() => None,
+                Some(Value::String(text)) if valid_thread_id(text) => Some(text.clone()),
+                _ => return None,
+            },
+        },
         _ => return None,
     })
 }
@@ -290,10 +300,25 @@ pub fn case_web_link(instance_id: &str) -> String {
     format!("/modules/procedure#workspace/{}", encode_query(instance_id))
 }
 
+/// Trang chi tiết công việc nhúng ở khung bên trái của tab Chat công việc: `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1`
+/// (app Công việc của web). Đổi đường dẫn thật chỉ cần sửa hằng số này.
+pub const DETAIL_PREFIX: &str = "/modules/workspace/desktop/cong-viec/";
+/// Dạng ngắn mà web có thể dùng (`/desktop/cong-viec/<id>`): cũng được ở lại trong khung khi điều hướng.
+const DETAIL_ALT_PREFIX: &str = "/desktop/cong-viec/";
+
+/// Trang chi tiết công việc `work_item_id` (nhúng, `embed=1`).
+pub fn detail_path(work_item_id: &str) -> String {
+    format!("{DETAIL_PREFIX}{}?embed=1", encode_query(work_item_id))
+}
+
 /// Đường dẫn của trợ lý được phép làm `next` của web-session và được ở lại trong khung.
 pub fn is_assistant_page(path: &str) -> bool {
     let bare = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
-    bare == "/desktop/chat" || bare.starts_with("/desktop/chat/") || bare.starts_with(CASE_PREFIX)
+    bare == "/desktop/chat"
+        || bare.starts_with("/desktop/chat/")
+        || bare.starts_with(CASE_PREFIX)
+        || bare.starts_with(&DETAIL_PREFIX.to_ascii_lowercase())
+        || bare.starts_with(DETAIL_ALT_PREFIX)
 }
 
 /// Tệp/xem trước cùng gốc ERP (vé tải, `/files`, xem trước): mở trong app, không ra trình duyệt.
@@ -527,6 +552,29 @@ mod tests {
         );
         assert_eq!(parse_bridge(r#"{"type":"case-done","instanceId":"a b"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"back"}"#), Some(BridgeMessage::Back));
+    }
+
+    #[test]
+    fn chi_tiet_cong_viec_cau_noi_va_duong_dan() {
+        assert_eq!(
+            parse_bridge(r#"{"type":"work-detail","workItemId":"WI-1"}"#),
+            Some(BridgeMessage::WorkDetail { work_item_id: Some("WI-1".into()) })
+        );
+        for none in [r#"{"type":"work-detail","workItemId":null}"#, r#"{"type":"work-detail"}"#, r#"{"type":"work-detail","workItemId":""}"#] {
+            assert_eq!(parse_bridge(none), Some(BridgeMessage::WorkDetail { work_item_id: None }), "{none}");
+        }
+        for bad in [r#"{"type":"work-detail","workItemId":"a b"}"#, r#"{"type":"work-detail","workItemId":5}"#, r#"{"type":"work-detail","workItemId":"../x"}"#] {
+            assert_eq!(parse_bridge(bad), None, "{bad}");
+        }
+        assert_eq!(detail_path("WI:1"), "/modules/workspace/desktop/cong-viec/WI%3A1?embed=1");
+        assert!(is_assistant_page(&detail_path("WI-1")) && is_assistant_page("/desktop/cong-viec/WI-1?embed=1"));
+        assert!(!is_assistant_page("/modules/workspace") && !is_assistant_page("/modules/workspace/desktop/khac"));
+        // Điều hướng trong khung chi tiết: ở lại; trang ERP khác ra trình duyệt.
+        assert_eq!(navigation(BASE, "https://erp.svndts.com/modules/workspace/desktop/cong-viec/WI-1?embed=1"), Navigation::Allow);
+        assert_eq!(
+            navigation(BASE, "https://erp.svndts.com/modules/workspace#project/P-1"),
+            Navigation::External("https://erp.svndts.com/modules/workspace#project/P-1".into())
+        );
     }
 
     #[test]
