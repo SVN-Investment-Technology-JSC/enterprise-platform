@@ -9,4 +9,11 @@ export const WORKSPACE_ASSISTANT_SUMMARIES = defineAssistantSummaries('workspace
     rule: 'Việc đang tới đâu, đã chốt điều gì. Việc còn chờ là yêu cầu hoặc câu hỏi chưa thấy ai làm hay trả lời.',
     minChars: 600,
   },
+  project: {
+    key: 'workspace.project.summary',
+    title: 'Tóm tắt dự án',
+    permission: 'workspace.read',
+    rule: 'Dự án đang tới đâu, việc nào đang kẹt và vì sao, đã chốt điều gì. Việc còn chờ là yêu cầu hoặc câu hỏi chưa thấy ai làm hay trả lời.',
+    minChars: 600,
+  },
 });
