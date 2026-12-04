@@ -13867,3 +13867,12 @@ span:has(> .moveOptionRow) {
   border-radius: 0;
   box-shadow: none;
 }
+
+/*
+ * Khung chi tiết công việc của trợ lý hẹp (420–600px): các cột phụ của bảng tài liệu (bản, gắn với, cập nhật, thao tác) cộng lại đã bằng
+ * cả bề ngang, cột Tên bị ép về 0 nên không thấy tên tệp. Cho bảng một bề rộng tối thiểu: bảng cuộn ngang trong `.tableScroll`, tên tệp luôn
+ * thấy và bấm được. Chỉ áp trong dạng trang (`inline`); hộp nổi trên web không đổi.
+ */
+.itemDialogInline .docTable {
+  min-width: 34rem;
+}
