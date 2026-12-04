@@ -10,11 +10,12 @@ const VALID: AssistantBriefDefinition = {
   title: 'Đơn làm thêm giờ chờ duyệt',
   permission: 'hrm.read',
   read: '/api/hrm/v1/ot-requests?forApproval=1',
-  model: { totalMinutes: 'Số phút đăng ký', description: 'Việc ghi trong đơn' },
+  model: { description: 'Việc ghi trong đơn' },
   rule: 'Gom theo công việc.',
   checks: {
     'hours-mismatch': {
       read: 'thời lượng ghi trong phần chữ, đổi ra phút',
+      from: 'description',
       field: 'totalMinutes',
       tolerance: 30,
       text: 'Giờ ghi trong đơn khác giờ đăng ký',
@@ -96,10 +97,10 @@ describe('assistantBriefProblems', () => {
   });
 
   it('báo thiếu title, rule, mô tả ô hoặc model rỗng', () => {
-    expect(problemsOf({ title: ' ', rule: '', model: { totalMinutes: ' ' } })).toEqual([
+    expect(problemsOf({ title: ' ', rule: '', model: { description: ' ' } })).toEqual([
       'hrm/brief: thiếu title.',
       'hrm/brief: thiếu rule.',
-      'hrm/brief: ô "totalMinutes" thiếu mô tả.',
+      'hrm/brief: ô "description" thiếu mô tả.',
     ]);
     expect(problemsOf({ model: {}, checks: undefined })).toEqual(['hrm/brief: model phải có ít nhất một ô.']);
   });
@@ -123,12 +124,12 @@ describe('assistantBriefProblems', () => {
     ]);
   });
 
-  it('báo mã cờ sai dạng hoặc so với ô không có trong model', () => {
+  it('báo mã cờ sai dạng hoặc đọc từ ô không có trong model', () => {
     const check = VALID.checks?.['hours-mismatch'];
     if (!check) throw new Error('VALID thiếu checks');
-    expect(problemsOf({ checks: { Hours_1: check, 'other-field': { ...check, field: 'plannedMinutes' } } })).toEqual([
+    expect(problemsOf({ checks: { Hours_1: check, 'other-field': { ...check, from: 'note' } } })).toEqual([
       'hrm/brief: mã cờ "Hours_1" chỉ gồm chữ thường và dấu gạch nối.',
-      'hrm/brief: cờ "other-field" so với ô "plannedMinutes" không có trong model.',
+      'hrm/brief: cờ "other-field" đọc từ ô "note" không có trong model.',
     ]);
   });
 

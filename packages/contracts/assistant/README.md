@@ -39,7 +39,7 @@ Brief cho Trợ lý gom một danh sách dài thành nhóm, ví dụ đơn làm 
 
 - `read` là GET danh sách có sẵn, Trợ lý gọi bằng phiên của người xem. `model` là các ô đưa cho mô hình ngôn ngữ; ô không
   khai thì mô hình không thấy.
-- `checks`: mô hình chỉ đọc ra con số có trong phần chữ, mã so với `field`.
+- `checks`: mô hình chỉ đọc ra con số có trong ô chữ `from`, mã so với `field`.
 - Spec của phân hệ gọi `expect(assistantBriefProblems(HRM_ASSISTANT_BRIEFS)).toEqual([])`. Hàm này chặn ô lương, ngân
   hàng, giấy tờ, bảo hiểm, chi phí, loại nghỉ.
 - `AssistantBriefRequest` và `AssistantBriefResponse` là thân và phản hồi của `POST /api/assistant/v1/briefs/{key}`.

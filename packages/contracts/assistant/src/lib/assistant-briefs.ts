@@ -15,7 +15,9 @@ import {
 export interface AssistantBriefCheck {
   /** Con số cần đọc, kèm cách đổi đơn vị. */
   readonly read: string;
-  /** Trường số của dòng để so; phải có trong `model`. */
+  /** Ô chữ để đọc con số; phải có trong `model`. */
+  readonly from: string;
+  /** Trường số của dòng để so. Mã tự so nên không cần đưa cho mô hình; dòng có giá trị null thì không đối chiếu. */
   readonly field: string;
   /** Lệch từ mức này trở lên thì gắn cờ. */
   readonly tolerance: number;
@@ -133,8 +135,8 @@ export function assistantBriefProblems(catalog: AssistantBriefCatalog): string[]
     for (const [code, check] of Object.entries(brief.checks ?? {})) {
       if (!CHECK_CODE.test(code))
         problems.push(`${where}: mã cờ "${code}" chỉ gồm chữ thường và dấu gạch nối.`);
-      if (!Object.hasOwn(brief.model, check.field))
-        problems.push(`${where}: cờ "${code}" so với ô "${check.field}" không có trong model.`);
+      if (!Object.hasOwn(brief.model, check.from))
+        problems.push(`${where}: cờ "${code}" đọc từ ô "${check.from}" không có trong model.`);
     }
 
     if (brief.minRows < 2) problems.push(`${where}: minRows phải từ 2 trở lên.`);
