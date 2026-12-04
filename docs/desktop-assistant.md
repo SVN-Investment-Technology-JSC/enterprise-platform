@@ -432,14 +432,21 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   ra ngoài và cho "Mở trong trang dự án" (đường dẫn tương đối `/modules/workspace?project=<id>#projects/work-item/<workItemId>`);
   `{type:'session-expired'}` như 5a (kể cả `?expired=1`, 401, sự kiện thu hồi phiên). Phiên hết giữa chừng KHÔNG đưa khung về trang đăng
   nhập (app xin phiên mới rồi tải lại trang).
-- **Thông điệp mới từ trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<uuid công việc>" | null }`.**
-  - Gửi khi cuộc chat công việc đang chọn ứng với MỘT công việc: `workItemId` là id CÔNG VIỆC (không phải id kênh hay dự án). Khi đó app
-    mở khung chi tiết bên trái, nạp trang trên.
-  - Gửi `workItemId: null` khi bỏ chọn, chuyển sang tab chat nội bộ, hoặc chọn chat CHUNG của dự án (kênh `project`: không có công việc).
-  - Chỉ gửi khi giá trị ĐỔI (so với lần gửi trước của lần tải trang này), sau `ready`; không gửi `null` đầu tiên (mặc định chưa có khung).
-    Chưa gửi gì khi hộp thư công việc chưa tải xong (chưa phân biệt được kênh công việc với kênh dự án). Mở bằng trình duyệt thường: không gửi.
+- **Khung chi tiết KHÔNG tự mở khi chọn cuộc chat.** Bấm một dòng cuộc chat công việc chỉ mở khung chat như cũ. Chỉ trong trang `/desktop/chat`
+  nhúng ở trợ lý (có `window.chrome.webview`; chat web thường và mở bằng trình duyệt không có nút nào):
+  - mỗi dòng cuộc chat công việc (kênh của một công việc; chat chung của dự án thì không) có MỘT nút nhỏ bên phải dòng, `aria-label` và
+    `title` "Xem chi tiết công việc"; bấm KHÔNG mở cuộc chat (chặn nổi bọt), chỉ bật khung chi tiết của công việc ở dòng đó (bấm lại thì tắt);
+  - đầu khung chat của một công việc có nút bật/tắt "Chi tiết" (đang ẩn) / "Ẩn chi tiết" (đang hiện chi tiết của chính công việc này).
+- **Thông điệp trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<uuid công việc>" | null }`.**
+  - Là id CÔNG VIỆC (không phải id kênh hay dự án). `null` = đóng khung chi tiết.
+  - Chỉ gửi khi người dùng bấm một trong hai nút trên (id), hoặc khi khung đang mở mà trạng thái đổi: đổi sang cuộc chat công việc khác →
+    gửi id công việc của cuộc mới; đổi sang chat nội bộ, chọn chat chung của dự án (không có công việc), hoặc cửa sổ chat bị ẩn (đổi sang tab
+    Thông báo, thu về biểu tượng) → `null`. Khi khung đang đóng thì đổi cuộc chat KHÔNG gửi gì.
+  - Chỉ gửi khi giá trị ĐỔI, sau `ready`; không gửi `null` đầu tiên (app mặc định chưa có khung).
   - Id kiểm dạng như `active.work`: chuỗi, tối đa 100 ký tự, chỉ chữ/số/gạch ngang (uuid). Thiếu hoặc sai dạng thì app bỏ qua.
-  - Gợi ý cho app: cùng lúc vẫn có `active {tab:'work', work: <id kênh>}`; dùng `work-detail` để biết hiện khung chi tiết hay không.
+- **Đồng bộ ngược (tuỳ chọn, app → trang)**: cùng shape `{ "type": "work-detail", "workItemId": "<uuid>" | null }`. Khi người dùng đóng khung
+  bên trái ngay trong app (bấm X ở đó) thì app gửi `workItemId: null` để nút "Chi tiết" của trang về trạng thái đóng; trang KHÔNG gửi lại
+  (tránh dội qua lại). Thiếu `workItemId` hoặc id sai dạng thì trang bỏ qua (không hiểu là đóng).
 - Lỗi hiện một câu tiếng Việt gọn, không trắng trang: "Không tìm thấy công việc này. Có thể đã bị xoá." (404), "Bạn không có quyền xem
   công việc này." (403), lỗi khác theo câu của máy chủ hoặc "Không mở được công việc này."; có nút "Thử lại"; vẫn gửi `ready`.
 

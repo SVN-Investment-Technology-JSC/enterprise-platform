@@ -17,6 +17,8 @@ export function ConversationRow({
   onOpen,
   buildMenu,
   children,
+  trailing,
+  rowClassName,
 }: {
   /** Tên cuộc trò chuyện, dùng cho nhãn truy cập của menu. */
   label: string;
@@ -25,6 +27,10 @@ export function ConversationRow({
   onOpen: () => void;
   buildMenu: () => MenuItemSpec[];
   children: ReactNode;
+  /** Nút phụ đứng cạnh nút chính (anh em, không lồng), ví dụ "Xem chi tiết công việc" trong trợ lý. Vắng thì dòng như cũ. */
+  trailing?: ReactNode;
+  /** Lớp thêm cho dòng ngoài cùng (chừa chỗ cho `trailing`). */
+  rowClassName?: string;
 }) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -34,7 +40,7 @@ export function ConversationRow({
     <div
       ref={root}
       role="listitem"
-      className={styles.itemRow}
+      className={rowClassName ? `${styles.itemRow} ${rowClassName}` : styles.itemRow}
       data-menu-open={point ? 'true' : undefined}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -48,6 +54,7 @@ export function ConversationRow({
       <button type="button" aria-current={active ? 'true' : undefined} className={className} onClick={onOpen}>
         {children}
       </button>
+      {trailing}
       <button
         type="button"
         className={styles.itemMore}

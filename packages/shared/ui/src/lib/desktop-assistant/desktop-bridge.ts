@@ -46,7 +46,12 @@ export type DesktopBridgeOutbound =
 /** App → trang. */
 export type DesktopBridgeInbound =
   | ({ readonly type: 'open' } & DesktopChatTarget)
-  | { readonly type: 'visibility'; readonly visible: boolean };
+  | { readonly type: 'visibility'; readonly visible: boolean }
+  /**
+   * Đồng bộ ngược khung chi tiết công việc (5k): app đã đóng khung bên trái (người dùng bấm X ở đó) thì gửi `workItemId: null` để nút
+   * "Chi tiết" của trang trở lại trạng thái đóng; id thì trang coi khung đang hiện chi tiết công việc đó.
+   */
+  | { readonly type: 'work-detail'; readonly workItemId: string | null };
 
 /** Phần của WebView2 mà trang dùng (`window.chrome.webview`). */
 export interface DesktopHost {
@@ -56,7 +61,7 @@ export interface DesktopHost {
 }
 
 /**
- * Công việc để app hiện chi tiết bên cạnh cuộc chat công việc đang chọn (thông điệp `work-detail`):
+ * Công việc mà khung chi tiết nên hiện khi nó đang MỞ và theo cuộc chat đang chọn (thông điệp `work-detail`):
  * - `string`: id công việc;
  * - `null`: không có (không ở tab công việc, chưa chọn cuộc nào, hoặc là chat chung của dự án — kênh `project` không có công việc);
  * - `undefined`: CHƯA BIẾT (hộp thư công việc chưa tải xong nên chưa phân biệt được kênh công việc với kênh dự án): chưa gửi gì.
@@ -130,6 +135,12 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
   const record = value as Record<string, unknown>;
   if (record['type'] === 'visibility') {
     return typeof record['visible'] === 'boolean' ? { type: 'visibility', visible: record['visible'] } : null;
+  }
+  if (record['type'] === 'work-detail') {
+    const raw = record['workItemId'];
+    if (raw === null || raw === '') return { type: 'work-detail', workItemId: null };
+    const id = cleanId(raw);
+    return id ? { type: 'work-detail', workItemId: id } : null;
   }
   if (record['type'] === 'open') {
     const tab = record['tab'] === 'work' ? 'work' : record['tab'] === 'internal' ? 'internal' : null;

@@ -44,6 +44,16 @@ describe('cầu nối trợ lý: tin từ app', () => {
     expect(parseHostMessage({ type: 'visibility', visible: 'true' })).toBeNull();
   });
 
+  it('work-detail từ app (đồng bộ ngược khi app đóng khung bên trái): id hợp lệ, null hoặc rỗng là đóng; id sai dạng bị bỏ', () => {
+    expect(parseHostMessage({ type: 'work-detail', workItemId: W.toUpperCase() })).toEqual({ type: 'work-detail', workItemId: W });
+    expect(parseHostMessage(JSON.stringify({ type: 'work-detail', workItemId: null }))).toEqual({ type: 'work-detail', workItemId: null });
+    expect(parseHostMessage({ type: 'work-detail', workItemId: '' })).toEqual({ type: 'work-detail', workItemId: null });
+    for (const bad of [{ type: 'work-detail' }, { type: 'work-detail', workItemId: '../x' }, { type: 'work-detail', workItemId: 5 }]) {
+      // Thiếu trường hoặc sai dạng không được hiểu thành "đóng".
+      expect(parseHostMessage(bad)).toBeNull();
+    }
+  });
+
   it('tin sai dạng hay lạ thì bỏ qua', () => {
     for (const bad of [null, 1, 'không phải json', '{', { type: 'navigate', url: 'https://evil' }, { type: 'open' }, { type: 'open', conversation: '../x' }]) {
       expect(parseHostMessage(bad)).toBeNull();

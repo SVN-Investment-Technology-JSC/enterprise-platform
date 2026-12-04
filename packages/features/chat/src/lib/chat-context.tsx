@@ -84,9 +84,20 @@ export interface ChatContextValue {
   readonly setActiveWorkId: (workItemId: string | null) => void;
   /** Hộp thư trao đổi công việc có liên quan tới mình (tab "Công việc"). */
   readonly work: WorkInboxState;
+  /** Khung chi tiết công việc của trợ lý (nút "Xem chi tiết công việc"); vắng ở chat web thường. */
+  readonly workDetail?: WorkDetailControl;
 }
 
 export type ChatTab = 'messages' | 'work';
+
+/**
+ * Khung "chi tiết công việc" bên trái của cửa sổ chat trợ lý (chỉ có khi nhúng trong trợ lý; vắng thì chat web thường không có nút nào).
+ * `openId` là công việc đang được hiện chi tiết (null: khung đóng). `toggle(id)`: mở chi tiết của công việc đó, hoặc đóng nếu đang mở đúng nó.
+ */
+export interface WorkDetailControl {
+  readonly openId: string | null;
+  readonly toggle: (workItemId: string) => void;
+}
 
 /** `floating`: nút tròn và khung nổi trong mọi trang (mặc định). `page`: trang chat riêng (cửa sổ chat của trợ lý máy tính). */
 export type ChatSurface = 'floating' | 'page';
@@ -102,6 +113,8 @@ export interface ChatProviderOptions {
    * Chạy trong trợ lý máy tính: không báo tin (app báo), không xin quyền thông báo, không đăng ký Web Push hay service worker.
    */
   readonly quiet?: boolean;
+  /** Chỉ trong trợ lý: điều khiển khung chi tiết công việc; có thì mỗi dòng chat công việc và đầu khung chat có nút chi tiết. */
+  readonly workDetail?: WorkDetailControl;
 }
 
 export type ConversationPrefsChange = PrefsPatch & { readonly hidden?: boolean };
@@ -119,7 +132,7 @@ export function useChat(): ChatContextValue {
  * `core.chat.changed` để làm mới (gộp các tín hiệu liền nhau), báo tin mới bằng thông báo Windows khi người dùng
  * không đang xem đúng cuộc đó. Mất kết nối realtime thì hỏi lại định kỳ.
  */
-export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
+export function ChatProvider({ me, children, surface = 'floating', visible = true, quiet = false, workDetail }: { me: MyProfile; children: ReactNode } & ChatProviderOptions) {
   // Đặt ngay trong lần dựng (trước các effect con) để không có thông báo nào lọt ra trước khi chế độ im lặng có hiệu lực.
   if (quiet) setChatHostQuiet(true);
   useEffect(() => {
@@ -528,8 +541,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   }, [open, tab, activeId, activeWorkId]);
 
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail],
   );
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
