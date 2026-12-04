@@ -481,6 +481,8 @@ export interface ActivityFilter {
   readonly opportunityId?: string;
   readonly assigneeUserId?: string;
   readonly status?: ActivityStatus;
+  /** Hạn tới hết ngày này, giờ Việt Nam. */
+  readonly dueTo?: string;
   readonly cursor?: KeysetCursor;
   /** Phân trang theo số trang (bỏ qua `cursor`). */
   readonly page?: number;

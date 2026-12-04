@@ -4,6 +4,7 @@ import {
   CHAT_UNREAD_POLL_MS,
   MAX_CHAT_ATTACHMENTS,
   MAX_CHAT_BODY_LENGTH,
+  WORKSPACE_ASSISTANT_SUMMARIES,
   chatAttachmentIds,
   type ChatEntityType,
   type ChatMessage,
@@ -12,6 +13,7 @@ import {
   type DocumentSummary,
   type ProjectMember,
 } from '@enterprise-platform/contracts-workspace';
+import { AssistantSummary } from '@enterprise-platform/feature-module-shell';
 import {
   sendRealtime,
   useRealtimeEvent,
@@ -300,6 +302,18 @@ export function ChatDrawer({
     void reload(sameThread && messagesRef.current.length > 0 && !focusMessageId);
   }, [open, reload, entityType, entityId, focusMessageId]);
 
+  /** Cuộn vùng tin tới một tin đã dựng và làm nổi bật nó ít giây. */
+  const revealMessage = (messageId: string): boolean => {
+    const body = bodyRef.current;
+    const target = body?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+    if (!body || !target) return false;
+    body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
+    target.classList.add(styles.chatMessageFocus);
+    clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => target.classList.remove(styles.chatMessageFocus), 2800);
+    return true;
+  };
+
   // Luồng đọc từ trên xuống, nên tin mới nhất nằm cuối. Sau khi chèn tin cũ lên
   // đầu thì giữ nguyên chỗ đang đọc; còn lại chỉ kéo xuống đáy khi đang sát đáy.
   //
@@ -318,14 +332,8 @@ export function ChatDrawer({
     // thấy ngữ cảnh phía trên) rồi làm nổi bật ít giây. Tin chưa dựng xong (danh sách hoãn một nhịp) thì chờ lần sau.
     const focusId = focusToScroll.current;
     if (focusId && body) {
-      const target = body.querySelector<HTMLElement>(`[data-message-id="${focusId}"]`);
-      if (target) {
+      if (revealMessage(focusId)) {
         focusToScroll.current = undefined;
-        body.scrollTop +=
-          target.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
-        target.classList.add(styles.chatMessageFocus);
-        clearTimeout(focusTimer.current);
-        focusTimer.current = setTimeout(() => target.classList.remove(styles.chatMessageFocus), 2800);
         return;
       }
     }
@@ -684,6 +692,36 @@ export function ChatDrawer({
     </Tooltip>
   );
 
+  const summaryNotes = (list: readonly ChatMessage[]) =>
+    list.map((message) => ({ at: message.createdAt, by: directory.nameOf(message.createdBy), text: message.body }));
+  /** Trang đầu chỉ có vài tin: tải thêm tin cũ cho đủ `count` tin để Trợ lý đọc cả luồng. */
+  const loadForSummary = async (count: number) => {
+    const seq = loadSeq.current;
+    let all = messages;
+    let more = hasMore;
+    while (more && all.length < count) {
+      const thread = await api.loadChatThread(entityType, entityId, all[0].id);
+      all = mergeMessages(all, thread.messages);
+      more = Boolean(thread.hasMore);
+    }
+    const body = bodyRef.current;
+    if (body && seq === loadSeq.current) {
+      prependAnchor.current = { height: body.scrollHeight, top: body.scrollTop };
+      setMessages((current) => mergeMessages(current, all));
+      setHasMore(more);
+    }
+    return summaryNotes(withoutDeletedMessages(all, deletedIds));
+  };
+  const summary = (
+    <AssistantSummary
+      summary={WORKSPACE_ASSISTANT_SUMMARIES.task}
+      subject={title}
+      notes={summaryNotes(visibleMessages)}
+      loadOlder={hasMore ? loadForSummary : undefined}
+      onOpenNote={(index) => revealMessage(visibleMessages[index].id)}
+    />
+  );
+
   // Khung ngoài: ngăn kéo nổi bên phải, hoặc một khối nằm ngay trong trang (`inline`).
   const Frame = inline ? 'section' : 'aside';
 
@@ -698,13 +736,17 @@ export function ChatDrawer({
     >
       {inline ? (
         // Trong tab Trao đổi: không lặp tiêu đề; chỉ báo khi chưa nhận tin tức thời được.
-        live ? null : <div className={styles.chatInlineStatus}>{liveBadge}</div>
+        <div className={styles.chatInlineStatus}>
+          {live ? null : liveBadge}
+          {summary}
+        </div>
       ) : (
       <header className={styles.drawerHead}>
         <div>
           <h3>
             Trao đổi
             {liveBadge}
+            {summary}
           </h3>
           <p>{title}</p>
         </div>

@@ -6,6 +6,8 @@ import type {
   CrmDocumentFolder,
   CrmDocumentType,
   CrmDocumentVersion,
+  CrmPage,
+  CustomerRecord,
   DocumentListQuery,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmAuditEntry } from '../domain/audit-log.js';
@@ -87,6 +89,12 @@ export interface DocumentStore {
   ): Promise<boolean>;
 
   listDocuments(tenantId: string, query: DocumentListQuery): Promise<CrmDocument[]>;
+  /** Tài liệu của mọi khách trong phạm vi (gắn khách, dự án, báo giá, hợp đồng, đơn, bảo hành), mới nhất trước. */
+  listCustomerDocuments(
+    tenantId: string,
+    scope: CrmDataScope,
+    filter: { readonly page: number; readonly limit: number; readonly includeInternal: boolean },
+  ): Promise<CrmPage<CustomerRecord>>;
   findDocument(tenantId: string, documentId: string): Promise<CrmDocument | null>;
   documentDetail(tenantId: string, documentId: string): Promise<CrmDocumentDetail | null>;
   findVersion(tenantId: string, documentId: string, versionId: string): Promise<StoredVersion | null>;

@@ -152,6 +152,14 @@ describe('GET /timesheet-board: phạm vi do server quyết định', () => {
     await expect(controller.board(req, PAST, ME, undefined, undefined, undefined, 'true')).resolves.toBeDefined();
   });
 
+  it('my-timesheet-days: từng ngày đã qua của chính mình, kể cả khi được xem tất cả', async () => {
+    const { controller, calls } = setup(['hrm.timesheet.read', 'hrm.self.read']);
+    const { data } = await controller.myDays(req, PAST);
+    expect(data.map((day) => day.date)).toEqual(Array.from({ length: 31 }, (_, i) => `2020-01-${String(i + 1).padStart(2, '0')}`));
+    expect(calls.find((c) => c.sql.includes('ORDER BY d.employee_code, d.employee_id'))?.params[3]).toBe(ME);
+    expect((await controller.myDays(req, FUTURE)).data).toEqual([]);
+  });
+
   it('không có quyền xem mà xin nhân viên khác: 403, không chạm dữ liệu', async () => {
     const { controller, calls } = setup(['hrm.self.read']);
     await expect(controller.board(req, PAST, OTHER)).rejects.toBeInstanceOf(ForbiddenException);

@@ -23,6 +23,7 @@ import {
   withoutStop,
   type Occurrence,
 } from '../domain/recurrence.js';
+import { dayWindow, timezoneOf } from '../domain/tenant-time.js';
 import {
   EventNotFoundError,
   EventOrganizerOnlyError,
@@ -60,8 +61,11 @@ export class CalendarService {
     actor: WorkspaceActor,
     query: { from?: string; to?: string; projectId?: string },
   ): Promise<CalendarRangeResponse> {
-    const from = parseInstant(query.from, 'from');
-    const to = parseInstant(query.to, 'to');
+    const timezone = timezoneOf(actor.tenantId);
+    const from = parseDayOrInstant(query.from, 'from', timezone);
+    let to = parseDayOrInstant(query.to, 'to', timezone);
+    // Hai ngày trơn trùng nhau: hỏi trọn ngày đó.
+    if (query.to?.length === 10 && to.getTime() === from.getTime()) to = dayWindow(to, timezone, 1).from;
     if (to.getTime() < from.getTime()) {
       throw new WorkspaceValidationError('Mốc kết thúc phải sau mốc bắt đầu.');
     }
@@ -761,6 +765,12 @@ function parseInstant(value: unknown, field: string): Date {
     throw new WorkspaceValidationError(`Trường "${field}" không phải mốc thời gian hợp lệ.`);
   }
   return parsed;
+}
+
+/** Như `parseInstant`, nhưng ngày trơn `YYYY-MM-DD` là 0 giờ ngày đó theo giờ địa phương. */
+function parseDayOrInstant(value: string | undefined, field: string, timezone: string): Date {
+  const parsed = parseInstant(value, field);
+  return value?.length === 10 ? dayWindow(parsed, timezone).from : parsed;
 }
 
 function assertOrder(startAt: Date, endAt: Date): void {

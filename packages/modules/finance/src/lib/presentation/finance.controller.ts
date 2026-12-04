@@ -167,6 +167,7 @@ export class FinanceController {
     @Query('direction') direction?: FinanceVoucherListQuery['direction'],
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('excludePayroll') excludePayroll?: string,
   ) {
     return this.run(() =>
       this.app.listVouchers(this.actor(request), {
@@ -180,6 +181,7 @@ export class FinanceController {
         to: to || undefined,
         scope: scope || undefined,
         source: source === 'procedure' ? 'procedure' : undefined,
+        excludePayroll: bool(excludePayroll),
         // Máy chủ kiểm mã cột theo danh sách trắng (`voucherListOrderBy`).
         sort: sort || undefined,
         direction: direction || undefined,

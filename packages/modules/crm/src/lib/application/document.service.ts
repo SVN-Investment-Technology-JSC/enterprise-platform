@@ -13,6 +13,8 @@ import {
   type CrmDocumentFolder,
   type CrmDocumentType,
   type CrmDocumentVersion,
+  type CrmPage,
+  type CustomerRecord,
   type DocumentDownloadTicket,
   type DocumentListQuery,
   type DocumentUploadTicket,
@@ -144,6 +146,14 @@ export class DocumentService {
       audience,
     });
     return canReadInternalDocument(actor) ? rows : rows.filter((row) => row.audience !== 'internal');
+  }
+
+  /** Tài liệu của mọi khách trong phạm vi, mới nhất trước. */
+  async listAll(actor: CrmActor, page: { readonly page: number; readonly limit: number }): Promise<CrmPage<CustomerRecord>> {
+    return this.store.listCustomerDocuments(actor.tenantId, await this.scopes.resolve(actor), {
+      ...page,
+      includeInternal: canReadInternalDocument(actor),
+    });
   }
 
   async get(actor: CrmActor, documentId: string): Promise<CrmDocumentDetail> {

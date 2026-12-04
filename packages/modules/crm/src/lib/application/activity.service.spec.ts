@@ -34,6 +34,7 @@ const existing: Activity = {
 
 function setup() {
   const activities = {
+    listActivities: jest.fn().mockResolvedValue({ items: [], nextCursor: null }),
     createActivity: jest.fn().mockResolvedValue(ACTIVITY_ID),
     getActivity: jest.fn().mockResolvedValue(existing),
     updateActivity: jest.fn().mockResolvedValue(undefined),
@@ -47,6 +48,13 @@ function setup() {
 }
 
 describe('ActivityService', () => {
+  it('danh sách: `me` là người gọi, lọc theo hạn; ngày sai trả 400', async () => {
+    const { activities, service } = setup();
+    await service.list(writer, { assigneeUserId: 'me', dueTo: '2026-10-28' });
+    expect(activities.listActivities).toHaveBeenCalledWith('t1', { kind: 'all' }, expect.objectContaining({ assigneeUserId: NV1, dueTo: '2026-10-28' }));
+    await expect(service.list(writer, { dueTo: '28/10/2026' })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
   it('TC-ACT-02: thiếu cả khách lẫn cơ hội trả 400', async () => {
     const { activities, service } = setup();
     await expect(service.create(writer, { type: 'CALL', subject: 'Gọi' })).rejects.toMatchObject({

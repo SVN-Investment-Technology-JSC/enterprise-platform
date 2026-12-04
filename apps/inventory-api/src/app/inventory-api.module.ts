@@ -1,4 +1,6 @@
+import { INVENTORY_ASSISTANT_READS } from '@enterprise-platform/contracts-inventory';
 import { InventoryModule } from '@enterprise-platform/module-inventory';
+import { assistantActionsController } from '@enterprise-platform/platform-module-access';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { InventoryAccessGuard } from './inventory-access.guard';
@@ -7,7 +9,11 @@ import { InventoryDataImportController } from './inventory-data-import.controlle
 
 @Module({
   imports: [InventoryModule],
-  controllers: [HealthController, InventoryDataImportController],
+  controllers: [
+    HealthController,
+    InventoryDataImportController,
+    assistantActionsController('inventory', {}, undefined, { reads: INVENTORY_ASSISTANT_READS }),
+  ],
   providers: [{ provide: APP_GUARD, useClass: InventoryAccessGuard }],
 })
 export class InventoryApiModule {}

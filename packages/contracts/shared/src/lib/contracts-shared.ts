@@ -149,6 +149,9 @@ export interface SharedFolder extends SharedRecordMeta {
    * Không xoá, không chuyển được; đổi tên và chia sẻ thì vẫn như thư mục thường.
    */
   readonly systemModule?: string;
+  /** Đường dẫn đầy đủ từ thư mục gốc và đường mở trong ERP, cho Trợ lý; chỉ có ở danh sách thư mục. */
+  readonly folderPath?: string;
+  readonly launchUrl?: string;
 }
 
 export interface SharedDocumentVersion {
@@ -192,6 +195,8 @@ export interface SharedDocumentSummary extends SharedDocument {
   readonly versionCount: number;
   /** Đường dẫn thư mục, để kết quả tìm kiếm toàn kho biết tài liệu nằm đâu. */
   readonly folderPath: string;
+  /** Đường mở thư mục chứa tài liệu trong ERP, cho Trợ lý; chỉ có ở danh sách. */
+  readonly launchUrl?: string;
 }
 
 export const SHARED_ACCESS_ACTIONS = [

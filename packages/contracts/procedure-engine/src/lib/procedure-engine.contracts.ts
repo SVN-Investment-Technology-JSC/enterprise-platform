@@ -17,6 +17,7 @@ import type {
   ProcedureProgress,
 } from './procedure-flow.types.js';
 import type { ProcedureStepFinanceVoucher, ProcedureStepIntegration } from './procedure-finance-step.js';
+import type { ProcedureSlaState } from './procedure-sla.js';
 
 export const PROCEDURE_KINDS = [
   'process',
@@ -1312,6 +1313,33 @@ export interface ProcedureHistoryPage {
   readonly limit: number;
   readonly counts: ProcedureHistoryCounts;
 }
+
+/** Một dòng của `GET v1/instances`: hồ sơ người gọi được xem, gồm cả hồ sơ lịch sử. */
+export interface ProcedureInstanceRow {
+  readonly code: string;
+  readonly title: string;
+  readonly definitionName: string;
+  readonly status: ProcedureInstanceStatus;
+  readonly initiatorName: string;
+  readonly startedAt: string;
+  readonly completedAt?: string;
+  /** Các ô dưới đây chỉ có khi hồ sơ đang chạy. */
+  readonly currentStepName?: string;
+  readonly currentAssigneeName?: string;
+  /** Từ khi nào hồ sơ nằm ở bước hiện tại. */
+  readonly stepStartedAt?: string;
+  readonly stepDueAt?: string;
+  readonly sla?: ProcedureSlaState;
+}
+
+/** Phản hồi của `GET v1/instances`, mới nhất trước, tối đa `PROCEDURE_INSTANCE_ROWS_MAX` dòng. */
+export interface ProcedureInstanceRowsResponse {
+  readonly items: readonly ProcedureInstanceRow[];
+  /** Số hồ sơ khớp truy vấn. */
+  readonly total: number;
+}
+
+export const PROCEDURE_INSTANCE_ROWS_MAX = 500;
 
 export interface CreateProcedureInstanceRequest {
   readonly definitionId: string;

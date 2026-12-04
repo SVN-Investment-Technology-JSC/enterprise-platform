@@ -1,11 +1,23 @@
 import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './crm-actor.js';
-import { CrmSettingsService, CustomerGroupService } from './customer-group.service.js';
+import { CrmPeopleService, CrmSettingsService, CustomerGroupService } from './customer-group.service.js';
 import type { CustomerGroupStore, SettingsStore } from './sales-store.port.js';
 
 const base: CrmActor = { ...CRM_NO_CAPABILITIES, tenantId: 't1', userId: 'u1', displayName: 'A' };
 const manager: CrmActor = { ...base, canManage: true };
 const GROUP_ID = '60000000-0000-4000-8000-000000000001';
+
+describe('tên người phụ trách trên danh sách', () => {
+  const page = { items: [{ ownerUserId: 'u1' }, { ownerUserId: 'u2' }, { ownerUserId: 'u3' }], nextCursor: null, total: 3 };
+  const names = async (service: CrmPeopleService) => (await service.withOwnerNames(base, page)).items.map((row) => row.ownerName);
+
+  it('lấy cả người đã nghỉ; danh bạ lỗi thì để trống, danh sách vẫn trả', async () => {
+    const people = async () => [{ userId: 'u1', displayName: 'Người A' }];
+    const formerPeople = async () => [{ userId: 'u2', displayName: 'Người B', inactive: true as const }];
+    expect(await names(new CrmPeopleService({ people, formerPeople }))).toEqual(['Người A', 'Người B', null]);
+    expect(await names(new CrmPeopleService({ people: () => Promise.reject(new Error('down')) }))).toEqual([null, null, null]);
+  });
+});
 
 describe('nhóm khách hàng và cấu hình', () => {
   const groups = {

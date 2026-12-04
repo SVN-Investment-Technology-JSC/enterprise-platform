@@ -196,8 +196,8 @@ describe('CustomerService', () => {
 
   it('danh sách chuyển bộ lọc đã kiểm cho store', async () => {
     const { store, service } = setup();
-    await service.list(writer, { q: ' minh ', kind: 'CUSTOMER', limit: 500 });
-    expect(store.listCustomers).toHaveBeenCalledWith('t1', { kind: 'users', userIds: [NV1] }, expect.objectContaining({ q: 'minh', kind: 'CUSTOMER', limit: 100 }));
+    await service.list(writer, { q: ' minh ', kind: 'CUSTOMER', limit: 5000 });
+    expect(store.listCustomers).toHaveBeenCalledWith('t1', { kind: 'users', userIds: [NV1] }, expect.objectContaining({ q: 'minh', kind: 'CUSTOMER', limit: 1000 }));
     // Phân loại do tenant cấu hình: mã đúng định dạng được chuyển nguyên (viết hoa) cho store, sai định dạng thì 400.
     await service.list(writer, { kind: ' vip ' });
     expect(store.listCustomers).toHaveBeenLastCalledWith('t1', expect.anything(), expect.objectContaining({ kind: 'VIP' }));

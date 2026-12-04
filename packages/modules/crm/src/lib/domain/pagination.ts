@@ -32,7 +32,7 @@ export function decodeCursor(raw: unknown): KeysetCursor | undefined {
   }
 }
 
-/** Số dòng một trang: mặc định 30, tối đa 100. */
+/** Số dòng một trang: mặc định 30, tối đa `CRM_PAGE_LIMIT_MAX`. */
 export function pageLimit(raw: unknown): number {
   if (raw === undefined || raw === null || raw === '') return CRM_PAGE_LIMIT_DEFAULT;
   const number = Number(raw);

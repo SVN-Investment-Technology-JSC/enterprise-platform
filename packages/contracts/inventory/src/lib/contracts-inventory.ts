@@ -765,12 +765,28 @@ export interface SerialTracking {
 export const QUALITY_STATUSES = ['PASSED', 'QUARANTINE', 'DEFECTIVE', 'PENDING_INSPECTION'] as const;
 export type QualityStatus = (typeof QUALITY_STATUSES)[number];
 
+/** Trạng thái chất lượng của lô và serial; chỉ hàng Đạt tính vào tồn khả dụng. */
+export const QUALITY_STATUS_LABEL: Readonly<Record<QualityStatus, string>> = {
+  PASSED: 'Đạt',
+  QUARANTINE: 'Cách ly',
+  DEFECTIVE: 'Lỗi',
+  PENDING_INSPECTION: 'Chờ kiểm định',
+};
+
 /**
  * Serial nằm ở đâu theo sổ kho: Trong kho, Đã xuất, Đang chuyển, Đã huỷ. Khác
  * `currentStatus` (trạng thái sử dụng do admin tenant khai). Không có giá trị là
  * serial khai ở danh mục chưa vào sổ kho.
  */
 export type SerialStockState = 'IN_STOCK' | 'ISSUED' | 'IN_TRANSIT' | 'SCRAPPED';
+
+/** Serial nằm ở đâu theo sổ kho. Không có giá trị nghĩa là mới khai ở danh mục, chưa vào kho. */
+export const SERIAL_STOCK_STATE_LABEL: Readonly<Record<SerialStockState, string>> = {
+  IN_STOCK: 'Trong kho',
+  ISSUED: 'Đã xuất',
+  IN_TRANSIT: 'Đang chuyển',
+  SCRAPPED: 'Đã huỷ',
+};
 
 export type SerialMovementType =
   | 'RECEIPT'
@@ -2010,6 +2026,20 @@ export const STOCK_DOCUMENT_TYPES = [
 
 export type StockDocumentType = (typeof STOCK_DOCUMENT_TYPES)[number];
 
+export const STOCK_DOCUMENT_TYPE_LABEL: Readonly<Record<StockDocumentType, string>> = {
+  RECEIPT_PURCHASE: 'Nhập mua hàng',
+  RECEIPT_SALES_RETURN: 'Nhập trả hàng bán',
+  RECEIPT_TRANSFER: 'Nhập điều chuyển',
+  RECEIPT_OTHER: 'Nhập khác',
+  ISSUE_SALES: 'Xuất bán hàng',
+  ISSUE_PROJECT: 'Xuất cho dự án',
+  ISSUE_WARRANTY: 'Xuất bảo hành',
+  ISSUE_TRANSFER: 'Xuất điều chuyển',
+  ISSUE_OTHER: 'Xuất khác',
+  ADJUSTMENT: 'Điều chỉnh tồn',
+  TRANSFER: 'Điều chuyển kho',
+};
+
 export const STOCK_DOCUMENT_STATUSES = [
   'DRAFT',
   'PENDING',
@@ -2020,6 +2050,15 @@ export const STOCK_DOCUMENT_STATUSES = [
 ] as const;
 
 export type StockDocumentStatus = (typeof STOCK_DOCUMENT_STATUSES)[number];
+
+export const STOCK_DOCUMENT_STATUS_LABEL: Readonly<Record<StockDocumentStatus, string>> = {
+  DRAFT: 'Nháp',
+  PENDING: 'Chờ duyệt',
+  APPROVED: 'Đã duyệt',
+  REJECTED: 'Từ chối',
+  POSTED: 'Đã ghi sổ',
+  CANCELLED: 'Đã huỷ',
+};
 
 /** Chiều của dòng: IN cộng tồn, OUT trừ tồn. Dòng điều chuyển ghi OUT (xuất khỏi kho đi). */
 export type StockDocumentLineDirection = 'IN' | 'OUT';
@@ -2715,6 +2754,15 @@ export const STOCK_MOVEMENT_CATEGORIES = [
   'REVERSAL',
 ] as const;
 export type StockMovementCategory = (typeof STOCK_MOVEMENT_CATEGORIES)[number];
+
+export const MOVEMENT_CATEGORY_LABEL: Readonly<Record<StockMovementCategory, string>> = {
+  RECEIPT: 'Nhập kho',
+  ISSUE: 'Xuất kho',
+  TRANSFER: 'Điều chuyển',
+  SALES_RETURN: 'Nhập trả hàng bán',
+  ADJUSTMENT: 'Điều chỉnh',
+  REVERSAL: 'Chứng từ đảo',
+};
 
 /**
  * `GET v1/reports/movements`. Kỳ tính theo ngày ghi sổ (giờ Việt Nam), gồm cả

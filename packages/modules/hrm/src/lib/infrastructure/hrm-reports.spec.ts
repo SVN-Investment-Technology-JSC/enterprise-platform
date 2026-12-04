@@ -1,3 +1,4 @@
+import { HRM_ASSISTANT_READS } from '@enterprise-platform/contracts-hrm';
 import { BadRequestException } from '@nestjs/common';
 import { REPORT_COLUMNS, loadReport, parseReportFilters, statusLabel } from './hrm-reports.js';
 
@@ -38,6 +39,11 @@ describe('cột báo cáo', () => {
       expect(columns.some((c) => c.defaultOn)).toBe(true);
       expect(kind).toBeTruthy();
     }
+  });
+
+  it('nguồn giờ làm thêm của Trợ lý chỉ đọc cột có trong báo cáo', () => {
+    const keys = REPORT_COLUMNS.overtime.map((c) => c.key);
+    expect(Object.keys(HRM_ASSISTANT_READS.overtime.columns).filter((key) => !keys.includes(key))).toEqual([]);
   });
 
   it('báo cáo làm thêm có cột Sáng hôm sau và tính giờ đơn chưa duyệt theo số phút đăng ký', async () => {

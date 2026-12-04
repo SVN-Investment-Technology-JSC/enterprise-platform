@@ -17,6 +17,7 @@ import {
   type CreateWorkItemRequest,
   type DependencyType,
   type MoveWorkItemRequest,
+  type ProjectWorkItem,
   type ReportWorkItemProgressRequest,
   type ReverseWorkItemRequest,
   type UpdateWorkItemRequest,
@@ -25,6 +26,7 @@ import {
   type WorkItemProgressReport,
   type WorkItemDependency,
   type WorkItemProcedureSteps,
+  type WorkItemSearchState,
   type WorkItemStatus,
   type WorkItemStatusHistoryEntry,
   type WorkItemTree,
@@ -111,6 +113,8 @@ import { WorkspaceLabelService } from './workspace-label.service.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
 const HISTORY_LIMIT = 200;
+/** Số dự án tối đa của một lượt tìm công việc; nhiều hơn là từ khoá quá rộng. */
+const SEARCH_PROJECT_LIMIT = 10;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Nhãn tiếng Việt cho thông điệp lỗi — mã trạng thái thô không nói gì với người dùng. */
@@ -171,6 +175,35 @@ export class WorkItemService {
       items,
       procedureRequests: procedureRequests.filter((request) => visible.has(request.workItemId)),
     };
+  }
+
+  /** Công việc của các dự án khớp tên hoặc mã, đúng phạm vi người gọi xem được trên cây của từng dự án. */
+  async search(
+    actor: WorkspaceActor,
+    query: { readonly project?: string; readonly state?: string },
+  ): Promise<readonly ProjectWorkItem[]> {
+    const search = requireText(query.project, 'Dự án', 180);
+    const found = await this.projects.list(actor, { search, pageSize: SEARCH_PROJECT_LIMIT });
+    // Gõ đúng mã "DA-1" thì không lấy thêm "DA-10".
+    const exact = found.items.filter((project) => project.code.toLowerCase() === search.toLowerCase());
+    if (exact.length === 0 && found.total > found.items.length) {
+      throw new WorkspaceValidationError(`Có ${found.total} dự án khớp "${search}". Ghi rõ mã hoặc tên dự án.`);
+    }
+    const projects = exact.length > 0 ? exact : found.items;
+    const today = todayKey(timezoneOf(actor.tenantId));
+    const open = (item: WorkItem) => item.status !== 'done' && item.status !== 'cancelled';
+    const matches: Record<WorkItemSearchState, (item: WorkItem) => boolean> = {
+      open,
+      overdue: (item) => open(item) && item.plannedEnd !== undefined && item.plannedEnd < today,
+      blocked: (item) => item.status === 'blocked',
+    };
+    const match = matches[query.state as WorkItemSearchState] ?? (() => true);
+    const trees = await Promise.all(projects.map((project) => this.tree(actor, project.id)));
+    return trees.flatMap((tree, index) =>
+      tree.items
+        .filter(match)
+        .map((item) => ({ ...item, projectCode: projects[index].code, projectName: projects[index].name })),
+    );
   }
 
   async detail(actor: WorkspaceActor, workItemId: string): Promise<WorkItem> {

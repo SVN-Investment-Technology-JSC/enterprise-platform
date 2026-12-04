@@ -396,6 +396,8 @@ export interface ProjectSummary extends Project {
    * chính dự án đó; không thì vắng hẳn. `null`: dự án chưa nhập hợp đồng.
    */
   readonly contractValue?: number | null;
+  /** Đường mở dự án trong ERP, cho Trợ lý dẫn link; chỉ có ở danh sách. */
+  readonly launchUrl?: string;
 }
 
 export interface ProjectMember {
@@ -782,6 +784,16 @@ export interface WorkItem {
   readonly completion?: WorkItemCompletionPolicy;
   /** Ai được hoàn tác công việc sau khi hoàn thành. Vắng nghĩa là `assignee`. */
   readonly reopenPolicy?: WorkItemReopenPolicy;
+}
+
+/** Điều kiện lọc của `GET /v1/work-items`. */
+export type WorkItemSearchState = 'open' | 'overdue' | 'blocked';
+
+/** Một dòng của `GET /v1/work-items`: công việc kèm tên dự án và người phụ trách. */
+export interface ProjectWorkItem extends WorkItem {
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly assigneeName?: string;
 }
 
 export interface WorkItemReversal {
@@ -2086,6 +2098,10 @@ export interface DocumentSummary extends WorkspaceDocument {
    * gia. Server cũ chưa trả thì vắng.
    */
   readonly linkedWorkItems?: readonly DocumentLinkedWorkItem[];
+  /** Tên thư mục gốc, tên dự án và đường mở tài liệu trong ERP, cho Trợ lý; chỉ có ở danh sách. */
+  readonly folderName?: string;
+  readonly projectName?: string;
+  readonly launchUrl?: string;
 }
 
 export interface DocumentLinkedWorkItem {

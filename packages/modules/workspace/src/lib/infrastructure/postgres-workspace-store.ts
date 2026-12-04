@@ -3379,7 +3379,9 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                           ORDER BY l.created_at), '[]'::json)
                    FROM workspace_schema.document_links l
                    JOIN workspace_schema.work_items w ON w.id = l.entity_id
-                  WHERE l.document_id = d.id AND l.entity_type = 'work_item') AS linked_work_items
+                  WHERE l.document_id = d.id AND l.entity_type = 'work_item') AS linked_work_items,
+                (SELECT f.name FROM workspace_schema.document_folders f WHERE f.id = d.folder_id) AS folder_name,
+                (SELECT p.name FROM workspace_schema.projects p WHERE p.id = d.project_id) AS project_name
            FROM workspace_schema.documents d
            LEFT JOIN workspace_schema.document_versions v ON v.id = d.current_version_id
            ${clause}
@@ -3404,6 +3406,8 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
             } as Row)
           : undefined,
         versionCount: num(row.version_count),
+        folderName: opt(row.folder_name),
+        projectName: opt(row.project_name),
         refFolderIds: Array.isArray(row.ref_folder_ids) ? row.ref_folder_ids.map(String) : [],
         linkedWorkItems: Array.isArray(row.linked_work_items)
           ? (row.linked_work_items as { id: string; code: string; title: string; projectId: string }[]).map(

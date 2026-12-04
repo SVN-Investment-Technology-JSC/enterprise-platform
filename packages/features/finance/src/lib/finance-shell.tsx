@@ -30,8 +30,12 @@ const FINANCE_NAV_SLOT_LEGACY_SIZE: ReadonlySet<string> = new Set(['dashboard', 
 
 const COLLAPSED_KEY = 'finance_sidebar_collapsed';
 
+/** Trang form nhúng trong card của khung chat Trợ lý (`assistantFormPath` của contracts-assistant). */
+const ASSISTANT_FORM_PATH = '/assistant/form';
+
 export function FinanceShell({ children }: { children: ReactNode }) {
   const themeVars = useTenantThemeVars();
+  const assistantForm = normalizeFinancePath(usePathname()) === ASSISTANT_FORM_PATH;
   return (
     <FinancePermissionsProvider>
       <ConfigProvider
@@ -42,7 +46,7 @@ export function FinanceShell({ children }: { children: ReactNode }) {
           components: { Table: { cellPaddingBlockSM: 8, cellPaddingInlineSM: 10 } },
         }}
       >
-        <FinanceShellContent>{children}</FinanceShellContent>
+        {assistantForm ? children : <FinanceShellContent>{children}</FinanceShellContent>}
       </ConfigProvider>
     </FinancePermissionsProvider>
   );

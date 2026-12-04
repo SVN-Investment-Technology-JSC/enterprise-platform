@@ -1020,6 +1020,7 @@ function TaskDetail({
 
       <ProgressHistoryPanel
         item={{ id: task.id, progressPercent: task.progressPercent, status: task.status, updatedAt: task.updatedAt }}
+        subject={task.title}
         load={api.listStandaloneTaskProgressReports}
       />
 

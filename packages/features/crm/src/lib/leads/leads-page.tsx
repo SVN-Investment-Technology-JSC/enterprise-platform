@@ -1,10 +1,11 @@
 'use client';
 
-import { CRM_LIST_PAGE_SIZE, LEAD_STATUS_LABELS, type Lead, type LeadStatus } from '@enterprise-platform/contracts-crm';
+import { CRM_ASSISTANT_ACTIONS, CRM_LIST_PAGE_SIZE, LEAD_STATUS_LABELS, type Lead, type LeadStatus } from '@enterprise-platform/contracts-crm';
+import { useAssistantSaved } from '@enterprise-platform/feature-module-shell';
 import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { ArrowRightLeft, Building2, Paperclip, Pencil, Plus, Target, UserPlus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
@@ -80,6 +81,7 @@ export function LeadsPage({ onOpenCustomer, onOpenOpportunity }: { onOpenCustome
   const q = useDebounced(search.trim(), 350);
   const query = { q, status: status || undefined, ownerUserId, sort: toSortParam(sort) };
   const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listLeads({ ...query, page, limit: pageSize }));
+  useAssistantSaved([CRM_ASSISTANT_ACTIONS.createLead.key], list.reload);
 
   const columns = useMemo<DataColumn<Lead>[]>(
     () => [
@@ -355,7 +357,18 @@ function LeadDetailDrawer({
   );
 }
 
-function LeadFormDialog({ lead, onClose, onSaved }: { lead?: Lead; onClose: () => void; onSaved: () => void }) {
+export function LeadFormDialog({
+  lead,
+  draft,
+  onClose,
+  onSaved,
+}: {
+  lead?: Lead;
+  /** Bản nháp Trợ lý gửi vào form đang mở: chỉ ghi đè các ô có trong đó. */
+  draft?: Readonly<Record<string, string>>;
+  onClose: () => void;
+  onSaved: (saved: Lead) => void;
+}) {
   const { people, currentUserId } = useCrm();
   const [initial] = useState(() => ({
     name: lead?.name ?? '',
@@ -374,6 +387,9 @@ function LeadFormDialog({ lead, onClose, onSaved }: { lead?: Lead; onClose: () =
   const [nameError, setNameError] = useState<string>();
   const [error, setError] = useState<string>();
   const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+  useEffect(() => {
+    if (draft) setForm((current) => ({ ...current, ...draft }));
+  }, [draft]);
   const taxCodeError = taxCodeLooksValid(form.taxCode) ? undefined : 'Mã số thuế gồm 10 số hoặc 10 số-3 số.';
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
 
@@ -399,10 +415,9 @@ function LeadFormDialog({ lead, onClose, onSaved }: { lead?: Lead; onClose: () =
       ownerUserId: form.ownerUserId || null,
     };
     try {
-      if (lead) await updateLead(lead.id, { ...fields, status: form.status, version: lead.version });
-      else await createLead(fields);
+      const saved = lead ? await updateLead(lead.id, { ...fields, status: form.status, version: lead.version }) : await createLead(fields);
       toast.success('Đã lưu lead.');
-      onSaved();
+      onSaved(saved);
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được lead.'));
     } finally {

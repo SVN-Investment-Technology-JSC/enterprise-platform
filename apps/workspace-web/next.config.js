@@ -15,6 +15,10 @@ const nextConfig = {
   outputFileTracingRoot: path.join(__dirname, '../..'),
   output: process.env.NEXT_BUILD_OUTPUT === 'standalone' ? 'standalone' : undefined,
   poweredByHeader: false,
+  // Trợ lý chỉ dẫn link tới trang /modules/...; Lịch biểu là trang của core.
+  async redirects() {
+    return [{ source: '/modules/workspace/calendar', destination: '/calendar', basePath: false, permanent: false }];
+  },
   async rewrites() {
     const apiBaseUrl = (process.env.API_BASE_URL ?? 'http://localhost:3333').trim().replace(/\/$/, '');
     return [

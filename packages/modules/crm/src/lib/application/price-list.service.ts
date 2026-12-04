@@ -64,8 +64,10 @@ export class PriceListService {
     return this.lists.listPriceLists(actor.tenantId);
   }
 
-  get(actor: CrmActor, id: string): Promise<PriceListDetail> {
-    return this.require(actor.tenantId, id);
+  /** `id` là `default` thì đọc bảng giá mặc định. */
+  async get(actor: CrmActor, id: string): Promise<PriceListDetail> {
+    const fallback = id === 'default' ? (await this.list(actor)).find((list) => list.listType === 'DEFAULT') : undefined;
+    return this.require(actor.tenantId, fallback?.id ?? id);
   }
 
   /** Luôn tạo bảng theo tỷ lệ (bỏ qua `isStandard`, loại gửi lên); tỷ lệ rỗng là 100%. */

@@ -13568,8 +13568,14 @@ span:has(> .moveOptionRow) {
 
 .chatInlineStatus {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   padding: 8px 12px 0;
+
+  &:empty {
+    display: none;
+  }
 }
 
 /* --- Tab Liên quan ------------------------------------------------------ */

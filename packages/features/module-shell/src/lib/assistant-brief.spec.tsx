@@ -136,6 +136,14 @@ describe('AssistantBrief: kết quả', () => {
     expect(screen.queryByText('Phạm Văn Cường')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('danh sách không tính giờ chỉ hiện số đơn', async () => {
+    await mount(ITEMS.map(({ id, label }) => ({ id, label })));
+    await openPopover();
+    expect(screen.getByRole('status').textContent).toBe('Đơn làm thêm giờ chờ duyệt 3 đơn');
+    expect(screen.getByRole('button', { name: 'Nghiệm thu trạm bơm 2 đơn' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Phạm Văn Cường Giờ ghi trong đơn khác giờ đăng ký' })).toBeTruthy();
+  });
 });
 
 describe('AssistantBrief: thao tác', () => {

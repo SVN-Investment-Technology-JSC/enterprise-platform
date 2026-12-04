@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProcedureInstance } from '@enterprise-platform/contracts-procedure-engine';
+import type { AssistantSummary } from '@enterprise-platform/feature-module-shell';
+import type { ComponentProps } from 'react';
 import { WorkspaceBoard } from './workspace-board';
 
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => null }));
@@ -10,6 +12,12 @@ const mockRetainRoom = jest.fn<() => void, [string]>(() => mockReleaseRoom);
 jest.mock('@enterprise-platform/shared-ui', () => ({
   ...jest.requireActual('@enterprise-platform/shared-ui'),
   retainProcedureRoom: (instanceId: string) => mockRetainRoom(instanceId),
+}));
+
+const mockSummary = jest.fn<null, [ComponentProps<typeof AssistantSummary>]>(() => null);
+jest.mock('@enterprise-platform/feature-module-shell', () => ({
+  ...jest.requireActual('@enterprise-platform/feature-module-shell'),
+  AssistantSummary: (props: ComponentProps<typeof AssistantSummary>) => mockSummary(props),
 }));
 
 // Chế độ nhúng và vài hành vi chung của màn đầy đủ (giao diện mới: bảng + cửa sổ hồ sơ); phần còn lại của giao diện mới có
@@ -97,6 +105,25 @@ describe('WorkspaceBoard ở chế độ embedded (drawer ngoài module)', () =>
     }
     expect(screen.getAllByRole('button', { name: /Phê duyệt/ }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: /Từ chối/ }).length).toBeGreaterThan(0);
+  });
+
+  it('gửi Trợ lý diễn biến của hồ sơ, mở lại đúng dòng; đơn nhân sự không gửi gì', async () => {
+    const scrolled = jest.fn();
+    Element.prototype.scrollIntoView = function () {
+      scrolled(this.getAttribute('data-activity'));
+    };
+    const activity = [
+      { id: 'a-1', action: 'return', actorId: 'u-2', actorName: 'Người duyệt', summary: 'Đã trả hồ sơ.', comment: 'Thiếu báo giá', createdAt: '2026-10-22T02:00:00.000Z' },
+    ];
+    const returned = { ...instance, activity } as unknown as ProcedureInstance;
+    const { rerender } = render(<WorkspaceBoard {...baseProps} embedded instances={[returned]} />);
+    const props = mockSummary.mock.lastCall?.[0];
+    expect(props).toMatchObject({ subject: 'Đề nghị mua vật tư', notes: [{ by: 'Người duyệt', text: 'Đã trả hồ sơ. Ý kiến: Thiếu báo giá' }] });
+    act(() => props?.onOpenNote?.(0));
+    await waitFor(() => expect(scrolled).toHaveBeenCalledWith('a-1'));
+
+    rerender(<WorkspaceBoard {...baseProps} embedded instances={[{ ...returned, sourceType: 'hrm_request' }]} />);
+    expect(mockSummary.mock.lastCall?.[0].notes).toEqual([]);
   });
 
   it('vẫn có hồ sơ đang xem sau khi hoàn tất, không bị bộ lọc "Đang xử lý" làm biến mất', () => {

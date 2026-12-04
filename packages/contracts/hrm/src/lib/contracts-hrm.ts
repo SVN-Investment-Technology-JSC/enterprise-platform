@@ -242,6 +242,16 @@ export interface CreateEmploymentContractRequest {
   readonly fileUrl?: string | null;
 }
 
+/** Một dòng của `GET employee-options`: danh bạ nhân viên, không có dữ liệu nhạy cảm. */
+export interface HrmEmployeeOption {
+  readonly employeeId: string;
+  readonly employeeCode: string;
+  readonly fullName: string;
+  readonly department: string | null;
+  readonly position: string | null;
+  readonly userId: string | null;
+}
+
 export interface HrmEmployeeProfile {
   readonly id?: string;
   readonly employeeId: string;

@@ -137,6 +137,24 @@ export interface CrmDocumentDetail extends CrmDocument {
   readonly versions: readonly CrmDocumentVersion[];
 }
 
+export const CUSTOMER_RECORD_LABELS = { quote: 'Báo giá', contract: 'Hợp đồng', document: 'Tệp' } as const;
+
+/** Một hồ sơ của khách (`GET /v1/customer-records`): báo giá, hợp đồng lập trên ERP, hoặc tệp tài liệu. */
+export interface CustomerRecord {
+  readonly kind: keyof typeof CUSTOMER_RECORD_LABELS;
+  readonly customerName: string;
+  readonly name: string;
+  /** Tên trạng thái của báo giá, hợp đồng. */
+  readonly status?: string;
+  readonly quoteAmount?: number;
+  readonly contractValue?: number;
+  /** Ngày cập nhật gần nhất của báo giá, ngày tạo của tệp. */
+  readonly date?: string;
+  /** Khoảng hiệu lực của hợp đồng. */
+  readonly validFrom?: string;
+  readonly validTo?: string | null;
+}
+
 /** Query `GET /v1/documents`: tài liệu của MỘT đối tượng. */
 export interface DocumentListQuery {
   readonly entityType: CrmDocumentEntityType;

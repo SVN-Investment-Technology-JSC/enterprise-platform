@@ -1,0 +1,92 @@
+import { defineAssistantReads } from '@enterprise-platform/contracts-assistant';
+import {
+  MOVEMENT_CATEGORY_LABEL,
+  QUALITY_STATUS_LABEL,
+  SERIAL_STOCK_STATE_LABEL,
+  STOCK_DOCUMENT_STATUS_LABEL,
+  STOCK_DOCUMENT_TYPE_LABEL,
+} from './contracts-inventory.js';
+
+/** Nguồn số liệu Trợ lý đọc được ở Kho. Không có đơn giá, giá vốn và giá trị tồn. */
+export const INVENTORY_ASSISTANT_READS = defineAssistantReads('inventory', {
+  movements: {
+    key: 'inventory.movement',
+    title: 'Nhập xuất vật tư',
+    describe:
+      'Vật tư đã nhập, xuất, chuyển kho trong một khoảng ngày (bỏ trống là từ đầu tháng này); mỗi dòng là một vật tư của một phiếu.',
+    permission: 'inventory.read',
+    path: '/api/inventory/v1/reports/movements?limit=1000',
+    rows: 'lines',
+    total: 'total',
+    page: '/modules/inventory#reports',
+    params: {
+      fromDate: { describe: 'Từ ngày', type: 'date' },
+      toDate: { describe: 'Đến ngày', type: 'date' },
+      category: { describe: 'Loại nhập xuất', type: 'choice', values: MOVEMENT_CATEGORY_LABEL },
+      warehouseCode: { describe: 'Mã kho', type: 'text' },
+      search: { describe: 'Mã hoặc tên vật tư, số phiếu', type: 'text' },
+    },
+    columns: {
+      postedAt: { label: 'Ngày', type: 'date' },
+      category: { label: 'Loại', values: MOVEMENT_CATEGORY_LABEL },
+      documentCode: 'Số phiếu',
+      warehouseCode: 'Mã kho',
+      warehouseName: 'Kho',
+      materialCode: 'Mã vật tư',
+      materialName: 'Vật tư',
+      quantity: { label: 'Số lượng (âm là xuất)', type: 'number' },
+      unit: 'Đơn vị',
+    },
+  },
+  documents: {
+    key: 'inventory.document',
+    title: 'Phiếu kho',
+    describe: 'Phiếu nhập, xuất, chuyển kho kể cả phiếu chưa ghi sổ: phiếu nào đang chờ duyệt, bị từ chối, xuất cho dự án.',
+    permission: 'inventory.read',
+    path: '/api/inventory/v1/stock-movements?kind=document&limit=200',
+    rows: 'rows',
+    total: 'total',
+    page: '/modules/inventory#stock/movements',
+    params: {
+      status: { describe: 'Trạng thái', type: 'choice', values: STOCK_DOCUMENT_STATUS_LABEL },
+      docType: { describe: 'Loại phiếu', type: 'choice', values: STOCK_DOCUMENT_TYPE_LABEL },
+      fromDate: { describe: 'Từ ngày', type: 'date' },
+      toDate: { describe: 'Đến ngày', type: 'date' },
+      warehouseCode: { describe: 'Mã kho', type: 'text' },
+      search: { describe: 'Số phiếu, mã hoặc tên vật tư', type: 'text' },
+    },
+    columns: {
+      code: 'Số phiếu',
+      type: { label: 'Loại phiếu', values: STOCK_DOCUMENT_TYPE_LABEL },
+      status: { label: 'Trạng thái', values: STOCK_DOCUMENT_STATUS_LABEL },
+      movementDate: { label: 'Ngày', type: 'date' },
+      warehouseCode: 'Mã kho',
+      targetWarehouseCode: 'Mã kho đích',
+      materialName: 'Vật tư đầu tiên',
+      lineCount: 'Số vật tư',
+      note: 'Ghi chú',
+    },
+  },
+  serials: {
+    key: 'inventory.serial',
+    title: 'Số serial',
+    describe: 'Từng số serial của hàng trong kho: đang ở kho nào, đã xuất chưa, chất lượng thế nào.',
+    permission: 'inventory.read',
+    path: '/api/inventory/v1/reports/stock?groupBy=SERIAL&stockState=ALL&limit=1000',
+    rows: 'rows',
+    total: 'total',
+    page: '/modules/inventory#stock/serials',
+    params: {
+      search: { describe: 'Số serial, mã hoặc tên hàng', type: 'text' },
+      qualityStatus: { describe: 'Chất lượng', type: 'choice', values: QUALITY_STATUS_LABEL },
+    },
+    columns: {
+      serialNumber: 'Số serial',
+      materialCode: 'Mã hàng',
+      materialName: 'Tên hàng',
+      stockState: { label: 'Tình trạng', values: SERIAL_STOCK_STATE_LABEL },
+      warehouseName: 'Kho',
+      qualityStatus: { label: 'Chất lượng', values: QUALITY_STATUS_LABEL },
+    },
+  },
+});

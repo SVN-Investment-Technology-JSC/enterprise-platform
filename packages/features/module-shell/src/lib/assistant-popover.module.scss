@@ -1,10 +1,11 @@
-/* Nút Trợ lý của một danh sách và popover kết quả. Màu đặt đủ ở đây để chạy được ngoài khung sáng. */
+/* Nút Trợ lý của một màn hình và popover kết quả. Màu đặt đủ ở đây để chạy được ngoài khung sáng. */
 .root {
-  position: relative;
+  flex: none;
   margin-left: auto;
 }
 
-.button {
+// Hai lớp chọn (.root .button, .popover .row) để luật `.tiêu-đề button` của màn hình chứa nút không đè lên.
+.root .button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -31,6 +32,17 @@
   }
 }
 
+.compact {
+  margin-left: 0;
+
+  .button {
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+}
+
 .icon {
   width: 16px;
   height: 16px;
@@ -46,14 +58,13 @@
   stroke: none;
 }
 
+/* Chỗ đứng và chiều cao tối đa do assistant-popover.tsx đặt theo nút. */
 .popover {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
+  inset: auto;
   box-sizing: border-box;
   width: min(400px, calc(100vw - 32px));
-  max-height: min(60vh, 480px);
+  margin: 0;
   padding: 6px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -65,11 +76,13 @@
   box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
   color: var(--ept-neutral-900, #18181b);
   font-size: 14px;
+  font-weight: 400;
   line-height: 1.4;
+  white-space: normal;
 }
 
-.head,
-.row {
+.popover .head,
+.popover .row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -80,7 +93,7 @@
   padding: 8px 10px;
 }
 
-.row {
+.popover .row {
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -115,7 +128,7 @@
   font-size: 13px;
 }
 
-.flag {
+.popover .flag {
   margin-top: 4px;
   background: var(--ept-warning-50, #fffbeb);
 }
@@ -124,4 +137,16 @@
   flex-basis: 100%;
   color: var(--ept-warning-700, #b45309);
   font-size: 13px;
+}
+
+.text {
+  padding: 8px 10px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.source {
+  padding: 4px 10px;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: 11px;
 }
