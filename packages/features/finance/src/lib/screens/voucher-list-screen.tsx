@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCheck, ChevronLeft, ChevronRight, Download, Plus, RefreshCw, Search, TriangleAlert, Workflow } from 'lucide-react';
+import { CheckCheck, ChevronLeft, ChevronRight, Copy, Download, Plus, RefreshCw, Search, TriangleAlert, Workflow } from 'lucide-react';
 import { Table } from 'antd';
 import type { ColumnType } from 'antd/es/table';
 import type { SorterResult } from 'antd/es/table/interface';
@@ -34,7 +34,7 @@ import {
 } from '@enterprise-platform/contracts-finance';
 import { financeErrorMessage, financeFetch, financePost, financePut, toQuery } from '../finance-api';
 import { buildCsv, downloadCsv } from '../finance-csv';
-import { dateVn, isMonth, money, monthLabel, monthRange, newFinanceIdempotencyKey, shiftMonth, todayVn, voucherCsvRows } from '../finance-format';
+import { dateVn, duplicateReason, isMonth, money, monthLabel, monthRange, newFinanceIdempotencyKey, shiftMonth, todayVn, voucherCsvRows } from '../finance-format';
 import { FINANCE_KIND_CONFIG } from '../finance-kinds';
 import { useFinancePermissions } from '../finance-permissions';
 import { APPROVE_MENU_LABEL, buildVoucherMenu, type FinanceMenuActionId } from '../voucher-context-menu';
@@ -425,6 +425,16 @@ export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }
               className="inline-flex shrink-0 text-amber-600"
             >
               <TriangleAlert className="size-3.5" aria-hidden />
+            </span>
+          ) : null}
+          {row.duplicates?.length ? (
+            <span
+              role="img"
+              aria-label="Có thể trùng"
+              title={row.duplicates.map((duplicate) => `Có thể trùng với ${duplicate.code}${duplicateReason(duplicate)}`).join('\n')}
+              className="inline-flex shrink-0 text-amber-600"
+            >
+              <Copy className="size-3.5" aria-hidden />
             </span>
           ) : null}
         </span>

@@ -27,7 +27,7 @@ import {
 import { formatBytes, openFinanceAttachment } from '../attachment-upload';
 import { financeErrorMessage, financeFetch, financePost } from '../finance-api';
 import { useFinanceCrumbs } from '../finance-crumbs';
-import { dateTimeVn, dateVn, money, newFinanceIdempotencyKey } from '../finance-format';
+import { dateTimeVn, dateVn, duplicateReason, money, newFinanceIdempotencyKey } from '../finance-format';
 import { FINANCE_KIND_CONFIG } from '../finance-kinds';
 import { FINANCE_EMBED_PREFIX, isFinanceEmbedPath } from '../finance-navigation';
 import { useFinancePermissions } from '../finance-permissions';
@@ -485,6 +485,19 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
                 <Pencil aria-hidden /> Bổ sung thông tin
               </Button>
             ) : null}
+          </div>
+        ) : null}
+        {voucher.duplicates?.length ? (
+          <div role="alert" aria-label="Phiếu có thể trùng" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {voucher.duplicates.map((duplicate) => (
+              <p key={duplicate.id}>
+                Có thể trùng với{' '}
+                <button type="button" className="font-medium text-link hover:underline" onClick={() => router.push(`${basePath}/${duplicate.id}`)}>
+                  {duplicate.code}
+                </button>
+                {duplicateReason(duplicate)}
+              </p>
+            ))}
           </div>
         ) : null}
         <div className="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

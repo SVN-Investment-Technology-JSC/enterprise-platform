@@ -279,6 +279,23 @@ describe('Chi tiết phiếu', () => {
     expect(screen.queryByRole('alert', { name: 'Phiếu còn thiếu thông tin' })).toBeNull();
   });
 
+  it('phiếu chi có thể trùng: nêu lý do, bấm mã thì mở phiếu kia', async () => {
+    load(
+      voucher({
+        duplicates: [
+          { id: 'v7', code: 'PC-2610-0031', voucherDate: '2026-10-12', invoiceNo: '0001234' },
+          { id: 'v8', code: 'PC-2610-0032', voucherDate: '2026-10-12', invoiceNo: null },
+        ],
+      }),
+    );
+    render(<VoucherDetailScreen kind="PAYMENT" id="v1" />);
+    const banner = await screen.findByRole('alert', { name: 'Phiếu có thể trùng' });
+    expect(within(banner).getByText(/cùng hoá đơn/).textContent).toBe('Có thể trùng với PC-2610-0031: cùng hoá đơn 0001234.');
+    expect(within(banner).getByText(/cùng người nhận/).textContent).toBe('Có thể trùng với PC-2610-0032 ngày 12/10/2026: cùng người nhận và số tiền.');
+    fireEvent.click(within(banner).getByRole('button', { name: 'PC-2610-0031' }));
+    expect(mockPush).toHaveBeenCalledWith('/payments/v7');
+  });
+
   describe('phiếu tạo từ hồ sơ quy trình', () => {
     const source = (over: Partial<NonNullable<FinanceVoucher['source']>> = {}): NonNullable<FinanceVoucher['source']> => ({
       instanceId: 'inst-12',
