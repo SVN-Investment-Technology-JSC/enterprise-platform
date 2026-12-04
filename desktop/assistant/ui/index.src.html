@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>Trợ lý SVN ERP</title>
 <link rel="icon" href="data:,">
 <style>
 /*{{FONTS}}*/
-  /* Bộ màu và cỡ chữ theo SVN ERP: xanh thương hiệu, nền xám nhạt, chữ #18181b, font Be Vietnam Pro, thân chữ 14px. */
+  /* Bộ màu và cỡ chữ theo SVN ERP: xanh thương hiệu, nền xám nhạt, chữ #18181b, font Be Vietnam Pro, thân chữ 14px. LUÔN tông sáng như
+     web ERP (trang chat, trang chi tiết đều trắng): không đổi theo chế độ tối của Windows để thanh tab không lệch tông với trang bên dưới. */
   :root {
-    color-scheme: light dark;
+    color-scheme: light;
     --brand: #0167d9; --brand-strong: #0044cb; --brand-soft: #e8f1fd; --brand-ring: rgb(1 103 217 / 28%);
     --primary-from: #0167d9; --primary-to: #0044cb;
     --bg: #f6f7f9; --surface: #ffffff; --hover: #f1f3f6; --line: #eef0f3; --line-strong: #e1e4ea;
@@ -27,20 +28,6 @@
     --gutter: max(14px, calc((100% - 880px) / 2));
     --gutter-narrow: max(14px, calc((100% - 640px) / 2));
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --brand: #5aa2ff; --brand-strong: #8fc0ff; --brand-soft: rgb(90 162 255 / 15%); --brand-ring: rgb(90 162 255 / 35%);
-      --primary-from: #1f74e0; --primary-to: #155fc2;
-      --bg: #121418; --surface: #1b1e24; --hover: #242830; --line: #272b33; --line-strong: #343a44;
-      --text: #e8eaef; --text-sub: #b7bdc8; --text-muted: #8d95a3; --text-off: #5c6370;
-      --danger: #e5484d; --danger-soft: rgb(229 72 77 / 16%); --danger-text: #ff9a9e; --danger-line: rgb(229 72 77 / 45%);
-      --ok: #3dd68c; --warn: #f5a524; --warn-soft: rgb(245 165 36 / 14%); --warn-text: #fcd27b;
-      --item-hover-line: #3b4a63; --item-unread-line: #2c4466;
-      --switch-off: #3d434e; --scroll: #3a3f49;
-      --chat-soft: rgb(45 212 191 / 14%); --chat-text: #5eead4; --work-soft: rgb(167 139 250 / 16%); --work-text: #c4b5fd;
-      --shadow: 0 1px 2px rgb(0 0 0 / 30%);
-    }
-  }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   html { background: var(--bg); }
@@ -53,10 +40,14 @@
 
   /* ---- thanh tab: ĐÚNG 44px, luôn ở trên cùng (khi chat hiện, app co trang này còn đúng thanh này) ---- */
   .bar { height: 44px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 6px; background: var(--surface); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-  .tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; }
+  .tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; }
+  /* Nền xanh của tab đang chọn là MỘT mảng trượt từ tab cũ sang tab mới (không bật/tắt nền từng tab: đổi tab không chớp). */
+  .tab-ind { position: absolute; left: 0; top: 0; width: 0; height: 0; border-radius: 8px; background: var(--brand-soft); pointer-events: none; transition: transform .22s cubic-bezier(.2, .8, .2, 1), width .22s cubic-bezier(.2, .8, .2, 1), opacity .15s; }
+  .tab-ind.still { transition: none; }
+  body[data-view="settings"] .tab-ind { opacity: 0; }
   .tab { position: relative; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-sub); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; transition: background .12s, color .12s; }
   .tab:hover { background: var(--hover); color: var(--text); }
-  .tab[aria-selected="true"] { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+  .tab[aria-selected="true"], .tab[aria-selected="true"]:hover { background: transparent; color: var(--brand); }
   .tab .short { display: none; }
   .count { background: var(--danger); color: #fff; border-radius: 999px; font-size: 11px; font-weight: 700; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; text-align: center; font-variant-numeric: tabular-nums; }
   .drag { flex: 1 1 0; min-width: 8px; align-self: stretch; }
@@ -269,8 +260,10 @@
   .modal .buttons button { margin: 0; flex: 0 1 auto; }
   .modal .buttons button[disabled] { opacity: .6; cursor: default; filter: none; }
   body.modal-open .bar { opacity: .55; }
-  @media (prefers-color-scheme: dark) { .modal { background: rgb(0 0 0 / 55%); } }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  /* Phần thân vừa đổi (Thông báo ↔ Cài đặt ↔ thẻ chat): hiện mờ dần, trượt nhẹ lên. */
+  .view.enter { animation: view-in .16s ease-out; }
+  @keyframes view-in { from { opacity: 0; transform: translateY(3px); } }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -457,8 +450,11 @@
 
   // ---- thanh tab (dựng một lần, mỗi lần cập nhật chỉ đổi thuộc tính để không mất focus bàn phím) ----
   var tabButtons = {};
+  var tabInd = null;
   function buildTabs() {
     var nav = $('tabs');
+    tabInd = el('span', { class: 'tab-ind still', 'aria-hidden': 'true' });
+    nav.appendChild(tabInd);
     TABS.forEach(function (t) {
       var count = el('span', { class: 'count', 'aria-hidden': 'true', hidden: true });
       var button = el('button', { class: 'tab', role: 'tab', id: 'tab-' + t.id, 'aria-selected': 'false', title: t.full, onclick: function () { selectTab(t.id); } }, [
@@ -469,6 +465,8 @@
       tabButtons[t.id] = { button: button, count: count };
       nav.appendChild(button);
     });
+    // Khung đổi bề rộng (kéo cỡ, mở/đóng khung chi tiết): đặt lại mảng nền ngay, không trượt.
+    if (window.ResizeObserver) new ResizeObserver(function () { placeTabInd(false); }).observe(nav);
     nav.addEventListener('keydown', function (event) {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       var index = -1;
@@ -478,6 +476,21 @@
       tabButtons[next.id].button.focus();
       event.preventDefault();
     });
+  }
+
+  // Mảng nền xanh nằm đúng dưới tab đang chọn; `slide`: trượt từ chỗ cũ (đổi tab), không thì đặt thẳng (lần đầu, đổi cỡ).
+  var indTab = null;
+  function placeTabInd(slide) {
+    var parts = tabButtons[tab];
+    if (!tabInd || !parts) return;
+    var r = parts.button.getBoundingClientRect();
+    if (!r.width) return;
+    var n = $('tabs').getBoundingClientRect();
+    tabInd.classList.toggle('still', !slide);
+    tabInd.style.width = r.width + 'px';
+    tabInd.style.height = r.height + 'px';
+    tabInd.style.transform = 'translate(' + (r.left - n.left) + 'px,' + (r.top - n.top) + 'px)';
+    indTab = tab;
   }
 
   function selectTab(id) {
@@ -528,15 +541,19 @@
       large.setAttribute('aria-label', large.title);
     }
     $('settingsBtn').setAttribute('aria-expanded', String(showSettings));
+    placeTabInd(indTab !== null && indTab !== tab);
   }
 
   // ---- vẽ ----
+  var lastView = null;
   function render() {
     if (!state) return;
     var focusedId = document.activeElement && document.activeElement.id;
     var view = currentView();
     renderBar(view);
     document.body.setAttribute('data-view', view);
+    var enterView = view !== lastView;
+    lastView = view;
     var listView = view === 'notification' || view === 'legacy';
     $('notif').hidden = !listView;
     $('settings').hidden = view !== 'settings';
@@ -555,6 +572,10 @@
     if (view === 'chat') renderChat();
     if (view === 'case') renderCase();
     if (view === 'settings') renderSettings();
+    if (enterView) {
+      var shown = listView ? $('notif') : view === 'settings' ? $('settings') : !$('chat').hidden ? $('chat') : null;
+      if (shown) { shown.classList.remove('enter'); void shown.offsetWidth; shown.classList.add('enter'); }
+    }
     renderStatus();
     renderSwitch();
     if (focusedId && document.activeElement !== $(focusedId) && $(focusedId)) $(focusedId).focus();

@@ -323,6 +323,8 @@ export interface QuickWorkItemDialogProps {
   readonly chat: QuickItemChat;
   /** Hiện ngay tại chỗ như một trang thay vì hộp nổi (khung chi tiết công việc của trợ lý máy tính); mặc định hộp nổi như cũ. */
   readonly inline?: boolean;
+  /** Dạng trang: nút X ở dải đầu (xem `WorkItemDialog.onDismiss`). */
+  readonly onDismiss?: () => void;
 }
 
 /**
@@ -352,6 +354,7 @@ export function QuickWorkItemDialog({
   canDeleteDocuments,
   chat,
   inline = false,
+  onDismiss,
 }: QuickWorkItemDialogProps) {
   const { me, canWrite, canManage, archived } = access;
   const extras = useItemExtras(project.id, `${item.id}|${item.updatedAt}`);
@@ -365,6 +368,7 @@ export function QuickWorkItemDialog({
       onClose={onClose}
       overlayClassName={quick.itemOverlay}
       inline={inline}
+      onDismiss={onDismiss}
       aside={
         <section className={styles.panel}>
           <h3>Lịch sử hoạt động</h3>

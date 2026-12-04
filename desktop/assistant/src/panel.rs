@@ -288,7 +288,8 @@ pub struct Layout {
 }
 
 /// `body_shown`: một trang từ xa chiếm phần thân (thanh tab 44px ở trên, trải suốt chiều ngang); `detail_w` > 0: cửa sổ đang ở dạng hai
-/// khung, phần thân chia trái (chi tiết, `detail_w`) | thanh chia | phải (chat, phần còn lại).
+/// khung: bên trái là khung chi tiết CAO TRỌN cửa sổ (`detail_w`), rồi thanh chia cũng cao trọn, bên phải là cột chat gồm thanh tab (trang
+/// nội bộ chỉ còn rộng bằng cột này) và trang chat bên dưới. Thanh tab không nằm trên khung chi tiết.
 pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, detail_w: i32) -> Layout {
     let (w, h) = (client.0.max(1), client.1.max(1));
     let top = top_inset.clamp(0, h - 1);
@@ -297,15 +298,18 @@ pub fn layout(client: (i32, i32), scale: f64, top_inset: i32, body_shown: bool, 
         return Layout { internal: Rect::new(0, top, w, h - top), chat: None, detail: None, splitter: None };
     }
     let body_h = (h - top - bar).max(1);
-    let internal = Rect::new(0, top, w, bar);
     let gap = split_gap(scale);
     if detail_w > 0 && detail_w + gap < w {
-        let detail = Rect::new(0, top + bar, detail_w, body_h);
-        let splitter = Rect::new(detail_w, top + bar, gap, body_h);
-        let chat = Rect::new(detail_w + gap, top + bar, w - detail_w - gap, body_h);
-        Layout { internal, chat: Some(chat), detail: Some(detail), splitter: Some(splitter) }
+        let full_h = h - top;
+        let (x, cw) = (detail_w + gap, w - detail_w - gap);
+        Layout {
+            internal: Rect::new(x, top, cw, bar),
+            chat: Some(Rect::new(x, top + bar, cw, body_h)),
+            detail: Some(Rect::new(0, top, detail_w, full_h)),
+            splitter: Some(Rect::new(detail_w, top, gap, full_h)),
+        }
     } else {
-        Layout { internal, chat: Some(Rect::new(0, top + bar, w, body_h)), detail: None, splitter: None }
+        Layout { internal: Rect::new(0, top, w, bar), chat: Some(Rect::new(0, top + bar, w, body_h)), detail: None, splitter: None }
     }
 }
 
@@ -516,15 +520,17 @@ mod tests {
     #[test]
     fn bo_cuc_hai_khung_chi_tiet_trai_chat_phai() {
         let l = layout((900, 700), 1.0, 5, true, 420);
-        assert_eq!(l.internal, Rect::new(0, 5, 900, 44), "thanh tab trải suốt");
-        assert_eq!(l.detail, Some(Rect::new(0, 49, 420, 651)));
-        assert_eq!(l.splitter, Some(Rect::new(420, 49, 6, 651)));
+        assert_eq!(l.detail, Some(Rect::new(0, 5, 420, 695)), "chi tiết cao trọn cửa sổ");
+        assert_eq!(l.splitter, Some(Rect::new(420, 5, 6, 695)), "thanh chia cao trọn");
+        assert_eq!(l.internal, Rect::new(426, 5, 474, 44), "thanh tab chỉ nằm trên cột chat");
         assert_eq!(l.chat, Some(Rect::new(426, 49, 474, 651)));
-        // Chi tiết | thanh chia | chat: không chồng, phủ kín phần thân.
-        let (d, g, c) = (l.detail.unwrap(), l.splitter.unwrap(), l.chat.unwrap());
+        // Chi tiết | thanh chia | (thanh tab / chat): không chồng, phủ kín.
+        let (d, g, c, t) = (l.detail.unwrap(), l.splitter.unwrap(), l.chat.unwrap(), l.internal);
         assert_eq!(d.right(), g.x);
         assert_eq!(g.right(), c.x);
+        assert_eq!((t.x, t.right(), t.bottom()), (c.x, c.right(), c.y));
         assert_eq!(c.right(), 900);
+        assert_eq!(c.bottom(), d.bottom());
         // Cài đặt/hộp xác nhận (không có trang từ xa chiếm phần thân): trang nội bộ phủ cả cửa sổ, chi tiết ẩn.
         let l = layout((900, 700), 1.0, 5, false, 420);
         assert_eq!((l.detail, l.chat, l.splitter), (None, None, None));
@@ -532,10 +538,12 @@ mod tests {
         // detail_w vô lý (≥ bề rộng): bỏ chi tiết, không panic.
         let l = layout((300, 700), 1.0, 5, true, 420);
         assert_eq!((l.detail, l.splitter), (None, None));
+        assert_eq!(l.internal, Rect::new(0, 5, 300, 44));
         // DPI 150%.
         let l = layout((1260, 960), 1.5, 8, true, 630);
         assert_eq!(l.internal.h, 66);
-        assert_eq!(l.detail.unwrap().w, 630);
+        assert_eq!(l.internal.x, 639);
+        assert_eq!(l.detail.unwrap(), Rect::new(0, 8, 630, 952));
         assert_eq!(l.splitter.unwrap().w, 9);
     }
 

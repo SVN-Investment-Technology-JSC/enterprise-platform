@@ -176,6 +176,15 @@ pub fn animations_enabled() -> bool {
     ok.is_err() || enabled.as_bool()
 }
 
+/// Đặt chỗ + cỡ ngoài của cửa sổ trong MỘT lần `SetWindowPos` (không đổi thứ tự trên dưới, không lấy focus). `SWP_NOCOPYBITS`: không chép
+/// ảnh cũ của vùng khách sang chỗ mới (cửa sổ nới sang trái mà chép thì nội dung bên phải nhảy sang trái một khung hình rồi mới về).
+pub fn set_window_rect(hwnd: HWND, rect: Rect) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOOWNERZORDER, SWP_NOZORDER};
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, rect.x, rect.y, rect.w, rect.h, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    }
+}
+
 /// Bo góc tròn của Windows 11 cho cửa sổ không viền. Windows 10 không có thuộc tính này: lỗi thì bỏ qua (góc vuông, vẫn có bóng).
 pub fn round_corners(hwnd: HWND) {
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;

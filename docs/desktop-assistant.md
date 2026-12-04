@@ -322,21 +322,32 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
 #### Khung chi tiết công việc (bên trái tab Chat công việc)
 
 - KHÔNG tự mở khi chọn cuộc chat công việc: chọn cuộc chat mà chưa bấm nút thì panel giữ nguyên chiều hẹp. Chỉ khi người dùng bấm nút
-  "Xem chi tiết công việc" (bên phải dòng cuộc chat, hoặc nút bật/tắt ở đầu khung chat — nút nằm TRONG trang chat) thì trang chat gửi
+  "Xem chi tiết công việc" (một biểu tượng ↗ bên phải dòng cuộc chat công việc, nằm TRONG trang chat; đầu khung chat không có nút nào) thì trang chat gửi
   `{type:'work-detail', workItemId: string}`. Đã mở mà đổi sang cuộc chat công việc khác thì trang chat gửi `workItemId` mới (app chỉ điều
   hướng khung trái). `workItemId: null` (hoặc vắng) = đóng. `workItemId` chỉ gồm `A-Z a-z 0-9 - _ . : ~ @` (tối đa 128 ký tự), sai dạng
   thì app bỏ tin. App bỏ tin `work-detail` đến khi không ở tab Chat công việc hoặc khung đã thu.
 - Khi nhận id: panel mở rộng sang TRÁI (giữ nguyên cạnh phải; sát mép trái hoặc màn hình hẹp thì kẹp trong vùng làm việc) thành hai khung:
-  trái = chi tiết công việc, phải = khung chat như cũ. Thanh tab ở trên trải suốt cả hai khung. Chi tiết là một WebView riêng nạp
+  trái = chi tiết công việc CAO TRỌN cửa sổ (dải xanh của trang nằm sát mép trên), phải = cột chat gồm thanh tab (trang nội bộ chỉ rộng
+  bằng cột này) và trang chat; thanh tab KHÔNG nằm trên khung chi tiết. Chi tiết là một WebView riêng nạp
   `/modules/workspace/desktop/cong-viec/<workItemId>?embed=1` (cùng hồ sơ/phiên đăng nhập với chat; cùng luật điều hướng, popup, tải tệp,
   `open-external`, `session-expired` như chat). App mở rộng cửa sổ NGAY khi giao địa chỉ trang chi tiết (không chờ `ready`): trang tự
   hiện "Đang mở công việc…", lỗi + "Thử lại" nếu không tải được. Cầu nối của trang chi tiết: `ready` (chỉ để app thôi đếm giờ chờ; quá
-  25 giây chưa có thì app ghi nhật ký), `open-external`, `session-expired`.
+  25 giây chưa có thì app ghi nhật ký), `open-external`, `session-expired`, `back` (nút X trên dải xanh: app đóng khung chi tiết như
+  nhận `work-detail: null`, và gửi `{type:'work-detail', workItemId:null}` cho trang chat để biểu tượng ở dòng tắt sáng).
+- Hiệu ứng (không chớp): mở/đóng thì cửa sổ nới sang trái / thu về trong `split::SPLIT_ANIM_MS` (220ms, chậm dần, cạnh phải đứng yên,
+  đặt chỗ + cỡ bằng MỘT `SetWindowPos` có `SWP_NOCOPYBITS`), trang chi tiết giữ bề rộng thật và trượt vào/ra từ mép trái (không dàn lại
+  trang mỗi khung hình); bỏ chọn thì trang chỉ ẩn và về `about:blank` sau khi thu xong. Cỡ tối thiểu hai khung chỉ đặt sau khi nới xong
+  (đặt trước thì Windows nới ngay sang phải). Windows tắt hiệu ứng thì đặt thẳng. Mỗi WebView có màu nền trùng trang của nó (nội bộ
+  `#f6f7f9`, chi tiết `#f7f8fa`, chat/hồ sơ trắng) và chủ đề sáng, trang chi tiết hiện mờ dần khi nội dung đổi; đổi tab thì mảng nền xanh
+  của thanh tab trượt sang tab mới, phần thân trang nội bộ và trang chat (Nội bộ ↔ Công việc) hiện mờ dần.
+- Trợ lý LUÔN tông sáng như web ERP (trang nội bộ, nền cửa sổ, WebView), không theo chế độ tối của Windows.
 - Khung chi tiết là thứ cần chỗ nhất nên mặc định nhận ~62% bề ngang (`split::DETAIL_RATIO_DEFAULT`): khi mở, cửa sổ nới sang trái để
   khung chat giữ bề rộng đã nhớ; hết chỗ (vùng làm việc, cửa sổ đã phóng to) thì khung CHAT co trước, tới tối thiểu 360 logic; chi tiết
   tối thiểu 280. Giữa hai khung có thanh chia 6px logic (màu `--line-strong`, con trỏ ↔): kéo để đổi bề rộng, thả ra thì app nhớ TỈ LỆ
   (`detailRatio` trong settings.json, kẹp 0,25–0,85) cho lần mở sau. Người dùng kéo đổi cỡ cửa sổ khi đang hai khung, hoặc phóng to/thu
-  nhỏ: chia lại theo tỉ lệ đang dùng. Cỡ được nhớ theo màn hình/DPI vẫn là cỡ của khung chat.
+  nhỏ: chia lại theo tỉ lệ đang dùng. Cỡ được nhớ theo màn hình/DPI vẫn là cỡ của khung chat. Thanh chia cao trọn cửa sổ.
+- Trong trang chat dạng trang (đủ rộng cho hai cột, ≥ 560px): cột danh sách | cuộc chat cũng có thanh kéo (`ListResizer`, kéo chuột hoặc
+  mũi tên trái/phải 16px), cột danh sách 200–560px, cuộc chat luôn còn ≥ 280px; nhớ bề rộng trên máy (`localStorage ep.chat.listWidth`).
 - Trang chi tiết (dạng `inline` của hộp chi tiết công việc) không cuộn cả thân trang: mỗi cột tự cuộn. Bề rộng tính theo chính khung
   (`@container work-item-page`): từ 900px hai cột như web (lịch sử hoạt động bên phải); hẹp hơn thì một cột, lịch sử hoạt động là ngăn
   trượt bên phải mở bằng nút "Lịch sử" ở dải đầu.
@@ -443,12 +454,13 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   nhập (app xin phiên mới rồi tải lại trang).
 - **Khung chi tiết KHÔNG tự mở khi chọn cuộc chat.** Bấm một dòng cuộc chat công việc chỉ mở khung chat như cũ. Chỉ trong trang `/desktop/chat`
   nhúng ở trợ lý (có `window.chrome.webview`; chat web thường và mở bằng trình duyệt không có nút nào):
-  - mỗi dòng cuộc chat công việc (kênh của một công việc; chat chung của dự án thì không) có MỘT nút nhỏ bên phải dòng, `aria-label` và
+  - mỗi dòng cuộc chat công việc (kênh của một công việc; chat chung của dự án thì không) có MỘT nút nhỏ (biểu tượng ↗) bên phải dòng, `aria-label` và
     `title` "Xem chi tiết công việc"; bấm KHÔNG mở cuộc chat (chặn nổi bọt), chỉ bật khung chi tiết của công việc ở dòng đó (bấm lại thì tắt);
-  - đầu khung chat của một công việc có nút bật/tắt "Chi tiết" (đang ẩn) / "Ẩn chi tiết" (đang hiện chi tiết của chính công việc này).
+  - đầu khung chat KHÔNG có nút chi tiết (chỉ một biểu tượng ở dòng); đóng khung bằng X trên dải xanh của trang chi tiết (`back`) hoặc
+    bấm lại biểu tượng ở dòng.
 - **Thông điệp trang chat `/desktop/chat` → app: `{ "type": "work-detail", "workItemId": "<uuid công việc>" | null }`.**
   - Là id CÔNG VIỆC (không phải id kênh hay dự án). `null` = đóng khung chi tiết.
-  - Chỉ gửi khi người dùng bấm một trong hai nút trên (id), hoặc khi khung đang mở mà trạng thái đổi: đổi sang cuộc chat công việc khác →
+  - Chỉ gửi khi người dùng bấm nút trên (id), hoặc khi khung đang mở mà trạng thái đổi: đổi sang cuộc chat công việc khác →
     gửi id công việc của cuộc mới; đổi sang chat nội bộ, chọn chat chung của dự án (không có công việc), hoặc cửa sổ chat bị ẩn (đổi sang tab
     Thông báo, thu về biểu tượng) → `null`. Khi khung đang đóng thì đổi cuộc chat KHÔNG gửi gì.
   - Chỉ gửi khi giá trị ĐỔI, sau `ready`; không gửi `null` đầu tiên (app mặc định chưa có khung).

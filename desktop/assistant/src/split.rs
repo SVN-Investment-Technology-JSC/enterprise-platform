@@ -15,6 +15,33 @@ pub const DETAIL_RATIO_DEFAULT: f64 = 0.62;
 /// Tỉ lệ nhớ được nằm trong khoảng này (dữ liệu từ tệp cài đặt có thể hỏng).
 pub const DETAIL_RATIO_RANGE: (f64, f64) = (0.25, 0.85);
 
+/// Thời gian hiệu ứng nới/thu cửa sổ khi mở/đóng khung chi tiết (ms). Windows tắt hiệu ứng thì đặt thẳng, không chạy.
+pub const SPLIT_ANIM_MS: u64 = 220;
+
+/// Đường cong chậm dần (cubic ease-out): nhanh lúc đầu, êm khi dừng. `t` ngoài [0, 1] bị kẹp.
+pub fn ease_out(t: f64) -> f64 {
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 1.0 };
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Khung hình trung gian giữa `from` và `to` ở tiến độ `e` (0..1, đã qua đường cong). Nội suy từng CẠNH (không phải gốc + cỡ) để cạnh
+/// nào đứng yên ở hai đầu thì đứng yên suốt hiệu ứng (mở chi tiết: cạnh phải không rung).
+pub fn tween_rect(from: Rect, to: Rect, e: f64) -> Rect {
+    let e = e.clamp(0.0, 1.0);
+    let lerp = |a: i32, b: i32| a + ((b - a) as f64 * e).round() as i32;
+    let (left, right) = (lerp(from.x, to.x), lerp(from.right(), to.right()));
+    let (top, bottom) = (lerp(from.y, to.y), lerp(from.bottom(), to.bottom()));
+    Rect::new(left, top, (right - left).max(1), (bottom - top).max(1))
+}
+
+/// Bề rộng khung chi tiết ở tiến độ `e` khi mở (`opening`: 0 → `full`) hoặc đóng (`full` → 0). Trang chi tiết giữ nguyên bề rộng `full`
+/// và trượt vào/ra từ mép trái (không dàn lại trang mỗi khung hình), phần lộ ra là bề rộng này.
+pub fn slide_width(full: i32, e: f64, opening: bool) -> i32 {
+    let e = e.clamp(0.0, 1.0);
+    let shown = if opening { e } else { 1.0 - e };
+    (full.max(0) as f64 * shown).round() as i32
+}
+
 /// Kết quả mở rộng: cửa sổ mới và bề rộng khung chi tiết (khung chat = `window.w - detail_w - gap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SplitPlan {
@@ -109,6 +136,35 @@ pub fn window_min_logical(split: bool) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hieu_ung_nhanh_dau_em_cuoi_va_canh_phai_dung_yen() {
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        assert_eq!(ease_out(2.0), 1.0);
+        assert_eq!(ease_out(-1.0), 0.0);
+        assert_eq!(ease_out(f64::NAN), 1.0);
+        assert!(ease_out(0.5) > 0.8, "đi được phần lớn đường sau nửa thời gian");
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let v = ease_out(i as f64 / 20.0);
+            assert!(v >= last);
+            last = v;
+        }
+        // Mở chi tiết: cửa sổ 420 nới sang trái thành 1111, cạnh phải (1500) đứng yên ở mọi khung hình.
+        let (from, to) = (Rect::new(1080, 100, 420, 700), Rect::new(389, 100, 1111, 700));
+        for i in 0..=10 {
+            let r = tween_rect(from, to, i as f64 / 10.0);
+            assert_eq!((r.right(), r.y, r.h), (1500, 100, 700));
+        }
+        assert_eq!(tween_rect(from, to, 0.0), from);
+        assert_eq!(tween_rect(from, to, 1.0), to);
+        assert_eq!(slide_width(685, 0.0, true), 0);
+        assert_eq!(slide_width(685, 1.0, true), 685);
+        assert_eq!(slide_width(685, 0.0, false), 685);
+        assert_eq!(slide_width(685, 1.0, false), 0);
+        assert_eq!(slide_width(684, 0.25, true) + slide_width(684, 0.25, false), 684);
+    }
+
     use super::*;
 
     fn screen(w: i32, h: i32, scale: f64) -> Monitor {
