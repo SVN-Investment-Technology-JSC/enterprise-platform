@@ -1570,10 +1570,22 @@ export class WorkspaceController {
     @Query('groups') groups?: string,
     @Query('statuses') statuses?: string,
     @Query('latest') latest?: string,
+    @Query('projectFrom') projectFrom?: string,
+    @Query('projectTo') projectTo?: string,
     @Query('userId') userId?: string,
   ) {
     return this.execute(() =>
-      this.customReports.run(this.actor(request), key, { from, to, projectIds, groups, statuses, latest, userId }),
+      this.customReports.run(this.actor(request), key, {
+        from,
+        to,
+        projectIds,
+        groups,
+        statuses,
+        latest,
+        projectFrom,
+        projectTo,
+        userId,
+      }),
     );
   }
 

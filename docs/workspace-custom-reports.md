@@ -57,9 +57,19 @@ Thu hồi: bỏ khoá khỏi `available` (báo cáo biến mất ngay, cài đ�
 
 Form theo bảng báo cáo mẫu của Savina (xuất từ 1Office): cột **Tên dự án, Mã dự án, Trạng thái, Người tạo, Phân loại dự án, Giá trị hợp đồng, Nhân viên báo cáo, Ngày báo cáo, Nội dung báo cáo, Phòng ban phụ trách** (bỏ "Dòng tiền", thêm "Giá trị hợp đồng").
 
-- **Nguồn:** các tin nhắn trong kênh **"Chung của dự án"** (không lấy kênh trao đổi của từng công việc, không lấy tin đã xoá). **Mỗi tin nhắn là một dòng**, kèm thông tin dự án; "Nhân viên báo cáo" là người nhắn, "Ngày báo cáo" là ngày giờ nhắn (múi giờ tenant). Xếp theo mã dự án rồi giờ nhắn.
-- **Bộ lọc:** kỳ (theo **ngày nhắn**; mặc định "Tháng này"), dự án, phân loại dự án (`project_type`), trạng thái dự án, nhân viên báo cáo (người nhắn), và hộp tick **"Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ"** (ra đúng dạng một dòng một dự án như file mẫu). Lọc theo phân loại dùng đúng đường lọc "nhóm dự án" của báo cáo chuẩn.
-- **Phạm vi:** quản trị tenant thấy mọi dự án; người quản lý/chủ nhiệm thấy dự án mình phụ trách; thành viên thường chỉ thấy tin của chính mình trong dự án mình tham gia. Báo cáo này **lấy cả dự án đã huỷ** (form mẫu có trạng thái "Hủy"), báo cáo chuẩn thì không.
+**Logic: gốc là TẬP DỰ ÁN, tin nhắn chỉ được chọn theo ngày nhắn.**
+- **Dự án:** toàn bộ dự án từ trước đến giờ trong phạm vi người xem, lọc theo **trạng thái dự án (mặc định "đang chạy")**, phân loại dự án, dự án cụ thể, và (tuỳ chọn) **kỳ thực hiện của dự án**.
+- **Tin nhắn:** với mỗi dự án, lấy các tin của kênh **"Chung của dự án"** có **ngày nhắn nằm trong kỳ**. Mỗi tin là một dòng kèm thông tin dự án. "Nhân viên báo cáo" là người nhắn, "Ngày báo cáo" là ngày giờ nhắn (múi giờ tenant). Xếp theo mã dự án rồi giờ nhắn. Không lấy kênh trao đổi của từng công việc, không lấy tin đã xoá.
+- **Dự án không có tin trong kỳ vẫn hiện**, một dòng, ô nội dung để trống (thấy ngay dự án chưa báo cáo). Số liệu phụ trên màn hình đếm: số dự án, dự án có/chưa báo cáo trong kỳ, số tin, số nhân viên.
+- **Lọc theo nhân viên** (người nhắn) thì chỉ lấy tin của người đó và **chỉ dự án có tin của họ** (không còn dòng trống).
+
+**Hai thanh kỳ, hai nghĩa khác nhau:**
+1. **Ngày nhắn tin báo cáo** (thanh chính; mặc định "Tháng này"): chỉ chọn TIN. Tham số `from`/`to`.
+2. **Dự án thực hiện trong kỳ** (mặc định "Tất cả" = toàn bộ dự án từ trước đến giờ): chọn DỰ ÁN có thời gian thực hiện [bắt đầu, kết thúc] **giao** với khoảng chọn; dự án thiếu ngày bắt đầu hay kết thúc coi như mở về phía đó. Tham số `projectFrom`/`projectTo` (`YYYY-MM-DD`).
+
+Các ô lọc khác: dự án, phân loại dự án (`project_type`, cùng đường lọc "nhóm dự án" của báo cáo chuẩn), trạng thái dự án (chọn sẵn "đang chạy", xoá chọn để lấy mọi trạng thái), nhân viên báo cáo, và hộp tick **"Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ"** (ra đúng dạng một dòng một dự án như file mẫu).
+
+- **Phạm vi:** quản trị tenant thấy mọi dự án; người quản lý/chủ nhiệm thấy dự án mình phụ trách; thành viên thường chỉ thấy tin của chính mình trong dự án mình tham gia. Báo cáo này **lấy cả dự án đã huỷ** (chọn trạng thái Hủy để xem), báo cáo chuẩn thì không.
 - **Tên người, phòng ban:** người tạo / nhân viên báo cáo lấy tên từ danh bạ (kể cả người đã nghỉ); "Phòng ban phụ trách" là đơn vị gắn với dự án (`org_unit_id`), để trống nếu dự án chưa gắn. Tên trạng thái theo cài đặt "Trạng thái và ưu tiên" của tenant.
-- **Excel:** đúng một bảng như form mẫu (các số liệu phụ trên màn hình không vào tệp). Giá trị hợp đồng là **số thật** định dạng `#,##0`; cột tên dự án, nội dung, phòng ban xuống dòng trong ô, nội dung giữ cả dấu xuống dòng của tin nhắn. Tối đa **5.000 dòng** mỗi lần; nhiều hơn thì cắt và báo thu hẹp bộ lọc.
+- **Excel:** đúng một bảng như form mẫu (số liệu phụ trên màn hình không vào tệp). Giá trị hợp đồng là **số thật** định dạng `#,##0`; cột tên dự án, nội dung, phòng ban xuống dòng trong ô, nội dung giữ cả dấu xuống dòng của tin nhắn. Tối đa **5.000 dòng** mỗi lần; nhiều hơn thì cắt và báo thu hẹp bộ lọc.
 - **Chưa làm:** tin nhắn trả lời (reply) được tính như tin thường; không có cột "Dòng tiền".

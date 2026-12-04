@@ -232,7 +232,11 @@ export interface MyWorkAssignedRow {
  * là `owner` hoặc `manager`; `self` là mọi dự án người gọi tham gia, nhưng số
  * liệu bị kẹp về chính họ.
  */
-/** Điều kiện lấy tin nhắn "Chung của dự án" cho báo cáo riêng. Ngày là `YYYY-MM-DD` theo `timezone` của tenant. */
+/**
+ * Điều kiện báo cáo "tin nhắn Chung của dự án theo dự án". Gốc là TẬP DỰ ÁN (`projectIds`, lọc thêm theo `statuses`): dự án
+ * nào thuộc tập đều có mặt, kèm các tin nhắn nằm trong kỳ; dự án không có tin trong kỳ vẫn hiện (một dòng, phần tin để trống).
+ * Kỳ (`fromDay`–`toDay`, `YYYY-MM-DD` theo `timezone` của tenant) CHỈ chọn tin nhắn, không chọn dự án.
+ */
 export interface ProjectChatReportQuery {
   readonly projectIds: readonly string[];
   readonly timezone: string;
@@ -240,7 +244,13 @@ export interface ProjectChatReportQuery {
   readonly toDay: string;
   /** Trạng thái dự án; rỗng là mọi trạng thái. */
   readonly statuses: readonly string[];
-  /** Người nhắn; vắng là mọi người. */
+  /**
+   * Kỳ thời gian thực hiện của dự án (`YYYY-MM-DD`): chỉ dự án có [bắt đầu, kết thúc] giao với khoảng này (thiếu ngày bắt đầu
+   * hay kết thúc coi như mở về phía đó). Vắng cả hai là mọi dự án. Khác với `fromDay`/`toDay` (kỳ chọn TIN NHẮN).
+   */
+  readonly projectFromDay?: string;
+  readonly projectToDay?: string;
+  /** Người nhắn; có thì chỉ lấy tin của người đó và CHỈ dự án có tin của họ trong kỳ (không còn dòng trống). */
   readonly senderUserId?: string;
   /** Lấy tối đa chừng này dòng (đã cộng 1 dòng dư để biết có bị cắt không). */
   readonly limit: number;
@@ -248,10 +258,13 @@ export interface ProjectChatReportQuery {
   readonly latestOnly?: boolean;
 }
 
-/** Một tin nhắn trong kênh "Chung của dự án", kèm dự án của nó. Không có tin đã xoá. */
+/**
+ * Một dòng báo cáo: dự án kèm MỘT tin nhắn của kênh "Chung của dự án" (không có tin đã xoá). Dự án không có tin trong kỳ thì các
+ * trường của tin (`messageId`, `createdAt`, `senderUserId`) là `null` và `body` rỗng.
+ */
 export interface ProjectChatReportRow {
-  readonly messageId: string;
-  readonly createdAt: string;
+  readonly messageId: string | null;
+  readonly createdAt: string | null;
   readonly projectId: string;
   readonly projectCode: string;
   readonly projectName: string;

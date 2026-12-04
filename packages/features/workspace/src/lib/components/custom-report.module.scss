@@ -278,3 +278,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.barLabel {
+  color: var(--ept-neutral-700, #334155);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.barSecond {
+  margin-top: 8px;
+}

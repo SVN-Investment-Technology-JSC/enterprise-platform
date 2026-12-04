@@ -22,6 +22,10 @@ import styles from './custom-report.module.scss';
 import { useDirectory } from './use-directory';
 
 const PRESETS: readonly ReportPeriodPreset[] = ['week', 'month', 'quarter', 'year', 'custom'];
+/** Kỳ của DỰ ÁN: thêm "Tất cả" (toàn bộ dự án từ trước đến giờ, không lọc theo thời gian thực hiện). */
+type ProjectPeriodPreset = 'all' | Exclude<ReportPeriodPreset, 'week'>;
+const PROJECT_PRESETS: readonly ProjectPeriodPreset[] = ['all', 'month', 'quarter', 'year', 'custom'];
+const PROJECT_PRESET_LABELS: Record<ProjectPeriodPreset, string> = { ...REPORT_PERIOD_LABELS, all: 'Tất cả' };
 const SERIES_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#64748b'];
 
 const TONE_CLASS = { good: styles.toneGood, warn: styles.toneWarn, bad: styles.toneBad, default: '' } as const;
@@ -128,24 +132,108 @@ export function CustomReportBlockView({ block }: { readonly block: CustomReportB
 }
 
 /**
+ * Một thanh chọn kỳ: nhãn, các nút chọn nhanh, và hoặc hai ô ngày (khi "Tuỳ chọn") hoặc khoảng ngày đang chọn. Dùng cho cả hai kỳ của
+ * báo cáo (kỳ chính = ngày nhắn tin; kỳ thứ hai = thời gian thực hiện của dự án).
+ */
+function PeriodControls<T extends string>({
+  label,
+  presets,
+  labelOf,
+  preset,
+  range,
+  custom,
+  emptyText,
+  onPreset,
+  onCustom,
+}: {
+  readonly label: string;
+  readonly presets: readonly T[];
+  readonly labelOf: (preset: T) => string;
+  readonly preset: T;
+  /** Khoảng đang chọn; vắng là "không giới hạn" (ví dụ "Tất cả"). */
+  readonly range?: { readonly from: string; readonly to: string };
+  readonly custom: { readonly from: string; readonly to: string };
+  readonly emptyText?: string;
+  readonly onPreset: (preset: T) => void;
+  readonly onCustom: (range: { from: string; to: string }) => void;
+}) {
+  return (
+    <>
+      <strong className={styles.barLabel}>{label}</strong>
+      <div className={styles.period} role="group" aria-label={label}>
+        {presets.map((entry) => (
+          <button
+            key={entry}
+            type="button"
+            aria-pressed={preset === entry}
+            className={preset === entry ? styles.periodActive : undefined}
+            onClick={() => onPreset(entry)}
+          >
+            {labelOf(entry)}
+          </button>
+        ))}
+      </div>
+      {preset === 'custom' ? (
+        <>
+          <label>
+            Từ{' '}
+            <span style={{ display: 'inline-block', width: 140 }}>
+              <DatePickerInput height={32} value={custom.from} onChange={(value) => onCustom({ ...custom, from: value })} />
+            </span>
+          </label>
+          <label>
+            Đến{' '}
+            <span style={{ display: 'inline-block', width: 140 }}>
+              <DatePickerInput height={32} value={custom.to} onChange={(value) => onCustom({ ...custom, to: value })} />
+            </span>
+          </label>
+        </>
+      ) : range ? (
+        <span>
+          {formatDate(range.from)} – {formatDate(range.to)}
+        </span>
+      ) : (
+        <span>{emptyText}</span>
+      )}
+    </>
+  );
+}
+
+/**
  * Một báo cáo riêng của công ty: chọn kỳ, tải tài liệu từ server (server tự kẹp phạm vi theo người xem), vẽ khối và xuất Excel
  * từ chính tài liệu đó. Báo cáo mới của một công ty không phải viết thêm gì ở đây.
  */
-export function CustomReportView({ reportKey, filters = [] }: { readonly reportKey: string; readonly filters?: readonly CustomReportFilter[] }) {
+export function CustomReportView({
+  reportKey,
+  filters = [],
+  periodLabel = 'Kỳ báo cáo',
+  defaultStatus = '',
+}: {
+  readonly reportKey: string;
+  readonly filters?: readonly CustomReportFilter[];
+  /** Tên thanh kỳ chính (ví dụ "Ngày nhắn tin báo cáo"). */
+  readonly periodLabel?: string;
+  /** Trạng thái dự án chọn sẵn (khoá, ví dụ `active`); rỗng là mọi trạng thái. */
+  readonly defaultStatus?: string;
+}) {
   const directory = useDirectory();
   const [preset, setPreset] = useState<ReportPeriodPreset>('month');
   const [custom, setCustom] = useState(() => presetRange('month'));
+  // Kỳ thứ hai (chỉ báo cáo nào khai báo `projectPeriod`): chọn DỰ ÁN theo thời gian thực hiện. Mặc định "Tất cả".
+  const [projectPreset, setProjectPreset] = useState<ProjectPeriodPreset>('all');
+  const [projectCustom, setProjectCustom] = useState(() => presetRange('year'));
   const [doc, setDoc] = useState<CustomReportDocument>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [projectId, setProjectId] = useState('');
   const [group, setGroup] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(defaultStatus);
   const [userId, setUserId] = useState('');
   const [latest, setLatest] = useState(false);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>([]);
   const [groups, setGroups] = useState<readonly ProjectGroup[]>([]);
   const uses = (filter: CustomReportFilter) => filters.includes(filter);
+  const usesProjectPeriod = filters.includes('projectPeriod');
 
   // Danh mục cho các ô lọc: chỉ tải thứ báo cáo này dùng. Server chỉ trả dự án người dùng thấy được.
   const needProjects = uses('project');
@@ -158,6 +246,8 @@ export function CustomReportView({ reportKey, filters = [] }: { readonly reportK
   }, [needGroups]);
 
   const range = preset === 'custom' ? custom : presetRange(preset);
+  const projectRange =
+    projectPreset === 'all' ? undefined : projectPreset === 'custom' ? projectCustom : presetRange(projectPreset);
   const from = useMemo(() => (range.from ? new Date(`${range.from}T00:00:00`).toISOString() : undefined), [range.from]);
   const to = useMemo(() => (range.to ? new Date(`${range.to}T23:59:59`).toISOString() : undefined), [range.to]);
 
@@ -168,6 +258,8 @@ export function CustomReportView({ reportKey, filters = [] }: { readonly reportK
         await api.loadCustomReport(reportKey, {
           from,
           to,
+          ...(usesProjectPeriod && projectRange?.from ? { projectFrom: projectRange.from } : {}),
+          ...(usesProjectPeriod && projectRange?.to ? { projectTo: projectRange.to } : {}),
           ...(projectId ? { projectIds: projectId } : {}),
           ...(group ? { groups: group } : {}),
           ...(status ? { statuses: status } : {}),
@@ -182,7 +274,7 @@ export function CustomReportView({ reportKey, filters = [] }: { readonly reportK
     } finally {
       setLoading(false);
     }
-  }, [reportKey, from, to, projectId, group, status, userId, latest]);
+  }, [reportKey, from, to, usesProjectPeriod, projectRange?.from, projectRange?.to, projectId, group, status, userId, latest]);
 
   useEffect(() => {
     void reload();
@@ -191,42 +283,19 @@ export function CustomReportView({ reportKey, filters = [] }: { readonly reportK
   return (
     <div>
       <div className={styles.bar}>
-        <div className={styles.period} role="group" aria-label="Kỳ báo cáo">
-          {PRESETS.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              aria-pressed={preset === entry}
-              className={preset === entry ? styles.periodActive : undefined}
-              onClick={() => {
-                if (entry === 'custom') setCustom(range);
-                setPreset(entry);
-              }}
-            >
-              {REPORT_PERIOD_LABELS[entry]}
-            </button>
-          ))}
-        </div>
-        {preset === 'custom' ? (
-          <>
-            <label>
-              Từ{' '}
-              <span style={{ display: 'inline-block', width: 140 }}>
-                <DatePickerInput height={32} value={custom.from} onChange={(value) => setCustom((current) => ({ ...current, from: value }))} />
-              </span>
-            </label>
-            <label>
-              Đến{' '}
-              <span style={{ display: 'inline-block', width: 140 }}>
-                <DatePickerInput height={32} value={custom.to} onChange={(value) => setCustom((current) => ({ ...current, to: value }))} />
-              </span>
-            </label>
-          </>
-        ) : (
-          <span>
-            {formatDate(range.from)} – {formatDate(range.to)}
-          </span>
-        )}
+        <PeriodControls
+          label={periodLabel}
+          presets={PRESETS}
+          labelOf={(entry) => REPORT_PERIOD_LABELS[entry]}
+          preset={preset}
+          range={range}
+          custom={custom}
+          onPreset={(entry) => {
+            if (entry === 'custom') setCustom(range);
+            setPreset(entry);
+          }}
+          onCustom={setCustom}
+        />
         <span className={styles.spacer} />
         {loading ? <span>Đang tải…</span> : null}
         <button type="button" className={styles.stripButton} aria-label="Tải lại" onClick={() => void reload()}>
@@ -241,6 +310,24 @@ export function CustomReportView({ reportKey, filters = [] }: { readonly reportK
           <Download size={14} /> Xuất Excel
         </button>
       </div>
+      {uses('projectPeriod') ? (
+        <div className={`${styles.bar} ${styles.barSecond}`}>
+          <PeriodControls
+            label="Dự án thực hiện trong kỳ"
+            presets={PROJECT_PRESETS}
+            labelOf={(entry) => PROJECT_PRESET_LABELS[entry]}
+            preset={projectPreset}
+            range={projectRange}
+            custom={projectCustom}
+            emptyText="Toàn bộ dự án từ trước đến giờ"
+            onPreset={(entry) => {
+              if (entry === 'custom') setProjectCustom(projectRange ?? presetRange('year'));
+              setProjectPreset(entry);
+            }}
+            onCustom={setProjectCustom}
+          />
+        </div>
+      ) : null}
 
       {filters.length > 0 ? (
         <div className={styles.filters}>

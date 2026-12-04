@@ -19,9 +19,11 @@ export const CUSTOM_REPORT_AUDIENCE_LABELS: Readonly<Record<CustomReportAudience
 /**
  * Bộ lọc ngoài kỳ mà một báo cáo riêng dùng (kỳ thì báo cáo nào cũng có). Giao diện vẽ ô chọn tương ứng, server nhận qua
  * `CustomReportParams`: `project` → `projectIds`, `projectType` (phân loại dự án) → `groups`, `projectStatus` → `statuses`,
- * `person` → `userId`, `latestOnly` (hộp tick "mỗi dự án chỉ lấy dòng mới nhất") → `latest=1`.
+ * `person` → `userId`, `latestOnly` (hộp tick "mỗi dự án chỉ lấy dòng mới nhất") → `latest=1`, `projectPeriod` (thanh kỳ THỨ HAI, chọn
+ * DỰ ÁN theo thời gian thực hiện) → `projectFrom` / `projectTo`. Thanh kỳ chính (luôn có) → `from` / `to`.
+ * Báo cáo theo tin nhắn: thanh kỳ chính là NGÀY NHẮN TIN (chọn tin), `projectPeriod` chọn dự án.
  */
-export const CUSTOM_REPORT_FILTERS = ['project', 'projectType', 'projectStatus', 'person', 'latestOnly'] as const;
+export const CUSTOM_REPORT_FILTERS = ['project', 'projectPeriod', 'projectType', 'projectStatus', 'person', 'latestOnly'] as const;
 export type CustomReportFilter = (typeof CUSTOM_REPORT_FILTERS)[number];
 
 /** Một báo cáo riêng mà code đã có sẵn, cho màn Cài đặt chọn bật. */
@@ -31,6 +33,10 @@ export interface CustomReportCatalogEntry {
   readonly description: string;
   /** Các ô lọc báo cáo này dùng; vắng là chỉ có kỳ. */
   readonly filters?: readonly CustomReportFilter[];
+  /** Tên của thanh kỳ chính, ví dụ "Ngày nhắn tin báo cáo"; vắng là "Kỳ báo cáo". */
+  readonly periodLabel?: string;
+  /** Trạng thái dự án chọn sẵn khi mở báo cáo (khoá trạng thái, ví dụ `active`); vắng là mọi trạng thái. */
+  readonly defaultStatus?: string;
 }
 
 /** Cấu hình của tenant cho một báo cáo riêng. */
@@ -57,6 +63,8 @@ export interface CustomReportListItem {
   readonly name: string;
   readonly description: string;
   readonly filters: readonly CustomReportFilter[];
+  readonly periodLabel?: string;
+  readonly defaultStatus?: string;
 }
 
 /** Số liệu nổi bật. `tone` chỉ để tô màu (đỏ = cần chú ý). */
@@ -132,5 +140,8 @@ export interface CustomReportParams {
   readonly statuses?: string;
   /** `1`: mỗi dự án chỉ một dòng, là dòng mới nhất trong kỳ (báo cáo nào hỗ trợ thì dùng). */
   readonly latest?: string;
+  /** Kỳ thời gian thực hiện của DỰ ÁN (`YYYY-MM-DD`): lấy dự án có thời gian thực hiện giao với khoảng này; vắng là mọi dự án. */
+  readonly projectFrom?: string;
+  readonly projectTo?: string;
   readonly userId?: string;
 }

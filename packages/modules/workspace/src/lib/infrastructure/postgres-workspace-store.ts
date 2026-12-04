@@ -5063,39 +5063,48 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       if (query.projectIds.length === 0) return [];
       const pool = await this.poolFor(tenantId);
       const values: unknown[] = [query.projectIds, query.timezone, query.fromDay, query.toDay];
-      const where = [
-        'p.id = ANY($1::uuid[])',
-        'NOT m.is_deleted',
-        '(m.created_at AT TIME ZONE $2)::date BETWEEN $3::date AND $4::date',
-      ];
-      if (query.statuses.length > 0) {
-        values.push(query.statuses);
-        where.push('p.status = ANY($' + values.length + '::text[])');
-      }
-      if (query.senderUserId) {
-        values.push(query.senderUserId);
-        where.push('m.created_by = $' + values.length + '::uuid');
-      }
-      values.push(Math.max(1, Math.floor(query.limit)));
-      const limit = '$' + values.length;
-      // Kênh "Chung của dự án" là kênh `project` của chính dự án đó (kênh công việc là `work_item`, không lấy).
-      const select = `m.id, m.created_at, m.created_by, m.body,
-             (m.attachment_document_id IS NOT NULL OR COALESCE(cardinality(m.attachment_document_ids), 0) > 0) AS has_attachment,
-             p.id AS project_id, p.code, p.name, COALESCE(trim(p.project_type), '') AS project_type, p.status,
+      const bind = (value: unknown) => {
+        values.push(value);
+        return '$' + values.length;
+      };
+      // Gốc là TẬP DỰ ÁN (đã qua hàng rào phạm vi). Trạng thái và kỳ thực hiện chọn DỰ ÁN; kỳ nhắn tin chỉ chọn TIN.
+      const projectWhere = ['p.id = ANY($1::uuid[])'];
+      if (query.statuses.length > 0) projectWhere.push(`p.status = ANY(${bind(query.statuses)}::text[])`);
+      // Thời gian thực hiện giao với kỳ; thiếu ngày bắt đầu/kết thúc là mở về phía đó.
+      if (query.projectToDay) projectWhere.push(`(p.start_date IS NULL OR p.start_date <= ${bind(query.projectToDay)}::date)`);
+      if (query.projectFromDay) projectWhere.push(`(p.end_date IS NULL OR p.end_date >= ${bind(query.projectFromDay)}::date)`);
+      // Điều kiện của TIN: chưa xoá, nhắn trong kỳ (theo ngày ở múi giờ tenant), đúng người nhắn nếu có lọc.
+      const messageWhere = ['NOT m.is_deleted', '(m.created_at AT TIME ZONE $2)::date BETWEEN $3::date AND $4::date'];
+      if (query.senderUserId) messageWhere.push(`m.created_by = ${bind(query.senderUserId)}::uuid`);
+      const limit = bind(Math.max(1, Math.floor(query.limit)));
+      const hasAttachment = `(m.attachment_document_id IS NOT NULL OR COALESCE(cardinality(m.attachment_document_ids), 0) > 0)`;
+      const projectColumns = `p.id AS project_id, p.code, p.name, COALESCE(trim(p.project_type), '') AS project_type, p.status,
              p.contract_value, p.created_by AS project_created_by, p.org_unit_id`;
-      const source = `FROM workspace_schema.chat_messages m
-             JOIN workspace_schema.chat_channels c ON c.id = m.channel_id AND c.entity_type = 'project'
-             JOIN workspace_schema.projects p ON p.id = c.entity_id
-            WHERE ${where.join(' AND ')}`;
-      // `latestOnly`: mỗi dự án đúng một dòng, là tin mới nhất trong kỳ; rồi xếp theo mã dự án.
+      // Lọc theo người nhắn thì chỉ giữ dự án CÓ tin của họ (không còn dòng trống); không lọc thì dự án không có tin vẫn hiện.
+      const onlyWithMessage = query.senderUserId ? ' AND m.id IS NOT NULL' : '';
+      // Kênh "Chung của dự án" là kênh `project` của chính dự án đó (kênh công việc là `work_item`, không lấy).
       const sql = query.latestOnly
-        ? `SELECT * FROM (SELECT DISTINCT ON (p.id) ${select} ${source} ORDER BY p.id, m.created_at DESC, m.id DESC) latest
-            ORDER BY latest.code LIMIT ${limit}`
-        : `SELECT ${select} ${source} ORDER BY p.code, m.created_at, m.id LIMIT ${limit}`;
+        ? `SELECT ${projectColumns}, m.id, m.created_at, m.created_by, m.body, m.has_attachment
+             FROM workspace_schema.projects p
+             LEFT JOIN LATERAL (
+               SELECT m.id, m.created_at, m.created_by, m.body, ${hasAttachment} AS has_attachment
+                 FROM workspace_schema.chat_channels c
+                 JOIN workspace_schema.chat_messages m ON m.channel_id = c.id
+                WHERE c.entity_type = 'project' AND c.entity_id = p.id AND ${messageWhere.join(' AND ')}
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT 1) m ON true
+            WHERE ${projectWhere.join(' AND ')}${onlyWithMessage}
+            ORDER BY p.code LIMIT ${limit}`
+        : `SELECT ${projectColumns}, m.id, m.created_at, m.created_by, m.body, ${hasAttachment} AS has_attachment
+             FROM workspace_schema.projects p
+             LEFT JOIN workspace_schema.chat_channels c ON c.entity_type = 'project' AND c.entity_id = p.id
+             LEFT JOIN workspace_schema.chat_messages m ON m.channel_id = c.id AND ${messageWhere.join(' AND ')}
+            WHERE ${projectWhere.join(' AND ')}${onlyWithMessage}
+            ORDER BY p.code, m.created_at, m.id LIMIT ${limit}`;
       const result = await pool.query<Row>(sql, values);
       return result.rows.map((row) => ({
-        messageId: str(row.id),
-        createdAt: new Date(row.created_at as string | Date).toISOString(),
+        messageId: row.id ? str(row.id) : null,
+        createdAt: row.created_at ? new Date(row.created_at as string | Date).toISOString() : null,
         projectId: str(row.project_id),
         projectCode: str(row.code),
         projectName: str(row.name),
@@ -5105,7 +5114,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         projectCreatedBy: row.project_created_by ? str(row.project_created_by) : null,
         projectOrgUnitId: row.org_unit_id ? str(row.org_unit_id) : null,
         senderUserId: row.created_by ? str(row.created_by) : null,
-        body: str(row.body),
+        body: row.body ? str(row.body) : '',
         hasAttachment: row.has_attachment === true,
       }));
     },

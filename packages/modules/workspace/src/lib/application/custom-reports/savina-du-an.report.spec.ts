@@ -43,10 +43,12 @@ function setup(rows: readonly ProjectChatReportRow[], over: Partial<CustomReport
 const table = (doc: CustomReportDocument) => doc.blocks.find((block) => block.type === 'table') as Extract<CustomReportDocument['blocks'][number], { type: 'table' }>;
 
 describe('Báo cáo Savina (theo form mẫu)', () => {
-  it('đăng ký đúng: lấy cả dự án huỷ, các ô lọc theo form (dự án, phân loại, trạng thái, nhân viên, mới nhất)', () => {
+  it('đăng ký đúng: lấy cả dự án huỷ, mặc định dự án đang chạy, hai thanh kỳ (ngày nhắn tin + kỳ dự án) và các ô lọc theo form', () => {
     expect(savinaProjectReport.key).toBe('savina-du-an');
     expect(savinaProjectReport.includeCancelled).toBe(true);
-    expect(savinaProjectReport.filters).toEqual(['project', 'projectType', 'projectStatus', 'person', 'latestOnly']);
+    expect(savinaProjectReport.defaultStatus).toBe('active');
+    expect(savinaProjectReport.periodLabel).toBe('Ngày nhắn tin báo cáo');
+    expect(savinaProjectReport.filters).toEqual(['project', 'projectPeriod', 'projectType', 'projectStatus', 'person', 'latestOnly']);
   });
 
   it('cột đúng form mẫu (bỏ "Dòng tiền", có "Giá trị hợp đồng") và mỗi tin nhắn là một dòng đủ thông tin', async () => {
@@ -84,26 +86,38 @@ describe('Báo cáo Savina (theo form mẫu)', () => {
 
   it('chuyển đúng bộ lọc cho truy vấn: kỳ, phạm vi dự án, trạng thái, người nhắn, "mới nhất"', async () => {
     const { context, projectChatMessages } = setup([], { userId: 'u-sender' });
-    const doc = await savinaProjectReport.run(context, { statuses: 'active, cancelled', latest: '1', groups: 'Dịch vụ Thí nghiệm' });
+    const doc = await savinaProjectReport.run(context, {
+      statuses: 'active, cancelled',
+      latest: '1',
+      groups: 'Dịch vụ Thí nghiệm',
+      projectFrom: '2026-01-01',
+      projectTo: '2026-12-31',
+    });
     expect(projectChatMessages).toHaveBeenCalledWith('t1', {
       projectIds: ['p1', 'p2'],
       timezone: 'Asia/Ho_Chi_Minh',
       fromDay: '2026-11-01',
       toDay: '2026-12-04',
       statuses: ['active', 'cancelled'],
+      projectFromDay: '2026-01-01',
+      projectToDay: '2026-12-31',
       senderUserId: 'u-sender',
       limit: SAVINA_REPORT_MAX_ROWS + 1,
       latestOnly: true,
     });
     expect(doc.subtitle).toBe(
-      'Ngày báo cáo: 01/11/2026 – 04/12/2026 · Phân loại: Dịch vụ Thí nghiệm · Trạng thái: Đang thực hiện, Hủy · Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ',
+      'Ngày nhắn tin báo cáo: 01/11/2026 – 04/12/2026 · Dự án thực hiện trong kỳ: 01/01/2026 – 31/12/2026 · Phân loại: Dịch vụ Thí nghiệm · Trạng thái dự án: Đang thực hiện, Hủy · Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ',
     );
     // Không có điều kiện thì không có dòng điều kiện thừa; không gửi người nhắn khi không lọc.
     const none = setup([]);
     await savinaProjectReport.run(none.context, {});
     expect(none.projectChatMessages).toHaveBeenCalledWith('t1', expect.not.objectContaining({ senderUserId: expect.anything() }));
     expect(none.projectChatMessages.mock.calls[0]).toBeDefined();
-    expect((await savinaProjectReport.run(none.context, {})).subtitle).toBe('Ngày báo cáo: 01/11/2026 – 04/12/2026');
+    expect((await savinaProjectReport.run(none.context, {})).subtitle).toBe('Ngày nhắn tin báo cáo: 01/11/2026 – 04/12/2026');
+    // Ngày kỳ dự án sai định dạng thì bỏ qua (không gửi xuống truy vấn).
+    await savinaProjectReport.run(none.context, { projectFrom: 'hôm qua', projectTo: '31/12/2026' });
+    expect((none.projectChatMessages.mock.calls.at(-1) as unknown[] | undefined)?.[1]).not.toHaveProperty('projectFromDay');
+    expect((none.projectChatMessages.mock.calls.at(-1) as unknown[] | undefined)?.[1]).not.toHaveProperty('projectToDay');
   });
 
   it('thiếu tên người / phòng ban / giá trị: để trống, không vỡ; tin chỉ có tệp đính kèm hiện "(Tệp đính kèm)"', async () => {
@@ -114,11 +128,29 @@ describe('Báo cáo Savina (theo form mẫu)', () => {
     expect(only).toMatchObject({ reporter: '', creator: '', unit: '', value: null, content: '(Tệp đính kèm)', status: 'khac' });
   });
 
-  it('số liệu phụ chỉ hiện trên màn hình (không vào Excel): số báo cáo, số dự án, số nhân viên', async () => {
-    const { context } = setup([row({ messageId: 'a' }), row({ messageId: 'b' }), row({ messageId: 'c', projectId: 'p2', senderUserId: 'u-x' })]);
-    const kpis = (await savinaProjectReport.run(context, {})).blocks[0];
+  it('dự án không có tin trong kỳ vẫn là một dòng, ô tin để trống; số liệu phụ chỉ hiện trên màn hình và đếm cả dự án chưa báo cáo', async () => {
+    const blank = row({ messageId: null, createdAt: null, senderUserId: null, body: '', projectId: 'p3', projectCode: 'DA-3' });
+    const { context } = setup([
+      row({ messageId: 'a' }),
+      row({ messageId: 'b' }),
+      row({ messageId: 'c', projectId: 'p2', projectCode: 'DA-2', senderUserId: 'u-x' }),
+      blank,
+    ]);
+    const doc = await savinaProjectReport.run(context, {});
+    const kpis = doc.blocks[0];
     expect(kpis).toMatchObject({ type: 'kpis', screenOnly: true });
-    expect((kpis as unknown as { items: { value: string }[] }).items.map((item) => item.value)).toEqual(['3', '2', '2']);
+    const items = (kpis as unknown as { items: { label: string; value: string; tone?: string }[] }).items;
+    // 3 dự án; 2 có báo cáo; 1 chưa; 3 tin; 2 nhân viên.
+    expect(items.map((item) => [item.label, item.value])).toEqual([
+      ['Số dự án', '3'],
+      ['Dự án có báo cáo trong kỳ', '2'],
+      ['Dự án chưa báo cáo trong kỳ', '1'],
+      ['Số tin báo cáo', '3'],
+      ['Số nhân viên báo cáo', '2'],
+    ]);
+    expect(items[2].tone).toBe('warn');
+    const last = table(doc).rows.at(-1);
+    expect(last).toMatchObject({ code: 'DA-3', reporter: '', reportedAt: '', content: '' });
   });
 
   it('quá nhiều dòng: cắt ở trần và báo cách thu hẹp bộ lọc', async () => {

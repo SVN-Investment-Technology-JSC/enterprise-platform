@@ -1,5 +1,5 @@
 import type { CustomReportDocument } from '@enterprise-platform/contracts-workspace';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as api from '../workspace-api';
 import { downloadReportXlsx } from '../report-xlsx';
 import { CustomReportView } from './custom-report-view';
@@ -110,5 +110,49 @@ describe('CustomReportView', () => {
     const cell = await screen.findByRole('cell', { name: /Dòng 1/ });
     expect(cell.textContent).toBe('Dòng 1\nDòng 2');
     expect(cell.className).toContain('wrapCell');
+  });
+
+  it('báo cáo có kỳ thứ hai: HAI thanh kỳ riêng (ngày nhắn tin và dự án); mặc định "Tất cả" dự án thì không gửi kỳ dự án', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="savina-du-an" filters={['projectPeriod']} periodLabel="Ngày nhắn tin báo cáo" />);
+    await screen.findByText('Báo cáo Savina');
+    const messages = screen.getByRole('group', { name: 'Ngày nhắn tin báo cáo' });
+    const projects = screen.getByRole('group', { name: 'Dự án thực hiện trong kỳ' });
+    expect(messages).not.toBe(projects);
+    expect(screen.getByText('Toàn bộ dự án từ trước đến giờ')).toBeTruthy();
+    const first = mocked.loadCustomReport.mock.calls[0][1];
+    expect(first).toHaveProperty('from');
+    expect(first).not.toHaveProperty('projectFrom');
+    expect(first).not.toHaveProperty('projectTo');
+  });
+
+  it('chọn kỳ dự án gửi projectFrom/projectTo (ngày), KHÔNG đổi from/to của ngày nhắn tin; đổi kỳ nhắn tin không đổi kỳ dự án', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="savina-du-an" filters={['projectPeriod']} periodLabel="Ngày nhắn tin báo cáo" />);
+    await screen.findByText('Báo cáo Savina');
+    const messageRange = mocked.loadCustomReport.mock.calls[0][1];
+    fireEvent.click(within(screen.getByRole('group', { name: 'Dự án thực hiện trong kỳ' })).getByRole('button', { name: 'Năm nay' }));
+    await waitFor(() => expect(mocked.loadCustomReport.mock.calls.at(-1)?.[1]).toHaveProperty('projectFrom'));
+    const last = mocked.loadCustomReport.mock.calls.at(-1)?.[1] as { from?: string; to?: string; projectFrom?: string; projectTo?: string };
+    expect(last.projectFrom).toMatch(/^\d{4}-01-01$/);
+    expect(last.projectTo).toMatch(/^\d{4}-12-31$/);
+    expect(last.from).toBe(messageRange?.from);
+    expect(last.to).toBe(messageRange?.to);
+    // Đổi kỳ nhắn tin sang "Năm nay": kỳ dự án giữ nguyên.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Ngày nhắn tin báo cáo' })).getByRole('button', { name: 'Năm nay' }));
+    await waitFor(() => expect((mocked.loadCustomReport.mock.calls.at(-1)?.[1] as { from?: string }).from).not.toBe(messageRange?.from));
+    const after = mocked.loadCustomReport.mock.calls.at(-1)?.[1] as { projectFrom?: string; projectTo?: string };
+    expect([after.projectFrom, after.projectTo]).toEqual([last.projectFrom, last.projectTo]);
+    // Về "Tất cả" thì bỏ kỳ dự án.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Dự án thực hiện trong kỳ' })).getByRole('button', { name: 'Tất cả' }));
+    await waitFor(() => expect(mocked.loadCustomReport.mock.calls.at(-1)?.[1]).not.toHaveProperty('projectFrom'));
+  });
+
+  it('trạng thái dự án chọn sẵn theo báo cáo (đang chạy) và gửi ngay từ lần tải đầu; xoá chọn thì lấy mọi trạng thái', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="savina-du-an" filters={['projectStatus']} defaultStatus="active" />);
+    await screen.findByText('Báo cáo Savina');
+    expect(mocked.loadCustomReport.mock.calls[0][1]).toMatchObject({ statuses: 'active' });
+    expect(screen.getByRole('group', { name: 'Lọc theo trạng thái dự án' })).toBeTruthy();
   });
 });

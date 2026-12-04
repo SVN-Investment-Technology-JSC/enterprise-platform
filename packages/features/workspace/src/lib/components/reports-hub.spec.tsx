@@ -5,8 +5,8 @@ import { ReportsHub } from './reports-hub';
 jest.mock('../workspace-api', () => ({ loadCustomReports: jest.fn() }));
 jest.mock('./reports-view', () => ({ ReportsView: () => <div>MÀN BÁO CÁO CHUẨN</div> }));
 jest.mock('./custom-report-view', () => ({
-  CustomReportView: ({ reportKey, filters }: { reportKey: string; filters?: string[] }) => (
-    <div>BÁO CÁO RIÊNG {reportKey} [{(filters ?? []).join(',')}]</div>
+  CustomReportView: ({ reportKey, filters, periodLabel, defaultStatus }: { reportKey: string; filters?: string[]; periodLabel?: string; defaultStatus?: string }) => (
+    <div>BÁO CÁO RIÊNG {reportKey} [{(filters ?? []).join(',')}] kỳ={periodLabel} mặc định={defaultStatus}</div>
   ),
 }));
 
@@ -35,7 +35,7 @@ describe('ReportsHub', () => {
 
   it('có báo cáo riêng: dải chọn "Báo cáo chuẩn" + báo cáo riêng; chọn thì đổi màn, chọn lại thì về chuẩn', async () => {
     mocked.loadCustomReports.mockResolvedValue([
-      { key: 'savina-du-an', name: 'Báo cáo Savina', description: 'd', filters: ['projectType', 'latestOnly'] },
+      { key: 'savina-du-an', name: 'Báo cáo Savina', description: 'd', filters: ['projectType', 'latestOnly'], periodLabel: 'Ngày nhắn tin báo cáo', defaultStatus: 'active' },
     ]);
     render(<ReportsHub />);
     const custom = await screen.findByRole('tab', { name: 'Báo cáo Savina' });
@@ -43,7 +43,7 @@ describe('ReportsHub', () => {
     expect(screen.getByText('MÀN BÁO CÁO CHUẨN')).toBeTruthy();
     fireEvent.click(custom);
     // Hub chuyển đúng bộ lọc mà báo cáo khai báo cho màn báo cáo.
-    expect(screen.getByText('BÁO CÁO RIÊNG savina-du-an [projectType,latestOnly]')).toBeTruthy();
+    expect(screen.getByText('BÁO CÁO RIÊNG savina-du-an [projectType,latestOnly] kỳ=Ngày nhắn tin báo cáo mặc định=active')).toBeTruthy();
     expect(screen.queryByText('MÀN BÁO CÁO CHUẨN')).toBeNull();
     expect(custom.getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('tab', { name: 'Báo cáo chuẩn' }));

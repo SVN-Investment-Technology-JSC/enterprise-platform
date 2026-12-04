@@ -46,7 +46,14 @@ export class CustomReportService {
     const { settings } = await this.saved(actor.tenantId);
     return (await this.availableProviders(actor.tenantId))
       .filter((provider) => this.visible(actor, settings.get(provider.key)))
-      .map(({ key, name, description, filters }) => ({ key, name, description, filters: filters ?? [] }));
+      .map(({ key, name, description, filters, periodLabel, defaultStatus }) => ({
+        key,
+        name,
+        description,
+        filters: filters ?? [],
+        ...(periodLabel ? { periodLabel } : {}),
+        ...(defaultStatus ? { defaultStatus } : {}),
+      }));
   }
 
   async run(actor: WorkspaceActor, key: string, params: CustomReportParams): Promise<CustomReportDocument> {

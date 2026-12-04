@@ -37,6 +37,9 @@ export function formatReportDateTime(iso: string, timezone: string): string {
   return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`;
 }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const validDay = (value: string | undefined) => (value && DAY.test(value) ? value : undefined);
+
 const dayText = (day: string) => {
   const [y, m, d] = day.split('-');
   return y && m && d ? `${d}/${m}/${y}` : day;
@@ -50,30 +53,41 @@ function contentOf(row: ProjectChatReportRow): string {
 
 /**
  * Báo cáo dự án của Savina, theo form báo cáo mẫu của công ty (cột như bảng 1Office cũ, bỏ "Dòng tiền", thêm "Giá trị hợp
- * đồng"). Nguồn là các tin nhắn trong kênh **"Chung của dự án"**: mỗi tin là một dòng, kèm thông tin dự án; "Ngày báo cáo" là
- * ngày nhắn tin và cũng là điều kiện lọc kỳ.
+ * đồng"). Nguồn là các tin nhắn trong kênh **"Chung của dự án"**.
  *
- * Bộ lọc: kỳ (theo ngày nhắn), dự án, phân loại dự án, trạng thái dự án, nhân viên báo cáo (người nhắn) và hộp tick "mỗi dự án
- * chỉ lấy tin mới nhất" (ra đúng dạng một dòng một dự án như file mẫu). Phạm vi dự án là cùng hàng rào với báo cáo chuẩn.
+ * LOGIC: gốc là TẬP DỰ ÁN — toàn bộ dự án từ trước đến giờ trong phạm vi người xem, lọc theo trạng thái (mặc định "đang chạy"),
+ * phân loại, dự án và (tuỳ chọn) kỳ thời gian thực hiện của dự án. Với mỗi dự án lấy các tin nhắn có NGÀY NHẮN nằm trong kỳ báo
+ * cáo; mỗi tin là một dòng kèm thông tin dự án. Dự án không có tin trong kỳ vẫn hiện, một dòng, ô nội dung để trống (thấy ngay dự
+ * án chưa báo cáo). Lọc theo nhân viên thì chỉ lấy tin của người đó và chỉ dự án có tin của họ. Hộp tick "mỗi dự án chỉ lấy báo cáo
+ * mới nhất" ra đúng dạng một dòng một dự án như file mẫu.
+ *
+ * Hai thanh kỳ khác nhau: kỳ chính (`from`/`to`) = ngày nhắn tin; kỳ thứ hai (`projectFrom`/`projectTo`) = thời gian thực hiện của dự án.
  */
 export const savinaProjectReport: CustomReportProvider = {
   key: 'savina-du-an',
   name: 'Báo cáo Savina',
   description:
     'Báo cáo dự án của Savina: nội dung trao đổi chung của dự án, theo kỳ, phân loại và trạng thái; xuất Excel theo form mẫu.',
-  filters: ['project', 'projectType', 'projectStatus', 'person', 'latestOnly'],
+  filters: ['project', 'projectPeriod', 'projectType', 'projectStatus', 'person', 'latestOnly'],
+  periodLabel: 'Ngày nhắn tin báo cáo',
+  // Mặc định lấy dự án đang chạy; chọn "Mọi trạng thái" để xem cả dự án đã xong, tạm dừng, huỷ.
+  defaultStatus: 'active',
   // Form mẫu có cả dự án "Huỷ": cho chọn trạng thái Huỷ ở bộ lọc.
   includeCancelled: true,
 
   async run(context, params): Promise<CustomReportDocument> {
     const statuses = csv(params.statuses);
     const latestOnly = params.latest === '1';
+    const projectFromDay = validDay(params.projectFrom);
+    const projectToDay = validDay(params.projectTo);
     const found = await context.store.report.projectChatMessages(context.actor.tenantId, {
       projectIds: context.projectIds,
       timezone: context.timezone,
       fromDay: context.fromDay,
       toDay: context.toDay,
       statuses,
+      ...(projectFromDay ? { projectFromDay } : {}),
+      ...(projectToDay ? { projectToDay } : {}),
       ...(context.userId ? { senderUserId: context.userId } : {}),
       limit: SAVINA_REPORT_MAX_ROWS + 1,
       latestOnly,
@@ -86,13 +100,18 @@ export const savinaProjectReport: CustomReportProvider = {
     const groups = csv(params.groups).map((group) => (group === REPORT_NO_GROUP ? 'Chưa phân loại' : group));
 
     const conditions = [
-      `Ngày báo cáo: ${dayText(context.fromDay)} – ${dayText(context.toDay)}`,
+      `Ngày nhắn tin báo cáo: ${dayText(context.fromDay)} – ${dayText(context.toDay)}`,
+      ...(projectFromDay || projectToDay
+        ? [`Dự án thực hiện trong kỳ: ${projectFromDay ? dayText(projectFromDay) : '…'} – ${projectToDay ? dayText(projectToDay) : '…'}`]
+        : []),
       ...(groups.length > 0 ? [`Phân loại: ${groups.join(', ')}`] : []),
-      ...(statuses.length > 0 ? [`Trạng thái: ${statuses.map(statusLabel).join(', ')}`] : []),
+      ...(statuses.length > 0 ? [`Trạng thái dự án: ${statuses.map(statusLabel).join(', ')}`] : []),
       ...(latestOnly ? ['Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ'] : []),
     ];
     const projectCount = new Set(rows.map((row) => row.projectId)).size;
-    const reporterCount = new Set(rows.map((row) => row.senderUserId).filter(Boolean)).size;
+    const reported = rows.filter((row) => row.messageId !== null);
+    const reportedProjectCount = new Set(reported.map((row) => row.projectId)).size;
+    const reporterCount = new Set(reported.map((row) => row.senderUserId).filter(Boolean)).size;
 
     return {
       key: savinaProjectReport.key,
@@ -104,8 +123,14 @@ export const savinaProjectReport: CustomReportProvider = {
           type: 'kpis',
           screenOnly: true,
           items: [
-            { label: 'Số báo cáo', value: String(rows.length) },
-            { label: 'Số dự án có báo cáo', value: String(projectCount) },
+            { label: 'Số dự án', value: String(projectCount) },
+            { label: 'Dự án có báo cáo trong kỳ', value: String(reportedProjectCount) },
+            {
+              label: 'Dự án chưa báo cáo trong kỳ',
+              value: String(projectCount - reportedProjectCount),
+              tone: projectCount - reportedProjectCount > 0 ? 'warn' : 'good',
+            },
+            { label: 'Số tin báo cáo', value: String(reported.length) },
             { label: 'Số nhân viên báo cáo', value: String(reporterCount) },
           ],
         },
@@ -147,7 +172,7 @@ function rowOf(
     group: row.projectType,
     value: row.contractValue,
     reporter: names.personName(row.senderUserId),
-    reportedAt: formatReportDateTime(row.createdAt, context.timezone),
+    reportedAt: row.createdAt ? formatReportDateTime(row.createdAt, context.timezone) : '',
     content: contentOf(row),
     unit: row.projectOrgUnitId ? (context.orgUnits.get(row.projectOrgUnitId) ?? '') : '',
   };
