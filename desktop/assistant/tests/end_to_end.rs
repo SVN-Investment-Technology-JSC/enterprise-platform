@@ -1269,6 +1269,9 @@ fn tu_cap_nhat_tai_kiem_sha_roi_cho_ranh_moi_cai() {
     assert_eq!(server.state.lock().unwrap().installer_queries[0], "", "bộ cài chung, không kèm mã");
     std::thread::sleep(Duration::from_millis(400));
     assert!(harness.rec.updates.lock().unwrap().is_empty(), "người dùng đang dùng máy: chưa cài");
+    let notices: Vec<_> = harness.toasts().into_iter().filter(|t| t.title.contains("bản mới 999.0.0")).collect();
+    assert_eq!(notices.len(), 1, "báo ngay một lần khi đã tải bản mới");
+    assert_eq!(notices[0].target, ToastTarget::List);
     harness.rec.idle.store(130, Ordering::SeqCst);
     wait_until("cài khi rảnh", 3, || harness.rec.updates.lock().unwrap().len() == 1);
     let (path, bytes) = harness.rec.updates.lock().unwrap()[0].clone();

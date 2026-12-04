@@ -235,7 +235,7 @@ impl App {
         if let Some(window) = &self.panel_window {
             window.relayout(&self.panel, &view);
             if let Ok(value) = serde_json::to_value(&snapshot) {
-                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), window.detail_ready(), APP_VERSION);
+                let payload = ui_payload(value, &self.panel, self.is_large(), &view, window.case_ready(), window.detail_started(), APP_VERSION);
                 window.push(&payload.to_string());
             }
         }
@@ -266,10 +266,10 @@ impl App {
     }
 
     /// Đưa cửa sổ về đúng dạng một/hai khung: hai khung khi tab Chat công việc đã chọn công việc, người dùng không ẩn khung chi tiết
-    /// và trang chi tiết đã sẵn sàng; chỉ khi khung đang hiện (cửa sổ ẩn thì lần mở sau tính lại).
+    /// và app đã giao địa chỉ trang chi tiết (không chờ trang báo `ready`); chỉ khi khung đang hiện (cửa sổ ẩn thì lần mở sau tính lại).
     fn sync_detail(&mut self) {
         let Some(window) = &self.panel_window else { return };
-        let want = self.panel.detail_open(window.detail_ready()) && window.is_visible();
+        let want = self.panel.detail_open(window.detail_started()) && window.is_visible();
         let is_open = window.detail_w() > 0;
         if want == is_open {
             return;
@@ -773,7 +773,7 @@ impl App {
                     if let Some(window) = &mut self.panel_window {
                         window.mark_detail_ready();
                     }
-                    // `sync_detail` (trong `refresh`) mở rộng cửa sổ sang trái.
+                    // Khung trái đã hiện từ lúc giao địa chỉ; chỉ vẽ lại.
                     self.refresh();
                 }
                 Some(BridgeMessage::SessionExpired) => self.detail_session_expired(),
@@ -830,7 +830,7 @@ impl App {
                             }
                         }
                         // Chat đăng nhập lại (hết phiên): nạp lại chi tiết công việc đang chọn nếu chưa sẵn sàng.
-                        if just_ready && self.panel.detail_wanted() && self.panel_window.as_ref().is_some_and(|w| !w.detail_ready()) {
+                        if just_ready && self.panel.detail_wanted() && self.panel_window.as_ref().is_some_and(|w| !w.detail_started()) {
                             if let Some(id) = self.panel.detail.clone() {
                                 self.load_detail(&id);
                             }
@@ -942,7 +942,7 @@ impl App {
         if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
             self.case_failed(target);
         }
-        // Chi tiết công việc không phản hồi: bỏ qua (khung chat vẫn dùng được ở dạng một khung, không mở rộng).
+        // Chi tiết công việc chưa báo `ready`: chỉ ghi nhật ký (khung trái vẫn hiện trang, trang tự báo lỗi + "Thử lại").
         if self.panel_window.as_ref().and_then(|w| w.detail_deadline).is_some_and(|at| at <= now) {
             if let Some(window) = &mut self.panel_window {
                 window.detail_deadline = None;

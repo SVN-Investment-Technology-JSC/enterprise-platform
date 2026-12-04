@@ -964,6 +964,10 @@ async fn updater(inner: Arc<Inner>) {
         match check_update(&inner, manual).await {
             Ok(Some((installer, version))) => {
                 update_progress(&inner, "waiting", Some(&version), None);
+                if !manual {
+                    // Báo ngay có bản mới (một lần cho mỗi bản): người dùng biết trợ lý sắp tự mở lại.
+                    inner.deps.platform.toast(update_toast(&version, timing.idle_needed));
+                }
                 while !manual && inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
                     tokio::select! {
                         _ = tokio::time::sleep(timing.idle_poll) => {}
@@ -992,6 +996,18 @@ async fn updater(inner: Arc<Inner>) {
             _ = tokio::time::sleep(timing.interval) => false,
             _ = inner.update_now.notified() => true,
         };
+    }
+}
+
+/// Thông báo "có bản mới" khi đã tải xong và đang chờ người dùng rảnh tay để cài.
+pub fn update_toast(version: &str, idle: Duration) -> ToastSpec {
+    let minutes = idle.as_secs().div_ceil(60).max(1);
+    ToastSpec {
+        title: format!("Trợ lý SVN ERP có bản mới {version}"),
+        body: format!(
+            "Đã tải xong. Trợ lý tự cập nhật và mở lại khi bạn không dùng máy khoảng {minutes} phút. Muốn cập nhật ngay: mở Cài đặt → Cập nhật ngay."
+        ),
+        target: ToastTarget::List,
     }
 }
 

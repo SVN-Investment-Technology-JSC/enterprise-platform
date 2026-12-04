@@ -250,7 +250,7 @@
   .update-status { flex: 1 1 160px; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-sub); overflow-wrap: anywhere; }
   .update-status.bad { color: var(--danger-text); }
   .update-status.good { color: var(--ok); }
-  .update-row .ghost { margin: 0; padding: 6px 12px; font-size: 13px; white-space: nowrap; }
+  .update-row .ghost, .update-row .primary { margin: 0; padding: 6px 12px; font-size: 13px; white-space: nowrap; }
   .update-row .ghost[disabled] { color: var(--text-off); border-color: var(--line-strong); }
   .update-msg { font-size: 12px; color: var(--text-muted); margin: 0 0 4px; overflow-wrap: anywhere; }
   .sep { border-top: 1px solid var(--line); margin: 8px 0 2px; }
@@ -843,7 +843,8 @@
     ]);
     group.appendChild(el('div', { class: 'update-row' }, [
       status,
-      el('button', { class: 'ghost', id: 'checkUpdateBtn', text: 'Kiểm tra bản mới', disabled: busy, onclick: function () { post({ cmd: 'checkUpdate' }); } })
+      // Đã tải xong, đang chờ rảnh tay: cùng lệnh `checkUpdate` (app cài ngay khi đang chờ).
+      el('button', { class: st === 'waiting' ? 'primary' : 'ghost', id: 'checkUpdateBtn', text: st === 'waiting' ? 'Cập nhật ngay' : 'Kiểm tra bản mới', disabled: busy, onclick: function () { post({ cmd: 'checkUpdate' }); } })
     ]));
     if (message && st !== 'failed') group.appendChild(el('p', { class: 'update-msg', text: message }));
   }
