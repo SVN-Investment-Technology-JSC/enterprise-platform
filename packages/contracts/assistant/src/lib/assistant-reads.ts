@@ -44,6 +44,21 @@ export interface AssistantReadDefinition extends AssistantItem {
   /** Đường tới ô trong một dòng (`customer.name`) → cột. */
   readonly columns: Readonly<Record<string, AssistantReadColumn>>;
   readonly params?: Readonly<Record<string, AssistantReadParam>>;
+  /** Dòng của thẻ báo việc đang chờ: đọc với `report.params` thì mọi dòng đều đang chờ chính người hỏi. */
+  readonly report?: AssistantReadReport;
+}
+
+export interface AssistantReadReport {
+  readonly label: string;
+  readonly unit: string;
+  /** `today` ở tham số ngày là hôm nay. */
+  readonly params?: Readonly<Record<string, string>>;
+  /** Đường tới ô mã, tên và hạn của một dòng. */
+  readonly id: string;
+  readonly name: string;
+  readonly due?: string;
+  /** Trang mở thẳng một dòng, `{id}` là mã của dòng. */
+  readonly link?: string;
 }
 
 /** Nguồn đã gắn phân hệ; cũng là dạng Trợ lý nhận trong danh mục (không kèm `permission`). */
@@ -76,6 +91,17 @@ export function assistantReadProblems(catalog: AssistantReadCatalog): string[] {
       if (!param.describe.trim()) problems.push(`tham số "${name}" thiếu mô tả.`);
       if ((param.type === 'choice') !== Object.keys(param.values ?? {}).length > 0)
         problems.push(`tham số "${name}": chỉ loại choice có values, và phải có.`);
+    }
+
+    if (read.report) {
+      const { params = {}, id, name, due, link } = read.report;
+      for (const [key, value] of Object.entries(params)) {
+        const param = read.params?.[key];
+        if (!param || (param.values && !(value in param.values))) problems.push(`report: "${key}=${value}" không có trong params.`);
+      }
+      for (const path of [id, name, due])
+        if (path && forbiddenField(path)) problems.push(`report: ô "${path}" không được đưa cho mô hình.`);
+      if (link && !READ_PAGE.test(link)) problems.push('report: link phải là trang /modules/....');
     }
     return problems;
   });

@@ -1,6 +1,7 @@
 import { assistantReadProblems } from '@enterprise-platform/contracts-assistant';
 import { CRM_ASSISTANT_READS } from './assistant-reads.js';
 import { CRM_PAGE_LIMIT_MAX, type CrmPage, type CustomerSummary, type WithOwnerName } from './customers.js';
+import { activityDeepLink } from './dashboard.js';
 import type { CustomerRecord } from './documents.js';
 import type { Activity, ActivityListQuery, OpportunitySummary, PipelineRef, StageRef } from './opportunities.js';
 import type { PriceListDetail, PriceListItem } from './pricing.js';
@@ -26,6 +27,13 @@ describe('CRM_ASSISTANT_READS', () => {
       true satisfies Known<typeof prices.columns, keyof PriceListItem>,
     ];
     expect(known).toHaveLength(6);
+  });
+
+  it('thẻ báo đọc trường có thật và mở đúng hoạt động', () => {
+    const fields: readonly (keyof Activity)[] = ['id', 'subject', 'dueAt'];
+    const { id, name, due, link } = activities.report;
+    expect([id, name, due]).toEqual(fields);
+    expect(link).toBe(decodeURIComponent(activityDeepLink('{id}')));
   });
 
   it('bảng giá bán chỉ cho người lập báo giá, như trên màn hình', () => {
