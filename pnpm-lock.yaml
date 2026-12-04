@@ -2528,6 +2528,9 @@ importers:
       '@enterprise-platform/adapter-storage':
         specifier: workspace:*
         version: link:../../adapters/storage
+      '@enterprise-platform/contracts-realtime':
+        specifier: workspace:*
+        version: link:../../contracts/realtime
       '@enterprise-platform/contracts-shared':
         specifier: workspace:*
         version: link:../../contracts/shared

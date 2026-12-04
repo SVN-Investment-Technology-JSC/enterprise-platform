@@ -25,6 +25,7 @@ import type {
   SharedTrashItem,
   StorageModuleUsage,
 } from '@enterprise-platform/contracts-shared';
+import { SEARCH_TRANSLATE_FROM, SEARCH_TRANSLATE_TO, normalizeSearchText } from '@enterprise-platform/contracts-realtime';
 import type { Pool, PoolClient } from 'pg';
 import type { AccessFolder, ShareRecord } from '../application/folder-access.js';
 import type { NasAccountRecord, NasRuleRecord } from '../application/nas-rules.js';
@@ -618,11 +619,13 @@ export class PostgresSharedStore implements SharedStore {
           where.push(`d.doc_kind = $${values.length}`);
         }
         if (query.search) {
-          values.push(`%${query.search}%`);
-          const p = `$${values.length}`;
-          where.push(`(d.name ILIKE ${p} OR d.doc_number ILIKE ${p} OR d.partner ILIKE ${p}
-                       OR d.description ILIKE ${p} OR cv.file_name ILIKE ${p}
-                       OR EXISTS (SELECT 1 FROM unnest(d.tags) tag WHERE tag ILIKE ${p}))`);
+          // Đủ mọi từ, theo thứ tự bất kỳ, không cần dấu.
+          const terms = normalizeSearchText(query.search).split(/\s+/);
+          values.push(terms.map((term) => `%${term.replace(/[\\%_]/g, '\\$&')}%`));
+          where.push(`lower(translate(
+                        concat_ws(' ', d.name, d.doc_number, d.partner, d.description, cv.file_name, array_to_string(d.tags, ' '),
+                                  (SELECT f.name FROM shared_schema.folders f WHERE f.id = d.folder_id)),
+                        '${SEARCH_TRANSLATE_FROM}', '${SEARCH_TRANSLATE_TO}')) LIKE ALL ($${values.length}::text[])`);
         }
         if (query.expiringWithinDays !== undefined) {
           values.push(query.expiringWithinDays);
