@@ -293,16 +293,19 @@ describe('procedureNotificationEvents', () => {
           payloads(returned(CHILD)),
           ...[
             'CHI LƯƠNG tháng 11', 'Phiếu chi PC-2611-0031 - Lương khối văn phòng', 'Đề Nghị Tăng Lương', 'Thanh Toán Lương Tháng 11',
-            'Duyệt Bảng Lương', 'Chi Lương Phòng Kỹ Thuật', 'Quyết toán: Lương khoán',
+            'Duyệt Bảng Lương', 'Chi Lương Phòng Kỹ Thuật', 'Quyết toán: Lương khoán', 'Lương BGĐ tháng 11', 'Lương Văn phòng',
           ].map((title) => payloads(returned({ sourceType: 'finance_voucher', title }))),
           payloads(returned({}, 'Lương tháng 11 chưa khớp')),
+          payloads(returned({}, 'Lương Giám đốc đang ghi 45 triệu, sửa lại')),
         ].flat();
-        expect(hidden).toHaveLength(36);
+        expect(hidden).toHaveLength(45);
         expect(hidden.filter(([, reason]) => reason !== undefined)).toEqual([]);
         expect(payloads(returned(CHILD), [instance({ id: 'parent' })])[0]).toEqual([PROCESSED, 'Thiếu báo giá thứ ba']);
-        // Tạm ứng chi phí và người họ Lương là hồ sơ công việc bình thường.
-        for (const title of ['Mua máy đo - Lương Văn B', 'Mua máy đo cho Nguyễn Thị Lương'])
-          expect(payloads(returned({ title }, 'Chưa trừ tạm ứng đợt 1'))[0]).toEqual([PROCESSED, 'Chưa trừ tạm ứng đợt 1']);
+        // Tạm ứng chi phí là hồ sơ công việc bình thường.
+        expect(payloads(returned({ title: 'Kiểm tra chất lượng máy đo' }, 'Chưa trừ tạm ứng đợt 1'))[0]).toEqual([
+          PROCESSED,
+          'Chưa trừ tạm ứng đợt 1',
+        ]);
       });
     });
 

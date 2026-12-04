@@ -104,8 +104,10 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
       const creator = PROXY_CREATOR_BLOCKED_KINDS.includes(kind) ? detail.creator : null;
       const others = (userIds: Iterable<string>) => [...userIds].filter((userId) => userId !== creator);
       let recipients = others(approvers);
-      const needsPermission = approvers.size > 0 && !recipients.length;
-      if (needsPermission && binding.source !== 'POSITION')
+      // Cấp trên chỉ duyệt thay được suất của quản lý trực tiếp.
+      const needsPermission =
+        approvers.size > 0 && !recipients.length && binding.source !== 'POSITION' && !detail.decided.includes('PRIMARY');
+      if (needsPermission)
         recipients = others(superiorUserIdsOf(facts, row.employee_id, row.request_date ?? undefined));
       for (const userId of recipients) {
         const queue = queues.get(userId) ?? [];
@@ -124,6 +126,7 @@ export async function remindApprovers(pool: Pool, tenantId: string, now: Date): 
   for (const [userId, waiting] of await waitingByApprover(pool, tenantId, now)) {
     const assigned = waiting.filter((r) => !r.needsPermission);
     const requests = assigned.length ? assigned : waiting;
+    const approve = HRM_APPROVAL_PERMISSIONS[requests[0].kind];
     const waited = Math.max(...requests.map((r) => (Date.parse(today) - Date.parse(r.sentOn)) / 86_400_000));
     if (waited < WAIT_DAYS) continue;
     const counts = REMINDED_KINDS.map((kind) => ({ kind, count: requests.filter((r) => r.kind === kind).length }))
@@ -139,7 +142,7 @@ export async function remindApprovers(pool: Pool, tenantId: string, now: Date): 
       payload: {
         ...(assigned.length
           ? { recipientUserIds: [userId] }
-          : { scopeUserIds: [userId], scopePermissions: [HRM_APPROVAL_PERMISSIONS[requests[0].kind]] }),
+          : { scopeUserIds: [userId], scopePermissions: [approve, `${approve}.all`, 'hrm.manage'] }),
         date: today,
         summary: `Bạn còn ${requests.length} đơn chờ duyệt: ${counts.join(', ')}. Đơn cũ nhất gửi từ ${waited} ngày trước.`,
         actorUserId: null,

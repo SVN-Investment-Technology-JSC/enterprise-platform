@@ -19,7 +19,11 @@ describe('taskPromptFromMessage', () => {
     expect(prompt('STK0123456789012, STK 0071 0012 34567, CCCD 001 201 012345, TK 0071000123 MB, tài khoản 1903.5678.9012')).toContain(
       '"STK[số], STK [số], CCCD [số], TK [số] MB, tài khoản [số]"',
     );
-    expect(prompt('Gọi 0912345678 hoặc 0912 345 678')).toContain('Gọi 0912345678 hoặc 0912 345 678');
+    for (const body of [
+      'Gọi 0912345678 hoặc 0912 345 678', 'Gọi anh Nam 0912345678 8h sáng mai', 'Gọi 0912345678 0987654321', 'Phòng 1203 0912345678',
+      'Nộp hồ sơ TK cơ sở trước 20.12.2026',
+    ])
+      expect(prompt(body)).toContain(`"${body}"`);
   });
 });
 

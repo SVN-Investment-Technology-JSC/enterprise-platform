@@ -177,15 +177,8 @@ function creatorUserIds(instance: ProcedureInstance): readonly string[] {
   return [...new Set([instance.initiatedBy, instance.createdOnBehalfBy?.userId].filter((id): id is string => Boolean(id)))];
 }
 
-/** "Lương Văn B", "Nguyễn Thị Lương" là tên người. */
-const NAMED_LUONG = /Lương (?!Tháng|Kỳ|Đợt|Nhân|Khối|Khoán|Cơ|Thử|Quý|Năm|Thưởng|CB|T\d)\p{Lu}\p{L}*|(?:Thị|Văn) Lương(?!\p{L})/gu;
-
-function aboutSalary(text: string): boolean {
-  const plain = text.normalize('NFC');
-  return (
-    /(?:chi|trả|toán|ứng|bảng|tăng|nâng|tiền|phiếu|bậc|mức|quỹ) lương/i.test(plain) || /lương/i.test(plain.replace(NAMED_LUONG, ''))
-  );
-}
+/** Có chữ "lương" là coi như nội dung lương, kể cả tên người: lý do bị ẩn nhầm vẫn đọc được trong hồ sơ. */
+const SALARY = /lương/i;
 
 /**
  * Lý do trả lại / từ chối được in trong thông báo. Đơn nhân sự (kể cả hồ sơ con mở từ đơn đó) và hồ sơ nhắc tới lương thì
@@ -199,7 +192,7 @@ function sharedReason(
   let root: ProcedureInstance | undefined = instance;
   while (root?.sourceType === 'auto_from_parent') root = previous.get(root.sourceId ?? '');
   if (!root || root.sourceType?.startsWith('hrm_')) return undefined;
-  return [root.title, instance.title, reason ?? ''].some(aboutSalary) ? undefined : reason;
+  return [root.title, instance.title, reason ?? ''].some((text) => SALARY.test(text.normalize('NFC'))) ? undefined : reason;
 }
 
 /** Những thao tác xử lý đáng báo người tạo hồ sơ (trao đổi không tính). */

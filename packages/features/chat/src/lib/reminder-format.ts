@@ -61,8 +61,9 @@ export function reminderTitleFromMessage(body: string, max = 120): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
-/** Cùng mẫu với thông báo và tóm tắt của Trợ lý. */
-const LONG_NUMBER = /((?:\bs?tk\b|tài khoản)\D{0,20})\d(?:[ .]?\d){7,}|\d(?: ?\d){7,}/gi;
+/** Số tài khoản (nhóm 1 là chữ đứng trước), số điện thoại (nhóm 2), rồi dãy số dài khác. */
+const LONG_NUMBER =
+  /((?:\bs?tk\b|tài khoản)\D{0,20})(?!\d{1,2}\.\d{1,2}\.\d{4}\b)\d(?:[ .]?\d){7,}|(\b0(?:\d{3} ?\d{3} ?\d{3}|\d{2} ?\d{3} ?\d{4})\b)|\d(?: ?(?!\b0\d{9}\b)\d){7,}/gi;
 
 /** Câu gửi Trợ lý để tạo việc từ một tin nhắn. Số tài khoản, giấy tờ được che; số điện thoại giữ lại. */
 export function taskPromptFromMessage(message: { readonly body: string; readonly createdAt: string }, sender: string, project?: string): string {
@@ -77,9 +78,7 @@ export function taskPromptFromMessage(message: { readonly body: string; readonly
   const body = message.body
     .slice(0, 2000)
     .replace(/"/g, "'")
-    .replace(LONG_NUMBER, (number: string, account?: string) =>
-      account ? `${account}[số]` : /^0\d{9}$/.test(number.replace(/ /g, '')) ? number : '[số]',
-    );
+    .replace(LONG_NUMBER, (_, account?: string, phone?: string) => phone ?? `${account ?? ''}[số]`);
   return `Tạo công việc từ tin nhắn của ${sender}, gửi lúc ${sent}: "${body}"${project ? `. Dự án: ${project}` : ''}`;
 }
 

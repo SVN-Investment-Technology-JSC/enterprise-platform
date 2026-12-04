@@ -191,7 +191,10 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
     const [event] = (
       await pool.query(`SELECT payload->'payload' AS p FROM integration_schema.outbox_events WHERE event_type='hrm.approval.reminder'`)
     ).rows;
-    expect(event.p).toMatchObject({ scopeUserIds: [pm.userId], scopePermissions: ['hrm.request.approve'] });
+    expect(event.p).toMatchObject({
+      scopeUserIds: [pm.userId],
+      scopePermissions: ['hrm.request.approve', 'hrm.request.approve.all', 'hrm.manage'],
+    });
     expect(event.p.recipientUserIds).toBeUndefined();
 
     await pool.query(
@@ -202,6 +205,16 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
     );
     expect(await queueOf(lead)).toHaveLength(1);
     await pool.query(`DELETE FROM hrm_schema.attendance_corrections`);
+
+    // Chỉ còn chờ suất dự phòng do chính người tạo hộ giữ: cấp trên không duyệt thay được nên không nhắc.
+    await bind('DIRECT_MANAGER', null, posHr, 'ALL');
+    await pool.query(`UPDATE hrm_schema.ot_requests SET submitted_by=$2 WHERE id=$1`, [id, hr.userId]);
+    await pool.query(
+      `INSERT INTO hrm_schema.direct_approval_decisions (tenant_id, request_kind, request_id, slot, request_version, user_id, override)
+       SELECT tenant_id, 'ot', id, 'PRIMARY', to_jsonb(r)->>'updated_at', $2, false FROM hrm_schema.ot_requests r WHERE id=$1`,
+      [id, lead.userId],
+    );
+    expect([await queueOf(lead), await queueOf(pm), await queueOf(hr)]).toEqual([[], [], []]);
     await pool.query(`UPDATE core_schema.organization_nodes SET reports_to_position_id=NULL WHERE id=$1`, [posLead]);
   });
 
