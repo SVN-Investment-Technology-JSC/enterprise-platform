@@ -84,8 +84,6 @@ pub enum PanelEvent {
     CloseCase,
     /// Trang chat công việc báo đang chọn cuộc chat của công việc này (`None`: bỏ chọn).
     SetDetail(Option<String>),
-    /// Cài đặt ẩn/hiện khung chi tiết đổi (nhớ trong settings).
-    DetailVisible(bool),
 }
 
 /// Việc app cần làm sau một sự kiện.
@@ -119,21 +117,28 @@ pub struct Panel {
     pub settings_open: bool,
     /// Hồ sơ quy trình đang mở trong tab Thông báo (giai đoạn 2).
     pub case: Option<String>,
-    /// Công việc mà cuộc chat công việc đang chọn báo về (khung chi tiết bên trái; chỉ hiện ở tab Chat công việc).
+    /// Công việc mà người dùng đang xem chi tiết ở khung bên trái (do trang chat báo bằng `work-detail`, sau khi người dùng bấm nút "Xem
+    /// chi tiết công việc"). KHÔNG nhớ giữa các lần mở khung: luôn bắt đầu đóng; chỉ có ở tab Chat công việc.
     pub detail: Option<String>,
-    /// Người dùng bật khung chi tiết (nút ẩn/hiện; mặc định hiện).
-    pub detail_visible: bool,
     /// Đang có hộp xác nhận (chuyển tài khoản) trên trang nội bộ: các trang từ xa (chat, hồ sơ) phải nhường chỗ để hộp hiện được.
     pub modal: bool,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, detail: None, detail_visible: true, modal: false }
+        Panel { visible: false, pinned: false, tab: Tab::Notification, settings_open: false, case: None, detail: None, modal: false }
     }
 }
 
 impl Panel {
+    /// Đóng khung chi tiết (nếu đang chọn công việc nào): ghi vào `effect` để app thu cửa sổ và dọn trang.
+    fn drop_detail(&mut self, effect: &mut PanelEffect) {
+        if self.detail.take().is_some() {
+            effect.close_detail = true;
+            effect.relayout = true;
+        }
+    }
+
     pub fn handle(&mut self, event: PanelEvent) -> PanelEffect {
         let mut effect = PanelEffect::default();
         match event {
@@ -141,6 +146,7 @@ impl Panel {
                 if self.visible {
                     self.visible = false;
                     effect.hide = true;
+                    self.drop_detail(&mut effect);
                 } else {
                     self.visible = true;
                     effect.show = true;
@@ -151,17 +157,22 @@ impl Panel {
                 if self.visible && !self.pinned {
                     self.visible = false;
                     effect.hide = true;
+                    self.drop_detail(&mut effect);
                 }
             }
             PanelEvent::Collapse => {
                 if self.visible {
                     self.visible = false;
                     effect.hide = true;
+                    self.drop_detail(&mut effect);
                 }
             }
             PanelEvent::Show(tab) => {
                 if let Some(tab) = tab {
                     effect.relayout = self.tab != tab || self.settings_open;
+                    if tab != Tab::Work {
+                        self.drop_detail(&mut effect);
+                    }
                     self.tab = tab;
                     self.settings_open = false;
                     if let Some(chat) = tab.chat() {
@@ -175,6 +186,9 @@ impl Panel {
             PanelEvent::OpenChat(target) => {
                 let tab = Tab::of_chat(target.tab);
                 effect.relayout = self.tab != tab || self.settings_open;
+                if tab != Tab::Work {
+                    self.drop_detail(&mut effect);
+                }
                 self.tab = tab;
                 self.settings_open = false;
                 self.visible = true;
@@ -188,6 +202,10 @@ impl Panel {
                     effect.close_case = true;
                 }
                 effect.relayout = self.tab != tab || self.settings_open || effect.close_case;
+                // Sang tab khác (Nội bộ/Thông báo): khung chi tiết đóng, panel thu về chiều hẹp.
+                if tab != Tab::Work {
+                    self.drop_detail(&mut effect);
+                }
                 self.tab = tab;
                 self.settings_open = false;
                 if let Some(chat) = tab.chat() {
@@ -201,6 +219,7 @@ impl Panel {
                 self.settings_open = open;
             }
             PanelEvent::OpenCase(instance_id) => {
+                self.drop_detail(&mut effect);
                 self.tab = Tab::Notification;
                 self.settings_open = false;
                 self.case = Some(instance_id.clone());
@@ -215,22 +234,18 @@ impl Panel {
                     effect.relayout = true;
                 }
             }
-            PanelEvent::SetDetail(id) => {
-                if self.detail != id {
-                    self.detail = id.clone();
-                    effect.relayout = true;
-                    match id {
-                        Some(id) => effect.open_detail = Some(id),
-                        None => effect.close_detail = true,
+            PanelEvent::SetDetail(id) => match id {
+                // Chỉ mở khi người dùng đang ở tab Chat công việc và khung đang hiện (tin đến muộn sau khi đổi tab/thu khung thì bỏ).
+                Some(id) if self.tab == Tab::Work && self.visible => {
+                    if self.detail.as_deref() != Some(id.as_str()) {
+                        self.detail = Some(id.clone());
+                        effect.relayout = true;
+                        effect.open_detail = Some(id);
                     }
                 }
-            }
-            PanelEvent::DetailVisible(visible) => {
-                if self.detail_visible != visible {
-                    self.detail_visible = visible;
-                    effect.relayout = true;
-                }
-            }
+                Some(_) => {}
+                None => self.drop_detail(&mut effect),
+            },
         }
         effect
     }
@@ -240,10 +255,10 @@ impl Panel {
         self.tab.chat().is_some() && !self.settings_open && !self.modal && *chat == ChatView::Ready
     }
 
-    /// Có cần khung chi tiết bên trái không: đang ở tab Chat công việc, chat báo đã chọn một công việc và người dùng không ẩn khung.
+    /// Có cần khung chi tiết bên trái không: đang ở tab Chat công việc và người dùng đã bấm xem chi tiết một công việc.
     /// (Cửa sổ chỉ mở rộng khi trang chi tiết cũng đã sẵn sàng: xem `detail_open`.)
     pub fn detail_wanted(&self) -> bool {
-        self.tab == Tab::Work && self.detail.is_some() && self.detail_visible
+        self.tab == Tab::Work && self.detail.is_some()
     }
 
     /// Cửa sổ ở dạng hai khung: cần khung chi tiết và trang chi tiết đã sẵn sàng.
@@ -301,10 +316,9 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, large: bool, c
                 "chat": chat,
                 // Hồ sơ đang mở trong khung: trang nội bộ hiện nút "Quay lại" trên thanh tab và thẻ "Đang mở hồ sơ…" khi chưa sẵn sàng.
                 "case": panel.case.as_ref().map(|id| serde_json::json!({"instanceId": id, "shown": panel.case_shown(case_ready)})),
-                // Khung chi tiết công việc: chỉ có (không null) ở tab Chat công việc khi chat đã chọn công việc; `open` = đang hiện bên trái.
+                // Khung chi tiết công việc (do trang chat điều khiển): `null` khi đóng; `open` = đang hiện bên trái.
                 "detail": (panel.tab == Tab::Work && panel.detail.is_some()).then(|| serde_json::json!({
                     "workItemId": panel.detail,
-                    "visible": panel.detail_visible,
                     "open": panel.detail_open(detail_ready),
                 })),
                 "version": version,
@@ -413,36 +427,81 @@ mod tests {
     }
 
     #[test]
-    fn khung_chi_tiet_chi_o_tab_cong_viec_va_theo_nut_an_hien() {
+    fn khung_chi_tiet_chi_mo_khi_trang_chat_bao_va_luon_bat_dau_dong() {
         let mut panel = Panel::default();
-        panel.handle(PanelEvent::SelectTab(Tab::Work));
-        assert!(!panel.detail_wanted(), "chưa chọn công việc");
+        panel.handle(PanelEvent::Show(Some(Tab::Work)));
+        assert!(!panel.detail_wanted(), "chọn cuộc chat chưa bấm nút: giữ nguyên chiều hẹp");
+        // Người dùng bấm nút "Xem chi tiết công việc": trang chat gửi work-detail.
         let e = panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
         assert!(e.open_detail.as_deref() == Some("WI-1") && e.relayout && !e.close_detail);
         assert!(panel.detail_wanted() && !panel.detail_open(false) && panel.detail_open(true), "chỉ mở rộng khi trang đã sẵn sàng");
         // Báo lại cùng công việc: không nạp lại.
         assert_eq!(panel.handle(PanelEvent::SetDetail(Some("WI-1".into()))), PanelEffect::default());
-        // Đổi công việc: nạp trang mới.
-        assert_eq!(panel.handle(PanelEvent::SetDetail(Some("WI-2".into()))).open_detail.as_deref(), Some("WI-2"));
-        // Ẩn/hiện bằng nút.
-        assert!(panel.handle(PanelEvent::DetailVisible(false)).relayout);
-        assert!(!panel.detail_wanted() && panel.detail.is_some(), "ẩn nhưng vẫn nhớ công việc đang chọn");
-        panel.handle(PanelEvent::DetailVisible(true));
-        // Sang tab khác: khung chi tiết đóng (cửa sổ thu về), quay lại tab Công việc thì mở lại.
-        panel.handle(PanelEvent::SelectTab(Tab::Internal));
-        assert!(!panel.detail_wanted());
-        panel.handle(PanelEvent::SelectTab(Tab::Notification));
-        assert!(!panel.detail_wanted());
-        panel.handle(PanelEvent::SelectTab(Tab::Work));
-        assert!(panel.detail_wanted());
-        // Bỏ chọn công việc: dọn.
+        // Đổi sang cuộc chat công việc khác khi đang mở: trang chat gửi id mới, app chỉ điều hướng khung trái.
+        let e = panel.handle(PanelEvent::SetDetail(Some("WI-2".into())));
+        assert_eq!(e.open_detail.as_deref(), Some("WI-2"));
+        assert!(!e.close_detail);
+        // Tắt bằng nút (null): đóng khung, thu panel.
         let e = panel.handle(PanelEvent::SetDetail(None));
         assert!(e.close_detail && !panel.detail_wanted());
+        // Đóng khi đã đóng: không việc gì.
+        assert_eq!(panel.handle(PanelEvent::SetDetail(None)), PanelEffect::default());
+    }
+
+    #[test]
+    fn doi_tab_hoac_thu_khung_thi_dong_chi_tiet_va_khong_nho() {
+        for leave in [
+            PanelEvent::SelectTab(Tab::Internal),
+            PanelEvent::SelectTab(Tab::Notification),
+            PanelEvent::Show(Some(Tab::Internal)),
+            PanelEvent::OpenChat(ChatTarget::tab(ChatTab::Internal)),
+            PanelEvent::OpenCase("PI-1".into()),
+            PanelEvent::BubbleClick,
+            PanelEvent::Collapse,
+            PanelEvent::ClickOutside,
+        ] {
+            let mut panel = Panel::default();
+            panel.handle(PanelEvent::Show(Some(Tab::Work)));
+            panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
+            assert!(panel.detail_wanted());
+            let e = panel.handle(leave.clone());
+            assert!(e.close_detail && e.relayout, "{leave:?}");
+            assert!(!panel.detail_wanted() && panel.detail.is_none(), "{leave:?}: không nhớ");
+        }
+        // Quay lại tab Chat công việc / mở lại khung: luôn bắt đầu đóng.
+        let mut panel = Panel::default();
+        panel.handle(PanelEvent::Show(Some(Tab::Work)));
+        panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
+        panel.handle(PanelEvent::SelectTab(Tab::Internal));
+        panel.handle(PanelEvent::SelectTab(Tab::Work));
+        assert!(!panel.detail_wanted());
+        panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
+        panel.handle(PanelEvent::Collapse);
+        panel.handle(PanelEvent::BubbleClick);
+        assert!(!panel.detail_wanted() && panel.tab == Tab::Work);
+        // Tin work-detail đến muộn sau khi đổi tab hoặc thu khung: bỏ.
+        panel.handle(PanelEvent::SelectTab(Tab::Internal));
+        assert_eq!(panel.handle(PanelEvent::SetDetail(Some("WI-9".into()))), PanelEffect::default());
+        panel.handle(PanelEvent::Collapse);
+        panel.handle(PanelEvent::SelectTab(Tab::Work));
+        assert_eq!(panel.handle(PanelEvent::SetDetail(Some("WI-9".into()))), PanelEffect::default());
+        // Cùng tab Chat công việc (toast mở cuộc chat khác): giữ chi tiết cho tới khi trang chat gửi id mới.
+        let mut panel = Panel::default();
+        panel.handle(PanelEvent::Show(Some(Tab::Work)));
+        panel.handle(PanelEvent::SetDetail(Some("WI-1".into())));
+        let e = panel.handle(PanelEvent::OpenChat(ChatTarget { tab: ChatTab::Work, conversation: None, work: Some("WI-5".into()) }));
+        assert!(!e.close_detail && panel.detail.as_deref() == Some("WI-1"));
+    }
+
+    #[test]
+    fn chi_tiet_trong_anh_chup_cho_giao_dien() {
+        let mut panel = Panel::default();
+        panel.handle(PanelEvent::Show(Some(Tab::Work)));
         let v = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, false, "1");
         assert!(v["panel"]["detail"].is_null());
         panel.handle(PanelEvent::SetDetail(Some("WI-3".into())));
         let v = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, true, "1");
-        assert_eq!(v["panel"]["detail"], serde_json::json!({"workItemId": "WI-3", "visible": true, "open": true}));
+        assert_eq!(v["panel"]["detail"], serde_json::json!({"workItemId": "WI-3", "open": true}));
         panel.handle(PanelEvent::SelectTab(Tab::Internal));
         assert!(ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, true, "1")["panel"]["detail"].is_null());
     }

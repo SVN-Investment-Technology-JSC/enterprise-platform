@@ -136,8 +136,8 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 
 - Phần thuần có test: `chat.rs` (tin `work-detail`, `detail_path`, luật điều hướng), `split.rs` (`plan_expand`: mở rộng sang trái giữ cạnh phải,
   kẹp vào vùng làm việc, co khung chat trên màn hình hẹp, `None` nếu không đủ chỗ; `collapse_rect`: thu về đúng bề rộng cũ nếu người dùng chưa đổi
-  cỡ; `fit_detail`; cỡ tối thiểu cửa sổ), `panel.rs` (`detail_wanted/detail_open`, `layout` hai khung, `panel.detail` trong ảnh chụp). Nút ẩn/hiện:
-  `Command::SetDetailVisible` + `settings.detailVisible`.
+  cỡ; `fit_detail`; cỡ tối thiểu cửa sổ), `panel.rs` (`detail_wanted/detail_open`, `drop_detail`, `layout` hai khung, `panel.detail` trong ảnh chụp). Không có nút/cài đặt
+  ẩn-hiện phía app: nút nằm trong trang chat; app không nhớ gì giữa các lần mở (luôn bắt đầu đóng).
 - Phần Windows: `platform/panel.rs` (WebView chi tiết thứ ba `Remote::Detail`, `begin_split/end_split`, `relayout` ba vùng), `platform/tray.rs`
   (`sync_detail` mở rộng/thu cửa sổ, `on_detail`, đổi cỡ khi đang hai khung, `expected_size` để cỡ do app tự đặt không bị ghi nhớ nhầm).
 - Chi tiết nạp thẳng địa chỉ (không xin web-session riêng) vì dùng chung cookie với chat; hết phiên thì chat đăng nhập lại rồi nạp lại chi tiết.
@@ -146,7 +146,7 @@ cạnh biểu tượng, đổi cỡ/phóng to nhớ theo màn hình+DPI), `bubbl
 - **Cần web**: trang `/modules/workspace/desktop/cong-viec/<id>?embed=1` (đường dẫn thật đổi ở `chat::DETAIL_PREFIX`; server `web-session` không cần
   nhận `next` này vì app không xin phiên riêng cho nó) và tin `work-detail` từ trang chat (kể cả `null` khi bỏ chọn); `ready` từ trang chi tiết.
 - **Chưa kiểm được trên Windows thật**: mở rộng sang trái không nhấp nháy, kẹp mép/đa màn hình/DPI, bề rộng tối thiểu khi hai khung, kéo thả tệp/dán ảnh vào
-  cả hai khung, tải tệp/xem trước trong khung chi tiết, focus giữa hai khung, thu về đúng bề rộng cũ sau khi đổi tab, nút ẩn/hiện, hết phiên.
+  cả hai khung, tải tệp/xem trước trong khung chi tiết, focus giữa hai khung, thu về đúng bề rộng cũ sau khi đổi tab, đổi cuộc chat công việc khi đang mở (chỉ điều hướng khung trái), đóng khi đổi tab/thu khung, hết phiên.
 
 ### Cờ và mã thoát mới
 

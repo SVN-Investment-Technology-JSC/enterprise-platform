@@ -714,10 +714,6 @@ impl App {
             UiCommand::CloseCase => self.panel_event(target, PanelEvent::CloseCase),
             UiCommand::SetShake(enabled) => self.core.send(Command::SetShake(enabled)),
             UiCommand::ConfirmSwitch(accept) => self.core.send(Command::ConfirmSwitch(accept)),
-            UiCommand::SetDetailVisible(visible) => {
-                self.core.send(Command::SetDetailVisible(visible));
-                self.panel_event(target, PanelEvent::DetailVisible(visible));
-            }
         }
     }
 
@@ -1155,7 +1151,6 @@ pub fn run() {
     };
     let mut panel = Panel::default();
     panel.pinned = pinned;
-    panel.detail_visible = core.settings().detail_visible;
     let app = App {
         core,
         base_url,

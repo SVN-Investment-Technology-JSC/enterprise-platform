@@ -173,8 +173,6 @@ pub enum Command {
     SetPinned(bool),
     /// Cài đặt "Rung khi có tin mới".
     SetShake(bool),
-    /// Nút ẩn/hiện khung chi tiết công việc (nhớ trong cài đặt).
-    SetDetailVisible(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
@@ -260,8 +258,6 @@ pub struct Snapshot {
     pub autostart: bool,
     /// Cài đặt "Rung khi có tin mới".
     pub shake: bool,
-    /// Khung chi tiết công việc đang được bật (nút ẩn/hiện).
-    pub detail_visible: bool,
     pub now_secs: u64,
     /// Chưa đọc của chat: số do trang chat báo (cùng nguồn với web); trang chưa báo thì đếm theo thông báo chat trên máy.
     pub chat_unread: ChatUnreadView,
@@ -589,7 +585,6 @@ fn snapshot(state: &State) -> Snapshot {
         paused: state.settings.is_paused(now),
         autostart: state.settings.autostart,
         shake: state.settings.shake,
-        detail_visible: state.settings.detail_visible,
         now_secs: now,
         chat_unread: state.chat_unread_view(),
         badge_total: {
@@ -1281,7 +1276,6 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             }
             Command::SetPinned(pinned) => state.settings.pinned = pinned,
             Command::SetShake(enabled) => state.settings.shake = enabled,
-            Command::SetDetailVisible(visible) => state.settings.detail_visible = visible,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
             Command::CheckUpdate => {
