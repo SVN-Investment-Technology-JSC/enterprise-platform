@@ -358,6 +358,8 @@ function DesktopWorkItemBody({
         onSelect={setCurrentId}
         // Dạng trang không có gì để đóng; bấm tên dự án ở đường dẫn cha thì mở dự án trên web.
         onClose={() => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/project/${projectId}`)}
+        // Nút X trên dải xanh: nhờ app thu khung chi tiết (chỉ trong trợ lý; mở bằng trình duyệt thì không có khung để đóng).
+        onDismiss={host ? () => postToHost(host, { type: 'back' }) : undefined}
         onEdit={(target) => setItemForm({ open: true, edit: target })}
         onAddChild={(target) => setItemForm({ open: true, parent: target })}
         onOpenInProject={(target) => openOnWeb(`/modules/workspace?project=${encodeURIComponent(projectId)}#projects/work-item/${target.id}`)}

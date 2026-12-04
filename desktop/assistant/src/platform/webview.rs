@@ -20,11 +20,23 @@ use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
 use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{MemoryUsageLevel, NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{MemoryUsageLevel, NewWindowResponse, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{dialogs, Remote, RemoteRequest, UserEvent};
 
 const HTML: &str = include_str!("../../ui/index.html");
+
+/// Màu nền của WebView trước khi trang vẽ xong (và lúc đổi trang): trùng nền của chính trang đó, để khung mới hiện/đổi trang không nháy
+/// trắng hay đen. Trợ lý LUÔN tông sáng như web ERP, không theo chế độ tối của Windows.
+fn background(kind: Option<Remote>) -> (u8, u8, u8, u8) {
+    match kind {
+        // `--bg` của trang nội bộ.
+        None => (0xf6, 0xf7, 0xf9, 255),
+        // Nền trang chi tiết công việc (`desktop-work-item-page.module.scss`).
+        Some(Remote::Detail) => (0xf7, 0xf8, 0xfa, 255),
+        Some(_) => (0xff, 0xff, 0xff, 255),
+    }
+}
 
 pub fn bounds(rect: Rect) -> wry::Rect {
     wry::Rect { position: PhysicalPosition::new(rect.x, rect.y).into(), size: PhysicalSize::new(rect.w.max(1) as u32, rect.h.max(1) as u32).into() }
@@ -35,6 +47,8 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
     WebViewBuilder::new_with_web_context(context)
         .with_html(HTML)
         .with_bounds(bounds(rect))
+        .with_theme(Theme::Light)
+        .with_background_color(background(None))
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(|url| !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:")))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -56,6 +70,8 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
     let webview = WebViewBuilder::new_with_web_context(context)
         .with_url("about:blank")
         .with_bounds(bounds(rect))
+        .with_theme(Theme::Light)
+        .with_background_color(background(Some(kind)))
         .with_visible(false)
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true)

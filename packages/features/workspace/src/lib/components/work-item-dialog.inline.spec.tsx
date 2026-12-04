@@ -11,9 +11,9 @@ const ITEM = { id: 'w1', code: 'CV002', title: 'Việc thử' } as WorkItem;
 describe('WorkItemDialog: tuỳ chọn inline (khung chi tiết công việc của trợ lý)', () => {
   afterEach(cleanup);
 
-  const dialog = (props: { inline?: boolean; onClose?: () => void }) => (
+  const dialog = (props: { inline?: boolean; onClose?: () => void; onDismiss?: () => void }) => (
     <div data-testid="host">
-      <WorkItemDialog item={ITEM} heading="Chi tiết công việc · CV002" escapeBlocked={false} onClose={props.onClose ?? jest.fn()} aside={<p>Lịch sử hoạt động</p>} inline={props.inline}>
+      <WorkItemDialog item={ITEM} heading="Chi tiết công việc · CV002" escapeBlocked={false} onClose={props.onClose ?? jest.fn()} aside={<p>Lịch sử hoạt động</p>} inline={props.inline} onDismiss={props.onDismiss}>
         <p>Nội dung chính</p>
       </WorkItemDialog>
     </div>
@@ -50,6 +50,22 @@ describe('WorkItemDialog: tuỳ chọn inline (khung chi tiết công việc c�
     fireEvent.mouseDown(box.parentElement as HTMLElement);
     await waitFor(() => undefined);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('inline có onDismiss (trợ lý): nút X "Đóng khung chi tiết" ở dải đầu gọi onDismiss, không gọi onClose; vắng onDismiss thì không có X', async () => {
+    const onClose = jest.fn();
+    const onDismiss = jest.fn();
+    const first = render(dialog({ inline: true, onClose, onDismiss }));
+    await screen.findByRole('region', { name: 'CV002 · Việc thử' });
+    const x = screen.getByRole('button', { name: 'Đóng khung chi tiết' });
+    expect(x.closest('header')).toBeTruthy();
+    fireEvent.click(x);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    first.unmount();
+    render(dialog({ inline: true }));
+    await screen.findByRole('region', { name: 'CV002 · Việc thử' });
+    expect(screen.queryByRole('button', { name: 'Đóng khung chi tiết' })).toBeNull();
   });
 
   it('inline: nút "Lịch sử" ở dải đầu mở/đóng ngăn lịch sử hoạt động (dùng khi khung hẹp); hộp nổi không có nút này', async () => {

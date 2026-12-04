@@ -31,9 +31,13 @@ export interface WorkItemDialogProps {
   readonly overlayClassName?: string;
   /**
    * Hiện ngay tại chỗ như một trang, KHÔNG phải hộp nổi: không lớp phủ, không cổng ra `document.body`, không đóng khi bấm nền hay
-   * Esc, không nút đóng. Dùng cho khung chi tiết công việc của trợ lý máy tính. Mặc định `false`: hộp nổi như cũ.
+   * Esc; chỉ có nút X khi truyền `onDismiss`. Dùng cho khung chi tiết công việc của trợ lý máy tính. Mặc định `false`: hộp nổi như cũ.
    */
   readonly inline?: boolean;
+  /**
+   * Chỉ dạng trang: có thì dải đầu có nút X để đóng khung chứa trang (khung chi tiết của trợ lý: báo app thu khung). Vắng thì không có X.
+   */
+  readonly onDismiss?: () => void;
 }
 
 /**
@@ -53,6 +57,7 @@ export function WorkItemDialog({
   aside,
   overlayClassName,
   inline = false,
+  onDismiss,
 }: WorkItemDialogProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -118,7 +123,22 @@ export function WorkItemDialog({
             >
               <History size={15} aria-hidden /> {asideOpen ? 'Ẩn lịch sử' : 'Lịch sử'}
             </Button>
-          ) : (
+          ) : null}
+          {inline && onDismiss ? (
+            <Tooltip content="Đóng khung chi tiết">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="flex-none bg-white/15 text-white hover:bg-white/25 hover:text-white"
+                aria-label="Đóng khung chi tiết"
+                onClick={onDismiss}
+              >
+                <X size={16} />
+              </Button>
+            </Tooltip>
+          ) : null}
+          {inline ? null : (
             <Tooltip content="Đóng (Esc)">
               <Button
                 type="button"

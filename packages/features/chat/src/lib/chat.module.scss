@@ -3424,6 +3424,20 @@ div.sharedRow {
 .panelEmbed .body {
   margin-top: 0;
   border-top: 0;
+  animation: embedTabIn 160ms ease-out backwards;
+}
+
+/* Trợ lý đổi tab Chat nội bộ ↔ Chat công việc: phần thân hiện mờ dần thay vì bật phắt. */
+@keyframes embedTabIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panelEmbed .body {
+    animation: none;
+  }
 }
 
 .bodySingle {
@@ -3470,6 +3484,57 @@ div.sharedRow {
 @media (min-width: 721px) {
   .panelPage .body {
     grid-template-columns: 300px minmax(0, 1fr);
+  }
+}
+
+/* Khung chat dạng trang đủ rộng cho hai cột: cột danh sách đổi rộng bằng thanh kéo (`ListResizer`), cuộc chat luôn còn ≥ 280px. */
+.listResizer {
+  display: none;
+}
+
+@media (min-width: 560px) {
+  .panelPage .body.bodyResizable {
+    grid-template-columns: clamp(200px, var(--chat-list-w, 300px), calc(100% - 280px)) minmax(0, 1fr);
+  }
+
+  .panelPage .listResizer {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    bottom: 0;
+    left: calc(clamp(200px, var(--chat-list-w, 300px), calc(100% - 280px)) - 3px);
+    display: block;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+
+    &::after {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 2px;
+      background: transparent;
+      content: '';
+      transition: background-color 0.12s ease;
+    }
+
+    &:hover::after,
+    &:focus-visible::after {
+      background: $accent-strong;
+    }
+
+    &:focus-visible {
+      outline: none;
+    }
+  }
+
+  .panelPage .listResizerActive::after {
+    background: $accent-strong;
+  }
+
+  .panelPage .bodySingle .listResizer {
+    display: none;
   }
 }
 
@@ -3529,53 +3594,5 @@ div.sharedRow {
   border-color: $border;
   background: $accent-soft;
   color: $text;
-}
-
-/* Nút bật/tắt chi tiết ở đầu khung chat công việc. */
-.detailToggle {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid $border;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ept-neutral-700, #374151);
-  font: inherit;
-  font-size: var(--fs-small, 13px);
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-
-  svg {
-    width: 16px;
-    height: 16px;
-  }
-
-  &:hover {
-    background: var(--ept-neutral-100, #f1f5f9);
-    color: $text;
-  }
-
-  &:focus-visible {
-    outline: 2px solid $accent-strong;
-    outline-offset: 1px;
-  }
-}
-
-.detailToggleActive {
-  background: $accent-soft;
-  color: $text;
-}
-
-/* Khung hẹp: chỉ còn biểu tượng (nút vẫn có tên truy cập và chú thích). */
-@media (max-width: 480px) {
-  .detailToggle {
-    font-size: 0;
-    gap: 0;
-    padding: 0 8px;
-  }
 }
 
