@@ -1,4 +1,4 @@
-import { MAINTENANCE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-maintenance';
+import { MAINTENANCE_ASSISTANT_ACTIONS, MAINTENANCE_ASSISTANT_READS } from '@enterprise-platform/contracts-maintenance';
 import { MaintenanceModule } from '@enterprise-platform/module-maintenance';
 import { assistantActionsController } from '@enterprise-platform/platform-module-access';
 import { Module } from '@nestjs/common';
@@ -15,7 +15,7 @@ import { TenantOrganizationContextClient } from './tenant-organization-context.c
     AppController,
     MaintenanceIntegrationController,
     MaintenanceDataImportController,
-    assistantActionsController('maintenance', MAINTENANCE_ASSISTANT_ACTIONS),
+    assistantActionsController('maintenance', MAINTENANCE_ASSISTANT_ACTIONS, undefined, { reads: MAINTENANCE_ASSISTANT_READS }),
   ],
   providers: [
     TenantOrganizationContextClient,

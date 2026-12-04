@@ -487,6 +487,19 @@ export class ProcedureEngineController {
     );
   }
 
+  /** Tra cứu hồ sơ (`ProcedureInstanceRowsResponse`): `status`, `q`, ngày mở `from`/`to` như `GET history`. */
+  @Get('instances')
+  instanceRows(@Req() request: ProcedureRequest, @Query() query: Record<string, string | undefined>) {
+    return this.execute(() =>
+      this.procedures.listInstanceRows(this.actor(request), {
+        status: (query['status'] || undefined) as ProcedureHistoryQuery['status'],
+        q: query['q'],
+        from: query['from'] || undefined,
+        to: query['to'] || undefined,
+      }),
+    );
+  }
+
   /** Một hồ sơ của người tham gia (kể cả hồ sơ lịch sử 1Office, chỉ đọc): để mở / làm mới đúng hồ sơ đó. */
   @Get('instances/:instanceId')
   getInstance(@Req() request: ProcedureRequest, @Param('instanceId') instanceId: string) {

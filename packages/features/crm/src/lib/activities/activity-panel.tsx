@@ -3,16 +3,19 @@
 import {
   ACTIVITY_STATUS_LABELS,
   ACTIVITY_TYPE_LABELS,
+  CRM_ASSISTANT_ACTIONS,
   CRM_LIST_PAGE_SIZE,
   type Activity,
   type ActivityStatus,
   type ActivityType,
 } from '@enterprise-platform/contracts-crm';
+import { useAssistantSaved } from '@enterprise-platform/feature-module-shell';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { DateTimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { CalendarClock, CheckCircle2, ClipboardList, Mail, Pencil, Phone, Plus, Users } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { SaleTargetFields } from '../components/sale-target-fields';
 import { usePagedList } from '../components/use-paged-list';
 import { createActivity, errorMessage, getActivity, listActivities, updateActivity } from '../crm-api';
 import { useCanWrite, useCrm } from '../crm-context';
@@ -143,6 +146,7 @@ export function ActivityPanel({
   const effectiveScope: ActivityScope = assigneeFilter && assigneeUserId ? { ...scope, assigneeUserId } : scope;
   const query = { ...effectiveScope, status: status || undefined, sort: toSortParam(sort) };
   const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listActivities({ ...query, page, limit: pageSize }));
+  useAssistantSaved([CRM_ASSISTANT_ACTIONS.createActivity.key], list.reload);
 
   const loaded = !list.loading || list.items.length > 0;
   useEffect(() => {
@@ -321,18 +325,24 @@ interface ActivityFormValues {
   dueAt: string;
   status: ActivityStatus;
   result: string;
+  /** Chỉ nhập khi nơi mở form chưa gắn khách hay dự án nào. */
+  customerId: string;
+  opportunityId: string;
 }
 
-function ActivityFormDialog({
+export function ActivityFormDialog({
   activity,
   scope,
+  draft,
   onClose,
   onSaved,
 }: {
   activity?: Activity;
   scope: ActivityScope;
+  /** Bản nháp Trợ lý gửi vào form đang mở: chỉ ghi đè các ô có trong đó. */
+  draft?: Readonly<Record<string, string>>;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (saved: Activity) => void;
 }) {
   const { people, currentUserId } = useCrm();
   const [initial] = useState<ActivityFormValues>(() => ({
@@ -343,6 +353,8 @@ function ActivityFormDialog({
     dueAt: activity?.dueAt ?? '',
     status: activity?.status ?? 'OPEN',
     result: activity?.result ?? '',
+    customerId: '',
+    opportunityId: '',
   }));
   const [form, setForm] = useState(initial);
   const [submitting, setSubmitting] = useState(false);
@@ -351,6 +363,11 @@ function ActivityFormDialog({
   const set = <K extends keyof ActivityFormValues>(key: K, value: ActivityFormValues[K]) => setForm((current) => ({ ...current, [key]: value }));
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const presets = useMemo(() => availableDuePresets(), []);
+  useEffect(() => {
+    if (draft) setForm((current) => ({ ...current, ...draft }));
+  }, [draft]);
+  const opportunityId = scope.opportunityId ?? form.opportunityId;
+  const customerId = scope.customerId ?? form.customerId;
 
   async function submit() {
     if (!form.subject.trim()) {
@@ -361,8 +378,9 @@ function ActivityFormDialog({
     setSubmitting(true);
     setError(undefined);
     try {
+      let saved: Activity;
       if (activity) {
-        await updateActivity(activity.id, {
+        saved = await updateActivity(activity.id, {
           version: activity.version,
           type: form.type,
           subject: form.subject.trim(),
@@ -373,18 +391,18 @@ function ActivityFormDialog({
           result: form.result.trim() || null,
         });
       } else {
-        await createActivity({
+        saved = await createActivity({
           type: form.type,
           subject: form.subject.trim(),
           description: form.description.trim() || null,
-          customerId: scope.opportunityId ? null : (scope.customerId ?? null),
-          opportunityId: scope.opportunityId ?? null,
+          customerId: opportunityId ? null : customerId || null,
+          opportunityId: opportunityId || null,
           assigneeUserId: form.assigneeUserId || null,
           dueAt: form.dueAt || null,
         });
       }
       toast.success('Đã lưu hoạt động.');
-      onSaved();
+      onSaved(saved);
     } catch (cause) {
       setError(errorMessage(cause, 'Không lưu được hoạt động.'));
     } finally {
@@ -408,6 +426,14 @@ function ActivityFormDialog({
       onSubmit={() => void submit()}
     >
       <FormSection>
+        {activity || scope.customerId || scope.opportunityId ? null : (
+          <SaleTargetFields
+            customerId={form.customerId}
+            opportunityId={form.opportunityId}
+            onCustomerChange={(value) => set('customerId', value)}
+            onOpportunityChange={(value) => set('opportunityId', value)}
+          />
+        )}
         <FieldGroup label="Loại" required wide>
           <ChipGroup aria-label="Loại hoạt động" options={TYPE_CHIPS} value={form.type} onChange={(value) => set('type', value)} />
         </FieldGroup>

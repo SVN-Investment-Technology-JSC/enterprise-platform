@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Lock, Plus, Trash2, X } from 'lucide-react';
-import { MODULE_EMBED_MESSAGE, postModuleEmbedMessage } from '@enterprise-platform/feature-module-shell';
+import { MODULE_EMBED_MESSAGE, postModuleEmbedMessage, type AssistantActionContext } from '@enterprise-platform/feature-module-shell';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import {
@@ -178,11 +178,58 @@ export function buildRequest(kind: FinanceVoucherKind, form: FormState, revision
   };
 }
 
-export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKind; id?: string }) {
+const textOf = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+/** Chuỗi có dấu phân cách ("540.000") không đoán được là bao nhiêu: để trống cho người dùng nhập. */
+const numberOf = (value: unknown) => (typeof value === 'number' ? Math.max(0, value) : /^\d+$/.test(textOf(value)) ? Number(value) : 0);
+const dateOf = (value: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(textOf(value)) ? textOf(value) : '');
+const rowsOf = (value: unknown) =>
+  Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null) : [];
+
+/** Bản nháp của Trợ lý (theo tên trường của request) thành các ô của form; mã không có trong danh mục và giá trị sai kiểu bị bỏ. */
+export function assistantPatch(
+  draft: Readonly<Record<string, unknown>>,
+  options: Readonly<Record<'reasonId' | 'accountId' | 'allocation', readonly { value: string }[]>>,
+): Partial<FormState> {
+  const picked = (field: keyof typeof options) => options[field].find((option) => option.value === draft[field])?.value;
+  const projectId = picked('allocation');
+  const taxRate = Math.min(100, numberOf(draft.taxRate));
+  const patch: Partial<FormState> = {
+    content: textOf(draft.content),
+    voucherDate: dateOf(draft.voucherDate),
+    reasonId: picked('reasonId'),
+    accountId: picked('accountId'),
+    counterpartyName: textOf(draft.counterpartyName),
+    ...(projectId ? { allocType: 'PROJECT', allocProjectId: projectId } : {}),
+    ...(taxRate ? { taxIncluded: true, taxRate } : {}),
+    lines: rowsOf(draft.lines).map((line) => ({
+      key: nextKey(),
+      description: textOf(line.description),
+      quantity: numberOf(line.quantity ?? 1),
+      unitAmount: numberOf(line.unitAmount),
+    })),
+    invoices: rowsOf(draft.invoices).map((invoice) => ({
+      key: nextKey(),
+      invoiceNo: textOf(invoice.invoiceNo),
+      invoiceDate: dateOf(invoice.invoiceDate),
+      taxCode: textOf(invoice.taxCode),
+      amount: numberOf(invoice.amount),
+    })),
+  };
+  // Ô Trợ lý không điền thì giữ nguyên trên form.
+  return Object.fromEntries(Object.entries(patch).filter(([, value]) => (Array.isArray(value) ? value.length : value)));
+}
+
+/** Form dựng trong card của khung chat Trợ lý: điền các bản nháp nhận được và báo kết quả về card thay cho chuyển trang. */
+interface AssistantVoucher {
+  readonly drafts: readonly Readonly<Record<string, unknown>>[];
+  readonly report: AssistantActionContext['report'];
+}
+
+export default function VoucherFormScreen({ kind, id, assistant }: { kind: FinanceVoucherKind; id?: string; assistant?: AssistantVoucher }) {
   const config = FINANCE_KIND_CONFIG[kind];
   const router = useRouter();
   // Trang nhúng trong popup của phân hệ khác (`/embed/...`): sau khi lưu hoặc hủy quay về phiếu trong khung nhúng.
-  const embedded = isFinanceEmbedPath(usePathname());
+  const embedded = isFinanceEmbedPath(usePathname()) || Boolean(assistant);
   const basePath = embedded ? `${FINANCE_EMBED_PREFIX}${config.path}` : config.path;
   /** Nhân bản: tạo mới điền sẵn dữ liệu từ phiếu nguồn (`?from=<id>`), chỉ áp dụng khi đang tạo mới (không có `id`). */
   const fromId = useSearchParams().get('from');
@@ -208,7 +255,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
   const [savedFiles, setSavedFiles] = useState<FinanceVoucherAttachment[]>([]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   // Dự án/công việc của Workspace: nạp riêng, lỗi (Workspace tắt hoặc chưa kết nối) chỉ báo ở ô hạch toán, không chặn lưu phiếu.
-  const [projects, setProjects] = useState<WorkspaceProjectOption[]>([]);
+  const [projects, setProjects] = useState<WorkspaceProjectOption[] | null>(null);
   const [projectsTruncated, setProjectsTruncated] = useState(false);
   const [workspaceProblem, setWorkspaceProblem] = useState<string | null>(null);
   /** Cài đặt Tài chính: có bắt buộc hạch toán dự án cho mọi phiếu không. Đọc không được thì coi như không bắt buộc. */
@@ -310,7 +357,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
   const groupOptions = useMemo(() => (catalogs?.counterpartyGroups ?? []).filter((g) => g.isActive).map((g) => ({ value: g.id, label: g.name })), [catalogs]);
   /** Dự án để chọn: danh sách Workspace cộng dự án đã lưu trên phiếu (nếu Workspace không còn trả về). */
   const projectOptions = useMemo(() => {
-    const byId = new Map(projects.map((project) => [project.id, project]));
+    const byId = new Map((projects ?? []).map((project) => [project.id, project]));
     for (const project of storedProjects) if (!byId.has(project.id)) byId.set(project.id, project);
     return [...byId.values()]
       .sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }))
@@ -342,6 +389,18 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
         })),
     [accounts],
   );
+  /** Số bản nháp của Trợ lý đã điền; chờ đủ danh mục vì mã được đối chiếu với danh mục. */
+  const [filled, setFilled] = useState(0);
+  const drafts = assistant?.drafts ?? [];
+  const catalogsReady = !loading && (projects !== null || workspaceProblem !== null);
+  useEffect(() => {
+    if (!catalogsReady || filled === drafts.length) return;
+    const draft: Record<string, unknown> = Object.assign({}, ...drafts.slice(filled));
+    const patch = assistantPatch(draft, { reasonId: reasonOptions, accountId: accountOptions, allocation: projectOptions });
+    setForm((current) => ({ ...current, ...patch }));
+    setFilled(drafts.length);
+  }, [catalogsReady, drafts.length]);
+
   const total = config.hasLines ? financeLinesTotal(form.lines) : form.amount;
   const includedTax = form.taxIncluded ? financeIncludedTax(total, form.taxRate) : 0;
   const accountType = accounts.find((a) => a.id === form.accountId)?.accountType ?? null;
@@ -388,6 +447,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
         ? await financePut<FinanceVoucher>(`/vouchers/${savedId}`, body)
         : await financePost<FinanceVoucher>('/vouchers', body);
       setSavedId(saved.id);
+      setCode(saved.code);
       setRevision(saved.revision);
 
       const failed: { file: File; message: string }[] = [];
@@ -411,7 +471,6 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
         // Phiếu có nguồn còn thiếu trường: lưu được nhưng ở lại form, báo rõ trường cần bổ sung trước khi ghi sổ.
         const left = saved.missingFields ?? missing;
         if (left.length) {
-          setCode(saved.code);
           setWarning(`Đã lưu ${saved.code}. Chưa ghi sổ được: ${financeMissingFieldsMessage(kind, left)} Bổ sung các ô được đánh dấu rồi lưu lại.`);
           postModuleEmbedMessage(MODULE_EMBED_MESSAGE.changed);
           return;
@@ -423,7 +482,6 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
           } catch (e) {
             // Chưa đủ điều kiện gửi duyệt: phiếu đã lưu nháp; ở lại form, cảnh báo đúng các trường còn thiếu (máy chủ kiểm cùng luật).
             if (!(e instanceof FinanceApiError && e.code === 'FINANCE_SUBMIT_INVALID')) throw e;
-            setCode(saved.code);
             toast.success(`Đã lưu nháp ${saved.code}`);
             setWarning(`Đã lưu nháp ${saved.code} nhưng chưa gửi duyệt được. ${financeErrorMessage(e)} Bổ sung các ô được đánh dấu rồi bấm Gửi duyệt lại.`);
             postModuleEmbedMessage(MODULE_EMBED_MESSAGE.changed);
@@ -433,12 +491,22 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
         toast.success(`Đã gửi duyệt ${saved.code}`);
       }
       postModuleEmbedMessage(MODULE_EMBED_MESSAGE.changed);
-      router.push(`${basePath}/${saved.id}`);
+      if (assistant) reportSaved(saved.id, saved.code);
+      else router.push(`${basePath}/${saved.id}`);
     } catch (e) {
       setError(financeErrorMessage(e));
     } finally {
       setSaving(false);
     }
+  }
+
+  const reportSaved = (voucherId: string, label: string, message?: string) =>
+    assistant?.report('saved', { id: voucherId, label, href: `/modules/finance${config.path}/${voucherId}`, message });
+
+  function cancel() {
+    if (!assistant) router.push(embedded && (id || fromId) ? `${basePath}/${id ?? fromId}` : config.path);
+    else if (savedId) reportSaved(savedId, code, 'Phiếu đã lưu nháp, chưa gửi duyệt.');
+    else assistant.report('cancelled');
   }
 
   /** Ảnh dán/thả vào Ghi chú đi thẳng sang Đính kèm (tải lên khi lưu), cùng kiểm tra định dạng/dung lượng/số lượng. */
@@ -467,7 +535,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
     }
   }
 
-  if (loading) return <div role="status" className="p-8 text-sm text-slate-500">Đang tải biểu mẫu…</div>;
+  if (loading || (assistant && !filled)) return <div role="status" className="p-8 text-sm text-slate-500">Đang tải biểu mẫu…</div>;
   if (locked)
     return (
       <div role="alert" className="m-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
@@ -490,11 +558,14 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
       type="button"
       variant="outline"
       disabled={saving}
-      onClick={() => router.push(embedded && (id || fromId) ? `${basePath}/${id ?? fromId}` : config.path)}
+      onClick={cancel}
     >
       Hủy bỏ
     </Button>
   );
+
+  /** Card Trợ lý hẹp: ô ngắn xếp hai cột cho form đỡ dài. */
+  const cardColumns = assistant ? ' grid-cols-2' : '';
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -525,7 +596,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
           ) : null}
 
           <FormSection title="Thông tin chung">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className={`grid gap-3 sm:grid-cols-3${cardColumns}`}>
               <Field label={config.codeLabel}>{(fieldId) => <Input id={fieldId} value={code} disabled readOnly />}</Field>
               <Field label={config.dateLabel} required locked={fromSource('voucherDate')} missing={missingError('voucherDate')}>
                 {(fieldId) => <DatePickerInput id={fieldId} value={form.voucherDate} disabled={fromSource('voucherDate')} onChange={(value) => set('voucherDate', value)} />}
@@ -534,8 +605,8 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
                 {(fieldId) => <DatePickerInput id={fieldId} value={form.postingDate} onChange={(value) => set('postingDate', value)} />}
               </Field>
             </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <Field label={config.contentLabel} required className="sm:col-span-2" locked={fromSource('content')} missing={missingError('content')}>
+            <div className={`mt-3 grid gap-3 sm:grid-cols-2${cardColumns}`}>
+              <Field label={config.contentLabel} required className="col-span-full" locked={fromSource('content')} missing={missingError('content')}>
                 {(fieldId) => (
                   <Input id={fieldId} value={form.content} disabled={fromSource('content')} placeholder={config.contentPlaceholder} maxLength={500} onChange={(e) => set('content', e.target.value)} />
                 )}
@@ -572,6 +643,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
                   </Field>
                   <Field
                     label="Hạch toán nội bộ (dự án)"
+                    className={assistant ? 'col-span-full' : undefined}
                     required={projectRequired}
                     locked={fromSource('allocation')}
                     missing={missingError('allocation')}
@@ -720,7 +792,7 @@ export default function VoucherFormScreen({ kind, id }: { kind: FinanceVoucherKi
             />
           </FormSection>
 
-          <FormSection title="Ghi chú">
+          <FormSection title="Ghi chú" defaultOpen={!assistant}>
             <NoteEditor value={form.note} onChange={(html) => set('note', html)} voucherId={savedId} disabled={saving} onProblem={setError} onPasteImages={addPastedImages} />
           </FormSection>
 

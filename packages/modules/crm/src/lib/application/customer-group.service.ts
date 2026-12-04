@@ -1,9 +1,11 @@
 import {
   ACTIVITY_REMINDER_MINUTES_MAX,
+  type CrmPage,
   type CrmPerson,
   type CrmSettings,
   type CustomerGroup,
   type SaveCustomerGroupRequest,
+  type WithOwnerName,
 } from '@enterprise-platform/contracts-crm';
 import { CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { normalizeCustomerCodeRule } from '../domain/customer-code.js';
@@ -112,5 +114,15 @@ export class CrmPeopleService {
     const former = (await this.directory.formerPeople?.(actor.tenantId)) ?? [];
     const active = new Set(people.map((person) => person.userId));
     return [...people, ...former.filter((person) => !active.has(person.userId))];
+  }
+
+  /** Thêm tên người phụ trách vào một trang danh sách; không đọc được danh bạ thì để trống, danh sách vẫn trả. */
+  async withOwnerNames<TRow extends { readonly ownerUserId: string }>(
+    actor: CrmActor,
+    page: CrmPage<TRow>,
+  ): Promise<CrmPage<WithOwnerName<TRow>>> {
+    const people = await this.listWithFormer(actor).catch(() => []);
+    const names = new Map(people.map((person) => [person.userId, person.displayName]));
+    return { ...page, items: page.items.map((row) => ({ ...row, ownerName: names.get(row.ownerUserId) ?? null })) };
   }
 }

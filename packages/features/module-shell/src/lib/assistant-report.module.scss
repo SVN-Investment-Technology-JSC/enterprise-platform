@@ -1,0 +1,114 @@
+/* Góc phải dưới, trên nút chat: các thẻ nổi xếp chồng, không đè nhau. */
+.corner {
+  position: fixed;
+  right: 20px;
+  bottom: 88px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-height: calc(100vh - 120px);
+
+  // Thẻ con tự ghim vào góc khi đứng một mình; ở đây thì theo hàng.
+  > :is(aside, div) {
+    position: static;
+    flex: none;
+  }
+
+  > .card {
+    flex: 0 1 auto;
+  }
+}
+
+.card {
+  width: min(380px, calc(100vw - 32px));
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+  color: var(--ept-neutral-900, #18181b);
+  font-size: 14px;
+  line-height: 1.4;
+
+  @media print {
+    display: none;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 4px 8px;
+}
+
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+
+  // Icon thương hiệu không thừa hưởng nét viền của .icon (xem module-shell-light.module.scss).
+  &[data-brand-slot]:not([stroke]) {
+    stroke: none;
+  }
+}
+
+.close {
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.card .first,
+.card .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.card .first {
+  display: block;
+  margin-bottom: 4px;
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, #ffffff);
+  overflow-wrap: anywhere;
+}
+
+.close:hover,
+.card .row:hover {
+  background: var(--ept-neutral-100, #f4f6f9);
+}
+
+.close:focus-visible,
+.card a:focus-visible {
+  outline: 2px solid var(--ept-accent-strong, #d9ab00);
+  outline-offset: -2px;
+}
+
+.note {
+  display: block;
+  flex-basis: 100%;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: 13px;
+}

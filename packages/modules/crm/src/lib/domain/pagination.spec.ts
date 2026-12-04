@@ -22,9 +22,9 @@ describe('phân trang keyset và trường nhập', () => {
     expect(sortParam('a'.repeat(41))).toBeUndefined();
   });
 
-  it('số dòng mặc định 30, tối đa 100', () => {
+  it('số dòng mặc định 30, tối đa 1000', () => {
     expect(pageLimit(undefined)).toBe(30);
-    expect(pageLimit('500')).toBe(100);
+    expect(pageLimit('5000')).toBe(1000);
     expect(() => pageLimit('0')).toThrow();
     expect(() => pageLimit('x')).toThrow();
   });

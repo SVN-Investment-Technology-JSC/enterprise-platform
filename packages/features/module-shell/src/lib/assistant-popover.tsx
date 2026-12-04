@@ -1,0 +1,204 @@
+'use client';
+
+import type { AssistantBriefResponse, AssistantSummaryResponse } from '@enterprise-platform/contracts-assistant';
+import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { loadAssistantEnabled } from './assistant-launcher';
+import styles from './assistant-popover.module.scss';
+import { AssistantFallback } from './shell-icons';
+
+/** Trợ lý soạn quá lâu thì thôi hỏi lại. */
+const GIVE_UP_MS = 90_000;
+
+/** Nội dung đứng yên ngần này mới tự hỏi: lướt qua màn hình thì không hỏi, trao đổi đang dồn dập thì chờ ngớt. */
+const SETTLED_MS = 1_500;
+const CHANGED_MS = 20_000;
+
+const UNAVAILABLE = { status: 'unavailable' } as const;
+
+async function post<TReply>(path: string, body: () => unknown): Promise<TReply | typeof UNAVAILABLE> {
+  try {
+    const response = await authFetch(`/api/assistant/v1/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(await body()),
+    });
+    if (response.ok) return (await response.json()) as TReply;
+  } catch {
+    /* mất mạng, không có đủ thân để hỏi, phản hồi hỏng: báo như máy AI lỗi */
+  }
+  return UNAVAILABLE;
+}
+
+/** Hỏi Trợ lý, đang soạn thì hỏi lại; `onReply` chỉ nhận câu trả lời cuối. Trả về hàm dừng. */
+export function askAssistant<TReply extends AssistantBriefResponse | AssistantSummaryResponse>(
+  path: string,
+  body: () => unknown,
+  onReply: (reply: TReply | typeof UNAVAILABLE) => void,
+): () => void {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = Date.now() + GIVE_UP_MS;
+  const ask = async () => {
+    const reply = await post<TReply>(path, body);
+    if (!active) return;
+    if (reply.status !== 'pending') onReply(reply);
+    else if (Date.now() + reply.retryAfterMs < deadline) timer = setTimeout(ask, reply.retryAfterMs);
+    else onReply(UNAVAILABLE);
+  };
+  void ask();
+  return () => {
+    active = false;
+    clearTimeout(timer);
+  };
+}
+
+/**
+ * Lượt hỏi Trợ lý của một màn hình: tự tăng khi có nội dung để đọc và mỗi khi `content` đổi, không chờ người dùng bấm.
+ * `content` bỏ trống là chưa có gì để đọc. Trả về lượt hiện tại (0 là chưa hỏi) và hàm hỏi ngay.
+ */
+export function useAssistantTurn(content: string | undefined): readonly [number, () => void] {
+  const [turn, setTurn] = useState(0);
+  const asked = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const ask = useCallback(() => {
+    clearTimeout(timer.current);
+    asked.current = true;
+    setTurn((current) => current + 1);
+  }, []);
+  useEffect(() => {
+    if (content === undefined) return;
+    let active = true;
+    void loadAssistantEnabled().then((enabled) => {
+      if (active && enabled) timer.current = setTimeout(ask, asked.current ? CHANGED_MS : SETTLED_MS);
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer.current);
+    };
+  }, [content, ask]);
+  return [turn, ask];
+}
+
+/** Chỗ của popover theo nút (`start`: thẳng mép trái của nút), luôn nằm trong màn hình. */
+function placeBy(button: HTMLElement, width: number, start: boolean) {
+  const { left, right, top, bottom } = button.getBoundingClientRect();
+  const screen = { width: document.documentElement.clientWidth, height: window.innerHeight };
+  const below = screen.height - bottom;
+  const upward = below < 280 && top > below;
+  return {
+    left: `${Math.max(8, Math.min(start ? left : right - width, screen.width - width - 8))}px`,
+    top: upward ? 'auto' : `${bottom + 6}px`,
+    bottom: upward ? `${screen.height - top + 6}px` : 'auto',
+    maxHeight: `${Math.min(480, screen.height * 0.6, (upward ? top : below) - 14)}px`,
+  };
+}
+
+export interface AssistantPopoverProps {
+  readonly label: string;
+  /** Tên popover cho trình đọc màn hình. */
+  readonly title: string;
+  /** Nút nhỏ đặt cạnh tiêu đề. */
+  readonly compact?: boolean;
+  /** Điều Trợ lý vừa đọc được, hiện thẳng trên nút. */
+  readonly report?: { readonly text: string; readonly more?: string };
+  /** Có đủ nội dung để hiện nút. Đang mở thì giữ nút tới khi đóng popover. */
+  readonly available: boolean;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** `leave`: đóng popover, trả focus về nút, rồi mới giao việc cho màn hình. */
+  readonly children: (leave: (then: () => void) => void) => ReactNode;
+}
+
+/** Nút Trợ lý của một màn hình và popover kết quả. Công ty chưa bật Trợ lý thì không hiện gì. */
+export function AssistantPopover({
+  label,
+  title,
+  compact = false,
+  report,
+  available,
+  open,
+  onOpenChange,
+  children,
+}: AssistantPopoverProps) {
+  const [enabled, setEnabled] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void loadAssistantEnabled().then(setEnabled);
+  }, []);
+
+  useLayoutEffect(() => {
+    const button = buttonRef.current;
+    const popover = popoverRef.current;
+    if (!open || !button || !popover) return;
+    // Lớp trên cùng của trình duyệt: hộp thoại, ngăn kéo hay vùng cuộn chứa nút không cắt mất popover.
+    popover.showPopover?.();
+    const place = () => void Object.assign(popover.style, placeBy(button, popover.offsetWidth, compact));
+    place();
+    popover.focus();
+    const onMouseDown = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) onOpenChange(false);
+    };
+    // Bắt trước để Esc chỉ đóng popover, không đóng luôn hộp thoại chứa nút.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenChange(false);
+      button.focus();
+    };
+    document.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, onOpenChange, compact]);
+
+  if (!enabled || (!available && !open)) return null;
+
+  return (
+    <div ref={rootRef} className={[styles.root, compact && styles.compact, report && styles.report].filter(Boolean).join(' ')}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={styles.button}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => onOpenChange(!open)}
+      >
+        <AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />
+        <span className={styles.name}>{label}</span>
+        {report ? (
+          <>
+            {' '}
+            <span className={styles.said}>{report.text}</span> {report.more ? <strong>{report.more}</strong> : null}
+          </>
+        ) : null}
+      </button>
+      {open ? (
+        <div
+          ref={popoverRef}
+          popover="manual"
+          role="dialog"
+          aria-label={title}
+          tabIndex={-1}
+          className={styles.popover}
+        >
+          {children((then) => {
+            onOpenChange(false);
+            buttonRef.current?.focus();
+            then();
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}

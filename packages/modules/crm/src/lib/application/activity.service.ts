@@ -11,6 +11,7 @@ import {
 import { CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import {
   isUuid,
+  optionalDate,
   optionalEnum,
   optionalId,
   optionalInstant,
@@ -53,8 +54,9 @@ export class ActivityService {
     return this.activities.listActivities(actor.tenantId, scope, {
       customerId: optionalId(query.customerId, 'khách hàng') ?? undefined,
       opportunityId: optionalId(query.opportunityId, 'cơ hội') ?? undefined,
-      assigneeUserId: optionalId(query.assigneeUserId, 'người được giao') ?? undefined,
+      assigneeUserId: query.assigneeUserId === 'me' ? actor.userId : (optionalId(query.assigneeUserId, 'người được giao') ?? undefined),
       status: optionalEnum(query.status, ACTIVITY_STATUSES, 'trạng thái'),
+      dueTo: optionalDate(query.dueTo, 'hạn') ?? undefined,
       cursor: decodeCursor(query.cursor),
       page: pageNumber(query.page),
       sort: sortParam(query.sort),

@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import type { ChatMessage, ProjectMember } from '@enterprise-platform/contracts-workspace';
+import type { AssistantSummaryProps } from '@enterprise-platform/feature-module-shell';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as api from '../workspace-api';
 import { ChatDrawer } from './chat-drawer';
@@ -14,6 +15,27 @@ jest.mock('./use-directory', () => ({
   useDirectory: () => ({ people: [], orgNodes: [], degraded: false, loaded: true, nameOf: (id?: string) => `Tên ${id}`, find: () => undefined }),
 }));
 jest.mock('./document-panel', () => ({ UploadDialog: () => null }));
+const mockLoaded = jest.fn();
+jest.mock('@enterprise-platform/feature-module-shell', () => ({
+  AssistantSummary: ({ subject, notes, loadOlder, onOpenNote }: AssistantSummaryProps) => (
+    <>
+      <button type="button" onClick={() => onOpenNote?.(0)}>
+        {`${subject}: ${notes.map((note) => `${note.by} ${note.text}`).join(' | ')}`}
+      </button>
+      {loadOlder
+        ? [false, true].map((show) => (
+            <button
+              key={String(show)}
+              type="button"
+              onClick={() => void loadOlder(200, show).then((all) => mockLoaded(all.map((note) => note.text)))}
+            >
+              {show ? 'Hiện đủ tin' : 'Đọc ngầm'}
+            </button>
+          ))
+        : null}
+    </>
+  ),
+}));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   ...jest.requireActual('@enterprise-platform/shared-ui'),
   sendRealtime: jest.fn(),
@@ -30,8 +52,8 @@ const members = [{ userId: ME, role: 'member' }, { userId: 'other', role: 'membe
 const message = (id: string, patch: Partial<ChatMessage> = {}): ChatMessage =>
   ({ id, channelId: 'c1', body: `Nội dung ${id}`, mentions: [], isEdited: false, isDeleted: false, createdBy: ME, createdAt: minutesAgo(5), updatedAt: minutesAgo(5), ...patch }) as ChatMessage;
 
-async function open(messages: readonly ChatMessage[]) {
-  loadThread.mockResolvedValue({ messages, hasMore: false, readers: [] });
+async function open(messages: readonly ChatMessage[], hasMore = false) {
+  loadThread.mockResolvedValue({ messages, hasMore, readers: [] });
   render(
     <ChatDrawer open inline entityType="work_item" entityId="w1" title="CV-1 · Việc một" members={members} canWrite currentUserId={ME} onClose={jest.fn()} onChanged={jest.fn()} />,
   );
@@ -40,7 +62,34 @@ async function open(messages: readonly ChatMessage[]) {
 
 afterEach(() => {
   cleanup();
+  jest.restoreAllMocks();
   jest.clearAllMocks();
+});
+
+it('đưa phần trao đổi đã tải cho nút tóm tắt, cũ trước mới sau; việc còn chờ cuộn tới đúng tin', async () => {
+  await open([message('m1', { createdBy: 'other' }), message('m2')]);
+  const summary = screen.getByRole('button', { name: 'CV-1 · Việc một: Tên other Nội dung m1 | Tên me Nội dung m2' });
+  const target = document.querySelector('[data-message-id="m1"]') as HTMLElement;
+  const before = target.className;
+  fireEvent.click(summary);
+  expect(target.className).not.toBe(before);
+});
+
+it('còn tin cũ chưa tải: Trợ lý đọc ngầm cả luồng, khung chat không đổi; chỉ khi cần cuộn tới mới hiện đủ tin', async () => {
+  // Vùng tin đã đầy khung nên không tự tải trang cũ.
+  jest.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
+  const pages: Record<string, unknown> = {
+    m3: { messages: [message('m2', { createdAt: minutesAgo(20) })], hasMore: true },
+    m2: { messages: [message('m1', { createdAt: minutesAgo(30) })], hasMore: false },
+  };
+  await open([message('m3')], true);
+  loadThread.mockImplementation(async (_type, _id, before: string) => pages[before]);
+  fireEvent.click(screen.getByRole('button', { name: 'Đọc ngầm' }));
+  await waitFor(() => expect(mockLoaded).toHaveBeenCalledWith(['Nội dung m1', 'Nội dung m2', 'Nội dung m3']));
+  expect(screen.queryByText('Nội dung m1')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Hiện đủ tin' }));
+  await screen.findByText('Nội dung m1');
+  expect(screen.queryByRole('button', { name: 'Đọc ngầm' })).toBeNull();
 });
 
 describe('khung trao đổi của công việc: xoá tin', () => {

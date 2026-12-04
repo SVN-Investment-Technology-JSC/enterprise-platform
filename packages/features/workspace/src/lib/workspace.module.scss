@@ -12221,6 +12221,14 @@ button.kpiCard {
 }
 
 /* Lịch sử báo cáo tiến độ trong tab Tổng quan. */
+.progressSummary {
+  margin-bottom: 10px;
+
+  &:empty {
+    display: none;
+  }
+}
+
 .progressHistory {
   display: flex;
   flex-direction: column;
@@ -13568,8 +13576,15 @@ span:has(> .moveOptionRow) {
 
 .chatInlineStatus {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   padding: 8px 12px 0;
+
+  &:empty {
+    display: none;
+  }
 }
 
 /* --- Tab Liên quan ------------------------------------------------------ */

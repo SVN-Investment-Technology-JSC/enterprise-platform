@@ -15,6 +15,7 @@ import type {
   SaveCustomerProfileRequest,
   TaxCodeMatch,
   UpdateCustomerRequest,
+  WithOwnerName,
 } from '@enterprise-platform/contracts-crm';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { CustomerTimelineService } from '../application/activity.service.js';
@@ -29,11 +30,15 @@ export class CustomersController {
   constructor(
     @Inject(CustomerService) private readonly customers: CustomerService,
     @Inject(CustomerTimelineService) private readonly timeline: CustomerTimelineService,
+    @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
   ) {}
 
   @Get('customers')
-  list(@Req() request: CrmRequest, @Query() query: CustomerListQuery): Promise<CrmPage<CustomerSummary>> {
-    return runCrm(() => this.customers.list(crmActor(request), query));
+  list(@Req() request: CrmRequest, @Query() query: CustomerListQuery): Promise<CrmPage<WithOwnerName<CustomerSummary>>> {
+    return runCrm(async () => {
+      const actor = crmActor(request);
+      return this.people.withOwnerNames(actor, await this.customers.list(actor, query));
+    });
   }
 
   /** Khách khác đang dùng MST này (cảnh báo khi nhập; không chặn). */

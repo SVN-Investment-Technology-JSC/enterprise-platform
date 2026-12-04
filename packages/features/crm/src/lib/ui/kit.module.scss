@@ -1051,6 +1051,39 @@
   animation: crm-shake 0.32s ease;
 }
 
+/* Form nằm tại chỗ trong card Trợ lý: rộng hết card, cao theo nội dung. */
+.embedded {
+  @include ep-tokens;
+
+  .dialog,
+  .drawer {
+    width: 100%;
+    height: auto;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
+    animation: none;
+  }
+
+  .formHead {
+    padding: 0 0 10px;
+  }
+
+  .formClose {
+    display: none;
+  }
+
+  .formBody {
+    padding: 14px 0;
+    overflow: visible;
+  }
+
+  .formFoot {
+    padding: 12px 0 0;
+    background: transparent;
+  }
+}
+
 .formHead {
   display: flex;
   align-items: flex-start;

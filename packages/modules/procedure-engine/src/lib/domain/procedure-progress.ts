@@ -1,6 +1,8 @@
+import { evaluateStepSla } from '@enterprise-platform/contracts-procedure-engine';
 import type {
   ProcedureInstance,
   ProcedureInstanceProgress,
+  ProcedureInstanceRow,
   ProcedureInstanceStepOverview,
   ProcedureInstanceStepOverviewGateway,
   ProcedureInstanceStep,
@@ -119,6 +121,22 @@ export function buildInstanceStatusEntry(instance: ProcedureInstance): Procedure
     lastActorId: instance.activity[0]?.actorId,
     sequence: instanceSequence(instance),
     approvalSummary: buildApprovalSummary(instance),
+  };
+}
+
+/** Một dòng tra cứu hồ sơ: đang ở bước nào, chờ ai, quá hạn chưa. */
+export function buildInstanceRow(instance: ProcedureInstance, now: Date): ProcedureInstanceRow {
+  const { code, title, definitionName, status, startedAt, completedAt } = instance;
+  const row = { code, title, definitionName, status, initiatorName: initiatorName(instance), startedAt, completedAt };
+  const step = status === 'running' ? instance.steps.find((item) => item.id === instance.currentStepId) : undefined;
+  if (!step) return row;
+  return {
+    ...row,
+    currentStepName: step.name,
+    currentAssigneeName: currentAssigneeLabels(instance).join(', '),
+    stepStartedAt: step.startedAt,
+    stepDueAt: step.slaDueAt,
+    sla: evaluateStepSla(step, instance, now).state,
   };
 }
 

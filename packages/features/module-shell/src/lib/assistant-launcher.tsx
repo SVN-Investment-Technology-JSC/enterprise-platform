@@ -24,7 +24,7 @@ interface CatalogEntry {
 /** Danh mục chỉ tải một lần cho cả trang: khung render lại không gọi lại API. */
 let assistantEnabled: Promise<boolean> | undefined;
 
-function loadAssistantEnabled(): Promise<boolean> {
+export function loadAssistantEnabled(): Promise<boolean> {
   assistantEnabled ??= authFetch('/api/platform/v1/modules/catalog', { cache: 'no-store' })
     .then(async (response) => {
       if (!response.ok) return false;

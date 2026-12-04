@@ -509,7 +509,15 @@ export function canViewVoucher(actor: FinanceActor, row: Row): boolean {
   );
 }
 
-const PAGE_SIZES = [10, 20, 50, 100];
+/** 500: Trợ lý đọc danh sách để cộng và gộp. */
+const PAGE_SIZES = [10, 20, 50, 100, 500];
+
+/**
+ * Phiếu lương, theo chữ ở nội dung và lý do. "Lương" viết hoa có thể là tên người, dự án, địa danh: chỉ tính khi đứng đầu, sau động từ
+ * chi trả, hoặc trước kỳ lương / người nhận. Dùng chung cho Postgres và JavaScript.
+ */
+export const PAYROLL_PATTERN =
+  'lương|LƯƠNG|(^|[-:]\\s*|(Ứng|ứng|Chi|chi|Trả|trả|toán|Chuyển|chuyển)\\s+)Lương|Lương\\s+(T?[0-9]|tháng|CBNV|nhân viên|đợt|kỳ|cho)';
 
 export async function listVouchers(
   db: Db,
@@ -551,6 +559,7 @@ export async function listVouchers(
     if (query.scope === 'to-post') add('v.id = ANY(?::uuid[])', [...(restrictIds ?? [])]);
   }
   if (query.source === 'procedure') where.push(`v.approval_mode = 'INHERITED'`);
+  if (query.excludePayroll) add(`concat_ws(' ', v.content, r.name) !~ ?`, PAYROLL_PATTERN);
   if (query.accountId) {
     params.push(query.accountId);
     where.push(`(v.account_id = $${params.length} OR v.dest_account_id = $${params.length})`);
@@ -571,6 +580,7 @@ export async function listVouchers(
     const p = `$${params.length}`;
     where.push(
       `(v.code ILIKE ${p} OR v.draft_code ILIKE ${p} OR v.official_code ILIKE ${p} OR v.content ILIKE ${p} OR v.counterparty_name ILIKE ${p} OR v.created_by_name ILIKE ${p} OR r.name ILIKE ${p}
+        OR v.alloc_project_code ILIKE ${p} OR v.alloc_project_name ILIKE ${p}
         OR EXISTS (SELECT 1 FROM finance_schema.voucher_sources s WHERE s.voucher_id = v.id
                     AND (s.instance_code ILIKE ${p} OR s.snapshot->>'requestedByName' ILIKE ${p})))`,
     );

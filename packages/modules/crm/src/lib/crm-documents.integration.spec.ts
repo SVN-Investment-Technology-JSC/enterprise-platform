@@ -234,6 +234,22 @@ integration('Bán hàng GĐ C: tài liệu, phạm vi, quyền và điều kiệ
     expect(ticket.fileName).toBe('ho-so.pdf');
   });
 
+  it('tài liệu của mọi khách: kèm tên khách, chỉ trong phạm vi, bỏ tài liệu nội bộ khi thiếu quyền', async () => {
+    await documents.create(nv1, pdf({ entityType: 'customer', entityId: customerId, name: 'Hợp đồng mua bán' }));
+    await documents.create(nv1, pdf({ name: 'Báo giá gửi khách', audience: 'customer' }));
+    const page = { page: 1, limit: 1000 };
+    const names = async (actor: CrmActor) => (await documents.listAll(actor, page)).items.map((item) => item.name);
+
+    const all = await documents.listAll(manager, page);
+    expect(all.total).toBe(all.items.length);
+    expect(all.items).toContainEqual(expect.objectContaining({ kind: 'document', name: 'Hợp đồng mua bán', customerName: 'Khách tài liệu' }));
+    expect(await names(nv1)).toEqual(expect.arrayContaining(['Hợp đồng mua bán', 'Báo giá gửi khách']));
+    expect(await names(nv3)).toEqual([]);
+    const external = await names(actorOf(NV1, { canWriteDocument: false, canReadInternalDocument: false }));
+    expect(external).toContain('Báo giá gửi khách');
+    expect(external).not.toContain('Hợp đồng mua bán');
+  });
+
   it('TC-DOC-02/03: .exe hoặc 51 MB bị từ chối 400, không tạo bản ghi, không ký URL', async () => {
     const count = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM crm_schema.documents`))[0].n;
     const before = count();

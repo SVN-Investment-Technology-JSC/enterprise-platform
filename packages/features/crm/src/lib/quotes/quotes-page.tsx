@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  CRM_ASSISTANT_ACTIONS,
   CRM_LIST_PAGE_SIZE,
   QUOTE_STATUS_LABELS,
   type CreateQuoteRequest,
@@ -11,10 +12,12 @@ import {
   type QuoteStatus,
   type QuoteSummary,
 } from '@enterprise-platform/contracts-crm';
+import { useAssistantSaved } from '@enterprise-platform/feature-module-shell';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { ExternalLink, FileText, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { SaleTargetFields } from '../components/sale-target-fields';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
 import { createQuote, getCustomer, getOpportunity, listCustomers, listOpportunities, listQuotes } from '../crm-api';
@@ -122,6 +125,7 @@ export function QuotesPage({
     sort: toSortParam(sort),
   };
   const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listQuotes({ ...query, page, limit: pageSize }));
+  useAssistantSaved([CRM_ASSISTANT_ACTIONS.createQuote.key], list.reload);
 
   const columns = useMemo<DataColumn<QuoteSummary>[]>(
     () => [
@@ -325,18 +329,19 @@ function useDefaultTemplate(lookups: ReturnType<typeof useQuoteFormLookups>, set
  */
 export function CreateQuoteDialog({
   opportunityId: fixedOpportunityId,
+  draft,
   onClose,
   onCreated,
   onOpenFull,
 }: {
   opportunityId?: string;
+  /** Bản nháp Trợ lý gửi vào form đang mở: chỉ ghi đè các ô có trong đó. */
+  draft?: Partial<Record<string, string>>;
   onClose: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, code: string) => void;
   /** Mở màn lập mới với hash đã dựng (`new?...`); mặc định đổi `location.hash` sang `#quotes/<hash>`. */
   onOpenFull?: (hash: string) => void;
 }) {
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
-  const [opportunities, setOpportunities] = useState<readonly OpportunitySummary[]>([]);
   const [customerId, setCustomerId] = useState('');
   const [opportunityId, setOpportunityId] = useState(fixedOpportunityId ?? '');
   const lookups = useQuoteFormLookups();
@@ -349,14 +354,17 @@ export function CreateQuoteDialog({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    if (fixedOpportunityId) return;
-    listCustomers({ limit: 100 })
-      .then((page) => setCustomers(page.items))
-      .catch(() => undefined);
-    listOpportunities({ limit: 100 })
-      .then((page) => setOpportunities(page.items.filter((item) => item.stage !== 'WON' && item.stage !== 'LOST')))
-      .catch(() => undefined);
-  }, [fixedOpportunityId]);
+    if (!draft) return;
+    setCustomerId((current) => draft.customerId ?? current);
+    setOpportunityId((current) => draft.opportunityId ?? current);
+    setNote((current) => draft.note ?? current);
+    setGeneral((current) => ({
+      ...current,
+      name: draft.quoteName ?? current.name,
+      quoteDate: draft.quoteDate ?? current.quoteDate,
+      validUntil: draft.validUntil ?? current.validUntil,
+    }));
+  }, [draft]);
 
   useDefaultTemplate(lookups, setGeneral);
 
@@ -372,7 +380,7 @@ export function CreateQuoteDialog({
     try {
       const created = await createQuote(checked.request);
       toast.success(`Đã lập báo giá ${created.code}.`);
-      onCreated(created.id);
+      onCreated(created.id, created.code);
     } catch (cause) {
       setError(quoteFormErrorMessage(cause, 'Không lập được báo giá.'));
     } finally {
@@ -421,25 +429,13 @@ export function CreateQuoteDialog({
     >
       {fixedOpportunityId ? null : (
         <FormSection title="Báo giá cho" hint="Chọn dự án bán hàng (khách lấy theo dự án) hoặc chọn thẳng khách hàng.">
-          <Field label="Dự án bán hàng">
-            <SearchableSelect
-              options={opportunities.map((item) => ({ value: item.id, label: item.name, description: item.customerName }))}
-              value={opportunityId}
-              placeholder="Không gắn dự án bán hàng"
-              clearable
-              onChange={setOpportunityId}
-            />
-          </Field>
-          <Field label="Hoặc khách hàng">
-            <SearchableSelect
-              options={customerOptions(customers)}
-              value={opportunityId ? '' : customerId}
-              placeholder="Chọn khách hàng"
-              disabled={Boolean(opportunityId)}
-              clearable
-              onChange={setCustomerId}
-            />
-          </Field>
+          <SaleTargetFields
+            openOnly
+            customerId={customerId}
+            opportunityId={opportunityId}
+            onCustomerChange={setCustomerId}
+            onOpportunityChange={setOpportunityId}
+          />
         </FormSection>
       )}
       <FormSection title="Thông tin chung" columns={1}>

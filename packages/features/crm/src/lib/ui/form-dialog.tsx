@@ -1,5 +1,6 @@
 'use client';
 
+import { useAssistantEmbed } from '@enterprise-platform/feature-module-shell';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { AlertCircle, X } from 'lucide-react';
 import {
@@ -98,16 +99,21 @@ export function CloseConfirm({
 }
 
 /** Khoá cuộn trang phía sau khi hộp đang mở. */
-function useScrollLock() {
+function useScrollLock(locked: boolean) {
   useEffect(() => {
+    if (!locked) return undefined;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = previous;
     };
-  }, []);
+  }, [locked]);
 }
 
+/**
+ * Trong card Trợ lý (`useAssistantEmbed`) form nằm ngay tại chỗ, rộng hết card: không lớp phủ, không đóng bằng Esc hay X,
+ * nút Huỷ đóng ngay, không hiện chữ phụ.
+ */
 function FormFrame({
   variant,
   size,
@@ -119,7 +125,7 @@ function FormFrame({
   submitting = false,
   submitDisabled = false,
   danger = false,
-  dirty = false,
+  dirty: changed = false,
   readOnly = false,
   error,
   notice,
@@ -132,6 +138,8 @@ function FormFrame({
   variant: 'dialog' | 'drawer';
   size: 'md' | 'lg' | 'xl';
 }) {
+  const embedded = useAssistantEmbed();
+  const dirty = changed && !embedded;
   const [mounted, setMounted] = useState(false);
   const [shaking, setShaking] = useState(false);
   // Đã nhập dở mà bấm ra ngoài hoặc Esc: chân form hỏi "Đóng và bỏ?"; bấm ra ngoài lần nữa là đóng luôn.
@@ -139,7 +147,7 @@ function FormFrame({
   const keepRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => setMounted(true), []);
-  useScrollLock();
+  useScrollLock(!embedded);
   const isTopLayer = useLayer();
   useLeaveGuard(dirty && !submitting && !readOnly);
 
@@ -151,14 +159,14 @@ function FormFrame({
   // Bấm ra ngoài hoặc Esc: chưa nhập gì (hoặc hộp chỉ xem) thì đóng ngay cho nhanh; đã nhập dở thì hỏi một lần ở
   // chân form, lần thứ hai thì đóng (không mất dữ liệu vì bấm nhầm, cũng không bắt tìm nút Huỷ).
   const requestClose = useCallback(() => {
-    if (submitting) return;
+    if (submitting || embedded) return;
     if (readOnly || !dirty || askLeave) {
       onClose();
       return;
     }
     setAskLeave(true);
     nudge();
-  }, [submitting, readOnly, dirty, askLeave, onClose, nudge]);
+  }, [submitting, embedded, readOnly, dirty, askLeave, onClose, nudge]);
 
   useEffect(() => {
     if (askLeave) keepRef.current?.focus();
@@ -174,14 +182,14 @@ function FormFrame({
     return () => window.removeEventListener('keydown', onKey);
   }, [requestClose, isTopLayer]);
 
-  // Mở hộp thì con trỏ vào ô nhập đầu tiên.
+  // Mở hộp thì con trỏ vào ô nhập đầu tiên (trong card thì để yên ô chat người dùng đang gõ).
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || embedded) return;
     const first = panelRef.current?.querySelector<HTMLElement>(
       'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]):not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly])',
     );
     (first ?? panelRef.current)?.focus({ preventScroll: true });
-  }, [mounted]);
+  }, [mounted, embedded]);
 
   if (!mounted) return null;
 
@@ -205,11 +213,11 @@ function FormFrame({
     </button>
   );
 
-  return createPortal(
+  const frame = (
     <div
       className={cx(
-        styles.overlay,
-        variant === 'drawer' && styles.overlayDrawer,
+        embedded ? styles.embedded : styles.overlay,
+        variant === 'drawer' && !embedded && styles.overlayDrawer,
       )}
       role="presentation"
       onMouseDown={(event) => {
@@ -220,15 +228,15 @@ function FormFrame({
       <div
         ref={panelRef}
         className={panelClass}
-        role="dialog"
-        aria-modal="true"
+        role={embedded ? 'region' : 'dialog'}
+        aria-modal={embedded ? undefined : true}
         aria-label={title}
         tabIndex={-1}
       >
         <header className={styles.formHead}>
           <div className={styles.formHeadText}>
             <h2 className={styles.formTitle}>{title}</h2>
-            {subtitle ? (
+            {subtitle && !embedded ? (
               <p className={styles.formSubtitle}>{subtitle}</p>
             ) : null}
           </div>
@@ -311,7 +319,7 @@ function FormFrame({
               </>
             ) : (
               <>
-                {footerStart ? (
+                {footerStart && !embedded ? (
                   <div className={styles.formFootStart}>{footerStart}</div>
                 ) : null}
                 {readOnly ? (
@@ -352,9 +360,9 @@ function FormFrame({
           </footer>
         </form>
       </div>
-    </div>,
-    document.body,
+    </div>
   );
+  return embedded ? frame : createPortal(frame, document.body);
 }
 
 /** Hộp thoại form ở giữa màn hình: form ngắn, tập trung (đổi trạng thái kèm lý do, thêm một người liên hệ). */
@@ -430,6 +438,7 @@ export function FormSection({
   columns?: 1 | 2 | 3 | 4;
   children: ReactNode;
 }) {
+  const embedded = useAssistantEmbed();
   return (
     <section className={styles.formSection} aria-label={title}>
       {title || extra ? (
@@ -438,7 +447,7 @@ export function FormSection({
             {title ? (
               <h3 className={styles.formSectionTitle}>{title}</h3>
             ) : null}
-            {hint ? <p className={styles.formSectionHint}>{hint}</p> : null}
+            {hint && !embedded ? <p className={styles.formSectionHint}>{hint}</p> : null}
           </div>
           {extra}
         </div>

@@ -1707,12 +1707,18 @@ importers:
 
   packages/contracts/correspondence:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../assistant
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
 
   packages/contracts/crm:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../assistant
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
@@ -1721,6 +1727,9 @@ importers:
 
   packages/contracts/finance:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../assistant
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
@@ -1748,6 +1757,9 @@ importers:
 
   packages/contracts/inventory:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../assistant
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
@@ -1787,6 +1799,9 @@ importers:
 
   packages/contracts/shared:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../assistant
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../tenancy
@@ -1796,6 +1811,9 @@ importers:
 
   packages/contracts/social:
     dependencies:
+      '@enterprise-platform/contracts-assistant':
+        specifier: workspace:*
+        version: link:../assistant
       tslib:
         specifier: ^2.3.0
         version: 2.8.1

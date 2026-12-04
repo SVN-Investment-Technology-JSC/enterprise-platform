@@ -668,7 +668,7 @@ function ThreadNode(props: {
   const replies = childrenOf.get(entry.id) ?? [];
 
   return (
-    <div className={depth > 0 ? styles.threadChild : styles.threadRoot}>
+    <div className={depth > 0 ? styles.threadChild : styles.threadRoot} data-activity={entry.id}>
       <div className={styles.chatMessageCard}>
         <div className={styles.chatMessageHead}>
           <div className={styles.chatSenderInfo}>

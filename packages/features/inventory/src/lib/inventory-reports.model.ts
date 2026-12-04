@@ -1,14 +1,16 @@
-import type {
-  SerialStockState,
-  StockApprovalReportRow,
-  StockMovementCategory,
-  StockMovementLine,
-  StockMovementReport,
-  StockReport,
+import {
+  MOVEMENT_CATEGORY_LABEL,
+  type SerialStockState,
+  type StockApprovalReportRow,
+  type StockMovementLine,
+  type StockMovementReport,
+  type StockReport,
 } from '@enterprise-platform/contracts-inventory';
 import * as XLSX from 'xlsx';
 import { QUALITY_STATUS_LABEL, formatDateTime } from './inventory-labels';
 import { STOCK_DOCUMENT_STATUS_LABEL, STOCK_DOCUMENT_TYPE_LABEL } from './stock-document.model';
+
+export { MOVEMENT_CATEGORY_LABEL };
 
 /**
  * Nhãn, cột xuất Excel và tiện ích tải hết trang cho màn Báo cáo kho (T7-09).
@@ -20,15 +22,6 @@ export const SERIAL_STOCK_STATE_LABEL: Readonly<Record<SerialStockState, string>
   ISSUED: 'Đã xuất',
   IN_TRANSIT: 'Đang vận chuyển',
   SCRAPPED: 'Đã huỷ',
-};
-
-export const MOVEMENT_CATEGORY_LABEL: Readonly<Record<StockMovementCategory, string>> = {
-  RECEIPT: 'Nhập kho',
-  ISSUE: 'Xuất kho',
-  TRANSFER: 'Điều chuyển',
-  SALES_RETURN: 'Nhập trả hàng bán',
-  ADJUSTMENT: 'Điều chỉnh',
-  REVERSAL: 'Chứng từ đảo',
 };
 
 /** Tên bốn loại tồn, dùng chung cho cột bảng và tiêu đề Excel. */

@@ -1,5 +1,6 @@
 import type {
   HrmBoardCalendarDay,
+  HrmBoardDay,
   HrmBoardEmployee,
   HrmBoardFlag,
   HrmMonthCloseState,
@@ -252,6 +253,15 @@ export class HrmTimesheetBoardController {
         meta: { total: matched.length, page, pageSize, counts },
       },
     };
+  }
+
+  /** Các ngày công đã qua trong tháng của chính người gọi, mỗi ngày một dòng (Trợ lý đọc). */
+  @RequirePermission('hrm.self.read')
+  @Get('my-timesheet-days')
+  async myDays(@Req() req: Request, @Query('month') month?: string): Promise<{ data: HrmBoardDay[] }> {
+    const { data } = await this.board(req, month, undefined, undefined, undefined, undefined, '1');
+    const today = todayInVietnam();
+    return { data: Object.values(data.employees[0]?.days ?? {}).filter((day) => day.date <= today) };
   }
 
   @RequirePermission('hrm.timesheet.read')

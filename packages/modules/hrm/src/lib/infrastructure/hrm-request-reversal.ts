@@ -23,6 +23,7 @@ import {
   resolvePolicy,
 } from './hrm-time.js';
 import { transitionLeave } from './hrm-leave-operations.js';
+import { approvalDetail } from './hrm-approval-detail.js';
 import { notifyApproversOfDirectRequest } from './hrm-approval-notification.js';
 import { prepareHrmProcedureLink } from './hrm-procedure-links.js';
 import { requestReasonCode } from './hrm-request-reason-input.js';
@@ -315,6 +316,7 @@ export async function reverseApprovedRequest(
         requestKind: kind,
         employeeId: String(before.employee_id),
         actorUserId: actor,
+        detail: approvalDetail(kind, after),
       });
     await recordReopen(db, { tenant, kind, id, actor, reason, employeeId: String(before.employee_id) });
   }

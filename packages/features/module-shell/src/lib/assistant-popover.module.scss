@@ -1,0 +1,200 @@
+/* Nút Trợ lý của một màn hình và popover kết quả. Màu đặt đủ ở đây để chạy được ngoài khung sáng. */
+.root {
+  flex: none;
+  margin-left: auto;
+}
+
+// Hai lớp chọn (.root .button, .popover .row) để luật `.tiêu-đề button` của màn hình chứa nút không đè lên.
+.root .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ept-neutral-700, #374151);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    border-color: var(--ept-accent-strong, #d9ab00);
+    background: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, #ffffff);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-accent-strong, #d9ab00);
+    outline-offset: 2px;
+  }
+}
+
+.compact {
+  margin-left: 0;
+
+  .button {
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+}
+
+/* Có kết quả: nút giãn ra phần còn trống của dòng tiêu đề, không xuống hàng để không đẩy nội dung bên dưới. */
+.report {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 720px;
+
+  .button {
+    width: 100%;
+    text-align: left;
+  }
+}
+
+.name {
+  flex: none;
+}
+
+.said {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report.compact {
+  flex: none;
+  width: 100%;
+  max-width: none;
+
+  .button {
+    height: auto;
+    padding: 6px 10px;
+  }
+
+  .said {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+
+.report .button strong,
+.report .icon {
+  flex: none;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+// Icon thương hiệu không thừa hưởng nét viền của .icon (xem module-shell-light.module.scss).
+.icon[data-brand-slot]:not([stroke]) {
+  stroke: none;
+}
+
+/* Chỗ đứng và chiều cao tối đa do assistant-popover.tsx đặt theo nút. */
+.popover {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 32px));
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  outline: none;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+  color: var(--ept-neutral-900, #18181b);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.popover .head,
+.popover .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+}
+
+.popover .row {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: default;
+  }
+
+  &:hover:enabled {
+    background: var(--ept-neutral-100, #f4f6f9);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-accent-strong, #d9ab00);
+    outline-offset: -2px;
+  }
+}
+
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.totals {
+  margin-left: auto;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: 13px;
+}
+
+.popover .flag {
+  margin-top: 4px;
+  background: var(--ept-warning-50, #fffbeb);
+}
+
+.warning {
+  flex-basis: 100%;
+  color: var(--ept-warning-700, #b45309);
+  font-size: 13px;
+}
+
+.text {
+  padding: 8px 10px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.source {
+  padding: 4px 10px;
+  color: var(--ept-neutral-600, #4b5563);
+  font-size: 11px;
+}

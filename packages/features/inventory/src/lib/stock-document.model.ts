@@ -11,35 +11,14 @@ import type {
   StockDocumentType,
 } from '@enterprise-platform/contracts-inventory';
 
+export { STOCK_DOCUMENT_STATUS_LABEL, STOCK_DOCUMENT_TYPE_LABEL } from '@enterprise-platform/contracts-inventory';
+
 /**
  * Logic thuần của màn chứng từ kho (T1-28 đến T1-31): nhãn, nút theo trạng thái
  * và quyền, kiểm form, chia dòng theo lô FEFO, tiến độ yêu cầu xuất. Không gọi
  * API, không đụng React, để test được độc lập. Server vẫn kiểm lại mọi quy tắc;
  * ở đây chỉ để báo lỗi sớm bằng tiếng Việt và ẩn nút không dùng được.
  */
-
-export const STOCK_DOCUMENT_TYPE_LABEL: Readonly<Record<StockDocumentType, string>> = {
-  RECEIPT_PURCHASE: 'Nhập mua hàng',
-  RECEIPT_SALES_RETURN: 'Nhập trả hàng bán',
-  RECEIPT_TRANSFER: 'Nhập điều chuyển',
-  RECEIPT_OTHER: 'Nhập khác',
-  ISSUE_SALES: 'Xuất bán hàng',
-  ISSUE_PROJECT: 'Xuất cho dự án',
-  ISSUE_WARRANTY: 'Xuất bảo hành',
-  ISSUE_TRANSFER: 'Xuất điều chuyển',
-  ISSUE_OTHER: 'Xuất khác',
-  ADJUSTMENT: 'Điều chỉnh tồn',
-  TRANSFER: 'Điều chuyển kho',
-};
-
-export const STOCK_DOCUMENT_STATUS_LABEL: Readonly<Record<StockDocumentStatus, string>> = {
-  DRAFT: 'Nháp',
-  PENDING: 'Chờ duyệt',
-  APPROVED: 'Đã duyệt',
-  REJECTED: 'Từ chối',
-  POSTED: 'Đã ghi sổ',
-  CANCELLED: 'Đã huỷ',
-};
 
 /** Màu trạng thái theo quy chuẩn: Violet khởi tạo, Amber chờ duyệt, Emerald thành công, Crimson lỗi. */
 export const STOCK_DOCUMENT_STATUS_BADGE: Readonly<

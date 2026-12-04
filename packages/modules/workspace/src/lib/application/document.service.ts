@@ -8,6 +8,7 @@ import {
   MAX_FOLDER_DEPTH,
   PRESIGNED_URL_TTL_SECONDS,
   PREVIEWABLE_DOCUMENT_CONTENT_TYPES,
+  WORKSPACE_LAUNCH_URL,
   type AddFolderRefRequest,
   type DocumentAudience,
   type CreateDocumentRequest,
@@ -370,7 +371,8 @@ export class DocumentService {
     // Danh sách có thể trộn nhiều dự án — kể cả khi lọc theo một dự án, vì
     // tài liệu dự án khác có thể được **tham chiếu** vào thư mục của nó. Lọc
     // lại theo quyền của dự án gốc để không ai thấy tài liệu mình không được xem.
-    return this.filterVisible(actor, items, query.projectId);
+    const visible = await this.filterVisible(actor, items, query.projectId);
+    return visible.map((item) => ({ ...item, launchUrl: `${WORKSPACE_LAUNCH_URL}#documents/${item.id}` }));
   }
 
   /**

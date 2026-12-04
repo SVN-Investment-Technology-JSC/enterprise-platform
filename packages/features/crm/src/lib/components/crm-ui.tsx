@@ -1,5 +1,6 @@
 'use client';
 
+import { useAssistantEmbed } from '@enterprise-platform/feature-module-shell';
 import { tenantAntdToken, useTenantThemeVars } from '@enterprise-platform/shared-ui';
 import { ConfigProvider } from 'antd';
 import viVN from 'antd/locale/vi_VN';
@@ -132,6 +133,7 @@ export function Field({
   wide?: boolean;
   children: ReactNode;
 }) {
+  const embedded = useAssistantEmbed();
   return (
     <label className={wide ? `${styles.field} ${styles.fieldWide}` : styles.field}>
       <span className={styles.fieldLabel}>
@@ -139,7 +141,7 @@ export function Field({
         {required ? <span className={styles.required}> *</span> : null}
       </span>
       {children}
-      {error ? <span className={styles.fieldError}>{error}</span> : hint ? <span className={styles.fieldHint}>{hint}</span> : null}
+      {error ? <span className={styles.fieldError}>{error}</span> : hint && !embedded ? <span className={styles.fieldHint}>{hint}</span> : null}
     </label>
   );
 }

@@ -242,6 +242,16 @@ export interface CreateEmploymentContractRequest {
   readonly fileUrl?: string | null;
 }
 
+/** Một dòng của `GET employee-options`: danh bạ nhân viên, không có dữ liệu nhạy cảm. */
+export interface HrmEmployeeOption {
+  readonly employeeId: string;
+  readonly employeeCode: string;
+  readonly fullName: string;
+  readonly department: string | null;
+  readonly position: string | null;
+  readonly userId: string | null;
+}
+
 export interface HrmEmployeeProfile {
   readonly id?: string;
   readonly employeeId: string;
@@ -1611,6 +1621,10 @@ export interface HrmOtRequest extends HrmRequestReasonView, HrmRequestOnBehalfVi
   readonly groupId?: string | null;
   /** Chỉ có ở khoảng chính của đơn nhiều khoảng: toàn bộ các khoảng, theo thứ tự thời gian. */
   readonly groupRanges?: readonly HrmOtGroupRange[];
+  /** Tổng phút đăng ký của cả đơn, kể cả đơn nhiều khoảng. Chỉ có ở danh sách `GET ot-requests`. */
+  readonly totalMinutes?: number;
+  /** Số phút đăng ký của đơn một khoảng; null ở đơn nhiều khoảng. Chỉ có ở danh sách `GET ot-requests`. */
+  readonly singleRangeMinutes?: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

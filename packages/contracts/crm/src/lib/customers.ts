@@ -12,8 +12,11 @@ export interface CrmPage<TItem> {
   readonly total?: number;
 }
 
-/** Số dòng tối đa một trang danh sách. */
-export const CRM_PAGE_LIMIT_MAX = 100;
+/** Dòng danh sách kèm tên người phụ trách, cho nơi đọc không có danh bạ (Trợ lý). */
+export type WithOwnerName<TRow> = TRow & { readonly ownerName: string | null };
+
+/** Số dòng tối đa một trang danh sách: đủ để Trợ lý, ô chọn khách đọc hết trong một lần. */
+export const CRM_PAGE_LIMIT_MAX = 1000;
 export const CRM_PAGE_LIMIT_DEFAULT = 30;
 /** Số dòng một trang của mọi danh sách trên giao diện CRM. */
 export const CRM_LIST_PAGE_SIZE = 15;

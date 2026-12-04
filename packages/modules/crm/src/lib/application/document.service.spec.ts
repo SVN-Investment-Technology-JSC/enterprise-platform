@@ -41,6 +41,7 @@ const document = (extra: Partial<CrmDocument> = {}): CrmDocument => ({
 function setup(options: { visible?: boolean; doc?: CrmDocument } = {}) {
   const store = {
     entityVisible: jest.fn(async () => options.visible ?? true),
+    listCustomerDocuments: jest.fn(async () => ({ items: [], nextCursor: null, page: 1, total: 0 })),
     findDocument: jest.fn(async () => options.doc ?? document()),
     createDocument: jest.fn(async (_tenant, _actor, input) => ({
       document: document({ id: input.id }),
@@ -63,6 +64,14 @@ function setup(options: { visible?: boolean; doc?: CrmDocument } = {}) {
 const upload = { entityType: 'opportunity', entityId: ENTITY, fileName: 'hs.pdf', contentType: 'application/pdf', sizeBytes: 100 } as const;
 
 describe('DocumentService', () => {
+  it('tài liệu của mọi khách: theo phạm vi của người gọi, tài liệu nội bộ chỉ khi có quyền', async () => {
+    const { service, store } = setup();
+    await service.listAll(actor({ canReadInternalDocument: true }), { page: 2, limit: 50 });
+    expect(store.listCustomerDocuments).toHaveBeenLastCalledWith(TENANT, expect.objectContaining({ userIds: ['user-1'] }), { page: 2, limit: 50, includeInternal: true });
+    await service.listAll(actor({ canReadInternalDocument: false }), { page: 1, limit: 50 });
+    expect(store.listCustomerDocuments).toHaveBeenLastCalledWith(TENANT, expect.anything(), { page: 1, limit: 50, includeInternal: false });
+  });
+
   it('TC-DOC-01: tạo tài liệu ký URL 300 giây ghim đúng dung lượng, object_key không chứa tên thô', async () => {
     const { service, storage, store } = setup();
     const result = await service.create(actor(), { ...upload, fileName: 'Hồ sơ/mời thầu.pdf' });

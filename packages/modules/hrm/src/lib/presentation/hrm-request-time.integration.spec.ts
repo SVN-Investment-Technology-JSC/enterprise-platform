@@ -445,6 +445,7 @@ integration('Đơn từ theo từ ngày giờ đến ngày giờ và loại đơ
       const listed = await requestController().listOtRequests(req, employeeId);
       const main = listed.data.find((r) => r.id === mainId);
       expect(main?.nextDayRest).toBe('HALF');
+      expect(main?.totalMinutes).toBe(360);
       expect(main?.groupRanges?.map((g) => ({ rest: g.nextDayRest, minutes: g.plannedMinutes }))).toEqual([
         { rest: 'HALF', minutes: 240 },
         { rest: 'FULL', minutes: 120 },

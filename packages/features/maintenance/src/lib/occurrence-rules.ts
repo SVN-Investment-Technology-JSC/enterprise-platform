@@ -10,6 +10,8 @@ import {
   type MaintenancePriority,
 } from '@enterprise-platform/contracts-maintenance';
 
+export { OCCURRENCE_KIND_LABEL, OCCURRENCE_STATUS_LABEL } from '@enterprise-platform/contracts-maintenance';
+
 /**
  * Định nghĩa "phiếu chưa đóng", "quá hạn", "đến hạn 7 ngày" và "giao cho tôi" dùng chung cho thẻ Tổng quan và danh sách
  * Phiếu phát sinh. Một nơi duy nhất để con số trên thẻ luôn khớp với danh sách mà thẻ dẫn tới.
@@ -106,17 +108,6 @@ export function describeDue(occurrence: MaintenanceOccurrence, now: Date = new D
 
 // ---------------------------------------------------------------- Nhãn chữ dùng chung cho Phiếu phát sinh và Lịch sử
 
-/** Tên trạng thái cho người dùng; "failed" luôn là lỗi tạo phiếu bên Quy trình (không phải việc bảo trì thất bại). */
-export const OCCURRENCE_STATUS_LABEL: Readonly<Record<MaintenanceOccurrenceStatus, string>> = {
-  planned: 'Đã lên lịch',
-  dispatch_pending: 'Chờ tạo phiếu',
-  generated: 'Đã tạo phiếu',
-  in_progress: 'Đang xử lý',
-  blocked: 'Bị chặn',
-  failed: 'Lỗi tạo phiếu',
-  completed: 'Hoàn thành',
-};
-
 /** Thứ tự trạng thái trong ô chọn: việc cần để ý trước, đã xong sau cùng. */
 export const OCCURRENCE_STATUS_ORDER: readonly MaintenanceOccurrenceStatus[] = [
   'failed',
@@ -136,11 +127,6 @@ export const OCCURRENCE_PRIORITY_LABEL: Readonly<Record<MaintenancePriority, str
 
 /** Thứ tự để sắp xếp theo ưu tiên: cao nhất trước khi sắp tăng dần. */
 export const OCCURRENCE_PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { High: 0, Normal: 1, Low: 2 };
-
-export const OCCURRENCE_KIND_LABEL: Readonly<Record<MaintenanceOccurrenceKind, string>> = {
-  preventive: 'Định kỳ',
-  incident: 'Sự cố',
-};
 
 // ---------------------------------------------------------------- Việc người dùng làm được trên một phiếu
 

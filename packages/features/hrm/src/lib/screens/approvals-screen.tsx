@@ -2,6 +2,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { FileText } from 'lucide-react';
+import { HRM_ASSISTANT_BRIEFS } from '@enterprise-platform/contracts-hrm';
+import { AssistantBrief } from '@enterprise-platform/feature-module-shell';
 import { actingAllowsDecision, directActingIndex, directApproverIndex, withDirectApprover, type DirectApproverEntry } from '../direct-approver-view';
 import { HrmApiError, hrmFetch, hrmEmployeeOptions } from '../hrm-api';
 import { newUuid } from '../hrm-uuid';
@@ -30,6 +32,7 @@ import { ApprovalFooter } from '../ui/approvals/approval-footer';
 import { useIsNarrow, useTableFit } from '../ui/approvals/use-table-fit';
 import { useApprovalSummaries } from '../ui/approvals/use-approval-summaries';
 import { useDirectApprovals } from '../ui/approvals/use-direct-approvals';
+import { groupFirst, overtimeBriefItems } from '../ui/approvals/approval-brief';
 import { kindCounts, nextSort, sortApprovals, type ApprovalSortKey, type ApprovalSortState } from '../ui/approvals/approval-list-model';
 import {
   withDirectRejecter,
@@ -85,12 +88,16 @@ function ApprovalsContent() {
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
     [selected, setSelected] = useState<string[]>([]),
+    [briefGroup, setBriefGroup] = useState<readonly string[]>([]),
     [threadRefresh, setThreadRefresh] = useState(0),
     [action, setAction] = useState<HrmAction | null>(null),
     [actingByRequest, setActingByRequest] = useState<ReadonlyMap<string, string>>(new Map());
   const healedCapabilities = useRef(false);
   const patch = (next: Partial<ApprovalFilter>) => {
     setFilter((f) => ({ ...f, ...next }));
+    // Nhóm của Trợ lý tick cả đơn ở trang sau: đổi bộ lọc thì bỏ tick, không để duyệt chung đơn đang bị ẩn.
+    if (briefGroup.length) setSelected([]);
+    setBriefGroup([]);
     setPage(1);
   };
   const [linkedId, setLinkedId] = useState('');
@@ -471,7 +478,7 @@ function ApprovalsContent() {
     return (id ? approvalSummaries.get(id) : undefined) ?? withDirectRejecter(r, directApprovals.summaryOf(r.source.kind, r.id));
   };
   const filtered = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, permissionKey]);
-  const visible = useMemo(() => sortApprovals(filtered, sort), [filtered, sort]);
+  const visible = useMemo(() => groupFirst(sortApprovals(filtered, sort), sort ? [] : briefGroup), [filtered, sort, briefGroup]);
   const narrow = useIsNarrow();
   const { frameRef, areaRef, pageSize, frameHeight } = useTableFit(!narrow);
   const paged = pageOf(visible, page, pageSize);
@@ -510,6 +517,14 @@ function ApprovalsContent() {
     setSort((current) => nextSort(current, key));
     setPage(1);
   };
+  /** Nhóm chọn từ Trợ lý: tick các đơn duyệt trực tiếp được và đưa cả nhóm lên đầu danh sách đơn làm thêm giờ chờ mình. */
+  const selectBriefGroup = (ids: readonly string[]) => {
+    patch({ tab: 'MINE', kind: 'OT', department: '', status: '', search: '', from: '', to: '' });
+    setSort(null);
+    setBriefGroup(ids);
+    setSelected(rows.filter((r) => ids.includes(r.id) && eligible(r)).map((r) => r.key));
+    frameRef.current?.scrollIntoView?.({ block: 'nearest' });
+  };
   const clearSelection = () => setSelected([]);
   /** Từ chối hàng loạt: một lý do bắt buộc áp cho mọi đơn đã chọn (duyệt trực tiếp), dừng ở lỗi đầu tiên. */
   function askRejectSelected() {
@@ -547,6 +562,16 @@ function ApprovalsContent() {
           </span>
           <h1 className="text-[24px] font-extrabold leading-tight tracking-tight text-slate-900">Đơn từ cần xử lý</h1>
         </div>
+        <AssistantBrief
+          briefKey={HRM_ASSISTANT_BRIEFS.otQueue.key}
+          minItems={HRM_ASSISTANT_BRIEFS.otQueue.minRows}
+          items={overtimeBriefItems(rows, ability)}
+          onSelect={selectBriefGroup}
+          onOpen={(id) => {
+            const row = rows.find((r) => r.id === id);
+            if (row) openRow(row);
+          }}
+        />
       </div>
 
       {error && (
