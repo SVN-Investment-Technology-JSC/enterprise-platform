@@ -72,12 +72,14 @@ export function ProgressHistoryPanel({
       {bare ? null : (
         <>
           <h3>Lịch sử tiến độ</h3>
-          <AssistantSummary
-            summary={WORKSPACE_ASSISTANT_SUMMARIES.task}
-            subject={subject}
-            notes={notes}
-            onOpenNote={(index) => listRef.current?.children[notes.length - 1 - index]?.scrollIntoView({ block: 'center' })}
-          />
+          <div className={styles.progressSummary}>
+            <AssistantSummary
+              summary={WORKSPACE_ASSISTANT_SUMMARIES.task}
+              subject={subject}
+              notes={notes}
+              onOpenNote={(index) => listRef.current?.children[notes.length - 1 - index]?.scrollIntoView({ block: 'center' })}
+            />
+          </div>
         </>
       )}
       {failed ? (

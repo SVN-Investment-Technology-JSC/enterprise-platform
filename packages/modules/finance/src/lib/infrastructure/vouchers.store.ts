@@ -512,8 +512,12 @@ export function canViewVoucher(actor: FinanceActor, row: Row): boolean {
 /** 500: Trợ lý đọc danh sách để cộng và gộp. */
 const PAGE_SIZES = [10, 20, 50, 100, 500];
 
-/** Phiếu lương, theo chữ ở nội dung và lý do. "Lương" viết hoa giữa câu là tên người, dự án, địa danh nên không tính. */
-export const PAYROLL_PATTERN = 'lương|LƯƠNG|Lương tháng';
+/**
+ * Phiếu lương, theo chữ ở nội dung và lý do. "Lương" viết hoa có thể là tên người, dự án, địa danh: chỉ tính khi đứng đầu, sau động từ
+ * chi trả, hoặc trước kỳ lương / người nhận. Dùng chung cho Postgres và JavaScript.
+ */
+export const PAYROLL_PATTERN =
+\s\s'lương|LƯƠNG|(^|[-:]\s*|(Ứng|ứng|Chi|chi|Trả|trả|toán|Chuyển|chuyển)\s+)Lương|Lương\s+(T?[0-9]|tháng|CBNV|nhân\sviên|đợt|kỳ|cho)';
 
 export async function listVouchers(
   db: Db,

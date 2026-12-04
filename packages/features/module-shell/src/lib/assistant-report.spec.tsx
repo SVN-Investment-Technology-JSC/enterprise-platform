@@ -69,16 +69,21 @@ it('đóng rồi thì chỉ hiện lại khi có việc chưa từng báo', asyn
   expect(card()).not.toBeNull();
 });
 
-it('sang phân hệ khác: thẻ đang mở thì hiện ngay và đọc lại số, đã đóng thì thôi hỏi', async () => {
+it('sang phân hệ khác: thẻ đang mở thì hiện ngay, quá 5 phút mới đọc lại; đã đóng thì 30 phút', async () => {
   const first = render(<AssistantReport userId="u1" />);
   await pass(3000);
   first.unmount();
   const second = render(<AssistantReport userId="u1" />);
   expect(card()).not.toBeNull();
+  await pass(6 * 60_000);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  second.unmount();
+  const third = render(<AssistantReport userId="u1" />);
   await pass(3000);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
-  second.unmount();
+  third.unmount();
+  await pass(20 * 60_000);
   render(<AssistantReport userId="u1" />);
   await pass(60_000);
   expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -111,7 +116,16 @@ it.each([
   ['mất mạng', () => fetchMock.mockRejectedValue(new Error('offline'))],
 ])('%s: không hiện gì', async (_name, prepare) => {
   prepare();
-  const { container } = render(<AssistantReport userId="u1" />);
+  render(<AssistantReport userId="u1">Thẻ khác</AssistantReport>);
   await pass(10_000);
-  expect(container.innerHTML).toBe('');
+  expect(card()).toBeNull();
+  expect(screen.getByText('Thẻ khác')).toBeTruthy();
+});
+
+it('trang mở trong khung của phân hệ khác thì không báo lại', async () => {
+  const top = jest.spyOn(window, 'self', 'get').mockReturnValue({} as typeof window);
+  render(<AssistantReport userId="u1" />);
+  await pass(10_000);
+  expect(fetchMock).not.toHaveBeenCalled();
+  top.mockRestore();
 });

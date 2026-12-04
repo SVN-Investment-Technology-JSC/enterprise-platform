@@ -69,7 +69,8 @@
 }
 
 .report.compact {
-  flex: 1 1 100%;
+  flex: none;
+  width: 100%;
   max-width: none;
 
   .button {

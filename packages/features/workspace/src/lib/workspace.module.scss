@@ -12221,6 +12221,14 @@ button.kpiCard {
 }
 
 /* Lịch sử báo cáo tiến độ trong tab Tổng quan. */
+.progressSummary {
+  margin-bottom: 10px;
+
+  &:empty {
+    display: none;
+  }
+}
+
 .progressHistory {
   display: flex;
   flex-direction: column;

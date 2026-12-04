@@ -1,11 +1,28 @@
-/* Cùng chỗ với thẻ mời cài Trợ lý máy tính, trên nút chat; hai thẻ cùng có thì thẻ này ở trên. */
-.card {
+/* Góc phải dưới, trên nút chat: các thẻ nổi xếp chồng, không đè nhau. */
+.corner {
   position: fixed;
   right: 20px;
   bottom: 88px;
-  z-index: 41;
-  width: min(360px, calc(100vw - 32px));
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
   max-height: calc(100vh - 120px);
+
+  // Thẻ con tự ghim vào góc khi đứng một mình; ở đây thì theo hàng.
+  > :is(aside, div) {
+    position: static;
+    flex: none;
+  }
+
+  > .card {
+    flex: 0 1 auto;
+  }
+}
+
+.card {
+  width: min(380px, calc(100vw - 32px));
   padding: 8px;
   overflow-y: auto;
   border: 1px solid var(--ept-neutral-200, #e5e7eb);
