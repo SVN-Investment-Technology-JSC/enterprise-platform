@@ -1101,22 +1101,28 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: id(payload, 'workItemId'),
     }),
   }),
-  ...(['due-soon', 'overdue'] as const).map((kind) =>
-    directPolicy({
-      eventType: `workspace.work-item.${kind}`,
-      module: 'workspace',
-      category: 'deadline',
-      priority: kind === 'overdue' ? 'actionable' : 'informational',
-      recipients: { kind: 'payload', fields: ['assigneeUserId'] },
-      template: ({ payload }) => ({
-        title: kind === 'overdue' ? 'Công việc đã quá hạn' : 'Công việc sắp đến hạn',
-        body: text(payload, 'title', 'Một công việc cần được xử lý.'),
-        deepLink: workspaceTargetLink(payload, 'work-item', 'workItemId'),
-        sourceType: 'workspace_work_item_deadline',
-        sourceId: `${id(payload, 'workItemId')}:${kind}`,
-      }),
-    }),
-  ),
+  // Việc đến hạn và quá hạn của một người, gộp thành một tin mỗi sáng (nguồn lịch của notification-worker).
+  directPolicy({
+    eventType: 'workspace.work-item.daily',
+    module: 'workspace',
+    category: 'deadline',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['assigneeUserId'] },
+    template: ({ payload }) => {
+      const dueToday = Number(payload.dueToday);
+      const overdue = Number(payload.overdue);
+      const titles = (payload.titles as readonly string[]).map((title) => shortText(title, 60));
+      const more = dueToday + overdue - titles.length;
+      const counts = [dueToday ? `Hôm nay ${dueToday} việc đến hạn` : '', overdue ? `${overdue} việc quá hạn` : ''].filter(Boolean);
+      return {
+        title: 'Công việc hôm nay',
+        body: `${counts.join(', ')}: ${titles.join(', ')}${more > 0 ? ` và ${more} việc khác` : ''}.`,
+        deepLink: '/modules/workspace#my-work',
+        sourceType: 'workspace_work_item_daily',
+        sourceId: id(payload, 'day'),
+      };
+    },
+  }),
   directPolicy({
     eventType: 'workspace.calendar-event.scheduled',
     module: 'workspace',

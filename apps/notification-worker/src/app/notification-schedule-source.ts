@@ -8,18 +8,17 @@ import {
 import { expandOccurrences, parseRecurrenceRule } from '@enterprise-platform/module-workspace';
 
 interface DeadlineRow {
-  id: string; title: string; due_at: Date; project_id?: string; assignee_user_id?: string;
+  id: string; title: string; due_at: Date;
   assignee_id?: string; created_by?: string; code?: string | null;
 }
-type DeadlineModule = 'workspace' | 'maintenance' | 'crm' | 'correspondence';
+type DeadlineModule = 'maintenance' | 'crm' | 'correspondence';
 /** Đối tượng có hạn của từng phân hệ: phần giữa của loại sự kiện và tên trường id trong payload. */
 const DEADLINE_SUBJECTS: Readonly<Record<DeadlineModule, { subject: string; idField: string }>> = {
-  workspace: { subject: 'work-item', idField: 'workItemId' },
   maintenance: { subject: 'occurrence', idField: 'occurrenceId' },
   crm: { subject: 'activity', idField: 'activityId' },
   correspondence: { subject: 'letter', idField: 'letterId' },
 };
-/** Nhắc trước hạn mặc định của Công việc và Bảo trì. */
+/** Nhắc trước hạn mặc định của Bảo trì và Công văn. */
 const DEFAULT_DUE_SOON_MINUTES = 24 * 60;
 /** Nhắc hoạt động Bán hàng trước hạn mặc định, khi `crm_schema.settings` chưa có khoá `activity.reminder`. */
 export const CRM_ACTIVITY_REMINDER_DEFAULT_MINUTES = 30;
@@ -30,8 +29,9 @@ interface CrmActivityRow {
   id: string; subject: string; due_at: Date; assignee_user_id: string;
   customer_id: string | null; opportunity_id: string | null;
 }
-/** The workspace query filters `assignee_user_id IS NOT NULL`, so rows from it always carry the assignee. */
-type AssignedDeadlineRow = DeadlineRow & { assignee_user_id: string };
+interface DailyWorkRow {
+  user_id: string; day: string; scheduled_for: Date; due_today: number; overdue: number; titles: string[];
+}
 interface CorrespondenceLetterRow {
   id: string; incoming_no: string; subject: string; due_at: Date; stage: string;
   step_user_ids: string[] | null; received_by: string; author_user_id: string | null;
@@ -60,7 +60,7 @@ export class PostgresNotificationScheduleSource {
     const tables = await this.pool.query<{
       workspace: boolean; calendar: boolean; procedure: boolean; maintenance: boolean; inventory: boolean; crm: boolean;
       crm_contracts?: boolean; correspondence?: boolean;
-    }>(`SELECT to_regclass('workspace_schema.work_items') IS NOT NULL AS workspace,
+    }>(`SELECT to_regclass('workspace_schema.standalone_tasks') IS NOT NULL AS workspace,
                to_regclass('workspace_schema.calendar_event_exceptions') IS NOT NULL AS calendar,
                to_regclass('procedure_schema.instances') IS NOT NULL AS procedure,
                to_regclass('maintenance_schema.occurrences') IS NOT NULL AS maintenance,
@@ -76,7 +76,7 @@ export class PostgresNotificationScheduleSource {
      */
     const deadlines = (
       module: DeadlineModule, row: DeadlineRow, users: readonly string[],
-      dueSoonMinutes = DEFAULT_DUE_SOON_MINUTES, extra: Readonly<Record<string, unknown>> = { projectId: row.project_id },
+      dueSoonMinutes = DEFAULT_DUE_SOON_MINUTES, extra: Readonly<Record<string, unknown>> = {},
     ) => {
       const { subject, idField } = DEADLINE_SUBJECTS[module];
       for (const userId of [...new Set(users)]) {
@@ -94,14 +94,41 @@ export class PostgresNotificationScheduleSource {
       }
     };
     if (installed.workspace) {
-      const rows = await this.pool.query<AssignedDeadlineRow>(
-        `SELECT id, title, project_id, assignee_user_id,
-                ((planned_end + 1)::timestamp AT TIME ZONE $2) AS due_at
-           FROM workspace_schema.work_items
-          WHERE status NOT IN ('done','cancelled') AND assignee_user_id IS NOT NULL
-            AND planned_end BETWEEN ($1::timestamptz AT TIME ZONE $2)::date - 90
-                                AND ($1::timestamptz AT TIME ZONE $2)::date + 1`, [now, this.timezone]);
-      for (const row of rows.rows) deadlines('workspace', row, [row.assignee_user_id]);
+      // Mỗi người một tin mỗi sáng (7:30, không gửi bù sau 9:00), chỉ khi hôm nay có việc đến hạn hoặc có việc vừa quá hạn
+      // hôm qua. Việc của một người tính như trang "Công việc của tôi": phụ trách hoặc cùng làm.
+      const rows = await this.pool.query<DailyWorkRow>(
+        `WITH day AS (SELECT ($1::timestamptz AT TIME ZONE $2)::date AS d),
+              due AS (
+                SELECT w.title, w.planned_end AS due_on, who.user_id
+                  FROM workspace_schema.work_items w
+                  JOIN workspace_schema.projects p ON p.id = w.project_id AND p.status <> 'cancelled' AND p.archived_at IS NULL
+                 CROSS JOIN LATERAL (
+                       SELECT w.assignee_user_id AS user_id
+                        UNION
+                       SELECT wp.user_id FROM workspace_schema.work_item_participants wp WHERE wp.work_item_id = w.id) who
+                 WHERE w.status NOT IN ('done','cancelled') AND w.planned_end <= (SELECT d FROM day)
+                UNION ALL
+                SELECT t.title, t.due_date, who.user_id
+                  FROM workspace_schema.standalone_tasks t
+                 CROSS JOIN LATERAL (
+                       SELECT t.assignee_user_id AS user_id
+                        UNION
+                       SELECT m.user_id FROM workspace_schema.standalone_task_members m WHERE m.task_id = t.id AND m.role = 'participant') who
+                 WHERE t.status NOT IN ('done','cancelled') AND t.due_date <= (SELECT d FROM day))
+         SELECT user_id, d::text AS day, (d + time '07:30') AT TIME ZONE $2 AS scheduled_for,
+                count(*) FILTER (WHERE due_on = d)::int AS due_today,
+                count(*) FILTER (WHERE due_on < d)::int AS overdue,
+                (array_agg(title ORDER BY due_on DESC, title))[1:3] AS titles
+           FROM due CROSS JOIN day
+          WHERE user_id IS NOT NULL
+            AND ($1::timestamptz AT TIME ZONE $2)::time BETWEEN time '07:30' AND time '09:00'
+          GROUP BY user_id, d HAVING max(due_on) >= d - 1`, [now, this.timezone]);
+      for (const row of rows.rows) candidates.push({
+        scheduleKey: 'workspace:work-item:daily', eventType: 'workspace.work-item.daily',
+        aggregateType: 'workspace-work-item', aggregateId: row.user_id, userId: row.user_id,
+        scheduledFor: row.scheduled_for.toISOString(),
+        payload: { assigneeUserId: row.user_id, day: row.day, dueToday: row.due_today, overdue: row.overdue, titles: row.titles },
+      });
     }
     if (installed.calendar) {
       const events = await this.pool.query<CalendarRow>(

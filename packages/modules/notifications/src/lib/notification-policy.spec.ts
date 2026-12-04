@@ -138,6 +138,21 @@ describe('NotificationPolicyRegistry', () => {
     expect(next?.sourceId).not.toBe(warning?.sourceId);
     expect((await resolve('procedure.sla.warning', { dueAt: step.dueAt }))?.body).toBe('Mua máy đo');
   });
+  it('công việc mỗi sáng: một tin gồm số việc đến hạn, số việc quá hạn và ba tên việc đầu', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (dueToday: number, overdue: number, titles: string[], day = '2026-12-07') =>
+      (await registry.resolve({ ...event({ assigneeUserId: 'u1', day, dueToday, overdue, titles }), type: 'workspace.work-item.daily' }, directory))?.template;
+    const full = await resolve(2, 1, ['Lắp tủ RMU', 'Nghiệm thu cáp', 'Gửi báo giá']);
+    expect(full).toMatchObject({
+      title: 'Công việc hôm nay',
+      body: 'Hôm nay 2 việc đến hạn, 1 việc quá hạn: Lắp tủ RMU, Nghiệm thu cáp, Gửi báo giá.',
+      deepLink: '/modules/workspace#my-work',
+    });
+    expect((await resolve(0, 1, ['Gửi báo giá']))?.body).toBe('1 việc quá hạn: Gửi báo giá.');
+    expect((await resolve(2, 0, ['A', 'B']))?.body).toBe('Hôm nay 2 việc đến hạn: A, B.');
+    expect((await resolve(3, 4, ['A', 'B', 'C']))?.body).toBe('Hôm nay 3 việc đến hạn, 4 việc quá hạn: A, B, C và 4 việc khác.');
+    expect((await resolve(1, 0, ['A'], '2026-12-08'))?.sourceId).not.toBe(full?.sourceId);
+  });
   it('báo người được giao đầu việc: một việc nêu tên việc, nhiều việc nêu số lượng; không báo chính người giao', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const resolve = (payload: Record<string, unknown>) =>
