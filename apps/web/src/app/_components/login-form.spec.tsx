@@ -198,7 +198,8 @@ describe('LoginForm', () => {
     expect(safeNextPath('/desktop/chat')).toBe('/desktop/chat');
     expect(safeNextPath('/desktop/chat?tab=work&embed=1')).toBe('/desktop/chat?tab=work&embed=1');
     expect(safeNextPath('/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1')).toBe('/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
-    for (const bad of ['/desktop', '/desktop/chatx', '/desktop/chat/../dashboard', '/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001', '/modules/procedure/desktop/xu-ly/abc', '/modules/procedure/desktop/xu-ly/', '/modules/procedure/other', 'https://evil.test/desktop/chat', '/desktop/chat?x=//evil']) {
+    expect(safeNextPath('/modules/workspace/desktop/cong-viec/aaaaaaaa-0000-4000-8000-000000000001?embed=1')).toBe('/modules/workspace/desktop/cong-viec/aaaaaaaa-0000-4000-8000-000000000001?embed=1');
+    for (const bad of ['/modules/workspace/desktop/cong-viec/abc', '/modules/workspace/desktop/cong-viec/', '/modules/workspace/desktop/cong-viec/aaaaaaaa-0000-4000-8000-000000000001/x', '/desktop', '/desktop/chatx', '/desktop/chat/../dashboard', '/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001', '/modules/procedure/desktop/xu-ly/abc', '/modules/procedure/desktop/xu-ly/', '/modules/procedure/other', 'https://evil.test/desktop/chat', '/desktop/chat?x=//evil']) {
       expect(safeNextPath(bad)).toBeUndefined();
     }
   });
@@ -206,6 +207,8 @@ describe('LoginForm', () => {
   it('đích sau đăng nhập: trang của app module Quy trình thì điều hướng hẳn qua cổng, còn lại chuyển trang mềm', () => {
     const path = '/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1';
     expect(loginDestination(path, '/dashboard')).toEqual({ path, hard: true });
+    const work = '/modules/workspace/desktop/cong-viec/aaaaaaaa-0000-4000-8000-000000000001?embed=1';
+    expect(loginDestination(work, '/dashboard')).toEqual({ path: work, hard: true });
     expect(loginDestination('/desktop/chat?embed=1', '/dashboard')).toEqual({ path: '/desktop/chat?embed=1', hard: false });
     expect(loginDestination(undefined, '/dashboard')).toEqual({ path: '/dashboard', hard: false });
   });
@@ -214,6 +217,19 @@ describe('LoginForm', () => {
     const postMessage = jest.fn();
     (window as unknown as { chrome?: unknown }).chrome = { webview: { postMessage } };
     window.history.pushState({}, '', '/login?next=%2Fdesktop%2Fchat%3Fembed%3D1');
+    try {
+      render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
+      expect(postMessage).toHaveBeenCalledWith({ type: 'session-expired' });
+    } finally {
+      delete (window as unknown as { chrome?: unknown }).chrome;
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('trang đăng nhập trong cửa sổ trợ lý với next là trang công việc của app module Dự án & Công việc: cũng báo session-expired', () => {
+    const postMessage = jest.fn();
+    (window as unknown as { chrome?: unknown }).chrome = { webview: { postMessage } };
+    window.history.pushState({}, '', '/login?next=%2Fmodules%2Fworkspace%2Fdesktop%2Fcong-viec%2Faaaaaaaa-0000-4000-8000-000000000001%3Fembed%3D1');
     try {
       render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
       expect(postMessage).toHaveBeenCalledWith({ type: 'session-expired' });

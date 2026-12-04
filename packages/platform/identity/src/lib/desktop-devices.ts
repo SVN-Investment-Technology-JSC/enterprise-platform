@@ -23,7 +23,10 @@ export const MAX_PREPARED_CODES = 5;
 /** Mã đổi lấy phiên web cho cửa sổ chat của trợ lý (mục 5b): chỉ đủ để WebView mở một đường dẫn. */
 export const WEB_HANDOFF_TTL_SECONDS = 60;
 export const DESKTOP_CHAT_PATH = '/desktop/chat';
-/** Chỉ cho về trang của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat hoặc /modules/procedure/desktop/xu-ly/<mã>, không `//`, không ký tự điều khiển. */
+/**
+ * Chỉ cho về trang của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat, /modules/procedure/desktop/xu-ly/<mã> hoặc
+ * /modules/workspace/desktop/cong-viec/<mã công việc>, không `//`, không ký tự điều khiển.
+ */
 export function safeDesktopNext(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300) return DESKTOP_CHAT_PATH;
   if (value.includes('//') || value.includes('\\') || [...value].some((char) => char.charCodeAt(0) < 32)) return DESKTOP_CHAT_PATH;
@@ -33,6 +36,8 @@ export function safeDesktopNext(value: unknown): string {
   }
   // Màn xử lý hồ sơ quy trình nằm ở app của module Quy trình (basePath /modules/procedure).
   if (/^\/modules\/procedure\/desktop\/xu-ly\/[A-Za-z0-9-]{8,64}(?:[?#].*)?$/.test(value)) return value;
+  // Trang chi tiết công việc (khung bên trái của cửa sổ chat) nằm ở app của module Dự án & Công việc (basePath /modules/workspace).
+  if (/^\/modules\/workspace\/desktop\/cong-viec\/[A-Za-z0-9-]{8,64}(?:[?#].*)?$/.test(value)) return value;
   return DESKTOP_CHAT_PATH;
 }
 /** Tên tạm của yêu cầu tạo sẵn; app điền tên máy thật khi đổi. */

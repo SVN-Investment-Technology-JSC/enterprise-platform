@@ -61,10 +61,11 @@ const TESTIMONIALS = [
 /** Chỉ quay lại đúng trang liên kết trợ lý (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác). */
 /**
  * Trang được phép quay lại sau khi đăng nhập (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác): trang liên kết trợ lý,
- * trang chat của trợ lý (`/desktop/chat`) và trang xử lý một hồ sơ của trợ lý, nằm ở app của module Quy trình
- * (`/modules/procedure/desktop/xu-ly/<id hồ sơ>`).
+ * trang chat của trợ lý (`/desktop/chat`), trang xử lý một hồ sơ của trợ lý ở app của module Quy trình
+ * (`/modules/procedure/desktop/xu-ly/<id hồ sơ>`) và trang chi tiết một công việc ở app của module Dự án & Công việc
+ * (`/modules/workspace/desktop/cong-viec/<id công việc>`).
  */
-const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i];
+const NEXT_PAGES: readonly RegExp[] = [/^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i, /^\/modules\/workspace\/desktop\/cong-viec\/[0-9a-f-]{36}(?:\?.*)?$/i];
 
 export function safeNextPath(value: string | null): string | undefined {
   if (!value || value.length > 200 || value.includes('//') || value.includes('\\')) return undefined;
@@ -88,7 +89,7 @@ function useAssistantSessionExpired(): void {
   useEffect(() => {
     const webview = (window as Window & { chrome?: { webview?: { postMessage?: (message: unknown) => void } } }).chrome?.webview;
     const next = new URLSearchParams(window.location.search).get('next');
-    if (!webview?.postMessage || !(next?.startsWith('/desktop/') || next?.startsWith('/modules/procedure/desktop/'))) return;
+    if (!webview?.postMessage || !(next?.startsWith('/desktop/') || next?.startsWith('/modules/procedure/desktop/') || next?.startsWith('/modules/workspace/desktop/'))) return;
     try {
       webview.postMessage({ type: 'session-expired' });
     } catch {
