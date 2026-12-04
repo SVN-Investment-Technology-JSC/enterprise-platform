@@ -517,7 +517,7 @@ const PAGE_SIZES = [10, 20, 50, 100, 500];
  * chi trả, hoặc trước kỳ lương / người nhận. Dùng chung cho Postgres và JavaScript.
  */
 export const PAYROLL_PATTERN =
-\s\s'lương|LƯƠNG|(^|[-:]\s*|(Ứng|ứng|Chi|chi|Trả|trả|toán|Chuyển|chuyển)\s+)Lương|Lương\s+(T?[0-9]|tháng|CBNV|nhân\sviên|đợt|kỳ|cho)';
+  'lương|LƯƠNG|(^|[-:]\\s*|(Ứng|ứng|Chi|chi|Trả|trả|toán|Chuyển|chuyển)\\s+)Lương|Lương\\s+(T?[0-9]|tháng|CBNV|nhân viên|đợt|kỳ|cho)';
 
 export async function listVouchers(
   db: Db,
