@@ -386,6 +386,7 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   hoặc `delete` khi xoá hồ sơ): app quay về danh sách và đánh dấu thông báo đã xử lý; `{type:'back'}` khi bấm "Quay lại";
   `{type:'open-external', url}` cho mọi liên kết ra ngoài (liên kết chat được đưa dạng `/dashboard#chat/<id>` hoặc
   `/dashboard#chat/work/<id>` để app mở cửa sổ chat); `{type:'session-expired'}` như 5a (kể cả `?expired=1`).
+- Xem/tải tệp trong các trang của trợ lý: `window.open` tới `/api/...`, URL ký của kho tệp (`X-Amz-Signature` + `X-Amz-Credential`) hoặc `blob:` của trang được trang chuyển nguyên cho WebView; `chat.rs` `new_window()` trả `Popup` (xem) hoặc `Download` (URL ký có `response-content-disposition=attachment`), `navigation()` cho phép tải URL ký attachment và mở URL ký xem bằng cửa sổ xem trong app. Không còn đẩy ra trình duyệt.
 - App xin phiên web cho trang này qua 5b với `next=/modules/procedure/desktop/xu-ly/<instanceId>?embed=1` (máy chủ phải nhận tiền tố này cho `next`).
 - Mở bằng trình duyệt thường vẫn dùng được để thử: "Quay lại" là quay lại trang trước (không có thì về `/dashboard`).
 
