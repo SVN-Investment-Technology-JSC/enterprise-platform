@@ -332,8 +332,14 @@ khung là một; trợ lý luôn hiện trên màn hình, không bao giờ biế
   `open-external`, `session-expired` như chat). App mở rộng cửa sổ NGAY khi giao địa chỉ trang chi tiết (không chờ `ready`): trang tự
   hiện "Đang mở công việc…", lỗi + "Thử lại" nếu không tải được. Cầu nối của trang chi tiết: `ready` (chỉ để app thôi đếm giờ chờ; quá
   25 giây chưa có thì app ghi nhật ký), `open-external`, `session-expired`.
-- Bề rộng mặc định khung chi tiết 420px logic (tối thiểu 280); khung chat giữ bề rộng đã nhớ (tối thiểu 360). Người dùng kéo đổi cỡ khi
-  đang hai khung thì khung chi tiết giữ bề rộng, khung chat nhận phần còn lại; cỡ được nhớ theo màn hình/DPI là cỡ của khung chat.
+- Khung chi tiết là thứ cần chỗ nhất nên mặc định nhận ~62% bề ngang (`split::DETAIL_RATIO_DEFAULT`): khi mở, cửa sổ nới sang trái để
+  khung chat giữ bề rộng đã nhớ; hết chỗ (vùng làm việc, cửa sổ đã phóng to) thì khung CHAT co trước, tới tối thiểu 360 logic; chi tiết
+  tối thiểu 280. Giữa hai khung có thanh chia 6px logic (màu `--line-strong`, con trỏ ↔): kéo để đổi bề rộng, thả ra thì app nhớ TỈ LỆ
+  (`detailRatio` trong settings.json, kẹp 0,25–0,85) cho lần mở sau. Người dùng kéo đổi cỡ cửa sổ khi đang hai khung, hoặc phóng to/thu
+  nhỏ: chia lại theo tỉ lệ đang dùng. Cỡ được nhớ theo màn hình/DPI vẫn là cỡ của khung chat.
+- Trang chi tiết (dạng `inline` của hộp chi tiết công việc) không cuộn cả thân trang: mỗi cột tự cuộn. Bề rộng tính theo chính khung
+  (`@container work-item-page`): từ 900px hai cột như web (lịch sử hoạt động bên phải); hẹp hơn thì một cột, lịch sử hoạt động là ngăn
+  trượt bên phải mở bằng nút "Lịch sử" ở dải đầu.
 - KHÔNG nhớ gì giữa các lần mở: chi tiết luôn bắt đầu đóng. Nhận `workItemId: null`, đổi sang tab Chat nội bộ/Thông báo (hoặc mở hồ sơ),
   thu khung, gỡ liên kết/chuyển tài khoản: khung chi tiết đóng và panel thu về đúng bề rộng cũ; quay lại tab Chat công việc hay mở lại
   khung thì vẫn đóng. Trang chat phải tự đặt lại trạng thái "đang xem chi tiết" khi nhận `{type:'visibility', visible:false}` hoặc

@@ -1,7 +1,7 @@
 'use client';
 
 import type { WorkItem } from '@enterprise-platform/contracts-workspace';
-import { ArrowLeft, Plus, X } from 'lucide-react';
+import { ArrowLeft, History, Plus, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -56,6 +56,8 @@ export function WorkItemDialog({
 }: WorkItemDialogProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  // Dạng trang hẹp (khung chi tiết của trợ lý): cột lịch sử hoạt động ẩn, nút "Lịch sử" ở dải đầu mở nó thành ngăn trượt bên phải.
+  const [asideOpen, setAsideOpen] = useState(false);
 
   useEffect(() => {
     // Dạng trang không có gì để đóng bằng Esc.
@@ -81,7 +83,7 @@ export function WorkItemDialog({
       onMouseDown={inline ? undefined : onClose}
     >
       <div
-        className={inline ? `${styles.itemDialog} ${styles.itemDialogInline}` : styles.itemDialog}
+        className={inline ? `${styles.itemDialog} ${styles.itemDialogInline}${asideOpen ? ` ${styles.itemDialogAsideOpen}` : ''}` : styles.itemDialog}
         // Dạng trang không chặn thao tác ngoài nó nên không phải hộp thoại modal.
         role={inline ? 'region' : 'dialog'}
         aria-modal={inline ? undefined : true}
@@ -104,7 +106,19 @@ export function WorkItemDialog({
             </Tooltip>
           ) : null}
           <span className={styles.itemDialogHeading}>{heading}</span>
-          {inline ? null : (
+          {inline ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={`${styles.itemDialogAsideToggle} flex-none bg-white/15 font-semibold text-white hover:bg-white/25 hover:text-white`}
+              aria-expanded={asideOpen}
+              aria-controls="work-item-dialog-aside"
+              onClick={() => setAsideOpen((open) => !open)}
+            >
+              <History size={15} aria-hidden /> {asideOpen ? 'Ẩn lịch sử' : 'Lịch sử'}
+            </Button>
+          ) : (
             <Tooltip content="Đóng (Esc)">
               <Button
                 type="button"
@@ -121,7 +135,9 @@ export function WorkItemDialog({
         </header>
         <div className={styles.itemDialogBody}>
           <div className={styles.itemDialogMain}>{children}</div>
-          <aside className={styles.itemDialogAside}>{aside}</aside>
+          <aside id={inline ? 'work-item-dialog-aside' : undefined} className={styles.itemDialogAside}>
+            {aside}
+          </aside>
         </div>
       </div>
     </div>

@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use erp_assistant::chat::{open_message, visibility_message, ChatTarget};
 use erp_assistant::geometry::{scaled, Rect};
-use erp_assistant::split::window_min_logical;
+use erp_assistant::split::{split_gap, window_min_logical, DETAIL_RATIO_DEFAULT};
 use erp_assistant::log;
 use erp_assistant::panel::{layout, ChatView, Panel};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::{Window, WindowBuilder, WindowId};
+use tao::window::{CursorIcon, Theme, Window, WindowBuilder, WindowId};
 use windows::Win32::Foundation::HWND;
 use wry::{WebContext, WebView};
 
@@ -21,6 +21,14 @@ use super::{webview, winsys, Remote, UserEvent};
 
 /// Chờ trang chat báo sẵn sàng tối đa chừng này sau khi giao địa chỉ; quá thì hiện thẻ "không tải được".
 const CHAT_LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Màu nền cửa sổ (chỉ lộ ra ở thanh chia giữa khung chi tiết và khung chat): đúng màu `--line-strong` của trang nội bộ.
+fn splitter_color(theme: Theme) -> (u8, u8, u8, u8) {
+    match theme {
+        Theme::Dark => (0x34, 0x3a, 0x44, 255),
+        _ => (0xe1, 0xe4, 0xea, 255),
+    }
+}
 
 pub struct PanelWindow {
     window: Window,
@@ -40,6 +48,8 @@ pub struct PanelWindow {
     /// Bề rộng cửa sổ ngay sau khi mở rộng và bề rộng khung chat trước khi mở rộng (để thu về đúng như cũ).
     expanded_total: i32,
     chat_before: i32,
+    /// Phần bề ngang của khung chi tiết đang dùng (giữ khi người dùng đổi cỡ cửa sổ; đổi khi kéo thanh chia).
+    ratio: f64,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
     /// Đoạn cần mở khi trang chat sẵn sàng.
@@ -65,6 +75,7 @@ impl PanelWindow {
             .build(target)
             .map_err(|error| format!("không tạo được khung: {error}"))?;
         winsys::round_corners(HWND(window.hwnd() as *mut _));
+        window.set_background_color(Some(splitter_color(window.theme())));
         let mut context = WebContext::new(Some(data_dir.join("webview")));
         let size = window.inner_size();
         let rect = layout((size.width as i32, size.height as i32), window.scale_factor(), top_inset(window.scale_factor()), false, 0).internal;
@@ -82,6 +93,7 @@ impl PanelWindow {
             detail_w: 0,
             expanded_total: 0,
             chat_before: 0,
+            ratio: DETAIL_RATIO_DEFAULT,
             chat_ready: false, pending_open: None,
             chat_deadline: None,
             base: base.to_owned(),
@@ -116,10 +128,43 @@ impl PanelWindow {
         (size.width as i32, size.height as i32)
     }
 
-    /// Cỡ phần khung chat (không tính khung chi tiết): thứ được nhớ theo màn hình/DPI.
+    /// Cỡ phần khung chat (không tính khung chi tiết và thanh chia): thứ được nhớ theo màn hình/DPI.
     pub fn chat_size(&self) -> (i32, i32) {
         let (w, h) = self.size();
-        ((w - self.detail_w).max(1), h)
+        let gap = if self.detail_w > 0 { split_gap(self.window.scale_factor()) } else { 0 };
+        ((w - self.detail_w - gap).max(1), h)
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.window.scale_factor()
+    }
+
+    pub fn ratio(&self) -> f64 {
+        self.ratio
+    }
+
+    pub fn set_ratio(&mut self, ratio: f64) {
+        self.ratio = ratio;
+    }
+
+    /// Vùng thanh chia đang hiện (vật lý, trong vùng khách), nếu cửa sổ đang ở dạng hai khung và khung chi tiết đang hiện.
+    pub fn splitter(&self, panel: &Panel, chat: &ChatView) -> Option<Rect> {
+        if self.detail.is_none() || !panel.detail_open(self.detail_started) || !(panel.chat_shown(chat) && self.chat.is_some()) {
+            return None;
+        }
+        let scale = self.window.scale_factor();
+        layout(self.size(), scale, top_inset(scale), true, self.detail_w).splitter
+    }
+
+    /// Con trỏ chuột: mũi tên hai chiều khi nằm trên thanh chia (hoặc đang kéo).
+    pub fn set_split_cursor(&self, on: bool) {
+        self.window.set_cursor_icon(if on { CursorIcon::ColResize } else { CursorIcon::Default });
+    }
+
+    /// Hệ thống đổi sáng/tối: đổi màu nền (lộ ra ở thanh chia).
+    pub fn theme_changed(&self, theme: Theme) {
+        self.window.set_background_color(Some(splitter_color(theme)));
+        self.window.request_redraw();
     }
 
     pub fn detail_w(&self) -> i32 {
@@ -135,8 +180,9 @@ impl PanelWindow {
     }
 
     /// Cửa sổ sang dạng hai khung: `detail_w` là bề rộng khung chi tiết, `total` bề rộng cửa sổ vừa đặt, `chat_before` bề rộng khung chat trước đó.
-    pub fn begin_split(&mut self, detail_w: i32, total: i32, chat_before: i32) {
+    pub fn begin_split(&mut self, detail_w: i32, total: i32, chat_before: i32, ratio: f64) {
         self.detail_w = detail_w;
+        self.ratio = ratio;
         self.expanded_total = total;
         self.chat_before = chat_before;
         self.set_min_size(true);
