@@ -142,7 +142,7 @@ interface OpenForm {
 }
 
 /**
- * Bốn thao tác Trợ lý của HRM (nghỉ phép, làm thêm giờ, công tác, loại đơn của công ty) mở chính form tạo đơn của trang
+ * Các thao tác Trợ lý của HRM (nghỉ phép, làm thêm giờ, công tác, giải trình công, loại đơn của công ty) mở chính form tạo đơn của trang
  * Đơn từ ngay trong card, điền sẵn từ bản nháp. Người nộp đơn luôn là người đang đăng nhập.
  */
 function AssistantRequestForms() {
@@ -200,6 +200,7 @@ function AssistantRequestForms() {
   useAssistantAction(HRM_ASSISTANT_ACTIONS.createLeaveRequest.key, receive('leave'));
   useAssistantAction(HRM_ASSISTANT_ACTIONS.createOtRequest.key, receive('ot'));
   useAssistantAction(HRM_ASSISTANT_ACTIONS.createBusinessTripRequest.key, receive('business_trip'));
+  useAssistantAction(HRM_ASSISTANT_ACTIONS.createAttendanceCorrection.key, receive('correction'));
   useAssistantAction(HRM_ASSISTANT_ACTIONS.createCustomRequest.key, receive('custom'));
 
   useEffect(() => {

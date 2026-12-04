@@ -589,8 +589,12 @@ export function CreateRequestForm({
 
   // Attendance correction state
   // Mỗi đơn giải trình chỉ một mốc giờ vào hoặc giờ ra; ngày của mốc giờ luôn là "Ngày phát sinh điều chỉnh" (fromDate).
-  const [correctionKind, setCorrectionKind] = useState<CorrectionPunchKind | ''>('IN');
-  const [correctionTime, setCorrectionTime] = useState(CORRECTION_DEFAULT_TIME.IN);
+  const [correctionKind, setCorrectionKind] = useState<CorrectionPunchKind | ''>(start.correctionKind ?? 'IN');
+  const [correctionTime, setCorrectionTime] = useState(
+    start.correctionTime ?? CORRECTION_DEFAULT_TIME[start.correctionKind ?? 'IN'],
+  );
+  // Giờ điền sẵn là giờ người dùng nói: giữ nguyên kể cả khi trùng giờ gợi ý.
+  const correctionTimeTouched = useRef(Boolean(start.correctionTime));
   // Giờ bắt đầu / kết thúc ca được gán của ngày phát sinh điều chỉnh: làm giờ gợi ý cho giờ vào / giờ ra.
   const [correctionShift, setCorrectionShift] = useState<{ start: string | null; end: string | null }>({
     start: null,
@@ -625,7 +629,8 @@ export function CreateRequestForm({
     const previous = prevCorrectionDefaults.current;
     if (previous === correctionDefaults) return;
     prevCorrectionDefaults.current = correctionDefaults;
-    if (correctionKind && correctionTime === previous[correctionKind]) setCorrectionTime(correctionDefaults[correctionKind]);
+    if (correctionKind && !correctionTimeTouched.current && correctionTime === previous[correctionKind])
+      setCorrectionTime(correctionDefaults[correctionKind]);
   }, [correctionDefaults, correctionKind, correctionTime]);
 
   // Salary advance state
@@ -1992,6 +1997,11 @@ export function CreateRequestForm({
       setProjectId(patch.project.id);
       setProjectCode(patch.project.code);
       setProjectName(patch.project.name);
+    }
+    if (patch.correctionKind) {
+      correctionTimeTouched.current = Boolean(patch.correctionTime);
+      setCorrectionKind(patch.correctionKind);
+      setCorrectionTime(patch.correctionTime ?? correctionDefaults[patch.correctionKind]);
     }
     if (patch.customFromAt !== undefined) setCustomFromAt(patch.customFromAt);
     if (patch.customToAt !== undefined) setCustomToAt(patch.customToAt);

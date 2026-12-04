@@ -35,6 +35,7 @@ describe('HRM_ASSISTANT_ACTIONS', () => {
       'destination',
       'reasonId',
     ]);
+    expect(required(HRM_ASSISTANT_ACTIONS.createAttendanceCorrection)).toEqual(['requestDate']);
     expect(required(HRM_ASSISTANT_ACTIONS.createCustomRequest)).toEqual([]);
   });
 
