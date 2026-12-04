@@ -89,6 +89,13 @@ function formatDue(value: unknown): string | undefined {
   return `${part('day')}/${part('month')}/${part('year')} ${part('hour')}:${part('minute')}`;
 }
 
+/** Hạn của bước quy trình: "bước “Duyệt” hết hạn lúc 15:30 ngày 05/12". Sự kiện cũ thiếu tên bước hay hạn thì rỗng. */
+function slaDeadline(payload: Payload, breached: boolean): string {
+  const [date, time] = formatDue(payload.dueAt)?.split(' ') ?? [];
+  const step = text(payload, 'stepName', '');
+  return step && date ? `bước “${step}” ${breached ? 'đã ' : ''}hết hạn lúc ${time} ngày ${date.slice(0, 5)}` : '';
+}
+
 /**
  * Nội dung thông báo bảo trì: luôn nêu mã và tiêu đề phiếu để người nhận phân biệt
  * được nhiều phiếu, thay vì câu chung "có cập nhật mới".
@@ -497,13 +504,17 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       category: 'sla',
       priority: kind === 'breached' ? 'required' : 'actionable',
       recipients: { kind: 'payload', fields: ['assigneeUserId', 'assigneeUserIds'] },
-      template: ({ payload }) => ({
-        title: kind === 'breached' ? 'Quy trình đã quá hạn' : 'Quy trình sắp quá hạn',
-        body: text(payload, 'title', 'Một bước quy trình cần được xử lý.'),
-        deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
-        sourceType: 'procedure_sla',
-        sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${kind}`,
-      }),
+      template: ({ payload }) => {
+        const deadline = slaDeadline(payload, kind === 'breached');
+        return {
+          title: kind === 'breached' ? 'Quy trình đã quá hạn' : 'Quy trình sắp quá hạn',
+          body: deadline ? `${procedureCase(payload)}: ${deadline}.` : text(payload, 'title', 'Một bước quy trình cần được xử lý.'),
+          deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
+          sourceType: 'procedure_sla',
+          // Gồm hạn: bước bị trả về giữ nguyên id và nhận hạn mới, lời nhắc theo hạn mới là thông báo mới.
+          sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${kind}:${text(payload, 'dueAt', '')}`,
+        };
+      },
       aggregation: {
         windowMinutes: 15,
         key: ({ payload }) => `procedure:sla:${id(payload, 'instanceId')}`,

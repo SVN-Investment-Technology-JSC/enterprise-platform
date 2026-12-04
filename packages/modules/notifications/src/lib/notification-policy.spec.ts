@@ -124,6 +124,20 @@ describe('NotificationPolicyRegistry', () => {
     expect(again?.body).toBe('Mua máy đo Sông Xanh.');
     expect(again?.sourceId).not.toBe(first?.sourceId);
   });
+  it('nhắc hạn hồ sơ: nêu bước và giờ hết hạn; hạn mới của cùng bước là thông báo mới', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (type: string, payload: Record<string, unknown>) => {
+      const base = { instanceId: 'i1', stepInstanceId: 's1', title: 'Mua máy đo', assigneeUserId: 'u1', ...payload };
+      return (await registry.resolve({ ...event(base), type }, directory))?.template;
+    };
+    const step = { stepName: 'Giám đốc duyệt', dueAt: '2026-12-05T08:30:00.000Z' };
+    const warning = await resolve('procedure.sla.warning', step);
+    expect(warning?.body).toBe('Mua máy đo: bước “Giám đốc duyệt” hết hạn lúc 15:30 ngày 05/12.');
+    expect((await resolve('procedure.sla.breached', step))?.body).toBe('Mua máy đo: bước “Giám đốc duyệt” đã hết hạn lúc 15:30 ngày 05/12.');
+    const next = await resolve('procedure.sla.warning', { ...step, dueAt: '2026-12-08T08:30:00.000Z' });
+    expect(next?.sourceId).not.toBe(warning?.sourceId);
+    expect((await resolve('procedure.sla.warning', { dueAt: step.dueAt }))?.body).toBe('Mua máy đo');
+  });
   it('báo người được giao đầu việc: một việc nêu tên việc, nhiều việc nêu số lượng; không báo chính người giao', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const resolve = (payload: Record<string, unknown>) =>

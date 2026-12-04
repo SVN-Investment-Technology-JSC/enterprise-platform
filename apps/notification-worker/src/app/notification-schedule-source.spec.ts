@@ -29,7 +29,7 @@ describe('notification schedule source', () => {
       if (sql.includes('to_regclass')) return { rows: [{ workspace: true, calendar: false, procedure: true, maintenance: true, inventory: true }] };
       if (sql.includes('work_items')) return { rows: [{ id: 'task-a', title: 'Task', assignee_user_id: 'user-a', due_at: new Date('2026-10-02T17:00:00Z') }] };
       if (sql.includes('procedure_schema.instances')) return { rows: [{ snapshot: {
-        id: 'instance-a', title: 'Approval', currentStepId: 'step-a', steps: [{ id: 'step-a', slaDueAt: '2026-10-02T02:00:00Z', currentRoleStage: 'A', assignments: [{ subjectType: 'user', subjectId: 'user-b', role: 'A' }], resolutions: [] }],
+        id: 'instance-a', title: 'Approval', currentStepId: 'step-a', steps: [{ id: 'step-a', name: 'Duyệt giá', slaDueAt: '2026-10-02T02:00:00Z', currentRoleStage: 'A', assignments: [{ subjectType: 'user', subjectId: 'user-b', role: 'A' }], resolutions: [] }],
       } }] };
       if (sql.includes('maintenance_schema.occurrences')) return { rows: [{ id: 'occurrence-a', title: 'Repair', due_at: new Date('2026-10-02T03:00:00Z'), assignee_id: 'user-c', created_by: 'user-d' }] };
       if (sql.includes('inventory_schema.reservations')) return { rows: [{ id: 'reservation-a', reservation_code: 'R001', expires_at: new Date('2026-10-02T04:00:00Z'), created_by: 'user-e' }] };
@@ -40,7 +40,7 @@ describe('notification schedule source', () => {
       'workspace.work-item.due-soon', 'workspace.work-item.overdue', 'procedure.sla.warning',
       'procedure.sla.breached', 'maintenance.occurrence.due-soon', 'maintenance.occurrence.overdue', 'inventory.reservation.expiring',
     ]));
-    expect(candidates.find((item) => item.eventType === 'procedure.sla.warning')?.userId).toBe('user-b');
+    expect(candidates.find((item) => item.eventType === 'procedure.sla.warning')).toMatchObject({ userId: 'user-b', payload: { stepName: 'Duyệt giá' } });
     expect(candidates.find((item) => item.eventType === 'inventory.reservation.expiring')?.payload).toMatchObject({ sourceId: 'reservation-a' });
   });
 

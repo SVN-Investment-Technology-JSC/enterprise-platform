@@ -44,7 +44,7 @@ interface CalendarRow {
 }
 interface ProcedureSnapshot {
   id: string; title: string; currentStepId?: string;
-  steps: { id: string; slaDueAt?: string; currentRoleStage?: string;
+  steps: { id: string; name?: string; slaDueAt?: string; currentRoleStage?: string;
     assignments: { subjectType: string; subjectId: string; role: string }[];
     resolutions?: { resolvedTo: { subjectType: string; subjectId: string } }[] }[];
 }
@@ -156,7 +156,7 @@ export class PostgresNotificationScheduleSource {
           ...(step.resolutions ?? []).filter((item) => item.resolvedTo.subjectType === 'user').map((item) => item.resolvedTo.subjectId),
           ...organizational,
         ])];
-        candidates.push(...procedureSlaSchedules({ instanceId: snapshot.id, stepInstanceId: step.id,
+        candidates.push(...procedureSlaSchedules({ instanceId: snapshot.id, stepInstanceId: step.id, stepName: step.name,
           title: snapshot.title, dueAt: step.slaDueAt, recipientUserIds: users }));
       }
     }

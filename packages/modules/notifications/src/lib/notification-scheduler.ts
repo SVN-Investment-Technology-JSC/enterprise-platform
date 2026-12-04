@@ -24,6 +24,7 @@ export interface CalendarReminderScheduleInput {
 export interface ProcedureSlaScheduleInput {
   readonly instanceId: string;
   readonly stepInstanceId: string;
+  readonly stepName?: string;
   readonly title: string;
   readonly dueAt: string;
   readonly recipientUserIds: readonly string[];
@@ -75,6 +76,7 @@ export function procedureSlaSchedules(
       payload: {
         instanceId: input.instanceId,
         stepInstanceId: input.stepInstanceId,
+        ...(input.stepName ? { stepName: input.stepName } : {}),
         title: input.title,
         dueAt: new Date(dueAt).toISOString(),
         assigneeUserId: userId,
