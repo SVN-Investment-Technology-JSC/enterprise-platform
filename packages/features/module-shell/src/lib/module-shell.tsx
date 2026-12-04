@@ -11,6 +11,7 @@ import {
   SessionKeepAlive,
 } from '@enterprise-platform/shared-ui';
 import { AssistantLauncher } from './assistant-launcher';
+import { AssistantReport } from './assistant-report';
 import { BrandLogo } from './brand-logo';
 import { ModuleShellLight } from './module-shell-light';
 import type { ModuleNavItem, ModuleShellProps } from './module-shell.types';
@@ -364,6 +365,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
       </div>
       {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
       <ChatLauncher />
+      <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
       {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
       <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />
       {/* Điện thoại: hỏi mở bằng ứng dụng Savina (trình duyệt trong Zalo… chặn link mở app). Không hỏi ở trang quản trị nền tảng. */}
