@@ -35,7 +35,8 @@ interface AccountForm {
   accountNumber: string;
   accountHolder: string;
   branch: string;
-  openingBalance: number;
+  /** null: chưa biết (không xem được số dư lúc tải), không gửi lên khi lưu. */
+  openingBalance: number | null;
   openingDate: string;
   allowNegative: boolean;
   isActive: boolean;
@@ -142,7 +143,7 @@ export default function AccountsScreen() {
     { title: 'Phiếu thu', dataIndex: 'receiptCount', width: 90, align: 'center', render: (v: number | null, a) => count(v, 'RECEIPT', a) },
     { title: 'Phiếu chi', dataIndex: 'paymentCount', width: 90, align: 'center', render: (v: number | null, a) => count(v, 'PAYMENT', a) },
     { title: 'Phiếu chuyển tiền', dataIndex: 'transferCount', width: 130, align: 'center', render: (v: number | null, a) => count(v, 'TRANSFER', a) },
-    { title: 'Số dư đầu kỳ', dataIndex: 'openingBalance', width: 140, align: 'right', render: (v: number) => <span className="tabular-nums">{v ? money(v) : '--'}</span> },
+    { title: 'Số dư đầu kỳ', dataIndex: 'openingBalance', width: 140, align: 'right', render: (v: number | null) => <span className="tabular-nums">{v === 0 ? '--' : money(v)}</span> },
     { title: 'Tiền thu', dataIndex: 'totalReceipts', width: 140, align: 'right', render: (v: number | null) => <span className="tabular-nums">{money(v)}</span> },
     { title: 'Tiền chi', dataIndex: 'totalPayments', width: 140, align: 'right', render: (v: number | null) => <span className="tabular-nums">{money(v)}</span> },
     {
@@ -181,7 +182,7 @@ export default function AccountsScreen() {
       `tai-khoan-${todayVn()}`,
       buildCsv([
         ['Tên tài khoản', 'Loại', 'Số tài khoản', 'Ngân hàng', 'Trạng thái', 'Phiếu thu', 'Phiếu chi', 'Phiếu chuyển tiền', 'Số dư đầu kỳ', 'Tiền thu', 'Tiền chi', 'Tổng tiền'],
-        ...accounts.map((a) => [a.name, FINANCE_ACCOUNT_TYPE_LABELS[a.accountType], a.accountNumber ?? '', a.bankName ?? '', a.isActive ? 'Hoạt động' : 'Ngừng dùng', a.receiptCount ?? '', a.paymentCount ?? '', a.transferCount ?? '', a.openingBalance, a.totalReceipts ?? '', a.totalPayments ?? '', a.balance ?? '']),
+        ...accounts.map((a) => [a.name, FINANCE_ACCOUNT_TYPE_LABELS[a.accountType], a.accountNumber ?? '', a.bankName ?? '', a.isActive ? 'Hoạt động' : 'Ngừng dùng', a.receiptCount ?? '', a.paymentCount ?? '', a.transferCount ?? '', a.openingBalance ?? '', a.totalReceipts ?? '', a.totalPayments ?? '', a.balance ?? '']),
       ]),
     );
   }
@@ -260,7 +261,7 @@ function AccountDialog({ account, onClose, onSaved }: { account: FinanceAccount 
       allowNegative: form.allowNegative,
       isActive: form.isActive,
       note: form.note || null,
-      ...(locked ? {} : { openingBalance: form.openingBalance, openingDate: form.openingDate }),
+      ...(locked ? {} : { openingBalance: form.openingBalance ?? undefined, openingDate: form.openingDate }),
     };
     try {
       if (account) await financePut(`/accounts/${account.id}`, body);
@@ -299,7 +300,7 @@ function AccountDialog({ account, onClose, onSaved }: { account: FinanceAccount 
               </>
             ) : null}
             <Field label="Số dư đầu kỳ" hint={locked ? 'Tài khoản đã có bút toán nên không đổi được.' : undefined}>
-              {(id) => <MoneyInput id={id} value={form.openingBalance} disabled={locked} allowNegative onChange={(v) => set('openingBalance', v)} />}
+              {(id) => <MoneyInput id={id} value={form.openingBalance ?? 0} disabled={locked} allowNegative onChange={(v) => set('openingBalance', v)} />}
             </Field>
             <Field label="Ngày bắt đầu sử dụng" hint={locked ? 'Tài khoản đã có bút toán nên không đổi được.' : 'Phiếu có ngày hạch toán trước ngày này không được ghi sổ.'}>
               {(id) => <DatePickerInput id={id} value={form.openingDate} onChange={(v) => set('openingDate', v)} disabled={locked} />}

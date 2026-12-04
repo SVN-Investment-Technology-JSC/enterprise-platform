@@ -7,7 +7,7 @@ import { applyStoredResult } from './infrastructure/procedure-links.store.js';
 import { sourceReversalCheck } from './infrastructure/voucher-sources.store.js';
 import type { Row } from './infrastructure/vouchers.store.js';
 
-/** Lỗi không đủ tiền nêu số dư tài khoản: chỉ người được xem số dư nhận con số, người khác nhận lý do. */
+/** Số dư tài khoản chỉ tới người được xem số dư, kể cả khi nằm trong câu báo không đủ tiền. */
 
 const TENANT = '10000000-0000-4000-8000-000000000001';
 const REQUESTER = '5b7f3c1e-2d4a-4b6c-8e9f-0a1b2c3d4e5f';
@@ -67,6 +67,14 @@ const voucher = (over: Row = {}): Row => ({
 const link: Row = { id: LINK, voucher_id: VOUCHER, revision: 1, result: 'completed', sync_status: 'RUNNING', initiated_by: REQUESTER };
 
 const appWith = (pool: unknown) => new FinanceApplication(new TestFinanceDatabase(pool as never), new FakeFinanceStorage());
+
+it('API tài khoản: người chỉ được lập phiếu không nhận số dư, kể cả số dư đầu kỳ', async () => {
+  const row = { id: ACCOUNT, currency: 'VND', opening_balance: '1234567', balance: '1234567', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+  const app = appWith(fakeDb([['FROM finance_schema.accounts a', [row]]]).pool);
+  for (const seen of [(await app.accounts(requester, false))[0], await app.account(requester, ACCOUNT)])
+    expect(seen).toMatchObject({ id: ACCOUNT, openingBalance: null, balance: null });
+  expect((await app.accounts(approver, false))[0]).toMatchObject({ openingBalance: 1_234_567, balance: 1_234_567 });
+});
 
 describe('quy trình đã duyệt nhưng không đủ tiền để ghi sổ', () => {
   it('thông báo: người lập chỉ nhận lý do, người duyệt nhận đủ số; phiếu vẫn lưu câu đầy đủ', async () => {

@@ -117,7 +117,8 @@ export interface FinanceAccount {
   accountHolder: string | null;
   branch: string | null;
   currency: string;
-  openingBalance: number;
+  /** null khi người xem không được xem số dư, như `balance`. */
+  openingBalance: number | null;
   openingDate: string;
   /** Cho phép số dư âm (thấu chi). Mặc định không: phiếu chi/chuyển làm âm số dư sẽ không được duyệt. */
   allowNegative: boolean;
