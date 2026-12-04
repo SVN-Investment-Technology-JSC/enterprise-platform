@@ -19,6 +19,7 @@ import {
   useAppointmentContext,
   useOpenConcurrent,
 } from '../hrm-personnel-decisions-api';
+import { useHrmPermissions } from '../hrm-permissions';
 import {
   DECISION_TYPES,
   DECISION_TYPE_LABELS,
@@ -108,6 +109,8 @@ export function PersonnelDecisionDialog({
   onSaved,
 }: PersonnelDecisionDialogProps) {
   const editing = Boolean(decision);
+  // Không xem được lương thì không có phần lương trong form; máy chủ giữ nguyên phần lương đã lưu.
+  const seesSalary = useHrmPermissions().can('hrm.salary.read');
   const [form, setForm] = useState<DecisionFormState>(emptyDecisionForm());
   const [employees, setEmployees] = useState<SearchableSelectOption[]>([]);
   const [positions, setPositions] = useState<HrmJobDescriptionItem[]>([]);
@@ -132,7 +135,7 @@ export function PersonnelDecisionDialog({
     void Promise.all([
       hrmEmployeeOptions(),
       hrmFetch<{ data: HrmJobDescriptionItem[] }>('/positions'),
-      hrmFetch<{ data: HrmSalaryGrade[] }>('/salary-grades'),
+      seesSalary ? hrmFetch<{ data: HrmSalaryGrade[] }>('/salary-grades') : { data: [] },
     ])
       .then(([e, p, g]) => {
         if (!active) return;
@@ -148,7 +151,7 @@ export function PersonnelDecisionDialog({
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, seesSalary]);
 
   // Bậc lương lọc theo ngạch.
   useEffect(() => {
@@ -212,7 +215,8 @@ export function PersonnelDecisionDialog({
         })),
     [steps],
   );
-  const errors = validateDecisionForm(form);
+  const submitted = seesSalary ? form : { ...form, salaryChanged: false };
+  const errors = validateDecisionForm(submitted);
 
   function patch(p: Partial<DecisionFormState>) {
     setForm((f) => ({ ...f, ...p }));
@@ -253,7 +257,7 @@ export function PersonnelDecisionDialog({
     if (errors.length) return;
     setSubmitting(true);
     try {
-      const payload = buildDecisionPayload(form);
+      const payload = buildDecisionPayload(submitted);
       const saved =
         editing && decision
           ? await updatePersonnelDecision(decision.id, {
@@ -456,22 +460,24 @@ export function PersonnelDecisionDialog({
                     }
                     changed={showsTargetPosition(form.decisionType)}
                   />
-                  <CompareRow
-                    label="Lương cơ bản"
-                    before={formatMoney(ctx?.salary?.baseSalary)}
-                    after={
-                      form.salaryChanged
-                        ? formatMoney(Number(form.toBaseSalary) || null)
-                        : formatMoney(ctx?.salary?.baseSalary)
-                    }
-                    changed={form.salaryChanged}
-                  />
+                  {seesSalary && (
+                    <CompareRow
+                      label="Lương cơ bản"
+                      before={formatMoney(ctx?.salary?.baseSalary)}
+                      after={
+                        form.salaryChanged
+                          ? formatMoney(Number(form.toBaseSalary) || null)
+                          : formatMoney(ctx?.salary?.baseSalary)
+                      }
+                      changed={form.salaryChanged}
+                    />
+                  )}
                 </tbody>
               </table>
             </section>
           </div>
 
-          <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <section hidden={!seesSalary} className="space-y-3 rounded-lg border border-slate-200 p-3">
             <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
               <input
                 type="checkbox"
