@@ -105,28 +105,28 @@
   .case-back .lbl { display: none; }
   @media (min-width: 760px) { .case-back .lbl { display: inline; } }
   @media (max-width: 759px) { .case-back { width: 32px; padding: 0; justify-content: center; } }
-  /* Nút quay lại chiếm thêm ~38px: lùi các ngưỡng thu gọn thanh tab tương ứng. */
+  /* Thêm một nút trên thanh (← Quay lại của hồ sơ, hoặc Chi tiết công việc) chiếm ~32–38px: lùi các ngưỡng thu gọn thanh tab tương ứng. */
   @media (min-width: 600px) and (max-width: 659px) {
-    body.has-case .tab .full { display: none; }
-    body.has-case .tab .short { display: inline; }
+    body.has-extra .tab .full { display: none; }
+    body.has-extra .tab .short { display: inline; }
   }
   @media (min-width: 560px) and (max-width: 619px) {
-    body.has-case .tab { height: 36px; padding: 0 8px; gap: 0; }
-    body.has-case .tab .short { position: relative; top: 4px; }
-    body.has-case .tab .count { position: absolute; top: -1px; right: -3px; min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; box-shadow: 0 0 0 2px var(--surface); z-index: 1; }
+    body.has-extra .tab { height: 36px; padding: 0 8px; gap: 0; }
+    body.has-extra .tab .short { position: relative; top: 4px; }
+    body.has-extra .tab .count { position: absolute; top: -1px; right: -3px; min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; box-shadow: 0 0 0 2px var(--surface); z-index: 1; }
   }
   @media (min-width: 450px) and (max-width: 499px) {
-    body.has-case .bar { gap: 0; padding: 0 3px 0 4px; }
-    body.has-case .tabs { gap: 1px; }
-    body.has-case .tab { padding: 0 6px; font-size: 12px; }
-    body.has-case .actions { gap: 0; }
-    body.has-case .icon-btn { width: 27px; height: 30px; }
-    body.has-case .icon-btn svg.i { width: 17px; height: 17px; }
+    body.has-extra .bar { gap: 0; padding: 0 3px 0 4px; }
+    body.has-extra .tabs { gap: 1px; }
+    body.has-extra .tab { padding: 0 6px; font-size: 12px; }
+    body.has-extra .actions { gap: 0; }
+    body.has-extra .icon-btn { width: 27px; height: 30px; }
+    body.has-extra .icon-btn svg.i { width: 17px; height: 17px; }
   }
   @media (max-width: 419px) {
-    body.has-case .tab { padding: 0 4px; }
-    body.has-case .icon-btn { width: 25px; }
-    body.has-case .case-back { width: 27px; margin-right: 2px; }
+    body.has-extra .tab { padding: 0 4px; }
+    body.has-extra .icon-btn { width: 25px; }
+    body.has-extra .case-back { width: 27px; margin-right: 2px; }
   }
 
   /* ---- phần thân: Thông báo / Cài đặt / thẻ chat thay thế ---- */
@@ -295,6 +295,7 @@
   <div class="actions">
     <button class="case-back" id="caseBack" title="Quay lại danh sách thông báo" aria-label="Quay lại danh sách thông báo" hidden><svg class="i" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg><span class="lbl">Quay lại</span></button>
     <button class="icon-btn" id="openWeb" title="Mở SVN ERP trên trình duyệt" aria-label="Mở SVN ERP trên trình duyệt"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+    <button class="icon-btn" id="detailBtn" aria-label="Chi tiết công việc" aria-pressed="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M5 4h4v16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" stroke="none"/><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
     <button class="icon-btn" id="pinBtn" aria-pressed="false" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
     <button class="icon-btn" id="largeBtn" hidden></button>
     <button class="icon-btn" id="settingsBtn" title="Cài đặt" aria-label="Cài đặt" aria-expanded="false" aria-controls="settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -344,6 +345,7 @@
   var tab = 'notification';
   var showSettings = false;
   var tabLocalAt = 0;
+  var detailLocal = null; // { workItemId, visible, at }: vừa bấm ẩn/hiện chi tiết công việc, chờ ảnh chụp xác nhận
   var settingsLocalAt = 0;
   var listScroll = 0;
   var dismissedUpdated = null; // bản đã bấm × (ẩn ngay, không chờ app)
@@ -510,7 +512,18 @@
     var p = panelOf();
     var inCase = view === 'case' || view === 'caseShown';
     $('caseBack').hidden = !inCase;
-    document.body.classList.toggle('has-case', inCase);
+    // Nút "Chi tiết công việc": chỉ khi app báo `panel.detail` (tab Chat công việc đang chọn một công việc).
+    var detail = p && p.detail && typeof p.detail === 'object' && tab === 'work' && !showSettings ? p.detail : null;
+    var detailBtn = $('detailBtn');
+    detailBtn.hidden = !detail;
+    if (detail) {
+      var visible = detail.visible === true;
+      if (detailLocal && detailLocal.workItemId === detail.workItemId && detailLocal.visible !== visible && Date.now() - detailLocal.at < GRACE) visible = detailLocal.visible;
+      else detailLocal = null;
+      detailBtn.setAttribute('aria-pressed', String(visible));
+      detailBtn.title = visible ? 'Ẩn chi tiết công việc' : 'Hiện chi tiết công việc';
+    }
+    document.body.classList.toggle('has-extra', inCase || !!detail);
     TABS.forEach(function (t) {
       var parts = tabButtons[t.id];
       var selected = t.id === tab;
@@ -865,6 +878,14 @@
   $('settingsBtn').addEventListener('click', function () { setSettings(!showSettings); });
   $('openWeb').addEventListener('click', function () { post({ cmd: 'openWeb' }); });
   $('pinBtn').addEventListener('click', function () { var p = panelOf(); post({ cmd: 'pin', pinned: !(p && p.pinned === true) }); });
+  $('detailBtn').addEventListener('click', function () {
+    var p = panelOf();
+    if (!p || !p.detail) return;
+    var visible = $('detailBtn').getAttribute('aria-pressed') !== 'true';
+    detailLocal = { workItemId: p.detail.workItemId, visible: visible, at: Date.now() };
+    post({ cmd: 'setDetailVisible', visible: visible });
+    render();
+  });
   $('largeBtn').addEventListener('click', function () { post({ cmd: 'toggleLarge' }); });
   $('caseBack').addEventListener('click', function () { post({ cmd: 'closeCase' }); });
   $('collapseBtn').addEventListener('click', function () { post({ cmd: 'collapse' }); });
@@ -1007,6 +1028,7 @@
       if (command.cmd === 'closeCase') p['case'] = null;
       if (command.cmd === 'pin') p.pinned = command.pinned;
       if (command.cmd === 'toggleLarge') p.large = !p.large;
+      if (command.cmd === 'setDetailVisible' && p.detail) p.detail.visible = command.visible;
       if (command.cmd === 'settings') p.settingsOpen = command.open;
       if (command.cmd === 'chatRetry') {
         p.chat = { state: 'loading' };
@@ -1098,6 +1120,7 @@
     }
     if (updates[scenario]) { updates[scenario].current = '0.4.0'; m.update = updates[scenario]; m.panel.settingsOpen = true; }
     if (scenario === 'empty') { m.categories.forEach(function (c) { c.items = []; c.unread = 0; }); m.chatUnread = { internal: 0, work: 0 }; }
+    if (scenario === 'detail' || scenario === 'detail-hidden') { m.panel.tab = 'work'; m.panel.chat = { state: 'ready' }; m.panel.detail = { workItemId: 'WI-1', visible: scenario === 'detail', open: true }; }
     if (scenario === 'case-loading' || scenario === 'case-shown') { m.panel.tab = 'notification'; m.panel['case'] = { instanceId: 'WF-20261203-0042', shown: scenario === 'case-shown' }; }
     if (chatStates[scenario]) { m.panel.chat = chatStates[scenario]; m.panel.tab = 'internal'; }
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
