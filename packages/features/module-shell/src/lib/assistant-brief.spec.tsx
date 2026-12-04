@@ -44,7 +44,7 @@ async function mount(items?: readonly AssistantBriefRow[]) {
   await act(async () => undefined);
   return result;
 }
-const trigger = () => screen.getByRole('button', { name: 'Trợ lý' });
+const trigger = () => screen.getByRole('button', { name: /^Trợ lý/ });
 const openPopover = () =>
   act(async () => {
     fireEvent.click(trigger());
@@ -71,15 +71,46 @@ describe('AssistantBrief: nút', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('chỉ gọi Trợ lý khi bấm, gửi đúng các đơn đang chờ', async () => {
+  it('tự gom không chờ bấm, gửi đúng các đơn đang chờ và báo ngay trên nút', async () => {
     await mount();
-    expect(fetchMock).not.toHaveBeenCalled();
-    await openPopover();
+    expect(trigger().textContent).toBe('Trợ lý');
+    await pass(1500);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(trigger().textContent).toBe('Trợ lý Nghiệm thu trạm bơm 2 · Chưa xếp 1 1 cảnh báo');
+    expect(screen.queryByRole('dialog')).toBeNull();
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/assistant/v1/briefs/hrm.ot-queue.brief');
     expect(init?.method).toBe('POST');
     expect(JSON.parse(String(init?.body))).toEqual({ ids: ['a', 'b', 'c'] });
+  });
+});
+
+describe('AssistantBrief: tự chạy', () => {
+  it('có đơn mới thì tự gom lại; duyệt bớt đơn thì chỉ giảm số', async () => {
+    const { rerender } = await mount();
+    await pass(1500);
+    rerender(view(ITEMS.slice(0, 2)));
+    expect(trigger().textContent).toBe('Trợ lý Nghiệm thu trạm bơm 2 ');
+    await pass(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    rerender(view([...ITEMS, { id: 'd', minutes: 30, label: 'Hoàng Thu Em' }]));
+    await pass(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('Trợ lý lỗi thì màn hình như chưa có gì', async () => {
+    answer({ status: 'unavailable' });
+    await mount();
+    await pass(1500);
+    expect(document.body.textContent).toBe('Trợ lý');
+  });
+
+  it('rời màn hình trước khi đứng yên thì không hỏi', async () => {
+    const { unmount } = await mount();
+    await pass(1000);
+    unmount();
+    await pass(60_000);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -170,25 +201,25 @@ describe('AssistantBrief: thao tác', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Nghiệm thu trạm bơm 1 đơn · 6 giờ' }).disabled).toBe(true);
   });
 
-  it('mở thì focus vào popover; Escape đóng, trả focus về nút và dừng hỏi lại', async () => {
-    answer({ status: 'pending', retryAfterMs: 4000 });
+  it('mở thì focus vào popover; Escape đóng, trả focus về nút; Trợ lý xong vẫn báo', async () => {
+    answer({ status: 'pending', retryAfterMs: 4000 }, READY);
     await mount();
     await openPopover();
     expect(document.activeElement).toBe(screen.getByRole('dialog'));
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger());
-    await pass(60_000);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await pass(4000);
+    expect(trigger().textContent).toContain('Nghiệm thu trạm bơm 2');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('đóng khi câu trả lời chưa về thì cũng không hỏi lại', async () => {
+  it('rời màn hình khi câu trả lời chưa về thì không hỏi lại', async () => {
     let reply: (value: Response) => void = () => undefined;
     fetchMock.mockReturnValue(new Promise((resolve) => (reply = resolve)));
-    await mount();
+    const { unmount } = await mount();
     await openPopover();
-    fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    unmount();
     reply({ ok: true, json: async () => ({ status: 'pending', retryAfterMs: 1000 }) } as Response);
     await pass(60_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);

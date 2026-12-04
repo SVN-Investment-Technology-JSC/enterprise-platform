@@ -6,7 +6,7 @@ import type {
   AssistantBriefResponse,
 } from '@enterprise-platform/contracts-assistant';
 import { useEffect, useRef, useState } from 'react';
-import { AssistantPopover, askAssistant } from './assistant-popover';
+import { AssistantPopover, askAssistant, useAssistantTurn } from './assistant-popover';
 import styles from './assistant-popover.module.scss';
 
 /** Số mã tối đa của một lời gọi (`AssistantBriefRequest`). */
@@ -24,7 +24,7 @@ export interface AssistantBriefRow {
 export interface AssistantBriefProps {
   readonly briefKey: string;
   readonly items: readonly AssistantBriefRow[];
-  /** Ít đơn hơn mức này thì không hiện nút. */
+  /** Ít đơn hơn mức này thì Trợ lý không gom. */
   readonly minItems: number;
   readonly onSelect: (ids: readonly string[]) => void;
   readonly onOpen: (id: string) => void;
@@ -38,10 +38,10 @@ const totals = (rows: readonly AssistantBriefRow[]) =>
     : `${rows.length} đơn`;
 
 /**
- * Nút Trợ lý của một danh sách đơn chờ và popover kết quả: đơn gom theo nhóm, đơn có cảnh báo.
+ * Trợ lý tự gom một danh sách đơn chờ và báo ngay trên màn hình; bấm vào thì thấy từng nhóm và đơn có cảnh báo.
  *
- * Chỉ gọi Trợ lý khi người dùng mở popover. Trợ lý trả mã đơn của từng nhóm; số đơn, số giờ tính từ `items`, nên đơn vừa
- * duyệt xong tự rời nhóm mà không phải hỏi lại.
+ * Trợ lý trả mã đơn của từng nhóm; số đơn, số giờ tính từ `items`, nên đơn vừa duyệt xong tự rời nhóm mà không phải hỏi
+ * lại. Có đơn mới thì tự gom lại.
  */
 export function AssistantBrief({ briefKey, items, minItems, onSelect, onOpen }: AssistantBriefProps) {
   const [open, setOpen] = useState(false);
@@ -49,17 +49,21 @@ export function AssistantBrief({ briefKey, items, minItems, onSelect, onOpen }: 
   const [notice, setNotice] = useState('');
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const available = items.length >= minItems;
+  // Số đơn từng thấy chỉ tăng khi có đơn mới; duyệt bớt đơn thì không phải gom lại.
+  const seen = useRef(new Set<string>());
+  for (const item of items) seen.current.add(item.id);
+  const [turn, ask] = useAssistantTurn(available ? String(seen.current.size) : undefined);
 
-  // Mở popover thì hỏi; đóng thì dừng. Kết quả lần trước vẫn hiện trong lúc chờ.
   useEffect(() => {
-    if (!open) return;
+    if (!turn) return;
     setNotice('Đang gom nhóm…');
     const request = (): AssistantBriefRequest => ({ ids: itemsRef.current.slice(0, MAX_IDS).map((item) => item.id) });
     return askAssistant<AssistantBriefResponse>(`briefs/${encodeURIComponent(briefKey)}`, request, (reply) => {
       if (reply.status === 'ready') setBrief(reply);
       else setNotice(reply.status === 'skipped' ? 'Không đủ đơn để gom nhóm' : 'Trợ lý chưa gom được nhóm');
     });
-  }, [open, briefKey]);
+  }, [turn, briefKey]);
 
   const grouped = new Set(brief?.groups.flatMap((group) => group.ids));
   const groups = [
@@ -81,9 +85,20 @@ export function AssistantBrief({ briefKey, items, minItems, onSelect, onOpen }: 
     <AssistantPopover
       label="Trợ lý"
       title="Trợ lý"
-      available={items.length >= minItems}
+      report={
+        brief && available
+          ? {
+              text: groups.map((group) => `${group.label} ${group.rows.length}`).join(' · '),
+              more: flags.length ? `${flags.length} cảnh báo` : undefined,
+            }
+          : undefined
+      }
+      available={available}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && !brief) ask();
+      }}
     >
       {(leave) => (
         <>

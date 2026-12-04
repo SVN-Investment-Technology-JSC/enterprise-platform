@@ -46,7 +46,7 @@ async function mount(props?: Partial<AssistantSummaryProps>) {
   await act(async () => undefined);
   return result;
 }
-const trigger = () => screen.getByRole('button', { name: 'Tóm tắt' });
+const trigger = () => screen.getByRole('button', { name: /^Tóm tắt/ });
 const toggle = () =>
   act(async () => {
     fireEvent.click(trigger());
@@ -77,32 +77,62 @@ describe('AssistantSummary: nút', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('còn trao đổi cũ chưa tải: vẫn hiện nút, tải đủ rồi mới hỏi; tải lỗi thì không tóm tắt một phần', async () => {
+  it('còn trao đổi cũ chưa tải: đọc ngầm cho đủ rồi mới hỏi; tải lỗi thì im lặng, không tóm tắt một phần', async () => {
     const loadOlder = jest.fn(async () => NOTES).mockRejectedValueOnce(new Error('mất mạng'));
-    const { rerender } = await mount({ notes: [note(2, 'ngắn')], loadOlder });
-    await toggle();
-    expect(screen.getByRole('dialog').textContent).toBe('Trợ lý chưa tóm tắt được');
+    const { rerender } = await mount({ notes: [note(2)], loadOlder });
+    await pass(1500);
+    expect(document.body.textContent).toBe('Tóm tắt');
     expect(fetchMock).not.toHaveBeenCalled();
     await toggle();
-    await toggle();
-    expect(loadOlder).toHaveBeenLastCalledWith(200);
+    expect(loadOlder).toHaveBeenLastCalledWith(200, false);
     expect(sentBody(0)).toEqual({ subject: 'Lắp tủ điện', notes: NOTES });
-    // Đã tải hết: mở lại thì giữ kết quả.
+    // Việc còn chờ nằm ở tin chưa tải: bấm thì tải lên màn hình rồi mới cuộn tới.
+    fireEvent.click(screen.getByRole('button', { name: /^Gửi báo giá cáp/ }));
+    expect(loadOlder).toHaveBeenLastCalledWith(200, true);
+    expect(onOpenNote).not.toHaveBeenCalled();
     rerender(view());
-    await toggle();
-    await toggle();
+    expect(onOpenNote).toHaveBeenCalledWith(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: /^Gửi báo giá cáp/ })).toBeTruthy();
   });
 
-  it('chỉ gọi Trợ lý khi bấm, gửi đúng phần trao đổi đang thấy', async () => {
+  it('tự tóm tắt không chờ bấm, gửi đúng phần trao đổi đang thấy và báo ngay trên màn hình', async () => {
     await mount({ notes: NOTES.map((item, id) => ({ ...item, id })) });
-    expect(fetchMock).not.toHaveBeenCalled();
-    await toggle();
+    expect(trigger().textContent).toBe('Tóm tắt');
+    await pass(1500);
+    expect(trigger().textContent).toMatch(/^Tóm tắt Đã chốt bản vẽ\.\s+Còn chờ vật tư\. Còn chờ 1$/);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/api/assistant/v1/summaries/workspace.task.summary');
     expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
     expect(sentBody(0)).toEqual({ subject: 'Lắp tủ điện', notes: NOTES });
+  });
+});
+
+describe('AssistantSummary: tự chạy', () => {
+  it('có trao đổi mới thì chờ ngớt rồi tự tóm tắt lại, trong lúc chờ vẫn giữ bản cũ', async () => {
+    const { rerender } = await mount();
+    await pass(1500);
+    answer({ ...READY, text: 'Vật tư đã về.', open: [] });
+    rerender(view({ notes: [...NOTES, note(3)] }));
+    await pass(19_000);
+    rerender(view({ notes: [...NOTES, note(3), note(4)] }));
+    await pass(19_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(trigger().textContent).toContain('Đã chốt bản vẽ');
+    await pass(1000);
+    expect(trigger().textContent).toBe('Tóm tắt Vật tư đã về. ');
+  });
+
+  it('sang hồ sơ khác thì bỏ kết quả cũ; lướt qua thì không hỏi', async () => {
+    const { rerender } = await mount();
+    await pass(1500);
+    rerender(view({ subject: 'Hồ sơ khác' }));
+    await act(async () => undefined);
+    expect(trigger().textContent).toBe('Tóm tắt');
+    await pass(1000);
+    rerender(view({ subject: 'Hồ sơ thứ ba' }));
+    await pass(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -183,12 +213,13 @@ describe('AssistantSummary: kết quả', () => {
     rerender(view({ notes: [...NOTES, note(3)] }));
     await toggle();
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(screen.getByRole('dialog').textContent).toBe('Đang tóm tắt…');
+    // Chưa có bản mới thì vẫn đọc được bản cũ.
+    expect(screen.getByRole('status').textContent).toContain('Đã chốt bản vẽ');
   });
 });
 
 describe('AssistantSummary: trong hộp thoại', () => {
-  it('Escape chỉ đóng popover, trả focus về nút và dừng hỏi lại', async () => {
+  it('Escape chỉ đóng popover, trả focus về nút', async () => {
     answer({ status: 'pending', retryAfterMs: 4000 });
     const closeHost = jest.fn();
     window.addEventListener('keydown', closeHost);
@@ -201,8 +232,6 @@ describe('AssistantSummary: trong hộp thoại', () => {
     fireEvent.keyDown(trigger(), { key: 'Escape' });
     expect(closeHost).toHaveBeenCalledTimes(1);
     window.removeEventListener('keydown', closeHost);
-    await pass(60_000);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it.each([

@@ -9,7 +9,7 @@ import type {
 } from '@enterprise-platform/contracts-assistant';
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { useEffect, useRef, useState } from 'react';
-import { AssistantPopover, askAssistant } from './assistant-popover';
+import { AssistantPopover, askAssistant, useAssistantTurn } from './assistant-popover';
 import styles from './assistant-popover.module.scss';
 
 /** Số dòng tối đa của một lời gọi (`AssistantSummaryRequest`). */
@@ -22,31 +22,47 @@ export interface AssistantSummaryProps {
   readonly subject: string;
   /** Phần trao đổi người xem đang thấy, mới nhất ở cuối. */
   readonly notes: readonly AssistantSummaryNote[];
-  /** Có khi còn trao đổi cũ chưa tải: tải thêm cho đủ `count` dòng rồi trả về tất cả. */
-  readonly loadOlder?: (count: number) => Promise<readonly AssistantSummaryNote[]>;
+  /** Có khi còn trao đổi cũ chưa tải: tải thêm cho đủ `count` dòng rồi trả về tất cả; `show` thì đưa luôn lên màn hình. */
+  readonly loadOlder?: (count: number, show: boolean) => Promise<readonly AssistantSummaryNote[]>;
   /** Cuộn tới dòng trao đổi (vị trí trong `notes`) làm căn cứ của một việc còn chờ. */
   readonly onOpenNote?: (index: number) => void;
 }
 
 interface Answer {
-  /** Thân đã gửi; nội dung hồ sơ khác đi thì lần mở sau hỏi lại. */
-  readonly asked: string;
+  /** Nội dung lúc hỏi; khác đi thì lần mở sau hỏi lại. */
+  readonly content: string;
   readonly notes: readonly AssistantSummaryNote[];
   readonly text: string;
   readonly open: readonly AssistantSummaryPoint[];
 }
 
-/** Nút tóm tắt một hồ sơ: vài câu và các việc còn chờ, mỗi việc dẫn tới dòng trao đổi làm căn cứ. */
-export function AssistantSummary({ summary, subject, notes, loadOlder, onOpenNote }: AssistantSummaryProps) {
+const same = (left?: AssistantSummaryNote, right?: AssistantSummaryNote) =>
+  left?.at === right?.at && left?.by === right?.by && left?.text === right?.text;
+
+/**
+ * Trợ lý tự tóm tắt một hồ sơ dài và báo ngay trên màn hình: vài câu và số việc còn chờ. Bấm vào thì thấy từng việc, mỗi
+ * việc dẫn tới dòng trao đổi làm căn cứ. Có trao đổi mới thì tự tóm tắt lại.
+ */
+export function AssistantSummary(props: AssistantSummaryProps) {
+  return <Summary key={`${props.summary.key}|${props.subject}`} {...props} />;
+}
+
+function Summary({ summary, subject, notes, loadOlder, onOpenNote }: AssistantSummaryProps) {
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<Answer>();
   const [notice, setNotice] = useState('');
-  const latest = useRef({ notes, loadOlder, answer });
-  latest.current = { notes, loadOlder, answer };
+  /** Dòng căn cứ đang tải để cuộn tới. */
+  const [target, setTarget] = useState<AssistantSummaryNote>();
+  const available = Boolean(loadOlder) || notes.reduce((sum, note) => sum + note.text.length, 0) >= summary.minChars;
+  const newest = notes.at(-1);
+  const content = `${newest?.at}|${newest?.text}`;
+  const [turn, ask] = useAssistantTurn(available ? content : undefined);
+  const latest = useRef({ notes, loadOlder, content });
+  latest.current = { notes, loadOlder, content };
 
   useEffect(() => {
-    if (!open) return;
-    const { notes: shown, loadOlder: load } = latest.current;
+    if (!turn) return;
+    const { notes: shown, loadOlder: load, content: current } = latest.current;
     const requestOf = (list: readonly AssistantSummaryNote[]): AssistantSummaryRequest => ({
       subject,
       notes: list
@@ -55,35 +71,50 @@ export function AssistantSummary({ summary, subject, notes, loadOlder, onOpenNot
         .map(({ at, by, text }) => ({ at, by, text })),
     });
     let request = load && shown.length < MAX_NOTES ? undefined : requestOf(shown);
-    if (request && latest.current.answer?.asked === JSON.stringify(request)) return;
-    setAnswer(undefined);
     setNotice('Đang tóm tắt…');
     return askAssistant<AssistantSummaryResponse>(
       `summaries/${encodeURIComponent(summary.key)}`,
-      async () => (request ??= requestOf(load ? await load(MAX_NOTES) : shown)),
+      async () => (request ??= requestOf(load ? await load(MAX_NOTES, false) : shown)),
       (reply) => {
         if (reply.status === 'ready' && request)
-          setAnswer({ ...reply, asked: JSON.stringify(request), notes: request.notes });
+          setAnswer({ ...reply, content: current, notes: request.notes });
         else setNotice('Trợ lý chưa tóm tắt được');
       },
     );
-  }, [open, summary.key, subject]);
+  }, [turn, summary.key, subject]);
 
-  // Trợ lý chỉ vào dòng đã gửi; tìm lại dòng đó trong `notes` vì tin có thể đã thêm, xoá từ lúc hỏi.
+  // Trợ lý chỉ vào dòng đã gửi; tìm lại dòng đó trong `notes` vì tin có thể đã thêm, xoá hay chưa tải.
   const points = (answer?.open ?? []).flatMap((point) => {
-    const sent = answer?.notes[point.note];
-    const index = notes.findIndex((note) => note.at === sent?.at && note.by === sent.by && note.text === sent.text);
-    return index < 0 ? [] : [{ text: point.text, index, note: notes[index] }];
+    const note = answer?.notes[point.note];
+    const index = notes.findIndex((shown) => same(shown, note));
+    return note && (index >= 0 || loadOlder) ? [{ text: point.text, index, note }] : [];
   });
+
+  const targetIndex = target ? notes.findIndex((note) => same(note, target)) : -1;
+  useEffect(() => {
+    if (targetIndex < 0) return;
+    setTarget(undefined);
+    onOpenNote?.(targetIndex);
+  }, [targetIndex]);
+
+  const openNote = (note: AssistantSummaryNote, index: number) => {
+    if (index >= 0) return onOpenNote?.(index);
+    setTarget(note);
+    loadOlder?.(MAX_NOTES, true).catch(() => setTarget(undefined));
+  };
 
   return (
     <AssistantPopover
       label="Tóm tắt"
       title={summary.title}
       compact
-      available={Boolean(loadOlder) || notes.reduce((sum, note) => sum + note.text.length, 0) >= summary.minChars}
+      report={answer && { text: answer.text, more: points.length ? `Còn chờ ${points.length}` : undefined }}
+      available={available}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && answer?.content !== content) ask();
+      }}
     >
       {(leave) => (
         <>
@@ -101,7 +132,7 @@ export function AssistantSummary({ summary, subject, notes, loadOlder, onOpenNot
               type="button"
               className={styles.row}
               disabled={!onOpenNote}
-              onClick={() => leave(() => onOpenNote?.(index))}
+              onClick={() => leave(() => openNote(note, index))}
             >
               <span className={styles.label}>{text}</span>{' '}
               <span className={styles.totals}>

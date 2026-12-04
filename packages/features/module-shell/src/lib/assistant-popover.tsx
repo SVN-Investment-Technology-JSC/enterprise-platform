@@ -2,13 +2,17 @@
 
 import type { AssistantBriefResponse, AssistantSummaryResponse } from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch } from '@enterprise-platform/shared-ui';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { loadAssistantEnabled } from './assistant-launcher';
 import styles from './assistant-popover.module.scss';
 import { AssistantFallback } from './shell-icons';
 
 /** Trợ lý soạn quá lâu thì thôi hỏi lại. */
 const GIVE_UP_MS = 90_000;
+
+/** Nội dung đứng yên ngần này mới tự hỏi: lướt qua màn hình thì không hỏi, trao đổi đang dồn dập thì chờ ngớt. */
+const SETTLED_MS = 1_500;
+const CHANGED_MS = 20_000;
 
 const UNAVAILABLE = { status: 'unavailable' } as const;
 
@@ -49,6 +53,33 @@ export function askAssistant<TReply extends AssistantBriefResponse | AssistantSu
   };
 }
 
+/**
+ * Lượt hỏi Trợ lý của một màn hình: tự tăng khi có nội dung để đọc và mỗi khi `content` đổi, không chờ người dùng bấm.
+ * `content` bỏ trống là chưa có gì để đọc. Trả về lượt hiện tại (0 là chưa hỏi) và hàm hỏi ngay.
+ */
+export function useAssistantTurn(content: string | undefined): readonly [number, () => void] {
+  const [turn, setTurn] = useState(0);
+  const asked = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const ask = useCallback(() => {
+    clearTimeout(timer.current);
+    asked.current = true;
+    setTurn((current) => current + 1);
+  }, []);
+  useEffect(() => {
+    if (content === undefined) return;
+    let active = true;
+    void loadAssistantEnabled().then((enabled) => {
+      if (active && enabled) timer.current = setTimeout(ask, asked.current ? CHANGED_MS : SETTLED_MS);
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer.current);
+    };
+  }, [content, ask]);
+  return [turn, ask];
+}
+
 /** Chỗ của popover theo nút (`start`: thẳng mép trái của nút), luôn nằm trong màn hình. */
 function placeBy(button: HTMLElement, width: number, start: boolean) {
   const { left, right, top, bottom } = button.getBoundingClientRect();
@@ -69,6 +100,8 @@ export interface AssistantPopoverProps {
   readonly title: string;
   /** Nút nhỏ đặt cạnh tiêu đề. */
   readonly compact?: boolean;
+  /** Điều Trợ lý vừa đọc được, hiện thẳng trên nút. */
+  readonly report?: { readonly text: string; readonly more?: string };
   /** Có đủ nội dung để hiện nút. Đang mở thì giữ nút tới khi đóng popover. */
   readonly available: boolean;
   readonly open: boolean;
@@ -82,6 +115,7 @@ export function AssistantPopover({
   label,
   title,
   compact = false,
+  report,
   available,
   open,
   onOpenChange,
@@ -131,7 +165,7 @@ export function AssistantPopover({
   if (!enabled || (!available && !open)) return null;
 
   return (
-    <div ref={rootRef} className={compact ? `${styles.root} ${styles.compact}` : styles.root}>
+    <div ref={rootRef} className={[styles.root, compact && styles.compact, report && styles.report].filter(Boolean).join(' ')}>
       <button
         ref={buttonRef}
         type="button"
@@ -141,7 +175,13 @@ export function AssistantPopover({
         onClick={() => onOpenChange(!open)}
       >
         <AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />
-        {label}
+        <span className={styles.name}>{label}</span>
+        {report ? (
+          <>
+            {' '}
+            <span className={styles.said}>{report.text}</span> {report.more ? <strong>{report.more}</strong> : null}
+          </>
+        ) : null}
       </button>
       {open ? (
         <div

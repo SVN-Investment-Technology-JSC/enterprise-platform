@@ -43,6 +43,53 @@
   }
 }
 
+/* Có kết quả: nút giãn ra phần còn trống của dòng tiêu đề, không xuống hàng để không đẩy nội dung bên dưới. */
+.report {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 720px;
+
+  .button {
+    width: 100%;
+    text-align: left;
+  }
+}
+
+.name {
+  flex: none;
+}
+
+.said {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report.compact {
+  flex: 1 1 100%;
+  max-width: none;
+
+  .button {
+    height: auto;
+    padding: 6px 10px;
+  }
+
+  .said {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+
+.report .button strong,
+.report .icon {
+  flex: none;
+}
+
 .icon {
   width: 16px;
   height: 16px;

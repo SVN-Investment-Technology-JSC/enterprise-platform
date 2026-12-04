@@ -1155,17 +1155,9 @@ export function WorkspaceBoard({
     requestAnimationFrame(() => document.querySelector(`[data-activity="${id}"]`)?.scrollIntoView({ block: 'center' }));
   };
 
-  // Nút ở đầu khung chi tiết (Tóm tắt, Hoàn duyệt, Huỷ hồ sơ, Huỷ hiệu lực, Đổi dự án / công việc, Xoá đơn).
+  // Nút ở đầu khung chi tiết (Hoàn duyệt, Huỷ hồ sơ, Huỷ hiệu lực, Đổi dự án / công việc, Xoá đơn).
   const headerActions = selected ? (
     <>
-      <AssistantSummary
-        key={selected.id}
-        summary={PROCEDURE_ASSISTANT_SUMMARIES.instance}
-        subject={selected.title}
-        notes={summaryNotes}
-        onOpenNote={openSummaryNote}
-      />
-
       {/* Hoàn duyệt: người vừa duyệt xong rút lại khi bước kế tiếp chưa ai xử lý. */}
       {selected.status === 'running' && selected.authorization?.canWithdraw ? (
         <div className={styles.popconfirmWrapper}>
@@ -1299,8 +1291,15 @@ export function WorkspaceBoard({
   ) : null;
 
   // Ghi chú huỷ hiệu lực và hồ sơ điều chỉnh dưới tên hồ sơ.
-  const reversalNotes = selected ? (
+  const headNotes = selected ? (
     <>
+      <AssistantSummary
+        key={selected.id}
+        summary={PROCEDURE_ASSISTANT_SUMMARIES.instance}
+        subject={selected.title}
+        notes={summaryNotes}
+        onOpenNote={openSummaryNote}
+      />
       {selected.reversal ? (
         <div className={styles.reversalNote} role="note">
           <strong className={styles.reversalTitle}>Đã huỷ hiệu lực</strong>
@@ -1970,7 +1969,7 @@ export function WorkspaceBoard({
                 project: selectedProject,
                 projectPending: selectedProjectPending,
                 headerActions,
-                reversalNotes,
+                headNotes,
                 tabs: detailTabItems,
                 tab: detailTab,
                 onTab: setDetailTab,
@@ -2025,7 +2024,7 @@ export function WorkspaceBoard({
                 <h2 className={styles.detailTitle}>{selected.title}</h2>
                 {/* QT-U6: mã hồ sơ hiện ngay dưới tên (đã ẩn ở thẻ preview). */}
                 <div className={styles.detailCode}>{selected.code}</div>
-                {reversalNotes}
+                {headNotes}
 
                 <SourceSummaryCard summary={selected.sourceSummary} />
 

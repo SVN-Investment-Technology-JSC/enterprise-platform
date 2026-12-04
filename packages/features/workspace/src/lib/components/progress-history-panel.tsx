@@ -70,15 +70,15 @@ export function ProgressHistoryPanel({
   return (
     <Wrapper className={bare ? undefined : styles.panel}>
       {bare ? null : (
-        <h3>
-          Lịch sử tiến độ
+        <>
+          <h3>Lịch sử tiến độ</h3>
           <AssistantSummary
             summary={WORKSPACE_ASSISTANT_SUMMARIES.task}
             subject={subject}
             notes={notes}
             onOpenNote={(index) => listRef.current?.children[notes.length - 1 - index]?.scrollIntoView({ block: 'center' })}
           />
-        </h3>
+        </>
       )}
       {failed ? (
         <p className={styles.muted}>Không tải được lịch sử tiến độ lúc này.</p>

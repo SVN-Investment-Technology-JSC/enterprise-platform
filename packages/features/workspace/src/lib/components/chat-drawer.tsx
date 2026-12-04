@@ -694,8 +694,8 @@ export function ChatDrawer({
 
   const summaryNotes = (list: readonly ChatMessage[]) =>
     list.map((message) => ({ at: message.createdAt, by: directory.nameOf(message.createdBy), text: message.body }));
-  /** Trang đầu chỉ có vài tin: tải thêm tin cũ cho đủ `count` tin để Trợ lý đọc cả luồng. */
-  const loadForSummary = async (count: number) => {
+  /** Trang đầu chỉ có vài tin: tải thêm tin cũ cho đủ `count` tin để Trợ lý đọc cả luồng; `show` thì hiện luôn lên khung. */
+  const loadForSummary = async (count: number, show: boolean) => {
     const seq = loadSeq.current;
     let all = messages;
     let more = hasMore;
@@ -705,7 +705,7 @@ export function ChatDrawer({
       more = Boolean(thread.hasMore);
     }
     const body = bodyRef.current;
-    if (body && seq === loadSeq.current) {
+    if (show && body && seq === loadSeq.current) {
       prependAnchor.current = { height: body.scrollHeight, top: body.scrollTop };
       setMessages((current) => mergeMessages(current, all));
       setHasMore(more);
@@ -734,19 +734,12 @@ export function ChatDrawer({
       role={inline ? undefined : 'complementary'}
       aria-label={`Trao đổi về ${title}`}
     >
-      {inline ? (
-        // Trong tab Trao đổi: không lặp tiêu đề; chỉ báo khi chưa nhận tin tức thời được.
-        <div className={styles.chatInlineStatus}>
-          {live ? null : liveBadge}
-          {summary}
-        </div>
-      ) : (
+      {inline ? null : (
       <header className={styles.drawerHead}>
         <div>
           <h3>
             Trao đổi
             {liveBadge}
-            {summary}
           </h3>
           <p>{title}</p>
         </div>
@@ -755,6 +748,11 @@ export function ChatDrawer({
         </button>
       </header>
       )}
+      <div className={styles.chatInlineStatus}>
+        {/* Trong tab Trao đổi: không lặp tiêu đề; chỉ báo khi chưa nhận tin tức thời được. */}
+        {inline && !live ? liveBadge : null}
+        {summary}
+      </div>
 
       <div className={styles.drawerBody} ref={bodyRef} onScroll={onBodyScroll}>
         {hasMore ? (

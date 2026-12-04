@@ -64,7 +64,7 @@ describe('ApprovalsScreen: nhóm đơn từ Trợ lý', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Tìm đơn' }), { target: { value: 'không có ai' } });
     expect(screen.queryByTestId('approval-row-o12')).toBeNull();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Trợ lý/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Nghiệm thu trạm bơm 2 đơn · 4 giờ' }));
 
     const first = await screen.findByTestId('approval-row-o1');
@@ -75,7 +75,7 @@ describe('ApprovalsScreen: nhóm đơn từ Trợ lý', () => {
 
   /** Mở Trợ lý rồi bấm một nhóm; nhóm "Chưa xếp" gồm o3 đến o12, trong đó o3 có cảnh báo. */
   const pickGroup = async (name: string) => {
-    fireEvent.click(await screen.findByRole('button', { name: 'Trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Trợ lý/ }));
     fireEvent.click(await screen.findByRole('button', { name }));
   };
   const LOOSE = 'Chưa xếp 10 đơn · 20 giờ';
@@ -116,7 +116,7 @@ describe('ApprovalsScreen: nhóm đơn từ Trợ lý', () => {
 
   it('bấm đơn có cảnh báo thì mở chi tiết đơn đó', async () => {
     render(<ApprovalsScreen />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Trợ lý' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Trợ lý/ }));
     fireEvent.click(await screen.findByText('Giờ ghi trong đơn khác giờ đăng ký'));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Đơn của Nguyễn Văn An' })).toBeTruthy());
   });

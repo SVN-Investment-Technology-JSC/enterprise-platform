@@ -22,11 +22,17 @@ jest.mock('@enterprise-platform/feature-module-shell', () => ({
       <button type="button" onClick={() => onOpenNote?.(0)}>
         {`${subject}: ${notes.map((note) => `${note.by} ${note.text}`).join(' | ')}`}
       </button>
-      {loadOlder ? (
-        <button type="button" onClick={() => void loadOlder(200).then((all) => mockLoaded(all.map((note) => note.text)))}>
-          Tải đủ để tóm tắt
-        </button>
-      ) : null}
+      {loadOlder
+        ? [false, true].map((show) => (
+            <button
+              key={String(show)}
+              type="button"
+              onClick={() => void loadOlder(200, show).then((all) => mockLoaded(all.map((note) => note.text)))}
+            >
+              {show ? 'Hiện đủ tin' : 'Đọc ngầm'}
+            </button>
+          ))
+        : null}
     </>
   ),
 }));
@@ -69,7 +75,7 @@ it('đưa phần trao đổi đã tải cho nút tóm tắt, cũ trước mới 
   expect(target.className).not.toBe(before);
 });
 
-it('còn tin cũ chưa tải: nút tóm tắt tải hết các trang cũ, đưa cả luồng cho Trợ lý và hiện luôn trên màn hình', async () => {
+it('còn tin cũ chưa tải: Trợ lý đọc ngầm cả luồng, khung chat không đổi; chỉ khi cần cuộn tới mới hiện đủ tin', async () => {
   // Vùng tin đã đầy khung nên không tự tải trang cũ.
   jest.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
   const pages: Record<string, unknown> = {
@@ -78,10 +84,12 @@ it('còn tin cũ chưa tải: nút tóm tắt tải hết các trang cũ, đưa 
   };
   await open([message('m3')], true);
   loadThread.mockImplementation(async (_type, _id, before: string) => pages[before]);
-  fireEvent.click(screen.getByRole('button', { name: 'Tải đủ để tóm tắt' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Đọc ngầm' }));
+  await waitFor(() => expect(mockLoaded).toHaveBeenCalledWith(['Nội dung m1', 'Nội dung m2', 'Nội dung m3']));
+  expect(screen.queryByText('Nội dung m1')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Hiện đủ tin' }));
   await screen.findByText('Nội dung m1');
-  expect(mockLoaded).toHaveBeenCalledWith(['Nội dung m1', 'Nội dung m2', 'Nội dung m3']);
-  expect(screen.queryByRole('button', { name: 'Tải đủ để tóm tắt' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Đọc ngầm' })).toBeNull();
 });
 
 describe('khung trao đổi của công việc: xoá tin', () => {
