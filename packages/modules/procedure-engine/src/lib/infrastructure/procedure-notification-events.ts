@@ -177,9 +177,12 @@ function creatorUserIds(instance: ProcedureInstance): readonly string[] {
   return [...new Set([instance.initiatedBy, instance.createdOnBehalfBy?.userId].filter((id): id is string => Boolean(id)))];
 }
 
+/** Nội dung về lương. "Lương" viết hoa giữa câu có thể là tên người, nên chỉ tính khi đi với việc chi trả hoặc kỳ lương. */
+const SALARY = /lương|LƯƠNG|^Lương|(?:[Cc]hi|[Tt]rả|toán|[Ứứ]ng) Lương|Lương (?:T?\d|tháng|CBNV|nhân viên|đợt|kỳ)/;
+
 /**
- * Lý do trả lại / từ chối được in trong thông báo. Đơn nhân sự (kể cả hồ sơ con mở từ đơn đó) và hồ sơ nhắc tới lương, tạm
- * ứng thì không in: thông báo đẩy hiện cả trên màn hình khoá.
+ * Lý do trả lại / từ chối được in trong thông báo. Đơn nhân sự (kể cả hồ sơ con mở từ đơn đó) và hồ sơ nhắc tới lương thì
+ * không in: thông báo đẩy hiện cả trên màn hình khoá.
  */
 function sharedReason(
   instance: ProcedureInstance,
@@ -189,7 +192,7 @@ function sharedReason(
   let root: ProcedureInstance | undefined = instance;
   while (root?.sourceType === 'auto_from_parent') root = previous.get(root.sourceId ?? '');
   if (!root || root.sourceType?.startsWith('hrm_')) return undefined;
-  return /lương|tạm ứng/i.test(`${root.title} ${instance.title} ${reason}`) ? undefined : reason;
+  return [root.title, instance.title, reason ?? ''].some((text) => SALARY.test(text)) ? undefined : reason;
 }
 
 /** Những thao tác xử lý đáng báo người tạo hồ sơ (trao đổi không tính). */

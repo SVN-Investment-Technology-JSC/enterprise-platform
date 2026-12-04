@@ -218,6 +218,15 @@ const VN_TIME = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-d
 /** Ngày theo giờ Việt Nam, dạng yyyy-mm-dd. */
 const VN_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
 
+/** `09:00 - 10:00`; lịch qua nhiều ngày thì kèm ngày. */
+function eventTime(startAt: string, endAt: string): string {
+  const [start, end] = [new Date(startAt), new Date(endAt)];
+  const sameDay = VN_DAY.format(start) === VN_DAY.format(end);
+  return [start, end]
+    .map((at) => (sameDay ? VN_TIME.format(at) : `${VN_TIME.format(at)} ${VN_DAY.format(at).split('-').reverse().slice(0, 2).join('/')}`))
+    .join(' - ');
+}
+
 async function read<T>(url: string, cookie: string): Promise<T | undefined> {
   try {
     const res = await fetch(url, { headers: { cookie }, cache: 'no-store' });
@@ -427,7 +436,9 @@ export default async function TenantPortalPage() {
       ...event,
       key: `${event.eventId}@${event.startAt}`,
       place: event.location,
-      href: `/modules/workspace?${event.projectId ? `project=${event.projectId}&` : ''}occurrence=${encodeURIComponent(event.startAt)}#projects/calendar/${event.eventId}`,
+      href: event.projectId
+        ? `/modules/workspace?project=${event.projectId}&occurrence=${encodeURIComponent(event.startAt)}#projects/calendar/${event.eventId}`
+        : '/modules/workspace#my-work',
     })),
   ]
     .filter((event) => Date.parse(event.endAt) > now.getTime())
@@ -644,14 +655,12 @@ export default async function TenantPortalPage() {
           icon={<CalendarCardIcon />}
         >
           {todayEvents.length > 0 ? (
-            <GroupTable columns="22px 120px minmax(220px,1fr) 220px" headings={['GIỜ', 'NỘI DUNG', 'ĐỊA ĐIỂM']}>
+            <GroupTable columns="22px 190px minmax(220px,1fr) 220px" headings={['GIỜ', 'NỘI DUNG', 'ĐỊA ĐIỂM']}>
               {todayEvents.map((event) => (
-                <GroupRow key={event.key} columns="22px 120px minmax(220px,1fr) 220px" href={event.href}>
+                <GroupRow key={event.key} columns="22px 190px minmax(220px,1fr) 220px" href={event.href}>
                   <Dot className="bg-sky-400 shadow-[0_0_0_4px_rgba(56,189,248,.12)]" />
                   <Cell muted>
-                    {event.allDay
-                      ? 'Cả ngày'
-                      : `${VN_TIME.format(new Date(event.startAt))} - ${VN_TIME.format(new Date(event.endAt))}`}
+                    {event.allDay ? 'Cả ngày' : eventTime(event.startAt, event.endAt)}
                   </Cell>
                   <Cell strong title={event.title}>{event.title}</Cell>
                   <Cell small title={event.place}>{event.place ?? '—'}</Cell>

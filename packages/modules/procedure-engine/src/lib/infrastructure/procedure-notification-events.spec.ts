@@ -284,7 +284,7 @@ describe('procedureNotificationEvents', () => {
         );
       });
 
-      it('đơn nhân sự và hồ sơ con của nó, hồ sơ mất gốc, nội dung lương hay tạm ứng: không có lý do', () => {
+      it('đơn nhân sự và hồ sơ con của nó, hồ sơ mất gốc, nội dung lương: không có lý do', () => {
         const parent = instance({ id: 'parent', sourceType: 'hrm_request' });
         const hidden = [
           payloads(returned({ sourceType: 'hrm_request' })),
@@ -292,11 +292,16 @@ describe('procedureNotificationEvents', () => {
           payloads(returned(CHILD), [parent]),
           payloads(returned(CHILD)),
           payloads(returned({ sourceType: 'finance_voucher', title: 'CHI LƯƠNG tháng 11' })),
-          payloads(returned({}, 'Tạm ứng quá mức')),
+          payloads(returned({}, 'Lương tháng 11 chưa khớp')),
         ].flat();
         expect(hidden).toHaveLength(18);
         expect(hidden.filter(([, reason]) => reason !== undefined)).toEqual([]);
         expect(payloads(returned(CHILD), [instance({ id: 'parent' })])[0]).toEqual([PROCESSED, 'Thiếu báo giá thứ ba']);
+        // Tạm ứng chi phí và người họ Lương là hồ sơ công việc bình thường.
+        expect(payloads(returned({ title: 'Mua máy đo - Lương Văn B' }, 'Chưa trừ tạm ứng đợt 1'))[0]).toEqual([
+          PROCESSED,
+          'Chưa trừ tạm ứng đợt 1',
+        ]);
       });
     });
 
