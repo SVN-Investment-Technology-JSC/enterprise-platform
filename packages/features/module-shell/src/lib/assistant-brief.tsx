@@ -138,6 +138,9 @@ export function AssistantBrief({ briefKey, items, minItems, onSelect, onOpen }: 
     const row = items.find((item) => item.id === flag.id);
     return row ? [{ ...flag, label: row.label }] : [];
   });
+  /** Đơn có cảnh báo không chọn chung theo nhóm, người dùng mở riêng từng đơn. */
+  const selectable = (rows: readonly AssistantBriefRow[]) =>
+    rows.map((row) => row.id).filter((id) => !flags.some((flag) => flag.id === id));
 
   return (
     <div ref={rootRef} className={styles.root}>
@@ -169,7 +172,8 @@ export function AssistantBrief({ briefKey, items, minItems, onSelect, onOpen }: 
                   key={index}
                   type="button"
                   className={styles.row}
-                  onClick={() => leave(() => onSelect(group.rows.map((row) => row.id)))}
+                  disabled={selectable(group.rows).length === 0}
+                  onClick={() => leave(() => onSelect(selectable(group.rows)))}
                 >
                   <span className={styles.label}>{group.label}</span>{' '}
                   <span className={styles.totals}>{totals(group.rows)}</span>

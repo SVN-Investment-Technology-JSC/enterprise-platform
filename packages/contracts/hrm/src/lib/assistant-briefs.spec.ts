@@ -11,7 +11,7 @@ describe('HRM_ASSISTANT_BRIEFS', () => {
     const { key, read, model } = HRM_ASSISTANT_BRIEFS.otQueue;
     expect(key).toBe('hrm.ot-queue.brief');
     expect(read).toBe('/api/hrm/v1/ot-requests?forApproval=1&status=PENDING');
-    const fields: readonly (keyof HrmOtRequest)[] = ['workDate', 'totalMinutes', 'description'];
+    const fields: readonly (keyof HrmOtRequest)[] = ['workDate', 'singleRangeMinutes', 'description'];
     expect(Object.keys(model)).toEqual(fields);
   });
 });

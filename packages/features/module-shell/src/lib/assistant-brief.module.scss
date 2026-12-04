@@ -89,7 +89,11 @@
   text-align: left;
   cursor: pointer;
 
-  &:hover {
+  &:disabled {
+    cursor: default;
+  }
+
+  &:hover:enabled {
     background: var(--ept-neutral-100, #f4f6f9);
   }
 

@@ -1613,6 +1613,8 @@ export interface HrmOtRequest extends HrmRequestReasonView, HrmRequestOnBehalfVi
   readonly groupRanges?: readonly HrmOtGroupRange[];
   /** Tổng phút đăng ký của cả đơn, kể cả đơn nhiều khoảng. Chỉ có ở danh sách `GET ot-requests`. */
   readonly totalMinutes?: number;
+  /** Số phút đăng ký của đơn một khoảng; null ở đơn nhiều khoảng. Chỉ có ở danh sách `GET ot-requests`. */
+  readonly singleRangeMinutes?: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

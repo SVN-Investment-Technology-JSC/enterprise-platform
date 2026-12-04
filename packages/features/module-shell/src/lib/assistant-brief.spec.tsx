@@ -151,6 +151,17 @@ describe('AssistantBrief: thao tác', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('chọn nhóm bỏ qua đơn có cảnh báo; nhóm chỉ còn đơn có cảnh báo thì không bấm được', async () => {
+    answer({ ...READY, groups: [{ label: 'Nghiệm thu trạm bơm', ids: ['a', 'c'] }] });
+    const { rerender } = await mount();
+    await openPopover();
+    fireEvent.click(screen.getByRole('button', { name: 'Nghiệm thu trạm bơm 2 đơn · 7 giờ' }));
+    expect(onSelect).toHaveBeenCalledWith(['a']);
+    await openPopover();
+    rerender(view(ITEMS.slice(1)));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Nghiệm thu trạm bơm 1 đơn · 6 giờ' }).disabled).toBe(true);
+  });
+
   it('mở thì focus vào popover; Escape đóng, trả focus về nút và dừng hỏi lại', async () => {
     answer({ status: 'pending', retryAfterMs: 4000 });
     await mount();

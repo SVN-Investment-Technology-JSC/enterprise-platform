@@ -81,7 +81,7 @@ describe('HrmRequestController đọc đơn làm thêm giờ', () => {
     updated_at: '2026-11-25T01:00:00Z',
   };
 
-  it('GET ot-requests trả totalMinutes của cả đơn, kể cả đơn nhiều khoảng', async () => {
+  it('GET ot-requests trả totalMinutes của cả đơn; singleRangeMinutes là null ở đơn nhiều khoảng', async () => {
     const range = { workDate: '2026-11-26', startTime: '17:00:00', endTime: '03:00:00', status: 'PENDING' };
     const rows = [
       row,
@@ -103,9 +103,9 @@ describe('HrmRequestController đọc đơn làm thêm giờ', () => {
       {} as never,
     );
     const { data } = await controller.listOtRequests({ headers: {} } as never);
-    expect(data.map((ot) => [ot.id, ot.plannedMinutes, ot.totalMinutes])).toEqual([
-      ['o1', 600, 600],
-      ['o2', 600, 1020],
+    expect(data.map((ot) => [ot.id, ot.plannedMinutes, ot.totalMinutes, ot.singleRangeMinutes])).toEqual([
+      ['o1', 600, 600, 600],
+      ['o2', 600, 1020, null],
     ]);
   });
 

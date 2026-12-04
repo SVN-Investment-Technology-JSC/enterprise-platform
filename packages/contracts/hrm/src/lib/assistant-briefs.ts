@@ -12,14 +12,15 @@ export const HRM_ASSISTANT_BRIEFS = defineAssistantBriefs('hrm', {
     read: '/api/hrm/v1/ot-requests?forApproval=1&status=PENDING',
     model: {
       workDate: 'Ngày làm',
-      totalMinutes: 'Số phút đăng ký',
+      singleRangeMinutes: 'Số phút đăng ký',
       description: 'Việc ghi trong đơn',
     },
     rule: 'Gom theo công việc thật sự đang làm; cùng một việc viết khác nhau vẫn vào một nhóm.',
     checks: {
+      // Đơn nhiều khoảng thường chỉ ghi giờ của một buổi nên không đối chiếu: `singleRangeMinutes` là null.
       'hours-mismatch': {
         read: 'thời lượng hoặc khoảng giờ làm người gửi tự ghi trong phần chữ, đổi ra phút (17h đến 19h là 120)',
-        field: 'totalMinutes',
+        field: 'singleRangeMinutes',
         tolerance: 30,
         text: 'Giờ ghi trong đơn khác giờ đăng ký',
       },

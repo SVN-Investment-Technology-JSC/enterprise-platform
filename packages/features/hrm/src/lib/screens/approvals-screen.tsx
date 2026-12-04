@@ -95,6 +95,8 @@ function ApprovalsContent() {
   const healedCapabilities = useRef(false);
   const patch = (next: Partial<ApprovalFilter>) => {
     setFilter((f) => ({ ...f, ...next }));
+    // Nhóm của Trợ lý tick cả đơn ở trang sau: đổi bộ lọc thì bỏ tick, không để duyệt chung đơn đang bị ẩn.
+    if (briefGroup.length) setSelected([]);
     setBriefGroup([]);
     setPage(1);
   };
@@ -476,7 +478,7 @@ function ApprovalsContent() {
     return (id ? approvalSummaries.get(id) : undefined) ?? withDirectRejecter(r, directApprovals.summaryOf(r.source.kind, r.id));
   };
   const filtered = useMemo(() => filterApprovals(rows, filter, ability), [rows, filter, permissionKey]);
-  const visible = useMemo(() => groupFirst(sortApprovals(filtered, sort), briefGroup), [filtered, sort, briefGroup]);
+  const visible = useMemo(() => groupFirst(sortApprovals(filtered, sort), sort ? [] : briefGroup), [filtered, sort, briefGroup]);
   const narrow = useIsNarrow();
   const { frameRef, areaRef, pageSize, frameHeight } = useTableFit(!narrow);
   const paged = pageOf(visible, page, pageSize);
@@ -513,14 +515,14 @@ function ApprovalsContent() {
   const nextRow = neighbour(1);
   const toggleSort = (key: ApprovalSortKey) => {
     setSort((current) => nextSort(current, key));
-    setBriefGroup([]);
     setPage(1);
   };
   /** Nhóm chọn từ Trợ lý: tick các đơn duyệt trực tiếp được và đưa cả nhóm lên đầu danh sách đơn làm thêm giờ chờ mình. */
   const selectBriefGroup = (ids: readonly string[]) => {
-    setSelected(rows.filter((r) => ids.includes(r.id) && eligible(r)).map((r) => r.key));
     patch({ tab: 'MINE', kind: 'OT', department: '', status: '', search: '', from: '', to: '' });
+    setSort(null);
     setBriefGroup(ids);
+    setSelected(rows.filter((r) => ids.includes(r.id) && eligible(r)).map((r) => r.key));
     frameRef.current?.scrollIntoView?.({ block: 'nearest' });
   };
   const clearSelection = () => setSelected([]);

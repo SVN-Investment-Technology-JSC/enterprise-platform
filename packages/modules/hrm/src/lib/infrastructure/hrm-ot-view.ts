@@ -27,12 +27,16 @@ export function otGroupRangesView(
   }));
 }
 
-/** Thêm tổng phút đăng ký của cả đơn: đơn nhiều khoảng cộng mọi khoảng, đơn một khoảng là chính nó. */
-export function withOtTotalMinutes(ot: HrmOtRequest): HrmOtRequest {
+/**
+ * Thêm tổng phút đăng ký của cả đơn (đơn nhiều khoảng cộng mọi khoảng, đơn một khoảng là chính nó) và số phút chỉ có ở đơn
+ * một khoảng.
+ */
+export function withOtMinutes(ot: HrmOtRequest): HrmOtRequest {
   return {
     ...ot,
     totalMinutes: ot.groupRanges?.length
       ? ot.groupRanges.reduce((total, range) => total + range.plannedMinutes, 0)
       : ot.plannedMinutes,
+    singleRangeMinutes: ot.groupId ? null : ot.plannedMinutes,
   };
 }
