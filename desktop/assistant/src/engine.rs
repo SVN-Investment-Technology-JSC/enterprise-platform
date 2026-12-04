@@ -175,6 +175,8 @@ pub enum Command {
     SetShake(bool),
     SaveBubble(BubblePlace),
     SavePanelSize { key: String, size: PanelSize },
+    /// Người dùng kéo thanh chia khung chi tiết | chat: nhớ tỉ lệ cho lần mở sau.
+    SaveDetailRatio(f64),
     /// Nút "Kiểm tra bản mới" (kiểm ngay, kể cả bản đã thử cài trước đó).
     CheckUpdate,
     /// Đóng dòng "Đã cập nhật trợ lý lên bản X".
@@ -1294,6 +1296,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
             Command::SetShake(enabled) => state.settings.shake = enabled,
             Command::SaveBubble(place) => state.settings.bubble = Some(place),
             Command::SavePanelSize { key, size } => state.settings.remember_panel_size(&key, size),
+            Command::SaveDetailRatio(ratio) => state.settings.detail_ratio = Some(crate::split::detail_ratio(Some(ratio))),
             Command::CheckUpdate => {
                 if inner.cfg.update.enabled && !matches!(state.update.state, "checking" | "downloading" | "installing") {
                     state.update.state = "checking";

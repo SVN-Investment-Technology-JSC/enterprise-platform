@@ -1,63 +1,107 @@
 //! Khung chi tiết công việc ở BÊN TRÁI của khung chat công việc: tính hình chữ nhật hai khung, mở rộng sang trái (giữ cạnh phải), kẹp
-//! vào vùng làm việc, thu về chiều rộng cũ. Thuần (đơn vị: điểm ảnh vật lý), kiểm thử được trên mọi máy.
+//! vào vùng làm việc, kéo thanh chia giữa hai khung, thu về chiều rộng cũ. Thuần (đơn vị: điểm ảnh vật lý), kiểm thử được trên mọi máy.
+//!
+//! Khung chi tiết là thứ cần chỗ nhất (bảng, tệp, trường tuỳ chỉnh), nên mặc định nó nhận phần lớn bề ngang (`DETAIL_RATIO_DEFAULT`); người
+//! dùng kéo thanh chia để đổi, tỉ lệ được nhớ cho lần sau. Khung chat giữ tối thiểu `PANEL_MIN` (360 logic).
 
 use crate::geometry::{clamp_panel_size, panel_max, scaled, Monitor, Rect, PANEL_MIN};
 
-/// Chiều rộng khung chi tiết mặc định / tối thiểu (điểm ảnh logic).
-pub const DETAIL_DEFAULT_LOGICAL: f64 = 420.0;
+/// Bề rộng tối thiểu của khung chi tiết (điểm ảnh logic).
 pub const DETAIL_MIN_LOGICAL: f64 = 280.0;
+/// Thanh chia giữa hai khung (điểm ảnh logic): vùng nắm để kéo.
+pub const SPLIT_GAP_LOGICAL: f64 = 6.0;
+/// Phần bề ngang (trừ thanh chia) dành cho khung chi tiết khi chưa kéo lần nào.
+pub const DETAIL_RATIO_DEFAULT: f64 = 0.62;
+/// Tỉ lệ nhớ được nằm trong khoảng này (dữ liệu từ tệp cài đặt có thể hỏng).
+pub const DETAIL_RATIO_RANGE: (f64, f64) = (0.25, 0.85);
 
-/// Kết quả mở rộng: cửa sổ mới và bề rộng khung chi tiết (khung chat = `window.w - detail_w`).
+/// Kết quả mở rộng: cửa sổ mới và bề rộng khung chi tiết (khung chat = `window.w - detail_w - gap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SplitPlan {
     pub window: Rect,
     pub detail_w: i32,
 }
 
-/// Mở khung chi tiết cho cửa sổ chat hiện tại `window`: mở rộng sang TRÁI (cạnh phải giữ nguyên) thêm `DETAIL_DEFAULT` và kẹp trong vùng
-/// làm việc (không đẩy ra ngoài màn hình; sát mép trái thì cửa sổ dịch phải vừa đủ). Màn hình hẹp: khung chat giữ nguyên bề rộng nếu còn
-/// chỗ cho chi tiết tối thiểu, không thì co khung chat tới mức tối thiểu 360 logic. Không đủ chỗ cho cả hai thì `None` (không mở chi tiết).
-pub fn plan_expand(window: Rect, monitor: &Monitor) -> Option<SplitPlan> {
-    let (max_w, _) = panel_max(monitor);
-    let chat_min = scaled(PANEL_MIN.0, monitor.scale).min(max_w);
-    let detail_min = scaled(DETAIL_MIN_LOGICAL, monitor.scale);
-    if max_w < chat_min + detail_min {
+/// Bề rộng thanh chia (vật lý).
+pub fn split_gap(scale: f64) -> i32 {
+    scaled(SPLIT_GAP_LOGICAL, scale).max(4)
+}
+
+/// Tỉ lệ đã nhớ (nếu hợp lệ) hoặc mặc định.
+pub fn detail_ratio(saved: Option<f64>) -> f64 {
+    match saved {
+        Some(r) if r.is_finite() => r.clamp(DETAIL_RATIO_RANGE.0, DETAIL_RATIO_RANGE.1),
+        _ => DETAIL_RATIO_DEFAULT,
+    }
+}
+
+/// Bề rộng khung chi tiết cho tổng bề rộng `total_w` theo tỉ lệ `ratio`, kẹp sao cho chat ≥ tối thiểu và chi tiết ≥ tối thiểu.
+/// `None` nếu không đủ chỗ cho cả hai.
+pub fn detail_for(total_w: i32, ratio: f64, scale: f64) -> Option<i32> {
+    let gap = split_gap(scale);
+    let chat_min = scaled(PANEL_MIN.0, scale);
+    let detail_min = scaled(DETAIL_MIN_LOGICAL, scale);
+    let body = total_w - gap;
+    if body < chat_min + detail_min {
         return None;
     }
-    let pref = scaled(DETAIL_DEFAULT_LOGICAL, monitor.scale);
-    let mut chat_w = window.w.clamp(chat_min, max_w - detail_min);
-    let detail_w = pref.min(max_w - chat_w).max(detail_min);
-    if chat_w + detail_w > max_w {
-        chat_w = max_w - detail_w;
-    }
-    let total = chat_w + detail_w;
+    let want = (body as f64 * detail_ratio(Some(ratio))).round() as i32;
+    Some(want.clamp(detail_min, body - chat_min))
+}
+
+/// Tỉ lệ ứng với bề rộng khung chi tiết hiện tại (để nhớ sau khi kéo).
+pub fn ratio_of(total_w: i32, detail_w: i32, scale: f64) -> f64 {
+    let body = (total_w - split_gap(scale)).max(1);
+    detail_ratio(Some(detail_w as f64 / body as f64))
+}
+
+/// Mở khung chi tiết cho cửa sổ chat hiện tại `window`: mở rộng sang TRÁI (cạnh phải giữ nguyên) sao cho khung chat giữ bề rộng cũ và
+/// khung chi tiết nhận phần `ratio` của tổng; kẹp trong vùng làm việc (không đẩy ra ngoài màn hình; sát mép trái thì cửa sổ dịch phải vừa
+/// đủ). Không đủ chỗ để giữ khung chat thì khung CHAT co lại trước (ưu tiên chỗ cho chi tiết), tới tối thiểu 360 logic. Không đủ chỗ cho
+/// cả hai thì `None` (không mở chi tiết).
+pub fn plan_expand(window: Rect, monitor: &Monitor, ratio: f64) -> Option<SplitPlan> {
+    let (max_w, _) = panel_max(monitor);
+    let ratio = detail_ratio(Some(ratio));
+    let gap = split_gap(monitor.scale);
+    // Khung chat giữ bề rộng cũ: tổng = chat / (1 - tỉ lệ) + thanh chia; không vượt vùng làm việc, không hẹp hơn cửa sổ đang có.
+    let wanted = (window.w as f64 / (1.0 - ratio)).round() as i32 + gap;
+    let total = wanted.max(window.w).min(max_w);
+    let detail_w = detail_for(total, ratio, monitor.scale)?;
     let rect = monitor.work.clamp(Rect::new(window.right() - total, window.y, total, window.h));
     Some(SplitPlan { window: rect, detail_w })
 }
 
-/// Thu khung chi tiết: cạnh phải giữ nguyên. Bề rộng về chiều rộng khung chat cũ `chat_before` nếu người dùng chưa đổi cỡ trong lúc mở
-/// (`window.w == expanded_total`), không thì lấy phần khung chat hiện tại (`window.w - detail_w`).
+/// Thu khung chi tiết: cạnh phải giữ nguyên. Bề rộng về chiều rộng khung chat cũ `chat_before` nếu người dùng chưa đổi cỡ cửa sổ trong lúc
+/// mở (`window.w == expanded_total`), không thì lấy phần khung chat hiện tại (`window.w - detail_w - thanh chia`).
 pub fn collapse_rect(window: Rect, detail_w: i32, expanded_total: i32, chat_before: i32, monitor: &Monitor) -> Rect {
-    let width = if window.w == expanded_total { chat_before } else { window.w - detail_w };
+    let width = if window.w == expanded_total { chat_before } else { window.w - detail_w - split_gap(monitor.scale) };
     let (w, h) = clamp_panel_size((width, window.h), monitor);
     monitor.work.clamp(Rect::new(window.right() - w, window.y, w, h))
 }
 
-/// Người dùng kéo đổi cỡ khi đang mở chi tiết: giữ bề rộng khung chi tiết, khung chat nhận phần còn lại; chat hẹp quá thì co khung chi
-/// tiết (tối thiểu `DETAIL_MIN`). `None` nếu cả hai không vừa (cửa sổ quá hẹp: nên đóng khung chi tiết).
-pub fn fit_detail(total_w: i32, detail_w: i32, scale: f64) -> Option<i32> {
+/// Người dùng kéo đổi cỡ CỬA SỔ khi đang mở chi tiết: giữ tỉ lệ giữa hai khung (chi tiết vẫn nhận phần lớn). `None` nếu cả hai không vừa
+/// (cửa sổ quá hẹp: nên đóng khung chi tiết).
+pub fn fit_detail(total_w: i32, ratio: f64, scale: f64) -> Option<i32> {
+    detail_for(total_w, ratio, scale)
+}
+
+/// Người dùng kéo THANH CHIA tới `x` (toạ độ trong cửa sổ, điểm ảnh vật lý, đã trừ chỗ nắm): bề rộng khung chi tiết mới, kẹp để cả hai
+/// khung không nhỏ hơn tối thiểu. `None` nếu cửa sổ không đủ chỗ cho cả hai.
+pub fn drag_detail(x: i32, total_w: i32, scale: f64) -> Option<i32> {
+    let gap = split_gap(scale);
     let chat_min = scaled(PANEL_MIN.0, scale);
     let detail_min = scaled(DETAIL_MIN_LOGICAL, scale);
-    if total_w < chat_min + detail_min {
+    let body = total_w - gap;
+    if body < chat_min + detail_min {
         return None;
     }
-    Some(detail_w.clamp(detail_min, total_w - chat_min))
+    Some(x.clamp(detail_min, body - chat_min))
 }
 
 /// Cỡ tối thiểu của cửa sổ (logic) tuỳ có khung chi tiết hay không.
 pub fn window_min_logical(split: bool) -> (f64, f64) {
     if split {
-        (PANEL_MIN.0 + DETAIL_MIN_LOGICAL, PANEL_MIN.1)
+        (PANEL_MIN.0 + DETAIL_MIN_LOGICAL + SPLIT_GAP_LOGICAL, PANEL_MIN.1)
     } else {
         PANEL_MIN
     }
@@ -73,52 +117,60 @@ mod tests {
     }
 
     #[test]
-    fn mo_rong_sang_trai_giu_canh_phai() {
+    fn mo_rong_sang_trai_giu_canh_phai_va_uu_tien_cho_chi_tiet() {
         let m = screen(1920, 1080, 1.0);
         let window = Rect::new(1920 - 56 - 420, 300, 420, 640);
-        let plan = plan_expand(window, &m).unwrap();
-        assert_eq!(plan.detail_w, 420);
+        let plan = plan_expand(window, &m, DETAIL_RATIO_DEFAULT).unwrap();
         assert_eq!(plan.window.right(), window.right(), "cạnh phải giữ nguyên");
-        assert_eq!(plan.window.w, 840);
         assert_eq!((plan.window.y, plan.window.h), (300, 640));
-        assert_eq!(plan.window.w - plan.detail_w, window.w, "khung chat giữ bề rộng cũ");
+        let chat = plan.window.w - plan.detail_w - split_gap(1.0);
+        assert_eq!(chat, 420, "khung chat giữ bề rộng cũ");
+        assert!(plan.detail_w > chat, "khung chi tiết rộng hơn khung chat");
+        assert_eq!(plan.detail_w, 685);
     }
 
     #[test]
     fn sat_mep_trai_thi_dich_phai_khong_ra_ngoai_man_hinh() {
         let m = screen(1920, 1080, 1.0);
-        // Cửa sổ chat sát mép trái (biểu tượng ở trái): không đủ chỗ bên trái, cửa sổ dịch phải, vẫn nằm trong vùng làm việc.
         let window = Rect::new(80, 100, 420, 640);
-        let plan = plan_expand(window, &m).unwrap();
+        let plan = plan_expand(window, &m, DETAIL_RATIO_DEFAULT).unwrap();
         assert!(m.work.clamp(plan.window) == plan.window);
         assert_eq!(plan.window.x, 0);
-        assert_eq!(plan.window.w, 840);
     }
 
     #[test]
-    fn man_hinh_hep_co_khung_chat_nhung_van_du_hai_khung() {
-        // 1280 rộng: tối đa 1280 - 16 = 1264; chat 420 + chi tiết 420 = 840 vừa.
+    fn het_cho_thi_co_khung_chat_truoc() {
+        // 1280 rộng: tối đa 1264.
         let m = screen(1280, 800, 1.0);
-        let plan = plan_expand(Rect::new(800, 100, 420, 640), &m).unwrap();
-        assert_eq!(plan.window.w, 840);
-        // Chat đã phóng to 1000: chi tiết bị hạn chế còn 264 → nâng lên tối thiểu 280, chat co lại.
-        let plan = plan_expand(Rect::new(200, 100, 1000, 640), &m).unwrap();
-        assert_eq!(plan.detail_w, 280);
-        assert_eq!(plan.window.w, 1264 - 0, "tối đa theo vùng làm việc");
-        assert!(plan.window.w - plan.detail_w >= 360);
+        let plan = plan_expand(Rect::new(800, 100, 420, 640), &m, DETAIL_RATIO_DEFAULT).unwrap();
+        assert_eq!(plan.window.w, 1111.min(1264));
+        // Cửa sổ đã phóng to (1000): không nới thêm được; chia trong 1264, chi tiết vẫn phần lớn.
+        let plan = plan_expand(Rect::new(200, 100, 1000, 640), &m, DETAIL_RATIO_DEFAULT).unwrap();
+        assert_eq!(plan.window.w, 1264);
+        let chat = plan.window.w - plan.detail_w - split_gap(1.0);
+        assert!(plan.detail_w > chat && chat >= 360);
         assert!(m.work.clamp(plan.window) == plan.window);
-        // Màn hình nhỏ hơn 360 + 280 + lề: không mở.
-        assert_eq!(plan_expand(Rect::new(0, 0, 360, 480), &screen(640, 600, 1.0)), None);
+        // Màn hình nhỏ hơn 360 + 280 + thanh chia + lề: không mở.
+        assert_eq!(plan_expand(Rect::new(0, 0, 360, 480), &screen(640, 600, 1.0), DETAIL_RATIO_DEFAULT), None);
+    }
+
+    #[test]
+    fn cua_so_lon_chia_theo_ti_le() {
+        let m = screen(1920, 1080, 1.0);
+        let big = Rect::new(400, 100, 1350, 900);
+        let plan = plan_expand(big, &m, DETAIL_RATIO_DEFAULT).unwrap();
+        let chat = plan.window.w - plan.detail_w - split_gap(1.0);
+        assert!(plan.detail_w as f64 / (plan.detail_w + chat) as f64 > 0.6);
+        assert!(chat >= 360);
     }
 
     #[test]
     fn dpi_cao_dung_ti_le() {
         let m = screen(2560, 1440, 1.5);
         let window = Rect::new(2560 - 90 - 630, 200, 630, 960);
-        let plan = plan_expand(window, &m).unwrap();
-        assert_eq!(plan.detail_w, 630, "420 logic × 1,5");
-        assert_eq!(plan.window.w, 1260);
+        let plan = plan_expand(window, &m, DETAIL_RATIO_DEFAULT).unwrap();
         assert_eq!(plan.window.right(), window.right());
+        assert_eq!(plan.window.w - plan.detail_w - split_gap(1.5), 630, "chat giữ 420 logic × 1,5");
         assert!(m.work.clamp(plan.window) == plan.window);
     }
 
@@ -126,30 +178,38 @@ mod tests {
     fn thu_ve_chieu_rong_cu_neu_chua_doi_co() {
         let m = screen(1920, 1080, 1.0);
         let window = Rect::new(1000, 300, 420, 640);
-        let plan = plan_expand(window, &m).unwrap();
+        let plan = plan_expand(window, &m, DETAIL_RATIO_DEFAULT).unwrap();
         let back = collapse_rect(plan.window, plan.detail_w, plan.window.w, 420, &m);
         assert_eq!(back, window, "thu lại đúng như cũ");
-        // Cửa sổ chat cũ rất rộng (phóng to), mở chi tiết bị kẹp: thu lại về đúng bề rộng cũ chứ không nhỏ đi.
         let m2 = screen(1280, 800, 1.0);
         let big = Rect::new(200, 100, 1000, 640);
-        let plan = plan_expand(big, &m2).unwrap();
+        let plan = plan_expand(big, &m2, DETAIL_RATIO_DEFAULT).unwrap();
         let back = collapse_rect(plan.window, plan.detail_w, plan.window.w, 1000, &m2);
         assert_eq!(back.w, 1000);
         assert!(m2.work.clamp(back) == back);
-        // Người dùng đã kéo đổi cỡ khi đang mở: thu về phần khung chat hiện tại.
+        // Người dùng đã đổi cỡ cửa sổ khi đang mở: thu về phần khung chat hiện tại.
         let resized = Rect::new(plan.window.x - 100, plan.window.y, plan.window.w + 100, plan.window.h);
         let back = collapse_rect(resized, plan.detail_w, plan.window.w, 1000, &m2);
-        assert_eq!(back.w, resized.w - plan.detail_w);
+        assert_eq!(back.w, resized.w - plan.detail_w - split_gap(1.0));
     }
 
     #[test]
-    fn keo_doi_co_khi_dang_mo_giu_chi_tiet_va_co_khi_het_cho() {
-        assert_eq!(fit_detail(900, 420, 1.0), Some(420), "chat nhận phần còn lại: 480");
-        assert_eq!(fit_detail(700, 420, 1.0), Some(340), "chat tối thiểu 360");
-        assert_eq!(fit_detail(640, 420, 1.0), Some(280));
-        assert_eq!(fit_detail(600, 420, 1.0), None, "quá hẹp: đóng chi tiết");
-        assert_eq!(fit_detail(1260, 630, 1.5), Some(630));
+    fn doi_co_cua_so_giu_ti_le_va_keo_thanh_chia() {
+        assert_eq!(fit_detail(1006, 0.6, 1.0), Some(600));
+        assert_eq!(fit_detail(700, 0.62, 1.0), Some(334), "chat tối thiểu 360");
+        assert_eq!(fit_detail(646, 0.62, 1.0), Some(280));
+        assert_eq!(fit_detail(600, 0.62, 1.0), None, "quá hẹp: đóng chi tiết");
+        // Kéo thanh chia: kẹp hai đầu.
+        assert_eq!(drag_detail(500, 1006, 1.0), Some(500));
+        assert_eq!(drag_detail(100, 1006, 1.0), Some(280), "chi tiết tối thiểu");
+        assert_eq!(drag_detail(900, 1006, 1.0), Some(640), "chat tối thiểu 360");
+        assert_eq!(drag_detail(300, 600, 1.0), None);
+        // Nhớ tỉ lệ sau khi kéo, kẹp tỉ lệ hỏng.
+        assert!((ratio_of(1006, 500, 1.0) - 0.5).abs() < 1e-9);
+        assert_eq!(detail_ratio(Some(f64::NAN)), DETAIL_RATIO_DEFAULT);
+        assert_eq!(detail_ratio(Some(5.0)), 0.85);
+        assert_eq!(detail_ratio(None), DETAIL_RATIO_DEFAULT);
         assert_eq!(window_min_logical(false), (360.0, 480.0));
-        assert_eq!(window_min_logical(true), (640.0, 480.0));
+        assert_eq!(window_min_logical(true), (646.0, 480.0));
     }
 }

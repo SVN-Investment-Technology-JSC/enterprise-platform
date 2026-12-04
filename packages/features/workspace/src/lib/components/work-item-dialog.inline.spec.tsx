@@ -52,6 +52,35 @@ describe('WorkItemDialog: tuỳ chọn inline (khung chi tiết công việc c�
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('inline: nút "Lịch sử" ở dải đầu mở/đóng ngăn lịch sử hoạt động (dùng khi khung hẹp); hộp nổi không có nút này', async () => {
+    render(dialog({ inline: true }));
+    const box = await screen.findByRole('region', { name: 'CV002 · Việc thử' });
+    const toggle = screen.getByRole('button', { name: /Lịch sử/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBe('work-item-dialog-aside');
+    expect(box.querySelector('#work-item-dialog-aside')?.textContent).toBe('Lịch sử hoạt động');
+    const before = box.className;
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.textContent).toContain('Ẩn lịch sử');
+    expect(box.className).not.toBe(before);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(box.className).toBe(before);
+    cleanup();
+    render(dialog({}));
+    await screen.findByRole('dialog', { name: 'CV002 · Việc thử' });
+    expect(screen.queryByRole('button', { name: /Lịch sử/ })).toBeNull();
+  });
+
+  it('dạng trang không cuộn cả thân: hai cột tự cuộn, hẹp thì lịch sử thành ngăn trượt (theo bề rộng khung, @container)', () => {
+    const scss = readFileSync(join(__dirname, '..', 'workspace.module.scss'), 'utf8');
+    const tail = scss.slice(scss.lastIndexOf('.itemOverlayInline {'));
+    expect(tail).toMatch(/\.itemDialogInline \{[^}]*container:\s*work-item-page \/ inline-size/);
+    expect(tail).toMatch(/\.itemDialogInline \.itemDialogBody \{[^}]*overflow:\s*hidden/);
+    expect(tail).toMatch(/@container work-item-page \(width < 900px\)[\s\S]*\.itemDialogAsideOpen \.itemDialogAside/);
+  });
+
   it('kiểu dạng trang nằm sau các luật .itemOverlay/.itemDialog để thắng cả trong khối @media, và chiếm trọn khung (không phủ nền tối)', () => {
     const scss = readFileSync(join(__dirname, '..', 'workspace.module.scss'), 'utf8');
     const inlineAt = scss.lastIndexOf('.itemOverlayInline {');
