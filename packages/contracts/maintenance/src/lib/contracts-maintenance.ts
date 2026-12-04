@@ -66,8 +66,24 @@ export type MaintenanceOccurrenceStatus =
   /** Chỉ có trong ràng buộc DB và kiểu này; hiện chưa có luồng nào đặt trạng thái 'blocked'. */
   | 'blocked';
 
+/** Tên trạng thái cho người dùng; "failed" luôn là lỗi tạo phiếu bên Quy trình (không phải việc bảo trì thất bại). */
+export const OCCURRENCE_STATUS_LABEL: Readonly<Record<MaintenanceOccurrenceStatus, string>> = {
+  planned: 'Đã lên lịch',
+  dispatch_pending: 'Chờ tạo phiếu',
+  generated: 'Đã tạo phiếu',
+  in_progress: 'Đang xử lý',
+  blocked: 'Bị chặn',
+  failed: 'Lỗi tạo phiếu',
+  completed: 'Hoàn thành',
+};
+
 /** Định kỳ do lịch sinh ra; sự cố do người dùng ghi nhận đột xuất. */
 export type MaintenanceOccurrenceKind = 'preventive' | 'incident';
+
+export const OCCURRENCE_KIND_LABEL: Readonly<Record<MaintenanceOccurrenceKind, string>> = {
+  preventive: 'Định kỳ',
+  incident: 'Sự cố',
+};
 
 export interface MaintenanceOccurrence {
   readonly id: string;

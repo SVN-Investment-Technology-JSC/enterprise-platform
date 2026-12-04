@@ -35,7 +35,7 @@ export type DesktopBridgeOutbound =
   | { readonly type: 'session-expired' }
   /** Trang xử lý hồ sơ (5f): người dùng vừa duyệt/từ chối/trả về… xong; app quay về danh sách và đánh dấu thông báo đã xử lý. */
   | { readonly type: 'case-done'; readonly instanceId: string; readonly action: string }
-  /** Trang xử lý hồ sơ (5f): người dùng bấm nút quay lại. */
+  /** Trang xử lý hồ sơ (5f): người dùng bấm nút quay lại. Trang chi tiết công việc (5k): người dùng bấm X ở dải đầu → app thu khung chi tiết. */
   | { readonly type: 'back' }
   /**
    * Trang chat (5k): cuộc chat công việc đang chọn ứng với MỘT công việc (id công việc, không phải id kênh/dự án) thì app hiện khung
@@ -49,7 +49,7 @@ export type DesktopBridgeInbound =
   | { readonly type: 'visibility'; readonly visible: boolean }
   /**
    * Đồng bộ ngược khung chi tiết công việc (5k): app đã đóng khung bên trái (người dùng bấm X ở đó) thì gửi `workItemId: null` để nút
-   * "Chi tiết" của trang trở lại trạng thái đóng; id thì trang coi khung đang hiện chi tiết công việc đó.
+   * "Xem chi tiết công việc" ở dòng của trang trở lại trạng thái đóng; id thì trang coi khung đang hiện chi tiết công việc đó.
    */
   | { readonly type: 'work-detail'; readonly workItemId: string | null };
 

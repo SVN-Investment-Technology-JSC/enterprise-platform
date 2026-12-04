@@ -12221,6 +12221,14 @@ button.kpiCard {
 }
 
 /* Lịch sử báo cáo tiến độ trong tab Tổng quan. */
+.progressSummary {
+  margin-bottom: 10px;
+
+  &:empty {
+    display: none;
+  }
+}
+
 .progressHistory {
   display: flex;
   flex-direction: column;
@@ -13568,8 +13576,15 @@ span:has(> .moveOptionRow) {
 
 .chatInlineStatus {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   padding: 8px 12px 0;
+
+  &:empty {
+    display: none;
+  }
 }
 
 /* --- Tab Liên quan ------------------------------------------------------ */
@@ -13894,4 +13909,86 @@ span:has(> .moveOptionRow) {
   left: 0;
   width: auto;
   max-width: none;
+}
+
+/*
+ * Bố cục khung chi tiết của trợ lý (dạng trang): KHÔNG cuộn cả thân trang (luật một cột `@media (width <=1000px)` của hộp nổi làm cả
+ * thân cuộn và đẩy lịch sử xuống dưới, sinh hai thanh cuộn chồng nhau). Mỗi cột tự cuộn bên trong. Bề rộng tính theo chính khung
+ * (`@container`), không theo cửa sổ: rộng thì hai cột như web; hẹp thì một cột, lịch sử hoạt động thành ngăn trượt bên phải mở bằng
+ * nút "Lịch sử" ở dải đầu.
+ */
+.itemDialogInline {
+  container: work-item-page / inline-size;
+}
+
+.itemDialogInline .itemDialogBody {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.itemDialogInline .itemDialogAside {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.itemDialogHead .itemDialogAsideToggle {
+  display: none;
+}
+
+@container work-item-page (width < 900px) {
+  .itemDialogInline .itemDialogBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .itemDialogInline .itemDialogHead .itemDialogAsideToggle {
+    display: inline-flex;
+  }
+
+  .itemDialogInline .itemDialogAside {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(22rem, 92%);
+    padding: 12px;
+    border-left: 1px solid var(--ep-border);
+    background: var(--ep-bg);
+    box-shadow: var(--ep-shadow-dialog);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform 160ms ease,
+      visibility 0s linear 160ms;
+  }
+
+  .itemDialogAsideOpen .itemDialogAside {
+    transform: none;
+    visibility: visible;
+    transition: transform 160ms ease;
+  }
+}
+
+/* Bảng tài liệu trong khung chi tiết: cột phụ hẹp hơn một chút để ở bề rộng mặc định (~680px) bảng vừa khít, không hiện thanh cuộn ngang. */
+.itemDialogInline .docColLinks {
+  width: 88px;
+}
+
+.itemDialogInline .docColUpdated {
+  width: 112px;
+}
+
+/* Ba nút xem/tải/xoá (3 × 28px) vừa cột Thao tác 92px: bớt đệm hai bên, không đẩy bảng tràn ngang. */
+.itemDialogInline .docRowActions {
+  padding-inline: 2px;
+}
+
+@container work-item-page (width < 560px) {
+  .itemDialogInline .itemDialogBody {
+    padding: 8px;
+  }
 }

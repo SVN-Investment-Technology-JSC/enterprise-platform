@@ -392,6 +392,25 @@ export class WorkspaceController {
     }));
   }
 
+  /** Công việc của một dự án, tìm dự án theo tên hoặc mã; `state`: `open`, `overdue`, `blocked`. */
+  @Get('work-items')
+  searchWorkItems(
+    @Req() request: WorkspaceRequest,
+    @Query('project') project?: string,
+    @Query('state') state?: string,
+  ) {
+    return this.execute(async () => {
+      const actor = this.actor(request);
+      const [items, directory] = await Promise.all([
+        this.workItems.search(actor, { project, state }),
+        this.directory.list(actor),
+      ]);
+      const people = [...directory.people, ...(directory.formerPeople ?? [])];
+      const names = new Map(people.map((person) => [person.userId, person.displayName]));
+      return { items: items.map((item) => ({ ...item, assigneeName: names.get(item.assigneeUserId ?? '') })) };
+    });
+  }
+
   @Post('work-items')
   @HttpCode(201)
   createWorkItem(@Req() request: WorkspaceRequest, @Body() body: CreateWorkItemRequest) {

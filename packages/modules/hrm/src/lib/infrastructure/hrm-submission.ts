@@ -24,6 +24,7 @@ import { ConflictException } from '@nestjs/common';
 import { assertLifecycleVersion, lifecycleAudit } from './hrm-lifecycle.js';
 import type { HrmDraftRef } from './hrm-request-drafts.js';
 import { requestReasonCode } from './hrm-request-reason-input.js';
+import { approvalDetail } from './hrm-approval-detail.js';
 import {
   isAwaitingApproval,
   notifyApproversOfDirectRequest,
@@ -184,14 +185,17 @@ export async function submitHrmRequest(
     // Cách duyệt chọn theo MÃ LÝ DO của đơn (sub_type_code): đơn nghỉ dùng mã loại nghỉ; làm thêm giờ, công tác,
     // giải trình công, đổi ca dùng mã lý do trong danh mục. Không có cấu hình riêng thì dùng cấu hình chung của loại đơn.
     let subTypeCode = input.subTypeCode;
-    if (input.kind === 'leave')
-      subTypeCode = (
+    let leaveUnit: unknown;
+    if (input.kind === 'leave') {
+      const leaveType = (
         await db.query(
-          'SELECT code FROM hrm_schema.leave_types WHERE tenant_id=$1 AND id=$2',
+          'SELECT code,unit FROM hrm_schema.leave_types WHERE tenant_id=$1 AND id=$2',
           [input.tenantId, row.leave_type_id],
         )
-      ).rows[0]?.code;
-    else if (input.kind === 'custom') subTypeCode = row.type_code as string;
+      ).rows[0];
+      subTypeCode = leaveType?.code;
+      leaveUnit = leaveType?.unit;
+    } else if (input.kind === 'custom') subTypeCode = row.type_code as string;
     else if (REASON_CATALOG_KINDS.has(input.kind))
       subTypeCode = await requestReasonCode(db, input.tenantId, row.reason_id);
     const link = await prepareHrmProcedureLink(db, {
@@ -246,6 +250,7 @@ export async function submitHrmRequest(
         requestKind: input.kind,
         employeeId: input.employeeId,
         actorUserId: input.initiatedBy,
+        detail: approvalDetail(input.kind, row, leaveUnit),
       });
     return { row, link };
   });

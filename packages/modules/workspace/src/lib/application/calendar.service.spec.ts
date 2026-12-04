@@ -425,4 +425,20 @@ describe('Lịch công tác từ đơn công tác gắn dự án', () => {
     const personal = await service.range(actorOf('u1'), query);
     expect(personal.occurrences.map((o) => o.eventId)).toEqual(['e1']);
   });
+
+  it('khoảng là ngày trơn thì tính từ 0 giờ Việt Nam', async () => {
+    const store = {
+      calendar: { listCandidates: async () => [], listExceptions: async () => [] },
+    } as unknown as WorkspaceStore;
+    const service = new CalendarService(store, {} as ProjectService);
+    await expect(service.range(actorOf('u1'), { from: '2026-11-10', to: '2026-11-11' })).resolves.toMatchObject({
+      from: '2026-11-09T17:00:00.000Z',
+      to: '2026-11-10T17:00:00.000Z',
+    });
+    await expect(service.range(actorOf('u1'), { from: '2026-11-10', to: '2026-11-10' })).resolves.toMatchObject({
+      from: '2026-11-09T17:00:00.000Z',
+      to: '2026-11-10T17:00:00.000Z',
+    });
+    await expect(service.range(actorOf('u1'), { from: '2026-11-10', to: '2026-11-09' })).rejects.toThrow('Mốc kết thúc phải sau');
+  });
 });

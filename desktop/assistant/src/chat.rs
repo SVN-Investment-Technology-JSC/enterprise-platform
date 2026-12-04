@@ -168,6 +168,12 @@ pub fn visibility_message(visible: bool) -> String {
     json!({ "type": "visibility", "visible": visible }).to_string()
 }
 
+/// App → trang chat: khung chi tiết công việc bên trái đang hiện công việc nào (`None`: app vừa đóng khung, ví dụ người dùng bấm X ở
+/// trang chi tiết) để biểu tượng ở dòng công việc của trang đúng trạng thái. Trang không gửi lại tin này.
+pub fn work_detail_message(work_item_id: Option<&str>) -> String {
+    json!({ "type": "work-detail", "workItemId": work_item_id }).to_string()
+}
+
 /// Tin từ trang chat (`window.chrome.webview.postMessage(obj)`), đã kiểm dạng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
@@ -472,6 +478,14 @@ pub fn badge_text(count: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bao_trang_chat_khung_chi_tiet_da_dong() {
+        let v: Value = serde_json::from_str(&work_detail_message(None)).unwrap();
+        assert_eq!(v, json!({"type": "work-detail", "workItemId": null}));
+        let v: Value = serde_json::from_str(&work_detail_message(Some("WI-1"))).unwrap();
+        assert_eq!(v["workItemId"], "WI-1");
+    }
+
     use super::*;
 
     const BASE: &str = "https://erp.svndts.com";

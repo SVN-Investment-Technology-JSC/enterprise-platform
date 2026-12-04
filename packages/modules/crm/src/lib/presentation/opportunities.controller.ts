@@ -26,9 +26,11 @@ import type {
   UpdatePipelineCareSuggestionRequest,
   UpdateOpportunityRequest,
   UpdateStageAssigneeRequest,
+  WithOwnerName,
 } from '@enterprise-platform/contracts-crm';
 import { Body, Controller, Get, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { ActivityService } from '../application/activity.service.js';
+import { CrmPeopleService } from '../application/customer-group.service.js';
 import { LeadService } from '../application/lead.service.js';
 import { OpportunityService } from '../application/opportunity.service.js';
 import { crmActor, runCrm, type CrmRequest } from './crm-http.js';
@@ -36,11 +38,17 @@ import { crmActor, runCrm, type CrmRequest } from './crm-http.js';
 /** Cơ hội: bảng, kanban, chi tiết kèm lịch sử, chuyển giai đoạn. */
 @Controller('v1')
 export class OpportunitiesController {
-  constructor(@Inject(OpportunityService) private readonly opportunities: OpportunityService) {}
+  constructor(
+    @Inject(OpportunityService) private readonly opportunities: OpportunityService,
+    @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
+  ) {}
 
   @Get('opportunities')
-  list(@Req() request: CrmRequest, @Query() query: OpportunityListQuery): Promise<CrmPage<OpportunitySummary>> {
-    return runCrm(() => this.opportunities.list(crmActor(request), query));
+  list(@Req() request: CrmRequest, @Query() query: OpportunityListQuery): Promise<CrmPage<WithOwnerName<OpportunitySummary>>> {
+    return runCrm(async () => {
+      const actor = crmActor(request);
+      return this.people.withOwnerNames(actor, await this.opportunities.list(actor, query));
+    });
   }
 
   @Get('opportunities/by-customer')

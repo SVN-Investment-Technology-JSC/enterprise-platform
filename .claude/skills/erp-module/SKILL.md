@@ -66,10 +66,18 @@ chính phân hệ, cần sửa:
    `module-tint.ts`, bật cho tenant ở `apps/web/src/app/platform/tenants/[tenantId]/tenant-entitlements.tsx`.
 8. `pnpm install` (lockfile) và `pnpm nx sync` (reference trong `tsconfig.json`).
 
-## Thao tác cho Trợ lý Savina
+## Trợ lý Savina
 
-Gói `@enterprise-platform/contracts-assistant` mới có chuẩn khai báo (`defineAssistantActions`). Phần khung ERP mở popup
-theo khai báo chưa làm, nên chưa phân hệ nào cần khai báo.
+Phân hệ chỉ khai báo, không viết prompt. Khuôn ở `@enterprise-platform/contracts-assistant` (xem README của gói), khai báo
+ở `packages/contracts/<m>/src/lib`, mẫu là HRM:
+
+- Thao tác (`assistant-actions.ts`, `defineAssistantActions`): Trợ lý điền sẵn bản nháp, form của phân hệ hiện ở trang
+  `/modules/<m>/assistant/form` để người dùng xem và lưu.
+- Bản tóm tắt (`assistant-briefs.ts`, `defineAssistantBriefs`): Trợ lý gom một danh sách dài thành nhóm. Chỉ khai ở `model`
+  những ô cần cho việc gom.
+
+Gắn vào API bằng `assistantActionsController('<m>', ACTIONS, undefined, BRIEFS)`. Spec của phân hệ gọi
+`assistantActionProblems` và `assistantBriefProblems`. Quyền dùng khoá có sẵn, không tạo khoá riêng cho Trợ lý.
 
 ## Kiểm trước khi mở PR
 

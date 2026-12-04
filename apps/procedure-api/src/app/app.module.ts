@@ -1,4 +1,8 @@
-import { PROCEDURE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  PROCEDURE_ASSISTANT_ACTIONS,
+  PROCEDURE_ASSISTANT_READS,
+  PROCEDURE_ASSISTANT_SUMMARIES,
+} from '@enterprise-platform/contracts-procedure-engine';
 import { ProcedureEngineModule } from '@enterprise-platform/module-procedure-engine';
 import { assistantActionsController } from '@enterprise-platform/platform-module-access';
 import { Module } from '@nestjs/common';
@@ -17,7 +21,10 @@ import { TenantInventoryCatalogClient } from './tenant-inventory-catalog.client'
     AppController,
     ProcedureIntegrationController,
     ProcedureDataImportController,
-    assistantActionsController('procedure-engine', PROCEDURE_ASSISTANT_ACTIONS),
+    assistantActionsController('procedure-engine', PROCEDURE_ASSISTANT_ACTIONS, undefined, {
+      reads: PROCEDURE_ASSISTANT_READS,
+      summaries: PROCEDURE_ASSISTANT_SUMMARIES,
+    }),
   ],
   providers: [
     AppService,

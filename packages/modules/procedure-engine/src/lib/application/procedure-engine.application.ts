@@ -9,6 +9,8 @@ import {
 import {
   PROCEDURE_HISTORY_DEFAULT_LIMIT,
   PROCEDURE_HISTORY_MAX_LIMIT,
+  PROCEDURE_INSTANCE_ROWS_MAX,
+  type ProcedureInstanceRowsResponse,
   type ProcedureHistoryPage,
   type ProcedureHistoryQuery,
   PROCEDURE_INVENTORY_SOURCE_TYPE,
@@ -123,6 +125,7 @@ import {
 } from '../domain/procedure-comment.js';
 import {
   buildInstanceProgress,
+  buildInstanceRow,
   buildInstanceStatusEntry,
   buildInstanceStepOverview,
   instanceSequence,
@@ -4266,8 +4269,12 @@ export class ProcedureEngineApplication {
    * qua state trong bộ nhớ: quản trị can thiệp xem tất cả, người khác xem hồ sơ mình khởi tạo hoặc có tên ở một bước
    * (đúng luật `isProcedureParticipant`). Hồ sơ trả về chỉ đọc.
    */
-  async listHistory(actor: ProcedureActor, query: ProcedureHistoryQuery = {}): Promise<ProcedureHistoryPage> {
-    const limit = clampInteger(query.limit, PROCEDURE_HISTORY_DEFAULT_LIMIT, 1, PROCEDURE_HISTORY_MAX_LIMIT);
+  async listHistory(
+    actor: ProcedureActor,
+    query: ProcedureHistoryQuery = {},
+    maxLimit = PROCEDURE_HISTORY_MAX_LIMIT,
+  ): Promise<ProcedureHistoryPage> {
+    const limit = clampInteger(query.limit, PROCEDURE_HISTORY_DEFAULT_LIMIT, 1, maxLimit);
     const offset = clampInteger(query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     if (query.status !== undefined && !['running', 'completed', 'cancelled', 'all'].includes(query.status)) {
       throw new ProcedureEngineError('validation', 'Trạng thái lọc lịch sử không hợp lệ.');
@@ -4295,6 +4302,38 @@ export class ProcedureEngineApplication {
       offset,
       limit,
       counts: rows.counts,
+    };
+  }
+
+  /**
+   * Tra cứu hồ sơ người gọi được xem, gồm cả lịch sử 1Office, mỗi hồ sơ một dòng (Trợ lý đọc). Không có đơn nhân sự: tên
+   * quy trình của đơn có thể là loại nghỉ.
+   */
+  async listInstanceRows(
+    actor: ProcedureActor,
+    query: Pick<ProcedureHistoryQuery, 'status' | 'q' | 'from' | 'to'>,
+  ): Promise<ProcedureInstanceRowsResponse> {
+    const limit = PROCEDURE_INSTANCE_ROWS_MAX;
+    const history = await this.listHistory(actor, { ...query, limit }, limit);
+    const text = query.q?.trim().normalize('NFC').toLowerCase() ?? '';
+    const from = query.from && vietnamDayStart(query.from, 'from');
+    const before = query.to && vietnamDayStart(query.to, 'to', 1);
+    const matched = (await this.store.read(actor.tenantId)).instances.filter(
+      (instance) =>
+        instance.sourceType !== 'hrm_request' &&
+        isProcedureParticipant(instance, actor) &&
+        matchesInstanceTab(instance.status, query.status) &&
+        [instance.code, instance.title, instance.definitionName].some((value) => value.toLowerCase().includes(text)) &&
+        (!from || instance.startedAt >= from) &&
+        (!before || instance.startedAt < before),
+    );
+    const now = this.clock.now();
+    return {
+      items: [...matched, ...history.items]
+        .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
+        .slice(0, limit)
+        .map((instance) => buildInstanceRow(instance, now)),
+      total: matched.length + history.total,
     };
   }
 
@@ -5767,6 +5806,12 @@ export class ProcedureEngineApplication {
     };
     return labels[action];
   }
+}
+
+/** Hồ sơ thuộc tab `tab`; `cancelled` gồm mọi hồ sơ dừng giữa chừng (từ chối, huỷ, huỷ hiệu lực). */
+function matchesInstanceTab(status: ProcedureInstance['status'], tab: ProcedureHistoryQuery['status'] = 'all'): boolean {
+  if (tab === 'cancelled') return status !== 'running' && status !== 'completed';
+  return tab === 'all' || status === tab;
 }
 
 /** Số nguyên trong [min, max]; thiếu hay không phải số thì lấy `fallback`. */

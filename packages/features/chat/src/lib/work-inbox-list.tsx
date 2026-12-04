@@ -1,7 +1,7 @@
 'use client';
 
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { AtSign, BellOff, Briefcase, CheckCheck, FolderOpen, PanelLeftOpen, Pin, Search } from 'lucide-react';
+import { AtSign, BellOff, Briefcase, CheckCheck, ExternalLink, FolderOpen, Pin, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { shortTime } from './chat-model';
 import { useChat } from './chat-context';
@@ -213,7 +213,7 @@ export function WorkInboxList() {
                       detail.toggle(item.workItemId);
                     }}
                   >
-                    <PanelLeftOpen aria-hidden="true" />
+                    <ExternalLink aria-hidden="true" />
                   </button>
                 ) : undefined
               }

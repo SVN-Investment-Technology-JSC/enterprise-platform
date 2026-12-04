@@ -7,7 +7,6 @@ import type {
   QualityStatus,
   ReservationStatus,
   SerialMovementType,
-  SerialStockState,
   TransactionType,
   WarehouseType,
 } from '@enterprise-platform/contracts-inventory';
@@ -16,6 +15,8 @@ import {
   formatDateTime as formatSharedDateTime,
   formatQuantityVn,
 } from '@enterprise-platform/shared-ui';
+
+export { QUALITY_STATUS_LABEL, SERIAL_STOCK_STATE_LABEL } from '@enterprise-platform/contracts-inventory';
 
 /**
  * Mọi nhãn tiếng Việt của module Kho gom về một chỗ. Trước đây chỉ AssetType được
@@ -35,22 +36,6 @@ export const ASSET_STATUS_LABEL: Readonly<Record<AssetStatus, string>> = {
   STOPPED: 'Đang dừng',
   MAINTENANCE: 'Đang bảo trì',
   DISPOSED: 'Đã thanh lý',
-};
-
-/** Trạng thái chất lượng của lô và serial; chỉ hàng Đạt tính vào tồn khả dụng. */
-export const QUALITY_STATUS_LABEL: Readonly<Record<QualityStatus, string>> = {
-  PASSED: 'Đạt',
-  QUARANTINE: 'Cách ly',
-  DEFECTIVE: 'Lỗi',
-  PENDING_INSPECTION: 'Chờ kiểm định',
-};
-
-/** Serial nằm ở đâu theo sổ kho. Không có giá trị nghĩa là mới khai ở danh mục, chưa vào kho. */
-export const SERIAL_STOCK_STATE_LABEL: Readonly<Record<SerialStockState, string>> = {
-  IN_STOCK: 'Trong kho',
-  ISSUED: 'Đã xuất',
-  IN_TRANSIT: 'Đang chuyển',
-  SCRAPPED: 'Đã huỷ',
 };
 
 /** Mỗi dòng vòng đời của serial, nói theo việc đã xảy ra. */

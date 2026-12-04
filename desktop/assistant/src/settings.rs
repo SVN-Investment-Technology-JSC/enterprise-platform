@@ -44,6 +44,9 @@ pub struct Settings {
     pub bubble: Option<BubblePlace>,
     /// Cỡ khung đã nhớ theo màn hình + DPI (`geometry::panel_key`).
     pub panel_sizes: BTreeMap<String, PanelSize>,
+    /// Phần bề ngang dành cho khung chi tiết công việc (0..1) sau lần người dùng kéo thanh chia gần nhất. Không có: mặc định
+    /// (`split::DETAIL_RATIO_DEFAULT`, chi tiết nhận phần lớn).
+    pub detail_ratio: Option<f64>,
     /// Phiên bản của lần chạy trước (để hiện "Đã cập nhật trợ lý lên bản X" một lần sau khi tự cập nhật).
     pub last_run_version: Option<String>,
     /// Bản mới nhất đã thử cài (chống vòng lặp: bộ cài tải về không cài được/không mới hơn thì không thử lại bản đó tự động).
@@ -65,6 +68,7 @@ impl Default for Settings {
             shake: true,
             bubble: None,
             panel_sizes: BTreeMap::new(),
+            detail_ratio: None,
             last_run_version: None,
             update_attempted: None,
         }

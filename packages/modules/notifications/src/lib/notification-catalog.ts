@@ -45,6 +45,35 @@ const PROJECT_STATUS_TEXT: Readonly<Record<string, string>> = {
   cancelled: 'Đã huỷ',
 };
 
+/** Tên loại đơn HRM; khoá là `requestKind` do trigger `record_request_event` ghi. */
+const HRM_REQUEST_TEXT: Readonly<Record<string, string>> = {
+  LEAVE: 'Đơn nghỉ phép',
+  OT: 'Đơn làm thêm giờ',
+  BUSINESS_TRIP: 'Đơn công tác',
+  SHIFT_CHANGE: 'Đơn đổi ca',
+  ATTENDANCE: 'Đơn chỉnh sửa chấm công',
+  PROFILE: 'Đơn chỉnh sửa hồ sơ',
+  ADVANCE: 'Đơn tạm ứng lương',
+};
+
+/** Trạng thái đơn HRM trong câu báo người gửi. */
+const HRM_REQUEST_STATUS_TEXT: Readonly<Record<string, string>> = {
+  PENDING: 'đang chờ phê duyệt',
+  PEER_CONFIRMED: 'đã được đồng nghiệp xác nhận, đang chờ phê duyệt',
+  APPROVED: 'đã được phê duyệt',
+  REJECTED: 'đã bị từ chối',
+  CANCELLED: 'đã được hủy',
+  DISBURSED: 'đã được giải ngân',
+  REPAID: 'đã được thu hồi đủ',
+};
+
+/** "Đơn làm thêm giờ của bạn đã được phê duyệt." Loại đơn hay trạng thái lạ thì dùng câu chung, không in mã. */
+function hrmRequestStatusBody(payload: Payload): string {
+  const subject = HRM_REQUEST_TEXT[text(payload, 'requestKind', '')] ?? 'Đơn';
+  const status = HRM_REQUEST_STATUS_TEXT[text(payload, 'status', '')] ?? 'đã đổi trạng thái';
+  return `${subject} của bạn ${status}.`;
+}
+
 const VIETNAM_TIME =new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
   day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -1127,7 +1156,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     actorField: 'actorUserId',
     template: ({ payload, event }) => ({
       title: 'Trạng thái yêu cầu đã thay đổi',
-      body: text(payload, 'summary', `Yêu cầu hiện ở trạng thái ${text(payload, 'status', 'mới')}.`),
+      body: text(payload, 'summary', hrmRequestStatusBody(payload)),
       deepLink: `/hrm/requests/${id(payload, 'requestId')}`,
       sourceType: 'hrm_request',
       // Trigger chỉ phát khi trạng thái thật sự đổi, nên mỗi sự kiện là một thông báo riêng. Khoá chỉ theo

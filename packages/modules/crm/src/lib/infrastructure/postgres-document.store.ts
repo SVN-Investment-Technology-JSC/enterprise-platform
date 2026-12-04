@@ -6,6 +6,8 @@ import type {
   CrmDocumentFolder,
   CrmDocumentType,
   CrmDocumentVersion,
+  CrmPage,
+  CustomerRecord,
   DocumentListQuery,
 } from '@enterprise-platform/contracts-crm';
 import type { PoolClient } from 'pg';
@@ -24,7 +26,7 @@ import { writeAuditLog } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { opportunityScopeSql } from './opportunity-scope-sql.js';
 import { ownerScopeSql, type ScopeSqlFragment } from './owner-scope-sql.js';
-import { constraintViolation, toIso } from './sql-helpers.js';
+import { SqlConditions, constraintViolation, cursorAt, pagedList, toIso } from './sql-helpers.js';
 
 /** Bảng của từng loại đối tượng gắn tài liệu và cách lọc phạm vi dữ liệu. */
 const ENTITY_TABLES: Readonly<Record<CrmDocumentEntityType, { table: string; scope: 'owner' | 'opportunity' | 'quote' }>> = {
@@ -36,6 +38,13 @@ const ENTITY_TABLES: Readonly<Record<CrmDocumentEntityType, { table: string; sco
   sales_order: { table: 'sales_orders', scope: 'owner' },
   warranty_case: { table: 'warranty_cases', scope: 'owner' },
 };
+
+/** Điều kiện phạm vi dữ liệu trên bảng đối tượng (bí danh `e`). */
+function entityScopeSql(target: { scope: 'owner' | 'opportunity' | 'quote' }, scope: CrmDataScope, firstParam: number): ScopeSqlFragment {
+  if (target.scope === 'opportunity') return opportunityScopeSql(scope, 'e.owner_user_id', 'e.id', firstParam);
+  if (target.scope === 'quote') return opportunityScopeSql(scope, 'e.owner_user_id', 'e.opportunity_id', firstParam);
+  return ownerScopeSql(scope, 'e.owner_user_id', firstParam);
+}
 
 interface DocumentRow {
   id: string;
@@ -186,10 +195,7 @@ export class PostgresDocumentStore implements DocumentStore {
     entityId: string,
   ): Promise<boolean> {
     const target = ENTITY_TABLES[entityType];
-    let fragment: ScopeSqlFragment;
-    if (target.scope === 'opportunity') fragment = opportunityScopeSql(scope, 'e.owner_user_id', 'e.id', 2);
-    else if (target.scope === 'quote') fragment = opportunityScopeSql(scope, 'e.owner_user_id', 'e.opportunity_id', 2);
-    else fragment = ownerScopeSql(scope, 'e.owner_user_id', 2);
+    const fragment = entityScopeSql(target, scope, 2);
     const pool = await this.database.pool(tenantId);
     // `table` lấy từ bảng hằng ở trên, không bao giờ từ dữ liệu người dùng.
     const result = await pool.query(
@@ -221,6 +227,40 @@ export class PostgresDocumentStore implements DocumentStore {
       params,
     );
     return result.rows.map(toDocument);
+  }
+
+  async listCustomerDocuments(
+    tenantId: string,
+    scope: CrmDataScope,
+    filter: { readonly page: number; readonly limit: number; readonly includeInternal: boolean },
+  ): Promise<CrmPage<CustomerRecord>> {
+    const where = new SqlConditions();
+    // Lead chưa là khách nên không có ở đây.
+    const owners = (Object.keys(ENTITY_TABLES) as CrmDocumentEntityType[])
+      .filter((type) => type !== 'lead')
+      .map((type) => {
+        const target = ENTITY_TABLES[type];
+        const fragment = entityScopeSql(target, scope, where.params.length + 1);
+        where.params.push(...fragment.params);
+        return `SELECT '${type}' AS type, e.id, ${type === 'customer' ? 'e.id' : 'e.customer_id'} AS customer_id
+                  FROM crm_schema.${target.table} e WHERE ${fragment.sql}`;
+      });
+    if (!filter.includeInternal) where.add(`d.audience <> 'internal'`);
+    return pagedList<{ id: string; name: string; customer_name: string; created_at: Date; cursor_at: string }, CustomerRecord>(
+      await this.database.pool(tenantId),
+      where,
+      {
+        columns: `d.id, d.name, c.name AS customer_name, d.created_at, ${cursorAt('d.created_at')} AS cursor_at`,
+        from: `FROM crm_schema.documents d
+          JOIN (${owners.join(' UNION ALL ')}) o ON o.type = d.entity_type AND o.id = d.entity_id
+          JOIN crm_schema.customers c ON c.id = o.customer_id`,
+        orderBy: 'd.created_at DESC, d.id DESC',
+        atColumn: 'd.created_at',
+        idColumn: 'd.id',
+      },
+      filter,
+      (row) => ({ kind: 'document', customerName: row.customer_name, name: row.name, date: row.created_at.toISOString() }),
+    );
   }
 
   async findDocument(tenantId: string, documentId: string): Promise<CrmDocument | null> {

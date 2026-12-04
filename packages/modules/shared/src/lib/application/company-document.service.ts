@@ -6,6 +6,7 @@ import {
   SHARED_DOCUMENT_KINDS,
   SHARED_DOCUMENT_MAX_BYTES,
   SHARED_DOCUMENT_STATUSES,
+  SHARED_LAUNCH_URL,
   SHARED_MAX_FOLDER_DEPTH,
   SHARED_PRESIGNED_URL_TTL_SECONDS,
   SHARED_PREVIEWABLE_CONTENT_TYPES,
@@ -79,6 +80,8 @@ export function sharedObjectStorage(): S3ObjectStorage {
 const SEARCH_LIMIT = 200;
 const FOLDER_LIMIT = 5000;
 
+const folderUrl = (folderId: string) => `${SHARED_LAUNCH_URL}#library/${folderId}`;
+
 /**
  * Tài liệu công ty.
  *
@@ -114,7 +117,13 @@ export class CompanyDocumentService {
       this.store.folders.list(actor.tenantId),
       this.access.forActor(actor),
     ]);
-    return sortFolders(withAccess(folders, access));
+    const visible = withAccess(folders, access);
+    const paths = folderPaths(visible);
+    return sortFolders(visible).map((folder) => ({
+      ...folder,
+      folderPath: paths.get(folder.id),
+      launchUrl: folderUrl(folder.id),
+    }));
   }
 
   /**
@@ -277,7 +286,7 @@ export class CompanyDocumentService {
     const paths = folderPaths(visible);
     return rows
       .filter((row) => canSee(actor, row, access.roleOf(row.folderId)))
-      .map((row) => ({ ...row, folderPath: paths.get(row.folderId) ?? '' }));
+      .map((row) => ({ ...row, folderPath: paths.get(row.folderId) ?? '', launchUrl: folderUrl(row.folderId) }));
   }
 
   async detail(actor: SharedActor, documentId: string): Promise<SharedDocumentDetail> {

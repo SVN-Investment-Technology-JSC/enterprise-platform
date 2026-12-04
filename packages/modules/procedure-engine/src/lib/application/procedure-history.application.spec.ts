@@ -147,6 +147,44 @@ describe('Hồ sơ lịch sử 1Office (chỉ xem, ngoài máy chạy quy trình
     expect((await application.listHistory(admin, { limit: 1000 })).limit).toBe(100);
   });
 
+  it('tra cứu hồ sơ gộp hồ sơ đang chạy ở ERP và lịch sử; bỏ đơn nhân sự; có bước, người đang chờ và quá hạn', async () => {
+    const { store, application } = setup();
+    const running = historyInstance('e1', 'running', '2026-11-25T02:00:00.000Z', requester.userId, { performer: accountant.userId });
+    await store.transaction(TENANT, (state) => {
+      state.instances.push(
+        { ...running, sourceType: 'manual', steps: [{ ...running.steps[0], slaDueAt: '2026-11-26T02:00:00.000Z' }] },
+        { ...running, id: 'e2', code: 'HR-1', sourceType: 'hrm_request' },
+      );
+    });
+    const all = await application.listInstanceRows(requester, {});
+    expect(all.total).toBe(3);
+    expect(all.items.map((row) => row.code)).toEqual(['1O-e1', '1O-h2', '1O-h1']);
+    expect(all.items[0]).toMatchObject({
+      status: 'running', initiatorName: 'Người tạo', currentStepName: 'Kế toán kiểm tra', currentAssigneeName: 'Kế toán', sla: 'breached',
+    });
+    expect(all.items[1].currentStepName).toBeUndefined();
+    const codes = async (query: Parameters<typeof application.listInstanceRows>[1]) =>
+      (await application.listInstanceRows(requester, query)).items.map((row) => row.code);
+    expect(await codes({ status: 'running' })).toEqual(['1O-e1']);
+    expect(await codes({ status: 'cancelled' })).toEqual(['1O-h2']);
+    expect(await codes({ q: 'THANH TOÁN E1' })).toEqual(['1O-e1']);
+    expect(await codes({ from: '2026-11-01' })).toEqual(['1O-e1']);
+    expect((await application.listInstanceRows(outsider, {})).total).toBe(0);
+  });
+
+  it('tra cứu đọc hết hơn 100 hồ sơ lịch sử đang chạy, kể cả hồ sơ chờ lâu nhất', async () => {
+    const { store, application } = setup();
+    store.seedHistory(
+      TENANT,
+      Array.from({ length: 150 }, (_, index) =>
+        historyInstance(`r${index}`, 'running', new Date(Date.UTC(2026, 0, 1, index)).toISOString(), requester.userId, { performer: accountant.userId }),
+      ),
+    );
+    const { items, total } = await application.listInstanceRows(requester, { status: 'running' });
+    expect([items.length, total]).toEqual([150, 150]);
+    expect(items[149].code).toBe('1O-r0');
+  });
+
   it('báo lỗi nhập với tab, cách sắp xếp hoặc ngày không hợp lệ', async () => {
     const { application } = setup();
     await expect(application.listHistory(admin, { status: 'paused' as never })).rejects.toMatchObject({ code: 'validation' });

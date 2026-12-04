@@ -8,8 +8,10 @@ import type { ColumnType } from 'antd/es/table';
 import type { SorterResult } from 'antd/es/table/interface';
 import { Popconfirm, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, MonthPickerInput } from '@enterprise-platform/shared-ui/date-picker';
+import { assistantActionKeys, useAssistantSaved } from '@enterprise-platform/feature-module-shell';
 import { ContextMenu, anchorFromElement, anchorFromMouse, isMenuKey, type MenuAnchor, type MenuEntry } from '@enterprise-platform/feature-shared';
 import {
+  FINANCE_ASSISTANT_ACTIONS,
   FINANCE_BULK_SKIP_REASON_LABELS,
   FINANCE_VOUCHER_DISPLAY_STATUSES,
   FINANCE_VOUCHER_STATUS_LABELS,
@@ -257,6 +259,7 @@ export default function VoucherListScreen({ kind }: { kind: FinanceVoucherKind }
   useEffect(() => {
     void load();
   }, [load]);
+  useAssistantSaved(assistantActionKeys(FINANCE_ASSISTANT_ACTIONS), () => void load());
 
   async function runPendingAction() {
     if (!pendingAction) return;

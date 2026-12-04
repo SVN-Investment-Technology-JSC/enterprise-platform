@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
-use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, parse_bridge, BridgeMessage, ChatTab, ChatTarget};
+use erp_assistant::chat::{case_path, case_web_link, chat_path, detail_path, parse_bridge, work_detail_message, BridgeMessage, ChatTab, ChatTarget};
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
 use erp_assistant::geometry::{
@@ -20,10 +20,10 @@ use erp_assistant::model::{link_url, APP_VERSION, DEFAULT_BASE_URL};
 use erp_assistant::panel::{ui_payload, ChatView, Panel, PanelEffect, PanelEvent, Tab};
 use erp_assistant::secret::Secret;
 use erp_assistant::shake::{Context as ShakeContext, Counts, ShakeGate};
-use erp_assistant::split::{collapse_rect, fit_detail, plan_expand};
+use erp_assistant::split::{collapse_rect, detail_ratio, drag_detail, ease_out, fit_detail, plan_expand, ratio_of, slide_width, split_gap, tween_rect, SPLIT_ANIM_MS};
 use erp_assistant::system::{RuntimeState, EXIT_UNSUPPORTED_WINDOWS, EXIT_WEBVIEW2_MISSING};
 use erp_assistant::update::{installer_args, UpdateTiming};
-use tao::event::{Event, StartCause, WindowEvent};
+use tao::event::{ElementState, Event, MouseButton as PointerButton, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tray_icon::menu::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -149,8 +149,27 @@ struct App {
     placing: bool,
     /// Cỡ vừa tự đặt: sự kiện Resized tới sau (tao gom lại) với đúng cỡ này không phải do người dùng kéo, nên không ghi nhớ cỡ.
     expected_size: Option<((i32, i32), Instant)>,
+    /// Thanh chia khung chi tiết | chat: vị trí chuột gần nhất trong vùng khách, đang trỏ vào thanh chia, và đang kéo (độ lệch chỗ nắm).
+    pointer: (i32, i32),
+    split_hover: bool,
+    split_drag: Option<i32>,
+    /// Hiệu ứng nới/thu cửa sổ khi mở/đóng khung chi tiết đang chạy.
+    anim: Option<SplitAnim>,
     hook: HWINEVENTHOOK,
 }
+
+/// Hiệu ứng mở/đóng khung chi tiết: cửa sổ đi từ `from` tới `to` (cạnh phải đứng yên), trang chi tiết bề rộng `full` trượt vào/ra.
+#[derive(Debug, Clone, Copy)]
+struct SplitAnim {
+    from: Rect,
+    to: Rect,
+    full: i32,
+    opening: bool,
+    start: Instant,
+}
+
+/// Khoảng giữa hai khung hình của hiệu ứng (~60 hình/giây; bộ hẹn giờ của Windows có thể thưa hơn, hiệu ứng tính theo thời gian thật).
+const ANIM_FRAME: Duration = Duration::from_millis(15);
 
 impl App {
     fn snapshot(&self) -> Snapshot {
@@ -265,33 +284,172 @@ impl App {
         self.placing = false;
     }
 
+    /// Chuột di trong vùng khách của khung (chỉ tới được chỗ không có WebView: thanh chia, dải viền trên; khi đang kéo thì mọi chỗ vì
+    /// cửa sổ giữ chuột). Đang kéo: đổi bề rộng khung chi tiết theo chuột; không thì đổi con trỏ khi trỏ vào thanh chia.
+    fn split_pointer(&mut self, x: i32, y: i32) {
+        self.pointer = (x, y);
+        if let Some(grab) = self.split_drag {
+            let Some(window) = &mut self.panel_window else { return };
+            let Some(detail_w) = drag_detail(x - grab, window.size().0, window.scale()) else { return };
+            if detail_w != window.detail_w() {
+                window.set_detail_w(detail_w);
+                let view = self.chat_view(&self.snapshot());
+                if let Some(window) = &self.panel_window {
+                    window.relayout(&self.panel, &view);
+                }
+            }
+            return;
+        }
+        let view = self.chat_view(&self.snapshot());
+        let hover = self.panel_window.as_ref().and_then(|w| w.splitter(&self.panel, &view)).is_some_and(|r| r.contains(x, y));
+        if hover != self.split_hover {
+            self.split_hover = hover;
+            if let Some(window) = &self.panel_window {
+                window.set_split_cursor(hover);
+            }
+        }
+    }
+
+    /// Nhấn chuột trái trên thanh chia: bắt đầu kéo (nhớ độ lệch so với mép trái thanh để thanh không nhảy).
+    fn split_press(&mut self) {
+        if !self.split_hover {
+            return;
+        }
+        let Some(window) = &self.panel_window else { return };
+        self.split_drag = Some(self.pointer.0 - window.detail_w());
+    }
+
+    /// Thả chuột sau khi kéo: nhớ tỉ lệ cho lần mở sau.
+    fn split_release(&mut self) {
+        if self.split_drag.take().is_none() {
+            return;
+        }
+        if let Some(window) = &mut self.panel_window {
+            let ratio = ratio_of(window.size().0, window.detail_w(), window.scale());
+            window.set_ratio(ratio);
+            self.core.send(Command::SaveDetailRatio(ratio));
+        }
+        let (x, y) = self.pointer;
+        self.split_hover = false;
+        self.split_pointer(x, y);
+        if !self.split_hover {
+            if let Some(window) = &self.panel_window {
+                window.set_split_cursor(false);
+            }
+        }
+    }
+
     /// Đưa cửa sổ về đúng dạng một/hai khung: hai khung khi tab Chat công việc đã chọn công việc, người dùng không ẩn khung chi tiết
     /// và app đã giao địa chỉ trang chi tiết (không chờ trang báo `ready`); chỉ khi khung đang hiện (cửa sổ ẩn thì lần mở sau tính lại).
+    /// Cửa sổ nới sang trái / thu về bằng hiệu ứng ngắn (`SPLIT_ANIM_MS`), trang chi tiết trượt vào/ra; Windows tắt hiệu ứng thì đặt thẳng.
     fn sync_detail(&mut self) {
         let Some(window) = &self.panel_window else { return };
         let want = self.panel.detail_open(window.detail_started()) && window.is_visible();
+        if let Some(anim) = self.anim {
+            if anim.opening == want {
+                return;
+            }
+            // Đổi ý giữa chừng (bấm X ngay khi đang mở...): về cuối hiệu ứng đang chạy rồi làm chiều ngược lại.
+            self.finish_anim();
+        }
+        let Some(window) = &self.panel_window else { return };
         let is_open = window.detail_w() > 0;
         if want == is_open {
             return;
         }
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
         let rect = window.rect();
+        let animate = winsys::animations_enabled();
         if want {
             // Mở rộng sang TRÁI, giữ cạnh phải, kẹp trong vùng làm việc.
-            let Some(plan) = plan_expand(rect, &monitor) else { return };
+            let ratio = detail_ratio(self.core.settings().detail_ratio);
+            let Some(plan) = plan_expand(rect, &monitor, ratio) else { return };
             self.flush_size();
             if let Some(window) = &mut self.panel_window {
-                window.begin_split(plan.detail_w, plan.window.w, rect.w);
+                window.begin_split(plan.detail_w, plan.window.w, rect.w, ratio);
             }
-            self.place_panel(plan.window);
+            if animate {
+                self.start_anim(SplitAnim { from: rect, to: plan.window, full: plan.detail_w, opening: true, start: Instant::now() });
+            } else {
+                self.place_panel(plan.window);
+                if let Some(window) = &self.panel_window {
+                    window.lock_split_min();
+                }
+            }
         } else {
             let (detail_w, expanded_total, chat_before) = (window.detail_w(), window.expanded_total(), window.chat_before());
             self.flush_size();
             let target = collapse_rect(rect, detail_w, expanded_total, chat_before, &monitor);
-            if let Some(window) = &mut self.panel_window {
+            if animate {
+                if let Some(window) = &self.panel_window {
+                    window.unlock_split_min();
+                }
+                self.start_anim(SplitAnim { from: rect, to: target, full: detail_w, opening: false, start: Instant::now() });
+            } else {
+                if let Some(window) = &mut self.panel_window {
+                    window.end_split();
+                }
+                self.place_panel(target);
+            }
+        }
+    }
+
+    fn start_anim(&mut self, anim: SplitAnim) {
+        if let Some(window) = &mut self.panel_window {
+            window.set_slide(Some(anim.full));
+        }
+        self.anim = Some(anim);
+        self.step_anim();
+    }
+
+    /// Một khung hình: đặt chỗ + cỡ cửa sổ trong một lần gọi, rồi đặt lại vùng các WebView (trang chi tiết giữ bề rộng, chỉ trượt).
+    fn step_anim(&mut self) {
+        let Some(anim) = self.anim else { return };
+        let t = anim.start.elapsed().as_secs_f64() * 1000.0 / SPLIT_ANIM_MS as f64;
+        if t >= 1.0 {
+            self.finish_anim();
+            return;
+        }
+        let e = ease_out(t);
+        let rect = tween_rect(anim.from, anim.to, e);
+        let view = self.chat_view(&self.snapshot());
+        self.placing = true;
+        if let Some(window) = &mut self.panel_window {
+            window.set_detail_w(slide_width(anim.full, e, anim.opening));
+            window.place_frame(rect);
+            window.relayout(&self.panel, &view);
+        }
+        self.placing = false;
+    }
+
+    /// Hiệu ứng xong (hoặc bị cắt ngang): đặt đúng trạng thái cuối.
+    fn finish_anim(&mut self) {
+        let Some(anim) = self.anim.take() else { return };
+        let view = self.chat_view(&self.snapshot());
+        self.expected_size = Some(((anim.to.w.max(1), anim.to.h.max(1)), Instant::now() + Duration::from_secs(2)));
+        self.placing = true;
+        if let Some(window) = &mut self.panel_window {
+            window.set_slide(None);
+            if anim.opening {
+                window.set_detail_w(anim.full);
+            } else {
                 window.end_split();
             }
-            self.place_panel(target);
+            window.place_frame(anim.to);
+            if anim.opening {
+                window.lock_split_min();
+            }
+            window.relayout(&self.panel, &view);
+        }
+        self.placing = false;
+    }
+
+    /// Bỏ hiệu ứng đang chạy (khung bị thu/ẩn): không đặt cỡ gì thêm.
+    fn cancel_anim(&mut self) {
+        if self.anim.take().is_some() {
+            if let Some(window) = &mut self.panel_window {
+                window.set_slide(None);
+            }
         }
     }
 
@@ -424,7 +582,8 @@ impl App {
                 if !window.is_visible() {
                     if let Some(rect) = rect {
                         // Mở lại luôn bắt đầu ở dạng một khung; cần khung chi tiết thì `sync_detail` mở rộng ngay sau đó.
-                        if window.detail_w() > 0 {
+                        if self.anim.is_some() || window.detail_w() > 0 {
+                            self.cancel_anim();
                             if let Some(window) = &mut self.panel_window {
                                 window.end_split();
                             }
@@ -439,6 +598,7 @@ impl App {
         }
         if effect.hide {
             // Ghi cỡ (phần khung chat) rồi về dạng một khung; lần mở sau đặt lại cạnh biểu tượng.
+            self.cancel_anim();
             self.flush_size();
             if let Some(window) = &mut self.panel_window {
                 window.hide();
@@ -485,14 +645,16 @@ impl App {
     }
 
     fn toggle_large(&mut self) {
+        self.finish_anim();
         let Some(window) = &self.panel_window else { return };
         let Some(monitor) = winsys::monitor_of_window(window.hwnd()) else { return };
         let saved = self.core.settings().panel_sizes.get(&panel_key(&monitor)).copied();
         let (state, size) = toggle_large(saved.as_ref(), window.chat_size(), &monitor);
         self.core.send(Command::SavePanelSize { key: panel_key(&monitor), size: state });
-        // Đang hai khung: cửa sổ = khung chat + khung chi tiết (cỡ lớn là tổng cả hai).
+        // Đang hai khung: cửa sổ = khung chat + thanh chia + khung chi tiết (cỡ lớn là tổng cả hai).
         let detail_w = window.detail_w();
-        let total_w = if detail_w > 0 && !state.maximized { size.0 + detail_w } else { size.0 };
+        let (ratio, scale) = (window.ratio(), window.scale());
+        let total_w = if detail_w > 0 && !state.maximized { size.0 + detail_w + split_gap(scale) } else { size.0 };
         let size = (total_w.min(erp_assistant::geometry::panel_max(&monitor).0), size.1);
         // Cỡ lớn: neo về phía có chỗ cạnh biểu tượng, không tràn ra ngoài màn hình.
         let rect = match &self.bubble {
@@ -500,8 +662,11 @@ impl App {
             None => monitor.work.clamp(Rect::new(window.rect().x, window.rect().y, size.0, size.1)),
         };
         if detail_w > 0 {
+            // Chia lại theo tỉ lệ đang dùng (sự kiện Resized sắp tới là do app đặt nên không tự chia lại).
+            let detail_w = fit_detail(rect.w, ratio, scale).unwrap_or(detail_w);
             if let Some(window) = &mut self.panel_window {
-                window.retarget_split(rect.w, (rect.w - detail_w).max(1));
+                window.set_detail_w(detail_w);
+                window.retarget_split(rect.w, (rect.w - detail_w - split_gap(scale)).max(1));
             }
         }
         self.place_panel(rect);
@@ -766,7 +931,7 @@ impl App {
     }
 
     /// Tin/việc của khung chi tiết công việc (bên trái tab Chat công việc).
-    fn on_detail(&mut self, request: RemoteRequest) {
+    fn on_detail(&mut self, target: &EventLoopWindowTarget<UserEvent>, request: RemoteRequest) {
         match request {
             RemoteRequest::Message(json) => match parse_bridge(&json) {
                 Some(BridgeMessage::Ready) => {
@@ -778,6 +943,16 @@ impl App {
                 }
                 Some(BridgeMessage::SessionExpired) => self.detail_session_expired(),
                 Some(message @ BridgeMessage::OpenExternal(_)) => self.core.send(Command::Bridge(message)),
+                // Nút X trên dải xanh của trang chi tiết: thu khung chi tiết như bấm lại biểu tượng ở dòng công việc, và báo trang chat để
+                // biểu tượng đó tắt sáng (trang chat không gửi lại).
+                Some(BridgeMessage::Back) => {
+                    if self.panel.detail.is_some() {
+                        if let Some(view) = self.panel_window.as_ref().and_then(|w| w.chat_webview()) {
+                            webview::post_json(view, &work_detail_message(None));
+                        }
+                    }
+                    self.panel_event(target, PanelEvent::SetDetail(None));
+                }
                 // Các tin khác chỉ có nghĩa với chat/hồ sơ.
                 _ => {}
             },
@@ -813,7 +988,7 @@ impl App {
             return;
         }
         if kind == Remote::Detail {
-            self.on_detail(request);
+            self.on_detail(target, request);
             return;
         }
         match request {
@@ -931,6 +1106,9 @@ impl App {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
+        if self.anim.is_some() {
+            return Some(Instant::now() + ANIM_FRAME);
+        }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
         let detail = self.panel_window.as_ref().and_then(|w| w.detail_deadline);
@@ -938,6 +1116,7 @@ impl App {
     }
 
     fn on_timers(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
+        self.step_anim();
         let now = Instant::now();
         if self.panel_window.as_ref().and_then(|w| w.case_deadline).is_some_and(|at| at <= now) {
             self.case_failed(target);
@@ -1175,6 +1354,10 @@ pub fn run() {
         keep_visible_at: None,
         placing: false,
         expected_size: None,
+        pointer: (0, 0),
+        split_hover: false,
+        split_drag: None,
+        anim: None,
         hook: HWINEVENTHOOK::default(),
     };
     let _primary = primary; // giữ mutex tới khi thoát
@@ -1228,18 +1411,24 @@ pub fn run() {
                 match event {
                     // Alt+F4: thu khung (đóng và thu là một).
                     WindowEvent::CloseRequested => state.panel_event(target, PanelEvent::Collapse),
+                    // Khung hình của hiệu ứng mở/đóng chi tiết: app tự đặt vùng các WebView ở từng khung hình.
+                    WindowEvent::Resized(_) if state.anim.is_some() => {}
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                        // Cỡ do chính app vừa đặt (mở rộng/thu khung chi tiết, phóng to...) thì không phải người dùng kéo: không ghi nhớ.
+                        // Cỡ do chính app vừa đặt (mở rộng/thu khung chi tiết, phóng to...) thì không phải người dùng kéo: không ghi nhớ. Giữ
+                        // mốc tới khi hết hạn (một lần đặt có thể sinh vài sự kiện Resized cùng cỡ); cỡ khác là người dùng kéo → bỏ mốc.
                         let current = state.panel_window.as_ref().map(|w| w.size());
-                        let ours = match (state.expected_size.take(), current) {
+                        let ours = match (state.expected_size, current) {
                             (Some((expected, until)), Some(now_size)) => expected == now_size && Instant::now() <= until,
                             _ => false,
                         };
-                        // Người dùng kéo đổi cỡ khi đang hai khung: giữ bề rộng khung chi tiết, khung chat nhận phần còn lại.
+                        if !ours {
+                            state.expected_size = None;
+                        }
+                        // Người dùng kéo đổi cỡ cửa sổ khi đang hai khung: giữ tỉ lệ hai khung (chi tiết vẫn nhận phần lớn).
                         if !ours {
                             let adjust = state.panel_window.as_ref().and_then(|w| {
                                 let monitor = winsys::monitor_of_window(w.hwnd())?;
-                                (w.detail_w() > 0).then(|| fit_detail(w.size().0, w.detail_w(), monitor.scale))
+                                (w.detail_w() > 0).then(|| fit_detail(w.size().0, w.ratio(), monitor.scale))
                             });
                             match adjust {
                                 Some(Some(detail_w)) => {
@@ -1267,6 +1456,17 @@ pub fn run() {
                         }
                     }
                     WindowEvent::Focused(_) => state.update_chat_focus(),
+                    WindowEvent::CursorMoved { position, .. } => state.split_pointer(position.x as i32, position.y as i32),
+                    WindowEvent::CursorLeft { .. } => {
+                        if state.split_drag.is_none() && state.split_hover {
+                            state.split_hover = false;
+                            if let Some(window) = &state.panel_window {
+                                window.set_split_cursor(false);
+                            }
+                        }
+                    }
+                    WindowEvent::MouseInput { state: ElementState::Pressed, button: PointerButton::Left, .. } => state.split_press(),
+                    WindowEvent::MouseInput { state: ElementState::Released, button: PointerButton::Left, .. } => state.split_release(),
                     _ => {}
                 }
             }

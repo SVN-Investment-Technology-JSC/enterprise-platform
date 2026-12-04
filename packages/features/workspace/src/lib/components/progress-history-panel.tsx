@@ -1,6 +1,12 @@
 'use client';
 
-import type { StandaloneTaskProgressReport, WorkItem, WorkItemProgressReport } from '@enterprise-platform/contracts-workspace';
+import {
+  WORKSPACE_ASSISTANT_SUMMARIES,
+  type StandaloneTaskProgressReport,
+  type WorkItem,
+  type WorkItemProgressReport,
+} from '@enterprise-platform/contracts-workspace';
+import { AssistantSummary } from '@enterprise-platform/feature-module-shell';
 import { useEffect, useRef, useState } from 'react';
 import * as api from '../workspace-api';
 import { formatDate } from '../workspace-labels';
@@ -13,11 +19,14 @@ import { useDirectory } from './use-directory';
  */
 export function ProgressHistoryPanel({
   item,
+  subject = '',
   load = (id) => api.listWorkItemProgressReports(id),
   bare = false,
   onCount,
 }: {
   item: Pick<WorkItem, 'id' | 'progressPercent' | 'status' | 'updatedAt'>;
+  /** Tên công việc, cho nút tóm tắt cạnh tiêu đề. */
+  subject?: string;
   /** Cách nạp lịch sử; mặc định là việc trong dự án, Công việc khác truyền hàm riêng. */
   load?: (id: string) => Promise<{ items: (WorkItemProgressReport | StandaloneTaskProgressReport)[] }>;
   /** Không vẽ thẻ và tiêu đề: dùng khi nằm trong một tab đã có tên. */
@@ -28,6 +37,7 @@ export function ProgressHistoryPanel({
   const directory = useDirectory();
   const [reports, setReports] = useState<readonly (WorkItemProgressReport | StandaloneTaskProgressReport)[]>();
   const [failed, setFailed] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
   // Hàm nạp có thể là hàm tạo mới mỗi lần vẽ: giữ bản mới nhất mà không chạy lại effect chỉ vì nó đổi.
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -49,10 +59,29 @@ export function ProgressHistoryPanel({
     };
   }, [item.id, item.progressPercent, item.status, item.updatedAt]);
 
+  // Danh sách hiện mới nhất trước; Trợ lý đọc theo thứ tự thời gian.
+  const notes = [...(reports ?? [])].reverse().map((report) => ({
+    at: report.reportedOn,
+    by: directory.nameOf(report.reportedBy),
+    text: report.description ?? '',
+  }));
+
   const Wrapper = bare ? 'div' : 'section';
   return (
     <Wrapper className={bare ? undefined : styles.panel}>
-      {bare ? null : <h3>Lịch sử tiến độ</h3>}
+      {bare ? null : (
+        <>
+          <h3>Lịch sử tiến độ</h3>
+          <div className={styles.progressSummary}>
+            <AssistantSummary
+              summary={WORKSPACE_ASSISTANT_SUMMARIES.task}
+              subject={subject}
+              notes={notes}
+              onOpenNote={(index) => listRef.current?.children[notes.length - 1 - index]?.scrollIntoView({ block: 'center' })}
+            />
+          </div>
+        </>
+      )}
       {failed ? (
         <p className={styles.muted}>Không tải được lịch sử tiến độ lúc này.</p>
       ) : !reports ? (
@@ -60,7 +89,7 @@ export function ProgressHistoryPanel({
       ) : reports.length === 0 ? (
         <p className={styles.muted}>Chưa có báo cáo tiến độ nào.</p>
       ) : (
-        <ul className={styles.progressHistory}>
+        <ul className={styles.progressHistory} ref={listRef}>
           {reports.map((report) => (
             <li key={report.id}>
               <div className={styles.progressHistoryHead}>

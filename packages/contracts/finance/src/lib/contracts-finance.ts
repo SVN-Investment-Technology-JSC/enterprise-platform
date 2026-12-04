@@ -494,6 +494,8 @@ export interface FinanceVoucherListQuery {
   scope?: 'mine' | 'to-approve' | 'to-post' | 'awaiting-post';
   /** Chỉ phiếu tạo từ quy trình. */
   source?: 'procedure';
+  /** Bỏ phiếu lương: Trợ lý không được đọc lương. */
+  excludePayroll?: boolean;
   /** Sắp xếp theo cột (danh sách trắng `FINANCE_VOUCHER_SORT_KEYS`); vắng thì mới nhất trước theo ngày phiếu. */
   sort?: FinanceVoucherSortKey;
   /** Chiều sắp xếp; mặc định `asc` khi có `sort`. */

@@ -975,7 +975,7 @@ describe('NewQuoteScreen (P3C4-06)', () => {
     render(<CreateQuoteDialog opportunityId="o1" onClose={jest.fn()} onCreated={onCreated} />);
     fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'Báo giá trạm bơm' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lập báo giá' }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('q2'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('q2', 'BG2600002'));
     expect(mockApi.createQuote).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: 'o1', customerId: null }));
   });
 });

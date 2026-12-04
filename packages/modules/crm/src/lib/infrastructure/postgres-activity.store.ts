@@ -96,6 +96,7 @@ export class PostgresActivityStore implements ActivityStore {
     if (filter.opportunityId) where.add(`a.opportunity_id = ${where.param(filter.opportunityId)}::uuid`);
     if (filter.assigneeUserId) where.add(`a.assignee_user_id = ${where.param(filter.assigneeUserId)}::uuid`);
     if (filter.status) where.add(`a.status = ${where.param(filter.status)}`);
+    if (filter.dueTo) where.add(`(a.due_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= ${where.param(filter.dueTo)}::date`);
     const pool = await this.database.pool(tenantId);
     return pagedList(
       pool,

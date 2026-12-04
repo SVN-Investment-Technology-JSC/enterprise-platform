@@ -211,6 +211,7 @@ import {
 } from './application/document-store.port.js';
 import { PostgresDocumentStore, PostgresOpportunityDocumentChecker } from './infrastructure/postgres-document.store.js';
 import { S3DocumentStorage } from './infrastructure/s3-document-storage.js';
+import { CustomerRecordsController } from './presentation/customer-records.controller.js';
 import { DocumentTypesController, DocumentsController, QuoteDocumentsController } from './presentation/documents.controller.js';
 import { QuoteDocumentService } from './application/quote-document.service.js';
 import { CRM_QUOTE_DOCUMENT_STORE, type QuoteDocumentStore } from './application/quote-document-store.port.js';
@@ -264,6 +265,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     WarrantyController,
     ReportsController,
     DashboardController,
+    CustomerRecordsController,
     DocumentsController,
     DocumentTypesController,
     QuoteDocumentsController,

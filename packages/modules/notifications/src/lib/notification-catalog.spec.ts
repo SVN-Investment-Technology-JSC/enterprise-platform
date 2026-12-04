@@ -480,6 +480,20 @@ describe('hrm request status changes', () => {
     expect(cancelled?.recipients).toEqual(['requester']);
     expect(approved?.template.sourceId).not.toBe(cancelled?.template.sourceId);
   });
+
+  it.each([
+    ['OT', 'APPROVED', 'Đơn làm thêm giờ của bạn đã được phê duyệt.'],
+    ['LEAVE', 'REJECTED', 'Đơn nghỉ phép của bạn đã bị từ chối.'],
+    ['SHIFT_CHANGE', 'PEER_CONFIRMED', 'Đơn đổi ca của bạn đã được đồng nghiệp xác nhận, đang chờ phê duyệt.'],
+    ['CUSTOM', 'PENDING', 'Đơn của bạn đang chờ phê duyệt.'],
+    ['OT', 'SOMETHING_NEW', 'Đơn làm thêm giờ của bạn đã đổi trạng thái.'],
+  ])('báo người gửi bằng câu tiếng Việt: %s %s', async (requestKind, status, body) => {
+    const resolved = await registry.resolve(
+      event('hrm.request.status-changed', { requestId: 'request-1', requesterUserId: 'requester', requestKind, status }),
+      directory(),
+    );
+    expect(resolved?.template.body).toBe(body);
+  });
 });
 
 describe('finance notifications', () => {

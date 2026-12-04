@@ -20,3 +20,5 @@ export * from './lib/sales-organizations.js';
 export * from './lib/tasks.js';
 export * from './lib/promotions.js';
 export * from './lib/list-sort.js';
+export * from './lib/assistant-actions.js';
+export * from './lib/assistant-reads.js';

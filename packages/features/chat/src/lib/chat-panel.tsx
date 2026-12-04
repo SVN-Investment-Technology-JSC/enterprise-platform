@@ -2,12 +2,13 @@
 
 import { AppIcon, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { BellRing, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useChat } from './chat-context';
 import styles from './chat.module.scss';
 import { ConversationList } from './conversation-list';
 import { requestDesktopPermission, updateChatSettings, useChatSettings } from './desktop-notify';
 import { CreateGroupDialog } from './group-dialog';
+import { ListResizer, useListWidth } from './list-resizer';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';
@@ -126,6 +127,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
+  const [listWidth, setListWidth] = useListWidth();
   const workTab = work.available && tab === 'work';
   // Trang riêng mà app chọn tab "Chat công việc" khi tài khoản không có chat công việc: báo rõ thay vì lặng lẽ hiện chat nội bộ.
   const workUnavailable = page && tab === 'work' && !work.available;
@@ -243,8 +245,14 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
           </section>
         </div>
       ) : (
-      <div className={(workTab ? activeWorkId : active) ? `${styles.body} ${styles.bodyThreadOpen}` : styles.body}>
+      // Khoá theo tab: đổi Nội bộ ↔ Công việc thì phần thân dựng lại (hai tab vốn là hai danh sách khác nhau), trong trợ lý thì hiện mờ dần.
+      <div
+        key={workTab ? 'work' : 'internal'}
+        className={[styles.body, (workTab ? activeWorkId : active) ? styles.bodyThreadOpen : '', page ? styles.bodyResizable : ''].filter(Boolean).join(' ')}
+        style={page ? ({ '--chat-list-w': `${listWidth}px` } as CSSProperties) : undefined}
+      >
         {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} />}
+        {page ? <ListResizer width={listWidth} onChange={setListWidth} /> : null}
         {workTab ? (
           activeWorkId ? (
             <WorkThreadView key={activeWorkId} workItemId={activeWorkId} item={activeWork} onBack={() => setActiveWorkId(null)} />

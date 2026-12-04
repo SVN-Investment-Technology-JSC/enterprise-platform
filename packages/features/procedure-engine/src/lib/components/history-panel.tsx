@@ -128,7 +128,7 @@ export function HistoryPanel({ instance }: { instance: ProcedureInstance }) {
                       : undefined;
 
                     return (
-                      <div key={entry.id} className={`${styles.historyEventItem} ${itemTypeClass}`}>
+                      <div key={entry.id} className={`${styles.historyEventItem} ${itemTypeClass}`} data-activity={entry.id}>
                         {/* Event Card Content */}
                         <div className={styles.eventCard}>
                           <div className={styles.eventCardHeader}>

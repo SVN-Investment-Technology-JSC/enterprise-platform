@@ -61,7 +61,7 @@ describe('otGroupRangesView', () => {
   });
 });
 
-describe('HrmRequestController.mapOt trả nextDayRest', () => {
+describe('HrmRequestController đọc đơn làm thêm giờ', () => {
   const map = (row: Record<string, unknown>) =>
     (
       new HrmRequestController({} as never, {} as never) as unknown as {
@@ -80,6 +80,34 @@ describe('HrmRequestController.mapOt trả nextDayRest', () => {
     created_at: '2026-11-25T01:00:00Z',
     updated_at: '2026-11-25T01:00:00Z',
   };
+
+  it('GET ot-requests trả totalMinutes của cả đơn; singleRangeMinutes là null ở đơn nhiều khoảng', async () => {
+    const range = { workDate: '2026-11-26', startTime: '17:00:00', endTime: '03:00:00', status: 'PENDING' };
+    const rows = [
+      row,
+      {
+        ...row,
+        id: 'o2',
+        group_id: 'o2',
+        group_ranges: [
+          { ...range, id: 'o2', plannedMinutes: 600 },
+          { ...range, id: 'o3', plannedMinutes: '420' },
+        ],
+      },
+    ];
+    const pool = {
+      query: async (sql: string) => ({ rows: sql.includes('FROM hrm_schema.ot_requests') ? rows : [] }),
+    };
+    const controller = new HrmRequestController(
+      { scoped: async () => ({ pool, tenantId: 't', principal: {} }) } as never,
+      {} as never,
+    );
+    const { data } = await controller.listOtRequests({ headers: {} } as never);
+    expect(data.map((ot) => [ot.id, ot.plannedMinutes, ot.totalMinutes, ot.singleRangeMinutes])).toEqual([
+      ['o1', 600, 600, 600],
+      ['o2', 600, 1020, null],
+    ]);
+  });
 
   it('đơn một khoảng: cột next_day_rest', () => {
     expect(map({ ...row, next_day_rest: 'HALF' }).nextDayRest).toBe('HALF');

@@ -1,4 +1,8 @@
-import { WORKSPACE_ASSISTANT_ACTIONS } from '@enterprise-platform/contracts-workspace';
+import {
+  WORKSPACE_ASSISTANT_ACTIONS,
+  WORKSPACE_ASSISTANT_READS,
+  WORKSPACE_ASSISTANT_SUMMARIES,
+} from '@enterprise-platform/contracts-workspace';
 import { WorkspaceModule } from '@enterprise-platform/module-workspace';
 import { assistantActionsController } from '@enterprise-platform/platform-module-access';
 import { Module } from '@nestjs/common';
@@ -8,7 +12,13 @@ import { WorkspaceAccessGuard } from './workspace-access.guard';
 
 @Module({
   imports: [WorkspaceModule],
-  controllers: [HealthController, assistantActionsController('workspace', WORKSPACE_ASSISTANT_ACTIONS)],
+  controllers: [
+    HealthController,
+    assistantActionsController('workspace', WORKSPACE_ASSISTANT_ACTIONS, undefined, {
+      reads: WORKSPACE_ASSISTANT_READS,
+      summaries: WORKSPACE_ASSISTANT_SUMMARIES,
+    }),
+  ],
   providers: [{ provide: APP_GUARD, useClass: WorkspaceAccessGuard }],
 })
 export class WorkspaceApiModule {}

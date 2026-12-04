@@ -1,7 +1,8 @@
 import { FINANCE_VOUCHER_SORT_KEYS } from '@enterprise-platform/contracts-finance';
 import { FinanceError } from '../domain/finance.error.js';
 import { bulkSkipReason } from '../application/finance.application.js';
-import { voucherListOrderBy, voucherMissingFields, type Row } from './vouchers.store.js';
+import type { Db } from './finance.database.js';
+import { PAYROLL_PATTERN, listVouchers, voucherListOrderBy, voucherMissingFields, type Row } from './vouchers.store.js';
 
 describe('sắp xếp danh sách phiếu', () => {
   it('không chọn cột thì giữ thứ tự mặc định: mới nhất trước', () => {
@@ -21,6 +22,32 @@ describe('sắp xếp danh sách phiếu', () => {
       expect(() => voucherListOrderBy(bad, 'asc')).toThrow(FinanceError);
     expect(() => voucherListOrderBy('code', 'sideways')).toThrow(/Chiều sắp xếp/);
   });
+});
+
+it('danh sách phiếu cho Trợ lý: đọc được 500 phiếu một lượt, bỏ phiếu lương, tìm theo cả mã và tên dự án', async () => {
+  const query = jest.fn<Promise<{ rows: [] }>, [string, unknown[]]>(async () => ({ rows: [] }));
+  const actor = { tenantId: 't', userId: 'u', displayName: 'U', permissions: ['finance.read'] };
+  const list = await listVouchers({ query } as unknown as Db, 't', actor, { kind: 'PAYMENT', excludePayroll: true, search: 'DA001', pageSize: 500 }, false);
+  expect(list.pageSize).toBe(500);
+  const [sql, values] = query.mock.calls[1];
+  expect(sql).toContain("concat_ws(' ', v.content, r.name) !~ $3");
+  expect(sql).toMatch(/alloc_project_code ILIKE \$4 OR v\.alloc_project_name ILIKE \$4/);
+  expect(values).toEqual(['t', 'PAYMENT', PAYROLL_PATTERN, '%DA001%', 500, 0]);
+});
+
+it.each([
+  ['Chi lương tháng 3', true],
+  ['CHI LƯƠNG THÁNG 3', true],
+  ['Lương tháng 13', true],
+  ['Ứng lương Chi Khác', true],
+  ['Thanh toán Lương văn phòng', true],
+  ['Công ty trả bù Lương T11', true],
+  ['Quyết toán: Lương khoán', true],
+  ['Vật tư dự án Sông Lương Chi Dự Án', false],
+  ['Chi cho Lương Văn A', false],
+  ['Nâng cao chất lượng', false],
+])('phiếu lương: %s → %s', (text, expected) => {
+  expect(new RegExp(PAYROLL_PATTERN).test(text)).toBe(expected);
 });
 
 describe('trường còn thiếu của phiếu đã lưu', () => {

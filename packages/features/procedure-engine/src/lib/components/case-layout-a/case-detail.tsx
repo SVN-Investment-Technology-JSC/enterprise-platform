@@ -39,7 +39,7 @@ export interface CaseLayoutADetail {
   readonly projectPending?: boolean;
   /** Nút quản trị của hồ sơ: cửa sổ đặt trên thanh đầu (xem `CaseModal`), không vẽ trong vùng cuộn. */
   readonly headerActions: ReactNode;
-  readonly reversalNotes: ReactNode;
+  readonly headNotes: ReactNode;
   readonly tabs: ReadonlyArray<{ readonly key: DetailTab; readonly label: string; readonly count: string | number }>;
   readonly tab: DetailTab;
   readonly onTab: (tab: DetailTab) => void;
@@ -269,7 +269,7 @@ export function CaseDetail({ detail }: { detail: CaseLayoutADetail }) {
         </div>
       </header>
 
-      {detail.reversalNotes}
+      {detail.headNotes}
       <SourceSummaryCard summary={instance.sourceSummary} />
       <WorkspaceLinkWarning link={instance.workspaceLink} />
       {detail.tab === 'flow' ? (

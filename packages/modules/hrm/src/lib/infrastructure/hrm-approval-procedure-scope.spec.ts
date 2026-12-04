@@ -222,4 +222,16 @@ describe('HrmApprovalPolicyService.listFilter: người không có quyền duy�
     expect(filter.sql).toContain('oe.user_id = $4::uuid');
     expect(filter.params).toEqual([BACKUP]);
   });
+
+  it('hỏi riêng đơn mình duyệt được mà không được giao đơn nào thì không có đơn nào, kể cả đơn của mình', async () => {
+    fetchActionable.mockResolvedValue([]);
+    const filter = await service.listFilter(
+      { pool: dbWith([]).db, tenantId: TENANT, principal: { userId: BACKUP, permissions: ['hrm.read'] } },
+      'leave',
+      'lr',
+      4,
+      { decidableOnly: true },
+    );
+    expect(filter).toEqual({ sql: 'FALSE', params: [] });
+  });
 });

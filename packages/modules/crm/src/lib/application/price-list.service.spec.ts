@@ -75,6 +75,16 @@ describe('A3: tỷ lệ giá so với bảng mặc định', () => {
 });
 
 describe('PriceListService (A5)', () => {
+  it('đọc bảng giá theo id, hoặc `default` là bảng mặc định; chưa có thì 404', async () => {
+    const store = priceListStore();
+    const service = new PriceListService(store, new FakeCatalogReader());
+    await expect(service.get(seller, LIST)).resolves.toMatchObject({ id: LIST });
+    await expect(service.get(seller, 'default')).rejects.toMatchObject({ statusCode: 404 });
+    store.listPriceLists.mockResolvedValue([{ id: 'khac', listType: 'DERIVED' }, { id: LIST, listType: 'DEFAULT' }] as never);
+    await expect(service.get(seller, 'default')).resolves.toMatchObject({ id: LIST });
+    expect(store.getPriceList).toHaveBeenLastCalledWith(TENANT, LIST);
+  });
+
   it('A5.21, A5.22: chỉ quản trị bán hàng được ghi; ai có crm.read cũng xem được', async () => {
     const store = priceListStore('DERIVED');
     const service = new PriceListService(store, new FakeCatalogReader());
