@@ -18,10 +18,10 @@ export function openAssistant(ask?: AssistantAsk): void {
 
 const createTask = (text: string) => openAssistant({ text, page: '/modules/workspace' });
 
-/** Mục "Tạo việc" của tin nhắn trong chat nội bộ; vắng khi công ty chưa bật Trợ lý. */
+/** Mục "Tạo việc" của tin nhắn trong chat nội bộ; vắng khi công ty chưa bật Trợ lý hoặc Công việc. */
 export function useCreateTask(): typeof createTask | undefined {
   const [enabled, setEnabled] = useState(false);
-  useEffect(() => void loadAssistantEnabled().then(setEnabled), []);
+  useEffect(() => void loadActiveModules().then((keys) => setEnabled(keys.has(ASSISTANT_MODULE_KEY) && keys.has('workspace'))), []);
   return enabled ? createTask : undefined;
 }
 
@@ -31,23 +31,24 @@ interface CatalogEntry {
 }
 
 /** Danh mục chỉ tải một lần cho cả trang: khung render lại không gọi lại API. */
-let assistantEnabled: Promise<boolean> | undefined;
+let activeModules: Promise<ReadonlySet<string>> | undefined;
 
-export function loadAssistantEnabled(): Promise<boolean> {
-  assistantEnabled ??= authFetch('/api/platform/v1/modules/catalog', { cache: 'no-store' })
+function loadActiveModules(): Promise<ReadonlySet<string>> {
+  activeModules ??= authFetch('/api/platform/v1/modules/catalog', { cache: 'no-store' })
     .then(async (response) => {
-      if (!response.ok) return false;
-      const payload = (await response.json()) as { modules?: CatalogEntry[] };
-      return (payload.modules ?? []).some(
-        (m) => m.key === ASSISTANT_MODULE_KEY && m.entitlementStatus === 'active',
-      );
+      const payload = response.ok ? ((await response.json()) as { modules?: CatalogEntry[] }) : {};
+      return new Set((payload.modules ?? []).filter((m) => m.entitlementStatus === 'active').map((m) => m.key));
     })
     .catch(() => {
       // Lỗi mạng: lần sau mở trang thì thử lại, không ghi nhớ "không có".
-      assistantEnabled = undefined;
-      return false;
+      activeModules = undefined;
+      return new Set<string>();
     });
-  return assistantEnabled;
+  return activeModules;
+}
+
+export function loadAssistantEnabled(): Promise<boolean> {
+  return loadActiveModules().then((keys) => keys.has(ASSISTANT_MODULE_KEY));
 }
 
 function currentPage(): string {

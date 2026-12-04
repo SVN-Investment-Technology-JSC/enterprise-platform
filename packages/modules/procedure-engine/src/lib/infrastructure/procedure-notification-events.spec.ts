@@ -291,17 +291,18 @@ describe('procedureNotificationEvents', () => {
           payloads(returned({ sourceType: 'hrm_secondment' })),
           payloads(returned(CHILD), [parent]),
           payloads(returned(CHILD)),
-          payloads(returned({ sourceType: 'finance_voucher', title: 'CHI LƯƠNG tháng 11' })),
+          ...[
+            'CHI LƯƠNG tháng 11', 'Phiếu chi PC-2611-0031 - Lương khối văn phòng', 'Đề Nghị Tăng Lương', 'Thanh Toán Lương Tháng 11',
+            'Duyệt Bảng Lương', 'Chi Lương Phòng Kỹ Thuật', 'Quyết toán: Lương khoán',
+          ].map((title) => payloads(returned({ sourceType: 'finance_voucher', title }))),
           payloads(returned({}, 'Lương tháng 11 chưa khớp')),
         ].flat();
-        expect(hidden).toHaveLength(18);
+        expect(hidden).toHaveLength(36);
         expect(hidden.filter(([, reason]) => reason !== undefined)).toEqual([]);
         expect(payloads(returned(CHILD), [instance({ id: 'parent' })])[0]).toEqual([PROCESSED, 'Thiếu báo giá thứ ba']);
         // Tạm ứng chi phí và người họ Lương là hồ sơ công việc bình thường.
-        expect(payloads(returned({ title: 'Mua máy đo - Lương Văn B' }, 'Chưa trừ tạm ứng đợt 1'))[0]).toEqual([
-          PROCESSED,
-          'Chưa trừ tạm ứng đợt 1',
-        ]);
+        for (const title of ['Mua máy đo - Lương Văn B', 'Mua máy đo cho Nguyễn Thị Lương'])
+          expect(payloads(returned({ title }, 'Chưa trừ tạm ứng đợt 1'))[0]).toEqual([PROCESSED, 'Chưa trừ tạm ứng đợt 1']);
       });
     });
 

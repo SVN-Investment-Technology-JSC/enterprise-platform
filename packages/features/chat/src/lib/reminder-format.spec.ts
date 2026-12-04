@@ -1,11 +1,26 @@
 import type { ChatReminder } from '@enterprise-platform/contracts-chat';
-import { defaultReminderTime, describeReminderTime, dueReminderCount, reminderFormProblem, reminderState, reminderTitleFromMessage, sortReminders } from './reminder-format';
+import { defaultReminderTime, describeReminderTime, dueReminderCount, reminderFormProblem, reminderState, reminderTitleFromMessage, sortReminders, taskPromptFromMessage } from './reminder-format';
 
 const NOW = new Date(2026, 11, 2, 10, 0, 0);
 const at = (days: number, hour: number, minute = 0) => new Date(2026, 11, 2 + days, hour, minute).toISOString();
 const reminder = (over: Partial<ChatReminder>): ChatReminder => ({
   id: 'r', conversationId: 'c', messageId: null, title: 't', remindAt: at(0, 12), repeat: 'NONE', audience: 'SELF',
   createdBy: 'u', createdByName: 'An', done: false, fired: false, canManage: true, ...over,
+});
+
+describe('taskPromptFromMessage', () => {
+  const prompt = (body: string) => taskPromptFromMessage({ body, createdAt: '2026-12-04T02:00:00Z' }, 'An', 'Trạm bơm');
+
+  it('ghi người gửi, giờ Việt Nam và dự án', () => {
+    expect(prompt('Gửi "bản vẽ"')).toBe(`Tạo công việc từ tin nhắn của An, gửi lúc 09:00 04/12/2026: "Gửi 'bản vẽ'". Dự án: Trạm bơm`);
+  });
+
+  it('che số tài khoản, số giấy tờ; giữ số điện thoại', () => {
+    expect(prompt('STK0123456789012, STK 0071 0012 34567, CCCD 001 201 012345, TK 0071000123 MB, tài khoản 1903.5678.9012')).toContain(
+      '"STK[số], STK [số], CCCD [số], TK [số] MB, tài khoản [số]"',
+    );
+    expect(prompt('Gọi 0912345678 hoặc 0912 345 678')).toContain('Gọi 0912345678 hoặc 0912 345 678');
+  });
 });
 
 describe('reminder-format', () => {

@@ -61,6 +61,9 @@ export function reminderTitleFromMessage(body: string, max = 120): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+/** Cùng mẫu với thông báo và tóm tắt của Trợ lý. */
+const LONG_NUMBER = /((?:\bs?tk\b|tài khoản)\D{0,20})\d(?:[ .]?\d){7,}|\d(?: ?\d){7,}/gi;
+
 /** Câu gửi Trợ lý để tạo việc từ một tin nhắn. Số tài khoản, giấy tờ được che; số điện thoại giữ lại. */
 export function taskPromptFromMessage(message: { readonly body: string; readonly createdAt: string }, sender: string, project?: string): string {
   const sent = new Date(message.createdAt).toLocaleString('vi-VN', {
@@ -71,7 +74,12 @@ export function taskPromptFromMessage(message: { readonly body: string; readonly
     month: '2-digit',
     year: 'numeric',
   });
-  const body = message.body.slice(0, 2000).replace(/\b(?!0\d{9}\b)\d{8,}\b/g, '[số]');
+  const body = message.body
+    .slice(0, 2000)
+    .replace(/"/g, "'")
+    .replace(LONG_NUMBER, (number: string, account?: string) =>
+      account ? `${account}[số]` : /^0\d{9}$/.test(number.replace(/ /g, '')) ? number : '[số]',
+    );
   return `Tạo công việc từ tin nhắn của ${sender}, gửi lúc ${sent}: "${body}"${project ? `. Dự án: ${project}` : ''}`;
 }
 

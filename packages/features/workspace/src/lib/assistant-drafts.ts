@@ -188,6 +188,9 @@ interface NamedPerson {
   readonly displayName: string;
 }
 
+/** Dấu huyền, sắc, ngã, hỏi, nặng đã tách khỏi chữ. */
+const TONE = /[\u0300\u0301\u0303\u0309\u0323]/g;
+
 /**
  * Người mà ghi chú gọi bằng tên: trùng trọn họ tên, hoặc gọi tắt ("Thu Hà" của "Nguyễn Thu Hà"); thành viên dự án xét
  * trước. Không ra đúng một người thì không đoán. Tên ghi có dấu thì phải khớp cả dấu: Thành không phải là Thanh.
@@ -198,11 +201,10 @@ function personByName(
   memberIds: ReadonlySet<string>,
 ): string | undefined {
   const plain = normaliseSearchText(name) === name.trim().toLowerCase().replace(/\s+/g, ' ');
-  // Xếp các ký tự đã tách dấu để "Thuý" và "Thúy" là một.
+  // Đưa dấu thanh về cuối từ để "Thuý" và "Thúy" là một.
+  const toneLast = (word: string) => word.replace(TONE, '') + (word.match(TONE) ?? []).join('');
   const fold = (value: string) =>
-    plain
-      ? normaliseSearchText(value)
-      : value.trim().toLowerCase().split(/\s+/).map((word) => [...word.normalize('NFD')].sort().join('')).join(' ');
+    plain ? normaliseSearchText(value) : value.trim().toLowerCase().normalize('NFD').split(/\s+/).map(toneLast).join(' ');
   const words = fold(name).split(' ');
   const members = people.filter((person) => memberIds.has(person.userId));
   const exact = (person: NamedPerson) => fold(person.displayName) === words.join(' ');

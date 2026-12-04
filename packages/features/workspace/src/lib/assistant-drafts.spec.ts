@@ -124,6 +124,9 @@ describe('workItemsDraftToForm', () => {
     { userId: 'thanh', displayName: 'Đỗ Thanh' },
     { userId: 'thành', displayName: 'Lý Thành' },
     { userId: 'thuy', displayName: 'Mai Thuý' },
+    { userId: 'hào', displayName: 'Trần Văn Hào' },
+    { userId: 'hòa', displayName: 'Nguyễn Thị Hòa' },
+    { userId: 'na', displayName: 'Bùi Lê Na' },
   ];
   const assigneeOf = (assignee: string, members: string[] = []) =>
     workItemsDraftToForm({ items: [{ title: 'Việc', assignee }] }, people, new Set(members)).rows?.[0];
@@ -162,6 +165,8 @@ describe('workItemsDraftToForm', () => {
   it('tên khác nhau ở dấu là hai người; ghi không dấu thì so không dấu', () => {
     expect(assigneeOf('Thành', ['thanh'])).toMatchObject({ assigneeUserId: 'thành' });
     expect(assigneeOf('Thúy')).toMatchObject({ assigneeUserId: 'thuy' });
+    expect(assigneeOf('Hòa', ['hào'])).toMatchObject({ assigneeUserId: 'hòa' });
+    expect(assigneeOf('Lê An', ['na'])).toMatchObject({ description: 'Người làm: Lê An' });
     expect(assigneeOf('ly thanh')).toMatchObject({ assigneeUserId: 'thành' });
     expect(assigneeOf('thanh')).toMatchObject({ description: 'Người làm: thanh' });
   });

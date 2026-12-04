@@ -637,8 +637,7 @@ export class PostgresSharedStore implements SharedStore {
                       AND d.effective_to <= current_date + ($${values.length}::int * interval '1 day')`);
         }
         values.push(query.limit);
-        const order =
-          query.expiringWithinDays !== undefined ? 'd.effective_to ASC' : `${phraseFirst}d.updated_at DESC`;
+        const order = phraseFirst + (query.expiringWithinDays !== undefined ? 'd.effective_to ASC' : 'd.updated_at DESC');
         const result = await pool.query<DocumentRecord>(
           `${DOCUMENT_SELECT}
             WHERE ${where.join(' AND ')}

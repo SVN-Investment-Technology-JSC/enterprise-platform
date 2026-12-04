@@ -274,9 +274,11 @@ export async function assertNotSelfDecision(
 }
 
 export const PROXY_CREATOR_DECISION_FORBIDDEN = 'HRM_PROXY_CREATOR_DECISION_FORBIDDEN';
+/** Loại đơn mà người tạo hộ không được tự quyết. */
+export const PROXY_CREATOR_BLOCKED_KINDS: readonly HrmRequestKind[] = ['leave', 'ot', 'business_trip'];
 
 /**
- * Người tạo hộ không được duyệt, từ chối hay huỷ hiệu lực đơn do chính mình tạo hộ (nghỉ phép, tăng ca, công tác),
+ * Người tạo hộ không được duyệt, từ chối hay huỷ hiệu lực đơn do chính mình tạo hộ (`PROXY_CREATOR_BLOCKED_KINDS`),
  * kể cả khi tenant cho phép tự duyệt. Rút đơn (cancel) không bị chặn.
  */
 export async function assertNotProxyCreatorDecision(
@@ -286,7 +288,7 @@ export async function assertNotProxyCreatorDecision(
   action: string,
   deps: Pick<HrmApprovalDeps, 'db' | 'tenantId'>,
 ): Promise<void> {
-  if (kind !== 'leave' && kind !== 'ot' && kind !== 'business_trip') return;
+  if (!PROXY_CREATOR_BLOCKED_KINDS.includes(kind)) return;
   if (action.trim().toUpperCase() === 'CANCEL') return;
   // Cơ sở dữ liệu chưa chạy migration tạo hộ (0069) thì chưa có đơn nào tạo hộ để chặn.
   const ready = await deps.db.query(

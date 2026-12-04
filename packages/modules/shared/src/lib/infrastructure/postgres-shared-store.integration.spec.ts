@@ -154,6 +154,8 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
     await document(customer, 'Đồng ý hợp tác');
     const [first] = await store.documents.list(TENANT, { folderIds: [customer.id], status: 'active', search: 'hop dong', limit: 1 });
     expect(first.id).toBe(contract.document.id);
+    const expiring = { folderIds: [customer.id], status: 'active', search: 'hop dong', expiringWithinDays: 30, limit: 100 } as const;
+    expect(await store.documents.list(TENANT, expiring)).toEqual([]);
   });
 
   describe('kho lưu trữ ngoài', () => {

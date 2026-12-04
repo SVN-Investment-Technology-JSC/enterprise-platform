@@ -556,7 +556,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                 onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
-                onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, nameOf(target.senderId), subtitle)))}
+                onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)))}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
                 extraMenuItems={(target) =>
                   target.kind === 'text' && !target.isDeleted && !target.id.startsWith('pending:')

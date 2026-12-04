@@ -76,7 +76,7 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
   const sent = async () =>
     new Map(
       (await pool.query(`SELECT payload->'payload' AS p FROM integration_schema.outbox_events WHERE event_type='hrm.approval.reminder'`)).rows.map(
-        ({ p }) => [p.recipientUserIds.join(), p.summary as string],
+        ({ p }) => [(p.recipientUserIds ?? p.scopeUserIds).join(), p.summary as string],
       ),
     );
   const queueOf = async (who: Person) => ((await waitingByApprover(pool, tenantId, NOW)).get(who.userId) ?? []).map((r) => r.id).sort();
@@ -179,6 +179,30 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
     await pool.query(`UPDATE hrm_schema.ot_requests SET created_on_behalf=true, submitted_by=$2, on_behalf_reason='Tạo hộ' WHERE id=$1`, [id, lead.userId]);
     expect(await queueOf(lead)).toEqual([]);
     await pool.query(`DELETE FROM core_schema.organization_node_assignments WHERE user_id=$1`, [hr2.userId]);
+  });
+
+  it('quản lý trực tiếp tạo hộ thì nhắc cấp trên có quyền duyệt; giải trình công tạo hộ thì vẫn nhắc chính họ', async () => {
+    await pool.query(`UPDATE core_schema.organization_nodes SET reports_to_position_id=$1 WHERE id=$2`, [posPm, posLead]);
+    const id = await ot(3);
+    expect([await queueOf(lead), await queueOf(pm)]).toEqual([[id], []]);
+    await pool.query(`UPDATE hrm_schema.ot_requests SET created_on_behalf=true, submitted_by=$2, on_behalf_reason='Tạo hộ' WHERE id=$1`, [id, lead.userId]);
+    expect([await queueOf(lead), await queueOf(pm)]).toEqual([[], [id]]);
+    await remindApprovers(pool, tenantId, NOW);
+    const [event] = (
+      await pool.query(`SELECT payload->'payload' AS p FROM integration_schema.outbox_events WHERE event_type='hrm.approval.reminder'`)
+    ).rows;
+    expect(event.p).toMatchObject({ scopeUserIds: [pm.userId], scopePermissions: ['hrm.request.approve'] });
+    expect(event.p.recipientUserIds).toBeUndefined();
+
+    await pool.query(
+      `INSERT INTO hrm_schema.attendance_corrections
+         (tenant_id, employee_id, request_date, reason, submitted_by, created_on_behalf, on_behalf_reason, corrected_sessions, created_at)
+       VALUES ($1,$2,'2026-12-01','Quên chấm công',$3,true,'Tạo hộ','[{"start":"2026-12-01T01:00:00Z","end":"2026-12-01T10:00:00Z"}]',$4)`,
+      [tenantId, staff.employeeId, lead.userId, daysAgo(3)],
+    );
+    expect(await queueOf(lead)).toHaveLength(1);
+    await pool.query(`DELETE FROM hrm_schema.attendance_corrections`);
+    await pool.query(`UPDATE core_schema.organization_nodes SET reports_to_position_id=NULL WHERE id=$1`, [posLead]);
   });
 
   it('đơn vừa hủy phê duyệt thì tính ngày chờ từ lúc hủy', async () => {

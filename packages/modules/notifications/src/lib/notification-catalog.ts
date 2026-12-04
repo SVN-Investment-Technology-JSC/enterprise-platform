@@ -1367,7 +1367,13 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     module: 'hrm',
     category: 'approval',
     priority: 'actionable',
-    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    recipients: {
+      kind: 'permissions-in-payload',
+      field: 'approvalPermissions',
+      userFields: ['recipientUserIds'],
+      scopedPermissionsField: 'scopePermissions',
+      scopedUserField: 'scopeUserIds',
+    },
     template: ({ payload }) => ({
       title: 'Đơn chờ bạn duyệt',
       body: text(payload, 'summary', 'Bạn còn đơn chờ duyệt.'),

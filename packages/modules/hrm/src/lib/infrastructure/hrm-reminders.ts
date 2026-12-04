@@ -2,8 +2,22 @@ import { createHash } from 'node:crypto';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { Pool } from 'pg';
-import { directBindingOf, loadBindingRows, loadDirectCandidates, type Queryable } from './hrm-approval-policy.js';
-import { fallbackHolderUserIds, loadOrgFacts, managerUserIdsOf, positionHolderUserIds, vietnamToday } from './hrm-chief-fallback.js';
+import { HRM_APPROVAL_PERMISSIONS } from './hrm-approval-notification.js';
+import {
+  directBindingOf,
+  loadBindingRows,
+  loadDirectCandidates,
+  PROXY_CREATOR_BLOCKED_KINDS,
+  type Queryable,
+} from './hrm-approval-policy.js';
+import {
+  fallbackHolderUserIds,
+  loadOrgFacts,
+  managerUserIdsOf,
+  positionHolderUserIds,
+  superiorUserIdsOf,
+  vietnamToday,
+} from './hrm-chief-fallback.js';
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { requestKindLabel } from './hrm-request-comment.js';
 import { fallbackMayAct, loadRequestTimeRule } from './hrm-request-time-rules.js';
@@ -35,12 +49,15 @@ export interface WaitingRequest {
   readonly kind: HrmRequestKind;
   /** Ngày đơn bắt đầu chờ, giờ Việt Nam: ngày gửi, hoặc ngày hủy phê duyệt gần nhất. */
   readonly sentOn: string;
+  /** Người này là cấp trên gián tiếp: chỉ duyệt được khi giữ quyền duyệt. */
+  readonly needsPermission?: boolean;
 }
 
 /**
  * Đơn duyệt trực tiếp đang chờ, theo từng người được giao duyệt: chiều ngược của `directApproverScopes`. Không tính đơn của
- * người đã nghỉ việc, suất duyệt đã có người duyệt, đơn do chính người đó tạo hộ (không được tự duyệt), và đơn cũ nhập từ 1Office: đơn loại này có tên bước duyệt mà không
- * có liên kết quy trình, còn đơn ERP duyệt trực tiếp luôn để trống tên bước.
+ * người đã nghỉ việc, suất duyệt đã có người duyệt, và đơn cũ nhập từ 1Office: đơn loại này có tên bước duyệt mà không có
+ * liên kết quy trình, còn đơn ERP duyệt trực tiếp luôn để trống tên bước. Người tạo hộ không được tự duyệt thì không nhắc;
+ * họ là quản lý trực tiếp, không còn ai khác thì nhắc cấp trên.
  */
 export async function waitingByApprover(db: Queryable, tenantId: string, now: Date): Promise<Map<string, WaitingRequest[]>> {
   const queues = new Map<string, WaitingRequest[]>();
@@ -84,10 +101,16 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
           ? fallbackHolderUserIds(facts, binding.fallbackPositionId, row.employee_id)
           : []),
       ]);
-      for (const userId of approvers) {
-        if (userId === detail.creator) continue;
+      const creator = PROXY_CREATOR_BLOCKED_KINDS.includes(kind) ? detail.creator : null;
+      const others = (userIds: Iterable<string>) => [...userIds].filter((userId) => userId !== creator);
+      let recipients = others(approvers);
+      const needsPermission = approvers.size > 0 && !recipients.length;
+      if (needsPermission && binding.source !== 'POSITION')
+        recipients = others(superiorUserIdsOf(facts, row.employee_id, row.request_date ?? undefined));
+      for (const userId of recipients) {
         const queue = queues.get(userId) ?? [];
-        queue.push({ id: row.id, kind, sentOn: vietnamToday(detail.reopened_at ?? new Date(row.created_at)) });
+        const sentOn = vietnamToday(detail.reopened_at ?? new Date(row.created_at));
+        queue.push({ id: row.id, kind, sentOn, ...(needsPermission ? { needsPermission } : {}) });
         queues.set(userId, queue);
       }
     }
@@ -98,7 +121,9 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
 /** Nhắc mỗi người duyệt một tin trong ngày; chỉ có số đếm, không có tên người gửi hay nội dung đơn. Chạy lại không gửi trùng. */
 export async function remindApprovers(pool: Pool, tenantId: string, now: Date): Promise<void> {
   const today = vietnamToday(now);
-  for (const [userId, requests] of await waitingByApprover(pool, tenantId, now)) {
+  for (const [userId, waiting] of await waitingByApprover(pool, tenantId, now)) {
+    const assigned = waiting.filter((r) => !r.needsPermission);
+    const requests = assigned.length ? assigned : waiting;
     const waited = Math.max(...requests.map((r) => (Date.parse(today) - Date.parse(r.sentOn)) / 86_400_000));
     if (waited < WAIT_DAYS) continue;
     const counts = REMINDED_KINDS.map((kind) => ({ kind, count: requests.filter((r) => r.kind === kind).length }))
@@ -112,7 +137,9 @@ export async function remindApprovers(pool: Pool, tenantId: string, now: Date): 
       source: 'hrm',
       correlationId: userId,
       payload: {
-        recipientUserIds: [userId],
+        ...(assigned.length
+          ? { recipientUserIds: [userId] }
+          : { scopeUserIds: [userId], scopePermissions: [HRM_APPROVAL_PERMISSIONS[requests[0].kind]] }),
         date: today,
         summary: `Bạn còn ${requests.length} đơn chờ duyệt: ${counts.join(', ')}. Đơn cũ nhất gửi từ ${waited} ngày trước.`,
         actorUserId: null,
