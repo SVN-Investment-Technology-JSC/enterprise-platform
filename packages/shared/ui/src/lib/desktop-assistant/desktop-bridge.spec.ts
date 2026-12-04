@@ -3,6 +3,7 @@ import {
   classifyLink,
   classifyWindowOpen,
   getDesktopHost,
+  isSignedFileUrl,
   parseChatLocation,
   parseHostMessage,
   postToHost,
@@ -100,14 +101,25 @@ describe('cầu nối trợ lý: phân loại liên kết', () => {
     }
   });
 
-  it('window.open: xem trước tệp qua /api cũng đưa ra trình duyệt (mở để xem), còn lại như liên kết', () => {
-    expect(classifyWindowOpen('/api/workspace/v1/documents/1/download?mode=preview', ORIGIN)).toEqual({
-      kind: 'external',
-      url: '/api/workspace/v1/documents/1/download?mode=preview',
-    });
+  it('window.open: tệp /api và URL ký của kho để WebView mở thật (app quyết định), trang khác như liên kết', () => {
+    const signed = 'https://minio-erp.savinatestinghub.com/erp-documents/a.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=k%2Fs3&X-Amz-Signature=abc&response-content-disposition=inline';
+    expect(classifyWindowOpen('/api/workspace/v1/documents/1/download?mode=preview', ORIGIN)).toEqual({ kind: 'ignore' });
+    expect(classifyWindowOpen(signed, ORIGIN)).toEqual({ kind: 'ignore' });
+    // Có tham số giống chữ ký nhưng thiếu một nửa, hoặc không phải http(s): vẫn như liên kết thường.
+    expect(classifyWindowOpen('https://nas.example/bucket/a.pdf?X-Amz-Signature=abc', ORIGIN)).toEqual({ kind: 'external', url: 'https://nas.example/bucket/a.pdf?X-Amz-Signature=abc' });
     expect(classifyWindowOpen('https://nas.example/bucket/a.pdf?sig=1', ORIGIN)).toEqual({ kind: 'external', url: 'https://nas.example/bucket/a.pdf?sig=1' });
+    expect(classifyWindowOpen('/modules/workspace?project=p-1', ORIGIN)).toEqual({ kind: 'external', url: '/modules/workspace?project=p-1' });
     expect(classifyWindowOpen(`/dashboard#chat/${C}`, ORIGIN)).toEqual({ kind: 'chat', target: { tab: 'internal', conversation: C } });
     expect(classifyWindowOpen('javascript:alert(1)', ORIGIN)).toEqual({ kind: 'ignore' });
+  });
+
+  it('isSignedFileUrl: cần http(s), chữ ký và thông tin xác thực đủ, không có user:pass', () => {
+    const ok = 'https://kho.example/b/a.pdf?X-Amz-Credential=k%2Fs3&X-Amz-Signature=abc';
+    expect(isSignedFileUrl(ok)).toBe(true);
+    expect(isSignedFileUrl(`  ${ok}`)).toBe(true);
+    for (const bad of ['https://kho.example/a.pdf', 'https://kho.example/a.pdf?X-Amz-Signature=abc', 'https://kho.example/a.pdf?X-Amz-Credential=k', 'https://kho.example/a.pdf?X-Amz-Signature=&X-Amz-Credential=k', 'ftp://kho.example/a?X-Amz-Credential=k&X-Amz-Signature=abc', 'https://u:p@kho.example/a?X-Amz-Credential=k&X-Amz-Signature=abc', '/api/x?X-Amz-Credential=k&X-Amz-Signature=abc', '']) {
+      expect(isSignedFileUrl(bad)).toBe(false);
+    }
   });
 });
 

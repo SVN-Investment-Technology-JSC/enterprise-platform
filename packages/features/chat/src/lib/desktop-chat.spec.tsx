@@ -191,6 +191,9 @@ describe('trang /desktop/chat', () => {
   });
 
   it('trợ lý: liên kết ra ngoài chat gửi open-external và không điều hướng; liên kết tới đoạn chat mở tại chỗ; đường tải tệp để WebView tải', async () => {
+    const originalOpen = window.open;
+    const realOpen = jest.fn(() => null);
+    window.open = realOpen as unknown as typeof window.open;
     const host = installHost();
     render(<DesktopChat search="?embed=1" />);
     await screen.findByTestId('panel');
@@ -216,9 +219,11 @@ describe('trang /desktop/chat', () => {
     expect(host.ofType('open-external').length).toBe(before);
     mockGesture.trusted = true;
 
-    // window.open (xem trước tệp, mở trang ở tab mới): không mở cửa sổ WebView mới mà nhờ app mở bằng trình duyệt.
+    // window.open xem trước tệp (/api): để WebView mở thật cho app quyết định (cửa sổ xem trong app), không đẩy ra trình duyệt.
     fireEvent.click(screen.getByRole('button', { name: 'xem trước' }));
-    expect(host.ofType('open-external').at(-1)).toEqual({ type: 'open-external', url: '/api/workspace/v1/documents/1/download?mode=preview' });
+    expect(host.ofType('open-external').length).toBe(before);
+    expect(realOpen).toHaveBeenCalledWith('/api/workspace/v1/documents/1/download?mode=preview', '_blank', undefined);
+    window.open = originalOpen;
   });
 
   it('mở bằng trình duyệt: không chặn liên kết và không đổi window.open', async () => {

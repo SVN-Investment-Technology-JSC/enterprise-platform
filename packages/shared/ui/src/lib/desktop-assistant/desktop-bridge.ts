@@ -237,20 +237,41 @@ export function classifyLink(href: string, origin: string): LinkAction {
 }
 
 /**
- * `window.open` trong cửa sổ chat của trợ lý (xem trước PDF/video, mở trang công việc ở tab mới...): không mở cửa sổ WebView mới mà
- * nhờ app mở bằng trình duyệt. Khác `classifyLink`: đường `/api/...` (URL xem trước đã ký) cũng đưa ra ngoài vì "tab mới" là ý định
- * mở để xem, không phải tải về.
+ * URL ký sẵn của kho tệp (S3/MinIO, khác gốc ERP) do server cấp để xem hoặc tải một tệp: `http(s)` có chữ ký AWS v4 trong truy vấn
+ * (`X-Amz-Signature` và `X-Amz-Credential`). Tên miền kho đổi theo môi trường nên nhận diện theo chữ ký, không theo tên miền.
+ */
+export function isSignedFileUrl(href: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(href.trim());
+  } catch {
+    return false;
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return false;
+  return !!url.searchParams.get('X-Amz-Signature') && !!url.searchParams.get('X-Amz-Credential');
+}
+
+/**
+ * `window.open` trong trang của trợ lý. Khác `classifyLink`: tệp cần xem/tải (đường `/api/...` cùng gốc, URL ký của kho tệp) trả `ignore`
+ * để trang gọi `window.open` thật; app (`new_window` trong `chat.rs`) mở cửa sổ xem trong app hoặc hộp Lưu, không đẩy ra trình duyệt.
+ * Trang ERP khác và địa chỉ ngoài vẫn nhờ app mở bằng trình duyệt.
  */
 export function classifyWindowOpen(href: string, origin: string): LinkAction {
-  const action = classifyLink(href, origin);
-  if (action.kind !== 'ignore') return action;
+  if (isSignedFileUrl(href)) return { kind: 'ignore' };
+  return classifyLink(href, origin);
+}
+
+/** Địa chỉ mà `window.open` được chuyển nguyên cho WebView (app quyết định cửa sổ xem/tải): tệp `/api`, URL ký, `blob:` của chính trang. */
+function isFileWindowOpen(href: string, origin: string): boolean {
+  const raw = href.trim();
+  if (/^blob:/i.test(raw)) return raw.toLowerCase().startsWith(`blob:${origin.toLowerCase()}/`);
+  if (isSignedFileUrl(raw)) return true;
   try {
-    const url = new URL(href.trim(), `${origin}${DESKTOP_CHAT_PATH}`);
-    if (url.origin === origin && url.pathname.startsWith('/api/')) return { kind: 'external', url: `${url.pathname}${url.search}${url.hash}` };
+    const url = new URL(raw, `${origin}${DESKTOP_CHAT_PATH}`);
+    return url.origin === origin && url.pathname.startsWith('/api/');
   } catch {
-    return { kind: 'ignore' };
+    return false;
   }
-  return { kind: 'ignore' };
 }
 
 /**
@@ -279,8 +300,12 @@ export function useDesktopLinkGuard(host: DesktopHost | null | undefined, onChat
       if (handle(classifyLink(href, origin))) event.preventDefault();
     };
     const originalOpen = window.open;
-    window.open = ((url?: string | URL) => {
-      if (url) handle(classifyWindowOpen(String(url), origin));
+    window.open = ((url?: string | URL, target?: string, features?: string) => {
+      if (!url) return null;
+      const href = String(url);
+      // Tệp xem/tải: để WebView mở thật, app quyết định (cửa sổ xem trong app hoặc hộp Lưu) thay vì đẩy ra trình duyệt.
+      if (isFileWindowOpen(href, origin)) return originalOpen.call(window, href, target, features);
+      handle(classifyWindowOpen(href, origin));
       return null;
     }) as typeof window.open;
     const onDragOver = (event: DragEvent) => {
