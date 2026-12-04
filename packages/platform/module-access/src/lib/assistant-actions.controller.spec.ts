@@ -1,4 +1,4 @@
-import { defineAssistantActions, defineAssistantBriefs } from '@enterprise-platform/contracts-assistant';
+import { defineAssistantActions, defineAssistantBriefs, defineAssistantReads, toAssistantItem } from '@enterprise-platform/contracts-assistant';
 import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import type { Request } from 'express';
 import { assistantActionsController, type AssistantCatalogResponse } from './assistant-actions.controller';
@@ -34,6 +34,18 @@ const BRIEFS = defineAssistantBriefs('workspace', {
   },
 });
 
+const READS = defineAssistantReads('workspace', {
+  projects: {
+    key: 'workspace.projects',
+    title: 'Dự án',
+    describe: 'Dự án người hỏi xem được.',
+    permission: 'workspace.read',
+    path: '/api/workspace/v1/projects',
+    page: '/modules/workspace#projects',
+    columns: { name: 'Tên dự án' },
+  },
+});
+
 function controllerFor(granted: string[], briefs?: typeof BRIEFS) {
   const asked: string[] = [];
   const access = new ModuleAccess({
@@ -46,7 +58,7 @@ function controllerFor(granted: string[], briefs?: typeof BRIEFS) {
       return { ok: true, status: 200, json: async () => ({ allowed: granted.includes(permission) }) } as Response;
     },
   });
-  const Controller = assistantActionsController('workspace', ACTIONS, access, briefs);
+  const Controller = assistantActionsController('workspace', ACTIONS, access, { briefs, reads: briefs && READS });
   return { controller: new Controller() as { list(request: Request): Promise<AssistantCatalogResponse> }, asked };
 }
 
@@ -65,9 +77,16 @@ describe('assistantActionsController', () => {
     expect((await controller.list(request)).actions).toEqual([]);
   });
 
-  it('phân hệ không khai brief thì briefs là mảng rỗng', async () => {
+  it('phân hệ không khai danh mục chỉ đọc thì các mảng đó rỗng', async () => {
     const { controller } = controllerFor(['workspace.read']);
-    expect((await controller.list(request)).briefs).toEqual([]);
+    expect(await controller.list(request)).toMatchObject({ briefs: [], reads: [], summaries: [] });
+  });
+
+  it('trả nguồn số liệu người gọi xem được, không kèm khoá quyền', async () => {
+    expect((await controllerFor(['workspace.read'], BRIEFS).controller.list(request)).reads).toEqual([
+      toAssistantItem(READS.projects),
+    ]);
+    expect((await controllerFor([], BRIEFS).controller.list(request)).reads).toEqual([]);
   });
 
   it('trả brief người gọi có quyền, không hỏi lại khoá quyền đã hỏi cho thao tác', async () => {

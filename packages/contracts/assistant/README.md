@@ -44,5 +44,23 @@ Brief cho Trợ lý gom một danh sách dài thành nhóm, ví dụ đơn làm 
   hàng, giấy tờ, bảo hiểm, chi phí, loại nghỉ.
 - `AssistantBriefRequest` và `AssistantBriefResponse` là thân và phản hồi của `POST /api/assistant/v1/briefs/{key}`.
 
-API của phân hệ trả cả hai danh mục ở `GET /api/<phân hệ>/v1/assistant/actions`, qua `assistantActionsController` của
-`platform-module-access`.
+## Khai báo nguồn số liệu
+
+Để người dùng hỏi bằng lời ("doanh số tháng này", "hợp đồng Sông Giang"). Khai trong
+`packages/contracts/<phân hệ>/src/lib/assistant-reads.ts` bằng `defineAssistantReads`; spec gọi `assistantReadProblems`.
+
+- `path` là GET danh sách có sẵn mà màn hình đang dùng, Trợ lý gọi bằng phiên của người hỏi. `columns` là các ô được giữ lại;
+  khoá là đường tới ô trong một dòng (`customer.name`).
+- `params` là tham số API có sẵn mà Trợ lý được điền. Cộng tổng, đếm và gộp do mã của Trợ lý làm trên cột `number`.
+
+## Khai báo tóm tắt một hồ sơ
+
+Khai trong `assistant-summaries.ts` bằng `defineAssistantSummaries`; spec gọi `assistantSummaryProblems`. Màn hình gửi đúng
+phần trao đổi người xem đang thấy qua `<AssistantSummary>` của `feature-module-shell`.
+
+API của phân hệ trả mọi danh mục ở `GET /api/<phân hệ>/v1/assistant/actions`, qua `assistantActionsController` của
+`platform-module-access`:
+
+```ts
+assistantActionsController('finance', FINANCE_ASSISTANT_ACTIONS, undefined, { reads: FINANCE_ASSISTANT_READS });
+```

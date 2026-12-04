@@ -8,7 +8,7 @@ import { HealthController } from './health.controller.js';
   imports: [ModuleHrmModule],
   controllers: [
     HealthController,
-    assistantActionsController('hrm', HRM_ASSISTANT_ACTIONS, undefined, HRM_ASSISTANT_BRIEFS),
+    assistantActionsController('hrm', HRM_ASSISTANT_ACTIONS, undefined, { briefs: HRM_ASSISTANT_BRIEFS }),
   ],
   providers: [],
 })

@@ -1,10 +1,15 @@
 import {
+  toAssistantItem,
   toBriefItem,
   toCatalogItem,
   type AssistantAction,
-  type AssistantBrief,
+  type AssistantBriefCatalog,
   type AssistantBriefItem,
   type AssistantCatalogItem,
+  type AssistantReadCatalog,
+  type AssistantReadItem,
+  type AssistantSummaryCatalog,
+  type AssistantSummaryItem,
 } from '@enterprise-platform/contracts-assistant';
 import { Controller, Get, Req, type Type } from '@nestjs/common';
 import type { Request } from 'express';
@@ -13,11 +18,20 @@ import { ModuleAccess } from './module-access';
 export interface AssistantCatalogResponse {
   readonly actions: readonly AssistantCatalogItem[];
   readonly briefs: readonly AssistantBriefItem[];
+  readonly reads: readonly AssistantReadItem[];
+  readonly summaries: readonly AssistantSummaryItem[];
+}
+
+/** Danh mục chỉ đọc của phân hệ; loại nào không có thì bỏ. */
+export interface AssistantReadOnlyCatalogs {
+  readonly briefs?: AssistantBriefCatalog;
+  readonly reads?: AssistantReadCatalog;
+  readonly summaries?: AssistantSummaryCatalog;
 }
 
 /**
- * Controller `GET v1/assistant/actions` cho API của một phân hệ: trả các thao tác Trợ lý mà người gọi làm được
- * và các bản tóm tắt (brief) người gọi xem được.
+ * Controller `GET v1/assistant/actions` cho API của một phân hệ: trả các thao tác Trợ lý mà người gọi làm được, và các bản
+ * tóm tắt danh sách, nguồn số liệu, tóm tắt hồ sơ người gọi xem được.
  *
  * Mỗi khoá quyền của danh mục được hỏi Platform bằng `ModuleAccess.decision`, đúng đường guard của phân hệ đang dùng,
  * nên kết quả trùng với những gì người đó làm được trên màn hình và đổi ngay khi quản trị đổi quyền. Controller tự
@@ -29,11 +43,13 @@ export function assistantActionsController(
   moduleKey: string,
   catalog: Readonly<Record<string, AssistantAction>>,
   access: ModuleAccess = new ModuleAccess({ moduleKey }),
-  briefCatalog: Readonly<Record<string, AssistantBrief>> = {},
+  readOnly: AssistantReadOnlyCatalogs = {},
 ): Type<unknown> {
   const actions = Object.values(catalog);
-  const briefs = Object.values(briefCatalog);
-  const permissions = [...new Set([...actions, ...briefs].map((item) => item.permission))];
+  const briefs = Object.values(readOnly.briefs ?? {});
+  const reads = Object.values(readOnly.reads ?? {});
+  const summaries = Object.values(readOnly.summaries ?? {});
+  const permissions = [...new Set([...actions, ...briefs, ...reads, ...summaries].map((item) => item.permission))];
 
   @Controller('v1/assistant')
   class AssistantActionsController {
@@ -42,9 +58,12 @@ export function assistantActionsController(
       const principal = await access.tenantUser(request);
       const decisions = await Promise.all(permissions.map((p) => access.decision(principal, p)));
       const allowed = new Set(permissions.filter((_, i) => decisions[i].allowed));
+      const may = (item: { readonly permission: string }) => allowed.has(item.permission as (typeof permissions)[number]);
       return {
-        actions: actions.filter((a) => allowed.has(a.permission)).map(toCatalogItem),
-        briefs: briefs.filter((b) => allowed.has(b.permission)).map(toBriefItem),
+        actions: actions.filter(may).map(toCatalogItem),
+        briefs: briefs.filter(may).map(toBriefItem),
+        reads: reads.filter(may).map(toAssistantItem),
+        summaries: summaries.filter(may).map(toAssistantItem),
       };
     }
   }
