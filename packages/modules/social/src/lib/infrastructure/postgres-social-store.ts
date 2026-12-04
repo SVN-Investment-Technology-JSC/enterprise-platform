@@ -650,6 +650,21 @@ export class PostgresSocialStore implements SocialStore {
         }),
       ),
 
+    participants: (tenantId: string, postId: string, limit: number): Promise<string[]> =>
+      this.run(tenantId, async (pool) => {
+        const result = await pool.query<{ author_id: string }>(
+          `SELECT author_id
+             FROM (SELECT author_id, max(created_at) AS last_at
+                     FROM social_schema.comments
+                    WHERE post_id = $1 AND deleted_at IS NULL
+                    GROUP BY author_id) c
+            ORDER BY last_at DESC
+            LIMIT $2`,
+          [postId, limit],
+        );
+        return result.rows.map((row) => row.author_id);
+      }),
+
     update: (
       tenantId: string,
       commentId: string,

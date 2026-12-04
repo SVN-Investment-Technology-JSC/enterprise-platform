@@ -635,6 +635,35 @@ describe('social notifications', () => {
     expect(both?.recipients).toEqual(['user-a']);
   });
 
+  it('also notifies people who commented earlier in the post, once, never the commenter or the mentioned', async () => {
+    const resolved = await resolve('social.comment.created', {
+      postId: 'p1', commentId: 'c6', postAuthorId: 'user-a', authorId: 'user-d',
+      participantUserIds: ['user-b', 'user-c', 'user-a', 'user-d'], mentionedUserIds: ['user-c'],
+    });
+    expect([...(resolved?.recipients ?? [])].sort()).toEqual(['user-a', 'user-b']);
+  });
+
+  it('tells the author when someone reacts to their post or comment, grouped per target', async () => {
+    const onPost = await resolve('social.reaction.created', {
+      postId: 'p1', targetAuthorId: 'user-a', authorId: 'user-b', authorName: 'Bình', reactionType: 'like',
+    });
+    expect(onPost?.recipients).toEqual(['user-a']);
+    expect(onPost?.template).toMatchObject({ sourceType: 'social_post', sourceId: 'p1', deepLink: '/modules/social/posts/p1' });
+    expect(onPost?.template.body).toContain('bài viết');
+    expect(onPost?.aggregationKey).toBe('social:reaction:p1');
+
+    const onComment = await resolve('social.reaction.created', {
+      postId: 'p1', commentId: 'c1', targetAuthorId: 'user-a', authorId: 'user-b', authorName: 'Bình', reactionType: 'love',
+    });
+    expect(onComment?.template).toMatchObject({ sourceType: 'social_comment', sourceId: 'c1', deepLink: '/modules/social/posts/p1/comments/c1' });
+    expect(onComment?.aggregationKey).toBe('social:reaction:c1');
+
+    const self = await resolve('social.reaction.created', {
+      postId: 'p1', targetAuthorId: 'user-a', authorId: 'user-a', reactionType: 'like',
+    });
+    expect(self?.recipients).toEqual([]);
+  });
+
   it('skips users already notified by a mention of the same comment', async () => {
     const resolved = await resolve('social.comment.created', {
       postId: 'p1', commentId: 'c5', postAuthorId: 'user-a', parentAuthorId: 'user-b', authorId: 'user-c',

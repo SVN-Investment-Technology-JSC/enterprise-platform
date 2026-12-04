@@ -53,11 +53,14 @@ import {
   knownUserIds,
   lookupUsers,
   mentionEvents,
+  reactionCreatedEvent,
   toAttachmentView,
 } from './social-views.js';
 
 /** Cỡ trang bình luận mặc định: nhỏ vì bình luận có thể kèm ảnh. */
 const COMMENT_PAGE_SIZE = SOCIAL_COMMENT_PAGE_SIZE;
+/** Số người đã bình luận tối đa được báo cho mỗi bình luận mới (bài rất đông người chỉ báo cho những người gần nhất). */
+const MAX_PARTICIPANTS = 100;
 
 /**
  * Bình luận: tối đa ba cấp (gốc và các trả lời lồng nhau), nội dung văn bản thuần, mention ghi
@@ -155,6 +158,16 @@ export class SocialCommentService {
     const parentAuthorId = parent
       ? (await this.onlyThoseWhoCanSee(actor, post, [parent.authorId]))[0]
       : undefined;
+    // Người đã bình luận trong bài trước đó (trừ người viết lần này): cũng được báo có bình luận mới.
+    const participantUserIds = (
+      await this.onlyThoseWhoCanSee(
+        actor,
+        post,
+        ((await this.store.comments.participants?.(actor.tenantId, postId, MAX_PARTICIPANTS)) ?? []).filter(
+          (userId) => userId.toLowerCase() !== actor.userId.toLowerCase(),
+        ),
+      )
+    ).filter((userId) => userId.toLowerCase() !== actor.userId.toLowerCase());
     const commentId = randomUUID();
     const authorName = await authorNameOf(this.directory, actor);
     const events: SocialOutboxEvent[] = [
@@ -168,6 +181,7 @@ export class SocialCommentService {
           authorName,
           postTitle: post.title,
           mentionedUserIds: mentionUserIds,
+          participantUserIds,
         }),
         (post as { groupId?: string }).groupId,
       ),
@@ -242,7 +256,26 @@ export class SocialCommentService {
     if (this.access) await this.access.requirePublished(actor, row.postId);
 
     if (type === null) await this.reactions.remove(actor.tenantId, commentId, actor.userId);
-    else await this.reactions.set(actor.tenantId, commentId, actor.userId, type);
+    else {
+      // Báo tác giả bình luận khi có phản ứng mới (không báo khi tự thả cho mình, khi đổi loại hay khi bỏ phản ứng).
+      const notify = row.authorId.toLowerCase() !== actor.userId.toLowerCase();
+      const post = notify && this.access ? await this.access.requirePublished(actor, row.postId) : undefined;
+      const events = notify
+        ? [
+            reactionCreatedEvent({
+              postId: row.postId,
+              commentId,
+              targetAuthorId: row.authorId,
+              authorId: actor.userId,
+              authorName: await authorNameOf(this.directory, actor),
+              reactionType: type,
+              postTitle: post?.title,
+              groupId: (post as { groupId?: string } | undefined)?.groupId,
+            }),
+          ]
+        : [];
+      await this.reactions.set(actor.tenantId, commentId, actor.userId, type, events);
+    }
 
     const summary = (await this.reactions.summaries(actor.tenantId, [commentId], actor.userId)).get(commentId);
     return {

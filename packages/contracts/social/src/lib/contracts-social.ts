@@ -572,6 +572,11 @@ export const SOCIAL_EVENT_TYPES = {
   postPublished: 'social.post.published',
   commentCreated: 'social.comment.created',
   mentioned: 'social.mention.created',
+  /**
+   * Có người thả tim/like bài viết hoặc bình luận (chỉ khi đặt phản ứng mới, không báo khi đổi loại hay bỏ). Thông báo cho
+   * tác giả của bài/bình luận đó; gộp theo đối tượng trong 15 phút.
+   */
+  reactionCreated: 'social.reaction.created',
   /** P2. Bài Tường công ty chờ duyệt vừa được gửi; thông báo cho moderator. */
   postPending: 'social.post.pending',
   /** P2. Moderator duyệt hoặc từ chối bài; thông báo cho tác giả. Duyệt xong còn phát `postPublished`. */
@@ -641,6 +646,20 @@ export interface SocialWallPostPublishedPayload {
   readonly origin?: 'direct' | 'approved' | 'scheduled';
 }
 
+/** Payload `social.reaction.created`. Có `commentId` khi phản ứng trên bình luận. */
+export interface SocialReactionCreatedPayload {
+  readonly postId: string;
+  readonly commentId?: string;
+  /** Tác giả của bài hoặc bình luận được phản ứng (người nhận thông báo). */
+  readonly targetAuthorId: string;
+  /** Người thả phản ứng. */
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly reactionType: string;
+  readonly postTitle?: string;
+  readonly groupId?: string;
+}
+
 export interface SocialCommentCreatedPayload {
   readonly postId: string;
   readonly commentId: string;
@@ -651,6 +670,8 @@ export interface SocialCommentCreatedPayload {
   readonly postTitle?: string;
   /** Người được nhắc trong chính bình luận này. */
   readonly mentionedUserIds?: readonly string[];
+  /** Những người đã bình luận trong bài trước đó (còn xem được bài): cùng nhận thông báo có bình luận mới. */
+  readonly participantUserIds?: readonly string[];
   /**
    * P3: nhóm của bài (thiếu là bài Tường công ty). Realtime dùng để gửi tín hiệu bình luận đúng phòng:
    * bên phát PHẢI điền cho bình luận của bài nhóm, nếu không tín hiệu bị coi là của Tường công ty.

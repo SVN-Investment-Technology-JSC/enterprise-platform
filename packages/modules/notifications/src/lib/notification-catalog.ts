@@ -625,7 +625,32 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
   }),
   directPolicy({
-    // Báo tác giả bài viết và tác giả bình luận cha. Người vừa được nhắc tên trong chính bình luận này
+    // Có người thả tim/like bài viết hoặc bình luận của mình. Phát một lần cho phản ứng mới (không báo khi đổi loại hay
+    // bỏ); nhiều phản ứng trên cùng một bài/bình luận trong 15 phút gộp thành một thông báo.
+    eventType: 'social.reaction.created',
+    module: 'social',
+    category: 'reaction',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['targetAuthorId'] },
+    actorField: 'authorId',
+    template: ({ payload }) => {
+      const inComment = typeof payload.commentId === 'string' && payload.commentId.trim().length > 0;
+      return {
+        title: 'Có người bày tỏ cảm xúc',
+        body: `${socialAuthor(payload)} đã bày tỏ cảm xúc về ${inComment ? 'bình luận' : 'bài viết'} của bạn.`,
+        deepLink: socialLink(payload),
+        sourceType: inComment ? 'social_comment' : 'social_post',
+        sourceId: inComment ? id(payload, 'commentId') : id(payload, 'postId'),
+      };
+    },
+    aggregation: {
+      windowMinutes: 15,
+      key: ({ payload }) => `social:reaction:${typeof payload.commentId === 'string' && payload.commentId.trim() ? payload.commentId : id(payload, 'postId')}`,
+    },
+  }),
+  directPolicy({
+    // Báo tác giả bài viết, tác giả bình luận cha và những người đã bình luận trong bài trước đó
+    // (`participantUserIds`). Người vừa được nhắc tên trong chính bình luận này
     // (`mentionedUserIds`) đã có thông báo nhắc tên nên không báo thêm lần nữa.
     eventType: 'social.comment.created',
     module: 'social',
@@ -633,7 +658,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     priority: 'informational',
     recipients: {
       kind: 'payload',
-      fields: ['postAuthorId', 'parentAuthorId'],
+      fields: ['postAuthorId', 'parentAuthorId', 'participantUserIds'],
       excludeFields: ['mentionedUserIds'],
     },
     actorField: 'authorId',

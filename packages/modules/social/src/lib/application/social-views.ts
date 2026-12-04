@@ -4,6 +4,7 @@ import {
   SOCIAL_VIDEO_URL_TTL_SECONDS,
   type SocialAttachment,
   type SocialCommentCreatedPayload,
+  type SocialReactionCreatedPayload,
   type SocialMentionPayload,
   type SocialPostKind,
   type SocialPostPublishedPayload,
@@ -133,6 +134,7 @@ export function commentCreatedEvent(input: {
   authorName: string;
   postTitle?: string;
   mentionedUserIds: readonly string[];
+  participantUserIds?: readonly string[];
 }): SocialOutboxEvent {
   const payload: SocialCommentCreatedPayload & { actorUserId: string } = {
     postId: input.postId,
@@ -143,12 +145,43 @@ export function commentCreatedEvent(input: {
     authorName: input.authorName,
     ...(input.postTitle ? { postTitle: input.postTitle } : {}),
     ...(input.mentionedUserIds.length ? { mentionedUserIds: input.mentionedUserIds } : {}),
+    ...(input.participantUserIds?.length ? { participantUserIds: input.participantUserIds } : {}),
     actorUserId: input.authorId,
   };
   return {
     type: SOCIAL_EVENT_TYPES.commentCreated,
     aggregateType: 'social-comment',
     aggregateId: input.commentId,
+    payload: { ...payload },
+  };
+}
+
+/** Thả tim/like bài viết hoặc bình luận: báo cho tác giả của đối tượng đó (không báo khi tự thả cho mình). */
+export function reactionCreatedEvent(input: {
+  postId: string;
+  commentId?: string;
+  targetAuthorId: string;
+  authorId: string;
+  authorName: string;
+  reactionType: string;
+  postTitle?: string;
+  groupId?: string;
+}): SocialOutboxEvent {
+  const payload: SocialReactionCreatedPayload & { actorUserId: string } = {
+    postId: input.postId,
+    ...(input.commentId ? { commentId: input.commentId } : {}),
+    targetAuthorId: input.targetAuthorId,
+    authorId: input.authorId,
+    authorName: input.authorName,
+    reactionType: input.reactionType,
+    ...(input.postTitle ? { postTitle: input.postTitle } : {}),
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    actorUserId: input.authorId,
+  };
+  return {
+    type: SOCIAL_EVENT_TYPES.reactionCreated,
+    aggregateType: input.commentId ? 'social-comment' : 'social-post',
+    aggregateId: input.commentId ?? input.postId,
     payload: { ...payload },
   };
 }

@@ -1079,13 +1079,35 @@ describe('luật nhìn thấy bài', () => {
     h.store.events.length = 0;
     const summary = await h.reactions.set(bob, post.id, { type: 'love' });
     expect(summary).toMatchObject({ reactionTotal: 1, myReaction: 'love' });
-    expect(h.store.events).toHaveLength(1);
+    expect(h.store.events.map((e) => e.type)).toEqual([
+      SOCIAL_EVENT_TYPES.reactionChanged,
+      SOCIAL_EVENT_TYPES.reactionCreated,
+    ]);
     expect(h.store.events[0]).toMatchObject({
       type: SOCIAL_EVENT_TYPES.reactionChanged,
       payload: { postId: post.id, groupId: G_PRIVATE, actorId: BOB },
     });
     await h.reactions.set(bob, post.id, { type: null });
     expect((await h.reactions.summary(bob, post.id)).reactionTotal).toBe(0);
+  });
+
+  it('phản ứng mới báo tác giả bài một lần; đổi loại, bỏ hay tự thả cho bài mình thì không báo', async () => {
+    const h = harness();
+    const post = await h.publishing.create(alice, { bodyHtml: BODY });
+    h.store.events.length = 0;
+    const created = () => h.store.events.filter((e) => e.type === SOCIAL_EVENT_TYPES.reactionCreated);
+
+    await h.reactions.set(bob, post.id, { type: 'like' });
+    expect(created()).toHaveLength(1);
+    expect(created()[0]).toMatchObject({
+      aggregateId: post.id,
+      payload: { postId: post.id, targetAuthorId: ALICE, authorId: BOB, reactionType: 'like' },
+    });
+
+    await h.reactions.set(bob, post.id, { type: 'love' });
+    await h.reactions.set(bob, post.id, { type: null });
+    await h.reactions.set(alice, post.id, { type: 'like' });
+    expect(created()).toHaveLength(1);
   });
 
   it('bình luận bài nhóm gắn groupId vào sự kiện comment.created', async () => {

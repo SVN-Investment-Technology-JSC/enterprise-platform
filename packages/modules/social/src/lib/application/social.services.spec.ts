@@ -280,6 +280,14 @@ class FakeStore implements SocialStore {
         .slice(0, query.limit)
         .map((c) => this.commentView(c)),
     mentions: async (_t, ids) => new Map(ids.map((id) => [id, this.mentionsByComment.get(id) ?? []])),
+    participants: async (_t, postId, limit) => [
+      ...new Set(
+        this.comments_
+          .filter((c) => c.postId === postId && !c.deleted)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((c) => c.authorId),
+      ),
+    ].slice(0, limit),
     insert: async (_t, input) => {
       this.comments_.push({
         id: input.id,
@@ -485,8 +493,12 @@ class FakeCommentAttachments implements SocialCommentAttachmentStore {
 
 class FakeCommentReactions implements SocialCommentReactionStore {
   private readonly rows = new Map<string, Map<string, SocialReactionType>>();
-  async set(_tenantId: string, commentId: string, userId: string, type: SocialReactionType) {
+  readonly events: SocialOutboxEvent[] = [];
+  async set(_tenantId: string, commentId: string, userId: string, type: SocialReactionType, events: readonly SocialOutboxEvent[] = []) {
+    const before = this.rows.get(commentId)?.get(userId);
     this.rows.set(commentId, (this.rows.get(commentId) ?? new Map()).set(userId, type));
+    if (before === undefined) this.events.push(...events);
+    return before;
   }
   async remove(_tenantId: string, commentId: string, userId: string) {
     this.rows.get(commentId)?.delete(userId);
@@ -568,9 +580,11 @@ function setup() {
   const store = new FakeStore();
   const directory = new FakeDirectory();
   const storage = new FakeStorage();
+  const commentReactions = new FakeCommentReactions();
   return {
     store,
     storage,
+    commentReactions,
     posts: new SocialPostService(store, directory, storage),
     reactions: new SocialReactionService(store, directory),
     comments: new SocialCommentService(
@@ -578,7 +592,7 @@ function setup() {
       directory,
       undefined,
       undefined,
-      new FakeCommentReactions(),
+      commentReactions,
       new FakeCommentAttachments(store),
       storage,
     ),
@@ -1193,6 +1207,54 @@ describe('phản ứng trên bình luận', () => {
     await expectCode(comments.react(readOnly, root.id, { type: 'like' }), 'FORBIDDEN');
     await comments.remove(bob, root.id);
     await expectCode(comments.react(alice, root.id, { type: 'like' }), 'COMMENT_NOT_FOUND');
+  });
+});
+
+describe('thông báo bình luận cho người đã tham gia và phản ứng mới', () => {
+  it('bình luận mới báo cho những người đã bình luận trước đó (không gồm người viết, không trùng)', async () => {
+    const { posts, comments, store } = setup();
+    const post = await posts.create(alice, { bodyHtml: '<p>x</p>' });
+    await comments.create(bob, post.id, { body: 'một' });
+    await comments.create(bob, post.id, { body: 'hai' });
+    store.events.length = 0;
+
+    await comments.create(carol(), post.id, { body: 'ba' });
+    const created = store.events.find((e) => e.type === SOCIAL_EVENT_TYPES.commentCreated);
+    expect(created?.payload['participantUserIds']).toEqual([BOB]);
+    expect(created?.payload['postAuthorId']).toBe(ALICE);
+
+    store.events.length = 0;
+    await comments.create(bob, post.id, { body: 'bốn' });
+    const next = store.events.find((e) => e.type === SOCIAL_EVENT_TYPES.commentCreated);
+    expect([...(next?.payload['participantUserIds'] as string[])].sort()).toEqual([carol().userId]);
+  });
+
+  it('bình luận đầu tiên của bài không có người tham gia nào để báo', async () => {
+    const { posts, comments, store } = setup();
+    const post = await posts.create(alice, { bodyHtml: '<p>x</p>' });
+    store.events.length = 0;
+    await comments.create(bob, post.id, { body: 'đầu' });
+    const created = store.events.find((e) => e.type === SOCIAL_EVENT_TYPES.commentCreated);
+    expect(created?.payload).not.toHaveProperty('participantUserIds');
+  });
+
+  it('thả tim bình luận: báo tác giả bình luận một lần, không báo khi đổi loại, tự thả hay bỏ', async () => {
+    const { posts, comments, commentReactions } = setup();
+    const post = await posts.create(alice, { bodyHtml: '<p>x</p>' });
+    const root = await comments.create(bob, post.id, { body: 'gốc' });
+
+    await comments.react(alice, root.id, { type: 'love' });
+    expect(commentReactions.events).toHaveLength(1);
+    expect(commentReactions.events[0]).toMatchObject({
+      type: SOCIAL_EVENT_TYPES.reactionCreated,
+      aggregateId: root.id,
+      payload: { postId: post.id, commentId: root.id, targetAuthorId: BOB, authorId: ALICE, reactionType: 'love' },
+    });
+
+    await comments.react(alice, root.id, { type: 'like' });
+    await comments.react(bob, root.id, { type: 'like' });
+    await comments.react(alice, root.id, { type: null });
+    expect(commentReactions.events).toHaveLength(1);
   });
 });
 

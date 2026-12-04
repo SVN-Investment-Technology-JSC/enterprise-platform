@@ -12,7 +12,7 @@ import type { SocialPostAccess } from './social-post-access.js';
 import { reactionChangedEvent } from './social-publishing-events.js';
 import type { SocialPublishingStore } from './social-publishing-store.port.js';
 import type { SocialStore } from './social-store.port.js';
-import { lookupUsers } from './social-views.js';
+import { authorNameOf, lookupUsers, reactionCreatedEvent } from './social-views.js';
 
 /** Số người phản ứng tối đa trả về trong danh sách. */
 export const SOCIAL_MAX_REACTORS = 200;
@@ -41,11 +41,31 @@ export class SocialReactionService {
     if (this.publishing) {
       // Bài phải thấy được và đã đăng; bài nhóm riêng tư chỉ thành viên phản ứng được.
       const row = await this.publishing.access.requirePublished(actor, postId);
+      // Báo tác giả bài khi có phản ứng mới của người khác (không báo khi tự thả, đổi loại hay bỏ phản ứng).
+      const notify =
+        type !== null &&
+        row.authorId.toLowerCase() !== actor.userId.toLowerCase() &&
+        (await this.store.reactions.summary(actor.tenantId, postId, actor.userId)).mine === undefined;
       await this.publishing.store.setReaction(actor.tenantId, {
         postId,
         userId: actor.userId,
         type,
-        events: [reactionChangedEvent(row, actor.userId)],
+        events: [
+          reactionChangedEvent(row, actor.userId),
+          ...(notify && type !== null
+            ? [
+                reactionCreatedEvent({
+                  postId,
+                  targetAuthorId: row.authorId,
+                  authorId: actor.userId,
+                  authorName: await authorNameOf(this.directory, actor),
+                  reactionType: type,
+                  postTitle: row.title,
+                  groupId: row.groupId,
+                }),
+              ]
+            : []),
+        ],
       });
       return this.summary(actor, postId);
     }

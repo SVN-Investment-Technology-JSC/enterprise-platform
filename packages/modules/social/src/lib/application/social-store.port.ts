@@ -229,6 +229,11 @@ export interface SocialStore {
       commentIds: readonly string[],
     ): Promise<ReadonlyMap<string, readonly string[]>>;
     insert(tenantId: string, input: CommentInsert): Promise<void>;
+    /**
+     * Những người đã bình luận (chưa xoá) trong bài, mới nhất trước, tối đa `limit`. Dùng để báo cho họ khi có người khác
+     * bình luận tiếp. Store cũ chưa có thì bỏ qua.
+     */
+    participants?(tenantId: string, postId: string, limit: number): Promise<string[]>;
     update(
       tenantId: string,
       commentId: string,
