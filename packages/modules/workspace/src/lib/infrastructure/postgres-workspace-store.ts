@@ -163,6 +163,8 @@ import type {
   StandaloneProcedureOutcomeRules,
   ReportAnalyticsQuery,
   ReportItemsQuery,
+  ProjectChatReportQuery,
+  ProjectChatReportRow,
   ReportScopeFilter,
   StandaloneTaskCreateModel,
   StandaloneTaskProcedureOutcome,
@@ -5018,7 +5020,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       scope: ReportScopeFilter,
     ): Promise<string[]> => {
       const pool = await this.poolFor(tenantId);
-      const where: string[] = [`p.status <> 'cancelled'`];
+      const where: string[] = scope.includeCancelled ? ['TRUE'] : [`p.status <> 'cancelled'`];
       const values: unknown[] = [];
 
       if (scope.level !== 'tenant') {
@@ -5055,6 +5057,57 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         values,
       );
       return result.rows.map((row) => row.id);
+    },
+
+    projectChatMessages: async (tenantId: string, query: ProjectChatReportQuery): Promise<ProjectChatReportRow[]> => {
+      if (query.projectIds.length === 0) return [];
+      const pool = await this.poolFor(tenantId);
+      const values: unknown[] = [query.projectIds, query.timezone, query.fromDay, query.toDay];
+      const where = [
+        'p.id = ANY($1::uuid[])',
+        'NOT m.is_deleted',
+        '(m.created_at AT TIME ZONE $2)::date BETWEEN $3::date AND $4::date',
+      ];
+      if (query.statuses.length > 0) {
+        values.push(query.statuses);
+        where.push('p.status = ANY($' + values.length + '::text[])');
+      }
+      if (query.senderUserId) {
+        values.push(query.senderUserId);
+        where.push('m.created_by = $' + values.length + '::uuid');
+      }
+      values.push(Math.max(1, Math.floor(query.limit)));
+      const limit = '$' + values.length;
+      // Kênh "Chung của dự án" là kênh `project` của chính dự án đó (kênh công việc là `work_item`, không lấy).
+      const select = `m.id, m.created_at, m.created_by, m.body,
+             (m.attachment_document_id IS NOT NULL OR COALESCE(cardinality(m.attachment_document_ids), 0) > 0) AS has_attachment,
+             p.id AS project_id, p.code, p.name, COALESCE(trim(p.project_type), '') AS project_type, p.status,
+             p.contract_value, p.created_by AS project_created_by, p.org_unit_id`;
+      const source = `FROM workspace_schema.chat_messages m
+             JOIN workspace_schema.chat_channels c ON c.id = m.channel_id AND c.entity_type = 'project'
+             JOIN workspace_schema.projects p ON p.id = c.entity_id
+            WHERE ${where.join(' AND ')}`;
+      // `latestOnly`: mỗi dự án đúng một dòng, là tin mới nhất trong kỳ; rồi xếp theo mã dự án.
+      const sql = query.latestOnly
+        ? `SELECT * FROM (SELECT DISTINCT ON (p.id) ${select} ${source} ORDER BY p.id, m.created_at DESC, m.id DESC) latest
+            ORDER BY latest.code LIMIT ${limit}`
+        : `SELECT ${select} ${source} ORDER BY p.code, m.created_at, m.id LIMIT ${limit}`;
+      const result = await pool.query<Row>(sql, values);
+      return result.rows.map((row) => ({
+        messageId: str(row.id),
+        createdAt: new Date(row.created_at as string | Date).toISOString(),
+        projectId: str(row.project_id),
+        projectCode: str(row.code),
+        projectName: str(row.name),
+        projectType: str(row.project_type),
+        projectStatus: str(row.status),
+        contractValue: row.contract_value === null || row.contract_value === undefined ? null : Number(row.contract_value),
+        projectCreatedBy: row.project_created_by ? str(row.project_created_by) : null,
+        projectOrgUnitId: row.org_unit_id ? str(row.org_unit_id) : null,
+        senderUserId: row.created_by ? str(row.created_by) : null,
+        body: str(row.body),
+        hasAttachment: row.has_attachment === true,
+      }));
     },
 
     myBlock: async (tenantId: string, userId: string, from: Date, to: Date, today: string) => {

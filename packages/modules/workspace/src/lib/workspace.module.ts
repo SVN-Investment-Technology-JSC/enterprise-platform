@@ -270,8 +270,9 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     {
       // Báo cáo riêng theo tenant: bật/tắt theo cài đặt, dữ liệu qua cùng hàng rào phạm vi với `ReportService`.
       provide: CustomReportService,
-      useFactory: (store: WorkspaceStore, reports: ReportService) => new CustomReportService(store, reports),
-      inject: [WORKSPACE_STORE, ReportService],
+      useFactory: (store: WorkspaceStore, reports: ReportService, directory: DirectoryService, labels: WorkspaceLabelService) =>
+        new CustomReportService(store, reports, directory, labels),
+      inject: [WORKSPACE_STORE, ReportService, DirectoryService, WorkspaceLabelService],
     },
     {
       // Tra cứu cho module khác qua `/v1/internal/*`; chỉ đọc nhãn, không tài chính.

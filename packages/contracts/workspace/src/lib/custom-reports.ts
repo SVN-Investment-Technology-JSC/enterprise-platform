@@ -16,11 +16,21 @@ export const CUSTOM_REPORT_AUDIENCE_LABELS: Readonly<Record<CustomReportAudience
   admins: 'Chỉ quản trị',
 };
 
+/**
+ * Bộ lọc ngoài kỳ mà một báo cáo riêng dùng (kỳ thì báo cáo nào cũng có). Giao diện vẽ ô chọn tương ứng, server nhận qua
+ * `CustomReportParams`: `project` → `projectIds`, `projectType` (phân loại dự án) → `groups`, `projectStatus` → `statuses`,
+ * `person` → `userId`, `latestOnly` (hộp tick "mỗi dự án chỉ lấy dòng mới nhất") → `latest=1`.
+ */
+export const CUSTOM_REPORT_FILTERS = ['project', 'projectType', 'projectStatus', 'person', 'latestOnly'] as const;
+export type CustomReportFilter = (typeof CUSTOM_REPORT_FILTERS)[number];
+
 /** Một báo cáo riêng mà code đã có sẵn, cho màn Cài đặt chọn bật. */
 export interface CustomReportCatalogEntry {
   readonly key: string;
   readonly name: string;
   readonly description: string;
+  /** Các ô lọc báo cáo này dùng; vắng là chỉ có kỳ. */
+  readonly filters?: readonly CustomReportFilter[];
 }
 
 /** Cấu hình của tenant cho một báo cáo riêng. */
@@ -46,6 +56,7 @@ export interface CustomReportListItem {
   readonly key: string;
   readonly name: string;
   readonly description: string;
+  readonly filters: readonly CustomReportFilter[];
 }
 
 /** Số liệu nổi bật. `tone` chỉ để tô màu (đỏ = cần chú ý). */
@@ -63,6 +74,10 @@ export interface CustomReportColumn {
   readonly label: string;
   readonly format?: CustomReportCellFormat;
   readonly align?: 'left' | 'right' | 'center';
+  /** Độ rộng gợi ý (số ký tự) cho cột trong tệp Excel. */
+  readonly width?: number;
+  /** Cột chữ dài: xuống dòng trong ô (giữ cả dấu xuống dòng của nội dung) thay vì cắt. */
+  readonly wrap?: boolean;
 }
 
 export type CustomReportCell = string | number | null;
@@ -74,7 +89,13 @@ export interface CustomReportSeries {
 
 /** Một khối của tài liệu báo cáo. */
 export type CustomReportBlock =
-  | { readonly type: 'kpis'; readonly title?: string; readonly items: readonly CustomReportKpi[] }
+  | {
+      readonly type: 'kpis';
+      readonly title?: string;
+      readonly items: readonly CustomReportKpi[];
+      /** Chỉ hiện trên màn hình, không đưa vào tệp Excel (để Excel đúng form mẫu, không kèm số liệu phụ). */
+      readonly screenOnly?: boolean;
+    }
   | {
       readonly type: 'table';
       readonly title?: string;
@@ -103,6 +124,13 @@ export interface CustomReportDocument {
 export interface CustomReportParams {
   readonly from?: string;
   readonly to?: string;
+  /** Id dự án, cách nhau dấu phẩy. */
   readonly projectIds?: string;
+  /** Phân loại dự án (tên), cách nhau dấu phẩy; `REPORT_NO_GROUP` là "Chưa phân loại". */
+  readonly groups?: string;
+  /** Trạng thái dự án, cách nhau dấu phẩy. */
+  readonly statuses?: string;
+  /** `1`: mỗi dự án chỉ một dòng, là dòng mới nhất trong kỳ (báo cáo nào hỗ trợ thì dùng). */
+  readonly latest?: string;
   readonly userId?: string;
 }

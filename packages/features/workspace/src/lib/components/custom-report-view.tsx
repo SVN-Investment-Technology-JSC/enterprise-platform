@@ -1,6 +1,13 @@
 'use client';
 
-import type { CustomReportBlock, CustomReportDocument } from '@enterprise-platform/contracts-workspace';
+import {
+  REPORT_NO_GROUP,
+  type CustomReportBlock,
+  type CustomReportDocument,
+  type CustomReportFilter,
+  type ProjectGroup,
+  type ProjectSummary,
+} from '@enterprise-platform/contracts-workspace';
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Download, RefreshCw } from 'lucide-react';
@@ -8,8 +15,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { customReportFileName, customReportSheets, formatCustomCell } from '../custom-report-export';
 import { REPORT_PERIOD_LABELS, presetRange, type ReportPeriodPreset } from '../report-period';
 import { downloadReportXlsx } from '../report-xlsx';
+import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import * as api from '../workspace-api';
+import { Choice } from './choice';
 import styles from './custom-report.module.scss';
+import { useDirectory } from './use-directory';
 
 const PRESETS: readonly ReportPeriodPreset[] = ['week', 'month', 'quarter', 'year', 'custom'];
 const SERIES_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#64748b'];
@@ -57,7 +67,7 @@ export function CustomReportBlockView({ block }: { readonly block: CustomReportB
                 {block.rows.map((row, index) => (
                   <tr key={index}>
                     {block.columns.map((column) => (
-                      <td key={column.key} className={alignOf(column.align)}>
+                      <td key={column.key} className={`${alignOf(column.align) ?? ''} ${column.wrap ? styles.wrapCell : ''}`.trim() || undefined}>
                         {String(formatCustomCell(row[column.key] ?? null, column.format))}
                       </td>
                     ))}
@@ -121,12 +131,31 @@ export function CustomReportBlockView({ block }: { readonly block: CustomReportB
  * Một báo cáo riêng của công ty: chọn kỳ, tải tài liệu từ server (server tự kẹp phạm vi theo người xem), vẽ khối và xuất Excel
  * từ chính tài liệu đó. Báo cáo mới của một công ty không phải viết thêm gì ở đây.
  */
-export function CustomReportView({ reportKey }: { readonly reportKey: string }) {
+export function CustomReportView({ reportKey, filters = [] }: { readonly reportKey: string; readonly filters?: readonly CustomReportFilter[] }) {
+  const directory = useDirectory();
   const [preset, setPreset] = useState<ReportPeriodPreset>('month');
   const [custom, setCustom] = useState(() => presetRange('month'));
   const [doc, setDoc] = useState<CustomReportDocument>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [projectId, setProjectId] = useState('');
+  const [group, setGroup] = useState('');
+  const [status, setStatus] = useState('');
+  const [userId, setUserId] = useState('');
+  const [latest, setLatest] = useState(false);
+  const [projects, setProjects] = useState<readonly ProjectSummary[]>([]);
+  const [groups, setGroups] = useState<readonly ProjectGroup[]>([]);
+  const uses = (filter: CustomReportFilter) => filters.includes(filter);
+
+  // Danh mục cho các ô lọc: chỉ tải thứ báo cáo này dùng. Server chỉ trả dự án người dùng thấy được.
+  const needProjects = uses('project');
+  const needGroups = uses('projectType');
+  useEffect(() => {
+    if (needProjects) api.listAllProjects().then(setProjects).catch(() => setProjects([]));
+  }, [needProjects]);
+  useEffect(() => {
+    if (needGroups) api.listProjectGroups().then((list) => setGroups(list.items)).catch(() => setGroups([]));
+  }, [needGroups]);
 
   const range = preset === 'custom' ? custom : presetRange(preset);
   const from = useMemo(() => (range.from ? new Date(`${range.from}T00:00:00`).toISOString() : undefined), [range.from]);
@@ -135,7 +164,17 @@ export function CustomReportView({ reportKey }: { readonly reportKey: string }) 
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      setDoc(await api.loadCustomReport(reportKey, { from, to }));
+      setDoc(
+        await api.loadCustomReport(reportKey, {
+          from,
+          to,
+          ...(projectId ? { projectIds: projectId } : {}),
+          ...(group ? { groups: group } : {}),
+          ...(status ? { statuses: status } : {}),
+          ...(userId ? { userId } : {}),
+          ...(latest ? { latest: '1' } : {}),
+        }),
+      );
       setError(undefined);
     } catch (cause) {
       setDoc(undefined);
@@ -143,7 +182,7 @@ export function CustomReportView({ reportKey }: { readonly reportKey: string }) 
     } finally {
       setLoading(false);
     }
-  }, [reportKey, from, to]);
+  }, [reportKey, from, to, projectId, group, status, userId, latest]);
 
   useEffect(() => {
     void reload();
@@ -202,6 +241,60 @@ export function CustomReportView({ reportKey }: { readonly reportKey: string }) 
           <Download size={14} /> Xuất Excel
         </button>
       </div>
+
+      {filters.length > 0 ? (
+        <div className={styles.filters}>
+          {uses('project') && projects.length > 0 ? (
+            <Choice
+              label="Lọc theo dự án"
+              value={projectId}
+              emptyOption="Tất cả dự án"
+              options={projects.map((project) => ({ value: project.id, label: `${project.code} · ${project.name}` }))}
+              onChange={setProjectId}
+            />
+          ) : null}
+          {uses('projectType') ? (
+            <Choice
+              label="Lọc theo phân loại dự án"
+              value={group}
+              emptyOption="Mọi phân loại dự án"
+              options={[
+                ...groups.map((entry) => ({ value: entry.name, label: entry.name })),
+                { value: REPORT_NO_GROUP, label: 'Chưa phân loại' },
+              ]}
+              onChange={setGroup}
+            />
+          ) : null}
+          {uses('projectStatus') ? (
+            <Choice
+              label="Lọc theo trạng thái dự án"
+              value={status}
+              emptyOption="Mọi trạng thái"
+              options={Object.entries(PROJECT_STATUS_LABELS).map(([value, label]) => ({ value, label }))}
+              onChange={setStatus}
+            />
+          ) : null}
+          {uses('person') ? (
+            <Choice
+              label="Lọc theo nhân viên báo cáo"
+              value={userId}
+              emptyOption="Mọi nhân viên"
+              options={directory.people.map((person) => ({
+                value: person.userId,
+                label: person.displayName,
+                description: [person.positionName, person.unitNames.join(', ')].filter(Boolean).join(' · '),
+              }))}
+              onChange={setUserId}
+            />
+          ) : null}
+          {uses('latestOnly') ? (
+            <label className={styles.check}>
+              <input type="checkbox" checked={latest} onChange={(event) => setLatest(event.target.checked)} />
+              Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ
+            </label>
+          ) : null}
+        </div>
+      ) : null}
 
       {error ? (
         <p role="alert" className={styles.note}>

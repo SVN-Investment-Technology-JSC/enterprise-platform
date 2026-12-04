@@ -2,11 +2,16 @@ import type { CustomReportBlock, CustomReportCell, CustomReportColumn, CustomRep
 import type { ExportSheet, ExportTable } from './report-export';
 
 /** Giá trị một ô như người đọc thấy; cùng cách với bảng trên màn hình, và là dạng ghi vào Excel. */
-export function formatCustomCell(value: CustomReportCell, format: CustomReportColumn['format'] = 'text'): string | number {
+export function formatCustomCell(
+  value: CustomReportCell,
+  format: CustomReportColumn['format'] = 'text',
+  target: 'screen' | 'excel' = 'screen',
+): string | number {
   if (value === null || value === undefined || value === '') return '';
   if (typeof value === 'number') {
     if (format === 'percent') return `${Math.round(value)}%`;
-    if (format === 'money') return new Intl.NumberFormat('vi-VN').format(Math.round(value));
+    // Excel: tiền là SỐ THẬT (cộng, lọc, sắp xếp được); định dạng ngàn do ô, không ghi thành chữ.
+    if (format === 'money') return target === 'excel' ? Math.round(value) : new Intl.NumberFormat('vi-VN').format(Math.round(value));
     return format === 'number' ? new Intl.NumberFormat('vi-VN').format(value) : value;
   }
   if (format === 'date' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
@@ -20,6 +25,8 @@ export function formatCustomCell(value: CustomReportCell, format: CustomReportCo
 function tablesOf(block: CustomReportBlock): ExportTable[] {
   switch (block.type) {
     case 'kpis':
+      // Số liệu phụ chỉ để xem trên màn hình: Excel giữ đúng form (tiêu đề + bảng).
+      if (block.screenOnly) return [];
       return [
         {
           title: block.title ?? 'Số liệu chính',
@@ -32,7 +39,10 @@ function tablesOf(block: CustomReportBlock): ExportTable[] {
         {
           title: block.title ?? 'Bảng',
           headers: block.columns.map((column) => column.label),
-          rows: block.rows.map((row) => block.columns.map((column) => formatCustomCell(row[column.key] ?? null, column.format))),
+          rows: block.rows.map((row) => block.columns.map((column) => formatCustomCell(row[column.key] ?? null, column.format, 'excel'))),
+          columnWidths: block.columns.map((column) => column.width),
+          wrapColumns: block.columns.map((column) => column.wrap === true),
+          numberFormats: block.columns.map((column) => (column.format === 'money' ? '#,##0' : undefined)),
         },
       ];
     case 'bars':

@@ -1286,6 +1286,9 @@ export const loadCustomReport = (key: string, params: CustomReportParams = {}) =
   if (params.from) query.set('from', params.from);
   if (params.to) query.set('to', params.to);
   if (params.projectIds) query.set('projectIds', params.projectIds);
+  if (params.groups) query.set('groups', params.groups);
+  if (params.statuses) query.set('statuses', params.statuses);
+  if (params.latest) query.set('latest', params.latest);
   if (params.userId) query.set('userId', params.userId);
   const suffix = query.toString() ? `?${query}` : '';
   return request<CustomReportDocument>(`/custom-reports/${encodeURIComponent(key)}${suffix}`, { cache: 'no-store' });

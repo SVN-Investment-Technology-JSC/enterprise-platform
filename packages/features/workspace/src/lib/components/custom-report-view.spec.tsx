@@ -4,7 +4,14 @@ import * as api from '../workspace-api';
 import { downloadReportXlsx } from '../report-xlsx';
 import { CustomReportView } from './custom-report-view';
 
-jest.mock('../workspace-api', () => ({ loadCustomReport: jest.fn() }));
+jest.mock('../workspace-api', () => ({
+  loadCustomReport: jest.fn(),
+  listAllProjects: jest.fn(async () => [{ id: 'p1', code: 'DA-1', name: 'Một' }]),
+  listProjectGroups: jest.fn(async () => ({ items: [{ id: 'g1', name: 'Dịch vụ Thí nghiệm' }, { id: 'g2', name: 'Bán hàng ngoài EVN' }], canEdit: false })),
+}));
+jest.mock('./use-directory', () => ({
+  useDirectory: () => ({ people: [{ userId: 'u1', displayName: 'Nguyễn Thị Diễm My', unitNames: [], positionName: undefined }], orgNodes: [] }),
+}));
 jest.mock('../report-xlsx', () => ({ downloadReportXlsx: jest.fn() }));
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => <input aria-label="ngày" /> }));
 
@@ -69,5 +76,39 @@ describe('CustomReportView', () => {
     render(<CustomReportView reportKey="x" />);
     expect((await screen.findByRole('alert')).textContent).toContain('chưa được bật');
     expect((screen.getByRole('button', { name: /Xuất Excel/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('chỉ vẽ ô lọc mà báo cáo khai báo: chỉ kỳ thì không có ô lọc nào', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="x" />);
+    await screen.findByText('Báo cáo Savina');
+    expect(screen.queryByRole('group', { name: /Lọc theo/ })).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('có ô lọc: chọn phân loại, trạng thái, nhân viên và tick "mới nhất" thì tải lại với đúng tham số', async () => {
+    mocked.loadCustomReport.mockResolvedValue(doc);
+    render(<CustomReportView reportKey="savina-du-an" filters={['project', 'projectType', 'projectStatus', 'person', 'latestOnly']} />);
+    await screen.findByText('Báo cáo Savina');
+    for (const label of ['Lọc theo dự án', 'Lọc theo phân loại dự án', 'Lọc theo trạng thái dự án', 'Lọc theo nhân viên báo cáo']) {
+      expect(await screen.findByRole('group', { name: label })).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole('checkbox', { name: /mới nhất trong kỳ/ }));
+    await waitFor(() => expect(mocked.loadCustomReport.mock.calls.at(-1)?.[1]).toMatchObject({ latest: '1' }));
+    // Không chọn gì thì không gửi tham số lọc thừa.
+    expect(mocked.loadCustomReport.mock.calls[0][1]).not.toHaveProperty('groups');
+    expect(mocked.loadCustomReport.mock.calls[0][1]).not.toHaveProperty('statuses');
+    expect(mocked.loadCustomReport.mock.calls[0][1]).not.toHaveProperty('latest');
+  });
+
+  it('cột chữ dài xuống dòng trong ô và giữ dấu xuống dòng của nội dung', async () => {
+    mocked.loadCustomReport.mockResolvedValue({
+      ...doc,
+      blocks: [{ type: 'table', columns: [{ key: 'content', label: 'Nội dung báo cáo', wrap: true }], rows: [{ content: 'Dòng 1\nDòng 2' }] }],
+    });
+    render(<CustomReportView reportKey="x" />);
+    const cell = await screen.findByRole('cell', { name: /Dòng 1/ });
+    expect(cell.textContent).toBe('Dòng 1\nDòng 2');
+    expect(cell.className).toContain('wrapCell');
   });
 });

@@ -48,7 +48,11 @@ export function ReportsHub(props: ReportsViewProps) {
           </button>
         ))}
       </div>
-      {current === STANDARD ? <ReportsView {...props} /> : <CustomReportView key={current} reportKey={current} />}
+      {current === STANDARD ? (
+        <ReportsView {...props} />
+      ) : (
+        <CustomReportView key={current} reportKey={current} filters={custom.find((item) => item.key === current)?.filters ?? []} />
+      )}
     </div>
   );
 }

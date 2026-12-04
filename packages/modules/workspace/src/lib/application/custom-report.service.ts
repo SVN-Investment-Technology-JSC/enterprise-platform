@@ -9,10 +9,12 @@ import {
   type SaveCustomReportSettingsRequest,
 } from '@enterprise-platform/contracts-workspace';
 import { ProjectForbiddenError, WorkspaceValidationError } from '../domain/workspace.error.js';
+import type { DirectoryService } from './directory.service.js';
 import type { CustomReportProvider } from './custom-reports/custom-report.provider.js';
 import { CUSTOM_REPORT_PROVIDERS } from './custom-reports/registry.js';
 import type { ReportService } from './report.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
+import type { WorkspaceLabelService } from './workspace-label.service.js';
 import type { WorkspaceStore } from './workspace-store.port.js';
 
 /** Khoá trong `workspace_settings` của danh sách báo cáo riêng đã bật. */
@@ -34,6 +36,8 @@ export class CustomReportService {
   constructor(
     private readonly store: WorkspaceStore,
     private readonly reports: ReportService,
+    private readonly directory: Pick<DirectoryService, 'list'>,
+    private readonly labels: Pick<WorkspaceLabelService, 'settings'>,
     private readonly providers: readonly CustomReportProvider[] = CUSTOM_REPORT_PROVIDERS,
   ) {}
 
@@ -42,7 +46,7 @@ export class CustomReportService {
     const { settings } = await this.saved(actor.tenantId);
     return (await this.availableProviders(actor.tenantId))
       .filter((provider) => this.visible(actor, settings.get(provider.key)))
-      .map(({ key, name, description }) => ({ key, name, description }));
+      .map(({ key, name, description, filters }) => ({ key, name, description, filters: filters ?? [] }));
   }
 
   async run(actor: WorkspaceActor, key: string, params: CustomReportParams): Promise<CustomReportDocument> {
@@ -51,9 +55,17 @@ export class CustomReportService {
     if (!provider || !this.visible(actor, setting)) {
       throw new WorkspaceValidationError('Báo cáo này không có hoặc chưa được bật cho công ty của bạn.');
     }
-    const scope = await this.reports.customScope(actor, params);
+    const scope = await this.reports.customScope(actor, params, { includeCancelled: provider.includeCancelled === true });
+    const [directory, labels] = await Promise.all([this.directory.list(actor), this.labels.settings(actor)]);
     return provider.run(
-      { actor, store: this.store, ...scope },
+      {
+        actor,
+        store: this.store,
+        ...scope,
+        people: new Map([...directory.people, ...(directory.formerPeople ?? [])].map((person) => [person.userId, person.displayName])),
+        orgUnits: new Map((directory.orgNodes ?? []).filter((node) => node.kind === 'unit').map((node) => [node.id, node.name])),
+        projectStatusLabels: new Map(labels.projectStatuses.map((status) => [status.key, status.label])),
+      },
       params,
     );
   }
@@ -62,7 +74,7 @@ export class CustomReportService {
     const { settings } = await this.saved(actor.tenantId);
     const providers = await this.availableProviders(actor.tenantId);
     return {
-      catalog: providers.map(({ key, name, description }) => ({ key, name, description })),
+      catalog: providers.map(({ key, name, description, filters }) => ({ key, name, description, ...(filters ? { filters } : {}) })),
       settings: providers.map((provider) => settings.get(provider.key) ?? { key: provider.key, enabled: false, audience: 'everyone' }),
       canEdit: canEdit(actor),
     };

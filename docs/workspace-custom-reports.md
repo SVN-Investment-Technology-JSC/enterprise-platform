@@ -53,4 +53,13 @@ Thu hồi: bỏ khoá khỏi `available` (báo cáo biến mất ngay, cài đ�
 
 ## Báo cáo hiện có
 
-- `savina-du-an` — **Báo cáo Savina**: hiện là khung mẫu (dự án trong phạm vi, tiến độ, việc quá hạn) để chạy thử đường đi cấu hình → server → giao diện → Excel. Nội dung thật sẽ chốt theo yêu cầu của Savina rồi thay vào `run`.
+### `savina-du-an` — Báo cáo Savina
+
+Form theo bảng báo cáo mẫu của Savina (xuất từ 1Office): cột **Tên dự án, Mã dự án, Trạng thái, Người tạo, Phân loại dự án, Giá trị hợp đồng, Nhân viên báo cáo, Ngày báo cáo, Nội dung báo cáo, Phòng ban phụ trách** (bỏ "Dòng tiền", thêm "Giá trị hợp đồng").
+
+- **Nguồn:** các tin nhắn trong kênh **"Chung của dự án"** (không lấy kênh trao đổi của từng công việc, không lấy tin đã xoá). **Mỗi tin nhắn là một dòng**, kèm thông tin dự án; "Nhân viên báo cáo" là người nhắn, "Ngày báo cáo" là ngày giờ nhắn (múi giờ tenant). Xếp theo mã dự án rồi giờ nhắn.
+- **Bộ lọc:** kỳ (theo **ngày nhắn**; mặc định "Tháng này"), dự án, phân loại dự án (`project_type`), trạng thái dự án, nhân viên báo cáo (người nhắn), và hộp tick **"Mỗi dự án chỉ lấy báo cáo mới nhất trong kỳ"** (ra đúng dạng một dòng một dự án như file mẫu). Lọc theo phân loại dùng đúng đường lọc "nhóm dự án" của báo cáo chuẩn.
+- **Phạm vi:** quản trị tenant thấy mọi dự án; người quản lý/chủ nhiệm thấy dự án mình phụ trách; thành viên thường chỉ thấy tin của chính mình trong dự án mình tham gia. Báo cáo này **lấy cả dự án đã huỷ** (form mẫu có trạng thái "Hủy"), báo cáo chuẩn thì không.
+- **Tên người, phòng ban:** người tạo / nhân viên báo cáo lấy tên từ danh bạ (kể cả người đã nghỉ); "Phòng ban phụ trách" là đơn vị gắn với dự án (`org_unit_id`), để trống nếu dự án chưa gắn. Tên trạng thái theo cài đặt "Trạng thái và ưu tiên" của tenant.
+- **Excel:** đúng một bảng như form mẫu (các số liệu phụ trên màn hình không vào tệp). Giá trị hợp đồng là **số thật** định dạng `#,##0`; cột tên dự án, nội dung, phòng ban xuống dòng trong ô, nội dung giữ cả dấu xuống dòng của tin nhắn. Tối đa **5.000 dòng** mỗi lần; nhiều hơn thì cắt và báo thu hẹp bộ lọc.
+- **Chưa làm:** tin nhắn trả lời (reply) được tính như tin thường; không có cột "Dòng tiền".

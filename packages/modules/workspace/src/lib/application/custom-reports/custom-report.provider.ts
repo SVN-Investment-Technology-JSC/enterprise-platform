@@ -22,6 +22,12 @@ export interface CustomReportContext {
   /** Mức phạm vi của người gọi: `self` chỉ việc của chính họ, `managed` dự án họ quản lý, `tenant` toàn bộ. */
   readonly level: 'self' | 'managed' | 'tenant';
   readonly userId?: string;
+  /** Tên người theo id (người đang làm lẫn người đã nghỉ); không đọc được danh bạ thì rỗng. */
+  readonly people: ReadonlyMap<string, string>;
+  /** Tên đơn vị (phòng ban) theo id trong cây cơ cấu. */
+  readonly orgUnits: ReadonlyMap<string, string>;
+  /** Tên trạng thái dự án theo khoá, đúng như tenant đã đặt ở Cài đặt > Trạng thái và ưu tiên. */
+  readonly projectStatusLabels: ReadonlyMap<string, string>;
 }
 
 /**
@@ -29,5 +35,7 @@ export interface CustomReportContext {
  * trong Cài đặt. Provider chỉ ĐỌC dữ liệu (không ghi), và trả tài liệu dạng khối để giao diện vẽ chung.
  */
 export interface CustomReportProvider extends CustomReportCatalogEntry {
+  /** Lấy cả dự án đã huỷ trong phạm vi (mặc định bỏ, như báo cáo chuẩn). */
+  readonly includeCancelled?: boolean;
   run(context: CustomReportContext, params: CustomReportParams): Promise<CustomReportDocument>;
 }

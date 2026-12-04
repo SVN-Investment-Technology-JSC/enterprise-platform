@@ -1567,9 +1567,14 @@ export class WorkspaceController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('projectIds') projectIds?: string,
+    @Query('groups') groups?: string,
+    @Query('statuses') statuses?: string,
+    @Query('latest') latest?: string,
     @Query('userId') userId?: string,
   ) {
-    return this.execute(() => this.customReports.run(this.actor(request), key, { from, to, projectIds, userId }));
+    return this.execute(() =>
+      this.customReports.run(this.actor(request), key, { from, to, projectIds, groups, statuses, latest, userId }),
+    );
   }
 
   /**

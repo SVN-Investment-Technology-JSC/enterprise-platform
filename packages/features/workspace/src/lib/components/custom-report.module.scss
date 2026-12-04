@@ -254,3 +254,27 @@
     transition: none;
   }
 }
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ept-neutral-700, #334155);
+  cursor: pointer;
+}
+
+/* Cột chữ dài (nội dung báo cáo, tên dự án): xuống dòng và giữ dấu xuống dòng của tin nhắn, thay vì tràn một dòng. */
+.wrapCell {
+  min-width: 220px;
+  max-width: 520px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

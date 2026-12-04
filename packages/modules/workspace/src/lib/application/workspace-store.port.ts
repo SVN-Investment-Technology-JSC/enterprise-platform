@@ -232,9 +232,45 @@ export interface MyWorkAssignedRow {
  * là `owner` hoặc `manager`; `self` là mọi dự án người gọi tham gia, nhưng số
  * liệu bị kẹp về chính họ.
  */
+/** Điều kiện lấy tin nhắn "Chung của dự án" cho báo cáo riêng. Ngày là `YYYY-MM-DD` theo `timezone` của tenant. */
+export interface ProjectChatReportQuery {
+  readonly projectIds: readonly string[];
+  readonly timezone: string;
+  readonly fromDay: string;
+  readonly toDay: string;
+  /** Trạng thái dự án; rỗng là mọi trạng thái. */
+  readonly statuses: readonly string[];
+  /** Người nhắn; vắng là mọi người. */
+  readonly senderUserId?: string;
+  /** Lấy tối đa chừng này dòng (đã cộng 1 dòng dư để biết có bị cắt không). */
+  readonly limit: number;
+  /** Mỗi dự án chỉ lấy tin mới nhất trong kỳ. */
+  readonly latestOnly?: boolean;
+}
+
+/** Một tin nhắn trong kênh "Chung của dự án", kèm dự án của nó. Không có tin đã xoá. */
+export interface ProjectChatReportRow {
+  readonly messageId: string;
+  readonly createdAt: string;
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly projectType: string;
+  readonly projectStatus: string;
+  /** Giá trị hợp đồng của dự án (VND); chưa nhập thì `null`. */
+  readonly contractValue: number | null;
+  readonly projectCreatedBy: string | null;
+  readonly projectOrgUnitId: string | null;
+  readonly senderUserId: string | null;
+  readonly body: string;
+  readonly hasAttachment: boolean;
+}
+
 export interface ReportScopeFilter {
   readonly level: 'self' | 'managed' | 'tenant';
   readonly userId: string;
+  /** Lấy cả dự án đã huỷ (mặc định bỏ). Chỉ báo cáo riêng cần xem đủ trạng thái mới bật. */
+  readonly includeCancelled?: boolean;
   /** Người gọi tự giới hạn vào vài dự án; rỗng nghĩa là cả phạm vi. */
   readonly projectIds?: readonly string[];
   /** Chỉ dự án thuộc các nhóm này (tên nhóm; chuỗi rỗng là "Chưa phân nhóm"). */
@@ -1359,6 +1395,11 @@ export interface WorkspaceStore {
       readonly statusBreakdown: readonly ReportCount[];
       readonly priorityBreakdown: readonly ReportCount[];
     }>;
+    /**
+     * Tin nhắn kênh "Chung của dự án" trong tập dự án đã qua hàng rào phạm vi, theo ngày nhắn (múi giờ tenant). Xếp theo mã
+     * dự án rồi thời điểm nhắn. Chỉ đọc.
+     */
+    projectChatMessages(tenantId: string, query: ProjectChatReportQuery): Promise<readonly ProjectChatReportRow[]>;
     /** Hiệu suất theo người phụ trách; `userId` có giá trị thì chỉ dòng của người đó. */
     performance(tenantId: string, query: ReportAnalyticsQuery): Promise<readonly PerformanceRow[]>;
     /** Gom theo nhóm dự án và theo nhãn dự án. */

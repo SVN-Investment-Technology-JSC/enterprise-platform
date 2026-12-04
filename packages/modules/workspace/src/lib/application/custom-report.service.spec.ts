@@ -1,6 +1,5 @@
 import type { CustomReportDocument } from '@enterprise-platform/contracts-workspace';
 import type { CustomReportProvider } from './custom-reports/custom-report.provider.js';
-import { savinaProjectReport } from './custom-reports/savina-du-an.report.js';
 import { CustomReportService, CUSTOM_REPORTS_KEY } from './custom-report.service.js';
 import type { ReportService } from './report.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
@@ -21,7 +20,19 @@ function setup(saved?: unknown, providers?: CustomReportProvider[]) {
   const store = { settings: { get: async () => settings.value, set: settings.set } } as unknown as WorkspaceStore;
   const scope = { timezone: 'Asia/Ho_Chi_Minh', today: '2026-12-04', fromDay: '2026-11-30', toDay: '2026-12-06', projectIds: ['p1', 'p2'], level: 'managed' as const };
   const reports = { customScope: jest.fn(async () => scope) } as unknown as ReportService;
-  return { service: new CustomReportService(store, reports, list), settings, run, reports, scope };
+  const directory = {
+    list: jest.fn(async () => ({
+      people: [{ userId: 'u1', displayName: 'Nguyễn A', unitNames: [] }],
+      formerPeople: [{ userId: 'u-old', displayName: 'Người đã nghỉ' }],
+      orgNodes: [{ id: 'o1', name: 'Phòng thí nghiệm', kind: 'unit' as const }, { id: 'p1', name: 'Trưởng phòng', kind: 'position' as const }],
+      degraded: false,
+    })),
+  };
+  const labels = { settings: jest.fn(async () => ({ projectStatuses: [{ key: 'active', label: 'Đang chạy', color: '#000' }] })) };
+  return {
+    service: new CustomReportService(store, reports, directory as never, labels as never, list),
+    settings, run, reports, scope, directory, labels,
+  };
 }
 
 describe('CustomReportService', () => {
@@ -51,10 +62,17 @@ describe('CustomReportService', () => {
     const me = actor();
     const result = await service.run(me, 'a', { from: '2026-11-30', projectIds: 'p1' });
     expect(result.key).toBe('a');
-    expect(reports.customScope).toHaveBeenCalledWith(me, { from: '2026-11-30', projectIds: 'p1' });
-    const [context] = run.mock.calls[0] as unknown as [{ projectIds: string[]; actor: WorkspaceActor }];
+    expect(reports.customScope).toHaveBeenCalledWith(me, { from: '2026-11-30', projectIds: 'p1' }, { includeCancelled: false });
+    const [context] = run.mock.calls[0] as unknown as [
+      { projectIds: string[]; actor: WorkspaceActor; people: Map<string, string>; orgUnits: Map<string, string>; projectStatusLabels: Map<string, string> },
+    ];
     expect(context.projectIds).toEqual(scope.projectIds);
     expect(context.actor).toBe(me);
+    // Bối cảnh có tên người (cả người đã nghỉ), tên đơn vị (không lấy chức danh) và tên trạng thái do tenant đặt.
+    expect(context.people.get('u1')).toBe('Nguyễn A');
+    expect(context.people.get('u-old')).toBe('Người đã nghỉ');
+    expect([...context.orgUnits]).toEqual([['o1', 'Phòng thí nghiệm']]);
+    expect(context.projectStatusLabels.get('active')).toBe('Đang chạy');
   });
 
   it('báo cáo chưa bật hoặc không có: từ chối, không chạy provider', async () => {
@@ -122,24 +140,3 @@ describe('CustomReportService: báo cáo chỉ hiện với tenant được cấ
   });
 });
 
-describe('Báo cáo Savina (khung mẫu)', () => {
-  it('dựng KPI và bảng từ dự án trong phạm vi, không truy vấn khi phạm vi rỗng', async () => {
-    const projectProgress = jest.fn(async () => [
-      { projectId: 'p1', projectCode: 'DA-2', projectName: 'Hai', status: 'active', progressPercent: 40, totalItems: 10, closedItems: 4, overdueItems: 2 },
-      { projectId: 'p2', projectCode: 'DA-1', projectName: 'Một', status: 'completed', progressPercent: 100, totalItems: 5, closedItems: 5, overdueItems: 0 },
-    ]);
-    const base = { actor: actor(), timezone: 'Asia/Ho_Chi_Minh', today: '2026-12-04', fromDay: '2026-11-30', toDay: '2026-12-06', level: 'tenant' as const };
-    const store = { report: { projectProgress } } as unknown as WorkspaceStore;
-    const result = await savinaProjectReport.run({ ...base, store, projectIds: ['p1', 'p2'] }, {});
-    const [kpis, table] = result.blocks;
-    expect(kpis).toMatchObject({ type: 'kpis' });
-    expect((kpis as unknown as { items: { value: string }[] }).items.map((item) => item.value)).toEqual(['2', '1', '1', '2']);
-    expect((table as unknown as { rows: { code: string }[] }).rows.map((row) => row.code)).toEqual(['DA-1', 'DA-2']);
-    expect(projectProgress).toHaveBeenCalledWith('t1', ['p1', 'p2'], '2026-12-04');
-
-    projectProgress.mockClear();
-    const empty = await savinaProjectReport.run({ ...base, store, projectIds: [] }, {});
-    expect(projectProgress).not.toHaveBeenCalled();
-    expect((empty.blocks[1] as unknown as { rows: unknown[] }).rows).toEqual([]);
-  });
-});
