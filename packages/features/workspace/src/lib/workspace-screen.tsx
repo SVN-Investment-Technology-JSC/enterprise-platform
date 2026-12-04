@@ -457,7 +457,6 @@ export function WorkspaceScreen() {
         <MyWorkView onOpen={openInProject} onOpenTask={openTask} target={sub} />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView
-          canDeleteWorkItems={status?.capabilities?.canDeleteWorkItems}
           focusTaskId={sub}
           onFocusChange={openTask}
           createRequest={createTaskRequest}

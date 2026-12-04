@@ -37,8 +37,8 @@ export class WorkItemDeletionService {
 
     // Quyền do VAI trong dự án quyết định: thành viên mà vai có "Có thể xoá công việc" (mặc định chủ nhiệm; tenant bật
     // thêm cho vai khác, ví dụ Quản lý) xoá được, không cần cờ riêng ở cấp tenant. KHÔNG dùng `hasProjectPermission`
-    // vì nó cho quản trị tenant đi tắt — vẫn phải giữ vai có quyền xoá trong dự án. (Công việc lẻ ngoài dự án có luật
-    // riêng ở `StandaloneTaskService`, giữ cờ `workspace.work_item.delete`.)
+    // vì nó cho quản trị tenant đi tắt — vẫn phải giữ vai có quyền xoá trong dự án. (Công việc lẻ ngoài dự án cũng chỉ
+    // xét vai, ở `StandaloneTaskService`: người giao việc.)
     const access = await this.projects.access(actor, item.projectId);
     assertProjectWritable(access.project);
     if (!permissionsOf(access).has('work_item.delete')) {

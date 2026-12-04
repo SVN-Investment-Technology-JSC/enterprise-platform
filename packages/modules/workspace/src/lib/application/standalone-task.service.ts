@@ -698,9 +698,7 @@ export class StandaloneTaskService {
   }
 
   async remove(actor: WorkspaceActor, taskId: string): Promise<void> {
-    if (!actor.isTenantAdmin && actor.canDeleteWorkItems !== true) {
-      throw new StandaloneTaskForbiddenError('Bạn không có quyền xoá công việc.');
-    }
+    // Chỉ xét VAI: người giao việc xoá được, không đòi quyền riêng ở cấp tenant.
     const { task, role } = await this.load(actor, taskId);
     if (role !== 'assigner') {
       throw new StandaloneTaskForbiddenError('Chỉ người giao việc được xoá công việc.');
