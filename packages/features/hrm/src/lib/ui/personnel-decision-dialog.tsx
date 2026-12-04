@@ -257,7 +257,7 @@ export function PersonnelDecisionDialog({
     if (errors.length) return;
     setSubmitting(true);
     try {
-      const payload = buildDecisionPayload(submitted);
+      const payload = buildDecisionPayload(submitted, seesSalary);
       const saved =
         editing && decision
           ? await updatePersonnelDecision(decision.id, {

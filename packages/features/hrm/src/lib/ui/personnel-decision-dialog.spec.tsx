@@ -60,6 +60,9 @@ describe('form quyết định nhân sự theo quyền xem lương', () => {
     expect(screen.queryByText('Lương cơ bản')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith('d1', expect.objectContaining({ version: 3 })));
+    // Quyền có thể vừa được cấp mà form chưa biết: thân gửi đi không được đụng tới phần lương đã lưu.
+    for (const key of ['salaryChanged', 'toSalaryGradeId', 'toSalaryStepId', 'toSalaryType', 'toBaseSalary'])
+      expect(mockUpdate.mock.calls[0][1]).not.toHaveProperty(key);
     expect(mockHrmFetch.mock.calls.map(([path]) => path)).toEqual(['/positions']);
   });
 

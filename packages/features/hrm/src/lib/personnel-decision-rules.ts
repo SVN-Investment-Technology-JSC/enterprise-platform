@@ -166,8 +166,10 @@ export function validateDecisionForm(
   return errors;
 }
 
+/** `withSalary = false`: người lập không xem được lương, không gửi phần lương để máy chủ giữ nguyên. */
 export function buildDecisionPayload(
   form: DecisionFormState,
+  withSalary = true,
 ): CreateHrmPersonnelDecisionPayload {
   return {
     decisionType: form.decisionType,
@@ -182,11 +184,13 @@ export function buildDecisionPayload(
       form.decisionType === 'CONCURRENT' || form.decisionType === 'REVOKE'
         ? form.replacesDecisionId || null
         : null,
-    salaryChanged: form.salaryChanged,
-    toSalaryGradeId: form.salaryChanged ? form.toSalaryGradeId : null,
-    toSalaryStepId: form.salaryChanged ? form.toSalaryStepId : null,
-    toSalaryType: form.salaryChanged ? form.toSalaryType : null,
-    toBaseSalary: form.salaryChanged ? Number(form.toBaseSalary) : null,
+    ...(withSalary && {
+      salaryChanged: form.salaryChanged,
+      toSalaryGradeId: form.salaryChanged ? form.toSalaryGradeId : null,
+      toSalaryStepId: form.salaryChanged ? form.toSalaryStepId : null,
+      toSalaryType: form.salaryChanged ? form.toSalaryType : null,
+      toBaseSalary: form.salaryChanged ? Number(form.toBaseSalary) : null,
+    }),
   };
 }
 

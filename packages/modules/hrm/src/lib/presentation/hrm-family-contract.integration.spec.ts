@@ -173,7 +173,11 @@ integration('HRM family and contract PostgreSQL integration', () => {
   });
   it('versions drafts, freezes issued contracts and creates an amendment without changing payroll', async () => {
     const c = new HrmContractController({
-      getContext: async () => ({ pool, tenantId, principal: { userId } }),
+      getContext: async () => ({
+        pool,
+        tenantId,
+        principal: { userId, permissions: ['hrm.salary.read'] },
+      }),
     } as any);
     const draft = (
       await controller.createEmployeeContract(req, userId, {
