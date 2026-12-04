@@ -147,6 +147,15 @@ function shortText(value: string, max: number): string {
   return chars.length <= max ? plain : `${chars.slice(0, max - 1).join('').trimEnd()}…`;
 }
 
+/** Dãy số dài như số tài khoản. */
+const LONG_NUMBER = /((?:\bs?tk\b|tài khoản)\D{0,20})\d(?:[ .]?\d){7,}|\d(?: ?\d){7,}/gi;
+
+/** " Lý do: …." nối sau câu báo trả lại / từ chối; sự kiện không cho in lý do thì rỗng. */
+function because(payload: Payload): string {
+  const reason = shortText(text(payload, 'notifyReason', '').replace(LONG_NUMBER, '$1[số]'), 160);
+  return reason ? ` Lý do: ${reason}${/[.!?…]$/.test(reason) ? '' : '.'}` : '';
+}
+
 /** Liên kết tới một nhóm Mạng nội bộ. */
 function socialGroupLink(payload: Payload): string {
   return `/modules/social/groups/${encodeURIComponent(id(payload, 'groupId'))}`;
@@ -277,8 +286,15 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     actorField: 'actorUserId',
     template: ({ payload, event }) => ({
-      title: 'Đến lượt bạn xử lý',
-      body: text(payload, 'title', 'Một bước quy trình đang chờ bạn xử lý.'),
+      ...(payload.kind === 'return'
+        ? {
+            title: 'Hồ sơ bị trả lại',
+            body: `${text(payload, 'caseTitle', 'Hồ sơ')}: ${text(payload, 'actorName', 'Một người xử lý')} đã trả hồ sơ về “${text(payload, 'currentStepName', 'Bước')}”.${because(payload)}`,
+          }
+        : {
+            title: 'Đến lượt bạn xử lý',
+            body: text(payload, 'title', 'Một bước quy trình đang chờ bạn xử lý.'),
+          }),
       deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
       sourceType: 'procedure_instance',
       sourceId: `${id(payload, 'instanceId')}:${id(payload, 'stepInstanceId')}:${event.id}`,
@@ -344,7 +360,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
           : kind === 'return'
             ? {
                 title: 'Hồ sơ bị trả lại',
-                body: `${subject}: ${actor} đã trả hồ sơ${current ? ` về “${current}”` : ''}.`,
+                body: `${subject}: ${actor} đã trả hồ sơ${current ? ` về “${current}”` : ''}.${because(payload)}`,
               }
             : kind === 'withdraw'
               ? {
@@ -401,13 +417,21 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     priority: 'informational',
     recipients: { kind: 'payload', fields: ['requesterUserId', 'recipientUserIds'] },
     actorField: 'actorId',
-    template: ({ payload }) => ({
-      title: PROCEDURE_END_TITLE[text(payload, 'status', '')] ?? 'Hồ sơ đã kết thúc',
-      body: `${procedureCase(payload)}.`,
-      deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
-      sourceType: 'procedure_instance',
-      sourceId: id(payload, 'instanceId'),
-    }),
+    template: ({ payload, event }) => {
+      const actor = text(payload, 'actorName', '');
+      const step = text(payload, 'finalStepName', '');
+      return {
+        title: PROCEDURE_END_TITLE[text(payload, 'status', '')] ?? 'Hồ sơ đã kết thúc',
+        body:
+          payload.status === 'rejected' && actor
+            ? `${procedureCase(payload)}: ${actor} đã từ chối${step ? ` ở bước “${step}”` : ''}.${because(payload)}`
+            : `${procedureCase(payload)}.`,
+        deepLink: `/procedures/instances/${id(payload, 'instanceId')}`,
+        sourceType: 'procedure_instance',
+        // Gồm id sự kiện: hồ sơ mở lại rồi kết thúc lần nữa là thông báo mới.
+        sourceId: `${id(payload, 'instanceId')}:${event.id}`,
+      };
+    },
   }),
   directPolicy({
     // Người tạo hồ sơ (và người tạo hộ) được báo khi người khác đổi dự án / công việc liên kết của hồ sơ; Quy trình đã

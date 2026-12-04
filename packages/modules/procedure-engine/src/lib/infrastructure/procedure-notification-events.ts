@@ -177,6 +177,21 @@ function creatorUserIds(instance: ProcedureInstance): readonly string[] {
   return [...new Set([instance.initiatedBy, instance.createdOnBehalfBy?.userId].filter((id): id is string => Boolean(id)))];
 }
 
+/**
+ * Lý do trả lại / từ chối được in trong thông báo. Đơn nhân sự (kể cả hồ sơ con mở từ đơn đó) và hồ sơ nhắc tới lương, tạm
+ * ứng thì không in: thông báo đẩy hiện cả trên màn hình khoá.
+ */
+function sharedReason(
+  instance: ProcedureInstance,
+  previous: ReadonlyMap<string, ProcedureInstance>,
+  reason: string | undefined,
+): string | undefined {
+  let root: ProcedureInstance | undefined = instance;
+  while (root?.sourceType === 'auto_from_parent') root = previous.get(root.sourceId ?? '');
+  if (!root || root.sourceType?.startsWith('hrm_')) return undefined;
+  return /lương|tạm ứng/i.test(`${root.title} ${instance.title} ${reason}`) ? undefined : reason;
+}
+
 /** Những thao tác xử lý đáng báo người tạo hồ sơ (trao đổi không tính). */
 const PROCESSING_ACTIONS: readonly string[] = ['complete', 'approve', 'return', 'withdraw'];
 
@@ -194,6 +209,7 @@ const PROCESSING_ACTIONS: readonly string[] = ['complete', 'approve', 'return', 
 export function procedureStepProcessedEvents(
   prior: ProcedureInstance | undefined,
   instance: ProcedureInstance,
+  previous: ReadonlyMap<string, ProcedureInstance>,
 ): readonly ProcedureNotificationEvent[] {
   if (!prior || prior.status !== 'running' || instance.status !== 'running') return [];
   const known = new Set(prior.activity.map((entry) => entry.id));
@@ -236,6 +252,7 @@ export function procedureStepProcessedEvents(
         // Bước hồ sơ đang ở sau thao tác này: bước kế tiếp (xong bước), bước được trả về, hay chính bước này.
         ...(current ? { currentStepName: current.name } : {}),
         ...(kind === 'stage' ? { waiting: waitingStage === 'A' || waitingStage === 'C' ? 'duyệt' : 'thực hiện' } : {}),
+        ...(kind === 'return' ? { notifyReason: sharedReason(instance, previous, entry.comment) } : {}),
         actorName: entry.actorName,
         recipientUserIds: recipients,
         actorUserId: entry.actorId,
@@ -469,7 +486,7 @@ export function procedureNotificationEvents(
     const prior = previous.get(instance.id);
     events.push(...procedureMentionEvents(prior, instance));
     events.push(...procedureCommentDeletedEvents(prior, instance));
-    events.push(...procedureStepProcessedEvents(prior, instance));
+    events.push(...procedureStepProcessedEvents(prior, instance, previous));
     events.push(...procedureApprovalNotRequiredEvents(prior, instance));
     events.push(...procedureRelinkedEvents(prior, instance));
     events.push(...procedureSubtaskAssignmentEvents(prior, instance));
@@ -480,6 +497,8 @@ export function procedureNotificationEvents(
       );
       const assigneeUserIds = procedureStepRecipientUserIds(instance);
       const assignments = procedureStepOrganizationAssignments(instance);
+      const returned =
+        prior && instance.activity.find((entry) => entry.action === 'return' && !prior.activity.some((known) => known.id === entry.id));
       if (step && (assigneeUserIds.length > 0 || assignments.length > 0)) {
         events.push({
           type: 'procedure.assignment.created',
@@ -494,6 +513,15 @@ export function procedureNotificationEvents(
             assignments,
             actorUserId: instance.activity[0]?.actorId,
             slaDueAt: step.slaDueAt,
+            ...(returned
+              ? {
+                  kind: 'return',
+                  caseTitle: instance.title,
+                  currentStepName: step.name,
+                  actorName: returned.actorName,
+                  notifyReason: sharedReason(instance, previous, returned.comment),
+                }
+              : {}),
           },
         });
       }
@@ -517,6 +545,9 @@ export function procedureNotificationEvents(
           actorId: resolveFinalActorId(instance),
           // Thêm (additive): lý do từ chối/huỷ, người thực hiện và bước, để module nguồn (Bảo trì) hiện nguyên nhân.
           ...buildCompletionDetails(instance),
+          ...(instance.status === 'rejected'
+            ? { notifyReason: sharedReason(instance, previous, buildCompletionDetails(instance).reason) }
+            : {}),
           // Hồ sơ bị thay do "Đổi quy trình": công việc được giữ, bên nhận không áp kết quả huỷ lên công việc.
           ...(instance.replacedByInstanceId ?? instance.deletion?.replacedByInstanceId
             ? { replacedByInstanceId: instance.replacedByInstanceId ?? instance.deletion?.replacedByInstanceId }

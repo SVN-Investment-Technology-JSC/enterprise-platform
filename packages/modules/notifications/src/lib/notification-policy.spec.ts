@@ -101,6 +101,29 @@ describe('NotificationPolicyRegistry', () => {
       'PR-1: Nga đã hoàn duyệt, quay lại “Kế toán kiểm tra”.',
     );
   });
+  it('hồ sơ bị trả lại, bị từ chối: nêu người, bước và lý do', async () => {
+    const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
+    const resolve = async (type: string, payload: Record<string, unknown>, id = event({}).id) => {
+      const base = { instanceId: 'i1', title: 'Mua máy đo Sông Xanh', actorName: 'Bình', ...payload };
+      const resolved = await registry.resolve({ ...event(base), type, id }, directory);
+      return resolved?.template;
+    };
+    const returned = { kind: 'return', caseTitle: 'Mua máy đo Sông Xanh', currentStepName: 'Lập đề nghị', assigneeUserIds: ['u1'], recipientUserIds: ['u1'] };
+    const text = 'Mua máy đo Sông Xanh: Bình đã trả hồ sơ về “Lập đề nghị”.';
+    for (const type of ['procedure.assignment.created', 'procedure.step.processed']) {
+      expect(await resolve(type, { ...returned, notifyReason: 'Thiếu báo giá thứ ba' })).toMatchObject({
+        title: 'Hồ sơ bị trả lại',
+        body: `${text} Lý do: Thiếu báo giá thứ ba.`,
+      });
+      expect((await resolve(type, returned))?.body).toBe(text);
+    }
+    const rejected = { status: 'rejected', finalStepName: 'Giám đốc duyệt', requesterUserId: 'u1' };
+    const first = await resolve('procedure.instance.completed', { ...rejected, notifyReason: 'Sai STK 0123456789012, sửa lại.' });
+    expect(first?.body).toBe('Mua máy đo Sông Xanh: Bình đã từ chối ở bước “Giám đốc duyệt”. Lý do: Sai STK [số], sửa lại.');
+    const again = await resolve('procedure.instance.completed', { ...rejected, status: 'completed' }, '10000000-0000-4000-8000-000000000099');
+    expect(again?.body).toBe('Mua máy đo Sông Xanh.');
+    expect(again?.sourceId).not.toBe(first?.sourceId);
+  });
   it('báo người được giao đầu việc: một việc nêu tên việc, nhiều việc nêu số lượng; không báo chính người giao', async () => {
     const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
     const resolve = (payload: Record<string, unknown>) =>
