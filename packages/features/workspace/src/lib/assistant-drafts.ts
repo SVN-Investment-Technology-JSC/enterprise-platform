@@ -190,19 +190,25 @@ interface NamedPerson {
 
 /**
  * Người mà ghi chú gọi bằng tên: trùng trọn họ tên, hoặc gọi tắt ("Thu Hà" của "Nguyễn Thu Hà"); thành viên dự án xét
- * trước. Không ra đúng một người thì không đoán.
+ * trước. Không ra đúng một người thì không đoán. Tên ghi có dấu thì phải khớp cả dấu: Thành không phải là Thanh.
  */
 function personByName(
   name: string,
   people: readonly NamedPerson[],
   memberIds: ReadonlySet<string>,
 ): string | undefined {
-  const words = normaliseSearchText(name).split(' ');
+  const plain = normaliseSearchText(name) === name.trim().toLowerCase().replace(/\s+/g, ' ');
+  // Xếp các ký tự đã tách dấu để "Thuý" và "Thúy" là một.
+  const fold = (value: string) =>
+    plain
+      ? normaliseSearchText(value)
+      : value.trim().toLowerCase().split(/\s+/).map((word) => [...word.normalize('NFD')].sort().join('')).join(' ');
+  const words = fold(name).split(' ');
   const members = people.filter((person) => memberIds.has(person.userId));
-  const exact = (person: NamedPerson) => normaliseSearchText(person.displayName) === words.join(' ');
+  const exact = (person: NamedPerson) => fold(person.displayName) === words.join(' ');
   // Gọi tắt luôn có tên riêng (chữ cuối): "Hà" không phải là "Trần Hà Linh".
   const short = (person: NamedPerson) => {
-    const full = normaliseSearchText(person.displayName).split(' ');
+    const full = fold(person.displayName).split(' ');
     return full.at(-1) === words.at(-1) && words.every((word) => full.includes(word));
   };
   for (const matches of [exact, short]) {

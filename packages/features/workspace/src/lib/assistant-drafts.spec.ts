@@ -121,6 +121,9 @@ describe('workItemsDraftToForm', () => {
     { userId: 'ha-linh', displayName: 'Phạm Hà Linh' },
     { userId: 'an-1', displayName: 'Vũ An' },
     { userId: 'an-2', displayName: 'Vũ An' },
+    { userId: 'thanh', displayName: 'Đỗ Thanh' },
+    { userId: 'thành', displayName: 'Lý Thành' },
+    { userId: 'thuy', displayName: 'Mai Thuý' },
   ];
   const assigneeOf = (assignee: string, members: string[] = []) =>
     workItemsDraftToForm({ items: [{ title: 'Việc', assignee }] }, people, new Set(members)).rows?.[0];
@@ -154,6 +157,13 @@ describe('workItemsDraftToForm', () => {
     // "Hà" là tên riêng: không nhầm sang "Phạm Hà Linh" dù người đó ở trong dự án.
     expect(assigneeOf('Hà', ['ha-linh'])).toMatchObject({ assigneeUserId: 'ha' });
     expect(assigneeOf('Minh', ['minh'])).toMatchObject({ assigneeUserId: 'minh' });
+  });
+
+  it('tên khác nhau ở dấu là hai người; ghi không dấu thì so không dấu', () => {
+    expect(assigneeOf('Thành', ['thanh'])).toMatchObject({ assigneeUserId: 'thành' });
+    expect(assigneeOf('Thúy')).toMatchObject({ assigneeUserId: 'thuy' });
+    expect(assigneeOf('ly thanh')).toMatchObject({ assigneeUserId: 'thành' });
+    expect(assigneeOf('thanh')).toMatchObject({ description: 'Người làm: thanh' });
   });
 
   it('không rõ là ai thì để trống, ghi tên vào mô tả', () => {
