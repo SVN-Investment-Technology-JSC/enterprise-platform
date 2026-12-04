@@ -1320,6 +1320,21 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceId: id(payload, 'payslipId'),
     }),
   }),
+  directPolicy({
+    // Nhắc mỗi người duyệt một lần trong ngày; nội dung chỉ có số đếm.
+    eventType: 'hrm.approval.reminder',
+    module: 'hrm',
+    category: 'approval',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    template: ({ payload }) => ({
+      title: 'Đơn chờ bạn duyệt',
+      body: text(payload, 'summary', 'Bạn còn đơn chờ duyệt.'),
+      deepLink: '/modules/hrm/approvals',
+      sourceType: 'hrm_approval_reminder',
+      sourceId: id(payload, 'date'),
+    }),
+  }),
   // Tài chính. Phiếu duyệt trực tiếp: báo người có quyền duyệt đúng loại phiếu (quyền đi cùng sự kiện, quản trị tenant luôn
   // được tính). Phiếu duyệt qua quy trình đã được báo bằng `procedure.assignment.created`, không phát sự kiện này. Phiếu thu
   // tự động từ lần thu của CRM (mới tạo hoặc gửi lại) cũng dùng sự kiện này, kèm tiêu đề riêng; người đề nghị không tự nhận.
