@@ -109,7 +109,7 @@ Dữ liệu nhạy cảm, xóa, đảo nghiệp vụ và quyền thay đổi c�
 |---|---|
 | `finance.receipt.delete`, `finance.payment.delete`, `finance.transfer.delete` | Tách theo loại phiếu chưa ghi sổ. Quyền lập hoặc duyệt, quyền theo hồ sơ nguồn và điều kiện trạng thái vẫn áp dụng. |
 | `workspace.project.delete` | Huỷ dự án theo vai trò dự án hiện hành và điều kiện dự án ghi được. |
-| `workspace.work_item.delete` | Xoá hẳn công việc. Giữ quyền vai trò trong dự án hoặc điều kiện người giao việc ngoài dự án. |
+| `workspace.work_item.delete` | Xoá hẳn công việc **lẻ ngoài dự án**. Trong dự án chỉ xét quyền `work_item.delete` của vai trong dự án (không đòi action tenant này). |
 
 | Action đợt xử lý phiếu và hủy hiệu lực | Ranh giới kiểm tra |
 |---|---|
