@@ -1,4 +1,4 @@
-import { localDay, percent, presetRange } from './report-period';
+import { localDay, percent, presetRange, sentTiming } from './report-period';
 
 describe('presetRange — kỳ báo cáo chọn nhanh', () => {
   // Thứ Tư 21/10/2026.
@@ -34,5 +34,18 @@ describe('localDay', () => {
   it('lấy ngày theo giờ máy, không cắt chuỗi UTC', () => {
     const start = new Date(2026, 0, 1, 0, 0, 0);
     expect(localDay(start.toISOString())).toBe('2026-01-01');
+  });
+});
+
+describe('sentTiming', () => {
+  // 30/11 lúc 23:59 và 01/12 lúc 0:00 theo giờ máy.
+  const before = new Date(2026, 10, 30, 23, 59).toISOString();
+  const after = new Date(2026, 11, 1).toISOString();
+
+  it('so ngày gửi theo giờ máy với hạn', () => {
+    expect(sentTiming(before, '2026-11-30')).toBe(', đúng hạn');
+    expect(sentTiming(after, '2026-11-30')).toBe(', trễ 1 ngày');
+    expect(sentTiming(before, '2026-12-02')).toBe(', sớm 2 ngày');
+    expect(sentTiming(before, undefined)).toBe('');
   });
 });

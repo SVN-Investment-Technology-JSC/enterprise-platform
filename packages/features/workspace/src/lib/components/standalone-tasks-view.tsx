@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PROCEDURE_LAUNCH_URL } from '../procedure-api';
+import { sentTiming } from '../report-period';
 import * as api from '../workspace-api';
 import {
   PRIORITY_LABELS,
@@ -681,6 +682,20 @@ function TaskDetail({
     task.status === 'review' &&
     statusHistory[0]?.toStatus === 'review' &&
     statusHistory[0]?.createdBy === STANDALONE_TASK_SYSTEM_ACTOR_ID;
+  /** Đang chờ người xem duyệt: kết quả lên đầu, cạnh nút duyệt, và được đối chiếu với yêu cầu. */
+  const reviewing = task.status === 'review' && isAssigner;
+  const progressHistory = (
+    <ProgressHistoryPanel
+      item={{ id: task.id, progressPercent: task.progressPercent, status: task.status, updatedAt: task.updatedAt }}
+      subject={task.title}
+      request={
+        reviewing && task.description
+          ? { at: task.createdAt, by: directory.nameOf(task.createdBy), text: task.description }
+          : undefined
+      }
+      load={api.listStandaloneTaskProgressReports}
+    />
+  );
 
   return (
     <div className={styles.taskDetail}>
@@ -891,7 +906,7 @@ function TaskDetail({
         <p className={styles.notice}>
           {byProcedure
             ? `Hồ sơ quy trình ${task.procedure?.instanceCode ?? ''} đã hoàn tất nên công việc tự chuyển sang Chờ duyệt.`
-            : `${directory.nameOf(task.assigneeUserId)} đã gửi kết quả.`}{' '}
+            : `${directory.nameOf(task.assigneeUserId)} đã gửi kết quả${sentTiming(task.statusChangedAt, task.dueDate)}.`}{' '}
           Hãy duyệt hoàn thành hoặc trả lại kèm lý do.
         </p>
       ) : null}
@@ -907,6 +922,8 @@ function TaskDetail({
         </p>
       ) : null}
       <ErrorToast message={error} />
+
+      {reviewing ? progressHistory : null}
 
       <section className={styles.panel} aria-label="Thông tin công việc">
       <h3>Thông tin</h3>
@@ -1018,11 +1035,7 @@ function TaskDetail({
         />
       ) : null}
 
-      <ProgressHistoryPanel
-        item={{ id: task.id, progressPercent: task.progressPercent, status: task.status, updatedAt: task.updatedAt }}
-        subject={task.title}
-        load={api.listStandaloneTaskProgressReports}
-      />
+      {reviewing ? null : progressHistory}
 
       <section className={styles.panel} aria-label="Việc con">
         <div className={`${styles.panelHeadRow} mb-2.5 flex items-center gap-2 [&>h3]:mb-0`}>

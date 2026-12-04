@@ -118,6 +118,7 @@ const CHATS_TAB: TabId = 'chats';
 const TAB_IDS: readonly TabId[] = [...TABS.map((entry) => entry.id), CHATS_TAB];
 const PROJECT_ACTION_KEYS = [
   WORKSPACE_ASSISTANT_ACTIONS.createWorkItem.key,
+  WORKSPACE_ASSISTANT_ACTIONS.createWorkItems.key,
   WORKSPACE_ASSISTANT_ACTIONS.createEvent.key,
 ];
 

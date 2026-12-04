@@ -46,3 +46,10 @@ export function percent(part: number, whole: number): number | undefined {
 export function localDay(iso: string): string {
   return key(new Date(iso));
 }
+
+/** Gửi kết quả sớm hay trễ so với hạn (`YYYY-MM-DD`), dạng ", trễ 2 ngày"; không có hạn thì rỗng. */
+export function sentTiming(sentAt: string, dueDate: string | undefined): string {
+  if (!dueDate) return '';
+  const late = (Date.parse(localDay(sentAt)) - Date.parse(dueDate)) / 86_400_000;
+  return late === 0 ? ', đúng hạn' : `, ${late > 0 ? 'trễ' : 'sớm'} ${Math.abs(late)} ngày`;
+}

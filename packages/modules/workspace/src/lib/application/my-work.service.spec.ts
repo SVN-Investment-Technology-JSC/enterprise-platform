@@ -180,6 +180,41 @@ describe('MyWorkService.summary', () => {
   });
 });
 
+describe('MyWorkService.done', () => {
+  const asked = async (from?: string, to?: string) => {
+    const calls: unknown[][] = [];
+    const store = {
+      myWork: { doneItems: async (...args: unknown[]) => (calls.push(args), []) },
+    } as unknown as WorkspaceStore;
+    await new MyWorkService(store).done({ tenantId: 't1', userId: 'u1' } as WorkspaceActor, from, to, NOW);
+    const [tenantId, userId, start, end] = calls[0] as [string, string, Date, Date];
+    expect([tenantId, userId]).toEqual(['t1', 'u1']);
+    return [start.toISOString(), end.toISOString()];
+  };
+
+  it('bỏ trống là tuần này: từ 0 giờ thứ Hai đến hết Chủ nhật, giờ Việt Nam', async () => {
+    expect(await asked()).toEqual(['2026-09-20T17:00:00.000Z', '2026-09-27T16:59:59.000Z']);
+  });
+
+  it('có ngày thì tính cả ngày cuối', async () => {
+    expect(await asked('2026-09-14', '2026-09-20')).toEqual(['2026-09-13T17:00:00.000Z', '2026-09-20T16:59:59.000Z']);
+    // Chỉ có ngày đầu: đến hết tuần này.
+    expect(await asked('2026-09-01')).toEqual(['2026-08-31T17:00:00.000Z', '2026-09-27T16:59:59.000Z']);
+  });
+
+  it('từ chối ngày sai dạng, khoảng ngược và khoảng quá 92 ngày', async () => {
+    for (const [from, to] of [
+      ['14/09/2026', undefined],
+      ['2026-99-99', undefined],
+      ['2026-09-20', '2026-09-14'],
+      ['2026-01-01', '2026-06-30'],
+    ]) {
+      await expect(asked(from, to)).rejects.toBeInstanceOf(WorkspaceValidationError);
+    }
+    await expect(asked('2026-07-01', '2026-09-30')).resolves.toBeTruthy();
+  });
+});
+
 describe('MyWorkService — lịch hôm nay', () => {
   /** Họp giao ban 9 giờ sáng thứ Năm hằng tuần, bắt đầu từ ba tuần trước. */
   const weekly: CalendarEvent = {

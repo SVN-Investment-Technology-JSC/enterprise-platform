@@ -10,6 +10,18 @@ const PEOPLE_LOOKUP = '/api/workspace/v1/directory';
 /** Dự án người dùng thấy được (`?search=` theo tên hoặc mã): đổi tên dự án thành `id`. */
 const PROJECTS_LOOKUP = '/api/workspace/v1/projects';
 
+/** Bản nháp nhiều việc của một dự án (không phải request API): form tạo từng việc một. */
+export interface WorkItemsDraft {
+  readonly projectId: string;
+  readonly items: readonly {
+    readonly title: string;
+    readonly description?: string;
+    /** Tên người làm, không phải mã: form tự tìm trong danh bạ. */
+    readonly assignee?: string;
+    readonly plannedEnd?: string;
+  }[];
+}
+
 /**
  * Thao tác Trợ lý của Không gian làm việc. Trang form nhúng của phân hệ (`/modules/workspace/assistant/form`, trong card
  * của khung chat) mở đúng form tạo sẵn có với bản nháp; mọi ô tạo đều cần quyền `workspace.task.write`, như guard của
@@ -101,6 +113,25 @@ export const WORKSPACE_ASSISTANT_ACTIONS = defineAssistantActions('workspace', {
       },
       plannedStart: 'Ngày bắt đầu, dạng YYYY-MM-DD.',
       dueDate: 'Hạn hoàn thành, dạng YYYY-MM-DD, không trước ngày bắt đầu.',
+    }),
+  },
+  createWorkItems: {
+    key: 'workspace.work-item.create-many',
+    title: 'Tạo nhiều công việc trong dự án',
+    hints: ['tách biên bản họp thành việc', 'ghi chú họp ra danh sách việc', 'tạo nhiều công việc'],
+    permission: 'workspace.task.write',
+    page: '/modules/workspace#my-work',
+    draft: draftOf<WorkItemsDraft>({
+      projectId: {
+        describe: 'Mã dự án chứa các công việc. Không nêu dự án thì bỏ trống.',
+        lookup: PROJECTS_LOOKUP,
+        required: true,
+      },
+      items: {
+        describe:
+          'Mỗi việc một phần tử: [{ "title": tên việc ngắn, "description": yêu cầu theo ghi chú, "assignee": tên người làm như ghi chú, bỏ chữ anh, chị, "plannedEnd": hạn YYYY-MM-DD }]. Chỉ lấy việc có trong ghi chú, tối đa 20 việc. Không rõ người làm hay hạn thì bỏ ô đó. Form đang mở thì không gửi lại ô này.',
+        required: true,
+      },
     }),
   },
 });

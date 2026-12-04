@@ -6,12 +6,13 @@ import type {
   CalendarOccurrence,
   DocumentSummary,
   EventType,
+  MyWorkDoneRow,
   ProjectSummary,
   ProjectWorkItem,
   WorkItemSearchState,
 } from './contracts-workspace.js';
 
-const { projects, projectWork, documents, calendar, events } = WORKSPACE_ASSISTANT_READS;
+const { projects, projectWork, documents, calendar, events, myDone } = WORKSPACE_ASSISTANT_READS;
 
 describe('WORKSPACE_ASSISTANT_READS', () => {
   it('đúng chuẩn khai báo nguồn số liệu', () => {
@@ -29,10 +30,12 @@ describe('WORKSPACE_ASSISTANT_READS', () => {
     ];
     const document: readonly (keyof DocumentSummary)[] = ['name', 'projectName', 'folderName', 'updatedAt', 'launchUrl'];
     const event: readonly (keyof CalendarOccurrence)[] = ['title', 'eventType', 'startAt', 'endAt', 'location'];
+    const done: readonly (keyof MyWorkDoneRow)[] = ['code', 'title', 'projectName', 'dueDate', 'doneAt'];
     expect(Object.keys(projects.columns)).toEqual(project);
     expect(Object.keys(projectWork.columns)).toEqual(work);
     expect(Object.keys(documents.columns)).toEqual(document);
     expect(Object.keys(events.columns)).toEqual(event);
+    expect(Object.keys(myDone.columns)).toEqual(done);
   });
 
   // Phân hệ không được phụ thuộc `contracts-calendar` (luật phạm vi của Nx) nên đọc thẳng khai báo kiểu của core.
