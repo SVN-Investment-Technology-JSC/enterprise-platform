@@ -51,6 +51,7 @@ export interface BubbleProps {
   readonly onCopy?: (message: ChatMessageView) => void;
   readonly onForward?: (message: ChatMessageView) => void;
   readonly onPin?: (message: ChatMessageView, pin: boolean) => void;
+  readonly onCreateTask?: (message: ChatMessageView) => void;
   /** Bấm avatar hoặc tên người gửi (người khác) để nhắn riêng 1-1 với họ; vắng thì avatar không bấm được. */
   readonly onOpenDirect?: (userId: string) => void;
   /** Mục thêm vào menu chuột phải của tin (ví dụ "Nhắc về tin này"); đặt sau các mục chuẩn, trước mục xoá. */
@@ -177,12 +178,14 @@ function BubbleImpl(props: BubbleProps) {
         onSelect: () => props.onPin?.(message, !props.pinned),
       });
     }
+    if (props.onCreateTask && message.kind === 'text' && message.body)
+      items.push({ id: 'task', label: 'Tạo việc', onSelect: () => props.onCreateTask?.(message) });
     if (editable) items.push({ id: 'edit', label: 'Sửa tin', onSelect: () => props.onEdit(message) });
     items.push(...(props.extraMenuItems?.(message) ?? []));
     if (mine) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- các hàm xử lý do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
+  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
     // Đang bôi đen chữ thì để trình duyệt hiện menu sao chép của nó.
@@ -402,7 +405,7 @@ function BubbleImpl(props: BubbleProps) {
 
 /** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
 const HANDLER_PROPS = new Set<keyof BubbleProps>([
-  'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin',
+  'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin', 'onCreateTask',
   'onOpenDirect', 'extraMenuItems', 'renderAttachments',
 ]);
 

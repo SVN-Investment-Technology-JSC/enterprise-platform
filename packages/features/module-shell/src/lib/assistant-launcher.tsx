@@ -1,6 +1,6 @@
 'use client';
 
-import { ASSISTANT_MESSAGE, isAssistantFrameMessage } from '@enterprise-platform/contracts-assistant';
+import { ASSISTANT_MESSAGE, isAssistantFrameMessage, type AssistantAsk } from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './assistant-launcher.module.scss';
@@ -11,9 +11,18 @@ import { AssistantFallback } from './shell-icons';
 const ASSISTANT_URL = '/modules/assistant/';
 const OPEN_EVENT = 'savina-assistant:open';
 
-/** Mở ngăn Trợ lý của khung chung (ví dụ từ nút "Truy cập" ở trang Ứng dụng phân hệ). */
-export function openAssistant(): void {
-  window.dispatchEvent(new Event(OPEN_EVENT));
+/** Mở ngăn Trợ lý của khung chung (ví dụ từ nút "Truy cập" ở trang Ứng dụng phân hệ), kèm câu hỏi thì gửi luôn. */
+export function openAssistant(ask?: AssistantAsk): void {
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: ask }));
+}
+
+const createTask = (text: string) => openAssistant({ text, page: '/modules/workspace' });
+
+/** Mục "Tạo việc" của tin nhắn trong chat nội bộ; vắng khi công ty chưa bật Trợ lý. */
+export function useCreateTask(): typeof createTask | undefined {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => void loadAssistantEnabled().then(setEnabled), []);
+  return enabled ? createTask : undefined;
 }
 
 interface CatalogEntry {
@@ -65,6 +74,18 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
   const [mounted, setMounted] = useState(false);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ready = useRef(false);
+  const pendingAsk = useRef<AssistantAsk>(undefined);
+
+  /** Khung chat chưa tải xong thì giữ câu hỏi lại, tới khi nó báo sẵn sàng. */
+  const postAsk = useCallback(() => {
+    if (!ready.current || !pendingAsk.current) return;
+    frameRef.current?.contentWindow?.postMessage(
+      { type: ASSISTANT_MESSAGE.ask, ...pendingAsk.current },
+      window.location.origin,
+    );
+    pendingAsk.current = undefined;
+  }, []);
 
   // Quản trị đổi vai trò hay quyền trong công ty: báo khung chat lấy lại hàng phím (gộp các lần đổi liền nhau).
   useRealtimeEvent('authorization.changed', () => {
@@ -105,9 +126,11 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
         toggle();
       }
     };
-    const onOpen = () => {
+    const onOpen = (event: Event) => {
       setMounted(true);
       setOpen(true);
+      pendingAsk.current = (event as CustomEvent<AssistantAsk | undefined>).detail ?? undefined;
+      postAsk();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener(OPEN_EVENT, onOpen);
@@ -115,9 +138,9 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener(OPEN_EVENT, onOpen);
     };
-  }, [enabled, toggle]);
+  }, [enabled, toggle, postAsk]);
 
-  // Tin từ khung chat: xin đóng ngăn. Chỉ nhận tin từ chính khung chat cùng tên miền, và chỉ khi đúng hình dạng.
+  // Tin từ khung chat: đã sẵn sàng, xin đóng ngăn. Chỉ nhận tin từ chính khung chat cùng tên miền, và chỉ khi đúng hình dạng.
   useEffect(() => {
     if (!mounted) return;
     const onMessage = (event: MessageEvent) => {
@@ -125,10 +148,14 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       const message: unknown = event.data;
       if (!isAssistantFrameMessage(message)) return;
       if (message.type === ASSISTANT_MESSAGE.close) setOpen(false);
+      if (message.type === ASSISTANT_MESSAGE.ready) {
+        ready.current = true;
+        postAsk();
+      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mounted]);
+  }, [mounted, postAsk]);
 
   // Module chuyển màn bằng hash hoặc ?view=: báo Trợ lý trang hiện tại mỗi lần mở ngăn và khi đổi trang.
   useEffect(() => {

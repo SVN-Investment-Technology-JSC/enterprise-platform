@@ -10,7 +10,7 @@ import {
   NotificationProvider,
   SessionKeepAlive,
 } from '@enterprise-platform/shared-ui';
-import { AssistantLauncher } from './assistant-launcher';
+import { AssistantLauncher, useCreateTask } from './assistant-launcher';
 import { AssistantReport } from './assistant-report';
 import { BrandLogo } from './brand-logo';
 import { ModuleShellLight } from './module-shell-light';
@@ -108,6 +108,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
   const displayName = props.actor || principal?.displayName || 'Savina Member';
 
   const collapsed = Boolean(props.collapsible && props.collapsed);
+  const createTask = useCreateTask();
 
   return (
     <NotificationProvider>
@@ -364,7 +365,7 @@ function ClassicShell<TViewId extends string = string>(props: ModuleShellProps<T
       </main>
       </div>
       {/* Chat nội bộ của core: nút ở góc phải dưới, có ở mọi trang, không phụ thuộc phân hệ nào được bật. */}
-      <ChatLauncher />
+      <ChatLauncher onCreateTask={createTask} />
       <AssistantReport userId={principal?.kind === 'tenant-user' ? principal.userId : undefined}>
         {/* Lời mời cài trợ lý thông báo cho Windows (thẻ nổi, chỉ hiện khi chưa liên kết máy nào). */}
         <DesktopAssistantInvite userId={principal?.kind === 'tenant-user' ? principal.userId : undefined} />

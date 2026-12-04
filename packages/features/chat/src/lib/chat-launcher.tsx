@@ -5,7 +5,7 @@ import { AppIcon } from '@enterprise-platform/shared-ui';
 import { MessageCircle, X } from 'lucide-react';
 import { Component, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { chatApi } from './chat-api';
-import { ChatProvider, useChat } from './chat-context';
+import { ChatProvider, useChat, type ChatProviderOptions } from './chat-context';
 import { ChatPanel } from './chat-panel';
 import styles from './chat.module.scss';
 import {
@@ -186,7 +186,7 @@ class ChatBoundary extends Component<{ children: ReactNode }, { failed: boolean 
  * Chat nội bộ của toàn hệ thống: nút tròn ở góc phải dưới, bấm để mở khung chat. Gắn trong khung chung (ModuleShell)
  * nên có ở mọi trang của mọi phân hệ; không phụ thuộc phân hệ nào được bật. Chỉ hiện cho người dùng doanh nghiệp.
  */
-export function ChatLauncher() {
+export function ChatLauncher({ onCreateTask }: Pick<ChatProviderOptions, 'onCreateTask'>) {
   const [me, setMe] = useState<MyProfile | null>(null);
   useEffect(() => {
     let active = true;
@@ -198,7 +198,7 @@ export function ChatLauncher() {
   if (!me) return null;
   return (
     <ChatBoundary>
-      <ChatProvider me={me}>
+      <ChatProvider me={me} onCreateTask={onCreateTask}>
         <LauncherButton />
       </ChatProvider>
     </ChatBoundary>

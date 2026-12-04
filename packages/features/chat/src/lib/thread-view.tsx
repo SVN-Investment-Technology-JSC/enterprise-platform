@@ -31,7 +31,7 @@ import { flashMessage } from './jump-to-message';
 import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
-import { reminderTitleFromMessage } from './reminder-format';
+import { reminderTitleFromMessage, taskPromptFromMessage } from './reminder-format';
 import { lastSeenLabel, usePresence } from './presence';
 import { ThreadSearch, type SearchPage } from './thread-search';
 
@@ -94,7 +94,7 @@ function newClientId(): string {
 
 /** Cuộc trò chuyện đang mở: tiêu đề, dải tin (tải thêm khi cuộn lên), "đang nhập", ô soạn tin. */
 export function ThreadView({ conversation, onBack }: { conversation: ChatConversationView; onBack: () => void }) {
-  const { me, open, upsert, remove, openDirect } = useChat();
+  const { me, open, upsert, remove, openDirect, createTask } = useChat();
   const { people, byId } = usePeople();
   const presence = usePresence();
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
@@ -658,6 +658,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 onOpenDirect={(userId) => void openDirect(userId)}
                 onForward={setForwarding}
                 onPin={(target, pin) => void pinMessage(target, pin)}
+                onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, nameOf(target.senderId))))}
                 pinned={pins.some((pin) => pin.message.id === message.id)}
                 extraMenuItems={(target) =>
                   target.kind === 'text' && !target.isDeleted
