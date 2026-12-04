@@ -119,7 +119,7 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
 
   beforeEach(async () => {
     await pool.query(`TRUNCATE hrm_schema.ot_requests, hrm_schema.business_trip_requests CASCADE`);
-    for (const table of ['procedure_links', 'request_procedure_bindings', 'direct_approval_decisions'])
+    for (const table of ['procedure_links', 'request_procedure_bindings', 'direct_approval_decisions', 'request_reversals'])
       await pool.query(`DELETE FROM hrm_schema.${table}`);
     await pool.query(`DELETE FROM core_schema.acting_managers`);
     await pool.query(`DELETE FROM integration_schema.outbox_events`);
@@ -163,6 +163,34 @@ integration('Nhắc người duyệt đơn chờ lâu (PostgreSQL)', () => {
     expect([await queueOf(lead), await queueOf(hr)]).toEqual([[], [id]]);
     await pool.query(`UPDATE hrm_schema.ot_requests SET updated_at = updated_at + interval '1 minute' WHERE id=$1`, [id]);
     expect(await queueOf(lead)).toEqual([id]);
+  });
+
+  it('một người giữ chức danh đã duyệt thì người cùng chức danh không bị nhắc; người tạo hộ không bị nhắc duyệt đơn đó', async () => {
+    const hr2 = await person('HCNS 2', posHr);
+    await bind('POSITION', posHr, posLead, 'ALL');
+    const id = await ot(3);
+    expect([await queueOf(hr), await queueOf(hr2), await queueOf(lead)]).toEqual([[id], [id], [id]]);
+    await pool.query(
+      `INSERT INTO hrm_schema.direct_approval_decisions (tenant_id, request_kind, request_id, slot, request_version, user_id, override)
+       SELECT tenant_id, 'ot', id, 'PRIMARY', to_jsonb(r)->>'updated_at', $2, false FROM hrm_schema.ot_requests r WHERE id=$1`,
+      [id, hr.userId],
+    );
+    expect([await queueOf(hr), await queueOf(hr2), await queueOf(lead)]).toEqual([[], [], [id]]);
+    await pool.query(`UPDATE hrm_schema.ot_requests SET created_on_behalf=true, submitted_by=$2, on_behalf_reason='Tạo hộ' WHERE id=$1`, [id, lead.userId]);
+    expect(await queueOf(lead)).toEqual([]);
+    await pool.query(`DELETE FROM core_schema.organization_node_assignments WHERE user_id=$1`, [hr2.userId]);
+  });
+
+  it('đơn vừa hủy phê duyệt thì tính ngày chờ từ lúc hủy', async () => {
+    const id = await ot(45);
+    await pool.query(
+      `INSERT INTO hrm_schema.request_reversals (tenant_id, request_kind, request_id, employee_id, request_revision, before_snapshot, reason, actor_id, created_at)
+       VALUES ($1,'ot',$2,$3,1,'{}','Nhầm',$4,$5)`,
+      [tenantId, id, staff.employeeId, hr.userId, daysAgo(1)],
+    );
+    expect((await waitingByApprover(pool, tenantId, NOW)).get(lead.userId)).toEqual([{ id, kind: 'ot', sentOn: '2026-12-08' }]);
+    await remindApprovers(pool, tenantId, NOW);
+    expect(await sent()).toEqual(new Map());
   });
 
   it('đang điều động: nhắc quản lý tạm thời theo ngày của đơn', async () => {

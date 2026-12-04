@@ -33,13 +33,13 @@ export async function runHrmReminders(pool: Pool, tenantId: string, now = new Da
 export interface WaitingRequest {
   readonly id: string;
   readonly kind: HrmRequestKind;
-  /** Ngày gửi đơn, giờ Việt Nam. */
+  /** Ngày đơn bắt đầu chờ, giờ Việt Nam: ngày gửi, hoặc ngày hủy phê duyệt gần nhất. */
   readonly sentOn: string;
 }
 
 /**
  * Đơn duyệt trực tiếp đang chờ, theo từng người được giao duyệt: chiều ngược của `directApproverScopes`. Không tính đơn của
- * người đã nghỉ việc, đơn chính người đó đã duyệt phần mình, và đơn cũ nhập từ 1Office: đơn loại này có tên bước duyệt mà không
+ * người đã nghỉ việc, suất duyệt đã có người duyệt, đơn do chính người đó tạo hộ (không được tự duyệt), và đơn cũ nhập từ 1Office: đơn loại này có tên bước duyệt mà không
  * có liên kết quy trình, còn đơn ERP duyệt trực tiếp luôn để trống tên bước.
  */
 export async function waitingByApprover(db: Queryable, tenantId: string, now: Date): Promise<Map<string, WaitingRequest[]>> {
@@ -53,9 +53,12 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
     const timeRule = await loadRequestTimeRule(db, tenantId, kind);
     const kept = await db.query(
       `SELECT r.id::text AS id,
-              ARRAY(SELECT d.user_id::text FROM hrm_schema.direct_approval_decisions d
+              ARRAY(SELECT d.slot FROM hrm_schema.direct_approval_decisions d
                      WHERE d.tenant_id = r.tenant_id AND d.request_kind = $3 AND d.request_id = r.id
-                       AND d.request_version = COALESCE(to_jsonb(r)->>'updated_at', to_jsonb(r)->>'created_at', '')) AS decided
+                       AND d.request_version = COALESCE(to_jsonb(r)->>'updated_at', to_jsonb(r)->>'created_at', '')) AS decided,
+              CASE WHEN to_jsonb(r)->>'created_on_behalf' = 'true' THEN to_jsonb(r)->>'submitted_by' END AS creator,
+              (SELECT max(v.created_at) FROM hrm_schema.request_reversals v
+                WHERE v.tenant_id = r.tenant_id AND v.request_kind = $3 AND v.request_id = r.id) AS reopened_at
          FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r
         WHERE r.tenant_id = $1 AND r.id = ANY($2::uuid[])
           AND COALESCE(to_jsonb(r)->>'group_id', r.id::text) = r.id::text
@@ -64,23 +67,27 @@ export async function waitingByApprover(db: Queryable, tenantId: string, now: Da
              WHERE pl.tenant_id = r.tenant_id AND pl.request_kind = $3 AND pl.request_id = r.id))`,
       [tenantId, candidates.map((row) => row.id), kind],
     );
-    const decidedBy = new Map(kept.rows.map((row) => [row.id as string, row.decided as string[]]));
+    const details = new Map(
+      kept.rows.map((row: { id: string; decided: string[]; creator: string | null; reopened_at: Date | null }) => [row.id, row]),
+    );
     for (const row of candidates) {
-      const decided = decidedBy.get(row.id);
+      const detail = details.get(row.id);
       const binding = directBindingOf(bindings, row.sub_type_code);
-      if (!decided || !binding || !row.created_at || left.has(row.employee_id)) continue;
+      if (!detail || !binding || !row.created_at || left.has(row.employee_id)) continue;
       const approvers = new Set([
-        ...(binding.source === 'POSITION'
-          ? positionHolderUserIds(facts, binding.approverPositionId, row.employee_id)
-          : managerUserIdsOf(facts, row.employee_id, row.request_date ?? undefined)),
-        ...(binding.approvalMode === 'ALL' || fallbackMayAct(timeRule, row.created_at, now)
+        ...(detail.decided.includes('PRIMARY')
+          ? []
+          : binding.source === 'POSITION'
+            ? positionHolderUserIds(facts, binding.approverPositionId, row.employee_id)
+            : managerUserIdsOf(facts, row.employee_id, row.request_date ?? undefined)),
+        ...(!detail.decided.includes('FALLBACK') && (binding.approvalMode === 'ALL' || fallbackMayAct(timeRule, row.created_at, now))
           ? fallbackHolderUserIds(facts, binding.fallbackPositionId, row.employee_id)
           : []),
       ]);
       for (const userId of approvers) {
-        if (decided.includes(userId)) continue;
+        if (userId === detail.creator) continue;
         const queue = queues.get(userId) ?? [];
-        queue.push({ id: row.id, kind, sentOn: vietnamToday(new Date(row.created_at)) });
+        queue.push({ id: row.id, kind, sentOn: vietnamToday(detail.reopened_at ?? new Date(row.created_at)) });
         queues.set(userId, queue);
       }
     }
