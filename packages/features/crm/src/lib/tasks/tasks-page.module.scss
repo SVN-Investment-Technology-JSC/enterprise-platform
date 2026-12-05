@@ -19,3 +19,14 @@
 .more {
   align-self: center;
 }
+
+// Việc được chỉ tới từ liên kết thông báo (`#tasks/<id>`).
+.focused {
+  border-radius: 12px;
+  box-shadow: 0 0 0 2px var(--ept-info-500, #2563eb);
+}
+
+.focusMissing {
+  margin: 0;
+  padding: 10px 16px 0;
+}

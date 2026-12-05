@@ -4,7 +4,7 @@
 import type { CrmTask } from '@enterprise-platform/contracts-crm';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { fixtureTask, fixtureTaskList } from './tasks.fixtures';
-import { ReasonsCell, TasksPage } from './tasks-page';
+import { ReasonsCell, TasksPage, focusedTask } from './tasks-page';
 import { AwaitingApprovalBlock } from './awaiting-approval-block';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -326,6 +326,53 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     expect(rows[1].textContent).toContain('Đơn vượt hạn mức đang chờ duyệt');
     fireEvent.click(within(rows[1]).getByRole('button', { name: 'Mở' }));
     expect(onOpenOrder).toHaveBeenCalledWith('o1');
+  });
+
+  it('liên kết #tasks/<id> (thông báo chờ duyệt điều chỉnh công nợ): hiện đủ tới việc đó, tô và cuộn tới', async () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const many = Array.from({ length: 24 }, (_, index) =>
+      adjustment({ subjectId: `adj-${index}`, subjectCode: `DC26${String(index).padStart(5, '0')}` }),
+    );
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: many, mine: [fixtureTask({ kind: 'QUOTE_REJECTED', quoteId: 'q3', approval: null })] }));
+    render(<TasksPage onOpenQuote={jest.fn()} focusId="adj-22" />);
+    const focused = await waitFor(() => {
+      const item = document.querySelector('li[aria-current="true"]');
+      expect(item).toBeTruthy();
+      return item as HTMLElement;
+    });
+    expect(within(focused).getByRole('region').getAttribute('aria-label')).toContain('DC2600022');
+    expect(document.querySelectorAll('li[aria-current="true"]')).toHaveLength(1);
+    expect(tab(/Chờ tôi duyệt/).getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(screen.queryByText(/Việc trong thông báo không còn chờ xử lý/)).toBeNull();
+  });
+
+  it('liên kết tới việc ở tab khác thì mở tab đó; việc không còn thì báo một dòng, danh sách vẫn dùng được', async () => {
+    mockGetMyTasks.mockResolvedValue(
+      fixtureTaskList({ awaitingMe: [directQuote()], waiting: [adjustment({ kind: 'ADJUSTMENT_PENDING', subjectId: 'adj-9', waitingOn: 'Quản lý bán hàng' })] }),
+    );
+    const { unmount } = render(<TasksPage onOpenQuote={jest.fn()} focusId="adj-9" />);
+    await waitFor(() => expect(tab(/Đang chờ người khác duyệt/).getAttribute('aria-selected')).toBe('true'));
+    unmount();
+
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [directQuote()] }));
+    render(<TasksPage onOpenQuote={jest.fn()} focusId="adj-da-duyet" />);
+    expect((await screen.findByText(/Việc trong thông báo không còn chờ xử lý/)).getAttribute('role')).toBe('status');
+    expect(tab(/Chờ tôi duyệt/).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('region', { name: /Báo giá bơm/ })).toBeTruthy();
+  });
+
+  it('focusedTask: khớp id đối tượng hoặc báo giá, ưu tiên Chờ tôi duyệt, giải mã đoạn hash', () => {
+    const list = fixtureTaskList({
+      awaitingMe: [adjustment({ subjectId: 'a/1' })],
+      mine: [fixtureTask({ kind: 'QUOTE_REJECTED', quoteId: 'q3', approval: null })],
+      waiting: [adjustment({ kind: 'ADJUSTMENT_PENDING', subjectId: 'a/1' })],
+    });
+    expect(focusedTask(list, 'a%2F1')).toEqual({ group: 'awaiting', rowId: 'ADJUSTMENT_APPROVAL:a/1:0' });
+    expect(focusedTask(list, 'q3')?.group).toBe('mine');
+    expect(focusedTask(list, '')).toBeUndefined();
+    expect(focusedTask(list, 'khong-co')).toBeUndefined();
   });
 
   it('lỗi tải: báo lỗi, không vỡ trang', async () => {

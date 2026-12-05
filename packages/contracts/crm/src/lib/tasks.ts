@@ -182,6 +182,14 @@ export interface CrmTaskList {
   readonly waiting: readonly CrmTask[];
 }
 
+/**
+ * Đường dẫn mở "Việc cần xử lý" và chỉ sẵn một việc (thông báo chờ duyệt): `#tasks/<id đối tượng>`, id là `subjectId`
+ * của việc (điều chỉnh công nợ, đơn vượt hạn mức, phương án thầu) hoặc `quoteId`. Liên kết cũ `#tasks` vẫn mở danh sách.
+ */
+export function crmTaskDeepLink(subjectId: string): string {
+  return `/modules/crm#tasks/${encodeURIComponent(subjectId)}`;
+}
+
 /** Đường dẫn mở hồ sơ Quy trình rồi quay về `returnTo` (đường dẫn nội bộ, cơ chế `returnTo` của shared-ui). */
 export function procedureInstanceHref(instanceId: string, returnTo: string): string {
   return `/modules/procedure?returnTo=${encodeURIComponent(returnTo)}#workspace/${encodeURIComponent(instanceId)}`;

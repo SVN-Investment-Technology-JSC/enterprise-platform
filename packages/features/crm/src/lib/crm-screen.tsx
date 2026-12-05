@@ -323,6 +323,7 @@ function SalesView({
           onOpenReceipt={(customerId, receiptId) => navigate('receivables', receiptRouteSub(customerId, receiptId))}
           onOpenOpportunity={openOpportunity}
           onLoaded={onTasksLoaded}
+          focusId={sub}
         />
       );
     case 'contracts':

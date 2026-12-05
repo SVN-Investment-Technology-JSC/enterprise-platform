@@ -106,6 +106,24 @@ const GROUP_LABEL: Readonly<Record<TaskGroup, string>> = {
 const listOf = (list: CrmTaskList | undefined, group: TaskGroup): readonly CrmTask[] =>
   !list ? [] : group === 'awaiting' ? list.awaitingMe : group === 'mine' ? list.mine : list.waiting;
 
+/**
+ * Việc được chỉ tới từ liên kết `#tasks/<id>` (thông báo chờ duyệt): khớp `subjectId` (điều chỉnh công nợ, đơn vượt hạn
+ * mức, phương án thầu) hoặc `quoteId`; tìm lần lượt Chờ tôi duyệt, Việc của tôi, Đang chờ người khác duyệt.
+ */
+export function focusedTask(list: CrmTaskList, raw: string): { readonly group: TaskGroup; readonly rowId: string } | undefined {
+  let id = raw;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    // Giữ nguyên đoạn hash không giải mã được.
+  }
+  for (const group of ['awaiting', 'mine', 'waiting'] as const) {
+    const task = listOf(list, group).find((item) => item.subjectId === id || (item.quoteId !== '' && item.quoteId === id));
+    if (task) return { group, rowId: taskRowId(task) };
+  }
+  return undefined;
+}
+
 /** Tab mở sẵn: Chờ tôi duyệt; tab đó trống thì tab đầu tiên có việc. */
 export function initialGroup(list: CrmTaskList): TaskGroup {
   if (list.awaitingMe.length) return 'awaiting';
@@ -129,13 +147,24 @@ const AWAITING_STEP = 20;
  *
  * Bộ lọc theo loại việc áp dụng cho tab đang mở. Mỗi việc có nút "Mở" tới chứng từ.
  */
-export function TasksPage({ onLoaded, ...openers }: TaskOpeners & { /** Báo số việc cho thanh bên. */ onLoaded?: (list: CrmTaskList) => void }) {
+export function TasksPage({
+  onLoaded,
+  focusId,
+  ...openers
+}: TaskOpeners & {
+  /** Báo số việc cho thanh bên. */
+  onLoaded?: (list: CrmTaskList) => void;
+  /** Id đối tượng từ liên kết `#tasks/<id>`: mở đúng tab, tô và cuộn tới việc đó. */
+  focusId?: string;
+}) {
   const { capabilities } = useCrm();
   const [list, setList] = useState<CrmTaskList>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [group, setGroup] = useState<TaskGroup>();
   const [filter, setFilter] = useState<TaskFilter>('ALL');
+  const [focus, setFocus] = useState<{ readonly rowId?: string; readonly missing: boolean }>();
+  const appliedFocus = useRef<string | undefined>(undefined);
 
   // Chỉ để báo ra ngoài: đọc qua ref để màn gọi dựng lại hàm cũng không tải lại danh sách.
   const reported = useRef(onLoaded);
@@ -161,6 +190,18 @@ export function TasksPage({ onLoaded, ...openers }: TaskOpeners & { /** Báo s�
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Mỗi liên kết chỉ áp một lần (lần tải đầu có danh sách): tải lại sau khi duyệt không kéo tab về chỗ cũ.
+  useEffect(() => {
+    if (!list || !focusId || appliedFocus.current === focusId) return;
+    appliedFocus.current = focusId;
+    const hit = focusedTask(list, focusId);
+    if (hit) {
+      setGroup(hit.group);
+      setFilter('ALL');
+    }
+    setFocus({ rowId: hit?.rowId, missing: !hit });
+  }, [list, focusId]);
 
   /** Duyệt hoặc từ chối xong: bỏ việc khỏi danh sách, báo số mới ra ngoài, rồi tải lại lặng lẽ cho khớp máy chủ. */
   const decided = useCallback(
@@ -210,16 +251,29 @@ export function TasksPage({ onLoaded, ...openers }: TaskOpeners & { /** Báo s�
           <FilterBar aria-label="Lọc theo loại việc" active={filter !== 'ALL'} onReset={() => setFilter('ALL')}>
             <ChipGroup<TaskFilter> aria-label="Loại việc" options={options} value={filter} onChange={setFilter} />
           </FilterBar>
+          {focus?.missing && !error ? (
+            <p role="status" className={`${styles.muted} ${page.focusMissing}`}>
+              Việc trong thông báo không còn chờ xử lý (đã được duyệt, huỷ hoặc bạn không còn quyền xem).
+            </p>
+          ) : null}
           {error ? (
             <ErrorState message={error} onRetry={() => void load()} compact />
           ) : active === 'awaiting' ? (
-            <AwaitingList tasks={shown} loading={loading && !list} filtered={filter !== 'ALL'} openers={openers} onDecided={decided} />
+            <AwaitingList
+              tasks={shown}
+              loading={loading && !list}
+              filtered={filter !== 'ALL'}
+              openers={openers}
+              onDecided={decided}
+              focusRowId={focus?.rowId}
+            />
           ) : (
             <TaskTable
               group={active}
               tasks={shown}
               loading={loading}
               openers={openers}
+              focusRowId={focus?.rowId}
               emptyText={
                 filter !== 'ALL'
                   ? 'Không có việc nào thuộc loại này.'
@@ -244,14 +298,26 @@ function AwaitingList({
   filtered,
   openers,
   onDecided,
+  focusRowId,
 }: {
   tasks: readonly CrmTask[];
   loading: boolean;
   filtered: boolean;
   openers: TaskOpeners;
   onDecided: (task: CrmTask) => void;
+  /** Việc chỉ tới từ liên kết: hiện đủ tới việc đó, tô viền và cuộn tới. */
+  focusRowId?: string;
 }) {
   const [limit, setLimit] = useState(AWAITING_STEP);
+  const focusRef = useRef<HTMLLIElement>(null);
+  const focusIndex = focusRowId ? tasks.findIndex((task) => taskRowId(task) === focusRowId) : -1;
+  useEffect(() => {
+    if (focusIndex >= limit) setLimit(focusIndex + 1);
+  }, [focusIndex, limit]);
+  const focusShown = !loading && focusIndex >= 0 && focusIndex < limit;
+  useEffect(() => {
+    if (focusShown) focusRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [focusShown, focusRowId]);
   if (loading) {
     return (
       <div className={page.tabBody}>
@@ -266,11 +332,19 @@ function AwaitingList({
   return (
     <div className={page.tabBody}>
       <ul className={page.list} aria-label="Việc chờ tôi duyệt">
-        {tasks.slice(0, limit).map((task) => (
-          <li key={taskRowId(task)}>
-            <AwaitingItem task={task} openers={openers} onDecided={onDecided} />
-          </li>
-        ))}
+        {tasks.slice(0, limit).map((task) => {
+          const focused = taskRowId(task) === focusRowId;
+          return (
+            <li
+              key={taskRowId(task)}
+              ref={focused ? focusRef : undefined}
+              aria-current={focused ? 'true' : undefined}
+              className={focused ? page.focused : undefined}
+            >
+              <AwaitingItem task={task} openers={openers} onDecided={onDecided} />
+            </li>
+          );
+        })}
       </ul>
       {rest > 0 ? (
         <button type="button" className={`${styles.buttonGhost} ${page.more}`} onClick={() => setLimit((value) => value + AWAITING_STEP)}>
@@ -342,12 +416,15 @@ function TaskTable({
   loading,
   emptyText,
   openers,
+  focusRowId,
 }: {
   group: Exclude<TaskGroup, 'awaiting'>;
   tasks: readonly CrmTask[];
   loading: boolean;
   emptyText: string;
   openers: TaskOpeners;
+  /** Việc chỉ tới từ liên kết: tô dòng của nó. */
+  focusRowId?: string;
 }) {
   const { people } = useCrm();
   const rows = useMemo(() => tasks.map((task): TaskRow => ({ ...task, rowId: taskRowId(task) })), [tasks]);
@@ -424,6 +501,7 @@ function TaskTable({
       loading={loading}
       clientSort
       clientPageSize={15}
+      activeRowKey={focusRowId}
       onRowClick={(row) => openRecord(row, openers)}
       noun="việc"
       empty={{ title: emptyText }}
