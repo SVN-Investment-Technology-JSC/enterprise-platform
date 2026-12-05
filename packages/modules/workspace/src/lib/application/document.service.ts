@@ -1,4 +1,4 @@
-import { S3ObjectStorage, type ObjectStoragePort } from '@enterprise-platform/adapter-storage';
+import { S3ObjectStorage, viewableContentType, type ObjectStoragePort } from '@enterprise-platform/adapter-storage';
 import {
   ALLOWED_DOCUMENT_CONTENT_TYPES,
   DOCUMENT_AUDIENCES,
@@ -611,7 +611,8 @@ export class DocumentService {
         key,
         PRESIGNED_URL_TTL_SECONDS,
         preview
-          ? { inline: true, contentType: version.contentType, fileName: version.fileName }
+          ? // Nhãn chung chung (octet-stream) mà đuôi là PDF/ảnh/video: suy từ đuôi, không thì trình duyệt tải về thay vì hiện.
+            { inline: true, contentType: viewableContentType(version.fileName, version.contentType), fileName: version.fileName }
           : { attachment: true, fileName: version.fileName },
       ),
       expiresInSeconds: PRESIGNED_URL_TTL_SECONDS,

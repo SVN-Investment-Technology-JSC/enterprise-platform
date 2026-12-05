@@ -87,6 +87,57 @@ export function contentDispositionHeader(type: 'inline' | 'attachment', fileName
   return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
+/** Loại tệp theo đuôi, chỉ cho các loại trình duyệt tự hiện được khi xem trước (khớp `previewKindOf` của giao diện). */
+const VIEWABLE_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  ogv: 'video/ogg',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  aac: 'audio/aac',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/plain; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  json: 'application/json',
+  xml: 'application/xml',
+};
+
+/** Nhãn "không rõ loại" mà trình duyệt/app mobile hay gửi khi không nhận ra tệp (kéo thả từ Windows, dán, chia sẻ...). */
+const GENERIC_CONTENT_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream', 'application/x-download', 'application/download']);
+
+/**
+ * Loại tệp dùng cho URL XEM TRƯỚC: tệp lưu với nhãn chung chung (`application/octet-stream`...) mà đuôi là loại trình duyệt hiện được
+ * (PDF, ảnh, video, âm thanh, văn bản) thì suy từ đuôi. Không làm thế, kho trả `octet-stream` và trình duyệt TẢI VỀ thay vì hiện, trong
+ * khi giao diện quyết định xem trước theo đuôi tệp. Nhãn cụ thể đã lưu thì giữ nguyên.
+ */
+export function viewableContentType(fileName: string | undefined, contentType: string | undefined): string {
+  const stored = (contentType ?? '').trim();
+  if (!GENERIC_CONTENT_TYPES.has(stored.split(';')[0].trim().toLowerCase())) return stored;
+  const name = (fileName ?? '').trim().toLowerCase();
+  const dot = name.lastIndexOf('.');
+  const byExtension = dot >= 0 ? VIEWABLE_TYPE_BY_EXTENSION[name.slice(dot + 1)] : undefined;
+  return byExtension ?? (stored || 'application/octet-stream');
+}
+
+/** Trình duyệt tự hiện được loại này trong trang (khung PDF, ảnh, video, âm thanh) nên ký URL `inline` khi xem trước. */
+export function isBrowserViewable(contentType: string): boolean {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  return type === 'application/pdf' || /^(image|video|audio)\//.test(type);
+}
+
 export interface ObjectStoragePort {
   createUploadUrl(input: ObjectStorageUpload): Promise<string>;
   createDownloadUrl(

@@ -1,4 +1,4 @@
-import { S3ObjectStorage } from '@enterprise-platform/adapter-storage';
+import { S3ObjectStorage, viewableContentType } from '@enterprise-platform/adapter-storage';
 import {
   isSharedContentType,
   SHARED_CONFIDENTIALITY_LEVELS,
@@ -528,7 +528,7 @@ export class CompanyDocumentService {
         SHARED_PRESIGNED_URL_TTL_SECONDS,
         // Tải về luôn là `attachment`: tệp HTML, SVG… không được mở thành trang trên tên miền kho.
         preview
-          ? { inline: true, contentType: version.contentType, fileName: version.fileName }
+          ? { inline: true, contentType: viewableContentType(version.fileName, version.contentType), fileName: version.fileName }
           : { attachment: true, fileName: version.fileName },
       ),
       expiresInSeconds: SHARED_PRESIGNED_URL_TTL_SECONDS,
