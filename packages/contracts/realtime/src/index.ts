@@ -6,3 +6,4 @@ export * from './lib/core-chat-signal.js';
 export * from './lib/call-signal.js';
 export * from './lib/call-push.js';
 export * from './lib/call-ended.js';
+export * from './lib/meeting-join.js';

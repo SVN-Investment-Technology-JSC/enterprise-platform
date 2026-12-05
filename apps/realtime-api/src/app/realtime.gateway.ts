@@ -6,6 +6,7 @@ import {
   CALL_END_CLIENT_EVENT,
   CALL_HEARTBEAT_CLIENT_EVENT,
   CALL_INVITE_CLIENT_EVENT,
+  CALL_MEETING_JOIN_CLIENT_EVENT,
   CALL_MODERATE_CLIENT_EVENT,
   type CallAck,
   type RealtimeEventEnvelope,
@@ -342,6 +343,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   async handleCallInvite(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
     return this.callAction(client, (calls, principal) =>
       calls.invite(principal, client.id, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
+    );
+  }
+
+  /** Vào họp bằng link (xem `RealtimeCalls.joinMeeting`): ack là trạng thái phòng; thẻ LiveKit xin ở `POST calls/:callId/token`. */
+  @SubscribeMessage(CALL_MEETING_JOIN_CLIENT_EVENT)
+  async handleMeetingJoin(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    return this.callAction(client, (calls, principal) =>
+      calls.joinMeeting(principal, client.id, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
     );
   }
 

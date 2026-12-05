@@ -149,6 +149,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0035-desktop-notices-read', path: 'tenant/core/0035-desktop-notices-read.sql' },
   // Thẻ cuộc gọi trong hội thoại (tin kind = 'call' do worker tạo khi cuộc gọi kết thúc).
   { version: '0036-chat-call-messages', path: 'tenant/core/0036-chat-call-messages.sql' },
+  // Họp bằng link: cuộc họp bền (tên, mã link, người tạo) trong chat_schema.meetings.
+  { version: '0037-chat-meetings', path: 'tenant/core/0037-chat-meetings.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

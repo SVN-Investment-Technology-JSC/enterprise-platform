@@ -36,10 +36,25 @@ export interface CallParticipant {
   readonly leftAt?: string;
 }
 
+/** Cuộc họp bằng link mà phòng này thuộc về (`GET/POST platform/v1/meetings`, docs/meeting-link-api.md). */
+export interface CallMeetingRef {
+  readonly id: string;
+  /** Mã link 12 ký tự. */
+  readonly code: string;
+  readonly title: string;
+  /** Người tạo cuộc họp (chủ phòng mặc định; ở trong phòng thì giữ quyền chủ phòng khi vào lại). */
+  readonly ownerId: string;
+}
+
 /** Ảnh chụp trạng thái cuộc gọi (sự kiện `call.state`, và phần thân của `call.incoming`). Máy chủ là nguồn sự thật. */
 export interface CallState {
   readonly callId: string;
-  readonly conversationId: string;
+  /** Hội thoại của cuộc gọi. VẮNG ở cuộc họp bằng link (có `meeting`): cuộc họp không gắn hội thoại, không sinh thẻ cuộc gọi, không có push "đang gọi". */
+  readonly conversationId?: string;
+  /** Có = đây là phòng của một cuộc họp bằng link ({@link CallMeetingRef}); `mode` luôn là `room`, ai cùng công ty có link đều vào được. */
+  readonly meeting?: CallMeetingRef;
+  /** Người bị chủ phòng mời ra: không tự vào lại bằng link trong phiên họp này (phòng đóng khi hết người thì xoá danh sách). Chỉ ở cuộc họp. */
+  readonly kicked?: readonly string[];
   readonly media: CallMedia;
   /** Người bấm gọi. */
   readonly initiatorId: string;
