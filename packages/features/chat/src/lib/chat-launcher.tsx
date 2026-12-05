@@ -5,6 +5,8 @@ import { AppIcon } from '@enterprise-platform/shared-ui';
 import { MessageCircle, X } from 'lucide-react';
 import { Component, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { chatApi } from './chat-api';
+import { CallLayer } from './call/call-layer';
+import { CallProvider } from './call/call-context';
 import { ChatProvider, useChat } from './chat-context';
 import { ChatPanel } from './chat-panel';
 import styles from './chat.module.scss';
@@ -199,7 +201,10 @@ export function ChatLauncher() {
   return (
     <ChatBoundary>
       <ChatProvider me={me}>
-        <LauncherButton />
+        <CallProvider me={me.userId}>
+          <LauncherButton />
+          <CallLayer />
+        </CallProvider>
       </ChatProvider>
     </ChatBoundary>
   );

@@ -41,7 +41,12 @@ export type DesktopBridgeOutbound =
    * Trang chat (5k): cuộc chat công việc đang chọn ứng với MỘT công việc (id công việc, không phải id kênh/dự án) thì app hiện khung
    * chi tiết công việc bên trái; `null` khi bỏ chọn, đổi sang chat nội bộ hoặc chọn chat chung của dự án (không có công việc).
    */
-  | { readonly type: 'work-detail'; readonly workItemId: string | null };
+  | { readonly type: 'work-detail'; readonly workItemId: string | null }
+  /**
+   * Cuộc gọi (5m): `incoming` có cuộc gọi đến đang đổ chuông (app hiện cửa sổ chat lên trước và báo), `active` đang trong cuộc gọi (app
+   * không tự thu cửa sổ khi bấm ra ngoài), `idle` không còn cuộc gọi nào. Kèm tên người gọi để app hiện trong thông báo.
+   */
+  | { readonly type: 'call'; readonly state: 'incoming' | 'active' | 'idle'; readonly from?: string };
 
 /** App → trang. */
 export type DesktopBridgeInbound =

@@ -1,4 +1,4 @@
-import type { CallAck, CallState } from '@enterprise-platform/contracts-realtime';
+import type { CallState } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
 import { CallController, formatDuration } from './call-controller';
 import { NO_DEVICES } from './call-media';
@@ -57,7 +57,9 @@ class FakeRoom implements CallRoom {
     this.screenEnabled = on;
     return true;
   }
-  async switchDevice() {}
+  async switchDevice() {
+    return undefined;
+  }
   async sendChat(message: unknown) {
     this.sent.push(message);
   }
