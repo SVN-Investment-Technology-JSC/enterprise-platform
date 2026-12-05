@@ -1,5 +1,6 @@
 'use client';
 
+import { contextMenuHandler } from '@enterprise-platform/shared-ui/context-menu';
 import { lunarLabel, lunarTitle } from './lunar';
 import { useMemo } from 'react';
 import { chunkWeeks, isBarItem, layoutWeek, monthGrid, type DisplayItem } from './calendar-layout';
@@ -34,6 +35,19 @@ export function MonthView({
   readonly onCreateOnDay: (day: Date) => void;
   readonly onOpenDay: (day: Date) => void;
 }) {
+  /** Menu chuột phải của một ô ngày: tạo sự kiện vào ngày đó (khi được tạo), xem lịch cả ngày. */
+  const dayMenu = (day: Date) =>
+    contextMenuHandler(() => {
+      const label = `${day.getDate()}/${day.getMonth() + 1}`;
+      return {
+        id: 'calendar-day',
+        title: `Ngày ${label}`,
+        items: [
+          canCreate ? { id: 'create-on-day', label: `Tạo sự kiện ngày ${label}`, onSelect: () => onCreateOnDay(day) } : null,
+          { id: 'open-day', label: `Xem lịch ngày ${label}`, onSelect: () => onOpenDay(day) },
+        ],
+      };
+    });
   const weeks = useMemo(() => chunkWeeks(monthGrid(anchor)), [anchor]);
   const layouts = useMemo(() => weeks.map((week) => layoutWeek(items, week[0], MAX_LANES)), [items, weeks]);
 
@@ -59,12 +73,13 @@ export function MonthView({
                     key={toYmd(day)}
                     className={`${styles.dayBg} ${day.getMonth() !== anchor.getMonth() ? styles.otherMonth : ''} ${day.getDay() === 0 || day.getDay() === 6 ? styles.weekendBg : ''}`}
                     onClick={() => (narrow || !canCreate ? onOpenDay(day) : onCreateOnDay(day))}
+                    onContextMenu={dayMenu(day)}
                   />
                 ))}
               </div>
               <div className={styles.weekFg} style={{ gridTemplateRows: `auto repeat(${layout.laneCount}, var(--lane-h)) auto` }}>
                 {week.map((day, col) => (
-                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell">
+                  <div key={toYmd(day)} className={styles.dayNumberCell} style={{ gridColumn: col + 1, gridRow: 1 }} role="gridcell" onContextMenu={dayMenu(day)}>
                     <button
                       type="button"
                       className={`${styles.dayNumber} ${sameDay(day, today) ? styles.today : ''} ${day.getMonth() !== anchor.getMonth() ? styles.dimNumber : ''}`}
