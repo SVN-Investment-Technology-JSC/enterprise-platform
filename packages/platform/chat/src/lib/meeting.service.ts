@@ -96,7 +96,7 @@ export class MeetingService {
 
   constructor(
     private readonly databases: ChatDatabases,
-    private readonly now: () => number = Date.now,
+    now: () => number = Date.now,
     private readonly newCode: () => string = () => store.generateMeetingCode(),
     private readonly baseUrl: string = (process.env['MEETING_PUBLIC_BASE_URL'] ?? DEFAULT_BASE_URL).replace(/\/+$/, ''),
   ) {
@@ -153,8 +153,8 @@ export class MeetingService {
     try {
       const record = await store.liveMeetingByCode(pool, code);
       if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
-      await store.touchMeeting(pool, record.id).catch(() => undefined);
-      return this.view(record, principal.userId);
+      const touched = await store.touchMeeting(pool, record.id).catch(() => null);
+      return this.view(touched ? { ...record, lastUsedAt: touched } : record, principal.userId);
     } catch (error) {
       if (store.isMissingMeetingTable(error)) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
       throw error;

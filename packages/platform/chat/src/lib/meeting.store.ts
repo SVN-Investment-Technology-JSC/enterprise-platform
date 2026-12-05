@@ -87,12 +87,13 @@ export async function liveMeetingByCode(db: ChatDb, code: string): Promise<Meeti
   return result.rows[0] ? recordOf(result.rows[0]) : null;
 }
 
-/** Ghi "vừa dùng" (gia hạn 30 ngày), tối đa mỗi giờ một lần cho một cuộc họp để mở link liên tục không ghi liên tục. */
-export async function touchMeeting(db: ChatDb, id: string): Promise<void> {
-  await db.query(
-    `UPDATE chat_schema.meetings SET last_used_at = now() WHERE id = $1 AND last_used_at < now() - interval '1 hour'`,
+/** Ghi "vừa dùng" (gia hạn 30 ngày), tối đa mỗi giờ một lần cho một cuộc họp để mở link liên tục không ghi liên tục. Trả mốc mới nếu vừa ghi. */
+export async function touchMeeting(db: ChatDb, id: string): Promise<string | null> {
+  const result = await db.query<{ last_used_at: Date }>(
+    `UPDATE chat_schema.meetings SET last_used_at = now() WHERE id = $1 AND last_used_at < now() - interval '1 hour' RETURNING last_used_at`,
     [id],
   );
+  return result.rows[0] ? result.rows[0].last_used_at.toISOString() : null;
 }
 
 /** Cuộc họp còn hiệu lực do người này tạo: sắp diễn ra (giờ dự kiến chưa qua) trước, rồi mới tạo trước. */

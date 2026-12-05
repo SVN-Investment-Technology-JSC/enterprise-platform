@@ -133,6 +133,46 @@ realtime-api (cuộc gọi thực sự kết thúc, MỌI endReason)
 - Mã: `packages/contracts/realtime/src/lib/call-ended.ts` (`CORE_CALL_ENDED_EVENT`), `packages/platform/chat/src/lib/call-message.ts` (đọc sự kiện, `callMetaOf`, chữ dự phòng, xem trước), `call-message.store.ts`
   (`recordCallMessage`), `chat.store.ts` (đọc tin, chưa đọc, xem trước), `apps/worker/src/main.ts` (hàng đợi `core.call.ended.v1`), `apps/realtime-api/src/app/realtime-calls.ts` (`logEnded`).
 
+### Họp bằng link
+
+Tạo cuộc họp có link `https://erp.svndts.com/meet/<mã>`, gửi vào chat hay chia sẻ nơi khác; **ai đăng nhập cùng công ty mở link là vào** (xem trước mic/camera rồi Tham gia), không đổ chuông,
+không cần ai mời. Hợp đồng API cho web và mobile: **`docs/meeting-link-api.md`**.
+
+```text
+web / mobile ──POST /api/platform/v1/meetings (tạo), GET .../mine, GET .../by-code/:code, DELETE .../:id ──▶ core API (chat_schema.meetings, DB công ty)
+     │
+     └─socket `meeting.join {code}` ──▶ realtime-api ──GET by-code (cookie của chính người vào)──▶ core API   (cuộc họp thuộc công ty này, còn hạn?)
+                                          └─ Valkey: phòng họp (con trỏ meetingId -> callId) + CallState có `meeting`, không `conversationId`
+        thẻ LiveKit: POST /api/realtime/v1/calls/:callId/token (như cuộc gọi); heartbeat, call.moderate, call.add, call.end dùng nguyên
+```
+
+- **Hai nửa**: cuộc họp BỀN (tên, mã, người tạo, giờ dự kiến, thu hồi) nằm ở DB công ty qua core API, bảng `chat_schema.meetings` (migration core **0037-chat-meetings**, bảng mới, tương thích ngược);
+  PHÒNG họp (ai đang trong phòng) là trạng thái tạm trong Valkey, tái dùng nguyên máy trạng thái cuộc gọi (`mode: 'room'`, LiveKit, chủ phòng, mute/kick, giới hạn `CALL_MAX_PARTICIPANTS` = 25 trên VPS).
+  realtime-api vẫn KHÔNG chạm DB công ty: mỗi lần `meeting.join` nó hỏi core bằng cookie của người vào (nên thu hồi/hết hạn có hiệu lực ngay cho người vào sau).
+- **Không phải cuộc gọi trong hội thoại**: `CallState.conversationId` vắng, `CallState.meeting = { id, code, title, ownerId }`; KHÔNG sinh thẻ cuộc gọi trong chat (`core.call.ended` không phát), KHÔNG push
+  "đang gọi"/"cuộc gọi nhỡ". Người đang trong họp là "bận" với cuộc gọi khác như thường.
+- **Mã link**: 12 ký tự viết thường từ 32 ký tự (Crockford, không i/l/o/u) = **60 bit** từ CSPRNG; duy nhất trong công ty (chỉ mục duy nhất, trùng thì sinh lại); so khớp không phân biệt hoa/thường.
+  Mã là bí mật chia sẻ, nên tra mã giới hạn **60 lần/phút/người** (core) và vào họp **20 lần/phút/người** (realtime), tạo **10/phút/người**.
+- **Bảo mật**: mọi đường đều theo công ty của phiên (mỗi công ty một DB nên người công ty khác không có cách nào tra ra); không tồn tại / hết hạn / thu hồi / khác công ty / mã sai dạng đều trả CÙNG một câu
+  404 "Cuộc họp không tồn tại hoặc bạn không có quyền." (không lộ tên cuộc họp cho người ngoài). Chỉ người tạo thu hồi (người khác nhận 404 như không có). Thẻ LiveKit chỉ cấp cho người đang `joined`,
+  không có quyền quản trị phòng (như cuộc gọi).
+- **Chủ phòng** = người tạo cuộc họp khi họ ở trong phòng (họ vào sau thì lấy lại quyền); chưa vào thì người đầu tiên tạm giữ, rời thì chuyển cho người đang nghe đầu tiên, `make-host` chuyển tay.
+  Chủ phòng tắt mic (`mute`), mời ra (`kick`), kết thúc cho tất cả (`call.end {all:true}`), mời thêm (`call.add`).
+- **Mời ra không vào lại**: `CallState.kicked` ghi người bị mời ra; họ không tự vào lại bằng link (`forbidden`) tới khi phòng đóng (hết người / kết thúc cho tất cả) hoặc chủ phòng chủ động mời lại. Người đó vẫn
+  mở được link từ tài khoản khác.
+- **Vòng đời phòng**: người đầu tiên mở phòng, hết người thì phòng đóng NGAY (không chờ 2-5 phút) và con trỏ được xoá; link vẫn dùng được, người vào sau mở phòng mới. Cuộc họp bền hết hạn sau **30 ngày kể từ
+  lần dùng cuối** (mở trang hoặc vào họp; ghi tối đa mỗi giờ một lần) hoặc khi người tạo thu hồi; hàng cũ (thu hồi > 30 ngày, không dùng > 90 ngày) được dọn khi có người tạo cuộc họp mới. Thu hồi khi phòng đang họp thì
+  phòng đó chạy tới khi hết người, người mới không vào được.
+- **Mời thêm đổ chuông**: chủ phòng bấm "mời thêm" = `call.add` hiện có (kiểm danh bạ công ty, tối đa 50 người/lần): người được mời nhận `call.incoming` qua socket với `call.meeting` (tiêu đề cuộc họp) và nhận/từ chối
+  bằng `call.accept`/`call.decline`; chuông 45 giây. **Chưa đẩy FCM** cho lời mời họp (app mobile tắt hẳn thì không đổ chuông, mở link vẫn vào được).
+- **Triển khai**: chạy migrator (core 0037) TRƯỚC khi đưa `api` mới lên (nếu `api` chạy trước migration thì tạo họp trả 503, danh sách rỗng, đọc 404, không hỏng chỗ khác); sau đó `api`, rồi `realtime-api`
+  (cần `PLATFORM_INTERNAL_URL` đã có), rồi `web`. Không có biến môi trường bắt buộc mới; tuỳ chọn `MEETING_PUBLIC_BASE_URL` (ở `api`, mặc định `https://erp.svndts.com`) cho trường `url`. `worker` không đổi. Nginx không đổi
+  (`location /` đã chuyển `/meet/*` sang `apps/web`).
+- **Chưa làm**: ghi hình, phòng chờ, khách ngoài công ty, push FCM cho lời mời họp, thời gian chờ khi phòng trống (tải lại trang khi là người duy nhất sẽ mở phòng mới), danh sách cuộc họp tôi được mời (chỉ có "do tôi tạo").
+- Mã: hợp đồng `packages/contracts/chat/src/lib/contracts-chat-meetings.ts`, `packages/contracts/realtime/src/lib/{call-signal,meeting-join}.ts`; core `packages/platform/chat/src/lib/meeting.{store,service,controller}.ts`;
+  realtime `apps/realtime-api/src/app/realtime-calls.ts` (`joinMeeting`), `realtime-meeting-directory.ts`, `realtime-call-store.ts` (con trỏ phòng), `realtime.gateway.ts` (`meeting.join`).
+- **Cách kiểm**: `pnpm nx test realtime-api` (`realtime-meetings.spec.ts`), `pnpm nx test platform-chat`; với PostgreSQL thật: `CORE_CHAT_TEST_ADMIN_URL=postgresql://<user>:<mk>@127.0.0.1:<cổng>/postgres pnpm --filter @enterprise-platform/platform-chat exec jest meeting`.
+
 ### Nhặt cuộc gọi đang đổ chuông (chống lỡ chuông)
 
 Client (mobile khi app trở lại phía trước hoặc socket nối lại; web khi tab hiện lại hoặc socket nối lại) có thể lỡ `call.incoming`. `GET /api/realtime/v1/calls/ringing` (đăng nhập thường như `calls/config`, `Cache-Control: no-store`):

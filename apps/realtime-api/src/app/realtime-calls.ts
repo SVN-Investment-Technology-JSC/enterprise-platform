@@ -355,8 +355,8 @@ export class RealtimeCalls {
       }
       const at = new Date(this.now()).toISOString();
       const seen: { before?: CallState } = {};
-      const outcome = await this.store.mutate(tenantId, callId, (call) => {
-        if (!call || call.status === 'ended' || !call.meeting || call.meeting.id !== meeting.id) return { result: 'gone' as const };
+      const outcome = await this.store.mutate<'gone' | CallAck>(tenantId, callId, (call) => {
+        if (!call || call.status === 'ended' || !call.meeting || call.meeting.id !== meeting.id) return { result: 'gone' };
         seen.before = call;
         if (call.kicked?.includes(userId)) return { result: fail('forbidden', 'Bạn đã bị chủ phòng mời ra khỏi cuộc họp này.') };
         const status = statusOf(call, userId);

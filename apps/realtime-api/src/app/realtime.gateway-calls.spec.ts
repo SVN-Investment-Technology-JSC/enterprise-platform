@@ -63,6 +63,17 @@ describe('RealtimeGateway: cuộc gọi', () => {
     expect(invite).toHaveBeenCalledWith(principal, 'socket-a', 'ep_access=signed', expect.objectContaining({ conversationId: 'c' }), expect.any(Object));
   });
 
+  it('meeting.join: socket chưa xác thực bị từ chối; đã xác thực thì chuyển phiên, socket, cookie và mã cho dịch vụ', async () => {
+    const joinMeeting = jest.fn().mockResolvedValue({ ok: true });
+    const gateway = gatewayWith({ joinMeeting, forgetSocket: jest.fn().mockResolvedValue(undefined) });
+    expect(await gateway.handleMeetingJoin(socket(), { code: 'k3m9x2tq7d4h' })).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(joinMeeting).not.toHaveBeenCalled();
+    const client = socket();
+    await gateway.handleConnection(client);
+    await gateway.handleMeetingJoin(client, { code: 'k3m9x2tq7d4h', userId: 'ke-gian' });
+    expect(joinMeeting).toHaveBeenCalledWith(principal, 'socket-a', 'ep_access=signed', expect.objectContaining({ code: 'k3m9x2tq7d4h' }), expect.any(Object));
+  });
+
   it('lỗi bất ngờ của dịch vụ thành {ok:false} chứ không làm sập kết nối; thiếu dịch vụ thì báo chưa bật', async () => {
     const gateway = gatewayWith({ accept: jest.fn().mockRejectedValue(new Error('boom')), forgetSocket: jest.fn().mockResolvedValue(undefined) });
     const client = socket();
