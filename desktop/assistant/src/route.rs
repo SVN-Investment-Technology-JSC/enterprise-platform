@@ -7,6 +7,7 @@
 //!   - công việc → `/modules/workspace/desktop/cong-viec/<id>?embed=1` (trang riêng, mục 5k; mở được cả khi thông báo không mang dự án);
 //!   - mọi trang khác của phân hệ, lịch, ứng dụng → ĐÚNG trang của web thêm `desktop=1` (trang tự mở bản ghi theo `?`/`#` như trên web, khung
 //!     trang ở chế độ nhúng: không thanh bên/nút chat nổi);
+//! - `Meeting`: link họp `/meet/<mã>` → cửa sổ họp riêng của trợ lý (mục 5n);
 //! - `Browser`: còn lại (đăng nhập, trang lạ, đường dẫn quá dài) → trình duyệt như cũ.
 //!
 //! Danh sách trang nhúng được: phải khớp `safeDesktopNext` của máy chủ (`packages/platform/identity/src/lib/desktop-devices.ts`).
@@ -25,6 +26,8 @@ pub enum NoticeRoute {
     Chat(ChatTarget),
     /// Trang xử lý trong khung: `next` của phiên web (đường dẫn tương đối, đã kiểm).
     Page(String),
+    /// Link họp `/meet/<mã>` (mã chuẩn): cửa sổ họp riêng của trợ lý (mục 5n).
+    Meeting(String),
     /// Mở bằng trình duyệt.
     Browser,
 }
@@ -101,6 +104,9 @@ fn route_with(link: &str, work_detail: bool) -> NoticeRoute {
     let link = link.trim();
     if !link.starts_with('/') || link.starts_with("//") {
         return NoticeRoute::Browser;
+    }
+    if let Some(code) = crate::meeting::code_from_path(link) {
+        return NoticeRoute::Meeting(code);
     }
     if let Some(target) = target_from_link(link) {
         return NoticeRoute::Chat(target);
@@ -331,6 +337,25 @@ mod tests {
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/dashboard"), Navigation::External("https://erp.svndts.com/dashboard".into()));
         assert_eq!(page_navigation(BASE, "https://evil.test/modules/hrm"), Navigation::External("https://evil.test/modules/hrm".into()));
         assert_eq!(page_navigation(BASE, "javascript:alert(1)"), Navigation::Block);
+    }
+
+    #[test]
+    fn link_hop_mo_cua_so_hop_rieng() {
+        for link in ["/meet/k3m9x2tq7d4h", "/meet/K3M9X2TQ7D4H/", "/meet/k3m9x2tq7d4h?utm=zalo"] {
+            assert_eq!(route(link), NoticeRoute::Meeting("k3m9x2tq7d4h".into()), "{link}");
+            assert_eq!(route_link(link), NoticeRoute::Meeting("k3m9x2tq7d4h".into()), "{link}");
+        }
+        // Sai dạng: không thành cửa sổ họp (trình duyệt như mọi đường dẫn lạ).
+        for link in ["/meet/ngan", "/meet/k3m9x2tq7d4h/x", "/meet/", "//evil.test/meet/k3m9x2tq7d4h", "https://evil.test/meet/k3m9x2tq7d4h"] {
+            assert_eq!(route(link), NoticeRoute::Browser, "{link}");
+        }
+        // Liên kết tuyệt đối cùng gốc đi qua `relative_to` rồi mới định tuyến.
+        let link = relative_to(BASE, "https://erp.svndts.com/meet/k3m9x2tq7d4h").unwrap();
+        assert_eq!(route_link(&link), NoticeRoute::Meeting("k3m9x2tq7d4h".into()));
+        assert_eq!(relative_to(BASE, "https://evil.test/meet/k3m9x2tq7d4h"), None);
+        // Trang họp không phải trang nhúng của khung xử lý, và khung xử lý chuyển link họp cho app (không thay trang).
+        assert!(!is_page("/meet/k3m9x2tq7d4h?desktop=1"));
+        assert_eq!(page_navigation(BASE, "https://erp.svndts.com/meet/k3m9x2tq7d4h"), Navigation::Meeting("k3m9x2tq7d4h".into()));
     }
 
     #[test]

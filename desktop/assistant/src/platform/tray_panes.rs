@@ -275,7 +275,14 @@ impl App {
                     BridgeMessage::WorkDetail { work_item_id: Some(id) } => self.panel_event(target, PanelEvent::OpenCase(detail_path(&id))),
                     BridgeMessage::SessionExpired => self.pane_session_expired(index),
                     // Cuộc gọi đến khi khu Chat đã tách: đưa cửa sổ tách lên (bỏ thu nhỏ, lấy focus) để người dùng thấy hộp Nhận/Từ chối.
-                    BridgeMessage::Call { state: CallBridgeState::Incoming, .. } => self.panes[index].show(),
+                    BridgeMessage::Call { state, .. } => {
+                        self.note_call(Remote::Pane(tab), state);
+                        if state == CallBridgeState::Incoming {
+                            self.panes[index].show();
+                        }
+                    }
+                    // Trang xin mở cuộc họp trong cửa sổ họp riêng.
+                    BridgeMessage::Meeting { code } => self.open_meeting(target, &code),
                     // Kéo một tài liệu từ trang chat của cửa sổ tách: chuyển cho mọi trang khác (khung, cửa sổ tách khác).
                     BridgeMessage::DocDrag { payload } => self.relay_doc_drag(Remote::Pane(tab), payload),
                     BridgeMessage::Log { level, message } => self.page_log(Remote::Pane(tab), level, &message),
@@ -293,6 +300,7 @@ impl App {
                 }
             }
             RemoteRequest::External(url) => self.open_external(url),
+            RemoteRequest::Meeting(code) => self.open_meeting(target, &code),
             RemoteRequest::SessionExpired => self.pane_session_expired(index),
         }
     }

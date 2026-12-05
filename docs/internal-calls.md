@@ -335,6 +335,15 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
   (khung không còn đè cửa sổ tách đang được dùng, `docs/desktop-assistant.md` mục 5l); micro/camera của cửa sổ tách được cấp như khung chính (cùng `webview::remote`).
 - **Chia sẻ màn hình** dùng `getDisplayMedia` của WebView2 (hộp chọn màn hình của Chromium).
 
+### Họp bằng link trong trợ lý máy tính
+
+Chi tiết app: `docs/desktop-assistant.md` mục 5n. Tóm tắt:
+
+- **Trong khung chat (mặc định, do web)**: nút "Họp" và link họp trong tin nhắn vào họp ngay trong trang `/desktop/chat` (chế độ `embedded`), như cuộc gọi.
+- **Cửa sổ họp riêng của trợ lý (app Rust)**: link `/meet/<mã>` đến từ ngoài khung chat (dòng/toast thông báo, liên kết ERP mà trang chat chuyển cho app, `svnerp-assistant://meet?code=<mã>`, tin cầu nối `{type:'meeting', code}`) mở MỘT cửa sổ
+  họp riêng nạp `/meet/<mã>` bằng cùng phiên WebView2; đóng cửa sổ là rời họp (hỏi xác nhận khi đang họp); luật điều hướng cho `/meet/<mã>` cùng gốc đi tới cửa sổ này thay vì trình duyệt.
+- Cầu nối thêm một tin trang → app: `{type:'meeting', code}` (mã họp; app kiểm dạng, mở cửa sổ họp riêng). Web có thể dùng làm nút "Mở cửa sổ riêng"; chưa dùng thì họp vẫn chạy trong khung.
+
 ## Việc chưa làm và giới hạn đã biết
 
 - **Ghi hình cuộc họp: không làm theo yêu cầu.**

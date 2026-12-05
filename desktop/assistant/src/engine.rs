@@ -64,6 +64,8 @@ pub enum ToastTarget {
     Chat(ChatTarget),
     /// Sổ khung ra ở trang xử lý hồ sơ quy trình (giai đoạn 2).
     Case(String),
+    /// Mở cửa sổ họp riêng của trợ lý (link `/meet/<mã>`, mục 5n); mã đã chuẩn hoá.
+    Meeting(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +92,8 @@ pub trait Platform: Send + Sync {
     fn request_panel(&self) {}
     /// Sổ khung ra ở trang xử lý hồ sơ quy trình `instance_id` (bấm dòng chuông/toast của hồ sơ).
     fn open_case(&self, _instance_id: &str) {}
+    /// Mở cửa sổ họp riêng của trợ lý cho link `/meet/<mã>` (bấm dòng thông báo họp, liên kết ERP từ trang chat); `code` đã chuẩn hoá.
+    fn open_meeting(&self, _code: &str) {}
     /// Địa chỉ đổi phiên cho WebView xử lý hồ sơ (chứa mã dùng một lần: KHÔNG ghi nhật ký).
     fn case_load(&self, _url: &str) {}
     /// Không mở được trang xử lý hồ sơ (`next` là trang đã xin): app mở hồ sơ bằng trình duyệt như cũ.
@@ -1118,6 +1122,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut case_load: Option<Secret> = None;
     let mut case_error: Option<String> = None;
     let mut open_case: Option<String> = None;
+    let mut open_meeting: Option<String> = None;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
     {
@@ -1130,6 +1135,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     match route::route(&item.notice.link) {
                         NoticeRoute::Chat(target) => open_chat = Some(target),
                         NoticeRoute::Page(page) => open_case = Some(page),
+                        NoticeRoute::Meeting(code) => open_meeting = Some(code),
                         NoticeRoute::Browser => open = link_url(&inner.cfg.base_url, &item.notice.link),
                     }
                 }
@@ -1229,6 +1235,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                     let target = match route::route(&notice.link) {
                         NoticeRoute::Chat(target) => ToastTarget::Chat(target),
                         NoticeRoute::Page(page) => ToastTarget::Case(page),
+                        NoticeRoute::Meeting(code) => ToastTarget::Meeting(code),
                         NoticeRoute::Browser => ToastTarget::Link(notice.link.clone()),
                     };
                     toasts.push(ToastSpec { title: notice.title.clone(), body: notice.body.clone(), target });
@@ -1284,6 +1291,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 BridgeMessage::OpenExternal(url) => match route::relative_to(&inner.cfg.base_url, &url).map(|link| route::route_link(&link)) {
                     Some(NoticeRoute::Chat(target)) => open_chat = Some(target),
                     Some(NoticeRoute::Page(page)) => open_case = Some(page),
+                    Some(NoticeRoute::Meeting(code)) => open_meeting = Some(code),
                     _ => match chat::external_url(&inner.cfg.base_url, &url) {
                         Some(url) => open = Some(url),
                         None => log::warn("bỏ qua yêu cầu mở địa chỉ không hợp lệ từ trang chat"),
@@ -1306,6 +1314,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 | BridgeMessage::DocDrag { .. }
                 | BridgeMessage::Assistant { .. }
                 | BridgeMessage::Call { .. }
+                // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
+                | BridgeMessage::Meeting { .. }
                 | BridgeMessage::Log { .. } => {}
                 // Xử lý xong bước của hồ sơ: các thông báo của hồ sơ đó coi như đã đọc.
                 BridgeMessage::CaseDone { instance_id, action } => {
@@ -1425,6 +1435,9 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if let Some(instance_id) = open_case {
         inner.deps.platform.open_case(&instance_id);
+    }
+    if let Some(code) = open_meeting {
+        inner.deps.platform.open_meeting(&code);
     }
     for toast in toasts {
         inner.deps.platform.toast(toast);
