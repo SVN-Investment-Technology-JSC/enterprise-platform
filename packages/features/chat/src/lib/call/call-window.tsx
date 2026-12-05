@@ -31,7 +31,6 @@ import { ChatPanel } from './call-chat';
 import { ParticipantTile } from './call-tile';
 import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
 import { canChooseSpeaker, deviceLabel } from './call-media';
-import { useRingback } from './call-incoming';
 
 type Panel = 'people' | 'chat' | null;
 
@@ -174,8 +173,6 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const [minimized, setMinimized] = useState(false);
   const call = snapshot.call;
   const elapsed = useElapsed(call?.answeredAt);
-  // Người gọi nghe nhạc chờ "tút... tút" cho tới khi có người nhận (không phát khi mình là người được mời).
-  useRingback(Boolean(call && !call.answeredAt && call.initiatorId === snapshot.me && call.status !== 'ended'));
   const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
 
   // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước.
