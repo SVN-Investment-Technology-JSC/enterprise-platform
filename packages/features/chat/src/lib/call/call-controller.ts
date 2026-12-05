@@ -6,6 +6,7 @@ import {
   type CallIncoming,
   type CallMedia,
   type CallModerateAction,
+  type CallRingTarget,
   type CallState,
 } from '@enterprise-platform/contracts-realtime';
 import type { CallApi } from './call-api';
@@ -32,6 +33,11 @@ export interface IncomingView {
   readonly call: CallState;
   readonly ringTimeoutMs: number;
   readonly receivedAt: number;
+  /**
+   * Máy chủ bảo nơi đổ chuông: `desktop` = trợ lý máy tính của mình đang đổ chuông, trang web chỉ hiện chỉ báo im (trừ chính trang chat
+   * trong trợ lý); `all` = đổ chuông như thường.
+   */
+  readonly ringOn: CallRingTarget;
 }
 
 export interface CallEndedView {
@@ -305,8 +311,11 @@ export class CallController {
   onIncoming(message: CallIncoming): void {
     const s = this.snapshotValue;
     const call = message.call;
-    if (s.phase !== 'idle' || s.incoming || call.initiatorId === this.deps.me || call.status === 'ended') return;
-    this.set({ incoming: { call, ringTimeoutMs: message.ringTimeoutMs, receivedAt: this.now() }, notice: null });
+    const ringOn: CallRingTarget = message.ringOn === 'desktop' ? 'desktop' : 'all';
+    // Trợ lý (đang đổ chuông thay web) mất kết nối: máy chủ gửi lại cuộc gọi này với `all`, trang web chuyển từ chỉ báo im sang đổ chuông.
+    const upgrade = s.incoming?.call.callId === call.callId && s.incoming.ringOn === 'desktop' && ringOn === 'all';
+    if (s.phase !== 'idle' || (s.incoming && !upgrade) || call.initiatorId === this.deps.me || call.status === 'ended') return;
+    this.set({ incoming: { call, ringTimeoutMs: message.ringTimeoutMs, receivedAt: this.now(), ringOn }, notice: null });
     this.clearIncomingTimer();
     // Chuông tự tắt khi máy chủ đã coi là nhỡ (máy chủ cũng gửi `call.state` kết thúc; đây là lưới an toàn nếu mất tín hiệu).
     this.incomingTimer = setTimeout(() => {

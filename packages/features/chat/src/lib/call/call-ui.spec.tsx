@@ -142,6 +142,7 @@ describe('IncomingCallDialog', () => {
     call: { callId: 'k', initiatorId: 'peer', media: 'video', participants: [{ userId: 'peer' }, { userId: 'me' }, { userId: 'third' }] } as unknown as CallState,
     ringTimeoutMs: 45_000,
     receivedAt: 0,
+    ringOn: 'all' as const,
   };
   it('hiện người gọi, loại cuộc gọi và số người; ba lối: nhận, từ chối, xem trước rồi nhận', () => {
     const onAccept = jest.fn();

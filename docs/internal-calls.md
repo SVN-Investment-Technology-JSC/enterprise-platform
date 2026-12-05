@@ -22,6 +22,20 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
   phòng đều đi qua API của ta, nơi kiểm chủ phòng). Một người một lúc chỉ ở một cuộc ("dấu bận" trong Valkey, tự hết hạn nếu máy ngừng gửi nhịp tim). Giới hạn tần suất: 6 lần gọi/mời
   mỗi phút mỗi người.
 - **Trạng thái cuộc gọi** (`call.incoming`, `call.state`): máy chủ là nguồn sự thật; mọi thiết bị của một người (web, trợ lý) cùng nhận, nhận ở nơi nào thì nơi kia tắt chuông.
+- **Đổ chuông ở đâu** (có trợ lý thì chỉ trợ lý): máy chủ quyết cho từng người nhận và ghi vào `call.incoming` trường `ringOn`:
+  - Người nhận có **Trợ lý máy tính đang mở trang chat** (kết nối realtime của trang đó còn sống ở bất kỳ replica nào) → `ringOn: 'desktop'`: CHỈ trợ lý đổ chuông,
+    hiện hộp Nhận/Từ chối và bật khung chat lên. Các tab web của người đó **không kêu, không bật hộp**, không thông báo hệ điều hành; một tab hiện dải nhỏ
+    "<người gọi> đang gọi · đang hiện ở Trợ lý máy tính" có nút **Nhận ở đây** (mở cửa sổ cuộc gọi như bấm Nhận).
+  - Không có trợ lý (hoặc máy chủ không biết được: Valkey lỗi, tắt trạng thái trực tuyến) → `ringOn: 'all'`: web đổ chuông như trước. Vắng trường = `all`.
+  - **Trợ lý mất kết nối giữa lúc đổ chuông** (tắt app, mất mạng, trang chat tải lại không kịp): máy chủ chờ 3 giây (`DESKTOP_RECONNECT_GRACE_MS`), người đó vẫn
+    không có trợ lý nào nối và vẫn đang được mời thì gửi lại `call.incoming` với `ringOn: 'all'` và thời gian chuông còn lại: tab web chuyển từ dải im sang đổ
+    chuông. Chuông còn dưới 2 giây thì thôi.
+  - Cách máy chủ biết: trang `/desktop/chat` trong trợ lý nối socket với `auth: { client: 'desktop-chat', calls: true }` (nhãn `desktop-chat-calls` của
+    `NotificationProvider`); realtime-api ghi socket đó vào trạng thái trực tuyến trong Valkey với tiền tố `desktop-chat:calls:` (vẫn không tính "đang mở web").
+    Chỉ trang chat (có `CallProvider`) mang nhãn này; trang hồ sơ/công việc nhúng trong trợ lý thì không. Không dựa vào kết nối của lõi Rust (khoá thiết bị):
+    WebView chat chỉ tạo khi người dùng mở khu chat lần đầu, trước đó trợ lý có chạy cũng không đổ chuông được, nên vẫn để web đổ chuông.
+  - Nhãn chỉ ảnh hưởng nơi đổ chuông, không cho thêm quyền gì (đăng nhập vẫn bằng cookie phiên). Mã: `realtime-calls.ts` (`ringTarget`, `desktopLeft`),
+    `realtime-presence.ts` (`hasDesktopCalls`), `realtime.gateway.ts`, `call-layer.tsx` (`IncomingOnAssistantBar`).
 - **Chuông** 45 giây rồi tự nhỡ. Người gọi bấm huỷ khi chưa ai nhận là huỷ cả cuộc. Cuộc 1-1/nhóm vừa gọi kết thúc khi hết người nghe; cuộc đã mời thêm người giữa chừng thành "phòng họp",
   chủ phòng ở lại một mình vẫn giữ phòng. Chủ phòng rời mà còn người thì quyền chủ phòng chuyển cho người đang nghe đầu tiên.
 
@@ -34,7 +48,7 @@ nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường m
   nên mở lại thì dùng lại, không thành hai cửa sổ). Màn xem trước và toàn bộ giao diện cuộc gọi chạy trong cửa sổ đó.
 - Trang phân hệ chỉ còn **chuông** (hộp Nhận/Từ chối), **nút gọi** và thanh **"Quay lại cuộc gọi"** khi cửa sổ cuộc gọi đang mở (bấm thì cửa sổ được đưa lên trước). Đang có cửa sổ cuộc gọi thì nút
   gọi bị khoá.
-- **Nhiều tab ERP cùng mở**: chỉ MỘT tab đổ chuông và hiện hộp Nhận/Từ chối. Tab người dùng đang nhìn được ưu tiên, giành quyền qua localStorage; nhận hay từ chối ở một tab thì các tab khác
+- **Nhiều tab ERP cùng mở**: (khi web là nơi đổ chuông, xem "Đổ chuông ở đâu") chỉ MỘT tab đổ chuông và hiện hộp Nhận/Từ chối. Tab người dùng đang nhìn được ưu tiên, giành quyền qua localStorage; nhận hay từ chối ở một tab thì các tab khác
   tắt chuông (BroadcastChannel, không có thì sự kiện `storage`). Cửa sổ cuộc gọi báo "còn mở" mỗi 2 giây; quá 6 giây không báo thì các tab coi như đã đóng.
 - **Trình duyệt chặn popup**: hiện hộp "Trình duyệt đã chặn cửa sổ cuộc gọi" có nút **Mở cửa sổ cuộc gọi** (người dùng bấm thì trình duyệt cho mở).
 - **Đóng cửa sổ = rời cuộc gọi**: trình duyệt hỏi xác nhận khi đang gọi; máy chủ thấy kết nối của cửa sổ đóng thì cho người đó rời. Huỷ ở màn xem trước thì cửa sổ tự đóng.
@@ -130,6 +144,8 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
 
 - **Quyền thiết bị** (`platform/webview.rs`): micro và camera được cấp thẳng cho gốc ERP (không hiện hộp hỏi của WebView2 mỗi lần; công tắc quyền riêng tư của Windows vẫn có hiệu lực), mọi quyền của gốc khác
   bị từ chối. Tắt quyền ở Windows thì màn xem trước hướng dẫn mở **Cài đặt Windows > Quyền riêng tư và bảo mật > Micrô/Camera**.
+- **Có trợ lý thì chỉ trợ lý đổ chuông** (mục "Đổ chuông ở đâu"): trang chat của trợ lý luôn đổ chuông; tab web cùng người chỉ hiện dải im. Thay đổi nằm ở web
+  và realtime-api (trang chat nhúng lấy từ web), không cần cài lại trợ lý.
 - **Cuộc gọi đến khi cửa sổ chat đang ẩn**: trang chat báo `{type:'call', state:'incoming', from}` qua cầu nối; app hiện khung chat lên (nổi trên cùng) để người dùng thấy hộp Nhận/Từ chối. Khi
   `state: 'active'` khung chat **không tự thu khi bấm ra ngoài** (X/Esc vẫn thu được và cuộc gọi tiếp tục); `idle` trở lại bình thường.
 - **Khu Chat đã tách ra cửa sổ riêng**: tin `incoming` từ trang chat của cửa sổ tách đưa chính cửa sổ đó lên (bỏ thu nhỏ, lấy focus) và khung trợ lý hạ xuống dưới nó
@@ -140,7 +156,10 @@ Trợ lý nhúng trang `/desktop/chat` nên có nút gọi, màn xem trước v�
 
 - **Ghi hình cuộc họp: không làm theo yêu cầu.**
 - Phòng họp tức thời có đường dẫn mời, phòng chờ/duyệt vào, làm mờ nền, cửa sổ nổi thu nhỏ (PiP) khi chuyển sang trang khác, âm báo tiếng khi có người vào: chưa làm.
-- Gọi từ một thiết bị: nếu cùng tài khoản mở trên hai thiết bị, cả hai cùng đổ chuông, nhận ở nơi nào thì nơi kia tắt chuông.
+- Gọi từ một thiết bị: nếu cùng tài khoản mở web trên hai máy (không có trợ lý), cả hai cùng đổ chuông, nhận ở nơi nào thì nơi kia tắt chuông. Có trợ lý
+  đang chạy ở máy A thì web ở máy B cũng chỉ hiện dải im (bấm "Nhận ở đây" để nhận ở B).
+- Replica realtime giữ socket của trợ lý chết đột ngột (không kịp báo ngắt) thì mục trực tuyến của trợ lý còn tới 90 giây: trong lúc đó cuộc gọi mới vẫn chỉ hiện
+  dải im ở web (vẫn bấm "Nhận ở đây" được).
 - Chat trong cuộc gọi không lưu lịch sử (chỉ người đang ở trong cuộc thấy), chia sẻ tệp trong cuộc gọi chưa có.
 - Trình duyệt Firefox/Safari không chọn được loa ra (chỉ Chrome/Edge); ô chọn loa tự ẩn.
 

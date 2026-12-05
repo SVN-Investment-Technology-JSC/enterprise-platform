@@ -14,11 +14,11 @@ const principal = {
   permissions: [],
 };
 
-function socket() {
+function socket(auth?: Record<string, unknown>, id = 'socket-a') {
   return {
-    id: 'socket-a',
+    id,
     connected: true,
-    handshake: { headers: { origin: 'https://erp.example.test', cookie: 'ep_access=signed' } },
+    handshake: { headers: { origin: 'https://erp.example.test', cookie: 'ep_access=signed' }, ...(auth ? { auth } : {}) },
     data: {},
     join: jest.fn().mockResolvedValue(undefined),
     emit: jest.fn(),
@@ -26,7 +26,7 @@ function socket() {
   } as unknown as Socket;
 }
 
-function gatewayWith(calls?: Record<string, jest.Mock>) {
+function gatewayWith(calls?: Record<string, jest.Mock>, presence?: Record<string, jest.Mock>) {
   const gateway = new RealtimeGateway(
     { authenticate: jest.fn().mockResolvedValue(principal) },
     new RealtimeOriginPolicy(['https://erp.example.test']),
@@ -36,7 +36,7 @@ function gatewayWith(calls?: Record<string, jest.Mock>) {
     undefined,
     undefined,
     undefined,
-    undefined,
+    presence as never,
     calls as never,
   );
   gateway.server = { local: { to: jest.fn().mockReturnValue({ emit: jest.fn() }) } } as never;
@@ -81,5 +81,28 @@ describe('RealtimeGateway: cuộc gọi', () => {
     await gateway.handleConnection(client);
     gateway.handleDisconnect(client);
     expect(forgetSocket).toHaveBeenCalledWith('socket-a', expect.any(Object));
+  });
+
+  it('trang chat của trợ lý khai auth.calls: ghi là "có trợ lý nhận cuộc gọi"; ngắt thì báo dịch vụ gọi để web đổ chuông nếu cần', async () => {
+    const desktopLeft = jest.fn();
+    const connected = jest.fn().mockResolvedValue(undefined);
+    const presence = { attach: jest.fn(), connected, disconnected: jest.fn().mockResolvedValue(undefined) };
+    const gateway = gatewayWith({ forgetSocket: jest.fn().mockResolvedValue(undefined), desktopLeft }, presence);
+
+    const desk = socket({ client: 'desktop-chat', calls: true }, 'socket-desk');
+    await gateway.handleConnection(desk);
+    expect(connected).toHaveBeenLastCalledWith(principal, 'socket-desk', { desktopChat: true, desktopCalls: true });
+    gateway.handleDisconnect(desk);
+    expect(desktopLeft).toHaveBeenCalledWith('tenant-a', 'user-a', expect.any(Object));
+
+    // Web thường, trang khác của trợ lý (không khai calls), hay web tự khai calls mà không phải desktop-chat: không tính, không báo.
+    for (const auth of [undefined, { client: 'desktop-chat' }, { calls: true }]) {
+      desktopLeft.mockClear();
+      const other = socket(auth, 'socket-other');
+      await gateway.handleConnection(other);
+      expect(connected).toHaveBeenLastCalledWith(principal, 'socket-other', { desktopChat: auth?.['client'] === 'desktop-chat', desktopCalls: false });
+      gateway.handleDisconnect(other);
+      expect(desktopLeft).not.toHaveBeenCalled();
+    }
   });
 });

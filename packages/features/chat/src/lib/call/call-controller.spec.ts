@@ -239,6 +239,38 @@ describe('CallController: cuộc gọi đến', () => {
     expect(controller.getSnapshot().notice).toContain('thiết bị khác');
   });
 
+  it('máy chủ báo nơi đổ chuông: vắng = "all"; "desktop" (trợ lý đang đổ chuông) rồi trợ lý rớt thì nhận lại "all" và chuyển sang đổ chuông', () => {
+    jest.useFakeTimers();
+    try {
+      const { controller } = setup();
+      controller.onIncoming(incoming());
+      expect(controller.getSnapshot().incoming?.ringOn).toBe('all');
+      controller.dismissIncoming();
+
+      controller.onIncoming({ ...incoming(), ringOn: 'desktop' });
+      expect(controller.getSnapshot().incoming?.ringOn).toBe('desktop');
+      // Gửi trùng "desktop" không đổi gì.
+      controller.onIncoming({ ...incoming(), ringOn: 'desktop' });
+      expect(controller.getSnapshot().incoming?.ringOn).toBe('desktop');
+      jest.advanceTimersByTime(20_000);
+      controller.onIncoming({ ...incoming(), ringTimeoutMs: 25_000, ringOn: 'all' });
+      expect(controller.getSnapshot().incoming).toMatchObject({ ringOn: 'all', ringTimeoutMs: 25_000 });
+      // Hẹn giờ tự tắt chuông tính lại theo thời gian còn lại.
+      jest.advanceTimersByTime(27_000);
+      expect(controller.getSnapshot().incoming).not.toBeNull();
+      jest.advanceTimersByTime(2_000);
+      expect(controller.getSnapshot().incoming).toBeNull();
+
+      // Đang đổ chuông "all" thì không quay về "desktop"; cuộc khác đến giữa chừng không đè.
+      controller.onIncoming(incoming({ callId: 'call-3' }));
+      controller.onIncoming({ ...incoming({ callId: 'call-3' }), ringOn: 'desktop' });
+      controller.onIncoming({ ...incoming({ callId: 'call-4' }), ringOn: 'all' });
+      expect(controller.getSnapshot().incoming).toMatchObject({ ringOn: 'all', call: { callId: 'call-3' } });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('đang trong cuộc gọi thì cuộc đến khác bị bỏ qua (máy chủ đã báo bận cho người gọi)', async () => {
     const { controller } = setup();
     controller.beginStart(CONV, 'audio', 'Bình');

@@ -131,8 +131,8 @@ function allowedOrigins(): readonly string[] {
     {
       // Cuộc gọi thoại/video: tín hiệu WebRTC; thành viên cuộc trò chuyện do core API quyết định, trạng thái giữ trong Valkey (không ghi DB).
       provide: RealtimeCalls,
-      inject: [REALTIME_REDIS_CLIENT],
-      useFactory: (redis: ReturnType<typeof createClient>) =>
+      inject: [REALTIME_REDIS_CLIENT, RealtimePresence],
+      useFactory: (redis: ReturnType<typeof createClient>, presence: RealtimePresence) =>
         new RealtimeCalls(
           new RedisCallStore(redis),
           new HttpCoreChatTypingClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
@@ -142,7 +142,12 @@ function allowedOrigins(): readonly string[] {
             return config ? new LiveKitMediaAdmin(config) : new NoopMediaAdmin();
           })(),
           new HttpCallDirectoryClient(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333'),
-          { enabled: callEnabled(process.env), maxParticipants: callMaxParticipants(process.env) },
+          {
+            enabled: callEnabled(process.env),
+            maxParticipants: callMaxParticipants(process.env),
+            // Người nhận đang có trợ lý máy tính mở trang chat thì chỉ trợ lý đổ chuông (trạng thái trực tuyến trong Valkey).
+            ringDevices: { desktopOnline: (tenantId, userId) => presence.hasDesktopCalls(tenantId, userId) },
+          },
         ),
     },
     {

@@ -1,6 +1,6 @@
 'use client';
 
-import { Phone, PhoneOff, Video } from 'lucide-react';
+import { Monitor, Phone, PhoneOff, Video } from 'lucide-react';
 import { useEffect } from 'react';
 import { UserAvatar } from '../user-avatar';
 import styles from './call.module.scss';
@@ -87,6 +87,33 @@ export function IncomingCallDialog({
       </div>
       <button type="button" className={styles.linkButton} onClick={onPreview}>
         Xem trước micro/camera rồi nhận
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Cuộc gọi đến đang đổ chuông ở Trợ lý máy tính của chính mình (máy chủ báo `ringOn: 'desktop'`): trang web KHÔNG kêu, không bật hộp, chỉ
+ * hiện dải nhỏ này; người dùng muốn nhận trên web thì bấm "Nhận ở đây".
+ */
+export function IncomingOnAssistantBar({
+  incoming,
+  nameOf,
+  onAcceptHere,
+}: {
+  readonly incoming: IncomingView;
+  readonly nameOf: (userId: string) => string;
+  readonly onAcceptHere: () => void;
+}) {
+  const caller = nameOf(incoming.call.initiatorId);
+  return (
+    <div className={styles.returnBar} role="status" aria-label="Cuộc gọi đến đang hiện ở Trợ lý máy tính">
+      <Monitor aria-hidden="true" />
+      <span>
+        {caller} đang gọi · đang hiện ở Trợ lý máy tính
+      </span>
+      <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={onAcceptHere}>
+        Nhận ở đây
       </button>
     </div>
   );

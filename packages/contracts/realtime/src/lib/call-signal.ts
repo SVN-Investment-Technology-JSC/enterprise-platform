@@ -57,10 +57,21 @@ export interface CallState {
 export const CALL_INCOMING_EVENT = 'call.incoming';
 export const CALL_STATE_EVENT = 'call.state';
 
-/** Cuộc gọi đến: chỉ gửi cho người được mời; kèm thời gian chuông tối đa để giao diện tự tắt. */
+/**
+ * Nơi đổ chuông cuộc gọi đến, do máy chủ quyết cho TỪNG người nhận:
+ * - `desktop`: người nhận đang có trợ lý máy tính mở trang chat (kết nối realtime còn sống): CHỈ trợ lý đổ chuông và hiện hộp Nhận/Từ
+ *   chối; các trang web của người đó chỉ hiện một dải nhỏ không kêu ("đang hiện ở Trợ lý máy tính", có nút "Nhận ở đây").
+ * - `all`: không có trợ lý: mọi trang đổ chuông như thường. Trợ lý mất kết nối giữa lúc đang đổ chuông thì máy chủ gửi lại
+ *   `call.incoming` với `all` để web đổ chuông.
+ */
+export type CallRingTarget = 'desktop' | 'all';
+
+/** Cuộc gọi đến: chỉ gửi cho người được mời; kèm thời gian chuông còn lại để giao diện tự tắt. */
 export interface CallIncoming {
   readonly call: CallState;
   readonly ringTimeoutMs: number;
+  /** Vắng = `all` (máy chủ cũ). */
+  readonly ringOn?: CallRingTarget;
 }
 
 /** Tên sự kiện client → máy chủ. Mỗi sự kiện có `ack` trả {@link CallAck}. */

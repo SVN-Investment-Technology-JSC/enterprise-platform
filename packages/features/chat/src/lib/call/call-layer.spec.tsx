@@ -70,4 +70,26 @@ describe('CallLayer: cầu nối với trợ lý máy tính', () => {
     const view = render(<CallLayer />);
     expect(view.getByText('cửa sổ cuộc gọi')).toBeTruthy();
   });
+
+  const onDesktop = () =>
+    ({ call: { callId: 'k', initiatorId: 'peer', media: 'audio', participants: [] }, ringTimeoutMs: 45_000, receivedAt: 0, ringOn: 'desktop' }) as never;
+
+  it('chính trang chat trong trợ lý: máy chủ báo ringOn "desktop" thì vẫn đổ chuông (hộp Nhận/Từ chối) và báo app', () => {
+    mockValue = { snapshot: snapshot({ incoming: onDesktop() }), controller: controller() };
+    const view = render(<CallLayer />);
+    expect(view.getByRole('alertdialog', { name: /Cuộc gọi thoại đến từ Bình/ })).toBeTruthy();
+    expect(view.queryByText('Nhận ở đây')).toBeNull();
+    expect(mockPostToHost).toHaveBeenLastCalledWith(mockHost, { type: 'call', state: 'incoming', from: 'Bình' });
+  });
+
+  it('trang chat nhúng mở bằng trình duyệt (không phải trợ lý): ringOn "desktop" thì chỉ hiện dải im, "Nhận ở đây" nhận ngay', () => {
+    mockHost = undefined;
+    mockQuiet = false;
+    const c = controller();
+    mockValue = { snapshot: snapshot({ incoming: onDesktop() }), controller: c };
+    const view = render(<CallLayer />);
+    expect(view.queryByRole('alertdialog')).toBeNull();
+    view.getByRole('button', { name: 'Nhận ở đây' }).click();
+    expect(c.beginAccept).toHaveBeenCalledWith(false);
+  });
 });
